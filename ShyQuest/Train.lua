@@ -1,21 +1,11 @@
--- The class trainer as a route errand: a stop when there are spells to learn, the gold for them,
--- and a trainer worth the walk now (R.Passing: close by, on the way, or no more than WORTH yards
--- off it with no nearer chance before the guide's next fight); a later row when one is within
--- LISTED yards.
---   Spells due: the spellbook's FutureSpell entries whose level is reached. If the spellbook
---     lists none, the last trainer visit is used instead (Since).
---   A spell you know is never due, whoever taught it (Have: the spellbook, by name and the level
---     or rank learned). What a visit saw can be old; the spellbook is always now.
---   A trainer's ranks can come a moment after its list. A spell read before its rank shows is
---     read again once it does, and dropped when its ranks are known (Tidy).
---   Costs: no client table has trainer prices, so a class trainer's list is read whenever its
---     window is open and kept per account (T.db.trainers). Unknown until a first visit.
---   Not every future spell is sold (some come from class quests). Once a trainer's full list is
---     known (`whole`: read with the "unavailable" filter on), spells it doesn't list are ignored,
---     and ones it lists but won't sell wait for a class quest turn-in (ns.char.train.blocked).
---   Not every trainer teaches every level: the starting areas' stop at 6 or 8. The trainer chosen
---     teaches the spells due (Train.Teaches: the data's D.Teaches, over what its window showed).
--- Nothing is bought here: the game takes a purchase only from a click.
+-- The class trainer as a stop, when there are spells to learn. The player does the buying.
+--   Spells due: the spellbook's FutureSpell entries whose level is reached. If it has none, the list saved at the
+--     last trainer visit (Since). Spells already known are left out (Have).
+--   Prices: no client table has them. They are read from the trainer's window and saved per account
+--     (T.db.trainers), so they aren't known before the first visit.
+--   Some future spells come from class quests and are never sold. The saved list is complete up to level `upTo`
+--     (one per account, one per character in Mine), so a due spell up to that level that isn't in it is ignored.
+--   Trainers in the starting areas stop at level 6 or 8, so Train.Teaches checks who teaches what.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -25,22 +15,24 @@ local UI = Shy.UI
 local Train = {}
 ns.Train = Train
 
-T.defaults.train = { on = true }    -- the trainer as a stop on the card
-T.defaults.trainers = {}             -- trainer prices: class -> { whole, spells = { ["Rend|Rank 2"] = { level, copper } } }
-T.keep.trainers = true               -- read from the game: per account, not per profile
-T.defaults.taught = {}               -- what a class trainer's window showed: npc -> { levels = "1,4,6", whole, cap }
+T.defaults.train = { on = true }
+T.defaults.trainers = {}             -- class -> { upTo, spells = { ["Rend|Rank 2"] = { level, copper } } }
+T.keep.trainers = true               -- per account, not per profile
+T.defaults.taught = {}               -- npc -> { levels = "1,4,6", whole, cap }, see Note
 T.keep.taught = true
 
-local LISTED = 1500          -- yards: a trainer this near gets a row on the card even when off the route
-local WORTH = 1200           -- yards of walk new spells are worth, off the way (R.Passing): across a city, over its ground
-local CITY = 2000            -- yards: a map narrower than this is a city's (Town)
-local AT_GATES = 800         -- yards: this near a city's trainer, the way to it is the straight one
-local WALK = 7               -- yards a second on foot, as the route reckons it (Route.lua)
+local LISTED = 1500          -- yards: within this, a trainer gets a row even off the route
+local WORTH = 1200           -- yards of detour new spells are worth (R.Passing), about the walk across a city
+local CITY = 2000            -- yards: a map narrower than this is a city
+local AT_GATES = 800         -- yards: this close to a city's trainer, use the straight line
+local WALK = 7               -- yards a second on foot. Route.lua uses the same
 local MOST_NAMED = 4         -- spells named in the tooltip before "and N more"
 local MOST_SHOWN = 6         -- spells listed in the card's hover
 
--- Spells due at a trainer, as last computed: { count, cost (nil: unknown), names, from, spells }.
+-- Work's last result, see Train.Waiting.
 local waiting
+-- Work can pause partway (Shy.HubTurn) and run again meanwhile. workGen: an event arrived since it began, so stay
+-- stale. inWork: the scratch tables are in use, so the second run makes new ones.
 local stale, workGen, inWork = true, 0, false
 local tidyDirty, tidySpells, tidyCount = true, nil, 0
 local tidyBare, scratchNeed, scratchHave, havePool = {}, {}, {}, {}
@@ -50,13 +42,18 @@ local function Class()
 	return token
 end
 
--- "Warrior Trainer": the NPC title of the player's class trainers.
+-- The NPC title of the player's class trainers, as in "Warrior Trainer".
 local function Title()
 	local class = Class()
 	return class and (class:sub(1, 1) .. class:sub(2):lower() .. " Trainer") or nil
 end
 
--- This character's trainer state: { blocked, open, visited, skip, saw }.
+-- What the last visit showed, per character:
+--   open      entries for sale, by Key
+--   blocked   entries whose level is reached but that aren't sold, until a class quest is turned in
+--   visited   the player's level then
+--   skip      the level at which the player chose "not now"
+--   upTo      up to this level, the saved list has every spell sold that this character hadn't learned
 local function Mine()
 	local mine = ns.char.train
 	if not mine then
@@ -69,7 +66,7 @@ end
 local function Prices()
 	local all = T.db.trainers
 	local class = Class() or "?"
-	if not all[class] then all[class] = { whole = false, spells = {} } end
+	if not all[class] then all[class] = { spells = {} } end
 	return all[class]
 end
 
@@ -77,8 +74,7 @@ local function Key(name, rank)
 	return (name or "") .. "|" .. (rank or "")
 end
 
--- A spell's entry on the trainer's list: by name and rank, or by name and level when the
--- spellbook gives no rank.
+-- A spell's key and entry on the saved list. The spellbook may give no rank, so then match by level.
 local function ListedBy(known, name, rank, level)
 	local key = Key(name, rank)
 	if known.spells[key] then return key, known.spells[key] end
@@ -94,13 +90,12 @@ local function Listed(known, spell)
 	return ListedBy(known, spell.name, spell.rank, spell.level)
 end
 
--- The spellbook's future spells: how many, how many of those the trainer's list has, and the
--- ones whose level is reached.
-local function Book(known)
+-- Reads the spellbook's future spells. Returns how many there are, 1 if the saved list has any of them (else 0),
+-- and those whose level is reached. Without `needMatch` the second is always 0.
+local function Book(known, needMatch)
 	local level, listed, matched, due = UnitLevel("player"), 0, 0, {}
 	local bank, future = Enum.SpellBookSpellBank.Player, Enum.SpellBookItemType.FutureSpell
 	local general = Enum.SpellBookSkillLineIndex.General
-	local needMatch = known.whole and true or false
 	local slots = 0
 	for line = 1, C_SpellBook.GetNumSpellBookSkillLines() or 0 do
 		local info = C_SpellBook.GetSpellBookSkillLineInfo(line)
@@ -127,7 +122,7 @@ local function Book(known)
 	return listed, matched, due
 end
 
--- Known spellbook entries for names present in `need`: name -> { level, rank }, highest learned.
+-- The highest rank known of each spell in `need`: name -> { level, rank }. reuse: fill the shared scratch tables.
 local function Have(need, reuse)
 	local have = reuse and wipe(scratchHave) or {}
 	local bank, spellType = Enum.SpellBookSpellBank.Player, Enum.SpellBookItemType.Spell
@@ -157,7 +152,7 @@ local function Have(need, reuse)
 						end
 						have[name] = mine
 					end
-					-- (the slot's level, and the spell's own: one rank's, where the slot may give the first's)
+					-- The slot can give the first rank's level, so take the higher of the two.
 					local id = item.spellID
 					local learned = C_SpellBook.GetSpellBookItemLevelLearned(slot, bank) or 0
 					local spellLevel = id and not issecretvalue(id) and C_Spell.GetSpellLevelLearned(id) or 0
@@ -175,8 +170,7 @@ local function Have(need, reuse)
 	return have
 end
 
--- Whether a spell is known: by its rank, else by the level it comes at. One with neither to go by
--- is known by its name.
+-- Compares ranks, then levels. With neither, having the name is enough.
 local function Knows(have, spell)
 	local mine = have[spell.name]
 	if not mine then return false end
@@ -186,8 +180,8 @@ local function Knows(have, spell)
 	return rank == nil
 end
 
--- A spell kept without its rank, read before the rank showed, goes once that rank is kept: the same
--- name at the same level. Until then it stands for that rank.
+-- The trainer window can list a spell a moment before its rank loads, so an entry without a rank gets saved. This
+-- drops it once the same spell and level is saved with a rank. 124 is "|", so such a key ends in it.
 local function Tidy(known)
 	local spells = known.spells
 	local n, any = 0, false
@@ -222,8 +216,7 @@ local function Tidy(known)
 	tidyDirty, tidySpells, tidyCount = false, spells, n
 end
 
--- Spells due according to the saved trainer list: what was still for sale at the last visit,
--- plus what it lists for the levels gained since.
+-- Spells due by the saved list: what was still for sale at the last visit, plus the levels gained since.
 local function Since(known, mine)
 	local due = {}
 	if not mine.visited then return due end
@@ -243,6 +236,7 @@ local function SortDue(a, b)
 end
 
 local function Work()
+	Train.workedLevel = UnitLevel("player")
 	local gen = workGen
 	local reuse = not inWork
 	if reuse then inWork = true end
@@ -254,13 +248,8 @@ local function Work()
 	end
 	local known, mine = Prices(), Mine()
 	Tidy(known)
-	local listed, matched, found = Book(known)
-	local saw = mine.saw
-	if not saw then
-		saw = {}
-		mine.saw = saw
-	end
-	saw.listed, saw.due, saw.level = listed, #found, UnitLevel("player")
+	local upTo = math.max(known.upTo or 0, mine.upTo or 0)
+	local listed, matched, found = Book(known, upTo > 0)
 	local from = "book"
 	if listed == 0 then found, from = Since(known, mine), "trainer" end
 	if #found == 0 then
@@ -274,16 +263,17 @@ local function Work()
 		local name = found[i].name
 		if name then need[name] = true end
 	end
-	-- With the trainer's full list known, a spell it doesn't list isn't sold by trainers.
-	local strict = from == "book" and known.whole and matched > 0
+	-- Up to upTo, a spell missing from the saved list isn't sold.
+	local strict = from == "book" and matched > 0
 	local have = Have(need, reuse)
 	local due, cost, names = {}, 0, {}
 	for _, spell in ipairs(found) do
 		local key, entry = Listed(known, spell)
-		if not (key and mine.blocked[key]) and (entry or not strict) and not Knows(have, spell) then
+		local sold = entry or not strict or spell.level > upTo
+		if sold and not (key and mine.blocked[key]) and not Knows(have, spell) then
 			due[#due + 1] = spell
 			spell.cost = entry and entry[2] or nil
-			-- A spell with no known price makes the total unknown.
+			-- One unknown price makes the total nil.
 			if cost then cost = entry and cost + entry[2] or nil end
 		end
 	end
@@ -301,22 +291,23 @@ local function Work()
 	if workGen == gen then stale = false end
 end
 
--- Spells due at a trainer now: { count, cost, names, from, spells }, or nil.
+-- The spells due now, or nil: { count, cost (copper, nil if unknown), names, from ("book" or "trainer"), spells }.
+-- See T:Training for `spells`.
 function Train.Waiting()
-	if stale then Work() end
+	if stale or Train.workedLevel ~= UnitLevel("player") then Work() end
 	return waiting
 end
 
--- For other addons (ShyCore's keys say what waits for training and what it costs): the spells due now, each
--- { name, rank, level, id, cost (copper; nil while the trainer's prices aren't known) }, or nil.
+-- For other addons: the spells due now, or nil. Each is { name, rank, level, id, cost }. id is nil for one from the
+-- saved list, cost is nil while the price isn't known.
 function T:Training()
 	local due = Train.Waiting()
 	return due and due.spells or nil
 end
 
--- Copper to keep for the class trainer, for whoever else spends (a weapon master): the spells due now,
--- and once the level is half gone those of the next level, at the prices the trainer showed.
-Train.SOON = 0.5   -- share of a level gained before its next spells are saved for
+-- Copper other errands shouldn't spend: the price of the spells due now, plus the next level's once the player is
+-- SOON of the way there.
+Train.SOON = 0.5   -- share of the level's XP
 function Train.Reserve()
 	local due = Train.Waiting()
 	local keep = due and due.cost or 0
@@ -330,7 +321,7 @@ function Train.Reserve()
 	return keep
 end
 
--- The levels a "1,4,6" list names, as a set (kept: the lists are few and read often).
+-- "1,4,6" as a set. Cached: there are few lists and they're read often.
 local sets = {}
 local function Levels(text)
 	text = text or ""
@@ -343,10 +334,8 @@ local function Levels(text)
 	return set
 end
 
--- Whether a class trainer teaches the spells learned at `level`. What its window showed (T.db.taught) comes
--- first: a whole list is its word; a part adds the levels it showed, and `cap` is the level it showed nothing
--- above when every spell not yet learned was listed (none above can have been learned yet). Then the data's
--- (D.Teaches); a trainer nothing is known of teaches every level.
+-- Whether a class trainer teaches the spells learned at `level`: by what its window showed (Note), then by the
+-- data. A trainer with neither is assumed to teach every level.
 function Train.Teaches(id, level)
 	local seen = T.db.taught[id]
 	if seen then
@@ -358,8 +347,11 @@ function Train.Teaches(id, level)
 	return not set or set[level] == true
 end
 
--- Notes what a class trainer's window showed (shown: a set of levels): its whole list when every filter is
--- on; with the spells not yet learned all listed (open), the level it teaches nothing above.
+-- Saves which levels a trainer teaches.
+--   shown   set of the levels in its window
+--   whole   every filter was on, so the list is complete
+--   open    every spell not yet learned was listed, so it teaches nothing above the highest one (saved as `cap`)
+--   level   the player's level
 local function Note(id, shown, whole, open, level)
 	local seen = T.db.taught[id] or {}
 	if not whole then
@@ -380,9 +372,8 @@ local function Note(id, shown, whole, open, level)
 	T.db.taught[id] = seen
 end
 
--- A map's town: whether the map is a city's, and the flight point that stands in it (false for none).
--- A city's map is told by its width: no table says which maps are cities (they are zones like any
--- other to the game), the widest city's is 1,740 yards across and the narrowest zone's 2,300.
+-- { city, point }: whether the map is a city, and its flight point (false for none). No client table says which maps
+-- are cities, so it goes by width. The widest city is 1,740 yards across, the narrowest zone 2,300.
 local towns = {}
 local function Town(map)
 	local town = towns[map]
@@ -401,27 +392,24 @@ local function Town(map)
 	return town
 end
 
--- Seconds to a trainer standing at a place, or nil where the straight line there says nothing.
---   On the map the player is on it is walked to. In a city it is walked to from its gates, else reached
---   by the city's flight point (walked or flown to, whichever is quicker: R.Travel) and the walk from
---   there. On another zone's map it is reckoned only where the ground between is known (W.Walked):
---   across a zone's border the straight line crosses whatever divides the two (Valley of Trials is
---   1,600 yards from the Crossroads, and a mountain range away).
---   (A walk reckoned by its yards is as the character goes it, as R.Travel's are: Shy.Way.Paced.)
--- A trainer off this map is a journey to work out, and a class has dozens of trainers. So each one's
--- seconds are kept until you move MOVED yards, change maps, learn a flight or ride at another pace. A fight
--- and its loot build the route again where you stand, and that asks no journey. Only a settled answer is kept.
-local MOVED = 150            -- yards you move before a trainer's journey is worked out again
+-- Reach: seconds to a trainer, or nil when it can't be told.
+--   On the player's map: the straight line on foot.
+--   In another city: to the city's flight point (R.Travel), then on foot. Near the gates, just on foot.
+--   In another zone: only if the ground between is known (W.Walked). There can be mountains in the straight line.
+-- Shy.Way.Paced turns seconds at WALK into the character's pace, as R.Travel already does.
+-- Journeys are slow to work out and a class has dozens of trainers, so they're cached until the player moves MOVED
+-- yards or Stamp changes. Only settled answers are kept.
+local MOVED = 150            -- yards
 local reached, reachedCount = {}, 0   -- "map:x:y" -> { stamp, north, west, seconds (false: none) }
 
--- What the kept journeys hold for: the map you're on, the flights you know, your pace.
+-- Changes with the map, the flights known and the pace.
 local function Stamp()
 	local count = 0
 	for _ in pairs(Shy.Way.Flights()) do count = count + 1 end
 	return ("%s:%d:%s"):format(tostring(W.map), count, tostring((Shy.Way.Pace())))
 end
 
--- The journey's seconds, or nil where the straight line says nothing; and whether asking again gives the same.
+-- The seconds (or nil), and whether that answer is final. It isn't while paths are still being worked out.
 local function Journey(map, x, y, town)
 	local _, north, west = W.ToWorld(map, x, y)
 	if not town or not town.city then
@@ -468,15 +456,15 @@ if Shy.Memory then
 	end, function() return reachedCount end)
 end
 
--- The trainer of the player's class soonest reached (Reach): { npc, map, x, y, yards, seconds, spells }. Where
--- none can be reckoned (no trainer on this map and none in a city on this continent), the nearest in a
--- straight line, without `seconds`. title: another kind of trainer's ("Pet Trainer", Pets.lua); ids: the
--- NPCs to choose among instead (Pets.lua's demon trainers, who are no trainers in the town's lists).
--- due: the spells due (Train.Waiting): only a trainer that teaches some of them (Train.Teaches), and one that
--- teaches them all before any that doesn't; `spells` is then the ones it teaches.
+-- The trainer reached soonest: { npc, map, x, y, yards, seconds, spells }. If no time is known for any, the nearest
+-- in a straight line, without `seconds`. nil for none.
+--   title   the NPC title to look for (nil: the player's class trainer)
+--   ids     look among these NPCs instead
+--   due     Train.Waiting's spells. Only trainers that teach some of them count, and those that teach all come
+--           first. `spells` is the ones it teaches.
 function Train.Nearest(title, ids, due)
 	title = title or Title()
-	local best, nearest = {}, {}     -- by whether it teaches every spell due
+	local best, nearest = {}, {}     -- keyed by whether it teaches every spell due
 	local stamp = Stamp()
 	for _, id in ipairs(ids or (title and D.Town(nil, title)) or {}) do
 		local npc = D.Npc(id)
@@ -504,7 +492,7 @@ local function Coins(copper)
 	return UI.Money(copper, false, 11)
 end
 
--- The trainer as a route errand (R.AddErrand), or nil.
+-- The errand (R.AddErrand), or nil.
 local function Find(lead)
 	local weighs = ns.Weighed("train")
 	if not T.db.train.on then return nil end
@@ -513,13 +501,13 @@ local function Find(lead)
 	if not waiting or (Mine().skip or 0) >= level then return nil end
 	local at = Train.Nearest(nil, nil, waiting.spells)
 	if not at then return nil end
-	-- What this trainer teaches of the spells due, and what that costs (nil: a price not known).
+	-- Only what this trainer teaches. cost is nil if any price is unknown.
 	local due = { count = #at.spells, cost = 0, names = {}, spells = at.spells }
 	for i, spell in ipairs(at.spells) do
 		due.names[i] = (spell.rank and spell.rank ~= "") and ("%s (%s)"):format(spell.name, spell.rank) or spell.name
 		if due.cost then due.cost = spell.cost and due.cost + spell.cost or nil end
 	end
-	-- (The gold the row waits on: short of it, the row is grey and says so, Route.lua.)
+	-- Refreshes this errand when the player's money crosses the price. Route.lua greys the row below it.
 	if due.cost and due.cost > 0 then weighs[1] = due.cost end
 	local busy = InCombatLockdown() or UnitOnTaxi("player") or UnitIsDeadOrGhost("player")
 	local passing = not busy and R.Passing("train", at.map, at.x, at.y, lead, nil, WORTH, true)
@@ -534,7 +522,6 @@ local function Find(lead)
 		mark = "train",
 		first = passing or nil,
 		cost = due.cost,
-		-- Hover content (CardHover.lua): each spell with icon and price, then the total.
 		hover = function()
 			local rows = {}
 			for i = 1, math.min(MOST_SHOWN, #due.spells) do
@@ -568,35 +555,38 @@ local function Find(lead)
 	}
 end
 
--- Whether the open trainer window is a class trainer's for the player's class, and that trainer's NPC ID.
--- Weapon masters and riding trainers use the same window type.
+-- Whether the open trainer window is the player's class trainer, and the NPC's ID. Weapon masters and riding trainers
+-- have the same trainer type, so it goes by the NPC's title.
 local function AtMine()
 	if C_Trainer.GetTrainerType() ~= Enum.TrainerType.General or IsTradeskillTrainer() then return false end
 	local guid = UnitGUID("npc")
 	local id = guid and not issecretvalue(guid) and tonumber((select(6, strsplit("-", guid))))
 	local npc = id and D.Npc(id)
-	-- An NPC missing from the data is assumed to be one.
+	-- An NPC the data doesn't have is assumed to be the class trainer.
 	return not (npc and npc.title) or npc.title == Title(), id
 end
 
--- Reads a class trainer's list: prices, what this character can buy, and what is listed but locked.
+-- Saves the class trainer's prices, and what this character can and can't buy.
 local function Read()
 	local ours, id = AtMine()
 	if not ours then return end
 	local known, mine, level = Prices(), Mine(), UnitLevel("player")
 	mine.open, mine.blocked, mine.visited = {}, {}, level
-	-- With the "unavailable" filter on, the list is complete.
-	known.whole = known.whole or GetTrainerServiceTypeFilter("unavailable") == true
-	-- With "available" too it has every spell not yet learned; with "used" as well, all this trainer teaches.
+	-- The window's filters decide what it lists: "available" can be learned now, "unavailable" can't yet, "used" is
+	-- already known.
 	local open = GetTrainerServiceTypeFilter("available") == true and GetTrainerServiceTypeFilter("unavailable") == true
-	local shown = {}
+	local whole = open and GetTrainerServiceTypeFilter("used") == true
+	local shown, top = {}, 0
 	for index = 1, GetNumTrainerServices() do
 		local name, kind, _, needs, rank = GetTrainerServiceInfo(index)
 		if name and (kind == "available" or kind == "unavailable" or kind == "used") then
-			if needs and needs > 0 then shown[needs] = true end
+			if needs and needs > 0 then
+				shown[needs] = true
+				top = math.max(top, needs)
+			end
 			local key = Key(name, rank)
 			local cost = GetTrainerServiceCost(index) or 0
-			-- A learned spell may report no price: keep the saved one.
+			-- A learned spell may report no price, so keep the saved one.
 			if kind ~= "used" or not known.spells[key] then
 				known.spells[key] = { needs or 0, cost }
 				tidyDirty = true
@@ -608,12 +598,17 @@ local function Read()
 			end
 		end
 	end
-	if id then Note(id, shown, open and GetTrainerServiceTypeFilter("used") == true, open, level) end
+	-- With "used" off, only spells this character knows are hidden. The list is still full for this character, but not
+	-- for others of the class.
+	if open then mine.upTo = math.max(mine.upTo or 0, top) end
+	if whole then known.upTo = math.max(known.upTo or 0, top) end
+	if id then Note(id, shown, whole, open, level) end
 end
 
 local shown = false          -- a trainer's window is open
+-- PLAYER_LEVEL_CHANGED, because UnitLevel is still the old level during PLAYER_LEVEL_UP.
 local events = CreateFrame("Frame")
-for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "QUEST_TURNED_IN",
+for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_CHANGED", "QUEST_TURNED_IN",
 	"TRAINER_SHOW", "TRAINER_UPDATE", "TRAINER_SERVICE_INFO_NAME_UPDATE", "TRAINER_CLOSED" }) do
 	events:RegisterEvent(event)
 end
@@ -623,7 +618,7 @@ events:SetScript("OnEvent", function(_, event, id)
 	if event == "TRAINER_CLOSED" then
 		shown = false
 	elseif event == "TRAINER_SERVICE_INFO_NAME_UPDATE" then
-		-- (a rank that showed late: the list is read again, while the window is still there to read)
+		-- A rank loaded late. It can also arrive after the window closed, when there is nothing to read.
 		if not shown then return end
 		Read()
 	elseif event == "TRAINER_SHOW" or event == "TRAINER_UPDATE" then
@@ -636,10 +631,8 @@ events:SetScript("OnEvent", function(_, event, id)
 		Mine().blocked = {}
 	end
 	stale, workGen = true, workGen + 1
-	-- (The trainer's row is an errand: the errands are fitted again, not the route.)
 	ns.RefreshErrands()
 end)
--- A spell learned, or a new one to come: the spells due are counted again.
 Shy:On("SHY_SPELLS", function()
 	stale, workGen = true, workGen + 1
 	if ns.char then ns.RefreshErrands() end
@@ -647,10 +640,8 @@ end)
 
 ns.CardSwitch("town", function(root)
 	root:CreateCheckbox("Class trainer", function() return T.db.train.on end, function()
-		T.db.train.on = not T.db.train.on
-		ns.Apply()
+		Shy.Settings.Change("Quest", "train.on", not T.db.train.on)
 	end):SetDetail("when spells are ready")
 end)
 
--- Guarded: the loaded Route.lua may predate R.AddErrand until the client restarts.
-if R and R.AddErrand then R.AddErrand("train", Find, "Class trainer", { bags = false }) end
+R.AddErrand("train", Find, "Class trainer", { bags = false })

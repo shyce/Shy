@@ -1,5 +1,16 @@
--- Every size and offset on a plate. Nameplate regions are restricted and can't be measured,
--- so layout uses these numbers alone. Slice and art sizes must match the files in Media.
+-- Sizes, offsets and colors for plates, in UI units.
+--
+-- The game doesn't let addons measure anything on a nameplate, so all positions are worked out from these numbers.
+-- Slice and texture sizes must match the files in Media.
+--
+-- Names used here and in Plate.lua:
+--   housing  the frame around the health bar
+--   keel     the tray under the housing, with combo points and the cast bar
+--   tag      an icon and count from another addon, like a quest mob's. On a full plate it's right of the bar
+--   seal     the round badge on the left end that shows the level of an elite, rare or boss
+--   plaque   the housing behind the name on a plate with no health bar, for some tags
+--
+-- The theme can change values while it's on (Theme.AddStyle's `over`), so read them from L each time.
 
 local ADDON, ns = ...
 
@@ -8,119 +19,155 @@ ns.Layout = L
 
 local MEDIA = ns.MEDIA
 
-L.EDGE, L.EDGE_SLICE = MEDIA .. "Edge", 4            -- the housing's edge (Forged's; another look wears its buttons')
-L.EDGE_MOST = 6      -- a look's edge's corners at most, on a housing HEALTH tall
-L.SHADE, L.SHADE_SLICE, L.SHADE_REACH = MEDIA .. "Shade", 12, 7   -- the shadow a plate throws, drawn this far past it
-L.GLYPHS = MEDIA .. "Glyphs"                          -- four across
+L.EDGE, L.EDGE_SLICE = MEDIA .. "Edge", 4            -- the housing's edge. Most themes use their button edge instead
+L.EDGE_MOST = 6      -- the largest slice for a theme's edge. More doesn't fit a housing this low
+L.SHADE, L.SHADE_SLICE, L.SHADE_REACH = MEDIA .. "Shade", 12, 7   -- the shadow, and how far it goes past the plate
+L.GLYPHS = MEDIA .. "Glyphs"                          -- four side by side, numbered in GLYPH
 L.GLYPH = { skull = 0, star = 1, shield = 2, wings = 3 }
 
-L.HOUSING = 14       -- our housing, with nothing but health in it
-L.HEALTH = L.HOUSING -- the housing now: ours, or round the game's bar at its own height (Plate's P.Measure)
-L.INSET = 2          -- the edge: from the housing's outline to what it holds
-L.WIDTH = 124        -- the housing's width while a kind's is left on "look" (Plate's P.Width)
-L.NAME_GAP = 3       -- from the housing's top to the foot of the name
--- A nameplate style may lay more here (Theme.AddStyle's `over`). None is set without one.
---   L.NAME_AT = { point, the plate's point, x, y }: where a full plate's name stands
---   L.NAME_IN = { left, right, threat, click = { x, y }, tapped }: a full plate's name stands in the bar, from `left` inside its
---     left end to `right` short of the health text, cut short there, with no level before it. Your threat's number
---     stands `threat` before the health text, and the name stops short of it. A click lands on the bar and `x` past
---     its ends and `y` over and under it. The name is white there, a player's too; `tapped` is its color on a mob
---     someone else has tapped
---   L.BESIDE = { mark, seal, gap }: the raid mark (that size), a rank's seal (at that scale) and a PvP flag's crest
---     stand in a row left of the bar, `gap` between two (Plate:Beside)
---   L.HEALTH_TEXT: the size of the number on the bar (else L.TEXT)
---   L.ART: art of its own round the bar (Plate's LayArt)
---   L.CAST_ROW: a cast row of its own under the health bar, in place of the keel's (Cast.lua): gap (under the health
---     bar), bar (its height), icon (its size, under the bar's left end), shield = { w, h } (in the icon's place on a
---     cast nobody can stop), text (the words' size), words (from the icon to the spell's name), aim = { gap, right }
---     (who it is aimed at: after the name, ending `right` inside the bar), ground = { art, inset }, fills = { cast,
---     channel, locked, stopped }, spark = { art, wide, over }, badge (the shield's art). An art is { atlas, dense }
---   L.AURA_ROW = { size, left }: the debuff row's icons are `size` across at the usual Buff/Debuff Scale, and with
---     `left` the row starts over the bar's left end, on the bar's top, while the name is in the bar (Auras.lua)
-L.NAME_SIZE = 11    -- a name's size while a kind's is left on "look" (Plate's P.NameSize)
-L.LEVEL = true       -- the level before a name while Level is left on "look" (Plate's P.Level)
-L.CAST_TIME = true   -- the seconds left of a cast while Cast time left is left on "look" (Cast.Time)
-L.GROW = false       -- your target's plate grows while that is left on "look" (Plate's P.Grows)
-L.SMALL = false      -- a minor mob's plate is small and bare until you target it, the same way (P.Small)
--- How much, where the game's own setting says nothing of use (Game.Selected, Game.Simple), and the seconds it takes.
+L.HOUSING = 14       -- the housing's height in our style
+L.HEALTH = L.HOUSING -- its height right now. P.Measure changes it to fit the game's bar
+L.INSET = 2          -- thickness of the housing's edge
+L.WIDTH = 124        -- used while a kind's width is "look"
+L.NAME_GAP = 3       -- from the housing to the name above it
+-- A theme can also set these. They're nil otherwise.
+--
+--   L.NAME_AT = { point, relativePoint, x, y, over }: where a full plate's name goes. `over` draws it over the border.
+--
+--   L.NAME_IN: puts the name on the bar, in white and without a level.
+--     left, right   space before the name, and between it and the health text
+--     threat        space between your threat number and the health text
+--     click         { x, y }, how far past the bar you can click
+--     tapped        the name's color on a mob someone else tapped
+--
+--   L.BESIDE: puts the raid mark, the seal and the PvP crest in a row left of the bar.
+--     mark, seal    the raid mark's size and the seal's scale
+--     gap           space between them
+--     from          how far left of the bar the row starts (optional)
+--     ranks, rank   atlases by rank ({ elite, boss, rareelite, rare }) and their size. Shown when there's no raid mark
+--                   (optional)
+--
+--   L.LEVEL_BOX: puts the level in a box right of the bar, instead of before the name or in the seal.
+--     x, y          from the bar's right end to the middle of the box
+--     size          text size
+--     out           how far the box goes past the bar
+--     calm          the color on units you can't attack
+--     art, rim      the box's art and its border on your target and focus, as in L.ART (optional). x, y and size
+--                   are then at the plate's scale
+--     skull         { atlas, size }, for a hidden level (optional)
+--     shade         { width, height, alpha } of a black background behind the level (optional)
+--
+--   L.HEALTH_TEXT: size of the health text, instead of L.TEXT.
+--
+--   L.ART: art around the bar. See Plate:LayArt. A piece is { atlas, slice, at, middle, dense, metal, real, past }:
+--     real          keeps the plate's scale. Without it, one unit of the art is a whole number of pixels
+--     past          `at` is measured from the bar's right end on both sides
+--
+--   L.AGGRO: art that shows while your threat is close to bad or bad. See Aggro.lua. One of the first two:
+--     flare, mask   atlases of the flames above the bar and their mask, with `scale` (units per unit of the art) and `up`
+--                   (from the bar's top)
+--     glow          a piece like those in L.ART, around the bar. It needs the style's border
+--     ink           { near, bad }: its color when threat is close, and when it's bad
+--     flash         the bar's color when it flashes as threat goes bad (optional)
+--
+--   L.CAST_ROW: a cast bar under the health bar, instead of the one in the keel. Art is { atlas, dense }. See Cast.lua.
+--     gap, bar      space above it, and its height
+--     icon          the icon's size
+--     shield        { w, h }, shown in place of the icon when a cast can't be interrupted. With `at` (offsets from the
+--                   bar's corners) it goes around the icon instead
+--     text, words   text size, and the space before the spell name
+--     aim           { gap, right }, the space around the name of the cast's target
+--     ground        { art, inset }
+--     fills         { cast, channel, locked, stopped }. The moving ones are { fill = atlas or file, tint }, because a
+--                   status bar can't use part of a file. `stopped` is art like the rest
+--     spark, badge  { art, wide, over }, and the shield's art
+--     light, glow   for a cast you can interrupt: the outline's color, or { atlas, dense, at } drawn around the bar
+--                   instead of it
+--     border        { atlas, slice, at, clear }, optional. `clear` is how much of the bar it covers on each side. It
+--                   puts the spell name on the bar and the target's name centered under it, and aim is then
+--                   { down, in }
+--     inset         { left, right }, the bar's ends compared to the health bar's (with a border)
+--     inside        the icon's offset from the bar's left end (with a border)
+--
+--   L.AURA_ROW: the debuff icons.
+--     size          the icon size
+--     left          starts the row at the bar's left end while the name is on the bar
+L.NAME_SIZE = 11    -- used while a kind's name size is "look"
+-- What "look" means for these settings.
+L.LEVEL = true
+L.CAST_TIME = true
+L.CAST_TIME_FROM = 104   -- the least plate width that shows them in the keel's cast row (Cast.lua)
+L.GROW = false
+L.SMALL = false
+-- Scales for your target's plate and for minor mobs, if the game's settings have no useful value. `glide` is how many
+-- seconds the change takes.
 L.SWELL = { target = 1.2, small = 0.6, glide = 0.12 }
--- A plate's states in its own colors (Theme.Lift) and art (UI.Shine): under the mouse part way, your target's or
--- focus's all the way while it is marked by "lift".
+-- How much brighter a plate gets under the mouse, and as your target or focus.
 L.STATE = { hover = { lift = 0.55, shine = 0.25 }, active = { lift = 1, shine = 0.45 } }
-L.TEXT = 9          -- the number on the bar, and what the cast row and a tag say
+L.TEXT = 9          -- text on the health bar, the cast bar and a tag
 L.TEXT_INSET = 3
-L.RANK = 11          -- the glyph after the name: elite, rare, a boss
-L.CELL_GAP = 2       -- a tag's compartment: the housing reaches on past the bar by the tag's width and this (its edge)
-L.MARK = 20          -- the raid mark, right of everything
+L.RANK = 11          -- the icon after an elite's, rare's or boss's name
+L.CELL_GAP = 2       -- the edge on the far side of a tag
+L.MARK = 20          -- the raid mark
 L.MARK_GAP = 3
-L.AURA_W, L.AURA_H = 24, 24      -- square, matching ShyBuffs on your frames
-L.AURA_FACE = 2      -- an aura's edge (EDGE) ends this far in: its time and count stand inside
-L.AURA_TIME = 11     -- the time's size at most, matching ShyBuffs; smaller where the widest wouldn't fit inside
+L.AURA_W, L.AURA_H = 24, 24
+L.AURA_TIME = 11     -- the largest size for an icon's timer. It shrinks to fit
 L.AURA_GAP = 2
-L.AURA_RISE = 4      -- from the top of the name to the foot of that row (the game's Debuff Padding adds to it: Game.Rise)
-L.AURA_SCALE = { min = 0.7, max = 1.4, step = 0.05 }   -- the icons' size: the game's Buff/Debuff Scale, as its slider goes
-L.CONTROL = 1.3      -- crowd control is this much larger
-L.TITLE = 9          -- what an NPC does, under its name
+L.AURA_RISE = 4      -- from the name to the debuffs above it, before the game's Debuff Padding (Game.Rise)
+L.AURA_SCALE = { min = 0.7, max = 1.4, step = 0.05 }   -- the range of the game's Buff/Debuff Scale slider
+L.CONTROL = 1.3      -- crowd control icons are this much larger
+L.TITLE = 9          -- text size of the line under a name
 L.TITLE_GAP = 1
--- A player's pet, totem or guardian as a name: this much smaller than a player's, never under `least` (where the
--- game draws their nameplates smaller itself, no smaller again: Units.Simplified).
+-- A pet's, totem's or guardian's name is `step` smaller than a player's, but never under `least`.
 L.PET = { step = 1, least = 9 }
--- Your own pet's plate, off its nameplate: in the layer the damage numbers are in (LOW), but well over them (they
--- stand at most a few tens of levels over their frame), so no enemy's number covers it. Windows are higher still.
+-- Your pet's plate is drawn over the others. Damage numbers also use LOW, a few tens of levels up, so 100 clears them
+-- and stays under your windows.
 L.PET_OVER = { strata = "LOW", level = 100 }
--- Behind a wall. The game fades a nameplate it can't see to `mult` of its alpha. While the plates are on, its other
--- fades are held at none, so a nameplate under `cut` is behind something. It must read so `reads` times in a row,
--- one each `tick` seconds (`rest` while you stand still). Ours then keeps `alpha` of its own. A hidden plate shows again
--- only after `reveal` reads in sight (the game's test flickers at a wall's edge). Hidden or shown, it fades over `glide`
--- seconds.
+-- Plates behind walls. The game fades a nameplate it can't see, and that's the only way to tell. So we turn its other
+-- fades off (`cvars`), and a nameplate with less opacity than `cut` is behind something.
+--   tick, rest     seconds between checks, while you move and while you stand still
+--   reads, reveal  how many checks in a row must agree to hide a plate, and to show it again. Showing takes more, as
+--                  the game's answer flickers at the edge of a wall
+--   alpha, glide   opacity of a faded plate, and how many seconds a fade takes
 L.WALL = { tick = 0.1, rest = 0.3, reads = 2, reveal = 4, cut = 0.7, alpha = 0.45, glide = 0.25,
 	cvars = { nameplateOccludedAlphaMult = "0.4", nameplateMinAlpha = "1", nameplateMaxAlpha = "1",
 		nameplateSelectedAlpha = "1", nameplateNotSelectedAlpha = "1" } }
-L.EXECUTE = 0.2      -- health share of the execute line, until your finisher says its own
--- In range of your finisher: a glow behind the housing, this far past its ends and over and under it.
+L.EXECUTE = 0.2      -- where the finisher line goes until your class's value is known
+-- The glow when your finisher works: how far it goes past the sides and past the top and bottom.
 L.FINISH = { reach = 16, rise = 11, alpha = 0.7 }
--- Threat about to change hands (a margin under `under`, not yet lost): the bar's light breathes, `period` seconds a breath.
+-- The pulse when a mob is about to change target: below this threat margin, and how many seconds one pulse takes.
 L.WARN = { under = 0.34, light = 0.3, period = 1.1 }
-L.THREAT_TEXT = 15   -- your threat's number: this far in from the bar's left end, past the seal
--- Sample plates (Test.lua): cells across, a cell's size, how far over the screen's middle the stage stands.
--- `foot`: a plate's foot over its cell's, room for its cast row.
-L.TEST = { across = 4, w = 176, h = 84, up = 150, foot = 26 }
+L.THREAT_TEXT = 15   -- from the bar's left end to your threat number, past the seal
+-- Sample plates (Test.lua): columns, the least size of a cell, how far above the middle of the screen they are, the
+-- space under each plate for its cast bar, and the least space between two plates.
+L.TEST = { across = 5, w = 176, h = 84, up = 150, foot = 30, gap = 14 }
 
--- Target mark: corner brackets (top-left art, mirrored) or a line (end, mirrored end, middle).
+-- Marks for your target. The art is for the left side, the right side is mirrored.
 L.CORNER = { top = MEDIA .. "CornerTop", bottom = MEDIA .. "CornerBottom", size = 8, t = 2.5, gap = 1 }
 L.LINE = { ending = MEDIA .. "LineEnd", mid = MEDIA .. "LineMid", w = 4, h = 3, inset = 2 }
 
--- Tag: another addon's icon and count, in a compartment of the housing at its right end (the housing runs on past the
--- bar to hold it, a seam between them).
--- One gap through it, TAG_GAP: the seam, a gap, the icon, a gap, the count, a gap, the housing's edge (CELL_GAP).
-L.TAG = 15           -- icon alone: TAG_GAP, the icon (TAG - 2 * TAG_GAP), TAG_GAP
+-- Tag, from left to right: gap, icon, gap, count, gap.
+L.TAG = 15           -- width with only an icon, both gaps included
 L.TAG_GAP = 2
-L.TAG_DIGIT = 6      -- a digit's width at the count's size: read off the plate's own font by Plate:Arrange (text on a
-                     -- plate can't be measured), this until it is; a count is as wide as its digits
-L.COUNT_LIFT = 0.5   -- the count's rise: a digit's ink sits a little under its line's middle
-L.TAG_LINE = 9       -- the count's line height, read off the plate's font with the digits (Plate's P.MeasureDigit)
-L.SEAT = 14          -- the same mark beside a name-only plate
-L.CREST, L.CREST_GAP = 15, 2   -- a PvP flag's crest before a player's name (its height), and the gap to the name
--- A rank's seal on a full plate (an elite, a rare, a rare elite, a boss): a ring SEAL across, its middle SEAL_AT from the
--- housing's left end (over the end, a little into the bar), holding the level; the rank's dragon curled round it
--- (Shy.UI.RankDragon). The name then has no level before it and no glyph after it: the seal says both.
--- Its rim wears the edge's color; its face, a dome of enamel under the rim, a deep shade of the level's color
--- (Theme.Deep at SEAL_DEEP), and the level stands on it in white.
+L.TAG_DIGIT = 6      -- width of a digit. P.MeasureDigit replaces it with the font's real one
+L.SEAT = 14          -- the tag's icon next to a name with no health bar
+L.CREST, L.CREST_GAP = 15, 2   -- the PvP crest before a player's name
+-- The seal's size, how far its middle is from the housing's left end, and its text size.
 L.SEAL, L.SEAL_AT, L.SEAL_TEXT = 20, -6, 9
+-- How much the seal's color is darkened (Theme.Deep), so white digits stay readable. SEAL_CLASS_DEEP is for enemy
+-- players.
 L.SEAL_RIM, L.SEAL_FACE, L.SEAL_DEEP = MEDIA .. "Seal", MEDIA .. "SealFace", 90
--- An enemy player's seal: its face a lighter shade of their class color (its hue still seen), white digits still read.
 L.SEAL_CLASS_DEEP = 70
 L.SEAT_GAP = 3
 
--- A measure in units as a whole number of pixels, where `per` (pixels a unit on the plate) is known.
+-- Rounds units to whole screen pixels. `per` is pixels per unit, or nil if it isn't known yet (no rounding).
 L.Px = Shy.UI.Px
 
--- The compartment's measures, each whole pixels: its gap, its picture, the count's room (as many of the widest digit
--- as it has) and the width of them all, the housing's edge past it left out. The picture stands inside the housing's
--- inner face with a pixel clear over and under it, however the plate's height rounds to the pixel.
+-- The sizes inside a tag: gap, icon, count, and the total width without the housing's edge.
 function L.TagParts(count, per)
 	local gap, art = L.Px(L.TAG_GAP, per), L.Px(L.TAG - 2 * L.TAG_GAP, per)
 	if per then
+		-- Keeps a pixel free above and below the icon.
 		local inside = math.floor(L.HEALTH * per) - 2 * Shy.UI.Pixels(L.INSET, per) - 2
 		art = math.min(art, math.max(1, inside) / per)
 	end
@@ -134,90 +181,88 @@ function L.TagWidth(count, per)
 	return width
 end
 
--- Plaque: behind the name of a name-only plate whose tag is a lead, a housing of the look worn. Strip height =
--- name size + rise; ring = strip + round; gap ring to name; reach name to the strip's end;
--- face / art = icon size in the ring with / without a back texture; shadow = ring shadow overhang; usual = the plaque's
--- length for a name whose own can't be read (a secret one), for laying a look's face on it.
+-- Plaque
+--   rise, round    the plaque is this much taller than the name, and its ring this much taller than the plaque
+--   gap, reach     from the ring to the name, and from the name to the plaque's end
+--   face, art      icon size in the ring, with and without a background
+--   shadow         how far the ring's shadow goes past it
+--   usual          the plaque's length if the name is secret and can't be measured
 L.PLAQUE = { ring = MEDIA .. "Ring", shade = MEDIA .. "RingShade",
 	rise = 7, round = 7, gap = 2, reach = 9, art = 15, face = 18, shadow = 6, usual = 110 }
 
--- Keel: the tray under the housing for combo points and the cast row. Top slice margin is small so it can be one row tall.
-L.KEEL = { art = MEDIA .. "Stem", slice = 9, top = 2, width = 113, foot = 1 }
+-- `top` is the top slice margin. It's small so the keel can be a single row tall. `side`: how much narrower than the
+-- plate it is, on each side.
+L.KEEL = { art = MEDIA .. "Stem", slice = 9, top = 2, side = 5.5, foot = 1 }
 
--- Combo points: five pips in the keel's top row.
-L.COMBO = { pip = MEDIA .. "Pip", well = MEDIA .. "PipWell", light = MEDIA .. "PipGlow",
+-- Combo points, in the top row of the keel. `w` is a point's width at most, `edge` the least space left and right of
+-- the row.
+L.COMBO = { edge = 5, pip = MEDIA .. "Pip", well = MEDIA .. "PipWell", light = MEDIA .. "PipGlow",
 	count = 5, row = 10, w = 19, h = 7, gap = 2, top = 1.5, glow = 5 }
 
--- Cast row: the keel's bottom row; icon, then bar, each inset 2 top and bottom.
-L.CAST = 13
-L.CAST_ICON = 9
+L.CAST = 13          -- height of the cast bar's row in the keel
+-- The tag under the keel that names the cast's target.
+--   tall, pad         its height without the metal, and the space left and right of the name
+--   drop              from the row's bottom to its top
+--   ground            how bright the theme's stone is behind a name
+--   gold, metal, you  the colors of the one for you: stone, metal and text
+--   cut               the part of the stone's picture it uses, 0 to 1
+--   pale              how far a name's class color goes to white
+L.AIM = { tall = 9, pad = 4, drop = 2, ground = 0.42, gold = { 1, 0.66, 0.14 }, metal = { 1, 0.84, 0.46 }, you = { 1, 0.96, 0.84 },
+	cut = { 0.30, 0.62 }, pale = 0.35 }
 
--- Housing bottom above the nameplate's bottom; the space below is for the keel.
+-- How far the housing is above the bottom of the nameplate. The keel goes in between.
 L.LIFT = 20
-L.NAME_LIFT = 14     -- a name-only plate sits lower: no housing under it
+L.NAME_LIFT = 14     -- the same for a plate with only a name
 
--- The room a plate keeps among other nameplates when the game stacks them (Plate:Berth): past its ends (side),
--- over the name or the row of debuffs and under the cast row (air), under a housing with no cast row (foot).
--- `wide` is how much wider than the plate that room is: the game lets stacked plates overlap sideways by a
--- share of their width, so the room is that much wider and plates meet at their true ends (Driver.lua reads it).
+-- The space a plate takes up when the game stacks nameplates (Plate:Berth).
+--   side, air, foot  space past the sides, above and below, and below when there's no cast bar
+--   wide             the game lets stacked nameplates overlap sideways by part of their width. We report plates this
+--                    many times wider, so they never really overlap. Driver.lua works it out from the game's setting
+--   widest           the most `wide` can be
 L.BERTH = { side = 4, air = 2, foot = 3, wide = 1, widest = 2 }
 
--- Fixed meaning colors; they don't follow the accent.
+-- These don't change with the accent color.
 L.COLORS = {
-	-- How a unit stands to you, the family's (Theme.REACTION).
 	hostile  = Shy.Theme.REACTION.hostile,
 	neutral  = Shy.Theme.REACTION.neutral,
 	friendly = Shy.Theme.REACTION.friendly,
 	tapped   = Shy.Theme.REACTION.tapped,   -- tagged by someone else
-	-- Threat, in a group: a tank's bar runs from held down to lost as the lead over the next player shrinks;
-	-- a damage dealer's or healer's the other way, from held while far from pulling to lost once it is on them.
-	-- The family's own threat colors (Theme.THREAT), so the threat meter reads the same.
+	-- Threat. `held` is good for your role and `lost` is bad: a tank holds the mob, everyone else doesn't have it.
+	-- `tanked` is `held` for a tank. A style can make `held` the color of any enemy, but a tank has to see which mobs
+	-- they hold, so styles leave `tanked` alone. `theirs` is a mob on another tank.
 	held     = Shy.Theme.THREAT.held,
+	tanked   = Shy.Theme.THREAT.held,
 	slipping = Shy.Theme.THREAT.slipping,
 	lost     = Shy.Theme.THREAT.lost,
 	theirs   = Shy.Theme.THREAT.theirs,
-	guild    = { 0.40, 0.88, 0.44 },   -- a player's guild, under their name: green, as guilds are in the game
-	pet      = { 0.64, 0.82, 0.66 },   -- a friend's pet, as a name: the friend's green, softer than whoever it belongs to
-	kin      = { 0.58, 0.63, 0.60 },   -- whose it is, under that name: quieter than the name it stands under
-	silver   = Shy.Theme.CLASSIFICATION.rare,    -- round a rare
-	gold     = Shy.Theme.CLASSIFICATION.elite,   -- round an elite or a boss
+	guild    = { 0.40, 0.88, 0.44 },
+	pet      = { 0.64, 0.82, 0.66 },   -- a friendly pet's name
+	kin      = { 0.58, 0.63, 0.60 },   -- the owner line under it
+	silver   = Shy.Theme.CLASSIFICATION.rare,    -- the edge of a rare
+	gold     = Shy.Theme.CLASSIFICATION.elite,   -- the edge of an elite or boss
 	name     = { 1.00, 1.00, 1.00 },
-	unknown  = { 1.00, 0.30, 0.25 },   -- a level the game won't tell
+	unknown  = { 1.00, 0.30, 0.25 },   -- a hidden level
 }
 
--- The bar's length (or its height) in a housing `span` long: less the edge each side, whole pixels at `per` as the bar
--- is set in (Plate:Arrange). As written without one.
+-- The size inside the housing's edge, for a housing `span` wide or tall.
 function L.Fill(span, per)
 	return span - 2 * L.Px(L.INSET, per)
 end
 
--- The threat color at a margin from 0 (lost) through 0.5 (slipping) to 1 (held), by the colors a plate wears now.
-function L.ThreatColor(margin)
+-- `margin` runs from 0 (lost) through 0.5 (slipping) to 1 (held). tank: you're the tank.
+function L.ThreatColor(margin, tank)
 	local c = L.COLORS
 	local lo, hi, t
 	if margin < 0.5 then
 		lo, hi, t = c.lost, c.slipping, margin * 2
 	else
-		lo, hi, t = c.slipping, c.held, (margin - 0.5) * 2
+		lo, hi, t = c.slipping, tank and c.tanked or c.held, (margin - 0.5) * 2
 	end
 	if t < 0 then t = 0 elseif t > 1 then t = 1 end
 	return lo[1] + (hi[1] - lo[1]) * t, lo[2] + (hi[2] - lo[2]) * t, lo[3] + (hi[3] - lo[3]) * t
 end
 
--- What your damage over time still has to deal (ShyDots), on the health bar: one segment a spell in its
--- school's color (up to DOOM_SEGS; the rest join the last), at DOOM_ALPHA over the fill, a DOOM_SEAM wide
--- dark line at each one's far end; and the check at the bar's start: its size (the bar's inner height, so
--- it sits on whole units), and the length of the bar it rides, shown only over its last DOOM units (the
--- check comes into view only when the damage reaches the health).
-L.DOOM_MOST = 12     -- the check is drawn for this and under
--- The window's size for a housing `tall` (the bar's inner height, at most DOOM_MOST): L.DOOM, set by P.Measure.
-function L.DoomFor(tall) return math.min(tall - 2 * L.INSET, L.DOOM_MOST) end
-L.DOOM = L.DoomFor(L.HEALTH)
-L.DOOM_REACH = 2000
-L.DOOM_SEGS = 4
-L.DOOM_ALPHA = 0.7
-L.DOOM_SEAM = 1
-
+-- Texture coordinates for a glyph in GLYPHS.
 function L.GlyphCoords(name)
 	local cell = L.GLYPH[name]
 	return cell / 4, (cell + 1) / 4, 0, 1

@@ -523,8 +523,8 @@ local function Anchor(dot, index, now)
 	return number
 end
 
--- A tick on the cast's own schedule, which stays fixed. Another's blow or your swing just before the tick can't
--- pull the rhythm or the end with it.
+-- A tick on the cast's schedule, which stays fixed. Another player's hit or your swing just before the tick can't
+-- shift the interval or the end time.
 local function Beat(dot, index)
 	dot.ticked = dot.ticked + 1
 	dot.missed = 0
@@ -575,9 +575,9 @@ local function Hit(unit, action, flag, amount, school)
 				local reference = (dot.seen > 1 and (dot.sum - dot.lastAmount / dot.lastRamp) / (dot.seen - 1) or dot.table) * dot.lastRamp
 				if math.abs(amount - reference) < math.abs(dot.lastAmount - reference) then
 					dot.sum = dot.sum + (amount - dot.lastAmount) / dot.lastRamp
+					Note("%s: %.0f was another blow, %.0f the tick", name, dot.lastAmount, amount)
 					dot.lastAmount = amount
 					Learn(dot)
-					Note("%s: %.0f was another blow, %.0f the tick", name, dot.lastAmount, amount)
 					Tell(guid)
 					return
 				end

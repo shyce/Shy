@@ -1,22 +1,17 @@
--- The game's own look in your color (UI.NativeMetal): the stance and pet bars' buttons, the menu's and the bag bar's
--- frames, the XP bar's frame, the minimap's ring and the frames of the game menu, its pop-ups and Edit Mode greyed and
--- lit in it, as the look does its window frames; the grounds under them (a button's slot, the menu's) lit halfway.
--- Only what the skin isn't dressing already: the stance and pet buttons while the bars part is off, the ring while the
--- minimap isn't. Another look: all of
--- it as the game has it. The action bars are ShyBars', or the game's as it ships.
--- A look that draws no frame round the menu and the bags (its `barFrames` false) has the game's two put away. One with
--- a bar frame of its own puts that round both where the main bar wears it (its `ownBarFrames`).
--- A part of the skin switched (the game restyled, the minimap) lets go of what this holds first and looks again after
--- (ns.Silver), so the two never take each other's colors for the game's.
+-- In a look that keeps the game's art, tints the metal parts of that art in the look's color (UI.NativeMetal): the
+-- stance, pet, XP and bag bars, the micro menu, the minimap's ring, the game menu, pop-ups and Edit Mode.
+--
+-- It also handles the frames around the micro menu and the bag bar. A look can hide them (`barFrames` false) or replace
+-- them (`ownBarFrames`).
+--
+-- Modules that paint the same art have to call ns.Silver(true) first and ns.Silver() after. Otherwise one saves the
+-- other's color as the game's.
 
 local ADDON, ns = ...
 local T = ns.T
 
--- The bars whose buttons turn silver, as the game names them.
 local BARS = { "StanceBar", "PetActionBar" }
 
--- The dialogs' frames: the game menu's, Edit Mode's and its dialogs' (the pieces of their dialog border), and each
--- pop-up's diamond border. Their red buttons stay red, as on every window the look wears.
 local EDGES = { "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner", "TopEdge", "BottomEdge",
 	"LeftEdge", "RightEdge" }
 local BORDERED = { "GameMenuFrame", "EditModeManagerFrame", "EditModeSystemSettingsDialog", "EditModeLayoutDialog",
@@ -26,44 +21,43 @@ local POPUPS = 4   -- StaticPopup1 to 4
 local kit
 local NONE = {}
 
--- The XP bars' holders, as the game names them.
-local TRACKS = { "MainStatusTrackingBarContainer", "SecondaryStatusTrackingBarContainer" }
+local TRACKS = { "MainStatusTrackingBarContainer", "SecondaryStatusTrackingBarContainer" }   -- XP and reputation
 
--- Tint all texture regions on a frame without allocating a temporary list.
-local function TintRegions(color, ...)
+-- Tints a texture that is part of a bar, so a gradient runs across the whole bar instead of the texture's parent.
+local function TintPart(bar, texture, color)
+	if not texture then return end
+	Shy.Theme.Along(texture, bar)
+	kit:Tint(texture, color)
+end
+local function TintRegions(bar, color, ...)
 	for i = 1, select("#", ...) do
 		local region = select(i, ...)
-		if region and region:IsObjectType("Texture") then kit:Tint(region, color) end
+		if region and region:IsObjectType("Texture") then TintPart(bar, region, color) end
 	end
 end
-local function TintAll(frame, color)
-	TintRegions(color, frame:GetRegions())
-end
 
--- The dividers a frame of the game's lays between its parts (pools it fills as it lays itself out).
+-- The lines between a bar's parts.
 local function Dividers(frame, color)
 	for _, key in ipairs({ "HorizontalDividersPool", "VerticalDividersPool" }) do
 		local pool = rawget(frame, key)
 		if pool and pool.EnumerateActive then
-			for divider in pool:EnumerateActive() do TintAll(divider, color) end
+			for divider in pool:EnumerateActive() do TintRegions(frame, color, divider:GetRegions()) end
 		end
 	end
 end
 
--- The stance and pet buttons' frames and slots, while the bars part doesn't dress them (it does in this look too: the
--- game's art in its metal, through the slot).
+-- `ground` is the darker color, for the backgrounds. The bars module paints the stance and pet buttons itself.
 local function Bars(color, ground)
 	local part = ns.Get("bars")
 	local buttons = not (part and part:IsOn())
 	for _, name in ipairs(buttons and BARS or NONE) do
 		local bar = _G[name]
 		for _, button in ipairs(bar and bar.actionButtons or NONE) do
-			kit:Tint(button:GetNormalTexture(), color)
-			kit:Tint(rawget(button, "SlotBackground"), ground)
-			kit:Tint(rawget(button, "SlotArt"), ground)
+			TintPart(bar, button:GetNormalTexture(), color)
+			TintPart(bar, rawget(button, "SlotBackground"), ground)
+			TintPart(bar, rawget(button, "SlotArt"), ground)
 		end
 	end
-	-- The menu and the bag bar beside them: their frames in the same metal, the menu's ground lit halfway.
 	local menu = rawget(_G, "MicroMenu")
 	if menu then
 		kit:Tint(rawget(menu, "BorderArt"), color)
@@ -77,11 +71,10 @@ local function Bars(color, ground)
 	local manager = rawget(_G, "MainMenuBarBagManager")
 	if manager then
 		for _, button in manager:EnumerateBagButtons() do
-			kit:Tint(button:GetNormalTexture(), color)
-			kit:Tint(button:GetPushedTexture(), color)
+			TintPart(bags, button:GetNormalTexture(), color)
+			TintPart(bags, button:GetPushedTexture(), color)
 		end
 	end
-	-- The XP bar's frame, and the track under its fill lit halfway.
 	for _, name in ipairs(TRACKS) do
 		local track = rawget(_G, name)
 		if track then
@@ -95,8 +88,7 @@ local function Bars(color, ground)
 	end
 end
 
--- The dialogs, each in a kit of its own: one that is shut wears the metal as it next shows (Shy.WhenSeen). Letting go
--- never waits.
+-- One kit per dialog, so a hidden one can wait until it shows (Shy.WhenSeen).
 local dialogs   -- frame -> its kit
 local function Metal()
 	if T.asleep then return nil end
@@ -151,11 +143,7 @@ local function WearDialogs()
 	end
 end
 
--- The metal the bars and the bag bar wear now, nil while they keep the game's (another look).
-local function BarsMetal() return Metal() end
-
--- A look with no frame round the game's menu or its bags (its `barFrames` false): theirs put away, and the bag bar's
--- dividers with it. Only the look: the buttons are the game's.
+-- Whether the look hides the game's frames around the micro menu and the bags.
 local function Frameless()
 	return not T.asleep and Shy.UI.LookSays("barFrames") == false
 end
@@ -167,18 +155,20 @@ local function Unruled(frame)
 		end
 	end
 end
--- The look's own bar frame round both instead (its `ownBarFrames`), where the main bar wears it too: on the game's own
--- layouts, while they show their bar art. Where the game's stood, so it follows them as they grow or turn.
-local nines = {}   -- the menu's and the bags' frame, by the game's name for them: nine textures of ours
+-- Draws the look's frame around both, but only while the main bar has one too: in the game's layouts, with their
+-- bar art showing. It's anchored to the game's border, so it follows when a bar grows or turns.
+local nines = {}   -- frame name -> our nine textures
 local function Reframe(release)
-	local game = not release and Frameless() and Shy.UI.LookSays("ownBarFrames") and Shy.Slot.GameBar()
+	local game = not release and Frameless() and Shy.UI.LookSays("ownBarFrames") and Shy.Slot.GameBar(Shy.Theme.Look())
+	local Housings = Shy.Housings
 	local own = game and Shy.UI.GamePiece and Shy.UI.GamePiece(game.frame)
 	local hidden, where = Shy.Slot.GameWay()
 	local on = own and own.slice and where and not hidden
 	for _, name in ipairs({ "MicroMenu", "BagsBar" }) do
 		local frame = rawget(_G, name)
 		local border = frame and rawget(frame, "BorderArt")
-		if on and border then
+		-- SlabHolds: it already sits in the panel under the bars.
+		if on and border and not (Housings and Housings.SlabHolds and Housings.SlabHolds(name)) then
 			nines[name] = nines[name] or {}
 			Shy.Slot.BarNine(nines[name], frame, border, own, 0, 0, 0, 0, 1)
 		else
@@ -205,14 +195,12 @@ local function Dress()
 	if not color then return end
 	local UI = Shy.UI
 	local map = ns.Get("minimap")
-	if BarsMetal() then Bars(color, UI.NativeMetal(UI.NATIVE_GROUND_LIT)) end
+	Bars(color, UI.NativeMetal(UI.NATIVE_GROUND_LIT))
 	if not (map and map:IsOn()) and MinimapCompassTexture then kit:Tint(MinimapCompassTexture, color) end
-	-- (Those parts keep the game's art in this look: they never dress it here.)
 end
 
--- release: restore existing silver tints before a module paints over the same frames.
--- over: repaint in place without releasing first.
--- Skips allocating kits when neither silver nor any prior silver state is active.
+-- release: only restore the game's colors, before a module paints the same art.
+-- over: repaint without restoring first.
 function ns.Silver(release, over)
 	Reframe(release)
 	if release then
@@ -233,21 +221,21 @@ function ns.Silver(release, over)
 	WearDialogs()
 end
 
--- At login, and whenever the theme (its look, its metal) changes (ShySkin.lua dresses it then, after the parts). The
--- bag bar and the XP bars lay their dividers anew as they change (UpdateDividers), and a bag button its art as its bag
--- does (UpdateTextures, at every bag update): only what was laid again wears the metal again.
+-- The bag bar and XP bars make new dividers when they change (UpdateDividers), and a bag button resets its art on every
+-- bag update (UpdateTextures). These hooks tint just those again.
 local function Relaid(frame)
-	local color = kit and BarsMetal()
+	local color = kit and Metal()
 	if color then Dividers(frame, color) end
 	if kit and frame == rawget(_G, "BagsBar") and Frameless() then Unruled(frame) end
 end
 local function Retextured(button)
-	local color = kit and BarsMetal()
+	local color = kit and Metal()
 	if not color then return end
-	kit:Tint(button:GetNormalTexture(), color)
-	kit:Tint(button:GetPushedTexture(), color)
+	local bags = rawget(_G, "BagsBar")
+	TintPart(bags, button:GetNormalTexture(), color)
+	TintPart(bags, button:GetPushedTexture(), color)
 end
--- (The main bar's art comes and goes with the layout: the menu's and the bags' frame with it.)
+-- Everything that can show or hide the main bar's art.
 for _, name in ipairs({ "SHY_LAYOUTS", "SHY_CONSOLE", "SHY_HUD_THEIRS", "SHY_SLOT_STYLE" }) do
 	Shy:On(name, Shy.Clocked("ShySkin: the menu's and the bags' frame", function() Reframe() end))
 end

@@ -1,42 +1,32 @@
--- The extra ability over the cockpit, and an encounter's bar under the column at the top's middle.
+-- Places the extra ability button (some fights and quests give you one) and the encounter bar.
 --
---                  [ * ]            the extra ability: a slot on the cockpit's top line
+--                  [ * ]            the extra ability's slot
 --     [g][g][g][g]        [b][b]
 --     +---------- cockpit ---------+
 --
--- An extra ability is a button the game hands you for a fight or a quest. It comes up in a slot of its
--- own, centred over the cockpit where the cooldowns are watched, a little smaller than the game makes it
--- (Layout.Over plans the slot). The game hangs the button in a frame 256 wide with a picture round it
--- that would lie over the cockpit, so the picture is put away while the slot is seated; the button's own
--- look is ShySkin's, as every action button's is.
+-- The slot goes above the cockpit, the panel with your cooldowns. Layout.Over plans it. The game puts the button in a
+-- frame 256 wide with art that would cover the cockpit, so the art is hidden while the button is in the slot. Edit
+-- Mode outlines `seat`, our frame at the slot, instead of that wide one. ShyBars' leave button uses the same slot, or a
+-- spot above bar 2 when none of our layouts is in use (E.Exit).
 --
--- An encounter's bar (the bar a fight gives you to watch) was written to the same spot. It is as tall as
--- the fight makes it, and over the slot it reached the character, so in play it hangs under the column
--- down from the top's middle instead (Shy.Top.Foot), where what a fight shows is looked for; the Edit
--- Mode layout has it over the slot, for when nobody arranges the screen.
+-- The encounter bar's height changes from fight to fight. Above the slot it could cover your character, so it goes
+-- under the pieces at the top middle (Shy.Top.Foot).
 --
--- Both are Edit Mode frames, adopted into Shy.HUD and placed with the engine's own SetPointBase, so no
--- Edit Mode code runs from here. One moved in Edit Mode stays the player's until it is reset there or
--- the console is set up again (ns.char.loose). The slot is a frame of ours placed by coordinates: Edit
--- Mode's sheet and layout mode's mover lie over it, not over the game's wide frame, and a light blooms
--- round it as an ability arrives.
---
--- A leave button stands in the same slot (Shy.Console.Exit, E.Exit): getting out of a vehicle or landing a flight
--- early. The two never show together.
--- Registers itself with Arrange.lua (A.Also), which never calls this file directly.
+-- `plain` in Shy.HUD.Adopt places both without running Edit Mode code from addon code. If you move one in Edit Mode,
+-- ns.char.loose keeps it where you put it until you pick a layout again or reset it there.
 
 local ADDON, ns = ...
 local HUD, UI, Skin = Shy.HUD, Shy.UI, Shy.Skin
 local C = UI.colors
 
-local E = { over = {} }   -- (over: the slot's plan, kept and written over)
+local E = { over = {} }   -- over: Layout.Over's result, reused
 ns.Extras = E
 
-local BLOOM = 5          -- how far the arrival's light reaches past the slot
-local ARRIVE = 0.9       -- seconds it takes to fade
+local BLOOM = 5          -- how far the glow reaches past the slot
+local ARRIVE = 0.9       -- seconds the glow takes to fade
 
-local extra, encounter   -- the game's two frames, as boxes
-local seat               -- where the button stands: a frame of ours
+local extra, encounter   -- the game's two frames, as Shy.HUD boxes
+local seat
 local kit = Skin.NewKit()
 local dressed = false
 local soon
@@ -46,7 +36,7 @@ local function Near(a, b)
 	return a[1] == b[1] and a[2] == b[2] and math.abs(a[3] - b[3]) < 0.05 and math.abs(a[4] - b[4]) < 0.05
 end
 
--- A home by its four values (a point nil: none). A new table only once it differs from what the box was given.
+-- Sets the box's default position. No point gives it back to the game. Skips an unchanged one, so no table is made.
 local function Give(box, point, x, y, scale)
 	local was = box.given
 	if point == nil then
@@ -59,14 +49,15 @@ local function Give(box, point, x, y, scale)
 	HUD.SetHome(box, { point, point, x, y }, scale)
 end
 
--- The picture the game draws round the button, away while the slot is seated.
+-- Hides the game's art around the button, or brings it back.
 local function Dress(on)
 	if on == dressed then return end
 	dressed = on
 	if on then kit:Hide(ExtraActionButton1.style) else kit:Restore() end
 end
 
--- The slot as the family reads it (Shy.Console.Exit): from the screen's bottom left. Said on the bus as it changes.
+-- Updates E.exit and fires SHY_EXIT if it moved. `button` is measured from the screen's bottom middle, E.exit from its
+-- bottom left.
 local function Exit(button)
 	local was = E.exit
 	if button == nil then
@@ -82,23 +73,60 @@ local function Exit(button)
 	Shy:Fire("SHY_EXIT")
 end
 
--- l, b, r, t of the slot while the console is in use; nil otherwise.
+-- Where the leave button goes when none of our layouts is in use: above bar 2's ninth button, in the pet bar's row. The
+-- pet bar ends before it and the cast bar starts after it. The right half isn't free on narrow screens, where the damage
+-- meter reaches over the bars. On the game's presets the spot is the same whether bar 2 is on or off.
+local ABOVE = 9
+local TRACKS = { "MainStatusTrackingBarContainer", "SecondaryStatusTrackingBarContainer" }
+local place = {}
+-- Returns the spot measured as Exit wants it, false if a position is secret, or nil if there's no main bar to go by or
+-- it isn't one flat row with room above it.
+local function Beside()
+	local bar, two = Shy.Bars.Get("bar1"), Shy.Bars.Get("bar2")
+	local cells = bar and bar.frame and bar.cells
+	if not (cells and cells[1] and cells[2]) then return nil end
+	local left, bottom, right, top = UI.ScreenRect(bar.frame, true)
+	local first, _, till = UI.ScreenRect(cells[1].button, true)
+	local second = UI.ScreenRect(cells[2].button, true)
+	if left == false or first == false or second == false then return false end
+	if not (left and first and second) or second <= first or right - left < (top - bottom) * 2 then return nil end
+	local size, tall, gap, join = till - first, top - bottom, BOTTOM_ACTION_BARS_SPACER_Y, ns.Housing.JOIN
+	-- Climbs what stands on the main bar: the experience bars, then bar 2.
+	for _, name in ipairs(TRACKS) do
+		local l, low, r, high = UI.ScreenRect(_G[name])
+		if l == false then return false end
+		if l and l < right and r > left and high > top and low - top <= join then top = high end
+	end
+	local row = ns.Layout.OnGame() and top + gap + tall or top
+	if two and two.frame then
+		local l, low, r, high = UI.ScreenRect(two.frame)
+		if l == false then return false end
+		if l and l < right and r > left and low >= top - 1 and low - top <= join then row = math.max(row, high) end
+	end
+	local y = row + gap
+	if y + size > UIParent:GetHeight() then return nil end
+	local x = first + ACTION_BAR_2_BOTTOM_BAR_OFFSET_X + (ABOVE - 1) * (second - first) - UIParent:GetWidth() / 2
+	place[1], place[2], place[3], place[4] = x, y, x + size, y + size
+	return place
+end
+
+-- Returns the slot's left, bottom, right and top, or nil if there's none. Shy.Console.Exit calls this.
 function E.Exit()
 	local r = E.exit
 	if not r then return nil end
 	return r[1], r[2], r[3], r[4]
 end
 
--- (The slot is planned whether or not the game's extra frame is here: a leave button stands in it too.)
 local function Stand()
 	local on = ns.Arrange.On()
 	local over
 	if on then
 		local _, now = ns.Layout.Plan()
-		-- (Clear of the column down from the top's middle, however far it can reach.)
 		over = ns.Layout.Over(ns.Layout.Cockpit(now), nil, ns.Layout.TopFloor(now), E.over)
 	end
-	Exit(over and over.button)
+	local button
+	if over then button = over.button elseif not ns.Layout.IsActive() then button = Beside() end
+	if button ~= false then Exit(button) end   -- before the check below: the leave button needs the slot either way
 	if not extra then return end
 	local seated = on and not ns.char.loose.extra
 	if seated then
@@ -119,11 +147,13 @@ local function Stand()
 	if on and not ns.char.loose.encounter then Give(encounter, "TOP", 0, -Shy.Top.Foot()) else Give(encounter) end
 end
 
--- Next frame, once: whoever arranges the screen is often asked several times in a frame.
 local function Due()
 	soon = nil
 	Stand()
 end
+-- Places both now.
+E.Now = Stand
+-- Places both next frame.
 function E.Soon()
 	if soon then return end
 	soon = true
@@ -133,8 +163,7 @@ end
 local function Adopt(frame, key, title, scale)
 	return HUD.Adopt(frame, {
 		id = "shydock-" .. key, title = title, editMode = true, plain = true, scale = scale, group = "special",
-		-- Moved in Edit Mode: drop its home without re-placing it mid-drag. The slot is ours to put away
-		-- at once, and the game's picture is back round the button.
+		-- Moved in Edit Mode. SetHome would place it again mid-drag, so its default position is cleared by hand.
 		taken = function(box)
 			ns.char.loose[key] = true
 			box.given, box.placed = nil, nil
@@ -143,7 +172,7 @@ local function Adopt(frame, key, title, scale)
 				Dress(false)
 			end
 		end,
-		-- Reset to its default position in Edit Mode: back in its place.
+		-- Edit Mode's "Reset To Default Position".
 		reset = function()
 			ns.char.loose[key] = nil
 			E.Soon()
@@ -151,7 +180,7 @@ local function Adopt(frame, key, title, scale)
 	})
 end
 
--- Returns the slot's frame and the two boxes.
+-- For tests.
 function E.Parts()
 	return seat, extra, encounter
 end
@@ -161,7 +190,7 @@ function E.Start()
 	seat = CreateFrame("Frame", nil, UIParent)
 	seat:SetFrameStrata("LOW")
 	seat:Hide()
-	-- An ability arriving is something to see: a light round the slot that blooms and is gone.
+	-- A glow that fades out when you get an ability.
 	seat.light = seat:CreateTexture(nil, "OVERLAY")
 	seat.light:SetTexture(Skin.GLOW)
 	seat.light:SetTextureSliceMargins(Skin.GLOW_SLICE, Skin.GLOW_SLICE, Skin.GLOW_SLICE, Skin.GLOW_SLICE)
@@ -178,21 +207,28 @@ function E.Start()
 
 	extra = Adopt(ExtraAbilityContainer, "extra", "Extra ability", true)
 	encounter = Adopt(EncounterBar, "encounter", "Encounter bar")
-	-- The slot is what stands on the screen for the game's wide frame.
 	HUD.SetHousing(ExtraAbilityContainer, seat)
 	HUD.Cover(extra, seat)
-	-- Only for an ability really handed over: Edit Mode and quick keybinds show the frame empty, and laying
-	-- out the screen (setting up a layout) can too; none of that is an arrival.
+	-- Edit Mode and Quick Keybind Mode show the frame with no ability in it.
 	ExtraActionBarFrame:HookScript("OnShow", function()
 		if not seat:IsShown() or not C_ActionBar.HasExtraActionBar() then return end
 		seat.arrive:Stop()
 		seat.arrive:Play()
 	end)
-	-- The column at the top arranged again (a piece made, sized or dragged; the game's widgets up there):
-	-- the bar under it follows.
+	-- Moves the encounter bar when the pieces above it change.
 	hooksecurefunc(Shy.Top, "Apply", E.Soon)
 	E.Soon()
 end
+
+-- Without a layout of ours, the leave button's spot follows the bars.
+local function Follow()
+	if not ns.Layout.IsActive() then E.Soon() end
+end
+EventRegistry:RegisterCallback("EditModeManager.UpdateBottomActionBarPositions", Follow, E)
+Shy:On("SHY_BARS", function(what)
+	if not ns.Paged(what) then Follow() end
+end)
+Shy:On("SHY_HUD_SCALED", Follow)
 
 ns.Arrange.Also(E.Soon)
 Shy:On("SHY_LOGIN", E.Start)

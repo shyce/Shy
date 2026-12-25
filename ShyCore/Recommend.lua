@@ -1,42 +1,45 @@
--- Shy.Recommend: settings Shy starts recommending after you set it up. Recommendations come in rounds. Set up before
--- a round, you're offered the ones you don't have on the family's change card (Shy.Changes), at every login until you
--- pick. Each has a box, ticked. "Update" sets the ticked ones and skips the rest; the card reloads in the same click
--- when one of them needs it. "Keep mine" skips them all. Skipped ones aren't asked again until a newer round.
--- What you have already is never offered, so asking twice changes nothing. After an update the card's notice says
--- so (after its reload too), and a click puts it all back. New settings are current from the start: their defaults
--- are the recommendations. So is a setup just saved.
+-- Shy.Recommend: offers settings that were recommended after you finished setup, on the change card (Shy.Changes).
 --
--- Where they come from:
---   an addon's `recommend` (Shy:NewAddon): a function returning its list. Its round seen is kept in its settings
---   (T.db.recommended), so it travels with the profile
---   the game settings (Shy.Setup.Recommends): setup's entries with a round, each character's round its own
+-- Every recommendation has a round, a number that goes up with releases. If you finished setup before a round, you're
+-- offered the ones you don't have yet, at every login until you answer. "Update" sets the ticked ones and "Keep mine"
+-- sets none. Both mark the round as seen, so you're only asked again for a newer one. A notice afterwards can undo it.
+-- New characters are never asked, because the defaults already are the recommendations. Round 1 is never offered.
 --
--- A list's entries, two kinds:
---   { round = 2, key = "features.x", value = true }   one of the addon's Shy.Settings keys, and the value recommended
---   { round = 2, key = "chatTabs", label = "Short combat tab", is = fn, take = fn, back = fn, off = true, reload = true }
---       is(): you have what's recommended. take(): sets it, true when it took. back(): puts it back. off: what's
---       recommended is something turned off. reload: it shows after a reload. key: found again by it after one
---       open(), answer(): optional, for one whatever the round: offered while open() (what it hangs on turned and
---       you haven't answered for that), answered by Update or Keep mine. A source's `events`: when to ask again
--- Round 1 is the first: nothing of it is ever offered.
+-- The recommendations come from two kinds of sources:
+--   an addon's `recommend` (Shy:NewAddon)   a function returning its list. The round seen is saved in the profile
+--                                           (T.db.recommended)
+--   Shy.Setup.Recommends                    the game settings. The round seen is saved for each character. `events`:
+--                                           the game events after which to check again
 --
---   Shy.Recommend.Waiting()   what the card offers: { { source, key, label, off, reload, entry }, ... }
---   Shy.Recommend.Update(skip) takes those but the skipped ({ [Recommend.Id(w)] = true }), current after; the way
---                             back goes in a notice, kept past a reload
---   Shy.Recommend.Seen()      every source current
---   Shy.Recommend.Check()     the change card up or down, as things stand
+-- An entry in a list is one of these:
+--   { round = 2, key = "features.x", value = true }   a Shy.Settings key of the addon, and the recommended value
+--   { round = 2, key = "chatTabs", label = "Short combat tab", is, take, back, off, reload, open, answer }
+--       is()       true if it's already set as recommended
+--       take()     sets it, and returns true if it worked
+--       back()     undoes it
+--       off        true if the recommendation is to turn it off
+--       reload     true if it needs a reload to show
+--       open()     optional. While true, it's offered whatever its round is
+--       answer()   called when the player has answered an entry with `open`
 --
--- The way back is kept per character (ShyCoreDB.recommend[character]) until the notice goes.
+--   Shy.Recommend.Waiting()      what the card offers: { { source, key, label, off, reload, entry }, ... }
+--   Shy.Recommend.Update(skip)   sets them all, except those in skip ({ [Recommend.Id(w)] = true })
+--   Shy.Recommend.Seen()         marks everything as seen
+--   Shy.Recommend.Fresh()        marks the addons' ones as seen (after a first setup)
+--   Shy.Recommend.Check()        shows or hides the card
+--
+-- The old values are saved for each character (ShyCoreDB.recommend[character]) until the notice is gone, so undoing
+-- also works after a reload.
 
 local max = math.max
 
 local R = {}
 Shy.Recommend = R
 
-local LOOK = { SETTLE = 2 }   -- seconds after what a recommendation hangs on turned, before it asks
-local GAME = "game"   -- the game settings' source
+local LOOK = { SETTLE = 2 }   -- seconds to wait after one of a source's `events`
+local GAME = "game"   -- the source name of the game settings
 
--- Every source: { name, list, Seen(), Mark(round), suffix (an addon's) }.
+-- Returns { name, list, Seen(), Mark(round), suffix } for each source. suffix: only for an addon.
 local function Sources()
 	local out = {}
 	for _, a in ipairs(Shy.order) do
@@ -73,7 +76,15 @@ function R.Seen()
 	end
 end
 
--- One entry as the card offers it, or nil when you have it already.
+-- After a first setup: marks what the addons recommend as seen. Its profile is new, and a recommendation that isn't the
+-- default (ShyChat's whisper windows) would be asked right after "You're ready to play".
+function R.Fresh()
+	for _, source in ipairs(Sources()) do
+		if source.suffix then source.Mark(Latest(source.list)) end
+	end
+end
+
+-- Returns an entry in the form Waiting lists it, or nil if it's already set.
 local function Offer(source, e)
 	if source.suffix and e.key and e.is == nil then
 		local m = Shy.Settings.Entry(source.suffix, e.key)
@@ -96,17 +107,17 @@ function R.Waiting()
 					out[#out + 1] = offer
 					if newer then rounds = rounds + 1 end
 				elseif open then
-					e.answer()   -- (as it should be already: nothing to ask)
+					e.answer()   -- already set, so there's nothing to ask
 				end
 			end
 		end
-		-- (Nothing of a newer round to offer: current, with no card.)
+		-- If you already have everything in the newer rounds, mark them as seen.
 		if seen < latest and rounds == 0 then source.Mark(latest) end
 	end
 	return out
 end
 
--- The way back
+-- Undoing
 
 local function Book()
 	ShyCoreDB.recommend = ShyCoreDB.recommend or {}
@@ -114,7 +125,7 @@ local function Book()
 end
 local function Me() return Shy.Profiles.Character() end
 
--- Takes one offer: what puts it back (kept as plain values, to outlast a reload), or nil when it didn't take.
+-- Sets one, and returns what Back needs to undo it, or nil if it failed. Plain values only, because it's saved.
 local function Take(w)
 	if w.suffix then
 		local was = Shy.Settings.Value(w.suffix, w.key)
@@ -125,7 +136,6 @@ local function Take(w)
 	return { source = w.source, key = w.key }
 end
 
--- Puts one back: a setting as it was, an entry of its own found again by its key.
 local function Back(undo)
 	if undo.suffix then
 		Shy.Settings.Change(undo.suffix, undo.key, undo.was)
@@ -140,7 +150,6 @@ local function Back(undo)
 	end
 end
 
--- The notice's one press: it all put back.
 local function Undo()
 	local undo = Book()[Me()]
 	Book()[Me()] = nil
@@ -152,10 +161,9 @@ local function Undo()
 	return true
 end
 
--- One offer's name on the card: unticked ones are found by it.
+-- The row id on the card.
 function R.Id(w) return w.source .. ":" .. tostring(w.key) end
 
--- skip: { [R.Id(w)] = true } for those unticked. They count as answered, like Keep mine.
 function R.Update(skip)
 	if InCombatLockdown() then return false end
 	local undo = {}
@@ -170,16 +178,15 @@ function R.Update(skip)
 	return true
 end
 
--- On the family's change card (Shy.Changes)
+-- The job on the change card (Shy.Changes)
 
--- A row's words: what Update does with it.
 local function Label(w)
 	return w.off and ("Turn off: " .. w.label) or w.label
 end
 
 Shy.Changes.Add({
 	id = "settings", order = 30, title = "Recommended settings",
-	words = function() return "Shy recommends these now. Untick any you'd rather skip. Everything else stays as you have it." end,
+	words = function() return "These are recommended now. Untick any you'd rather skip. Everything else stays as you have it." end,
 	rows = function()
 		local rows = {}
 		for _, w in ipairs(R.Waiting()) do rows[#rows + 1] = { id = R.Id(w), label = Label(w), reload = w.reload } end
@@ -201,7 +208,7 @@ Shy.Changes.Add({
 
 function R.Check() Shy.Changes.Check() end
 
--- What a recommendation hangs on turning (joining a guild): asked again, once things settle.
+-- Checks again after one of the sources' events, like joining a guild.
 local started
 Shy:On("SHY_LOGIN", function()
 	if started then return end
@@ -219,5 +226,5 @@ Shy:On("SHY_LOGIN", function()
 		end)
 	end)
 end)
--- A setup just saved: everything on its pages was there to pick.
+-- Setup already showed all of them.
 Shy:On("SHY_SETUP_SAVED", R.Seen)

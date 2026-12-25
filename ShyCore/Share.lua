@@ -1,46 +1,49 @@
--- Shy.Share: your setup as a code. Copy it, send it to a friend, take one in. And part of a setup taken from
--- another of your own profiles.
+-- Shy.Share: turns your setup into a code for another player, and applies a code. Also copies settings from another of
+-- your profiles into the current one.
 --
--- A setup is six subjects (S.SUBJECTS): the look and colors, where things stand, the Edit Mode layout the game's
--- own pieces stand by, the console's layout, which parts are on, and each part's settings. A code holds the ones
--- picked, each setting only where it differs from how it ships. It never holds a name, a note, a price, a key or a
--- macro: an addon says which of its settings a code carries (its NewAddon `share`), and one it doesn't name stays.
+-- A setup has six subjects (S.SUBJECTS): look, places (positions), layout (the game's Edit Mode layout), console
+-- (ShyDock's layout), parts (which addons are on) and settings. A code holds the chosen subjects, and only settings that
+-- differ from their default. An addon lists in its NewAddon `share` which settings a code may carry. Anything not listed
+-- is never sent. Don't list names, notes, prices, keys or macros.
 --
--- The Edit Mode layout travels as the game's own text for it (Shy.Layouts), with when it comes up by itself
--- (Shy.Moments). Taken, it is a new layout of the game's under a name no layout has, and going back deletes it and
--- puts you on the one you were on. With the console in use the layout is the console's and isn't sent.
+-- The Edit Mode layout is sent as the game's export text, with the moment it switches on (Shy.Moments). Taking it adds
+-- a new layout. S.Back deletes that layout and selects the previous one. It isn't sent while a ShyDock layout is used.
 --
---   share = { settings = "size look", places = "x y", console = "...", look = "...",   names under a subject
---             mine = "names keywords",        named, and staying yours (a path under a name that travels too)
---             range = { x = { -100, 100 } },  a number no setting's slider bounds: least, most
---             items = { page = { "buy", "sell" } } }   a word no setting's choice lists. Either may name a path
---                                             ("rows.target.size"), or a name over many: all under it are bound so
--- A name covers everything saved under it. A number travels inside its slider's range or its `range`, a word
--- only as one of its setting's choices or its `items`, what you typed never.
+--   share = { settings = "size look", places = "x y", console = "...", look = "...",   setting names per subject
+--             mine = "names keywords",        never sent. For a path inside a listed name, such as "threat.role".
+--             range = { x = { -100, 100 } },  least and most, for a number without a slider in the settings
+--             items = { page = { "buy", "sell" } } }   the allowed words, for a word without a choice row
+-- A name includes everything saved under it. Keys of `range` and `items` can be paths ("rows.target.size") or a parent,
+-- which then covers all its children. A number or word without any limit isn't sent, and typed text never is.
 --
--- A code is a stranger's. It is read with limits before anything is built from it (its length, how deep it
--- nests, how much it holds), then only what an addon here says travels is taken, each value of the right kind
--- and inside its setting's range. The rest is dropped and counted. Nothing in it is run, shown as a link or used
--- as a name of anything.
+-- Codes come from strangers. S.Read checks length, nesting and number of values before it decodes the data. S.Plan then
+-- accepts only listed settings, with the right type and within range. The rest is dropped and counted.
 --
---   S.Pack(picks) -> pack             your setup now. picks: { look, places, console, parts, settings = true or
---                                     { [addon name] = true } }; none: all of it
---   S.Code(pack) -> text              the code;   S.Read(text) -> pack, or nil and why in a sentence
---   S.Of(profile) -> pack             another profile's settings, as a code's are
---   S.Plan(pack) -> plan              what taking it would do, nothing done: plan.who, plan.groups (a subject each:
---                                     key, title, n, lines, parts), plan.problems, plan.dropped
---   S.Take(plan, picks, name, rest)   a code: into a new profile called `name`, worn now. A profile's: into the
---                                     one in use. picks: a subject left out is false, settings = { [addon name] =
---                                     false } for parts left out. rest: true once the player said to take what
---                                     can be taken, where the plan has problems. -> true and whether a reload is
---                                     owed, or false and why. Only from a click, never in a fight
---   S.Counted(plan, picks) -> n       how many things those picks change
---   S.Trying() -> record              what was taken last and can go back (nil: nothing)
---   S.Back() -> true, or false and why    everything as it was before the last take; a profile made for a code goes
---   S.Settle()                        what was taken is kept: nothing to go back to
---   S.Sorting(addon) -> { [key] = subject | "mine" | "keep" | false }   how each of its saved defaults is sorted
---   S.Unbounded(addon) -> paths       named to travel, but with nothing that bounds them: they stay until bounded
--- Bus: SHY_SHARE once a setup is taken, put back or kept.
+--   S.Pack(picks) -> pack             your current setup. picks: { [subject] = true }, where settings can also be
+--                                     { [addon name] = true }. nil picks everything.
+--   S.Code(pack) -> text              the code. It can be longer than S.LIMIT.code, and S.Read then refuses it.
+--   S.Read(text) -> pack              or nil and the reason, a sentence for the player
+--   S.Of(profile) -> pack             another profile's settings. nil for the current profile or an empty one.
+--   S.Holds(pack) -> words            what a pack contains, as short texts for the copy page
+--   S.LayoutSent() -> boolean         whether there is an Edit Mode layout to send
+--   S.Plan(pack) -> plan              what taking it would change. Changes nothing. plan.who: who made it. plan.groups:
+--                                     one per subject { key, title, none, n, lines, parts }. plan.n: all changes.
+--                                     plan.problems: sentences. plan.dropped: how many values can't be used.
+--   S.Take(plan, picks, name, rest)   applies a plan. A code goes into a new profile called `name`, which becomes the
+--                                     current one. A profile's settings go into the current profile. picks: false for
+--                                     a subject to leave out, settings = { [addon name] = false } for an addon. rest:
+--                                     must be true if the plan has problems. Returns true and whether a reload is
+--                                     needed, or false and the reason. Refused in combat. Call it from a click.
+--   S.Counted(plan, picks) -> n       how many things change with those picks
+--   S.NameFree(base) -> name          a profile name that isn't used yet
+--   S.Trying() -> record              the last take, while it can be undone. Otherwise nil.
+--   S.Back()                          undoes the last take, and deletes the profile made for a code. Returns the same
+--                                     as S.Take.
+--   S.Settle()                        keeps what was taken. It can't be undone afterwards.
+--   S.Leaves(addon) -> leaves, loose  the settings that can be sent, by path, and the list S.Unbounded returns
+--   S.Sorting(addon) -> { [key] = subject | "mine" | "keep" | false }   for each saved default. false: not listed.
+--   S.Unbounded(addon) -> paths       settings that are listed but not sent, because nothing limits their value
+-- Bus: SHY_SHARE after a setup was taken, undone or kept.
 local Shy = Shy
 local P, Theme = Shy.Profiles, Shy.Theme
 local core = Shy.core
@@ -48,11 +51,12 @@ local floor, max, min, abs, byte = math.floor, math.max, math.min, math.abs, str
 
 local S = {}
 Shy.Share = S
-core.keep.share = true   -- ShyCoreDB.share: what each character can go back to, and what waits on a profile
+-- ShyCoreDB.share: `back`, what S.Back needs per character, and `waiting`, settings for addons that are off, per profile.
+core.keep.share = true
 
 S.SUBJECTS = {
 	{ key = "look", title = "Look and colors", none = "The look is the same" },
-	{ key = "places", title = "Where things stand", none = "Everything stands where it does now" },
+	{ key = "places", title = "Positions", none = "Nothing moves" },
 	{ key = "layout", title = "Edit Mode layout", none = "The layout is the same" },
 	{ key = "console", title = "Our layout", none = "Our layout is the same" },
 	{ key = "parts", title = "Which features are on", none = "The same features are on" },
@@ -61,16 +65,17 @@ S.SUBJECTS = {
 local SUBJECT = {}
 for _, subject in ipairs(S.SUBJECTS) do SUBJECT[subject.key] = subject end
 
--- code: the most letters of a code. plain: the most bytes it may unpack to. items, depth, text: the most values it
--- may hold, how deep they may nest, and its longest word. addons, paths, places, parts: the most of each kept.
--- SLACK: how far off the screen's edge a piece may stand, in units, and still count as on it.
+-- The limits for a code. code: its characters. plain: its bytes once unpacked. items, depth, text: the number of values,
+-- their nesting, and bytes per string. addons, paths (per addon), places, parts: how many of each are kept.
+-- layout: strings an Edit Mode layout's text is split into, because no string may be longer than `text`.
 S.LIMIT = { code = 24000, plain = 160000, items = 9000, depth = 6, text = 80, addons = 80, paths = 700, places = 240, parts = 80,
-	layout = 40 }   -- (the most pieces the game's text for a layout comes in, each a word long at most)
+	layout = 40 }
 local LIMIT = S.LIMIT
+-- A code starts with "shyui1:". SLACK: units a piece may reach past the screen's edge and still keep its position.
 local PREFIX, FORMAT, SLACK = "shyui", 1, 2
--- The rules for when things show, as a part to pick among the settings: no addon is called so.
+-- Shy.Visible's rules are picked like an addon in the settings subject, under this name.
 local SHOWS = "#shows"
--- What the core carries its own way: the look through the theme's own setters, the places through Shy.HUD.
+-- ShyCore settings that aren't sent as plain settings, but through Look, Places and Shows below.
 local CARRIED = { theme = true, strength = true, bar = true, slotStyle = true, slotGround = true, wellArt = true, health = true,
 	healthHSL = true, hud = true, shows = true }
 local SIDES = { LEFT = true, RIGHT = true, TOP = true, BOTTOM = true }
@@ -132,7 +137,7 @@ local function Write(t, path, value)
 	t[last] = value
 end
 
--- Three numbers and nothing else: a color.
+-- Whether a table is a color: exactly three numbers.
 local function Color(t)
 	if type(t) ~= "table" then return false end
 	local n = 0
@@ -154,9 +159,10 @@ local function Sorted(t)
 end
 
 ---------------------------------------------------------------------------
--- What an addon says travels
+-- Which settings can be sent
 ---------------------------------------------------------------------------
 
+-- Sets into[name] = value for every name in `text`, a list or a string separated by spaces.
 local function Words(text, into, value)
 	if type(text) == "table" then
 		for _, word in ipairs(text) do into[word] = value end
@@ -165,6 +171,7 @@ local function Words(text, into, value)
 	end
 end
 
+-- An addon's `share` table, parsed once and kept on the addon.
 local function Told(a)
 	local told = a.shyShare
 	if told and told.from == a.share then return told end
@@ -176,7 +183,7 @@ local function Told(a)
 	return told
 end
 
--- The subject a saved path travels under, or nil: it stays.
+-- The subject of a saved path, or nil if it isn't sent.
 local function SubjectOf(a, path)
 	local told = Told(a)
 	local top = path:match("^[^.]+")
@@ -199,7 +206,7 @@ function S.Sorting(a)
 	return out
 end
 
--- An addon's settings as it told them (T:Settings), by key: only what holds a value.
+-- The type of a settings entry (T:Settings), or nil when it holds no value. The same rules as in Settings.lua.
 local function Kind(e)
 	if e.kind then return e.kind end
 	if e.section or e.note or e.build or e.run then return nil end
@@ -211,6 +218,7 @@ local function Kind(e)
 end
 local HELD = { toggle = true, slider = true, choice = true, color = true }
 
+-- An addon's settings entries by key. Text entries are left out, so typed text is never sent.
 local function Rows(a)
 	local out = {}
 	local told = Shy.Settings and Shy.Settings.told and Shy.Settings.told[a.suffix]
@@ -228,7 +236,7 @@ local function Items(list)
 	return type(list) == "table" and list or {}
 end
 
--- A value as a setting's row takes it: true and the value, cleaned.
+-- Whether a settings entry accepts a value. Returns true and the value, rounded to the slider's step, or false.
 local function FitRow(e, value)
 	local kind = Kind(e)
 	if kind == "toggle" then
@@ -254,7 +262,7 @@ local function FitRow(e, value)
 	return false
 end
 
--- What bounds a path: its own entry, or the nearest name over it (one for everything under `remind`).
+-- The entry of `range` or `items` for a path, or for its nearest parent.
 local function Bound(map, path)
 	while path do
 		if map[path] then return map[path] end
@@ -262,7 +270,7 @@ local function Bound(map, path)
 	end
 end
 
--- A value no row bounds: by what the addon ships there, a number inside its `range`, a word one of its `items`.
+-- FitRow for a setting without a settings entry. It must have the default's type and be within `range` or `items`.
 local function FitPlain(a, path, value, default)
 	local told = Told(a)
 	if type(default) == "boolean" then
@@ -282,12 +290,15 @@ local function FitPlain(a, path, value, default)
 	return false
 end
 
--- Every path of an addon's that travels: { subject, default, row }.
-local memo = {}   -- addon -> its leaves, for the length of one call from outside (Fresh)
+-- [addon] = { out, loose }, what Leaves returned. Every public function clears it first with Fresh, because settings
+-- entries and choices can change.
+local memo = {}
 local function Fresh()
 	for a in pairs(memo) do memo[a] = nil end
 end
 
+-- The settings of an addon that can be sent: { [path] = { path, subject, default, row = its settings entry or nil } },
+-- and a sorted list of the paths left out because nothing limits them.
 local function Leaves(a)
 	local known = memo[a]
 	if known then return known.out, known.loose end
@@ -301,7 +312,8 @@ local function Leaves(a)
 				else
 					local subject = SubjectOf(a, path)
 					if subject then
-						-- (A row that shows it another way than it is kept says how it ships itself.)
+						-- `get` can show the value in another form than the saved one. The entry's `default` is in the
+						-- shown form, so it is used then.
 						local e = rows[path]
 						local shown = e and e.get and e.default
 						if shown == nil or type(shown) == "function" then shown = value end
@@ -312,6 +324,7 @@ local function Leaves(a)
 		end
 	end
 	Walk(a.defaults or {}, "")
+	-- Settings entries without a saved default.
 	for path, e in pairs(rows) do
 		local subject = not out[path] and #path <= LIMIT.text and SubjectOf(a, path)
 		if subject then
@@ -320,13 +333,11 @@ local function Leaves(a)
 			out[path] = { path = path, subject = subject, default = default, row = e }
 		end
 	end
-	-- (The core's look and places go their own way.)
 	if a == core then
 		for path in pairs(out) do
 			if CARRIED[path:match("^[^.]+")] then out[path] = nil end
 		end
 	end
-	-- Named to travel, but nothing bounds it: it stays, and is neither sent nor set.
 	local loose = {}
 	for path, leaf in pairs(out) do
 		local kind = type(leaf.default)
@@ -344,6 +355,7 @@ function S.Leaves(a)
 	return Leaves(a)
 end
 
+-- Whether a leaf accepts a value: true and the cleaned value, or false.
 local function Fit(a, leaf, value)
 	if value == nil then return false end
 	if leaf.row then
@@ -354,7 +366,7 @@ local function Fit(a, leaf, value)
 	return false
 end
 
--- What a setting holds now, as its row reads it where it reads its own way (a switch kept as a word).
+-- A setting's current value, through its entry's `get` if it has one.
 local function Now(a, leaf)
 	local e = leaf.row
 	if e and type(e.get) == "function" and Kind(e) ~= "color" then
@@ -364,15 +376,14 @@ local function Now(a, leaf)
 	return Read(a.db, leaf.path)
 end
 
--- The paths that travel by name but can't: a number with no slider and no `range`, a word with no choice and no
--- `items`. Each wants one of the two, or a place in `mine`.
+-- Each path returned here needs a slider or choice in the settings, a `range` or `items` entry, or a place in `mine`.
 function S.Unbounded(a)
 	Fresh()
 	local _, loose = Leaves(a)
 	return loose
 end
 
--- The addons whose settings can be read and set now.
+-- The loaded addons that have settings and aren't asleep.
 local function Awake()
 	local out = {}
 	for _, a in ipairs(Shy.order) do
@@ -388,7 +399,7 @@ local function Named(name)
 end
 
 ---------------------------------------------------------------------------
--- The look: the theme's parts, read off saved settings and worn through the theme's own setters
+-- The look: read from ShyCore's saved settings, applied with the setters of Theme, Skin and Slot
 ---------------------------------------------------------------------------
 
 local Look = {}
@@ -399,13 +410,21 @@ local function Keyed(list, field)
 	return out
 end
 
+-- The look saved in `db` (ShyCoreDB or a profile's copy of it), as flat parts. Codes hold these parts, so their names
+-- must not change:
+--   look, opt      the look's key and its options
+--   font, text, ts font, text effect (or false) and its strength, 0 to 1
+--   accent         "class", "gradient", "custom" or a named color. ramp: the gradient. hsl: { hue, saturation, light }
+--   health, hhsl   the color of health bars, and its hue, saturation and light when "custom"
+--   bar, slot, ground, wells   bar texture, slot style, slot background and its strength in percent
+--   strength       the Background setting, in percent
+--   frames, plates the styles of unit frames and nameplates, or false
 function Look.Of(db)
 	local t = type(db.theme) == "table" and db.theme or {}
 	local parts = { look = t.look or Theme.LOOK_DEFAULT, font = t.font or Theme.FONT, text = t.text or false, ts = tonumber(t.textStrength) or 0,
 		bar = db.bar or "auto", slot = db.slotStyle or "auto", ground = db.slotGround or "auto", health = db.health or "class",
 		strength = type(db.strength) == "number" and db.strength or Theme.STRENGTH, wells = type(db.wellArt) == "number" and db.wellArt or 100 }
 	parts.opt = type(t.looks) == "table" and type(t.looks[parts.look]) == "table" and Shy.CopyTable(t.looks[parts.look]) or {}
-	-- The unit frame and nameplate styles, false for none.
 	for _, kind in ipairs(Theme.STYLE_KINDS) do parts[kind] = type(t[kind]) == "string" and t[kind] or false end
 	local ramp = Theme.Grad.Clean(t.gradient)
 	if ramp then
@@ -413,7 +432,7 @@ function Look.Of(db)
 	elseif t.mode ~= "hue" then
 		parts.accent = "class"
 	else
-		-- (A named color goes with its shade too: a client that lacks the name wears the shade.)
+		-- A named color is sent with its values, for a version that doesn't have the name.
 		parts.accent = Theme.PresetColor(t.preset) and t.preset or "custom"
 		parts.hsl = { t.hue or Theme.SAPPHIRE or 212, t.sat or Theme.SATURATION or 1, t.light or Theme.LIGHTNESS or 0.5 }
 	end
@@ -426,7 +445,8 @@ local function Held(v, range, default)
 	return max(range[1], min(range[2], v))
 end
 
--- The parts as this client can wear them: anything it doesn't know is left as it ships. And the looks it lacks.
+-- Checks the parts of a look. Anything unknown here becomes its default. Returns the parts, and the look's key when this
+-- version doesn't have that look. parts.look is then your current one.
 function Look.Fit(raw)
 	local Skin, Slot = Shy.Skin, Shy.Slot
 	local parts, lacking = {}, nil
@@ -475,28 +495,27 @@ function Look.Fit(raw)
 	parts.ts = Held(raw.ts, { 0, 1 }, 0)
 	parts.strength = floor(Held(raw.strength, { 0, 100 }, Theme.STRENGTH) + 0.5)
 	parts.wells = floor(Held(raw.wells, { 0, 100 }, 100) + 0.5)
-	-- A unit style this client lacks is left off.
 	for _, kind in ipairs(Theme.STYLE_KINDS) do
 		parts[kind] = type(raw[kind]) == "string" and Theme.HasStyle(kind, raw[kind]) and raw[kind] or false
 	end
 	return parts, lacking
 end
 
--- The look as it is kept, whole, and kept so again: what Look.Wear shows is the same either way, but a color you
--- left for your class's is still there behind it.
+-- Look.Kept copies the saved values of the look and Look.Keep writes them back. Look.Wear alone would lose values that
+-- aren't in use, such as your custom color while the class color is on.
 local LOOK_KEYS = { "theme", "strength", "bar", "slotStyle", "slotGround", "wellArt", "health", "healthHSL" }
 function Look.Kept(db)
 	local kept = {}
-	for _, key in ipairs(LOOK_KEYS) do kept[key] = db[key] == nil and false or Copy(db[key]) end
+	for _, key in ipairs(LOOK_KEYS) do kept[key] = Copy(db[key]) end
 	return kept
 end
 function Look.Keep(db, kept)
 	for _, key in ipairs(LOOK_KEYS) do
 		local was = kept[key]
-		if was == false or was == nil then
+		if was == nil then
 			db[key] = nil
 		elseif type(was) == "table" and type(db[key]) == "table" then
-			-- (In place: the theme reads the table it has.)
+			-- Written into the same table, because Theme holds a reference to it.
 			for k in pairs(db[key]) do
 				if was[k] == nil then db[key][k] = nil end
 			end
@@ -507,7 +526,7 @@ function Look.Keep(db, kept)
 	end
 end
 
--- Worn as one change, the way a preset is.
+-- Applies parts that Look.Fit has checked, with one theme change event for all.
 function Look.Wear(parts)
 	local Skin, Slot = Shy.Skin, Shy.Slot
 	Theme.Batch(function()
@@ -540,12 +559,12 @@ end
 local function AccentWords(parts)
 	if parts.accent == "class" then return "your class color" end
 	if parts.accent == "gradient" then return "a gradient" end
-	if parts.accent == "custom" then return "a color of its own" end
+	if parts.accent == "custom" then return "a custom color" end
 	local pick = Keyed(Theme.Picks(), "value")[parts.accent]
 	return pick and pick.text or "another color"
 end
 
--- What wearing `to` over `from` changes, in a few words each, and how many parts of the look differ.
+-- The differences between two looks: lines for the player, and how many parts differ.
 function Look.Lines(from, to)
 	local lines, n = {}, 0
 	local UI = Shy.UI
@@ -579,7 +598,7 @@ end
 S.Look = Look
 
 ---------------------------------------------------------------------------
--- Places: where each piece stands, kept against the screen's nearest edges so it lands well on another screen
+-- Places: positions, measured from the nearest screen edges so they work on another screen size
 ---------------------------------------------------------------------------
 
 local Places = {}
@@ -596,13 +615,16 @@ local function Boxes()
 	return by
 end
 
+-- The edge a piece is measured from, by the third of the screen its center is in: 0 left or bottom, 0.5 center, 1 right or
+-- top.
 local function Third(middle, whole)
 	return middle < whole / 3 and 0 or middle > 2 * whole / 3 and 1 or 0.5
 end
 
--- hud: the saved places (ShyCoreDB.hud's shape). An entry: its place as it is saved (x, y, top), the same against
--- the screen's nearest edges (p: which edge across and up, how far from it, its size on screen, its scale), and
--- its size, dock and lock as they are.
+-- The positions in `hud` (ShyCoreDB.hud), without windows. Each entry is a copy of the saved one plus
+--   p = { ax, ay, dx, dy, width, height, scale }
+-- ax, ay: the edges it's measured from (Third). dx, dy: the distance from them, in UIParent units. width and height are
+-- its size in UIParent units, 0 when the piece isn't loaded or its size is secret. Codes hold these entries.
 function Places.Read(hud)
 	local out, by = {}, Boxes()
 	local W, H = Screen()
@@ -632,8 +654,8 @@ function Places.Read(hud)
 	return out
 end
 
--- The places as this screen takes them, in ShyCoreDB.hud's shape, and how many pieces would stand off it: those
--- come home (no place of their own). screen: the width and height they were made on.
+-- Converts entries of Places.Read to ShyCoreDB.hud entries for this screen. screen: { width, height } they were made on.
+-- Also returns how many pieces would be off the screen. Those get no position, so they go to their default place.
 function Places.Fit(raw, screen)
 	local out, home = {}, 0
 	local by = Boxes()
@@ -653,7 +675,7 @@ function Places.Fit(raw, screen)
 				if left < -SLACK or bottom < -SLACK or left + sw > W + SLACK or bottom + sh > H + SLACK then
 					home = home + 1
 					saved.foot = nil
-					-- (Bigger than this screen: its size goes home too.)
+					-- Larger than this screen: its default size too.
 					if sw > W or sh > H then saved.scale, saved.w, saved.h = nil, nil, nil end
 				else
 					saved.x, saved.y = left / s, bottom / s
@@ -666,7 +688,7 @@ function Places.Fit(raw, screen)
 	return out, home
 end
 
--- How many pieces stand otherwise in `to` than in `from` (windows left out, as they are of both).
+-- How many pieces differ between two ShyCoreDB.hud tables, without windows.
 function Places.Moved(from, to)
 	local n, by = 0, Boxes()
 	local seen = {}
@@ -682,12 +704,12 @@ end
 S.Places = Places
 
 ---------------------------------------------------------------------------
--- When things show: Shy.Visible's rules, read off saved settings and set through its own setter
+-- Shows: the rules of Shy.Visible
 ---------------------------------------------------------------------------
 
 local Shows = {}
 
--- One rule as Shy.Visible can keep it, or nil for "always" with nothing else kept.
+-- A checked copy of one rule. nil when it's invalid, or "always" with nothing else set.
 local function Rule(raw)
 	local V = Shy.Visible
 	if not V or type(raw) ~= "table" then return nil end
@@ -708,7 +730,7 @@ local function Rule(raw)
 	return rule
 end
 
--- Every rule kept in `db` (the core's saved settings), sound: { [piece id] = rule }.
+-- The checked rules in `db` (ShyCoreDB or a profile's copy of it): { [piece id] = rule }.
 function Shows.Of(db)
 	local out, n = {}, 0
 	for id, raw in pairs(type(db) == "table" and type(db.shows) == "table" and db.shows or {}) do
@@ -721,7 +743,7 @@ function Shows.Of(db)
 	return out
 end
 
--- What taking `want` changes of the rules kept now: { [id] = rule, or false for none }, and how many.
+-- What has to change for the current rules to equal `want`: { [id] = rule, or false to remove it }, and how many.
 function Shows.Todo(want)
 	local now, todo, n = Shows.Of(core.db), {}, 0
 	for id, raw in pairs(want or {}) do
@@ -748,11 +770,11 @@ end
 S.Shows = Shows
 
 ---------------------------------------------------------------------------
--- A code read with limits
+-- Reading a code
 ---------------------------------------------------------------------------
 
--- The packed bytes walked before anything is built from them: true while they are whole, nest no deeper than
--- LIMIT.depth and hold no more than LIMIT.items values, no word longer than LIMIT.text.
+-- Walks CBOR data (RFC 8949) without building tables. True when it's complete and within LIMIT.depth, LIMIT.items and
+-- LIMIT.text. left[depth] is how many values that level still expects, -1 for one with an end marker (byte 255).
 local function Scan(s)
 	local n, at, seen, depth = #s, 1, 0, 1
 	local left = { 1 }
@@ -764,7 +786,6 @@ local function Scan(s)
 			local b = byte(s, at)
 			at = at + 1
 			if b == 255 then
-				-- (The end of one with no count.)
 				if left[depth] ~= -1 or depth == 1 then return false end
 				depth = depth - 1
 			else
@@ -782,7 +803,7 @@ local function Scan(s)
 				seen = seen + 1
 				if seen > LIMIT.items then return false end
 				if left[depth] > 0 then left[depth] = left[depth] - 1 end
-				if major == 2 or major == 3 then
+				if major == 2 or major == 3 then   -- strings
 					if info == 31 then
 						depth = depth + 1
 						if depth - 1 > LIMIT.depth then return false end
@@ -792,14 +813,13 @@ local function Scan(s)
 						at = at + arg
 						if at - 1 > n then return false end
 					end
-				elseif major == 4 or major == 5 then
+				elseif major == 4 or major == 5 then   -- an array, or a map of `arg` pairs
 					local count = info == 31 and -1 or major == 5 and arg * 2 or arg
 					if count > LIMIT.items then return false end
 					depth = depth + 1
 					if depth - 1 > LIMIT.depth then return false end
 					left[depth] = count
-				elseif major == 6 then
-					-- (A tag: the value it marks is still to come.)
+				elseif major == 6 then   -- a tag: its value follows
 					if left[depth] >= 0 then left[depth] = left[depth] + 1 end
 				elseif major == 7 and info == 31 then
 					return false
@@ -811,7 +831,7 @@ local function Scan(s)
 end
 S.Scan = Scan
 
--- The same limits on what was built, should the game's reader and the walk above ever disagree.
+-- Checks the same limits on the decoded table, in case the game's decoder reads the data differently than Scan.
 local function Sound(t, depth, seen)
 	if depth > LIMIT.depth then return false end
 	for key, value in pairs(t) do
@@ -843,8 +863,13 @@ local function Number(v, least, most)
 	return Finite(v) and v >= least and v <= most
 end
 
--- Only what a code may hold, built new: every field by name, of its kind and inside its bounds. What isn't is
--- dropped and counted (clean.dropped). Whether a setting is one of ours is asked later, of the addon it names.
+-- Copies the known fields of a decoded code into a new pack, each checked for type and range. Counts invalid entries in
+-- clean.dropped. Whether an addon has the settings named here is checked later, in S.Plan.
+--   v = FORMAT, by = version, c = class file name, s = { UI width, UI height, screen width, screen height in pixels },
+--   has = { [subject] = true }, look (Look.Of), places (Places.Read), shows (Shows.Of), console = { style, size, grow },
+--   layout = { name, moment, preset = index } or { name, moment, kind = "a" account or "c" character, text = strings },
+--   parts = { [addon] = on }, set = { [addon] = { [path] = value } }
+-- This is the format of every code ever made. Add fields, but never rename one or change its meaning.
 local function Clean(raw)
 	local clean = { v = FORMAT, has = {}, dropped = 0 }
 	local function Drop(n) clean.dropped = clean.dropped + (n or 1) end
@@ -881,7 +906,7 @@ local function Clean(raw)
 			if type(t) == "table" and Finite(t[1]) and Finite(t[2]) and Finite(t[3]) then look[key] = { t[1], t[2], t[3] } end
 		end
 		if type(from.ramp) == "table" and type(from.ramp.stops) == "table" then
-			-- (Made sound by the theme itself as it is worn: here only its shape and size.)
+			-- Only shape and size are checked here. Theme.Grad.Clean checks the values later.
 			local ramp = { stops = {}, mids = {}, spread = Word(from.ramp.spread) and from.ramp.spread or nil,
 				flow = Finite(from.ramp.flow) and from.ramp.flow or nil }
 			for i, stop in ipairs(from.ramp.stops) do
@@ -907,7 +932,7 @@ local function Clean(raw)
 				if Number(e.w, 8, 6000) and Number(e.h, 8, 6000) then to.w, to.h = e.w, e.h end
 				if e.dock == false or SIDES[e.dock] then to.dock = e.dock end
 				if Word(e.dockTo, "^[%w%._%-]+$", 48) then to.dockTo = e.dockTo end
-				if type(e.along) == "table" and SIDES[e.along[1]] and Number(e.along[2], -20000, 20000) then to.along = { e.along[1], e.along[2] } end
+				if type(e.along) == "table" and (SIDES[e.along[1]] or e.along[1] == "MIDDLE") and Number(e.along[2], -20000, 20000) then to.along = { e.along[1], e.along[2] } end
 				for _, key in ipairs({ "locked", "folded", "slim", "foot", "snug" }) do
 					if e[key] == true then to[key] = true end
 				end
@@ -933,8 +958,7 @@ local function Clean(raw)
 		clean.console = { style = raw.console.style, size = raw.console.size, grow = raw.console.grow == true }
 	end
 
-	-- The game's layout: one of its own by its place in the game's list, or the game's text for one in pieces, each
-	-- plain letters. Whether the text is a layout is the game's to read and Shy.Layouts' to check, as it is taken.
+	-- The text must be printable ASCII. S.Plan checks with Shy.Layouts.Read whether it is a valid layout.
 	if clean.has.layout and type(raw.layout) == "table" then
 		local from, to = raw.layout, {}
 		if type(from.name) == "string" and #from.name <= LIMIT.text and not from.name:find("[%c|]") then to.name = from.name end
@@ -971,7 +995,7 @@ local function Clean(raw)
 		end
 	end
 
-	-- When things show: each rule's shape here; whether its words mean anything is asked as it is planned.
+	-- Only the shape of each rule. Rule checks the values in S.Plan.
 	if clean.has.settings and type(raw.shows) == "table" then
 		clean.shows = {}
 		local kept = 0
@@ -1027,7 +1051,7 @@ function S.Code(pack)
 	return PREFIX .. FORMAT .. ":" .. E.EncodeBase64(packed)
 end
 
--- A step of the game's own decoding: nil for anything it refuses, whether it says so or throws.
+-- The result of a decoding function, or nil if it returns nil or raises an error.
 local function Try(fn, ...)
 	local ok, got = pcall(fn, ...)
 	if ok and got ~= nil then return got end
@@ -1056,9 +1080,10 @@ function S.Read(text)
 end
 
 ---------------------------------------------------------------------------
--- Your setup, packed
+-- Packing your setup
 ---------------------------------------------------------------------------
 
+-- Whether S.Pack's `picks` include a subject. name: the addon, for the settings subject.
 local function Wanted(picks, subject, name)
 	if not picks then return true end
 	local pick = picks[subject]
@@ -1066,7 +1091,8 @@ local function Wanted(picks, subject, name)
 	return pick == true
 end
 
--- An addon's settings that travel and differ from how it ships, of the subjects picked: { [path] = value }.
+-- The picked settings of an addon that differ from their default: { [path] = value }. db: its saved settings, or those of
+-- another profile.
 local function Differing(a, db, picks)
 	local out = {}
 	for path, leaf in pairs(Leaves(a)) do
@@ -1080,12 +1106,12 @@ local function Differing(a, db, picks)
 	return out
 end
 
+-- ShyDock's layout, { style, size, grow }, or nil when it isn't used.
 local function Layout()
 	return Shy.Console.Layout()
 end
 
--- The game's layout you're on, as a code holds it: one of the game's own by its place, one of yours as the game's
--- text for it in pieces. With when it comes up by itself. nil with the console in use: the layout is the console's.
+-- Your active Edit Mode layout as pack.layout (see Clean). nil while a ShyDock layout is used.
 local function LayoutOut()
 	local lay = Shy.Layouts
 	local row = lay and Layout() == nil and lay.Active() or nil
@@ -1105,7 +1131,6 @@ local function LayoutOut()
 	return out
 end
 
--- Whether there is a layout of the game's to send.
 function S.LayoutSent()
 	local lay = Shy.Layouts
 	return lay ~= nil and Layout() == nil and lay.Active() ~= nil
@@ -1122,7 +1147,6 @@ function S.Pack(picks)
 	if pack.has.look then pack.look = Look.Of(core.db) end
 	if pack.has.places then pack.places = Places.Read(Shy.HUD.Places()) end
 	if pack.has.settings and Shy.Visible and Wanted(picks, "settings", core.name) then pack.shows = Shows.Of(core.db) end
-	-- (No console here, no layout of it to send.)
 	if not Shy.Console.Present() then pack.has.console = nil end
 	if pack.has.console then pack.console = Layout() end
 	if pack.has.layout then
@@ -1143,8 +1167,8 @@ function S.Pack(picks)
 	return pack
 end
 
--- What a pack holds, for the page that sends it: each subject's few words, and each part with how many of its
--- settings differ from how it ships.
+-- Texts for a pack made by S.Pack: look, places, layout, console, partsOn and settings (nil for a subject it doesn't
+-- have), and parts, the addons with settings: { name, title, n = how many you changed, mark = its icon }.
 function S.Holds(pack)
 	Fresh()
 	local out = { parts = {} }
@@ -1160,7 +1184,7 @@ function S.Holds(pack)
 	end
 	if pack.has.console then
 		local name = pack.console and Shy.Console.LayoutName(pack.console.style)
-		out.console = name and (name:gsub("^%l", string.upper)) or "The game's own layout"
+		out.console = name and (name:gsub("^%l", string.upper)) or "The game's layout"
 	end
 	if pack.parts then
 		local on, of = 0, 0
@@ -1187,19 +1211,20 @@ function S.Holds(pack)
 		end
 	end
 	table.sort(out.parts, function(x, y) return x.title:lower() < y.title:lower() end)
-	out.settings = total == 0 and "All as they ship" or Shy.Count(total, "setting") .. " of yours"
+	out.settings = total == 0 and "All at default" or Shy.Count(total, "setting") .. " of yours"
 	return out
 end
 
--- Another profile's settings as a code holds them: what it keeps for the addons loaded now.
+-- Holds only the settings of addons that are loaded now.
 function S.Of(profile)
 	local held = profile ~= P.Current() and P.Held(profile)
 	if not held or next(held) == nil then return nil end
 	Fresh()
 	local pack = { v = FORMAT, has = {}, set = {}, profile = profile, dropped = 0 }
 	for _, subject in ipairs(S.SUBJECTS) do pack.has[subject.key] = true end
-	pack.has.parts = nil   -- (which parts are on is a character's, and so is the console's layout: its settings come)
-	pack.has.layout = nil  -- (the game's layouts aren't a profile's)
+	-- Not saved in a profile. pack.console stays nil too, but the subject is kept for the settings listed under it.
+	pack.has.parts = nil
+	pack.has.layout = nil
 	local W, H = Screen()
 	pack.s = { W, H }
 	for _, a in ipairs(Awake()) do
@@ -1219,9 +1244,10 @@ function S.Of(profile)
 end
 
 ---------------------------------------------------------------------------
--- What taking it would do
+-- Planning
 ---------------------------------------------------------------------------
 
+-- "6.1.10" -> { 6, 1, 10 }
 local function Version(text)
 	local out = {}
 	for part in tostring(text or ""):gmatch("%d+") do out[#out + 1] = tonumber(part) end
@@ -1247,7 +1273,7 @@ local function Label(leaf)
 	return type(label) == "string" and label ~= "" and label or leaf.path
 end
 
--- Up to three of them by name, then how many more.
+-- "A, B, C and 4 more". Sorts `labels`.
 local function Few(labels)
 	table.sort(labels)
 	local out = {}
@@ -1257,6 +1283,8 @@ local function Few(labels)
 	return words
 end
 
+-- plan.todo is what S.Take applies: look, places, console, layout and shows, each nil when nothing changes, parts =
+-- { { name, on } }, set = { [addon] = { { path, to, leaf } } } and wait = { [addon] = paths } for addons that are off.
 function S.Plan(pack)
 	Fresh()
 	local plan = { pack = pack, mode = pack.profile and "here" or "code", from = pack.profile, groups = {}, problems = {},
@@ -1272,7 +1300,6 @@ function S.Plan(pack)
 	end
 	local function Say(key, line) table.insert(by[key].lines, line) end
 
-	-- Who it was made for.
 	local who = {}
 	if pack.c then who[#who + 1] = "Made on a " .. (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[pack.c] or pack.c:lower()) end
 	if pack.s and pack.s[3] and pack.s[4] then who[#who + 1] = ("%d x %d"):format(pack.s[3], pack.s[4]) end
@@ -1285,7 +1312,7 @@ function S.Plan(pack)
 	if by.look and pack.look then
 		local parts, lacking = Look.Fit(pack.look)
 		if lacking then
-			plan.problems[#plan.problems + 1] = "Its look isn't in your version, so the look stays as yours is."
+			plan.problems[#plan.problems + 1] = "Its look isn't in your version, so yours stays."
 		else
 			local lines, n = Look.Lines(Look.Of(core.db), parts)
 			by.look.n, by.look.lines = n, lines
@@ -1303,7 +1330,8 @@ function S.Plan(pack)
 			Say("places", moved == 1 and "1 thing moves" or ("%d things move"):format(moved))
 		end
 		if home > 0 then
-			Say("places", (home == 1 and "1 piece doesn't fit your screen and stays" or ("%d pieces don't fit your screen and stay"):format(home)) .. " at home")
+			Say("places", home == 1 and "1 piece doesn't fit here and uses its default spot"
+				or ("%d pieces don't fit here and use their default spots"):format(home))
 		end
 		if pack.s and (pack.s[1] > W + 0.5 or pack.s[2] > H + 0.5) and moved > 0 then
 			Say("places", "It was made on a bigger screen. Things keep their distance from the nearest edge")
@@ -1330,13 +1358,14 @@ function S.Plan(pack)
 		end
 	end
 
-	-- The game's layout: read and checked now, so what can't be taken is said before anything is. One of the game's
-	-- own is gone to; one of theirs becomes a new layout of the game's, of the kind it was while there is room.
+	-- A preset is only selected. Anything else becomes a new layout, for the account or the character as it was, or the
+	-- other one if that list is full.
 	if by.layout and pack.layout then
 		local lay, want = Shy.Layouts, pack.layout
 		if lay and Layout() ~= nil then
 			Say("layout", "You're on one of our layouts, so the Edit Mode layout in this code stays out")
 		elseif lay then
+			-- made: what to apply. nil: the code's layout is invalid. false: no room for another.
 			local on, made, same = lay.Active(), nil, false
 			if want.preset then
 				local row = lay.Find("preset:" .. want.preset)
@@ -1384,7 +1413,7 @@ function S.Plan(pack)
 		end
 	end
 
-	-- Each addon's settings: every one that travels takes the code's value, or how it ships where the code has none.
+	-- A setting that isn't in the code was at its default there, so it's set to the default.
 	for _, name in ipairs(Sorted(pack.set)) do
 		local a, paths = Named(name), pack.set[name]
 		if a and a.db and not a.asleep then
@@ -1418,7 +1447,7 @@ function S.Plan(pack)
 				end
 			end
 		elseif next(paths) ~= nil and plan.mode == "code" then
-			-- Not here now: its settings come along and wait for it.
+			-- The addon is off: its settings are saved for when it loads (see Waiting).
 			local class = C_AddOns.GetAddOnMetadata(name, "X-Shy-Class")
 			local why = class and class ~= UnitClassBase("player") and "Waits for a character of that class"
 				or C_AddOns.DoesAddOnExist(name) and "Waits until it's on" or nil
@@ -1432,7 +1461,6 @@ function S.Plan(pack)
 			end
 		end
 	end
-	-- When things show: a rule for each piece the code has one for, none for the rest.
 	if by.settings and pack.shows and Shy.Visible then
 		local rules, n = Shows.Todo(pack.shows)
 		if n > 0 then
@@ -1448,9 +1476,10 @@ function S.Plan(pack)
 end
 
 ---------------------------------------------------------------------------
--- Taking it, and going back
+-- Taking, and undoing it
 ---------------------------------------------------------------------------
 
+-- ShyCoreDB.share, with its tables: back = { [character] = record }, waiting = { [profile] = { [addon] = paths } }.
 local function Book()
 	local db = ShyCoreDB
 	db.share = db.share or {}
@@ -1458,7 +1487,7 @@ local function Book()
 	return db.share
 end
 
--- What was taken last, while the profile it went into is still the one in use.
+-- Forgets the last take once you use another profile than the one it went into.
 function S.Trying()
 	if not ShyCoreDB then return nil end
 	local book, me = Book(), P.Character()
@@ -1475,8 +1504,8 @@ function S.Settle()
 	Shy:Fire("SHY_SHARE")
 end
 
--- One setting set as the Settings room would where a row takes the value, written where none does. True when it
--- was only written: what shows it may not have heard.
+-- Sets one setting, through its settings entry if it can. Returns true when the value was only written to the saved
+-- settings. The addon then hasn't applied it yet.
 local function Put(a, leaf, value)
 	local Settings = Shy.Settings
 	if leaf.row and Settings.Change and Settings.Entry and Settings.Entry(a.suffix, leaf.path) and (FitRow(leaf.row, value)) then
@@ -1491,7 +1520,7 @@ local function Put(a, leaf, value)
 	return true
 end
 
--- An addon told to look at its settings again, after some were written under it.
+-- Makes an addon apply its saved settings, after some were only written.
 local function Apply(a)
 	local told = Shy.Settings.told and Shy.Settings.told[a.suffix]
 	local ok, err = true, nil
@@ -1503,8 +1532,8 @@ local function Apply(a)
 	if not ok then geterrorhandler()(err) end
 end
 
--- `src` laid over what `dst` holds, in place: a table that is there stays the same table. How many values were
--- written.
+-- Makes `dst` equal to `src` without replacing its tables, because addons hold references to them. keep: top-level keys to
+-- leave alone. Returns how many values changed.
 local function Sync(dst, src, keep)
 	local n = 0
 	for key, value in pairs(src) do
@@ -1533,9 +1562,9 @@ local function Sync(dst, src, keep)
 	return n
 end
 
--- An addon's settings made to hold `settings`, as P.Wear asks: through its rows where they take the value, then
--- everything written in place, so it holds them exactly. back.seen: what a row showed before the take, for one
--- kept another way than it shows. `raw` counts the settings that were only written.
+-- The `lay` of P.Wear for S.Back: applies a profile's settings to a running addon. Uses the settings entries where it can,
+-- then makes the saved table exactly equal. back.seen: the values the entries showed before the take, for entries whose
+-- shown value differs from the saved one. raw.n counts settings that were only written.
 local function Lay(a, settings, back, raw)
 	if not a.asleep then
 		local seen = back.seen and back.seen[a.name] or {}
@@ -1545,7 +1574,7 @@ local function Lay(a, settings, back, raw)
 			if want == nil then want = Read(settings, path) end
 			if want ~= nil and not Alike(Now(a, leaf), want) and Put(a, leaf, want) then raw.n = raw.n + 1 end
 		end
-		-- (A setting of yours alone that you changed while you tried it goes back through its row too.)
+		-- Settings that are never sent, but that you may have changed since the take.
 		for path, e in pairs(Rows(a)) do
 			if not leaves[path] then
 				local want = Read(settings, path)
@@ -1558,7 +1587,7 @@ local function Lay(a, settings, back, raw)
 	if wrote > 0 and not a.asleep then Apply(a) end
 end
 
--- True when the part waits for a reload.
+-- Turns an addon on or off. Returns true when that needs a reload.
 local function Switch(name, on)
 	local part = Feature(name)
 	if not part or part.on == on then return false end
@@ -1566,7 +1595,8 @@ local function Switch(name, on)
 	return Shy.Drop(name) and true or false
 end
 
--- Settings that came for an addon that wasn't here: written as it loads, before it logs in.
+-- Writes the settings that a code had for an addon that was off. Runs when the addon loads, before its login(). The keys
+-- "#look", "#settings" and so on mark the subjects that were picked.
 local function Waiting(a)
 	Fresh()
 	local book = Book()
@@ -1592,7 +1622,7 @@ Shy:On("SHY_ADDON_LOADED", function(a)
 	local ok, err = pcall(Waiting, a)
 	if not ok then geterrorhandler()(err) end
 end)
--- (A profile deleted since takes what waited on it along.)
+-- Removes the entries of deleted profiles.
 Shy:On("SHY_LOGIN", function()
 	local book = Book()
 	for profile in pairs(book.waiting) do
@@ -1600,14 +1630,13 @@ Shy:On("SHY_LOGIN", function()
 	end
 end)
 
--- picks: a subject left out is false; settings may be { [addon name] = false } for parts left out.
+-- Whether S.Take's `picks` include a subject. Unlike Wanted, what isn't named is included.
 local function Picked(picks, key, name)
 	if not picks then return true end
 	if key == "settings" and type(picks.settings) == "table" then return name == nil or picks.settings[name] ~= false end
 	return picks[key] ~= false
 end
 
--- A name for the profile a code goes into that isn't taken yet.
 function S.NameFree(base)
 	base = base or "From a friend"
 	local name, n = base, 1
@@ -1618,7 +1647,6 @@ function S.NameFree(base)
 	return name
 end
 
--- What of a plan would be taken with these picks: how many things change.
 function S.Counted(plan, picks)
 	local n = 0
 	for _, group in ipairs(plan.groups) do
@@ -1633,13 +1661,22 @@ function S.Counted(plan, picks)
 	return n
 end
 
--- rest: true once the player said to take what can be taken, where the plan has problems.
+-- The record for S.Back, saved in ShyCoreDB.share.back:
+--   mode      "code" or "here"
+--   from, to  the profile before, and the new profile (a code) or the one the settings came from
+--   worn      the profile in use after the take
+--   look, kept, places, shows   the look, positions and rules before
+--   set       { [addon] = { [path] = the saved value before, or false, ["#" .. path] = true if there was none } }
+--   seen      { [addon] = { [path] = the value the settings entry showed before } }
+--   parts     { [addon] = whether it was on }
+--   layout    { was = key of the layout before, made = key of the new one }, console = ShyDock's layout before, or false
+--   reload    whether the take needed a reload. shown: the window has opened once after it (ShareWindow.lua).
 function S.Take(plan, picks, name, rest)
 	if InCombatLockdown() then return false, S.WHY.fight end
 	if #plan.problems > 0 and not rest then return false, plan.problems[1] end
 	Fresh()
 	local todo = plan.todo
-	-- (The game's layouts can't be written now: nothing is taken, and it says why.)
+	-- Checked before anything changes.
 	local layouts = todo.layout and Picked(picks, "layout") and Shy.Layouts or nil
 	if layouts then
 		local ok, why = layouts.Able()
@@ -1650,17 +1687,16 @@ function S.Take(plan, picks, name, rest)
 		name = P.Free(name)
 		if not name then return false, S.WHY.name end
 	end
-	-- (Setup's walk open: closed first, its picks put back. Nothing of it is kept until Finish, and this is not Finish.)
+	-- Closing setup before Finish undoes its choices. They must not end up in the new profile or in `back`.
 	if Shy.Setup and Shy.Setup.IsOpen and Shy.Setup.IsOpen() then Shy.Setup.Close() end
 	local back = { mode = plan.mode, from = P.Current(), to = code and name or plan.from, at = time(), set = {}, seen = {}, parts = {} }
 	local looks, places = todo.look and Picked(picks, "look"), todo.places and Picked(picks, "places")
 	local shows = todo.shows and Picked(picks, "settings", SHOWS)
-	-- What shows of each as it stands, to wear again; and the look as it is kept, to the letter.
-	-- (A code's way back is a whole profile: all of it is kept, whatever was picked.)
+	-- Going back from a code restores a whole profile, so all of these are saved whatever was picked.
 	if code or looks then back.look, back.kept = Look.Of(core.db), Look.Kept(core.db) end
 	if code or places then back.places = Shy.HUD.Places() end
 	if (code or shows) and Shy.Visible then back.shows = Shows.Of(core.db) end
-	-- The profile it goes into: yours keeps a copy of everything as it is now.
+	-- P.Create copies the current settings into the new profile and switches to it.
 	if code then
 		P.Create(name)
 		local waiting = {}
@@ -1684,8 +1720,11 @@ function S.Take(plan, picks, name, rest)
 				if a and Picked(picks, change.leaf.subject, addon) then
 					back.set[addon], back.seen[addon] = back.set[addon] or {}, back.seen[addon] or {}
 					local was = Read(a.db, change.path)
-					back.set[addon][change.path] = was == nil and false or Copy(was)
-					if was == nil then back.set[addon]["#" .. change.path] = true end
+					if was == nil then
+						back.set[addon][change.path], back.set[addon]["#" .. change.path] = false, true
+					else
+						back.set[addon][change.path] = Copy(was)
+					end
 					if change.leaf.row then back.seen[addon][change.path] = Copy(Now(a, change.leaf)) end
 					if Put(a, change.leaf, change.to) then written[a] = true end
 				end
@@ -1696,7 +1735,7 @@ function S.Take(plan, picks, name, rest)
 		Apply(a)
 		reload = true
 	end
-	-- The game's layout first: the places that came with it go into that layout's set of ours.
+	-- The Edit Mode layout before the positions, because positions are saved per Edit Mode layout.
 	if layouts then
 		local want, was = todo.layout, layouts.Active()
 		local ok, _, key
@@ -1723,7 +1762,7 @@ function S.Take(plan, picks, name, rest)
 	local words = "Your new setup is on. Reload to finish."
 	if todo.console and Picked(picks, "console") then
 		local now = Layout()
-		-- (It asks for the reload itself, in the same words.)
+		-- SetLayout shows the reload prompt itself, with `words`.
 		if Shy.Console.SetLayout(todo.console.style, todo.console.size, todo.console.grow, words) then
 			back.console = now or false
 			reload = true
@@ -1758,8 +1797,8 @@ function S.Back()
 		if not ok then return false, why end
 	end
 	local raw = { n = 0 }
-	-- The layout it made goes and you're on the one you were on, before the profile is put back: each set of ours
-	-- is still its own layout's then. (One you renamed since is yours now, and stays.)
+	-- The Edit Mode layout before the profile, because positions are saved per Edit Mode layout. A layout you renamed
+	-- since has another key, so it isn't found and stays.
 	if layouts then
 		local made = back.layout.made and layouts.Find(back.layout.made)
 		local was = back.layout.was and layouts.Find(back.layout.was)
@@ -1769,7 +1808,7 @@ function S.Back()
 			layouts.Switch(was.index, "share")
 		end
 	end
-	-- What shows of the look and the places first, through their own setters: the rest is put back under them.
+	-- These go through their setters, so they show at once. The saved values follow below.
 	if back.look then Look.Wear((Look.Fit(back.look))) end
 	if back.kept then Look.Keep(core.db, back.kept) end
 	if back.places then Shy.HUD.PutPlaces(back.places) end
@@ -1778,7 +1817,7 @@ function S.Back()
 		Shy.Settings.Batch(function()
 			P.Wear(back.from, function(a, settings) Lay(a, settings, back, raw) end)
 		end)
-		-- The profile that was tried goes, with what waited on it. One another character took up since stays.
+		-- The code's profile is deleted, unless another character uses it now.
 		if back.to and back.to ~= back.from and not Shared(back.to) then
 			P.Delete(back.to)
 			Book().waiting[back.to] = nil
@@ -1793,7 +1832,7 @@ function S.Back()
 				for path, was in pairs(paths) do
 					local leaf = path:sub(1, 1) ~= "#" and leaves[path]
 					if leaf then
-						-- As its row showed it, then exactly as it was kept.
+						-- First through its settings entry, then the exact saved value.
 						if seen[path] ~= nil then
 							if Put(a, leaf, seen[path]) then written[a] = true end
 						else

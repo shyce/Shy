@@ -1,11 +1,8 @@
--- The game's pop-ups (StaticPopup1 to 4: the logout countdown, confirmations, invites) as Shy panels with
--- plate buttons. A pop-up lays itself out and measures every region on it, so the plate goes on its
--- background frame (BG), which it measures by its rect alone. Blizzard sets a pop-up up again each time it
--- shows (Init): it is painted again after.
+-- Restyles the game's pop-ups (StaticPopup1 to 4), like the logout countdown and invites.
+-- A pop-up's size is measured from all its regions, so our panel goes on its background frame (BG) instead.
+-- Blizzard sets a pop-up up again every time it shows (Init), so it's painted again after that.
 
 local ADDON, ns = ...
-
-local CLOSE = { 5, 6, 5, 3 }   -- 18×18 plate in the 28×28 button (ns.CLOSE in Widgets.lua)
 
 local function Dialogs()
 	return { StaticPopup1, StaticPopup2, StaticPopup3, StaticPopup4 }
@@ -15,13 +12,13 @@ local function PaintDialog(kit, dialog)
 	kit:Hide(dialog.BG.Top)
 	kit:Hide(dialog.BG.Bottom)
 	local set = kit:Plate(dialog.BG, { panel = true, window = true })
-	-- The first is the pop-up's answer (Accept, Resurrect, Release Spirit): the primary.
+	-- The first button is the main one (Accept, Release Spirit).
 	for i, button in ipairs(dialog.ButtonContainer.Buttons) do ns.Button(kit, button, nil, nil, i == 1) end
 	ns.Button(kit, dialog.ExtraButton)
 	set.owner = dialog.BG
-	local pack = { closeTrim = CLOSE[3] or 0, closePlate = CLOSE }
+	local pack = {}
 	if dialog.CloseButton then
-		ns.Close(kit, dialog.CloseButton, CLOSE)
+		ns.Close(kit, dialog.CloseButton, nil, nil, true)
 		pack.close = dialog.CloseButton
 	end
 	kit:HeadRail(set, pack)
@@ -31,13 +28,12 @@ end
 ns.Module({
 	id = "popups",
 	title = "Pop-ups",
-	desc = "The game's pop-ups, like the logout countdown, become steel panels with plate buttons.",
+	desc = "The game's pop-ups, like the logout countdown, match your theme.",
 	group = "window",
-	keepsGameArt = true,   -- (under the game's own look its pop-ups are the game's: Silver.lua lights them silver)
+	keepsGameArt = true,   -- Silver.lua tints them instead
 	words = "confirm dialog popup",
 
 	Ready = function() return StaticPopup1 ~= nil end,
-	-- Dressed as the first comes up: the game sets a pop-up up (Init) before it shows and lays it out.
 	opens = function() return StaticPopup1, StaticPopup2, StaticPopup3, StaticPopup4 end,
 
 	Hook = function(mod)

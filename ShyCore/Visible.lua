@@ -1,55 +1,52 @@
--- Shy.Visible: when a piece of the screen shows. One set of rules any piece can wear: a few plain conditions,
--- any of them or all of them, how much of the piece stays while it is away, a quick fade in and a slower one out.
+-- Shy.Visible: fades a piece of the screen in and out by simple conditions, such as in combat or on mouseover.
 --
---   Shy.Visible.Wear(id, {
+--   Shy.Visible.Wear(id, {          registers a piece, or changes it
 --       title = "Main bar",
---       frames = frame | { frame, ... } | function() return { ... } end,   -- what is faded: alpha and nothing else
---       mouse = function(on) end,   -- optional: hand the mouse away while the piece is gone, and take it back.
---                                   -- Never called in a fight for a piece with a protected frame
---       secure = true,              -- optional: said for a piece whose frames don't tell (IsProtected)
---       over = function(x, y) return true end,   -- optional: the mouse is on it (as GetCursorPosition gives it);
---                                   -- without one, on any of its frames
---       reach = 6,                  -- optional: how far past its frames pointing counts, UIParent units
---       carry = true,               -- optional: it shows while you carry something to drop on it (a bar)
---       rule = function() return rule end,   -- optional: a rule of the caller's own; else the one kept for `id`
---       takes = "why",              -- optional, with rule: its frames are its alone while it is in use. A piece
---                                   -- kept for one of them stands down, and its setting says why
---       firm = true,                -- optional: an alpha another gives one of its frames is laid over at once
---       stays = true,               -- optional: Edit Mode doesn't bring it up (a piece the gamepad's screen puts away)
---       shown = function() return true end,      -- optional: whether it is in use at all
---       hold = function() return false end,      -- optional: true keeps it up (looked at as things change)
---       onLevel = function(level, piece) end,    -- optional: each step of its fade
---   }) -> piece
---   Shy.Visible.Piece(box, def)        a Shy.HUD box wears the rules, by its id (HUD.Create and HUD.Adopt do it for a
---                                      def with `shows`). One of ours is hidden for good while it is gone
+--       frames = frame | { frame, ... } | function() return { ... } end,   -- the frames to fade
+--       mouse = function(on) end,   -- optional: called with false when the piece is completely gone, so you can make
+--                                   -- it click-through, and with true to undo that. For a secure piece it's never
+--                                   -- called in combat.
+--       secure = true,              -- optional: treat it as protected even if its frames say they aren't
+--       over = function(x, y) return true end,   -- optional: whether the mouse is on it (GetCursorPosition's units).
+--                                   -- Default: whether it's on one of its frames
+--       reach = 6,                  -- optional: how far outside its frames still counts, in UIParent units
+--       carry = true,               -- optional: show it while something is on the cursor (for action bars)
+--       rule = function() return rule end,   -- optional: your own rule. Default: the player's, saved under `id`
+--       takes = "why",              -- optional, with `rule`: while this piece is in use, no other piece fades its
+--                                   -- frames. The setting of such a piece is disabled and shows this text.
+--       firm = true,                -- optional: undo it at once when other code sets the alpha of its frames
+--       stays = true,               -- optional: don't show it in Edit Mode
+--       shown = function() return true end,      -- optional: false leaves the piece alone
+--       hold = function() return false end,      -- optional: true shows it. Read when a condition changes or on Refresh
+--       onLevel = function(level, piece) end,    -- optional: runs on each step of a fade
+--   }) -> piece      piece:Level(), and piece:Touch() after you moved what the mouse should be over
+--   Shy.Visible.Piece(box, def)        the same for a Shy.HUD box, under its id. HUD.Create and HUD.Adopt call it when
+--                                      their def has `shows`. Our boxes are hidden once fully faded out.
+--   Shy.Visible.Find(id)               the piece, or nil
 --   Shy.Visible.Follow(key, { of = function() return { id, ... } end, frames = function() return { ... } end, firm })
---                                      frames that go with pieces (a housing behind bars): as shown as the most
---                                      shown of them. `of` is asked at every step: it gives a list it keeps
---   Shy.Visible.Refresh()              rules, frames or a layout changed: looked at again
---   Shy.Visible.Choice(id) / SetChoice(id, value)     one of CHOICES' values
---   Shy.Visible.Saved(id) / SetRule(id, saved)        { choice, rest, all, when = { fight = true } }
---   Shy.Visible.Level(id)              how much of it shows now, 0 to 1 (1 for a piece not in use)
---   Shy.Visible.Is(key)                a condition now ("fight", "target", "hurt", "group", "instance", "resting",
---                                      "mounted", "foot"; and "raid", "battleground", "dungeon")
---   Shy.Visible.Watch(owner, keys, fn) fn() after the game's news of those conditions, as a fight ends and as the
---                                      world loads. They are heard while it watches. No keys: it stops
---   Shy.Visible.Taken(id)              why another piece has its frames now, or nil
---   Shy.Settings.Shows(list, id, label, opts)   its rows in an addon's settings: the choice, how much stays, and
---                                      the whole rule under "Custom". opts: shown, enabled, words
--- A rule (the caller's, or made from what is kept):
+--                                      fades frames along with pieces, such as the housing behind bars. They're as
+--                                      visible as the most visible of the pieces. `of` runs on every step of a fade, so
+--                                      let it return the same table each time.
+--   Shy.Visible.Refresh()              call it when rules or frames changed
+--   Shy.Visible.Choice(id) / SetChoice(id, value)     the player's choice: a value of V.CHOICES
+--   Shy.Visible.Saved(id) / SetRule(id, saved)           saved: { choice, rest = percent, all, when = { fight = true } }
+--   Shy.Visible.Level(id)              how visible it is now, 0 to 1. 1 when no rule applies.
+--   Shy.Visible.Is(key)                whether a condition is true now: "fight", "target", "hurt", "group", "instance",
+--                                      "resting", "mounted", "foot", "raid", "battleground" or "dungeon"
+--   Shy.Visible.Watch(owner, keys, fn) calls fn() when one of these conditions may have changed, when combat ends and
+--                                      after loading screens. nil or empty keys: stops.
+--   Shy.Visible.Taken(id)              the `takes` text of the piece that has its frames now, or nil
+--   Shy.Settings.Shows(list, id, label, opts)   adds a piece's settings rows to a list. opts: shown, enabled, words
+-- A rule:
 --   { when = { fight = true, point = true }, all = false, rest = 0, levels = { hurt = 0.75 } }
---   when: the conditions; all: every one must hold (else any); rest: what stays while none does; levels: how much
---   shows for a condition, when not all of it
--- Bus: "SHY_VISIBLE" (id, level wanted) as a piece is wanted more or less.
+--   when: the conditions ("point" is the mouse). all: every condition must be true, not just one. rest: how visible
+--   the piece stays otherwise, 0 to 1. levels: how visible a condition makes it, if not completely.
+-- Bus: SHY_VISIBLE (id, level) when a piece starts to fade, with the level it goes to.
 --
--- Rules of the engine. A frame is faded with SetAlpha and nothing else, so a protected frame (an action bar) may
--- come and go in a fight, and its keys work all the while: a key goes to its button by name, not through the mouse.
--- A piece all the way gone gives the mouse away, so a click there reaches the world: a box of ours is hidden, a
--- bar's buttons stop taking the mouse. A protected frame's mouse can't be changed in a fight, so every one has it
--- back as the fight starts, and one that is gone in a fight comes up under the mouse: nothing unseen is clicked.
--- Edit Mode shows every piece but one that `stays` away. Nothing runs while nothing changes: the conditions are heard from
--- the game, and the mouse is looked at only while a piece waits to be pointed at. A piece with no rule is never
--- touched: no alpha set, nothing hooked, no mouse given away.
+-- Only SetAlpha is used, so protected frames can fade in combat too, and their key bindings keep working. A protected
+-- frame can't be made click-through in combat. So when combat starts they all take the mouse again, and one that is
+-- gone in combat appears under the mouse, so you never click something invisible.
+-- A piece without a rule isn't touched at all.
 
 local Shy = Shy
 local core = Shy.core
@@ -58,10 +55,10 @@ local max, min = math.max, math.min
 local V = {}
 Shy.Visible = V
 
-V.IN, V.OUT = Shy.UI.MOTION.fade, 0.4   -- seconds to come up, and to go
+V.IN, V.OUT = Shy.UI.MOTION.fade, 0.4   -- seconds to fade in and out
 V.LINGER = Shy.UI.MOTION.linger   -- seconds a piece stays after the mouse leaves it
-V.LOOK = 0.05             -- seconds between looks at the mouse
-V.MOST = 80               -- the most that stays of a piece while it is away, percent
+V.LOOK = 0.05             -- seconds between checks of the mouse
+V.MOST = 80               -- the highest "when away" opacity, in percent
 
 V.CONDITIONS = {
 	{ key = "fight", label = "In a fight" },
@@ -87,24 +84,39 @@ local CHOICE = {}
 for _, choice in ipairs(V.CHOICES) do CHOICE[choice.value] = choice end
 
 local EMPTY = {}
+-- pieces: id -> piece. order: all pieces in the order they were registered. active: those with a rule in use. Fields of
+-- a piece, besides its def:
+--   list, had       its frames now, and as a set
+--   level, want     how visible it is, and how visible it should be
+--   use, on         it has a rule in use now; the same at the last Refresh
+--   stand           `want` without the mouse
+--   watch           the mouse position matters now
+--   over, linger    the mouse is on it (nil: check again), seconds left since it was
+--   solid           it can't be made click-through now
+--   away            mouse(false) was called
+--   laid            the alpha last set on its frames
+--   fresh           it got a new frame, which still needs the alpha
+--   snap            set the level at once, without a fade
+--   rects           frame -> its last known rectangle
 local pieces, order, active = {}, {}, {}
 local followers = {}
-local taken = {}            -- frame -> the piece that has it by a rule of its caller's
-local firm, hooked = {}, {} -- frame -> who holds its alpha; frames whose SetAlpha is followed
-local made = setmetatable({}, { __mode = "k" })   -- what is kept for a piece -> the rule made from it
-local state = { fight = false }
-local used = {}             -- conditions a rule in use reads
+local taken = {}            -- frame -> the piece with `takes` that has it
+local firm, hooked = {}, {} -- frame -> the piece or follower that keeps its alpha; frames whose SetAlpha is hooked
+local made = setmetatable({}, { __mode = "k" })   -- saved table -> the rule made from it, or false
+local state = { fight = false }   -- condition -> true or false, at the last Read
+local used = {}             -- conditions the rules in use need
 local heard = {}            -- events registered for them
 local cursor = { known = false }
+-- writing: the SetAlpha is ours. gentle: fade a piece that gets its first rule. ready: setup has been started.
 local writing, gentle, ready = false, false, false
-local watching, wait = false, 0
+local watching, wait = false, 0   -- a piece needs the mouse position; seconds until the next check
 local driver = CreateFrame("Frame")
 driver:Hide()
 local events, unit = CreateFrame("Frame"), CreateFrame("Frame")
 V.driver = driver
 
 ---------------------------------------------------------------------------
--- What is kept, and the rule made from it
+-- Saved choices, and the rules made from them
 ---------------------------------------------------------------------------
 
 local function Db()
@@ -117,7 +129,7 @@ function V.Saved(id)
 	return core.db and Db()[id] or nil
 end
 
--- Nothing kept, "always", or a rule of your own with nothing ticked: no rule, and the piece is left alone.
+-- The rule for a saved table. nil for "always", and for "Custom" with nothing checked.
 local function Make(saved)
 	if not saved or saved.choice == nil or saved.choice == "always" then return nil end
 	local choice = CHOICE[saved.choice]
@@ -159,7 +171,7 @@ function V.Choice(id)
 	return saved and CHOICE[saved.choice] and saved.choice or "always"
 end
 
--- (What you ticked under your own rule and how much stays are kept through a change of the choice.)
+-- Keeps `when` and `rest`, so "Custom" is as you left it when you pick it again.
 function V.SetChoice(id, value)
 	if not CHOICE[value] then return end
 	local saved = V.Saved(id) or {}
@@ -171,8 +183,8 @@ end
 -- The conditions
 ---------------------------------------------------------------------------
 
--- Health below full, or power off where it rests: mana and energy rest full, rage empty. What the game keeps
--- counts as hurt, so the piece stays up.
+-- Health isn't full, or power isn't at its resting level (mana and energy full, rage empty). Secret values count as
+-- hurt, so the piece stays up.
 local function Hurt()
 	local health, most = UnitHealth("player"), UnitHealthMax("player")
 	if issecretvalue(health) or issecretvalue(most) then return true end
@@ -197,9 +209,8 @@ local READ = {
 	mounted = function() return IsMounted() == true or UnitOnTaxi("player") == true end,
 	resting = function() return IsResting() == true end,
 	hurt = Hurt,
-	-- (Something on the cursor to drop on a bar: a spell, an item, a macro.)
 	carry = function() return GetCursorInfo() ~= nil end,
-	-- (For what watches without a piece, V.Watch: heard as the group and the instance are.)
+	-- Only for V.Is and V.Watch, not for rules.
 	raid = function() return IsInRaid() == true end,
 	battleground = function()
 		local inside, kind = IsInInstance()
@@ -210,9 +221,9 @@ local READ = {
 		return inside == true and kind == "party"
 	end,
 }
--- A condition heard through another's news.
+-- These use another condition's events.
 local HEARD_AS = { raid = "group", battleground = "instance", dungeon = "instance" }
-local watchers = {}         -- owner -> { keys, fn }: what asks what holds without a piece (V.Watch)
+local watchers = {}         -- owner -> { keys, fn }, from V.Watch
 READ.foot = function() return not READ.mounted() end
 local EVENTS = {
 	target = { "PLAYER_TARGET_CHANGED" },
@@ -238,7 +249,7 @@ function V.Is(key)
 	return read ~= nil and read() == true
 end
 
--- The game's news is heard only for what a rule in use reads.
+-- Registers only the events the rules in use need.
 local function Listen()
 	wipe(used)
 	for i = 1, #active do
@@ -269,10 +280,10 @@ local function Listen()
 end
 
 ---------------------------------------------------------------------------
--- Laying a level on frames
+-- Setting the alpha of frames
 ---------------------------------------------------------------------------
 
--- Another's alpha on a frame held firm: ours again, at once.
+-- o below is a piece or a follower. This undoes a SetAlpha by other code on a frame with `firm`.
 local Held = Shy.Clocked("visible: a held frame's alpha set", function(frame, a)
 	if writing then return end
 	local o = firm[frame]
@@ -284,7 +295,7 @@ local Held = Shy.Clocked("visible: a held frame's alpha set", function(frame, a)
 	end
 end)
 
--- (A protected frame isn't hooked in a fight: it is at the next look after it.)
+-- A protected frame isn't hooked in combat. The Refresh after combat does it.
 local function Hold(frame, o)
 	firm[frame] = o
 	if hooked[frame] then return end
@@ -301,7 +312,7 @@ local function Write(o, level, force)
 	writing = false
 end
 
--- A frame no longer faded has its alpha back, unless another has it now.
+-- Sets a frame back to alpha 1, unless another piece has taken it.
 local function Free(o, frame)
 	if firm[frame] == o then firm[frame] = nil end
 	if o.laid == nil or o.laid == 1 or taken[frame] then return end
@@ -310,7 +321,8 @@ local function Free(o, frame)
 	writing = false
 end
 
--- The frames it fades now, listed anew; the ones it had and has no longer are let go.
+-- Updates o.list from `frames`, and frees the frames that left it. own: also take frames that are in `taken`. Returns
+-- whether one of them is protected.
 local function Gather(o, frames, own)
 	if type(frames) == "function" then frames = frames() end
 	if type(frames) == "table" and frames.GetObjectType then frames = { frames } end
@@ -320,7 +332,7 @@ local function Gather(o, frames, own)
 		if frame and (own or not taken[frame]) then
 			n = n + 1
 			list[n] = frame
-			if had[frame] == nil then o.fresh = true end   -- (a new frame: laid whatever the level)
+			if had[frame] == nil then o.fresh = true end
 			had[frame] = true
 			if frame:IsProtected() then secure = true end
 			if o.firm then Hold(frame, o) end
@@ -346,14 +358,14 @@ local function Release(o)
 end
 
 ---------------------------------------------------------------------------
--- A piece: what it wants, and its way there
+-- How visible each piece should be, and the fade
 ---------------------------------------------------------------------------
 
 local function Unlocked()
 	return Shy.HUD.IsUnlocked() or EditModeManagerFrame:IsEditModeActive() == true
 end
 
--- How much of it the rule shows now. pointed: the mouse is on it, or was a moment ago.
+-- How visible the rule makes it now. pointed: the mouse is on it, or left less than LINGER ago.
 local function Target(p, rule, pointed)
 	local level = rule.rest
 	local when, levels = rule.when, rule.levels
@@ -375,12 +387,12 @@ local function Target(p, rule, pointed)
 			if on then level = max(level, levels and levels[key] or 1) end
 		end
 	end
-	-- (It can't give the mouse away now: under the mouse it comes up, so nothing unseen is clicked.)
+	-- It still takes clicks, so it must be visible under the mouse.
 	if level <= 0 and pointed and p.solid then return 1 end
 	return level
 end
 
--- The mouse given away while it is all the way gone, and taken back the moment it is wanted.
+-- Calls p.mouse when the piece is completely gone, or starts to come back.
 local function Mouse(p)
 	if not p.mouse then return end
 	local fight = p.secure and state.fight
@@ -405,7 +417,7 @@ local function Want(p, want)
 	driver:Show()
 end
 
--- As something changes: what it wants with no mouse on it, and whether the mouse is worth a look.
+-- Works out p.stand and p.watch after a condition changed. forced: Edit Mode is open.
 local function Judge(p, forced)
 	local rule = p.rule
 	p.solid = p.mouse == nil or (p.secure and state.fight) or false
@@ -413,12 +425,13 @@ local function Judge(p, forced)
 	p.stand = up and 1 or Target(p, rule, false)
 	p.watch = p.stand < 1 and (rule.when.point == true or (p.solid and rule.rest <= 0))
 	if not p.watch then
-		p.over, p.linger = nil, 0   -- (where the mouse is: looked for afresh when it next counts)
+		p.over, p.linger = nil, 0
 		Want(p, p.stand)
 	end
 	Mouse(p)
 end
 
+-- The frame's rectangle in screen pixels, or the last known one when it's secret or missing. nil if never known.
 local function Rect(p, frame)
 	local rect = p.rects[frame]
 	local l, b, w, h = frame:GetScaledRect()
@@ -442,7 +455,7 @@ local function Over(p, x, y)
 	local reach = (p.reach or 0) * UIParent:GetEffectiveScale()
 	for i = 1, #p.list do
 		local frame = p.list[i]
-		-- (One we hid ourselves is found where it last stood.)
+		-- p.away: it may be hidden by us, and then still counts.
 		local rect = (p.away or Seen(frame)) and Rect(p, frame) or nil
 		if rect and x >= rect[1] - reach and x <= rect[1] + rect[3] + reach and y >= rect[2] - reach
 			and y <= rect[2] + rect[4] + reach then
@@ -452,7 +465,8 @@ local function Over(p, x, y)
 	return false
 end
 
--- A look at the mouse, for the pieces that wait on it. ticked: a look's time has passed.
+-- Checks the mouse for the pieces with p.watch. ticked: LOOK seconds passed since the last check, so `linger` counts
+-- down. afresh: check even if the mouse didn't move.
 local function Look(ticked, afresh)
 	local x, y = GetCursorPosition()
 	local known = x ~= nil and not issecretvalue(x) and not issecretvalue(y)
@@ -460,8 +474,7 @@ local function Look(ticked, afresh)
 	cursor.known = known
 	if known then cursor.x, cursor.y = x, y end
 	local carrying = GetCursorInfo() ~= nil
-	-- (A piece in hand has the mouse until it is let go, as with the drawers: what was coming or going goes on, and
-	-- nothing comes up for a mouse that only passes over it. Where the mouse is gets looked up again after.)
+	-- While you drag a piece, nothing appears just because the mouse passes over it.
 	local held = Shy.HUD.InHand()
 	for i = 1, #active do
 		local p = active[i]
@@ -472,8 +485,7 @@ local function Look(ticked, afresh)
 			if p.over then
 				p.linger = V.LINGER
 			elseif ticked and p.linger > 0 then
-				-- (Counted down in steps that don't sum exactly: what is left under half a step is none, never a crumb
-				-- that keeps it shown.)
+				-- Rounding may leave a tiny rest instead of 0.
 				p.linger = p.linger - V.LOOK
 				if p.linger < V.LOOK / 2 then p.linger = 0 end
 			end
@@ -495,7 +507,7 @@ local function Followers(force)
 			end
 		end
 		if force then Gather(f, f.frames, true) end
-		-- (One never faded is left as it stands.)
+		-- Frames that were never faded aren't touched.
 		if level < 1 or f.laid ~= nil then Write(f, level, force) end
 	end
 end
@@ -522,7 +534,7 @@ local function Step(self, elapsed)
 end
 driver:SetScript("OnUpdate", Shy.Clocked("visible: pieces coming and going", Step))
 
--- Every piece in use judged again: as the game says something, or a rule or a layout changes.
+-- Judges every active piece again.
 local function Settle(afresh)
 	Read()
 	local forced = Unlocked()
@@ -538,7 +550,7 @@ local function Settle(afresh)
 	end
 end
 
--- (Its mouse is given back. A protected one's can't be in a fight: owed until its end.)
+-- Calls p.mouse(true). In combat a protected piece has to wait for the Refresh after it.
 local function GiveBack(p)
 	if not p.away then return end
 	if p.secure and InCombatLockdown() then return end
@@ -603,7 +615,6 @@ end
 
 local Piece = {}
 Piece.__index = Piece
--- (What it is pointed at by may have moved: where the mouse is, looked at afresh, not only once it moves.)
 function Piece:Touch()
 	self.over = nil
 	V.Refresh()
@@ -652,8 +663,7 @@ function V.Follow(key, def)
 	return f
 end
 
--- A box of the HUD's: one of the game's is faded where it stands; one of ours is hidden while it is gone, by the
--- HUD (box.gone), so it takes no click and runs nothing.
+-- box.foreign: a Blizzard frame, which is only faded. A box of ours is hidden by the HUD while box.gone is set.
 function V.Piece(box, def)
 	def = type(def) == "table" and def or {}
 	local frame = box.foreign or box
@@ -672,12 +682,9 @@ function V.Piece(box, def)
 end
 
 ---------------------------------------------------------------------------
--- The game's news
+-- Events
 ---------------------------------------------------------------------------
 
--- Something that isn't a piece and asks what holds: a layout that comes up in a raid. Its conditions are heard
--- while it watches and no longer. fn() runs after the game's news of them, and as a fight ends or the world loads.
---   V.Watch(owner, keys, fn)   keys: { "raid", "group", ... } of V.Is's. nil or none: it stops watching
 function V.Watch(owner, keys, fn)
 	watchers[owner] = keys and #keys > 0 and fn and { keys = keys, fn = fn } or nil
 	if ready then Listen() end
@@ -695,7 +702,7 @@ end)
 
 events:SetScript("OnEvent", Shy.Clocked("visible: the game's news", function(_, event)
 	if event == "PLAYER_REGEN_DISABLED" then
-		-- A fight: looked at now, not a frame on. The mouse is taken back while it still may be.
+		-- Protected frames can still be changed during this event, but not a frame later.
 		state.fight = true
 		for i = 1, #active do
 			local p = active[i]
@@ -725,26 +732,25 @@ unit:SetScript("OnEvent", function()
 	C_Timer.After(0, Due)
 end)
 
--- (A character that hasn't started setup sees the game as it ships, whatever rules the account keeps.)
+-- Nothing fades until this character has started setup.
 Shy.OnStarted(function()
 	ready = true
 	V.Refresh()
 end)
 Shy:On("SHY_HUD_LAYOUT", function() V.Refresh() end)
--- (The core's settings back as they shipped: every rule goes with them.)
 hooksecurefunc(core, "ResetDB", function() V.Refresh() end)
 EventRegistry:RegisterCallback("EditMode.Enter", V.Refresh, V)
 EventRegistry:RegisterCallback("EditMode.Exit", V.Refresh, V)
 
 ---------------------------------------------------------------------------
--- Its rows in the settings
+-- Settings rows
 ---------------------------------------------------------------------------
 
 local function None() end
 local ITEMS = {}
 for i, choice in ipairs(V.CHOICES) do ITEMS[i] = { value = choice.value, text = choice.text } end
 
--- Your own rule, to tick: the conditions three across, then whether it takes any of them or all.
+-- The checkboxes under "Custom", `col` in a row, then "Any of these" or "All of these".
 local EDIT = { row = 24, col = 3, seg = 26, gap = 6, wide = 220 }
 local function Editor(parent, width, id)
 	local UI = Shy.UI
@@ -827,23 +833,22 @@ function Shy.Settings.Shows(list, id, label, opts)
 			V.SetRule(id, saved)
 		end,
 		desc = "How much of it stays while it's away. Gone, a click there goes through it." }
-	list[#list + 1] = { build = function(parent, width) return Editor(parent, width, id) end, height = V.EDIT_HEIGHT,
+	list[#list + 1] = { id = "when:" .. id, build = function(parent, width) return Editor(parent, width, id) end, height = V.EDIT_HEIGHT,
 		sub = true, words = "", shown = function() return V.Choice(id) == "own" and (opts.shown == nil or opts.shown() == true) end }
 	return list
 end
 
 ---------------------------------------------------------------------------
--- The game's action bars
+-- Blizzard's action bars
 ---------------------------------------------------------------------------
 
--- Each bar wears a rule of its own, kept by the id layout mode knows it by. Nothing is kept for a bar until you
--- pick something, and until then nothing of it is touched. (The possess bar comes and goes with what you possess:
--- it has no rule. WORDS: what a search finds a bar by past its name.)
+-- One rule per bar, saved under the bar's Edit Mode id. The possess bar has none, because the game shows it only
+-- while you control something. WORDS: extra search words for the settings.
 local WORDS = { stance = "form aura stealth" }
 local PETS = { HUNTER = true, WARLOCK = true }
 local REACH = 6
 
--- Each bar that wears a rule, in Shy.Bars' order.
+-- V.Ruled(fn): calls fn(bar) for each bar of Shy.Bars that can have a rule.
 local function Ruled(fn)
 	for _, bar in ipairs(Shy.Bars.List()) do
 		if bar.kind ~= "possess" then fn(bar) end
@@ -851,7 +856,7 @@ local function Ruled(fn)
 end
 V.Ruled = Ruled
 
--- A bar's buttons stop taking the mouse while it is gone, and take it again: only the ones that did.
+-- The `mouse` function for a bar. Turns the mouse back on only for the buttons it turned it off for.
 local function BarMouse(bar)
 	local off = {}
 	return function(on)
@@ -873,7 +878,7 @@ local function BarMouse(bar)
 	end
 end
 
--- (Edit Mode's own Bar Visible hides a bar for good: ours has nothing to fade then, and says so.)
+-- `enabled` for a bar's rows: false with a reason when the game's Edit Mode setting hides the bar.
 local function Theirs(bar)
 	if bar:Hides() then
 		return false, "Edit Mode hides this bar itself. Set its Bar Visible to Always Visible first."
@@ -884,8 +889,8 @@ end
 local function BarId(name) return "game." .. name end
 V.BarId = BarId
 
--- (These rules are the game's bars'. A bar addon of ours that fills Shy.Bars puts the game's bars it replaces away,
--- and its own wear their own rules: these stand down for those. Replaced: the list names another bar for its id.)
+-- ShyBars replaces some of Blizzard's bars, and its bars have separate rules. Replaced: `def` is a replaced Blizzard bar,
+-- so its rule and settings rows are off.
 local function GameBars(fn)
 	for _, bar in ipairs(Shy.Bars.Game()) do
 		if bar.kind ~= "possess" then fn(bar) end
@@ -922,7 +927,7 @@ Shy:On("SHY_LOGIN", function()
 		end
 	end)
 end)
--- (A bar addon came or went: the game's bars that wear a rule are in use again, or not.)
+-- what.list: the list of bars changed, so a bar may be replaced now, or no longer.
 Shy:On("SHY_BARS", function(what)
 	if what.list then V.Refresh() end
 end)

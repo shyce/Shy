@@ -1,5 +1,8 @@
--- Tooltip text for quests, stops and guide steps, shared by the tracker, the card and the pins.
--- A tracked quest gets full details (Tips.Quest); a stop lists each quest once, on one line.
+-- Hover text for quests and stops as plain lines. CardHover.lua draws most hovers as cards now. These lines cover
+-- the rest: zones, party stops, and tooltips other files add to.
+--
+-- A "tip" is anything with AddLine and AddDoubleLine: GameTooltip, or the list from Tips.Lines.
+-- A "token" is one thing an objective asks for, and says where it comes from (Data.lua).
 
 local ADDON, ns = ...
 local T = ns.T
@@ -10,12 +13,13 @@ local Tips = {}
 ns.Tips = Tips
 
 local WHITE, DIM, HOT, GOLD, GOOD = C.text, C.dim, C.hot, C.alert, C.good
-local MAX_SOURCES = 3
-local STOP_SOURCES = 2     -- sources listed per objective of a stop
-local MAX_LISTED = 6       -- quests listed for a zone
-local MAX_QUESTS = 8       -- quests listed for one NPC
-local MAX_PEOPLE = 5       -- NPCs listed for a merged pin
-local MAX_STEPS = 4        -- guide steps listed for one pin
+-- The most to list of each.
+local MAX_SOURCES = 3      -- places to get an item, for a quest
+local STOP_SOURCES = 2     -- the same, for a stop
+local MAX_LISTED = 6       -- quests in a zone
+local MAX_QUESTS = 8       -- quests for one NPC
+local MAX_PEOPLE = 5       -- NPCs on a merged pin
+local MAX_STEPS = 4        -- guide steps on one pin
 local MARK = 12            -- size of the mark before a quest's name
 local NONE = {}
 local function NearCompare(a, b)
@@ -24,7 +28,7 @@ local function NearCompare(a, b)
 	return a.at < b.at
 end
 
--- indent: true for one level, or a number of levels.
+-- `indent` is true for one level, or a number of levels.
 local function Pad(indent)
 	if not indent then return "" end
 	return ("   "):rep(indent == true and 1 or indent)
@@ -45,14 +49,13 @@ local function Title(tip, title, level)
 end
 Tips.Line, Tips.Double, Tips.Title = Line, Double, Title
 
--- Lines other files add under a quest or objective (Party.lua). They register here so this
--- file works without them: a file new to the TOC isn't loaded until the client restarts.
+-- Functions that add lines under a quest or objective, like Party.lua's progress.
 local under = {}
 function Tips.AddUnder(fn)
 	under[#under + 1] = fn
 end
 
--- Adds those lines for quest `id`, or for its objective `index`.
+-- Adds those lines for quest `id`. `index` picks one objective, nil is the whole quest.
 function Tips.Under(tip, id, index, indent)
 	for _, fn in ipairs(under) do fn(tip, id, index, indent) end
 end
@@ -62,7 +65,7 @@ local function YardsTo(places)
 	return W.Yards(yards)
 end
 
--- Where a place is when no distance can be given: "inside The Deadmines", "Stormwind City".
+-- Names the place when there's no distance to show: "inside The Deadmines", "Stormwind City".
 local function Elsewhere(places)
 	local map, _, _, yards, dungeon = W.Nearest(places)
 	if dungeon then return "inside " .. (D.DungeonName(dungeon) or "a dungeon") end
@@ -77,13 +80,13 @@ local function CreatureLine(tip, npc, chance, indent)
 	Double(tip, npc.name .. (level and ("  " .. Shy.UI.Wrap(DIM, level)) or ""), right, WHITE, HOT, indent)
 end
 
--- The creatures an object is found among, if the data has it: "among Grellkin".
+-- Names the creatures around an object, if known: "among Grellkin".
 local function Among(object)
 	local npc = object.among and D.Npc(object.among)
 	return npc and npc.name ~= "" and ("among " .. npc.name) or nil
 end
 
--- most: how many sources to list.
+-- token.kind: "c" a creature, "k" any of several creatures, "o" an object, "s" an item it also needs, else an item.
 local function GoalLines(tip, token, most, indent)
 	most, indent = most or MAX_SOURCES, indent or true
 	if token.kind == "c" then
@@ -108,7 +111,7 @@ local function GoalLines(tip, token, most, indent)
 		local item = D.Item(token.id)
 		if not item then return end
 		if token.kind == "s" then Line(tip, "Also needs " .. item.name, DIM, indent) end
-		-- (Players sell it: said to whoever uses the auction house. Bought there for the quest: where the route leads.)
+		-- Self-found characters can't use the auction house.
 		if not T.db.guide.selfFound then
 			if ns.Route and ns.Route.Bought and ns.Route.Bought(item.id) then
 				Line(tip, "Buy it at the AH", DIM, indent)
@@ -118,8 +121,8 @@ local function GoalLines(tip, token, most, indent)
 				Line(tip, "Players sell it: check the AH", DIM, indent)
 			end
 		end
-		-- Nearest sources first. Records with the same name (the data has duplicates) share one
-		-- line, with the nearest distance and the best drop chance among them.
+		-- The data has several records with the same name. They share a line, with the nearest distance and the best
+		-- drop chance.
 		local near, by = {}, {}
 		for i, source in ipairs(item.sources) do
 			local thing = D.Thing(source.kind, source.id)
@@ -145,7 +148,7 @@ local function GoalLines(tip, token, most, indent)
 			elseif near[i].kind == "v" then
 				Double(tip, "Sold by " .. thing.name, YardsTo(thing.places), WHITE, HOT, indent)
 			else
-				-- A container named like the item is the item itself on the ground.
+				-- An object with the item's name is the item itself, on the ground.
 				local among = Among(thing)
 				local how
 				if thing.name == item.name then
@@ -174,8 +177,8 @@ local function HandIn(tip, quest)
 	end
 end
 
--- Lines for one objective of a quest in the log: its text, then where what it asks for is got.
--- `alone` as for Tips.Quest.
+-- Lines for one objective of a quest in your log. `alone` leaves out party progress, for tooltips that already
+-- show it.
 function Tips.Goal(tip, id, index, alone)
 	local goal = L.Has(id) and L.Goals(id)[index]
 	if not (goal and goal.text and goal.text ~= "") then return end
@@ -186,8 +189,7 @@ function Tips.Goal(tip, id, index, alone)
 	if not alone then Tips.Under(tip, id, index, true) end
 end
 
--- Lines for a quest in the log. `titled` adds its name on top; `alone` omits party progress
--- (for tooltips that already have the default party lines).
+-- Lines for a quest in your log. `titled` adds its name on top.
 function Tips.Quest(tip, id, titled, alone)
 	local entry, quest = L.entries[id], D.Quest(id)
 	if not entry then return end
@@ -205,40 +207,13 @@ function Tips.Quest(tip, id, titled, alone)
 	if xp and xp > 0 then
 		Line(tip, ("+%s XP"):format(BreakUpLargeNumbers(xp)), DIM)
 	end
-	-- The quest it leads to, as an offer says it.
 	local after = quest and L.Opens(quest)
 	if after then Line(tip, "Unlocks " .. after.name, DIM) end
 end
 
--- An available quest
-
-function Tips.Offer(tip, quest, giver)
-	Title(tip, quest.name, quest.level)
-	if giver then Line(tip, "Starts with |cffffffff" .. giver.name .. "|r", GOLD) end
-	if quest.flags:find("d", 1, true) then Line(tip, "Dungeon quest", DIM) end
-	if quest.flags:find("r", 1, true) then Line(tip, "Repeatable", DIM) end
-	local pays, share = L.Pays(quest), L.Share(quest.level)
-	if pays then
-		Line(tip, ("Gives about %d XP%s"):format(pays, share < 1 and (", %d%% of it at your level"):format(math.floor(share * 100 + 0.5)) or ""), DIM)
-	elseif share < 1 then
-		Line(tip, ("Gives %d%% of its XP at your level"):format(math.floor(share * 100 + 0.5)), DIM)
-	end
-	local after = L.Opens(quest)
-	if after then Line(tip, "Unlocks " .. after.name, DIM) end
-	local worth, why = R.WorthOffer(quest)
-	if not worth then Line(tip, "Not on your route: " .. why:sub(1, 1):lower() .. why:sub(2), GOLD) end
-	if R.offGuide and not L.Has(quest.id) then
-		-- A quest for the player's class always counts as the guide's (G.Uses).
-		Line(tip, quest.classes and "For your class: accept it" or ns.Guide.Uses(quest.id) and "Your guide picks this up later"
-			or "Not in your guide: skip", GOLD)
-	end
-end
-
 -- A stop on the route
 
--- quest: the quest the line is about. An objective's
--- mark is the emblem and color of what it asks for: `tone` where the caller knows which objective, else the
--- quest's first one open.
+-- `tone` is the kind of the objective, if you know which one. Otherwise it's the quest's first open one.
 local function Mark(kind, quest, tone)
 	return ns.MarkText(kind, MARK, kind == "goal" and (tone or ns.QuestKind(quest)) or nil) .. " "
 end
@@ -250,12 +225,11 @@ local function ItemName(id)
 	return rec and rec.name or "an item"
 end
 
--- The indent one level below `indent`.
 local function Under(indent)
 	return (indent == true and 1 or indent or 0) + 1
 end
 
--- A suggested zone: its quests and the quest giver to start with.
+-- A zone the route suggests.
 local function Zone(tip, stop)
 	local zone = stop.zone
 	Double(tip, zone.name, W.Yards(stop.yards), WHITE, HOT)
@@ -270,8 +244,7 @@ local function Zone(tip, stop)
 	Line(tip, "Start with |cffffffff" .. zone.hub.thing.name .. "|r", DIM)
 end
 
--- An available quest on one line (difficulty color, level), with a note under it only when
--- it starts from an item, has failed, or the route skips it.
+-- An available quest on one line, with a note under it if there's a catch.
 local function OfferLine(tip, action, indent)
 	local quest = D.Quest(action.id)
 	local level = action.level or 0
@@ -288,7 +261,7 @@ local function OfferLine(tip, action, indent)
 		local how = action.from == "o" and "In " or action.from == "v" and "Sells " or "Drops "
 		Double(tip, how .. ItemName(action.item) .. ", which starts it", action.chance and (action.chance .. "%") or "", DIM, HOT, under)
 	elseif quest then
-		-- Too high a level already shows as the red level on the line.
+		-- The line's color already shows when the level is too high.
 		local worth, why, what = R.WorthOffer(quest)
 		if not worth and what ~= "level" then Line(tip, why, DIM, under) end
 	end
@@ -305,8 +278,8 @@ local function LogLine(tip, action, indent)
 	end
 end
 
--- An objective stop with no NPC: the quest as heading, then what is left to do.
--- alone: the tooltip holds nothing else, so sources are listed too.
+-- A stop for one quest with no NPC. `alone` means nothing else is on the tooltip, so there's room to list where
+-- to go.
 local function Objective(tip, stop, action, alone)
 	local id = action.id
 	local entry = L.entries[id]
@@ -315,7 +288,7 @@ local function Objective(tip, stop, action, alone)
 	local complete = action.kind == "turnin" or (entry and entry.complete)
 	tip:AddDoubleLine(Mark(complete and "turnin" or "goal", id, ns.StopTone(stop)) .. action.title, W.Yards(stop.yards) or "",
 		color.r, color.g, color.b, HOT[1], HOT[2], HOT[3])
-	-- A party member's objective (Party.lua): what it asks for, and who is on it how far.
+	-- A party member's objective (Party.lua).
 	local party = stop.party
 	if party then
 		if party.what then Line(tip, party.what, WHITE, true) end
@@ -344,7 +317,7 @@ local function Objective(tip, stop, action, alone)
 	end
 end
 
--- An NPC stop: name, distance and a line per quest. Duplicate quest records are listed once.
+-- An NPC and their quests. The data has the same quest twice in places, so each title is listed once.
 local function Person(tip, stop, alone)
 	local first = stop.actions[1]
 	if not stop.who and first and #stop.actions == 1 and first.kind ~= "pickup" then
@@ -377,12 +350,12 @@ local function Person(tip, stop, alone)
 	if more > 0 then Line(tip, ("and %d more"):format(more), DIM, indent) end
 end
 
--- The objective index a guide line names ("complete 22,1").
+-- Which objective a guide line is about. "complete 22,1" is quest 22, objective 1.
 local function ObjectiveOf(line)
 	return line.objective or tonumber((line.spec or ""):match("^%s*%-?%d+%s*,%s*(%d+)")) or 1
 end
 
--- A step's heading: its NPC, else its first unfinished line (returned so it isn't listed again).
+-- Returns a step's heading, and the line it came from so it isn't listed again.
 local function StepHead(view)
 	if view.who then return view.who, nil end
 	for _, line in ipairs(view.lines) do
@@ -391,8 +364,8 @@ local function StepHead(view)
 	return "Step " .. view.step.index, nil
 end
 
--- Adds a step's unfinished lines; returns whether there were any.
---   said: the heading line, omitted. detail: also list objective sources. tasks: tasks only, no advice.
+-- Adds a step's unfinished lines and returns whether there were any. `said` is the line used as the heading.
+-- `detail` adds where to go. `tasks` leaves out lines that are only advice.
 local function StepLines(tip, view, said, indent, detail, tasks)
 	local under = Under(indent)
 	local any = false
@@ -411,7 +384,7 @@ local function StepLines(tip, view, said, indent, detail, tasks)
 	return any
 end
 
--- "13-15 Westfall, step 8 of 70", numbered as the card does (steps for this character only).
+-- "13-15 Westfall, step 8 of 70". Only counts steps for your character, like the card does.
 local function StepCount(views)
 	local view = views[1]
 	local first, total = ns.Guide.Number(view.step.index, view.guide)
@@ -421,8 +394,7 @@ local function StepCount(views)
 	return ("%s, step %d of %d and %d more here"):format(view.guide.name, first, total, #views - 1)
 end
 
--- A guide step. A pin for several steps at one place (stop.views) lists the first in full
--- and the rest by their tasks.
+-- `stop.views` is several steps on one pin. The first is shown in full, the rest only by their tasks.
 local function GuideStep(tip, stop)
 	local views = stop.views or { stop.view }
 	local several = #views > 1
@@ -438,7 +410,7 @@ local function GuideStep(tip, stop)
 		if head ~= last then Line(tip, head, WHITE) end
 		last = head
 		if not StepLines(tip, view, line, true, false, true) and not line then
-			-- No tasks, only advice: show its first line.
+			-- The step is only advice, so show its first line.
 			for _, each in ipairs(view.lines) do
 				if not each.done then
 					tip:AddLine(Pad(true) .. each.text, DIM[1], DIM[2], DIM[3], true)
@@ -461,7 +433,7 @@ end
 function Tips.Stop(tip, stop)
 	if stop.kind == "guide" then
 		GuideStep(tip, stop)
-		-- A catch-up step from earlier in the guide (Guide.lua, Catchup).
+		-- Set when it's a step from earlier in the guide (Catchup in Guide.lua).
 		local why = ns.CATCH_WHY[stop.catch]
 		if why then Line(tip, why .. (stop.offered and " It's a bit off your route." or ""), GOLD) end
 		return
@@ -475,7 +447,7 @@ function Tips.Stop(tip, stop)
 		if stop.tip then stop.tip(tip) end
 		return
 	end
-	-- A pin merged from several that would overlap (Pins.lua).
+	-- Pins.lua merges pins that would overlap.
 	local members = stop.members
 	if members then
 		for i = 1, math.min(MAX_PEOPLE, #members) do Person(tip, members[i], false) end
@@ -485,10 +457,9 @@ function Tips.Stop(tip, stop)
 	Person(tip, stop, true)
 end
 
--- Shown through Shy.Hover, not GameTooltip. The builders above write to any object with
--- AddLine / AddDoubleLine:
+-- To show lines in one of our hovers instead of GameTooltip:
 --   local lines = Tips.Lines(); Tips.Quest(lines, id, true)
---   Tips.Open(owner, lines, { side = "LEFT", hints = { { "left", "Point the way" } } })
+--   Tips.Open(owner, lines, { side = "LEFT" })
 --   Tips.Close(owner)
 function Tips.Lines()
 	return Shy.Hover.Lines()
@@ -502,59 +473,12 @@ function Tips.Close(owner)
 	Shy.Hover.Hide(owner)
 end
 
--- Shows a stop's hover beside `owner` (a pin or a row): CardHover's layout when it has one, else plain lines.
--- hints: the owner's mouse hints (a map pin passes its own). mini: a minimap pin's hover, shown beside the minimap.
--- Without hints, the owner is a row of the quest window whose stop has no card form (a zone's row). A click on
--- that row calls R.Go, and a right click opens its menu, so the hints say so in ns.SAY's words.
-function Tips.ShowStop(owner, stop, side, hints, mini)
-	if not hints then
-		if stop.kind == "errand" and stop.hint then
-			hints = { { "left", stop.hint } }
-		elseif stop.kind == "guide" or stop.kind == "fly" or stop.kind == "errand" then
-			hints = { { "left", "Point the way" } }
-		else
-			hints = { { "left", ns.GoWords(stop) }, { "right", ns.SAY.options } }
-		end
-	end
-	-- CardHover.lua may not be loaded: a file new to the TOC needs a client restart. A party member's
-	-- objective isn't the player's to plan, so it has the plain lines.
-	if not stop.party and ns.CardHover and ns.CardHover.Beside(owner, stop, hints, side, mini) then return end
+-- Shows a stop's hover beside `owner`, a pin or a row. `mini` is for a minimap pin, whose hover goes beside the
+-- minimap.
+function Tips.ShowStop(owner, stop, side, mini)
+	-- Beside returns false for a zone. A party member's objective isn't in your log, so it gets plain lines too.
+	if not stop.party and ns.CardHover and ns.CardHover.Beside(owner, stop, side, mini) then return end
 	local lines = Tips.Lines()
 	Tips.Stop(lines, stop)
-	Tips.Open(owner, lines, { side = not mini and side or nil, hints = hints, outside = mini and Minimap or nil, gap = mini and 10 or nil })
-end
-
--- A step as the guide window lists it: every line, done ones dimmed.
--- state: "todo", "done" or "skipped", as G.View returned it.
-function Tips.Step(tip, view, state)
-	local title = view.who or (view.lines[1] and Shy.UI.PlainText(view.lines[1].text)) or ("Step " .. view.number)
-	local yards
-	if view.north and view.continent == W.continent and W.Known() then
-		yards = W.Between(W.north, W.west, view.north, view.west)
-	end
-	Double(tip, title, W.Yards(yards), WHITE, HOT)
-	Line(tip, StepCount({ view }), DIM)
-	local quiet = state ~= "todo"
-	for _, line in ipairs(view.lines) do
-		local text = state == "skipped" and Shy.UI.PlainText(line.text) or (ns.Bullet(line) .. line.text)
-		local color = (quiet or line.done) and DIM or WHITE
-		tip:AddLine(text, color[1], color[2], color[3], true)
-	end
-	if state == "skipped" then
-		local index = view.step.index
-		Line(tip, view.absent and "Skipped because you can't take its quest"
-			or (view.skipped ~= index and ("Skipped with step " .. ns.Guide.Number(view.skipped))) or "Skipped", GOLD)
-	elseif state == "done" then
-		Line(tip, "Done", GOOD)
-	end
-end
-
-function Tips.ShowStep(owner, view, state)
-	if ns.CardHover then
-		Shy.Hover.Show(owner, ns.CardHover.StepContent(view, state), { side = "LEFT", keep = true })
-		return
-	end
-	local lines = Tips.Lines()
-	Tips.Step(lines, view, state)
-	Tips.Open(owner, lines, { side = "LEFT", hints = { { "left", ns.SAY.options } } })
+	Tips.Open(owner, lines, { side = not mini and side or nil, outside = mini and Minimap or nil, gap = mini and 10 or nil })
 end

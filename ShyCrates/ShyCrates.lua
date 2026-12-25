@@ -149,7 +149,6 @@ local function Awake() return started and Shy.addons.Crates == T and not T.aslee
 
 if Shy.Panel then Shy.Panel.Add({ id = "crates", group = "goods", priority = 45, order = 64, bar = "left", at = "mid", side = "mid", glyph = "trade",
 	label = "Waylaid Crates", desc = "The crates you hold and your Merchant's Favor. Click it to fill them.",
-	hint = "Fill your crates",
 	events = { "CURRENCY_DISPLAY_UPDATE" },
 	click = function() if Awake() then T:Open() end end,
 	say = function()
@@ -186,8 +185,7 @@ if Shy.Panel then Shy.Panel.Add({ id = "crates", group = "goods", priority = 45,
 		end
 		local note = ready > 0 and (ready == 1 and "1 crate is ready to fill" or (ready .. " crates are ready to fill"))
 			or ("%d in all"):format(T:Count() or 0)
-		Shy.UI.Tip(owner, "Waylaid Crates", nil, { side = "TOP", note = note, sections = sections,
-			hints = { { "left", "Fill your crates" } } })
+		Shy.UI.Tip(owner, "Waylaid Crates", nil, { side = "TOP", note = note, sections = sections })
 	end })
 	-- Tell the bar only when the count or the ready state moved.
 	local saidCount, saidReady

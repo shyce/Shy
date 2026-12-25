@@ -1,15 +1,19 @@
--- Shy.Instances: the dungeons and raids the Group Finder lists, for every addon that shows one.
---   Shy.Instances.List()            each as { map, name, kind ("dungeon" | "raid"), low, high, players,
---                                   file (its loading screen's, 0 for none), cut = { left, top, right, bottom } },
---                                   dungeons by level, then raids
---   Shy.Instances.ByMap(map)        one of them, by its instance map
---   Shy.Instances.Theme(map)        its own color and look (Theme.PLACES): { color = { r, g, b }, look }, or nil
+-- Shy.Instances: the dungeons and raids in the Group Finder. `one` below is a record from List.
+--   Shy.Instances.List()            dungeons by level, then raids. Each is { map, name, kind ("dungeon" | "raid"), low,
+--                                   high, players, file (its loading screen, 0 if none), cut = { left, top, right,
+--                                   bottom } (the 2:1 part of the picture to show, nil if none) }. low, high and
+--                                   players are 0 if unknown.
+--   Shy.Instances.ByMap(map)        the record for an instance map, or nil
+--   Shy.Instances.Theme(map)        its color and look from Theme.PLACES: { color = { r, g, b }, look }, or nil
 --   Shy.Instances.Levels(one)       "17-26", and its lowest level
---   Shy.Instances.Card(parent, width, one)
---                                   its picture card, 2:1: the game's loading screen cut to the card, the name
---                                   over a line of words on a dark band at its foot, a tick at the band's right.
---                                   A Button with .picture, .band, .name, .levels, .check and .instance; the
---                                   owner says what it shows (card:Say(words), card:Lit(on, dimmed)).
+--   Shy.Instances.Picture(texture, one)   puts its loading screen on a texture. Without one the texture is a plain
+--                                   color, and this returns false.
+--   Shy.Instances.Card(parent, width, one)   a Button half as tall as it's wide: the picture with the name, a line of
+--                                   text and a checkmark on a dark band. Set OnClick, OnEnter and OnLeave yourself,
+--                                   and card.hover while the mouse is over it (Lit reads it).
+--     card:Say(words)               the line of text (card.levels)
+--     card:Lit(on, dimmed [, ticked])   on: in color. dimmed: faded, for one you can't pick. ticked: shows the
+--                                   checkmark (same as `on` if nil).
 
 local Shy = Shy
 local UI = Shy.UI
@@ -18,17 +22,16 @@ local C = UI.colors
 local Instances = {}
 Shy.Instances = Instances
 
-local BAND = 44          -- the glass at a picture's foot: the name over the levels
-local CHECK = 14         -- the tick at the band's right
+local BAND = 44          -- the dark band behind the text
+local CHECK = 14         -- the checkmark
 
 local list, byMap
--- A record's fields: seven, and the four of its picture's cut where it has one.
+-- Patterns for one line of Data/Instances.lua, without and with the four numbers of `cut`.
 local FIELDS = { plain = "^([^^]*)%^([^^]*)%^([^^]*)%^([^^]*)%^([^^]*)%^([^^]*)%^([^^]*)$" }
 FIELDS.cut = FIELDS.plain:sub(1, -2) .. "%^([^^]*)%^([^^]*)%^([^^]*)%^([^^]*)$"
 
 local function Read()
 	list, byMap = {}, {}
-	-- (Each record's fields straight from the string: nothing made but what is kept.)
 	for _, record in ipairs(Shy.InstanceData or {}) do
 		local map, name, kind, low, high, players, file, left, top, right, bottom = record:match(FIELDS.cut)
 		if not map then map, name, kind, low, high, players, file = record:match(FIELDS.plain) end
@@ -59,7 +62,6 @@ function Instances.Levels(one)
 	return high > 0 and high ~= low and (low .. "-" .. high) or tostring(low), low
 end
 
--- The picture of one on a texture: its loading screen cut 2:1, or a plain plate where this build has none.
 function Instances.Picture(texture, one)
 	if one.file > 0 and one.cut then
 		texture:SetTexture(one.file)
@@ -95,7 +97,7 @@ function Instances.Card(parent, width, one)
 	b.check = b:CreateTexture(nil, "OVERLAY")
 	b.check:SetSize(CHECK, CHECK)
 	b.check:SetPoint("BOTTOMRIGHT", -10, 14)
-	Shy.Hover.Glyph(b.check, "check", CHECK)
+	Shy.Hover.Glyph(b.check, "check")
 	UI.Tint(b.check, C.good)
 	b.check:Hide()
 	b.instance = one
@@ -103,7 +105,6 @@ function Instances.Card(parent, width, one)
 	function b:Say(words)
 		self.levels:SetText(words or "")
 	end
-	-- on: in color with its tick; dimmed: nothing to choose here
 	function b:Lit(on, dimmed, ticked)
 		self.on, self.dimmed = on, dimmed
 		self:SetAlpha(dimmed and 0.45 or 1)

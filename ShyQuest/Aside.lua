@@ -1,19 +1,17 @@
--- Quests set aside for now
--- A quest can wait: its vendor is out of what it needs (Stock.lua), or it was skipped there. Its steps of the
--- guide stand aside meanwhile, and the rest of each step goes on (Guide.lua: Dropped, Gone).
+-- Quests the guide sets aside for later: their vendor is sold out (Stock.lua), or the trip isn't worth it yet
+-- (Choice.lua). Guide.lua leaves their steps out until then (Dropped, Gone). A quest you skip yourself is R.Skip.
+--
 --   Aside.Set(quest, why[, index[, level]])
---                                    sets it aside at a step of the guide you follow: the one given, else the
---                                    first that works on it. false off a guide, or where it has no such step.
---                                    level: the level it waits for (Choice.lua)
---   Aside.Of(quest) -> index, here   the step it was set aside at, as the guide numbers it now (0: not a step
---                                    of the guide you are on), and whether you are on its guide. nil: not aside
---   Aside.End(quest, back)           it waits no more. back: its step is open again, unless you chose to
---                                    carry on from past it
---   Aside.List()                     what is set aside, the longest first: { quest, why, index, here, at, level }
---   Aside.Tidy()                     lets go of quests done since
--- Kept for the character (ns.char.waiting: [quest] = { key, id, why, at, level }), by the guide's key and the step's id:
--- both stay a step's own when the guide is updated.
--- (A quest you skipped is another thing: it is gone until you include it again. Route.lua, R.Skip.)
+--                                    index: the guide step it's set aside at, by default the first that works on it.
+--                                    level: the level it waits for. Returns false with no guide or no such step.
+--   Aside.Of(quest) -> index, here   the step's current index (0 if it isn't in the guide you're on), and whether
+--                                    you're on the guide it was set aside in. nil: not set aside
+--   Aside.End(quest, back)           back: reopens its step, unless you started the guide from a later one
+--   Aside.List()                     { quest, why, index, here, at, level } each, oldest first
+--   Aside.Tidy()                     removes quests you've finished
+--
+-- Saved in ns.char.waiting as [quest] = { key, id, why, at, level }. The guide's key and the step's id survive a guide
+-- update; an index wouldn't.
 
 local _, ns = ...
 local L, G = ns.Log, ns.Guide

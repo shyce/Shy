@@ -1,21 +1,17 @@
--- On the cockpit's power bar: the mark at what your main ability costs, and the spark of the five seconds after
--- a spell in which spirit gives no mana back. Both are ShyCore's (Shy.Cost, Shy.Regen), the same drawing a unit
--- frame's power bar wears; this gives them a place. A druid's own mana bar, under the two bars in a form, gets
--- both as well.
+-- The cost mark (Shy.Cost) and five-second spark (Shy.Regen) on the cockpit's power bar, and on a druid's mana bar
+-- while in a form.
 --
--- The place is a frame of ours laid by the cockpit's plan where the display's power bar stands, over the
--- display, never anchored to it. It is laid again only as the cockpit draws (Cockpit.lua calls Fight.Lay), and
--- moves only when the plan's rect did. Away while the cockpit doesn't hold the display.
---
---   Fight.Lay()        Fight.Pieces() -> { power = frame, mana = frame }   (each: .mark, .spark; for the tests)
+-- The cockpit is the panel with your cooldowns and the game's personal resource display. Each frame here covers one
+-- of the display's bars, placed from the cockpit's plan and never anchored to the bar. Cockpit.lua calls F.Lay
+-- whenever it draws.
 
 local ADDON, ns = ...
 
 local F = {}
 ns.Fight = F
 
-local OVER = 4               -- frame levels over the display's own bar
-local pieces = {}
+local OVER = 4               -- frame levels above the game's bar
+local pieces = {}            -- "power" and "mana"
 
 local function Always() return true end
 
@@ -32,7 +28,6 @@ local function Piece(key)
 	return f
 end
 
--- Over the display's bar, whatever layer the game gives it.
 local function Over(f, bar)
 	local strata, level = bar:GetFrameStrata(), bar:GetFrameLevel()
 	if issecretvalue(strata) or issecretvalue(level) then return end
@@ -42,6 +37,7 @@ local function Over(f, bar)
 	f:SetFrameLevel(level + OVER)
 end
 
+-- No rect hides the piece.
 local function Seat(key, rect, bar)
 	if not rect then
 		local f = pieces[key]
@@ -74,4 +70,5 @@ function F.Lay()
 	Seat("mana", mana, display and display.AlternatePowerBar)
 end
 
+-- For tests.
 function F.Pieces() return pieces end

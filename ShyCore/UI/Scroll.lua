@@ -1,17 +1,18 @@
--- Shy.UI's scrolling: UI.ThumbGrip and UI.ScrollArea.
--- (A part of Shy.UI: what it shares with the others comes and goes through ns.ui. UI.lua says what each holds.)
+-- Shy.UI's scrolling: UI.ThumbGrip, UI.ScrollArea, UI.PassWheel and UI.InScroll.
 
 local _, ns = ...
 local P = ns.ui
 local UI, Theme, C, max, min = Shy.UI, Shy.Theme, Shy.UI.colors, math.max, math.min
 local KINDS = P.KINDS
 
--- UI.ThumbGrip(parent, thumb, opts) -> bar: a slim thumb on parent's right edge, made something to take
--- hold of. A bar down that edge takes the mouse: the thumb drags, a press elsewhere on the bar brings the
--- thumb's middle there and drags on from it, and the wheel over it is the parent's own. Under the mouse
--- and while held the thumb (and opts.track) widen. Show the bar only while there is something to scroll.
---   opts.drag(share)   called as it moves: 0 at the top, 1 at the foot
---   opts.width         the bar's width (10); opts.out: how far it reaches past the edge (0)
+-- UI.ThumbGrip(parent, thumb, opts) -> bar. Lets you drag a scroll bar's thumb, a texture at the right edge of `parent`. The
+-- bar is an invisible button along that edge, wider than the thumb. Clicking next to the thumb moves it there. The caller
+-- places the thumb, and hides the bar when there's nothing to scroll.
+--   opts.drag(share)   runs while dragging. 0 is the top, 1 the bottom.
+--   opts.width         the bar's width (10)
+--   opts.out           how far it goes past the edge (0)
+--   opts.track         a texture that gets wider together with the thumb
+-- hot: the thumb's width while hovered or dragged.
 local GRIP = {
 	w = 10,
 	hot = 5,
@@ -23,10 +24,10 @@ function UI.ThumbGrip(parent, thumb, opts)
 	bar:SetPoint("TOPRIGHT", out, 0)
 	bar:SetPoint("BOTTOMRIGHT", out, 0)
 	bar:SetWidth(opts.width or GRIP.w)
-	bar:SetFrameLevel(parent:GetFrameLevel() + 10)   -- over the rows beside it
-	UI.PadSkip(bar, true, true)   -- (no stop of the gamepad's navigation: the game scrolls its way to what is off view)
+	bar:SetFrameLevel(parent:GetFrameLevel() + 10)   -- above the rows
+	UI.PadSkip(bar, true, true)   -- a gamepad doesn't need it
 	local thin = thumb:GetWidth()
-	local grab, over   -- where the thumb is held, down from its top; the mouse on the bar
+	local grab, over   -- grab: from the thumb's top to where it's held, nil when it isn't
 
 	local function Wide()
 		local w = (grab or over) and GRIP.hot or thin
@@ -55,7 +56,7 @@ function UI.ThumbGrip(parent, thumb, opts)
 		grab = (y <= top and y >= top - size) and top - y or size / 2
 		Wide()
 		Follow()
-		-- Followed every frame while held; a release anywhere lets go.
+		-- Checks the button itself, because the mouse can be released outside the bar.
 		self:SetScript("OnUpdate", function()
 			if IsMouseButtonDown("LeftButton") then Follow() else Let() end
 		end)
@@ -81,34 +82,34 @@ function UI.ThumbGrip(parent, thumb, opts)
 	return bar
 end
 
--- Scroll area: wheel scrolling and a slim thumb to drag. Put widgets on area.content, set its height,
--- and call area:Update() after changing it. It may be re-anchored to stretch.
--- Use area:Range() and area:At() instead of the raw getters when comparing (see below).
--- opts (all optional):
---   smooth = true    the wheel glides to where it is going, eased, instead of jumping
---   shades = color   a soft shade at the top and the bottom while there is more that way, fading from
---                    `color` (the surface the area stands on: C.hud for a HUD piece, C.tip for a hover)
---   quiet = true     the wheel is the area's only while it has something to scroll (a HUD piece leaves the
---                    wheel to the camera otherwise)
---   onScroll = f     f(area, offset) after every change of where it is, and of its range
---   range = f        f() -> how far it scrolls, for an area that knows (a list that places its own rows). The
---                    game tells its own count a frame after the content changes
---   held = f         while f() is true the area stays where it is: the wheel, the bar and Reveal do nothing, and
---                    content that grew shorter is not scrolled back (keep it tall enough: what it holds may be
---                    buttons that can't move in a fight)
--- area:Reveal(top, bottom)  brings that stretch of the content into view (gliding with smooth)
--- area:Jump(to)             goes to that offset at once and ends any glide, so the wheel's old goal never drags it back
---                           (the caller keeps it within the range)
--- area:Was()                where it stood before its first move this frame
--- The gamepad steps through it by the core (UI.PadArea, UI\PadScroll.lua): nothing of a page's own is needed.
--- area:Overflows()          whether the content is taller than the area
--- area:Rest(on)             stands still: no bar, no wheel, at its top, whatever it holds (what it holds
---                           scrolls by itself, and two bars side by side are one too many)
+-- UI.ScrollArea(parent, width, height, opts) -> area. Put widgets on area.content, set its height, then call area:Update().
+-- The content is 14 narrower than `width`, for the bar. If you change the area's width, set the content's too. Gamepads can
+-- scroll it without more code.
+-- opts, all optional:
+--   smooth = true    the wheel scrolls smoothly
+--   shades = color   shades the top and bottom edge where there's more. color: the background behind the area.
+--   quiet = true     takes the mouse wheel only when there's something to scroll. For HUD pieces, where it zooms the camera.
+--   room = n         the most width a look's scroll bar can use (14). Doesn't change the content's width.
+--   onScroll = f     f(area, offset) runs on every Update
+--   range = f        f() -> how far it can scroll, for lists that only make the visible rows. Without it the area asks the
+--                    game, which knows only a frame after the content has changed.
+--   held = f         while f() is true, nothing scrolls it except Jump, even if the content gets shorter. For secure buttons in
+--                    combat.
+-- Methods:
+--   area:Range(), area:At()      how far it can scroll, and the offset now. Never secret, unlike the game's getters.
+--   area:Update()                updates the bar and shades. Scrolls back if the offset is past the end.
+--   area:Reveal(top, bottom)     scrolls until that part of the content is visible. bottom is optional.
+--   area:Jump(to)                sets the offset at once and stops smooth scrolling. `to` must not be past the end.
+--   area:Was()                   the offset before it first moved in this frame
+--   area:Overflows()             whether there's something to scroll
+--   area:Rest(on)                turns scrolling off, for content that scrolls by itself
 
-local SCROLL = { step = 48, ease = 14, shade = 18, least = 1 }
+-- step: how far one step of the wheel scrolls. ease: speed of smooth scrolling, the share of the way per second. shade: a
+-- shade's height. least: a smaller range counts as none, because rounding can make one. room: see opts.room.
+local SCROLL = { step = 48, ease = 14, shade = 18, least = 1, room = 14 }
 
--- UI.PassWheel(frame, delta): the wheel handed to the nearest frame round `frame` that takes it (the page an inner
--- list or a tab strip stands in), for a part that has nothing to scroll that way.
+-- UI.PassWheel(frame, delta): gives a wheel event to the nearest parent that uses the wheel. For lists inside a scrolling page
+-- that are at their end.
 function SCROLL.Pass(frame, delta)
 	local up = frame:GetParent()
 	while up do
@@ -118,8 +119,7 @@ function SCROLL.Pass(frame, delta)
 	end
 end
 UI.PassWheel = SCROLL.Pass
--- UI.InScroll(frame): whether something round `frame` scrolls by the wheel (a room's page). A strip that runs
--- sideways in one leaves the wheel to it: up and down is the page's.
+-- UI.InScroll(frame): whether any parent uses the mouse wheel
 function UI.InScroll(frame)
 	local up = frame:GetParent()
 	while up do
@@ -129,8 +129,9 @@ function UI.InScroll(frame)
 	return false
 end
 
--- A look's own scroll bar (UI.LookKind's `scroll`): told when an area starts wearing it and when it is put away.
-SCROLL.looks = setmetatable({}, { __mode = "k" })   -- area -> the look it wears its bar in
+-- Looks can draw the scroll bar themselves: `scroll` in UI.LookKind runs with true when the look is applied to an
+-- area, and with false when it's removed.
+SCROLL.looks = setmetatable({}, { __mode = "k" })   -- area -> the look applied to it
 function SCROLL.Look(area)
 	local look = Theme.Look()
 	if SCROLL.looks[area] == look then return end
@@ -147,8 +148,8 @@ Shy:On("SHY_THEME", function()
 	end
 end)
 
--- Where an area stood before its first move this frame: the game's gamepad navigation centres its target, and the
--- gamepad's own step puts it back from there.
+-- Keeps the offset from before this frame's first move. The game's gamepad navigation scrolls by itself to center its target,
+-- and UI\PadScroll.lua needs the offset from before that.
 function SCROLL.Moved(self, offset)
 	if issecretvalue(offset) then return end
 	local now = GetTime()
@@ -159,8 +160,7 @@ function SCROLL.Was(self)
 	if self.shyMovedAt == GetTime() then return self.shyWas end
 	return self:At()
 end
--- There now, within its range. (The game tells the range a frame late: a list that grew this frame reads it from
--- its content.)
+-- Scrolls to y or to the end, for gamepads. Works the range out from the heights, because the game's is a frame late.
 function SCROLL.PadGo(self, y)
 	local far
 	if self.shyRange then
@@ -177,25 +177,36 @@ function UI.ScrollArea(parent, width, height, opts)
 	local scroll = CreateFrame("ScrollFrame", nil, parent)
 	scroll:SetSize(width, height)
 	local content = CreateFrame("Frame", nil, scroll)
-	content:SetSize(width - 14, 1)
+	content:SetSize(width - SCROLL.room, 1)
 	scroll:SetScrollChild(content)
 	scroll.content = content
 
-	local track = scroll:CreateTexture(nil, "BACKGROUND")
+	-- The track and the thumb are on separate frames, so a look can hide them with the frame's alpha. The alpha of the
+	-- textures doesn't stay at 0, because an accent gradient sets it with every repaint.
+	local trackHolder, thumbHolder = CreateFrame("Frame", nil, scroll), CreateFrame("Frame", nil, scroll)
+	trackHolder:SetAllPoints()
+	thumbHolder:SetAllPoints()
+	trackHolder:SetFrameLevel(scroll:GetFrameLevel())
+	thumbHolder:SetFrameLevel(scroll:GetFrameLevel() + 1)   -- above what a look draws behind the thumb
+	-- For a look's `scroll`: which parts of the slim bar are visible. They keep working while they're invisible.
+	function scroll:ShowSlim(thumbOn, trackOn)
+		thumbHolder:SetAlpha(thumbOn and 1 or 0)
+		trackHolder:SetAlpha(trackOn and 1 or 0)
+	end
+	local track = trackHolder:CreateTexture(nil, "BACKGROUND")
 	track:SetPoint("TOPRIGHT")
 	track:SetPoint("BOTTOMRIGHT")
 	track:SetWidth(3)
 	Theme.Paint(track, C.border, 0.5)
-	local thumb = scroll:CreateTexture(nil, "ARTWORK")
+	local thumb = thumbHolder:CreateTexture(nil, "ARTWORK")
 	thumb:SetWidth(3)
 	Theme.Paint(thumb, C.hot, 0.9)
 	scroll.thumb, scroll.track = thumb, track
+	scroll.barRoom = opts.room or SCROLL.room
 	SCROLL.Look(scroll)
 
-	-- Scroll range and offset become secret numbers while the content holds text sized by a secret
-	-- value (chat or names in combat or instances), and secrets can't be compared. These keep the
-	-- last readable value.
-	-- (Under a unit is none: content a hair taller than its area, from rounding, shows no bar.)
+	-- The range and offset are secret while the content's size depends on secret text, such as chat or names in combat. Secret
+	-- values can't be compared, so these return the last normal value.
 	local range, at = 0, 0
 	function scroll:Range()
 		if opts.range then return opts.range() end
@@ -209,9 +220,9 @@ function UI.ScrollArea(parent, width, height, opts)
 		return at
 	end
 
-	-- Where a smooth wheel is gliding to (nil: still).
+	-- For smooth scrolling. goal: the offset to reach, nil when not scrolling. placed: the offset set last.
 	local goal
-	local placed   -- where the glide last put the area: anywhere else means something else moved it
+	local placed
 	local function Still()
 		goal, placed = nil, nil
 		scroll:SetScript("OnUpdate", nil)
@@ -228,8 +239,7 @@ function UI.ScrollArea(parent, width, height, opts)
 	bar:Hide()
 	scroll.bar = bar
 
-	-- The shades: over the content, under the bar.
-	local top, foot
+	local top, foot   -- the shades, above the content and below the bar
 	if opts.shades then
 		local over = CreateFrame("Frame", nil, scroll)
 		over:SetAllPoints()
@@ -246,9 +256,8 @@ function UI.ScrollArea(parent, width, height, opts)
 			shade:Hide()
 		end
 	end
-	-- (Painted when shown: the surface's color and its strength follow the theme and the Background setting,
-	-- so the shade is the surface itself thickening, never a band on a glassy piece.)
-	-- (Each shade keeps its two colors, filled in place: painted again only when the surface changed.)
+	-- The background's opacity on the HUD piece this area is in, 1 elsewhere. A full shade would look like a band on a
+	-- see-through background.
 	local function ShadeScale()
 		if not UI.ChromeOf then return 1 end
 		local p = scroll:GetParent()
@@ -260,6 +269,7 @@ function UI.ScrollArea(parent, width, height, opts)
 		end
 		return 1
 	end
+	-- up: true for the top shade. Runs on every scroll, so it reuses its two colors and skips SetGradient if they're the same.
 	local function Shade(shade, on, up)
 		local m = on and ShadeScale() or 0
 		shade:SetShown(on and m > 0.001)
@@ -319,7 +329,7 @@ function UI.ScrollArea(parent, width, height, opts)
 			Shade(foot, far > 0 and now < far - 0.5, false)
 		end
 		if opts.quiet then self:EnableMouseWheel(far > 0) end
-		-- (What it holds moved: the ramp finds it where it stands.)
+		-- The theme's color gradient across the screen depends on where the content is.
 		if now ~= self.stirredAt then
 			self.stirredAt = now
 			Theme.Stir(self)
@@ -327,12 +337,10 @@ function UI.ScrollArea(parent, width, height, opts)
 		if opts.onScroll then opts.onScroll(self, now) end
 	end
 
-	-- Eased toward the goal a frame at a time, and still once there.
 	local function Glide(self, elapsed)
 		if not goal then return Still() end
 		local now = self:At()
-		-- Moved by something else since the last step (a list following the pad, a page reset): that is where it
-		-- stands now, so the old goal is let go instead of dragging it away again.
+		-- Something else scrolled it since the last frame, so stop.
 		if placed and math.abs(now - placed) > 1 then return Still() end
 		local gap = goal - now
 		if math.abs(gap) < 0.5 then
@@ -371,8 +379,7 @@ function UI.ScrollArea(parent, width, height, opts)
 
 	scroll:EnableMouseWheel(not opts.quiet)
 	scroll:SetScript("OnMouseWheel", function(self, delta)
-		-- Nothing more to scroll that way (or nothing at all): the page it stands in scrolls instead, so a list
-		-- in a page never holds the wheel at its end.
+		-- At its end, the page around it scrolls instead.
 		local at = goal or self:At()
 		if self.rested or (delta > 0 and at <= 0) or (delta < 0 and at >= self:Range() - 0.5) then
 			return SCROLL.Pass(self, delta)
@@ -382,7 +389,7 @@ function UI.ScrollArea(parent, width, height, opts)
 	scroll:SetScript("OnScrollRangeChanged", function(self) self:Update() end)
 	scroll:HookScript("OnHide", Still)
 
-	-- The gamepad steps through it by the core (UI.PadArea).
+	-- For gamepads (UI\PadScroll.lua).
 	scroll.shyRange = opts.range
 	scroll.Was, scroll.PadGo = SCROLL.Was, SCROLL.PadGo
 	scroll:HookScript("OnVerticalScroll", SCROLL.Moved)

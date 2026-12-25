@@ -1,6 +1,6 @@
 -- The recap line and the ledger (the blow-by-blow panel), built from a death record.
 -- ns.CreateLine(parent) and ns.CreateLedger(parent) return a frame with :Set(view) (see ns.View) and :Tick().
--- The on-screen box (Line.lua) and the options preview share them.
+-- The on-screen box and its picture (Line.lua) both use them.
 -- Record text is saved plain values, never secret, so measuring it is safe.
 
 local ADDON, ns = ...
@@ -20,7 +20,7 @@ local WHITE = { 1, 1, 1 }
 local TIMES = "\195\151"       -- multiplication sign: an x every font used here has
 local DOT = " \194\183 "
 
--- SetFontObject also resets alignment and shadow, so ours are set again. The text effect comes back a frame later.
+-- SetFontObject also resets alignment and shadow, so both are set again. The text effect comes back a frame later.
 local function Face(fs, font, justify)
 	fs:SetFontObject(font)
 	fs:SetJustifyH(justify or "LEFT")
@@ -158,7 +158,7 @@ local function LineLight(line)
 	local cell = line.cell
 	cell:Set(fresh and LIGHT_FRESH or LIGHT_OPEN)
 	cell:Share(1)
-	-- The line lays out its own words, so the cell's are hidden.
+	-- The line has separate text, so the cell's is hidden.
 	cell.name:Hide()
 	cell.right:Hide()
 	line.light:SetAlpha(1)
@@ -556,7 +556,7 @@ local function Entry(f)
 	entry.name:SetPoint("LEFT", entry.time, "RIGHT", 4, 0)
 	entry:SetScript("OnEnter", function(self)
 		if not f.onEarlier then return end
-		UI.Tip(self, "Earlier death", nil, { side = "TOP", hints = { { "left", "Show it" } } })
+		UI.Tip(self, "Earlier death", nil, { side = "TOP" })
 	end)
 	entry:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	entry:SetScript("OnClick", function(self)

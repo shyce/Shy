@@ -1,12 +1,10 @@
--- Quest marks on nameplates: its kind's mark on creatures to kill or loot, and the card's mark on the NPC the
--- route leads to (quest giver, flight master, vendor, trainer, a guide step's target).
--- Nameplates are restricted (no measuring): one texture, one anchor, sized by a number, colored directly.
--- Plates are pooled, so each is decided again per unit.
--- With ShyPlates loaded the mark is handed over as a tag (Shy.addons.Plates:Tag) and drawn by its plate.
--- Listen to SHY_NAMEPLATE / SHY_NAMEPLATES, never SHY_PLATE (ShyFrames' unit frames).
--- A tag with `lead = true` is the one NPC being headed for; ShyPlates gives it a plaque.
--- A creature that takes turns at a spawn with one an objective wants (Index.lua, I.Blocks) wears that
--- objective's emblem ringed in steel: killing it makes room.
+-- Quest marks on nameplates: creatures your quests need, and the NPC your route leads to.
+--
+-- A "tag" describes one mark. With ShyPlates on, it draws the tag (Shy.addons.Plates:Tag). Otherwise we put a
+-- texture beside the default nameplate. `lead = true` means it's the NPC you're heading for.
+--
+-- Nameplates can't be measured, so the texture has one anchor and a fixed size. They're also reused, so every
+-- unit is checked again.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -20,7 +18,7 @@ local WHITE = { 1, 1, 1 }
 local marks = setmetatable({}, { __mode = "k" })   -- plate -> mark
 local placed = setmetatable({}, { __mode = "k" })  -- mark -> last placement key
 
--- The least left among unfinished objectives needing more than one of this creature.
+-- The count on the mark: the fewest left of any objective that needs more than one.
 local function Left(id)
 	local least
 	for _, tie in ipairs(I.Npc(id) or {}) do
@@ -35,24 +33,23 @@ end
 
 -- Leads
 
--- The leading stop, when this creature is its NPC.
+-- Returns the route's first stop if this creature is its NPC.
 local function Heading(id)
 	local stop = R.stops[1]
 	local thing = stop and stop.thing
 	if not thing or thing.id ~= id then return nil end
 	if stop.kind ~= "turnin" and stop.kind ~= "pickup" and stop.kind ~= "fly" then return nil end
-	-- Object and creature IDs overlap: match the name too.
+	-- An object can have the same ID as a creature, so match the name too.
 	local npc = D.Npc(id)
 	if not npc or npc.name ~= stop.who then return nil end
-	-- Not a creature that only drops a quest starter.
+	-- `from` means it drops the item that starts the quest. You kill it, not talk to it.
 	for _, action in ipairs(stop.actions or {}) do
 		if action.from then return nil end
 	end
 	return stop
 end
 
--- The sign of any errand stop (vendor, trainer) this creature is the NPC of, leading or not: its
--- `thing`, or one of the others to speak to there (`with`).
+-- Returns the sign for a vendor or trainer on your route, first stop or not. `with` lists others at the same stop.
 local function Errand(id)
 	for _, stop in ipairs(R.stops) do
 		if stop.kind == "errand" and stop.thing and ns.StopMark(stop) == stop.mark then
@@ -65,7 +62,7 @@ local function Errand(id)
 	end
 end
 
--- Vendors the live guide steps name to sell to. Cached until the route rebuilds.
+-- Vendors your guide steps send you to sell to. PaintAll clears this, `buyers` and `named` when the route changes.
 local sellers
 
 local function Seller(id)
@@ -78,7 +75,7 @@ local function Seller(id)
 	return sellers[id] and D.Npc(id) ~= nil
 end
 
--- Vendors to buy a quest item from: a guide step's view.buys and a stop's `seller`. Cached like sellers.
+-- Vendors to buy a quest item from.
 local buyers
 
 local function Buyer(id)
@@ -92,7 +89,7 @@ local function Buyer(id)
 	return buyers[id] and D.Npc(id) ~= nil
 end
 
--- The live guide steps' targets, by name and by NPC ID where given: { kind, marker, npc }. Cached likewise.
+-- The guide steps' targets, by name and by NPC ID if they have one.
 local named
 
 local function Named()
@@ -109,25 +106,21 @@ local function Named()
 	return named
 end
 
--- A secret name (in instances) matches nothing.
+-- Names can be secret in instances. Those match nothing.
 local function Step(unit, id)
 	local list = Named()
 	if list[id] then return list[id] end
 	local name = UnitName(unit)
-	if name == nil or issecretvalue(name) then return nil end
+	if issecretvalue(name) or name == nil then return nil end
 	local entry = list[name]
-	-- An entry with an NPC ID matches by ID only.
+	-- A target with an ID must match by ID.
 	if entry and not entry.npc then return entry end
 end
 
--- Tags, in the form ShyPlates takes
+-- Tags
 
--- The marks are the card's and the map's (ns.MarkTag): the painted picture alone, in a ShyPlates housing's
--- compartment too (the tag's `flat`).
-
--- Every nameplate is asked its tag again at each route built, and most have the tag they had: a tag is made once
--- for what it shows and kept (the same list each time, never written to after), so a plate given the list it wears
--- asks nothing of the game. Made again when the theme's colors or the settings change (Forget).
+-- Tags are kept and shared, so an unchanged mark gets the same table and nothing is redrawn. Don't change a tag
+-- after making it. Forget clears them when colors or settings change.
 local kept = { goal = {}, stop = {}, sign = {}, chip = {}, room = {} }
 local function Slot(of, key)
 	local slot = of[key]
@@ -141,7 +134,7 @@ local function Forget()
 	for _, of in pairs(kept) do wipe(of) end
 end
 
--- tone: the kind of what the creature is wanted for (Marks.lua, KIND): its picture.
+-- `tone` picks the picture: kill, loot and so on (KIND in Marks.lua).
 local function Tag(count, tone)
 	count = count and math.min(count, 99) or false
 	local of = Slot(kept.goal, tone or false)
@@ -155,8 +148,8 @@ local function Tag(count, tone)
 	return tag
 end
 
--- In the way of what you want: the objective's picture dulled to steel, with no count, since killing it counts for
--- nothing.
+-- For a creature that shares its spawn with one you need (I.Blocks). Killing it makes room but doesn't count, so
+-- the picture is grey with no number.
 local function RoomTag(tone)
 	local key = tone or false
 	local tag = kept.room[key]
@@ -170,14 +163,12 @@ local function RoomTag(tone)
 	return tag
 end
 
--- The kind of the first objective this creature still counts for.
 local function Tone(id)
 	for _, tie in ipairs(I.Npc(id) or {}) do
 		if not tie.done and tie.kind ~= "turnin" and tie.kind ~= "pickup" and tie.kind ~= "sells" then return ns.TieTone(tie) end
 	end
 end
 
--- The card's mark for a stop (a hand-in, a quest to pick up, a flight).
 local function StopTag(stop)
 	local tag = kept.stop[stop.kind]
 	if not tag then
@@ -188,7 +179,7 @@ local function StopTag(stop)
 	return tag
 end
 
--- An errand NPC's sign (Marks.lua, SIGN). `many`: one of several who would do, so not a lead.
+-- `many` means several NPCs would do, so none of them is the lead.
 local function SignTag(sign, many)
 	many = many and true or false
 	local of = Slot(kept.sign, sign)
@@ -201,7 +192,7 @@ local function SignTag(sign, many)
 	return tag
 end
 
--- A guide target's raid-mark picture. `mark` lets a plate that also has the real raid mark show it once.
+-- A guide target shows its raid marker. `mark` lets ShyPlates avoid showing the same marker twice.
 local function ChipTag(step, count)
 	local many = step.kind == "mob"
 	count = many and count and math.min(count, 99) or false
@@ -214,12 +205,11 @@ local function ChipTag(step, count)
 	return tag
 end
 
--- The tag for this unit, or nil.
 local function UnitTag(unit)
 	local guid = UnitGUID(unit)
 	if issecretvalue(guid) then return nil end
 	local id = ns.Hover.CreatureID(guid)
-	if not id then return nil end            -- a player, a pet
+	if not id then return nil end            -- a player or pet
 	local stop = Heading(id)
 	if stop then return StopTag(stop) end
 	local sign = Errand(id) or (Seller(id) and "sell") or (Buyer(id) and "buy")
@@ -228,7 +218,7 @@ local function UnitTag(unit)
 	if step then return ChipTag(step, Left(id)) end
 	local mark = I.Mark(id)
 	if mark == "goal" then return Tag(Left(id), Tone(id)) end
-	-- Other vendors of a wanted quest item get the buy sign, unless they are quest givers (the game marks those).
+	-- Quest givers are left out: the game already marks them.
 	if mark ~= "turnin" and mark ~= "pickup" and I.Sells(id) then return SignTag("buy", true) end
 	if mark ~= "turnin" and mark ~= "pickup" then
 		local _, tie = I.Blocks(id)
@@ -238,16 +228,15 @@ local function UnitTag(unit)
 	local related = C_QuestLog.UnitIsRelatedToActiveQuest(unit)
 	if not issecretvalue(related) and related == true then return Tag() end
 end
-ns.UnitTag = UnitTag          -- Hover.lua hands it to ShyTip's plate
+ns.UnitTag = UnitTag
 
--- Whether the other quest addon stands its own icon on this unit's plate (Yield.lua): it marks the
--- creatures quests count.
+-- Whether the other quest addon marks this unit too (Yield.lua).
 local function Theirs(unit)
 	return ns.Yield ~= nil and ns.Yield.To("plates", unit)
 end
 
--- The tag for this unit's nameplate, or nil, and whether the other addon's icon is on the plate too. An
--- objective's mark is then left to it; the NPC the route heads for, errands and guide targets stay ours.
+-- Returns the tag to show, or nil, and whether the other addon's icon is there too. If it is, we leave objectives
+-- to that addon and only mark the NPCs you're sent to.
 local function Wanted(unit)
 	if not T.db.plates.on then return nil end
 	local tag = UnitTag(unit)
@@ -256,9 +245,9 @@ local function Wanted(unit)
 	return tag, theirs
 end
 
--- On a default nameplate
+-- Default nameplates
 
--- beside: the other addon's icon stands at the plate's left, so a mark meant for there goes to its right.
+-- `beside` means the other addon's icon is on the left, so ours goes on the right.
 local function Place(plate, mark, grown, beside)
 	local where, size = T.db.plates.where, SIZE * T.db.plates.size * grown
 	if beside and where == "left" then where = "right" end
@@ -283,7 +272,7 @@ local function Picture(texture, file, coords, color)
 end
 
 local function Hide(mark)
-	if not mark or mark.tag == nil then return end   -- (none, or put away already)
+	if not mark or mark.tag == nil then return end
 	mark.tag = nil
 	mark:Hide()
 end
@@ -294,7 +283,7 @@ local function Paint(unit)
 	if not plate or plate:IsForbidden() then return end
 	local tag, beside = Wanted(unit)
 	local mark = marks[plate]
-	-- ShyPlates draws the tag on its own plates.
+	-- True when ShyPlates draws this plate. A nil tag clears its mark.
 	local plates = Shy.addons.Plates
 	if (plates and plates.Tag and plates:Tag(plate, tag)) or not tag then
 		Hide(mark)
@@ -305,7 +294,6 @@ local function Paint(unit)
 		marks[plate] = mark
 	end
 	Place(plate, mark, tag.lead and LEAD or 1, beside)
-	-- (The tag it wears already: a tag is the same list for the same mark.)
 	if mark.tag == tag then return end
 	mark.tag = tag
 	Picture(mark, tag.texture, tag.coords, tag.color)
@@ -322,7 +310,7 @@ local function PaintAll()
 	named, sellers, buyers = nil, nil, nil
 	for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
 		if not plate:IsForbidden() then
-			local unit = plate.unitToken          -- set by NamePlateBaseMixin:SetUnit
+			local unit = plate.unitToken
 			if unit then Paint(unit) end
 		end
 	end
@@ -340,8 +328,7 @@ Shy:On("SHY_LOGIN", function()
 		Forget()
 		PaintAll()
 	end)
-	-- Repaint on a rebuild, or when re-measuring changed the leading NPC.
-	-- (Built again the same: every mark stands as it was.)
+	-- Repaint when the route changed, or when only its first NPC did. `changes.same` means a rebuild changed nothing.
 	local headed
 	ns.OnRoute(function(rebuilt, changes)
 		local stop = R.stops[1]
@@ -351,7 +338,6 @@ Shy:On("SHY_LOGIN", function()
 	end, true)
 	Shy:On("SHY_NAMEPLATE", Paint)
 	Shy:On("SHY_NAMEPLATES", PaintAll)
-	-- A tag's colors were read when it was made: a lit white mark wears the accent.
 	Shy:On("SHY_THEME", function()
 		Forget()
 		PaintAll()

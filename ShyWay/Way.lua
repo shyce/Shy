@@ -1,57 +1,59 @@
--- Shy.Way: how to get anywhere, for every Shy addon. The quickest way from a place to another on foot over
--- the ground itself (Ground.lua: stairs, lifts, drops, the floor that high, walls, water swum; Trail.lua:
--- the one way the player is led along, kept for every map and arrow), and by
--- every ride there is (Journey.lua: flights, boats, zeppelins, the airboat, the tram, portals); the ride
--- the character is on, noticed as it happens (Ride.lua, Flight.lua); and the flight master's times
--- (Aloft.lua). Each file says its part of the API; this one makes the table they share, in place of
--- ShyCore's (the same questions, "not known" for every answer, while ShyWay is off).
+-- Creates Shy.Way, the API other Shy addons use to find and time a way somewhere. The other files add to it:
+--   Ground.lua   ways on foot
+--   Trail.lua    the way you're being led along, shared by the maps and the arrow
+--   Journey.lua  ways that use flights, boats, zeppelins, the tram and portals
+--   Flight.lua, Ride.lua   the flight or ride you're on
+--   Share.lua    pins shared with other players
 --
---   Shy.Way.data          what ships: nodes, floors and roads (by world, from ShyWay_Ground_<world>, loaded on
---                         demand), lifts, falls, flightPaths, flightWays, transit (Data\*.lua)
---   Shy.Way.Saved()       what this account keeps (ShyWayDB): lifts ridden, flight and ride times, flight
---                         points known, the ride being taken, each character's pace
---   Shy.Way.Pace()        -> yards a second the character travels over open ground, and true where that is
---                         riding: a runner's pace until they are seen on a mount, their mount's from then on
---   Shy.Way.Paced(seconds) -> the seconds a walk the ground reckons on foot takes them: ridden, the mounting
---                         in it, where that is the quicker
---   Shy.Way.SetPace(pace) the character was seen riding at that pace (kept, by character); nil or a runner's
---                         pace: they go on foot again
---   Shy.Way.Held()        -> true and why ("loading", "dungeon") while nothing is worked out: a loading screen
---                         is up, or you're in a dungeon or a raid. Every asking is held then, whoever asks.
+-- ShyCore has a Shy.Way too, which answers "not known" to everything. This one replaces it, and Way.Sleep puts
+-- ShyCore's back while ShyWay is off. ShyWay's files must keep a local copy of this table instead of reading
+-- Shy.Way later.
 --
--- Bus: SHY_TERRAIN (a way being worked out is known; "pace": the character's pace changed), SHY_FLIGHT,
--- SHY_RIDE: each file says when. SHY_WAY_HELD (held, why): the hold began or ended.
+--   Shy.Way.data           shipped data. nodes, floors and roads are by world, from ShyWay_Ground_<world>, which
+--                          loads on demand.
+--   Shy.Way.Saved()        ShyWayDB, saved for the account
+--   Shy.Way.Pace()         -> yards a second over open ground, and true if that's mounted. It's running speed until
+--                          you've been seen on a mount.
+--   Shy.Way.Paced(seconds) -> how long a walk of that many seconds on foot really takes you. Mounted if that's
+--                          quicker, with the time to mount included.
+--   Shy.Way.SetPace(pace)  saves this character's mounted speed. nil or running speed clears it.
+--   Shy.Way.Held()         -> true and "loading", "dungeon" or "tram" while no way is worked out
+--
+-- Events:
+--   SHY_TERRAIN (reason)       answers may have changed. "pace": your speed changed. "way": ShyWay was turned off or
+--                              on. The other reasons are in Ground.lua.
+--   SHY_WAY_HELD (held, why)   Held() changed
 
 local Way = {
 	data = { nodes = {}, floors = {}, roads = {}, lifts = {}, doors = {}, falls = { speed = 7, safe = 14, spells = {} }, flightPaths = {}, flightWays = {} },
 }
-local none = Shy.Way   -- ShyCore's: "not known" for every answer
+local none = Shy.Way   -- ShyCore's version
 Shy.Way = Way
 
 -- Held ---------------------------------------------------------------------------------------------------
--- No way is worked out while a loading screen is up, or inside a dungeon or a raid: where you stand isn't known
--- until the world is, and nobody sees a way then. The hold is here, not with whoever asks: every asking that
--- works a way out is named in ASKS and wrapped as its file makes it, so none can be asked round the hold, on the
--- spot or frame by frame. Held, each answers as it does while a way is still worked out (ASKS says how).
--- SHY_WAY_HELD (held, why) says when the hold begins and ends. As it ends, SHY_TERRAIN "found" has whoever
--- asked ask again.
--- (A battleground is out of doors, with quests of its own: ways are worked out there as anywhere.)
---   Shy.Way.Held() -> true, "loading" | "dungeon"; false
-local HOLD = { party = true, raid = true }
+-- Nothing is worked out during a loading screen (your position isn't known yet), in a dungeon or raid (there's no way
+-- to show) or in the tram (the game gives no position there). The metatable below wraps every function named in ASKS as
+-- its file defines it, so callers don't have to check. SHY_TERRAIN "found" fires when it ends, so they ask again.
+local HOLD = { party = true, raid = true }   -- battlegrounds aren't held: they have quests outdoors
+-- Returns "dungeon", "tram" or false.
 local function Inside()
 	local inside, kind = IsInInstance()
-	return inside == true and HOLD[kind] == true
+	if inside == true and HOLD[kind] then return "dungeon" end
+	-- The tram's instance type is "none", so only its map ID tells. Data\Transit.lua loads after this file.
+	local tram = Way.data.transit and Way.data.transit.tram
+	local map = tram and select(8, GetInstanceInfo())
+	if map == nil or issecretvalue(map) then return false end
+	return map == tram.map and "tram"
 end
 local inside = Inside()
 
--- (Before the game says you're logged in, nobody asks.)
 function Way.Held()
-	if inside then return true, "dungeon" end
+	if inside then return true, inside end
 	if Shy.Loading() and IsLoggedIn() then return true, "loading" end
 	return false
 end
 
--- What an asking answers while held: nil and "working"; nil alone; or no time spent.
+-- What each function returns while held. "working" is also what they return while a way is being worked out.
 local function Working() return nil, "working" end
 local function Unknown() return nil end
 local function Idle() return 0, 0 end
@@ -69,8 +71,7 @@ setmetatable(Way, { __newindex = function(self, key, value)
 	rawset(self, key, value)
 end })
 
--- The hold began or ended: said once each time.
-local said = Way.Held()
+local said = Way.Held()   -- the last state fired
 local function Tell()
 	local held, why = Way.Held()
 	if held == said then return end
@@ -84,17 +85,20 @@ Shy:On("SHY_LOADING", function(up)
 	if not up then inside = Inside() end
 	Tell()
 end)
+-- ShyWay can also be loaded after the loading screen, when setup turns it on.
+Shy:On("SHY_LOGIN", function()
+	inside = Inside()
+	Tell()
+end)
 
--- Turned off with no reload (Share.lua's OnSleep): Shy.Way is ShyCore's again, so the family asks as it would
--- with ShyWay gone. Way.asleep tells ShyWay's own pieces to stand down. Woken, it's ShyWay's again. Either way
--- SHY_TERRAIN "way": every answer may be another one now. (ShyWay's files keep their own Way, never Shy.Way.)
+-- Turns ShyWay off or on without a reload. ShyWay's files check Way.asleep.
 function Way.Sleep(asleep)
 	Way.asleep = asleep or nil
 	Shy.Way = asleep and none or Way
 	Shy:Fire("SHY_TERRAIN", "way")
 end
 
--- (What ShyCore kept before there was a ShyWay is ShyWay's from the first time it loads.)
+-- Keys moved from ShyCoreDB, where they used to be saved.
 local ADOPTED = { "lifts", "air", "flightPoints", "riding", "flying" }
 
 function Way.Saved()
@@ -102,17 +106,15 @@ function Way.Saved()
 	return ShyWayDB
 end
 
--- The character's pace ---------------------------------------------------------------------------------
--- The ground reckons every walk at a runner's pace (FOOT). Someone with a mount rides the long ones: once
--- they are seen on one, the run speed the game gives them there is their pace (ShyWayDB.pace, by character:
--- the speed of the mount they have and the riding they know, which nothing else tells), and whoever weighs a
--- walk against a ride, a flight or a wait reads it here. A walk is ridden where that is the quicker with the
--- mounting in it, so a few steps stay a few steps.
+-- Your speed --------------------------------------------------------------------------------------------
+-- Ways on foot are timed at running speed (FOOT). Your mounted speed is learned the first time you're on a mount
+-- and saved by character (ShyWayDB.pace).
 local PACE = {
-	FOOT = 7,                -- yards a second: a runner's
-	MOUNTING = 3,            -- seconds to be on a mount
-	LEAST = 1.1,             -- a pace under this many times a runner's is no mount's
-	MOST = 3,                -- ... nor one over this many: something else carried them
+	FOOT = 7,                -- running speed, yards a second
+	MOUNTING = 3,            -- seconds it takes to mount
+	-- Slower or faster than these multiples of FOOT isn't a mount.
+	LEAST = 1.1,
+	MOST = 3,
 }
 
 local function Paces()
@@ -127,7 +129,7 @@ function Way.Pace()
 	return PACE.FOOT, false
 end
 
--- (pace, riding: Way.Pace()'s, for one who reckons many walks at once.)
+-- pace, riding: optional results of Way.Pace(), to save calling it for each of many walks.
 function Way.Paced(seconds, pace, riding)
 	if not pace then pace, riding = Way.Pace() end
 	if not riding then return seconds end
@@ -154,14 +156,12 @@ events:RegisterEvent("PLAYER_MOUNT_DISPLAY_CHANGED")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 Shy.Entered(events)
 events:SetScript("OnEvent", function(_, event, name)
-	-- (The world you came into is known by now: a dungeon holds every way from here on.)
 	if event == "PLAYER_ENTERING_WORLD" then
 		inside = Inside()
 		Tell()
 	end
 	if event ~= "ADDON_LOADED" then
-		-- (On a mount, not carried by a flight: the run speed the game gives them now is their mount's. One no
-		-- quicker than a runner's says nothing: the mount's speed may not be theirs yet as the event comes.)
+		-- The mounted speed may not apply yet when the event fires, so running speed is ignored here.
 		if not IsMounted() or UnitOnTaxi("player") then return end
 		local _, run = GetUnitSpeed("player")
 		if run and not issecretvalue(run) and run >= PACE.FOOT * PACE.LEAST then Way.SetPace(run) end

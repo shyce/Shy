@@ -1,48 +1,49 @@
--- The screen as the console plans it, as a list of rectangles: every piece the
--- layout places and what stands with it, each with its kind. Touches no frame:
--- everything comes from the console's plan (Console.Build), what was measured
--- for it (Layout's `now`) and the cockpit's plan (Layout.Cockpit). The preview
--- draws the list (Preview.lua), the ghost labels it, and so can anything else
--- that has a plan and no screen.
+-- Works out where each piece goes in a layout, from the plans below. It moves no frame: Arrange.lua and Layout.lua
+-- place the real ones with these functions, and Preview.lua draws P.List.
+-- Rects are { left, bottom, right, top } in screen units: x from the screen's middle, y up from its bottom.
+--
+-- The plans passed around:
+--   g      Console.Build's plan of the bars, chat and the damage meter; g.role is set in a layout by role
+--   now    the inputs and measurements g was built from: screen, height, plates, rise, under, map, column, raid
+--   c      the cooldown manager's plan (Layout.Cockpit; "cockpit" is our cooldown manager), or nil while it's off
+--   piece  the threat meter's { id, width, height, scale, head, row, rows }, or nil while it's off
 --
 --   ns.Parts.List(g, now, c, s)  ->  { { l, b, r, t, kind, label, group, cells, color, share }, ... }
---     g      Console.Build's plan
---     now    its inputs and measurements: screen, height, plates, rise, under, map, column, raid
---     c      the cockpit's plan (Layout.Cockpit), or nil to leave the cockpit out
---     s      switches: deck (the guide docks under the minimap), arrange; top: the column down from the
---            top's middle as Shy.Top plans it, or nil to leave it out; stand: the armor stand's piece
---            ({ id, width, height, scale, sample, passing }), or nil while there is none; threat: the threat
---            meter's piece ({ id, width, height, scale, head, row, rows }: standing on the damage meter in a
---            classic layout, by your target in one by role), or nil while it is off; farm: ShyFarm's session piece
---            ({ id, width, height, scale, passing }: the top left's corner, over how to play), or nil while it is off
---   l, b, r, t   x from the screen's middle, y up from its foot, in screen units
---   kind         what the piece is (KINDS below); a kind is drawn one way
---   label        the name the ghost shows; a piece with none is part of a labelled one
---   group        true: the piece is a labelled outline round smaller pieces, not drawn itself
---   cells        a row of cells: how many, drawn from the rect's right end when `fromRight`
---   color        a plate's fill: "health", "bad", "mana"
---   piece        a "top" part's entry in Shy.Top's plan: its picture's builder, its scale, whether it comes and goes
---   unit         "pet" on your pet's frame: its place holds a hunter's mood ring at its right end
+--     s            what else to include:
+--                    deck     the quest guide docks under the minimap
+--                    arrange  Arrange.lua is on: the guide can dock, and the menu and bags shrink to fit the column
+--                    top      the pieces down from the top middle, as Shy.Top plans them
+--                    stand    the armor stand's { id, width, height, scale, sample, passing }
+--                    threat   the threat meter's piece
+--                    farm     the farming session's { id, width, height, scale, passing }
+--                    quests   the quest list's height, P.OBJECTIVES without it. It's drawn shorter if there's less room
+--     kind        what the piece is; each kind is drawn one way
+--     label        the piece's name; without one it's part of a labelled piece
+--     group        true for an outline around smaller pieces
+--     cells        how many cells are in the row, counted from the right end with `fromRight`
+--     color        a unit frame's fill: "health", "bad", "mana"
+--     accent       true for a cooldown manager part that uses the accent color
+--     faint        true for a piece that only shows at times
+--     piece        a "top" part's entry in Shy.Top's plan, or the threat meter's, farm's or armor stand's from `s`
+--     unit         "pet" on your pet's frame
+--     side         on a "pull" (a drawer's handle): which edge of the drawer it's on; the drawer opens away from it
 --
 -- Kinds: chat, meter, housing, button, rack, pull, tray, plate, small, party, raid, xp, deck, petbar, map, buffs, buff,
--- debuffs, debuff, column, guide, objectives, menu, bags, cockpit, cast, tracked, bars, extra, top, stand, threat, farm.
--- A pull is a drawer's (Shy.Drawer): the menu's on top of its tray (the panel its rows stand in), a
--- rack's astride the seam beside it; `side` says which edge of the drawer it is on (the drawer slides
--- out away from it).
+-- debuffs, debuff, column, guide, objectives, menu, bags, cockpit, cast, tracked, bars, extra, top, stand, threat, farm
 
 local ADDON, ns = ...
 local Console = ns.Console
 local max, min = math.max, math.min
 
-local P = { topKept = {} }   -- (topKept: a list for Shy.Top to plan into)
+local P = { topKept = {} }   -- topKept: the list Shy.Top.Plan refills on each call
 ns.Parts = P
 
--- The buff and debuff rows at the top right, left of the minimap (Auras.lua): rows of CELL, the icons AURA
--- square, the debuffs a row under the buffs' right end. How many are drawn.
+-- Your buffs and debuffs, left of the minimap: icon size, row height with the time under it, room for the game's
+-- collapse arrow, gap between icons.
 P.AURA, P.CELL, P.FOLD, P.AURA_GAP = 30, 40, 15, 4
-P.BUFFS, P.DEBUFFS = 7, 2
+P.BUFFS, P.DEBUFFS = 7, 2   -- how many a plan makes room for
 
--- The column down from the top's middle, each piece where Shy.Top plans it, as rects added to `into`.
+-- Adds a rect to `into` for each piece down from the top middle, shown or not.
 local function TopRects(now, into)
 	local top = Shy.Top and Shy.Top.Plan and Shy.Top.Plan(true, P.topKept)
 	for _, piece in ipairs(top or P.topKept) do
@@ -51,16 +52,15 @@ local function TopRects(now, into)
 	return into
 end
 
--- The buffs' rows left of the column's head (the map, or its head with the map low): as ShyBuffs lays them, cut short
--- where a piece of the column down from the top's middle stands nearer, and wrapped down (its Line). -> icons a row,
--- buff rows, and every aura row with the debuffs' under them.
+-- How the buffs wrap: a row ends where a piece at the top middle is in the way.
+-- Returns icons per row, buff rows, and all rows with the debuffs' one.
 local auraTop = {}
 function P.AuraRows(now)
 	local H, SEAM = now.height, Console.SEAM
 	local right, top = now.screen / 2 - Console.CORNER - now.map.width - SEAM, H - Console.CORNER
 	local step = P.AURA + P.AURA_GAP
 	local across = P.BUFFS
-	for _ = 1, 2 do   -- (More rows reach lower: looked at again for the rows they come to.)
+	for _ = 1, 2 do   -- twice: extra rows reach lower and can meet another piece
 		local rows = math.ceil(P.BUFFS / across)
 		local foot = top - (rows + 1) * P.CELL
 		local limit = -math.huge
@@ -73,42 +73,36 @@ function P.AuraRows(now)
 	local rows = math.ceil(P.BUFFS / across)
 	return across, rows, rows + 1
 end
--- A plan made without ShyFrames' measure (a drawing tool's): a small frame as wide as this share of the plates' half,
--- as tall as this share of a plate; the cooldown manager's half this far in from the bars' ends.
+-- Used when nothing was measured: a small frame's width as a share of half the bars and its height as a share of a
+-- player frame, and how far the cooldown manager's ends are inside the bars' ends.
 P.GUESS = { smallWide = 0.5, smallTall = 0.75, vesselIn = 80 }
--- The party as drawn: your four; the healing grid's five (you too); a raid's ten, five to a row; a cell at most this tall.
+-- Party and raid cells. The healing grid has five because it includes you. cellMost is the tallest a cell is drawn.
 P.PARTY = { cells = 4, grid = 5, raid = 10, raidAcross = 5, cellMost = 44 }
-P.XP_FILL = 0.3          -- how full the XP bar is drawn
-P.OBJECTIVES_DRAWN = 40  -- the objectives are drawn with at least this much room
--- The guide card and the objectives, as drawn: about this tall.
-P.GUIDE, P.OBJECTIVES = 270, 140
-P.DECK_LEAST = 200       -- the least height the guide under the minimap is given (Arrange.lua)
--- The top left's corner, from it (x right, y down): how to play's own home (ShyCore's keys guide), where a farming
--- session (ShyFarm) stands while you farm, how to play under it. (In a raid on a classic layout the raid's frames
--- have the corner: Arrange.lua.)
+P.XP_FILL = 0.3          -- how full the drawn XP bar is
+P.OBJECTIVES_DRAWN = 40  -- the quest list isn't drawn in less room than this
+P.OBJECTIVES = 140       -- the quest list's height when drawn
+P.DECK_LEAST = 200       -- the least height for the quest guide under the minimap (P.Tight)
+-- The top left corner's inset (y down). The farming session goes here, with the keys guide under it.
 P.TOP_LEFT = { x = 16, y = -16 }
--- Cells in the micro menu's row, tiles in the bags', rows of raid frames drawn.
-P.MENU_CELLS, P.BAG_TILES, P.RAID_ROWS = 10, 5, 2
--- The cockpit's labelled outlines: its rect's key, the label, and whether it is the accent's.
+P.MENU_CELLS, P.BAG_TILES, P.RAID_ROWS = 10, 5, 2   -- how many are drawn
+-- The cooldown manager's parts: key in c.rects, label, kind, and whether it uses the accent color.
 P.COCKPIT = {
 	{ "box", "Cooldown manager", "cockpit", true }, { "cast", "Cast bar", "cast" }, { "buffs", "Tracked buffs", "tracked" },
 	{ "barsWing", "Tracked bars", "bars" },
 }
 
--- How wide ShyFrames' party row (a layout by role's) is: its seats as it makes them, a seam apart (P.UNITS' row
--- when it doesn't say).
+-- The width of ShyFrames' party row in a layout by role.
 function P.PartyRow(now)
 	local cell = now.units and now.units.squad
 	local seats = P.Seats(now, false)
 	return cell and (seats * cell[1] + (seats - 1) * Console.SEAM) or P.UNITS.row[1]
 end
 
--- ShyFrames' plates over the housing, and what goes with them: the party row over the plates
--- (Place.lua, P.Lift), the small frames (focus and pet left, the target's target right) on the
--- wings' roofs in the console, beside the plates in the corner layouts. Beside them they stand on the
--- plates' foot: the target's target down at your target's right, your pet its mirror, your focus over it.
--- In the plates' proportions. The answer for the last plan and inputs asked is kept: an arrange asks it several times,
--- and what it hands out is only read.
+-- The small unit frames of a classic layout: pet and focus on the left, your target's target on the right.
+-- They go beside your player and target frames, or on top of chat and the meter (or the side bars' racks) when those
+-- are taller than the bars.
+-- Returns { foot, top (both of the player and target frames), pet, focus, tot }.
+-- The last result is cached and shared, so don't change it.
 local platesKept = {}
 function P.Plates(g, now)
 	if platesKept.g == g and platesKept.now == now then return platesKept.p end
@@ -120,23 +114,26 @@ function P.PlatesMade(g, now)
 	local SEAM = Console.SEAM
 	local h = g.housing
 	local foot, top = h.top + SEAM, h.top + now.plates
-	-- Their widths as ShyFrames has them (Layout.lua's now.beside); a plan made without ShyFrames' measure
-	-- (a drawing tool's) draws them in the plates' proportions.
 	local guess = (h.right - h.left) / 2 * P.GUESS.smallWide
 	local beside = now.beside
 	local small = { w = beside and beside.left or guess, right = beside and beside.right or guess, h = now.plates * P.GUESS.smallTall }
 	local p = { foot = foot, top = top }
-	-- What they can stand on: the wings' roof (a corner layout's too, where they don't fit beside the
-	-- plates: g.roofed), or racks beside the bars (the flanks', the open one's on a narrow screen: Housing.lua, T:Roof).
+	-- The top edge they can sit on: chat and the meter's, or that of the racks beside the bars.
 	local roof = (g.line == nil and g.wingTop) or (g.roofed and g.line)
 		or (g.rack.kind == "flank" and (g.rack.left or g.rack.right) and g.rack.top) or nil
-	-- (Anything rising over the bars' top: beside the plates the small frames would stand on it.)
+	-- A roof higher than the bars would overlap small frames placed beside the big ones, so they go on it.
 	if roof and roof > h.top + Console.HAIR then
-		-- On the roofs, flush with the wings' (or racks') inner ends: past the gryphons' room (g.cap).
+		-- They line up with the inner ends of chat and the meter (T:WingEdges uses the same ends), else with the racks
+		-- past the gryphons (g.cap).
 		roof = roof + SEAM
-		local cap = g.cap or 0
-		local l = g.roofed and g.chat.art[3] or h.left - cap - SEAM
-		local r = g.roofed and g.meter and g.meter.art[1] or h.right + cap + SEAM
+		local rack = g.rack
+		local windows = g.roofed or (g.line == nil and rack.kind == "flank" and (rack.left or rack.right))
+		local cap = g.line and g.cap or 0
+		local l, r = h.left - cap - SEAM, h.right + cap + SEAM
+		if windows then
+			l = g.chat.art[3]
+			r = g.meter and g.meter.art[1] or (not g.roofed and rack.rects[1] and rack.rects[1][3] + SEAM) or h.right + SEAM
+		end
 		p.pet = { l - small.w, roof, l, roof + small.h }
 		p.focus = { l - small.w, roof + small.h + SEAM, l, roof + 2 * small.h + SEAM }
 		p.tot = { r, roof, r + small.right, roof + small.h }
@@ -148,8 +145,8 @@ function P.PlatesMade(g, now)
 	return p
 end
 
--- The small frames on one side of the plates in a classic layout ("left": focus and pet; "right": your target's
--- target), as one rect { l, b, r, t }; nil with none there.
+-- One rect around the small frames on a side in a classic layout, or nil with none there.
+-- "left" is focus and pet, "right" is your target's target.
 function P.Small(g, now, side)
 	if (now.plates or 0) <= 0 then return nil end
 	local p = P.Plates(g, now)
@@ -162,11 +159,9 @@ function P.Small(g, now, side)
 	return { min(f[1], e[1]), min(f[2], e[2]), max(f[3], e[3]), max(f[4], e[4]) }
 end
 
--- The armor stand (ShySkin's): a seam left of the minimap, its foot on the map's foot, as ShySkin stands it on
--- its own. A map too short for it under the aura rows (P.AuraRows, from the screen's top) has it under the map's
--- corner instead, a seam under, beside the column's head. Never higher than a seam under the buff rows: with the
--- map low the head is short or nothing, and its foot is the screen's top. w, h: the piece's size in screen units.
--- Returns l, b, r, t on whole units.
+-- The armor stand's usual place: left of the minimap, level with its bottom. When it's too tall to fit there under
+-- the buff rows, it goes below the map's bottom. w, h are in screen units.
+-- Returns l, b, r, t in whole units.
 function P.StandHome(now, w, h)
 	local SEAM, CORNER = Console.SEAM, Console.CORNER
 	local r = math.floor(now.screen / 2 - CORNER - now.map.width - SEAM)
@@ -177,22 +172,20 @@ function P.StandHome(now, w, h)
 	return r - w, b, r, b + h
 end
 
--- Where it stands in the layout `g` (piece: the threat meter's, or nil): at home, unless a classic layout's threat
--- meter (at its least, P.Threat) or your target's target reaches up into it on a crowded screen. It comes and goes,
--- so it steps up beside the map, a seam over them, as far as the debuffs' foot; with no room there, by role under
--- them; else left of them.
+-- The armor stand's place in the layout `g`. On a crowded screen the threat meter or your target's frames can reach
+-- its usual place. The stand moves out of their way, because it only shows at times. It tries above them first, then
+-- under them (only in a layout by role), then left of them.
 function P.Stand(now, w, h, g, piece, c)
 	local l, b, r, t = P.StandHome(now, w, h)
 	if not g then return l, b, r, t end
 	local SEAM = Console.SEAM
 	local beside = {}
 	if g.role then
-		-- (By role: the threat meter and your target's frames by your target. c: the cockpit's plan, the fight's.)
 		local plan = P.Role(g, now, c, piece)
 		for _, key in ipairs({ "threat", "target", "targettarget" }) do
 			if plan and plan[key] then beside[#beside + 1] = plan[key] end
 		end
-		-- (Side bars upright at the screen's right, one or two.)
+		-- Upright side bars at the screen's right edge.
 		if g.stand == "right" or g.stand == "edges" then
 			beside[#beside + 1] = g.rack.rects[1]
 			beside[#beside + 1] = g.rack.rects[-1]
@@ -210,7 +203,7 @@ function P.Stand(now, w, h, g, piece, c)
 		end
 	end
 	if not Hit(l, b, r, t) then return l, b, r, t end
-	-- Up: over the highest it touches, while it stays under the debuffs (the map's left, P.AURA rows).
+	-- Up, as long as it stays under the debuffs.
 	local ceiling = now.height - Console.CORNER - select(3, P.AuraRows(now)) * P.CELL - SEAM
 	local ub = b
 	for _ = 1, #beside do
@@ -219,7 +212,7 @@ function P.Stand(now, w, h, g, piece, c)
 		ub = math.ceil(o[4] + SEAM)
 	end
 	if ub + h <= ceiling and not Hit(l, ub, r, ub + h) then return l, ub, r, ub + h end
-	-- By role, under the lowest of them, clear of the bars and what stands in the corner.
+	-- Under them, if that's clear of the bars, the meter and a low map.
 	if g.role then
 		local db = b
 		for _ = 1, #beside do
@@ -234,7 +227,7 @@ function P.Stand(now, w, h, g, piece, c)
 		beside[#beside + 1] = { house.left, house.bottom, house.right, house.top }
 		if db > SEAM and not Hit(l, db, r, db + h) then return l, db, r, db + h end
 	end
-	-- Left, a seam clear of them. (Twice: stepping past one may bring it onto the other.)
+	-- Left. Twice, as moving off one can put it on another.
 	for _ = 1, 2 do
 		local o = Hit(l, b, r, t)
 		if o then r = math.floor(o[1] - SEAM); l = r - w end
@@ -242,7 +235,7 @@ function P.Stand(now, w, h, g, piece, c)
 	return l, b, r, t
 end
 
--- The armor stand's size as ShySkin's box stands ({ w, h }, screen units), or nil while it's off.
+-- The armor stand's { w, h } in screen units, or nil while it's off.
 function P.StandSize()
 	local skin = Shy.addons.Skin
 	local piece = skin and skin.StandPiece and skin:StandPiece()
@@ -250,60 +243,61 @@ function P.StandSize()
 	return { piece.width, piece.height }
 end
 
--- Where the minimap column stops above the console (in the corner layouts, above chat's and the meter's roof,
--- and over the small frames where they stand on it: g.roofed).
+-- How far down the column under the minimap may reach: above the meter, and above the small unit frames when they
+-- sit on it.
 function P.ColumnFloor(g, now)
 	if g.line then
 		local floor = g.line + 2 * Console.SEAM + ((g.roofed and now.plates > 0) and now.plates or 0)
-		-- (The map low: the column stops over it and the meter on its roof.)
+		-- A low map, with the meter on top of it (g.corner).
 		if g.low and g.role.map == "low" then floor = max(floor, (g.corner or g.low)[4] + 2 * Console.SEAM) end
-		-- (A side bar along the meter's roof: over it.)
+		-- A side bar along the meter's top.
 		if g.stand == "roofs" then floor = max(floor, g.corner[4] + 2 * Console.SEAM) end
 		return floor
 	end
 	return g.wingTop + 2 * Console.SEAM + (now.plates > 0 and now.plates or 0)
 end
 
--- Where the pieces that stand on the wings start: a seam over their roof (in the corner layouts the corners' line),
--- clear of the small frames where they stand on it. The stack over chat's outer end (Arrange.lua) goes up from here.
+-- Where the stack of pieces over chat starts (Arrange.lua): above chat, and above the small unit frames when they
+-- sit on it.
 function P.StackFloor(g, now)
 	local SEAM = Console.SEAM
-	-- (The meter on chat's roof, a layout's meter = "chat": over the two.)
+	-- g.leftTop is the meter's top where the meter sits on chat.
 	if g.line then return (g.leftTop or g.line) + SEAM + ((g.roofed and g.plates > 0 and now.plates > 0) and now.plates or 0) end
 	return g.wingTop + SEAM + (now.plates > 0 and now.plates or 0)
 end
 
--- The layouts by role: where each of your frames, the group and the threat meter stand (Console.ROLE has the
--- design board's numbers). One plan: the game's layout (Layout.lua), the live homes (Arrange.lua, ShyFrames
--- through Dock:UnitHomes) and every drawing read it.
---   P.Role(g, now, c, piece)  ->  { player, target, targettarget, focus, pet, group, threat, bars = rects { l, b, r, t }
---                                  (group: the raid's place, never under GROUP_WIDE across, and the game's own
---                                  party frames'; partyAt: where
---                                  ShyFrames' party stands, the group's unless the role stands it by your frames;
---                                  bars: the tracked bars' home, while c has them: P.BarsHome; barsRows the
---                                  rows it holds, barsGrow "down" or "up"; strip: the pings and markers, with
---                                  `strip`: P.StripHome);
---                                  party = "row" | "column", raid = an Enum.RaidGroupDisplayType key, rows = the
---                                  threat meter's most rows }, or nil in a classic layout
---     c      the cockpit's plan (the healer's group stands over it), or nil (it is reckoned at VESSEL tall)
---     piece  the threat meter's piece (ShyThreat's T:Piece), or nil for none
---     strip  the pings and markers' block { w, h } (P.StripSize), or nil to leave them out
--- Where your frames stand is the role's `frames` (Console.ROLE): either side of your character with the small ones
--- hung under them, or "low", "corner", "roofs", "ends".
--- now.units has each frame's size ({ w, h }, ShyFrames' T:Sizes, or the game's frames' when ShyFrames isn't
--- there); P.UNITS stands in for a plan made without them (a drawing tool's): ShyFrames' shapes at its size.
--- (`column`: ShyFrames' party as a column, four cells with what rises over each; only its height is read.)
+-- The layouts by role: the unit frames, party, raid, threat meter, tracked bars, and the pings and markers. The
+-- numbers for each role are in Console.ROLE.
+--
+--   P.Role(g, now, c, piece, strip)  ->  nil in a classic layout, else:
+--     player, target, targettarget, focus, pet    rects
+--     frames       where those went: nil (either side of your character), "low", "corner", "roofs" or "ends"
+--     housed       how far your frame's bars are above its bottom
+--     group        rect for the raid, and for the game's party frames
+--     partyAt      rect for ShyFrames' party
+--     party, raid  "row" or "column"; an Enum.RaidGroupDisplayType key
+--     partyLow     true when the party is a row under your character; partyColumn is then the rect for a column
+--     onRoof       the group's rect before it was widened for a raid
+--     threat, rows           the threat meter's rect and how many rows it has
+--     bars, barsRows, barsGrow   the tracked bars' rect, its rows, and "down" or "up" (P.BarsHome)
+--     strip, stripGrow       the pings and markers (P.StripHome)
+--
+--     c      nil counts the cooldown manager as P.VESSEL tall
+--     strip  the pings and markers' { w, h } (P.StripSize), or nil to leave them out
+-- The result is cached and shared, so don't change it.
+
+-- Unit frame sizes { w, h } when now.units has none. Only the column's height is used.
 P.UNITS = { player = { 178, 60 }, target = { 175, 56 }, targettarget = { 105, 39 }, focus = { 131, 42 }, pet = { 105, 39 },
 	column = { 165, 245 }, row = { 600, 70 } }
 
--- The threat meter's piece (ShyThreat's T:Piece), or nil while ShyThreat is off.
-function P.ThreatPiece()
+-- The threat meter's piece, or nil while ShyThreat is off. For a layout you don't use yet, pass the bar height and
+-- spacing its damage meter will have.
+function P.ThreatPiece(tall, gap)
 	local threat = Shy.addons.Threat
-	return threat and threat.Piece and threat:Piece() or nil
+	return threat and threat.Piece and threat:Piece(tall, gap) or nil
 end
 
--- One cell of ShyFrames' healing grid ({ w, h }, screen units) where the party stands as it in the layout drawn
--- (the healer's by default, any while your group made you its healer: ShyFrames' T:GridIn); nil otherwise.
+-- One cell of the healing grid { w, h }, or nil when the party isn't shown as the grid in this layout.
 function P.GridCell(now)
 	local frames = Shy.addons.Frames
 	local cell = now.units and now.units.cell
@@ -311,34 +305,33 @@ function P.GridCell(now)
 	return frames:GridIn(Console.Plays(now.style) == "healer" and "healer" or nil) and cell or nil
 end
 
--- How many seats ShyFrames' party has: four, and you in the healing grid (now.units.seats says, where it does).
+-- How many cells ShyFrames' party has.
 function P.Seats(now, grid)
 	local units = now.units
 	if units and units.seats then return units.seats end
 	return grid and P.PARTY.grid or P.PARTY.cells
 end
 
--- The healing grid's row: its seats side by side, a seam apart.
+-- The width of the healing grid as one row.
 function P.GridRow(now, cell)
 	local seats = P.Seats(now, true)
 	return seats * cell[1] + (seats - 1) * Console.SEAM
 end
 
--- Your party as one row `wide` across standing on `foot` in the middle: one cell tall (the grid's `cell`, else the
--- row's cells with what rises over them).
+-- The rect for the party as one centered row with its bottom at `foot`. `cell` is the healing grid's, or nil.
 function P.RowRoom(now, wide, foot, cell)
 	local tall = cell and cell[2] or ((now.units and now.units.row) or P.UNITS.row)[2]
 	return { -wide / 2, foot, wide / 2, foot + tall, shape = "row" }
 end
--- How tall that row stands in a layout by role: the healing grid's cell, else the plain row's.
+-- The height of that row.
 function P.RowTall(now)
 	local cell = P.GridCell(now)
 	return cell and cell[2] or ((now.units and now.units.row) or P.UNITS.row)[2]
 end
 
--- The shapes a party's room takes as the console has it, in order, and where it is hung from: a row on its foot's
--- middle; a column at the screen's edge from its top there, else from its top by the side nearest the middle, where
--- your frames are. Fills in `room` (Arrange.lua's T:PartyRoom) and returns it.
+-- Adds to `room` (a rect with a `shape`) the shapes allowed there and its anchor, room.home: { point, "BOTTOM", x, y }.
+-- The anchored corner stays where it is when the party's size changes. It's the one nearest your frames, except for a
+-- column at the screen's edge.
 P.PARTY_SHAPES = { row = { "row" }, column = { "column" } }
 function P.PartyHome(room, now)
 	room.shapes = P.PARTY_SHAPES[room.shape] or P.PARTY_SHAPES.column
@@ -353,11 +346,9 @@ function P.PartyHome(room, now)
 	return room
 end
 
--- Your party in a classic layout (ShyFrames' own cells; the game's party frames keep the group column): a column at
--- the group column's left edge with its middle at the screen's, as tall as its cells and over chat where chat reaches
--- it. With the healing grid one row in the middle, standing on the cooldown manager (c: the fight's plan; nil while
--- it is down) or on what rises over the plates, while that keeps out of your character's room; else, or `upright` (a
--- column or a grid you pick), the column. { l, b, r, t, shape }.
+-- ShyFrames' party in a classic layout: a column at the screen's left edge, halfway up. The healing grid is a row over
+-- the cooldown manager instead, unless it would cover your character or `upright` asks for the column.
+-- c is the plan with the rows that only show in combat. Returns { l, b, r, t, shape }.
 function P.ClassicParty(g, now, c, upright)
 	local SEAM = Console.SEAM
 	local cell = not upright and P.GridCell(now)
@@ -368,16 +359,14 @@ function P.ClassicParty(g, now, c, upright)
 		local row = P.RowRoom(now, P.GridRow(now, cell), foot, cell)
 		if Console.ClearOfCharacter(row, now.screen, now.height) then return row end
 	end
-	-- (Its middle at the screen's, under the raid's room: a raid of forty at its planned cells hangs from the top
-	-- corner over it. Over chat all the same: there the raid gives way, its cells smaller.)
+	-- Low enough to leave a raid of 40 its room above. Clearing chat comes first: the raid's cells can shrink.
 	local l = -now.screen / 2 + Console.CORNER + Console.RAID_TAB + SEAM
 	local tall = ((now.units and now.units.column) or P.UNITS.column)[2]
 	local raid = now.raid and now.raid.h or Console.RAID_H.compact
 	local b = min(now.height / 2 - tall / 2, now.height - Console.CORNER - P.RAID_DOWN * raid - SEAM - tall)
 	local chat = g.chat and g.chat.art
 	if chat and chat[1] < l + P.COLUMN_WIDE and chat[3] > l then b = max(b, (g.leftTop or chat[4]) + SEAM) end
-	-- (Your pet and focus on chat's roof reach under it on a narrow screen: it ends a seam short of them, its cells as
-	-- wide as it is; with less than COLUMN_LEAST left, over them. The tracked bars stand over them: P.ClassicBars.)
+	-- On a narrow screen pet and focus can be in the way: the column gets narrower, or goes above them.
 	local wide = P.COLUMN_WIDE
 	local small = P.Small(g, now, "left")
 	if small and small[1] < l + wide and small[3] > l and small[2] < b + tall then
@@ -385,10 +374,10 @@ function P.ClassicParty(g, now, c, upright)
 	end
 	return { l, b, l + wide, b + tall, shape = "column" }
 end
-P.RAID_DOWN = 8   -- a raid of forty, its groups down: the room our own party's column leaves over it
-P.RAID_TALL = 240  -- the least room a raid of forty is ever given (its cells shrink to it): a corner group's
+P.RAID_DOWN = 8    -- groups in a raid of 40, one under the other
+P.RAID_TALL = 240  -- the least height for a raid of 40; its cells shrink to fit
 
--- The pings and markers' block as it stands alone ({ w, h }, screen units), or nil while ShyTip's is off.
+-- The size { w, h } of ShyTip's pings and markers in screen units, or nil while they're off.
 P.STRIP_ID = "shytip-strip"
 function P.StripSize()
 	local tip = Shy.addons.Tip
@@ -398,21 +387,17 @@ function P.StripSize()
 	local s = box:GetScale()
 	return { box:GetWidth() * s, box:GetHeight() * s }
 end
-P.UNIT_GAP = 8        -- between two of your frames, and between them and what they hang under
--- The small frames as the game hangs your pet, in its units (your frame's art 189 across, SPAN): right under your
--- frame, PET_GAP under it, its right end on your frame's (PlayerFrame.xml's pet slot); your focus under your pet the
--- same way; your target's target its mirror, under your target by its left end. Each box is where its border is
--- drawn, in every look, so the ends meet.
+P.UNIT_GAP = 8        -- between unit frames, and between them and most of what's around them
+-- The gap between your frame and your pet's in the game's units, where the game's player frame is SPAN wide.
 P.GAME = { SPAN = 189, PET_GAP = 1 }
-P.SIDE_GAP = 18       -- between a frame and a piece standing beside it: their looks' borders reach past their edges
-P.VESSEL = 70         -- the cooldown manager's height over the bars, for a plan made without its own
-P.GROUP_LEAST = 150   -- a group standing on a roof under the minimap's column is never shorter than this
-P.BAND_LEAST = 138    -- a raid's band under your character is never shorter than this: five rows of the least cells
-P.ROOF_LEAST = 165    -- a piece standing on chat's roof or the meter's is never narrower than this (a party column)
-P.GROUP_WIDE = 288    -- a raid's room is never narrower than this: five of its cells side by side, at their least
-P.COLUMN_WIDE = 165   -- a party column is never wider than this, wherever it stands: your small frames' width
-P.COLUMN_LEAST = 130  -- a classic layout's party column cut short by your small frames is never narrower than this
--- A frame `w` x `h` centred on x, y.
+P.SIDE_GAP = 18       -- between a unit frame and a piece beside it; both borders are drawn past the edges
+P.VESSEL = 70         -- the cooldown manager's height when there's no plan for it
+P.GROUP_LEAST = 150   -- least height of a group above chat or the meter
+P.BAND_LEAST = 138    -- least height of a raid under your character: five rows of the smallest cells
+P.ROOF_LEAST = 165    -- least width of a piece above chat or the meter: a party column's
+P.GROUP_WIDE = 288    -- least width of a raid: five of the smallest cells side by side
+P.COLUMN_WIDE = 165   -- most width of a party column
+P.COLUMN_LEAST = 130  -- least width of a classic layout's party column beside pet and focus
 local function Centred(x, y, w, h) return { x - w / 2, y - h / 2, x + w / 2, y + h / 2 } end
 
 local function Role(g, now, c, piece, strip)
@@ -424,55 +409,48 @@ local function Role(g, now, c, piece, strip)
 		local s = units[kind] or P.UNITS[kind]
 		return s[1], s[2]
 	end
-	-- What rises over a frame's own top, inside its height (ShyFrames' Sizes: combo points, buff icons).
+	-- How much of a frame's height is the combo points or buff icons on top of it.
 	local function Rise(kind)
 		local s = units[kind]
 		return s and s[4] or 0
 	end
-	-- Under what the frames must stand clear of: the bars and their racks, and the cooldown manager over them.
 	local h = g.housing
 	local floorTop = max(h.top, g.rack and g.rack.top or 0)
-	-- (Rows that only show while you point at the bars: what stands beside them keeps clear of the floor's row.
-	-- The housing's whole rect stays in what pieces keep clear of.)
+	-- The top without the rows that only show while you point at the bars.
 	local shownTop = role.reveal and floorTop - (#(g.stacked or {}) - 1) * g.lane or floorTop
-	-- The cooldown manager's plate (in a layout by role the tracked bars stand apart from it: out.bars, below).
+	-- The cooldown manager's top and half its width.
 	local box = c and c.rects and c.rects.box
 	local vesselTop = box and max(box[4], c.above or box[4]) or (max(h.top, g.x and g.low and g.low[4] or 0) + U + P.VESSEL)
 	local vesselHalf = box and max(math.abs(box[1]), math.abs(box[3])) or (g.width / 2 - P.GUESS.vesselIn)
-	-- (Your party in a row on the plate: the extra ability comes up beside the plate, so that is the plate's reach.
-	-- Both sides alike: your frames stay mirrors.)
+	-- With the party on top of it, the extra ability button goes beside it. Both sides count that width, so your frame
+	-- and your target's stay symmetric.
 	if box and c.partyRow then
 		local extra = ns.Layout.Over(c, nil, ns.Layout.TopFloor(now)).button
 		vesselHalf = max(vesselHalf, math.abs(extra[1]), math.abs(extra[3]))
 	end
 	local out = { party = role.group.party, raid = role.group.raid }
-	-- How far your frame's bars stand up from its foot (a round portrait hangs under them): the tracked bars stand there.
+	-- How far your frame's bars are above its bottom (a round portrait reaches lower). The tracked bars line up there.
 	out.housed = (units.player or P.UNITS.player)[3] or 0
 	local pw, ph = Size("player")
 	local tw, th = Size("target")
 	local mode = role.frames
 	local half = max(pw, tw) / 2
-	-- (unitX = "rack": your frames' middles over the racks' middles, where the racks stand or would: an edge of each
-	-- lines up with the bars' end or the rack's.)
+	-- x is how far each frame's middle is from the screen's. unitX = "rack" centers them over the racks, there or not.
 	local x = role.unitX == "rack" and h.right + (g.cap or 0) + Console.SEAM + Console.RackWidth() / 2 or (role.unitX or 0) * k
 	local edge = now.screen / 2 - Console.CORNER
-	-- How far out from the middle your frames may reach at the bars' height: a seam inside chat, the meter and a
-	-- low map, the nearest of them.
+	-- How far out your frames may reach beside the bars before they meet chat, the meter or a low map.
 	local inner = edge
 	if g.chat then inner = min(inner, -g.chat.art[3]) end
 	if g.meter then inner = min(inner, g.meter.art[1]) end
 	if g.low and role.map ~= "west" then inner = min(inner, g.low[1]) end
 	inner = inner - Console.SEAM
-	-- (On a narrow screen the racks' place belongs to chat, the meter and a low map.)
 	if role.unitX == "rack" then x = min(x, inner - half) end
-	-- At the bars' ends: past them, their racks and the gryphons, a gap off. With no room there before chat or the
-	-- meter (a narrow screen) your frames stand over the bars' shoulders instead.
-	-- What stands on the floor: the bars and the gryphons, and their racks. (Your frames stand on it or past it.)
+	-- Half the width of the bars with their gryphons and racks. Side bars placed elsewhere (g.stand) don't count.
 	local block = h.right + (g.cap or 0)
-	-- (Side bars away from the rows, Console.STANDS, aren't on the floor.)
 	if g.rack and g.rack.rects and not g.stand then
 		for _, r in pairs(g.rack.rects) do block = max(block, math.abs(r[1]), math.abs(r[3])) end
 	end
+	-- "ends" puts your frames past that. Returns nil when chat or the meter leaves no room for it.
 	local side
 	local function Ends()
 		side = block + Console.ENDS_GAP
@@ -480,19 +458,14 @@ local function Role(g, now, c, piece, strip)
 		return "ends"
 	end
 	if mode == "ends" then mode = Ends() end
-	-- The group column's left edge: the screen's, past the raid manager's tab.
+	-- The furthest left a group may go: past the raid manager's tab.
 	local column = -now.screen / 2 + Console.CORNER + Console.RAID_TAB + Console.SEAM
-	-- Your party a row under your character (`low`), on the cooldown manager, the group's place the raid's: as wide as
-	-- its cells, ShyFrames' healing grid or its plain row. Round the grid your frames come in to its sides, a side's
-	-- gap off, however large the screen: the board's distance grows with the screen and the grid doesn't, which would
-	-- leave them far out from the five you heal. A row that would stand in your character's room (Console.CHARACTER,
-	-- its give aside: a short screen) is a column at the group's place instead. (In a raid there is no party row:
-	-- your frames come in, and leave the raid its room.)
+	-- low: the party is a row on top of the cooldown manager. If that would cover your character (a short screen),
+	-- it's a column at the group's place instead.
 	local low = role.group.low and not now.partyOurs and not now.raiding
 	local wide
 	local cell = low and P.GridCell(now)
-	-- A raid's band under your character (`under`): its width the board's, grown with the screen, never past the
-	-- screen's middle half. Your frames stand out at its ends.
+	-- The width of a raid under your character, at most half the screen. Your frames go at its ends.
 	local band = role.group.under and min(role.group.w * k, now.screen / 2) or nil
 	local row
 	if low then
@@ -503,43 +476,38 @@ local function Role(g, now, c, piece, strip)
 			out.party = "column"
 		end
 	end
+	-- Your frames go right beside the healing grid. The role's distance grows with the screen but the grid doesn't.
 	if cell then
 		wide = P.GridRow(now, cell)
 		x = wide / 2 + P.SIDE_GAP + half
 	end
-	-- Never over the cooldown manager, nor over the group: their inner edges a gap outside them.
+	-- Clear of the cooldown manager, the party row and the raid.
 	x = max(x, vesselHalf + U + half)
 	if wide and not cell then x = max(x, wide / 2 + U + half) end
 	if band then x = max(x, band / 2 + P.SIDE_GAP + half) end
-	-- (The map in the middle, the bars a block either side: each of you over the middle of your block.)
+	-- g.x: the map is in the middle with half the bars on each side. Each frame is centered over a half.
 	if g.x then x = max(-g.x, vesselHalf + U + half) end
-	-- On the bars' shoulders your frames stand wholly over what is on the floor, never half off its end (fewer rows:
-	-- no racks there). With no room for that beside the cooldown manager, at the bars' ends instead.
+	-- "low" keeps your frames wholly above the bars. If the cooldown manager leaves no room for that, they go at the
+	-- bars' ends.
 	if mode == "low" and not g.x and x + half > block then
 		x = block - half
-		-- (Your party's row between you, where the layout has it: its width too.)
 		local least = max(vesselHalf, wide and wide / 2 or 0) + U + half
 		if x < least then
 			mode = Ends() or "low"
 			if mode == "low" then x = least end
 		end
 	end
-	-- (No height of their own: as low as the bars let them, the lift below.)
+	-- With no unitY they start at the screen's bottom, and Short() below lifts them just over the bars.
 	local y = role.unitY and now.height / 2 + role.unitY * k or 0
-	-- The small frames where the game hangs your pet (P.GAME, in its units at your frame's size): your pet right under
-	-- your frame, its right end on yours, your focus under your pet the same way; your target's target their mirror
-	-- under your target, its left end on your target's. Your frame and your target's on one foot (your target's is a
-	-- little smaller, as the game's). Nothing stands over your frames' auras.
 	local unit = pw / P.GAME.SPAN
 	local sw, sh = Size("targettarget")
 	local fw, fh = Size("focus")
 	local ew, eh = Size("pet")
 	local gap = P.GAME.PET_GAP * unit
-	-- (A side bar hung under your frame and one under your target's, role.side = "hung": the small ones hang under the
-	-- bars. Your frames stand where the bars were planned under them.)
+	-- role.side = "hung" puts a side bar under your frame and one under your target's. The small frames go below those.
 	local hung = g.stand == "hung" and g.rack.rects or nil
-	-- The small frames hung under yours and your target's (the game's way), or stood over them at `end`: 1 their
-	-- inner ends (your right, your target's left), -1 their outer.
+	-- The small frames under the big ones, as the game has your pet's: pet and focus level with your frame's right end,
+	-- your target's target with your target's left end.
 	local function Hang()
 		local p, t = out.player, out.target
 		local pb, tb = p[2] - gap, t[2] - gap
@@ -548,6 +516,7 @@ local function Role(g, now, c, piece, strip)
 		out.targettarget = { t[1], tb - sh, t[1] + sw, tb }
 		out.focus = { p[3] - fw, out.pet[2] - U - fh, p[3], out.pet[2] - U }
 	end
+	-- The small frames above the big ones, at the ends nearest the middle with `inner`, else at the outer ends.
 	local function Over(inner)
 		local p, t = out.player, out.target
 		local pr, tl = inner and p[3] or p[1] + max(ew, fw), inner and t[1] or t[3] - sw
@@ -556,38 +525,39 @@ local function Role(g, now, c, piece, strip)
 		out.targettarget = { tl, t[4] + U, tl + sw, t[4] + U + sh }
 	end
 	local chat = g.chat and g.chat.art
-	-- The roof of what stands in the bottom left corner: chat's, or the meter's where it stands on chat.
+	-- The top of what's in the bottom left corner: chat, or the meter on top of it.
 	local chatTop = chat and (g.leftTop or chat[4])
-	-- What stands in the bottom right corner, highest: the meter, the low map, or nothing.
+	-- What's in the bottom right corner (the topmost piece): the meter, a low map, or nil.
 	local corner = g.corner
-	-- The map where it stands on the floor (low, or in its middle): what stands over the floor keeps clear of it.
+	-- The map when it's at the bottom of the screen.
 	local floored = role.map ~= "west" and g.low or nil
 	if hung then x = (hung[1][1] + hung[1][3]) / 2 end
+	-- Places all five frames for `mode`, moved up by dy.
 	local function Lay(dy)
 		if mode == "ends" then
-			-- Your frames' tops level with the bars' top, the small ones hung under them; stood over them where
-			-- hung ones would reach the screen's foot.
+			-- Level with the bars' top, not counting combo points and buff icons. The small frames go above when there's
+			-- no room below.
 			local top = h.top - (floorTop - shownTop) - Console.LIP + dy
-			-- (The frame's own top, not what rises over it: combo points and buff icons stand over the bars' top.)
-			local pr, tr = Rise("player"), Rise("target")
-			out.player = { -side - pw, top - ph + pr, -side, top + pr }
-			out.target = { side, top - th + tr, side + tw, top + tr }
+			-- Both start at the same height, because ShyFrames lines their bars up from there (Place.lua's Level).
+			local foot = top - ph + Rise("player")
+			out.player = { -side - pw, foot, -side, foot + ph }
+			out.target = { side, foot, side + tw, foot + th }
 			Hang()
 			if min(out.focus[2], out.targettarget[2]) < Console.CORNER then Over(not low) end
 		elseif mode == "low" then
-			-- On the bars' shoulders, either side of the cooldown manager; the small ones over them.
+			-- On top of the bars, either side of the cooldown manager.
 			local foot = floorTop + U + dy
 			out.player = { -x - pw / 2, foot, -x + pw / 2, foot + ph }
 			out.target = { x - tw / 2, foot, x + tw / 2, foot + th }
-			Over(not (role.group.under or low or g.x))   -- (the group or the map between you: the small ones at your outer ends)
+			Over(not (role.group.under or low or g.x))   -- outer ends when the group or the map is in the middle
 		elseif mode == "corner" then
-			-- The top left's: you, your target right of you, the small ones hung under each.
-			local top = now.height - Console.CORNER
-			out.player = { column, top - ph, column + pw, top }
-			out.target = { column + pw + U, top - th, column + pw + U + tw, top }
+			-- The screen's top left corner.
+			local foot = now.height - Console.CORNER - max(ph, th)
+			out.player = { column, foot, column + pw, foot + ph }
+			out.target = { column + pw + U, foot, column + pw + U + tw, foot + th }
 			Hang()
 		elseif mode == "roofs" then
-			-- You on chat's roof, your target on the meter's (chat's mirror with none), at their inner ends.
+			-- You on top of chat, your target on top of what's in the other corner.
 			local l = max(-edge, chat[3] - pw)
 			out.player = { l, chatTop + U, l + pw, chatTop + U + ph }
 			local tl = min(corner and corner[1] or -chat[3], edge - tw)
@@ -602,14 +572,11 @@ local function Role(g, now, c, piece, strip)
 		end
 	end
 	Lay(0)
-	-- Either side of your character, the lowest of them (your focus and your target's target, or your frames with
-	-- the small ones over them) stay a gap over the bars and their racks, and over chat, the meter and a low map
-	-- where they stand over them (a short screen).
+	-- How far the frames have to move up to clear the bars, chat, the meter and a low map. The big frames count as well
+	-- as the small ones below them, because they reach further out.
 	local dy = 0
 	local function Short()
 		local lift = 0
-		-- (Hung under yours the small ones are the lowest, at your inner ends. Yours reach further out, over a wing
-		-- the small ones stand clear of.)
 		for _, r in ipairs(mode and { out.player, out.target } or { out.focus, out.targettarget, out.player, out.target }) do
 			lift = max(lift, floorTop + U - r[2])
 			for _, under in ipairs({ chat or false, g.meter and g.meter.art or false, floored or false }) do
@@ -622,12 +589,12 @@ local function Role(g, now, c, piece, strip)
 		dy = Short()
 		if dy > 0 then Lay(dy) end
 	end
-	-- Your target under the minimap's column, so high the objectives would be left under their least (a short
-	-- screen): your frames come down until the objectives have it, never under the gap above.
+	-- On a short, narrow screen your target can be under the minimap's column. Your frames then move down until the
+	-- quest list has its planned height, but not into what Short() keeps clear.
 	if mode == nil and role.unitY and now.map and not hung then
 		local t = out.target
-		local most = Console.Column(now).foot - P.OBJECTIVES_LEAST - 3 * Console.SEAM
-		if t[3] > edge - now.map.width - Console.SEAM and t[4] > most then
+		local most = Console.QuestFoot(now) - 2 * Console.SEAM
+		if t[3] > edge - Console.ColumnWide(now) - Console.SEAM and t[4] > most then
 			dy = dy - (t[4] - most)
 			Lay(dy)
 			local back = Short()
@@ -635,28 +602,26 @@ local function Role(g, now, c, piece, strip)
 		end
 	end
 
-	-- Where your frames went (out.frames), and what the tracked bars and the pings stand over: the bars' top, or your
-	-- frames' foot where your frames stand at the bars' ends (they keep clear of the bars by their rects).
 	out.frames = mode
+	-- The lowest the tracked bars, pings and markers may go. With your frames at the bars' ends, that's level with them.
 	local homeFloor = mode == "ends" and min(out.player[2], out.target[2]) - U or floorTop
 
-	-- Your frames: what the group and your party stand clear of on your side. The tracked bars' home wants the place
-	-- outside them (P.BarsBeside): the group gives way to it where it has the room, and your party always does.
+	-- What the group keeps clear of on your side. `beside` is where the tracked bars go if they fit next to your
+	-- frame; the group leaves that free when it can.
 	local frames = { out.focus, out.player, out.pet }
 	local beside = c and c.barsUp and c.m and P.BarsBeside(g, c, out) or nil
 
-	-- A roof to stand on: chat's, or the bottom right corner's (the meter's, the low map's; chat's mirror with
-	-- neither). { l, r, the roof }
+	-- The top edge of chat, or of what's in the bottom right corner (a mirror of chat when that's empty).
+	-- Returns { left, right, top }.
 	local function Roof(which)
 		if which == "chat" then return { max(chat[1], column), chat[3], chatTop } end
 		if corner then return { corner[1], corner[3], corner[4] } end
 		return { -chat[3], -chat[1], chat[4] }
 	end
-	-- The group: on the group column's left edge, at its own place, (the healer's) under your character over
-	-- the cooldown manager, on chat's roof or the meter's, or in the top left corner (under your frames there).
+	-- The group.
 	local G = role.group
 	if G.under then
-		-- (Its top never in your character's room, the band's give under your feet aside: its cells shorter there.)
+		-- Under your character. On a short screen it gets shorter instead of covering them.
 		local b, Z = vesselTop + U, Console.CHARACTER
 		local top = min(b + G.h, now.height * (Z.foot + Z.band))
 		out.group = { -band / 2, b, band / 2, max(top, b + P.BAND_LEAST) }
@@ -664,7 +629,7 @@ local function Role(g, now, c, piece, strip)
 		local cy = now.height / 2 + G.y * k
 		out.group = { column, cy - G.h / 2, column + G.w, cy + G.h / 2 }
 	elseif G.over then
-		-- (Under the minimap's column it stops where the objectives keep their least, never under GROUP_LEAST.)
+		-- Under the minimap's column it leaves the quest list its least height.
 		local roof = Roof(G.over)
 		local b, tall = roof[3] + U, G.h
 		if now.map and roof[2] > edge - now.map.width then
@@ -674,8 +639,7 @@ local function Role(g, now, c, piece, strip)
 	elseif G.corner then
 		local top = now.height - Console.CORNER
 		if mode == "corner" then top = min(out.focus[2], out.targettarget[2]) - U end
-		-- (The map in the corner: under it, and under what is docked to its foot.
-		-- Never down on chat: a raid's cells are smaller in what is left.)
+		-- With the map in that corner: under it and what's docked to it, but above chat.
 		local foot = top - G.h
 		if role.map == "west" and g.low then
 			top = min(top, g.low[2] - (now.mapStack or 0) - U)
@@ -683,14 +647,10 @@ local function Role(g, now, c, piece, strip)
 		end
 		out.group = { column, foot, column + G.w, top }
 	else
-		-- (At its own place, never past the group column's left edge.)
 		out.group = Centred(max(G.x * k, column + G.w / 2), now.height / 2 + G.y * k, G.w, G.h)
 	end
-	-- A group beside your frames gives way to them: outward (away from the middle), a gap clear of the outermost it
-	-- would touch, never past the group column's left edge.
-	-- At the column's edge and still on one of them (a narrow screen), or down on the bars' racks (or on what is in
-	-- `more`): it rises over it.
-	local function Rise(rect, mine, more)
+	-- Moves `rect` up until it's clear of the racks and the rects in `mine` and `more`.
+	local function Lift(rect, mine, more)
 		local beneath = {}
 		for _, r in ipairs(more or {}) do beneath[#beneath + 1] = r end
 		if g.rack and g.rack.rects then
@@ -699,8 +659,7 @@ local function Role(g, now, c, piece, strip)
 			end
 		end
 		for _, r in ipairs(mine) do beneath[#beneath + 1] = r end
-		-- (Risen a gap clear of what is under it: on it, or nearer than a gap. Looked at again while it rose: risen
-		-- over one, it may stand on another.)
+		-- Repeats, as clearing one can put it on another.
 		for _ = 1, #beneath do
 			local rose = false
 			for _, r in ipairs(beneath) do
@@ -714,9 +673,8 @@ local function Role(g, now, c, piece, strip)
 		end
 	end
 	local function Hits(r, g2) return r[1] < g2[3] + U and r[3] > g2[1] - U and r[2] < g2[4] and r[4] > g2[2] end
-	-- A piece on a roof (`which`) where one of your frames stands on it too (a narrow screen: the wing reaches under
-	-- them): it keeps to the roof's outer end, a gap clear of them, while that leaves it ROOF_LEAST wide; else it
-	-- rises over them.
+	-- For a piece on top of chat or the meter that meets your unit frames there (a narrow screen): makes it narrower
+	-- from the inner end, or moves it above them if it would get too narrow.
 	local function OnRoof(rect, which)
 		local l, r = rect[1], rect[3]
 		for _, key in ipairs({ "player", "target", "pet", "focus", "targettarget" }) do
@@ -728,16 +686,15 @@ local function Role(g, now, c, piece, strip)
 		if r - l >= P.ROOF_LEAST then
 			rect[1], rect[3] = l, r
 		else
-			Rise(rect, { out.player, out.target, out.pet, out.focus, out.targettarget })
+			Lift(rect, { out.player, out.target, out.pet, out.focus, out.targettarget })
 		end
 	end
 	if G.over then
 		OnRoof(out.group, G.over)
-		-- A raid needs GROUP_WIDE. On a narrower roof, or what your frames leave of it, its room is that wide from the
-		-- roof's outer end and rises over what it reaches there. Your party keeps the roof's own place (Party).
+		-- Too narrow for a raid: the group's rect gets GROUP_WIDE from the outer end and moves above what it then meets.
+		-- The party keeps the narrow rect, and later pieces keep clear of both.
 		local at = out.group
 		if at[3] - at[1] < P.GROUP_WIDE then
-			-- (Your party's from here on, so what is laid next keeps clear of both.)
 			out.onRoof = { at[1], at[2], at[3], at[4] }
 			out.partyAt = out.onRoof
 			local roof, tall = Roof(G.over), at[4] - at[2]
@@ -748,12 +705,12 @@ local function Role(g, now, c, piece, strip)
 			end
 			at[2], at[4] = roof[3] + U, roof[3] + U + tall
 			local box = c and c.rects and c.rects.box
-			Rise(at, { out.player, out.target, out.pet, out.focus, out.targettarget },
+			Lift(at, { out.player, out.target, out.pet, out.focus, out.targettarget },
 				{ { h.left, h.bottom, h.right, h.top }, box and { box[1], box[2], box[3], vesselTop } or nil })
-			-- (A low screen: risen that far it stops at the screen's top. Forty still fit under it.)
 			at[4] = min(at[4], now.height - Console.CORNER)
 		end
 	elseif not (G.under or G.corner) then
+		-- Beside your frames it moves out to clear them, as far as `column`, and up if that isn't enough.
 		local g2 = out.group
 		for _, r in ipairs(frames) do
 			if Hits(r, g2) then
@@ -762,38 +719,26 @@ local function Role(g, now, c, piece, strip)
 				g2[1], g2[3] = g2[1] - shift, g2[3] - shift
 			end
 		end
-		-- Past the bars' place too, when that keeps it inside the column's edge (else the bars go elsewhere).
+		-- Past the tracked bars' place too if there's room. If not, the bars go elsewhere.
 		if beside and Hits(beside, g2) then
 			local shift = (g2[3] + U) - beside[1]
 			if g2[1] - shift >= column then g2[1], g2[3] = g2[1] - shift, g2[3] - shift end
 		end
-		-- (On a low screen chat reaches up under it: over chat, and the meter where it stands on that side.)
-		Rise(g2, frames, { g.chat and g.chat.art, g.leftTop and g.meter.art or nil })
-		-- (A low screen: risen that far it stops at the screen's top, a raid's cells smaller in what is left.)
+		Lift(g2, frames, { g.chat and g.chat.art, g.leftTop and g.meter.art or nil })
 		g2[4] = min(g2[4], now.height - Console.CORNER)
 	end
 
-	-- The tracked bars' home: outside your frame if it is clear, else the next place (P.BarsHome). It keeps room for
-	-- every bar you track (c.barsUp), so a class tracking many never spills. Laid once the threat meter is (below).
+	-- The tracked bars, with room for all of them, active or not (c.barsUp). Needs out.threat, so it runs at the end.
 	local function Bars()
 		if not (c and c.barsUp and c.m) then return end
 		out.bars, out.barsRows, out.barsGrow = P.BarsHome(g, now, c, out, homeFloor, vesselTop)
 	end
 
-	-- Your party (ShyFrames' own cells; a raid, and the game's party frames, keep the group's place). A column
-	-- (the role gives it a width of its own, `near`) stands a side's gap outside the outermost of your frames,
-	-- hung from the top of the highest of them (as the tank's threat meter hangs from the top of your target's,
-	-- the other side): the four you play with stand by you however wide the screen is, in cells no wider than
-	-- your small frames: at the edge and as wide as the group they would be far away and too wide. Never past the
-	-- group column's edge; on one of your frames there (a narrow screen), or down on chat or the bars' racks, it
-	-- rises over it. A row under your character stands on the cooldown manager (`row`, above).
-	-- (Laid after the bars, which it steps out past; a row that gave way to a column, before them.)
-	--
-	-- A column is never wider than COLUMN_WIDE, wherever its place is: as wide as a raid's room its cells would be
-	-- twice your own frame. The room stays the raid's. Your party is a strip of it from its top, as tall as its
-	-- cells: at the screen's edge side where the room stands at the edge (a roof, a corner, the group's column), else
-	-- the side nearest the middle, where your frames are; the other side where that one's would stand on one of your
-	-- frames or the tracked bars (taller than the place on a short screen, it reaches down past it).
+	-- ShyFrames' party. The game's party frames and raids use out.group instead.
+
+	-- A party column inside the raid's rect `at`, from its top. A column as wide as a raid would have cells twice the
+	-- width of your own frame. It takes the side at the screen's edge if `at` is there, else the side nearest your
+	-- frames, and the other side when that one is taken.
 	local function Strip(at)
 		local edged = G.over or G.corner or G.left
 		at = { at[1], at[4] - select(2, Size("column")), at[3], at[4] }
@@ -808,7 +753,8 @@ local function Role(g, now, c, piece, strip)
 		end
 		return strip
 	end
-	-- A column `near` wide beside your frames, hung from the top of the highest of them.
+	-- A column G.near wide just outside your frames, level with the top of the highest. It keeps the party close to you
+	-- on a wide screen.
 	local function Near()
 		local mine = { out.focus, out.player, out.pet, out.bars }
 		local outer, top = math.huge, -math.huge
@@ -816,8 +762,7 @@ local function Role(g, now, c, piece, strip)
 		local l = max(column, outer - P.SIDE_GAP - G.near)
 		local _, tall = Size("column")
 		local at = { l, top - tall, l + G.near, top }
-		Rise(at, mine, { g.chat and g.chat.art, g.leftTop and g.meter.art or nil })
-		-- (A low screen: risen that far it stops at the screen's top, its cells shorter.)
+		Lift(at, mine, { g.chat and g.chat.art, g.leftTop and g.meter.art or nil })
 		at[4] = min(at[4], now.height - Console.CORNER)
 		return at
 	end
@@ -825,14 +770,12 @@ local function Role(g, now, c, piece, strip)
 		out.partyAt = out.onRoof or out.group
 		if row then
 			out.partyAt, out.partyLow = row, true
-			-- (A column or a grid you pick stands at the group's place, away from your character: `partyColumn`. The
-			-- group's place under you is the raid's band: by your frames then.)
+			-- Where the party goes if you pick a column or a grid instead of the row.
 			if not now.partyOurs then
 				out.partyColumn = (G.under and G.near) and Near() or Strip(out.onRoof or out.group)
 			end
 		elseif G.over and out.party == "row" and not now.partyOurs then
-			-- (A row on the roof: as wide as the roof, one cell tall, at the group's foot. A raid takes the whole place.
-			-- A row of cells wider than the roof (a narrow screen, the healing grid's five) is a column there instead.)
+			-- One row on top of chat or the meter, or a column if the row is too wide for it.
 			local at = out.partyAt
 			local cell = P.GridCell(now)
 			local wide = cell and P.GridRow(now, cell) or P.PartyRow(now)
@@ -844,14 +787,11 @@ local function Role(g, now, c, piece, strip)
 		elseif G.near and not now.partyOurs then
 			out.partyAt = Near()
 		end
-		-- (The game's own party frames keep the group's place: they come at a size of their own.)
 		local at = out.partyAt
 		if out.party == "column" and not now.partyOurs and at[3] - at[1] > P.COLUMN_WIDE + 0.5 then out.partyAt = Strip(at) end
 	end
 
-	-- The threat meter: under the frame it hangs from, or beside your target, as many rows as the role asks and as
-	-- fit over what stands under it (the bars, their racks, the damage meter, chat, the group); with not even
-	-- THREAT_LEAST rows' room under the frame, beside your target instead.
+	-- The threat meter: the first place below with room for THREAT_LEAST rows, up to as many as the role asks for.
 	if piece then
 		local T = role.threat
 		local want = min(T.rows, piece.rows or T.rows)
@@ -860,8 +800,7 @@ local function Role(g, now, c, piece, strip)
 		for _, side in ipairs({ -1, 1 }) do
 			if g.rack and g.rack.rects and g.rack.rects[side] then under[#under + 1] = g.rack.rects[side] end
 		end
-		-- The most rows that fit hanging from `top` at `l`, down to whatever stands under it.
-		-- (What reaches up past `top` there, a meter on a low map, leaves it no room at all.)
+		-- How many rows fit below `top` with the left side at `l`. None if something there reaches past `top`.
 		local function Rows(l, top)
 			local floorAt = 0
 			for _, r in pairs(under) do
@@ -869,12 +808,10 @@ local function Role(g, now, c, piece, strip)
 			end
 			return min(want, math.floor((top - floorAt - piece.head) / piece.row))
 		end
-		-- Kept a corner's inset inside the screen's right edge, and a seam clear of the minimap column hanging down it
-		-- (the guide and the objectives keep their room); moved in that far, it hangs under every frame it now stands
-		-- under.
 		local edge = edge
-		if now.map then edge = min(edge, edge - now.map.width - Console.SEAM) end
+		if now.map then edge = min(edge, edge - Console.ColumnWide(now) - Console.SEAM) end
 		local least = piece.head + P.THREAT_LEAST * piece.row
+		-- Moves the meter left until it's clear of the minimap column, then down below any unit frame it now meets.
 		local function OnScreen(l, top)
 			l = min(l, edge - T.w)
 			for _, key in ipairs({ "targettarget", "target", "focus", "player", "pet" }) do
@@ -883,19 +820,20 @@ local function Role(g, now, c, piece, strip)
 			end
 			return l, top
 		end
-		-- Where it may hang, in order: under its frame, flush with its border's inner end as your focus is under your
-		-- pet (the right side one column); beside your target (when the screen has room); under your target. The first
-		-- with THREAT_LEAST rows' room wins.
+		-- Tried in this order: on top of chat or the damage meter, or under a unit frame, as the role says; beside your
+		-- target; under your target. Above your target if none of them has room.
 		local tries = {}
 		if T.over == "chat" or T.over == "meter" then
-			-- Standing on that roof at its width, growing up: fewer rows where the minimap column over it would be
-			-- left under its least (as on the damage meter in a classic layout, P.Threat).
-			-- (Not even THREAT_LEAST rows there, a short screen with a tall stack under it: by your target instead.)
+			-- As wide as what's under it. It has fewer rows when the minimap column above needs the room.
 			local roof = Roof(T.over)
-			local b, rows = roof[3] + U, want
-			if now.map and now.column and roof[2] > edge - now.map.width then
-				local room = Console.Column(now).foot - Console.SEAM - P.OBJECTIVES_LEAST - 2 * Console.SEAM - b
-				rows = min(rows, math.floor((room - piece.head) / piece.row))
+			local b, rows = roof[3] + U, min(want, T.over == "meter" and g.threatRows or want)
+			if now.map and now.column and roof[2] > edge then
+				local function Fit(tall)
+					return math.floor((Console.QuestFoot(now, tall) - 2 * Console.SEAM - b - piece.head) / piece.row + Console.EPS)
+				end
+				rows = min(rows, Fit())
+				-- On the damage meter, the quest list gives up height for the least rows, down to QUESTS_LEAST.
+				if rows < P.THREAT_LEAST and T.over == "meter" then rows = min(P.THREAT_LEAST, Fit(Console.QUESTS_LEAST)) end
 			end
 			if rows >= P.THREAT_LEAST then
 				out.rows = rows
@@ -907,7 +845,6 @@ local function Role(g, now, c, piece, strip)
 			tries[#tries + 1] = { OnScreen(over[1], over[2] - U) }
 		end
 		if not out.threat then
-			-- (Beside your target clear of your target's target too, wherever that stands.)
 			local side = max(out.target[3], out.targettarget[3]) + P.SIDE_GAP
 			if side + T.w <= edge then tries[#tries + 1] = { side, out.target[4] } end
 			tries[#tries + 1] = { OnScreen(out.target[3] - T.w, out.target[2] - U) }
@@ -920,21 +857,19 @@ local function Role(g, now, c, piece, strip)
 				break
 			end
 		end
-		-- No room under any of them (a short screen, your frames close over the bars): it stands over your target
-		-- and the frames over it, a gap above the highest.
+		-- Above your target.
 		if not out.threat then
 			local tops = TopRects(now, {})
-			-- Its foot a gap over the frames under `l`, its roof under the screen's top and the column down from the
-			-- top's middle there (a low screen).
+			-- The free height with its left side at `l`: from above the unit frames, the damage meter and the party row
+			-- to below the pieces at the top middle. Returns bottom, top.
 			local function Span(l)
 				local b = out.target[4]
 				for _, key in ipairs({ "targettarget", "target", "focus", "player" }) do
 					local r = out[key]
 					if r[1] < l + T.w + U and r[3] > l - U then b = max(b, r[4]) end
 				end
-				local art = g.meter and g.meter.art   -- (and over the damage meter, where it reaches in beside them)
+				local art = g.meter and g.meter.art
 				if art and art[1] < l + T.w + U and art[3] > l - U then b = max(b, art[4]) end
-				-- (And over your party's row under you, where that reaches over your target.)
 				if row and row[1] < l + T.w + U and row[3] > l - U then b = max(b, row[4]) end
 				b = b + U
 				local roof = now.height - Console.CORNER
@@ -944,10 +879,10 @@ local function Role(g, now, c, piece, strip)
 				return b, roof
 			end
 			local l = min(out.target[1], edge - T.w)
-			-- (Your party's row over its inner end: flush with your target's outer end, clear of the row if it can be.)
+			-- If the party row is over that end, line up with your target's outer end to clear the row.
 			if row and row[3] > l - U and row[3] + U <= out.target[3] - T.w then l = min(out.target[3], edge) - T.w end
 			local b, roof = Span(l)
-			-- (Too little room under the top's pieces: a step out past them, where the screen has it.)
+			-- Too little height under the pieces at the top middle: try just right of each.
 			if roof - b < least then
 				for _, r in ipairs(tops) do
 					local aside = r[3] + U
@@ -957,7 +892,7 @@ local function Role(g, now, c, piece, strip)
 					end
 				end
 			end
-			-- (Under the armor stand's home it leaves the stand room to step up over it, under the debuffs.)
+			-- Under the armor stand: leave it room between the meter and the debuffs (P.Stand moves it up).
 			local stand = now.map and P.StandSize()
 			if stand then
 				local sl, _, sr = P.StandHome(now, stand[1], stand[2])
@@ -971,25 +906,23 @@ local function Role(g, now, c, piece, strip)
 		end
 	end
 
-	-- (A row that gave way to a column stands at the group's place before the tracked bars find theirs, clear of it.
-	-- A column by your frames steps out past the bars: after them.)
+	-- The order matters, as the later one keeps clear of the earlier. A row that turned into a column goes before the
+	-- tracked bars; any other party goes after them.
 	if G.low and out.party == "column" then
 		Party()
 		Bars()
 	else
-		out.partyAt = out.partyAt or row   -- (a row under you is where it is already: the tracked bars keep clear of it)
+		out.partyAt = out.partyAt or row   -- set early so the tracked bars keep clear of the row
 		Bars()
 		Party()
 	end
-	-- The pings and markers (`strip`, their block's { w, h }), by your target's frames: they act on your target.
 	if strip then out.strip, out.stripGrow = P.StripHome(g, now, c, out, strip, homeFloor, vesselTop) end
 	return out
 end
 
--- The last few plans by role, kept: a pass asks for the same one many times (every piece it stands reads it), and so
--- does the next while the console's plans are kept (Layout.lua). One is the same while its plans are the same tables,
--- kept as they were (Layout.KeptAt), and the threat meter's piece and the strip measure the same. Nobody writes into
--- one. A plan not kept is planned each time.
+-- Caches the last MOST results of Role, as arranging the screen calls it many times. g, now and c are compared as
+-- tables, so it only works while Layout.lua caches them too (KeptAt gives their generation, or nil when it doesn't).
+-- The threat meter and the strip come in new tables each call, so their numbers are compared.
 local Roles = { MOST = 4, at = 0, KEYS = { "width", "height", "scale", "head", "row", "rows" } }
 function Roles.Same(e, g, now, c, piece, strip, gen)
 	if e.g ~= g or e.now ~= now or e.c ~= c or e.gen ~= gen or (e.piece ~= nil) ~= (piece ~= nil)
@@ -1027,16 +960,16 @@ function P.Role(g, now, c, piece, strip)
 	return out
 end
 
--- The cooldown manager's foot at rest. A cast or a swing opens a row under it: what stands beside it stays put.
+-- The cooldown manager's bottom without the cast or swing row. Pieces beside it use this so they don't move when that
+-- row shows.
 function P.PlateFoot(c) return c.restFoot or c.rects.box[2] end
--- Its plate with that row open, as { l, b, r, t }: the room to keep clear, the same in a fight and out of one.
+-- Its rect with that row included.
 local function PlateRoom(c)
 	local box = c.rects.box
 	return { box[1], min(box[2], c.low or box[2]), box[3], box[4] }
 end
 
--- What a layout by role keeps its pieces clear of: the bars and their racks, the cooldown manager, the group's place
--- and your party's (at their full size), the threat meter, chat, the meter, every unit frame and what is in `more`.
+-- Everything the tracked bars, pings and markers keep clear of in a layout by role, plus the rects in `more`.
 local function RoleClear(g, c, out, more)
 	local h = g.housing
 	local clear = { { h.left, h.bottom, h.right, h.top } }
@@ -1052,14 +985,16 @@ local function RoleClear(g, c, out, more)
 	return clear
 end
 
--- The first try with room for every row of a piece `w` wide (`Tall(n)` tall with n rows, `want` rows), else the one
--- with the most (never under one row); { l, b, r, t }, the rows, and which way it grows. A try is { left edge,
--- the edge it keeps, "down" (hung from that top edge) or "up" (standing on that foot) }. Room is `gap` (a unit
--- gap unless given) clear of each rect in `clear`, over `floorTop` and inside the screen's edges.
+-- Finds a place for a piece `w` wide and Tall(n) high with n rows. Takes the first try with room for `want` rows, else
+-- the one with the most. With no room anywhere it's the last try, overlapping what's there.
+--   tries     { left, y, "up" } with y its bottom, or { left, y, "down" } with y its top
+--   clear     rects to stay `gap` away from (P.UNIT_GAP when nil)
+--   floorTop  it stays above this
+-- Returns the rect, its rows, and "up" or "down".
 local function Pick(now, w, Tall, want, tries, clear, floorTop, gap)
 	local U = gap or P.UNIT_GAP
 	local edge = now.screen / 2 - Console.CORNER
-	local HAIR = 0.5   -- a place a gap from a frame, worked out from the frame's own edge, is a gap from it
+	local HAIR = 0.5   -- rounding: a place exactly one gap away counts as clear
 	local function Clear(l, b, top)
 		if l < -edge - HAIR or l + w > edge + HAIR or b < floorTop + U - HAIR or top > now.height - Console.CORNER + HAIR then
 			return false
@@ -1095,20 +1030,13 @@ local function Pick(now, w, Tall, want, tries, clear, floorTop, gap)
 	return Rect(best, bestRows), bestRows, best[3]
 end
 
--- Where the tracked bars live in a layout by role: the home { l, b, r, t }, how many rows it holds, and which way
--- they grow ("down" from its top edge, "up" from its foot). Laid before the group and your party, which give way
--- to it (P.Role). Tried in order: beside your frames outward, standing on your frame's foot and growing up;
--- standing a gap over your frame, flush with its outer end (the pings and markers stand so over your target:
--- P.StripHome); under your frames, flush with your frame's left edge, hung from a gap under them; over them slid
--- in clear of the group; over your target's; over the cooldown manager.
--- (Each bars' home keeps the padding the housing will: more inside a thick frame, Console.BarsPad.)
+-- The height of n tracked bars with their frame's padding.
 local function BarsTall(c, n)
 	local m = c.m
 	return n * (m.barH + m.barGap) - m.barGap + 2 * Console.BarsPad(c, c.ppu or 1)
 end
 
--- The tracked bars' place beside your frames outward, its foot level with your frame's bars, with room for every
--- bar you track: { l, b, r, t }. As wide as the threat meter, never wider than your frame.
+-- The tracked bars' first choice in a layout by role: outside your unit frames, level with your frame's bars.
 function P.BarsBeside(g, c, out)
 	local p = out.player
 	local bw = min(g.role.threat.w, p[3] - p[1])
@@ -1118,6 +1046,7 @@ function P.BarsBeside(g, c, out)
 	return { l, foot, l + bw, foot + BarsTall(c, max(1, c.barsUp)) }
 end
 
+-- The tracked bars' place in a layout by role. Returns what Pick does.
 function P.BarsHome(g, now, c, out, floorTop, vesselTop)
 	local U, m = P.UNIT_GAP, c.m
 	local function Tall(n) return BarsTall(c, n) end
@@ -1127,43 +1056,40 @@ function P.BarsHome(g, now, c, out, floorTop, vesselTop)
 	for _, r in ipairs({ out.player, out.pet, out.focus }) do
 		foot, high = min(foot, r[2]), max(high, r[4])
 	end
+	-- Beside, above and below your frames.
 	local beside = P.BarsBeside(g, c, out)
 	local tries = {
 		{ beside[1], beside[2], "up" },
 		{ p[1], high + U, "up" },
 		{ p[1], foot - U, "down" },
 	}
+	-- Above your frames, moved in to clear the group.
 	for _, G in ipairs({ out.group or false, out.partyAt ~= out.group and out.partyAt or false }) do
-		-- (Still by your frames where the group ends past them: within a home's width of their inner end.)
 		if G and G[3] + U > p[1] and G[3] + U < p[3] + bw and G[1] < p[1] then
 			tries[#tries + 1] = { G[3] + U, high + U, "up" }
 		end
 	end
+	-- Above your target, at its outer end and then its inner one.
 	tries[#tries + 1] = { t[3] - bw, max(t[4], out.targettarget[4]) + U, "up" }
-	-- (Flush with your target's inner edge where its outer reaches toward the meter.)
 	tries[#tries + 1] = { t[1], max(t[4], out.targettarget[4]) + U, "up" }
-	-- Beside your frames inward, on your frame's foot (you at the screen's edge); beside your target outward, hung
-	-- from its top (your frames in the top left corner).
+	-- On the inner side of your frames, above the party, then past your target.
 	tries[#tries + 1] = { max(p[3], out.pet[3], out.focus[3]) + P.SIDE_GAP, beside[2], "up" }
-	-- (Before that, over your party, flush with its inner end: still on your side.)
 	for _, G in ipairs({ out.partyAt or false, out.group ~= out.partyAt and out.group or false }) do
 		if G and G[3] < p[3] then tries[#tries + 1] = { G[3] - bw, max(high, G[4]) + U, "up" } end
 	end
 	tries[#tries + 1] = { max(t[3], out.targettarget[3]) + P.SIDE_GAP, t[4], "down" }
-	-- (Over the cooldown manager: over the slot its extra ability comes up in, where that stands over it.)
+	-- Above the cooldown manager and its extra ability button.
 	local L = ns.Layout
 	local extra = L.Over(c, nil, L.TopFloor(now)).button
 	tries[#tries + 1] = { -bw / 2, max(vesselTop, extra[4]) + U, "up" }
-	-- (Clear of the column down from the top's middle too: your frames in the top left reach toward it. And of the
-	-- extra ability's slot: it comes and goes. And of the armor stand's home beside the map.)
 	local more = TopRects(now, { extra })
 	local stand = now.map and P.StandSize()
 	if stand then more[#more + 1] = { P.StandHome(now, stand[1], stand[2]) } end
 	return Pick(now, bw, Tall, max(1, c.barsUp), tries, RoleClear(g, c, out, more), floorTop)
 end
 
--- The tracked bars' tries round the cooldown manager's plate, on their side (c.barsSide) and then the other: a seam
--- off it, on its foot at rest; over it, flush with its outer end, a seam over its extra ability's slot. Each grows up.
+-- Tries for the tracked bars around the cooldown manager: beside it, then above it from `over`, first on the side you
+-- picked (c.barsSide) and then on the other. `first(tries, right)` can add more tries ahead of each side's.
 local function RoundPlate(c, w, over, first)
 	local SEAM, box = Console.SEAM, c.rects.box
 	local tries = {}
@@ -1176,9 +1102,8 @@ local function RoundPlate(c, w, over, first)
 	return tries
 end
 
--- What stands round the cooldown manager's plate: the plate, the slot its extra ability comes up in (Layout.Over),
--- the column down from the top's middle, and the pings and markers a seam off its other side (Arrange.lua's
--- StripAt). And the foot of a place over the plate and its slot.
+-- Returns the rects around the cooldown manager to keep clear of, and the lowest y for a piece above it. The pings and
+-- markers are on the side the tracked bars don't use (Arrange.lua places them there).
 local function OverPlate(c, now)
 	local L, box, SEAM = ns.Layout, c.rects.box, Console.SEAM
 	local extra = L.Over(c, nil, L.TopFloor(now)).button
@@ -1192,12 +1117,8 @@ local function OverPlate(c, now)
 	return around, max(box[4], c.above or box[4], extra[4]) + SEAM
 end
 
--- The tracked bars' home in a classic layout, { l, b, r, t }: a bar wide, with room for every bar you track
--- (c.barsUp), growing up. A seam clear of the bars and their racks, chat, the meter, the threat meter, your frames
--- and the party's row, the cooldown manager and its extra ability's slot, the armor stand and the minimap column.
--- Tried on their side first: a seam over the small frames there, flush with their inner end (over the threat meter
--- or the wing where either reaches over them), or beside the plate a seam over them where they reach under it; then
--- round the plate (RoundPlate).
+-- The tracked bars' rect in a classic layout, with room for all of them (c.barsUp). They grow up.
+-- For each side it tries above the small unit frames first, then around the cooldown manager (RoundPlate).
 function P.ClassicBars(g, now, c)
 	local SEAM, m, h = Console.SEAM, c.m, g.housing
 	local w = m.barW + 2 * Console.BarsPad(c, c.ppu or 1)
@@ -1231,9 +1152,8 @@ function P.ClassicBars(g, now, c)
 		local mapLeft = half - Console.CORNER - now.map.width
 		Add({ mapLeft, P.ColumnClear(g, now, piece, P.ColumnFloor(g, now), mapLeft, half, c), half, now.height })
 	end
-	-- (What stands down from the screen's top middle, as in a layout by role.)
 	for _, r in ipairs(TopRects(now, {})) do Add(r) end
-	-- Over the small frames on a side, flush with their inner end.
+	-- Above the small frames on a side, and above the threat meter, chat or damage meter there.
 	local function Small(tries, right)
 		local small = P.Small(g, now, right and "right" or "left")
 		if not small then return end
@@ -1243,7 +1163,7 @@ function P.ClassicBars(g, now, c)
 			if r and r[1] < l + w and r[3] > l then foot = max(foot, r[4]) end
 		end
 		tries[#tries + 1] = { l, foot + SEAM, "up" }
-		-- (Beside the plate, a seam over them where they reach under that place: a narrow screen.)
+		-- On a narrow screen they can be in the way beside the cooldown manager. There, go above them.
 		local box = c.rects.box
 		local bl = right and box[3] + SEAM or box[1] - SEAM - w
 		if small[1] < bl + w + SEAM and small[3] > bl - SEAM and small[4] + SEAM > P.PlateFoot(c) then
@@ -1251,7 +1171,7 @@ function P.ClassicBars(g, now, c)
 		end
 	end
 	local tries = RoundPlate(c, w, over, Small)
-	-- Last, where your party's column stands over the left small frames: over them, a seam inside the column.
+	-- Last: right of the party column, when that's above the left small frames.
 	local small = party and party.shape == "column" and P.Small(g, now, "left")
 	if small and party[1] < small[3] and party[3] > small[3] - w then
 		local l, foot = party[3] + SEAM, small[4]
@@ -1264,9 +1184,8 @@ function P.ClassicBars(g, now, c)
 	return (Pick(now, w, Tall, max(1, c.barsUp), tries, clear, max(h.top, g.rack and g.rack.top or 0), SEAM))
 end
 
--- The tracked bars' home over the game's own layout (the cooldown manager's plate alone on it): as in a classic
--- layout, round the plate, a seam clear of the game's bars and the frames that stand there (`frames`, Layout's
--- now.gameFrames: your frames, the small ones and chat, as the game has them).
+-- The tracked bars' rect when our cooldown manager is used on the game's layout: beside your unit frame, or around the
+-- cooldown manager. It keeps clear of the game's bars, unit frames and chat (now.gameFrames).
 function P.AloneBars(now, c)
 	local m = c.m
 	local w = m.barW + 2 * Console.BarsPad(c, c.ppu or 1)
@@ -1274,25 +1193,24 @@ function P.AloneBars(now, c)
 	for _, r in ipairs(now.gameFrames or {}) do clear[#clear + 1] = r end
 	local function Tall(n) return BarsTall(c, n) end
 	local tries = RoundPlate(c, w, over)
-	-- (On the gamepad the plate stands under your character: both sides of the plate before any place over it.)
+	-- On a gamepad, above the cooldown manager is where your character is, so both sides are tried before that.
 	if now.gamePad then tries[2], tries[3] = tries[3], tries[2] end
-	-- (First beside your frame, on its foot: a place nothing in a fight moves. Toward the screen's middle with keys
-	-- and mouse. On the gamepad its bars stand there, so toward the edge, as a layout by role has it: P.BarsBeside.)
+	-- First choice: beside your unit frame, toward the middle. On a gamepad the action bars are there, so toward the
+	-- screen's edge.
 	local p = now.gamePlayer
 	if p then
 		local left = (p[1] + p[3]) / 2 < 0
 		local inner = left and p[3] + P.SIDE_GAP or p[1] - P.SIDE_GAP - w
 		local outer = left and p[1] - P.SIDE_GAP - w or p[3] + P.SIDE_GAP
 		table.insert(tries, 1, { now.gamePad and outer or inner, p[2], "up" })
-		-- (On the gamepad with no room there, as on a 16:9 screen: over your frame, flush with its outer end, past the
-		-- room your buffs take over it.)
+		-- A 16:9 screen has no room there on a gamepad, so next is above your frame and its buffs.
 		if now.gamePad then
 			local mine = (now.units or P.UNITS).player
 			local rise = mine and mine[4] or 0
 			table.insert(tries, 2, { left and p[1] or p[3] - w, p[4] + rise + P.UNIT_GAP, "up" })
 		end
 	end
-	-- (The gamepad's bars are a block to keep clear of, not a floor across the screen: your frame stands beside them.)
+	-- Your unit frame is beside the gamepad's bars, not above them, so they count as a rect instead of a floor.
 	local floorTop = now.gameBars or 0
 	if now.gamePad then
 		clear[#clear + 1] = now.gamePad
@@ -1301,15 +1219,12 @@ function P.AloneBars(now, c)
 	return (Pick(now, w, Tall, max(1, c.barsUp), tries, clear, floorTop, Console.SEAM))
 end
 
--- Where the pings and markers stand in a layout by role (`size` their block's { w, h }): by your target's frames,
--- since they act on your target. Tried in order: standing a gap over the highest of what is over your target (the
--- threat meter, where it stands there), flush with your target's outer edge; then flush with your target's target's; hung a gap under your target's target, where your focus hangs on your side; beside them
--- outward, hung from your target's top; hung a gap under your target's; over the cooldown manager. Clear of
--- everything P.BarsHome keeps clear of, and the bars.
+-- Where the pings and markers go in a layout by role: near your target, as that's what they act on.
+-- `size` is their { w, h }. Returns the rect, and "up" or "down".
 function P.StripHome(g, now, c, out, size, floorTop, vesselTop)
 	local U, w, h = P.UNIT_GAP, size[1], size[2]
 	local t, tt = out.target, out.targettarget
-	-- A gap over the highest of your target's frames, the threat meter and the tracked bars under a block at `l`.
+	-- The bottom that clears your target's frames, the threat meter and the tracked bars, with the left side at `l`.
 	local function Over(l)
 		local top = t[4]
 		for _, r in ipairs({ t, tt, out.threat or false, out.bars or false }) do
@@ -1317,6 +1232,7 @@ function P.StripHome(g, now, c, out, size, floorTop, vesselTop)
 		end
 		return top + U
 	end
+	-- Above your target (two ways), opposite your focus, past your target, under your target.
 	local low = out.focus
 	local tries = {
 		{ t[3] - w, Over(t[3] - w), "up" },
@@ -1325,11 +1241,10 @@ function P.StripHome(g, now, c, out, size, floorTop, vesselTop)
 		{ max(t[3], tt[3]) + P.SIDE_GAP, t[4], "down" },
 		{ t[3] - w, t[2] - U, "down" },
 	}
-	-- Past the tracked bars where they took the place beside your target (your frames in the top left corner).
+	-- Past the tracked bars, when they're already beside your target.
 	local bars = out.bars
 	if bars and bars[1] >= t[3] then tries[#tries + 1] = { bars[3] + P.SIDE_GAP, t[4], "down" } end
-	-- No room by your target (a narrow screen): over your own frames, flush with your frame's left, over the
-	-- tracked bars where they stand there.
+	-- Above your own frames, then above the cooldown manager.
 	local p, high = out.player, out.player[4]
 	for _, r in ipairs({ out.pet, out.focus, bars or false }) do
 		if r and r[1] < p[1] + w + U and r[3] > p[1] - U then high = max(high, r[4]) end
@@ -1340,7 +1255,7 @@ function P.StripHome(g, now, c, out, size, floorTop, vesselTop)
 	return rect, grow
 end
 
--- Where the damage meter would stand in a classic layout with none: chat's mirror, never wider than a meter gets.
+-- Where the damage meter would go in a classic layout while it's off: chat's mirror image, up to a meter's widest.
 function P.MeterRoom(g, now)
 	local chat = g.chat.art
 	local most = now.limits and now.limits.meterWidth and now.limits.meterWidth[2]
@@ -1348,58 +1263,50 @@ function P.MeterRoom(g, now)
 	return { -chat[1] - w, chat[2], -chat[1], chat[4] }
 end
 
--- The threat meter in a classic layout: a meter window standing on the damage meter at its width, its foot a seam
--- over the meter's top (where the stack over chat starts, its mirror), growing up as far as its rows go; with the
--- meter off it keeps that place (P.MeterRoom). Its rows are the piece's, fewer where the minimap column
--- over it would be left under OBJECTIVES_LEAST. Returns l, b, r, t, rows.
-P.OBJECTIVES_LEAST = 120   -- the least the objectives keep under the menu's tray (Arrange.lua's TRACKER_MIN)
-P.THREAT_LEAST = 2         -- the threat meter never shows fewer rows than this
--- Fewer rows under the armor stand too (stand: its size, { w, h }; ShySkin's box's when not given), where it
--- stands over the meter; never under the least: then the stand steps aside (P.Stand).
+P.OBJECTIVES_LEAST = 120   -- the quest list's least height; same as Arrange.lua's TRACKER_MIN
+P.THREAT_LEAST = 2         -- the fewest rows the threat meter has
+-- The threat meter in a classic layout: on top of the damage meter and as wide. With the damage meter off it's at the
+-- same height, or lower if the quest list needs the room.
+-- It drops rows, down to THREAT_LEAST, to stay out of the minimap's column and below the armor stand. If that isn't
+-- enough for the stand, the stand moves (P.Stand).
+-- `stand` is the armor stand's { w, h }, or nil to look it up. Returns l, b, r, t, rows.
 function P.Threat(g, now, piece, stand)
 	stand = stand or P.StandSize()
-	local scale = piece.scale or 1
-	local art = g.meter and g.meter.art or P.MeterRoom(g, now)
+	local SEAM, scale = Console.SEAM, piece.scale or 1
+	local room = not g.meter and P.MeterRoom(g, now) or nil
+	local art = g.meter and g.meter.art or room
 	local r, w = art[3], art[3] - art[1]
 	local b = P.StackFloor(g, now)
-	local rows = piece.rows or P.THREAT_LEAST
-	if now.map and now.column then
-		-- Where the column would stand over it: under the map and the rows' tray, with the objectives' least.
-		local mapLeft = now.screen / 2 - Console.CORNER - now.map.width
-		if r - w < now.screen / 2 - Console.CORNER and r > mapLeft then
-			local room = Console.Column(now).foot - Console.SEAM - P.OBJECTIVES_LEAST - 2 * Console.SEAM - b
-			local fit = math.floor((room / scale - piece.head) / piece.row)
-			rows = max(P.THREAT_LEAST, min(rows, fit))
+	-- The damage meter can be lower than chat (Console.lua's Share).
+	if g.meter and g.line and not g.roofed and not g.leftTop then b = art[4] + SEAM end
+	local rows = min(piece.rows or P.THREAT_LEAST, g.threatRows or math.huge)
+	-- How many rows fit between `foot` and `top`.
+	local function Fit(foot, top) return math.floor(((top - foot) / scale - piece.head) / piece.row + Console.EPS) end
+	local function Tall(n) return (piece.head + n * piece.row) * scale end
+	if now.map and now.column and r > now.screen / 2 - Console.CORNER - Console.ColumnWide(now) then
+		local top = Console.QuestFoot(now) - 2 * SEAM
+		if room then b = max(room[2], min(b, top - Tall(rows))) end
+		-- If it doesn't fit above your target's target on the damage meter, it goes beside that frame and gets narrower.
+		local small, line = P.Small(g, now, "right"), g.line or g.wingTop
+		if b + Tall(rows) > top and small and small[2] >= line then
+			b = line + SEAM
+			w = min(w, r - small[3] - SEAM)
 		end
-		if stand then
-			local sl, sb, sr = P.StandHome(now, stand[1], stand[2])
-			if r - w < sr and r > sl then
-				local fit = math.floor(((sb - 2 * Console.SEAM - b) / scale - piece.head) / piece.row)
-				if fit >= P.THREAT_LEAST then rows = min(rows, fit) end
-			end
+		rows = max(P.THREAT_LEAST, min(rows, Fit(b, top)))
+	end
+	if stand and now.map and now.column then
+		local sl, sb, sr = P.StandHome(now, stand[1], stand[2])
+		if r - w < sr and r > sl then
+			local fit = Fit(b, sb - 2 * SEAM)
+			if fit >= P.THREAT_LEAST then rows = min(rows, fit) end
 		end
 	end
-	local tall = (piece.head + rows * piece.row) * scale
-	-- A crowded screen: the small frames on the meter's roof leave it no room under the map even at its least. It
-	-- stands on the meter's top beside your target's target instead, narrower. (The console's wings: their roof.)
-	local line = g.line or g.wingTop
-	if now.map and line then
-		local mapLeft = now.screen / 2 - Console.CORNER - now.map.width
-		local mapFoot = now.height - Console.CORNER - now.map.height
-		local small = P.Small(g, now, "right")
-		if r > mapLeft and b + tall > mapFoot - 2 * Console.SEAM and small and small[2] >= line then
-			local low = line + Console.SEAM
-			return max(r - w, small[3] + Console.SEAM), low, r, low + tall, rows
-		end
-	end
-	return r - w, b, r, b + tall, rows
+	return r - w, b, r, b + Tall(rows), rows
 end
 
--- The minimap column's foot, raised clear of the threat meter where the meter stands under the column (in the
--- corner layouts the meter is the bottom right corner, under it). l, r: the column's sides, from the screen's middle.
--- By role (c: the cockpit's plan, the fight's), it stops over whatever of the role stands under it: your frames, the
--- small ones, the group, the threat meter and the tracked bars. On a narrow screen they reach under the column, and
--- the guide and the objectives are the windows that can give way.
+-- Raises the minimap column's bottom (`foot`) above the pieces that reach under it, as the guide and quest list can
+-- shrink and those can't: the threat meter, and by role the unit frames, the group and the tracked bars too.
+-- l and r are the column's sides. c is the plan with the rows that only show in combat.
 P.UNDER_COLUMN = { "player", "target", "targettarget", "focus", "pet", "threat", "bars" }
 function P.ColumnClear(g, now, piece, foot, l, r, c)
 	if g.role then
@@ -1420,8 +1327,8 @@ function P.ColumnClear(g, now, piece, foot, l, r, c)
 	return foot
 end
 
--- The top left column's top as an offset from the screen's top: the corner, or under what a layout by role stands
--- there (your frames, the map, and your group while `grouped`).
+-- Where the pieces in the top left corner start, as an offset from the screen's top (negative). That's below any unit
+-- frames, map or, with `grouped`, party that a layout by role has there.
 function P.CornerTop(g, now, c, grouped)
 	local SEAM = Console.SEAM
 	local corner = P.TOP_LEFT.y - (now.topStack or 0)
@@ -1436,6 +1343,7 @@ function P.CornerTop(g, now, c, grouped)
 	return foot - now.height - SEAM
 end
 
+-- Lists every piece of a layout. The file's header describes the arguments and the list.
 function P.List(g, now, c, s)
 	s = s or {}
 	local SEAM, CORNER = Console.SEAM, Console.CORNER
@@ -1452,12 +1360,12 @@ function P.List(g, now, c, s)
 		if rect then return Add(kind, rect[1], rect[2], rect[3], rect[4], more) end
 	end
 
-	-- The wings
+	-- Chat and the damage meter
 	Rect("chat", g.chat.art, { label = "Chat" })
 	if g.second then Rect("chat", g.second.art, { label = "Chat window" }) end
 	if g.meter then Rect("meter", g.meter.art, { label = "Damage meter" }) end
 
-	-- The housing and its rows of buttons
+	-- The bottom bars
 	local h = g.housing
 	Add("housing", h.left, h.bottom, h.right, h.top, { label = "Action bars" })
 	for _, bar in ipairs(g.stacked) do
@@ -1467,16 +1375,19 @@ function P.List(g, now, c, s)
 		end
 	end
 
-	-- The racks, with their buttons
+	-- The side bars
 	local rack = g.rack
 	local size = Console.BUTTON * rack.percent / 100
 	local step = size + Console.SPACING * rack.percent / 100
-	-- A side's bar in the rack `r`: its buttons, from its own foot up.
+	-- Adds the buttons of the side bar `of` (-1 left, 1 right) inside the rack's rect `r`.
 	local function Buttons(r, of)
 		local foot = rack.slots[of][2]
+		local first = r[1] + Console.PAD
+		-- Two upright bars in one rack: the right one starts at its slot.
+		if rack.joined and not rack.flat and of > 0 then first = rack.slots[of][1] end
 		for column = 0, rack.columns - 1 do
 			for row = 0, rack.rows - 1 do
-				local l, b = r[1] + Console.PAD + column * step, foot + row * step
+				local l, b = first + column * step, foot + row * step
 				Add("button", l, b, l + size, b + size)
 			end
 		end
@@ -1486,18 +1397,16 @@ function P.List(g, now, c, s)
 		if r then
 			Add("rack", r[1], r[2], r[3], r[4], { label = rack.joined and "Side bars" or "Side bar" })
 			Buttons(r, side)
-			-- (One block holds the other side's bar too, a row over this one.)
+			-- A joined rack has both side bars.
 			if rack.joined then Buttons(r, -side) end
-			-- The rack's drawer, out: its pull astride the seam beside it, as tall as the dock; the rack tucks
-			-- toward it (`side`: the edge of the drawer the pull is on).
+			-- The handle of the rack's drawer
 			local grip, faces = Console.Grip(g, side)
 			Rect("pull", grip, { side = faces or (side > 0 and "left" or "right") })
 		end
 	end
 
-	-- The XP and reputation bars under the floor: as wide as the main housing, at the top of their room, a seam
-	-- over its foot (ShyXP's Under.lua stands them so).
-	-- (ShyXP says what stands there: its bars, or only its line of small facts, which is no bar to fill.)
+	-- The XP and reputation bars under the bottom bars. ShyXP's label can say there's only a line of text there, which
+	-- is drawn empty.
 	if now.under > 0 then
 		local foot = g.xp or 0
 		local xp, label, bars = Shy.addons.XP, "XP bar", true
@@ -1507,8 +1416,7 @@ function P.List(g, now, c, s)
 		end
 		Add("xp", g.span.left, foot + SEAM, g.span.right, foot + now.under, { label = label, share = bars and P.XP_FILL or 0 })
 	end
-	-- The pet deck: the housing's make round its ten buttons, the bars' own. Under that in the bars' middle, or
-	-- over the housing's right end (Console.Build's g.pet).
+	-- The pet bar and the frame behind it
 	do
 		local row = Console.PET.row
 		local left = g.pet.left + Console.PAD
@@ -1516,10 +1424,10 @@ function P.List(g, now, c, s)
 		Add("petbar", left, g.petRow, left + row.width, g.petRow + row.button, { cells = Console.PET.count, faint = true })
 	end
 
-	-- By role: your frames round your character, the group where the role wants it, the threat meter by your target.
+	-- A layout by role: unit frames, group and threat meter
 	local role = P.Role(g, now, c, s.threat)
 	if role then
-		-- (One outline round them all while they stand either side of your character, else one a side.)
+		-- One outline around the unit frames, or one per side when they're far apart.
 		local function Round(keys)
 			local l, b, r, t = math.huge, math.huge, -math.huge, -math.huge
 			for _, key in ipairs(keys) do
@@ -1545,8 +1453,7 @@ function P.List(g, now, c, s)
 		local seats = P.Seats(now, false)
 		local cells, across = seats, role.party == "row" and seats or 1
 		if now.raiding then cells, across = P.PARTY.raid, P.PARTY.raidAcross end
-		-- ShyFrames' healing grid: you and the party's four, each cell its own size (now.units.cell), a row
-		-- centred along the group's foot or a column down from its top.
+		-- The healing grid's cells keep their size; other cells are sized to fill the rect.
 		local grid = not now.raiding and P.GridCell(now)
 		if grid then
 			seats = P.Seats(now, true)
@@ -1566,12 +1473,11 @@ function P.List(g, now, c, s)
 		end
 		if role.threat then Rect("threat", role.threat, { label = "Threat meter", piece = s.threat, faint = true }) end
 	elseif s.threat then
-		-- Classic: a meter window standing on the damage meter (P.Threat)
 		local l, b, r, t = P.Threat(g, now, s.threat, s.stand and { s.stand.width, s.stand.height })
 		Add("threat", l, b, r, t, { label = "Threat meter", piece = s.threat, faint = true })
 	end
 
-	-- ShyFrames' plates, the small frames and the party's row (where it stands while you're in a group)
+	-- A classic layout: unit frames, then the party
 	if now.plates > 0 and not role then
 		local p = P.Plates(g, now)
 		Add("plates", h.left, p.foot, h.right, p.top, { label = "Unit frames", group = true })
@@ -1581,8 +1487,6 @@ function P.List(g, now, c, s)
 		Rect("small", p.pet, { color = "health", unit = "pet" })
 		Rect("small", p.tot, { color = "bad" })
 	end
-	-- Your party in a classic layout (ShyFrames' own): a column at the left edge, or the healing grid's row in the
-	-- middle, each cell its own size.
 	if not role and not now.partyOurs and not now.raiding then
 		local party = P.ClassicParty(g, now, c)
 		Rect("party", party, { label = "Party", group = true })
@@ -1598,13 +1502,12 @@ function P.List(g, now, c, s)
 		end
 	end
 
-	-- The cockpit (drawn by Picker.lua; here its labelled outlines)
+	-- The cooldown manager, as outlines
 	if c then
 		for _, def in ipairs(P.COCKPIT) do
 			Rect(def[3], c.rects[def[1]], { label = def[2], group = true, accent = def[4] })
 		end
-		-- Over it: the slot an extra ability comes up in (Layout.Over), and Request Stop on a flight. Each comes and goes.
-		-- (Clear of the column down from the top's middle, as far as its pieces reach: Layout.TopFloor's, from `top`.)
+		-- The extra ability button, and Request Stop on a flight, go above it but below the pieces at the top middle.
 		local ceiling
 		for _, piece in ipairs(s.top or {}) do
 			local foot = H - piece.y - piece.height
@@ -1613,10 +1516,10 @@ function P.List(g, now, c, s)
 		Rect("extra", ns.Layout.Over(c, nil, ceiling).button, { label = "Extra ability, Request Stop", faint = true })
 	end
 
-	-- The system column: the minimap, the buffs left of it, the rows under it, the guide and the objectives
+	-- The minimap, your buffs and debuffs left of it, and the column under it
 	local mapLeft, mapRight = half - CORNER - now.map.width, half - CORNER
 	local mapFoot, mapTop = H - CORNER - now.map.height, H - CORNER
-	-- (Low, it has the bottom right corner; the column keeps the top right, under your target where that leads it.)
+	-- With the map elsewhere (g.low), the column stays at the top right.
 	if g.low then
 		Add("map", g.low[1], g.low[2], g.low[3], g.low[4], { label = "Minimap" })
 	else
@@ -1624,7 +1527,6 @@ function P.List(g, now, c, s)
 	end
 	local AURA, CELL, FOLD, GAP = P.AURA, P.CELL, P.FOLD, P.AURA_GAP
 	local right, top = mapLeft - SEAM, H - CORNER
-	-- (Rows cut short and wrapped down where the column down from the top's middle stands nearer: P.AuraRows.)
 	local across, rows = P.AuraRows(now)
 	Add("buffs", right - across * (AURA + GAP) - FOLD, top - rows * CELL, right, top, { label = "Buffs", group = true })
 	for i = 1, P.BUFFS do
@@ -1638,20 +1540,20 @@ function P.List(g, now, c, s)
 		local r = right - FOLD - (i - 1) * (AURA + GAP)
 		Add("debuff", r - AURA, dtop - AURA, r, dtop)
 	end
-	-- Under the map: the guide, then the rows under it (Arrange.lua hangs them there), then the objectives down to
-	-- the console, stopping over the threat meter where that stands on the damage meter under them; with no guide
-	-- docked, the rows hang under the map as the layout has them.
+	-- Down from the map: the guide if it's docked, the micro menu and bags, then the quest list down to `roof`.
 	local roof = P.ColumnClear(g, now, s.threat, P.ColumnFloor(g, now), mapLeft, mapRight, c)
 	local docked = s.deck and s.arrange
 	local deckFoot
 	if docked then
+		-- Its planned height, or less if the menu under it needs the room.
 		local y = mapFoot - SEAM
-		deckFoot = max(roof, y - P.GUIDE)
+		local menu = Console.Column(now, y, s.arrange and true or false).rows
+		deckFoot = max(roof + (menu > 0 and menu + SEAM or 0), y - Console.HEAD - Console.QUESTS)
 		Add("guide", mapLeft, deckFoot, mapRight, y, { label = "Guide", group = true })
 		Add("guide", mapLeft, deckFoot, mapRight, y)
 	end
 	local column = Console.Column(now, deckFoot, s.arrange and true or false)
-	-- The menu's drawer: its pull, and (unless it is tucked: they slide down out of the pull) the rows under it.
+	-- The menu's drawer: its handle, and its rows unless it's closed (now.tucked).
 	if column.pull then Rect("pull", column.pull, { label = "Menu", side = "top" }) end
 	if not (column.pull and now.tucked) then
 		Rect("tray", column.tray)
@@ -1660,27 +1562,24 @@ function P.List(g, now, c, s)
 	end
 	local y = column.foot - SEAM
 	Add("column", mapLeft, roof, mapRight, y, { label = "Objectives", group = true })
-	if y - P.OBJECTIVES_DRAWN > roof then Add("objectives", mapLeft, max(roof, y - P.OBJECTIVES), mapRight, y) end
+	if y - P.OBJECTIVES_DRAWN > roof then Add("objectives", mapLeft, max(roof, y - (s.quests or P.OBJECTIVES)), mapRight, y) end
 
-	-- A farming session (ShyFarm) in the top left's corner, where how to play stands (that goes under it while it
-	-- shows: Arrange.lua); it comes and goes.
+	-- The farming session in the top left corner, below a group or raid there
 	if s.farm then
 		local k = s.farm.scale or 1
-		-- (Under your group's place by role, as the list draws the group; under a classic raid's rows.)
 		local t = H + P.CornerTop(g, now, c, true)
 		if now.raiding and now.raid and not role then t = min(t, H - CORNER - P.RAID_ROWS * now.raid.h - SEAM) end
 		local l = -half + P.TOP_LEFT.x
 		Add("farm", l, t - s.farm.height * k, l + s.farm.width * k, t, { label = "Farming", piece = s.farm, faint = true })
 	end
 
-	-- The armor stand beside the column's head (P.Stand), drawn by its own picture; it comes and goes.
+	-- The armor stand beside the minimap
 	if s.stand then
 		local l, b, r, t = P.Stand(now, s.stand.width, s.stand.height, g, s.threat, c)
 		Add("stand", l, b, r, t, { label = "Armor stand", piece = s.stand, faint = true })
 	end
 
-	-- The raid frames in the top left corner, past the raid manager's folded tab, five to a row, the groups
-	-- stacked (by role they stand where the role has them, above).
+	-- A classic layout's raid frames in the top left corner, past the raid manager's tab
 	local groupLeft = -half + CORNER + Console.RAID_TAB + SEAM
 	local gy = H - CORNER
 	if now.raiding and now.raid and not role then
@@ -1694,17 +1593,15 @@ function P.List(g, now, c, s)
 		end
 	end
 
-	-- The column down from the top's middle (Shy.Top's plan): the death recap's line, the way back to the
-	-- graveyard, the waypoint arrow, the zone's name, each in its place.
+	-- The pieces at the top middle, such as the waypoint arrow and the zone's name
 	for _, piece in ipairs(s.top or {}) do
 		Add("top", -piece.width / 2, H - piece.y - piece.height, piece.width / 2, H - piece.y, { piece = piece })
 	end
 	return list
 end
 
--- Whether a planned layout is tight on its screen: "quests" where the guide, or the objectives with no guide docked,
--- get less than their least height; "pieces" where two pieces that are always there overlap. nil: it fits well.
--- list: P.List's.
+-- Whether a layout is a tight fit on its screen, from P.List's list. Returns "quests" when the guide gets too little
+-- height (or the quest list, with no guide docked), "pieces" when two pieces that are always shown overlap, else nil.
 P.ALWAYS = { chat = true, meter = true, housing = true, rack = true, deck = true, xp = true, plate = true, small = true,
 	map = true, guide = true, objectives = true, menu = true, bags = true, bars = true, cockpit = true }
 function P.Tight(list)
@@ -1717,7 +1614,7 @@ function P.Tight(list)
 		elseif kind == "column" then
 			column = tall
 		end
-		-- (Outlines round other pieces are left out. The tracked bars and the cooldown manager are listed as outlines.)
+		-- Outlines don't count, except the tracked bars and the cooldown manager, which have no other rect in the list.
 		if P.ALWAYS[kind] and (not part.group or kind == "bars" or kind == "cockpit") then
 			solid[#solid + 1] = part
 		elseif kind == "pull" and part.side == "top" then
@@ -1735,24 +1632,39 @@ function P.Tight(list)
 	return nil
 end
 
--- Loot: where the loot window and the loot rolls stand. Beside your character's room (Console.Character), where the
--- eye is: the rolls right of it, the loot window left, each as near the room's side and its middle height as it can
--- stand clear of every piece the plan lists (P.List), a seam off. The rolls stand on their foot and grow up, a row a
--- roll (all of them where they fit, else as many as do, the loot window keeping a home before a row more does); the
--- loot window hangs from its top, and only where nothing else is left may it stand over what shows only at times
--- (the threat meter, a farming session). A side with no room sends a piece to the other; one with no room at all
--- gets nil (the game's own place).
---   P.Loot(g, now, c, s, rolls, loot) -> { rolls = { l, b, r, t }, rows = n, loot = { l, b, r, t } }
---     rolls   { width, pitch (a row's height, its seam included), rows }, or nil
+-- Loot: finds free places for the loot rolls and the loot window next to your character, where you're looking.
+-- The rolls go on the right and the window on the left if there's room, each as close as it gets without covering a
+-- piece of P.List. Only the loot window may cover a piece that's shown at times, and only when nothing else is free.
+--   P.Loot(g, now, c, s, rolls, loot) -> { rolls = rect, rows = n, loot = rect }
+--     rolls   { width, a row's height with its gap, rows }, or nil
 --     loot    { width, height }, or nil
---   c, s as P.List's. Kept while the plan, the cockpit and the sizes are the same.
--- step: how far apart the places tried stand. skip: kinds a larger piece already covers (a housing's buttons, the
--- buff row's icons, the pet bar in its deck), and the outline round the unit frames, which takes in the room itself.
--- least: the rows the rolls keep for the loot window's sake; under that the window goes to the game's own place.
-P.LOOT = { step = 8, fine = 2, least = 2, skip = { button = true, plates = true, buff = true, debuff = true, petbar = true } }
-local Loot = { list = {}, band = {}, out = {}, SIDES = { 1, -1 } }
+--   A missing rect means there's no room: that piece stays where the game puts it.
+-- The result is one shared table, refilled when the plan or the sizes change.
 
--- Whether l, b, r, t stands a seam clear of the first n rects in `list` and of `also`.
+-- step   distance between the places tried
+-- fine   the same, for the rolls and the window as one block, which has less room to spare
+-- least  the fewest rolls to go down to so the loot window gets a place
+-- skip   kinds to ignore: a larger piece covers them, or (plates) the outline goes around your character too
+P.LOOT = { step = 8, fine = 2, least = 2, skip = { button = true, plates = true, buff = true, debuff = true, petbar = true } }
+local Loot = { list = {}, band = {}, out = {}, SIDES = { 1, -1 }, threat = {}, stand = {}, farm = {} }
+
+-- The threat meter, armor stand and farm session come in new tables each call, so P.Loot compares the numbers.
+-- `was` is Loot.threat, Loot.stand or Loot.farm, and `piece` the new table or nil.
+function Loot.Same(was, piece)
+	if was.on ~= (piece ~= nil) then return false end
+	if piece then
+		for i, key in ipairs(Roles.KEYS) do
+			if was[i] ~= piece[key] then return false end
+		end
+	end
+	return true
+end
+function Loot.Note(was, piece)
+	was.on = piece ~= nil
+	for i, key in ipairs(Roles.KEYS) do was[i] = piece and piece[key] end
+end
+
+-- Whether the rect l, b, r, t is a gap away from the first n rects in `list` and from `also` (a rect or nil).
 function Loot.Clear(list, n, l, b, r, t, also)
 	local S = Console.SEAM - Console.HAIR
 	for i = 1, n do
@@ -1763,10 +1675,9 @@ function Loot.Clear(list, n, l, b, r, t, also)
 	return true
 end
 
--- The nearest place w by h clear of the first n rects of Loot.list, beside the room on `side` (1: right, -1: left):
--- its left and bottom, or nil. Tried outward from the room's side at its middle height, nearest first, so the search
--- stops as soon as nothing nearer is left.
--- `fine`: places this far apart are tried instead, for a fit with little to spare.
+-- Finds the free place of size w by h nearest to `room` (the rect around your character) on `side` (1 right, -1 left),
+-- clear of the first n rects of Loot.list and of `also`. Returns its left and bottom, or nil.
+-- It searches outward and stops once nothing closer is possible. `fine` replaces P.LOOT.step.
 function Loot.Find(n, w, h, side, room, half, H, also, fine)
 	local S, CORNER, step, HAIR = Console.SEAM, Console.CORNER, fine or P.LOOT.step, Console.HAIR
 	local near = side > 0 and room[3] + S or room[1] - S - w   -- the left edge nearest the room
@@ -1774,7 +1685,7 @@ function Loot.Find(n, w, h, side, room, half, H, also, fine)
 	local across = math.floor(((far - near) * side + HAIR) / step)
 	local low, high = CORNER, H - CORNER - h
 	if across < 0 or high < low then return nil end
-	-- Only what stands across the band searched can be in the way.
+	-- Only pieces within the searched width can be in the way.
 	local x1, x2 = min(near, far) - S, max(near, far) + w + S
 	local band, m = Loot.band, 0
 	for i = 1, n do
@@ -1791,7 +1702,7 @@ function Loot.Find(n, w, h, side, room, half, H, also, fine)
 		local dx = i * step
 		if best and dx * dx >= best then break end
 		local l = near + side * dx
-		-- 0, -1, 1, -2, 2...: ever further from the middle height.
+		-- k goes 0, -1, 1, -2, 2...
 		for j = 0, 2 * reach do
 			local k = j % 2 == 0 and j / 2 or -(j + 1) / 2
 			local dy = k * step
@@ -1801,7 +1712,7 @@ function Loot.Find(n, w, h, side, room, half, H, also, fine)
 				if Loot.Clear(band, m, l, b, l + w, b + h, also) then
 					best, bestL, bestB = dx * dx + dy * dy, l, b
 				elseif i == 0 then
-					-- (A gap short of the two seams by less than Clear allows: half a hair nearer the room.)
+					-- The space next to the room can be too narrow by a rounding error, so try slightly closer to it.
 					local lean = l - side * HAIR / 2
 					if Loot.Clear(band, m, lean, b, lean + w, b + h, also) then
 						best, bestL, bestB = dx * dx + dy * dy, lean, b
@@ -1818,14 +1729,17 @@ function P.Loot(g, now, c, s, rolls, loot)
 	local rw, rp, rn = rolls and rolls[1], rolls and rolls[2], rolls and rolls[3]
 	local lw, lh = loot and loot[1], loot and loot[2]
 	s = s or {}
-	-- (The pieces that come and go are kept by their addons: one that changes is a new table.)
+	-- s.top and s.arrange aren't compared: when they change, Layout.lua makes a new `c`.
 	if Loot.g == g and Loot.now == now and Loot.c == c and Loot.rw == rw and Loot.rp == rp and Loot.rn == rn
-		and Loot.lw == lw and Loot.lh == lh and Loot.threat == s.threat and Loot.stand == s.stand and Loot.farm == s.farm
-		and Loot.deck == s.deck then return out end
+		and Loot.lw == lw and Loot.lh == lh and Loot.deck == s.deck and Loot.Same(Loot.threat, s.threat)
+		and Loot.Same(Loot.stand, s.stand) and Loot.Same(Loot.farm, s.farm) then return out end
 	Loot.g, Loot.now, Loot.c, Loot.rw, Loot.rp, Loot.rn, Loot.lw, Loot.lh = g, now, c, rw, rp, rn, lw, lh
-	Loot.threat, Loot.stand, Loot.farm, Loot.deck = s.threat, s.stand, s.farm, s.deck
-	-- What stands on the screen, less what a larger piece covers: your character's room and what stays first, then
-	-- what shows only at times (`faint`: the threat meter in a fight, a farming session).
+	Loot.deck = s.deck
+	Loot.Note(Loot.threat, s.threat)
+	Loot.Note(Loot.stand, s.stand)
+	Loot.Note(Loot.farm, s.farm)
+	-- Loot.list: the room around your character and the pieces that are always there (Loot.firm of them), then the ones
+	-- that only show at times, up to Loot.n.
 	local list, n = Loot.list, 1
 	local half, H = now.screen / 2, now.height
 	local room = Console.Character(now.screen, H)
@@ -1847,9 +1761,8 @@ function P.Loot(g, now, c, s, rolls, loot)
 		out.loot = Loot.Window(lw, lh, -1, nil)
 		return out
 	end
-	-- The rolls clear of everything: every row, right then left, with the loot window somewhere, else the two as one
-	-- block (Loot.Block); fewer rows (down to P.LOOT.least) before the window goes without a home; else the most rows
-	-- alone.
+	-- Starts with every row and drops one at a time until the loot window has a place too, down to P.LOOT.least rows.
+	-- If it never gets one, the rolls take the most rows that fit (`alone`).
 	local alone, aloneRows
 	for rows = rn, 1, -1 do
 		local h = rows * rp - Console.SEAM
@@ -1871,14 +1784,14 @@ function P.Loot(g, now, c, s, rolls, loot)
 	return out
 end
 
--- Where each nearest the room leaves the other no place: the two as one block, the window on the rolls' top. True
--- when it fits, told in `out`. `h`: how tall the rolls are.
+-- Tries both as one block, the loot window on top of the rolls. Fills `out` and returns true if it fits.
+-- h is the height of the rolls.
 function Loot.Block(out, rows, rw, h, lw, lh)
 	local w = max(rw, lw)
 	for _, side in ipairs(Loot.SIDES) do
 		local l, b = Loot.Find(Loot.n, w, h + Console.SEAM + lh, side, Loot.room, Loot.half, Loot.H, nil, P.LOOT.fine)
 		if l then
-			local near = side > 0 and 0 or 1   -- (a narrower one by the room)
+			local near = side > 0 and 0 or 1   -- lines up the narrower one on your character's side
 			local foot = b + h + Console.SEAM
 			out.rolls, out.rows = { l + near * (w - rw), b, l + near * (w - rw) + rw, b + h }, rows
 			out.loot = { l + near * (w - lw), foot, l + near * (w - lw) + lw, foot + lh }
@@ -1888,9 +1801,8 @@ function Loot.Block(out, rows, rw, h, lw, lh)
 	return false
 end
 
--- The loot window's place, w by h: on `side` of the room, else the other, clear of the rolls (`also`); where it
--- finds none, it may stand over what shows only at times (it comes up as you loot, mostly out of a fight). nil for
--- no window, or no place.
+-- A rect for the loot window, on `side` or else the other, clear of the rolls (`also`). If there's none, it tries again
+-- ignoring the pieces that only show at times. Returns nil with no window (w is nil) or no place.
 function Loot.Window(w, h, side, also)
 	if not w then return nil end
 	local room, half, H = Loot.room, Loot.half, Loot.H

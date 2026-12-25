@@ -1,22 +1,31 @@
--- What a kill is worth: the coin a creature carries and everything it drops, each by how often (Data/Loot.lua), at
--- what you value each thing (Prices.lua). Your own corpses (T.db.seen) weigh in as you loot more of a creature.
--- Each thing's value is kept, and each table's and creature's worth from them. A price that moves lets go of only
--- the worths that hold that thing, and only when its number changed.
+-- What a kill is worth on average: the creature's coin, plus each drop's value times how often it drops.
 --
---   K.Creature(id)     { coin, respawn, drops = { { item, chance, count } }, tables = { { table, chance, times } } } or nil
---   K.Table(id)        a shared table's drops, each given it is rolled once: { { item, chance, count } }
---   K.Item(id)         { sell, quality, bound } from the data, or nil
---   K.Worth(id)        copper a kill brings on average (coin, then loot at your prices), or nil for no creature we know
---   K.Best(id, n)      what brings most of it: { { item, per (how many a kill), copper (a kill's share) } }, best first;
---                      kept while its worth holds and shared: read only
---   K.Ready(id, over)  every value a creature's worth reads, reckoned until over() says the time is up: true once all are
---   K.Priced(item)     a thing's price may have moved: invalidates cached worths if its value changed
---   K.Defer([item])    queues a price/scan check to run lazily when worths are next queried (O(1) on AH bursts)
---   K.Recheck()        every price may have moved (a scan, a setting): each value looked at again, the same way
---   K.Seen(id)         your own corpses of a creature changed
---   K.Stale()          everything reckoned again
---   K.Stamp()          moves when a worth kept changes: an answer weighed by the same stamp holds
---   K.StaleCount()     increments on full K.Stale() resets
+-- Drop rates come from Data/Loot.lua, blended with your own loot (T.db.seen). Records are strings:
+--   creatures[id]   "coin^respawn^drops^tables"
+--   drops           "item:chance[:count],..."    chance in 1/10000, average count in tenths
+--   tables          "table:chance[:times],..."   loot tables several creatures share, with whole times
+--   items[id]       "sell^quality[^b]"           b: binds on pickup
+-- A ranking reads over a thousand of these, so SumDrops and ComputeWorth parse them byte by byte: matching patterns
+-- would make garbage for every number.
+--
+-- Item values, table values and creature worths are cached. A changed item value clears all table values and worths.
+--
+--   K.Creature(id)     { coin, respawn, drops = { { item, chance, count } }, tables = { { table, chance, times } } }, or
+--                      nil for an unknown creature
+--   K.Table(id)        a shared table's drops, for one roll: { { item, chance, count } }
+--   K.Item(id)         { sell, quality, bound } or nil
+--   K.Worth(id)        copper a kill, or nil the same way
+--   K.Best(id, n)      the most valuable drops: { { item, per = how many a kill, copper = their value } }. Cached, so
+--                      don't change it
+--   K.Ready(id, over)  works out a creature's worth in steps. Stops and returns false when over() is true. Call it
+--                      again to go on
+--   K.Priced(item)     call when an item's price may have changed
+--   K.Recheck()        the same for every item
+--   K.Defer([item])    the same for one or all, but checks when a worth is next needed. A scan reports many at once
+--   K.Seen(id)         call when your own loot from a creature changed
+--   K.Stale()          clears everything
+--   K.Stamp()          a number that changes whenever a worth may have
+--   K.StaleCount()     how many times K.Stale ran
 
 local ADDON, ns = ...
 local T = ns.T
@@ -24,21 +33,21 @@ local T = ns.T
 local K = {}
 ns.Worth = K
 
-local SCALE = 10000          -- the data's chances are in hundredths of a percent
-local TRUST = 20             -- corpses of your own that weigh as much as the data's word
+local SCALE = 10000          -- a chance of 1 in the data
+local TRUST = 20             -- after this many corpses, your own loot counts as much as the data
 local byte, find = string.byte, string.find
 local B_SEP, B_COLON, B_COMMA, B_ZERO, B_NINE, B_LOWER_B = 94, 58, 44, 48, 57, 98
 local loot = ns.loot or { creatures = {}, tables = {}, items = {} }
 local creatures, tables, items = {}, {}, {}
 local stamp, staleCount = 0, 0
-local values = {}            -- thing -> copper (0: none), as last reckoned
+local values = {}            -- item -> copper (0 when unknown)
 local rolls = {}             -- table -> copper a roll
 local worths = {}            -- creature -> copper a kill
-local pendingItems = {}      -- items queued by K.Defer for lazy price check
+local pendingItems = {}      -- queued by K.Defer
 local pendingAll, hasPending = false, false
-local kept = 0
+local kept = 0               -- how many `values`
 
--- Parses unsigned integer at `pos..stop`; returns number (or nil) and next position.
+-- Reads the whole number at `pos`. Returns it (nil without one) and the position after it.
 local function ReadInt(text, pos, stop)
 	local n, p = 0, pos
 	while p <= stop do
@@ -50,7 +59,7 @@ local function ReadInt(text, pos, stop)
 	return n, p
 end
 
--- Returns the byte offsets of the three `^` separators in a creature record (or `len + 1` when absent).
+-- Returns the positions of the three "^" in a creature's record, or len + 1 for a missing one.
 local function CreatureSeps(text, len)
 	local s1 = find(text, "^", 1, true)
 	if not s1 then return len + 1, len + 1, len + 1 end
@@ -60,11 +69,12 @@ local function CreatureSeps(text, len)
 	return s1, s2, s3 or (len + 1)
 end
 
--- A record's fields, "a^b^c": the first four.
+-- Splits a record at "^", up to four fields.
 local function Fields(text)
 	return text:match("^([^^]*)%^?([^^]*)%^?([^^]*)%^?([^^]*)")
 end
 
+-- whole: counts are whole numbers, not tenths.
 local function Drops(text, whole)
 	local out = {}
 	for id, chance, count in (text or ""):gmatch("(%d+):(%d+):?(%d*)") do
@@ -93,6 +103,7 @@ function K.Creature(id)
 	return c or nil
 end
 
+-- Seconds. 300 when unknown.
 function K.Respawn(id)
 	local text = loot.creatures[id]
 	if not text then return 300 end
@@ -101,7 +112,6 @@ function K.Respawn(id)
 	return ReadInt(text, s1 + 1, #text) or 300
 end
 
--- A shared table's drops, each given the table is rolled once: { { item, chance, count } }.
 local function Table(id)
 	local t = tables[id]
 	if not t then
@@ -126,6 +136,7 @@ function K.Item(id)
 	return item or nil
 end
 
+-- The same as K.Item without making a table. Returns quality, vendor price and whether it binds on pickup.
 function K.ItemFacts(id)
 	local text = loot.items[id]
 	if not text then return nil end
@@ -152,8 +163,8 @@ local function Value(item)
 	return copper
 end
 
--- Sums "id:chance[:count]" entries in `text[pos..stop]` directly without allocations.
--- When `over` is given, yields `nil` if `over()` trips while priming an uncached item value.
+-- Returns the average value of the drops in text[pos..stop], or nil if over() came true first. The item values found
+-- so far stay cached, so the next call gets further.
 local function SumDrops(text, pos, stop, over)
 	local total = 0
 	while pos <= stop do
@@ -209,8 +220,7 @@ local function RollWorth(id, over)
 	return copper
 end
 
--- Computes and caches `worths[id]` directly from raw strings. When `over` is provided, stops and returns nil if
--- `over()` trips while priming item values.
+-- Returns nil for an unknown creature, or if over() came true first (see SumDrops).
 local function ComputeWorth(id, over)
 	local copper = worths[id]
 	if copper then return copper end
@@ -268,10 +278,10 @@ local function ComputeWorth(id, over)
 	return copper
 end
 
-local bests, bestsKept = {}, 0
-local BESTS = 300            -- creatures whose best drops are kept at most
+local bests, bestsKept = {}, 0   -- creature -> [n] = K.Best's list
+local BESTS = 300                -- most creatures in `bests`
 
--- Clears cached roll/creature worths while preserving cached item values (re-summed on demand in sliced turns).
+-- Clears everything worked out from item values, but not the values.
 local function InvalidateWorths()
 	if next(rolls) ~= nil then wipe(rolls) end
 	if next(worths) ~= nil then wipe(worths) end
@@ -282,7 +292,7 @@ local function InvalidateWorths()
 	stamp = stamp + 1
 end
 
--- Applies any price/scan updates deferred from SHY_AUCTION before answering worth or stamp queries.
+-- Does the checks K.Defer queued.
 local function Flush()
 	if not hasPending then return end
 	hasPending = false
@@ -318,14 +328,12 @@ function K.Worth(id)
 	return ComputeWorth(id)
 end
 
--- Primes item values, shared tables, and the creature's cached worth in one pass, yielding false when `over()` trips.
 function K.Ready(id, over)
 	Flush()
 	if worths[id] or not loot.creatures[id] then return true end
 	return ComputeWorth(id, over) ~= nil
 end
 
--- A creature's worth let go: the answers weighed by it are old.
 local function Forget(id)
 	if worths[id] then
 		worths[id] = nil
@@ -337,7 +345,6 @@ local function Forget(id)
 	end
 end
 
--- Queues an auction price or scan update without scanning creatures synchronously during AH bursts.
 function K.Defer(item)
 	if item then
 		if values[item] == nil or pendingAll then return end
@@ -407,13 +414,12 @@ local function ByCopper(a, b)
 	return a.item < b.item
 end
 
--- (Reckoned once while the creature's worth holds: a list redrawn row by row asks again and again.)
 function K.Best(id, most)
 	Flush()
 	most = most or 5
 	local c = K.Creature(id)
 	if not c then return {} end
-	-- (Its worth reckoned first notes which things it reads, so a price that moves lets this go too.)
+	-- The list is only cached if the worth is.
 	if not worths[id] then K.Worth(id) end
 	local byMost = bests[id]
 	local list = byMost and byMost[most]
@@ -434,6 +440,7 @@ function K.Best(id, most)
 	return out
 end
 
+-- K.Best without the cache. c: from K.Creature.
 function K.BestOf(c, most)
 	local per = {}
 	for _, drop in ipairs(c.drops) do per[drop.item] = (per[drop.item] or 0) + drop.chance * drop.count end

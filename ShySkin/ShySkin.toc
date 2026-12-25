@@ -1,9 +1,9 @@
 ## Interface: 16001
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffSkin|r
-## Notes: The game's own windows and bars, restyled in your theme |cff888888/shy skin|r
+## Notes: The game's windows and bars, restyled in your theme |cff888888/shy skin|r
 ## Author: Shyce Cream
-## Version: 6.1.10
-## X-Date: 2026-12-22
+## Version: 6.2.6
+## X-Date: 2026-12-24
 ## IconTexture: Interface\AddOns\ShySkin\Media\ShySkinMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
@@ -29,6 +29,7 @@ Personal.lua
 Auras.lua
 Cooldowns.lua
 Minimap.lua
+Face.lua
 Tracking.lua
 Clock.lua
 QuestPage.lua

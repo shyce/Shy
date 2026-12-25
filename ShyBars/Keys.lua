@@ -1,19 +1,13 @@
--- Our buttons answer the game's own binding commands. Every key bound to a command a shown button of ours holds
--- (ACTIONBUTTON3, MULTIACTIONBAR1BUTTON5...) clicks that button instead, by an override the game keeps for us. The
--- binds themselves stay the game's: the Key Bindings window, the keys a class addon lays out and a saved setup all
--- work unchanged, and with our bars off the keys go back to the game's bars.
+-- Makes the game's key binds press our buttons. A key bound to, say, ACTIONBUTTON3 gets an override binding that clicks
+-- our button for that command. Your binds aren't changed, so with our bars off they press the game's bars again.
 --
--- An override bar, a possess or a temporary form turns our main bar to its page (Override.lua), so our keys press
--- those abilities on our buttons. Only a vehicle with its own interface, or a pet battle, puts up a bar of the
--- game's that ours can't stand in for: a state driver tells the restricted code on a secure owner, it clears the
--- overrides, even in a fight, and the game's binds press that bar's buttons. It sets them again as that ends. Lua
--- changes the set only out of a fight: a change in one waits for its end. The set is always written whole, and only
--- when it differs from the one in place.
+-- When the game shows another bar (vehicles, pet battles), a secure snippet clears the overrides so your keys reach
+-- that bar, then sets them again after. That works in combat. Other changes wait for combat to end.
 --
---   Keys.Start()    hear the game's binds change
---   Keys.Bind()     the overrides as the bars and binds stand now (cleared while our bars are off or put aside)
---   Keys.Bound()    key -> the button's name, as written now. Read it, don't keep it
---   Keys.owner      the frame the overrides are kept on
+--   Keys.Start(alreadyBound)   starts following key bind changes. alreadyBound: Bind just ran, so skip it.
+--   Keys.Bind()                sets the overrides, or clears them if our bars aren't up
+--   Keys.Bound()               key -> button name. Read only.
+--   Keys.owner                 the frame that owns the overrides
 
 local ADDON, ns = ...
 local T = ns.T
@@ -22,13 +16,12 @@ local min = math.min
 local Keys = {}
 ns.Keys = Keys
 
--- AWAY: when the keys belong to a bar the game puts up in place of ours (Bar.HIDE's).
--- BIND: the set in the owner's attributes (count, key<i>, name<i>), cleared while the state is "away".
+-- AWAY has the same conditions as Bar.HIDE. BIND reads the keys from the frame attributes count, key1, name1, ...
 local K = {
 	AWAY = "[vehicleui][petbattle] away; here",
 	BIND = [[
 		self:ClearBindings()
-		if self:GetAttribute("state-keys") == "away" then return end
+		if self:GetAttribute("state-keys") == "away" or self:GetAttribute("state-gamebar") == "shown" then return end
 		local click = self:GetAttribute("click")
 		for i = 1, self:GetAttribute("count") or 0 do
 			self:SetBindingClick(false, self:GetAttribute("key" .. i), self:GetAttribute("name" .. i), click)
@@ -39,11 +32,14 @@ local K = {
 local owner = CreateFrame("Frame", nil, UIParent, "SecureHandlerStateTemplate")
 owner:SetAttribute("click", ns.Button.KEY_CLICK)
 owner:SetAttribute("_onstate-keys", K.BIND)
+owner:SetAttribute("_onstate-gamebar", K.BIND)
+ns.Override.Follow(owner)
 Keys.owner = owner
 local bound, want = {}, {}
 local driven = false
-local names = setmetatable({}, { __mode = "k" })   -- button -> its global name, read once
+local names = setmetatable({}, { __mode = "k" })   -- button -> its global name
 
+-- `...` is every key bound to the button's command. A key already taken by an earlier button stays there.
 local function Add(name, ...)
 	for i = 1, select("#", ...) do
 		local key = select(i, ...)
@@ -51,7 +47,7 @@ local function Add(name, ...)
 	end
 end
 
--- Every key the shown buttons' commands are bound to, and the button it clicks.
+-- Returns key -> button name, as it should be now.
 local function Wanted()
 	wipe(want)
 	if not ns.Up() then return want end
@@ -107,7 +103,7 @@ end
 
 function Keys.Bound() return bound end
 
--- (The game says UPDATE_BINDINGS many times in a row as binds load or change: set once, the next frame.)
+-- UPDATE_BINDINGS fires many times in a row, so wait and do it once on the next frame.
 local due = false
 local Due = Shy.Clocked("ShyBars: keys", function()
 	due = false

@@ -1,69 +1,62 @@
--- Shy.UI and the game's gamepad mode: frames of ours handed to the game's own navigation (UI.PadShow and
--- the rest), what it passes over (UI.PadSkip), and the windows' gamepad (PAD.Window).
--- (A part of Shy.UI: what it shares with the others comes and goes through ns.ui. UI.lua says what each holds.)
+-- Part of Shy.UI: lets a gamepad use our frames. UI.lua lists all the parts.
+--
+-- In the game's gamepad mode, its navigation (SmartNavigation) moves from control to control on frames handed to its
+-- frame manager (GamepadMode.FrameControlsManager). "The pad" below means that navigation. Outside gamepad mode, PAD.Keys
+-- does a simpler version for windows.
 
 local _, ns = ...
 local P = ns.ui
 local UI = Shy.UI
 
--- The game's own gamepad navigation on frames of ours, in its gamepad mode: its arrow on the control the pad is on,
--- that control lit (its OnEnter runs, as under the mouse), A pressing it, B the frame's SmartNavigationCloseHandler,
--- the triggers from window to window. The game lets an addon hand it a frame out of a fight: its frame manager's
--- FrameShown, FrameHidden and popup calls, and the navigation's ignore marks, run as the game's own however they are
--- called. But what they read directly of a frame of ours runs as ours: so none of the manager's flags is ever set on
--- one (skipGamepadAutoFocus, dismissOnUnfocus, useCustomNavigation and the rest). Set, the manager changed its
--- binding sets as ours, and the game refused its own keys after (SetPreferredGamepadInteractTarget, the action bars'
--- presses). What the navigation asks of a frame through a protected call (SmartNavigationCloseHandler, CloseButton,
--- OnSmartNavClick) is ours to set. Nothing else of it is called or written from here. A frame that goes in a fight is
--- let go of once the fight is over.
---   UI.PadOn()                     the game is in gamepad mode
---   UI.PadShow(frame, popup, first)  frame came up: the pad goes to it (a popup hands it back to the frame before
---                                  it), onto `first` (a control on it) where given
---   UI.PadFirst(frame, first)      where the pad starts on frame: a control, or function(frame) -> one; nil: the
---                                  first in reading order (UI.PadStart). Told again as the frame's content changes
---                                  (a conversation's next page), the pad goes there now. UI.PadFirstOf(frame): where
---                                  that is now
---   UI.PadAim(frame, to)           the navigation's panel `frame` (ours, or a game window one of ours stands in)
---                                  aimed at `to` (or function() -> one) once it stands
---   UI.PadStart(frame)             the first control on frame: one a shown part of it names (UI.PadFirst on a page
---                                  in a window), else in reading order the topmost, then the leftmost, of what the
---                                  navigation stops on (a window's body only: its title bar's ×, full screen and
---                                  fold are reached by moving up, never started on)
---   UI.PadHide(frame)              frame went
---   UI.PadLetGo(frame)             frame is about to be hidden by our own code: the navigation lets go of it (and of
---                                  anything of ours handed over inside it) first
---   UI.PadCard(card, first, close) a card that asks something as it comes up (Recommended settings): the
---                                  navigation has it while it is up, the pad on `first` (a control, or
---                                  function() -> one), B runs close(). The footer shows its keys
---   UI.PadFocus(frame)             a frame of the game's given the gamepad (a chat window, a menu over it closed)
---   UI.PadSkip(frame, skip, all)   the pad passes over frame (a heading, a rule, a row whose parts are its stops);
---                                  `all`: and over everything on it
+-- What we may touch without taint, always out of combat:
+--   - The manager's FrameShown, FrameHidden and popup functions, and the ignore marks. The game makes them safe to call.
+--   - SmartNavigationCloseHandler, CloseButton and OnSmartNavClick on our frames. The game reads them securely.
+-- Never set the manager's flags on a frame of ours (skipGamepadAutoFocus, dismissOnUnfocus, useCustomNavigation...).
+-- It reads those directly, which taints its key bindings, and then the game blocks the gamepad keys
+-- (SetPreferredGamepadInteractTarget).
+--
+-- A `first` or `to` below is a control, or a function that returns one.
+--   UI.PadOn()                     whether the game is in gamepad mode
+--   UI.PadShow(frame, popup, first)  hands over a frame that just showed and moves the pad to it. When a popup closes,
+--                                  the pad returns to the frame before it. False in combat or outside gamepad mode
+--   UI.PadHide(frame)              takes it back. In combat this waits for the end of the fight
+--   UI.PadHideSoon(frame)          for OnHide scripts: does it a frame later
+--   UI.PadLetGo(frame)             call before our code hides a frame. Takes back it and any frame inside it
+--   UI.PadFirst(frame, first)      sets where the pad starts on a frame, and moves it there if it's shown. Nil: the
+--                                  first control in reading order
+--   UI.PadFirstOf(frame)           where that is now
+--   UI.PadStart(frame)             the first control in reading order, or one set by PadFirst on a page inside the frame.
+--                                  Skips the title bar
+--   UI.PadAim(frame, to)           moves the pad to `to`, next frame. frame: ours, or the game window ours sits in
+--   UI.PadCard(card, first, close) hands over a card whenever it shows. B calls close()
+--   UI.PadFocus(frame)             gives the pad to one of the game's frames
+--   UI.PadSkip(frame, skip, all)   makes the pad pass over a frame. all: and everything on it
+--   UI.PadStop(frame)              makes the pad stop on a frame that has no click, such as a row with a tooltip
 --   UI.PadAt()                     the control the pad is on, or nil
---   UI.PadNavPress()               the pad is on a control whose A is the navigation's own press (a menu's row), not
---                                  the player's: what only a click or key may do (a search) waits for one
---   UI.PadEdge(fn)                 fn(direction) as the pad is pushed past the last stop that way ("LEFT", "UP", ...);
---                                  true: it did something with the push (a list scrolled). Pushes no one took go on
---                                  into the window docked on that side (PAD.Cross, below)
---   UI.PadGo(frame, to)            the pad to a window of ours now: focused, on `to` (a control, or function() -> one;
---                                  nil: where it starts). The next frame, so a window that opened with it can't take it
---   UI.PadStop(frame)              the pad stops on frame, though a press does nothing there (a row with a hover)
---   UI.PadPiece(frame, opts)       a HUD piece View walks to from the world, one after another (below)
---   UI.PadShortcut(key, ours, theirs)  the gamepad's HUD shortcut ("QUESTS", "BUFFS") reaches ours in place of the
---                                  game's out-of-sight frames (below, "The gamepad's shortcuts to the HUD")
---   UI.PadBind(window, name, pickup, ...)  an action put on the gamepad bars at the button you press next (below)
---   UI.WindowIn(box, frame)        a window of ours that dresses a game window, standing in it (below)
---   UI.WindowOut(box)              on its own again
---   UI.PadInstead(theirs, ours)    a window of ours in place of a game window with gamepad controls of its own (below)
---   UI.PadStorage(page, layer, button)  the slot a gamepad bar's button keeps its action in (below)
---   UI.PadSpotOf(slot)             the page, layer and button of such a slot
---   UI.PadStanceStorage(offset, button), UI.PadStanceOf(slot)   the same for a stance's bar
+--   UI.PadNavPress()               whether A would be pressed by the navigation instead of by the player. Things that
+--                                  need a real click or key, like a search, must wait for one
+--   UI.PadEdge(fn)                 fn(direction) runs when the pad is pushed past the last control ("LEFT", "UP"...).
+--                                  Return true if you used it. If nobody does, the pad moves on to the window docked
+--                                  on that side
+--   UI.PadGo(frame, to)            moves the pad to one of our windows, next frame. Nil `to`: where it starts
+--   UI.PadPiece(frame, opts)       lets the View button reach a HUD piece
+--   UI.PadAsk(card, opts)          the same for a card with a question, such as a ready check. View goes there first
+--   UI.PadQuiet(fn, ...)           runs fn. Windows it opens don't take the pad from the one that has it
+--   UI.PadShortcut(key, ours, theirs)  points one of the game's HUD shortcuts at our frame
+--   UI.WindowIn(box, frame), UI.WindowOut(box)   puts our window inside one of the game's, or takes it out again
+--   UI.PadInstead(theirs, ours)    replaces a game window that has built-in gamepad controls
+--   UI.PadStorage(page, layer, button), UI.PadSpotOf(slot)   a gamepad bar button to its action slot, and back
+--   UI.PadStanceStorage(offset, button), UI.PadStanceOf(slot)   the same for a stance bar
+
+-- shown: the frames handed over, each "frame" or "popup". owed: those to take back after combat. skip and all: PadSkip.
+-- ROW: controls whose tops are this close count as one row.
 local PAD ={ shown = {}, owed = {}, skip = setmetatable({}, { __mode = "k" }), all = setmetatable({}, { __mode = "k" }),
-	first = setmetatable({}, { __mode = "k" }), edges = {}, ROW = 6, NONE = {} }   -- ROW: tops this close are one line
+	first = setmetatable({}, { __mode = "k" }), edges = {}, ROW = 6, NONE = {} }
 function UI.PadOn()
 	return GamepadMode ~= nil and GamepadMode.FrameControlsManager ~= nil and InputUtil ~= nil
 		and InputUtil.IsGamepadUIEnabled ~= nil and InputUtil.IsGamepadUIEnabled() == true
 end
--- (The game's own word on a stop: a button, a field, or a frame that takes a press, SmartNavigation_CanFocusFrame.)
+-- Whether the navigation would stop on f. Follows the game's SmartNavigation_CanFocusFrame.
 function PAD.Stop(f)
 	if not (f:IsObjectType("Button") or f:IsObjectType("EditBox") or f:GetScript("OnMouseUp") or f:GetScript("OnMouseDown")) then
 		return false
@@ -71,16 +64,22 @@ function PAD.Stop(f)
 	local w, h = f:GetSize()
 	return w > 4 and h > 4 and f:GetTop() ~= nil
 end
+-- Whether a frame is shown. False for one that can't be read, like an aura button while auras are secret.
+function PAD.Seen(f)
+	if not Shy.CanReach(f) then return false end
+	local shown = f:IsShown()
+	return not issecretvalue(shown) and shown
+end
 function PAD.Stops(frame, list)
 	for _, each in ipairs({ frame:GetChildren() }) do
-		if each:IsShown() and not PAD.all[each] then
+		if PAD.Seen(each) and not PAD.all[each] then
 			if not PAD.skip[each] and PAD.Stop(each) then list[#list + 1] = each end
 			PAD.Stops(each, list)
 		end
 	end
 	return list
 end
--- (Whether f stands in `head`: a title bar's ×, full screen and fold are reached by moving up, never started on.)
+-- Whether f is in the title bar. The pad never starts there, but can move up to it.
 function PAD.InHead(f, head, frame)
 	while f and f ~= frame do
 		if f == head then return true end
@@ -88,11 +87,10 @@ function PAD.InHead(f, head, frame)
 	end
 	return false
 end
--- A part of the frame (a page in a window) that names its own first control (UI.PadFirst on that part), shown.
+-- Returns the first control that a shown child, such as a page, set with UI.PadFirst.
 function PAD.Named(frame)
 	for _, each in ipairs({ frame:GetChildren() }) do
-		local shown = each:IsShown()   -- (secret on the game's aura buttons)
-		if not issecretvalue(shown) and shown then
+		if PAD.Seen(each) then
 			local first = PAD.first[each]
 			if type(first) == "function" then first = first(each) end
 			if first and first:IsVisible() then return first end
@@ -121,12 +119,11 @@ function PAD.First(frame)
 	if type(first) == "function" then first = first(frame) end
 	return first or UI.PadStart(frame)
 end
--- The navigation onto `first`, once the frame's content stands (the frame laid as it came up: the next frame).
+-- Moves the pad to `first`, or to where the frame starts.
 function PAD.Target(frame, first)
 	UI.PadAim(frame, function() return PAD.shown[frame] and (first or PAD.First(frame)) or nil end)
 end
--- The navigation's panel `frame` (ours, or the game's window one of ours stands in: a trainer's, a flight master's)
--- aimed at `to`, a control in it, or function() -> one, once it stands: the next frame. In gamepad mode only.
+-- Waits a frame because a frame that just showed isn't laid out yet.
 function UI.PadAim(frame, to)
 	if not UI.PadOn() then return end
 	C_Timer.After(0, function()
@@ -143,16 +140,14 @@ function UI.PadFirst(frame, first)
 	if PAD.shown[frame] and UI.PadOn() then PAD.Target(frame) end
 end
 function UI.PadFirstOf(frame) return PAD.First(frame) end
--- The marks at a window's bottom middle, as the game's own windows have them (its jump hints): View's while you are
--- out in the world and this is the window View brings you back to; LT on the window before the one you're in, RT on
--- the one after. The game's manager asks for them (ShowFocusJumpHint and the rest, through a secure call): a window
--- of ours answers with our own glyph. A game window one of ours dresses (UI.WindowIn) keeps its own calls: ours shows
--- in its place, the game's faded under it.
+-- Jump hints: button icons at a window's bottom edge. View marks the window it takes you back to from the world. LT and RT
+-- mark the previous and next window. The manager calls ShowFocusJumpHint and so on securely, so our windows
+-- define those methods and show our icons.
 PAD.HINTS = { FocusJumpHint = "PADBACK", LeftJumpHint = "PADLTRIGGER", RightJumpHint = "PADRTRIGGER" }
--- A hint's glyph, the footer's size on the screen whatever the window's scale; its middle this far under the foot
--- you see (a piece's housing: UI.PadPiece's opts.foot), the same on every window, clear of the words over it.
+-- The icon's size, whatever the window's scale, and its center's distance from the bottom edge.
 PAD.HINT, PAD.HINT_Y = 24, -4
-PAD.hinted = setmetatable({}, { __mode = "k" })   -- frame -> { [hint] = its glyph }
+PAD.hinted = setmetatable({}, { __mode = "k" })   -- frame -> { [hint] = its icon }
+-- The frame whose bottom edge the hints sit on (opts.foot in UI.PadPiece).
 function PAD.Foot(frame)
 	local opts = PAD.reach[frame]
 	local foot = opts and opts.foot
@@ -185,11 +180,10 @@ function PAD.Hinted(frame)
 		frame["Hide" .. hint] = function() PAD.Hint(frame, hint, false) end
 	end
 end
--- (A game window: its calls heard after it runs them, ours shown on our window over it and its own faded.)
+-- For our window inside a game window (UI.WindowIn): shows our hints when the game shows hints, and hides the game's.
 PAD.mirrored = setmetatable({}, { __mode = "k" })
 function PAD.Mirror(theirs, ours)
-	-- (Only a window that holds the calls itself, as the game's focus mixin gives them: the post-hooks wrap what is there
-	-- and add no field to the game's window.)
+	-- Only hooks functions the window has itself. Hooking an inherited one would add a field to the game's window.
 	if PAD.mirrored[theirs] then return end
 	for hint in pairs(PAD.HINTS) do
 		if type(rawget(theirs, "Show" .. hint)) ~= "function" or type(rawget(theirs, "Hide" .. hint)) ~= "function" then return end
@@ -214,24 +208,50 @@ function PAD.Mirror(theirs, ours)
 	end
 end
 
+-- Hands over a frame without moving the pad to it. The triggers go there. Returns false when no window has the pad: the
+-- manager would then count the interface as focused with nothing focused in it.
+function PAD.List(frame)
+	if not UI.PadOn() or InCombatLockdown() then return false end
+	local manager = GamepadMode.FrameControlsManager
+	local list = rawget(manager, "shownFrames")
+	if not manager.isUIFocused or type(list) ~= "table" or #list == 0 then return false end
+	PAD.owed[frame] = nil
+	if PAD.shown[frame] then return true end
+	PAD.Settle()
+	PAD.Hinted(frame)
+	PAD.shown[frame] = "frame"
+	manager:FrameShown(frame, false, false)   -- isPopup, shouldFocusFrame
+	PAD.Target(frame)   -- only where the pad will start: it stays where it is
+	PAD.Listen()
+	if PAD.FootWake then PAD.FootWake() end
+	return true
+end
+function UI.PadQuiet(fn, ...)
+	local was = PAD.quiet
+	PAD.quiet = true
+	local ok, err = pcall(fn, ...)
+	PAD.quiet = was
+	if not ok then geterrorhandler()(err) end
+end
 function UI.PadShow(frame, popup, first)
 	if not UI.PadOn() or InCombatLockdown() then return false end
+	if PAD.quiet and not popup and PAD.List(frame) then return true end
 	PAD.Settle()
-	PAD.Hinted(frame)   -- (a card or question too: View's mark is on it while it waits and you're in the world)
+	PAD.Hinted(frame)
 	local manager = GamepadMode.FrameControlsManager
 	PAD.owed[frame] = nil
 	PAD.shown[frame] = popup and "popup" or "frame"
 	if popup then manager:HandlePopupShown(frame) else manager:FrameShown(frame) end
 	PAD.Target(frame, first)
 	PAD.Listen()
-	if PAD.FootWake then PAD.FootWake() end   -- (the footer: UI\Footer.lua)
+	if PAD.FootWake then PAD.FootWake() end   -- UI\Footer.lua
 	C_Timer.After(0.5, function() PAD.Keep("up") end)
 	return true
 end
--- (For finding faults: the navigation as a frame of ours came up and went, the last few, kept in the saved
--- settings: UI.PadAudit.)
+-- A log for finding faults: ShyCoreDB.padKept has the last few UI.PadAudit reports, taken as frames are handed over and
+-- taken back.
 PAD.KEPT = 6
--- A line of its own among them, said by any part (UI.PadNote): what it tried in gamepad mode, and what came of it.
+-- Adds a line of text to that log. Only in gamepad mode.
 function UI.PadNote(text)
 	if type(ShyCoreDB) ~= "table" or not UI.PadOn() then return end
 	local kept = type(ShyCoreDB.padKept) == "table" and ShyCoreDB.padKept or {}
@@ -246,9 +266,8 @@ function PAD.Keep(why)
 	table.insert(kept, 1, date("%H:%M:%S") .. " " .. why .. "\n" .. UI.PadAudit())
 	while #kept > PAD.KEPT do table.remove(kept) end
 end
--- A frame of the game's given the gamepad (a chat window as a menu over it closed: the game's own menus do so):
--- its frame manager's FrameShown, run as the game's, which focuses a frame as it lists it. One listed already is
--- listed anew, so it is focused. Out of a fight, in gamepad mode, a frame in sight.
+-- FrameShown only focuses a frame the manager doesn't have yet, so one it has is taken back first. Returns whether the
+-- frame has the pad: false in combat, outside gamepad mode, or when it isn't visible.
 function UI.PadFocus(frame)
 	if not (frame and UI.PadOn()) or InCombatLockdown() or not frame:IsVisible() then return false end
 	local manager = GamepadMode.FrameControlsManager
@@ -263,7 +282,7 @@ function UI.PadFocus(frame)
 	return true
 end
 function UI.PadCard(card, first, close)
-	-- (Its × is B's, as a window's: the pad passes over it.)
+	-- B closes the card, so the pad doesn't need to stop on the ×.
 	local x = card.head and card.head.close
 	if type(x) == "table" and x.GetObjectType then UI.PadSkip(x, true) end
 	card.SmartNavigationCloseHandler = function()
@@ -276,14 +295,13 @@ function UI.PadCard(card, first, close)
 	card:HookScript("OnHide", function(self) UI.PadHideSoon(self) end)
 	if card:IsShown() then UI.PadShow(card, true, type(first) == "function" and first() or first) end
 end
--- The manager's FrameHidden (and a popup's HandlePopupHide) is a function the game wraps to keep taint away: called from a
--- tainted stack it ran as ours, and its teardown (the gamepad bars' interact target) was refused. securecallfunction calls it
--- clean of the stack we call it from.
+-- Takes a frame back from the manager. The hide functions need securecallfunction: called from tainted code, their cleanup
+-- of the gamepad bars' interact target is blocked.
 local clean = securecallfunction or function(f, ...) return f(...) end
 function PAD.Release(frame, popup)
 	local manager = GamepadMode.FrameControlsManager
 	clean(popup and manager.HandlePopupHide or manager.FrameHidden, manager, frame)
-	-- (Off the manager's list it is told nothing more: its marks go with it. A piece stays up after B.)
+	-- The manager won't hide the hints of a frame it no longer has, and a HUD piece stays on screen.
 	local hints = PAD.hinted[frame]
 	if hints then
 		for _, g in pairs(hints) do g:Hide() end
@@ -306,20 +324,16 @@ function UI.PadHide(frame)
 	if kind == "frame" then PAD.Release(frame) else PAD.Release(frame, true) end
 	if PAD.FootWake then PAD.FootWake() end
 end
--- A frame hiding (its OnHide): the hide may be our own code's or the game's own running tainted by ours, and the manager's
--- teardown (the gamepad bars' interact target) then ran inside it and the game refused it. So it is let go of a frame later,
--- once the hide is over and only if the frame is still away.
+-- For OnHide scripts. The hide may be running tainted, which would block the manager's cleanup, so this waits a frame and
+-- checks that the frame is still hidden.
 function UI.PadHideSoon(frame)
 	if not PAD.shown[frame] then return end
 	C_Timer.After(0, function()
 		if not frame:IsVisible() then UI.PadHide(frame) end
 	end)
 end
--- A frame of ours that our own code is about to hide (a window closed, a piece switched off): the navigation lets
--- go of it, and of anything of ours handed over inside it, before it goes. The manager's FrameHidden runs as the
--- game's, so the navigation's own teardown (its bindings, the gamepad bars' interact target) runs there. Hidden with
--- the navigation still on it, that teardown ran inside our hide, as ours, and the game refused it
--- (SetPreferredGamepadInteractTarget, as the bags closed with the mailbox or the auction house).
+-- Call before hiding a frame from our code. If the navigation is still on it, its cleanup runs inside our hide, tainted, and
+-- the game blocks it (SetPreferredGamepadInteractTarget).
 function UI.PadLetGo(frame)
 	if not (frame and next(PAD.shown)) then return end
 	local going = {}
@@ -330,22 +344,25 @@ function UI.PadLetGo(frame)
 	end
 	for _, shown in ipairs(going) do UI.PadHide(shown) end
 end
--- A window of ours up that the navigation wasn't given as it came (up before you were in the world, or opened in a
--- fight) is given as you ask for the interface: View. While the pad is on the world, the game lists nothing, and
--- such a window is up, View is ours (a priority binding to a plain button of ours: the game's own View would only
--- say there is nothing to focus), and its press hands over the newest such window as any (UI.PadShow).
--- (Never one of the frame manager's flags on a frame of ours, skipGamepadAutoFocus and the like: it reads them as
--- they are, and what reads ours runs as ours. Its binding sets were changed so and the game refused its own keys.)
+-- The View button. The game's View only reaches frames the manager has. When it has none, we bind View to a button of
+-- ours that hands over a window the manager missed (one opened in combat or before login), or else the first HUD piece.
 PAD.view = CreateFrame("Frame")
+-- The newest open window the manager doesn't have.
 function PAD.Unlisted()
 	for i = #PAD.open, 1, -1 do
 		local box = PAD.open[i]
-		if not PAD.shown[box] and not PAD.within[box] and not PAD.pieces[box] and box:IsVisible() then return box end
+		if not PAD.shown[box] and not PAD.within[box] and box:IsVisible() then return box end
 	end
 end
--- What View hands over from the world: a window of ours left unlisted, else the first piece on the screen.
+-- The card with a question for you (UI.PadAsk), or nil.
+function PAD.Asking()
+	for frame in pairs(PAD.asks) do
+		local can = PAD.reach[frame].can
+		if frame:IsVisible() and (not can or can()) then return frame end
+	end
+end
 function PAD.ViewTarget()
-	return PAD.Unlisted() or PAD.Reachable()[1]
+	return PAD.Asking() or PAD.Unlisted() or PAD.Reachable()[1]
 end
 function PAD.ViewButton()
 	local b = PAD.viewButton
@@ -354,26 +371,49 @@ function PAD.ViewButton()
 	b:RegisterForClicks("AnyUp")
 	b:SetScript("OnClick", function()
 		local box = PAD.ViewTarget()
-		if box then UI.PadShow(box) end
+		if box and PAD.shown[box] then
+			UI.PadFocus(box)   -- FrameShown does nothing for a frame the manager already has
+			PAD.Target(box)
+		elseif box then
+			UI.PadShow(box)
+		end
 		PAD.ViewCheck()
 	end)
 	PAD.viewButton = b
 	return b
 end
-PAD.viewMarks = { on = setmetatable({}, { __mode = "k" }), now = {} }   -- View's marks shown, and the ones wanted now
+PAD.viewMarks = { on = setmetatable({}, { __mode = "k" }), now = {} }   -- frames showing View's hint, and those that should
+-- Binds or unbinds View, and shows its hint on everything it can reach.
 function PAD.ViewCheck()
 	if InCombatLockdown() then return end
 	local manager = UI.PadOn() and PAD.settled and GamepadMode.FrameControlsManager
 	local list = manager and rawget(manager, "shownFrames")
-	local target = manager and not manager.isUIFocused and (type(list) ~= "table" or #list == 0) and PAD.ViewTarget() or nil
+	local none = type(list) ~= "table" or #list == 0
+	local ask = manager and PAD.Asking() or nil
+	local target
+	if manager and manager.isUIFocused then
+		if ask then PAD.List(ask) end
+	elseif manager then
+		target = ask or (none and PAD.ViewTarget()) or nil
+	end
 	local want = target ~= nil
-	-- View's mark on everything it reaches from here, as the game marks the window it brings you back to: the window
-	-- it opens on, and every piece it walks after.
 	local marks = PAD.viewMarks
 	wipe(marks.now)
 	if target then
 		marks.now[target] = true
-		for _, piece in ipairs(PAD.Reachable()) do marks.now[piece] = true end
+		if none then
+			for _, piece in ipairs(PAD.Reachable()) do marks.now[piece] = true end
+		end
+	end
+	-- With windows open and the pad in the world, the game marks the window View goes back to. A question comes before it,
+	-- so its mark is hidden until you've answered.
+	local back = manager and not manager.isUIFocused and not none and rawget(manager, "focusedFrame") or nil
+	if ask and back and back ~= ask and PAD.hinted[back] then
+		PAD.Hint(back, "FocusJumpHint", false)
+		marks.away = back
+	elseif marks.away then
+		if marks.away == back then PAD.Hint(back, "FocusJumpHint", true) end
+		marks.away = nil
 	end
 	for frame in pairs(marks.on) do
 		if not marks.now[frame] then
@@ -384,7 +424,7 @@ function PAD.ViewCheck()
 	for frame in pairs(marks.now) do
 		PAD.Hinted(frame)
 		marks.on[frame] = true
-		PAD.Hint(frame, "FocusJumpHint", true)   -- (placed again: a piece moved or rescaled since)
+		PAD.Hint(frame, "FocusJumpHint", true)   -- even if it's on already: the piece may have moved or changed scale
 	end
 	if want == PAD.viewBound then return end
 	PAD.viewBound = want
@@ -395,7 +435,7 @@ function PAD.ViewCheck()
 		ClearOverrideBindings(PAD.view)
 	end
 end
--- (Asked outside gamepad mode or in a fight, it is kept and done as a frame is next handed over: PAD.Settle.)
+-- UI.PadSkip calls made in combat or outside gamepad mode: frame -> "all", "frame" or "none". PAD.Settle applies them.
 PAD.want = setmetatable({}, { __mode = "k" })
 function UI.PadSkip(frame, skip, all)
 	skip = skip and true or false
@@ -424,8 +464,8 @@ function UI.PadAt()
 	local nav = UI.PadOn() and SmartNavigation
 	return nav and nav.GetCurrentButton and nav:GetCurrentButton() or nil
 end
--- Whether the pad stands on a control the navigation presses with a press of its own making (a menu's row, a row
--- not of the family's make), the mouse not on it: what the game allows only from your own click or key is refused now.
+-- On our buttons (P.NavClick, UI\Buttons.lua) A is bound to the button, so it's a real press. Menu rows aren't bound.
+-- With the mouse on the control, assume a real click.
 function UI.PadNavPress()
 	local at = UI.PadAt()
 	if not (at and at:IsVisible()) then return false end
@@ -434,9 +474,8 @@ function UI.PadNavPress()
 end
 function UI.PadEdge(fn)
 	PAD.edges[#PAD.edges + 1] = fn
-	PAD.Listen()   -- (heard from the first ask: a window inside a game's is never handed over itself)
+	PAD.Listen()   -- UI.PadShow does this too, but a window inside a game window never goes through it
 end
--- (The navigation's edge events, heard from the first frame handed to it.)
 function PAD.Listen()
 	if PAD.heard or not (SmartNavigation and SmartNavigation.RegisterCallback) then return end
 	PAD.heard = true
@@ -450,7 +489,7 @@ function PAD.Edge(direction)
 	end
 	PAD.Cross(direction)
 end
--- (The navigation stops on what takes a press: an empty one is enough. A script the frame has is kept.)
+-- The navigation stops on any frame with a mouse script, even an empty one.
 local function NoPress() end
 function UI.PadStop(frame)
 	if frame:GetScript("OnMouseUp") or frame:GetScript("OnMouseDown") then return end
@@ -472,18 +511,18 @@ function UI.PadGo(frame, to)
 	end)
 end
 
--- Windows docked to each other (Shy.HUD: the bags and the windows beside them, those beside those) are one place to
--- the pad. Pushed past a window's last stop, it goes on into the family's window on that side: the nearest, level
--- with the one it leaves, onto its stop nearest to where it came from. Only windows of ours handed over; not out of a
--- menu or a question, nor in a fight.
--- (A frame's HUD box: itself, or the box it stands in.)
+-- Moving between docked windows. Pushed past a window's last control, the pad goes to the nearest window on that side of the
+-- same docked group (Shy.HUD), onto the control nearest to where it was. Not from a menu, a confirmation or a popup.
+
+-- Returns the HUD box a frame is or sits in, or nil. boxes: a set of all HUD boxes.
 function PAD.BoxOf(frame, boxes)
 	while frame do
 		if boxes[frame] then return frame end
 		frame = frame:GetParent()
 	end
 end
--- Every box docked to `start`'s, either way, and on through theirs. Nil when it stands in none.
+-- Returns the set of boxes docked to start's box, directly or through others, and the set of all boxes. Nil if `start`
+-- isn't in a HUD box.
 function PAD.Family(start)
 	local HUD = Shy.HUD
 	if not (HUD and HUD.Each and HUD.HostOf) then return nil end
@@ -514,9 +553,9 @@ function PAD.Family(start)
 	end
 	return family, boxes
 end
--- How far `r` lies past `from` going `direction` (nil: not past it), and how far it stands across from the point
--- (x, y). Rects are { left, bottom, width, height } on the screen. Past means its near edge is beyond from's middle:
--- docked windows meet at a seam and may overlap it.
+-- Returns how far `r` is from `from` in a direction, and how far it is sideways from the point (x, y). Nil if it isn't on
+-- that side. Rects are { left, bottom, width, height } on the screen. Being on that side means past from's middle, not its
+-- edge, because docked windows can overlap a little.
 function PAD.Past(from, r, direction, x, y)
 	local fl, fb, fw, fh = from[1], from[2], from[3], from[4]
 	local l, b, w, h = r[1], r[2], r[3], r[4]
@@ -548,7 +587,7 @@ function PAD.Cross(direction)
 	local family, boxes = PAD.Family(from)
 	local rect = family and PAD.Rect(from)
 	if not rect then return end
-	-- (Where the pad was: the window's middle when it was on nothing.)
+	-- x, y: the middle of the control the pad is on, or of the window.
 	local at = UI.PadAt()
 	local here = at and PAD.Rect(at) or rect
 	local x, y = here[1] + here[3] / 2, here[2] + here[4] / 2
@@ -561,7 +600,7 @@ function PAD.Cross(direction)
 		if gap and (not cost or gap + across < cost) then best, cost, bestRect = frame, gap + across, r end
 	end
 	if not best then return end
-	-- Onto its stop nearest the way in, level with where the pad was.
+	-- Picks the control nearest the edge it enters by (`into`) and level with x, y (`side`).
 	local entry = { RIGHT = "LEFT", LEFT = "RIGHT", UP = "DOWN", DOWN = "UP" }
 	local head = rawget(best, "head")
 	if type(head) ~= "table" then head = nil end
@@ -581,15 +620,15 @@ function PAD.Cross(direction)
 	end
 	UI.PadGo(best, to)
 end
--- A window up before you are in the world (one that remembers it was open) is not handed over: it would take the
--- pad from you as you log in.
+-- PAD.settled turns true two seconds after login. Windows that open before then (because they were open last time) aren't
+-- handed over, or they'd take the pad as you log in. View reaches them.
 PAD.watch = CreateFrame("Frame")
 PAD.watch:RegisterEvent("PLAYER_REGEN_ENABLED")
 PAD.watch:RegisterEvent("PLAYER_ENTERING_WORLD")
 PAD.watch:RegisterEvent("PLAYER_LOGIN")
 PAD.watch:SetScript("OnEvent", function(self, event)
 	if event == "PLAYER_REGEN_DISABLED" then
-		-- (A fight coming: View the game's again, before the lockdown.)
+		-- The last chance to give View back. Bindings can't change in combat.
 		if PAD.viewBound then
 			PAD.viewBound = false
 			ClearOverrideBindings(PAD.view)
@@ -601,40 +640,35 @@ PAD.watch:SetScript("OnEvent", function(self, event)
 		return
 	end
 	if event == "PLAYER_LOGIN" then
-		PAD.CHAT.Start()   -- (before the other addons' own login work, so what they write shows with its stack)
+		if type(ShyCoreDB) == "table" then ShyCoreDB.padChat = nil end   -- an old saved log
 		return
 	end
 	if event == "PLAYER_ENTERING_WORLD" then
 		self:UnregisterEvent(event)
 		C_Timer.After(2, function()
 			PAD.settled = true
-			PAD.ViewCheck()   -- (the windows already up: reached by View, the pad left with you)
-			PAD.CHAT.Start()
+			PAD.ViewCheck()
 		end)
 		return
 	end
 	for frame in pairs(PAD.owed) do
 		if frame:IsVisible() then PAD.owed[frame] = nil else UI.PadHide(frame) end
 	end
-	PAD.ViewCheck()   -- (the windows opened in the fight)
+	PAD.ViewCheck()   -- for windows opened in combat
 end)
 PAD.watch:RegisterEvent("PLAYER_REGEN_DISABLED")
 
--- The manager's frames that went without its being told (one hidden again while out of sight, which no OnHide
--- says; one of the game's put out of sight under ours): while one stands in its list the triggers stop at it, its
--- focus can be left on nothing (the game's own UI-focus toggle then errs), and the game blocks A and the d-pad from
--- the world (its fall-through catcher, on while it lists any frame): no jumping, no talking to anyone. One seen hidden at two looks running is let go of, as the game's own frames tell it as
--- they hide (FrameHidden, run as the game's). Out of a fight only. Nothing runs while nothing happens: a look is
--- asked for (PAD.SweepSoon) as the footer looks or a window of ours goes, and runs once, a moment later; a second
--- follows only while one was seen hidden.
+-- The sweep: takes hidden frames off the manager's list. It keeps a frame that was hidden along with its parent, since that
+-- runs no FrameHidden. While any frame is listed, the game blocks A and the d-pad in the world: no jumping or talking. The
+-- triggers stop at the hidden frame too.
+-- A frame has to be hidden in two checks in a row. Checks only run after something changed (PAD.SweepSoon), and never in
+-- combat.
 PAD.SWEEP = 0.5
-local NONE = {}
 function PAD.SweepSoon()
 	if PAD.sweepDue then return end
 	PAD.sweepDue = true
 	C_Timer.After(PAD.SWEEP, PAD.Sweep)
 end
--- (After it, whether View is ours: a window of ours up and unlisted, as gamepad mode came on with it open. PAD.ViewCheck.)
 function PAD.Sweep()
 	PAD.sweepDue = nil
 	PAD.SweepList()
@@ -643,15 +677,14 @@ end
 function PAD.SweepList()
 	local manager = UI.PadOn() and not InCombatLockdown() and GamepadMode.FrameControlsManager
 	local list = manager and rawget(manager, "shownFrames")
-	-- (The whole interface away, Alt-Z or a cinematic: every frame out of sight, and none gone.)
+	-- With the whole interface hidden (Alt-Z, a cinematic), nothing is really gone.
 	if type(list) ~= "table" or #list == 0 or not UIParent:IsVisible() then
 		PAD.hidden = nil
 		return
 	end
 	local was, now, gone = PAD.hidden, nil, nil
 	for _, frame in ipairs(list) do
-		-- Out of sight, not only hidden: a game's window put away under one of ours that stands in for it (the
-		-- gossip under the talk) is no frame to step to, and while listed the game keeps the world's keys blocked.
+		-- IsVisible, not IsShown: some of the game's windows are kept shown under a hidden parent while ours replaces them.
 		if type(frame) == "table" and frame.IsForbidden and not frame:IsForbidden() and not frame:IsVisible() then
 			if was and was[frame] then
 				gone = gone or {}
@@ -663,15 +696,14 @@ function PAD.SweepList()
 		end
 	end
 	PAD.hidden = now
-	for _, frame in ipairs(gone or NONE) do
+	for _, frame in ipairs(gone or PAD.NONE) do
 		PAD.shown[frame], PAD.owed[frame] = nil, nil
 		UI.PadNote("let go of a frame gone unsaid: " .. tostring(frame:GetName() or frame))
 		PAD.Release(frame)
 	end
-	if now then PAD.SweepSoon() end   -- (seen hidden once: looked at again)
+	if now then PAD.SweepSoon() end
 end
--- (A window of the game's shown or put away, as its manager hears it: looked over a moment after, with nothing of
--- ours open too. Only a look asked for from here; nothing runs inside the game's own.)
+-- Checks after the game shows or hides a window too. SweepSoon runs later, so nothing of ours runs inside the game's code.
 if EventRegistry and EventRegistry.RegisterCallback then
 	local function Soon() if UI.PadOn() then PAD.SweepSoon() end end
 	for _, event in ipairs({ "UIParentPanelManager.ShowUIPanel", "UIParentPanelManager.HideUIPanel", "UIParentPanelManager.ForcePanelHide" }) do
@@ -679,10 +711,8 @@ if EventRegistry and EventRegistry.RegisterCallback then
 	end
 end
 
--- For finding faults (/shy pad): the game's gamepad navigation as it stands, a fact a line. Where it is, what it is on,
--- what the pad's buttons are bound to, the binding sets stacked (the top last) and whether each was put there by the
--- game's own code ("secure") or ran as an addon's ("ours": the game then refuses what it does), and how many presses
--- reached a row of our menus.
+-- The report for /shy pad: the state of the navigation, its manager and the key bindings. "secure" means the game wrote a
+-- value; "ours" means it's tainted by an addon, and the game will block what reads it.
 function UI.PadAudit()
 	local out = {}
 	local function Say(...) out[#out + 1] = table.concat({ ... }, " ") end
@@ -699,7 +729,7 @@ function UI.PadAudit()
 	if nav then
 		Say("navigation on:", Name(nav:GetActiveFrame()), "at:", Name(nav:GetCurrentButton()),
 			"bindings:", tostring(rawget(nav, "bindingActive")), "cursor suspended:", tostring(rawget(nav, "isCursorSuspended")))
-		Say("navigation's own fields:", "activeInfo", Secure(nav, "activeInfo"), "currentButton", Secure(nav, "currentButton"))
+		Say("navigation fields:", "activeInfo", Secure(nav, "activeInfo"), "currentButton", Secure(nav, "currentButton"))
 		local info = rawget(nav, "activeInfo")
 		if type(info) == "table" then Say("its panel's buttons:", Secure(info, "buttonGroups")) end
 	end
@@ -709,7 +739,7 @@ function UI.PadAudit()
 		for i, frame in ipairs(fcm.shownFrames or {}) do shown[i] = Name(frame) end
 		Say("frames:", table.concat(shown, ", "), "| focused:", Name(fcm.focusedFrame), "| UI focused:", tostring(fcm.isUIFocused),
 			"| suspended:", Name(fcm.topSuspendedFrame))
-		Say("manager's own fields:", "focusedFrame", Secure(fcm, "focusedFrame"), "isUIFocused", Secure(fcm, "isUIFocused"),
+		Say("manager fields:", "focusedFrame", Secure(fcm, "focusedFrame"), "isUIFocused", Secure(fcm, "isUIFocused"),
 			"shownFrames", Secure(fcm, "shownFrames"))
 	end
 	for _, key in ipairs({ "PAD1", "PAD2", "PAD3", "PAD4", "PADLSHOULDER", "PADRSHOULDER", "PADDUP", "PADDDOWN" }) do
@@ -728,132 +758,17 @@ function UI.PadAudit()
 	return table.concat(out, "\n")
 end
 
--- For finding faults: fields of the chat's own tables that an addon's code wrote. The game's tab click reads
--- them. Reading one makes the click run as that addon, and the game then refuses its gamepad keys
--- (SetPreferredGamepadInteractTarget). In gamepad mode the tables are read after each of the game's chat
--- functions in `after` and `util`. A field newly an addon's is kept with the function it showed after, the time
--- and the stack: ShyCoreDB.padChat, this session's in `now`, the session before in `last`. Only read: nothing is
--- written to a table of the game's.
-PAD.CHAT = {
-	KEPT = 10,    -- sightings a session; no more are looked for after
-	STACK = 14,   -- lines of the stack kept
-	seen = {},
-	globals = { "LAST_ACTIVE_CHAT_EDIT_BOX", "ACTIVE_CHAT_EDIT_BOX", "SELECTED_CHAT_FRAME", "SELECTED_DOCK_FRAME", "DEFAULT_CHAT_FRAME",
-		"GENERAL_CHAT_DOCK", "CURRENT_CHAT_FRAME_ID", "CHAT_FRAMES", "ChatFrameUtil", "ChatFrame3", "FCF_Tab_OnClick", "FCF_SelectDockFrame",
-		"FCFDock_SelectWindow", "FCFDock_GetSelectedWindow", "FCF_GetChatFrameByID", "IsVoiceTranscription", "FCF_FadeInChatFrame" },
-	after = { "FCF_Tab_OnClick", "FCF_SelectDockFrame", "FCFDock_SelectWindow", "FCF_DockFrame", "FCF_UnDockFrame", "FCFDock_AddChatFrame",
-		"FCFDock_RemoveChatFrame", "FCF_OpenTemporaryWindow", "FCF_OpenNewWindow", "FCF_Close", "FCF_SetLocked", "FCF_PopInWindow" },
-	util = { "SetLastActiveWindow", "ActivateChat", "DeactivateChat", "OpenChat" },
-	-- Fields that may hold nothing now. A nil written by an addon counts too.
-	dock = { "selected", "primary", "isDirty", "leftTab", "overflowButton", "DOCKED_CHAT_FRAMES", "HIDDEN_CHAT_FRAMES" },
-	frame = { "isDocked", "dock", "isLocked", "isTemporary", "inUse", "editBox", "footer", "chatType", "chatTarget", "clickAnywhereButton",
-		"isGamepadMenuOpen", "isUninteractable", "isStaticDocked", "minimized", "hasBeenFaded", "oldAlpha", "tellTimer" },
-	box = { "disableActivate", "isGM", "chatFrame", "header", "headerSuffix", "focusLeft", "focusRight", "focusMid", "setText",
-		"ignoreTextChange", "autoCompleteParams", "addSpaceToAutoComplete", "addHighlightedText", "text", "language", "languageID" },
-	tab = { "alerting", "selectedColorTable", "noMouseAlpha", "hasBeenFaded", "oldAlpha", "textWidth", "sizePadding" },
-}
-function PAD.CHAT.Name(frame)
-	if type(frame) ~= "table" then return tostring(frame) end
-	return frame.GetName and frame:GetName() or tostring(frame)
-end
--- One field. Not the game's own, and not seen before: noted.
-function PAD.CHAT.Check(t, key, owner)
-	local C = PAD.CHAT
-	-- (Under pcall: a key the game won't take is passed over.)
-	local ok, secure, by = pcall(issecurevariable, t, key)
-	if not ok or secure then return end
-	local id = owner .. "." .. tostring(key)
-	if C.seen[id] then return end
-	C.seen[id] = true
-	C.found = C.found or {}
-	C.found[#C.found + 1] = id .. " (" .. tostring(by) .. ")"
-end
--- Every field a table holds, and the named ones it may not hold now.
-function PAD.CHAT.All(t, owner, named)
-	if type(t) ~= "table" then return end
-	local Check = PAD.CHAT.Check
-	for key in pairs(t) do
-		if type(key) == "string" or type(key) == "number" then Check(t, key, owner) end
-	end
-	for _, key in ipairs(named or PAD.NONE) do Check(t, key, owner) end
-end
-function PAD.CHAT.Frame(frame)
-	local C = PAD.CHAT
-	local name = C.Name(frame)
-	C.All(frame, name, C.frame)
-	C.All(frame.editBox, name .. "EditBox", C.box)
-	C.All(_G[name .. "Tab"], name .. "Tab", C.tab)
-	C.All(frame.footer, name .. ".footer")
-	C.All(frame.clickAnywhereButton, name .. ".clickAnywhereButton")
-end
--- Reads it all. `where`: the game function this follows, or "login". A sighting is kept as one text.
-function PAD.CHAT.Look(where)
-	local C = PAD.CHAT
-	local kept = C.on and ShyCoreDB.padChat.now
-	if not kept or #kept >= C.KEPT then return end
-	C.found = nil
-	for _, name in ipairs(C.globals) do
-		local secure, by = issecurevariable(name)
-		if not secure and not C.seen[name] then
-			C.seen[name] = true
-			C.found = C.found or {}
-			C.found[#C.found + 1] = name .. " (" .. tostring(by) .. ")"
-		end
-	end
-	local dock, manager = GENERAL_CHAT_DOCK, GamepadMode.FrameControlsManager
-	C.All(ChatFrameUtil, "ChatFrameUtil")
-	C.All(dock, "GENERAL_CHAT_DOCK", C.dock)
-	C.All(dock.DOCKED_CHAT_FRAMES, "DOCKED_CHAT_FRAMES")
-	C.All(manager, "FrameControlsManager")
-	ChatFrameUtil.ForEachChatFrame(C.Frame)
-	local found = C.found
-	if not found then return end
-	C.found = nil
-	-- (The same field on several windows: one line, the windows' numbers after it.)
-	local lines, at = { date("%m/%d %H:%M:%S") .. " after " .. where }, {}
-	for _, hit in ipairs(found) do
-		local n = hit:match("^ChatFrame(%d+)")
-		local what = n and (hit:gsub("^ChatFrame%d+", "ChatFrame#", 1)) or hit
-		if not at[what] then
-			lines[#lines + 1] = what
-			at[what] = #lines
-		end
-		if n then lines[at[what]] = lines[at[what]] .. (lines[at[what]] == what and ": " or " ") .. n end
-	end
-	lines[#lines + 1] = "dock on " .. C.Name(dock.selected) .. ", pad on " .. C.Name(rawget(manager, "focusedFrame"))
-		.. ", typing in " .. C.Name(ACTIVE_CHAT_EDIT_BOX) .. ", last " .. C.Name(LAST_ACTIVE_CHAT_EDIT_BOX)
-	if where ~= "login" then lines[#lines + 1] = debugstack(2, C.STACK, 0) end
-	kept[#kept + 1] = table.concat(lines, "\n")
-end
--- At the login, in gamepad mode: what is there already, then a look after each chat function. Once.
-function PAD.CHAT.Start()
-	local C = PAD.CHAT
-	if C.on or not UI.PadOn() or type(ShyCoreDB) ~= "table" then return end
-	C.on = true
-	local kept = type(ShyCoreDB.padChat) == "table" and ShyCoreDB.padChat or {}
-	ShyCoreDB.padChat = kept
-	kept.last, kept.now = kept.now, {}
-	C.Look("login")
-	for _, name in ipairs(C.after) do
-		hooksecurefunc(name, function() C.Look(name) end)
-	end
-	for _, name in ipairs(C.util) do
-		hooksecurefunc(ChatFrameUtil, name, function() C.Look("ChatFrameUtil." .. name) end)
-	end
-end
-
--- Gamepad for a window. In the game's gamepad mode it is handed to the game's own navigation as it opens (UI.PadShow):
--- its arrow and highlight, A, the triggers to the next window, and B closing what is open over the window, then the
--- window. A pad outside that mode works the window opened last: d-pad/left stick move a focus ring to the nearest
--- control in that direction, A clicks it (a slider: left/right nudge it), B as above. Off in combat (propagation is
--- locked). One listener and one ring serve every window, made as a pad is first used outside gamepad mode.
+-- Gamepad for our windows (PAD.Window). In gamepad mode a window is handed to the game's navigation when it opens. With a
+-- gamepad on but not in that mode, PAD.Keys works the newest window: the d-pad or left stick moves a focus ring to the
+-- nearest control that way, or changes a slider. A clicks, B closes. Off in combat, where key propagation is locked.
 PAD.DIR = { PADDUP = "UP", PADLSTICKUP = "UP", PADDDOWN = "DOWN", PADLSTICKDOWN = "DOWN",
 	PADDLEFT = "LEFT", PADLSTICKLEFT = "LEFT", PADDRIGHT = "RIGHT", PADLSTICKRIGHT = "RIGHT" }
--- The windows up, oldest first; window -> its close (none: the navigation presses its CloseButton); every window.
+-- open: the shown windows, oldest first. closes: window -> its close function; without one, the navigation presses the
+-- window's CloseButton. windows: all of them.
 PAD.open, PAD.closes, PAD.windows = {}, setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
 function PAD.Collect(frame, list)
 	for _, each in ipairs({ frame:GetChildren() }) do
-		if each:IsShown() then
+		if PAD.Seen(each) then
 			local kind = each:IsObjectType("Button") or each:IsObjectType("Slider") or each:IsObjectType("EditBox")
 			if kind and each:IsMouseEnabled() and each:GetCenter() and each:GetWidth() > 4 and each:GetHeight() > 4 then
 				list[#list + 1] = each
@@ -863,9 +778,8 @@ function PAD.Collect(frame, list)
 	end
 	return list
 end
--- B: the menu or question open over the window goes first, then the window. True when that was done here. A window
--- with no close of ours to run (its × a secure button: Professions') or one we may not close now (protected, in a
--- fight) is left to the navigation's own way, its secure press on the window's CloseButton.
+-- What B does: closes an open menu or confirmation, else the window. Returns false when it couldn't, and the navigation then
+-- presses the window's CloseButton securely. That's for windows with a secure × and protected windows in combat.
 function PAD.Back(box)
 	if UI.MenuOwner() then
 		UI.CloseMenu()
@@ -875,14 +789,13 @@ function PAD.Back(box)
 		UI.ConfirmClose()
 		return true
 	end
-	-- (A piece on the screen: the pad goes back where it was. The piece stays.)
+	-- On a HUD piece, B only leaves it.
 	if PAD.pieces[box] and UI.PadOn() then
 		UI.PadHide(box)
 		return true
 	end
 	local close = PAD.closes[box]
 	if not close or (InCombatLockdown() and box:IsProtected()) then
-		-- (The × in its head is the one the navigation presses: a secure one a window made itself, too.)
 		local x = box.head and box.head.close
 		if type(x) == "table" and x.Click and rawget(box, "CloseButton") == nil then box.CloseButton = x end
 		return false
@@ -890,14 +803,14 @@ function PAD.Back(box)
 	close()
 	return true
 end
--- The listener hears the pad while a window is up, a pad is on, and it is outside gamepad mode and a fight.
+-- Turns PAD.Keys on or off.
 function PAD.Hear()
 	if InCombatLockdown() then return end
 	local on = #PAD.open > 0 and not UI.PadOn() and C_GamePad ~= nil and C_GamePad.IsEnabled() == true
 	if not (on or PAD.keys) then return end
 	PAD.Keys():EnableGamePadButton(on)
 end
--- The ring and arrow on the control the pad is on (`to`), over everything in its window; nil puts them away.
+-- Puts the ring and arrow on a control and runs its OnEnter. Nil hides them.
 function PAD.Focus(to)
 	local keys = PAD.Keys()
 	local was = keys.at
@@ -929,7 +842,7 @@ function PAD.Keys()
 	keys:SetSize(1, 1)
 	keys:SetPoint("TOPLEFT")
 	PAD.keys = keys
-	local top = CreateFrame("Frame")   -- (a frame over every child: a texture on the window draws under them)
+	local top = CreateFrame("Frame")   -- a separate frame, because a window's textures draw below its children
 	top:EnableMouse(false)
 	top:Hide()
 	keys.top = top
@@ -956,7 +869,6 @@ function PAD.Keys()
 			return
 		end
 		if UI.MenuOwner() then
-			-- (a menu is open: the menu's own keys)
 			if key == "PAD1" then UI.MenuKey("ENTER") else UI.MenuKey(dir) end
 			return
 		end
@@ -974,7 +886,7 @@ function PAD.Keys()
 		local list = PAD.Collect(box, {})
 		if #list == 0 then return end
 		if not (at and at:IsShown()) then
-			-- (the first stop: the topmost control, then the leftmost)
+			-- Starts on the topmost control, then the leftmost.
 			table.sort(list, function(a, b)
 				local at_, bt = a:GetTop(), b:GetTop()
 				if math.abs(at_ - bt) > 6 then return at_ > bt end
@@ -1012,21 +924,22 @@ function PAD.Drop(box)
 		if PAD.open[index] == box then table.remove(PAD.open, index) end
 	end
 end
--- A window of ours dressing a window of the game's (a desk in the flight master's, the auction house's, the mail's)
--- stands in it, and is the navigation's as part of it: the game hands its own window over as it opens. Handed over
--- by itself too, ours would be a second frame in the triggers' round, and one the manager keeps after the game's
--- window has closed round it.
---   UI.WindowIn(box, frame)        box (a UI.Window) made to stand in the game's window `frame`
-PAD.within = setmetatable({}, { __mode = "k" })
-PAD.dressed = setmetatable({}, { __mode = "k" })   -- the game's window -> ours in it (the footer: FOOT.Inside)
+-- UI.WindowIn(box, frame): puts our window inside the game's, such as the flight master's or the mail. The game hands over its
+-- own window, and ours is navigated as part of it. Handed over too, ours would be a second stop for the triggers, and the
+-- manager would keep it after the game's window closed.
+-- Fires "SHY_WINDOW_IN" (box, frame). The box becomes a child of the frame, so the frame's scale applies to it too.
+PAD.within = setmetatable({}, { __mode = "k" })    -- our windows inside one
+PAD.dressed = setmetatable({}, { __mode = "k" })   -- the game's window -> ours
 function UI.WindowIn(box, frame)
 	PAD.within[box] = true
 	PAD.dressed[frame] = box
 	PAD.Mirror(frame, box)
 	box:SetParent(frame)
 	if PAD.shown[box] then UI.PadHide(box) end
+	Shy:Fire("SHY_WINDOW_IN", box, frame)
 end
--- A window that stood in a game window for a while (the talents, only in gamepad mode) on its own again.
+-- Returns our window inside this game window, shown or not, or nil.
+function UI.WindowInside(frame) return PAD.dressed[frame] end
 function UI.WindowOut(box)
 	PAD.within[box] = nil
 	for frame, ours in pairs(PAD.dressed) do
@@ -1034,21 +947,18 @@ function UI.WindowOut(box)
 	end
 	box:SetParent(UIParent)
 end
--- A window of ours in place of a game window that keeps gamepad controls of its own (the talents': its shoulders,
--- its tree jumps and its cursor reset pick its own buttons, past any ignore mark). Ours can't stand in it: it would
--- share the pad with them. So the game's window is let go of (the manager's FrameHidden, run as the game's: the
--- manager switches its controls off) and ours handed over as a window of its own. Its B stays the game's close,
--- pressed securely (the footer's B: FOOT.ArmB), so the game closes its window its own way.
---   UI.PadInstead(theirs, ours)    the game's window `theirs` up, ours in its place (out of a fight, the next frame:
---                                  the game focuses its window as it opens). nil: ours on its own again
-PAD.instead = setmetatable({}, { __mode = "k" })   -- ours -> { theirs, its own CloseButton before }
+-- UI.PadInstead(theirs, ours): for a game window with built-in gamepad controls, like the talents. They'd still act on the
+-- game's buttons if ours sat inside it. So the game's window is taken back, which turns its controls off, and ours is handed
+-- over. Ours borrows the game's CloseButton, so B still closes the game's window securely (FOOT.ArmB in UI\Footer.lua).
+-- Call it when the game's window opens, and with nil for `theirs` when ours closes.
+PAD.instead = setmetatable({}, { __mode = "k" })   -- ours -> { theirs = , close = the CloseButton it had before }
 function UI.PadInstead(theirs, ours)
 	local was = PAD.instead[ours]
 	if not theirs then
 		if was then
 			PAD.instead[ours] = nil
 			ours.CloseButton = was.close
-			-- (Its window still up, ours closed some other way: the game's again, pad and all.)
+			-- The game's window is still open, so it gets the pad back.
 			if was.theirs:IsShown() and UI.PadOn() and not InCombatLockdown() then
 				GamepadMode.FrameControlsManager:FrameShown(was.theirs)
 			end
@@ -1058,6 +968,7 @@ function UI.PadInstead(theirs, ours)
 	if not UI.PadOn() or InCombatLockdown() then return end
 	if not was then PAD.instead[ours] = { theirs = theirs, close = rawget(ours, "CloseButton") } end
 	ours.CloseButton = rawget(theirs, "CloseButton")
+	-- Next frame, because the game focuses its window while opening it.
 	C_Timer.After(0, function()
 		local now = PAD.instead[ours]
 		if InCombatLockdown() or not UI.PadOn() or not (now and now.theirs == theirs and theirs:IsShown() and ours:IsVisible()) then
@@ -1067,20 +978,23 @@ function UI.PadInstead(theirs, ours)
 		UI.PadShow(ours)
 	end)
 end
-function UI.PadInsteadOf(ours) return PAD.instead[ours] ~= nil end
 function PAD.Opened(box)
-	-- (Its × is B's: the pad passes over it, onto the first thing in its body, PAD.First.)
+	-- B closes the window, so the pad doesn't need to stop on the ×.
 	local x = box.head and box.head.close
 	if type(x) == "table" and x.GetObjectType then UI.PadSkip(x, true) end
-	if PAD.settled and not PAD.within[box] and not PAD.pieces[box] then UI.PadShow(box) end
-	if PAD.pieces[box] and UI.PadOn() then PAD.SweepSoon() end   -- (View binds to reach it: PAD.ViewCheck)
+	-- A HUD piece never takes the pad by itself.
+	if PAD.pieces[box] then
+		if UI.PadOn() then PAD.SweepSoon() end   -- binds View to reach it
+		return
+	end
+	if PAD.settled and not PAD.within[box] then UI.PadShow(box) end
 	PAD.Drop(box)
 	PAD.open[#PAD.open + 1] = box
 	PAD.Hear()
 end
 function PAD.Closed(box)
-	-- Out of sight, by its own hiding or the frame's round it: the navigation lets it go (it is handed over again as it
-	-- shows). The rest is for its own hiding only.
+	-- OnHide also runs when a parent hides. The navigation gives it up either way, but the window only counts as closed when it
+	-- was hidden itself.
 	if not box:IsVisible() then UI.PadHideSoon(box) end
 	if UI.PadOn() then PAD.SweepSoon() end
 	if box:IsShown() then return end
@@ -1092,17 +1006,16 @@ function PAD.Closed(box)
 	end
 	PAD.Hear()
 end
--- A piece on the screen (`piece`: the farm card) shows up by itself, as a session starts. It never takes the pad as it
--- shows: you may be in another window. View reaches it once nothing else is listed (PAD.Unlisted), and B gives the pad
--- back rather than putting the piece away.
-PAD.pieces = setmetatable({}, { __mode = "k" })
--- The pieces View walks (UI.PadPiece): frame -> its opts.
-PAD.reach = setmetatable({}, { __mode = "k" })
+PAD.pieces = setmetatable({}, { __mode = "k" })   -- the HUD pieces
+PAD.reach = setmetatable({}, { __mode = "k" })    -- the HUD pieces View can reach -> their opts (UI.PadPiece)
+PAD.asks = setmetatable({}, { __mode = "k" })     -- those of them with a question (UI.PadAsk)
+-- Sets up the gamepad for a window. piece: true for a HUD piece with a window's title bar, like the farm card. Those show
+-- by themselves, so they don't take the pad. View reaches them, and B leaves them without closing them.
 function PAD.Window(box, close, piece)
 	PAD.closes[box] = type(close) == "function" and close or nil
 	PAD.pieces[box] = piece and true or nil
 	if piece then PAD.reach[box] = PAD.reach[box] or {} end
-	-- (Once a window: UI.Window heads its window as UI.Head does, and both say so.)
+	-- UI.Head and UI.Window both call this for the same window.
 	if PAD.windows[box] then return end
 	PAD.windows[box] = true
 	box.SmartNavigationCloseHandler = function() return PAD.Back(box) end
@@ -1111,23 +1024,26 @@ function PAD.Window(box, close, piece)
 	if box:IsShown() then PAD.Opened(box) end
 end
 
--- The HUD's pieces in reach of View. On the world with no window up, View goes to the first piece on the screen. On a
--- piece, View goes on to the next and, after the last, back to the game. B gives the pad back to the game too.
---   UI.PadPiece(frame, opts)        frame (a HUD box: the quest card) is one of them
---       opts.first      where the pad starts on it: a control, or function(frame) -> one (UI.PadFirst)
---       opts.can        function() -> true while it can be reached (nil: whenever it is in sight). Told again as
---                       that changes: View's marks are looked at again, and a piece the pad is on lets it go
---       opts.foot       the frame whose foot its marks stand under, or function(frame) -> one: the housing you see
---                       (a deck's column round a docked card). nil, or out of sight: frame's own
--- Pieces go left to right across the screen, and top to bottom where they stand in one column.
-PAD.COLUMN = 120   -- pieces whose middles are this close across stand in one column
+-- UI.PadPiece(frame, opts): lets View reach a HUD piece. With no window open, View goes to the first piece, then the next one,
+-- and after the last back to the game. B goes back to the game too. The order is left to right, and top to bottom in a
+-- column.
+--   opts.first   where the pad starts (see UI.PadFirst)
+--   opts.can     function() -> whether it can be reached now. Without it, whenever it's visible. Call UI.PadPiece again when
+--                the answer changes.
+--   opts.foot    the frame whose bottom edge the hints sit on, or function(frame) -> one. The piece itself if nil or hidden
+PAD.COLUMN = 120   -- the screen is cut into columns this wide; a piece belongs to the one its center is in
 function UI.PadPiece(frame, opts)
 	opts = opts or {}
 	local was = PAD.reach[frame]
 	PAD.reach[frame], PAD.pieces[frame] = opts, true
 	if opts.first then UI.PadFirst(frame, opts.first) end
-	if UI.PadOn() then PAD.SweepSoon() end   -- (View binds to reach it: PAD.ViewCheck)
+	if UI.PadOn() then PAD.SweepSoon() end   -- binds View to reach it
 	if PAD.shown[frame] and opts.can and not opts.can() then UI.PadHide(frame) end
+	if PAD.windows[frame] then
+		-- UI.Head may have opened it as a window already.
+		PAD.Drop(frame)
+		PAD.Hear()
+	end
 	if was or PAD.windows[frame] then return end
 	if rawget(frame, "SmartNavigationCloseHandler") == nil then
 		frame.SmartNavigationCloseHandler = function() return PAD.Back(frame) end
@@ -1137,6 +1053,14 @@ function UI.PadPiece(frame, opts)
 		UI.PadHideSoon(self)
 		if UI.PadOn() then PAD.SweepSoon() end
 	end)
+end
+-- UI.PadAsk(card, opts): for a card that asks you something while you play. Like the game's cards, it never takes the pad by
+-- itself, or a press meant for the world could answer it. View goes to it before any piece. With a window open, the
+-- triggers go to it. opts are UI.PadPiece's. Call it again when the answer of opts.can changes, before you hide the
+-- controls the pad may be on.
+function UI.PadAsk(card, opts)
+	PAD.asks[card] = true
+	UI.PadPiece(card, opts)
 end
 function PAD.Reachable()
 	local list, at = {}, {}
@@ -1148,13 +1072,14 @@ function PAD.Reachable()
 		end
 	end
 	table.sort(list, function(a, b)
+		if PAD.asks[a] ~= PAD.asks[b] then return PAD.asks[a] == true end
 		local pa, pb = at[a], at[b]
 		if pa[1] ~= pb[1] then return pa[1] < pb[1] end
 		return pa[2] > pb[2]
 	end)
 	return list
 end
--- The piece after `from` on View's walk, or nil: the last.
+-- Returns the piece View goes to after `from`, or nil after the last.
 function PAD.NextPiece(from)
 	local list = PAD.Reachable()
 	for i, frame in ipairs(list) do
@@ -1162,7 +1087,7 @@ function PAD.NextPiece(from)
 	end
 	return list[1] ~= from and list[1] or nil
 end
--- View pressed on a piece: the next one has the pad, or after the last the game has it again.
+-- View pressed on a piece.
 function PAD.Onward(from)
 	if InCombatLockdown() or not UI.PadOn() then return end
 	local nxt = PAD.NextPiece(from)
@@ -1170,12 +1095,11 @@ function PAD.Onward(from)
 	if nxt then UI.PadShow(nxt) end
 end
 
--- The gamepad's shortcuts to the HUD (both shoulders held: the d-pad's up the quest tracker, Y the buffs) hand the
--- game's own piece to its navigation. Where a piece of ours stands in for it (the game's out of sight), ours is
--- handed over in its place: the game's let go of again (its frame manager's FrameHidden, run as the game's), ours
--- given (UI.PadShow), B giving it back. A hook after the game's own press: nothing of its button is written.
---   UI.PadShortcut(key, ours, theirs)   key: "QUESTS" or "BUFFS"; ours: a frame, or function() -> the one up now
---                                       (nil: the game's own, as it ships); theirs: the game's frames it stands in for
+-- UI.PadShortcut(key, ours, theirs): with both shoulder buttons held, d-pad up goes to the game's quest tracker and Y to its
+-- buffs. Where our frame has replaced the game's, this sends the pad to ours instead, right after the game's press.
+--   key      "QUESTS" or "BUFFS"
+--   ours     a frame, or function() -> the one showing now. Nil leaves the shortcut to the game
+--   theirs   a list of the game's frames that ours replaces
 PAD.SHORTCUTS = { BAR = "GamepadMainActionBarFramePageUnitShortcutsActionBar", QUESTS = "dpadTopButton", BUFFS = "faceTopButton" }
 PAD.shortcut = {}
 local function ShortcutBack(box)
@@ -1196,7 +1120,7 @@ function PAD.Shortcut(key, down)
 		ours.SmartNavigationCloseHandler = ShortcutBack(ours)
 		ours:HookScript("OnHide", function(self) UI.PadHideSoon(self) end)
 	end
-	-- (Heard twice for one press, the button's and the frame's own: handed over once, focused the second time.)
+	-- One press can get here twice, from the button's hook and from the frame's.
 	if PAD.shown[ours] then UI.PadFocus(ours) else UI.PadShow(ours) end
 end
 function PAD.HookShortcuts()
@@ -1216,8 +1140,8 @@ function UI.PadShortcut(key, ours, theirs)
 	PAD.shortcut[key] = PAD.shortcut[key] or {}
 	local s = PAD.shortcut[key]
 	s.ours, s.theirs = ours, theirs or {}
-	-- The game's other ways to the same frames (the main menu's wheel: View Buffs) end in the frame's own
-	-- SetGamepadFocus: heard after it runs, so those reach ours too. Only a call the frame holds itself is hooked.
+	-- The main menu's wheel (View Buffs) goes to the same frames through their SetGamepadFocus, so that's hooked too. Only
+	-- where the frame has the function itself: hooking an inherited one would add a field to it.
 	s.heard = s.heard or {}
 	for _, frame in ipairs(s.theirs) do
 		if not s.heard[frame] and type(rawget(frame, "SetGamepadFocus")) == "function" then
@@ -1225,97 +1149,24 @@ function UI.PadShortcut(key, ours, theirs)
 			hooksecurefunc(frame, "SetGamepadFocus", function() PAD.Shortcut(key, true) end)
 		end
 	end
-	-- (The gamepad's bars may load after this: hooked as they do.)
+	-- The gamepad bars may not be loaded yet.
 	if not PAD.HookShortcuts() and not PAD.waitingBars then
 		PAD.waitingBars = true
 		EventUtil.ContinueOnAddOnLoaded("Blizzard_GamepadActionBars", PAD.HookShortcuts)
 	end
 end
 
--- An action put on the game's gamepad bars at the button you press next: Bind, as the game's spellbook offers it.
--- The game's own binding screen can't be started by an addon (it sets the pad's interact target, which is the
--- game's alone), so the press is caught by the footer (UI.PadCatch) and the action placed here. The triggers held
--- with it pick the bar as they do in play: none the top bar, the left or right its own, both the bottom. A bar that
--- stands in for another (a stance's) takes the press as it does in play.
---   UI.PadBind(window, name, pickup, ...) -> true when it waits   pickup(...) puts the action on the cursor
---                                       (C_SpellBook.PickupSpellBookItem, slot, bank); name is said while it waits
-PAD.BIND = { BUTTONS = 8 }
-function PAD.BindSlot(index, left, right)
-	local frame = _G.GamepadMainActionBarFrame
-	local unit = frame and frame.PageUnit
-	local bars = unit and unit.actionBars
-	if not bars then return nil end
-	local bar = (left and right and bars.bottomBar) or (left and bars.leftBar) or (right and bars.rightBar) or bars.topBar
-	local page = unit.PageTracker and unit.PageTracker.currentPage
-	if not (left or right) and page == Constants.GamepadActionBarConstants.GAMEPAD_ACTION_BAR_PAGE_UNIT_SPECIAL_PAGE_INDEX then
-		return nil, GAMEPAD_POSSESS_BAR_MODIFICATION_NOT_POSSIBLE
-	end
-	for _, over in ipairs(unit.overrideBars or PAD.NONE) do
-		if over:IsBarActivelyOverridingActionBar(bar) then
-			bar = over
-			break
-		end
-	end
-	if bar == bars.possessBar then return nil, GAMEPAD_POSSESS_BAR_MODIFICATION_NOT_POSSIBLE end
-	local button = bar and bar.actionButtons and bar.actionButtons[index]
-	local slot = button and button:GetID() or 0
-	-- (0: a button the game keeps for itself, Jump or Interact)
-	if slot == 0 then return nil, GAMEPAD_BIND_FAILURE_HARCODED_ACTION end
-	if not C_GamepadUI.IsValidGamepadActionStorageSlotIndex(slot) then return nil, GAMEPAD_BIND_FAILURE_INVALID_STANDARD_SLOT end
-	return slot
-end
--- The action on the cursor and into the slot. What the slot held goes (still in the spellbook).
-function PAD.BindPlace(slot, pickup, ...)
-	ClearCursor()
-	pickup(...)
-	if not GetCursorInfo() then return false end
-	PlaceAction(slot)
-	ClearCursor()
-	return true
-end
-function UI.PadBind(window, name, pickup, ...)
-	if InCombatLockdown() or not (UI.PadOn() and C_GamepadUI and _G.GamepadMainActionBarFrame) then return false end
-	local args = { n = select("#", ...), ... }
-	local keys, hold = {}, {}
-	for index = 1, PAD.BIND.BUTTONS do
-		local key = GetBindingKey("GAMEPADACTIONBUTTON" .. index, 1)
-		if key then keys[key] = index end
-	end
-	local left, right = GetBindingKey("GAMEPADLEFTMOD", 1), GetBindingKey("GAMEPADRIGHTMOD", 1)
-	if left then hold[#hold + 1] = left end
-	if right then hold[#hold + 1] = right end
-	return UI.PadCatch({
-		window = window,
-		text = GAMEPAD_EDIT_FRAME_BIND_INFO_FRAME_BIND_INSTRUCTION .. " " .. tostring(name),
-		hold = hold,
-		press = function(padKey, held)
-			local index = keys[padKey]
-			if not index then
-				UIErrorsFrame:AddMessage(GAMEPAD_BIND_FAILURE_HARCODED_ACTION, RED_FONT_COLOR:GetRGBA())
-				return
-			end
-			local slot, why = PAD.BindSlot(index, left and held[left], right and held[right])
-			if not slot then
-				UIErrorsFrame:AddMessage(why or GAMEPAD_BIND_FAILURE_GENERIC_FAIL, RED_FONT_COLOR:GetRGBA())
-				return
-			end
-			if not PAD.BindPlace(slot, pickup, unpack(args, 1, args.n)) then
-				UIErrorsFrame:AddMessage(GAMEPAD_BIND_FAILURE_NO_ACTION_ON_CURSOR, RED_FONT_COLOR:GetRGBA())
-			end
-		end,
-	})
-end
-
--- Where the gamepad bars keep their actions: the slot PickupAction, PlaceAction and GetActionInfo take for a button
--- on one of the three standard pages. Worked out as the game's own bars do it, from its constants and its first
--- slot; nothing of the bars is read, so it holds out of gamepad mode too. A stance's bar or the possess page that
--- stands in for a bar in play is not followed here (PAD.BindSlot reads the live bar for that).
+-- The action slots behind the gamepad bars, for PickupAction, PlaceAction and GetActionInfo. Computed the way the game does
+-- it, without reading the bars, so it works outside gamepad mode too. It doesn't know about a stance or possess bar that's
+-- replacing one right now.
+--   page    1 to 3
 --   layer   1 no trigger, 2 LT, 3 RT, 4 LT + RT (the game's top, left, right and bottom bars)
 --   button  1 d-pad left, 2 up, 3 right, 4 down, 5 face left, 6 top, 7 right, 8 bottom
--- The plain face four (Interact, Inspect, Back, Jump) are the game's own on every page: they have no slot.
+-- The face buttons without a trigger (Interact, Inspect, Back, Jump) belong to the game and have no slot.
 --   UI.PadStorage(page, layer, button) -> slot, or nil
---   UI.PadSpotOf(slot) -> page, layer, button, or nil for a slot that isn't one of these
-PAD.RESERVED = 5             -- the first reserved button of a page (the game's FIRST_RESERVED_PAGE_UNIT_SLOT_INDEX)
+--   UI.PadSpotOf(slot) -> page, layer, button, or nil
+PAD.RESERVED = 5             -- the first of those face buttons (the game's FIRST_RESERVED_PAGE_UNIT_SLOT_INDEX)
+-- Returns: buttons per layer, button ids per page, how many of them are reserved, slots per page, number of pages.
 function PAD.Storage()
 	local K = Constants.GamepadActionBarConstants
 	local reserved = K.NUM_RESERVED_SLOTS_PER_GAMEPAD_ACTION_BAR_PAGE_UNIT
@@ -1340,10 +1191,10 @@ function UI.PadSpotOf(slot)
 	if id >= PAD.RESERVED then id = id + reserved end
 	return math.floor(offset / stride) + 1, math.floor((id - 1) / per) + 1, (id - 1) % per + 1
 end
--- A stance's bar (the game's setting GamepadStanceBarOverride puts it over one bar of a page): its eight buttons are
--- kept after the three pages, one stance after another, by the stance's place (GetBonusBarOffset, from 1).
+-- Stance bars replace one bar of a page (the GamepadStanceBarOverride setting). Their slots come after the three pages.
+--   offset  the stance's number, from GetBonusBarOffset (starts at 1)
 --   UI.PadStanceStorage(offset, button) -> slot, or nil
---   UI.PadStanceOf(slot) -> offset, button, or nil for a slot that isn't one of these
+--   UI.PadStanceOf(slot) -> offset, button, or nil
 function UI.PadStanceStorage(offset, button)
 	local per, _, _, stride, pages = PAD.Storage()
 	local bars = Constants.GamepadActionBarConstants.NUM_GAMEPAD_STANCE_ACTION_BARS
@@ -1359,5 +1210,4 @@ function UI.PadStanceOf(slot)
 	return math.floor(offset / per) + 1, offset % per + 1
 end
 
--- (For the parts after this one.)
 P.PAD = PAD

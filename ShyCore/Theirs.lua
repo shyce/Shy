@@ -1,54 +1,46 @@
--- The game's own pieces in our Edit Mode: where they are kept.
+-- Shy.HUD.Theirs: saves the positions and settings of the game's frames from our Edit Mode.
 --
--- Every frame Edit Mode places is a piece here too (Frames.lua adopts them), moved like ours. While you arrange,
--- a place you give one is kept with ours. On Save it goes into the game's active layout, the store the game reads
--- as it logs in, and ours lets go of it: the game's Edit Mode and ours then agree, and the place stays with the
--- family switched off.
+-- Our Edit Mode can move every frame the game's Edit Mode can (Frames.lua makes a box for each). While you arrange, a
+-- frame's new position is saved in our settings (core.db.hud). On Save, Write copies it into the game's active layout
+-- and removes ours. So both Edit Modes agree, and the position stays if the addons are turned off.
 --
--- The game takes a layout written from here but lays nothing out by it, and its own Edit Mode keeps the copy it
--- had. Going to another layout and straight back makes it read the layouts again and lay its frames out itself.
--- Never in a fight: a place given then stays kept with ours until the next Save.
+-- The game accepts a changed layout, but doesn't move anything until it loads the layouts again. Switching to another
+-- layout and back makes it do that (Refresh).
 --
--- A preset can't be written, by the game's rule. On one, the places stay kept with ours.
+-- Positions stay in our settings instead when:
+--   you're in combat         until the next Save
+--   a preset is active       the game doesn't let anyone change presets
+--   gamepad mode is on       saving a layout then needs a reload (Shy.HUD.SaveLayouts). Frame settings are still saved,
+--                            because only the game can apply those
+--   an addon places it       HUD.Seated
+--   the game ignores it      some frames don't move to the saved position. Write checks that for each one
 --
--- In gamepad mode the places stay kept with ours too, on any layout. A layout written from here there costs a
--- reload (HUD.lua's Shy.HUD.SaveLayouts), and a place needs none: ours holds the piece where you put it, kept by
--- layout like our own. A setting of theirs you change is still written, since only the game can lay that out.
+-- A frame's settings come from the table the game's Edit Mode uses for its settings list, so new frames work without changes
+-- here. RULES has what the game decides in code instead. Changed settings wait here until Save too, and then the frame
+-- shows them. If Edit Mode closes without Save, they're still there the next time.
 --
--- Not every piece follows a written place: the game leaves some where they were. So a write is checked as it
--- is made: a piece the game left where it was, or laid somewhere else, keeps its place with ours after all, and
--- stays where you put it. A piece an addon of ours seats is never written: its place is that addon's.
+-- Half a second after a Save, Check compares everything again. If something doesn't match, it raises an error for the
+-- error list and the player sees nothing.
 --
--- Their settings are the game's own too: the list its Edit Mode shows for a piece, read from the table that list
--- is drawn from, so a piece the game adds has its settings here with nothing written for it. What the game decides
--- in a piece's own code and not in that table is said again in RULES, a system at a time. A setting you change
--- waits like a place: it is kept here, by layout, and goes into the layout with the places in the one write.
--- Nothing of the game's is laid out before that, so the piece shows it once you save (measured: a size written
--- this way holds, and the game's piece takes it as it reads the layout again). Revert and Undo take it back like
--- a move. Closed before a Save, what waits is there the next time, still unsaved.
---
--- A moment later it is checked once more: the game is on your layout again, each piece written stands where you
--- put it, the layout holds each setting written and the game's piece took it. Those are two things: a piece of ours
--- drawn or sized over the game's says nothing of either. What doesn't hold goes to the error bag, said plainly,
--- and nothing is shown.
---
---   Shy.HUD.Theirs.Waiting() -> { box, ... }   the game's pieces with a place of ours still to write (none in
---                                              gamepad mode: there a place is kept with ours)
---   Shy.HUD.Theirs.Write() -> n, why, sets     writes them; n places written. why none: "preset", "fight",
---                                              "gamepad", or nil. sets: how many settings went with them
---   Shy.HUD.Theirs.Preset() -> bool            the active layout is one of the game's presets
---   Shy.HUD.Theirs.Anchor(frame) -> anchor     where a frame stands now, as the game's layouts say it
---   Shy.HUD.Theirs.Rows(box) -> { row, ... }   a game piece's settings, as its Edit Mode lists them now. A row:
---       key, label, kind ("toggle", "slider", "choice"), get(), set(value), changed() (not the game's default),
---       reset() (the default again), unsaved(); a slider's min, max, step, format(value) and ends = { low, high }
---       (words for its ends where the game shows no number); a choice's items = { { value, text }, ... }
---   Shy.HUD.Theirs.Fixed() -> why              "preset" while nothing of theirs can be changed, else nil
---   Shy.HUD.Theirs.Layout() -> name, preset    the layout a Save writes to
---   Shy.HUD.Theirs.Unsaved(box) -> n           how many of its settings wait (nil: of every piece's)
---   Shy.HUD.Theirs.Revert(box)                 its settings and its place as the layout has them
---   Shy.HUD.Theirs.ResetPlace(box)             back to the game's default place, on Save
---   Shy.HUD.Theirs.PlaceWaits(box) -> bool     that waits.   AtHome(box): it is, or will be, at its default place
--- Bus: "SHY_HUD_THEIRS" as a setting of theirs changes, here or in the layout.
+--   Shy.HUD.Theirs.Waiting() -> { box, ... }   the frames with a position to save. Empty in gamepad mode
+--   Shy.HUD.Theirs.Write() -> n, why, sets     saves everything. n: positions saved. why, if none: "preset", "fight",
+--                                              "gamepad" or nil. sets: how many settings were saved
+--   Shy.HUD.Theirs.Preset() -> bool            whether the active layout is a preset
+--   Shy.HUD.Theirs.Anchor(frame) -> anchor     a frame's current position, in the format of the game's layouts
+--   Shy.HUD.Theirs.Rows(box) -> { row, ... }   a frame's settings, as the game's Edit Mode would list them now. A row:
+--       key, label, kind ("toggle", "slider" or "choice"), get(), set(value), unsaved(),
+--       changed(), reset()              compares with the game's default / sets it
+--       min, max, step, format(value)   for a slider. ends = { low, high }: texts for its ends, if the game shows no
+--                                       number
+--       items = { { value, text }, ... }   for a choice
+--   Shy.HUD.Theirs.Fixed() -> why              "preset" if settings can't be changed, else nil
+--   Shy.HUD.Theirs.Layout() -> name, preset    the layout that Save writes to
+--   Shy.HUD.Theirs.Unsaved(box) -> n           how many settings are unsaved. box nil: of all frames
+--   Shy.HUD.Theirs.Revert(box)                 undoes its unsaved settings and position
+--   Shy.HUD.Theirs.ResetPlace(box)             the game's default position, applied on Save
+--   Shy.HUD.Theirs.PlaceWaits(box) -> bool     whether ResetPlace is waiting for Save
+--   Shy.HUD.Theirs.AtHome(box) -> bool         whether it's at its default position, or will be after Save
+-- Fires "SHY_HUD_THEIRS" when a setting changed, here or in the game's layout.
 
 local HUD = Shy.HUD
 local core = Shy.core
@@ -59,9 +51,8 @@ HUD.Theirs = T
 local function Known(v) return type(v) == "number" and not issecretvalue(v) end
 local function Round(v) return math.floor(v * 100 + 0.5) / 100 end
 
--- From the corner of the screen the frame is nearest, in the frame's own units (as the game sets a point). A frame
--- by the right edge keeps its distance from that edge on any screen. A frame lifted from its foot for a moment
--- (the chat while you type) is read where it stands unlifted: its place hasn't changed.
+-- Measured from the nearest corner of the screen, so it's right on any screen size, and in the frame's scale. If
+-- the frame is raised for a moment (HUD.Lifted, like the chat while you type), uses the position it goes back to.
 function T.Anchor(frame)
 	local left, bottom, width, height = frame:GetLeft(), frame:GetBottom(), frame:GetWidth(), frame:GetHeight()
 	if not (Known(left) and Known(bottom) and Known(width) and Known(height)) then return nil end
@@ -77,8 +68,8 @@ function T.Anchor(frame)
 		offsetY = Round(end_ == "BOTTOM" and bottom or top - up) }
 end
 
--- The layouts as the game keeps them, the active one of yours (nil on a preset), and its place in the game's list.
--- (The game hands out a whole copy at every asking: a reader takes the one Shy.Layouts keeps, a write its own.)
+-- Returns the game's layouts, the active one (nil if it's a preset), and its index. GetLayouts copies everything each
+-- time, so this uses the copy Shy.Layouts has. fresh: get a new copy, to change it.
 local function Active(fresh)
 	local kept = not fresh and Shy.Layouts
 	local info
@@ -101,12 +92,11 @@ local function System(layout, system, index)
 	end
 end
 
--- A piece stuck to another keeps to it: that is ours to hold, not a place the game's layout can say. So is one an
--- addon of ours seats, and one the game would not move the last time (until you move it again).
-local ours = {}   -- [box] = { x, y }: its place as the game last refused it
+-- Leaves out docked frames, because the game's layouts can't hold that, frames an addon places, and frames the game
+-- didn't move the last time, until you move them again.
+local ours = {}   -- [box] = { x, y }: the position the game ignored
 function T.Waiting()
 	local list = {}
-	-- (Gamepad mode: every place is kept with ours, so none waits to be written.)
 	if HUD.PadHolds() then return list end
 	HUD.Each(function(box)
 		local frame, saved = box.foreign, core.db.hud[box.id]
@@ -120,16 +110,21 @@ function T.Waiting()
 end
 
 ---------------------------------------------------------------------------
--- Their settings: what the layout holds, and what waits
+-- Saved and unsaved settings
 ---------------------------------------------------------------------------
 
--- want: what you set and the layout didn't hold when you first touched it, by layout, piece and setting.
--- first: what the layout held then. left: what waited as Edit Mode closed, for the next time.
--- PLACE: a piece's place among its settings, "default" or "own".
+-- want     the values you set, if different from `first`: [layout][frame key][setting]
+-- first    the layout's values when you first changed them, in the same form
+-- left     the unsaved values from when Edit Mode was last closed
+-- pieces   [frame key] = box
+-- PLACE    an extra setting for the frame's position: "default" or "own"
+-- KEEPER   the id under which HUD.Undo saves `want`
+-- placing  true while ResetPlace runs. wrote: what the last Save wrote: { places, settings }
 local S = { want = {}, first = {}, left = nil, pieces = {}, PLACE = "place", KEEPER = "game.settings" }
 T.S = S
 
--- The layout read once and kept until it may have changed. now.systems: the active layout's pieces, a preset's too.
+-- The active layout, read once and kept until Stale. key: its type and name, for S.want and S.first (nil for a preset).
+-- systems: its frames. byKey: the same by frame key. maps: [frame key][setting] = value.
 local now = { read = false, byKey = {}, maps = {} }
 
 local function Stale()
@@ -169,7 +164,7 @@ function T.Fixed()
 	return Read().preset and "preset" or nil
 end
 
--- What the layout holds for a piece's setting; nil for one it doesn't keep.
+-- A setting's value in the layout, or nil if it isn't in there.
 local function Stored(key, setting)
 	local entry = Read().byKey[key]
 	if not entry then return nil end
@@ -189,7 +184,7 @@ local function Deep(root, a, b)
 	return root[a][b]
 end
 
--- (A table left with nothing in it would read as a change: it goes.)
+-- Removes a value, and the tables it leaves empty. Undo would see an empty table as a change.
 local function Clear(root, a, b, key)
 	local inner = root[a] and root[a][b]
 	if not inner then return end
@@ -198,8 +193,8 @@ local function Clear(root, a, b, key)
 	if next(root[a]) == nil then root[a] = nil end
 end
 
--- What the setting is as you have it now: what you set, else what the layout held when you first touched it (a
--- step taken back after a Save), else what the layout holds.
+-- A setting's current value, saved or not. `first` counts before the layout, for an undo after a Save: the layout then
+-- has the new value, and the old one is the current one.
 local function Value(key, setting)
 	local layout = Read().key
 	if layout then
@@ -236,7 +231,7 @@ local function PieceOf(box)
 end
 
 ---------------------------------------------------------------------------
--- The game's table, and what its own code decides
+-- The game's settings table, and RULES
 ---------------------------------------------------------------------------
 
 local function Infos(system)
@@ -251,7 +246,7 @@ local function InfoOf(system, setting)
 	return map and map[setting] or nil
 end
 
--- The game's default layout, as its own Edit Mode asks for it: { settings = { [setting] = value }, anchorInfo }.
+-- A frame in the game's default layout: { settings = { [setting] = value }, anchorInfo }, or nil.
 local function Default(system, index)
 	local presets = EditModePresetLayoutManager
 	if not (presets and presets.GetPresetLayoutMapByIndex) then return nil end
@@ -261,8 +256,10 @@ local function Default(system, index)
 	return type(of) == "table" and of.settings ~= nil and of or nil
 end
 
--- The piece asked about, for a rule: p.index, p.Raw(setting), p.Is(setting, value), p.On(setting), p.Has(setting),
--- p.home (it stands at its default place).
+-- What a rule gets as `piece`: the frame it's about (Ask sets it).
+--   index                its systemIndex
+--   home                 true if it's at its default position
+--   Raw(setting), Is(setting, value), On(setting), Has(setting)   its settings
 local p = {}
 local about
 function p.Raw(setting) return Value(about, setting) end
@@ -283,12 +280,13 @@ local function Words(...)
 	return list
 end
 
--- By system, what the game's Edit Mode decides in each piece's own code and its table doesn't say:
---   show(p, setting)    false: the setting is left out now
---   alt(p, setting)     true: it goes by its other name
---   texts(p, setting)   a choice's words now, in the order of its values
---   after(p, setting, set)   a change that carries others with it: set(setting, value)
---   moved(p, set)       the piece given a place, or sent back to its default one
+-- What the game's Edit Mode decides in code instead of its table. By Enum.EditModeSystem. MAKE has a function for each,
+-- by the name in that enum.
+--   show(piece, setting)         false hides the setting
+--   alt(piece, setting)          true: use the setting's other name (altName)
+--   texts(piece, setting)        returns a choice's texts, if they differ from the table's
+--   after(piece, setting, set)   changes other settings along with this one: set(setting, value)
+--   moved(piece, set)            called when the frame gets another position
 local RULES = {}
 T.RULES = RULES
 local MAKE = {}
@@ -302,7 +300,7 @@ end
 
 function MAKE.UnitFrame()
 	local U, I, G = Enum.EditModeUnitFrameSetting, Enum.EditModeUnitFrameSystemIndices, Enum.RaidGroupDisplayType
-	-- A party in the game's own style has none of these: they are the raid style's.
+	-- The party frames only have these when they use the raid style.
 	local RAID_STYLE = { [U.FrameHeight] = true, [U.FrameWidth] = true, [U.AuraOrganizationType] = true,
 		[U.DebuffIconSize] = true, [U.BigDefensiveIconSize] = true, [U.BuffIconSize] = true, [U.Opacity] = true,
 		[U.DisplayBorder] = true, [U.SortPlayersBy] = true }
@@ -329,7 +327,7 @@ function MAKE.UnitFrame()
 	}
 end
 
--- (A cast bar locked under your frame takes no place: the game lets go of the lock as you move it.)
+-- Moving the cast bar unlocks it from the player frame, as in the game's Edit Mode.
 function MAKE.CastBar()
 	local C = Enum.EditModeCastBarSetting
 	return {
@@ -349,7 +347,7 @@ function MAKE.AuraFrame()
 				return flat and Words(DIRECTION .. "LEFT", DIRECTION .. "RIGHT") or Words(DIRECTION .. "DOWN", DIRECTION .. "UP")
 			end
 		end,
-		-- (Turned, the icons keep about where they were: which way they wrap and which way they run change places.)
+		-- When the orientation changes, swap wrap and direction, so the icons stay in about the same place.
 		after = function(piece, setting, set)
 			if setting ~= A.Orientation then return end
 			local wrap, direction = piece.Raw(A.IconWrap), piece.Raw(A.IconDirection)
@@ -426,7 +424,7 @@ function MAKE.EncounterEvents()
 	}
 end
 
--- (This client leaves the one about your own frame out.)
+-- The game hides this setting in this client.
 function MAKE.PersonalResourceDisplay()
 	local P = Enum.EditModePersonalResourceDisplaySetting
 	return {
@@ -434,8 +432,7 @@ function MAKE.PersonalResourceDisplay()
 	}
 end
 
--- A system's rule, made the first time one of its pieces is asked about. (One with no settings on this client
--- has none.)
+-- Returns a system's rule, made on first use, or nil.
 local function Rule(system)
 	local rule = RULES[system]
 	if rule == nil then
@@ -449,8 +446,8 @@ local function Rule(system)
 end
 T.Rule = Rule
 
--- The settings that size a whole piece, by their names in the game's lists. On a piece ours gives its size they
--- change nothing you'd see (HUD.Decides).
+-- The names of the settings for a frame's size. They do nothing on a frame whose size an addon sets (HUD.Decides).
+-- T.Sizes(system) returns { [setting] = true }.
 local SIZES = { "Size", "IconSize", "BarSize", "OverallSize", "FrameSize", "Scale", "Width", "Height", "FrameWidth",
 	"FrameHeight", "WidthHundreds", "HeightHundreds", "BarWidthScale" }
 local sizes = {}
@@ -472,14 +469,14 @@ function T.Sizes(system)
 end
 
 ---------------------------------------------------------------------------
--- A piece's settings, as rows
+-- The rows for a frame's settings
 ---------------------------------------------------------------------------
 
 local function Told()
 	Shy:Fire("SHY_HUD_THEIRS")
 end
 
--- A change is a step you can take back, and something to save. The step is told by the setting's name.
+-- Adds an undo step with the setting's name, and updates the Save button.
 local function Changed(name)
 	local undo, editor = HUD.Undo, HUD.Editor
 	if undo and undo.keepers[S.KEEPER] then
@@ -490,8 +487,8 @@ local function Changed(name)
 	Told()
 end
 
--- One of the game's settings set, with what the game sets along with it: a setting it keeps the same on another
--- piece, and what the piece's own rule carries.
+-- Changes a setting, and the ones the game changes with it: the same setting on another frame (GetMirroredSettings),
+-- and whatever the rule's `after` does.
 local function Set(box, setting, value)
 	local system, index, key = PieceOf(box)
 	if not system or not Put(key, setting, value) then return false end
@@ -513,7 +510,8 @@ local function Row(box, system, index, key, info, rule)
 	row.label = (rule and rule.alt and info.altName and rule.alt(Ask(box, index, key), setting)) and info.altName or info.name or ""
 	local hundreds, ones = info.compositeNumberHundredsSetting, info.compositeNumberTensAndOnesSetting
 	local whole = info.isCompositeNumberSetting and hundreds ~= nil and ones ~= nil
-	-- As the layout keeps it. A number in two halves (a chat window's width) is kept as its hundreds and the rest.
+	-- The value as the layout has it. of: Value or Stored. Some numbers, like the chat's width, are saved as two settings:
+	-- the hundreds, and the rest.
 	local function Raw(of)
 		if whole then return math.floor((of(key, hundreds) or 0) * 100 + (of(key, ones) or 0)) end
 		return of(key, setting)
@@ -584,7 +582,7 @@ local function Row(box, system, index, key, info, rule)
 	return row
 end
 
--- Whether a piece keeps a setting: a number in two halves needs both.
+-- Whether the layout has this setting for the frame.
 local function Keeps(key, info)
 	if info.isCompositeNumberSetting then
 		return Stored(key, info.compositeNumberHundredsSetting) ~= nil and Stored(key, info.compositeNumberTensAndOnesSetting) ~= nil
@@ -592,7 +590,7 @@ local function Keeps(key, info)
 	return Stored(key, info.setting) ~= nil
 end
 
--- left: filled with the settings a rule leaves out now (for whoever checks the list against the game's).
+-- left: an optional table that gets the settings a rule hides: { [setting] = true }.
 function T.Rows(box, left)
 	local system, index, key = PieceOf(box)
 	local rows = {}
@@ -631,7 +629,6 @@ function T.Unsaved(box)
 	return n
 end
 
--- The piece as the layout has it: what waits of its settings is let go, and so is a place of ours.
 function T.Revert(box)
 	local _, _, key = PieceOf(box)
 	if not key then return end
@@ -656,8 +653,8 @@ function T.AtHome(box)
 	return key ~= nil and Value(key, S.PLACE) == "default" and not (saved and saved.x)
 end
 
--- The game's "Reset To Default Position". A place of ours is let go now; the default one is the game's to lay
--- out, so the piece goes there as you save.
+-- Like "Reset To Default Position" in the game's Edit Mode. Our position is removed now, but the game only moves the
+-- frame on Save.
 function T.ResetPlace(box)
 	local system, index, key = PieceOf(box)
 	if not system or T.Fixed() then return false end
@@ -674,7 +671,7 @@ function T.ResetPlace(box)
 	return true
 end
 
--- A piece of theirs given a place: a default one that waited is no longer asked for.
+-- A frame got a new position: cancel a waiting ResetPlace.
 Shy:On("SHY_HUD_MOVED", function(box)
 	if S.placing or type(box) ~= "table" or not box.foreign then return end
 	local saved = core.db.hud[box.id]
@@ -694,13 +691,13 @@ Shy:On("SHY_HUD_MOVED", function(box)
 	end
 end)
 
--- Undo and Revert hold what waits as one thing: every setting you set, by layout.
+-- Lets Undo and Revert save and restore all unsaved settings at once.
 if HUD.Undo then
 	HUD.Undo.Keeper({ id = S.KEEPER, title = "a setting",
 		take = function() return S.want end,
 		put = function(kept)
 			S.want = type(kept) == "table" and kept or {}
-			-- (A step put back may name a setting not touched since Edit Mode opened: what the layout holds is what it was.)
+			-- An undo step can have settings that weren't changed since Edit Mode opened. Fill in `first` for them.
 			local layout = Read().key
 			for key, settings in pairs(layout and S.want[layout] or {}) do
 				local first = Deep(S.first, layout, key)
@@ -712,7 +709,7 @@ if HUD.Undo then
 		end })
 end
 
--- What waits as Edit Mode closes is kept for the next time: it comes back unsaved, with Save lit.
+-- Keeps unsaved settings when Edit Mode closes, and brings them back the next time it opens.
 Shy:On("SHY_HUD_LAYOUT", function(on)
 	Stale()
 	if on then
@@ -741,7 +738,7 @@ Shy:On("SHY_HUD_LAYOUT", function(on)
 	S.want, S.first = {}, {}
 end)
 
--- The layouts changed. (A layout only passed through on the way back to yours is not one to read: Editor.Hold.)
+-- The layouts changed. Ignore it during Refresh, which only passes through another layout.
 local heard = CreateFrame("Frame")
 heard:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
 heard:SetScript("OnEvent", function()
@@ -753,8 +750,8 @@ end)
 EventRegistry:RegisterCallback("EditMode.SavedLayouts", Stale, T)
 EventRegistry:RegisterCallback("EditMode.Exit", Stale, T)
 
--- The settings that wait for the active layout, written into `layout` (the copy to save): each
--- { key, system, setting, value }. moved: the pieces whose place is written now, which no default place undoes.
+-- Writes the unsaved settings into `layout`, the copy to save. moved: the frames whose position is being saved, so they
+-- don't go to the default one. Returns what was written: { { key, system, setting, value }, ... }.
 local function WriteSettings(layout, moved)
 	local list = {}
 	for piece, settings in pairs(now.key and S.first[now.key] or {}) do
@@ -791,8 +788,8 @@ local function NameOf(system, setting)
 	return info and info.name or ("setting " .. tostring(setting))
 end
 
--- Each setting written, read again from the game: the layout holds it, and the game's frame, which keeps what it
--- was last laid out by, took it. Returns what doesn't hold, in words.
+-- Checks the settings that were written: whether the layout has them, and whether the frame uses them (settingMap).
+-- Adds a sentence to `wrong` for each that doesn't match.
 local function Held(sets, wrong)
 	Stale()
 	for _, one in ipairs(sets) do
@@ -814,9 +811,8 @@ local function Held(sets, wrong)
 	return wrong
 end
 
--- The game reads its layouts again and lays its frames out by them. The layout passed through is not one you went
--- to: nothing of ours follows the way out (Editor.Hold), and the way back is heard as ever. Then every frame of the
--- game's that ours places or seats goes back, in the same frame.
+-- Makes the game load its layouts again, by switching to another layout and back. Editor.Hold makes our code ignore the
+-- other one. The game moves all its frames, so HUD.Relaid puts back the ones we place.
 local function Refresh(index, info)
 	local editor = HUD.Editor
 	if editor and editor.Hold then editor.Hold(true, info) end
@@ -827,13 +823,13 @@ local function Refresh(index, info)
 	HUD.Relaid()
 end
 
--- Each piece written, where it stood as it was last written (UIParent units), against where the game laid it.
--- One check, a moment after the last write.
+-- after: seconds from a Save to the check. off: how far a frame may be from its saved position, in UIParent units.
 local CHECK = { after = 0.5, off = 1.5 }
+-- stood: [box] = { x, y, point }, the saved positions to check. asked: the last Save, so only that one runs Check.
 local stood, asked = {}, nil
 
--- The corner named by an anchor point, from a rect (left, bottom, width, height). Frames that resize with content
--- (raid frames) only keep their anchored corner, so placement checks compare that corner.
+-- Returns the position of a frame's anchored corner. The checks compare only that one, because frames like the raid
+-- frames change size with their content.
 local function Corner(point, left, bottom, width, height)
 	if not left then return nil end
 	local x = point:find("RIGHT", 1, true) and left + width or left
@@ -853,7 +849,7 @@ local function Check(index)
 	for box, at in pairs(stood) do
 		local x, y = Corner(at.point, HUD.Act.Rect(box))
 		local saved = core.db.hud[box.id]
-		-- (Moved again since: it is ours to hold, and says nothing of the game.)
+		-- Skip a frame that was moved again since.
 		if x and not (saved and saved.x) and (math.abs(x - at[1]) > CHECK.off or math.abs(y - at[2]) > CHECK.off) then
 			wrong[#wrong + 1] = ("%s was saved at %.0f, %.0f and stands at %.0f, %.0f a moment later"):format(box.title or box.id, at[1], at[2], x, y)
 		end
@@ -885,10 +881,9 @@ function T.Write()
 			was[box] = { x = x, y = y, point = anchor.point, laid = HUD.Laid(box), entry = Shy.CopyTable(core.db.hud[box.id]) }
 		end
 	end
-	-- (The settings that wait go in the same write: the game reads the layout again once for both.)
 	local set = WriteSettings(layout, moved)
 	if #wrote == 0 and #set == 0 then return 0 end
-	-- What this Save wrote, for whoever says it: places, and settings by name (a number kept in two halves is one).
+	-- Count what was saved, for the message (S.wrote). A number saved as two settings counts once.
 	local said = { places = #wrote, settings = 0 }
 	for _, one in ipairs(set) do
 		sets[#sets + 1] = one
@@ -909,7 +904,7 @@ function T.Write()
 		local saved = core.db.hud[box.id]
 		if saved then saved.top = nil end
 		HUD.Forget(box)
-		-- (It stands free where you put it: no dock plan takes it back from the place the game holds now.)
+		-- Without this, a layout's docking could move it away again.
 		saved = core.db.hud[box.id]
 		if saved then
 			saved.dock = false
@@ -919,7 +914,7 @@ function T.Write()
 	Refresh(index, info)
 	Stale()
 	if #set > 0 then Told() end
-	-- What the game left where it was, or laid somewhere else, is ours to hold after all: where you put it.
+	-- Keep our position for the frames the game didn't move, or moved somewhere else.
 	local wrong = {}
 	for _, box in ipairs(wrote) do
 		local w = was[box]

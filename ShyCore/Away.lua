@@ -1,41 +1,25 @@
--- The away board: what the screen becomes once you have been away a while with the HUD faded
--- (Immersion.lua says when, and keeps the clock and the tally). The world goes down to a dusk; a floor
--- rises at the foot of the screen with the accent as light along its line; your character stands on the
--- line at the right, lit from the line and by a halo behind the chest; chat stands large at the left on
--- the dusk, with no housing, whispers in a section of their own over it; a header at the top left says
--- how long you have been away, what came in and how things stand (the frame rate, the latency, the
--- gear's wear, room in the bags, rest banked); the column at the right tells your story (gold on every
--- character, Waylaid Crates, Merchant's Favor and Honor Points over the game's statistics rolling up like credits); and the
--- footer on the floor carries your name, your level and where you stand, the clock, your gold and friends
--- online. Nothing here takes the mouse: anything you do brings the HUD back.
+-- The away screen ("the board"), shown after you've been idle for a while with the HUD faded. Immersion.lua decides
+-- when, and counts the time away and what came in.
 --
---   Shy.Immersion.board.Set(depth, now, since, came)  how far up the board is (0 to 1, hidden at 0), the
---                                                     time away as words, what came in ({ word, text } ...)
---   Shy.Immersion.board.Drop()                        gone at once (a fight)
---   Shy.Immersion.board.HasMap()                      the minimap is hidden by the board, not by you
---   Shy.Immersion.board.frame / .chat / .whispers     the board, its chat and its whispers, once built
---   Shy.Immersion.board.vitals                        the header's line on how things stand
---   Shy.Immersion.board.name                          the footer's name, under the line (and a look's floor's frame)
---   Shy.Immersion.board.story                         the story's column: heads (the figures), entries (the roll), rows
+-- Parts: a dark veil over the world, your chat and whispers on the left, a header above them, your character on a
+-- floor along the bottom, a footer on that floor, and "the story" on the right (totals, then your statistics
+-- scrolling up like credits). Nothing here takes the mouse.
 --
--- Chat is the tab you are on: as the board comes up, the selected window's last lines are copied into
--- the board's own message frame, each as the window holds it (ShyChat's rewriting included), and while
--- it is up every line that window takes (AddMessage post-hooked on every window) is copied the frame
--- after, once ShyChat has had its turn. A line is only ever handed on, never read, so one the game
--- keeps secret is safe. Whispers come the same way from the Whispers window (Setup's whispers tab)
--- when there is one, else from the first window carrying whispers, told apart by
--- the event each line came with. The whispers section stands only while there are whispers, and not
--- when the tab you are on is the Whispers tab itself. ShyChat, when loaded, dresses both frames in the
--- chat's face and spacing.
+--   Shy.Immersion.board.Set(depth, now, since, came)  depth: 0 (hidden) to 1 (fully up). now: GetTime().
+--                                                     since: time away, as text. came: list of { word, text }
+--   Shy.Immersion.board.Drop()                        hides it at once
+--   Shy.Immersion.board.HasMap()                      true while the board has the minimap hidden
+--   Shy.Immersion.board.frame / .chat / .whispers     nil until the board is first built
+--   Shy.Immersion.board.vitals                        the header's status line (fps, latency, durability...)
+--   Shy.Immersion.board.name                          your name in the footer
+--   Shy.Immersion.board.story                         heads (totals), entries (scrolling lines), rows (their frames)
 --
--- The rise is one choreography over the depth: the veil first, the floor rising into place, then the
--- light along the line with a gleam running once along it, the figure out of the dark, the words last.
--- Falling, the same in reverse, words first and the veil last.
+-- Chat lines are copied from the selected chat window and passed on without being read, since they can be secret.
+-- New lines are copied a frame late, so ShyChat has rewritten them by then. Whispers come from the Whispers tab, or
+-- else the first window that shows whispers.
 --
--- The minimap's map and its blips are drawn by the game and take no alpha from above: with the HUD and the
--- cluster at nothing they still showed through the veil. So the minimap is hidden halfway up, the way the
--- game's own toggle hides it, and shown again as the board falls, only if it was hidden here. A skin that folds
--- its map when the game's toggle hides it asks HasMap first, so the board never folds it.
+-- The game draws the minimap and its blips at full strength whatever the alpha above them, so the board hides the
+-- minimap. A skin that folds its map when the minimap hides must check HasMap first.
 
 local Shy = Shy
 local UI, Theme, B, I, S = Shy.UI, Shy.Theme, Shy.Brand, Shy.Immersion, Shy.Setup
@@ -44,47 +28,47 @@ local MEDIA = Shy.MEDIA
 local max, min, sin, pi = math.max, math.min, math.sin, math.pi
 
 local EDGE = 48            -- margin from the screen's edges
-local FOOT = 92            -- the floor's height: the footer stands on it
-local FLOOR_RISE = 40      -- how far the floor rises into place
-local FOOT_IN = 14         -- the footer's words under the line, or under the frame of a look's floor
-local WORDS_UP = 500       -- the words' level over the board's: over a look's floor (the native look frames it 400 up)
-local CHAT_W = 0.44        -- the chat column's share of the screen's width
-local CHAT_LIFT = 22       -- the column's foot above the line
-local HEAD_H = 92          -- the header's room over the column
-local TEXT = UI.TYPE.heading   -- the lines' size
-local LINES = 150          -- chat lines the board keeps
-local WHISPER_SHARE = 0.38 -- the most of the column the whispers section takes
-local WHISPER_HEAD = 30    -- its title's room
-local LINE_H = 25          -- about a line of the text, with its spacing: the section grows by its lines
-local WHISPER_GAP = 18     -- between the section and the chat under it
-local FIGURE_X = 0.71      -- where the character stands, as a share of the width
-local FIGURE_H = 0.60      -- its height, of the screen's
-local FIGURE_RISE = 14     -- how far it rises into place
-local HALO = 1.1           -- the halo's size, of the figure's height
-local HALO_AT = 0.62       -- how high up the figure it is centred
-local DISTANCE = 1.1       -- camera distance: air round the figure
-local TURN = 0.35          -- radians the character turns toward the words
+local FOOT = 92            -- the floor's height
+local FLOOR_RISE = 40      -- how far the floor slides up as the board appears
+local FOOT_IN = 14         -- gap above the footer's text
+local WORDS_UP = 500       -- frame levels between the text and the board; the native look's floor reaches 400
+local CHAT_W = 0.44        -- share of the screen's width
+local CHAT_LIFT = 22       -- gap between the chat and the floor
+local HEAD_H = 92
+local TEXT = UI.TYPE.heading   -- chat text size
+local LINES = 150          -- chat lines kept
+local WHISPER_SHARE = 0.38 -- the most of the chat column whispers can take
+local WHISPER_HEAD = 30    -- the whispers title's height
+local LINE_H = 25          -- one chat line with its spacing, roughly
+local WHISPER_GAP = 18     -- between the whispers and the chat below
+local FIGURE_X = 0.71      -- your character's middle, as a share of the screen's width
+local FIGURE_H = 0.60      -- share of the screen's height
+local FIGURE_RISE = 14
+local HALO = 1.1           -- share of the character's height
+local HALO_AT = 0.62       -- the halo's middle, as a share of the character's height
+local DISTANCE = 1.1       -- camera distance
+local TURN = 0.35          -- radians, toward the text
 local EMBLEM = 40
-local VEIL = 0.52          -- how dark the world goes
-local DUSK = 0.45          -- the dusk at the left, under the words
-local DUSK_W = 0.55        -- its reach, of the width
-local STAGE_UP, STAGE_DOWN = 90, 110   -- the floor's wash fades in over the line and is full under it
-local SHADE_H, LIGHT_H = 32, 16        -- the darker band under the line; the line's light
-local GLOW_UP, GLOW_DOWN = 40, 24      -- its light on the world and the floor
+local VEIL = 0.52          -- alpha
+local DUSK = 0.45          -- extra darkness behind the chat (alpha at the screen's left edge)
+local DUSK_W = 0.55        -- share of the screen's width
+local STAGE_UP, STAGE_DOWN = 90, 110   -- the floor's background, above and below its line
+local SHADE_H, LIGHT_H = 32, 16
+local GLOW_UP, GLOW_DOWN = 40, 24
 local GLEAM_W, GLEAM_H = 128, 16
-local MAP_GONE = 0.5       -- how far up the board is when the minimap goes (with the veil full and everything moving)
+local MAP_GONE = 0.5       -- depth at which the minimap hides
 local WHISPER_EVENTS = { CHAT_MSG_WHISPER = true, CHAT_MSG_WHISPER_INFORM = true, CHAT_MSG_BN_WHISPER = true,
 	CHAT_MSG_BN_WHISPER_INFORM = true }
 
 local board, ui = nil, {}
 local up, lastDepth, at = false, 0, 0
-local mirrored = {}        -- chat windows whose lines are heard
-local current, source      -- the window the chat shows (the tab you were on); the one whispers come from
-local own                  -- the Tells window, when there is one
-local heard = {}           -- a window -> lines it took since the last sync
+local mirrored = {}        -- chat windows already hooked
+local current, source      -- the chat window copied, and the one whispers come from
+local own                  -- the Whispers tab, or nil
+local heard = {}           -- chat window -> lines it got since the last Sync
 local syncing = false
-local whispers = 0         -- whisper lines the board holds
-local mapHidden = false    -- the minimap hidden by the board, to be shown again
+local whispers = 0         -- whisper lines shown
+local mapHidden = false
 
 local Board = {}
 I.board = Board
@@ -118,7 +102,7 @@ local function Shown(frame)
 	return not issecretvalue(shown) and shown == true
 end
 
--- Text in the family's running font, keeping the ink and the text effect UI.Text gave it.
+-- UI.Text in the font for running text. SetFontObject resets the color, so it's set again.
 local function Words(parent, size, color, face)
 	local fs = UI.Text(parent, "", size, false, color)
 	fs:SetFontObject(face or UI.TextFont(size))
@@ -126,13 +110,12 @@ local function Words(parent, size, color, face)
 	return fs
 end
 
--- The windows
+-- Chat windows
 
 local function Window(id)
 	return rawget(_G, "ChatFrame" .. id)
 end
 
--- The window's number, as the game's chat settings know it.
 local function Id(frame)
 	for id = 1, Constants.ChatFrameConstants.MaxChatWindows do
 		if Window(id) == frame then return id end
@@ -146,7 +129,7 @@ local function CarriesWhispers(id)
 	return false
 end
 
--- The tab you are on: the dock's selected window, else the first window on screen.
+-- The selected chat tab, or else the first visible window. Never the combat log.
 local function Current()
 	local dock = GENERAL_CHAT_DOCK
 	local selected = type(dock) == "table" and dock.selected
@@ -158,8 +141,8 @@ local function Current()
 	return found
 end
 
--- Where tells are read from: the Whispers window, else the tab you are on if it carries whispers, else
--- the first window that does.
+-- The window to copy whispers from: the Whispers tab, else the current one if it shows whispers, else the first that
+-- does.
 local function Source()
 	if own then return own end
 	local id = current and Id(current)
@@ -170,15 +153,15 @@ local function Source()
 	end
 end
 
--- The lines
+-- Chat lines
 
--- A line's extra values as the game adds them: the kind's id, access and type ids, then the event.
+-- Takes a line's values after its text and color. The game puts the chat event fourth.
 local function IsWhisper(...)
 	local event = select(4, ...)
 	return not issecretvalue(event) and WHISPER_EVENTS[event] == true
 end
 
--- A line as its window holds it, handed on to one of the board's frames.
+-- Adds a line to `onto`. `...` is what GetMessageInfo returned.
 local function Place(onto, whispersOnly, ...)
 	if select("#", ...) == 0 then return end
 	if whispersOnly and not IsWhisper(select(5, ...)) then return end
@@ -186,8 +169,8 @@ local function Place(onto, whispersOnly, ...)
 	if onto == ui.whispers then whispers = whispers + 1 end
 end
 
--- The section stands under its title as tall as its lines need (a whisper and a half each, since long
--- ones wrap; the newest show if that falls short), never more than its share of the column.
+-- Shows the whispers section when there are whispers, unless you're on the Whispers tab. It allows a line and a half
+-- for each, since long ones wrap.
 local function Layout()
 	local section = whispers > 0 and current ~= own
 	ui.whisperHead:SetShown(section)
@@ -200,15 +183,13 @@ local function Layout()
 	end
 end
 
--- The window's newest `count` lines, oldest first: a window's message 1 is its oldest, as the game's
--- message frame keeps them.
+-- Copies the newest `count` lines. Message 1 is the oldest.
 local function Copy(frame, count, onto, whispersOnly)
 	local n = frame:GetNumMessages()
 	if issecretvalue(n) or type(n) ~= "number" then return end
 	for i = max(1, n - min(count, LINES) + 1), n do Place(onto, whispersOnly, frame:GetMessageInfo(i)) end
 end
 
--- The last lines of the windows the board shows.
 local function Fill()
 	ui.chat:Clear()
 	ui.whispers:Clear()
@@ -220,7 +201,7 @@ local function Fill()
 	ui.whispers:ScrollToBottom()
 end
 
--- Lines a window took since the last look, copied the frame after so ShyChat has rewritten them.
+-- Copies the lines that came in since the last call. Runs a frame after them, once ShyChat has rewritten them.
 local function Sync()
 	syncing = false
 	if not up then
@@ -251,9 +232,9 @@ local function Mirror()
 	end)
 end
 
--- The pieces
+-- Building it
 
--- The footer under the line, clear of the frame a look's floor draws along it (Stage.lua).
+-- Places the footer. Some looks draw a frame along the floor's top edge (Stage.lua), and it goes below that.
 local function Foot()
 	if not ui.name then return end
 	local top = Shy.Stage and Shy.Stage.FloorTop() or 0
@@ -269,7 +250,7 @@ local function BuildFloor()
 	line:SetPoint("LEFT", board, "LEFT")
 	line:SetPoint("RIGHT", board, "RIGHT")
 	line:SetPoint("BOTTOM", board, "BOTTOM", 0, FOOT)
-	-- The floor: a wash fading in over the line, solid under it, with frost over both.
+	-- The background fades in above the line and is solid below it.
 	local floor = CreateFrame("Frame", nil, board)
 	ui.floor = floor
 	floor:SetAllPoints()
@@ -295,7 +276,7 @@ local function BuildFloor()
 	shade:SetPoint("TOPLEFT", line, "TOPLEFT")
 	shade:SetPoint("TOPRIGHT", line, "TOPRIGHT")
 	shade:SetHeight(SHADE_H)
-	-- The line's light, falling onto the world and the floor, and the gleam that runs along it once.
+	-- The light along the line, and the gleam that crosses it once as the board appears.
 	local lit = CreateFrame("Frame", nil, board)
 	ui.lit = lit
 	lit:SetAllPoints()
@@ -313,7 +294,7 @@ local function BuildFloor()
 	ui.gleam:SetSize(GLEAM_W, GLEAM_H)
 	ui.gleam:SetPoint("CENTER", line, "LEFT", 0, 0)
 	ui.gleam:SetAlpha(0)
-	-- In a look that dresses the stage its own way, the floor is a housing of that look (Stage.lua).
+	-- Some looks replace this floor with other art.
 	if Shy.Stage then
 		Shy.Stage.Floor(board, { floor = floor, lit = lit, line = line, ground = ground, frost = frost, shade = shade, glow = glow, light = light,
 			dressed = Foot })
@@ -331,7 +312,7 @@ local function BuildFigure()
 	ui.stand = stand
 	stand:SetPoint("BOTTOM", ui.line, "TOP", 0, 2)
 	stand:SetAlpha(0)
-	-- The halo behind the chest, and a pool of the same light at the feet.
+	-- Light behind the chest, and at the feet.
 	ui.halo = Light(stand, "Glow", "BACKGROUND", -6)
 	ui.halo:SetAlpha(0.3)
 	ui.pool = Light(stand, "Glow", "BACKGROUND", -6)
@@ -342,12 +323,11 @@ local function BuildFigure()
 	ui.model:SetScript("OnModelLoaded", Camera)
 end
 
--- A message frame of the board's: large running text, no fading, nothing to click.
 local function Messages(parent)
 	local frame = CreateFrame("ScrollingMessageFrame", nil, parent)
 	frame:SetFontObject(UI.TextFont(TEXT))
 	frame:SetJustifyH("LEFT")
-	Shy.Theme.Wear(frame)   -- (its lines wear the text effect, as every word of ours does)
+	Shy.Theme.Wear(frame)   -- applies your text effect
 	frame:SetFading(false)
 	frame:SetMaxLines(LINES)
 	frame:SetTextCopyable(false)
@@ -361,7 +341,7 @@ local function BuildWords()
 	words:SetFrameLevel(board:GetFrameLevel() + WORDS_UP)
 	words:SetAllPoints()
 	words:SetAlpha(0)
-	-- The tells section: a title in gold with a hairline running out to the right, the lines under it.
+	-- Whispers
 	local head = CreateFrame("Frame", nil, words)
 	ui.whisperHead = head
 	head:SetHeight(WHISPER_HEAD)
@@ -379,7 +359,7 @@ local function BuildWords()
 	Board.whispers = ui.whispers
 	ui.whispers:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -6)
 	ui.whispers:Hide()
-	-- The chat column, standing on the dusk.
+	-- Chat
 	ui.chat = Messages(words)
 	Board.chat = ui.chat
 	ui.chat:SetPoint("TOPLEFT", board, "TOPLEFT", EDGE, -(EDGE + HEAD_H))
@@ -389,7 +369,7 @@ local function BuildWords()
 		chat:Dress(ui.chat)
 		chat:Dress(ui.whispers)
 	end
-	-- The header: the emblem, Away, the time, what came in, how things stand.
+	-- Header
 	local emblem = B.CreateEmblem(words, Shy.core.mark, EMBLEM)
 	emblem:SetPoint("TOPLEFT", board, "TOPLEFT", EDGE, -(EDGE - 8))
 	ui.title = UI.Text(words, "Away", UI.TYPE.display, true)
@@ -401,7 +381,7 @@ local function BuildWords()
 	ui.vitals = Words(words, UI.TYPE.title, C.dim)
 	Board.vitals = ui.vitals
 	ui.vitals:SetPoint("TOPLEFT", ui.came, "BOTTOMLEFT", 0, -4)
-	-- The footer, on the floor.
+	-- Footer
 	ui.name = Words(words, UI.TYPE.page, C.text, UI.NameFont(UI.TYPE.page))
 	Board.name = ui.name
 	ui.where = Words(words, UI.TYPE.title, C.dim)
@@ -416,7 +396,7 @@ local function BuildWords()
 	Foot()
 end
 
-local BuildStory   -- (the story's column: below, with the rest of it)
+local BuildStory   -- defined below
 
 local function Build()
 	if board then return end
@@ -444,7 +424,7 @@ local function Build()
 	BuildStory()
 end
 
--- What the header and the footer say
+-- Header and footer text
 
 local function Hex(color)
 	local floor = math.floor
@@ -485,10 +465,8 @@ local function Percent(part, whole)
 	return math.floor(part / whole * 100 + 0.5) .. "%"
 end
 
--- How things stand, read afresh each second: the frame rate, the latency to the world (home while the
--- world's is still unknown), the gear's wear over every worn piece, room in the ordinary bags, and the
--- rest banked below the cap, as a share of the level. A reading with nothing to say is left out.
--- (With Shy.Facts, each is the family's one reading: the wear is your most worn piece's.)
+-- The status line. Without Shy.Facts it reads the game itself, and durability is your average instead of your most
+-- worn item. Rested is a share of your level, and is left out at max level or with XP turned off.
 local function Vitals()
 	local parts = {}
 	local F = Shy.Facts
@@ -536,39 +514,33 @@ local function Refresh(since, came)
 	ui.friends:SetText(Friends())
 end
 
--- Your story: the column at the right
+-- The story: the right-hand column
 --
--- What your bags know across your characters stands at the top, mirroring the header, each with its picture: gold on
--- every character, Waylaid Crates, Merchant's Favor, Honor Points (ShyBags and ShyCrates; this character's alone
--- without them). The figures count up
--- as the board rises. Under them the game's statistics roll up like credits, the best first, then the game's
--- groups, the most exciting first, each under its name in the accent. They fade in at the foot and out at the top,
--- and start over once through. Read as the board comes up; a pool of rows a screen's worth deep carries the roll.
+-- Up to four totals at the top ("heads"), which count up as the board appears. They cover all your characters with
+-- ShyBags, and only this one without. Below them "the roll" scrolls your statistics, then starts over.
 --
--- Every line is laid out once on one plate as the board comes up, each at a whole screen pixel, and only the plate
--- moves, a whole pixel at a time. Text can't stand between pixels: rows moved apart by fractions stepped at
--- different frames, a 1-unit hairline came out none, one or two pixels thick, and a row placed as it came in
--- nudged the roll every few seconds.
+-- Smooth scrolling needs whole pixels. Text and thin lines jitter anywhere else, and rows moved one by one round
+-- differently. So Lay places every row once on `story.strip`, on whole pixels, and only the strip moves.
 
 local STORY = {
-	X = 0.80,          -- the column's left edge, as a share of the width: clear of the figure
-	BIG = 30,          -- a figure at the top
-	SMALL = UI.TYPE.body,   -- labels and captions
-	VALUE = 17,        -- a statistic
-	STEP = 58,         -- from one figure at the top to the next
-	UNDER = 32,        -- a figure's label under it
-	GAP = 10,          -- between the figures and the roll
-	CAP = 42,          -- a caption's room, its air above it
-	ROW = 42,          -- a statistic's room
-	RULE = 150,        -- the caption's hairline
-	FADE = 56,         -- the roll fades over this at both ends
-	SPEED = 14,        -- units a second, about: the roll moves a whole pixel every so many frames
-	STEPS = 24,        -- the figures count up in this many steps
+	X = 0.80,          -- the column's left edge, as a share of the screen's width
+	BIG = 30,          -- text size of a total
+	SMALL = UI.TYPE.body,   -- labels and group names
+	VALUE = 17,        -- text size of a statistic
+	STEP = 58,         -- from one total to the next
+	UNDER = 32,        -- from a total's top to its label
+	GAP = 10,          -- between the totals and the roll
+	CAP = 42,          -- a group name's row height
+	ROW = 42,          -- a statistic's row height
+	RULE = 150,        -- the line under a group name
+	FADE = 56,         -- height the roll fades over, top and bottom
+	SPEED = 14,        -- units a second, roughly
+	STEPS = 24,        -- steps the totals count up in
 	HEADS = 4,
-	ICON = 26,         -- a figure's picture, at its left (Shy.Slot)
+	ICON = 26,
 	ICON_GAP = 8,
 }
--- The statistics that lead the roll, the best first (the client's Achievement IDs).
+-- Statistics shown first, under "Your best". Achievement IDs.
 local BEST = {
 	193,    -- Largest hit dealt
 	189,    -- Largest heal cast
@@ -581,8 +553,8 @@ local BEST = {
 	594,    -- Deaths from Hogger
 	1042,   -- Number of hugs
 }
--- Then the game's groups, the most exciting first (the client's Achievement_Category IDs). Any other follows in the
--- game's own order.
+-- The order of the statistics groups after that. Achievement_Category IDs. Groups not listed come last, in the
+-- game's order.
 local GROUPS = {
 	14821,  -- Boss Kills
 	141,    -- Combat
@@ -616,8 +588,8 @@ for i, id in ipairs(GROUPS) do RANK[id] = i end
 local story = { rows = {}, entries = {}, heads = {}, at = 0, first = 1, last = 0, room = 0, px = 1, frames = 0, since = 0 }
 Board.story = story
 
--- A statistic's value as the game words it (a count, a sum in coins, a name), or nil where there is none. A "most"
--- one comes as its count and its answer, "1496 (Eastern Kingdoms)": the answer alone, and true.
+-- A statistic's value as text, or nil if it's empty or 0. For a "most" statistic the game gives
+-- "1496 (Eastern Kingdoms)": returns "Eastern Kingdoms", true.
 local function Readable(v)
 	v = Plain(v)
 	if type(v) == "number" then v = tostring(v) end
@@ -629,8 +601,8 @@ local function Readable(v)
 	return v
 end
 
--- Under a "most" one's answer, what it is the most of: "Continent with the most Honorable Kills" reads "Most
--- Honorable Kills" under Eastern Kingdoms, "Creature type killed the most" reads "Killed the most" under Beast.
+-- Shortens a "most" statistic's label, since the value is the answer. "Continent with the most Honorable Kills"
+-- becomes "Most Honorable Kills", and "Creature type killed the most" becomes "Killed the most".
 local function MostOf(label)
 	local rest = label:match("^.- with the most (.+)$")
 	if rest then return "Most " .. rest end
@@ -639,6 +611,7 @@ local function MostOf(label)
 	return label
 end
 
+-- A statistic's name, or nil for one the game doesn't use.
 local function Named(id)
 	local _, name = GetAchievementInfo(id)
 	name = Plain(name)
@@ -646,7 +619,7 @@ local function Named(id)
 	return name
 end
 
--- A group's name, with its parent's where the name alone says too little ("Deaths · World").
+-- A group's name. A subgroup gets its parent's in front ("Deaths · World"), unless its name already contains it.
 local function GroupName(id)
 	local name, parent = GetCategoryInfo(id)
 	name, parent = Plain(name), Plain(parent)
@@ -664,7 +637,7 @@ local function Add(entries, kind, value, label)
 	entries[#entries + 1] = { kind = kind, value = value, label = label, y = last and (last.y + last.h) or 0, h = h }
 end
 
--- The roll: your best, then each group with something in it, the most exciting first.
+-- The roll's entries, each { kind = "cap" or "stat", value, label, y, h }. A "cap" is a group's name.
 local function Statistics()
 	local entries = {}
 	local list = GetStatisticsCategoryList() or {}
@@ -716,8 +689,7 @@ local function Statistics()
 	return entries
 end
 
--- A currency as a figure: how many your characters hold (ShyBags), this one's alone without it, with its name and
--- picture as the game gives them (the bags show the same).
+-- A total for a currency. `name` is used when the game has none.
 local function Currency(id, name)
 	local bags = Shy.addons.Bags
 	local info = C_CurrencyInfo.GetCurrencyInfo(id)
@@ -726,8 +698,8 @@ local function Currency(id, name)
 	return { n = n, label = info and Plain(info.name) or name, icon = icon ~= 0 and icon or nil }
 end
 
--- The figures at the top: { n or copper, label, icon }. Gold on every character where there is more than one (this
--- one's stands on the floor); Waylaid Crates and Merchant's Favor with ShyCrates; Honor Points.
+-- The totals, each { n or copper, label, icon }. Gold needs more than one character, since the footer shows this
+-- one's.
 local function Highlights()
 	local out = {}
 	local bags, crates = Shy.addons.Bags, Shy.addons.Crates
@@ -744,7 +716,7 @@ local function Highlights()
 	return out
 end
 
--- A figure at the top, counted up to `share` of itself.
+-- Shows `share` (0 to 1) of a total, for counting up.
 local function Figure(head, share)
 	local it = head.it
 	if it.copper then
@@ -763,10 +735,9 @@ local function Count(depth)
 	end
 end
 
-local Snap   -- (a length in whole screen pixels: below)
+local Snap   -- defined below
 
--- A row's pieces, each from the row's top by whole pixels: a piece placed off a line's height stood between
--- pixels, and the game's rounding flipped it up and down a pixel as the roll moved.
+-- Places a row's text whole pixels from its top. Between pixels, it would jump up and down as the roll moves.
 local function Pin(row)
 	row.value:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
 	row.label:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, -Snap(STORY.VALUE + 3))
@@ -781,7 +752,7 @@ local function RollRow()
 	row.cap:SetJustifyH("RIGHT")
 	row.rule = row:CreateTexture(nil, "ARTWORK")
 	row.rule:SetColorTexture(1, 1, 1, 1)
-	UI.BoxFit(row.rule, STORY.RULE, 1)   -- one whole pixel thick, wherever it stands
+	UI.BoxFit(row.rule, STORY.RULE, 1)   -- always one pixel thick
 	row.value = UI.Text(row, "", STORY.VALUE, true)
 	row.value:SetJustifyH("RIGHT")
 	row.label = Words(row, STORY.SMALL, C.dim)
@@ -807,14 +778,14 @@ local function Dress(row, e)
 	row:SetHeight(e.h)
 end
 
+-- Rounds a length to whole screen pixels.
 function Snap(v)
 	local px = story.px
 	return math.floor(v / px + 0.5) * px
 end
 
--- Every line laid out once on the plate as the board comes up, each on a whole pixel. Nothing on it moves again
--- until the next rise: the plate alone moves. A line is shown only while it is in the window: moving the plate
--- places again every shown line on it, and there are a few hundred.
+-- Places every row on the strip, hidden. Roll shows the ones in view: there are a few hundred, and moving the strip
+-- costs more for each one shown.
 local function Lay()
 	local entries = story.entries
 	for i, e in ipairs(entries) do
@@ -838,7 +809,6 @@ local function Lay()
 	story.first, story.last, story.top, story.y = 1, 0, nil, nil
 end
 
--- The lines in the window put away: the roll back at its start.
 local function Rewind()
 	for i = story.first, story.last do
 		local row = story.rows[i]
@@ -847,8 +817,7 @@ local function Rewind()
 	story.first, story.last, story.top, story.y = 1, 0, nil, nil
 end
 
--- Each frame: the plate a little further up. Only once it has moved a whole pixel does anything change: the
--- plate's place, the lines coming into the window and going out of it, and the fade of each by where it stands.
+-- Runs every frame. Moves the strip up one pixel every `story.every` frames.
 local function Roll(_, elapsed)
 	local entries = story.entries
 	local n = #entries
@@ -857,9 +826,8 @@ local function Roll(_, elapsed)
 	if room <= 0 then return end
 	local last = entries[n]
 	local whole = last.y + last.h + room
-	-- A pixel every so many frames, the same count each time: by the clock, the steps fell 7, 7, 8 frames apart
-	-- and the roll looked to wobble. The count follows the frame rate, looked at each second, and changes only
-	-- once the rate has really moved. A stalled frame is one frame: the roll waits through it.
+	-- Counts frames instead of time. Timed steps land 7, 7, then 8 frames apart, and the roll wobbles. The count
+	-- is checked against the frame rate each second, and changes only when that has really moved.
 	story.since = story.since + elapsed
 	if not story.every or story.since >= 1 then
 		story.since = 0
@@ -875,8 +843,7 @@ local function Roll(_, elapsed)
 		story.at = story.at % whole
 		Rewind()
 	end
-	-- The plate's top on a whole pixel of the screen, not of the window: the window's own top can stand between
-	-- two, and whole pixels from there flipped a pixel up and down with the rounding.
+	-- Rounds the strip's place on the screen, not within the window: the window's top can fall between pixels.
 	local want = room - story.at
 	local edge = story.window:GetTop()
 	local y = (edge and not issecretvalue(edge)) and Snap(edge - want) or -Snap(want)
@@ -886,14 +853,14 @@ local function Roll(_, elapsed)
 	story.top = top
 	story.strip:SetPoint("TOPRIGHT", story.window, "TOPRIGHT", 0, -top)
 	local rows = story.rows
-	-- Gone off the top.
+	-- Past the top
 	while story.first <= story.last do
 		local e = entries[story.first]
 		if top + Snap(e.y) + e.h > 0 then break end
 		rows[story.first]:Hide()
 		story.first = story.first + 1
 	end
-	-- Come in at the foot.
+	-- Coming in at the bottom
 	while story.last < n and top + Snap(entries[story.last + 1].y) < room do
 		story.last = story.last + 1
 		rows[story.last]:Show()
@@ -918,7 +885,7 @@ function BuildStory()
 		head.label = Words(column, STORY.SMALL, C.dim)
 		head.label:SetJustifyH("RIGHT")
 		head.label:SetPoint("TOPRIGHT", column, "TOPRIGHT", 0, -((i - 1) * STORY.STEP + STORY.UNDER))
-		-- Its picture at its left, in the family's slot: it moves out as the figure counts up.
+		-- Anchored to the text, so it moves left as the number grows.
 		head.holder = CreateFrame("Frame", nil, column)
 		head.holder:SetSize(STORY.ICON, STORY.ICON)
 		head.holder:SetPoint("RIGHT", head.value, "LEFT", -STORY.ICON_GAP, 0)
@@ -939,9 +906,9 @@ function BuildStory()
 	window:SetScript("OnUpdate", Shy.Clocked("away: the roll", Roll))
 end
 
--- As the board comes up: the figures and the roll read afresh, the roll from its start.
+-- Reads the totals and statistics again, and restarts the roll.
 local function Tell()
-	-- (The board covers the screen: its measure is UIParent's, known before the board is laid out.)
+	-- Uses UIParent's size, because the board isn't laid out yet on its first frame.
 	local width = max(1, UIParent:GetWidth() * (1 - STORY.X) - EDGE)
 	story.frame:SetWidth(width)
 	story.width = width
@@ -960,7 +927,7 @@ local function Tell()
 	story.counted = nil
 	local below = #its * STORY.STEP + STORY.GAP
 	story.window:SetPoint("TOPLEFT", story.frame, "TOPLEFT", 0, -below)
-	-- (Worked out, not measured: the floor's line it stands on is still rising.)
+	-- Calculated, not measured: the floor it's anchored to is still moving.
 	story.room = UIParent:GetHeight() - (EDGE - 8) - FOOT - CHAT_LIFT - below
 	local per = UI.Per(story.window)
 	story.px = per and 1 / per or 1
@@ -969,7 +936,7 @@ local function Tell()
 	Lay()
 end
 
--- The minimap gone while the board is most of the way up, and back as it falls (see the header).
+-- Hides the minimap, or shows it again if the board hid it. If it's protected, showing it waits for combat to end.
 local mapRetry
 local function Map(gone)
 	local map = rawget(_G, "Minimap")
@@ -996,7 +963,7 @@ local function Map(gone)
 	end
 end
 
--- The first frame up: the screen's measure, the character, the windows and their lines.
+-- Runs once each time the board appears.
 local function Rise(now)
 	local w, h = board:GetWidth(), board:GetHeight()
 	ui.dusk:SetWidth(max(1, w * DUSK_W))
@@ -1048,7 +1015,7 @@ function Board.Set(depth, now, since, came)
 	ui.line:SetPoint("BOTTOM", board, "BOTTOM", 0, FOOT - FLOOR_RISE * (1 - k))
 	ui.floor:SetAlpha(k)
 	ui.lit:SetAlpha(Ease(0.45, 0.7, depth))
-	-- The gleam runs once along the line as it lights, on the way up only.
+	-- Only while appearing
 	local g = Ease(0.45, 0.9, depth)
 	if depth >= lastDepth and g > 0 and g < 1 then
 		ui.gleam:SetPoint("CENTER", ui.line, "LEFT", board:GetWidth() * g, 0)
@@ -1061,7 +1028,6 @@ function Board.Set(depth, now, since, came)
 	ui.stand:SetPoint("BOTTOM", ui.line, "TOP", ui.standX or 0, 2 - FIGURE_RISE * (1 - f))
 	ui.words:SetAlpha(Ease(0.5, 1, depth))
 	Map(depth >= MAP_GONE)
-	-- (The figures count up on the way up only.)
 	if depth >= lastDepth then Count(depth) end
 	lastDepth = depth
 	if now - at >= 1 then

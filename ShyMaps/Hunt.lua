@@ -1,17 +1,17 @@
--- A rare looked for: you are led to each place it turns up, one at a time, the nearest first, then each the nearest
--- to the one before; one that walks, along its path from the end nearer you. The map only starts it. From there it is
--- a stop of your route (ShyQuest's tour), so your guide's card leads you with the map shut: near a place it is
--- checked and the next one leads, and the card's menu goes on or stops looking. Here: the order, and the end of it
--- when you find the creature (your target, under the mouse, or its nameplate up).
+-- Leads you to the places a rare creature turns up, one at a time.
 --
---   Hunt.Can() -> bool                    something is there to lead you
---   Hunt.Start(rare, map, places, walks)  rare: ShyQuest's word on it (:Rares); places: { x, y, ... } shares of the
---                                         map; walks: they run along its path, in order. False where nothing leads
---   Hunt.Next()                           on to the next place
---   Hunt.Stop()                           it ends, its stop off your route
---   Hunt.Now() -> hunt                    { rare = { id, name }, map, places = { { x, y, done }, ... in the order
---                                         led }, at, walks }, or nil
---   Hunt.Watch(fn)                        fn() as one starts, moves on or ends
+-- ShyQuest does the leading: a hunt is a "tour", a stop on your route, so it carries on with the map closed and after a
+-- reload. This file puts the places in order and ends the tour when you find the creature.
+--
+--   Hunt.Can() -> bool                    whether ShyQuest is there to lead you
+--   Hunt.Start(rare, map, places, walks)  rare: { id, name }. places: a flat list { x, y, x, y, ... } in map shares
+--                                         (0 to 1). walks: the places run along its path, in order. Returns false
+--                                         if it couldn't start
+--   Hunt.Next()                           skips to the next place
+--   Hunt.Stop()
+--   Hunt.Now() -> hunt or nil             { rare = { id, name }, map, places = { { x, y, done }, ... }, at, walks }.
+--                                         `at` is the index of the current place
+--   Hunt.Watch(fn)                        calls fn() when a hunt starts, moves on or ends
 
 local ADDON, ns = ...
 local T = ns.T
@@ -23,7 +23,7 @@ local SEEN = { "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNI
 
 local watchers = {}
 local eyes = CreateFrame("Frame")
-local sought                -- the creature looked for now, by its ID: who the eyes are open for
+local sought                -- the creature ID of the current hunt
 
 local function Quest()
 	local quest = Shy.addons.Quest
@@ -33,7 +33,7 @@ end
 function Hunt.Can() return Quest() ~= nil end
 function Hunt.Watch(fn) watchers[#watchers + 1] = fn end
 
--- Looked for only while a creature is: the eyes open and shut with the hunt.
+-- Listens for creatures you see only during a hunt. nil stops it.
 local function Look(npc)
 	if npc == sought then return end
 	sought = npc
@@ -42,7 +42,7 @@ local function Look(npc)
 	end
 end
 
--- (Read from the route each time: it is kept there, a reload and all.)
+-- Also starts or stops the listening, so call it whenever the tour may have changed.
 function Hunt.Now()
 	local quest = Quest()
 	local tour = quest and quest:Touring()
@@ -51,14 +51,14 @@ function Hunt.Now()
 	return { rare = { id = tour.npc, name = tour.title }, map = tour.map, places = tour.places, at = tour.at, walks = tour.walks }
 end
 
--- The places in the order they are gone to, flat.
+-- Nearest place first, then always the nearest to the last one. Returns a flat list like `flat`.
 local function Order(map, flat, walks)
 	local quest = Quest()
 	local left = {}
 	for i = 1, #flat - 1, 2 do left[#left + 1] = { x = flat[i], y = flat[i + 1] } end
 	local out = {}
 	if walks then
-		-- (Along its path, from the end nearer you.)
+		-- Keep the path's order, from whichever end is nearer.
 		local first, last = left[1], left[#left]
 		local a, b = quest:Yards(map, first.x, first.y), quest:Yards(map, last.x, last.y)
 		local back = a and b and b < a
@@ -103,7 +103,7 @@ function Hunt.Stop()
 	if quest then quest:TourEnd() end
 end
 
--- A creature seen: the one looked for, and the hunt is over. Nothing where the game withholds who it is.
+-- Ends the hunt if `unit` is the creature. Its GUID can be secret, and then it can't be told.
 local function Seen(unit)
 	local guid = sought and unit and UnitGUID(unit)
 	if not guid or issecretvalue(guid) then return end
@@ -125,7 +125,7 @@ Shy:On("SHY_SCANNER_SEEN", function(sighting)
 	end
 end)
 
--- The route says how a tour goes: the end of one is said here, in the words for a creature.
+-- `why` is "found" or "checked" (every place visited) when a tour ends. `places` is how many there were.
 Shy:On("SHY_ROUTE_TOUR", function(why, name, places, walks)
 	if why == "found" then
 		T:Print(("You found |cffffffff%s|r."):format(name))
@@ -145,5 +145,5 @@ Shy:On("SHY_ROUTE_TOUR", function(why, name, places, walks)
 	end
 end)
 
--- (Logged in with one still on your route: the eyes open again.)
+-- Picks up a hunt still on your route from last session.
 ns.OnApply(function() Hunt.Now() end)

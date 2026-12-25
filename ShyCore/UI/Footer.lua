@@ -1,126 +1,107 @@
--- Shy.UI's gamepad footer: what X, Y and the shoulders do on the frame of ours the game's gamepad navigation is
--- in, and the prompts for them under it (UI.PadAction, UI.PadTabs). A keyboard's legend in the same look
--- (UI.KeyLegend).
--- (A part of Shy.UI: what it shares with the others comes and goes through ns.ui. UI.lua says what each holds.)
+-- Part of Shy.UI: the footer under our windows in gamepad mode. It shows what each button does and binds X, Y, the
+-- shoulders and View to it (UI.PadAction). Also the button icons (UI.PadGlyph) and a hint bar for keyboard keys in the
+-- same style (UI.KeyLegend). UI.lua lists all the parts.
 
 local _, ns = ...
 local P = ns.ui
 local UI, Theme, C = Shy.UI, Shy.Theme, Shy.UI.colors
 local PAD = P.PAD
 
--- In the game's gamepad mode the navigation keeps the d-pad, A, B and the triggers (UI.PadShow). X, Y and the
--- shoulders are the footer's: while the navigation is on a control in a frame of ours, each does what that control,
--- or the nearest frame round it, says (UI.PadAction), and a strip under the frame says what each does, in the
--- game's own glyphs for the pad in your hands: A and B first and last, as the game's footers have them.
--- A key is a binding of ours to a secure button that stands for it (a priority binding, newer than the game's, so
--- the press is the player's own: a protected action works, out of a fight). The game binds its keys again as its
--- focus moves, so ours are bound again whenever the game's have become the newer. None in a fight: they are let go
--- as it starts and the footer comes back after.
--- A on a button of ours (UI.KeyPress, UI.Press) is a key of ours too, wherever the button stands (a window of ours,
--- or one of ours inside the game's: the trainer's lessons in ClassTrainerFrame): the navigation's own press is one
--- of its making, which the game won't take for yours (a lesson bought, a search), and a game window's own footer
--- may hold A for its own rows. Bound to a button that clicks the one the pad is on, A is your press. A control with a
--- secure button lying over it (UI.SecureOverOf: a spell cast, a game window opened) has A bound to that button.
---   UI.PadAction(frame, key, action)   on `frame` (a window, a row, anything a control stands in), `key` ("X",
---                                      "Y", "LB", "RB", "BACK": View) does action.run(at, frame), `at` the control
---                                      the pad is on.
---       action.text      its words: a string, or function(at, frame) -> the words, or nil (or false): not now
---       action.secure    function(at, frame) -> the secure button's attributes, for what only the game may do (an
---                        item used: { type = "click", clickbutton = tile }, with action.button "RightButton"); none
---                        returned, the press is action.run's instead (one key either: a right-click, or put away)
---       action.button    the mouse button the press is (LeftButton)
---       action.shows     said in the footer only: the game's own binding does it (a chat window's Send, its Channels)
---       action.pair      LB and RB saying the same pair ("Tabs") stand in the footer as one
---       action.off       function(at, frame) -> true: said greyed, the key let go (nothing to do where the pad is)
---     "B" takes only words (the navigation closes); "A" words, or a secure part or a run of its own (a secure
---     button's press in a window of the game's, whose own footer holds A for its rows). A "Select" and B "Close"
---     unless told; told false, nothing (an empty slot: A does nothing worth saying).
---     nil takes the key from the frame. The nearest frame up from the control that has a key keeps it.
---   UI.PadStep(panel, to, back)        a step forward in a window's flow (a flight picked: on to Fly): the pad onto
---                                      `to` in the navigation's panel (UI.PadAim), and while it is there B takes it
---                                      back to `back` (the flight) instead of closing; once. B from there closes.
---                                      UI.PadStepOf(at): the pad stands on a step's end (B's words: Back)
---   UI.PadHost(frame, opts)            a frame of the game's (a chat window's line to type in) the footer stands
---                                      under while the pad is on it, in place of the game's own footer there:
---       opts.align       "LEFT": along its left edge (the middle, else)
---       opts.on(frame), opts.off(frame)   the footer came under it, and went (the game's own legend faded, back)
---       opts.panel       the game's frame it stands in that the navigation focuses (its chat window): while that is
---                        the focused one the footer is the host's wherever the pad stands in it, or before it stands
---                        anywhere, and the pad is put on the host once as it comes
---       opts.anchor      a frame, or function(host) -> frame, that the footer stands under or over instead of `host`
---                        itself (the whole chat window or its housing around an edit box); defaults to opts.panel
---                        when set, else `host`
---       opts.game, opts.quiet   a game window whose legend ours stands in place of (faded), its words not read: what
---                        is said is ours alone (a page of ours in it: the spellbook). opts.back: B's words.
---                        UI.PadHost(frame, false) lets go.
---   UI.PadGame(frame, on)              a window of the game's that a look of ours dresses: while the pad is in it, the
---                                      footer stands under it in place of the game's own, saying what the game's
---                                      says, key for key (its legend read, then faded). The keys stay the game's.
---                                      on false: let go (the game's footer back).
---   UI.PadCatch(spec) -> true          waits for the next button pressed, as the game's "press a button to bind"
---                                      does. While it waits every pad button is ours: B lets go, the footer says
---                                      spec.text by B's Cancel, and any other press runs spec.press(padKey, held).
---                                      Out of a fight, in gamepad mode.
---       spec.hold        pad keys pressed with another (the triggers): held, never a press. `held` names those down.
---       spec.window      the window it waits in: it lets go once that is out of sight
---       spec.done(caught)   it ended: a press caught, or let go
---     UI.PadCatch(nil) lets go. UI.PadCatching(): the spec waited on, or nil.
---   UI.PadPress(control, command)      while the pad is on `control` (a button of ours in a window of the game's), A
---                                      runs the game's binding command (TOGGLEGAMEMENU): the game does it, its own
---                                      way. nil lets go. UI.PadPressing(control): A is bound so now.
---   UI.PadTabs(strip)                  a UI.Tabs strip: LB and RB open the tab before and after the open one,
---                                      in the frame it stands in, where nothing nearer takes the shoulders
---   UI.PadFooter()                     the footer (for a look that dresses it, and for tests)
---   UI.PadFootNow()                    looked at again now (after something changed what a key would do)
---   UI.PadFootSoon()                   ... the next frame, once however many ask. (The item on the cursor taken or
---                                      put down is heard here already: CURSOR_CHANGED.)
+-- In gamepad mode the game's navigation handles the d-pad, the triggers and mostly B. The footer handles the rest while
+-- the pad is on one of our frames.
+--
+-- Each button is an override binding to a secure button, so protected actions work. The game sets its override
+-- bindings again whenever its focus moves, and the newest one wins, so ours are checked and set again too. Bindings can't
+-- change in combat: they're all released when it starts and come back after.
+--
+-- A is bound too when the pad is on one of our buttons. The navigation's A press isn't a hardware event, so the game
+-- would refuse things like buying from a trainer. If a secure button covers the control (UI.SecureOverOf), A is bound to
+-- that one.
+--
+--   UI.PadAction(frame, key, action)   what a button does while the pad is on `frame` or anything inside it. key: "X",
+--                                      "Y", "LB", "RB" or "BACK" (View). If several frames set the same key, the one
+--                                      nearest to the control wins. A nil action removes it.
+--       action.run       function(at, frame). at: the control the pad is on
+--       action.text      the text, or function(at, frame) that returns it. Nil or false: not available now
+--       action.secure    function(at, frame) that returns attributes for the secure button, for things only the game may
+--                        do, such as { type = "click", clickbutton = tile } to use an item. Nil: action.run runs instead
+--       action.button    the mouse button to click with ("LeftButton")
+--       action.shows     true: only show the text, because the game's binding already does it
+--       action.pair      LB and RB with the same pair text ("Tabs") are shown together, with the text once
+--       action.off       function(at, frame) that returns true to show it greyed out and leave the button alone
+--     "A" and "B" work too. Without an action they say "Select" and "Close". With text = false they say nothing. With
+--     only a text they still do what they always do. With run or secure they do that instead
+--   UI.PadTabs(strip)                  LB and RB switch between the tabs of a UI.Tabs strip, unless something nearer uses
+--                                      them
+--   UI.PadStep(panel, to, back)        moves the pad to `to` in a window with several steps, such as from a flight to the
+--                                      Fly button. B then goes back to `back` once, instead of closing
+--   UI.PadStepOf(at) -> whether B goes back a step from this control
+--   UI.PadHost(frame, opts)            shows our footer for one of the game's frames, such as a chat box, instead of the
+--                                      game's. opts = false removes it
+--       opts.align       "LEFT" to line it up with the left edge. Centered by default
+--       opts.anchor      the frame to put the footer under, or function(frame) that returns it. By default opts.panel, else
+--                        the frame
+--       opts.panel       the frame the game's navigation focuses, if it isn't this one (the chat window of a chat box). When
+--                        it gets the focus, the pad moves to our frame once
+--       opts.on(frame), opts.off(frame)   called when the footer appears there and when it goes away
+--       opts.game, opts.quiet   set both for a game window with a page of ours in it: the game's footer is faded, and its
+--                        text isn't used
+--       opts.back        B's text ("Back")
+--   UI.PadGame(frame, on)              for a game window we've restyled: fades the game's footer and shows the same text in
+--                                      ours. The buttons stay the game's. on = false puts it back
+--   UI.PadPress(control, command)      makes A run a game binding, such as TOGGLEGAMEMENU, while the pad is on `control`.
+--                                      Nil removes it
+--   UI.PadPressing(control) -> whether A is bound to that now
+--   UI.PadFooter() -> the footer's frame
+--   UI.PadFootSoon()                   updates the footer next frame. Call it when something changed what a button does
+--   UI.PadFootNow()                    the same, right now
 local FOOT = {
-	-- (The game's footer order: PromptedBindingFooter's.)
+	-- The order of the game's footers (PromptedBindingFooter).
 	ORDER = { "A", "X", "Y", "DPAD", "LB", "RB", "LT", "RT", "LS", "RS", "BACK", "START", "B" },
-	-- (BACK: the pad's left small button, View; the game's own "focus the interface or not" while nothing of ours
-	-- takes it, as its own bags take it for their search.)
+	-- BACK is View. When we don't use it, the game's binding switches between its interface and the world.
 	KEY = { A = "PAD1", X = "PAD3", Y = "PAD4", LB = "PADLSHOULDER", RB = "PADRSHOULDER", BACK = "PADBACK", B = "PAD2",
 		DPAD = "DIRPAD", LT = "PADLTRIGGER", RT = "PADRTRIGGER", LS = "PADLSTICK", RS = "PADRSTICK", START = "PADFORWARD" },
-	-- Keys only said: a game window's own (UI.PadGame), never an action of ours.
+	-- Only shown, never bound. They come from the game's footers (UI.PadGame).
 	SAID = { DPAD = true, LT = true, RT = true, LS = true, RS = true, START = true },
-	-- A game legend's key names (GamepadConstants) to the footer's slots.
+	-- The game's names for the buttons (GamepadConstants) -> ours.
 	GAME = { PAD1 = "A", PAD2 = "B", PAD3 = "X", PAD4 = "Y", PADLSHOULDER = "LB", PADRSHOULDER = "RB",
 		PADLTRIGGER = "LT", PADRTRIGGER = "RT", PADBACK = "BACK", PADFORWARD = "START",
 		DIRPAD = "DPAD", DIRPADHORIZONTAL = "DPAD", DIRPADVERTICAL = "DPAD",
 		PADDUP = "DPAD", PADDDOWN = "DPAD", PADDLEFT = "DPAD", PADDRIGHT = "DPAD",
 		PADLSTICK = "LS", PADLSTICKAXIS = "LS", PADRSTICK = "RS", PADRSTICKAXIS = "RS",
 		["<right-stick-vertical>"] = "RS", ["<right-stick-horizontal>"] = "RS" },
-	-- The glyph a game key is drawn as, where it isn't its own.
+	-- The icon for a game name that isn't a pad key.
 	GAMEGLYPH = { ["<right-stick-vertical>"] = "PADRSTICKAXIS", ["<right-stick-horizontal>"] = "PADRSTICKAXIS" },
-	PAIRS = { LB = "RB", LT = "RT" },   -- (two keys of one prompt that stand as one: both glyphs, the words once)
-	DIM = 0.5,   -- a prompt the game shows but can't be pressed now (its own: InputPromptMixin:DisablePrompt)
-	presses = setmetatable({}, { __mode = "k" }),   -- control -> a binding command A runs (UI.PadPress)
+	PAIRS = { LB = "RB", LT = "RT" },   -- can be shown together, with the text once
+	DIM = 0.5,   -- alpha when greyed out, as in the game's InputPromptMixin:DisablePrompt
+	presses = setmetatable({}, { __mode = "k" }),   -- control -> binding command (UI.PadPress)
 	glyphs = {}, dim = {}, paired = {}, second = {}, faded = setmetatable({}, { __mode = "k" }),
 	BOUND = { "X", "Y", "LB", "RB", "BACK" },
-	HELD = { "A", "B", "X", "Y", "LB", "RB", "BACK" },   -- every key the footer may bind
-	steps = setmetatable({}, { __mode = "k" }),   -- control -> { panel, back }: where B takes the pad from it
-	hosts = setmetatable({}, { __mode = "k" }),   -- a frame of the game's -> its opts (UI.PadHost)
-	panels = setmetatable({}, { __mode = "k" }),  -- a host's panel -> the host
-	-- Its height, a glyph's size (the game's own prompts are 24), between prompts, its ends, glyph to words, off the window.
+	HELD = { "A", "B", "X", "Y", "LB", "RB", "BACK" },   -- all the keys the footer can bind
+	steps = setmetatable({}, { __mode = "k" }),   -- control -> { panel, back } (UI.PadStep)
+	hosts = setmetatable({}, { __mode = "k" }),   -- the game's frame -> opts (UI.PadHost)
+	panels = setmetatable({}, { __mode = "k" }),  -- opts.panel -> its host
+	-- H: the footer's height. GLYPH: an icon's size, the game's is also 24. GAP: between prompts. SIDE: padding at the
+	-- ends. APART: between an icon and its text. OFF: between the footer and the window.
 	H = 36, GLYPH = 24, GAP = 18, SIDE = 12, APART = 6, OFF = 6,
-	EVERY = 0.1, CHECK = 0.5,   -- seconds: what the pad is on looked at; the keys' bindings looked at
+	CHECK = 0.5,   -- seconds between checks of the bindings
 	actions = setmetatable({}, { __mode = "k" }),   -- frame -> { [key] = action }
 	strips = setmetatable({}, { __mode = "k" }),
+	-- By key. now: its action. from: the frame that set it. words: its text. set: the attributes on its secure button.
+	-- want: the binding it should have. has: the one we set. saw: what GetBindingAction returned right after.
 	now = {}, from = {}, words = {}, set = {}, want = {}, has = {}, saw = {}, NONE = {},
-	-- Every pad button a catch takes (UI.PadCatch). Start and View stay the game's: its menu, and the interface.
-	CATCH = { "PAD1", "PAD2", "PAD3", "PAD4", "PAD5", "PAD6", "PADDUP", "PADDDOWN", "PADDLEFT", "PADDRIGHT",
-		"PADLSHOULDER", "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER", "PADLSTICK", "PADRSTICK" },
-	caught = {},   -- pad key -> the button its catch binding clicks
 	up = {}, gameSaid = {}, armStr = {}, cmdStr = {},
 	NAME = { A = "ShyPadFootA", B = "ShyPadFootB", X = "ShyPadFootX", Y = "ShyPadFootY",
 		LB = "ShyPadFootLB", RB = "ShyPadFootRB", BACK = "ShyPadFootBACK" },
-	SEC_NAME = { A = "ShyPadFootAPress", B = "ShyPadFootB", X = "ShyPadFootX", Y = "ShyPadFootY",
+	SEC_NAME = { A = "ShyPadFootAPress", B = "ShyPadFootBPress", X = "ShyPadFootX", Y = "ShyPadFootY",
 		LB = "ShyPadFootLB", RB = "ShyPadFootRB", BACK = "ShyPadFootBACK" },
 	CLICK_A = "ShyPadFootA:LeftButton", CLICK_B = "ShyPadFootB:LeftButton",
 	ANCHOR_TOP = { [false] = "TOP", [true] = "TOPLEFT" },
 	ANCHOR_BOT = { [false] = "BOTTOM", [true] = "BOTTOMLEFT" },
 }
 
+-- The two kinds of strings in FOOT.want, cached: "cmd:TOGGLEGAMEMENU" for a binding command, "ShyPadFootX:LeftButton" to
+-- click a button.
 local function CmdStr(command)
 	local s = FOOT.cmdStr[command]
 	if not s then
@@ -144,7 +125,7 @@ local function ArmStr(key, button)
 	return s
 end
 
--- A and B say their own words unless told; told false, nothing (a press there does nothing worth saying).
+-- Default text for A and B. False means no text.
 local function OwnWord(words, key, own)
 	if words[key] == nil then words[key] = own end
 	if words[key] == false then words[key] = nil end
@@ -179,8 +160,8 @@ function UI.PadHost(frame, opts)
 	FOOT.dirty = true
 end
 
--- The game's legend under a window of the game's: a frame of its footer (InputPromptLegends.CreateInputLegend) that
--- stands in the window or in a frame of it. The nearest shown one up from the control the pad is on.
+-- Finds the game's footer (made by InputPromptLegends.CreateInputLegend): the shown one nearest to the control, going up as
+-- far as `host`.
 local function LegendIn(...)
 	for i = 1, select("#", ...) do
 		local child = select(i, ...)
@@ -198,7 +179,7 @@ function FOOT.GameLegend(at, host)
 		f = f:GetParent()
 	end
 end
--- (The game's legend under ours faded, its alpha only; given back as ours goes.)
+-- Hide the game's footer and bring it back, by alpha only.
 function FOOT.GameAway()
 	local legend = FOOT.legend
 	if legend and not FOOT.faded[legend] then
@@ -224,9 +205,7 @@ function UI.PadGame(frame, on)
 	FOOT.dirty = true
 end
 
--- The prompts the game's legend shows, read into the footer's slots where nothing of ours says a key already.
--- Each prompt's words and its keys (InputIcons' mappedButtonKey), dimmed where the game can't press it now.
-local NONE = {}
+-- Copies the game's prompts into ours, for the keys we don't use. The game greys out a prompt by lowering its alpha.
 local function Plain(text)
 	if type(text) ~= "string" or issecretvalue(text) then return nil end
 	if text:find("|", 1, true) then text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
@@ -234,13 +213,13 @@ local function Plain(text)
 end
 function FOOT.ReadGame(legend, now, from)
 	local frames = rawget(legend, "promptFrames")
-	for _, name in ipairs(rawget(legend, "promptFramesAddOrder") or NONE) do
+	for _, name in ipairs(rawget(legend, "promptFramesAddOrder") or FOOT.NONE) do
 		local prompt = frames[name]
 		if prompt and prompt:IsShown() then
 			local desc = rawget(prompt, "ControlDescText")
 			local fs = type(desc) == "table" and rawget(desc, "FontString") or nil
 			local words = Plain(fs and fs:GetText())
-			local icons = rawget(prompt, "InputIcons") or NONE
+			local icons = rawget(prompt, "InputIcons") or FOOT.NONE
 			local first = type(icons[1]) == "table" and rawget(icons[1], "mappedButtonKey") or nil
 			local second = type(icons[2]) == "table" and rawget(icons[2], "mappedButtonKey") or nil
 			local key = FOOT.GAME[first]
@@ -275,9 +254,9 @@ function UI.PadPressing(control)
 	local command = control ~= nil and FOOT.presses[control]
 	return command ~= nil and command ~= false and FOOT.pressAt == control and FOOT.has.A == CmdStr(command)
 end
--- The host whose panel the navigation has focused, where the pad stands in that panel or nowhere yet. (The game opens
--- a chat window's navigation before it shows its line to type in, the line its own aim is at: the pad then stands
--- on nothing.) The pad is put on the host the first time it is seen so, each time the panel comes.
+-- Returns the host (UI.PadHost) whose opts.panel has the focus, if the pad is inside that panel or on nothing. The game
+-- focuses a chat window before it shows the chat box, so at first the pad is on nothing. The first time the panel gets the
+-- focus, the pad is moved to the host.
 function FOOT.PanelHost(manager, at)
 	local panel = manager.isUIFocused and rawget(manager, "focusedFrame") or nil
 	if FOOT.aimed ~= panel then FOOT.aimed = nil end
@@ -290,8 +269,8 @@ function FOOT.PanelHost(manager, at)
 	FOOT.aimed = panel
 	return host
 end
--- The footer under a host of the game's, or no longer: it is told. While it stands there, told again at each look:
--- what the game makes of its own footer comes when the game first shows it, which may be after ours came.
+-- Changes the host the footer is under, or nil. Calls on(host) every time, not only on a change, because the game may
+-- create its footer after ours appeared.
 function FOOT.Host(host)
 	local was = FOOT.hosted
 	FOOT.hosted = host
@@ -301,10 +280,9 @@ function FOOT.Host(host)
 	if on then on(host) end
 end
 
--- The game's window one of ours stands in (UI.WindowIn: a vendor's, a flight master's), focused with the pad on
--- nothing of ours (the game came back to it as a window over it closed: the bags at a vendor). Its own B would
--- press its own close, put away under ours: so ours is the closer (B its secure ×), and the pad is put on ours (its
--- first, PAD.First), once each time the game's window comes back to the focus.
+-- For our window inside one of the game's (UI.WindowIn). When the bags close at a vendor, the game's window gets the focus
+-- back with the pad outside ours. This moves the pad into our window, once each time that happens. Returns our window, to
+-- close with B. Nil if the pad is already inside it.
 local function FirstBack()
 	return FOOT.backBox and PAD.First(FOOT.backBox) or nil
 end
@@ -315,7 +293,7 @@ function FOOT.Inside(manager, at)
 	if not (box and box:IsVisible()) then return nil end
 	local up = at
 	while up and up ~= box do up = up:GetParent() end
-	if up then return nil end   -- (on ours: the footer's own way)
+	if up then return nil end
 	if not FOOT.backIn then
 		FOOT.backIn, FOOT.backBox = panel, box
 		UI.PadAim(panel, FirstBack)
@@ -323,7 +301,6 @@ function FOOT.Inside(manager, at)
 	return box
 end
 
--- Whether the pad stands on a step's end now (B takes it back): for a window's words, "Back" rather than "Close".
 function UI.PadStepOf(at) return at ~= nil and FOOT.steps[at] ~= nil end
 
 function UI.PadStep(panel, to, back)
@@ -333,9 +310,8 @@ function UI.PadStep(panel, to, back)
 	FOOT.dirty = UI.PadAt() == to
 	FOOT.Wake()
 end
--- What B is bound to: on a step's end, the pad back where the step began; in a window of ours whose × is a secure
--- press of the game's own close (a desk), that very press, made securely here (its attributes, set out of a fight
--- as the footer looks): the game closes its window its own way. Else our window's own close (PAD.Back).
+-- The button B is bound to. After UI.PadStep it goes back a step. If FOOT.ArmB gave it a close button, it clicks that
+-- securely. Otherwise it closes our window (PAD.Back).
 function FOOT.ProxyB()
 	local name = FOOT.Name("B")
 	local b = _G[name]
@@ -358,13 +334,12 @@ function FOOT.ProxyB()
 	end)
 	return b
 end
--- B's secure press: the window's own close button where it has one (a secure × of ours, or the game's), on no step.
+-- Sets which close button B clicks: the window's CloseButton, else the × in its header. None on a step, or for a HUD piece,
+-- since B leaves those open.
 function FOOT.ArmB(step, closer)
 	local b = FOOT.ProxyB()
-	-- (Its CloseButton, else the × in its head: what its own close is pressed as.)
 	local head = closer and rawget(closer, "head")
 	local x = type(head) == "table" and rawget(head, "close") or nil
-	-- (A piece on the screen has no close pressed: B gives the pad back, PAD.Back.)
 	local press = not step and closer and not PAD.pieces[closer] and (rawget(closer, "CloseButton") or (type(x) == "table" and x.GetObjectType and x) or nil) or nil
 	if press ~= FOOT.pressesClose then
 		FOOT.pressesClose = press
@@ -373,9 +348,8 @@ function FOOT.ArmB(step, closer)
 	end
 end
 
--- The frame of ours the navigation is in: the nearest one up from the control that was handed to it, or a window of
--- ours standing in a game's window (UI.WindowIn: never handed over itself, a window all the same: its footer, its
--- tabs' shoulders, A's and B's words).
+-- Returns our frame that contains the control: one given to the navigation (UI.PadShow), or a window of ours inside one of
+-- the game's (UI.WindowIn).
 function FOOT.WindowOf(at)
 	local f = at
 	while f do
@@ -384,7 +358,7 @@ function FOOT.WindowOf(at)
 	end
 end
 
--- The tab strip nearest the control, in its window: the one whose frames meet the control's soonest going up.
+-- Returns the window's tab strip that's nearest to the control: the one with the closest common parent.
 function FOOT.StripFor(window, at)
 	local best, steps
 	local up = FOOT.up
@@ -408,7 +382,7 @@ function FOOT.StripFor(window, at)
 	return best
 end
 
--- The open tab's neighbour that way that can be opened, or nil.
+-- Returns the next tab that can be opened, or nil. dir: 1 for right, -1 for left.
 function FOOT.Neighbour(dir)
 	local strip = FOOT.strip
 	local i = strip and strip.selected
@@ -429,12 +403,13 @@ FOOT.TAB = {
 	RB = { text = function() return TabWords(1) end, run = function() local t = FOOT.Neighbour(1) if t then t:Click() end end },
 }
 
--- The windows the game's triggers step between: the frames its manager lists that are in sight.
+-- The triggers: the game switches between open windows with them.
 FOOT.WINDOWS = { text = "Windows", pair = "Windows", shows = true }
--- View on a HUD piece, and X on a part of one that has a menu.
+-- View on a HUD piece: on to the next one, or back to the game.
 FOOT.ONWARD = { text = function(_, frame) return PAD.NextPiece(frame) and "Next" or "Play" end,
 	run = function(_, frame) PAD.Onward(frame) end }
 FOOT.MENU = { text = "Menu", run = function() if FOOT.menuOpen then FOOT.menuOpen() end end }
+-- Returns how many windows the triggers can switch between.
 function FOOT.Listed(manager)
 	local n = 0
 	for _, frame in ipairs(rawget(manager, "shownFrames") or FOOT.NONE) do
@@ -443,7 +418,7 @@ function FOOT.Listed(manager)
 	return n
 end
 
--- (An addon's action that errs is not now: never a look stopped half way, keys left bound to a window gone.)
+-- Calls an addon's function. On an error it's reported and we go on, so no bindings are left behind.
 local function Asked(fn, ...)
 	local ok, out = pcall(fn, ...)
 	if ok then return out end
@@ -454,48 +429,46 @@ local function Words(action, at, frame)
 	local text = action and action.text
 	if type(text) == "function" then text = Asked(text, at, frame) end
 	if text ~= nil and text ~= false and type(text) ~= "string" then text = tostring(text) end
-	return text   -- (false: nothing said; for A and B, not even their own words)
+	return text   -- nil: use the default text. false: no text at all, not even A's and B's default
 end
 
--- The pad's buttons as the family shows them (Media/Pad*.blp, every size in each): a face
--- of the panel's dark in a rim of the theme's metal, and on it the button's name in the theme's letters, or a
--- PlayStation pad's symbol, in the color that pad gives it. Named for the pad in your hands: its label style says
--- which (Xbox's letters, PlayStation's shapes, Nintendo's letters the other way round; any other, Xbox's).
---   UI.PadGlyph(parent, size) -> glyph   size: a face button's height and width (a shoulder or trigger twice as wide)
---   glyph:Set(padKey) -> its width        PAD1..PAD4, PADLSHOULDER, PADRSHOULDER, PADLTRIGGER, PADRTRIGGER, PADD*
---                                          (the way lit), PADLSTICK/PADRSTICK (pressed), PADLSTICKAXIS/PADRSTICKAXIS
---                                          (tilted), PADBACK/PADFORWARD (the two small buttons, the pad's own marks)
---   UI.PadStyle()                          "Letters", "Shapes" or "Reverse"
+-- Icons for the buttons of the player's gamepad: Xbox letters, PlayStation shapes, or Nintendo's swapped letters. An unknown
+-- pad gets Xbox's.
+--   UI.PadGlyph(parent, size) -> glyph       size: the height. Shoulders and triggers are wider
+--   glyph:Set(padKey) -> width, inset        padKey: the game's name, such as PAD1 or PADLSHOULDER. PADLSTICK is the stick
+--                                            pressed, PADLSTICKAXIS tilted. width: how wide the art is. inset: the empty
+--                                            space on each side of it inside the frame
+--   UI.PadStyle() -> "Letters", "Shapes" or "Reverse"
 local GLYPH = {
-	STYLE = { Shapes = "Shapes", Reverse = "Reverse" },   -- (any other: Letters)
+	STYLE = { Shapes = "Shapes", Reverse = "Reverse" },   -- the game's labelStyle -> ours
 	WORD = {
 		Letters = { PAD1 = "A", PAD2 = "B", PAD3 = "X", PAD4 = "Y", PADLSHOULDER = "LB", PADRSHOULDER = "RB", PADLTRIGGER = "LT", PADRTRIGGER = "RT" },
 		Reverse = { PAD1 = "B", PAD2 = "A", PAD3 = "Y", PAD4 = "X", PADLSHOULDER = "L", PADRSHOULDER = "R", PADLTRIGGER = "ZL", PADRTRIGGER = "ZR" },
 		Shapes = { PADLSHOULDER = "L1", PADRSHOULDER = "R1", PADLTRIGGER = "L2", PADRTRIGGER = "R2" },
 	},
 	SYMBOL = { PAD1 = "PadCross", PAD2 = "PadCircle", PAD3 = "PadSquare", PAD4 = "PadTriangle" },
-	INK = {   -- (a face button's own color on that pad; Nintendo's are plain)
+	INK = {   -- the colors on the real pads. Nintendo's have none
 		Letters = { PAD1 = { 0.45, 0.80, 0.38, 1 }, PAD2 = { 0.92, 0.40, 0.36, 1 }, PAD3 = { 0.42, 0.64, 0.96, 1 }, PAD4 = { 0.96, 0.82, 0.34, 1 } },
 		Shapes = { PAD1 = { 0.47, 0.62, 0.94, 1 }, PAD2 = { 0.92, 0.42, 0.40, 1 }, PAD3 = { 0.88, 0.55, 0.78, 1 }, PAD4 = { 0.40, 0.82, 0.62, 1 } },
 	},
 	SHAPE = { PADLSHOULDER = "PadBumper", PADRSHOULDER = "PadBumper", PADLTRIGGER = "PadTrigger", PADRTRIGGER = "PadTrigger",
 		PADDUP = "PadDpad", PADDDOWN = "PadDpad", PADDLEFT = "PadDpad", PADDRIGHT = "PadDpad",
-		DIRPAD = "PadDpad", DIRPADHORIZONTAL = "PadDpad", DIRPADVERTICAL = "PadDpad" },   -- (the whole d-pad: no way lit)
-	-- Over the face: the d-pad's way lit, a stick's dish (pressed) or its points (tilted), in the head's ink or metal.
+		DIRPAD = "PadDpad", DIRPADHORIZONTAL = "PadDpad", DIRPADVERTICAL = "PadDpad" },
+	-- Drawn on top: the d-pad's lit direction, or whether a stick is pressed or tilted.
 	OVER = { PADDUP = "PadDpadUp", PADDDOWN = "PadDpadDown", PADDLEFT = "PadDpadLeft", PADDRIGHT = "PadDpadRight",
 		PADLSTICK = "PadStickRing", PADRSTICK = "PadStickRing", PADLSTICKAXIS = "PadStickTilt", PADRSTICKAXIS = "PadStickTilt" },
 	LIT = { PADDUP = true, PADDDOWN = true, PADDLEFT = true, PADDRIGHT = true },
-	-- The two small buttons: the pad's own marks on a face.
+	-- The two small buttons in the middle.
 	SMALL = { Letters = { PADBACK = "PadView", PADFORWARD = "PadMenu" }, Shapes = { PADBACK = "PadShare", PADFORWARD = "PadMenu" },
 		Reverse = { PADBACK = "PadMinus", PADFORWARD = "PadPlus" } },
-	-- A stick's words: two letters (smaller, GLYPH.PAIR) pressed, one tilted.
+	-- A pressed stick's text, and a tilted one's below.
 	STICK = { Letters = { PADLSTICK = "LS", PADRSTICK = "RS" }, Reverse = { PADLSTICK = "LS", PADRSTICK = "RS" },
 		Shapes = { PADLSTICK = "L3", PADRSTICK = "R3" } },
 	TILT = { PADLSTICKAXIS = "L", PADRSTICKAXIS = "R" },
+	-- Text sizes as fractions of the icon's height. PAIR: two letters on a stick. WORDS: one letter. WIDE: shoulders and
+	-- triggers.
 	PAIR = 0.40,
-	-- A face's letter and a shoulder's or trigger's word, of the glyph's height; the shine's strength; how much of a
-	-- wide canvas (twice the height) a shape's art fills, so the words beside it stand as near as a face's
-	-- (the art: a bumper 28 units of its 48, a trigger 26).
+	-- SHINE: its alpha. FILLS: how much of the wide texture the art fills (28 and 26 of its 48 units).
 	WORDS = 0.56, WIDE = 0.44, SHINE = 0.2, FILLS = { PadBumper = 28 / 48, PadTrigger = 26 / 48 },
 	WHITE = { 1, 1, 1, 1 },
 }
@@ -508,7 +481,6 @@ function UI.PadStyle()
 	GLYPH.style, GLYPH.device, GLYPH.padApi = style, id, pad
 	return style
 end
--- (Returns its width as seen, and how far its art stands in from each side of its frame.)
 local function SetGlyph(self, padKey)
 	local style, size, per, painted = UI.PadStyle(), self.size, UI.Per(self), Theme.painted
 	if self.shyKey == padKey and self.shyStyle == style and self.shyPer == per and self.shyPainted == painted then
@@ -516,7 +488,7 @@ local function SetGlyph(self, padKey)
 	end
 	local shape = GLYPH.SHAPE[padKey] or "PadFace"
 	local wide = shape == "PadBumper" or shape == "PadTrigger"
-	-- (In whole pixels where it stands, its art drawn on the pixel grid: the face, its rim and its letter round alike.)
+	-- Whole pixels, or the art and the letter would round differently.
 	local w, h = UI.Px(wide and size * 2 or size, per, 1), UI.Px(size, per, 1)
 	self:SetSize(w, h)
 	if self.shape ~= shape then
@@ -526,7 +498,6 @@ local function SetGlyph(self, padKey)
 		self.shine:SetShown(shape ~= "PadDpad")
 		if shape ~= "PadDpad" then UI.Mipped(self.shine, Shy.MEDIA .. shape .. "Shine") end
 	end
-	-- A face button wears its own color on that pad, rim and letter; the rest the theme's metal and the head's ink.
 	local inks = GLYPH.INK[style]
 	local color = inks and inks[padKey]
 	UI.Tint(self.rim, color or Theme.skin.metal)
@@ -551,8 +522,8 @@ local function SetGlyph(self, padKey)
 		self.word:SetFont(Shy.FONT_ROUNDED, px, "")
 		self.word:SetText(word)
 		UI.Ink(self.word, color or C.head)
-		-- Its capitals on the glyph's middle, by the face's own measures (the baseline that far down its line, the
-		-- capitals that tall), and its middle on the glyph's: its top left corner on a whole pixel.
+		-- Center the capitals, not the line. FontLine: how far down the line the baseline is, and how tall capitals are, both
+		-- as fractions. Anchored by the top left corner to land on a whole pixel.
 		local base, cap = Theme.FontLine(px, Shy.FONT_ROUNDED)
 		local line, wide_ = self.word:GetStringHeight(), self.word:GetStringWidth()
 		if issecretvalue(line) or type(line) ~= "number" then line = px end
@@ -577,12 +548,12 @@ function UI.PadGlyph(parent, size)
 		return t
 	end
 	g.face = Art(1)
-	UI.Tint(g.face, C.bg)   -- (tinted, as all art of ours: Paint would set a flat color in its place)
+	UI.Tint(g.face, C.bg)   -- not UI.Paint, which replaces a texture with a flat color
 	g.rim = Art(2)
 	g.shine = Art(3)
 	UI.Tint(g.shine, GLYPH.WHITE, GLYPH.SHINE)
-	g.over = Art(4)   -- (the d-pad's way lit, a stick's dish or points)
-	g.mark = Art(5)   -- (a symbol is drawn on a face's own square)
+	g.over = Art(4)
+	g.mark = Art(5)   -- a symbol instead of a letter
 	g.word = g:CreateFontString(nil, "OVERLAY")
 	g.word:SetShadowOffset(0, -1)
 	g.word:SetShadowColor(0, 0, 0, 0.6)
@@ -590,20 +561,20 @@ function UI.PadGlyph(parent, size)
 	return g
 end
 
--- The secure button that stands for a key, one each, made the first time it is bound. (A's is its own name: the
--- plain button A clicks ours with keeps "A", FOOT.ProxyA.)
+-- The secure button a key is bound to. A and B have two: this one for an action with run or secure, and the one of
+-- FOOT.ProxyA, which clicks our buttons, or FOOT.ProxyB, which closes our windows.
 function FOOT.Name(key) return FOOT.NAME[key] or ("ShyPadFoot" .. key) end
-function FOOT.SecureName(key) return FOOT.SEC_NAME[key] or FOOT.Name(key == "A" and "APress" or key) end
+function FOOT.SecureName(key) return FOOT.SEC_NAME[key] or FOOT.Name(key) end
 function FOOT.Proxy(key)
 	local name = FOOT.SecureName(key)
 	local b = _G[name]
 	if b then return b end
 	b = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
 	b:RegisterForClicks("AnyUp", "AnyDown")
-	b:SetAttribute("useOnKeyDown", false)   -- (once, on the release: the game's own secure action and ours alike)
+	b:SetAttribute("useOnKeyDown", false)   -- act on release, like the code below
 	b:HookScript("OnClick", function(_, _, down)
 		if down then return end
-		-- (Its run, where its secure part gave the press nothing to do this time.)
+		-- Only if the secure button had nothing to do.
 		local action = FOOT.now[key]
 		if action and action.run and not (action.secure and next(FOOT.set[key] or FOOT.NONE)) then action.run(FOOT.at, FOOT.from[key]) end
 		FOOT.dirty = true
@@ -612,18 +583,17 @@ function FOOT.Proxy(key)
 	return b
 end
 
--- A button of ours the A key clicks: one of the family's make (UI.KeyPress, UI.Press, UI.PadOwn, which mark it), not a menu's
--- row (the navigation's own press reaches a row's click; a secure row's is FOOT.Cover).
+-- Whether it's one of our buttons (from UI.KeyPress, UI.Press or UI.PadOwn). Not menu rows: the navigation's press works
+-- on those, and a secure row goes through FOOT.Cover.
 function FOOT.Ours(at)
 	return rawget(at, "OnSmartNavClick") == P.NavClick and rawget(at, "item") == nil
 end
--- A control with a secure button over it (UI.SecureOver, a game click's cover, a menu's secure row): the mouse's click
--- is that button's, so A presses it too. Its binding, or nil.
+-- Returns the binding that clicks the secure button covering this control, or nil if there's none.
 function FOOT.Cover(at)
 	local cover = at and UI.SecureOverOf and UI.SecureOverOf(at)
 	return cover and cover.padClick or nil
 end
--- What A is bound to: a plain button that clicks the one the pad is on, inside your press.
+-- A is bound to this button, which clicks the one the pad is on. That way the click counts as a hardware event.
 function FOOT.ProxyA()
 	local name = FOOT.Name("A")
 	local b = _G[name]
@@ -631,7 +601,7 @@ function FOOT.ProxyA()
 	b = CreateFrame("Button", name, UIParent)
 	b:RegisterForClicks("AnyUp")
 	b:SetScript("OnClick", function()
-		local at = UI.PadAt()   -- (where the pad is now, not where it was at the last look)
+		local at = UI.PadAt()   -- FOOT.at can be out of date
 		if at and FOOT.Ours(at) then P.PadPress(at) end
 		FOOT.dirty = true
 		FOOT.Wake()
@@ -639,7 +609,7 @@ function FOOT.ProxyA()
 	return b
 end
 
--- A secure button's attributes taken away: those it was given for what its key did.
+-- Clears the attributes FOOT.Arm set.
 function FOOT.Disarm(key)
 	local set = FOOT.set[key]
 	if not set or next(set) == nil then return end
@@ -649,7 +619,7 @@ function FOOT.Disarm(key)
 		set[attr] = nil
 	end
 end
--- ... and given those for what it does now. Returns the binding: the button's name and the mouse button.
+-- Sets the attributes for an action on the key's secure button. Returns the binding ("name:LeftButton").
 function FOOT.Arm(key, action, at, frame)
 	local proxy = FOOT.Proxy(key)
 	local set = FOOT.set[key]
@@ -677,11 +647,10 @@ function FOOT.Arm(key, action, at, frame)
 	return ArmStr(key, action.button or "LeftButton")
 end
 
-FOOT.owner = CreateFrame("Frame")
-FOOT.catcher = CreateFrame("Frame")   -- (a catch's bindings: UI.PadCatch)
-FOOT.bindCmd, FOOT.bindName, FOOT.bindBtn = {}, {}, {}
--- The keys bound to what they do now. Bound again whenever anything differs from what they were, or the game's
--- binding of one of them has become the newer since (what the key does is then no longer what it was after ours).
+FOOT.owner = CreateFrame("Frame")   -- owns our override bindings
+FOOT.bindCmd, FOOT.bindName, FOOT.bindBtn = {}, {}, {}   -- FOOT.want strings, already split
+-- Sets the bindings in FOOT.want. Does nothing if they're all still right. If the game bound one of the keys since,
+-- GetBindingAction returns something else than it did right after ours was set, and all of them are set again.
 function FOOT.Bind()
 	local again = false
 	for _, key in ipairs(FOOT.HELD) do
@@ -721,9 +690,9 @@ function FOOT.Bind()
 	FOOT.binds = (FOOT.binds or 0) + 1
 end
 
--- Every key let go and the footer put away (out of gamepad mode, out of our frames, a fight coming).
+-- Releases all bindings and hides the footer. In combat the bindings can't be cleared, so PLAYER_REGEN_DISABLED calls this
+-- just before the lockdown.
 function FOOT.Off()
-	if FOOT.catch then UI.PadCatch(nil) end
 	FOOT.at, FOOT.window, FOOT.closer, FOOT.pressAt, FOOT.legend = nil, nil, nil, nil, nil
 	FOOT.wasFocused, FOOT.wasPanel = nil, nil
 	for _, key in ipairs(FOOT.ORDER) do FOOT.now[key], FOOT.from[key], FOOT.want[key] = nil, nil, nil end
@@ -732,29 +701,28 @@ function FOOT.Off()
 	FOOT.want.A, FOOT.want.B = nil, nil
 	if InCombatLockdown() then return end
 	for _, key in ipairs(FOOT.BOUND) do FOOT.Disarm(key) end
-	if FOOT.pressesClose then FOOT.ArmB(nil, nil) end   -- (B's press let go of the window it closed)
+	if FOOT.pressesClose then FOOT.ArmB(nil, nil) end
 	if next(FOOT.has) == nil then return end
 	ClearOverrideBindings(FOOT.owner)
 	wipe(FOOT.has)
 	wipe(FOOT.saw)
 end
 
--- What each key does where the pad is now, the keys bound to it and the footer laid.
+-- Works out what each key does where the pad is now, binds the keys and shows the footer.
 function FOOT.Refresh()
 	FOOT.dirty = false
 	if InCombatLockdown() or not UI.PadOn() then return FOOT.Off() end
-	if FOOT.catch then return FOOT.Catching() end
 	local manager = GamepadMode.FrameControlsManager
 	local nav = SmartNavigation
 	local at = UI.PadAt()
 	FOOT.looked = at
 	FOOT.wasFocused = manager.isUIFocused and true or false
 	FOOT.wasPanel = manager.isUIFocused and (rawget(manager, "focusedFrame") or (nav and nav.GetActiveFrame and nav:GetActiveFrame())) or nil
-	PAD.SweepSoon()   -- (the manager's frames looked over a moment after: PAD.Sweep)
-	-- (A window closed: the navigation may still name the control it was on, out of sight. Nothing of the footer's
-	-- stays bound to it: A held so would keep A from the world, the NPC you'd talk to again.)
+	PAD.SweepSoon()
+	-- After a window closes, the navigation may still return its hidden control. Ignore it, or A would stay bound and not
+	-- work in the world.
 	if at then
-		local seen = at:IsVisible()   -- (secret on the game's aura buttons: nothing of ours binds to those)
+		local seen = at:IsVisible()   -- secret for the game's aura buttons
 		if issecretvalue(seen) or not seen then at = nil end
 	end
 	at = FOOT.PanelHost(manager, at) or at
@@ -774,8 +742,7 @@ function FOOT.Refresh()
 	local press = focused and FOOT.presses[at] or nil
 	local now, from = FOOT.now, FOOT.from
 	for _, key in ipairs(FOOT.ORDER) do now[key], from[key], FOOT.glyphs[key], FOOT.dim[key] = nil, nil, nil, nil end
-	-- What the control and the frames round it say, up to the frame of ours it stands in, or (in a window of the
-	-- game's: a chat window's line to type in) as far up as they go.
+	-- Collect the actions of the control and its parents, up to our window. In one of the game's windows, all the way up.
 	local acted, host = false, nil
 	local f = focused and at or window
 	while f do
@@ -790,9 +757,9 @@ function FOOT.Refresh()
 		f = f:GetParent()
 	end
 	if window then host = nil end
-	-- (A window of the game's we dress: what its own footer says, for the keys nothing of ours took.)
+	-- In a restyled game window, add the text of that window's footer for the keys we don't use.
 	FOOT.legend = nil
-	if host and FOOT.hosts[host].game and PAD.dressed[host] then host = nil end   -- (a window of ours stands in it)
+	if host and FOOT.hosts[host].game and PAD.dressed[host] then host = nil end   -- a window of ours covers it
 	if host and FOOT.hosts[host].game then
 		FOOT.legend = FOOT.GameLegend(at, host)
 		if FOOT.legend and not FOOT.hosts[host].quiet then
@@ -800,12 +767,11 @@ function FOOT.Refresh()
 			acted = true
 		end
 	end
-	-- A window of ours standing in one of the game's (Mail, Auction House, Merchant, Flights, Professions): while the
-	-- game's window has its own CloseButton (Blizzard itself hides it in gamepad mode, and SmartNavigation:AttemptClose
-	-- still clicks it via MouseDown/MouseUp), B stays the navigation's own so the game closes its window cleanly.
-	-- Clicking the game's close through our secure button's clickbutton attribute taints the hide and leaves
-	-- InputBindingManager's bindings tainted. Only a step back, UI.PadInstead, or a window without a CloseButton takes
-	-- B through ShyPadFootB.
+	-- closer: the window B closes, or nil to leave B to the game's navigation.
+	-- When our window is inside one of the game's (mail, auction house, merchant, flights, professions), the navigation has to
+	-- do it. SmartNavigation:AttemptClose clicks the game's CloseButton, even while it's hidden. Clicking it through our
+	-- secure button's clickbutton attribute taints the hide and the bindings of InputBindingManager. So we only take B there
+	-- to go back a step, or if the game's window has no CloseButton.
 	local closer
 	if not step then
 		local up = focused and at or nil
@@ -816,7 +782,8 @@ function FOOT.Refresh()
 			end
 			up = up:GetParent()
 		end
-		-- (One in place of a game window, UI.PadInstead: B stays the secure press of the game's close.)
+		-- If the navigation is on our window, it closes it by itself (SmartNavigationCloseHandler). Not with UI.PadInstead,
+		-- where B has to click the game's close button.
 		if closer and nav and nav.GetActiveFrame and nav:GetActiveFrame() == closer and not PAD.instead[closer] then closer = nil end
 		if not closer then closer = FOOT.Inside(manager, at) end
 		if closer and PAD.within[closer] then
@@ -844,15 +811,16 @@ function FOOT.Refresh()
 			now.RB, from.RB = FOOT.TAB.RB, FOOT.strip
 		end
 	end
-	-- A HUD piece View walks to (UI.PadPiece): View goes on to the next, or back to the game after the last.
-	if window and PAD.reach[window] and now.BACK == nil then now.BACK, from.BACK = FOOT.ONWARD, window end
-	-- A part with a right-click menu (Shy.HUD's pieces): X opens it.
+	-- On a question with windows open too, View stays the game's: back to the world.
+	if window and PAD.reach[window] and now.BACK == nil and not (PAD.asks[window] and FOOT.Listed(manager) > 1) then
+		now.BACK, from.BACK = FOOT.ONWARD, window
+	end
+	-- X opens the right-click menu of a HUD piece.
 	FOOT.menuOpen = nil
 	if focused and window and now.X == nil and Shy.HUD and Shy.HUD.MenuOf then
 		FOOT.menuOpen = Shy.HUD.MenuOf(at, window)
 		if FOOT.menuOpen then now.X, from.X = FOOT.MENU, window end
 	end
-	-- More than one window up: the triggers step between them, the game's own keys. Said, never bound.
 	if window and now.LT == nil and now.RT == nil and FOOT.Listed(manager) > 1 then
 		now.LT, from.LT = FOOT.WINDOWS, window
 		now.RT, from.RT = FOOT.WINDOWS, window
@@ -860,12 +828,10 @@ function FOOT.Refresh()
 	local words, any = FOOT.words, false
 	for _, key in ipairs(FOOT.ORDER) do
 		local text = Words(now[key], at, from[key])
-		-- (Greyed: said, but nothing to do where the pad is now. The key is let go.)
 		local off = now[key] ~= nil and now[key].off ~= nil and text and Asked(now[key].off, at, from[key]) and true or false
 		if off then FOOT.dim[key] = true end
 		if key ~= "A" and key ~= "B" then
 			if text == false then text = nil end
-			-- (Said only: the game's own key does it, and stays the game's.)
 			local shows = now[key] ~= nil and now[key].shows
 			if text == nil or shows or off then
 				if text == nil then now[key] = nil end
@@ -878,7 +844,7 @@ function FOOT.Refresh()
 		end
 		words[key] = text
 	end
-	-- A told what it does (a secure part, or a run of its own): its own secure button, not the plain click.
+	-- If A has an action (now.A), use the secure button instead of the plain click.
 	local a = now.A
 	if a and (a.secure or a.run) and words.A and not FOOT.dim.A then
 		FOOT.want.A = FOOT.Arm("A", a, at, from.A)
@@ -888,14 +854,20 @@ function FOOT.Refresh()
 	else
 		FOOT.Disarm("A")
 	end
-	-- (In a window of the game's: the keys alone, no footer of ours, unless it is a host: a chat window's line to
-	-- type in, where ours stands in place of the game's own.)
+	-- The same for B, except where it goes back a step.
+	local b = now.B
+	if b and (b.secure or b.run) and words.B and not step then
+		FOOT.want.B = FOOT.Arm("B", b, at, from.B)
+	else
+		FOOT.Disarm("B")
+	end
+	-- In one of the game's windows, only bind the keys. The footer needs a host (UI.PadHost).
 	if not window then
 		FOOT.Bind()
 		FOOT.Host((host and any) and host or nil)
 		if host and any then
 			OwnWord(words, "A", nil)
-			-- (A game window's: only what its own says, unless ours speaks for it whole: quiet.)
+			-- With the game's text, B only has text if the game gave it some.
 			local opts = FOOT.hosts[host]
 			OwnWord(words, "B", (not opts.game or opts.quiet) and (opts.back or "Back") or false)
 			local anchor = opts.anchor
@@ -908,7 +880,7 @@ function FOOT.Refresh()
 		return
 	end
 	FOOT.Host(nil)
-	-- A window always says what A and B do; a frame of ours that isn't one (a menu) only says what more it offers.
+	-- A window always gets a footer. Other frames, like menus, only if they have actions.
 	if not (any or PAD.windows[window]) then
 		for _, key in ipairs(FOOT.BOUND) do FOOT.want[key] = nil end
 		FOOT.Bind()
@@ -921,101 +893,6 @@ function FOOT.Refresh()
 	FOOT.Lay(window)
 end
 
--- A catch's binding for a pad key: a plain button of its own that hears both the press and the release.
-function FOOT.CatchButton(padKey)
-	local name = "ShyPadCatch" .. padKey
-	if _G[name] then return name end
-	local b = CreateFrame("Button", name, UIParent)
-	b:RegisterForClicks("AnyDown", "AnyUp")
-	b:SetScript("OnClick", function(_, _, down) FOOT.Caught(padKey, down) end)
-	return name
-end
--- Every pad button bound to the catch, the newest bindings there are. Again whenever one isn't ours any more.
-function FOOT.CatchBind()
-	local spec = FOOT.catch
-	ClearOverrideBindings(FOOT.catcher)
-	wipe(FOOT.caught)
-	local function Take(padKey)
-		if FOOT.caught[padKey] then return end
-		local name = FOOT.CatchButton(padKey)
-		SetOverrideBindingClick(FOOT.catcher, true, padKey, name, "LeftButton")
-		FOOT.caught[padKey] = GetBindingAction(padKey, true)
-	end
-	for _, padKey in ipairs(spec.hold or FOOT.NONE) do Take(padKey) end
-	for _, padKey in ipairs(FOOT.CATCH) do Take(padKey) end
-end
--- A press waited on. Acted on at its release, so the release goes nowhere else (A would cast the spell under the
--- pad), with what was held as it went down.
-function FOOT.Caught(padKey, down)
-	local spec = FOOT.catch
-	if not spec or InCombatLockdown() then return end
-	for _, hold in ipairs(spec.hold or FOOT.NONE) do
-		if hold == padKey then return end
-	end
-	if down then
-		local held = {}
-		for _, hold in ipairs(spec.hold or FOOT.NONE) do
-			if IsKeyDown(hold) then held[hold] = true end
-		end
-		FOOT.down, FOOT.held = padKey, held
-		return
-	end
-	if FOOT.down ~= padKey then return end   -- (its press came before the catch: X that started it)
-	local held = FOOT.held
-	if padKey == FOOT.KEY.B then return UI.PadCatch(nil) end
-	FOOT.Release()
-	if spec.press then spec.press(padKey, held) end
-	if spec.done then spec.done(true) end
-end
--- The catch over: its bindings let go and the footer as it was.
-function FOOT.Release()
-	FOOT.catch, FOOT.lead, FOOT.down, FOOT.held = nil, nil, nil, nil
-	if not InCombatLockdown() then ClearOverrideBindings(FOOT.catcher) end
-	wipe(FOOT.caught)
-	FOOT.dirty = true
-	FOOT.Wake()
-end
-function UI.PadCatch(spec)
-	if spec == nil then
-		local was = FOOT.catch
-		if not was then return false end
-		FOOT.Release()
-		if was.done then was.done(false) end
-		return true
-	end
-	if InCombatLockdown() or not UI.PadOn() then return false end
-	if FOOT.catch then UI.PadCatch(nil) end
-	FOOT.catch = spec
-	FOOT.Refresh()   -- (the footer's own keys let go first, then the catch's bound: FOOT.Catching)
-	FOOT.Wake()
-	return true
-end
-function UI.PadCatching() return FOOT.catch end
--- While a catch waits: the footer's own keys let go, B's Cancel and the words, under the window it waits in.
-function FOOT.Catching()
-	local spec = FOOT.catch
-	local window = spec.window
-	if not (window and window:IsVisible()) then return UI.PadCatch(nil) end
-	if next(FOOT.has) ~= nil then
-		ClearOverrideBindings(FOOT.owner)
-		wipe(FOOT.has)
-		wipe(FOOT.saw)
-	end
-	local again = next(FOOT.caught) == nil
-	for padKey, action in pairs(FOOT.caught) do
-		if GetBindingAction(padKey, true) ~= action then again = true end
-	end
-	if again then FOOT.CatchBind() end
-	for _, key in ipairs(FOOT.ORDER) do
-		FOOT.now[key], FOOT.from[key], FOOT.want[key], FOOT.words[key], FOOT.dim[key] = nil, nil, nil, nil, nil
-	end
-	FOOT.at, FOOT.window, FOOT.closer, FOOT.pressAt, FOOT.legend = nil, window, nil, nil, nil
-	FOOT.Host(nil)
-	FOOT.words.B = FRAME_ACTION_CANCEL
-	FOOT.lead = spec.text
-	FOOT.Lay(window)
-end
-
 function UI.PadFooter()
 	local foot = FOOT.frame
 	if foot then return foot end
@@ -1023,7 +900,6 @@ function UI.PadFooter()
 	foot:SetFrameStrata("DIALOG")
 	foot:SetHeight(FOOT.H)
 	foot:EnableMouse(false)
-	-- A piece in the look you picked (and again as you pick another), read at a glance over the world.
 	UI.Panel(foot, { hud = true, mini = true, read = true, brackets = false, line = false })
 	foot.slots = {}
 	for i, key in ipairs(FOOT.ORDER) do
@@ -1031,25 +907,20 @@ function UI.PadFooter()
 		local text = UI.Text(foot, "", UI.TYPE.label)
 		foot.slots[key] = { glyph = glyph, text = text, index = i }
 	end
-	foot.lead = UI.Text(foot, "", UI.TYPE.label)   -- (a catch's words, before the keys: UI.PadCatch)
-	foot.lead:Hide()
 	foot:Hide()
 	FOOT.frame = foot
 	return foot
 end
 
--- A keyboard's legend in the footer's look: the keys that do something now, each a key cap (the footer's shoulder
--- button drawn out to the key's name) and its words, left to right in one plate with the footer's housing and
--- measures. For what can't be found by trying (a
--- key held while you drag), never for what a click shows. Hidden in gamepad mode: the footer speaks for the pad.
---   UI.KeyLegend(name) -> legend   one a name, made the first time; a frame of its own the caller places
---   legend:Say(prompts)            prompts = { { keys = { "Ctrl", "Z" }, text = "Undo" }, ... }, laid again only when
---                                  they change; its width fits them, nothing cut. nil or none: hidden
+-- A bar of keyboard hints in the footer's style, for things players won't find by trying, like a key to hold while dragging.
+-- Always hidden in gamepad mode.
+--   UI.KeyLegend(name) -> legend   one per name. Place it yourself
+--   legend:Say(prompts)            prompts = { { keys = { "Ctrl", "Z" }, text = "Undo" }, ... }. Also sets the width. Nil or
+--                                  empty hides it. Pass a new table each time: the last one is kept to compare with
 FOOT.legends = {}
-FOOT.CAP = { H = 20, PAD = 6, LEAST = 20 }
--- A key cap: textures on the legend itself, no frame of its own. The bumper's face, rim and shine, each cut in
--- three: its round ends kept, its middle drawn out. (Its art fills GLYPH.FILLS of a canvas twice as wide as tall,
--- so a round end is a quarter of the canvas.)
+FOOT.CAP = { H = 20, PAD = 6, LEAST = 20 }   -- a key's height, the padding around its text and its smallest width
+-- A drawn key. It's the shoulder button's art in three parts, with the middle stretched. The art fills GLYPH.FILLS of a
+-- texture twice as wide as tall, so each round end is a quarter of the texture.
 local Cap = {}
 Cap.__index = Cap
 function FOOT.Cap(legend)
@@ -1070,7 +941,7 @@ function FOOT.Cap(legend)
 		cap[sub] = row
 	end
 	for i = 1, 3 do
-		UI.Tint(cap[1][i], C.bg)   -- (tinted, as the footer's glyphs are)
+		UI.Tint(cap[1][i], C.bg)
 		UI.Tint(cap[2][i], Theme.skin.metal)
 		UI.Tint(cap[3][i], GLYPH.WHITE, GLYPH.SHINE)
 	end
@@ -1078,7 +949,7 @@ function FOOT.Cap(legend)
 	cap.text:SetPoint("CENTER", cap[1][2], "CENTER")
 	return cap
 end
--- Lays the cap `wide` across and `tall` high, its top left corner `x` in from the legend's and `y` down.
+-- x and y: right and down from the legend's top left corner.
 function Cap:Lay(legend, x, y, wide, tall)
 	local round = tall / 2
 	for sub = 1, 3 do
@@ -1101,12 +972,11 @@ function Cap:Show() self:SetShown(true) end
 function Cap:Hide() self:SetShown(false) end
 function Cap:IsShown() return self.text:IsShown() end
 function FOOT.LegendSay(legend, prompts)
-	-- (Hidden, it keeps what it last laid: the same keys again only show it.)
 	if not prompts or #prompts == 0 or (UI.PadOn and UI.PadOn()) then
 		legend:Hide()
 		return
 	end
-	-- (The same prompts as last time, at the same scale: nothing laid again.)
+	-- The same prompts as last time only need showing.
 	local said, per = legend.said, UI.Per(legend)
 	local same = said ~= nil and #said == #prompts and legend.per == per
 	for i = 1, same and #prompts or 0 do
@@ -1136,7 +1006,6 @@ function FOOT.LegendSay(legend, prompts)
 			local high = Px(FOOT.CAP.H, per, 1)
 			cap:Lay(legend, x, Px((tall - high) / 2, per), Px(wide, per), high)
 			cap:Show()
-			-- (Caps of one chord stand closer than the last cap and its words.)
 			x = x + Px(wide, per) + Px(k < #prompt.keys and FOOT.APART / 2 or FOOT.APART, per)
 		end
 		words = words + 1
@@ -1177,16 +1046,14 @@ function UI.KeyLegend(name)
 	return legend
 end
 
--- The prompts laid left to right, the footer under the window (over its foot, inside it, where the screen ends
--- below it).
--- Every edge on a whole pixel where it stands: the glyphs and the words at whole pixels in, the plate an even
--- number of pixels wide, so centred under a window it stands no half pixel off.
 function FOOT.GlyphOf(key) return FOOT.glyphs[key] or FOOT.KEY[key] end
+-- Shows the footer for a window with the current prompts. Everything is on whole pixels, and the width is an even number of
+-- them, so it isn't half a pixel off when centered.
 function FOOT.Lay(window, align)
 	local foot = UI.PadFooter()
 	local per = UI.Per(foot)
 	local style, painted = UI.PadStyle(), Theme.painted
-	-- LB and RB that say the same (action.pair: "Tabs") stand as one: both glyphs, then the words once. So do LT and RT.
+	-- Pairs with the same text: `paired` is the first key, which draws both icons and the text. `second` is the other.
 	local now, words = FOOT.now, FOOT.words
 	local paired, second = FOOT.paired, FOOT.second
 	wipe(paired)
@@ -1201,13 +1068,14 @@ function FOOT.Lay(window, align)
 	local bottom, top = window:GetBottom(), window:GetTop()
 	local scale = window:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	local room = FOOT.H + FOOT.OFF * 2
+	-- 1: below the window. 2: above it, if there's no room below. 3: inside its bottom edge, if there's none above either.
 	local place = (not bottom or bottom * scale > room) and 1
 		or (top and UIParent:GetHeight() - top * scale > room) and 2 or 3
 	local level = place == 3 and ((window.GetFrameLevel and window:GetFrameLevel() or (window:GetParent() and window:GetParent():GetFrameLevel() or 0)) + 50) or 0
-	-- Skip layout when every shown prompt, glyph, style, scale, and placement matches what is already drawn.
+	-- If nothing changed, only check the position.
 	local same = foot:IsShown() and foot.layWindow == window and foot.laySide == side
 		and foot.layPlace == place and foot.layLevel == level and foot.layPer == per
-		and foot.layStyle == style and foot.layLead == FOOT.lead and foot.layPainted == painted
+		and foot.layStyle == style and foot.layPainted == painted
 	if same then
 		for i = 1, #FOOT.ORDER do
 			local key = FOOT.ORDER[i]
@@ -1229,15 +1097,6 @@ function FOOT.Lay(window, align)
 	local tall = Px(FOOT.H, per, 1)
 	foot:SetHeight(tall)
 	local x = Px(FOOT.SIDE, per)
-	local lead = foot.lead
-	lead:SetShown(FOOT.lead ~= nil)
-	if FOOT.lead then
-		lead:SetText(FOOT.lead)
-		local wide, high = lead:GetStringWidth() or 0, lead:GetStringHeight() or 0
-		lead:ClearAllPoints()
-		lead:SetPoint("TOPLEFT", foot, "TOPLEFT", x, -Px((tall - high) / 2, per))
-		x = x + Px(wide, per) + Px(FOOT.GAP, per)
-	end
 	local Glyph = FOOT.GlyphOf
 	local apart, gap = Px(FOOT.APART, per), Px(FOOT.GAP, per)
 	for i = 1, #FOOT.ORDER do
@@ -1247,7 +1106,7 @@ function FOOT.Lay(window, align)
 		local sec_ = second[key] == true
 		local text = pairs_ and now[key].pair or words[key]
 		local shown = text ~= nil
-		local alone = not sec_   -- (paired: the second's glyph only, beside the first's)
+		local alone = not sec_   -- the first key of a pair has already placed the second's icon
 		local dim = FOOT.dim[key] == true
 		local gKey = shown and Glyph(key) or nil
 		slot.layText, slot.layDim, slot.layPair, slot.laySec, slot.layGlyph = text, dim, pairs_, sec_, gKey
@@ -1257,7 +1116,6 @@ function FOOT.Lay(window, align)
 		slot.text:SetShown(shown and alone)
 		slot.text:SetAlpha(alpha)
 		if shown and pairs_ then
-			-- (The first's glyph, then the second's, then the words: the second's own slot lays nothing more.)
 			local w, inset = slot.glyph:Set(gKey)
 			slot.glyph:ClearAllPoints()
 			slot.glyph:SetPoint("TOPLEFT", foot, "TOPLEFT", x - inset, -Px((tall - slot.glyph:GetHeight()) / 2, per))
@@ -1290,17 +1148,15 @@ function FOOT.Lay(window, align)
 		width = (pixels + pixels % 2) / per
 	end
 	foot:SetWidth(width)
-	foot.layAnchor = nil   -- (a new width: placed again)
+	foot.layAnchor = nil   -- the width changed, so place it again
 	FOOT.Anchor(foot, window, side, place, level, per)
 	foot.layWindow, foot.laySide, foot.layPlace, foot.layLevel = window, side, place, level
-	foot.layPer, foot.layStyle, foot.layLead, foot.layPainted = per, style, FOOT.lead, painted
+	foot.layPer, foot.layStyle, foot.layPainted = per, style, painted
 	foot:Show()
 end
 
--- Under the window where the screen has room for it, else over its top: never over the window itself, which would
--- hide it (a window stood at the screen's foot, as the bags often are). Along that edge it stays on the screen: a
--- window at the screen's side has its footer slid in, as far as it would run off. A few reads a look; it is anchored
--- again only when where it goes changed (a window dragged near the edge).
+-- Anchors the footer to the window (`place` as in FOOT.Lay), moved sideways if it would run off the screen. Only sets points
+-- when something changed.
 function FOOT.Anchor(foot, window, side, place, level, per)
 	local Px = UI.Px
 	local fs = foot:GetEffectiveScale()
@@ -1340,9 +1196,8 @@ function UI.PadFootSoon()
 	FOOT.Wake()
 end
 
--- Looked at while a frame of ours is handed to the navigation, or the pad is on a button of ours: interactive changes
--- flush on the next frame, and a paced check every CHECK seconds watches for focus moves, hidden controls, or game
--- overrides without polling every frame.
+-- Changes are handled on the next frame (FOOT.Wake). While there's a footer or a binding, this also checks every CHECK
+-- seconds for what we get no event for: hidden controls, focus changes, and keys the game bound again.
 FOOT.clock = CreateFrame("Frame", nil, UIParent)
 FOOT.clock:SetSize(1, 1)
 FOOT.driver = Shy.Driver(FOOT.clock, "ui: the gamepad footer", function()
@@ -1355,7 +1210,7 @@ FOOT.driver = Shy.Driver(FOOT.clock, "ui: the gamepad footer", function()
 	local focused = manager and manager.isUIFocused and true or false
 	local panel = focused and (rawget(manager, "focusedFrame") or (nav and nav.GetActiveFrame and nav:GetActiveFrame())) or nil
 	local at, win = FOOT.at, FOOT.window
-	if FOOT.dirty or FOOT.catch or FOOT.hosted or UI.PadAt() ~= FOOT.looked
+	if FOOT.dirty or FOOT.hosted or UI.PadAt() ~= FOOT.looked
 		or (at and not at:IsVisible()) or (win and not win:IsVisible())
 		or focused ~= FOOT.wasFocused or panel ~= FOOT.wasPanel then
 		FOOT.Refresh()
@@ -1364,9 +1219,7 @@ FOOT.driver = Shy.Driver(FOOT.clock, "ui: the gamepad footer", function()
 	else
 		FOOT.Bind()
 	end
-	-- (Also while it stands under a window of the game's: it goes as that window closes.)
 	return next(PAD.shown) ~= nil or next(FOOT.has) ~= nil or FOOT.want.A ~= nil or FOOT.want.B ~= nil or FOOT.hosted ~= nil
-		or FOOT.catch ~= nil
 end, false, FOOT.CHECK)
 FOOT.flushRun = Shy.Clocked("ui: the gamepad footer", function()
 	FOOT.Refresh()
@@ -1384,21 +1237,21 @@ function FOOT.Wake()
 	FOOT.driver:Wake()
 end
 PAD.FootWake = FOOT.Wake
--- (The navigation's moves, heard once it is there: it wakes the footer.)
+-- Registers for the pad moving to another control. SmartNavigation may not be loaded yet at first.
 function FOOT.Hear()
 	if FOOT.heard or not (SmartNavigation and SmartNavigation.RegisterCallback) then return end
 	FOOT.heard = true
 	SmartNavigation:RegisterCallback("SelectedButtonUpdated", function()
-		FOOT.dirty = true   -- (the next frame: A must never stay bound to where the pad was)
+		FOOT.dirty = true
 		FOOT.Wake()
 	end, FOOT)
 end
 Shy:On("SHY_LOGIN", FOOT.Wake)
 
 FOOT.fight = CreateFrame("Frame")
-FOOT.fight:RegisterEvent("PLAYER_REGEN_DISABLED")   -- (just before the fight's lockdown: the keys let go)
+FOOT.fight:RegisterEvent("PLAYER_REGEN_DISABLED")   -- fires just before the lockdown, so bindings can still be cleared
 FOOT.fight:RegisterEvent("PLAYER_REGEN_ENABLED")
-FOOT.fight:RegisterEvent("CURSOR_CHANGED")   -- (an item taken or put down: what X does, and A says, changes)
+FOOT.fight:RegisterEvent("CURSOR_CHANGED")   -- some actions depend on the item on the cursor
 FOOT.fight:RegisterEvent("GAME_PAD_ACTIVE_CHANGED")
 FOOT.fight:RegisterEvent("GAME_PAD_CONNECTED")
 FOOT.fight:RegisterEvent("GAME_PAD_DISCONNECTED")
@@ -1418,7 +1271,7 @@ FOOT.fight:SetScript("OnEvent", function(_, event)
 	end
 end)
 
--- For /shy pad: what the footer holds.
+-- Returns a line for /shy pad.
 function PAD.FootAudit()
 	local held = {}
 	for _, key in ipairs(FOOT.HELD) do

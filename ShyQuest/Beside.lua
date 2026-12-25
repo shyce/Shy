@@ -1,6 +1,7 @@
 -- Adds to Blizzard's tracker: the distance under each quest marker, and an "N elsewhere" count in its header.
--- Taint: nothing is written to tracker tables and its layout is never called. Labels are our own frames,
--- parented to a block and placed again after each Blizzard layout, because blocks are reused.
+--
+-- Taint: never write to the tracker's tables or call its layout. The labels are separate frames parented to its
+-- blocks. Blizzard reuses blocks, so they're placed again after each of its layouts.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -9,8 +10,8 @@ local UI = Shy.UI
 local C = UI.colors
 
 local GUTTER_X, GUTTER_Y = -17, -19   -- under the marker, from a block's top left corner
-local labels = {}                     -- labels in use, by quest
-local spare = {}                      -- labels waiting to be used
+local labels = {}                     -- by quest ID
+local spare = {}
 local badge
 
 -- Distance
@@ -22,10 +23,10 @@ local function Short(yards)
 	return ("%dy"):format(math.floor(yards + 0.5))
 end
 
--- Each quest's distance to its first route stop, and the quest of the leading stop.
+-- Returns yards to each quest's first stop on the route (false: unknown), and the quest that leads.
 local function Distances()
 	local out, first = {}, nil
-	-- Flights and errands never lead (as R.Lead in Route.lua).
+	-- Flights and errands never lead.
 	local lead = 1
 	while R.stops[lead] and (R.stops[lead].kind == "fly" or R.stops[lead].kind == "errand") do lead = lead + 1 end
 	for i, stop in ipairs(R.stops) do
@@ -58,10 +59,10 @@ local function Release(id)
 	spare[#spare + 1] = label
 end
 
--- Called after each Blizzard layout.
+-- Runs after each Blizzard layout.
 local function Attach()
 	local wanted = {}
-	if T.db.beside.distance then
+	if T.db.beside.distance and not T.asleep then
 		local yards, first = Distances()
 		for index = 1, C_QuestLog.GetNumQuestWatches() do
 			local id = C_QuestLog.GetQuestIDForQuestWatchIndex(index)
@@ -98,10 +99,10 @@ end
 
 -- Elsewhere
 
--- Quests held back for other zones: not watched, and not untracked by hand.
+-- Quests left untracked because they're in other zones. Ones you untracked yourself don't count.
 local function Elsewhere()
 	local out = {}
-	if T.db.track ~= "zone" or not T.db.beside.elsewhere then return out end
+	if T.asleep or T.db.track ~= "zone" or not T.db.beside.elsewhere then return out end
 	local watched = {}
 	for index = 1, C_QuestLog.GetNumQuestWatches() do
 		local id = C_QuestLog.GetQuestIDForQuestWatchIndex(index)

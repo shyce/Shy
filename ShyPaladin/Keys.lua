@@ -91,8 +91,8 @@ local JOBS = {
 		SHOW, "/cast {20925}", by = { ret = REPENT, retpvp = REPENT, holy = SEAL } },
 	{ name = "Stop", role = "stop", key = "F", asdf = "G", what = "Hammer of Justice",
 		SHOW, "/cast {853}" },
-	-- Only the thumb is lent while its own spell waits. Templar's Bulwark comes before the wall because it's a tank's
-	-- answer to a hard hit, and Divine Protection isn't.
+	-- Other jobs use only the thumb key until its spell is learned. Templar's Bulwark comes before the wall because
+	-- it's a tank's answer to a hard hit, and Divine Protection isn't.
 	{ name = "Bulwark", key = "SHIFT-BUTTON4", asdf = "SHIFT-BUTTON4", early = "BUTTON4", asdfEarly = "BUTTON4", stay = true, what = "Templar's Bulwark",
 		SHOW, "/cast {1311015}",
 		by = { ret = false, retpvp = FAVOR, holy = FAVOR } },
@@ -117,7 +117,7 @@ local JOBS = {
 		SHOW, "/cast " .. FRIEND .. " {19740}" },
 	-- Shift keys hold each key's rarer partner from the day it comes, so nothing hops onto a waiting key.
 	-- Holy Light waits for Flash of Light to take G at 20. Until then the heal on G is Holy Light.
-	-- A tank gets Swift Judgement here, a second Judgement on its own cooldown that taunts in Seal of Fury.
+	-- A tank gets Swift Judgement here, a second Judgement on a separate cooldown that taunts in Seal of Fury.
 	{ name = "Holy Light", key = "SHIFT-E", asdf = "SHIFT-E", stay = true, what = "Holy Light",
 		SHOW, "/cast " .. FRIEND .. " {635}", by = { prot = SWIFT, holy = false } },
 	-- Judging Seal of Wisdom doesn't taunt, so a tank can use it too. It's the seal Unsealed Wrath swaps to.
@@ -140,13 +140,17 @@ Shy.Keys.Utility(JOBS, {
 	{ name = "Seal of Light", spells = { 20349, 20348, 20347, 20165 }, by = { prot = false } },
 	{ name = "Sense Undead", spells = { 5502 } },
 })
--- 1 2 3 follow the game's own aura bar, the same in every build. Each is on the left flyout.
+-- 1 2 3 follow the game's aura bar, the same in every build. Each is on the left flyout.
 do
 	local devotion = { name = "Devotion", what = "Devotion Aura", unpack(DEVOTION_AURA) }
 	local retribution = { name = "Retribution", what = "Retribution Aura", unpack(RETRIBUTION_AURA) }
 	local concentration = { name = "Concentration", what = "Concentration Aura", unpack(CONCENTRATION_AURA) }
 	Shy.Keys.Stays(JOBS, { plain = { devotion, retribution, concentration } })
 end
+Shy.Keys.Pages(JOBS, { down = "Blessing",
+	near = { "Wall", "Raise", "Righteous Fury", "Oath" },
+	also = { "Might" },
+	far = { "Holy Wrath", "Wisdom" } })
 K.JOBS = JOBS
 
 -- The plain brackets are Retribution's, and anyone's without a build. Protection and Holy start where their talents

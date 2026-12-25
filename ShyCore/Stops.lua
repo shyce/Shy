@@ -1,30 +1,32 @@
--- What you stop a cast with, and your finisher: one reading for the family (a nameplate's cast bar, a class's
--- screen light, a unit frame's health bar). What each class has comes from the game's own tables (Data/Stops.lua).
+-- Your interrupts ("stops"), and your finisher: the spell that only works on low health targets, like Execute.
+-- The spells of each class are in Data/Stops.lua.
 --
---   Shy.Stops.At(class, level) -> list   what a class can have learned by a level, the surest first: each
+--   Shy.Stops.At(class, level) -> list   what a class can have learned by a level, best first. Each
 --                                        { kind = "interrupt" | "silence" | "stun", cd, ids, levels, pet, talent }.
---                                        A stop no trainer teaches (level 0) is left out: only the game says who has it
---   Shy.Stops.Has(class)                 whether the class stops casts at all
---   Shy.Stops.Mine() -> list             yours, known now: each { id, kind, pet }, id your highest rank. A stun
---                                        stands in only while you know no interrupt and no silence
---   Shy.Stops.Ready(id) -> boolean       off cooldown; the global cooldown counts as ready
---   Shy.Stops.State() -> state, id       "now": one of yours can go off this moment; "wait": yours is on cooldown
---                                        (id: the one to wait for); nil: you have none, or can't use it as you stand
---   Shy.Stops.Left(id) -> duration       how long its cooldown still runs, for a text binding; never read
---   Shy.Stops.Watch(owner, on)           keep State fresh while someone shows it: bus SHY_STOPS (state, id) on a change
+--                                        Leaves out spells that aren't trained or talents (level 0 in the data).
+--   Shy.Stops.Has(class)                 whether the class has any
+--   Shy.Stops.Mine() -> list             the ones you know: { id, kind, pet } each, id being your highest rank. Stuns
+--                                        are only listed if you have no interrupt or silence.
+--   Shy.Stops.Ready(id) -> boolean       off cooldown (the global cooldown is ignored)
+--   Shy.Stops.State() -> state, id       "now": you can use this one now. "wait": it's on cooldown. nil: you have
+--                                        none, or can't use it right now (no power, wrong stance)
+--   Shy.Stops.Left(id) -> duration       a duration object for its cooldown. May be secret: only pass it to a widget.
+--   Shy.Stops.Watch(owner, on)           while anyone watches, bus SHY_STOPS (state, id) fires when State changes
 --
---   Shy.Finisher.At(class, level) -> share, id    the health share a class's finisher opens at (0.2), nil without one
---   Shy.Finisher.Share() -> share, id             yours, known now
---   Shy.Finisher.Lit(unit) -> 0 or 1              whether the unit is in range of it, for SetAlpha: the game may keep
---                                                 the answer, so it is never read. nil without a finisher
---   bus SHY_FINISHER (share)                      you learned it, or lost it
+--   Shy.Finisher.At(class, level) -> share, id    the health a class's finisher works below (0.2 is 20%), or nil
+--   Shy.Finisher.Share() -> share, id             the same for you, or nil if you don't know one
+--   Shy.Finisher.Lit(unit[, share]) -> 0 or 1     1 if the unit is low enough. May be secret, so only pass it to
+--                                                 SetAlpha. nil without a finisher
+--   bus SHY_FINISHER (share)                      you learned or lost it
 local DATA = Shy.StopsData
 local Stops, Finisher = {}, {}
 Shy.Stops, Shy.Finisher = Stops, Finisher
 
 local NONE = {}
-local TICK = 0.1          -- seconds between looks while a cooldown is waited for
+local TICK = 0.1          -- seconds between checks while waiting for a cooldown
+-- stale: read the spellbook again before use. finisher: its spell ID.
 local known = { list = {}, stale = true, share = nil, finisher = nil }
+-- wait: seconds since the last check. ticking: the clock frame is running.
 local watch = { owners = {}, count = 0, state = nil, id = nil, wait = 0, ticking = false }
 
 local function Class()
@@ -37,7 +39,7 @@ local function Bank(entry)
 	return entry.pet and Enum.SpellBookSpellBank.Pet or Enum.SpellBookSpellBank.Player
 end
 
--- The highest rank of an entry you know.
+-- The spell ID of the highest rank you know, or nil.
 local function Rank(entry)
 	local bank = Bank(entry)
 	for i = #entry.ids, 1, -1 do
@@ -69,7 +71,7 @@ function Finisher.At(class, level)
 	if id then return entry.under / 100, id end
 end
 
--- What you know is read again after the spellbook, your talents or your pet changed.
+-- Refills known.list, reusing its tables. Relies on the data listing stuns last.
 local function Learn()
 	known.stale = false
 	local list, n, sure = known.list, 0, false
@@ -105,6 +107,8 @@ function Finisher.Share()
 	return known.share, known.finisher
 end
 
+-- A curve that turns a health percent into 1 at or below `share` and 0 above it. Health can be secret, so the game
+-- has to do the comparison.
 local curves = {}
 local function Curve(share)
 	local curve = curves[share]
@@ -134,7 +138,7 @@ function Stops.Ready(id)
 	return start + duration - GetTime() < 0.25
 end
 
--- Whether it could be pressed as you stand: power, stance, form. A pet's: the pet is there and alive.
+-- Whether you have the power and stance for it. For a pet's spell, whether the pet is alive.
 local function Usable(mine)
 	if mine.pet then
 		local dead = UnitIsDead("pet")
@@ -169,8 +173,8 @@ clock:Hide()
 
 local function Look()
 	local state, id = Read()
-	-- A cooldown's end is told by no event: looked for. (Shown or hidden by a test of our own, never a value
-	-- handed on: the clock has a script, and a frame with one may not be shown by a value the game keeps.)
+	-- No event fires when a cooldown ends, so check on a timer. Show and Hide, not SetShown: `clock` has a script, and
+	-- such a frame can't be shown with a value that might be secret.
 	local tick = watch.count > 0 and state == "wait"
 	if tick ~= watch.ticking then
 		watch.ticking = tick

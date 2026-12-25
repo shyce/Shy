@@ -1,32 +1,32 @@
--- Shy.Alerts' rules: which of your spells tell you something, when, and how. A rule goes by the spell's name,
--- so it follows every rank. It tells with a light on the spell's own icon, a sound, the screen's edge, or any of
--- them (Alerts.lua makes all three).
+-- Shy.Alerts, part 2: which of your spells alert you, when, and how. Rules go by spell name, so one covers every rank.
+-- An alert can light the spell's icon, play a sound and light the screen's edge (all in Alerts.lua).
 --
--- Only what the game answers in a fight is asked:
---   ready    the cooldown is over. Three ways, the first to say so wins: a cooldown clock of our own fed the
---            game's own duration (it ends when the cooldown does, whatever the game keeps secret), a timer
---            where the times can be read, and the spell no longer cooling at the next cooldown event (whether a
---            spell is cooling is never secret)
---   early    a few seconds before: only where the times can be read. Where they can't, it comes when ready
---   usable   while the spell can be pressed: usable, off cooldown, and you're in a fight or have an enemy targeted
---   proc     while the game lights the spell up (its proc events). A spell seen lit once is listed as a proc
--- A buff of yours dropping isn't here: nothing about an aura can be read in a fight.
+-- When (rule.when), using only what can be read in combat:
+--   ready    the cooldown ended. Found in three ways, whichever comes first: a hidden Cooldown frame given the game's
+--            duration object (works with secret times), a timer when the times aren't secret, and the spell's isActive
+--            at the next cooldown event (never secret)
+--   early    a few seconds before. With secret times it comes when the spell is ready instead.
+--   usable   while the spell is usable, off cooldown, and you're in combat or have an enemy targeted
+--   proc     while the game's proc glow is on the spell. Once seen, the spell is listed under Procs from then on.
+-- Buffs can't alert: auras are secret in combat.
 --
--- Without a pick of yours, the first few spells of your build's cooldown rows that are worth a light get one
--- when ready (Defaults): nothing is written, so they follow your level and your build.
+-- If you haven't set anything, the first few spells of your build's cooldown rows get a light when ready (Defaults).
+-- Those aren't saved, so they change with your level and build.
 --
---   Alerts.Rule(name) -> rule, own      { when, light, sound, edge }; own: you set it
---   Alerts.Set(name, rule)              false: none, even where one would come by itself. nil: as it comes
---   Alerts.List() -> { { name, id, icon, group, rule, own, seconds } }, in the order shown (Alerts.GROUPS)
---   Alerts.Says(rule)                   a rule in a few words
---   Alerts.Try(name)                    it tells now, as it would
---   Alerts.Show(name, on)               its icon lit while you look at it in a list
---   Alerts.On()                         whether alerts tell at all
---   Alerts.Lights(item)                 whether one lights this cooldown icon as it comes ready (a piece with a
---                                       ready light of its own stands down for it)
---   bus SHY_ALERTS                      the rules or your spells changed
--- The switches are the core's (db.alerts: on, fight, early; off as it ships, on with your first pick in the list); your
--- picks are the character's (ShyCoreCharDB.alerts).
+--   Alerts.Rule(name) -> rule, own      rule: { when, light, sound, edge }, or nil. own: true if you set it (also true
+--                                       when you turned it off)
+--   Alerts.Set(name, rule)              false: never alert. nil: back to the default.
+--   Alerts.List() -> { { name, id, icon, group, rule, own, seconds, place } }, in the order shown (see Alerts.GROUPS)
+--   Alerts.Says(rule)                   the rule in a few words
+--   Alerts.Try(name) -> bool            alerts now. false: the spell has no rule.
+--   Alerts.Show(name, on)               lights the spell's icon while the mouse is on its row in the list
+--   Alerts.On()                         whether alerts are on
+--   Alerts.Lights(item)                 whether an alert lights this cooldown manager icon when its spell is ready, so
+--                                       other ready effects can skip it
+--   Alerts.Watched()                    spell ID -> its state (`st` below), for the tests
+--   Alerts.Rebuild()                    reads your spells and rules again
+-- Bus: SHY_ALERTS when the rules or your spells changed.
+-- Saved: db.alerts = { on, fight, early } in the profile, ShyCoreCharDB.alerts = { rules, procs } per character.
 
 local Shy = Shy
 local A = Shy.Alerts
@@ -46,25 +46,29 @@ A.GROUPS = {
 	{ key = "rest", title = "The rest of your book" },
 }
 
-local HOLD = 1.6             -- seconds an icon stays lit for something that is over at once (ready)
-local DEFAULTS = 3           -- how many spells get a light without being asked
-local QUICK, SLOW = 8, 180   -- seconds: a cooldown shorter is the rotation's own beat, a longer one you plan for
-local LONG = 30              -- seconds: from here a spell off the rows is a cooldown, not just a button
-local GCD = 1.5              -- seconds: the longest the global cooldown can stand in for a cooldown's end
-local NAMES = 512            -- spell names kept
-local ORDER, SHOWN = 30, 5   -- lamps: an alert's light after a class's own; one you're looking at before all
+local HOLD = 1.6             -- seconds an icon stays lit when a spell becomes ready
+local DEFAULTS = 3           -- how many spells get a default alert
+local QUICK, SLOW = 8, 180   -- only spells with a cooldown between these seconds get a default alert
+local LONG = 30              -- from this many seconds, a spell outside the rows is listed under Cooldowns
+local GCD = 1.5              -- seconds, the longest global cooldown
+local NAMES = 512            -- spell names cached
+local ORDER, SHOWN = 30, 5   -- lamp orders: alerts come after a class addon's lights, the row under the mouse first
 local OPEN = { look = "open" }
 local DEFAULT = { when = "ready", light = true }
 local KINDS = { "essential", "utility" }
 
 local book = {}              -- name -> { id, icon } for every spell you can cast
-local rows = { essential = {}, utility = {}, at = {}, place = {} }   -- your build's cooldown rows, by name
+-- Your build's cooldown rows. essential, utility: spell names in order. at: name -> which row. place: name -> number.
+local rows = { essential = {}, utility = {}, at = {}, place = {} }
 local defaults = {}          -- name -> DEFAULT
-local watch = {}             -- spell ID -> its state
-local byName = {}            -- name -> state
+-- Spell ID -> { id, name, rule, cooling, told (this cooldown has alerted, or shouldn't), ends (GetTime() when known),
+-- up (usable or proc applies now), over (the game's proc glow is on), lit, held (lit until Dark), shine (counts Lit
+-- calls), clock }
+local watch = {}
+local byName = {}            -- name -> the same state
 local lamp, shown, events, holder
-local spare = {}             -- cooldown clocks to use again
-local fighting, started, dirty = false, false, false
+local spare = {}             -- unused hidden Cooldown frames
+local fighting, started, dirty = false, false, false   -- dirty: a light changed and A.Paint has to run
 local names, named = {}, 0
 
 local function Opt()
@@ -95,7 +99,7 @@ local function Cool(id)
 	return data and data.cooldown[id] or nil
 end
 
--- A spell's name, kept: the lamp asks for every icon at every paint.
+-- Cached because the lamp asks for every icon on every paint.
 local function Name(id)
 	local name = names[id]
 	if name == nil then
@@ -134,9 +138,10 @@ local function Dark(st)
 	dirty = true
 end
 
+-- Lights the spell's icon. held: until Dark, else for HOLD seconds.
 local function Lit(st, held)
 	lamp = lamp or A.Lamp({ order = ORDER, key = Name })
-	-- (One held up stays held: a look at it by hand doesn't put it on the clock.)
+	-- "Try it" must not cut short a light that's held.
 	if st.lit and st.held and not held then return end
 	st.lit, st.held = true, held
 	lamp.lit[st.name] = OPEN
@@ -151,7 +156,7 @@ local function Lit(st, held)
 	end)
 end
 
--- always: asked for by hand (Try), so it tells whatever the switches say.
+-- always: ignores the settings (for Try).
 local function Tell(st, held, always)
 	if not always then
 		local o = Opt()
@@ -180,7 +185,7 @@ local function Done(self)
 	end
 end
 
--- A cooldown frame nobody sees: the game runs it and says when it is over.
+-- An invisible Cooldown frame, only for its OnCooldownDone.
 local function Clock(st)
 	local clock = st.clock
 	if clock then return clock end
@@ -213,7 +218,8 @@ local function Unclock(st)
 	spare[#spare + 1] = clock
 end
 
--- The game's own clock, where it takes one: refused once, the cooldown event alone tells from then on.
+-- Starts the hidden Cooldown and, if the times can be read, a timer. clocks: false once the game refused the duration
+-- object, so the error isn't repeated.
 local clocks = true
 local function Arm(st, info)
 	local start, length = info.startTime, info.duration
@@ -239,14 +245,14 @@ local function Arm(st, info)
 	end)
 end
 
--- Whether a spell is cooling, as the game says at a cooldown event. tells: its end is an alert.
+-- Reads whether the spell is on cooldown and returns it. tells: alert when the cooldown ends.
 local function Cooled(st, tells)
 	local info = C_Spell.GetSpellCooldown(st.id)
 	if not info then return false end
 	local active, gcd = info.isActive, info.isOnGCD
 	if issecretvalue(active) or issecretvalue(gcd) then return st.cooling == true end
 	local cooling = active == true and gcd ~= true
-	-- (The global cooldown showing in a cooldown's place, well before its end: still cooling.)
+	-- The game can report the global cooldown in place of a longer cooldown that's still running.
 	if not cooling and gcd == true and st.cooling and st.ends and GetTime() < st.ends - GCD then cooling = true end
 	if cooling then
 		if not st.cooling then st.cooling, st.told, st.ends = true, not tells, nil end
@@ -301,7 +307,7 @@ local function Look()
 end
 
 ---------------------------------------------------------------------------
--- Your spells, your build's rows, and what alerts by itself
+-- Your spells, your build's rows, and the default alerts
 ---------------------------------------------------------------------------
 
 local function ReadBook()
@@ -407,7 +413,7 @@ local function Rebuild()
 	Rows()
 	Defaults()
 	local on = Opt().on
-	-- (Switched on in a fight: the fight's start wasn't heard.)
+	-- If alerts were turned on during combat, PLAYER_REGEN_DISABLED was missed.
 	fighting = InCombatLockdown() and true or false
 	local keep, any, usable = {}, false, false
 	wipe(byName)
@@ -417,8 +423,10 @@ local function Rebuild()
 			if rule then
 				local st = watch[have.id]
 				if not st or st.name ~= name then st = { id = have.id, name = name } end
-				-- (What it waits for may have changed: it is asked again.)
-				if st.rule ~= rule then st.up, st.ends = nil, nil end
+				if st.rule ~= rule then
+					Dark(st)   -- a held light would never go out under a "ready" rule
+					st.up, st.ends = nil, nil
+				end
 				st.rule = rule
 				keep[have.id], byName[name] = st, st
 				any = true
@@ -519,10 +527,8 @@ function A.Show(name, on)
 	A.Paint()
 end
 
--- Whether alerts tell at all now: started, and switched on.
 function A.On() return started and Opt().on == true end
 
--- Whether an alert of yours lights this cooldown icon as its spell comes ready, here and now.
 function A.Lights(item)
 	local o = Opt()
 	if not started or not o.on or (o.fight and not fighting) then return false end
@@ -537,7 +543,6 @@ function A.Lights(item)
 	return rule ~= nil and rule.light == true and (rule.when == "ready" or rule.when == "early")
 end
 
--- What is watched now, for the tests: spell ID -> its state.
 function A.Watched() return watch end
 
 ---------------------------------------------------------------------------
@@ -547,7 +552,7 @@ function A.Watched() return watch end
 local function OnEvent(_, event, spell)
 	if event == "PLAYER_REGEN_DISABLED" then
 		fighting = true
-		-- What is already up is told as the fight starts.
+		-- So Look alerts for what already applies.
 		for _, st in pairs(watch) do st.up = nil end
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		fighting = false
@@ -581,6 +586,7 @@ local function Start()
 	events:SetScript("OnEvent", Shy.Clocked("alerts: what the game says", OnEvent))
 	Shy:On("SHY_SPELLS", Rebuild)
 	Shy:On("SHY_BUILD", Rebuild)
+	Shy:On("SHY_SHARE", Rebuild)   -- a taken code writes db.alerts without the settings below
 	Rebuild()
 end
 Shy.OnStarted(Start)
@@ -605,6 +611,11 @@ do
 			get = function() return Opt().fight end,
 			set = function(v)
 				Opt().fight = v and true or false
+				-- Held lights have to go out or come on now, not when their spell next changes.
+				for _, st in pairs(watch) do
+					Dark(st)
+					st.up = nil
+				end
 				Rebuild()
 			end,
 			apply = None, desc = "Your alerts stay quiet until a fight starts." },
@@ -619,6 +630,6 @@ do
 			end,
 			apply = None, desc = "How long before a spell is ready its early alert comes." },
 	})
-	Shy.Settings.Door("play", "Your alerts", "Pick which spells tell you, when and how.",
+	Shy.Settings.Door("play", "Your alerts", "Pick which spells alert you, and how.",
 		"spell alerts cooldown ready proc sound light edge", "Alerts")
 end

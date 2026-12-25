@@ -1,31 +1,29 @@
--- Reputation: the faction you watch (the game's own watched faction, the one its reputation pane shows as
--- the experience bar), how far through its standing you are and how fast it climbs. At the top level it
--- takes the XP bar's place; below it, while you pick one to track. With nothing watched at the top level,
--- the next faction you gain with is watched.
+-- The reputation you track: your progress through its standing, your pace, and a record of past standings.
 --
--- A track that isn't a faction's standing (your PvP rank, your Legacy track: Tracks.lua) is told here as a kind,
--- and is then read, paced, recorded and shown exactly as a faction is. Everything below answers for whichever
--- you follow.
---   Rep.AddKind({ id, title, Data(), Started(), Standing(reaction), Next(reaction), Stale(), events, words, Rows(data) })
---   Rep.Kind()        the kind followed now, nil while it is a faction
---   Rep.Title()       what is followed, in a word or two: a faction's name, "PvP rank"
+-- What's tracked is either the faction the game is watching, or a "kind": something else with levels, like your PvP
+-- rank (Tracks.lua). A kind's data has the same fields as the game's faction data, with `reaction` as its level, so
+-- the functions here work for both.
 --
---   Rep.On()          the bar shows reputation (S.Mode() == "rep")
---   Rep.Watched()     the game's watched faction (FactionData), or nil
---   Rep.Progress()    into, span (through this standing), the faction's data; nil with nothing watched
---   Rep.Standing(reaction)   its word and color; Rep.Next(reaction) the next one's word, nil at the top
---   Rep.Pace()        reputation an hour over the pace window, nil the first two minutes
---   Rep.TimeToNext()  seconds to the next standing at that pace
---   Rep.Session()     what this faction gained since you logged in or started tracking it
---   Rep.Record()      this character's record of it: { reaction, time, gains, gained, whole, past }
---   Rep.Average()     a gain on average; Rep.GainsToNext() kills or hand-ins to the next standing at it
---   Rep.Quests()      quests in your log that give it reputation: ready, all
---   Rep.Splits()      each standing behind: { reaction, time, whole }
---   Rep.Track(id)     id: watch that faction (and track it below the top), or follow that kind ("rank");
---                     nil: back to XP; false: none
---   Rep.Menu(root, inside)   what the bar can track, for a menu: experience, your rank, the factions under their
---                     headers. As a menu of its own it is headed "Track", with what is tracked as the value.
---                     inside: written into a row's submenu, which has the row for a header
+-- In the stats window, reputation takes XP's place. In the other two places it has a bar beside XP. At max level it's
+-- all there is. If nothing is tracked then, your best reputation below Exalted is, until you gain another one (Guess).
+--
+-- Rep.AddKind(kind):
+--   id, title, words            words: this kind's labels for the stats and the hover card
+--   Data() -> data              nil while it can't be read
+--   Stale()                     marks the data out of date
+--   Started() -> boolean        you've earned something in it
+--   Standing(reaction) -> name, color          Next(reaction) -> the next level's name, nil at the top
+--   Rows(data) -> rows          extra rows for the hover card
+--   events                      game events that change it, besides UPDATE_FACTION
+--   open, secure, Open()        the menu row that opens its window (see the end of Tracks.lua)
+--
+-- Saved in ns.char, per character:
+--   track      "rep": the stats window shows reputation, not XP
+--   kind       id of the tracked kind. nil: the game's watched faction
+--   followed   the faction or kind that was picked for you
+--   guess      id of the faction Guess picked, while nothing else has been. false: don't guess again
+--   stopped    you turned tracking off, so nothing is picked for you
+--   reps       records by faction or kind (see Record)
 
 local ADDON, ns = ...
 local T, S = ns.T, ns.Stats
@@ -35,14 +33,14 @@ local C = UI.colors
 local Rep = {}
 ns.Rep = Rep
 
-local PACE_LEAST = 120          -- seconds of tracking before a pace is said
-local gains = S.Window()        -- the watched faction's gains over the pace window
-local last = {}                 -- the watched faction as last read: id, standing, reaction
-local since = GetTime()         -- when its gains began to be counted
-local gained = 0                -- this faction, since then
-local seen = {}                 -- factionID -> standing, while the next gain is to be watched
-local mode                      -- S.Mode() as last told
-local started = false           -- Rep.Start has run: time in a standing is counted
+local PACE_LEAST = 120          -- seconds of tracking before there's a pace
+local gains = S.Window()
+local last = {}                 -- the last reading: id, standing, reaction
+local since = GetTime()         -- when tracking started
+local gained = 0                -- reputation gained since then
+local seen = {}                 -- standings by faction or kind id, to find what the next gain is with
+local mode                      -- what Tell last announced
+local started = false           -- Rep.Start has run
 
 local function Char() return ns.char or {} end
 
@@ -53,8 +51,8 @@ function Rep.AddKind(kind)
 	Rep.order[#Rep.order + 1] = kind
 end
 
--- The game's watched faction, read once a frame: a bar, the card and their words each ask for it many times over,
--- and the game hands back a new table at every read. Read again at once after any change we hear of or make.
+-- The game's watched faction. Cached for the frame, because the game returns a new table each time. Call Unread after a
+-- change.
 local watching = {}
 local function Faction()
 	local now = GetTime()
@@ -66,8 +64,8 @@ local function Faction()
 end
 local function Unread() watching.at = nil end
 
--- The kind followed: the one you picked, while the game can say it. With nothing picked at the top level, one
--- you have already begun stands in until your next gain picks for you.
+-- The tracked kind, or nil for a faction. At max level with nothing picked, it's the first one you've started, until
+-- your next gain picks something.
 function Rep.Kind()
 	local char = Char()
 	local kind = Rep.kinds[char.kind]
@@ -78,6 +76,7 @@ function Rep.Kind()
 	end
 end
 
+-- The data of what's tracked, or nil.
 function Rep.Watched()
 	local kind = Rep.Kind()
 	if kind then return kind.Data() end
@@ -91,14 +90,14 @@ function Rep.Title()
 	return data and data.name or nil
 end
 
+-- True if the bar shows reputation, not XP.
 function Rep.On()
 	if not Rep.Watched() then return false end
 	if S.Active() then return ns.Place() == "box" and Char().track == "rep" end
 	return T.db.repAtTop == true
 end
 
--- The word for a standing, as the reputation pane says it, and its meaning color. A kind's step in its own
--- words (faction: a faction's standing, whatever is followed).
+-- A standing's name and color. `faction`: it's a faction's, even if a kind is tracked.
 function Rep.Standing(reaction, faction)
 	local kind = not faction and Rep.Kind()
 	if kind then return kind.Standing(reaction) end
@@ -107,6 +106,7 @@ function Rep.Standing(reaction, faction)
 	return word, color
 end
 
+-- The next standing's name, or nil at the top.
 function Rep.Next(reaction)
 	local kind = Rep.Kind()
 	if kind then return kind.Next(reaction) end
@@ -114,6 +114,8 @@ function Rep.Next(reaction)
 	return (Rep.Standing(reaction + 1))
 end
 
+-- Returns reputation into this standing, the standing's size, and the data. nil if nothing is tracked. The top standing
+-- can have no size, and counts as full.
 function Rep.Progress()
 	local data = Rep.Watched()
 	if not data then return nil end
@@ -123,6 +125,7 @@ function Rep.Progress()
 	return math.min(into, span), span, data
 end
 
+-- Reputation per hour. nil without a recent gain, and for the first PACE_LEAST seconds.
 function Rep.Pace()
 	local window = T.db.paceWindow * 60
 	gains:Prune(GetTime() - window)
@@ -138,11 +141,12 @@ function Rep.TimeToNext()
 	return (span - into) / pace * 3600
 end
 
+-- Reputation gained since you logged in or started tracking it.
 function Rep.Session()
 	return gained
 end
 
--- The visible factions' standings, and each kind's, to find which one the next gain is with.
+-- Fills `seen`. Factions under a collapsed header aren't included.
 local function Look()
 	wipe(seen)
 	for _, kind in ipairs(Rep.order) do
@@ -157,14 +161,15 @@ local function Look()
 	end
 end
 
--- char.stopped: you stopped tracking one yourself, so none is picked for you until you pick one.
+-- True if the next gain should pick what to track.
 local function Following()
 	local char = Char()
-	return T.db.repAtTop and not S.Active() and not Faction() and not Rep.kinds[char.kind] and not char.stopped
+	if not T.db.repAtTop or S.Active() or Rep.kinds[char.kind] or char.stopped then return false end
+	local watched = Faction()
+	return watched == nil or watched.factionID == char.guess
 end
 
--- A faction gained with while nothing is watched at the top level: watched from now on (char.followed, given
--- back when reputation at max level is turned off: Rep.SetAtTop).
+-- Tracks whatever went up since Look ran. Returns true if something did.
 local function Follow()
 	for index = 1, C_Reputation.GetNumFactions() do
 		local data = C_Reputation.GetFactionDataByIndex(index)
@@ -172,7 +177,8 @@ local function Follow()
 		if before and data.currentStanding > before then
 			C_Reputation.SetWatchedFactionByID(data.factionID)
 			Unread()
-			Char().followed = data.factionID
+			local char = Char()
+			char.followed, char.guess = data.factionID, false
 			return true
 		end
 	end
@@ -180,7 +186,7 @@ local function Follow()
 		local data, before = kind.Data(), seen[kind.id]
 		if data and before and data.currentStanding > before then
 			local char = Char()
-			char.kind, char.followed = kind.id, kind.id
+			char.kind, char.followed, char.guess = kind.id, kind.id, false
 			return true
 		end
 	end
@@ -188,9 +194,8 @@ local function Follow()
 	return false
 end
 
--- The bar's mode changed: everything laid out again; else only the numbers.
+-- Updates the numbers, or the whole layout if what the bars show has changed.
 local function Tell()
-	-- What the bars show: the mode, and whether a faction has a bar of its own.
 	local watched = Rep.Watched()
 	local now = (S.Mode() or "none") .. (watched and ("+" .. watched.factionID) or "")
 	if now ~= mode then
@@ -202,9 +207,12 @@ local function Tell()
 	end
 end
 
--- What this character has done with each faction it watched (ns.char.reps[factionID]): the standing it is in, the
--- time watched in it (`whole` once watched from its start), the gains in it and what they came to, and each
--- standing before as { time, whole } by its reaction.
+-- The saved record for a faction or kind, created if it's missing. While tracked, it counts:
+--   reaction         the standing you're in
+--   time             seconds in it
+--   gains, gained    how many gains in it, and their total
+--   whole            true if it was tracked from the standing's start
+--   past             { time, whole } of earlier standings, by reaction
 local function Record(id)
 	local char = ns.char
 	if not char or not id then return nil end
@@ -217,8 +225,7 @@ local function Record(id)
 	return rec
 end
 
--- A standing begun: the one before kept with its time; the new one counted from nothing. `whole`: watched as it
--- began, so its time is all of it.
+-- Starts counting a new standing, and files the old one under `past` if you've just gone up from it.
 local function Begin(rec, reaction, whole)
 	if rec.reaction and rec.time > 0 and reaction == rec.reaction + 1 then
 		rec.past[rec.reaction] = { rec.time, rec.whole == true }
@@ -226,11 +233,12 @@ local function Begin(rec, reaction, whole)
 	rec.reaction, rec.time, rec.gains, rec.gained, rec.whole = reaction, 0, 0, 0, whole or nil
 end
 
-local recent = {}   -- the watched faction's last gains, for what one is worth on average
+local recent = {}   -- the last RECENT gains, to average
 local RECENT = 20
 
+-- Reads what's tracked, and counts any change since the last reading.
 local function Read()
-	ns.CountTime()   -- (the time so far is the standing's as it was last read)
+	ns.CountTime()   -- first, so the time counts for the old standing
 	local data = Rep.Watched()
 	if not data then
 		last.id = nil
@@ -250,7 +258,7 @@ local function Read()
 			gained = gained + delta
 			recent[#recent + 1] = delta
 			if #recent > RECENT then table.remove(recent, 1) end
-			-- (A gain that crossed into a new standing counts only what it brought past the threshold.)
+			-- On reaching a new standing, only the part of the gain past the threshold counts for it.
 			local mine = data.reaction ~= last.reaction and (data.currentStanding - data.currentReactionThreshold) or delta
 			if rec then rec.gains, rec.gained = rec.gains + 1, rec.gained + math.min(delta, mine) end
 		end
@@ -258,13 +266,12 @@ local function Read()
 	end
 end
 
--- The watched faction's record (Record), or nil.
 function Rep.Record()
 	local data = Rep.Watched()
 	return data and Record(data.factionID) or nil
 end
 
--- What a gain has come to on average (this session's last few, else this standing's), or nil before any.
+-- The average gain: this session's recent ones, or else everything in this standing. nil before the first.
 function Rep.Average()
 	if #recent > 0 then
 		local total = 0
@@ -275,7 +282,7 @@ function Rep.Average()
 	if rec and rec.gains > 0 then return rec.gained / rec.gains end
 end
 
--- Kills or hand-ins to the next standing at that average, or nil.
+-- Average gains (kills or quests) left to the next standing, or nil.
 function Rep.GainsToNext()
 	local average = Rep.Average()
 	local into, span, data = Rep.Progress()
@@ -283,8 +290,8 @@ function Rep.GainsToNext()
 	return math.ceil((span - into) / average)
 end
 
--- The quests in your log that give the watched faction reputation: how many are ready to hand in, and how many in
--- all. (The client says whether a quest gives it, not how much.) Counted again after the log changes.
+-- Quests in your log that give reputation with the tracked faction: how many are ready to turn in, and how many in all.
+-- The game doesn't say how much they give.
 local quests = { stale = true, ready = 0, all = 0 }
 function Rep.Quests()
 	local data = Rep.Watched()
@@ -303,7 +310,7 @@ function Rep.Quests()
 	return quests.ready, quests.all
 end
 
--- Each standing behind, oldest first: { reaction, time, whole }.
+-- Earlier standings, lowest first: { reaction, time, whole }.
 function Rep.Splits()
 	local rec = Rep.Record()
 	local list = {}
@@ -313,35 +320,38 @@ function Rep.Splits()
 	return list
 end
 
-local reading = false
+local reading = false   -- ignore UPDATE_FACTION, because we're causing it
+local Guess             -- defined after Factions
+local events = CreateFrame("Frame")
 local function Changed()
 	if reading then return end
 	reading = true
+	Guess()
 	if Following() then Follow() end
 	Read()
 	reading = false
 	Tell()
 end
 
--- In the stats window one bar shows: XP, or the faction you track in its place. On the quest window and under
--- the action bars the faction has a bar of its own beside your XP.
+-- True if XP and reputation share one bar.
 local function Swaps()
 	return ns.Place() == "box" and S.Active()
 end
 
+-- Picks what to track: a faction's or kind's id, false for nothing, or nil to show XP and leave the faction watched.
 function Rep.Track(id)
 	local char = Char()
 	Unread()
 	if Rep.kinds[id] then
 		char.track = Swaps() and "rep" or nil
-		char.stopped, char.followed = nil, nil
+		char.stopped, char.followed, char.guess = nil, nil, false
 		char.kind = id
 	elseif id then
 		char.track = Swaps() and "rep" or nil
-		char.stopped, char.followed, char.kind = nil, nil, nil
+		char.stopped, char.followed, char.kind, char.guess = nil, nil, nil, false
 		C_Reputation.SetWatchedFactionByID(id)
 	elseif id == false then
-		-- (A kind let go leaves the faction the game watches as it is: that one is the game's own.)
+		-- Dropping a kind leaves the game's watched faction alone.
 		local kind = Rep.Kind()
 		char.track = nil
 		char.stopped, char.followed, char.kind = true, nil, nil
@@ -353,8 +363,7 @@ function Rep.Track(id)
 	Changed()
 end
 
--- Reputation at max level on or off. Off, a faction it picked for you is no longer watched; on, the next
--- gain is followed again.
+-- Turns tracking at max level on or off. Turning it off also stops watching a faction that was picked for you.
 function Rep.SetAtTop(on)
 	local char = Char()
 	T.db.repAtTop = on and true or false
@@ -365,14 +374,17 @@ function Rep.SetAtTop(on)
 		C_Reputation.SetWatchedFactionByIndex(0)
 		Unread()
 	end
-	char.stopped, char.followed = nil, nil
+	char.stopped = nil
+	if not on then char.followed = nil end
+	-- Guess again, but keep the id of a faction it picked that is still watched.
+	if not on or not char.guess then char.guess = nil end
 	if Following() then Look() end
 	if ns.Refresh then ns.Refresh() end
 	Changed()
 end
 
--- Every faction under its header. Headers the reputation pane has folded are opened to be read and folded
--- again as they were.
+-- All factions, grouped by header. The game leaves out factions under a collapsed header, so those are expanded to read
+-- them, then collapsed again.
 local function Factions()
 	local groups, group, opened = {}, nil, {}
 	local index = 1
@@ -393,7 +405,8 @@ local function Factions()
 					group = { name = REPUTATION, list = {} }
 					groups[#groups + 1] = group
 				end
-				group.list[#group.list + 1] = { id = data.factionID, name = data.name, reaction = data.reaction }
+				group.list[#group.list + 1] = { id = data.factionID, name = data.name, reaction = data.reaction,
+					standing = data.currentStanding }
 			end
 		end
 		index = index + 1
@@ -410,13 +423,54 @@ local function Factions()
 	return groups
 end
 
--- What the bar tracks now, in a word or two.
+-- With no XP and no tracked reputation, the game hides the bar and moves the action bars into its place. So at max level
+-- one is picked right away: the highest standing below Exalted, or the first faction if all are Exalted.
+-- It's the game's watched faction that is set, because the game's bars can only show that one.
+-- Showing the bar moves protected frames, so this waits until combat ends.
+local held = false    -- the game has returned the picked faction as watched. It may not do so right away.
+local asked = false   -- a faction was picked, or picked again, this session
+function Guess()
+	local char = Char()
+	local watched = Faction()
+	if char.guess and watched and watched.factionID == char.guess then
+		held = true
+	elseif char.guess and (watched or held) then
+		char.guess, held = false, false   -- you watch another one, or none
+	end
+	if watched or char.guess == false or (char.guess and asked) or not Following() then return end
+	if Rep.Kind() and not ns.OnGameBars() then return end
+	if InCombatLockdown() then
+		events:RegisterEvent("PLAYER_REGEN_ENABLED")
+		return
+	end
+	asked = true
+	if char.guess then   -- picked in an earlier session, and not watched now
+		C_Reputation.SetWatchedFactionByID(char.guess)
+		Unread()
+		return
+	end
+	local best, first
+	for _, group in ipairs(Factions()) do
+		for _, faction in ipairs(group.list) do
+			first = first or faction
+			if faction.reaction < MAX_REPUTATION_REACTION and (not best or faction.standing > best.standing) then best = faction end
+		end
+	end
+	best = best or first
+	if not best then return end   -- not loaded yet. UPDATE_FACTION follows
+	C_Reputation.SetWatchedFactionByID(best.id)
+	Unread()
+	char.guess, char.followed, held = best.id, best.id, false
+	Look()
+end
+
 function Rep.Tracked()
 	return Rep.On() and Rep.Title() or "Experience"
 end
 
+-- Fills a menu with everything you can track. `inside`: it's a submenu, so it needs no title.
 function Rep.Menu(root, inside)
-	reading = true   -- opening folded headers tells of a change: not one of yours
+	reading = true
 	local groups = Factions()
 	reading = false
 	local watched = Rep.Watched()
@@ -425,8 +479,7 @@ function Rep.Menu(root, inside)
 	if swaps then
 		root:CreateRadio("Experience", function() return not Rep.On() end, function() Rep.Track(nil) end)
 	end
-	-- A click on a track follows it. A click on the track already followed drops it: back to experience where one
-	-- bar swaps, else the track's own bar goes.
+	-- Clicking what's already tracked stops tracking it.
 	local function Pick(id, picked)
 		if not picked() then
 			Rep.Track(id)
@@ -459,31 +512,29 @@ function Rep.Menu(root, inside)
 		end
 	end
 	local kind = Rep.Kind()
-	-- (The game's own button opens it, so its scripts run as the game's: no row while that button isn't there.)
+	-- No row to open the game's window if the button it presses doesn't exist.
 	local attrs = kind and kind.secure and Shy.GameClick and Shy.GameClick.Attrs(kind.secure)
 	local open = kind ~= nil and kind.open ~= nil and (not swaps or Rep.On()) and (attrs or not kind.secure)
 	if open or (watched and not swaps) then root:CreateDivider() end
-	-- (The game's own window for what you track: a faction's is the character window's, a key away.)
 	if open then
 		local row = root:CreateButton(kind.open, kind.Open)
 		if attrs and row and row.SetSecure then row:SetSecure(attrs) end
 	end
-	-- (The name is the row's detail: a long faction name never cuts the words.)
 	if watched and not swaps then
 		root:CreateButton("Stop tracking", function() Rep.Track(false) end):SetDetail(Rep.Title() or watched.name)
 	end
 end
 
-local events = CreateFrame("Frame")
 events:SetScript("OnEvent", function(_, event)
+	if event == "PLAYER_REGEN_ENABLED" then events:UnregisterEvent(event) end   -- registered by Guess
 	if event ~= "QUEST_LOG_UPDATE" then Unread() end
 	if event == "QUEST_LOG_UPDATE" then
 		quests.stale = true
 	elseif event == "PLAYER_LEVEL_UP" then
-		-- The top level reached: reputation takes over (the level is told before it shows in UnitLevel).
+		-- A frame later, because UnitLevel can still return the old level here.
 		C_Timer.After(0, function()
 			if Following() then Look() end
-			Tell()
+			Changed()
 		end)
 	else
 		for _, kind in ipairs(Rep.order) do kind.Stale() end
@@ -492,6 +543,9 @@ events:SetScript("OnEvent", function(_, event)
 end)
 
 function Rep.Start()
+	reading = true
+	Guess()
+	reading = false
 	local watched = Rep.Watched()
 	mode = (S.Mode() or "none") .. (watched and ("+" .. watched.factionID) or "")
 	Read()
@@ -505,15 +559,30 @@ function Rep.Start()
 	started = true
 end
 
--- The time in a standing: counted while it is watched (ShyXP.lua's count of time played calls this), for the faction
--- as last read.
+-- Going back to the game's UI: stops watching a faction that was picked for you.
+if Shy.Leave then
+	Shy.Leave.Part({ id = "reputation", order = 33, title = Shy.Leave.OPTIONS,
+		has = function()
+			local watched = Faction()
+			return started and watched ~= nil and watched.factionID == Char().followed
+		end,
+		back = function()
+			events:UnregisterAllEvents()
+			local char = Char()
+			char.followed, char.guess = nil, nil
+			C_Reputation.SetWatchedFactionByIndex(0)
+			Unread()
+		end })
+end
+
+-- Called by ns.CountTime. Adds time to the record of the last reading.
 function Rep.Count(seconds)
 	if not started then return end
 	local rec = last.id and Record(last.id)
 	if rec then rec.time = rec.time + seconds end
 end
 
--- The watched standing's time, counted up to now.
+-- Seconds in this standing while tracked, or nil.
 function Rep.Time()
 	ns.CountTime()
 	local rec = Rep.Record()

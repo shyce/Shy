@@ -1,19 +1,10 @@
--- Where a dock's boats go, looked at whole: a click on a dock (Travel.lua). Everything else on the map fades
--- (View.Focus) and the view turns to the map that holds every stop its boats call at (the continent, or the
--- world's map where they cross to another), framed close round them with room for their names. Each stop you can
--- ride to stands numbered in the order you reach it, in its color (Travel.Order: the dock's hover wears the same),
--- with its name and how long it takes. Each leg of the way is drawn as a journey is, in the color of the stop it
--- comes to, arrows along it the way the boat sails (Travel.DrawWay); where it sails out of sight (a loading screen)
--- a dashed hop carries it across; the way back to the dock is faint. A click on the map lets it go and the view
--- goes back to where it was; the wheel lets it go too, and zooms from where it is.
+-- Clicking a dock (Travel.lua) shows where its boats go. The rest of the map fades out (View.Focus), and the view zooms
+-- to fit the whole trip, with the stops numbered in the order you reach them. A click goes back to where you were. The
+-- mouse wheel also ends it, and zooms from there.
 --
--- The view turns to the holding map in place (View.Rebase: nothing moves on screen) and glides to the trip from
--- there. A focus keeps the map the map it is, so nothing else would turn it on the way.
--- Everything stands on a stage of its own on the land, not on the lift: the terrain look's world's map is bare
--- (View.Bare: what stands on the view is out of sight there), and a trip across the sea is looked at on it.
--- The marks and their words are set once a map (Fill) and only stood again as the zoom changes; the ways are laid
--- again at their width once the zoom is far enough off (Relay), their shapes kept by Travel.Shape (open: a trip
--- is drawn whole, past the edges of the map shown).
+-- A trip is one dock's round: `stops` are where you can get off (Travel.Order), `ways` the lines between them
+-- (Travel.Ways). It's drawn on `stage`, on the land, and not with the other pins, because the terrain look hides pins
+-- on the world map and a trip across the sea is shown there.
 
 local ADDON, ns = ...
 local View = ns.View
@@ -24,50 +15,48 @@ local Loop = {}
 ns.Loop = Loop
 
 local K = {
-	HOME = 3,               -- the way back to the dock, units wide (the rest: Travel.WAY.wide)
-	FAINT = 0.6,            -- ... and its alpha
-	MARK = 22,              -- a stop's mark
-	DOCK = ns.MarkSide("way"),   -- the dock's picture: its side
-	NUMBER = 12,            -- a stop's number
-	NAME = 12,              -- a mark's name
-	UNDER = 10,             -- ... and the line under it
-	ROOM = 28,              -- units kept clear between the trip and the port's edges
-	HEAD = 30,              -- ... and more at the top and the bottom, for what stands over the map there
+	HOME = 3,               -- line width of the way back to the dock (the others use Travel.WAY.wide)
+	FAINT = 0.6,            -- its alpha
+	MARK = 22,              -- size of a stop's mark
+	DOCK = ns.MarkSide("way"),   -- size of the dock's icon
+	NUMBER = 12,            -- font sizes: a stop's number, its name, and the line under it
+	NAME = 12,
+	UNDER = 10,
+	ROOM = 28,              -- space between the trip and the edges of the map area
+	HEAD = 30,              -- extra space at the top and bottom, for the controls there
 	FOOT = 20,
-	LABEL = 6,              -- from a mark's edge to its words
-	BACK = 0.8,             -- seconds at most the view takes going back before all else comes in again
-	MOST = 6,               -- framed no closer than this many times the map's whole size
-	FILL = 0.6,             -- a trip that fills this share of its dock's zone is looked at on that zone's map
-	REACH = 0.18,           -- a stop's words go away from the ways within this share of the trip's width
-	NEAR = 0.25,            -- ... not counting those this share of that reach from it
-	-- The change in zoom (a share) after which the ways are laid again at their width: while the zoom is under way
-	-- only a large one, at rest the smallest (as the map's routes are: Travel.lua).
-	MOVING = 0.45,
-	REST = 0.02,
+	LABEL = 6,              -- gap between a mark and its text
+	BACK = 0.8,             -- the longest wait, in seconds, before the rest of the map fades back in
+	MOST = 6,               -- the closest zoom (1 shows the whole map)
+	FILL = 0.6,             -- if the trip fills this much of the dock's zone, show it on the zone's map
+	REACH = 0.18,           -- lines within this share of the trip's width decide which side a stop's text goes
+	NEAR = 0.25,            -- lines closer than this share of that distance don't count
+	-- Lines are redrawn when the zoom has changed by this share since the last time.
+	MOVING = 0.45,          -- while zooming
+	REST = 0.02,            -- once it stops
 	GLOW = Shy.MEDIA .. "Glow",
-	-- How often one leaves, by what it is.
 	EVERY = { boat = "A boat every %s", zeppelin = "A zeppelin every %s", airboat = "An airship every %s", tram = "A tram every %s" },
 }
 
-local stage                 -- what a trip stands on: over the land, whatever the map
-local sheet, pen            -- the ways
-local catch                 -- over the map while a trip is shown: a click or the wheel lets it go
+local stage                 -- the parent of everything drawn here
+local sheet, pen            -- the lines
+local catch                 -- covers the map while a trip is shown, to end it on a click or the wheel
 local held                  -- the trip shown: { board, kind, stops = { to }, ways = { { line, color, home } } }
 local was                   -- the view before it: { map, x, y, zoom, following }
-local pending               -- the map to go to once all else is out of sight
-local leaving               -- going back: until when all else waits to come in again
-local laidAt                -- the zoom the ways were laid at
+local pending               -- the map to switch to once the rest has faded out
+local leaving               -- when the rest fades back in, at the latest. Set while the view goes back
+local laidAt                -- the zoom the lines were drawn at
 local marks, usedMarks = {}, 0
-local dock                  -- the dock's own mark
+local dock                  -- the dock's mark
 
--- Where a place of `world` lies on map `id`, in shares of it (the world's map lays every world on it).
+-- Turns a world position into map shares. Unlike ns.OnMap, it works on the world map.
 local function At(id, world, north, west)
 	local n0, w0, n1, w1 = View.Corners(id, world)
 	if not n0 or n0 == n1 or w0 == w1 then return nil end
 	return (west - w0) / (w1 - w0), (north - n0) / (n1 - n0)
 end
 
--- The map up from `id` of the given kind (Enum.UIMapType), or nil.
+-- The nearest parent of a map (or itself) of a given Enum.UIMapType. The guard stops a loop in the parents.
 local function Up(id, kind)
 	local info, guard = Shy.MapInfo(id), 0
 	while info and info.mapType > kind and guard < 8 do
@@ -77,16 +66,15 @@ local function Up(id, kind)
 	return info and info.mapType == kind and info.mapID or nil
 end
 
--- What is drawn for a dock: its stops (Travel.Order) and its boats' ways (Travel.Ways). nil with none.
 local function Model(board)
 	local ways = ns.Travel.Ways(board)
 	if #ways == 0 then return nil end
 	return { board = board, kind = ns.Travel.KINDS[board.kind], stops = ns.Travel.Order(board), ways = ways }
 end
 
--- The map that holds the trip: the world's map where its boats cross to another world; else the dock's zone
--- where the trip, framed, fills K.FILL of that map's whole size (below that a map gives way to the one round it:
--- Steps.lua), else its continent. A trip is drawn past a map's edges, so the zone need not hold every stop.
+-- The map to show a trip on: the world map if it crosses to another continent, the dock's zone if the trip fills enough
+-- of it (K.FILL), else the continent. Any smaller in the zone, and the map would step out to the continent anyway
+-- (Steps.lua). Lines can run past a map's edges, so the zone doesn't have to hold every stop.
 local function Holder(model)
 	local map, stop = View.Map(), model.board.stop
 	local n1, n2, w1, w2 = stop.north, stop.north, stop.west, stop.west
@@ -105,7 +93,7 @@ local function Holder(model)
 	local port = View.Port()
 	local pw, ph = port:GetWidth(), port:GetHeight()
 	if world == stop.world and pw > 0 and ph > 0 then
-		-- (Port units a yard: the zone whole, and the trip framed.)
+		-- Screen units per yard, with the whole zone shown and with just the trip.
 		local whole = math.min(pw / math.abs(zw0 - zw1), ph / math.abs(zn0 - zn1))
 		local framed = math.min(pw / math.max(w2 - w1, 1), ph / math.max(n2 - n1, 1))
 		if framed >= whole * K.FILL then return zone end
@@ -119,8 +107,7 @@ end
 
 -- The stops
 
--- A mark's words: its name and a line under it, on a soft dark so they read on any ground (no box: the map shows
--- round it).
+-- Adds a mark's text: a name and a line under it, over a soft shadow.
 local function Words(frame)
 	local words = CreateFrame("Frame", nil, frame)
 	words:SetSize(1, 1)
@@ -134,7 +121,7 @@ local function Words(frame)
 	back:SetPoint("BOTTOMRIGHT", 14, -9)
 end
 
--- Its words on `side` of the mark ("left" or "right"), as wide as the wider line, level with it.
+-- Puts the text to the "left" or "right" of the mark.
 local function Side(frame, side)
 	local words, name, under = frame.words, frame.name, frame.under
 	local wide = math.max(name:GetStringWidth(), under:GetStringWidth())
@@ -152,9 +139,9 @@ local function Side(frame, side)
 	frame.side, frame.wide = side, wide
 end
 
--- Which side of a stop at (x, y) its words go: away from the ways that run beside it, by how much of them does
--- (art pixels; reach: how far either way counts). The pier's own few yards don't count: where the ways go does.
--- At the right where neither side has more.
+-- Which side of a stop its text goes: the one with less line beside it. x, y and reach are in art pixels. Each piece
+-- of line is split up so a long one counts only where it's near. Lines right at the stop are ignored, as they don't
+-- show which way the boat goes.
 local function Away(x, y, reach, map, w, h)
 	local right, left = 0, 0
 	for _, way in ipairs(held.ways) do
@@ -178,7 +165,6 @@ local function Away(x, y, reach, map, w, h)
 	return right > left and "left" or "right"
 end
 
--- A stop: the family's mark in its color, its number written on it.
 local function Mark(i)
 	local mark = marks[i]
 	if mark then return mark end
@@ -204,8 +190,7 @@ local function Dock()
 	return dock
 end
 
--- How often one leaves the dock, said: a round of its boat, the wait being half of one. Nothing where its boats
--- don't all leave as often.
+-- "A boat every 4:10", or "" if the dock's boats differ. `wait` is the average wait, so half of the real interval.
 local function Every()
 	local wait
 	for _, to in ipairs(held.stops) do
@@ -217,8 +202,7 @@ local function Every()
 	return says and says:format(Clock(wait * 2)) or ""
 end
 
--- The marks of the trip held on the map shown: what each says, where it is and which side its words go. Set once
--- a map; Stand keeps them where they are as the zoom changes.
+-- Sets up the marks for the map shown. Only needed for a new trip or map: when the zoom changes, Stand is enough.
 local function Fill(map, w, h)
 	local x1, x2 = math.huge, -math.huge
 	for _, way in ipairs(held.ways) do
@@ -258,14 +242,14 @@ local function Stand()
 	if dock then View.Stand(dock, held and dock.at, held and dock.ay) end
 end
 
--- The ways, on the map shown at its zoom.
+-- Draws the lines for the current zoom.
 local function Draw()
 	local map = View.Map()
 	local w, h = View.Size()
 	local s = View.Scale()
 	Maps.Begin(pen, 1 / (s or 1))
 	if held and map and w then
-		-- (The way back first, under the ways out.)
+		-- The way back first, so it's underneath.
 		for _, way in ipairs(held.ways) do
 			if way.home then ns.Travel.DrawWay(pen, way.line, map, w, h, way.color, K.HOME, true, K.FAINT) end
 		end
@@ -277,7 +261,7 @@ local function Draw()
 	laidAt = s
 end
 
--- Everything drawn, on the map shown: a new trip, or a new map.
+-- For a new trip or a new map. Clears everything when there's no trip.
 local function Lay()
 	local map = View.Map()
 	local w, h = View.Size()
@@ -295,9 +279,7 @@ local function Relay()
 	if math.abs(View.Scale() / laidAt - 1) > (View.Busy() and K.MOVING or K.REST) then Draw() end
 end
 
--- Framing: all of the trip (its ways, hops and all, and its stops) inside the port with K.ROOM clear round it
--- (more at the top and the bottom: K.HEAD, K.FOOT), room kept on each side for the words of the stops there, and
--- the zoom no closer than K.MOST.
+-- Zooms to fit the whole trip and its text.
 local function Frame()
 	if not held then return end
 	local map = View.Map()
@@ -311,7 +293,7 @@ local function Frame()
 		local shape = ns.Travel.Shape(way.line, map, w, h, true)
 		x1, x2, y1, y2 = math.min(x1, shape.x1 / w), math.max(x2, shape.x2 / w), math.min(y1, shape.y1 / h), math.max(y2, shape.y2 / h)
 	end
-	-- (Each stop's words stand on one side of it: room on each side for the widest there.)
+	-- The widest text on each side.
 	local wide = { left = 0, right = 0 }
 	local function Room(frame)
 		if not (frame and frame.at) then return end
@@ -328,19 +310,19 @@ local function Frame()
 	View.Glide((x1 + x2) / 2 + (right - left) / 2 / (w * k), (y1 + y2) / 2 + (bottom - top) / 2 / (h * k), k / fit)
 end
 
--- Showing one, and letting it go
+-- Starting and ending a trip
 
 local function Unfocus()
 	leaving = nil
 	View.Focus(false)
 end
 
--- The view turned to map `id` where it is, nothing moving on screen; shown whole where it can't be turned.
+-- Switches the map. View.Rebase does it without anything moving on screen, but not between all maps.
 local function Turn(id)
 	if id ~= View.Map() and not View.Rebase(id) then View.Show(id, "whole") end
 end
 
--- back: the view goes back to where it was, and all else comes in again once it is there.
+-- Ends the trip. back: also return to the view from before it, and only then show the rest of the map again.
 local function Let(back)
 	if not held then return end
 	held, pending = nil, nil
@@ -357,7 +339,6 @@ local function Let(back)
 	was = nil
 end
 
--- The view on the trip, once all else is out of sight: turned to the map that holds it, and framed.
 local function Go()
 	local target = pending
 	pending = nil
@@ -365,7 +346,8 @@ local function Go()
 	Frame()
 end
 
--- Shows where a dock's boats go (a board of Travel.Boards). False where there is nothing to draw.
+-- Shows a dock's trip. board: from Travel.Boards. Returns false if there's nothing to draw. The view moves later, once
+-- the rest has faded out (Tick).
 function Loop.Show(board)
 	if not (pen and board and View.IsOpen()) then return false end
 	local model = Model(board)
@@ -383,15 +365,14 @@ function Loop.Show(board)
 end
 
 function Loop.Let() Let(true) end
--- What is over the map while a trip is shown, to take a click or the wheel.
 function Loop.Catch() return catch end
 
--- What is shown: the trip held (nil: none), how many strokes are drawn, and how many stops stand.
+-- Returns the trip or nil, the number of line pieces drawn, and the number of stops.
 function Loop.Shown()
 	return held, pen and pen.lines.used or 0, usedMarks
 end
 
--- The marks standing: each stop's, and the dock's.
+-- Returns the list of stop marks shown, and the dock's mark.
 function Loop.Marks()
 	local out = {}
 	for i = 1, usedMarks do out[i] = marks[i] end
@@ -401,7 +382,6 @@ end
 local function Tick()
 	if pending and View.Clear() then Go() end
 	if leaving and (GetTime() >= leaving or not View.Busy()) then Unfocus() end
-	-- (The zoom at rest: the ways at their width again.)
 	if held and not View.Busy() then Relay() end
 	return pending ~= nil or leaving ~= nil
 end
@@ -420,7 +400,7 @@ local function Build()
 	catch:EnableMouse(true)
 	catch:EnableMouseWheel(true)
 	catch:SetScript("OnMouseDown", function() Let(true) end)
-	-- (The wheel lets it go and zooms from where it is, as the map's own wheel does.)
+	-- `catch` covers the map, so pass the wheel on to it.
 	catch:SetScript("OnMouseWheel", function(_, delta)
 		Let(false)
 		local port = View.Port()
@@ -430,7 +410,6 @@ local function Build()
 	catch:Hide()
 end
 
--- (Not one that comes in after the opening: nothing is drawn until a dock is clicked.)
 ns.Layer({
 	id = "loop",
 	Use = function(on)
@@ -449,3 +428,8 @@ ns.Layer({
 		if leaving then Unfocus() end
 	end,
 })
+
+-- "way": ShyWay was switched on or off. The trip came from it.
+Shy:On("SHY_TERRAIN", function(why)
+	if why == "way" then Let(false) end
+end)

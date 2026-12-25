@@ -1,30 +1,30 @@
--- The call to enter a battleground (the game's PVPReadyDialog) lapses after a time the game keeps but
--- doesn't show: a thin bar of ours under the dialog runs it down, gold for the last seconds.
+-- A countdown bar under the "your battleground is ready" dialog (PVPReadyDialog). The dialog doesn't show how long you
+-- have to answer. The bar turns gold for the last few seconds.
 
 local ADDON, ns = ...
 local UI = Shy.UI
 local C = UI.colors
 
-local HIGH = 16          -- the bar's well
-local INSET = 10         -- in from the dialog's sides
-local GAP = 4            -- under the dialog
-local SOON = 10          -- seconds left from which it is gold
-local LOOK = 0.5         -- how often the game's own count is read again, seconds
--- The bar moves on as often as its fill moves a pixel, never under LEAST seconds apart nor over MOST (the words
--- count whole seconds).
+local HIGH = 16          -- the bar's height
+local INSET = 10
+local GAP = 4
+local SOON = 10          -- gold when this many seconds are left
+local LOOK = 0.5         -- seconds between checks of the game's time
+-- Seconds between redraws. It's timed so the bar moves about a pixel each time, within these limits. MOST is 1 so the
+-- text doesn't skip a second.
 local STEP = { LEAST = 0.1, MOST = 1 }
 
 local bar, dialog
-local span, ends, read = 0, 0, 0   -- the whole wait, when it ends (GetTime), when the game was last asked
-local soon
+local span, ends, read = 0, 0, 0   -- the longest time left we've seen, and GetTime() of the end and the last check
+local soon   -- whether it's gold now
 
 local function Left()
-	local index = dialog.activeIndex
+	local index = dialog.activeIndex   -- which battleground queue it's for
 	if not index then return 0 end
 	return GetBattlefieldPortExpiration(index) or 0
 end
 
--- Seconds as the bar says them: "1:24", then "42".
+-- Turns seconds into "1:24" or "42".
 local function Words(left)
 	left = math.max(0, math.ceil(left))
 	if left >= 60 then return ("%d:%02d"):format(math.floor(left / 60), left % 60) end
@@ -38,8 +38,8 @@ local function Tone(gold)
 	UI.Ink(bar.time, gold and C.alert or C.text)
 end
 
--- The game counts in whole seconds; between its counts the bar runs on its own clock, and takes the
--- game's word again whenever the two part by more than a second.
+-- Checks the game's time. The bar counts down by itself, and only follows the game if they're over a second apart, so it
+-- doesn't jump. Returns false if the time is up.
 local function Look(now)
 	read = now
 	local left = Left()
@@ -61,7 +61,7 @@ local function Run(self)
 	Tone(left <= SOON)
 end
 
--- One timer at a time, set again after each step while the bar shows; a new start or the bar hidden lets it lapse.
+-- Starting or hiding the bar adds 1 to `turn`, which cancels the timer already waiting.
 local turn = 0
 local Step
 local function Next()
@@ -80,6 +80,10 @@ end)
 
 local function Start()
 	turn = turn + 1
+	if Shy.Asleep(ns.T) then
+		bar:Hide()
+		return
+	end
 	span, ends, soon = 0, 0, nil
 	bar.index = dialog.activeIndex
 	if not Look(GetTime()) then return end
@@ -117,7 +121,7 @@ local function Build()
 		turn = turn + 1
 		bar:Hide()
 	end)
-	-- The dialog stays up when the call it shows is replaced by another queue's.
+	-- If you're in two queues, the dialog can switch to the other one without hiding.
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("UPDATE_BATTLEFIELD_STATUS")
 	events:SetScript("OnEvent", function()
@@ -128,11 +132,18 @@ end
 
 local boot = CreateFrame("Frame")
 boot:RegisterEvent("PLAYER_LOGIN")
-Shy.Entered(boot)
+Shy.Entered(boot)   -- sends the event if the addon was loaded after login
 boot:SetScript("OnEvent", function(self)
 	self:UnregisterEvent("PLAYER_LOGIN")
 	dialog = PVPReadyDialog
 	if dialog then Build() end
 end)
 
-ns.Ready = { Bar = function() return bar end, Words = Words }
+-- Update runs when the addon is switched on or off. Bar and Words are for tests.
+ns.Ready = {
+	Update = function()
+		if bar and dialog:IsShown() then Start() end
+	end,
+	Bar = function() return bar end,
+	Words = Words,
+}

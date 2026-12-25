@@ -1,18 +1,12 @@
--- Dying. While you are dead, getting back to life leads the route. It comes before a stop you
--- singled out, the guide's step, a flight or a zone to go to (an "urgent" errand, Route.lua).
---   dead, not released   a row to release, or to take a resurrection someone offers
---   a ghost              the way back to your body: the card's first row, the waypoint arrow, the
---                        skull on the world map (Marks.lua's "body") and a trail on the minimap.
---                        The minimap shows the skull only once the body's place is on its face,
---                        over the game's gravestone (Pins.lua's miniAt.Body, miniAt.SKULL). No
---                        ground is drawn round the body, and none for quests meanwhile. Once the
---                        body is in reach the row says so, and nothing points any more.
--- Each time, a quote shows under the row (ns.LastWords). The row's menu has the switch for it, and
--- tells a chat you choose who killed you and where your body is.
--- Nothing is done for the player. Releasing and coming back are theirs to accept.
+-- While you're dead, getting back to life is the first step, ahead of everything else (an "urgent" errand, see
+-- Route.lua). Before you release, the step says to release or take a resurrection. As a ghost, it leads to your body
+-- on the card, the arrow and both maps. If you died in a dungeon, it leads to the dungeon's entrance. A quote shows
+-- under it (DeathWords.lua).
 --
---   /shy quest death        what this file knows right now, to copy
---   /shy quest death show   the row, the mark and the ground for half a minute, as if a ghost
+-- It only shows the way. You release and resurrect yourself.
+--
+--   /shy quest death        a report to copy
+--   /shy quest death show   previews the ghost step for 30 seconds (`trial`)
 
 local ADDON, ns = ...
 local T = ns.T
@@ -23,22 +17,22 @@ local C = UI.colors
 local Death = {}
 ns.Death = Death
 
-T.defaults.death = { quotes = true }   -- a line of someone's words with each death
+T.defaults.death = { quotes = true }
 
-local UNITS = 10000
-local NEAR = 35              -- yards: this near the body counts as there, where the game hasn't said so (after a reload)
-local SHOW = 30              -- seconds a look lasts (Death.Show)
+local UNITS = 10000          -- a map's width and height, in our coordinates
+local NEAR = 35              -- yards that count as reaching the body. After a reload CORPSE_IN_RANGE may not fire.
+local SHOW = 30              -- seconds the preview lasts
 
-local inRange, inside = false, false   -- the game's word: the body is in reach; it lies inside a dungeon
-local said                   -- which line this death has (ns.LastWords)
-local trial                  -- a look: { map, x, y, till }
-local failed                 -- the finder's last error, for the report
+local inRange, inside = false, false   -- from the game's events: the body is in reach, the body is in a dungeon
+local said                   -- index of this death's quote
+local trial                  -- the preview: { map, x, y, till }
+local failed                 -- last error in Find, for the report
 
 local function Units(share)
 	return math.floor(share * UNITS + 0.5)
 end
 
--- The body on a map, as shares of it; nil when it isn't on that map.
+-- The body's x and y on a map, 0 to 1. nil if it isn't there.
 local function OnMap(map)
 	local at = map and C_DeathInfo.GetCorpseMapPosition(map)
 	if not at then return nil end
@@ -46,8 +40,7 @@ local function OnMap(map)
 	if x >= 0 and x <= 1 and y >= 0 and y <= 1 then return x, y end
 end
 
--- Where the body lies: { map, x, y } on the zone it is in. The player's own map first; a body in
--- another zone is looked for on the maps above, and from there on the zone under that spot.
+-- Returns the body's { map, x, y }. If it isn't on your map, tries each parent map, then the zone at that spot.
 local function Body()
 	if trial then return { map = trial.map, x = trial.x, y = trial.y } end
 	local map = W.map
@@ -72,7 +65,16 @@ local function Body()
 	end
 end
 
--- "ghost", "dead" (not released yet), or nil while alive.
+-- The entrance of the dungeon you died in and the dungeon's name. The game gives no position for a body in there once
+-- you've been sent to a graveyard outside. nil: you didn't die in one, you're back inside, or its entrance isn't known.
+local function Entrance()
+	local died = not trial and ns.char and ns.char.diedIn
+	if not died or IsInInstance() then return nil end
+	local door = ns.Run.DoorUsed(died.map)
+	if door then return { map = door.map, x = Units(door.x), y = Units(door.y) }, died.name end
+end
+
+-- "ghost", "dead" (not released yet), or nil if alive.
 local function State()
 	if trial then
 		if GetTime() < trial.till then return "ghost" end
@@ -82,12 +84,12 @@ local function State()
 	if UnitIsDead("player") then return "dead" end
 end
 
--- Whether a body is led to right now: a ghost, or a look.
+-- True while the route leads to a body.
 function Death.Leads()
 	return State() == "ghost"
 end
 
--- This death's line: { words, whose }. Not the one the last death had.
+-- This death's quote. Never the same one twice in a row.
 local function Words()
 	local all = ns.LastWords
 	if not all or #all == 0 then return nil end
@@ -100,7 +102,7 @@ local function Words()
 	return all[said]
 end
 
--- Where the body lies (the player, before release): map, x, y in the map's units.
+-- The body's map, x and y. Before you release, that's where you are.
 local function Lies()
 	if State() == "ghost" then
 		local body = Body()
@@ -110,14 +112,13 @@ local function Lies()
 	end
 end
 
--- The same as shares of the map, for its pin.
+-- The same with x and y from 0 to 1.
 local function Where()
 	local map, x, y = Lies()
 	if map then return map, x / UNITS, y / UNITS end
 end
 
--- What chat is told: who killed you (ShyRecap's record of this death), where the body lies and when.
--- Returns the line and whether it names a killer.
+-- Returns the chat line, and whether it names a killer. ShyRecap knows who, if its latest death is this one.
 local function Told()
 	local map, x, y = Lies()
 	local spot = map and ("%.0f, %.0f"):format(x / 100, y / 100)
@@ -126,7 +127,8 @@ local function Told()
 	if death and ns.char and ns.char.died and math.abs(death.at - ns.char.died) <= 5 then
 		return recap:ShareText(death, spot), death.killed == true
 	end
-	local zone = map and W.MapName(map)
+	local within = ns.char and ns.char.diedIn
+	local zone = map and W.MapName(map) or (within and within.name)
 	local text = zone and ("Died in %s"):format(zone) or "Died"
 	if spot then text = text .. " (" .. spot .. ")" end
 	return text, false
@@ -138,10 +140,8 @@ local function Menu(root)
 		UI.TellMenu(root, named and "Tell who killed you" or "Tell where you died", function() return (Told()) end, Where,
 			{ tag = true })
 	end
-	-- (A setting, so it is a checkbox: a line of comfort under the row each time you die.)
 	root:CreateCheckbox("Show a quote", function() return T.db.death.quotes end, function()
-		T.db.death.quotes = not T.db.death.quotes
-		ns.Refresh()
+		Shy.Settings.Change("Quest", "death.quotes", not T.db.death.quotes)
 	end):SetDetail("each time you die")
 end
 
@@ -149,11 +149,11 @@ local function Find()
 	local state = State()
 	if not state then return nil end
 	if not trial and C_GameRules.IsHardcoreActive() then return nil end
-	-- (The trail to it in old blood, whatever the theme.)
+	-- The trail is blood red in every theme.
 	local stop = { urgent = true, tone = "body", who = "Your body", caption = "YOU DIED", strip = "You died", menu = Menu,
 		lines = {}, color = Shy.Maps.BODY.blood }
 	if state == "dead" then
-		-- A name can be secret in a fight: ask before testing it.
+		-- The name can be secret in combat.
 		local raiser = ResurrectGetOfferer()
 		local hidden = issecretvalue(raiser)
 		if hidden or (raiser and raiser ~= "") then
@@ -165,10 +165,15 @@ local function Find()
 		return stop
 	end
 	local body = Body()
-	-- The row is its name and how far: nobody needs telling how dying works.
 	stop.title = "Back to your body"
 	if not body then
-		stop.lines = { "Too far away to show the way" }
+		local door, dungeon = Entrance()
+		if door then
+			stop.map, stop.x, stop.y = door.map, door.x, door.y
+			stop.lines = { ("Walk into %s"):format(dungeon) }
+		else
+			stop.lines = { "Too far away to show the way" }
+		end
 		return stop
 	end
 	stop.map, stop.x, stop.y = body.map, body.x, body.y
@@ -181,7 +186,7 @@ local function Find()
 	return stop
 end
 
--- The line under the row.
+-- The quote under the step.
 ns.cardNotes = ns.cardNotes or {}
 table.insert(ns.cardNotes, function(stop)
 	if stop.errand ~= "death" or not T.db.death.quotes then return nil end
@@ -191,7 +196,6 @@ table.insert(ns.cardNotes, function(stop)
 	return ("\"%s\"%s"):format(words[1], whose), C.text
 end)
 
--- What this file knows right now, for the copy box.
 function Death.Report()
 	local state = State()
 	local out = { "state: " .. (state or "alive") .. (trial and " (a look)" or "") }
@@ -205,6 +209,11 @@ function Death.Report()
 			yards and W.Yards(yards) or "no distance")
 	else
 		out[#out + 1] = "body: the game gives no place for it"
+		local door, dungeon = Entrance()
+		if door then
+			out[#out + 1] = ("entrance of %s: %s %.1f, %.1f"):format(dungeon, W.MapName(door.map) or ("map " .. door.map),
+				door.x / 100, door.y / 100)
+		end
 	end
 	local lead = R.stops[1]
 	out[#out + 1] = "leading: " .. (lead and ((lead.errand or lead.kind) .. ": " .. (R.Describe(lead))) or "nothing")
@@ -217,7 +226,7 @@ function Death.Report()
 	return table.concat(out, "\n")
 end
 
--- A look without dying: for SHOW seconds the route leads to a body a little east of the player.
+-- Starts the preview, with a body a little east of you. Returns the line to print.
 function Death.Show()
 	if not (W.Known() and W.map and W.x) then return "no position here to show it from." end
 	trial = { map = W.map, x = math.max(0, math.min(UNITS - 1, W.x + 250)), y = W.y, till = GetTime() + SHOW }
@@ -230,16 +239,12 @@ function Death.Show()
 	return ("shown for %d seconds: the card, the arrow and both maps lead to a body east of you."):format(SHOW)
 end
 
--- Guarded: the loaded Route.lua may predate R.AddErrand until the client restarts.
-if R and R.AddErrand then
-	R.AddErrand("death", function()
-		-- The game shows no errors: one here is kept for the report.
-		local ok, stop = pcall(Find)
-		if ok then return stop end
-		failed = tostring(stop)
-		geterrorhandler()(stop)
-	end, nil, { bags = false })
-end
+R.AddErrand("death", function()
+	local ok, stop = pcall(Find)
+	if ok then return stop end
+	failed = tostring(stop)
+	geterrorhandler()(stop)
+end, nil, { bags = false })
 
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "CORPSE_IN_RANGE", "CORPSE_OUT_OF_RANGE",
@@ -248,9 +253,13 @@ for _, event in ipairs({ "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "CORPS
 end
 events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_DEAD" then
-		-- A new death: new words, and nothing known of the body yet. When, to find ShyRecap's record of it.
 		said, inRange, inside = nil, false, false
-		if ns.char then ns.char.died = time() end
+		if ns.char then
+			-- Saved, so a reload as a ghost keeps it. In a battleground you come back to life at the graveyard instead.
+			local name, kind, _, _, _, _, _, instance = GetInstanceInfo()
+			ns.char.died = time()
+			ns.char.diedIn = (kind == "party" or kind == "raid") and { map = instance, name = name } or nil
+		end
 	elseif event == "CORPSE_IN_RANGE" then
 		inRange = true
 	elseif event == "CORPSE_IN_INSTANCE" then
@@ -258,7 +267,7 @@ events:SetScript("OnEvent", function(_, event)
 	elseif event == "CORPSE_OUT_OF_RANGE" or event == "PLAYER_UNGHOST" then
 		inRange, inside = false, false
 	end
-	-- (The minimap drops the body's trail and skull now, not when the route is built again.)
+	-- Updates the minimap now instead of when the route is rebuilt.
 	if ns.BodyNews then ns.BodyNews() end
 	ns.Refresh()
 end)

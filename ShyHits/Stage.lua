@@ -44,7 +44,7 @@ local THICK = 26      -- from this font size the outline is the thick one
 -- A number gets a new SetPoint only when it moves a step, so a still or creeping number costs nothing.
 local FINE = 8
 
--- A fanning lane gives each hit its own row, so numbers never overlap. Rows are `pitch` font sizes apart, set `out`
+-- A fanning lane shows one hit per row, so numbers never overlap. Rows are `pitch` font sizes apart, set `out`
 -- from the anchor by row, plus `mid` in a centered lane. A row frees once its number is `free` through fading.
 -- With more than `busy` numbers up, the older ones leave within `hurry`, so a flurry stays short.
 -- When every row is taken, the newcomer's row is cleared within `bump`.

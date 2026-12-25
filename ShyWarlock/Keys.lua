@@ -17,29 +17,34 @@ local K = {}
 ns.Keys = K
 
 local SHOW = "#showtooltip"
+-- Every attack on one enemy sends an idle demon, as the cast starts. The Wand always sends it to your target. Fear,
+-- Banish, Death Coil and Bane of Havoc don't, because they go on an enemy the demon should leave alone. The key named
+-- Talent doesn't, because it can be Soul Link, which is no attack.
+local PET = Shy.Keys.PET
 
 -- Affliction channels Wrack every pull after its dots, so Wrack takes R.
-local SHADOWBURN = { name = "Shadowburn", what = "Shadowburn", SHOW, "/cast {17877}" }
-local WRACK = { name = "Wrack", key = "R", asdf = "R", what = "Wrack", SHOW, "/cast {1316697}" }
+local SHADOWBURN = { name = "Shadowburn", what = "Shadowburn", SHOW, "/cast {17877}", PET }
+local WRACK = { name = "Wrack", key = "R", asdf = "R", what = "Wrack", SHOW, "/cast {1316697}", PET }
 local LINK = { name = "Soul Link", what = "Soul Link, kept on while your demon is out", SHOW, "/cast {19028}" }
 -- Affliction's Shadow Bolt moves to Shift + R once Wrack takes R. Nightfall lights it there.
-local SHADOW_BOLT = { name = "Bolt", role = "bolt", what = "Shadow Bolt", SHOW, "/cast {686}" }
+local SHADOW_BOLT = { name = "Bolt", role = "bolt", what = "Shadow Bolt", SHOW, "/cast {686}", PET }
 local NIGHTFALL_BOLT = { name = "Bolt", role = "bolt", key = "SHIFT-R", asdf = "SHIFT-R", early = "R", asdfEarly = "R",
-	what = "Shadow Bolt. On Shift + R once Wrack has R", SHOW, "/cast {686}" }
+	what = "Shadow Bolt. On Shift + R once Wrack has R", SHOW, "/cast {686}", PET }
 -- Only Destruction learns Incinerate. It takes R, and Shadow Bolt moves to Q for the Shadow damage Conflagrate
 -- raises. Corruption sits on Q until then. Destruction rarely casts it, so it moves behind Shift.
-local SHADOW_Q = { name = "Shadow Bolt", key = "Q", asdf = "Q", what = "Shadow Bolt, once Incinerate has R", SHOW, "/cast {686}" }
+local SHADOW_Q = { name = "Shadow Bolt", key = "Q", asdf = "Q", what = "Shadow Bolt, once Incinerate has R", SHOW, "/cast {686}", PET }
 local CORRUPTION_LATE = { name = "Corruption", key = "SHIFT-Q", asdf = "SHIFT-T", early = "Q", asdfEarly = "Q",
-	what = "Corruption. On Shift once Shadow Bolt has Q", SHOW, "/cast {172}" }
+	what = "Corruption. On Shift once Shadow Bolt has Q", SHOW, "/cast {172}", PET }
 -- E holds each build's second spell. Demonology's is Searing Pain, for Demonic Brand. Immolate sits on E until
--- the build's own spell comes, then moves to Shift + Q.
-local SIPHON = { name = "Siphon Life", what = "Siphon Life", SHOW, "/cast {18265}" }
-local SEARING = { name = "Searing Pain", what = "Searing Pain", SHOW, "/cast {5676}" }
-local IMMOLATE = { name = "Immolate", what = "Immolate", SHOW, "/cast {348}" }
+-- the build's second spell is learned, then moves to Shift + Q.
+local SIPHON = { name = "Siphon Life", what = "Siphon Life", SHOW, "/cast {18265}", PET }
+local SEARING = { name = "Searing Pain", what = "Searing Pain", SHOW, "/cast {5676}", PET }
+local IMMOLATE = { name = "Immolate", what = "Immolate", SHOW, "/cast {348}", PET }
 -- No Curse of Recklessness, because it makes the mob ignore your Fear.
 local ELEMENTS = { name = "Curse", what = "Curse of the Elements. Curse of Weakness until 20",
-	SHOW, "/cast [known:{440892}] {440892}; {702}" }
--- Amplify Curse takes no global cooldown, so the macro casts it first whenever it's ready.
+	SHOW, "/cast [known:{440892}] {440892}; {702}", PET }
+-- Amplify Curse takes no global cooldown, so the macro casts it first whenever it's ready. It has no room for PET: the
+-- spell names nearly fill a macro's 255 characters.
 local EXHAUSTION = { name = "Curse", what = "Curse of Exhaustion, made stronger by Amplify Curse when it's ready. Curse of Weakness until you have it",
 	"#showtooltip [known:{18223}] {18223}; {702}", "/cast [known:{18288}] {18288}", "/cast [known:{18223}] {18223}; {702}" }
 -- Destruction's Bane of Havoc takes Hellfire's key, beside Rain of Fire.
@@ -53,28 +58,28 @@ local SUCCUBUS = { name = "Succubus", what = "Summon Succubus, with Fel Dominati
 -- Casts you stand still for take the rest. With ASDF, W and X are over the finger that holds forward.
 local JOBS = {
 	{ name = "Corruption", key = "Q", asdf = "Q", what = "Corruption",
-		SHOW, "/cast {172}", by = { destro = CORRUPTION_LATE } },
+		SHOW, "/cast {172}", PET, by = { destro = CORRUPTION_LATE } },
 	{ name = "Immolate", key = "E", asdf = "E", what = "Immolate",
-		SHOW, "/cast {348}", by = { aff = SIPHON, demopvp = SIPHON, demo = SEARING } },
+		SHOW, "/cast {348}", PET, by = { aff = SIPHON, demopvp = SIPHON, demo = SEARING } },
 	{ name = "Bolt", role = "bolt", key = "R", asdf = "R", what = "Shadow Bolt. Incinerate if you have it",
-		SHOW, "/cast [known:{412758}] {412758}; {686}", by = { aff = NIGHTFALL_BOLT, demo = SHADOW_BOLT, demopvp = SHADOW_BOLT } },
+		SHOW, "/cast [known:{412758}] {412758}; {686}", PET, by = { aff = NIGHTFALL_BOLT, demo = SHADOW_BOLT, demopvp = SHADOW_BOLT } },
 	{ name = "Rain", key = "T", asdf = "T", what = "Rain of Fire",
 		SHOW, "/cast {5740}" },
 	-- Fear sits on F, beside the index finger, until Death Coil. It's listed before the Wand so it gets F at 8.
-	-- With ASDF its own key is Z, since you stand still to cast it.
+	-- With ASDF its final key is Z, since you stand still to cast it.
 	{ name = "Fear", key = "G", asdf = "Z", early = "F", asdfEarly = "G", what = "Fear",
 		SHOW, "/cast {5782}" },
 	{ name = "Wand", role = "wand", key = "Z", asdf = "W", early = "F", what = "Shoot your wand, and your demon attacks",
 		"#showtooltip {5019}", "/cast !{5019}", "/petattack" },
 	{ name = "Drain Life", key = "X", asdf = "X", what = "Drain Life",
-		SHOW, "/cast {689}" },
+		SHOW, "/cast {689}", PET },
 	-- With ASDF, Agony and Life Tap swap so Agony stays on the index finger.
 	{ name = "Life Tap", key = "V", asdf = "C", what = "Life Tap",
 		SHOW, "/cast {1454}" },
 	{ name = "Agony", key = "C", asdf = "V", what = "Bane of Agony",
-		SHOW, "/cast {980}" },
+		SHOW, "/cast {980}", PET },
 	{ name = "Drain Soul", key = "B", asdf = "B", what = "Drain Soul",
-		SHOW, "/cast {1120}" },
+		SHOW, "/cast {1120}", PET },
 	{ name = "Voidwalker", key = "2", asdf = "2", stay = true, what = "Summon Voidwalker, with Fel Domination when you have it",
 		"#showtooltip {697}", "/cast {18708}", "/cast {697}" },
 	{ name = "Healthstone", key = "BUTTON4", asdf = "BUTTON4", what = "Your healthstone. Makes one when you have none",
@@ -97,9 +102,9 @@ local JOBS = {
 		"#showtooltip [known:{691}] {691}; {712}", "/cast {18708}", "/cast [known:{691}] {691}; {712}", by = { demopvp = SUCCUBUS } },
 	-- With ASDF, Shift + Q is for rare casts you stand for, like Hellfire. So this job takes Shift + T.
 	{ name = "Searing Pain", key = "SHIFT-Q", asdf = "SHIFT-T", early = "E", asdfEarly = "E", what = "Searing Pain",
-		SHOW, "/cast {5676}", by = { aff = IMMOLATE, demo = IMMOLATE, demopvp = IMMOLATE, destro = SHADOW_Q } },
+		SHOW, "/cast {5676}", PET, by = { aff = IMMOLATE, demo = IMMOLATE, demopvp = IMMOLATE, destro = SHADOW_Q } },
 	{ name = "Burn", key = "SHIFT-E", asdf = "SHIFT-E", what = "Conflagrate if you have it, otherwise Soul Fire",
-		SHOW, "/cast [known:{1293817}] {1293817}; {6353}", by = { aff = false, demo = false, demopvp = false } },
+		SHOW, "/cast [known:{1293817}] {1293817}; {6353}", PET, by = { aff = false, demo = false, demopvp = false } },
 	{ name = "Talent", key = "SHIFT-R", asdf = "SHIFT-R", what = "Shadowburn, Soul Link or Wrack: the talent you have",
 		SHOW, "/cast [known:{17877}] {17877}; [known:{19028}] {19028}; {1316697}",
 		by = { destro = SHADOWBURN, aff = WRACK, demo = LINK, demopvp = LINK } },
@@ -107,7 +112,7 @@ local JOBS = {
 		SHOW, "/cast {1949}", by = { aff = false, demopvp = false, destro = HAVOC } },
 	-- An instant curse pulls whatever you target. It stays off Shift + a movement key, and stay keeps it off easy keys.
 	{ name = "Curse", key = "SHIFT-F", asdf = "SHIFT-G", stay = true, what = "Curse of Weakness",
-		SHOW, "/cast {702}", by = { destro = ELEMENTS, demopvp = EXHAUSTION } },
+		SHOW, "/cast {702}", PET, by = { destro = ELEMENTS, demopvp = EXHAUSTION } },
 	{ name = "Howl of Terror", key = "SHIFT-G", asdf = "SHIFT-W", what = "Howl of Terror",
 		SHOW, "/cast {5484}" },
 	-- Shift + a movement key holds only your armor, since a mistaken press does no harm.
@@ -130,6 +135,10 @@ Shy.Keys.Utility(JOBS, {
 	{ name = "Sense Demons", spells = { 5500 } },
 	{ name = "Inferno", spells = { 1122 } },
 })
+Shy.Keys.Pages(JOBS, { down = "Armor",
+	near = { "Wall", "Voidwalker", "Soulstone" },
+	also = { "Summon", "Succubus", "Demonic", "Imp" },
+	far = { "Banish", "Howl of Terror" } })
 K.JOBS = JOBS
 
 -- How to play by level and build. Each step names a job above, in the order you press them. single is one enemy,
@@ -256,7 +265,8 @@ function K.Run(typed)
 end
 
 function K.List()
-	return Shy.Keys.List(JOBS, OPTS, T) .. "\n\nEach stone key uses the stone you carry. It makes one when you have none."
+	return Shy.Keys.List(JOBS, OPTS, T) .. "\n\nYour attacks send your demon in when it has nothing to fight. Your wand always sends it to your target."
+		.. "\n\nEach stone key uses the stone you carry. It makes one when you have none."
 end
 
 function ns.SetupKeys()

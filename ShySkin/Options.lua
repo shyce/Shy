@@ -1,35 +1,40 @@
--- Settings: the game's own windows and bars. One choice for them all, as setup's Start page has it (T:LookChoice), then
--- a table (ns.LookTable): every piece a row, Our look and Redesigned its two switches, the same table on setup's page.
--- With a voice addon here, a row of its own under the quest window: built in, or kept on its own (Shy.Voice).
--- Then each piece's own settings while it is on.
--- Told as this file loads: it is the last, so every module has registered.
+-- The settings, and the "Windows and bars" page in setup.
+--
+-- The choice at the top sets all modules at once (T:LookChoice). Below it is a table with a row for each module and two
+-- checkboxes, "Our look" and "Redesigned" (ns.LookTable). Setup shows the same table. After that come each module's
+-- options.
+--
+-- The settings that the table's checkboxes change have rows too, but those are hidden (shown = Never).
+-- This has to be the last file in the TOC, because it goes through all registered modules as it loads.
 
 local ADDON, ns = ...
 local T = ns.T
 
 ns.RefreshOptions = Shy.Settings.Refresh
 
--- The table's groups, in order, by a module's `group` (none: on your screen). The windows with one made new come first.
+-- The table's sections. kinds: which module groups go in each. A module without a group is "screen".
 local GROUPS = {
 	{ title = "On your screen", kinds = { "screen" } },
 	{ title = "Windows", kinds = { "rebuilt", "window" } },
 }
 local CHOICES = { "The game's", "Our look", "Redesigned" }
 
--- What a redesign gives you, in a few words: under its name in the table.
+-- What you get with "Redesigned". Shown under the name in the table.
 local SAY = {
 	trainer = "What you can learn now, and Train all.", professions = "Each recipe, and how far it takes your skill.",
 	spells = "The Classic spellbook, and your build marked.", mail = "Take all, and a To field that knows names.",
 	merchant = "Repair and sell junk on top, upgrades marked.", questwindow = "Quests and gossip, with suggested rewards.",
 	flights = "Each flight's time, cost and route.", guild = "Its chat, who's online and a roster to search.",
-	minimap = "Square, with the zone on a strip.",
+	minimap = "The zone on top, in your theme's shape.",
 }
 
 local function Never() return false end
 local function Here(m) return m.id ~= "framed" and (m.shown == nil or m.shown() == true) end
 
--- A piece's kind in the table. new: a window we made new (Our look: the game's own in your theme's frame; Redesigned:
--- ours). square: the minimap (Redesigned: square). look: our look alone, nothing redesigned.
+-- What the two checkboxes do for a module:
+--   "new"      Our look: the game's window with the theme's frame. Redesigned: our window instead
+--   "square"   the minimap. Redesigned makes it square
+--   "look"     only Our look
 local function Kind(m)
 	if m.group == "rebuilt" then return "new" end
 	if m.id == "minimap" then return "square" end
@@ -39,15 +44,12 @@ local function Square()
 	return T.db.options.minimap == nil or T.db.options.minimap.square ~= false
 end
 
--- (A piece that dresses the game's own stands down in a look that keeps the game's art: its box says so.)
+-- Returns the `enabled` function for a module's checkbox.
 local function Free(m)
-	return function()
-		if ns.KeepsGameArt(m) then return false, "The game's own look keeps the game's art here." end
-		return true
-	end
+	return function() return T:CanDress(m.id) end
 end
 
--- The pieces in the table's order, each with the group it opens (`group`: its title, on the first of each).
+-- The table's rows: { m = module, group = the section's title, only on the first row of each }.
 local function Pieces()
 	local out = {}
 	for _, g in ipairs(GROUPS) do
@@ -64,18 +66,17 @@ local function Pieces()
 	return out
 end
 
--- The table. COL: a switch's column; HEAD: the heading row; GROUP: a group's caption; ROW: a piece with a redesign (its
--- name, and what it gives under it); SINGLE: one without; GAP: between rows; NAME, SAY: their letters.
+-- Sizes. col: a checkbox column. head, group: height of the headings. row, single: height of a row with and without the
+-- line under the name. name, say: font sizes. box: a checkbox.
 local TABLE = { col = 84, head = 24, group = 24, row = 40, single = 28, gap = 2, name = Shy.UI.TYPE.label, say = Shy.UI.TYPE.note, box = 18 }
 
 local function RowHeight(m) return Kind(m) == "look" and TABLE.single or TABLE.row end
 
--- The voice addon's row: only while one is here. Unticked by default, it is left alone.
+-- An extra row, if you have the voice addon that Shy.Voice works with. after: the module it goes below.
 local function Voiced() return Shy.Voice ~= nil and Shy.Voice.Here() end
-local VOICE = { after = "questwindow", say = "Built into our quest window. Unticked, it works on its own.",
-	help = "Its voice plays in our quest window, with keys there to stop, play and skip it. You move its captions in Edit Mode. Unticked, Shy leaves it alone." }
+local VOICE = { after = "questwindow", say = "Built into our quest window. Unticked, it runs separately.",
+	help = "Its voice plays in our quest window, with buttons to stop, play and skip it. You move its captions in Edit Mode." }
 
--- How tall the table stands now.
 function ns.LookTableHeight()
 	local tall = TABLE.head + (Voiced() and TABLE.row + TABLE.gap or 0)
 	for _, piece in ipairs(Pieces()) do
@@ -85,10 +86,9 @@ function ns.LookTableHeight()
 	return tall
 end
 
--- Every piece of the game's own a row, two switches each: Our look, your theme's frame on it; Redesigned, one we made
--- new in its place. A piece with nothing redesigned has a dash there. Each switch is its setting's (Settings.Change).
--- picked(id): told of each switch made here, for setup to keep your picks.
--- step(): given by a room that makes its rows over several frames; asked after each row, it may put the rest off.
+-- Builds the table.
+--   picked(id)   optional, called after you click a checkbox
+--   step()       optional, called after each row. The Settings window uses it to spread the work over several frames
 function ns.LookTable(parent, width, picked, step)
 	local UI = Shy.UI
 	local C = UI.colors
@@ -124,7 +124,7 @@ function ns.LookTable(parent, width, picked, step)
 			row.say:SetJustifyH("LEFT")
 			row.say:SetWordWrap(false)
 		end
-		-- (What its switches read, kept to tell whether the table changed: Changed.)
+		-- row.reads: everything the row's checkboxes depend on, for Changed().
 		local function Restyled() return m:Restyled() end
 		if kind == "new" then
 			local function Themed() return ns.Themed(m.id) end
@@ -140,7 +140,7 @@ function ns.LookTable(parent, width, picked, step)
 			row.reads = { Restyled, free }
 		end
 		if kind == "square" then
-			-- (Square is the restyled minimap's: it comes with our look.)
+			-- Square needs our look, so ticking it turns that on too.
 			local function Squared() return m:Restyled() and Square() end
 			row.reads[#row.reads + 1] = Squared
 			row.new = UI.Checkbox(row, "", Squared,
@@ -149,7 +149,7 @@ function ns.LookTable(parent, width, picked, step)
 					Set("options.minimap.square", v, m)
 				end, { box = TABLE.box })
 		elseif kind == "look" then
-			row.none = UI.Text(row, "\226\128\148", TABLE.name, false, C.dim)   -- (a dash: nothing redesigned)
+			row.none = UI.Text(row, "\226\128\148", TABLE.name, false, C.dim)   -- a dash
 			row.none:SetWidth(TABLE.col)
 			row.none:SetJustifyH("CENTER")
 		end
@@ -159,7 +159,7 @@ function ns.LookTable(parent, width, picked, step)
 		groups[g.title] = UI.Text(f, g.title, TABLE.say, true, C.dim)
 		groups[g.title]:SetJustifyH("LEFT")
 	end
-	-- The voice addon's row: its name, what a tick does, the tick in Redesigned's column (nothing for Our look).
+	-- Its checkbox is in the Redesigned column.
 	local voice
 	if Voiced() then
 		voice = CreateFrame("Frame", nil, f)
@@ -191,14 +191,13 @@ function ns.LookTable(parent, width, picked, step)
 		end
 	end
 
-	-- Laid out at `wide`: the names take what the two columns leave.
+	-- Changes the table's width.
 	function f:Fit(wide)
 		width = wide
 		self:Refresh()
 	end
 
-	-- Whether anything the layout reads changed since it was last laid out: its width, which pieces are here, every
-	-- switch's state. Kept in `said`, a value a place.
+	-- Changed() returns whether anything that Refresh uses is different from last time. `said` is the list of old values.
 	local said, at, moved = {}, 0, false
 	local function Put(v)
 		at = at + 1
@@ -237,7 +236,7 @@ function ns.LookTable(parent, width, picked, step)
 		for _, text in pairs(groups) do text:Hide() end
 		for _, row in pairs(rows) do row:Hide() end
 		local y = TABLE.head
-		local inset = (TABLE.col - TABLE.box) / 2   -- (each box in the middle of its column)
+		local inset = (TABLE.col - TABLE.box) / 2   -- centers a checkbox in its column
 		local voiced = false
 		local function Voice()
 			voiced = true
@@ -297,7 +296,7 @@ function ns.LookTable(parent, width, picked, step)
 			if voice and m.id == VOICE.after then Voice() end
 			if step then step() end
 		end
-		-- (No quest window in the table, its quest text immersive: the voice's row closes it.)
+		-- The quest window's row can be hidden. Then the voice addon goes last.
 		if voice and not voiced then Voice() end
 		self:SetSize(width, y)
 	end
@@ -308,39 +307,43 @@ function ns.LookTable(parent, width, picked, step)
 	return f
 end
 
--- One of a piece's own settings: under its name while the piece is on (and its own `shown` says so).
+-- Turns an entry of a module's `options` into a settings row. It's only shown while the module is on.
 local function Option(m, o)
 	return { key = "options." .. m.id .. "." .. o.key, piece = o.piece, label = o.label, desc = o.desc, words = m.title,
-		-- (A slider's range, a choice's picks, and a value read its own way.)
-		min = o.min, max = o.max, step = o.step, settle = o.settle, get = o.get, items = o.items,
+		min = o.min, max = o.max, step = o.step, settle = o.settle, get = o.get, items = o.items, enabled = o.enabled,
 		shown = function()
 			return m:IsOn() == true and (m.shown == nil or m.shown() == true) and (o.shown == nil or o.shown() == true)
 		end,
 		set = function(v) m:SetOption(o.key, v) end }
 end
 
+-- Search words for the table: the name of everything in it.
+local words = {}
+for _, piece in ipairs(Pieces()) do words[#words + 1] = piece.m.title:lower() end
+
 local list = {
 	apply = function() end,
 	reset = function()
+		if ns.ResetWindows then ns.ResetWindows() end   -- before the saved positions are gone
 		T:ResetDB()
 		T:Apply()
+		if ns.Move then ns.Move() end
 	end,
 	{ section = "Windows and bars" },
 	{ id = "look", label = "Windows and bars", default = 3, preset = { all = 3, default = 2, game = 1 }, words = "skin theme look restyle redesign blizzard default art",
 		items = { { value = 1, text = CHOICES[1] }, { value = 2, text = CHOICES[2] }, { value = 3, text = CHOICES[3] } },
 		get = function() return T:LookChoice() end, set = function(v) T:SetLookChoice(v) end, apply = function() end,
-		desc = "Our look puts your theme's frame on the game's own windows and bars. Redesigned swaps in the windows we made new." },
-	{ note = "Each piece on its own below. In a fight, a few wait until it ends." },
+		desc = "Our look puts your theme's frame on the game's windows and bars. Redesigned swaps in the windows we made new." },
+	{ note = "Pick each piece below. Some changes wait until you're out of combat." },
 	{ build = function(parent, width, step) return ns.LookTable(parent, width, nil, step) end,
-		height = function() return ns.LookTableHeight() end, words = "" },
-	-- (Out of sight, the switches the choice and the table set: the game's look as a whole, and the minimap as setup's
-	-- Start page sets it.)
+		height = function() return ns.LookTableHeight() end,
+		words = "pieces our look redesigned theme frame made new " .. table.concat(words, " ") },
 	{ key = "on", label = "Our look", shown = Never, preset = { all = true, default = true, game = false }, set = function(v) T:SetRestyled(v) end,
-		desc = "The game's own windows and bars wear your theme." },
+		desc = "The game's windows and bars match your theme." },
 	{ id = "minimapLook", label = "Square minimap", default = "game", preset = { all = "square", default = "square", game = "game" }, shown = Never,
 		items = { { value = "game", text = "As the game has it" }, { value = "square", text = "Restyled, square" } },
+		-- For setup's first page. `modules` is used while the restyle is on, `alone` while it's off.
 		get = function()
-			-- (The switch as the game stands: restyled, the restyle's own; else the one on its own.)
 			local on
 			if T:Restyled() then on = T.db.modules.minimap else on = T.db.alone.minimap end
 			return (on and Square()) and "square" or "game"
@@ -348,17 +351,14 @@ local list = {
 		set = function(v)
 			T.db.options.minimap = T.db.options.minimap or {}
 			T.db.options.minimap.square = true
-			if T:Restyled() then T.db.modules.minimap = v ~= "game" else T.db.alone.minimap = v ~= "game" end
+			T.db[T:Restyled() and "modules" or "alone"].minimap = v ~= "game"
 			local m = ns.Get("minimap")
-			if m then m:Refresh() end
+			if m then m:SetRestyled(v ~= "game") end
 		end,
-		apply = function() end, desc = "Restyled, your minimap is square, with the zone's name on a strip." },
+		apply = function() end, desc = "Your minimap is square, with the zone's name on top." },
 }
 
--- Each piece's switches, out of sight (the table shows them), and its own settings under its name while it is on.
-local words = {}
-for _, piece in ipairs(Pieces()) do words[#words + 1] = piece.m.title:lower() end
-list[4].words = "pieces our look redesigned theme frame made new " .. table.concat(words, " ")
+-- The hidden rows for the table's checkboxes.
 for _, m in ipairs(ns.modules) do
 	if m.id ~= "framed" then
 		list[#list + 1] = { key = "modules." .. m.id, label = m.title, desc = m.desc, words = m.words, shown = Never,
@@ -367,11 +367,11 @@ for _, m in ipairs(ns.modules) do
 		if Kind(m) == "new" then
 			list[#list + 1] = { id = "themed." .. m.id, label = m.title .. " frame", default = true, shown = Never,
 				words = m.words, get = function() return ns.Themed(m.id) end, set = function(v) ns.SetThemed(m.id, v) end,
-				desc = "The game's own window wears your theme's frame, and so does ours. Off, both keep the game's own look." }
+				desc = "This window gets your theme's frame, the game's or ours. Off, it keeps the game's look." }
 		end
 	end
 end
--- (In the table's order: the pieces on your screen, then the windows.)
+-- Each module's options, in the table's order.
 local ordered = {}
 for _, g in ipairs(GROUPS) do
 	for _, kind in ipairs(g.kinds) do
@@ -383,7 +383,7 @@ end
 for _, m in ipairs(ordered) do
 	local own = {}
 	for _, o in ipairs(m.options or {}) do
-		-- (The minimap's square is its Redesigned in the table; a hidden row still holds it.)
+		-- The table already has a checkbox for this one.
 		if m.id == "minimap" and o.key == "square" then
 			local row = Option(m, o)
 			row.preset = { all = true, default = true }
@@ -393,7 +393,7 @@ for _, m in ipairs(ordered) do
 			own[#own + 1] = Option(m, o)
 		end
 	end
-	-- (A piece that wears a "when it shows" rule, `shows`: those rows under its name too.)
+	-- `shows`: the module also has the rows for when it's visible (Shy.Settings.Shows).
 	local ruled = m.shows ~= nil and Shy.Settings.Shows ~= nil
 	if #own > 0 or ruled then
 		list[#list + 1] = { section = m.title, shown = function() return m:IsOn() == true end }
@@ -404,28 +404,27 @@ for _, m in ipairs(ordered) do
 		end
 	end
 end
--- (The old frame on the game's windows: each window's Our look now. Its switch stays a setting, out of sight.)
+-- The old switch for the theme's frame on all windows. Hidden, since there is now one switch per window.
 local framed = ns.Get("framed")
 if framed then
 	list[#list + 1] = { key = "modules.framed", label = framed.title, desc = framed.desc, words = framed.words, shown = Never,
-		set = function(v) framed:SetOn(v) end }
+		get = function() return framed:IsOn() end, set = function(v) framed:SetOn(v) end }
 end
--- (The game's windows dragged and sized: Move.lua. Wherever the game wears our look, its own look too.)
+-- Move.lua's settings.
 local function Moving() return T.db.on == true end
 list[#list + 1] = { section = "Game windows", shown = Moving }
 list[#list + 1] = { key = "moveWindows", label = "Move and resize windows", desc = "Drag a game window by its title bar. It opens there next time.",
 	words = "drag position map character spellbook talent quest log vendor trainer frame window", shown = Moving }
 list[#list + 1] = { key = "moveCorners", label = "Resize by the edges", desc = "Drag a corner or an edge of a window to make it bigger or smaller.",
 	words = "scale size resize corner edge grip", shown = function() return Moving() and T.db.moveWindows ~= false end }
-list[#list + 1] = { label = "Moved windows", button = "Reset", run = function() ns.ResetWindows() end,
-	desc = "Every window you moved goes back to where the game opens it, at its own size.",
+list[#list + 1] = { id = "resetWindows", label = "Moved windows", button = "Reset", run = function() ns.ResetWindows() end,
+	desc = "Every window you moved goes back to where the game opens it, at the default size.",
 	shown = function() return Moving() and #ns.MovedWindows() > 0 end }
 list[#list + 1] = { note = "To move or size a bar or frame, or hide your main bar's gryphons, use Edit Mode." }
 list[#list + 1] = Shy.Settings.Layout("Move the messages, the armor stand and the breath bars.")
 T:Settings(list)
 
--- Setup: a page of the theme's walk, the table as Settings has it. Start's Windows and bars sets every piece at once;
--- here each is yours. It goes on as it changes, so you see it; closed without Finish, what stood comes back.
+-- Setup's "Windows and bars" page. Changes show right away, and go back if you close setup without finishing.
 local S = Shy.Setup
 if S and S.Step then
 	local function Wear(on) Shy.Settings.Change("Skin", "on", on and true or false) end
@@ -435,8 +434,9 @@ if S and S.Step then
 		if Voiced() then kept.voice = Shy.Voice.Joined() == true end
 		return kept
 	end
+	-- Restores a Snapshot. moving: because of a switch to another profile. The voice setting is for the whole account, so
+	-- it stays as it is then.
 	local function PutOn(kept, moving)
-		-- (The voice addon built in or not is the account's: a profile switched keeps it as picked.)
 		if kept.voice ~= nil and not moving and Voiced() then Shy.Voice.SetJoined(kept.voice) end
 		T.db.modules, T.db.alone = Shy.CopyTable(kept.modules), Shy.CopyTable(kept.alone)
 		if kept.themed then T.db.themed = Shy.CopyTable(kept.themed) end
@@ -450,48 +450,27 @@ if S and S.Step then
 		Shy.Settings.Refresh()
 	end
 	S.Step({
-		-- (A page of the theme's walk: Next comes here after the theme, with or without Advanced.)
-		id = "skin", order = 15.5, title = "Windows and bars", walk = "theme", glyph = "window",
-		ask = "Which pieces wear our look?",
+		-- walk: comes right after the theme page.
+		id = "skin", order = 15.5, title = "Windows and bars", walk = "theme",
+		ask = "Which ones get our look?",
 		lead = "Our look puts your theme's frame on a piece. Redesigned swaps in one we made new.",
 		brief = function() return CHOICES[T:LookChoice()] end,
-		-- (picked: the pieces you changed here.)
+		-- picked: ids of the modules you changed on this page.
 		Plan = function(plan) plan.skin = { on = T:Restyled(), look = Shy.Theme.Look(), picked = {} } end,
 		Build = function(parent, width, plan)
 			return ns.LookTable(parent, width, function(id) plan.skin.picked[id] = true end)
-		end,
-		Lines = function()
-			local look, new = 0, 0
-			for _, piece in ipairs(Pieces()) do
-				local m = piece.m
-				local kind = Kind(m)
-				if kind == "new" then
-					if m:Restyled() then new = new + 1 elseif ns.Themed(m.id) then look = look + 1 end
-				elseif m:Restyled() then
-					if kind == "square" and Square() then new = new + 1 else look = look + 1 end
-				end
-			end
-			local lines = { { text = "Windows and bars: " .. CHOICES[T:LookChoice()]:lower() },
-				{ text = ("%d in our look, %d redesigned"):format(look, new), sub = "the rest as the game has them" } }
-			if Voiced() then
-				lines[#lines + 1] = { text = Shy.Voice.Name() .. ": " .. (Shy.Voice.Joined() and "built into our quest window" or "on its own") }
-			end
-			return lines
 		end,
 		Run = function(plan)
 			local answers = { on = T:Restyled() }
 			plan.skin.on = answers.on
 			local act = S.Act(plan)
-			-- (A new profile takes the table whole, as it stands. One you join keeps its own pieces.)
+			-- A new profile gets everything on this page. In an existing one the modules don't change, only `on`.
 			if act == "stay" then Wear(answers.on) else S.Wait("skin", act == "fresh" and Snapshot() or answers) end
 			return false
 		end,
-		-- (moving: the voice addon is the account's, set already.)
 		Later = function(answers)
 			if answers.modules then PutOn(answers, true) else Wear(answers.on) end
 		end,
-		-- (The look, every piece's switch, each window's frame and the minimap's square as they stood: put back whole
-		-- without Finish.)
 		Worn = Snapshot,
 		PutBack = function(kept, moving)
 			if type(kept) ~= "table" then return Wear(kept) end

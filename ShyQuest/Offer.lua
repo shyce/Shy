@@ -1,26 +1,11 @@
--- The quests you could take at a giver, so you can weigh the trip before making it. A pin's hover
--- names them, one per line, with what each pays. Clicking the pin keeps the hover and it says the
--- rest (CardHover.lua, with these blocks), with what to do about it at its foot:
---   the head     who gives them and how far. Then how many quests, their XP together (and how much
---                of your level that is) and whether anything in them is an upgrade.
---   each quest   its name in its difficulty color, and its level
---                what it asks for, in its own sentence (Data/Offers.lua, the server's word), else
---                  each thing the data has it ask for
---                what it pays: XP as you would be paid it now, money, what it costs
---                the items it gives and the ones to choose from, each with what it is and what
---                  ShyGear makes of it for you (the mouse on one shows the game's own tooltip, a
---                  held key links it)
---                a spell it teaches
---                who takes it back, where that isn't its giver
---                the quest it leads to
---                in gold, why the route leaves it or what your guide does with it
+-- The details of quests you haven't taken yet: what they ask for, what they pay and where they lead. You see them
+-- when you click a quest giver's pin, so you can decide if the trip is worth it. CardHover.lua draws the hover.
 --
---   ns.Offer.Quests(stop) -> { { id, action, who } }   the quests picked up at a stop, in its order (who: their
---                                                 giver, on a pin of several); empty for none
---   ns.Offer.Content(stop) -> content or nil      what is said of them (the tests read it)
---   ns.Offer.Tally(content) -> words              the line under the head's name
---   ns.Offer.Blocks(content) -> { block, ... }    the quests as Shy.Hover card blocks
---   ns.Offer.ItemRow({ item, count }) -> row      an item a quest gives, as a hover row (icon, name, what it is to you)
+--   ns.Offer.Quests(stop)              { { id, action, who }, ... }. `who` is the giver, on a pin of several
+--   ns.Offer.Content(stop)             the details, or nil if there are no quests
+--   ns.Offer.Tally(content)            the line under the title: quests, total XP, upgrades
+--   ns.Offer.Blocks(content)           the quests as Shy.Hover blocks
+--   ns.Offer.ItemRow({ item, count })  a reward as a Shy.Hover row
 
 local ADDON, ns = ...
 local T = ns.T
@@ -32,15 +17,15 @@ local Offer = {}
 ns.Offer = Offer
 
 local P = {
-	late = 0.15,                   -- seconds from an item coming in to the hover being filled again
-	most = 8,                      -- quests said at one giver; the rest are counted
-	short = 2,                     -- more quests than this: each is said short (Offer.Blocks)
-	shortMost = 5,                 -- ... and no more of them than this
+	late = 0.15,                   -- seconds to wait before refilling the hover, so items arriving together count once
+	most = 8,                      -- the most quests to work out. The rest are only counted.
+	short = 2,                     -- with more quests than this, each is shortened
+	shortMost = 5,                 -- the most quests listed when shortened
 }
 local VERDICT = { later = "Later", same = "About the same", worse = "Worse than yours", cant = "Can't use" }
 local DOT = "  \194\183  "
 
-local asked = {}             -- items the kept hover waits to hear of
+local asked = {}             -- items whose names we're waiting for
 local waiting = false
 
 local function Gear()
@@ -48,10 +33,9 @@ local function Gear()
 	return gear and gear.Judge and gear or nil
 end
 
--- What is said of them ------------------------------------------------------------------------------
+-- Content -------------------------------------------------------------------------------------------
 
--- The quests picked up at a stop, each once, in the stop's order: a giver's pick-ups, those of every giver
--- of a pin that stands for several (each with who gives it), or a guide step's open accept lines.
+-- `stop.members` is set when one pin covers several quest givers.
 function Offer.Quests(stop)
 	local out, seen = {}, {}
 	if not stop then return out end
@@ -77,7 +61,7 @@ function Offer.Quests(stop)
 	return out
 end
 
--- What a quest asks for where it has no sentence: each thing the data has it kill, collect or use.
+-- Used when we don't have the quest's text.
 local function Asks(quest)
 	local lines = {}
 	for _, token in ipairs(quest.goals or {}) do
@@ -99,8 +83,7 @@ local function Asks(quest)
 	return lines
 end
 
--- Who takes a quest back, where that is someone other than who gives it here: "Deputy Rainer, Elwynn
--- Forest" (the zone only where it is another).
+-- Returns who you hand the quest in to, and their zone if it's another one. Returns nil if it's the quest giver.
 local function Back(quest, stop)
 	local ender = R.Usable(quest.ends)
 	if not ender then return nil end
@@ -114,21 +97,20 @@ local function Back(quest, stop)
 	return thing.name, zone or nil
 end
 
--- What the route or the guide makes of a quest, where that is worth saying: in gold.
+-- Returns why your route or guide leaves the quest out, or nil.
 local function Standing(quest, action)
 	if action and action.failed then return "Failed: abandon it and accept it again" end
 	if R.offGuide then
-		-- (A quest for the player's class always counts as the guide's: G.Uses.)
+		-- G.Uses is always true for class quests, so check for those first.
 		if quest.classes then return "For your class: worth taking" end
 		return G.Uses(quest.id) and "Your guide picks this up later" or "Not in your guide"
 	end
-	-- (Too high a level says so by itself; the rest is the trip, which is what is being weighed.)
 	local worth, why, what = R.WorthOffer(quest)
 	if not worth and why then return what == "level" and why or ("Off your route: " .. why:sub(1, 1):lower() .. why:sub(2)) end
 end
 
--- How a quest that starts from an item is come by, for the line under its name.
-local function From(stop, action)   -- stop: the giver's own (a pin of several: that member)
+-- For a quest that starts from an item. Only stop.who is used.
+local function From(stop, action)
 	if not (action and action.item) then return nil end
 	local name = C_Item.GetItemNameByID(action.item) or (D.Item(action.item) or {}).name or "an item"
 	if action.held then return ("Starts from %s in your bags"):format(name) end
@@ -138,22 +120,15 @@ local function From(stop, action)   -- stop: the giver's own (a pin of several: 
 	return ("Starts from %s%s%s"):format(name, who and (", " .. how:lower() .. " " .. who) or "", chance and (" (" .. chance .. ")") or "")
 end
 
--- The stop's place in words, for the line under its name: its part of the zone, else the zone.
-local function Where(stop)
-	local _, _, where = R.Describe(stop)
-	return where or (stop.map and W.MapName(stop.map)) or nil
-end
-
--- content = { title, kind ("pickup" | "guide" ...: the head's mark), tone, where, far,
---             quests = { { id, name, level, color = { r, g, b }, tags, giver (on a pin of several givers), from,
---                          says | asks = { line }, xp, share,
---                          money, cost, items, choices ({ item, count } each), spell, back, zone, opens, note } },
---             more (quests past P.most), xp (all of them together) }
+-- What the less obvious fields of a quest hold:
+--   says          the quest's text. Without it, `asks` lists what to kill, collect or use
+--   share         percent of its XP you'd get at your level, nil when it's all of it
+--   money, cost   copper you get, or have to pay
+--   giver         only set when the pin covers several givers
 function Offer.Content(stop)
 	local quests = Offer.Quests(stop)
 	if #quests == 0 then return nil end
 	local title = R.Describe(stop)
-	-- A pin that stands for several givers says how many; each quest then says whose it is.
 	local givers, named = 0, {}
 	for _, one in ipairs(quests) do
 		if one.who and not named[one.who] then
@@ -162,8 +137,7 @@ function Offer.Content(stop)
 		end
 	end
 	if givers > 1 then title = ("%d quest givers"):format(givers) end
-	local content = { title = title or stop.who or "Quests", kind = ns.StopMark(stop), tone = ns.StopTone(stop),
-		where = Where(stop), far = stop.yards and W.Far(stop) or nil, quests = {}, xp = 0, more = 0 }
+	local content = { title = title or stop.who or "Quests", quests = {}, xp = 0, more = 0 }
 	for _, one in ipairs(quests) do
 		local quest, offer = D.Quest(one.id), D.Offer(one.id) or {}
 		local level = quest.level > 0 and quest.level or L.Level()
@@ -199,7 +173,7 @@ function Offer.Content(stop)
 	return content
 end
 
--- ShyGear's verdict on an item, or nil (none of it loaded yet, or nothing to say).
+-- ShyGear's verdict on an item. Nil without ShyGear, or until the game has loaded the item.
 local function Verdict(item)
 	local gear = Gear()
 	if not gear then return nil end
@@ -208,8 +182,6 @@ local function Verdict(item)
 	return gear:Judge(link) or nil
 end
 
--- The line under the head's name: how many quests, what they pay together, and whether any of it is an
--- upgrade for you.
 function Offer.Tally(content)
 	local parts, count = {}, #content.quests + content.more
 	parts[1] = count == 1 and "1 quest" or (count .. " quests")
@@ -220,7 +192,7 @@ function Offer.Tally(content)
 	end
 	local upgrades = 0
 	for _, quest in ipairs(content.quests) do
-		-- (One of a choice is taken: a quest counts once however many of its choices are upgrades.)
+		-- You can only pick one, so several upgrades to choose from count as one.
 		local chosen = false
 		for _, each in ipairs(quest.choices) do
 			local v = Verdict(each.item)
@@ -236,9 +208,9 @@ function Offer.Tally(content)
 	return table.concat(parts, DOT)
 end
 
--- The kept hover's blocks ----------------------------------------------------------------------------------
+-- Blocks --------------------------------------------------------------------------------------------
 
--- What an item is, in a line: where it is worn and its kind ("Chest  ·  Mail"), or its kind alone.
+-- Returns the item's slot and type, like "Chest  ·  Mail". `where` names a global string, like INVTYPE_CHEST.
 local function What(kind, subKind, where)
 	local slot = where and where ~= "" and _G[where] or nil
 	if slot == "" then slot = nil end
@@ -247,9 +219,8 @@ local function What(kind, subKind, where)
 	return slot or what or kind or ""
 end
 
--- An item a quest gives, as a hover row: its icon, its name in its quality's color and how many, and on the right
--- what it is to you (ShyGear's word: what an upgrade gains, a quiet word for the rest), else what it is. The mouse
--- on it shows the game's own tooltip (Shy.Hover's row.item). One the game hasn't told of yet is asked for.
+-- GetItemInfo returns nil until the game has loaded the item. We ask for it, and Late refills the hover when it
+-- arrives.
 local function ItemRow(each)
 	local item = each.item
 	local name, link, quality, _, _, kind, subKind, _, where, icon = C_Item.GetItemInfo(item)
@@ -275,15 +246,10 @@ local function ItemRow(each)
 	return row
 end
 
-Offer.ItemRow = ItemRow   -- (the Quests window's quest page has the same rows: LogRows.lua)
+Offer.ItemRow = ItemRow
 
--- The quests of Offer.Content as Shy.Hover card blocks, for a pin's kept hover (CardHover.lua): for each quest
--- its name (in its difficulty's color, its level after it, what it pays at the right), whose it is on a pin of
--- several givers, where it starts from, what it asks for in its own sentence, the money it gives or costs, the
--- items (to choose from, or given) and a spell it teaches, then who takes it back, the quest it leads to and what
--- the route or the guide makes of it. Every block after the first stands under a hairline. More quests than
--- P.short are each said short, so the hover stays a hover: only the items that are an upgrade for you, the rest
--- counted on a line, nothing of where it goes after, and no more than P.shortMost quests, the rest counted.
+-- With more than P.short quests, each is shortened to keep the hover a sensible size. Only items that are upgrades
+-- for you are listed, and where the quest leads is left out.
 function Offer.Blocks(content)
 	local blocks = {}
 	local giver
@@ -293,7 +259,7 @@ function Offer.Blocks(content)
 		if short and index > P.shortMost then
 			more = more + 1
 		else
-			-- (Several givers: a heading at each one's first quest; else a bare hairline between two.)
+			-- An empty title draws a line between quests. Nil draws nothing.
 			local title = (quest.giver and quest.giver ~= giver and quest.giver) or (index > 1 and "") or nil
 			giver = quest.giver
 			local level = quest.level > 0 and UI.Wrap(C.dim, "  " .. quest.level) or ""
@@ -312,7 +278,7 @@ function Offer.Blocks(content)
 			if #pays > 0 then rows[#rows + 1] = { text = table.concat(pays, DOT) } end
 			if quest.cost then rows[#rows + 1] = { text = "Costs " .. UI.Money(quest.cost, false, 11), color = C.alert } end
 			blocks[#blocks + 1] = { title = title, rows = rows }
-			-- (Said short: only what is an upgrade for you, under its heading; the rest a quiet line under the quest.)
+			-- ItemRow colors upgrades green (C.good), so that's how we find them.
 			local function Things(heading, list, choose)
 				if #list == 0 then return end
 				local things, rest = {}, 0
@@ -334,10 +300,9 @@ function Offer.Blocks(content)
 				blocks[#blocks + 1] = { title = "Teaches", rows = { { icon = C_Spell.GetSpellTexture(quest.spell),
 					text = C_Spell.GetSpellName(quest.spell) or "A spell", spell = quest.spell, right = "You learn it", rightColor = C.dim } } }
 			end
-			-- Where it goes from here, and what your route or guide makes of it.
 			local onward = {}
 			if quest.back and not short then
-				onward[#onward + 1] = { quiet = true, text = "Hand in to " .. UI.Wrap(C.text, quest.back) .. (quest.zone and (", " .. quest.zone) or "") }
+				onward[#onward + 1] = { quiet = true, text = "Turn in to " .. UI.Wrap(C.text, quest.back) .. (quest.zone and (", " .. quest.zone) or "") }
 			end
 			if quest.opens and not short then onward[#onward + 1] = { quiet = true, text = "Leads to " .. UI.Wrap(C.text, quest.opens) } end
 			if quest.note then onward[#onward + 1] = { glyph = "note", tint = C.alert, color = C.alert, text = quest.note } end
@@ -350,8 +315,7 @@ function Offer.Blocks(content)
 	return blocks
 end
 
--- The game told of an item a kept hover was waiting for, or ShyGear's verdicts changed (gear put on, a build
--- picked): it is filled again, once a moment.
+-- Refills the open hover after an item loads or ShyGear changes its mind.
 local function Late()
 	if waiting then return end
 	waiting = true

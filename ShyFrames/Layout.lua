@@ -284,36 +284,63 @@ end
 -- centered on the bars. Its room is rounded up to whole pixels, less `slack` of a pixel for float error.
 L.MOOD_OUT = { ring = 18, gap = 1, line = 0.41, slack = 0.01 }
 L.MOOD_IN = 16    -- the mood leading its name instead (a little over the name's 15)
--- Your hawks and your totems: small rounds in the game's own totem ring. `ring` is a round's width, `pitch` the way from
--- one middle to the next, `lap` how far it stands over the edge it hangs from. `row` is the size and pitch of rounds
--- side by side in your pet's place, the game's own.
--- The rest is measured on the art at its own size. Its metal is `span` of its `art` texels from the top left. `icon` is
--- the picture. With life known, from the outside in: the metal `rim`, a dark `line`, the life `band`, a dark `line`,
--- then the picture.
+-- Hawks and totems (Totems.lua), each a round icon in the game's totem ring. `ring` is the ring's width, `pitch` the
+-- distance between two centers, `lap` how far a ring overlaps the frame it's placed against. `row` has the ring and
+-- pitch for icons side by side in the pet's place, the same as the game's.
+-- The rest are in texels of the art, which is `art` wide. The ring takes up the first `span` of those from the top left.
+-- `icon` is the icon's width. With health shown, from the outside in: metal `rim`, dark `line`, health `band`, dark
+-- `line`, then the icon.
 L.TOTEMS = { ring = 24, pitch = 22.5, lap = 1.5, row = { ring = 27, pitch = 31 },
 	atlas = "UI-HUD-UnitFrame-TotemFrame", art = 30, span = 27, icon = 22, rim = 3, band = 2, line = 0.45 }
 L.GAME_NAME = 10   -- the game's name size on both (GameFontNormalSmall)
--- Every frame of yours is shaped as the game's in every look and layout, so a change of look moves nothing. Its box
--- is where the game's art draws its border. Each look draws its frame inside it.
--- L.GAME_ART holds the game's measures by frame, in game units. They come from the client's frame files, with the
--- Blizzard_UnitFrame Camelot files loaded over the Mainline ones. Those move the bars, the masks and the names.
--- `frame` is the whole frame, its art laid on its middle. `box` is { left, top, width, height } of the art's solid
--- border, without the faint shadow past it.
--- A bar is { left, width, y = top, h = height }. Its `mask` is { atlas, x, y from the bar's top left, w or h where the
--- game sizes it }. `show` is { left, top, right, bottom } in from the bar's edges, where its art leaves it visible.
--- Bar text keeps inside it.
--- `name` is its box (x, w, y, h) and vertical align `v`. `plaque` is the band the art draws for the name. The name
--- sits on its middle, or at the box's side with `justify`. `portrait` is { left, top, across, mask, inset }. `inset`
--- is the mask's corners in from the picture's. Your pet's masks are the party's, as in the game.
--- A unit frame style may add: `plain` (the art keeps its own colors), `levelText` (the level as words: its `point`
--- at x, y and its `size`), `corner` ({ atlas, left, top }: art over the portrait's foot).
--- Also what stands on the art in a place of its own, each from the frame's top left: `role` ({ left, top, size }:
--- the role icon, in its own colors), `marks` ([id] = { left, top, width, height }; the leader's has its `atlas`
--- and the `guide`'s), `pvp` (the faction badges by atlas as `ffa`, `Horde` and `Alliance`, their `scale`, and their
--- `point` at x, y), `gone` ({ file, left, top, size }: the sign over someone offline), `pet` (a party member's pet:
--- { left, top, width, height } of its frame, and in that frame `art` and `flash` ({ atlas, left, top, scale }),
--- `portrait` ({ left, top, size, mask }) and `health` ({ left, top, width, height, fill = atlas }); `reach`: how far
--- down its frame its art's housing goes).
+-- The names. A unit frame style can change these. `flags` is the outline, "" for a shadow only. `object` is the game's
+-- font object to take the font from, and `ink` the color, instead of the look's (L.Letters).
+L.NAMES = { flags = "OUTLINE" }
+-- The font and color for names, { file, title }, or nil for ours.
+local styled = {}
+function L.Letters()
+	local object = L.NAMES.object and _G[L.NAMES.object]
+	if not object then return Shy.UI.LookLetters() end
+	styled.file, styled.title = object:GetFont(), L.NAMES.ink
+	return styled
+end
+-- The numbers on the bars. A unit frame style can change these. `align` is the alignment while T.db.barAlign is "look".
+-- `room` is the most height the text and its outline may take, as a share of the bar's height. Above 1 it can go past
+-- the bar's top and bottom. `file` is the font (nil: ours).
+L.NUMBERS = { align = "outer", room = 1 }
+-- Your frames have the shape of the game's in every look and layout, so changing the look moves nothing. A frame's box
+-- is where the game's art has its border, and each look draws its frame inside that box.
+-- L.GAME_ART has the measures of the game's frames, in game units. They come from the client's frame files, where
+-- Blizzard_UnitFrame's Camelot files change the Mainline ones: the bars, the masks and the names are moved.
+-- Offsets are from the frame's top left, and y goes down.
+--   frame           the size of the whole frame. The art is centered in it
+--   box             { left, top, width, height } of the art's solid border, without the faint shadow around it
+--   health, power   { left, width, y = top, h = height }
+--                   mask   { atlas, x, y } from the bar's top left, with w or h if the game sets them. loose: it isn't
+--                          snapped to pixels, as in the game's files
+--                   show   { left, top, right, bottom }: the insets of the part you can see. Bar text stays inside it
+--   name            its box, x, w, y, h, and vertical alignment v
+--   plaque          the band the art has for the name, which is centered on it, or at the box's side with `justify`
+--   portrait        { left, top, size, mask, inset }. inset: the mask's corners, in from the picture's
+-- Your pet's masks are the party's, as in the game.
+-- A unit frame style can add:
+--   levelText       the level as text: point, x, y, size
+--   circle          the level circle (`level`) at its atlas size. x, y: its middle. size: the text size. drop: how far
+--                   the number is under the middle. own, calm: its color for you and for what you can't attack. skull: the atlas shown for a hidden level
+--   ranks           [rank] = the dragon around the portrait: atlas, and right, top: how far its top right corner is
+--                   past the frame's. `frame` names other art for the frame (as in L.GAME_FRAME). Ranks: UI.UnitRank
+--   corner          { atlas, left, top }: art over the portrait's bottom
+--   ground          { left, top, width, height, alpha }: black behind the name and the bars. alpha nil: half
+--   role            { left, top, size }: the role icon, not tinted
+--   marks           [id] = { left, top, width, height }. The leader's also has `atlas` and `guide`, the guide's atlas.
+--                   beside: { left, top } while ShyBuffs is on, for a mark its icon row would cover
+--   pvp             the faction badges: atlases as ffa, Horde and Alliance, and scale, point, x, y
+--   gone            { file, left, top, size }: the icon over someone offline
+--   pet             { left, top, width, height } of a party member's pet frame. In that frame:
+--                   art, flash   { atlas, left, top, scale }
+--                   portrait     { left, top, size, mask }
+--                   health       { left, top, width, height, fill = atlas }
+--                   reach        how far down the frame its art goes
 -- L.GAME_FRAMES maps a kind to its measures. `atlas` names the art when two kinds share it.
 L.GAME_FRAMES = { player = "Player", target = "Target", pet = "TargetofTarget", focus = "Target", targettarget = "ToT" }
 function L.Atlas(name)
@@ -328,7 +355,7 @@ local SIZES = 200   -- cache cap. It wipes when full
 function L.AtlasSize(atlas)
 	local size = sizes[atlas]
 	if size == nil then
-		local own = Shy.Theme.StyleArt("frames", atlas)   -- the unit frame style's own art for it
+		local own = Shy.Theme.StyleArt("frames", atlas)   -- the unit frame style's art for it
 		local info = not own and C_Texture.GetAtlasInfo(atlas)
 		size = own and { own[6], own[7], own[1] } or info and { info.width, info.height, info.file or info.filename } or false
 		if sized >= SIZES then
@@ -346,8 +373,8 @@ if Shy.Memory then
 		sized = 0
 	end, function() return sized end)
 end
--- Puts an atlas on a texture or a mask. The unit frame style's own art for it goes on by file and rect, turned left
--- for right with `flip`. `wrap` is a mask's wrap mode. The game's atlas keeps a turn set before it (Plate's P.Turn).
+-- Puts an atlas on a texture or a mask. The unit frame style's art for it is set by file and rect, mirrored left
+-- to right with `flip`. `wrap` is a mask's wrap mode. The game's atlas keeps a turn set before it (Plate's P.Turn).
 -- A mask takes a style's file only once the file is loaded (Shy.Load.Mask). Until then it cuts nothing in its rect.
 function L.SetAtlas(t, atlas, flip, wrap)
 	local own = Shy.Theme.StyleArt("frames", atlas)
@@ -366,7 +393,7 @@ function L.SetAtlas(t, atlas, flip, wrap)
 	t:SetTexture(own[1])
 	t:SetTexCoord(left, right, own[4], own[5])
 end
--- Whether the unit frame style worn has its own art for an atlas.
+-- Whether the current unit frame style replaces the art of an atlas.
 function L.OwnArt(atlas)
 	return Shy.Theme.StyleArt("frames", atlas) ~= nil
 end
@@ -381,9 +408,10 @@ L.GAME_ART = {
 		health = { 87, 124, y = 43, h = 20, show = { 2, 3.5, 2, 4 },
 			mask = { "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Health-Mask", -2, 6, h = 32 } },
 		power = { 87, 124, y = 61, h = 10, show = { 2, 2, 2, 0.5 },
-			mask = { "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana-Mask", -2, 2, w = 128 } },
+			mask = { "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana-Mask", -2, 2, w = 128, loose = true } },
 		name = { x = 91, w = 116, y = 31, h = 12, v = "MIDDLE" }, plaque = { x = 89, w = 120, y = 29.5, h = 14 },
-		portrait = { 24, 19, 60, "UI-HUD-UnitFrame-Player-Portrait-Mask" },
+		-- The game's mask for it has a square corner, which our black back would show in.
+		portrait = { 24, 19, 60, "CircleMask" },
 		-- Glows (Glow.lua). The flash centers on the frame. The portrait and name glow (`status`) sits at (17, -14).
 		flash = { "UI-HUD-UnitFrame-Player-PortraitOn-InCombat", center = { 0, 0 } },
 		status = { "UI-HUD-UnitFrame-Player-PortraitOn-Status", 17, 14 } },
@@ -395,7 +423,7 @@ L.GAME_ART = {
 		health = { 21, 126, y = 41, h = 20, show = { 3, 4, 3, 3 },
 			mask = { "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Health-Mask", -1, 6 } },
 		power = { 17, 134, y = 60, h = 10, show = { 7, 1, 7, 1 },
-			mask = { "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Mana-Mask", -61, 3 } },
+			mask = { "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Mana-Mask", -61, 3, loose = true } },
 		name = { x = 24, w = 117, y = 30, h = 12, v = "MIDDLE" }, plaque = { x = 24, w = 120, y = 28, h = 14 },
 		portrait = { 148, 19, 58, "CircleMask", inset = { 0, 1, 1, 0 } },
 		flash = { "UI-HUD-UnitFrame-Target-PortraitOn-InCombat", center = { -1, 1 } } },
@@ -424,7 +452,7 @@ L.GAME_ART = {
 		health = { 45, 70, y = 17.5, h = 11, show = { 1, 1.5, 1, 1 },
 			mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Health-Mask", -28, 3, window = { 26, 97, 4, 13 } } },
 		power = { 42, 78, y = 29.5, h = 7, show = { 4, 1.5, 6, 0.5 },
-			mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Mana-Mask", -27, 4, window = { 29, 99, 4, 11 } } },
+			mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Mana-Mask", -27, 4, loose = true, window = { 29, 99, 4, 11 } } },
 		name = { x = 44, w = 68, y = 6, h = 10, v = "MIDDLE" }, plaque = { x = 46, w = 68, y = 7, h = 9 },
 		portrait = { 5, 5, 37, "CircleMask" } },
 }
@@ -438,6 +466,17 @@ L.GAME_BAND = { atlas = "UI-HUD-UnitFrame-Target-PortraitOn-Type", right = 82, t
 -- frame's portrait end and `top` down. UnitFrameUtil.UpdateUnitPvPIndicator picks the badge and whether it shows.
 -- That works for secret units too.
 L.GAME_PVP = { scale = 0.8, top = 65, side = { left = 22, right = 24 } }
+-- Where a mark goes on a frame in the game's art when the art sets no place for it (`marks` in L.GAME_ART).
+-- Shares of the portrait's size: the mark's middle from the portrait's middle, across (minus is away from the bars) and
+-- down, then the mark's size. The raid mark is on the portrait's top edge, as on the game's target frame.
+-- `voice` goes past the bars' end, level with the name. Its size and its gap to the frame are in game units.
+L.GAME_MARKS = {
+	raidTarget = { 0, -0.5, 26 / 64 },
+	leader = { -0.35, -0.35, 0.25 },
+	masterLooter = { 0.36, -0.36, 0.25 },
+	readyCheck = { 0, 0, 40 / 64 },
+	voice = { size = 16, gap = 2 },
+}
 L.HOUSE_LIP = 3    -- housing past the band's top and the last bar's foot, in game units
 -- Each layout's art. GAME_CUT is its box's width over height. L.MainHeight sets the heights.
 L.GAME_SHAPES = { main = "Player", target = "Target", small = "TargetofTarget" }
@@ -481,9 +520,9 @@ function L.MoodReach()
 	return out.gap * L.Of("pet").height / L.GAME_ROWS.small.art + out.ring + out.line
 end
 
--- The game's art a kind wears (L.GAME_ART). It's mirrored when the portrait sits at the other end from ours, as for
--- your target's target. Mirrored art measures from the other side and sets `flip`, so textures and masks draw turned.
--- Returns nil for a kind with no game art.
+-- Returns the game art's measures (L.GAME_ART) for a kind of frame, or nil if it has none. If the art has its portrait
+-- at the other end than our frame, as for your target's target, the result is mirrored: measured from the other side,
+-- with `flip` set so textures and masks are drawn mirrored too.
 local turned = {}
 function L.GameArt(unitKind)
 	local name = L.GAME_FRAMES[unitKind]
@@ -498,11 +537,12 @@ function L.GameArt(unitKind)
 		return b and { W - b[1] - b[2], b[2], y = b.y, h = b.h, mask = b.mask, show = s and { s[3], s[2], s[1], s[4] } }
 	end
 	local n, inset, q = art.name, p.inset, art.plaque
-	local lv, corner = art.levelText, art.corner
+	local lv, corner, dark = art.levelText, art.corner, art.ground
 	local sides = { LEFT = "RIGHT", RIGHT = "LEFT", TOPLEFT = "TOPRIGHT", TOPRIGHT = "TOPLEFT" }
-	local out = { atlas = art.atlas, frame = art.frame, round = art.round, band = art.band, flip = true, plain = art.plain,
+	local out = { atlas = art.atlas, frame = art.frame, round = art.round, band = art.band, flip = true,
 		levelText = lv and { point = sides[lv.point] or lv.point, x = W - lv.x, y = lv.y, size = lv.size },
 		corner = corner and { corner[1], W - corner[2], corner[3], right = true },
+		ground = dark and { W - dark[1] - dark[3], dark[2], dark[3], dark[4], dark[5] },
 		box = { W - box[1] - box[3], box[2], box[3], box[4] }, at = { W - box[1] - box[3], box[2] },
 		level = art.level == "left" and "right" or art.level == "right" and "left" or nil,
 		health = Bar(art.health), power = Bar(art.power),
@@ -516,13 +556,39 @@ function L.GameArt(unitKind)
 	return out
 end
 
--- The cell the screen layouts plan for, where a style's art makes a smaller one ([layout] = { width, height }). The
--- art's cell and what hangs under it stay inside it, so a style moves nothing on the screen.
+-- Returns the left, top, width and height of a mark on a frame in the game's art, in game units from the art's top left:
+-- the art's place for it, or the shared one (L.GAME_MARKS). nil if neither has one.
+function L.MarkIn(art, id)
+	local own = art.marks and art.marks[id]
+	if own then
+		local at = own.beside and Shy.addons.Buffs and own.beside or own
+		return at[1], at[2], own[3], own[4]
+	end
+	local def, p, box = L.GAME_MARKS[id], art.portrait, art.box
+	if not (def and p) then return nil end
+	local x, side = p[1] + p[3] / 2, p[3]
+	local onLeft = x < art.frame[1] / 2
+	if def.gap then
+		local name, size = art.name, def.size
+		return onLeft and box[1] + box[3] + def.gap or box[1] - def.gap - size, name.y + (name.h - size) / 2, size, size
+	end
+	local size = def[3] * side
+	return x + (onLeft and def[1] or -def[1]) * side - size / 2, p[2] + (0.5 + def[2]) * side - size / 2, size, size
+end
+
+-- The space screen layouts reserve for a cell, for styles whose cells are smaller ([layout] = { width, height }). The
+-- cell and the pet frame under it both fit in that space, so changing the style moves nothing else on the screen.
 L.CELL_ROOM = {}
--- A party member's pet as the party's art has it (`pet`): its frame's left and top from its owner's cell, its width
--- and height, the art's measures of it, our units per game unit in it, and how far it hangs under the cell. Nil
--- where the art has none. It is drawn smaller where the planned cell has less room under the art's than it needs.
--- A cell you sized yourself has the room.
+-- [layout] = true: ShyBuffs' icon row spans the frame from end to end, over a round portrait too. For styles with
+-- nothing above the portrait. Without it the row starts past the portrait.
+L.ICONS_ACROSS = {}
+-- The frame of a party member's pet, for party art that has one (`pet`). nil without. Returns:
+--   left, top       from the owner's cell
+--   width, height
+--   pet             the art's measures (`pet` in L.GAME_ART)
+--   k               our units per game unit
+--   foot            how far it goes below the cell
+-- It's scaled down if L.CELL_ROOM has too little space for it, unless you changed the cell's height yourself.
 function L.PetFrame()
 	local key = L.UNITS.party.layout
 	local rows, name = L.GAME_ROWS[key], L.GAME_FRAMES.party
@@ -540,17 +606,17 @@ function L.PetFrame()
 	return (pet[1] - art.at[1]) * k, (pet[2] - art.at[2]) * k, pet[3] * k * s, pet[4] * k * s, pet, k * s,
 		math.max(0, over + reach * s)
 end
--- How far that frame hangs under its owner's cell, in layout units. 0 with none.
+-- How far that frame goes below its owner's cell, in layout units. 0 if the art has none.
 function L.PetFoot()
 	return select(7, L.PetFrame()) or 0
 end
 
--- The unit frame style worn (Shy.Theme.Style("frames")), its `over` laid on this file's tables. A style can set
--- whatever they hold: art and its measures, rows, which art and layout a kind wears, its side and scale, heights,
--- texts and marks. The target's rows are worked out, not set. True when the tables changed: lay every frame again.
+-- Applies the current unit frame style (Shy.Theme.Style("frames")) by writing its `over` table into this file's
+-- tables. A style can change anything in them except the target's rows, which are calculated. Returns true if the
+-- tables changed. Then every frame has to be laid out again.
 function L.Styled()
 	if not Shy.Theme.StyleWear("frames", L) then return false end
-	L.styled = Shy.Theme.StyleKey("frames")   -- the style these tables wear (Frames.lua asks)
+	L.styled = Shy.Theme.StyleKey("frames")   -- the style applied last (Frames.lua compares it)
 	derived.Cut()
 	derived.Rows()
 	wipe(turned)

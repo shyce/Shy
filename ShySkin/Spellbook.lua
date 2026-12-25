@@ -1,15 +1,9 @@
--- The spellbook and talent window (PlayerSpellsFrame, in load-on-demand Blizzard_PlayerSpells). Both tabs are
--- styled in place: the talent tab is Talents.lua's (with TalentBuild.lua's build pins and Guide switcher), and the
--- spellbook tab styles Blizzard's default SpellBookFrame (its background art put away, its category tabs, search box,
--- settings dropdown, paging controls, section headers, and spell slots in your theme). With ShyFrames on, a click
--- casting tab on the window's right edge opens the click casting page over the book.
+-- The spellbook and talent window (PlayerSpellsFrame, in load-on-demand Blizzard_PlayerSpells). This file styles the
+-- spellbook tab and sizes the window. Talents.lua and TalentBuild.lua do the talent tab. With ShyFrames on, a side tab
+-- opens a click casting page over the book.
 --
--- How sizing stays safe in a fight:
---   * TalentsFrame uses our tighter 3-tree size (Talents.Width() + 6, Talents.Height() + 27).
---   * SpellBookFrame tightens round one or two pages of two columns each.
---   * The game's spell button in the book is protected, so in a fight only secure code may size the window. Secure
---     sizers of ours stand it at the open page's size after the game sizes it (Arm): as it opens, as a page changes,
---     and as the book goes to one page or two. They show only in a fight: out of one, Size() does it.
+-- The book contains protected spell buttons, so only secure code can resize the window in combat. Out of combat Size()
+-- does it. In combat our secure "sizers" do (Arm).
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -26,30 +20,29 @@ local BOOK_COL = 196
 local BOOK_ROW = 50
 local BOOK_HEAD = 34
 
--- Layout of the page (offsets from SpellBookFrame's top). PlayerSpellsFrame is 6 wider than SpellBookFrame, which
--- stands at BOTTOMLEFT (0, 4): RIM_X centers our toolbar, well and pages inside the outer window, and BAND_TOP starts
--- below the window's title strip and accent line so nothing covers it.
+-- Offsets are from SpellBookFrame's top. The "well" is the framed area around the parchment.
+-- The window is 6 wider than the book, which sits at its left: RIM_X centers our pieces in the window.
+-- BAND_TOP is where the toolbar can start without covering the window's title.
 local RIM_X = 3
 local WELL_INSET = 12
 local WELL_LEFT, WELL_RIGHT = WELL_INSET + RIM_X, -(WELL_INSET - RIM_X)
 local BAND_TOP, BAND_TOP_NATIVE = 4, 10
 local WELL, WELL_NATIVE = 52, 58
-local EXTRA_ROW = 28                 -- second toolbar row when compact view + gamepad prompts leave too little room
-local TAB_H, TAB_SQUARE_MID = 32, 20 -- square tab art is 38 tall (1..39 over the tab's foot): its middle is 20 up
+local EXTRA_ROW = 28                 -- a second toolbar row, for when the search box doesn't fit beside the tabs
+local TAB_H, TAB_SQUARE_MID = 32, 20 -- the square tabs' art goes from 1 to 39 above the tab's bottom
 local SEARCH_MAX, SEARCH_MIN = 210, 100
-local NATIVE_ARROW_LIFT = 4          -- the game's settings button draws its arrow this far over its middle
--- The window is the book and W by H more, the book LIFT over its foot: so the book's top is DROP under the window's,
--- whatever size either has yet. GAP: from the window's portrait to what stands beside it. TAB_TOP: a tab's art ends
--- this far over its foot. BOX: the search box's height. PROMPT: its prompt is kept 16 from its left and 20 from its right.
--- ONE, TWO: the book's width at one page and two. ROOM: one page is this much wider where a portrait takes the tabs' place.
-local OUTER = { W = 6, H = 27, LIFT = 4, DROP = 27 - 4, GAP = 4, TAB_TOP = 39, BOX = 22, PROMPT = 16 + 20,
+local NATIVE_ARROW_LIFT = 4          -- how far Blizzard draws the settings button's arrow above its middle
+-- W, H: how much bigger the window is than the book. LIFT: the book's bottom above the window's. DROP: the book's top
+-- below the window's. TAB_TOP: a tab's art above its bottom. BOX: the search box's height. PROMPT: the space left and
+-- right of its prompt text. ONE, TWO: the book's width with one page and with two. ROOM: added to ONE when a
+-- portrait pushes the tabs right.
+local OUTER = { W = 6, H = 27, LIFT = 4, DROP = 27 - 4, TAB_TOP = 39, BOX = 22, PROMPT = 16 + 20,
 	ONE = 440, TWO = 860, ROOM = 16 }
-local FOOT = 42                      -- the strip under the well, where the page keys sit
+local FOOT = 42                      -- the strip under the well, with the page buttons
 local KEY_SIZE = 22
--- How much of each parchment atlas is dark binding rather than paper (a share of the atlas): the top, the outer
--- edge (the right page's right, the left page's left) and the bottom. Cropped off so the paper fills the well evenly.
+-- The share of the parchment art that is dark binding, cropped off: top, outer edge, bottom.
 local PAPER_TOP, PAPER_RIGHT, PAPER_BOTTOM = 0.082, 0.04, 0.008
-local paperCoords = setmetatable({}, { __mode = "k" })   -- texture -> its atlas's own coords, read once
+local paperCoords = setmetatable({}, { __mode = "k" })   -- texture -> its tex coords before we crop it
 
 local function TrimPaper(kit, tex, right, left)
 	if type(tex) ~= "table" or not tex.GetTexCoord then return end
@@ -65,16 +58,16 @@ local function TrimPaper(kit, tex, right, left)
 	kit:Crop(tex, l + w * (left or 0), r - w * right, t + h * PAPER_TOP, b - h * PAPER_BOTTOM)
 end
 
--- Ink on the parchment: dark and plain (no shadow or outline), as words are written on paper.
+-- Text colors on the parchment. Text there has no shadow or outline.
 local INK = {
 	name = { 0.17, 0.10, 0.04 },
 	sub = { 0.38, 0.27, 0.16 },
 	level = { 0.60, 0.13, 0.09 },
 	head = { 0.24, 0.13, 0.04 },
 }
-local plain = setmetatable({}, { __mode = "k" })   -- font strings we hold plain, let go in Clear
+local plain = setmetatable({}, { __mode = "k" })   -- font strings we keep plain (Theme.HoldPlain) until Clear
 local tipHooked = setmetatable({}, { __mode = "k" })
--- The window wears a game look: spell and tab icons keep the game's frames. Then the frame it wears (UI.GameFrameOf).
+-- False in our looks. In a game look: the frame data from UI.GameFrameOf, or true if it has none.
 local nativeLook = false
 local wellFrame
 local laying = false
@@ -107,21 +100,14 @@ local function Book() return PlayerSpellsFrame and PlayerSpellsFrame.SpellBookFr
 
 local function BaseWellTop() return nativeLook and WELL_NATIVE or WELL end
 local function BandTop() return nativeLook and BAND_TOP_NATIVE or BAND_TOP end
--- Where something whose top is `top` under the book's stands, from the book's left: the well's edge, or clear of the
--- window's portrait (the frame worn's own, a circle) where that hangs so low. From the frame's own numbers alone:
--- nothing here is measured, so it is the same before and after the window is sized.
+-- The leftmost x for something `top` below the book's top: the well's edge, or past the window's portrait if that
+-- reaches down there.
 local function PastPortrait(top)
-	local P = type(nativeLook) == "table" and nativeLook.PORTRAIT
-	if not P then return WELL_LEFT end
-	local r = P.SIZE / 2
-	local under = OUTER.DROP + top - (r - P.Y)   -- how far under the circle's middle
-	if under >= r then return WELL_LEFT end
-	local half = under > 0 and math.sqrt(r * r - under * under) or r
-	return math.max(WELL_LEFT, math.floor(P.X + r + half + OUTER.GAP + 0.5))
+	return math.max(WELL_LEFT, ns.PastPortrait(nativeLook, OUTER.DROP + top))
 end
--- The middle of the row over the tabs, under the book's top, when the toolbar takes two.
+-- With two toolbar rows, how far the middle of the upper one is below the book's top.
 local function UpperRow(wellTop) return (BandTop() + (wellTop - 38)) / 2 end
--- The room the search box takes to show its prompt whole.
+-- The width the search box needs for its prompt text.
 local function SearchNeed(box)
 	local words = box and box.Instructions
 	local wide = words and words.GetUnboundedStringWidth and words:GetUnboundedStringWidth()
@@ -154,11 +140,10 @@ local function IsMiniBook(f, spells)
 	if type(views) == "number" then return views == 1 end
 	return f ~= nil and f.IsMinimized ~= nil and f:IsMinimized() == true
 end
--- How much wider one page is: the search box's room back, where the window's portrait stands the tabs aside.
 local function PageRoom()
 	return PastPortrait(BaseWellTop() - OUTER.TAB_TOP) > WELL_LEFT and OUTER.ROOM or 0
 end
--- The book's width: one page (small) or two.
+-- `small` is one page.
 local function BookWide(small)
 	return small and OUTER.ONE + PageRoom() or OUTER.TWO
 end
@@ -173,7 +158,7 @@ local function HeaderMetrics(spells, bw)
 	local faceW = IconWide(spells and spells.SettingsTopFaceIcon, 22)
 	local searchIconW = IconWide(spells and spells.SearchBoxIcon, 22)
 	local tabsW = TabsSpan(spells and spells.CategoryTabSystem)
-	-- (One row: the tabs beside the window's portrait. Two: the tabs under it, the search box beside it.)
+	-- With one row the tabs are beside the window's portrait. With two they're under it, and the search box is beside it.
 	local base = BaseWellTop()
 	local left = PastPortrait(base - OUTER.TAB_TOP)
 	local boxLeft = left
@@ -196,9 +181,8 @@ local function WellTop(spells, bw)
 	return HeaderMetrics(spells, bw).wellTop
 end
 
--- Toolbar above the parchment well: the square category tabs stand flush on the well's top edge, and the shoulder/menu
--- prompts, search box and settings button share their horizontal centreline (in compact gamepad view, search and
--- settings take a row above the tabs so the tabs still rest on the book underneath).
+-- Places the toolbar, the parchment, the pages and the page buttons. Setting these can run our hooks again, so
+-- `laying` stops it from calling itself.
 local function LayoutBook(kit, spells)
 	if not (kit and spells) or laying then return end
 	laying = true
@@ -210,7 +194,7 @@ local function LayoutBook(kit, spells)
 	local firstTab = cat and cat.tabs and cat.tabs[1]
 	local squareTabs = firstTab ~= nil and rawget(firstTab, "squareMode") == true
 	local tabMid = squareTabs and TAB_SQUARE_MID or (TAB_H / 2)
-	-- Square tab frames begin 1 unit above the tab button's bottom: -wellTop - 1 seats their bottom pixel on the well.
+	-- The square tabs' art starts 1 above the button's bottom. One unit lower, it touches the well.
 	local catBottom = -wellTop - (squareTabs and 1 or 0)
 	local tabRowMid = catBottom + tabMid
 	local ctrlRowMid = hm.twoRow and -UpperRow(wellTop) or tabRowMid
@@ -287,13 +271,13 @@ local function LayoutBook(kit, spells)
 	end
 	local paged = spells.PagedSpellsFrame
 	if paged then
-		local viewY = 50 - wellTop - 14
+		-- Anchored to the book itself, so that RedrawPages can recompute them by changing the book's height.
+		local viewY = top - 14
 		if rawget(paged, "View1") then
-			-- (One page made wider keeps its spells in the paper's middle.)
-			kit:Place(paged.View1, nil, nil, { "TOPLEFT", paged, "TOPLEFT", 30 + RIM_X + (mini and PageRoom() / 2 or 0), viewY })
+			kit:Place(paged.View1, nil, nil, { "TOPLEFT", spells, "TOPLEFT", 30 + RIM_X + (mini and PageRoom() / 2 or 0), viewY })
 		end
 		if rawget(paged, "View2") then
-			kit:Place(paged.View2, nil, nil, { "TOPLEFT", paged, "TOPLEFT", 30 + RIM_X + BOOK_COL * 2 + 24, viewY })
+			kit:Place(paged.View2, nil, nil, { "TOPLEFT", spells, "TOPLEFT", 30 + RIM_X + BOOK_COL * 2 + 24, viewY })
 		end
 	end
 	if wellFrame then
@@ -318,8 +302,8 @@ local function LayoutBook(kit, spells)
 	if Clicks.Resize then Clicks.Resize() end
 end
 
--- In gamepad mode, LB/RB selects the first spell on the new tab and opens its tooltip: anchor upper-row spell
--- tooltips below-right of the icon so the tooltip never covers the category tabs above.
+-- On a gamepad, changing tabs selects the first spell and opens its tooltip. For the top rows the tooltip goes below
+-- the icon, so it doesn't cover the tabs.
 local function PlaceSpellTooltip(tip, item)
 	local button = type(item) == "table" and rawget(item, "Button")
 	if not (tip and type(button) == "table") then return end
@@ -334,6 +318,7 @@ local function PlaceSpellTooltip(tip, item)
 	end
 end
 
+-- The spell row that owns the tooltip, or nil when we shouldn't move it.
 local function SpellTooltipItem(owner)
 	if type(owner) ~= "table" or not (M and M.on) or not PadActive() then return nil end
 	local spells = Book()
@@ -345,7 +330,7 @@ local function SpellTooltipItem(owner)
 	return nil
 end
 
--- Spellbook elements (headers and spell items inside PagedSpellsFrame).
+-- `frame` is a spell or a section header from PagedSpellsFrame.
 local function DressElement(kit, frame)
 	if not frame then return end
 	if rawget(frame, "Backplate") then kit:Art(frame.Backplate, { 0, 0, 0, 0 }) end
@@ -357,8 +342,7 @@ local function DressElement(kit, frame)
 				if M and M.on and PadActive() then PlaceSpellTooltip(tip, self) end
 			end)
 		end
-		-- The game's own spell frame round each icon (its border, shadow, glows and FX) in every look, as the talents
-		-- keep theirs; only the words are ours, in ink on the page.
+		-- The icon keeps Blizzard's frame and effects in every look.
 		local tc = rawget(frame, "TextContainer")
 		if type(tc) == "table" then
 			kit:Place(tc, nil, nil, { "LEFT", button, "RIGHT", 10, 0 }, { "RIGHT", frame, "RIGHT", -4, 0 })
@@ -370,8 +354,7 @@ local function DressElement(kit, frame)
 	end
 	local text = rawget(frame, "Text")
 	if text then
-		-- A section header written on the page: dark ink, plain, over the book's own divider.
-		Ink(kit, text, UI.TitleFont(UI.TYPE.section), INK.head)
+		Ink(kit, text, UI.TitleFont(UI.TYPE.title), INK.head)
 		kit:Place(text, BOOK_COL * 2 - 8, nil, { "TOPLEFT", frame, "TOPLEFT", 2, -4 })
 		local border = rawget(frame, "Border")
 		if border then
@@ -380,6 +363,49 @@ local function DressElement(kit, frame)
 	end
 end
 
+local gameRows = setmetatable({}, { __mode = "k" })   -- row or header -> { width, height } before we sized it
+
+-- Blizzard sets a row's width each time it shows a page, but never its height, and it reuses rows between pages. So the
+-- height is only read the first time, and the width whenever it isn't ours.
+local function SizeRow(frame, w, h)
+	local gw, gh = frame:GetSize()
+	local was = gameRows[frame]
+	if not was then
+		gameRows[frame] = { gw, gh }
+	elseif math.abs(gw - w) >= 0.5 then
+		was[1] = gw
+	end
+	frame:SetSize(w, h)
+end
+
+-- Places a page's rows as Blizzard does (StaticGridLayoutFrameMixin:Layout). Calling theirs from our code would taint
+-- the page and then its spell buttons, because it writes a field that Blizzard reads back.
+local function PlaceGameRows(view)
+	if not view then return end
+	local padX, padY = view.childXPadding or 0, view.childYPadding or 0
+	local cells, tall, last = {}, {}, 0
+	for _, cell in ipairs({ view:GetChildren() }) do
+		local row = cell.gridRow
+		if row and cell.gridColumn and cell:IsShown() then
+			cells[#cells + 1] = cell
+			tall[row] = math.max(tall[row] or 0, cell:GetHeight())
+			last = math.max(last, row)
+		end
+	end
+	local top, y = {}, 0
+	for row = 1, last do
+		top[row] = y
+		y = y + (tall[row] or 0) + padY
+	end
+	for _, cell in ipairs(cells) do
+		-- Every column is as wide as its spells. Headers and spacers are always in the first.
+		local x = (cell.gridColumn - 1) * (cell:GetWidth() + padX)
+		cell:ClearAllPoints()
+		cell:SetPoint("TOPLEFT", view, "TOPLEFT", x, -top[cell.gridRow])
+	end
+end
+
+-- Lays out one page's rows closer together than Blizzard does.
 local function CompactView(view, frames)
 	if #frames == 0 then return end
 	table.sort(frames, function(a, b)
@@ -387,8 +413,7 @@ local function CompactView(view, frames)
 		if ra ~= rb then return ra < rb end
 		return (a.gridColumn or 0) < (b.gridColumn or 0)
 	end)
-	-- A page that opens on spells (the right page, a category carried over) leaves its header's room empty, so its
-	-- rows stand level with the facing page's.
+	-- A page without a header at the top leaves that space empty, so its rows line up with the page beside it.
 	local y = type(rawget(frames[1], "Button")) == "table" and BOOK_HEAD or 0
 	local lastRow, rowH = nil, 0
 	for _, frame in ipairs(frames) do
@@ -403,10 +428,10 @@ local function CompactView(view, frames)
 			frame:ClearAllPoints()
 			if isItem then
 				local col = (frame.gridColumn or 1) - 1
-				frame:SetSize(BOOK_COL - 8, 44)
+				SizeRow(frame, BOOK_COL - 8, 44)
 				frame:SetPoint("TOPLEFT", view, "TOPLEFT", col * BOOK_COL, -y)
 			else
-				frame:SetSize(BOOK_COL * 2 - 8, BOOK_HEAD - 6)
+				SizeRow(frame, BOOK_COL * 2 - 8, BOOK_HEAD - 6)
 				frame:SetPoint("TOPLEFT", view, "TOPLEFT", 0, -y)
 			end
 		end
@@ -428,6 +453,14 @@ local function DressPages(kit, spells)
 		end
 	end
 	for view, list in pairs(byView) do CompactView(view, list) end
+	-- The spells and the pages are protected, so what changes in combat gets our layout after it.
+	if InCombatLockdown() then
+		ns.AfterCombat("spells:pages", function()
+			if not (M and M.on) then return end
+			LayoutBook(M.kit, spells)
+			DressPages(M.kit, spells)
+		end)
+	end
 end
 
 local function HideButtonArt(kit, button)
@@ -445,9 +478,6 @@ local function PaintBook(kit, native, look)
 	nativeLook = native == true and (UI.GameFrameOf and UI.GameFrameOf(look) or true)
 	local spells = Book()
 	if not spells then return end
-	-- Hide chrome we replace; keep the original spellbook parchment art (BookBGHalved, BookBGLeft, BookBGRight,
-	-- BookCornerFlipbook) framed inside the well below our toolbar. PlayerSpellsFrame's own window plate provides the
-	-- themed ground behind the toolbar and footer, so nothing covers the title strip's accent line.
 	for _, key in ipairs({ "TopBar", "Bookmark", "HelpPlateButton" }) do
 		kit:Hide(spells[key])
 	end
@@ -455,8 +485,7 @@ local function PaintBook(kit, native, look)
 	if options and not native then
 		HideButtonArt(kit, options)
 		kit:HideRegions(options)
-		-- Keep the game's own menu (Dropdowns.lua dresses it): its toggles rebuild the book's
-		-- pages, which taints every spell slot and flyout if run from our menu.
+		-- Keep Blizzard's menu. Its toggles rebuild the pages, and doing that from our code taints the spell buttons.
 		ns.Dropdown(kit, options, { look = "key", inset = { 0, 0, 0, 0 } })
 	end
 	local box = spells.SearchBox
@@ -526,9 +555,10 @@ local function PaintBook(kit, native, look)
 	DressPages(kit, spells)
 end
 
--- Sizing PlayerSpellsFrame and SpellBookFrame for both tabs (in combat, secure sizers keep them at the right size).
+-- Window size
+
 local BOOK_H = 506
--- The book's size: one page or two. Left out, as the book is now.
+-- `small` is one page. Leave it out for the book's current state.
 local function BookSize(small)
 	local f = Frame()
 	local spells = Book()
@@ -546,16 +576,15 @@ local function PageSize(tab, small)
 	end
 end
 
--- The game's maximize and restore pair, when the window has one.
+-- The window's maximize and restore buttons, if it has them.
 local function Pair(f)
 	local pair = f and rawget(f, "MaximizeMinimizeButton")
 	if type(pair) == "table" and type(rawget(pair, "MaximizeButton")) == "table" then return pair end
 end
 
--- The window's size for the page that shows. The book picks one page or two by its own width, so a book made small or
--- large in a fight gets the right size: one page is under BOOK_SPLIT wide, ours (440) or the game's (574, 706 on a
--- gamepad), and two pages over it (860, 1148, 1512). A snippet may read only protected frames in a fight, and the book
--- is one (the game's spell button in it); the pair's buttons are not.
+-- The secure snippet that resizes the window for the open tab. It can only read protected frames in combat. The book
+-- is one but the maximize button isn't, so the snippet tells one page from two by the book's width: one page is under
+-- BOOK_SPLIT (440, or Blizzard's 574 and 706), two are over it (860, or 1148 and 1512).
 local BOOK_SPLIT = 800
 local SIZE = ([[
 	local w, h
@@ -584,6 +613,7 @@ local SIZE = ([[
 	end
 ]]):format(BOOK_SPLIT, OUTER.W, OUTER.H)
 
+-- Makes a sizer. `events` lists which of the sizer's scripts run SIZE: show, hide, enter.
 local function Sizer(parent, events)
 	local f = Frame()
 	local s = CreateFrame("Frame", nil, parent, "SecureHandlerShowHideTemplate, SecureHandlerEnterLeaveTemplate")
@@ -595,15 +625,14 @@ local function Sizer(parent, events)
 	s:SetFrameRef("talents", f.TalentsFrame)
 	s:SetFrameRef("book", f.SpellBookFrame)
 	for event in pairs(events) do s:SetAttribute("_on" .. event, SIZE) end
-	-- Only there in a fight. Out of one, addon code may open the window, and the game refuses a secure snippet run from
-	-- that ("Invalid 'self' frame handle"); our own Size() sizes the window then. In a fight only the game's own code can
-	-- open or change the window, so the snippets run as the game's. The fight's start and end run them too.
+	-- Show it only in combat. Out of combat an addon can open the window, and a secure snippet run from addon code
+	-- errors with "Invalid 'self' frame handle".
 	s:Hide()
 	RegisterStateDriver(s, "visibility", "[combat] show; hide")
 	sizers[#sizers + 1] = s
 end
 
--- The sizers made and given the pages' sizes (on), or emptied (off). Attributes can't be set in a fight: they wait.
+-- Gives the sizers the tabs' sizes, or clears them with `on` false. Waits for the end of combat.
 local function Arm(on)
 	if InCombatLockdown() then
 		ns.AfterCombat("spells:sizers", function() Arm(M.on) end)
@@ -612,11 +641,11 @@ local function Arm(on)
 	local f = Frame()
 	local pair = Pair(f)
 	if on and #sizers == 0 then
-		-- The game sizes the window in the open page's OnShow, after the page's children. So a sizer must come later:
-		--   * the window's, made after its pages: it shows with the window, after the open page;
-		--   * each page's, as it hides: from the book to the talents, the talents show first;
-		--   * the pair's: from the talents to the book, the game shows the pair once the book has sized the window;
-		--   * the window's again as the mouse comes onto the bare window, for anything left over.
+		-- Blizzard sizes the window in the open tab's OnShow, so each sizer has to run after that:
+		--   opening the window      the window's sizer: made after the tabs, so it shows after them
+		--   book to talents         the book's sizer: the book hides after the talents show
+		--   talents to book         the maximize buttons' sizer: Blizzard shows them after sizing the window
+		--   anything else           the window's sizer again, when the mouse enters the window
 		Sizer(f, { show = true, enter = true })
 		Sizer(f.TalentsFrame, { hide = true })
 		Sizer(f.SpellBookFrame, { hide = true })
@@ -670,27 +699,53 @@ local function Size()
 	if Clicks.Resize then Clicks.Resize() end
 end
 
+-- Client quirk: when the book is resized while it's opening, as on its first open, View1 can be left with valid anchors
+-- but no rect, so its rows are shown and never drawn. A change of the book's height makes the client compute it again.
+local function RedrawPages()
+	local spells = Book()
+	local view = spells and spells.PagedSpellsFrame and rawget(spells.PagedSpellsFrame, "View1")
+	if not (view and M and M.on and spells:IsVisible()) then return end
+	local left = view:GetRect()
+	if issecretvalue(left) or left then return end
+	local h = spells:GetHeight()
+	spells:SetHeight(h + 1)
+	view:GetRect()   -- computes the rect before the height goes back
+	spells:SetHeight(h)
+end
+
+local bookHeight   -- the book's height before we sized it
+
+-- Puts back Blizzard's size for the window, the book and its rows. The book and the rows are protected, so in combat it
+-- waits, and does nothing if this part is on again by then.
 local function GameSize()
-	local f = Frame()
-	if not f then return end
-	if InCombatLockdown() and f:IsProtected() then
+	if InCombatLockdown() then
 		ns.AfterCombat("spells:size", GameSize)
 		return
 	end
+	local f, spells = Frame(), Book()
+	if not f or M.on then return end
 	if f.UpdateSize then f:UpdateSize() end
+	if not spells then return end
+	-- Blizzard only sets the book's width when it changes between one page and two, and never its height.
+	local w = IsMiniBook(f, spells) and spells.minimizedWidth or spells.maximizedWidth
+	if w and bookHeight then spells:SetSize(w, bookHeight) end
+	for frame, size in pairs(gameRows) do
+		frame:SetSize(size[1], size[2])
+		gameRows[frame] = nil
+	end
+	local paged = spells.PagedSpellsFrame
+	if paged then
+		PlaceGameRows(paged.View1)
+		PlaceGameRows(paged.View2)
+	end
 end
 
 ---------------------------------------------------------------------------
--- Click casting (ShyFrames bindings, on the default spellbook)
+-- Click casting
 ---------------------------------------------------------------------------
--- A side tab on PlayerSpellsFrame's right edge (ShySkinSpellClicks, on a spine as the character window's) opens the
--- click casting page over SpellBookFrame without touching any of Blizzard's secure spell buttons:
---   1  Pick a spell           the left: Target, Menu, and every castable spell from C_SpellBook, with its own search
---                             box, All spells and All ranks checks, and scroll wheel. Bound spells show their clicks
---                             and keys in gold where their rank stood.
---   2  Give it a click or key the right: the pad shows the picked spell and listens for any mouse button or key (with
---                             Shift, Ctrl or Alt held), above ShyFrames' live bindings panel (T:ClickPanel).
--- Combat, Done, the tab pressed again, switching to Talents, or closing the window hides the page cleanly.
+-- A page over the spellbook, for binding clicks and keys to spells on ShyFrames' unit frames. The list of spells is on
+-- the left. On the right is the "pad", which takes the click or key for the picked spell, over ShyFrames' list of
+-- bindings (T:ClickPanel). It never touches Blizzard's secure spell buttons, and it closes in combat.
 do
 	local own = {}
 	Clicks.own = own
@@ -727,7 +782,7 @@ do
 	local binding = false
 	local syncing = false
 	local asked = {}
-	local visualRows = {}   -- reused each draw: { head = item } or { a = item, b = item }
+	local visualRows = {}   -- the list's rows, reused each draw: { head = item } or { a = item, b = item }
 	local DrawPage, Sync
 
 	local function Binder()
@@ -779,7 +834,8 @@ do
 		if M and M.on and binding and own.page and own.page:IsShown() then DrawPage() end
 	end
 
-	-- Castable spells in a single player skill line, respecting All ranks and an optional lowercase query.
+	-- Adds one skill line's castable spells to `out`. `query` must be lowercase. Returns the line's name and how many it
+	-- added, or nil for a hidden line.
 	local function LineSpells(line, ranks, query, out)
 		local info = C_SpellBook.GetSpellBookSkillLineInfo(line)
 		if not info or info.shouldHide then return nil end
@@ -819,6 +875,7 @@ do
 		return name, #out - start
 	end
 
+	-- Returns the list, the book's open skill line, and that line's header item when the list should scroll to it.
 	local function PageItems()
 		local query = own.page and own.page.query
 		local ranks = AllRanks()
@@ -854,7 +911,7 @@ do
 		return list, active, startItem
 	end
 
-	-- Maps flat items into visual rows: headers take a full row; spells pack 1 per row (compact) or 2 per row (wide).
+	-- Fills visualRows. Returns how many rows there are and how many come before startItem.
 	local function BuildVisualRows(items, cols, startItem)
 		local n, startRow = 0, nil
 		local i, total = 1, #items
@@ -880,7 +937,8 @@ do
 		return n, startRow
 	end
 
-	-- Highest rank binds by name so it upgrades with training; lower ranks bind by ID so cheaper ranks stay put.
+	-- Returns a name or a spell ID to bind. The highest rank binds by name, so it follows new ranks you train. A lower
+	-- rank binds by ID, so it stays that rank.
 	local function What(item)
 		if item.kind == "act" then return item.what, nil end
 		if item.low then return nil, item.spell end
@@ -998,7 +1056,6 @@ do
 		fade:SetDuration(PAGE.beat)
 		fade:SetSmoothing("IN_OUT")
 		pad.glow:Hide()
-		-- Brief accent confirmation flash on bind/unbind.
 		local flash = CreateFrame("Frame", nil, pad)
 		flash:SetAllPoints()
 		flash:SetFrameLevel(pad:GetFrameLevel() + 2)
@@ -1351,11 +1408,10 @@ do
 		page.search = PageSearch(page)
 		page.headers = {}
 		page.cells = {}
-		page.rows = page.cells   -- alias for tests/inspection
 		local listTop = PAGE.top + PAGE.step + PAGE.searchH + PAGE.searchGap
 		page.none = Text(page, UI.TextFont(UI.TYPE.body), C.dim)
 		page.none:SetPoint("TOPLEFT", page, "TOPLEFT", PAGE.padX, -(listTop + 8))
-		page.none:SetText("Nothing in your book by that name can go on a click.")
+		page.none:SetText("No spells match your search.")
 		page.track = page:CreateTexture(nil, "BACKGROUND", nil, 1)
 		page.track:SetColorTexture(0, 0, 0, 0.35)
 		page.track:Hide()
@@ -1376,7 +1432,7 @@ do
 			ns.T.db.options.clickRanks = on
 			page.offset = 0
 			DrawPage()
-		end, { box = 14, size = 11, desc = "Lists every rank of a spell you know, so you can bind a cheaper rank to its own click." })
+		end, { box = 14, size = 11, desc = "Lists every rank of a spell you know, so you can bind a cheaper rank to a different click." })
 
 		page.pad = Pad(page)
 		page.table = frames:ClickPanel(page)
@@ -1662,8 +1718,8 @@ do
 	end
 end
 
--- Whose talents are up, for a look that shows a spec or a class in the window's portrait: the class and the spec's
--- icon of someone you inspect. Nil for your own.
+-- The class and spec icon of the player you're inspecting, for looks that show them in the window's portrait.
+-- nil when the talents are your own.
 local whose = {}
 local function Whose()
 	local f = Frame()
@@ -1682,7 +1738,7 @@ local function Hook(m)
 	Talents.Hook(m)
 	local f = Frame()
 	local spells = Book()
-	-- (The game sets its portrait anew: for a tab, a spec, someone inspected. A look's own picture over it follows.)
+	bookHeight = spells and spells:GetHeight()
 	if type(rawget(f, "UpdatePortrait")) == "function" then
 		hooksecurefunc(f, "UpdatePortrait", function()
 			if m.on and type(nativeLook) == "table" then ns.LookPortrait(m.kit, f, nativeLook.key, "spells", Whose()) end
@@ -1710,7 +1766,12 @@ local function Hook(m)
 	end
 	f.TalentsFrame:HookScript("OnShow", function() if m.on then Size() end end)
 	if spells then
-		spells:HookScript("OnShow", function() if m.on then Clicks.Sync() end end)
+		spells:HookScript("OnShow", function()
+			if not m.on then return end
+			Clicks.Sync()
+			-- Next frame, when Blizzard's OnShow scripts and the resizing are done. The book is protected in combat.
+			C_Timer.After(0, function() ns.AfterCombat("spells:redraw", RedrawPages) end)
+		end)
 		spells:HookScript("OnHide", function() if m.on then Clicks.Hide() end end)
 		for _, method in ipairs({ "UpdateAttic", "ResizeSearchBox", "SetMinimized", "UpdateAllSpellData" }) do
 			if type(rawget(spells, method)) == "function" then hooksecurefunc(spells, method, SyncBook) end
@@ -1748,9 +1809,7 @@ local function Paint(m, kit)
 	local win = ns.Window(kit, f, { game = true, native = not ns.Themed("spells"), picture = "Interface\\Icons\\INV_Misc_Book_09",
 		is = "spells", said = Whose() })
 	local native = type(win) == "table" and win.native == true
-	-- (Our title strip's icon: the game's picture trimmed square. In a game look its portrait is left as the game cuts it.)
 	if not native and f.PortraitContainer and f.PortraitContainer.portrait then kit:Crop(f.PortraitContainer.portrait, unpack(ICON)) end
-	-- (The maximize and restore pair: ns.Window keys it beside the × in your theme, and leaves the game's own in its look.)
 	PaintBook(kit, native, native and win.gameLook or nil)
 	Clicks.Paint(kit, win)
 	Talents.Paint(m, kit, native and win.gameLook or nil)
@@ -1774,7 +1833,7 @@ end
 M = ns.Module({
 	id = "spells",
 	title = "Spellbook and talents",
-	desc = "Your spellbook and talent window styled in your theme, with your build marked and a guide switcher.",
+	desc = "Your spellbook and talents match your theme, with your build marked and a guide switcher.",
 	group = "rebuilt",
 	words = "spells abilities talents",
 	Ready = function()

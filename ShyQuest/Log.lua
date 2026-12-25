@@ -1,6 +1,6 @@
--- The player, the quest log, and which quests are available. The game doesn't report available
--- quests, so they are derived from the data's rules (level, faction, class, prerequisites,
--- exclusions, professions, reputation). A quest whose rule can't be checked isn't offered.
+-- Reads the player and the quest log, and works out which quests are available. The game doesn't list those, so they
+-- come from the data's rules: level, faction, class, earlier quests, professions and reputation. A quest with a rule we
+-- can't check isn't offered.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -9,25 +9,22 @@ local D = ns.Data
 local L = {}
 ns.Log = L
 
-L.entries = {}     -- by quest ID: { id, title, level, complete, failed, header (its zone heading),
-                   --   ends, time (timed quests: deadline by GetTime, and the total allowed) }
+L.entries = {}     -- by quest ID: { id, title, level, complete, failed, header = its zone's heading, goals,
+                   --   ends, time = a timed quest's deadline by GetTime, and the seconds it allows }
 L.order = {}       -- the same entries, in quest log order
 
 local me = { level = 1, side = "", race = 0, raceTag = "/0/", class = 0, trivial = 0, maps = {} }
 local NO_LINKS = {}
-local MEAGRE = 0.4   -- a quest giving less than this share of its XP (L.Share) is outgrown
-local starts = {}  -- map -> available quests there (cache)
+local MEAGRE = 0.4   -- a quest is outgrown when it pays less than this share of its XP (L.Share)
+local starts = {}  -- map -> available quests there
 local knownLevel, knownIds = -1, {}
 local scanIds = {}
 
--- Incremented when available quests may have changed (Zones.lua caches on it).
-L.version = 0
--- Incremented on every log scan (Index.lua caches on it).
-L.stamp = 0
+L.version = 0   -- goes up when the available quests may have changed
+L.stamp = 0     -- goes up when a scan finds anything new in the quest log
 
 -- The player
 
--- Bit `index` (from 1) of a mask.
 local function HasBit(mask, index)
 	return math.floor(mask / 2 ^ (index - 1)) % 2 == 1
 end
@@ -41,7 +38,7 @@ function L.ReadPlayer()
 	me.race, me.class = race or 0, class or 0
 	me.raceTag = "/" .. me.race .. "/"
 	me.trivial = UnitQuestTrivialLevelRange("player") or 0
-	-- (Who the character is came to be known, or changed: what a map may ever offer them is read again.)
+	-- me.maps holds each map's quests for this faction, race and class.
 	local who = me.side .. ":" .. me.race .. ":" .. me.class
 	if who ~= me.who then
 		me.who = who
@@ -51,26 +48,26 @@ end
 
 function L.Level() return me.level end
 function L.Class() return me.class end
--- Your side, race and class as one word: what is kept of whose quests are yours holds while it stays the same.
+-- Your faction, race and class as one string, to key caches by.
 function L.Who() return me.who end
 function L.Side() return me.side end
 
--- Whether an NPC is friendly to the player's faction. Neutral NPCs have no side in the data.
+-- A neutral NPC's side is "", and counts as friendly.
 function L.Friendly(npc)
 	return npc.side == "" or me.side == "" or npc.side:find(me.side, 1, true) ~= nil
 end
 
 -- The quest log
 
--- Each scan is compared with the previous one and watchers are called as
--- fn(kind, entry, goal, index), kind "progress" (a count went up), "objective" (one finished)
--- or "ready" (quest can be turned in). Not for QUIET seconds after the first scan: the game
--- fills objective counts in gradually at login.
+-- Each scan is compared with the one before, and functions added with L.OnProgress are called for what changed, as
+-- fn(kind, entry, goal, index). kind is "progress" (a count went up), "objective" (one finished) or "ready" (the quest
+-- can be turned in, with no goal). The game fills in the counts little by little after a login, so nothing is reported
+-- for the first QUIET seconds.
 local QUIET = 5
 local before, firstRead
 local watchers = {}
 
--- Restarts the quiet period (after a loading screen).
+-- Starts the quiet seconds again, after a loading screen.
 function L.Hush()
 	firstRead = nil
 end
@@ -83,8 +80,8 @@ local function Tell(kind, entry, goal, index)
 	for _, fn in ipairs(watchers) do fn(kind, entry, goal, index) end
 end
 
--- Sets entry.goals = { { text, have, need, finished }, ... } and reports changes.
--- Reuses `work.now` and `work.goals` across unchanged scans; promotes to `before` only when changed.
+-- Sets entry.goals = { { text, have, need, finished }, ... }, sets L.delta and reports what changed. The tables in
+-- scanWork are reused until a scan finds something new, so repeated scans make no garbage.
 local scanWork = { entries = {}, now = {} }
 local function Compare(work)
 	local now = wipe(work.now)
@@ -107,10 +104,11 @@ local function Compare(work)
 		for i = #list + 1, #goals do goals[i] = nil end
 		now[entry.id] = entry
 	end
-	-- What this scan changed, for a loot that only moves a count or finishes a drop: the route can keep
-	-- the other quests' stops. none: the log said nothing new. counts: a count went up, nothing finished.
-	-- ready: one or more quests can be turned in, and nothing else about the log changed. changed: the
-	-- log's quests came or went, or an objective finished while the quest still has work.
+	-- L.delta tells the route how much of itself it can keep. Its kind is one of:
+	--   none      nothing new
+	--   counts    only counts changed
+	--   ready     quests became ready to turn in (their IDs are in delta.ready), and nothing else
+	--   changed   quests came or went, or an objective finished while its quest still has others
 	local delta = "changed"
 	local ready
 	if before then
@@ -173,14 +171,11 @@ local function Compare(work)
 	before = now
 end
 
--- A running timed quest's deadline (by GetTime) and total time allowed.
 local function Deadline(id)
 	local total, elapsed = C_QuestLog.GetTimeAllowed(id)
 	if total and elapsed and total > 0 and elapsed < total then return GetTime() + total - elapsed, total end
 end
 
--- Whether a scan read the log just as the last one did: the same quests in the same order, each saying the same.
--- (A timed quest's deadline is read anew each time: within a second is the same.)
 local function SameGoals(a, b)
 	if #a ~= #b then return false end
 	for i, goal in ipairs(a) do
@@ -189,6 +184,7 @@ local function SameGoals(a, b)
 	end
 	return true
 end
+-- Whether two scans read the same. A deadline is worked out anew at each scan, so up to a second apart counts as same.
 local function SameScan(was, order)
 	if #order ~= #was then return false end
 	for i, entry in ipairs(order) do
@@ -202,10 +198,9 @@ local function SameScan(was, order)
 	end
 	return true
 end
-local scanned = {}   -- the log's entries as the last scan read them, in its order
+local scanned = {}   -- the last scan's L.order
 
--- Reads the log. L.stamp moves on only when it says anything otherwise than at the last scan; when it doesn't, the
--- entries are the tables they were.
+-- Reads the quest log. If nothing changed, L.stamp and the entry tables stay the same.
 function L.Scan()
 	wipe(L.entries)
 	wipe(L.order)
@@ -239,10 +234,10 @@ function L.Scan()
 			L.order[count] = entry
 		end
 	end
-	-- Quests held (including hidden ones the game counts) and the log's capacity.
+	-- `held` includes hidden quests, which also take up room.
 	local _, held = C_QuestLog.GetNumQuestLogEntries()
 	L.held, L.most = held or #L.order, C_QuestLog.GetMaxNumQuestsCanAccept()
-	-- Available quests only change when the log's contents or the level do.
+	-- The available quests only change with your level or the quests in the log.
 	wipe(scanIds)
 	for i = 1, count do scanIds[i] = L.order[i].id end
 	table.sort(scanIds)
@@ -262,7 +257,7 @@ function L.Scan()
 	local was = before
 	Compare(work)
 	if not first and SameScan(scanned, L.order) then
-		-- (Nothing new: the last scan's tables stand, and so does everything kept by L.stamp.)
+		-- Nothing new: put the last scan's tables back.
 		wipe(L.entries)
 		for i, entry in ipairs(scanned) do
 			L.order[i] = entry
@@ -274,7 +269,7 @@ function L.Scan()
 	L.stamp = L.stamp + 1
 	wipe(scanned)
 	for i = 1, count do scanned[i] = L.order[i] end
-	-- Promote this working buffer to live storage and allocate a fresh scratch buffer for next scan.
+	-- These tables are in use now, so the next scan needs new ones.
 	scanWork = { entries = {}, now = {} }
 end
 
@@ -282,8 +277,8 @@ function L.Full()
 	return L.most ~= nil and (L.held or 0) >= L.most
 end
 
--- Unfinished quests best dropped, most droppable first: { entry, why }. Failed, outgrown, or
--- not wanted by the guide (wanted(id)); between equals, one with no progress goes first.
+-- Quests you could abandon to make room, the best choice first: { { entry, why, score }, ... }. They're failed,
+-- outgrown, or not in your guide (`wanted(id)` is false). Among equals, one you haven't started comes first.
 function L.Spare(wanted)
 	local list = {}
 	for _, entry in ipairs(L.order) do
@@ -328,14 +323,14 @@ function L.Holds(id)
 	return entry ~= nil and not entry.failed
 end
 
--- A running timed quest: seconds left and total. nil otherwise.
+-- Seconds left and seconds allowed, for a timed quest that's running. nil otherwise.
 function L.Clock(id)
 	local entry = L.entries[id]
 	local left = entry and entry.ends and entry.ends - GetTime()
 	if left and left > 0 then return left, entry.time end
 end
 
--- Abandons a quest with the same calls as Blizzard's quest log (QuestMapFrame.lua).
+-- The same calls as Blizzard's quest log makes. Only a selected quest can be abandoned.
 function L.Abandon(id)
 	local was = C_QuestLog.GetSelectedQuest()
 	C_QuestLog.SetSelectedQuest(id)
@@ -345,8 +340,7 @@ function L.Abandon(id)
 	PlaySound(SOUNDKIT.IG_QUEST_LOG_ABANDON_QUEST)
 end
 
--- Abandons a failed quest (a click on the card's line). Failure is re-checked with the game at
--- the click, so a stale line can't abandon a healthy quest.
+-- For a click on a failed quest's line. It asks the game again, so an old line can't abandon a quest that isn't failed.
 function L.AbandonFailed(id)
 	if not L.Has(id) or not C_QuestLog.IsFailed(id) or not C_QuestLog.CanAbandonQuest(id) then return false end
 	local title = L.entries[id].title or C_QuestLog.GetTitleForQuestID(id) or "the quest"
@@ -354,9 +348,9 @@ function L.AbandonFailed(id)
 	T:Print(("abandoned the failed quest |cffffffff%s|r. You can accept it again."):format(title))
 	return true
 end
--- Asked hundreds of times while a route is built, of a few hundred quests: while one is (L.Building), the
--- game's answer for each is asked once and kept to the end of that build; at any other time it is asked.
--- (L.noted(id, known), where one is set: who keeps what it read, the guide's readings.)
+-- Whether you've turned a quest in. A route build asks this hundreds of times, so between L.Building(true) and
+-- L.Building(false) each answer is remembered. L.noted(id, known), when set, hears every answer (Guide.lua records what
+-- it read with it).
 local done = {}
 function L.Done(id)
 	local known
@@ -377,14 +371,15 @@ function L.Building(on)
 	done.on = on or nil
 end
 
--- Abandoned quests are remembered per character (ns.char.dropped) until accepted again; the
--- game keeps no record. Index.lua uses it to tell leftover quest items (I.Quests).
--- QUEST_TURNED_IN and QUEST_REMOVED come in no fixed order: both orders give the same result.
+-- Two things the game keeps no record of, saved for each character:
+--   ns.char.dropped   [quest] = true: quests you abandoned, until you accept them again. Index.lua uses it to find
+--                     leftover quest items.
+--   ns.char.had       [item] = true: items a quest needs but doesn't count (a key, a candle) that have been in your
+--                     bags. If one is gone again you used it, so you aren't sent for another.
+--
+-- QUEST_TURNED_IN and QUEST_REMOVED can come in either order. L.Left works with both.
 local handed = {}   -- quests turned in this session
 
--- The items a quest in the log needs and doesn't count that the bags have held since it was taken
--- (ns.char.had: [item] = true). One of those gone again was used (a key in its lock, a candle that
--- called its ghost), and nobody is sent for another. The game keeps no record of it.
 local function Had()
 	local had = ns.char.had
 	if not had then
@@ -396,14 +391,13 @@ end
 
 function L.Had(item) return Had()[item] == true end
 
--- Had and gone, and never more than one of it carried: it was used. Something that stacks is used one
--- at a time (a pick broken for each tool, a feather laid in each nest): with none left, more are needed.
+-- Only call this when the bags have none left. An item that stacks is used several times, so with none left you need
+-- more and it doesn't count as used up.
 local function UsedUp(item)
 	return L.Had(item) and (C_Item.GetItemMaxStackSizeByID(item) or 1) <= 1
 end
 
--- A quest come into the log or gone from it: what it needs has not been had (yet, or any more).
--- (What is kept by L.stamp read it: it is worked out again.)
+-- Forgets the items a quest needs, when it's accepted or leaves the log. L.Goals depends on them, so L.stamp goes up.
 local function Unhad(id)
 	local quest = D.Quest(id)
 	local had = Had()
@@ -432,7 +426,7 @@ end
 
 function L.Dropped(id) return ns.char.dropped[id] == true end
 
--- Whether the data says where an item is had: something out in the world drops, holds or sells it.
+-- Whether the data knows a place where you can get an item.
 local function Sourced(id)
 	local item = D.Item(id)
 	for _, source in ipairs(item and item.sources or NO_LINKS) do
@@ -446,17 +440,16 @@ local function Sourced(id)
 	return false
 end
 
--- An objective's line past the dash and the count the game may lead it with: the game's own strings
--- put the count first ("- 3/8 Goretusk Liver", "3/15 Defias Trapper slain"), the quest log after.
+-- Matching objective lines to names. The game writes the count last ("Goretusk Liver: 3/8") or first ("- 3/8 Goretusk
+-- Liver"). Unled removes a dash and a count at the start.
 local function Unled(text)
 	local b = text:byte(1)
 	if b and ((b >= 65 and b <= 90) or (b >= 97 and b <= 122)) then return text end
 	return (text:gsub("^[%s%-]+", ""):gsub("^%d+/%d+%s+", ""))
 end
 
--- Whether an objective's line is about this thing: it starts with its name, then the count
--- ("Dewy Lasher Frond: 0/6") or " slain" ("Webwood Spider slain: 3/10"). Containing the name is not
--- being about it: "Night Web Spider" is in "Young Night Web Spider slain", "Kobold" in "Kobold Worker slain".
+-- Whether a line is about this thing: its name, then a count or " slain". Finding the name anywhere isn't enough,
+-- because "Night Web Spider" is in "Young Night Web Spider slain" and "Kobold" in "Kobold Worker slain".
 local function Names(text, name)
 	if type(text) ~= "string" or type(name) ~= "string" or name == "" then return false end
 	text = Unled(text)
@@ -466,8 +459,7 @@ local function Names(text, name)
 end
 L.Names = Names
 
--- Whether the line starts with the name and goes on in other words ("Cauldron used: 0/1"), never
--- with more of a longer name.
+-- Whether the line starts with the name as a whole word ("Cauldron used: 0/1").
 local function Starts(text, name)
 	if type(text) ~= "string" or type(name) ~= "string" or name == "" then return false end
 	text = Unled(text)
@@ -475,8 +467,7 @@ local function Starts(text, name)
 	return text:sub(#name + 1, #name + 1):match("%a") == nil
 end
 
--- Whether the line ends with the name, after words of its own and before any count ("Shut off Main
--- Control Valve: 0/1"), never as the tail of a longer name.
+-- Whether the line ends with the name as a whole word, before any count ("Shut off Main Control Valve: 0/1").
 local function Ends(text, name)
 	if type(text) ~= "string" or type(name) ~= "string" or name == "" then return false end
 	local line = (text:gsub(":%s*%d+%s*/%s*%d+%s*$", ""))
@@ -489,18 +480,19 @@ local function NameOf(token)
 	return thing and thing.name or ""
 end
 
--- A quest's objectives with the data's goal tokens attached:
--- { text, finished, type, have, need, tokens, lacks }. A token goes to the objective whose line is about
--- it (Names), else to an unclaimed one that starts with its name, else to an unclaimed one that ends
--- with it (Ends), else to the first unclaimed objective of its type.
--- lacks: the items the quest can't be done without that the bags don't hold, that were not used
--- up already (UsedUp), and that the data says where to get (a key off a jailor, a stone out of a
--- crate): they come first (L.Asked).
--- Worked out once per log scan (L.stamp), into the tables it was worked out into last time: a quest's list and each
--- objective's table stay the same ones, as it now is. Callers must not modify the result.
+-- L.Goals(quest) -> { { text, finished, type, have, need, tokens, lacks }, ... }, one for each objective.
+--
+-- tokens says what the objective is for: { kind, id } from our data, which the game doesn't tell. Each token goes to
+-- the first objective that fits: Names, then Starts, then Ends, then one of its type, then any without a token.
+--
+-- lacks lists items the quest can't be done without that you need to get first, such as a key. It's only set when the
+-- data knows where to get them.
+--
+-- The goals are worked out once for each L.stamp, in the same tables as before. Don't change them.
 local goalsOf, goalsAt = {}, -1
-local needed = {}            -- item -> whether the bags held it when the goals were last worked out
-local spare = { fresh = {}, loose = {}, NONE = {} }   -- quests worked out this scan; the tokens left over; nothing
+local needed = {}            -- item -> whether the bags had it when the goals were worked out
+-- fresh: quests done for this L.stamp. loose: tokens not placed yet.
+local spare = { fresh = {}, loose = {}, NONE = {} }
 local function Goals(id, goals)
 	goals = goals or {}
 	local objectives = C_QuestLog.GetQuestObjectives(id) or spare.NONE
@@ -519,7 +511,6 @@ local function Goals(id, goals)
 	if not quest then return goals end
 
 	local loose, lacks = wipe(spare.loose), nil
-	-- (A quest the data knows of with nothing to get has no goals.)
 	for _, token in ipairs(quest.goals or spare.NONE) do
 		local home
 		if token.kind ~= "s" and token.kind ~= "k" then
@@ -539,8 +530,8 @@ local function Goals(id, goals)
 	end
 	for _, token in ipairs(loose) do
 		if token.kind == "s" then
-			-- An item needed but not counted (a vial, a key): attach it to the first
-			-- unfinished objective while the player has none, unless it was used up.
+			-- Kind "s" is an item the quest needs but doesn't count (a vial, a key). While you have none, it goes to
+			-- the first unfinished objective.
 			local held = C_Item.GetItemCount(token.id) > 0
 			needed[token.id] = held
 			if held then Had()[token.id] = true end
@@ -580,7 +571,7 @@ local function Goals(id, goals)
 					break
 				end
 			end
-			-- The game and the data may disagree on the type: fall back to any unclaimed objective.
+			-- The game and the data can disagree on the type.
 			if not home then
 				for _, goal in ipairs(goals) do
 					if #goal.tokens == 0 then
@@ -592,7 +583,7 @@ local function Goals(id, goals)
 			if home then home.tokens[1] = token end
 		end
 	end
-	-- (The data doesn't say which objective an item is for: every open one waits for it.)
+	-- The data doesn't say which objective needs the item, so all the unfinished ones wait for it.
 	for _, goal in ipairs(lacks and goals or spare.NONE) do
 		if not goal.finished then goal.lacks = lacks end
 	end
@@ -600,9 +591,8 @@ local function Goals(id, goals)
 	return goals
 end
 
--- The quest log's own words for a quest in it: { story, goal } (its description, and the line that sums up its
--- objectives), by its place in the log, as the game's tooltip and quest log search read them. Kept until the log
--- changes; nil for a quest not in the log, or one the game has no words for yet (asked again next time).
+-- A quest's text in the log: { story = its description, goal = the summary of its objectives }. nil for a quest that
+-- isn't in the log, or while the game hasn't loaded the text.
 local texts, textsOf = {}, nil
 function L.Text(id)
 	if textsOf ~= L.version then
@@ -624,7 +614,6 @@ end
 
 function L.Goals(id)
 	if goalsAt ~= L.stamp then
-		-- (Quests gone from the log let go of theirs.)
 		for gone in pairs(goalsOf) do
 			if not L.entries[gone] then goalsOf[gone] = nil end
 		end
@@ -640,14 +629,12 @@ function L.Goals(id)
 	return goals
 end
 
--- What an objective is worked on through now: while its quest lacks an item it can't be done
--- without, that item alone (the altar is no place to go without the stone); else everything it asks for.
+-- The tokens to go for now: the missing items if there are any, otherwise the objective's.
 function L.Asked(goal)
 	return goal.lacks or goal.tokens
 end
 
--- The index of the objective that counts this thing (kind "i" item, "c" creature, "o" object):
--- the one whose line is about it (Names). nil if none.
+-- The index of the objective about this thing, or nil. kind: "i" item, "c" creature, "o" object.
 function L.GoalOf(id, kind, thing)
 	local record
 	if kind == "i" then record = D.Item(thing) else record = D.Thing(kind, thing) end
@@ -673,8 +660,8 @@ end
 
 local function Started(id) return L.Has(id) or L.Done(id) end
 
--- The share of its XP a quest gives at the player's level: all of it until five levels below,
--- then 20% less per level, down to 10%.
+-- The share of its XP a quest pays at your level, from 0.1 to 1. It's the full XP until the quest is more than five
+-- levels below you, then 20% less for each level.
 function L.Share(level)
 	if level <= 0 then return 1 end
 	return math.max(1, math.min(10, 2 * (level - me.level) + 20)) / 10
@@ -684,15 +671,15 @@ function L.Pays(quest)
 	return quest.xp and math.floor(quest.xp * L.Share(quest.level) + 0.5) or nil
 end
 
--- Whether a quest a chain leads to could be yours: offered, for your side or race, not held, not done.
+-- Whether you could still do this quest: it exists in the game, is for your faction or race, and isn't in your log or
+-- done. side is "", a faction letter, or race IDs with "/" between them.
 function L.Next(after)
 	local id = after.id
 	return not after.flags:find("h", 1, true) and not L.Has(id) and not L.Done(id)
 		and (after.side == "" or after.side == me.side or ("/" .. after.side .. "/"):find(me.raceTag, 1, true) ~= nil)
 end
 
--- The worthwhile quest this one unlocks (directly or up to three links on), if any. Worthwhile means it pays
--- its full XP: one that pays less is behind you too, its fights worth little or nothing, and no reason to go.
+-- The first quest within three steps down the chain that still pays its full XP, or nil.
 function L.Opens(quest, depth)
 	for _, id in ipairs(quest.opens or NO_LINKS) do
 		local after = D.Quest(id)
@@ -707,28 +694,26 @@ function L.Outgrown(quest)
 	return L.Share(quest.level) < MEAGRE and not L.Opens(quest)
 end
 
--- Gray: below the game's trivial level range.
+-- Whether a quest of this level is gray to you.
 function L.Trivial(level)
 	return level > 0 and me.level - level > me.trivial
 end
 
--- A quest zone mode leaves out: gray, not done, and the setting that brings such quests back is off. A finished
--- one is still shown, to be handed in. (`quest` is an ID.)
+-- Whether a quest in your log is left out because it's gray (the track and grayZone settings). A finished one never is,
+-- so you can turn it in. `quest` is an ID.
 function L.Ignored(quest)
 	if ns.T.db.track ~= "zone" or ns.T.db.grayZone then return false end
 	local entry = L.entries[quest]
 	return entry ~= nil and L.Trivial(entry.level or 0) and not C_QuestLog.IsComplete(quest)
 end
 
--- Gray, and the giver lists none such: the game filters out trivial quests (its default) until the
--- player tracks them. A rule of what is on offer (Rules, "gray"): whoever asks that need not ask this.
+-- Quest givers don't list gray quests until you track low-level quests on the minimap. L.CanStart checks this already.
 function L.Hidden(quest)
 	return L.Trivial(quest.level) and C_Minimap.IsFilteredOut(Enum.MinimapTrackingFilter.TrivialQuests)
 end
 
--- Whether the player began or stopped tracking low-level quests (MINIMAP_UPDATE_TRACKING is sent for every
--- kind of tracking). Then what is on offer is asked again. (The first one of a session counts: what it was
--- before isn't known.)
+-- Call on MINIMAP_UPDATE_TRACKING, which fires for every kind of tracking. Returns true if low-level quests were
+-- switched on or off, and always on the first call.
 local filtered
 function L.GrayChanged()
 	local now = C_Minimap.IsFilteredOut(Enum.MinimapTrackingFilter.TrivialQuests)
@@ -738,7 +723,10 @@ function L.GrayChanged()
 	return true
 end
 
--- A preGroup prerequisite not turned in. Unless strict, a done quest that excludes it satisfies it.
+-- Earlier quests come in two lists: all of preGroup have to be done, but only one of preSingle.
+
+-- Whether a quest from preGroup still has to be done. If you did another quest instead that rules it out, it counts as
+-- done too, unless quest.strict says otherwise.
 local function Unmet(quest, before)
 	if L.Done(before) then return false end
 	local other = not (quest.strict and quest.strict[before]) and D.Quest(before)
@@ -749,7 +737,7 @@ local function Unmet(quest, before)
 end
 L.Unmet = Unmet
 
--- Whether none of preSingle (any one will do) is done.
+-- Whether there is a preSingle list and none of it is done.
 local function NoneOf(quest)
 	if not quest.preSingle then return false end
 	for _, before in ipairs(quest.preSingle) do
@@ -758,7 +746,7 @@ local function NoneOf(quest)
 	return true
 end
 
--- The ID of an unmet prerequisite, or nil. preSingle needs any one done, preGroup all.
+-- The ID of an earlier quest that has to be done first, or nil.
 function L.Before(quest)
 	if NoneOf(quest) then return quest.preSingle[1] end
 	for _, before in ipairs(quest.preGroup or NO_LINKS) do
@@ -766,21 +754,22 @@ function L.Before(quest)
 	end
 end
 
--- A rule the quest fails, added to `out` (L.Missing): true to go on to the next rule. Without `out`
--- (L.CanStart) it is false, and the first rule failed ends the walk.
+-- Rules (below) runs in two ways. For L.CanStart there is no `out`, and it returns false at the first rule the quest
+-- fails. For L.Missing it adds every failed rule to `out`.
+--
+-- Miss returns true when Rules should go on to the next rule. Stop is for a rule that makes the others pointless.
 local function Miss(out, what, id, value)
 	if not out then return false end
 	out[#out + 1] = { what = what, id = id, value = value }
 	return true
 end
 
--- A state that makes every other rule moot (in the log, done, never offered): the walk ends.
 local function Stop(out, what)
 	if out then out[#out + 1] = { what = what } end
 	return false
 end
 
--- The side, race and class rules. With `out`, each one failed is added to it.
+-- The faction, race and class rules.
 local function Mine(quest, out)
 	local fits = true
 	local side = quest.side
@@ -790,7 +779,7 @@ local function Mine(quest, out)
 			if not Miss(out, "side", nil, side) then return false end
 		end
 	elseif side ~= "" then
-		-- Race IDs: "1/3/95".
+		-- Race IDs, like "1/3/95".
 		if not ("/" .. side .. "/"):find(me.raceTag, 1, true) then
 			fits = false
 			if not Miss(out, "race", nil, side) then return false end
@@ -807,12 +796,11 @@ function L.ForMe(quest)
 	return Mine(quest)
 end
 
--- The spell a class quest teaches when the character knows it already, or nil: such a quest is no longer to be
--- had (Pets.lua sets it: a hunter who can tame has no taming quest left at any race's trainer). nil: none known.
+-- Set by Pets.lua. L.Taught(quest) returns the spell a class quest teaches if you know it already, because the game
+-- doesn't offer the quest then.
 L.Taught = nil
 
--- Quests a quest giver was seen not to offer (see "What a quest giver offers" below):
--- [quest] = the giver, as "n240".
+-- Quests a quest giver didn't offer: [quest] = the giver, like "n240". See "What a quest giver offers" below.
 local function Unoffered()
 	local marks = ns.char.unoffered
 	if not marks then
@@ -822,17 +810,14 @@ local function Unoffered()
 	return marks
 end
 
--- The player's word that a giver doesn't offer a quest, kept as a giver's own list is (L.Heard): for a
--- window the game never opened, as an object with nothing to give opens none, so nothing was heard.
+-- For when the player says a giver doesn't offer a quest. L.Heard can't find that out when no window opens, like at an
+-- object with nothing to give.
 function L.NotOffered(id, giver)
 	Unoffered()[id] = giver
 	L.ForgetOffers()
 end
 
--- Every item in the bags and on the keyring, as a set: one walk over the slots each time the bags
--- change (L.BagsChanged), however many items the data watches, and a rule asked of many quests
--- then asks the game nothing.
--- (One table, emptied and filled again: no garbage for each loot.)
+-- Every item in your bags and on the keyring, as a set. It's read again after the bags change (L.BagsChanged).
 local holding, stale = {}, true
 local function Walk(bag)
 	local GetItemID = C_Container.GetContainerItemID
@@ -851,8 +836,7 @@ local function Holding()
 	return holding
 end
 
--- The giver offers it only to someone carrying one of its `needs` (a book for the librarians), and
--- nothing of those is in the bags.
+-- Some quests are only offered while you carry one of their `needs`. True when you carry none of them.
 function L.Lacks(quest)
 	local needs = quest.needs
 	if not needs then return false end
@@ -863,8 +847,8 @@ function L.Lacks(quest)
 	return true
 end
 
--- A repeatable quest that is the way to something a quest in your log still needs. Seeking the Kor Gem
--- gives the Purified Kor Gem for The Test of Righteousness. It's part of that quest, so the setting doesn't hide it.
+-- Whether a repeatable quest gives an item that a quest in your log still needs. Seeking the Kor Gem gives the Purified
+-- Kor Gem for The Test of Righteousness. Such a quest is available even with the setting for repeatable quests off.
 function L.Hands(quest)
 	local offer = D.Offer(quest.id)
 	for _, each in ipairs(offer and offer.items or NO_LINKS) do
@@ -882,8 +866,7 @@ function L.Hands(quest)
 	return false
 end
 
--- Every rule a quest is offered by. `out` nil: false at the first one failed (L.CanStart). A table:
--- each one failed is added to it as { what, id, value } and the walk goes on (L.Missing).
+-- L.CanStart explains inHand, byData and gray.
 local function Rules(quest, inHand, byData, out, gray)
 	local flags, id = quest.flags, quest.id
 	if flags:find("h", 1, true) then return Stop(out, "never") end
@@ -900,11 +883,10 @@ local function Rules(quest, inHand, byData, out, gray)
 	if me.level < quest.minLevel and not Miss(out, "level", nil, quest.minLevel) then return false end
 	if quest.maxLevel and me.level > quest.maxLevel and not Miss(out, "maxLevel", nil, quest.maxLevel) then return false end
 	if not T.db.lowLevel and L.Outgrown(quest) and not Miss(out, "outgrown") then return false end
-	-- (Gray, and its giver lists no gray quest. An item in your bags starts its quest all the same.)
+	-- An item in your bags starts its quest even when it's gray.
 	if not gray and not inHand and L.Hidden(quest) and not Miss(out, "gray") then return false end
 
 	if not Mine(quest, out) and not out then return false end
-	-- What a class quest teaches is known already (L.Taught).
 	if quest.classes and L.Taught then
 		local spell = L.Taught(quest)
 		if spell and not Miss(out, "learned", nil, spell) then return false end
@@ -919,17 +901,16 @@ local function Rules(quest, inHand, byData, out, gray)
 	end
 	if quest.next and Started(quest.next) and not Miss(out, "past", quest.next) then return false end
 	if quest.breadcrumbFor and Started(quest.breadcrumbFor) and not Miss(out, "led", quest.breadcrumbFor) then return false end
-	-- A breadcrumb to this quest is in the log: it is turned in first.
+	-- A breadcrumb quest is one that only sends you to this one. If it's in your log, turn it in first.
 	for _, crumb in ipairs(quest.breadcrumbs or NO_LINKS) do
 		if L.Has(crumb) and not Miss(out, "crumb", crumb) then return false end
 	end
 	if quest.parent and not L.Has(quest.parent) and not Miss(out, "parent", quest.parent) then return false end
 	if quest.untilDone and L.Done(quest.untilDone) and not Miss(out, "until", quest.untilDone) then return false end
 	if quest.disabledBy and L.Has(quest.disabledBy) and not Miss(out, "disabled", quest.disabledBy) then return false end
-	-- Needs a profession specialty, which isn't checked.
+	-- These need a profession specialty, which we can't check.
 	if quest.spec and not Miss(out, "spec", quest.spec) then return false end
 
-	-- It needs a giver this character can use: an object, a friendly NPC, or a start item.
 	local offered = inHand or false
 	for _, token in ipairs(quest.starts) do
 		if offered then break end
@@ -939,7 +920,7 @@ local function Rules(quest, inHand, byData, out, gray)
 			local npc = D.Npc(token.id)
 			offered = npc ~= nil and L.Friendly(npc)
 		elseif token.kind == "i" then
-			-- A start item counts until the player has one (then L.Carried covers it).
+			-- Once you have the item, the quest comes from L.Carried instead.
 			offered = D.StartItem(token.id) ~= nil and C_Item.GetItemCount(token.id) == 0
 		end
 	end
@@ -950,8 +931,7 @@ local function Rules(quest, inHand, byData, out, gray)
 	if skill and Skill(skill.id) < math.max(1, skill.value) and not Miss(out, "skill", skill.id, math.max(1, skill.value)) then
 		return false
 	end
-	-- A spell it asks you to know first (your first mount's quest: Riding, taught by a trainer). Below zero, one it
-	-- is closed by once you know it: lost as a quest whose own lesson you have already (learned).
+	-- quest.spell is a spell you have to know first. A negative number is a spell you must NOT know.
 	local spell = quest.spell
 	if spell and spell ~= 0 then
 		local known = C_SpellBook.IsSpellKnown(math.abs(spell)) == true
@@ -973,22 +953,31 @@ local function Rules(quest, inHand, byData, out, gray)
 	return true
 end
 
--- inHand: the quest starts from an item the player holds, so no giver is needed.
--- byData: the data's rules only, ignoring what a giver was seen to offer.
--- gray: gray or not (a dungeon run asks for its quests either way).
+-- Whether a quest is available to you.
+--   inHand   you have the item that starts it, so it needs no giver
+--   byData   ignore what quest givers were seen to offer
+--   gray     allow a gray quest, as a dungeon run does
 function L.CanStart(quest, inHand, byData, gray)
 	return Rules(quest, inHand, byData, nil, gray)
 end
 
--- Why a quest isn't offered: every rule it fails, as { what, id, value }, by the same walk as
--- L.CanStart (empty when it is offered). A start item in the bags counts as its giver.
---   never, raid, log, done   the walk ended there        repeatable, hidden, outgrown   a setting or your pick
---   gray                     its giver lists no gray quest until you track low-level quests (L.Hidden)
---   unoffered (value: the giver who didn't list it)       level, maxLevel (value)        side, race, class (value)
---   oneOf (value: the quests, any one), before, instead, past, led, crumb, parent, until, disabled (id: a quest)
---   spec, giver                                           skill, rep, repMax (id, value)
---   spell (id: the spell to know first)
---   carry (value: the items, any one)                     learned (value: the spell it teaches, known already)
+-- Why a quest isn't available: { { what, id, value }, ... }, one for each rule it fails. Empty when it's available.
+--   never, raid, log, done       nothing else was checked
+--   repeatable, outgrown         left out by a setting
+--   hidden                       you hid it
+--   gray                         see L.Hidden
+--   unoffered                    value: the giver that didn't list it
+--   level, maxLevel              value: the level
+--   side, race, class            value: who it's for
+--   oneOf                        value: the quests. One of them has to be done
+--   before, crumb, parent        id: a quest to do first, to turn in first, or to have in your log
+--   instead, past, led, until, disabled   id: a quest you have or did that rules this one out
+--   spec                         id: the profession specialty
+--   giver                        nobody you can use starts it
+--   skill, rep, repMax           id, value: the profession or faction, and how much
+--   spell                        id: a spell to learn first
+--   learned                      value: a spell you know already
+--   carry                        value: the items. You need one of them with you
 function L.Missing(quest)
 	local out, held = {}, false
 	for _, token in ipairs(quest.starts) do
@@ -998,22 +987,21 @@ function L.Missing(quest)
 	return out
 end
 
--- Chains
--- A quest is lost to this character when a rule it fails won't change by playing on, or the game keeps it from
--- the giver's list (gray, L.Hidden; a giver seen not to list it, until a turn-in there). Whatever comes after a
--- lost quest in its chain is lost with it: all of preGroup are needed, one of preSingle.
---   L.Lost(id, gray)   the quest its chain breaks at (itself, or one before it), or nil. `gray`: gray and outgrown
---                      don't count for the quest itself (a dungeon run asks for its quests either way)
---   L.Owed(id)         the quests still to take and hand in before it, by the way with the fewest, earliest first;
---                      none in the log ({} when it is open, or lost)
--- Only what play brings loses a quest (FOR_GOOD). Who a quest is for (side, race, class, never offered) is the
--- asker's to say: a guide's step has its own conditions, and the data is wrong about some of this game's quests.
--- A raid's quest is no loss either: it can be done, only not by the route.
--- Worked out once for each change of availability (L.version), level or the game's gray filter.
-local CHAIN_DEEP = 25        -- links followed back: no chain is longer
+-- Quest chains
+--
+-- A quest is lost when it fails a rule that playing on won't change (FOR_GOOD). Every quest after it in the chain is
+-- lost too.
+--   L.Lost(id, gray)   the quest where the chain breaks, this one or an earlier one, or nil if it can still be done.
+--                      gray: don't count this quest as lost for being gray or outgrown, as a dungeon run needs
+--   L.Owed(id)         the quests to do before it, first one first, on the shortest way. Leaves out those in your log.
+--                      Empty when it's available or lost
+--
+-- The faction, race and class rules aren't in FOR_GOOD, because guide steps check those themselves and the data is
+-- wrong for some quests. The answers are kept until Chains() sees a change.
+local CHAIN_DEEP = 25        -- quests followed back. No chain is longer
 local FOR_GOOD = { maxLevel = true, instead = true, past = true, led = true, ["until"] = true, hidden = true,
 	outgrown = true, gray = true, unoffered = true, learned = true }
-local LOW = { outgrown = true, gray = true }   -- (what a dungeon run asks for all the same)
+local LOW = { outgrown = true, gray = true }   -- ignored with L.Lost's `gray`
 local chains = { version = -1, level = -1, trivial = nil, key = nil, lost = {}, kept = {}, links = {}, owed = {} }
 
 local function Chains()
@@ -1029,7 +1017,6 @@ local function Chains()
 	return chains
 end
 
--- Whether the quest itself can't be had, for good. (`gray`: as for L.Lost.)
 local function Barred(quest, gray)
 	for _, miss in ipairs(L.Missing(quest)) do
 		if FOR_GOOD[miss.what] and not (gray and LOW[miss.what]) then return true end
@@ -1037,9 +1024,9 @@ local function Barred(quest, gray)
 	return false
 end
 
-local Link   -- below
+local Link
 
--- The quest the chain before `quest` breaks at, or nil. `depth`: links followed back so far.
+-- The earlier quest where the chain to `quest` breaks, or nil. depth: quests followed back so far.
 local function Before(quest, depth)
 	if depth >= CHAIN_DEEP then return nil end
 	for _, before in ipairs(quest.preGroup or NO_LINKS) do
@@ -1056,7 +1043,7 @@ local function Before(quest, depth)
 	return found
 end
 
--- A link before the quest asked about: lost by any rule for good, or by its own chain.
+-- The same for an earlier quest, including itself.
 function Link(id, depth)
 	if L.Has(id) or L.Done(id) then return nil end
 	local quest = D.Quest(id)
@@ -1064,14 +1051,14 @@ function Link(id, depth)
 	local memo = Chains().links
 	local known = memo[id]
 	if known ~= nil then return known or nil end
-	-- (Seen again further down its own chain: the data loops. Not lost by that.)
+	-- Some chains in the data loop. This stops the search when it comes back here.
 	memo[id] = false
 	local found = Barred(quest, false) and id or Before(quest, depth)
 	memo[id] = found or false
 	return found
 end
 
--- What the chains were worked out for: what is kept of them elsewhere is kept by it.
+-- Changes whenever the answers of L.Lost and L.Owed may have. For caches elsewhere.
 function L.ChainsKey()
 	local c = Chains()
 	if not c.key then c.key = c.version .. ":" .. c.level .. ":" .. tostring(c.trivial) end
@@ -1109,7 +1096,7 @@ local function Owed(id, depth, into, seen)
 		if Unmet(quest, before) then Add(before) end
 	end
 	if NoneOf(quest) then
-		-- One of them: the one that holds with the fewest to do first.
+		-- Only one is needed: take the one with the fewest quests before it.
 		local best, fewest
 		for _, before in ipairs(quest.preSingle) do
 			if not Link(before, 1) then
@@ -1125,11 +1112,11 @@ function L.Owed(id)
 	local memo = Chains().owed
 	local list = memo[id]
 	if not list then
-		-- (Kept before the walk: a chain that loops back here finds it, empty, and ends.)
+		-- Saved before the search, so a chain that loops back here finds an empty list and stops.
 		list = {}
 		memo[id] = list
 		if not L.Has(id) and not L.Done(id) and not L.Lost(id) then
-			-- (Marked as had: a loop never owes the quest to itself.)
+			-- In a loop, the quest mustn't come before itself.
 			local into = { [id] = true }
 			Owed(id, 0, into, {})
 			for i, before in ipairs(into) do list[i] = before end
@@ -1138,8 +1125,8 @@ function L.Owed(id)
 	return list
 end
 
--- (me.maps: a map's quests this character may ever be offered: of its side, race and class, none a raid's or
--- never offered. The same all session, so what is on offer is asked again, at every change, of those alone.)
+-- The available quests that start on a map. me.maps keeps the ones this character could ever get, so the other rules
+-- are only checked for those.
 function L.StartsOn(map)
 	local list = starts[map]
 	if not list then
@@ -1161,14 +1148,13 @@ function L.StartsOn(map)
 	return list
 end
 
--- Clears the availability cache (level, reputation, profession or setting changed).
+-- Call this when anything the rules check has changed: level, reputation, professions, settings.
 function L.ForgetOffers()
 	wipe(starts)
 	L.version = L.version + 1
 end
 
--- Items in the bags that start an available quest: { { item, quest }, ... }.
--- Recomputed when the bags change (L.BagsChanged).
+-- Items in your bags that start an available quest: { { item, quest }, ... }.
 local carried, carrying
 function L.Carried()
 	if not carried then
@@ -1186,11 +1172,13 @@ function L.Carried()
 end
 
 -- What a quest giver offers
--- The data's prerequisites are incomplete, so a quest giver's own list corrects them: a quest
--- the data says this giver has for the character but the list lacks is marked unavailable
--- (ns.char.unoffered) everywhere, guide steps included, until the giver lists it or a quest is
--- turned in to that giver. A list holding a finished quest is ignored (the turn-in may unlock
--- more), and so is a quest with more than one giver.
+--
+-- The data doesn't know every rule, so quest givers correct it. When a giver doesn't list a quest the data says they
+-- have for you, it's marked in ns.char.unoffered and left out everywhere, guide steps included. The mark goes when the
+-- giver lists the quest, or when you turn in a quest to that giver.
+--
+-- Nothing is marked while you have a finished quest to turn in there, because that can unlock more. A quest with
+-- several givers is never marked.
 
 local NONE = {}
 
@@ -1198,7 +1186,7 @@ function L.Unoffered(id)
 	return Unoffered()[id] ~= nil
 end
 
--- The giver lists the quest: clear its mark.
+-- Call when a giver lists a quest.
 function L.Offered(id)
 	local marks = Unoffered()
 	if marks[id] then
@@ -1220,7 +1208,7 @@ local function OneGiver(quest)
 	return givers == 1
 end
 
--- Quest IDs as ranges: "7,33,91741-91745".
+-- Quest IDs as a short text: "7,33,91741-91745".
 local function Ranges(ids)
 	table.sort(ids)
 	local out, from, to = {}, nil, nil
@@ -1237,11 +1225,9 @@ local function Ranges(ids)
 	return table.concat(out, ",")
 end
 
--- What a giver's list taught (ShyQuestDB.offers, account-wide): a quest of theirs the data called on offer
--- that they didn't list, and one they listed, each with every quest the character had done at the time,
--- so that what a quest waits on can be read off what was handed in between the two. Only surprises are
--- kept: a "no" the data has no word on, and a "yes" after a "no" or against the data's word. The latest
--- "no" and the earliest "yes" of each character, as the fewest quests lie between them.
+-- Collects data for the addon, only with /shy quest dev on. It saves where a giver's list and our data disagree, with
+-- all quests the character had done then (ShyQuestDB.offers[quest][giver][character]). A quest that was missing at
+-- first and listed later was unlocked by something done in between, so the latest "no" and the earliest "yes" are kept.
 local function Record(kind, thing, offered)
 	local offers = T.db.dev and T.db.offers
 	if not offers then return end
@@ -1273,12 +1259,12 @@ local function Record(kind, thing, offered)
 	end
 end
 
--- The player is talking to `thing` (kind "n" NPC or "o" object), which lists `offered`:
--- { [quest] = true }.
---   pending   the list holds a finished quest to turn in
---   asked     { [quest] = true }: quests the guide's current steps accept here, checked
---             regardless of the rules
--- Returns the quests newly marked unavailable, if any.
+-- Call when you talk to a quest giver.
+--   kind, thing   "n" and its NPC record, or "o" and its object record
+--   offered       what it lists: { [quest] = true }
+--   pending       true when you have a finished quest to turn in there
+--   asked         { [quest] = true }: quests your guide's steps accept here. They're marked even if our rules say no
+-- Returns a list of the quests it just marked, or nil.
 function L.Heard(kind, thing, offered, pending, asked)
 	local marks, changed, gone = Unoffered(), false, nil
 	for id in pairs(offered) do
@@ -1290,7 +1276,7 @@ function L.Heard(kind, thing, offered, pending, asked)
 		local function Look(id)
 			if offered[id] or marks[id] or L.Has(id) or L.Done(id) then return end
 			local quest = D.Quest(id)
-			-- (A gray one is left out of the list by the game, not by the giver.)
+			-- A gray quest is missing because of the game's filter, not because of the giver.
 			if quest and not L.Hidden(quest) and OneGiver(quest) and ((asked ~= nil and asked[id]) or L.CanStart(quest, false, true)) then
 				marks[id], changed = giver, true
 				gone = gone or {}
@@ -1304,7 +1290,7 @@ function L.Heard(kind, thing, offered, pending, asked)
 	return gone
 end
 
--- A quest was turned in: clear the marks set at the NPC that took it.
+-- Call when a quest was turned in.
 function L.HandedIn(id)
 	local quest, marks, changed = D.Quest(id), Unoffered(), false
 	for _, token in ipairs(quest and quest.ends or NONE) do
@@ -1316,19 +1302,16 @@ function L.HandedIn(id)
 	if changed then L.ForgetOffers() end
 end
 
--- The bags changed: only a quest-starting item coming or going affects availability. Returns whether
--- anything the quests or the guide read of the bags changed: a quest-starting item, an item a quest waits
--- for, or a count of an item the guide's live steps count (G.ItemsNow); anything else in the bags is the
--- errands' alone (the route is built again, the guide left as it is).
-local counted = {}           -- item -> its count as last seen, of those the guide's live steps count
+-- Call when the bags change. Returns true if that matters to your quests or the guide: an item that starts a quest, one
+-- a quest needs, or one the guide's current steps count (G.ItemsNow). For anything else only the errands need updating.
+local counted = {}           -- item -> its last count, for the items the guide's steps count
 function L.BagsChanged()
-	-- The bags walked once (Holding); then each watched item is a lookup.
 	stale = true
 	local held, now = Holding(), {}
 	for _, id in ipairs(D.StartItems()) do
 		if held[id] then now[#now + 1] = id end
 	end
-	-- And an item a giver waits to see before offering a quest (L.Lacks).
+	-- Items you have to carry to be offered a quest (L.Lacks).
 	now[#now + 1] = "/"
 	for _, id in ipairs(D.OfferedWith()) do
 		if held[id] then now[#now + 1] = id end
@@ -1340,8 +1323,7 @@ function L.BagsChanged()
 		L.ForgetOffers()
 		quests = true
 	end
-	-- An item a quest waits for came into the bags or left them: no word of that comes from the
-	-- quest log, so what is kept by its stamp is worked out again.
+	-- The quest log doesn't change when a quest's needed item comes or goes, so L.stamp goes up here.
 	local changed = false
 	for id, held in pairs(needed) do
 		local has = C_Item.GetItemCount(id) > 0
@@ -1354,8 +1336,7 @@ function L.BagsChanged()
 		local count = C_Item.GetItemCount(id)
 		local was = counted[id]
 		if was ~= count then
-			-- (A count a step needs reached, or no longer: the guide is asked again. Short of it either
-			-- way, a loot is the errands' alone: the card's count comes with the quest log.)
+			-- Where a step needs a number, only reaching it or falling below it matters.
 			if type(need) ~= "number" or was == nil or (was >= need) ~= (count >= need) then quests = true end
 		end
 		counted[id] = count

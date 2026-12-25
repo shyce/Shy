@@ -1,12 +1,12 @@
--- Keeps the game's frame rate label (Ctrl+R, FramerateFrame) from overlapping an info bar.
--- The game anchors the label to the screen's bottom right corner, where an info bar often is. While the label
--- overlaps a bar, it is re-homed next to that bar. If the player has placed the label in Edit Mode, it is left alone.
+-- Moves the game's frame rate label (Ctrl+R) beside an info bar when the two overlap.
+-- The game puts it in the bottom right corner of the screen, where a bar often is. If you moved the label yourself
+-- in Edit Mode, it's left alone.
 
 local HUD = Shy.HUD
 
 local K = { gap = 5 }   -- space between the bar and the label
 
--- A frame's rect in UIParent units: left, bottom, right, top. Nil if it can't be read.
+-- Returns left, bottom, right and top in UIParent units, or nil if they can't be read.
 local function Rect(frame)
 	local l, b, w, h = frame:GetLeft(), frame:GetBottom(), frame:GetWidth(), frame:GetHeight()
 	if not (l and b and w and h) then return nil end
@@ -15,7 +15,7 @@ local function Rect(frame)
 	return l * s, b * s, (l + w) * s, (b + h) * s
 end
 
--- The first visible info bar that overlaps the given rect.
+-- Returns a visible info bar that overlaps the rect.
 local function Under(l, b, r, t)
 	local found
 	HUD.Each(function(box)
@@ -26,13 +26,13 @@ local function Under(l, b, r, t)
 	return found
 end
 
-local seating = false
+local seating = false   -- stops the hooks below from running Seat inside itself
 local function Seat()
 	local words = FramerateFrame
 	local box = HUD.Adopted(words)
 	if not box or seating then return end
 	seating = true
-	-- Clear our home first, so the overlap test below uses the game's own position.
+	-- Put it back where the game had it, then check for an overlap there.
 	if HUD.Seated(box) then HUD.SetHome(box, nil) end
 	if words:IsShown() and not HUD.IsPlaced(box) then
 		local l, b, r, t = Rect(words)
@@ -40,7 +40,7 @@ local function Seat()
 		local bl, bb, br = nil, nil, nil
 		if bar then bl, bb, br = Rect(bar) end
 		if bl then
-			-- Put the label on the bar's side that faces the screen's centre, if it fits there.
+			-- Use the side nearer the middle of the screen, if it fits.
 			local right = (bl + br) / 2 >= UIParent:GetWidth() / 2
 			if right and bl - K.gap - (r - l) >= 0 then
 				HUD.SetHome(box, { "BOTTOMRIGHT", "BOTTOMLEFT", bl - K.gap, bb })
@@ -52,10 +52,9 @@ local function Seat()
 	seating = false
 end
 
--- The label's width changes with the number it shows, so check again on every size change.
+-- Its width changes with the number it shows.
 for _, script in ipairs({ "OnShow", "OnHide", "OnSizeChanged" }) do FramerateFrame:HookScript(script, Seat) end
 
--- Check again when an info bar is shown, hidden, moved or resized.
 local function Ours(box)
 	if type(box) == "table" and type(box.id) == "string" and box.id:find("^shypanel") and FramerateFrame:IsShown() then Seat() end
 end

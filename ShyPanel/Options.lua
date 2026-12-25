@@ -1,8 +1,5 @@
--- Settings rows: the main layout, the second bar's switch, "New bar", one on/off row per plugin, a visibility rule
--- per bar, and the Edit Mode link. A plugin registered after this file runs gets its row when it is registered. The
--- row of a plugin that does not fit this character is hidden. An extra bar's visibility row is shown only while that
--- bar is in use. Setup offers the main layout as tiles. What belongs to one bar (where it is docked, its background,
--- its colors, which plugins it holds) is changed on the bar itself: its right-click menu, a drag, Edit Mode.
+-- The settings page, and the "Where should your info bars go?" question in setup.
+-- What belongs to a single bar (where it's docked, its background and colors) is in that bar's right-click menu.
 
 local ADDON, ns = ...
 local T, B = ns.T, ns.Bars
@@ -15,11 +12,11 @@ local list = {
 	{ key = "place", label = "Where they go", apply = B.Placed, items = B.PLACES, dropdown = true,
 		words = "info bar panel place under action bars chat meter map top bottom screen edge two one layout dock stack",
 		desc = "Where your bars start out. Right-click a bar to dock that one somewhere else." },
-	{ note = "Your XP bar isn't under your action bars, so your bars are under the map.", alert = true,
+	{ note = "There's no room under your action bars, so your bars are under the map.", alert = true,
 		shown = function() return B.Wanted() == "under" and not B.RowFree() end },
 	{ key = "second", label = "Second bar", sub = true, shown = B.Pairs, apply = ns.Apply,
 		words = "info bar panel two split left chat",
-		-- (Kept in this layout's bars, made yours by the change. Its default: whether the layout's set has two.)
+		-- Saved with the bars for this layout (Sets.lua), not directly in T.db.
 		get = function() return B.Data().second ~= false end,
 		set = function(on)
 			if (B.Data().second ~= false) ~= (on and true or false) then B.Mine().second = on and true or false end
@@ -28,19 +25,17 @@ local list = {
 			local S = ns.Sets
 			return S.Defaults(S.key, S.Rev(), S.place).second ~= false
 		end,
-		desc = "Your friends, gold and bags get a bar of their own. Off, they join the first bar." },
+		desc = "Your friends, gold and bags show on a second bar. With this off, they join the first one." },
 	{ id = "newBar", label = "New bar", button = "Add", words = "info bar panel extra more create another",
 		shown = function() return B.Lead() ~= nil end,
+		enabled = function() return B.Slot() ~= nil, B.FULL end,
 		says = function() return ("%d of %d"):format(B.Extras(), B.K.extras) end,
 		desc = "Pick what it starts with. Then drag more onto it, or dock it anywhere.",
 		run = function(button) UI.DropMenu(button, function(root) B.NewRows(root) end) end },
 	{ section = "Plugins" },
 }
 
--- Builds a plugin's on/off row. Its bar and position are changed on the bars (right click, drag, Edit Mode), not
--- here. Hidden while the plugin does not fit this character. Ticked: it shows on its bar. A bar that picks what it
--- shows is yours once you tick or untick one of its plugins here.
-local told = {}
+local told = {}   -- plugin ids that have a row
 local function Row(plugin)
 	told[plugin.id] = true
 	local id = plugin.id
@@ -49,7 +44,7 @@ local function Row(plugin)
 		shown = function() return Shy.Panel.Fits(plugin) end,
 		get = function() return B.Showing(plugin) end,
 		set = function(on)
-			-- (Set to what it shows: nothing is written, so bars on the layout's set stay on it.)
+			-- Writing anything makes the bars your own, so skip it when nothing changes.
 			if B.Showing(plugin) ~= (on and true or false) then
 				B.ClaimFor(plugin)
 				B.Mine().plugins[id] = on and true or false
@@ -59,7 +54,7 @@ local function Row(plugin)
 end
 for _, plugin in ipairs(Shy.Panel.List()) do list[#list + 1] = Row(plugin) end
 
--- One visibility rule per bar (Shy.Settings.Shows), each shown only while its bar is a piece on the screen.
+-- "When it shows", for each bar in use. The row under the action bars has none, since it's part of ShyXP's bars.
 if Shy.Settings.Shows then
 	local function Main()
 		local place = B.Place()
@@ -68,7 +63,6 @@ if Shy.Settings.Shows then
 	Shy.Settings.Shows(list, "shypanel.right", "Info bar shows", { shown = Main, words = "info bar panel" })
 	Shy.Settings.Shows(list, "shypanel.left", "Second bar shows", { shown = function() return B.Pairs() and B.Data().second ~= false end,
 		words = "info bar panel" })
-	-- (One per extra bar slot, shown while the slot is in use.)
 	for n, key in ipairs(B.KEYS) do
 		Shy.Settings.Shows(list, "shypanel." .. key, B.SHOWS:format(n),
 			{ shown = function() return B.Live(key) end, words = "info bar panel extra own" })
@@ -77,14 +71,13 @@ end
 list[#list + 1] = Shy.Settings.Layout("Move, size and dock your info bars.", "shypanel.right")
 T:Settings(list)
 
--- A plugin registered after this list was built: add its row at the end.
+-- Plugins from addons that load later.
 Shy:On("SHY_PANEL_PLUGIN", function(id)
 	if told[id] then return end
 	local plugin = Shy.Panel.Get(id)
 	if plugin then T:Settings({ Row(plugin) }) end
 end)
 
--- Setup offers the main layout as tiles. A tile sets the "place" setting through Shy.Settings.Change.
 if Shy.Pieces and Shy.Pieces.Add then
 	local function Tile(value, title, say, glyph) return { value = value, title = title, say = say, glyph = glyph } end
 	Shy.Pieces.Add({ id = "Panel.place", group = "Your bars", addon = "Panel", key = "place", kind = "choice",
@@ -92,10 +85,11 @@ if Shy.Pieces and Shy.Pieces.Add then
 		choices = {
 			Tile("auto", "Wherever fits", "They go where your screen has room.", "window"),
 			Tile("own", "Under the map", "Two bars under your minimap.", "pin"),
-			Tile("split", "Chat and meter", "Yours under chat, your stats under the meter.", "talk"),
+			Tile("split", "Chat and meter", "One bar under chat, one under the meter.", "talk"),
 			Tile("under", "Under your action bars", "One bar under your action bars.", "use"),
 			Tile("top", "Top of the screen", "One bar across the top.", "up"),
 			Tile("foot", "Bottom of the screen", "One bar across the bottom.", "gauge"),
+			Tile("off", "Hidden", "No info bars on your screen.", "hide"),
 		},
 		get = function() return T.db.place end,
 		set = function(v) Shy.Settings.Change("Panel", "place", v) end })

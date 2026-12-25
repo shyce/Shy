@@ -1,4 +1,4 @@
--- Settings: the farm window, your session, then what loot is worth.
+-- ShyFarm's settings.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -10,14 +10,13 @@ local VALUE = {
 	{ value = "vendor", text = "Vendor price" },
 }
 
--- Read when it is used: nothing on screen to draw again.
+-- `apply` for settings that are only read when needed, so there's nothing to update.
 local function Quiet() end
 
--- With the auction addon on, the auction house is its own to read: the settings for reading it here go.
+-- ShyAuction reads the auction house itself, so these settings hide while it's on (see Auction.lua).
 local function Reads() return Shy.addons.Auction == nil end
 local function Reading() return T.db.auction end
 
--- How the session stands, in a word or two.
 local function Stands()
 	local S = ns.Session
 	local s = S.Current()
@@ -33,7 +32,7 @@ local function CanStart()
 	return not (s and ns.Session.Running(s))
 end
 
--- (As the window's own Reset: nothing to end while nothing has counted and nothing is picked.)
+-- The same rule as the window's Reset button (Card.View's tools.ends).
 local function CanEnd()
 	local s = ns.Session.Current()
 	return s ~= nil and (ns.Session.Used(s) or s.want ~= nil or s.mob ~= nil)
@@ -45,7 +44,7 @@ local function Made()
 	return value > 0 and ns.Prices.Text(value, 10) or ""
 end
 
--- The auction prices this addon read itself.
+-- How many auction prices are saved here.
 local function Kept()
 	local n = 0
 	for _, entry in pairs(T.db.prices) do
@@ -61,9 +60,9 @@ T:Settings({
 	Shy.Settings.Layout("Move the farm window, or drag its corner to size it."),
 
 	{ section = "Your session" },
-	{ label = "Start a session", button = "Start", says = Stands, enabled = CanStart, run = function() ns.Start() end,
+	{ id = "start", label = "Start a session", button = "Start", says = Stands, enabled = CanStart, run = function() ns.Start() end,
 		desc = "Counts what you loot, kill and catch from now on." },
-	{ label = "End the session", button = "End", confirm = true, says = Made, enabled = CanEnd,
+	{ id = "end", label = "End the session", button = "End", confirm = true, says = Made, enabled = CanEnd,
 		run = function() ns.Session.Stop() end,
 		desc = "Saves it with your past sessions. A new one starts with your next loot." },
 	{ key = "fishing", label = "Start when you fish", apply = Quiet, desc = "Casting your line starts a session." },
@@ -71,7 +70,7 @@ T:Settings({
 		format = function(v) return v == 0 and "Never" or (v .. " min") end,
 		desc = "The clock stops after this long with no loot, kill or cast. A break won't lower your gold an hour." },
 	{ key = "sound", piece = "shyfarm", label = "Sounds", apply = Quiet, words = "chime",
-		desc = "You hear a chime when a session starts or pauses by itself, and when you have as many as you wanted." },
+		desc = "You hear a chime when a session starts or pauses by itself, asks you to start, or reaches your goal." },
 
 	{ section = "What loot is worth" },
 	{ key = "value", piece = "shyfarm", label = "Count loot at", items = VALUE, words = "auction vendor price",
@@ -87,7 +86,7 @@ T:Settings({
 		desc = "Opening the auction house looks up every price your session is missing." },
 	{ key = "tell", label = "Say prices in chat", sub = true, shown = Reads, enabled = Reading, apply = Quiet,
 		desc = "Each price looked up shows in chat, with what it was before." },
-	{ label = "Saved auction prices", button = "Forget", confirm = true, shown = Reads,
+	{ id = "forget", label = "Saved auction prices", button = "Forget", confirm = true, shown = Reads,
 		says = function()
 			local n = Kept()
 			return n == 0 and "None" or (n .. " saved")

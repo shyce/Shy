@@ -1,7 +1,6 @@
--- Sources: who Shy is built with, at the foot of /shy's Tools room. Each work a row: its name and who made it,
--- what it gives Shy, its license; a click on the row lays its link over it, selected to copy. The words above
--- the rows say whose Shy is and under what license. The credit at the rail's foot opens here
--- (Hub.OpenAt("tools", Credits.HEAD)). ShyCore\CREDITS.txt says the same at more length, for the files.
+-- The Sources section at the end of /shy's Thanks room (Thanks.lua): one row for each work Shy uses, with its maker and
+-- license. Clicking a row shows its link in a field to copy. Every work here must also be in CREDITS.txt, which has the
+-- full notices.
 
 local Shy = Shy
 local UI = Shy.UI
@@ -11,9 +10,9 @@ local Credits = {}
 Shy.Credits = Credits
 
 Credits.HEAD = "Sources"
-Credits.LEAD = Shy.Brand.FAMILY .. " is free software under the GNU GPL, version 3. World of Warcraft and its art belong to Blizzard."
+Credits.LEAD = "Made by Shyce Cream (PvP). " .. Shy.Brand.FAMILY .. " is free software under the GNU GPL, version 3. World of Warcraft and its art belong to Blizzard."
 
--- name, by whom (or nil), what it gives Shy, its license, its link (or nil).
+-- `by` and `link` are optional.
 Credits.WORKS = {
 	{ name = "QuestieDB and Questie", by = "the Questie team", gives = "Quests, who gives them and where things are",
 		license = "GPL 3", link = "https://github.com/Questie/QuestieDB" },
@@ -22,7 +21,7 @@ Credits.WORKS = {
 	{ name = "Data from ForeverDB.net", by = "ForeverDB.net", gives = "What drops in this game's dungeons and for its quests, and how long a kill takes, as its players recorded it",
 		license = "GPL 3 with credit", link = "https://foreverdb.net" },
 	{ name = "ForeverDungeonRoutes", by = "Checkov23", gives = "Rough boss places and routes of the newest dungeons",
-		license = "MIT", link = "https://github.com/Checkov23/ForeverDungeonRoutes" },
+		license = "GPL 3", link = "https://github.com/Checkov23/ForeverDungeonRoutes" },
 	{ name = "OpenMap", by = "the OpenMap contributors", gives = "The painted land between the zones on the drawn map",
 		license = "MIT", link = "https://www.curseforge.com/wow/addons/openmap" },
 	{ name = "Google Fonts", gives = "Nunito, Noto, Lilita One and the theme's lettering",
@@ -62,7 +61,7 @@ local function Row(page, work)
 	end
 	local license = UI.Text(row, work.license, L.words, false, C.dim)
 	license:SetPoint("RIGHT", right, 0)
-	-- (What it gives stops short of the license, on as many lines as it needs: the row as tall as they are.)
+	-- Wraps before it reaches the license. The row grows to fit.
 	gives:SetWidth(page.width + right - L.pad - math.ceil(license:GetStringWidth() or 0) - L.lead)
 	gives:SetJustifyH("LEFT")
 	gives:SetWordWrap(true)
@@ -72,12 +71,13 @@ local function Row(page, work)
 	return row
 end
 
-Shy.HubSection("tools", function(page, top)
-	local head = Shy.HubHead(page, top, Credits.HEAD)
+Shy.HubSection("thanks", function(page, top)
+	local head = Shy.Thanks.Head(page, top, Credits.HEAD)
 	local lead = UI.Text(page, Credits.LEAD, L.words, false, C.dim)
 	lead:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -L.lead)
 	lead:SetWidth(page.width)
 	lead:SetWordWrap(true)
+	lead:SetSpacing(4)
 	local last = lead
 	Credits.rows = {}
 	for i, work in ipairs(Credits.WORKS) do

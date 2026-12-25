@@ -1,18 +1,11 @@
--- Taking the cooldown manager apart: a mode within layout mode (or alongside Edit
--- Mode) where every piece of the vessel (the game's frames Move.lua adopts, the swing row, a rogue's
--- blades) has a mover of its own, standing where it is. The vessel keeps its whole shape meanwhile,
--- every socket drawn as an outline. The stand-in gives way to a grey shell of the cooldown manager off
--- to the side of the screen's open middle (HUD.Room): its own panel on a right-click (Put together, Put
--- all back), and a piece let go on it goes back in. A piece let go within reach of its socket, or over
--- the plate, is seated again; anywhere else it is loose: its own box from then on, placed and sized by
--- the player (ns.char.loose, kept by Shy.HUD). Put together (or leaving layout mode), the vessel
--- reshapes around what is seated.
+-- Taking our cooldown manager apart in Edit Mode, and its controls on the Edit Mode panel (P.Panel).
 --
--- A free piece (Move.FREE: the cast bar) works so all the time: its own handle in layout mode, seated or not,
--- and in Edit Mode; while it is in hand its socket shows, lit as it comes within reach.
+-- While it's apart, there is one mover per piece: the game's frames from Move.lua, the swing timer and a rogue's
+-- combo points ("blades"). An outline ("socket") marks where each belongs. Drop a piece near its socket, on the
+-- background ("plate") or on the grey "shell" and it goes back in. Dropped anywhere else it becomes loose:
+-- ns.char.loose[key] is set and Shy.HUD saves its position and size.
 --
--- Also the vessel's own controls on the editor's panel (Move.lua's stand-in): size,
--- the tracked bars' side, Take apart / Put together, Put every piece back.
+-- Pieces in Move.FREE (the cast bar) can be dragged out without taking the rest apart.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -23,27 +16,27 @@ local C = UI.colors
 local P = {}
 ns.Pieces = P
 
-local SNAP_SEAT = 24   -- a piece let go within this of its seat is seated again
-local STILL = 4        -- a piece let go within this of where it was picked up wasn't moved
-local SHELL_W, SHELL_H = 300, 56   -- the cooldown manager's shell while it is taken apart
--- Boxes of ShyDock's and ShyRogue's own that are pieces: key -> HUD box id, and their names.
+local SNAP_SEAT = 24   -- dropped this close to its socket, a piece goes back in
+local STILL = 4        -- dropped this close to where it was picked up, it counts as not moved
+local SHELL_W, SHELL_H = 300, 56
+-- Pieces that aren't game frames: key -> HUD box id.
 local OWN = { swing = "shydock-swing", blades = "shyrogue-combo" }
 local TITLES = { swing = "Swing timer", blades = "Combo points" }
--- Which of the plan's rects is a piece's socket (the rest share their key).
+-- A piece's rect in the plan (L.Cockpit in Layout.lua), where the name isn't its key.
 local RECT = { essential = "gems", cast = "cast" }
 
 local apart = false
-local shell          -- the cooldown manager's grey shell while it is taken apart
-local sockets = {}   -- key -> its outline
-local holder         -- the outlines' parent
-local tracking       -- { box, key } while a piece is in hand
+local shell
+local sockets = {}   -- key -> frame
+local holder         -- parent of the sockets
+local tracking       -- the piece being dragged: { box, key, from, wasLoose, docking }
 local driver
-local plan           -- the plan the outlines were drawn from
-local lit            -- the socket lit gold (within reach)
+local plan           -- the last plan passed to P.Refresh or P.Tidy
+local lit            -- key of the socket shown in gold, because its piece is close enough to snap in
 
 function P.Apart() return apart end
 
--- Every piece: key, box, title.
+-- Calls fn(key, box, title) for every piece.
 local function Each(fn)
 	for _, piece in ipairs(ns.Move.pieces) do fn(piece.key, piece.box, piece.title) end
 	for key, id in pairs(OWN) do
@@ -68,7 +61,7 @@ local function BoxOf(key)
 	return found
 end
 
--- A box's rectangle in screen units: left, bottom, width, height; nil when it can't be read.
+-- Returns left, bottom, width and height in UIParent units, or nil when the box has no position or it's secret.
 local function Rect(box)
 	local l, b, w, h = box:GetLeft(), box:GetBottom(), box:GetWidth(), box:GetHeight()
 	if l == nil or b == nil or w == nil or h == nil then return nil end
@@ -77,7 +70,7 @@ local function Rect(box)
 	return l * s, b * s, w * s, h * s
 end
 
--- Where a piece's seat puts its bottom left corner, in screen units, for a box of its width.
+-- Returns where the box's bottom left corner goes when it's in place, in UIParent units.
 local function SeatOf(key, box)
 	if not plan then return nil end
 	local point, x, y = ns.Layout.Seat(key, plan)
@@ -96,16 +89,14 @@ local function Near(box, key)
 	return abs(l - sl) <= SNAP_SEAT and abs(b - sb) <= SNAP_SEAT
 end
 
--- The sockets: a seat waiting for its piece is the vessel's own recess (the slot art of Cockpit.lua), empty (a
--- name in it would read as a second piece); it lights gold, with a glow, as the piece in hand comes within reach.
--- A seated piece's socket is only a faint outline, so the piece reads as seated.
+-- Sockets: a dark recess when the piece is out, gold when it's close enough to snap in, and only a faint outline
+-- when the piece is in place.
 
 local GLOW_REACH = 2
 
 local function Socket(key)
 	local f = CreateFrame("Frame", nil, holder)
 	f:EnableMouse(false)
-	-- The seat: a darker well with the hover's rim round it (the family's rim round what stands in a housing).
 	f.hollow = f:CreateTexture(nil, "BACKGROUND")
 	f.hollow:SetAllPoints()
 	f.hollow:SetTexture(Shy.MEDIA .. "HoverRim")
@@ -129,7 +120,7 @@ local function Socket(key)
 end
 
 local function Paint(key, f, gold)
-	-- A piece in hand has left its seat: its socket waits for it.
+	-- A piece being dragged counts as out.
 	local loose = ns.char.loose[key] or (tracking ~= nil and tracking.key == key)
 	f.hollow:SetShown(loose)
 	f.well:SetShown(loose)
@@ -149,8 +140,8 @@ local function Holder()
 	return holder
 end
 
--- Draws every socket from plan `c` (the last one when nil). Shown while apart, and a free piece's while it
--- is in hand.
+-- Draws the sockets from plan `c`, or from the last plan when nil. Outside the taken-apart mode it only draws the
+-- socket of the Move.FREE piece being dragged.
 function P.Refresh(c)
 	if c then plan = c end
 	local only = not apart and tracking and tracking.key or nil
@@ -158,7 +149,8 @@ function P.Refresh(c)
 	Holder()
 	local middle = UIParent:GetWidth() / 2
 	local used = {}
-	-- The swing timer's seat is the cast bar's row: one socket for the two, the swing's only while it alone is out.
+	-- The swing timer and the cast bar use the same row, so only one of their sockets is drawn: the cast bar's,
+	-- unless the swing timer alone is out.
 	local shared = plan.rects.swing ~= nil and plan.rects.cast ~= nil
 	local swingOwns = shared and ns.char.loose.swing == true and not ns.char.loose.cast
 	Each(function(key)
@@ -184,11 +176,12 @@ end
 
 local Shelve
 
--- In hand
+-- Dragging
 
+-- Runs each frame of a drag. Lights the socket once the piece is close enough.
 local function Watch()
 	local box, key = tracking.box, tracking.key
-	-- (Over another piece's seat, it docks there: its socket stays dark.)
+	-- About to dock to another piece, it won't go into its socket.
 	tracking.docking = box.docking ~= nil
 	local near = not tracking.docking and Near(box, key)
 	local want = near and key or nil
@@ -198,8 +191,7 @@ local function Watch()
 	end
 end
 
--- Is the middle of the piece over the cooldown manager's plate (as planned, its row open)? Let go there, it goes
--- back in: nothing is left lying on top of it.
+-- Is the piece's center over the cooldown manager's background? plan.low includes the cast bar's row, open or not.
 local function Over(box)
 	local l, b, w, h = Rect(box)
 	local r = plan and plan.rects.box
@@ -208,7 +200,6 @@ local function Over(box)
 	return x >= r[1] and x <= r[3] and y >= math.min(r[2], plan.low or r[2]) and y <= r[4]
 end
 
--- Is the middle of the piece over the cooldown manager's shell (taken apart)? Let go there, it goes back in.
 local function OnShell(box)
 	if not (apart and shell) then return false end
 	local l, b, w, h = Rect(box)
@@ -218,15 +209,15 @@ local function OnShell(box)
 	return x >= sl and x <= sl + sw and y >= sb and y <= sb + sh
 end
 
--- Let go where it was picked up (a click, or a drag of a hair): nothing changes, as it was before.
+-- Was it only clicked, or dragged a hair? `from` is { left, bottom } at pickup.
 local function Unmoved(from, box)
 	local l, b = Rect(box)
 	return from ~= nil and l ~= nil and abs(l - from[1]) <= STILL and abs(b - from[2]) <= STILL
 end
 
-P.Watching = Watch   -- (each frame of a drag: the socket lit as the piece in hand comes within reach)
+P.Watching = Watch   -- for tests
 
--- docked: let go onto another piece's seat. It stays docked there, however near its socket.
+-- docked: dropped onto another piece's edge, so it stays there even if its socket is close.
 local function Dropped(box, key, from, wasLoose, docked)
 	if not docked and Unmoved(from, box) then
 		ns.char.loose[key] = wasLoose
@@ -244,9 +235,8 @@ local function Dropped(box, key, from, wasLoose, docked)
 	T:Apply()
 end
 
--- The shell: the cooldown manager while it is taken apart, grey, at the side of the screen's open middle (what
--- no piece stands in, whatever the screen's size and the layout), so it lies on nothing. It is the cooldown
--- manager's own piece meanwhile: its panel and menu are the stand-in's.
+-- The shell is a grey box that replaces the cooldown manager's box (Move.handle) while it's apart. It keeps the
+-- same panel and menu, and Shelve puts it at the left of the screen's empty middle.
 function Shelve()
 	if not shell or ns.Placed(shell) then return end
 	local left, bottom, _, top = HUD.Room(shell)
@@ -257,9 +247,9 @@ local function Shell()
 	shell = HUD.Create({
 		id = "shydock-shell", title = "Cooldown manager", group = "screen",
 		width = SHELL_W, height = SHELL_H,
-		point = { "CENTER", "CENTER", 0, 0 },   -- placeholder: Shelve seats it
-		shown = function() return false end,      -- in layout mode only,
-		away = function() return not apart end,    -- and only while it is taken apart
+		point = { "CENTER", "CENTER", 0, 0 },   -- Shelve moves it
+		shown = function() return false end,      -- never outside Edit Mode
+		away = function() return not apart end,
 		grey = function() return "Taken apart  \194\183  drop a piece here to put it back" end,
 	})
 	shell.ownSize = true
@@ -270,8 +260,7 @@ end
 
 -- Entering and leaving
 
--- Works in layout mode and alongside Edit Mode alike: there Edit Mode drags the game's frames itself,
--- and P.Watch follows its drags.
+-- Opens Edit Mode if it isn't open. Returns false when it can't, in combat for one.
 function P.Enter()
 	if apart then return true end
 	if InCombatLockdown() then return false end
@@ -315,7 +304,7 @@ end
 function P.SetLoose(key, loose)
 	local box = BoxOf(key)
 	if loose then
-		-- Taken out from a menu, it waits under the cooldown manager (Move.lua) to be placed: never on its plate.
+		-- "wait": Move.lua puts it under the cooldown manager until you drag it somewhere.
 		ns.char.loose[key] = "wait"
 		if box then
 			if box.foreign then box.given, box.placed = nil, nil end
@@ -346,33 +335,28 @@ function P.AnyLoose()
 	return next(ns.char.loose) ~= nil
 end
 
--- A piece's menu (its mover's right-click, and Move.lua's stand-in): one tick, on while the piece stands on its
--- own, out of the cooldown manager (placed, or still waiting to be).
+-- Adds to a piece's right-click menu in Edit Mode.
 function P.Menu(root, piece)
 	local key = piece.key
-	local own = root:CreateCheckbox("On its own", function() return ns.char.loose[key] and true or false end,
+	local own = root:CreateCheckbox("Separate", function() return ns.char.loose[key] and true or false end,
 		function() P.SetLoose(key, not ns.char.loose[key]) end)
-	own:SetTooltip("Ticked, it stands where you put it. Unticked, it is back in the cooldown manager.")
+	own:SetTooltip("Ticked, it stays where you put it. Unticked, it's back in the cooldown manager.")
 end
 
--- The vessel's controls on the editor's panel (built once, laid out each time): the bars' side as two
--- chips, the size as a slider, Take apart and Put all back on one row. (Its look is the theme's, picked
--- on /shy.)
+-- The Edit Mode panel
 
-local ROW_LABEL = 14   -- a row's label over its choices
-local CHIP_H = 26      -- a side's chip
+local ROW_LABEL = 14   -- height of the label above the choices
+local CHIP_H = 26      -- height of a choice button
 local DESC = {
 	side = "Which side the tracked bars hang off.",
 }
 
 local function Setting(key)
-	return function() return T.db[key] end, function(v)
-		T.db[key] = v
-		T:Apply()
-	end
+	return function() return T.db[key] end, function(v) Shy.Settings.Change("Dock", key, v) end
 end
 
--- A row: its label, then `keys` as buttons `make` builds, each `each` wide; row:Refresh paints the one picked.
+-- A label with a button for each of `keys` under it, one picked at a time. make(button, key, width, height) draws the
+-- button's content.
 local function Row(panel, group, width, label, keys, height, get, set, make, desc)
 	local V = ns.Vessel
 	local row = CreateFrame("Frame", nil, panel)
@@ -392,7 +376,6 @@ local function Row(panel, group, width, label, keys, height, get, set, make, des
 			group:Refresh()
 		end)
 		UI.Help(b, V.NAMES[key], V.WORDS[key] or desc)
-		-- The family's button make round the drawing; the pick stays lit (Refresh).
 		UI.KeyPress(b, { fill = C.bg })
 		make(b, key, each, height)
 		row.buttons[key] = b
@@ -409,7 +392,7 @@ local function Row(panel, group, width, label, keys, height, get, set, make, des
 	return row
 end
 
--- A little box of the vessel's make, for a chip's swatch.
+-- A small box for SideChip's drawing of the cooldown manager and its bars.
 local function Little(parent, w, h)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(w, h)
@@ -427,6 +410,7 @@ local function SideChip(b, key)
 	b.name:SetPoint("RIGHT", -6, 0)
 end
 
+-- Built once, then laid out each time the panel opens. Put(row, height) places a row under the last one.
 function P.Panel(panel, Put, group, width)
 	local v = panel.vessel
 	if not v then
@@ -434,8 +418,7 @@ function P.Panel(panel, Put, group, width)
 		local L, V = ns.Layout, ns.Vessel
 		local getSide, setSide = Setting("barsSide")
 		v.side = Row(panel, group, width, "Tracked bars", V.SIDES, CHIP_H, getSide, setSide, SideChip, DESC.side)
-		-- Taken as the knob is let go: every step would lay the whole vessel out again under a knob in the hand,
-		-- beside a panel that stands by it.
+		-- Applied when the slider is released (`settle`), since each change lays the whole cooldown manager out again.
 		local function Size() return floor((T.db.cockpitScale or 1) * 100 + 0.5) end
 		v.size = group:Slider(panel, "Size", floor(L.SCALE_MIN * 100 + 0.5), floor(L.SCALE_MAX * 100 + 0.5), floor(L.SCALE_STEP * 100 + 0.5),
 			function() return v.asked or Size() end,
@@ -444,12 +427,8 @@ function P.Panel(panel, Put, group, width)
 				desc = "Scales the whole cooldown manager, from 75% to 150%.",
 				settle = function(x)
 					v.asked = nil
-					if x ~= Size() then
-						T.db.cockpitScale = L.ClampScale(x / 100)
-						T:Apply()
-					end
+					if x ~= Size() then V.Wear({ scale = x / 100 }) end
 				end })
-		-- Take apart and Put all back on one row.
 		v.actions = CreateFrame("Frame", nil, panel)
 		v.actions:SetSize(width, 22)
 		local half = (width - 6) / 2
@@ -458,7 +437,7 @@ function P.Panel(panel, Put, group, width)
 			group:Refresh()
 		end)
 		v.apart:SetPoint("LEFT")
-		UI.Help(v.apart, "Take apart", "Every piece gets its own handle. Drag one away to take it out, or back onto its socket to put it back.")
+		UI.Help(v.apart, "Take apart", "You can drag each piece out, or drop it back in place.")
 		v.all = UI.Button(v.actions, "Put all back", half, function()
 			P.PutAll()
 			group:Refresh()
@@ -477,7 +456,6 @@ function P.Panel(panel, Put, group, width)
 	Put(v.actions, 22)
 end
 
--- Settings changed (T:Apply): the outlines follow the plan.
 function P.Apply()
 	if apart then P.Refresh() end
 end
@@ -493,20 +471,20 @@ local function Lifted(box)
 	end
 	driver:Show()
 	P.Refresh()
-	Watch()   -- lit at once when picked up within reach
+	Watch()   -- so the socket is right before the first OnUpdate
 end
 
 local function LetGo(box)
 	if not (tracking and tracking.box == box) then return end
 	local key, from, wasLoose = tracking.key, tracking.from, tracking.wasLoose
-	local docked = tracking.docking or box.docking ~= nil or HUD.DockedByHand(box) ~= nil	tracking = nil
+	local docked = tracking.docking or box.docking ~= nil or HUD.DockedByHand(box) ~= nil
+	tracking = nil
 	if driver then driver:Hide() end
 	if not apart and holder then holder:Hide() end
 	Dropped(box, key, from, wasLoose, docked)
 end
 
--- Alongside Edit Mode the game's frames are dragged by Edit Mode itself: its drag's start and end
--- are followed on each piece's frame (post-hooks; not every system frame has them).
+-- Edit Mode drags Blizzard's frames, so follow its drag handlers. Not every frame has them.
 local watched = {}
 function P.Watch(piece)
 	local frame = piece.box.foreign
@@ -516,9 +494,8 @@ function P.Watch(piece)
 	if type(frame.OnDragStop) == "function" then hooksecurefunc(frame, "OnDragStop", function() LetGo(piece.box) end) end
 end
 
--- Pieces left out where they don't belong come back in, as the vessel is laid out (Move.Sync, plan `c`): a bar
--- this character has nothing in, or one lying on the cooldown manager's plate (left there before a piece let go
--- over it went back in, or moved there in Edit Mode). Not while one is in hand, nor in a fight.
+-- Puts back loose pieces that shouldn't be out: a stance or totem bar this character doesn't have, or a piece lying
+-- on top of the cooldown manager. Move.Sync calls it with the plan.
 function P.Tidy(c)
 	if tracking or InCombatLockdown() then return end
 	if c then plan = c end

@@ -1,5 +1,7 @@
--- ShyKeys: The gamepad: your class on the gamepad's buttons, a surface of its own beside the keyboard
--- (Shy.Keys is written across this folder's files, in the order the TOC lists them.)
+-- Laying your abilities out on a gamepad's buttons. PadBoard.lua draws them.
+--
+-- Move.lua defines a "spot": the name for one gamepad button, with its page and the triggers you hold
+-- ("2:RT+FLEFT"). It's used wherever the keyboard has a key name.
 
 local ADDON, ns = ...
 
@@ -12,29 +14,29 @@ local Standing, watched = ns.Standing, ns.watched
 local PAD = Keys.PAD
 
 ---------------------------------------------------------------------------
--- Two surfaces: the keyboard and the gamepad
+-- The two surfaces: keyboard and gamepad
 ---------------------------------------------------------------------------
 
--- The keyboard and the gamepad are laid out each on its own, when you ask for that one: laying, keeping up or
--- putting back one never writes a button or a key of the other. They share the jobs' macros (a macro's text has no
--- key in it) and the record of what stood on each button (their buttons never overlap); each keeps its own book of
--- where its jobs stand and where you moved them. A surface:
+-- You set up the keyboard and the gamepad separately, and changing one must never touch the other's buttons or
+-- bindings. They share the macros and the record of what was on each button before. Everything else goes through
+-- one of these two tables, so Apply.lua can treat both the same. "Command" is a binding name such as
+-- "ACTIONBUTTON1". The gamepad has no bindings, so it uses a made-up one, "GAMEPADSLOT<slot>".
 --   id                       "keys" or "pad"
---   scheme(), schemeId()     the way its keys are named and which are easy (Keys.SCHEMES)
---   Book(before)             its book: { placed, pinned, spots, ... } (the keyboard's is `before` itself)
---   Pressable(key, opts)     the button a key presses, or would ("GAMEPADSLOT<n>" on the gamepad: nothing to bind)
---   Pressing(key, opts)      the button it presses now, or ""
---   Press(key, opts, before, spare)  the button, bound first where the keyboard must be
---   Slots(command, opts)     the slots a button holds
---   KeyOf(slots, opts)       the key that presses one of them
---   Sibling(key)             the key it stands in on first (nil: the keyboard's Shift + Q comes to Q)
---   Standing(made, before)   where our jobs stand on its buttons
---   Moved(made, before, opts)  what you moved there since
---   Homes(jobs, opts, wants, keep)  the free buttons something of yours can move to
---   Range()                  every slot it lays, { slot, ... } (nil: every bar of the keyboard)
---   Owns(slot)               whether a slot is one of its buttons
---   binds                    whether it binds keys (the keyboard)
---   spots                    the keys what you seldom press can take, in order
+--   scheme(), schemeId()     which keys are easy to reach (Keys.SCHEMES)
+--   Book(before)             the saved table of where its jobs are: { placed, pinned, spots, ... }
+--   Pressable(key, opts)     the command a key runs, or would run once bound
+--   Pressing(key, opts)      the command it runs now, or ""
+--   Press(key, opts, before, spare)  like Pressable, but binds the key if it has to
+--   Slots(command, opts)     the action slots behind a command. More than one if it changes with stances.
+--   KeyOf(slots, opts)       the key that presses one of those slots
+--   Sibling(key)             the first key to use when a job has to move for a while
+--   Standing(made, before)   where our jobs are now
+--   Moved(made, before, opts)  records the ones you moved
+--   Homes(jobs, opts, wants, keep)  the free slots your own things can move to
+--   Range()                  all its slots, or nil for the keyboard's bars
+--   Owns(slot)               true if the slot belongs to this surface
+--   binds                    true if it needs bindings
+--   spots                    the keys for abilities you rarely use, in order
 local SURFACE = {}
 ns.SURFACE = SURFACE
 
@@ -56,29 +58,28 @@ SURFACE.keys = {
 -- The gamepad's buttons
 ---------------------------------------------------------------------------
 
--- The game's setting that puts the stance bar over one bar (GamepadStanceBarOverride, read, never changed): its
--- value -> that bar's page and layer. 1 is none.
+-- The game can swap one gamepad bar for your stance's bar. This maps the setting's value to that bar's page and
+-- layer. 1 means none. We only read the setting.
 local OVER = { [2] = { 1, 2 }, [3] = { 1, 3 }, [4] = { 1, 4 }, [5] = { 2, 1 }, [6] = { 2, 2 }, [7] = { 2, 3 },
 	[8] = { 2, 4 }, [9] = { 3, 1 }, [10] = { 3, 2 }, [11] = { 3, 3 }, [12] = { 3, 4 } }
 local STANCE_SETTING = "GamepadStanceBarOverride"
 local COMMAND = "GAMEPADSLOT"
 
--- The bar the stance bar stands over: its page and layer, or nil.
+-- Returns the page and layer of the bar the stance bar replaces, or nil.
 function Keys.PadStanceBar()
 	local value = tonumber(C_CVar.GetCVar(STANCE_SETTING) or "")
 	local at = value and OVER[value]
 	if at then return at[1], at[2] end
 end
 
--- Whether the gamepad's bars can be written: the game has them, and their first slot takes an action. (They can
--- be written on keys and mouse as well as on the gamepad's screen.)
+-- True if the game has gamepad bars we can write to. They can be written in keyboard mode too.
 function Keys.PadReady()
 	if not (C_GamepadUI and C_GamepadUI.GetFirstGamepadActionStorageSlotIndex and Constants.GamepadActionBarConstants) then return false end
 	local first = C_GamepadUI.GetFirstGamepadActionStorageSlotIndex()
 	return first ~= nil and C_GamepadUI.IsValidGamepadActionStorageSlotIndex(first) == true
 end
 
--- The slot a spot's button keeps its action in.
+-- Returns a spot's action slot.
 local function Storage(spot)
 	local page, layer, button = PAD.Parse(spot)
 	return page and Keys.PadReady() and UI.PadStorage(page, layer, button) or nil
@@ -91,8 +92,8 @@ local function PadPressable(key)
 	return slot and (COMMAND .. slot) or nil
 end
 
--- A button's slot, and its stance copies where the stance bar stands over its bar: one for each stance whose page
--- the class turns (opts.forms), so the job is there in every stance.
+-- Returns a button's slot. If the stance bar replaces its bar, the same button on each stance's bar is added, so
+-- the job is there in every stance. opts.forms is how many stances have a bar.
 local function PadSlots(command, opts)
 	local slot = tonumber(command:match("^" .. COMMAND .. "(%d+)$"))
 	if not slot then return nil end
@@ -108,7 +109,7 @@ local function PadSlots(command, opts)
 	return slots
 end
 
--- The spot whose button holds one of these slots (a stance copy is its bar's spot).
+-- Returns the spot for the first of these slots that has one. A stance bar's slot gives the spot it replaces.
 local function PadKeyOf(slots)
 	for _, slot in ipairs(slots) do
 		local page, layer, button = UI.PadSpotOf(slot)
@@ -122,11 +123,11 @@ local function PadKeyOf(slots)
 	end
 end
 
--- Every slot the gamepad's bars keep: the three pages, then every stance's bar.
+-- All gamepad slots: the three pages, then every stance bar.
 local range, rangeFirst
 local NONE = {}
 local function Range()
-	if not Keys.PadReady() then return NONE end   -- (no gamepad bars: nothing of ours can stand there)
+	if not Keys.PadReady() then return NONE end
 	local first = C_GamepadUI.GetFirstGamepadActionStorageSlotIndex()
 	if range and rangeFirst == first then return range end
 	range, rangeFirst = {}, first
@@ -144,8 +145,8 @@ local function Range()
 	return range
 end
 
--- What you moved on the gamepad since it was laid out: a job's macro no longer on the buttons it was put on stays
--- where you have it (other buttons, or none). With none of ours on its buttons, nothing is decided.
+-- Records the jobs you moved or removed yourself (book.pinned), so the next layout leaves them there. If none of
+-- ours are on the bars at all, we can't tell what you did, so nothing is recorded.
 local function PadMoved(made, before)
 	local book = before.pad
 	local at = Standing(made, before, Range())
@@ -159,8 +160,8 @@ local function PadMoved(made, before)
 	end
 end
 
--- The free buttons something of yours moves to when a job takes its button: page 3's (yours), then page 2's no job
--- presses. Never a button a job's spot presses, even one whose job is still to come.
+-- Returns the free slots for things a job pushes off its button: page 3 first, then page 2. Slots meant for a job
+-- are skipped, even if you haven't learned its ability yet.
 local function PadHomes(jobs, opts, wants, keep)
 	local reserved = {}
 	for _, job in ipairs(jobs) do
@@ -179,7 +180,7 @@ local function PadHomes(jobs, opts, wants, keep)
 	return out
 end
 
--- (what you seldom press: the number row's spots on page 2, Shift's first, as on the keyboard)
+-- The keyboard's keys for rarely used abilities, as spots.
 local padSpots = {}
 for i, key in ipairs(HOT.spots) do padSpots[i] = Keys.PadOf(key) end
 
@@ -200,7 +201,7 @@ SURFACE.pad = {
 	Owns = function(slot) return OnPad(slot) end,
 }
 
--- A spot as it is said: "RT + Bottom button", "Page 2, LT + D-pad Up".
+-- Returns a spot as text: "RT + Bottom button", "Page 2, LT + D-pad Up".
 local SAID = {
 	layers = { "", "LT + ", "RT + ", "LT + RT + " },
 	buttons = { "D-pad Left", "D-pad Up", "D-pad Right", "D-pad Down", "Left button", "Top button", "Right button", "Bottom button" },
@@ -212,20 +213,20 @@ function Keys.PadSaid(spot)
 end
 
 ---------------------------------------------------------------------------
--- What is drawn: the keyboard or the gamepad
+-- Which one is drawn: the keyboard or the gamepad
 ---------------------------------------------------------------------------
 
--- This character's own file (ShyKeysCharDB): padTake (the switch card asked for the gamepad's buttons), padNo (you
--- put them back: the card stops offering them).
+-- Saved per character. padTake: set up the gamepad after the reload into gamepad mode. padNo: you put the
+-- gamepad's buttons back, so don't offer to set them up again.
 local function Char()
 	ShyKeysCharDB = ShyKeysCharDB or {}
 	return ShyKeysCharDB
 end
 ns.Char = Char
 
--- The keys drawn by the room, the guide and the card: "pad" when you picked the gamepad there, or play in the
--- game's gamepad mode and haven't picked a keyboard; else the way you move on the keyboard.
--- (ShyKeysDB.keysView: "pad"; "keys", a keyboard picked in gamepad mode; or nil)
+-- Returns what the Keys room and both guides draw: "pad", "wasd" or "asdf".
+-- ShyKeysDB.keysView is "pad" if you picked the gamepad, "keys" if you picked a keyboard while in gamepad mode, and
+-- nil to follow the game's mode.
 local function PadMode() return Shy.PadScreen ~= nil and Shy.PadScreen.On() end
 function Keys.Viewing()
 	local db = ns.DB()
@@ -234,7 +235,7 @@ function Keys.Viewing()
 	return Keys.Scheme()
 end
 
--- Picks what is drawn: "pad", or nil for the keyboard. Nothing is laid out or put back.
+-- Picks what is drawn: "pad", or nil for the keyboard. Changes no buttons or bindings.
 function Keys.SetView(view)
 	local db = ns.DB()
 	if not db then return end
@@ -248,22 +249,22 @@ function Keys.SetView(view)
 	if now ~= was then Shy:Fire("SHY_KEYS_SCHEME", now) end
 end
 
--- The game's gamepad mode turned on or off: what is drawn follows it again (a keyboard picked in it is let go).
+-- Changing the game's mode clears a keyboard picked in gamepad mode.
 Shy:On("SHY_PAD_SCREEN", function()
 	local db = ns.DB()
 	if db and db.keysView == "keys" then db.keysView = nil end
 	Shy:Fire("SHY_KEYS_SCHEME", Keys.Viewing())
 end)
 
--- A spot's buttons as the pad in your hands draws them (UI.PadGlyph's keys): its page, the triggers held, the button.
+-- The game's names for the buttons and triggers of a spot, for UI.PadGlyph.
 local GLYPH = {
 	BUTTON = { DLEFT = "PADDLEFT", DUP = "PADDUP", DRIGHT = "PADDRIGHT", DDOWN = "PADDDOWN",
 		FLEFT = "PAD3", FTOP = "PAD4", FRIGHT = "PAD2", FBOTTOM = "PAD1" },
 	HELD = { {}, { "PADLTRIGGER" }, { "PADRTRIGGER" }, { "PADLTRIGGER", "PADRTRIGGER" } },
-	gap = 2, page = 4,   -- between two glyphs; after the page's word
+	gap = 2, page = 4,   -- space between two glyphs, and after "Page 2"
 }
 Keys.PAD_GLYPH = GLYPH
---   -> page, { padKey, ... } (the triggers, then the button), or nil for a key that is no spot
+-- Returns a spot's page and its glyphs, triggers first. Nil if it isn't a spot.
 function Keys.PadGlyphs(spot)
 	local page, layer, button = PAD.Parse(spot)
 	if not page then return nil end
@@ -273,8 +274,7 @@ function Keys.PadGlyphs(spot)
 	return page, keys
 end
 
--- A spot as a row of the pad's own buttons ([RT][A], [LT][RT][Y]), "Page 2" before it off page 1.
---   ns.PadPlate(parent, size) -> f: f:Set(spot) -> its width
+-- A frame that draws a spot as glyphs: [RT][A], or Page 2 [LT][Y]. f:Set(spot) returns its width.
 function ns.PadPlate(parent, size)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(size, size)
@@ -311,7 +311,7 @@ function ns.PadPlate(parent, size)
 	return f
 end
 
--- Whether a class's jobs heal a friend (a macro aimed at the friend under the mouse, else the one you target).
+-- True if any job casts on a friend.
 function ns.Heals(jobs)
 	for _, job in ipairs(jobs or EMPTY) do
 		for _, line in ipairs(job) do
@@ -322,20 +322,19 @@ function ns.Heals(jobs)
 	return false
 end
 
--- The game's friendly targeting on a pad, read (never changed): the shoulder that picks a friend (LB, or RB with
--- the modifiers swapped), and whether your party is on its d-pad.
+-- Reads the game's gamepad targeting settings. Returns the shoulder button that targets friends, and whether the
+-- d-pad picks party members.
 function Keys.PadFriend()
 	local swap = C_CVar.GetCVarBool("GamepadSwapTargetModifiers")
 	return swap and "PADRSHOULDER" or "PADLSHOULDER", C_CVar.GetCVarBool("GamepadUsePartyTargeting") == true
 end
 
 ---------------------------------------------------------------------------
--- The switch to the gamepad's screen
+-- Switching to the game's gamepad mode
 ---------------------------------------------------------------------------
 
--- The switch on Shy's change card (Shy.PadScreen) offers your class on the gamepad's buttons as a choice of its own, off each time:
--- Switch alone changes the screen and nothing else. Offered while Keys is on, your class's keys are watched, the
--- keyboard is laid out, the gamepad isn't, and you haven't put the gamepad's buttons back.
+-- ShyCore's change card offers to switch to gamepad mode. This adds an unticked box to it for setting up the
+-- buttons too. Offered returns the box's text, or nil to leave it out.
 local SWITCH = {
 	choice = "Set up my gamepad",
 	says = "Puts your class on your gamepad's buttons. Anything of yours there moves to page 3.",
@@ -350,8 +349,8 @@ if Shy.PadScreen and Shy.PadScreen.Along then
 	Shy.PadScreen.Along("keys", { choice = SWITCH.choice, says = Offered, take = function() Char().padTake = true end })
 end
 
--- After the game's own reload into gamepad mode: the gamepad's buttons laid out once, if you ticked it. In a fight,
--- once it is over. Back on keys and mouse (the switch didn't happen), the ask is let go.
+-- The game reloads to switch modes, so the setup runs after that, once you're out of combat. If the switch didn't
+-- happen, padTake is dropped.
 local switched = CreateFrame("Frame")
 switched:RegisterEvent("PLAYER_ENTERING_WORLD")
 switched:SetScript("OnEvent", function(self, event)
@@ -373,7 +372,7 @@ switched:SetScript("OnEvent", function(self, event)
 end)
 Shy.Entered(switched)
 
--- (For finding faults: lays your class on the gamepad's buttons, or "back" puts them as they were. Not listed.)
+-- For debugging, so it isn't listed: /shy keys pad sets up the gamepad's buttons, /shy keys pad back undoes it.
 ns.T:Command("pad", nil, function(rest)
 	local mine = watched[1]
 	if not mine then

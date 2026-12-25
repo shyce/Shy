@@ -365,7 +365,7 @@ end
 
 local function Handle(tip, data)
 	last.at, last.error, last.line, last.why = GetTime(), nil, nil, nil
-	-- The game's own aura icon. Its tooltip can't be read or added to. ShyBuffs names the caster there.
+	-- An aura icon the game drew. Its tooltip can't be read or added to. ShyBuffs names the caster there.
 	if tip:IsForbidden() then
 		last.forbidden, last.getter = true, nil
 		return
@@ -451,7 +451,7 @@ function ns.CastersReport()
 		.. (secret and " The game hides buffs from addons during a fight, so nothing is read until it ends." or ""))
 	if last.at then
 		if last.forbidden then
-			Say("Last aura tooltip " .. Ago(last.at) .. ": the game's own, on a buff icon, which addons can't add to.")
+			Say("Last aura tooltip " .. Ago(last.at) .. ": the game's, on a buff icon, which addons can't add to.")
 		else
 			Say("Last aura tooltip " .. Ago(last.at) .. ": an addon's, through " .. tostring(last.getter) .. (last.unit and (" on " .. last.unit) or "") .. ".")
 			if last.line then

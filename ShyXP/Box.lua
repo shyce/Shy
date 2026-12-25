@@ -1,6 +1,5 @@
--- The stats box: a card with the bar and stat tiles, a Shy.HUD box.
--- Its head is what the bar is of (your level, or the faction you track) and how far along; under the bar a line of
--- what is left and when; then the stats, three to a row, close.
+-- The stats window: a bar with a grid of stats ("tiles") under it. "Box" and "card" in the code are both this window:
+-- the box is the frame Edit Mode moves, and the card is what's drawn in it.
 
 local ADDON, ns = ...
 local T, S = ns.T, ns.Stats
@@ -9,22 +8,23 @@ local C = UI.colors
 
 local WIDTH, PAD = 282, 10
 local K = {
-	head = -9,              -- the head's words, down from the top
-	bar = -31, barH = 10,   -- the bar
-	line = -49,             -- the line under it: what is left, and when
-	tiles = -63,            -- the first row of stats
-	columns = 3, gap = 8,   -- stats to a row, and between them
-	tileH = 27, pitch = 32, -- a stat's height, and from one row to the next
-	least = 220, most = 480, -- how narrow and how wide the window may be dragged
-	foot = 8,               -- under the last row
+	-- Offsets from the top.
+	head = -9,
+	bar = -31, barH = 10,
+	line = -49,             -- the text under the bar
+	tiles = -63,
+	columns = 3, gap = 8,
+	tileH = 27, pitch = 32, -- pitch: from the top of one row to the next
+	least = 220, most = 480, -- the window's narrowest and widest
+	foot = 8,               -- space below the last row
 }
-local GOLD, BRONZE = ns.BANDS.quest, ns.BANDS.log   -- quest XP ready, the whole log's: the bands as they ship
-local HINTS = { { "left", "Move" }, { "right", "Menu" }, { "left", "Shift: share" } }   -- the box's hover
+local GOLD, BRONZE = ns.BANDS.quest, ns.BANDS.log
 local DOT = "  \194\183  "
 
 ns.cards = {}
 
--- Colors are palette tables kept by reference, so they follow the theme.
+-- The stats, in order. `key` is the setting that shows it (box.tiles, box.repTiles). Keep the C.* color tables as they
+-- are rather than copying them, so they follow the theme.
 ns.TILES = {
 	{ key = "eta", label = "Time to level", color = C.text, value = function()
 		local eta = S.TimeToLevel()
@@ -58,7 +58,7 @@ ns.TILES = {
 	end },
 }
 
--- The stats while the box shows a reputation (Rep.lua).
+-- The stats while it shows a reputation.
 ns.REP_TILES = {
 	{ key = "eta", label = "Time to next", color = C.text, value = function()
 		local eta = ns.Rep.TimeToNext()
@@ -87,13 +87,13 @@ ns.REP_TILES = {
 	end },
 }
 
--- The tiles and their switches for what the box shows now.
+-- Returns the tiles in use, and the settings that show each one.
 local function Tiles(card)
 	if S.Mode() == "rep" then return card.repTiles, T.db.box.repTiles end
 	return card.tiles, T.db.box.tiles
 end
 
--- A text is told its words only when they change: the card is said again at every XP and quest change.
+-- Skips SetText when the text hasn't changed, because the card updates often.
 local function Say(fs, text)
 	if fs.said == text then return end
 	fs.said = text
@@ -104,7 +104,9 @@ local function SetFontSize(fs, size)
 	UI.TitleFace(fs, size)
 end
 
--- The line under the bar: what is left and when. "9,991 XP to go · ~1h 12m to 19"; "Honored · 6,600 to Revered · ~2h".
+-- The text under the bar:
+--   "9,991 XP to go · ~1h 12m to 19"
+--   "Honored · 6,600 to Revered · ~2h"
 local function Line()
 	if S.Mode() == "rep" then
 		local into, span, data = ns.Rep.Progress()
@@ -125,11 +127,11 @@ local function Line()
 	return text
 end
 
--- interactive: takes the mouse and shows the stats tooltip.
+-- `onResize(width, height)` runs after every layout. `interactive`: hovering it shows the stats card.
 function ns.CreateCard(parent, onResize, interactive)
 	local card = CreateFrame("Frame", nil, parent)
 	card:SetWidth(WIDTH)
-	UI.Panel(card, { hud = true })   -- hud: uses the shared background opacity
+	UI.Panel(card, { hud = true })
 
 	card.level = UI.Text(card, "", UI.TYPE.lead, true)
 	card.percent = UI.Text(card, "", UI.TYPE.lead, true, C.hot)
@@ -140,7 +142,7 @@ function ns.CreateCard(parent, onResize, interactive)
 	local bar = ns.CreateXPBar(card)
 	card.bar = bar
 
-	-- As wide as it is given (card.width): the bar and the line reach its edges, the stats share it three to a row.
+	-- Set card.width, then call card:Layout() to resize it. The height follows from the stats shown.
 	card.width = WIDTH
 	local function TileWidth()
 		return (card.width - PAD * 2 - (K.columns - 1) * K.gap) / K.columns
@@ -168,7 +170,7 @@ function ns.CreateCard(parent, onResize, interactive)
 	end
 	card.tiles = MakeTiles(ns.TILES)
 	card.repTiles = MakeTiles(ns.REP_TILES)
-	-- A faction's name may be long: it is cut short before the percent, never written over it.
+	-- Cuts off a long faction name instead of wrapping it.
 	card.level:SetWordWrap(false)
 
 	function card:Layout()
@@ -234,7 +236,6 @@ function ns.CreateCard(parent, onResize, interactive)
 	end
 
 	function card:Refresh()
-		-- The mode changed since the tiles were laid out (a faction picked, the top level reached).
 		local mode = S.Mode()
 		if mode ~= self.mode then
 			self.mode = mode
@@ -253,11 +254,10 @@ function ns.CreateCard(parent, onResize, interactive)
 		if self.line:IsShown() then Say(self.line, Line()) end
 
 		local tiles, switches = Tiles(self)
-		-- (A rank or a Legacy track names two of the stats in its own words.)
+		-- PvP rank and Legacy have other names for some of the stats.
 		local kind = mode == "rep" and ns.Rep.Kind()
 		local names = kind and kind.words.tiles
-		-- (Only the stats switched on are worked out: the others aren't shown, and a layout says them all again.)
-		local first, second
+		local first, second   -- the first two stats with a value, for the compact style
 		for _, tile in ipairs(tiles) do
 			if switches[tile.def.key] then
 				local label = names and names[tile.def.key] or tile.def.label
@@ -279,7 +279,7 @@ function ns.CreateCard(parent, onResize, interactive)
 
 	if interactive then
 		card:EnableMouse(true)
-		card:SetScript("OnEnter", function(self) ns.ShowSummaryTooltip(self, HINTS) end)
+		card:SetScript("OnEnter", function(self) ns.ShowSummaryTooltip(self) end)
 		card:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	end
 
@@ -290,16 +290,16 @@ function ns.CreateCard(parent, onResize, interactive)
 end
 
 local box
-local fighting = false   -- from the fight's start, which the game tells just before the lockdown begins
+local fighting = false   -- needed because PLAYER_REGEN_DISABLED fires before InCombatLockdown() turns true
 
 local function Shown()
 	local db = T.db.box
-	-- (On the quest window while it can't carry them, hidden, the bars stand here.)
+	-- Also shown when the bars belong under your quests but nothing is drawing them there, because the quests are hidden.
 	local place = ns.Place()
 	return (place == "box" or (place == "quest" and not ns.dockedBy)) and S.Mode() ~= nil and not (db.hideInCombat and (fighting or InCombatLockdown()))
 end
 
-local switched   -- the switch as the bus last heard it
+local switched   -- T:IsOn() when SHY_XP_SWITCH last fired
 
 function ns.UpdateBox()
 	if box then Shy.HUD.Update(box) end
@@ -310,8 +310,7 @@ function ns.UpdateBox()
 	end
 end
 
--- The window's own rows: what it tracks (the choice in use as the row's value), and sharing your progress. Its
--- style, when it shows and Settings are the piece's rows, written by the core.
+-- The first rows of its right-click menu. ShyCore adds the style, when it shows, and Settings.
 local function BoxMenu(root)
 	if ns.Rep then
 		local track = root:CreateButton("Track")
@@ -319,7 +318,7 @@ local function BoxMenu(root)
 		track:SetValue(ns.Rep.Tracked)
 		ns.Rep.Menu(track, true)
 	end
-	root:CreateButton("Share my progress", ns.Share):SetIcon(UI.MenuGlyph("share"))
+	root:CreateButton("Share my progress", function() ns.Share() end):SetIcon(UI.MenuGlyph("share"))
 end
 
 function ns.SetupBox()
@@ -331,23 +330,22 @@ function ns.SetupBox()
 		height = 150,
 		point = { "TOP", "TOP", 0, -150 },
 		shown = Shown,
-		-- Last in the column down from the top's middle, under the zone's name.
+		-- Last in the column at the top middle of the screen.
 		top = { order = 50 },
-		-- Its sides make it wider or narrower: the card lays out for the width, and its stats give it its height.
 		grip = { flow = function(_, width) ns.BoxWide(width) end, min = { K.least, 40 }, max = { K.most, 400 },
 			points = { "LEFT", "RIGHT" } },
 		shows = true,
-		-- The bars are elsewhere: the box is out of layout mode too.
+		-- Leaves it out of Edit Mode while it isn't in use.
 		away = function() return not Shown() end,
 	})
-	-- The card's size is the box's. It is planned at the width it ships with and the height its stats need, so
-	-- "Reset size" goes back to that. A width of your own is kept; the height always follows the stats.
+	-- HUD.Made sets the size "Reset size" goes back to, but keeps a size you dragged. Only the width may be yours, so the
+	-- height is set again after it.
 	local card
 	local function Sized(_, h)
 		if Shy.HUD.Made then Shy.HUD.Made(box, WIDTH, h) else box:SetSize(WIDTH, h) end
 		if math.abs(box:GetHeight() - h) > 0.5 then box:SetHeight(h) end
 	end
-	local flowing = false
+	local flowing = false   -- laying out the card resizes the box, which calls BoxWide again
 	function ns.BoxWide(width)
 		if not card or flowing or not width or math.abs(card.width - width) < 0.5 then return end
 		flowing = true
@@ -358,7 +356,7 @@ function ns.SetupBox()
 	end
 	card = ns.CreateCard(box, Sized, true)
 	card:SetPoint("TOPLEFT")
-	-- A mouse-up that ends a drag is not a click.
+	-- OnMouseUp also fires at the end of a drag.
 	card:SetScript("OnMouseUp", function(_, button)
 		if button == "LeftButton" and IsShiftKeyDown() and not Shy.HUD.WasDragged(box) then ns.Share() end
 	end)
@@ -367,7 +365,6 @@ function ns.SetupBox()
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("PLAYER_REGEN_DISABLED")
 	events:RegisterEvent("PLAYER_REGEN_ENABLED")
-	-- Only "Hide in combat" goes by the fight.
 	events:SetScript("OnEvent", function(_, event)
 		fighting = event == "PLAYER_REGEN_DISABLED"
 		if T.db.box.hideInCombat then ns.UpdateBox() end

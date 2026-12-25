@@ -75,7 +75,7 @@ Add({
 		items = { { value = "square", text = "[G]" }, { value = "round", text = "(G)" }, { value = "none", text = "G" } },
 		desc = "What goes around a tag." },
 
-	{ section = "Your own tags" },
+	{ section = "Your tags" },
 	{ note = "Leave one empty for the usual tag. A dimmed row's tag isn't in use right now." },
 })
 
@@ -181,14 +181,14 @@ Add({
 	{ key = "windowSkin", label = "Restyle windows", words = "tabs skin panel",
 		desc = "Chat windows get the same panel as your bars, with tab names in the title bar." },
 	{ key = "editSkin", label = "Restyle the typing row", words = "edit box",
-		desc = "While you type, chat moves up for a typing row in the channel's color." },
+		desc = "While you type, chat moves up for a typing row in the channel's color. Click its label to pick where you talk." },
 	{ key = "move", label = "Move and resize", enabled = Restyled,
 		desc = "Drag chat by its title bar and size it from any edge. With this off, Edit Mode does both." },
-	{ key = "toolbar", label = "Chat menu button", items = SHOWN, words = "toolbar gear cog copy channels friends",
-		desc = "A gear at the end of the tab bar. Its menu has copy, channels, friends and settings." },
-	{ key = "sidebar", label = "Default button column", items = SHOWN, words = "sidebar menu social voice",
+	{ key = "toolbar", label = "Chat menu button", items = SHOWN, words = "toolbar gear cog copy channels friends language emotes",
+		desc = "A gear at the end of the tab bar. Its menu has copy, language, emotes, channels, friends and settings." },
+	{ key = "sidebar", label = "Default button column", items = SHOWN, words = "sidebar menu social voice language",
 		desc = "The game's column of chat menu, channels, social and voice buttons beside chat." },
-	Shy.Settings.Layout("Move chat and the whisper dock."),
+	Shy.Settings.Layout("Move chat and your whisper windows."),
 
 	{ section = "Reading" },
 	{ key = "fade", piece = "game.ChatFrame1", label = "Fade old lines", apply = Text, desc = "Lines fade out a while after they come in." },
@@ -216,9 +216,9 @@ Add({
 
 	{ section = "Whispers", shown = function() return ns.Whispers ~= nil end },
 	{ key = "whispers", label = "Whisper windows", words = "tells conversations",
-		desc = "Everyone you whisper with gets a chat window of their own. Drag its tab like any other." },
+		desc = "Each person you whisper with gets a separate chat window. Drag its tab like any other." },
 	{ key = "whisperInChat", label = "Whispers in chat too", sub = true, enabled = Windowed,
-		desc = "Whispers show in your chat and in their own window. Turn it off to keep them in the window only." },
+		desc = "Whispers show in your chat and in the whisper window. Turn it off to keep them in the window only." },
 	{ key = "whisperOpen", label = "New whispers open", sub = true, enabled = Windowed, apply = Nothing,
 		items = {
 			{ value = "shell", text = "In a whisper window" },
@@ -228,7 +228,7 @@ Add({
 	{ key = "whisperLines", label = "Lines per person", sub = true, min = 10, max = ns.HISTORY, step = 10, enabled = Windowed,
 		apply = WhisperLines,
 		desc = "How many lines of each conversation you keep, even after a reload." },
-	{ note = "Drop a tab on another window's tabs to join it, or anywhere else for a window of its own. Right-click a person's tab to invite them or add a friend." },
+	{ note = "Drop a tab on another window's tabs to join it, or anywhere else to open a new window. Right-click a person's tab to invite them or add a friend." },
 	{ key = "whisperSound", label = "Sound on every whisper", apply = WhisperSound, words = "tell ding alert",
 		desc = "You hear the whisper sound for every whisper, not just the first after five quiet minutes." },
 

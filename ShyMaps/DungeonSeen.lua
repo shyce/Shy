@@ -1,21 +1,15 @@
--- What a dungeon shows you, noted as you play, by instance map and creature, on the account (T.db.seen):
---   what drops     the corpse you loot (your dead target as its loot opens) with what it held. A corpse counts
---                  once however often its loot is opened. Read out of a fight.
---   who a boss is  a boss the journal knows by name alone (one only this game has) is the creature you target
---                  or loot under that name: from then on the journal can show it, and what it drops is its.
---   what it casts  the spells your target begins while it is one of the dungeon's bosses.
---   where it is    for a boss: the ground you are on by its name as you target or loot it (`z`: the game's own
---                  name for that part of the dungeon), and as you loot it, standing on it, the place itself
---                  where the game says it in there (`w`: north, west, up). The journal sets its mark there on
---                  a floor that has none for it.
---   the way in     where you stand as you come into a dungeon by a loading screen (not a reload inside it), on
---                  the account by instance map (T.db.doors: north, west, up): the journal's way in where its
---                  floor has none.
--- Nothing the game withholds is looked at: a name, a GUID or a spell it keeps secret in a fight is left alone.
--- The journal shows what is noted at once. A drop you starred is called out as it shows up.
---   Seen.Note(map, creature, name, guid, items)   a corpse's loot
---   Seen.Met(map, creature, name)                 a creature met under its name
---   Seen.Cast(map, creature, name, spell)         a spell it began
+-- Records what you find in dungeons, account-wide, to fill gaps in the journal's data. Also announces starred drops.
+--
+-- T.db.seen[instance map][creature ID]:
+--   n   name
+--   k   corpses looted. A corpse counts once per session
+--   i   [item] = how many corpses had it
+--   s   [spell] = casts seen, bosses only
+--   z   subzone where you met it, bosses only
+--   w   { north, west, up } where you looted it, bosses only
+-- T.db.doors[instance map] = { north, west, up }, where you entered.
+--
+-- In combat the game can hide your target's name, GUID and spells as secret values. Those are skipped.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -24,9 +18,9 @@ local Seen = {}
 ns.DungeonSeen = Seen
 
 local NOTICE = 6             -- seconds a starred drop's notice stays
-local counted = {}           -- corpses noted this session, by GUID
+local counted = {}           -- GUIDs of corpses recorded this session
 
--- The creature a GUID is of, or nil for anything else.
+-- Returns a creature ID, or nil for players and objects.
 local function Creature(guid)
 	local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
 	if kind ~= "Creature" and kind ~= "Vehicle" then return nil end
@@ -47,7 +41,7 @@ local function Record(map, creature, name)
 	return record
 end
 
--- Where you are, onto a boss's record: the ground's name, and with `here` (you stand on it) the place.
+-- Saves the subzone, and with `here` your position too.
 local function Where(record, here)
 	local name = GetSubZoneText()
 	if name and not issecretvalue(name) and name ~= "" then record.z = name end
@@ -57,14 +51,14 @@ local function Where(record, here)
 	end
 end
 
--- Notes one corpse: `items` what it held (item IDs). Returns its record.
+-- Records a corpse's loot. `items` are item IDs.
 function Seen.Note(map, creature, name, guid, items)
 	local record = Record(map, creature, name)
 	if counted[guid] then return record end
 	counted[guid] = true
 	if Boss(map, name) then
 		Where(record, true)
-		-- (Looted: it is down this run, whatever the game said of its fight.)
+		-- Count it for the run too, in case the game sent no win event.
 		local book = ns.Dungeons.Book(map)
 		for index, boss in ipairs(book and ns.DungeonRun and book.bosses or {}) do
 			if boss.name == name then ns.DungeonRun.Kill(map, index) end
@@ -77,7 +71,6 @@ function Seen.Note(map, creature, name, guid, items)
 	return record
 end
 
--- Whether a name is one of the dungeon's bosses'.
 Boss = function(map, name)
 	local book = name and ns.Dungeons and ns.Dungeons.Book(map)
 	for _, boss in ipairs(book and book.bosses or {}) do
@@ -86,11 +79,10 @@ Boss = function(map, name)
 	return false
 end
 
--- A creature met under a boss's name: told once, the first time.
+-- Records a boss you targeted. Returns true the first time.
 function Seen.Met(map, creature, name)
 	local known = T.db.seen[map] and T.db.seen[map][creature]
 	if known and known.n == name then
-		-- (Met again: the ground it is on, where that was not known.)
 		if not known.z then Where(known) end
 		return false
 	end
@@ -99,7 +91,7 @@ function Seen.Met(map, creature, name)
 	return true
 end
 
--- A spell a boss began: told the first time it is seen.
+-- Records a boss's cast. Returns true the first time it's seen.
 function Seen.Cast(map, creature, name, spell)
 	local record = Record(map, creature, name)
 	record.s = record.s or {}
@@ -120,8 +112,8 @@ local function Wanted(item, link)
 	end
 end
 
--- The dungeon you are in (its instance map), and your target as a creature there: map, creature, name, guid.
--- Nothing where you are in no dungeon, have no creature targeted, or the game withholds who it is.
+-- Returns map, creature ID, name and GUID for your target, or nothing outside a dungeon or when its GUID is secret.
+-- The name is nil when only that is secret.
 local function Target()
 	if not T.db then return end
 	local _, kind, _, _, _, _, _, map = GetInstanceInfo()
@@ -135,6 +127,7 @@ local function Target()
 	return map, creature, name, guid
 end
 
+-- LOOT_OPENED doesn't say what was opened. If your target is dead, this assumes it was that corpse.
 local function Opened()
 	if InCombatLockdown() then return end
 	local map, creature, name, guid = Target()
@@ -167,9 +160,7 @@ local function Began(spell)
 	if map and Boss(map, name) then Seen.Cast(map, creature, name, spell) end
 end
 
--- Come into a dungeon: where you stand is its way in. A moment after the loading screen, once the game says where
--- you are in there.
-local COME_IN = 0.5          -- seconds after entering the world
+local COME_IN = 0.5          -- seconds after a loading screen until your position is available
 local function CameIn()
 	if not T.db then return end
 	local _, kind, _, _, _, _, _, map = GetInstanceInfo()
@@ -194,7 +185,7 @@ events:SetScript("OnEvent", function(_, event, a, b, spell)
 	elseif event == "PLAYER_TARGET_CHANGED" then
 		ok, err = pcall(Targeted)
 	elseif event == "PLAYER_ENTERING_WORLD" then
-		-- (a: the first login, b: a reload: neither stands at a way in.)
+		-- a: login, b: reload. Neither puts you at the entrance.
 		if not a and not b then
 			C_Timer.After(COME_IN, function()
 				local fine, why = pcall(CameIn)

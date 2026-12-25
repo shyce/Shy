@@ -1,80 +1,66 @@
--- Shy.Way rides: the boat, zeppelin, airboat or tram the character is on, noticed as it happens, for
--- every addon; on the maps as a flight is; and timed, so the next journey takes the time it took.
+-- Detects the boat, zeppelin, airboat or tram you're on, follows it, and times it.
 --
--- The game says nothing of being aboard. Two things do: standing (not swimming) where the ground is open
--- water, as on a ship's deck at the dock; and being carried, the character's place moving much faster than
--- the character moves itself. (The game hides your own speed in a fight. Then carried means moving while you
--- stand still.) Either, near a ride's line (Data\Transit.lua's, the client's own), makes the
--- ride being taken the one that line leads to soonest: the next stop, not one past it, and never one that
--- ends here. Roads run under these lines. Away from a stop, a ride must go faster than anyone runs or rides.
--- The ride is followed along its line until it halts at its end, or the character is off it (walked
--- off, jumped, or off its line for a few seconds). Just off a ride at its end, its deck is no ride of theirs:
--- an arriving passenger stands on it as one waiting for the way back does, and only being carried off again
--- is a ride. The tram has no world map and no place the game tells: being in its own map
--- is the ride, from the door the character was last seen at (else the one the journey they follow goes
--- by: Shy.Way.Following) to the other city's.
+-- The game doesn't tell us. You're on a ride when you're near its line (Data\Transit.lua) and either:
+--   - carried: moving much faster than your own speed. In combat your speed is secret, so it only counts while
+--     you aren't moving yourself.
+--   - on a deck: standing on open water where a boat stops
+-- The tram has a map to itself without positions. Being on that map is the ride.
 --
--- A boat is followed a leg at a time (Shy.Way.Legs): from each stop it calls at to the next. Most go back
--- and forth between two; Southshore's calls at three. Where you get off is the stop the journey you follow
--- takes you to on it (Shy.Way.Following); with none, a boat's other end, and on a boat of three every stop
--- is yours to choose. Halted at a stop that isn't where you get off, you stay aboard: the ride goes on with
--- the next leg once the boat carries you off again, and only walking off ends it.
+-- "Leg" is a boat's trip from one stop to the next. Most boats have two stops, Southshore's has three. If you're
+-- following a journey (Shy.Way.Following), you get off where it says, and the ride continues through the stops
+-- before that. A leg's line is in "stretches", one for each part between loading screens.
 --
--- A ride taken from its stop to where it lands is timed (Shy.Way.Kept): from when the character came to
--- stand at its stop, the wait in it, for the journeys; and from when it set off, for the countdown aboard.
--- Untimed it is its line at a transport's speed and the wait for it (the generator's).
+-- Finished rides are saved (Shy.Way.Kept) twice: with the wait at the dock, for planning, and without it, for the
+-- countdown.
 --
---   Shy.Way.Riding() -> ride or nil        { by, from, to (stops: to is where it lands next), goal (where you
---                                              get off, when known), boat, leg, key, since }
---   Shy.Way.RideStops() -> list or nil     the stops of the trip in order: { stop, state ("past", "here":
---                                              halted there, "next", "later"), goal (you get off there),
---                                              seconds (from now till there) }; nil off a boat
---   Shy.Way.RideNext() -> stop, seconds    the next stop, while you get off further on
---   Shy.Way.RideHalt() -> halt or nil      halted at a stop: { stop, off (it's where you get off), onward
---                                              (where staying on takes you next) }
---   Shy.Way.RideLeft() -> label, left, share, said   the countdown, as Shy.Way.Flight.Left: "Boat to
---                                              Auberdine", seconds left, the share left, the time in words
---   Shy.Way.Landing() -> place or nil      where you get off the ride (else where it lands next), or where the
---                                              flight lands; with the zone map it is
---                                              on and where on it (place.map, x, y: 0 to 1) where known
---   Shy.Way.RIDES[by] = { word, sign, color }   how each way of riding is called and drawn
+--   Shy.Way.Riding() -> ride or nil        { by, from, to (the next stop), goal (where you get off, if known),
+--                                          boat, leg, key, since }
+--   Shy.Way.RideStops() -> list or nil     the trip's stops in order, nil for the tram. The list is reused:
+--                                          { stop, state ("past", "here", "next" or "later"),
+--                                          goal (you get off there), seconds (from now) }
+--   Shy.Way.RideNext() -> stop, seconds    the next stop, only if you get off after it
+--   Shy.Way.RideHalt() -> halt or nil      when stopped: { stop, off (you get off here), onward (where the boat
+--                                          takes you if you stay), goal }. Reused.
+--   Shy.Way.RideLeft() -> label, left, share, said   the same as Shy.Way.Flight.Left
+--   Shy.Way.Landing() -> place or nil      where your ride or flight takes you. For flights, place.map, x and y are
+--                                          its spot on the zone map, if known.
+--   Shy.Way.RIDES[by] = { word, sign, color }
 --
--- Bus: SHY_RIDE (ride or nil), when a ride begins, halts at a stop, sails on and ends.
+-- Event: SHY_RIDE (ride or nil) when a ride starts, stops, leaves again or ends.
 
 local T = Shy.Way
 local Maps = Shy.Maps
 
-local EVERY = 0.25           -- seconds between looks
-local FAR = 1                -- ... and between looks NEAR yards or more from any ride's line or stop: none can begin there
-local NEAR = 400
-local PATCH = 200            -- yards a side of the patches the ground near rides is kept in (Near)
-local HISTORY = 1.5          -- seconds of places the speed is reckoned over
-local CARRIED = 5            -- yards a second faster than the character moves itself: carried
-local CONFIRM = 25           -- yards carried along a line before the ride is sure (a step at a dock's end is not one)
-local FROM_START = 100       -- yards from a line's start within which a ride began at its dock: its time is kept
-local FASTEST = 80           -- yards a second: faster than this was no ride but a jump (a hearthstone, a portal)
-local ON_LINE = 45           -- yards from a ride's line within which the character may be on it
-local OFF_LINE = 80          -- yards: further than this, they are off it
-local OFF_FOR = 3            -- seconds off it before the ride is over
-local OFF_DECK = 40          -- yards from where a ride halts: landed and this far from it on foot, they are off
-local FALLING = 1.2          -- seconds falling: jumped off (a jump on deck is shorter)
-local HALTED = 1.5           -- seconds landed and not carried: halted at its end, the ride is over
-local STAYED = 120           -- seconds after a ride ended at its end in which its deck is no ride of theirs
-local ENDS = 60              -- yards from a line's end: a ride that ends here is not the one being taken
-local BEND = 15              -- yards: the lines are smoothed in pieces no longer than this
-local SEEK = 80              -- points looked over past the last one passed
-local LOST = 120             -- seconds with no place (a loading screen) before a ride is given up
-local DOOR = 400             -- yards from a tram door within which the last place seen is where the ride began
-local ARRIVED = 300          -- yards from the far door within which, out of the tram, the ride is over
-local SETTLE = 20            -- seconds after coming out of the tram in which the far door is looked for
-local AT_DECK = 25           -- yards from where a boat halts within which standing on open water is its deck
-local AT_DOCK = 60           -- yards from a ride's stop where the wait for it begins
-local LEFT_DOCK = 250        -- yards from it beyond which that wait is over (gone off elsewhere)
-local HALT = 150             -- yards from a stop where a ride may still be slow
-local FASTER = 16            -- yards a second a ride must carry you anywhere else: a fast mount runs 14
+-- Distances are in yards, speeds in yards a second, times in seconds.
+local EVERY = 0.25           -- between checks near a ride
+local FAR = 1                -- between checks anywhere else
+local NEAR = 400             -- from a ride's line or stop. No ride can start further away.
+local PATCH = 200            -- grid size for Near
+local HISTORY = 1.5          -- speed is measured over this long
+local CARRIED = 5            -- this much faster than your own speed counts as carried
+local CONFIRM = 25           -- how far you must be carried before it counts. Stumbling at a dock's edge isn't a ride.
+local FROM_START = 100       -- only a ride joined this close to its start is timed
+local FASTEST = 80           -- anything faster is a teleport
+local ON_LINE = 45           -- close enough to a line to start a ride
+local OFF_LINE = 80          -- far enough from it to have left
+local OFF_FOR = 3            -- off the line this long ends the ride
+local OFF_DECK = 40          -- this far from where it stopped means you walked off
+local FALLING = 1.2          -- falling this long means you jumped off. A jump on deck is shorter.
+local HALTED = 1.5           -- stopped at its end this long ends the ride
+local STAYED = 120           -- how long a ride's deck is ignored after it ends
+local ENDS = 60              -- this close to a line's end counts as arrived
+local BEND = 15              -- the lines are smoothed into pieces of at most this
+local SEEK = 80              -- how many points ahead to search for your position
+local LOST = 120             -- without a position this long (a loading screen) ends the ride
+local DOOR = 400             -- how close to a tram door you must have been to have used it
+local ARRIVED = 300          -- how close to the other door you must come out
+local SETTLE = 20            -- how long to wait for your position after the tram
+local AT_DECK = 25           -- from where a boat stops, for standing on water to mean its deck
+local AT_DOCK = 60           -- waiting starts this close to a stop
+local LEFT_DOCK = 250        -- and is over this far away
+local HALT = 150             -- rides may be slow this close to a stop
+local FASTER = 16            -- what a ride must do anywhere else. Fast mounts run 14, and roads pass under the lines.
 
--- Each way of riding: what it is called, its sign (Shy.Maps.SIGNS; an airboat is an airship, and wears the
--- zeppelin's; a portal has none), its color (Shy.Theme.TRAVEL).
 local COLOR = Shy.Theme.TRAVEL
 T.RIDES = {
 	boat = { word = "Boat", sign = "sail", color = COLOR.boat },
@@ -84,18 +70,27 @@ T.RIDES = {
 	portal = { word = "Portal", color = COLOR.portal },
 }
 
-local lines = {}             -- by ride: { yards, [k] = smoothed stretch k }
-local trail = {}             -- recent places: { at, world, north, west }
-local spare = {}             -- places let go of, filled again (a look is four a second)
-local aboard                 -- the ride being taken
-local trip                   -- what the maps show of it
-local last                   -- where the character was last seen out of the tram: a place
-local out                    -- just out of the tram: { ride, took, at }, until the far door is seen
-local arrived                -- where the last ride ended at its end: { world, north, west, at }, while near it
-local log = {}               -- what was noticed, last NOTES of it, for the task manager's counters
+local lines = {}             -- leg -> { yards, [k] = smoothed stretch k }
+local trail = {}             -- your recent positions: { time, world, north, west }
+local spare = {}             -- used position tables, for reuse
+-- The current ride. Besides what Riding() documents:
+--   line, k, at      Line(leg), the stretch you're on and your point on it (nil until found)
+--   sure             false until carried CONFIRM yards. Other addons don't see it before that.
+--   sailed, landed   when it left the dock, and when it arrived
+--   halted           when it stopped moving after arriving, nil if it's moving again
+--   stood            true once it has stopped there
+--   boarded, passed  where you got on, and every stop left since (that one included)
+--   docked           when you started waiting for it
+--   off, lost, fell  off its line since, no position, falling since
+local aboard
+local trip                   -- its line on the maps (Shy.Maps.Trip)
+local last                   -- your last position outside the tram
+local out                    -- set on leaving the tram, until you're seen at the other door: { ride, took, at }
+local arrived                -- where and when the last ride ended: { world, north, west, at }
+local log = {}               -- the last NOTES events, for the task manager
 local NOTES = 60
-local speed = 0              -- yards a second carried, as last looked
-local near = true            -- within NEAR yards of a ride's line or stop, as last looked
+local speed = 0              -- how fast you were carried at the last check
+local near = true            -- whether you were within NEAR of a ride
 
 local function Note(what, world, north, west, carried)
 	log[#log + 1] = { GetTime(), what, world, north, west, carried }
@@ -106,13 +101,11 @@ local function Clock(seconds)
 	return ("%d:%02d"):format(math.floor(seconds / 60), math.floor(seconds % 60))
 end
 
--- Where the character really is.
 local function Position()
 	return Shy.Here(true)
 end
 
--- A leg's line: each of its stretches (one for each piece it sails: a new one after every loading screen)
--- smoothed, with its world; and its yards.
+-- Smooths a leg's line. Cached.
 local function Line(leg)
 	local made = lines[leg]
 	if made then return made end
@@ -131,7 +124,7 @@ local function Line(leg)
 	return made
 end
 
--- Yards of a ride still ahead from point `at` of stretch `k`.
+-- Yards left from point `at` of stretch `k`.
 local function Ahead(made, k, at)
 	local stretch = made[k]
 	local yards = stretch.along[stretch.n] - stretch.along[at]
@@ -139,14 +132,13 @@ local function Ahead(made, k, at)
 	return yards
 end
 
--- The places looked at so far let go of.
 local function Forget()
 	for i = #trail, 1, -1 do
 		spare[#spare + 1], trail[i] = trail[i], nil
 	end
 end
 
--- Yards a second the character has been carried over the last few looks, with which way (north, west).
+-- Returns how much faster you're moving than your own speed, and the direction (north, west).
 local function Carried(now, world, north, west)
 	local entry = spare[#spare] or {}
 	spare[#spare] = nil
@@ -157,7 +149,6 @@ local function Carried(now, world, north, west)
 	if not first or now - first[1] < 0.5 then return 0, 0, 0 end
 	local dn, dw = north - first[3], west - first[4]
 	local speed = math.sqrt(dn * dn + dw * dw) / (now - first[1])
-	-- (Faster than anything sails or flies: a hearthstone, a portal. Reckoned afresh from here.)
 	if speed > FASTEST then
 		trail[#trail] = nil
 		Forget()
@@ -166,14 +157,13 @@ local function Carried(now, world, north, west)
 	end
 	local own = GetUnitSpeed("player")
 	if issecretvalue(own) then
-		-- (Hidden in a fight. While they move themselves we can't tell what carries them.)
 		if IsPlayerMoving() then return 0, dn, dw end
 		own = 0
 	end
 	return speed - (own or 0), dn, dw
 end
 
--- The speed a ride must carry you at here. CARRIED near any ride's stop, FASTER anywhere else.
+-- How fast you must be carried here to be on a ride.
 local function Pace(world, north, west)
 	for _, other in ipairs(T.Rides()) do
 		local from, to = other.from, other.to
@@ -192,16 +182,14 @@ local function Told()
 	Shy:Fire("SHY_RIDE", aboard)
 end
 
--- Riding, kept for the character so a reload in the tram still knows which ride it is.
+-- Each character's current tram ride, so a reload doesn't lose it.
 local function Saved()
 	local saved = T.Saved()
 	saved.riding = saved.riding or {}
 	return saved.riding
 end
 
--- When the character came to stand at each stop a ride leaves from (AT_DOCK yards), while they stay by it
--- (LEFT_DOCK): the wait for a ride counts from there.
-local docked = {}
+local docked = {}            -- stop -> when you started waiting there
 
 local function Docks(now, world, north, west)
 	for _, ride in ipairs(T.Rides()) do
@@ -217,8 +205,8 @@ local function Docks(now, world, north, west)
 	end
 end
 
--- Where you get off a boat: the stop the journey you follow takes you to on it, from the stop it left or the
--- one ahead (the journey is asked from there while aboard). nil when no journey says, or it goes elsewhere.
+-- Where the journey you're following gets off this boat. nil if you follow none or it doesn't use this boat.
+-- While you're aboard, the journey can start from either end of the leg.
 local function Goal(boat, from, to)
 	local journey = T.Following and T.Following()
 	if not (boat and journey) then return nil end
@@ -235,8 +223,7 @@ local function Goal(boat, from, to)
 	return nil
 end
 
--- Whether you stay aboard at the stop the boat comes to: it isn't where you get off. With no stop known for
--- that, a boat of three stops leaves it to you; one of two takes you to its other end.
+-- Whether the ride may go on past the next stop. If we don't know where you get off, a boat with three stops may.
 local function Stays(a)
 	local boat = a.boat
 	if not boat then return false end
@@ -244,7 +231,7 @@ local function Stays(a)
 	return #boat.calls > 2
 end
 
--- Seconds aboard a leg: its ride's as timed, else its line at a transport's speed.
+-- Seconds a leg takes, without the wait: timed if possible, else an estimate.
 local function LegSeconds(leg)
 	if leg.ride then
 		local seconds = T.RideSeconds(leg.ride, true)
@@ -253,8 +240,7 @@ local function LegSeconds(leg)
 	return leg.aboard or 0
 end
 
--- Standing on a deck at the dock the ride is sure. Carried, it is sure once the character has gone CONFIRM
--- yards along its line (Follow): a step or a stumble at a dock's end is no ride, and no one is told of it.
+-- sailing: you were carried, so it isn't sure yet. Standing on a deck is.
 local function Start(leg, k, at, now, sailing, world, north, west, carried)
 	local made = Line(leg)
 	aboard = { by = leg.by, from = leg.from, to = leg.to, key = leg.ride and leg.ride.key or leg.key, ride = leg.ride,
@@ -267,7 +253,7 @@ local function Start(leg, k, at, now, sailing, world, north, west, carried)
 	if aboard.sure then Told() end
 end
 
--- The ride on the boat from where you boarded to where it lands now (the leg's own, for one leg).
+-- The whole ride from where you boarded to here, which can be several legs.
 local function Through(a)
 	if #a.passed <= 1 then return a.ride end
 	for _, ride in ipairs(T.Rides()) do
@@ -277,8 +263,7 @@ local function Through(a)
 end
 
 local function End(now, why, world, north, west, carried)
-	-- Ridden from its dock to its end and off: how long that took is kept, from the dock with the wait, and
-	-- aboard. (Never from a ride joined short of its end: that time would be no ride's.)
+	-- Only a ride taken from dock to dock is saved.
 	local made = aboard.line
 	local ride = Through(aboard)
 	if ride and aboard.sure and aboard.sailed and aboard.fromStart and made and aboard.k == #made and Ahead(made, aboard.k, aboard.at) <= ENDS then
@@ -287,35 +272,34 @@ local function End(now, why, world, north, west, carried)
 		T.Kept(ride, landed - aboard.sailed, true)
 	end
 	Note(("end %s: %s"):format(aboard.key or "?", why or "?"), world, north, west, carried)
-	-- (Ended at its end: where it halts is no ride's to begin from until it carries them off. STAYED.)
+	-- You're still on its deck: don't start the ride back (STAYED).
 	local last = made and made[#made]
 	if aboard.sure and last and aboard.k == #made and aboard.at and Ahead(made, aboard.k, aboard.at) <= ENDS then
 		arrived = { world = last.continent, north = last.north[last.n], west = last.west[last.n], at = now }
 	end
-	docked[aboard.from] = nil
+	for _, stop in ipairs(aboard.passed) do docked[stop] = nil end
 	local told = aboard.sure
 	aboard = nil
 	if told then Told() end
 end
 
--- Which leg's line the character at (north, west) on `world` is on: the one that leads to its end soonest
--- from there, of those that don't end here (and, carried, of those that run the way they go). Standing
--- on open water (decked), only a boat's, and only within a ship's length of where it halts (its line's
--- first point: its stop is on the pier): a pier's end stands over water too, and no one stands on open
--- water under a zeppelin.
+-- Whether a leg starts here. Uses its line's first point, where the boat stops. The stop itself is on the pier.
 local function Halted(leg, world, north, west)
 	local halt = leg.line and leg.line[1]
 	return halt ~= nil and halt[1] == world and math.sqrt((halt[2] - north) ^ 2 + (halt[3] - west) ^ 2) <= AT_DECK
 end
--- Whether a boat halts here (Halted), for one of its legs with a line.
 local function AtHalt(world, north, west)
 	for _, ride in ipairs(T.Legs()) do
 		if ride.line and ride.by == "boat" and Halted(ride, world, north, west) then return true end
 	end
 	return false
 end
+-- Finds the leg you're on, its stretch and your point on it. Two boats can share a line (Auberdine to Menethil Harbor),
+-- so a boat that goes where your journey does comes first, then the one with the least left to go. Never returns one
+-- that ends here. dn, dw is the direction you're carried in (0, 0 if you aren't).
+-- decked: you're standing on open water, so only a boat that stops here fits.
 local function Which(world, north, west, dn, dw, decked)
-	local best, bestK, bestAt, bestYards
+	local best, bestK, bestAt, bestYards, bestGoal
 	for _, ride in ipairs(T.Legs()) do
 		local deck = not decked or (ride.by == "boat" and Halted(ride, world, north, west))
 		if ride.line and deck then
@@ -327,8 +311,11 @@ local function Which(world, north, west, dn, dw, decked)
 						local yards = Ahead(made, k, at)
 						local nextAt = math.min(at + 1, stretch.n)
 						local along = (stretch.north[nextAt] - stretch.north[at]) * dn + (stretch.west[nextAt] - stretch.west[at]) * dw
-						if yards > ENDS and along >= 0 and (not bestYards or yards < bestYards) then
-							best, bestK, bestAt, bestYards = ride, k, at, yards
+						if yards > ENDS and along >= 0 then
+							local goal = Goal(ride.boat, ride.from, ride.to) ~= nil
+							if not best or (goal and not bestGoal) or (goal == bestGoal and yards < bestYards) then
+								best, bestK, bestAt, bestYards, bestGoal = ride, k, at, yards, goal
+							end
 						end
 					end
 				end
@@ -338,8 +325,8 @@ local function Which(world, north, west, dn, dw, decked)
 	return best, bestK, bestAt
 end
 
--- Whether a place is within NEAR yards of a ride's line or stop (a ride begins nowhere else): by patches of
--- PATCH yards, marked once for the rides there are, each patch a line or a stop is in with those round it.
+-- Whether you're within about NEAR yards of a ride. Uses a grid of PATCH yards, filled once: every patch with a line
+-- or stop in it is marked, with the patches around it.
 local patches, patchesFor = {}, nil
 local function Patch(world, north, west)
 	return world * 2 ^ 40 + (math.floor(north / PATCH) + 2 ^ 19) * 2 ^ 20 + math.floor(west / PATCH) + 2 ^ 19
@@ -363,8 +350,7 @@ local function Near(world, north, west)
 				if stop and stop.world then Mark(stop.world, stop.north, stop.west) end
 			end
 		end
-		-- (Along each leg's points as they are, a mark at most half a patch apart: smoothing every line of the
-		-- world just to mark the ground near them cost most of a first look.)
+		-- Uses the raw points: smoothing every line just for this is slow.
 		local step = PATCH / 2
 		for _, leg in ipairs(legs) do
 			for _, stretch in ipairs(leg.line or {}) do
@@ -384,7 +370,7 @@ local function Near(world, north, west)
 	return patches[Patch(world, north, west)] == true
 end
 
--- Carried on from a stop you stay aboard at: the boat's next leg, the same ride.
+-- The boat leaves a stop you stayed aboard at: switch to its next leg.
 local function Onward(now, world, north, west, carried)
 	local leg = aboard.leg
 	local boat = leg.boat
@@ -395,14 +381,16 @@ local function Onward(now, world, north, west, carried)
 	aboard.key = onward.ride and onward.ride.key or onward.key
 	aboard.line = Line(onward)
 	aboard.k, aboard.at, aboard.landed, aboard.halted, aboard.stood, aboard.off = 1, nil, nil, nil, nil, nil
+	-- Without a goal the countdown is for one leg at a time, so its bar starts full again.
+	if not aboard.goal then aboard.span = nil end
 	Note(("on to %s"):format(aboard.key or "?"), world, north, west, carried)
 	Told()
 end
 
--- Following the ride being taken: onto its stretch on this world, onward along it.
+-- Moves you along the current ride, and ends it when you're off.
 local function Follow(now, world, north, west, carried)
 	local made = aboard.line
-	-- (Through a loading screen onto another world: onto the line's stretch there, from wherever on it.)
+	-- A loading screen took you to another world.
 	if made[aboard.k].continent ~= world then
 		for k = aboard.k + 1, #made do
 			if made[k].continent == world then
@@ -418,8 +406,7 @@ local function Follow(now, world, north, west, carried)
 	if stretch.continent == world then
 		local from = aboard.at or 1
 		aboard.at, away = Maps.Nearest(stretch, north, west, from, aboard.at and math.min(stretch.n, from + SEEK) or stretch.n)
-		-- (Through a loading screen that stays on this world, where a line jumps within it, as the zeppelin
-		-- between Grom'gol and the Undercity does: onto its next stretch, from wherever on it.)
+		-- Some loading screens stay on the same world, like the zeppelin from Grom'gol to the Undercity.
 		local later = away > OFF_LINE and made[aboard.k + 1]
 		if later and later.continent == world then
 			local at, far = Maps.Nearest(later, north, west)
@@ -440,7 +427,6 @@ local function Follow(now, world, north, west, carried)
 	end
 	aboard.off = nil
 	if not aboard.sure then
-		-- (Noticed carried: a ride once carried CONFIRM yards along its line; a step at a dock's end is dropped.)
 		if carried < Pace(world, north, west) then return End(now, "not carried on: no ride", world, north, west, carried) end
 		local gone = aboard.k > aboard.beganOn and math.huge or stretch.along[aboard.at] - stretch.along[aboard.began]
 		if gone < CONFIRM then return end
@@ -448,14 +434,12 @@ local function Follow(now, world, north, west, carried)
 		Note(("sure: carried %.0f yards along"):format(gone == math.huge and 0 or gone), world, north, west, carried)
 		Told()
 	end
-	-- (Where you get off, once the journey you follow says: asked again until it does.)
+	-- The journey may not be worked out yet when you board.
 	if aboard.boat and not aboard.goal then
 		aboard.goal = Goal(aboard.boat, aboard.from, aboard.to)
 		if aboard.goal then Told() end
 	end
-	-- (Landed, stood still there and carried off again, still aboard: at a stop you stay aboard at, the boat's
-	-- next leg; else that is the next ride, looked for afresh once it has carried them away from where this one
-	-- halts. Carried on before it stood still is the boat coming in to its halt.)
+	-- It stopped here and is leaving again with you on it. Without `stood` it's still coming in.
 	if aboard.landed and aboard.stood and carried >= CARRIED then
 		if Stays(aboard) then return Onward(now, world, north, west, carried) end
 		return End(now, "landed and carried on", world, north, west, carried)
@@ -465,9 +449,6 @@ local function Follow(now, world, north, west, carried)
 		Note("set off", world, north, west, carried)
 		Told()
 	end
-	-- (At its end: landed. Halted there, or walked off it onto the pier or the tower, the ride is over: HALTED
-	-- seconds not carried, or OFF_DECK yards from where it halts, moving on their own. At a stop you stay
-	-- aboard at, only walking off ends it.)
 	if aboard.k == #made and Ahead(made, aboard.k, aboard.at) <= ENDS and not aboard.landed then
 		aboard.landed = now
 		Note("landed", world, north, west, carried)
@@ -493,7 +474,7 @@ local function InTram()
 	return id == tram.map
 end
 
--- The tram ride by its key, or the one from the door nearest a place (within DOOR yards).
+-- Finds a tram ride by its key, or by the door nearest to a place.
 local function TramRide(key, place)
 	local best, least
 	for _, ride in ipairs(T.Rides()) do
@@ -508,7 +489,7 @@ local function TramRide(key, place)
 	return best
 end
 
--- The tram ride on the journey the player follows (T.Following), if any.
+-- The tram ride in the journey you're following.
 local function Followed()
 	local journey = T.Following()
 	for index = 1, journey and journey.n or 0 do
@@ -526,7 +507,7 @@ local function Board()
 		entered = time()
 	end
 	Saved()[who] = { key = ride and ride.key, at = entered }
-	-- (GetTime runs smoothly; time() outlives a reload.)
+	-- `entered` is from time(), `since` has to be from GetTime().
 	aboard = { by = "tram", ride = ride, key = ride and ride.key, from = ride and ride.from, to = ride and ride.to,
 		since = GetTime() - (time() - entered), tram = true, sure = true }
 	Told()
@@ -539,7 +520,7 @@ local function Alight()
 	Told()
 end
 
--- Out of the tram at the far door: how long it took is kept.
+-- Saves the tram's time once you're seen at the other door.
 local function Arrived(world, north, west)
 	if not out then return end
 	local door = out.ride.to
@@ -551,7 +532,7 @@ local function Arrived(world, north, west)
 	end
 end
 
--- Looking ---------------------------------------------------------------------------------------------
+-- The check -------------------------------------------------------------------------------------------
 
 local function Watch()
 	local now = GetTime()
@@ -567,8 +548,7 @@ local function Watch()
 	end
 	local world, north, west = Position()
 	if not world then
-		-- (The loading screen of a ride onto another world, or anywhere the game won't say where the
-		-- character is: the ride goes on, and is followed again where the game says.)
+		-- Probably a loading screen during the ride, so don't end it yet.
 		Forget()
 		if aboard and not aboard.lost then
 			aboard.lost = true
@@ -580,7 +560,6 @@ local function Watch()
 	last = last or {}
 	last.world, last.north, last.west = world, north, west
 	Arrived(world, north, west)
-	-- (Far from every ride: none begins here, and none was waited for.)
 	near = aboard ~= nil or Near(world, north, west)
 	if not near then
 		Forget()
@@ -595,7 +574,6 @@ local function Watch()
 	local carried, dn, dw = Carried(now, world, north, west)
 	speed = carried
 	if aboard then
-		-- (Over the side: no one swims on a deck. Falling longer than a jump on deck lasts: jumped off.)
 		if IsSwimming() then return End(now, "swimming", world, north, west, carried) end
 		if IsFalling() then
 			aboard.fell = aboard.fell or now
@@ -605,8 +583,7 @@ local function Watch()
 		end
 		return Follow(now, world, north, west, carried)
 	end
-	-- (Just off a ride at its end and still by where it halts: the deck they stand on, and the boat it is, are no
-	-- ride of theirs until it carries them off. Gone off on foot, or long after, it is a dock like any other.)
+	-- A ride just ended here. Don't start another one until you leave or STAYED seconds pass.
 	if arrived then
 		local yards = arrived.world == world and math.sqrt((arrived.north - north) ^ 2 + (arrived.west - west) ^ 2) or math.huge
 		if yards > LEFT_DOCK or now - arrived.at > STAYED then
@@ -615,12 +592,10 @@ local function Watch()
 			return
 		end
 	end
-	-- (A jump or a fall carries no one aboard: off a tower's edge or a pier's end is not a ride. Nor does the sea:
-	-- gone over the side, the speed the boat carried them at a moment ago is no ride of theirs.)
+	-- Falls are fast too, and just after jumping off a boat the measured speed is still the boat's.
 	if IsFalling() or IsSwimming() then return end
 	local moving = carried >= CARRIED
-	-- (Standing on a deck counts only where a boat halts: the ground is read for water there alone. Read anywhere
-	-- near a ride, it was a city's floors unpacked again to answer no.)
+	-- T.Water is slow, so check that a boat stops here first.
 	local decked = not moving and not IsSwimming() and AtHalt(world, north, west) and T.Water(world, north, west) == true
 	if not moving and not decked then return end
 	local ride, k, at = Which(world, north, west, moving and dn or 0, moving and dw or 0, decked)
@@ -632,7 +607,7 @@ function T.Riding()
 	return nil
 end
 
--- The ride being taken and what was noticed lately, as the task manager's counters under this addon.
+-- Debugging info for the task manager.
 local function Ago(now, at)
 	return at and ("%.0f s ago"):format(now - at) or "no"
 end
@@ -669,7 +644,7 @@ end) end
 function T.RideLeft()
 	if not aboard or not aboard.sure then return nil end
 	if aboard.tram and not aboard.ride then
-		-- (Into the tram with nothing to say where from: how long so far.)
+		-- We don't know which end you got on at.
 		return "Deeprun Tram", 0, 0, Clock(GetTime() - aboard.since) .. " so far"
 	end
 	local look = T.RIDES[aboard.by] or T.RIDES.boat
@@ -679,13 +654,11 @@ function T.RideLeft()
 		local whole
 		whole, sure = T.RideSeconds(aboard.ride)
 		local left = whole - (GetTime() - aboard.since)
-		-- Past its time the tram has come in: nothing is left to count, and standing on the platform (or
-		-- at someone down there) says nothing of a ride at all.
+		-- It has arrived. You can stay on this map without riding, so stop here.
 		if left <= 1 then return nil end
 		return label, left, math.min(1, left / whole), (sure and "" or "about ") .. Clock(left)
 	end
-	-- (A boat's: the time aboard, the wait gone once it sets off. Landed where you get off, it stays landed.
-	-- Counted to where you get off; with that not known, to where it lands next.)
+	-- Counts down to where you get off, or to the next stop if we don't know.
 	local stops = T.RideStops()
 	if not stops then return label, 0, 0, "aboard" end
 	local goal
@@ -696,19 +669,15 @@ function T.RideLeft()
 	label = look.word .. " to " .. (goal.stop.name or "")
 	if aboard.landed and not Stays(aboard) then return label, 0, 0, "landed" end
 	local left = goal.seconds or 0
-	-- (Halted at a stop with nowhere known to get off: it's yours to choose, and there's nothing to count.)
 	if aboard.landed and goal.state == "here" then return label, 0, 0, "at the dock" end
-	aboard.span = math.max(aboard.span or 0, left)
-	-- (At the dock it holds still: the time is the whole ride until it sets off.)
+	aboard.span = math.max(aboard.span or 0, left)   -- the full time, for the bar
 	if left <= 1 then return label, 0, 0, "landing" end
 	local timed = aboard.ride ~= nil and select(2, T.RideSeconds(aboard.ride, true)) == true
 	sure = timed and goal.state ~= "later"
 	return label, left, math.min(1, left / aboard.span), (sure and "" or "about ") .. Clock(left)
 end
 
--- The stops of the trip: those passed, then from where it lands next on round the boat to where you get off
--- (with none known, a boat of three's every stop before where you boarded), each with its seconds from now.
--- (Asked many times a second: the list and its rows are kept and filled again.)
+-- Called many times a second, so the list and its entries are reused.
 local trip_, rows_ = {}, {}
 local function Put(stop, state, seconds, goal)
 	local n = #trip_ + 1
@@ -734,6 +703,7 @@ function T.RideStops()
 	Put(a.to, a.landed and "here" or "next", seconds, not stays)
 	local boat = leg.boat
 	if boat and stays then
+		-- The stops after it, up to where you get off, or back around to where you boarded.
 		local count, n = #boat.calls, leg.call
 		local spent = a.landed and (GetTime() - a.landed) or 0
 		for _ = 1, count - 1 do
@@ -749,7 +719,6 @@ function T.RideStops()
 	return trip_
 end
 
--- The next stop, while you get off further on.
 function T.RideNext()
 	local stops = T.RideStops()
 	if not stops then return nil end
@@ -762,8 +731,6 @@ function T.RideNext()
 	return nil
 end
 
--- Halted at a stop: whether you get off there, else where staying on takes you next (and whether that is
--- where you get off).
 local halt_ = {}
 function T.RideHalt()
 	local a = aboard
@@ -778,9 +745,9 @@ function T.RideHalt()
 	return halt_
 end
 
--- Where a flight lands, on a zone map: the continent's map up from the player's own, and on it the zone the
--- place is in. Worked out once a landing.
-local landed = {}
+-- Where your flight lands, with its zone map. The game only gives zones by map position, so this goes through the
+-- continent's map.
+local landed = {}   -- the last result: { key, place }
 
 local function FlightLanding()
 	local world, north, west = T.Flight.Landing()
@@ -810,10 +777,9 @@ function T.Landing()
 	return nil
 end
 
--- What the maps show: the stretch on the character's world, from where they are on it to where it ends.
--- (Asked every frame, from where they were last seen on it: never a point passed since the last look.)
+-- The line on the maps: only the stretch on the world you're on. Runs every frame.
 local function TripLine(world, north, west)
-	if not aboard or not aboard.sure or not aboard.line then return nil end
+	if T.asleep or not aboard or not aboard.sure or not aboard.line then return nil end
 	local stretch = aboard.line[aboard.k]
 	if not stretch or stretch.continent ~= world then return nil end
 	local from = aboard.at or 1
@@ -821,8 +787,7 @@ local function TripLine(world, north, west)
 	return stretch, math.min(at + 1, stretch.n), stretch.n
 end
 
--- The stops of a trip past one, for the hover on its mark: those passed ticked, where it halts now or lands
--- next lit, then the rest with their times; where you get off said under it.
+-- The stops for the map mark's tooltip. A trip with only two doesn't need them.
 local function TripRows()
 	local stops = T.RideStops()
 	if not stops or #stops < 3 then return nil end
@@ -851,11 +816,13 @@ Shy:On("SHY_LOGIN", function()
 				local to = aboard and (aboard.goal or aboard.to)
 				return to and to.name
 			end, Rows = TripRows, aboard = true })
+		-- ShyWay was turned off or on: hide or show the line.
+		Shy:On("SHY_TERRAIN", function(why)
+			if why == "way" then trip:Update() end
+		end)
 	end
-	-- The game tells no move of a place, so the character is looked at: every EVERY seconds aboard, in the
-	-- tram or within NEAR yards of a ride's line or stop, where a ride can begin; else every FAR seconds. Only
-	-- while you move or are carried (ShyCore's motion), aboard, or just off a ride: standing still, no ride
-	-- begins. Once more as you stop.
+	-- The ticker only runs while a ride could start or end (Watching). It checks every EVERY seconds near a ride,
+	-- else every FAR.
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("PLAYER_ENTERING_WORLD")
 	Shy.Entered(events)
@@ -866,7 +833,6 @@ Shy:On("SHY_LOGIN", function()
 		if not ok then geterrorhandler()(err) end
 		due = (aboard or out or near) and 0 or GetTime() + FAR
 	end
-	-- (On a flight no ride begins: it rests from take-off to landing, SHY_FLIGHT.)
 	local function Watching()
 		if aboard == nil and UnitOnTaxi("player") then return false end
 		return not Shy.Moving or Shy.Moving() or aboard ~= nil or out ~= nil or arrived ~= nil
@@ -881,8 +847,12 @@ Shy:On("SHY_LOGIN", function()
 	local function Wake()
 		if not ticker and Watching() then ticker = C_Timer.NewTicker(EVERY, Tick) end
 	end
-	events:SetScript("OnEvent", function()
+	events:SetScript("OnEvent", function(_, event)
 		Look()
+		-- A saved tram ride is only for a reload on the tram. Left over, it would be taken for your next one.
+		if event == "PLAYER_ENTERING_WORLD" and not (aboard and aboard.tram) then
+			Saved()[UnitGUID("player") or "?"] = nil
+		end
 		Wake()
 	end)
 	Shy:On("SHY_MOVING", function(moving)

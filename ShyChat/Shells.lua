@@ -1,10 +1,11 @@
 -- Chat windows grouped out of the dock. A shell is a group of the game's windows under one tab row (Row.lua), with one
--- showing. A lone window keeps its own tab as its header.
+-- showing. A lone window uses its tab as its header.
 --
 -- The game saves a hidden chat window as closed. Its next pass closes it for good and wipes its text. So a hidden
--- window is marked shown again at once (Sh.Away). Only show and hide happen here, so it works in combat.
+-- window is marked shown again at once (Sh.Away). Switching tabs only shows and hides windows, so it works in combat.
 -- Saved per character in ShyChatHistory.shells. A shell's place is its open window's, saved by the game.
--- API: Sh.Stand, Sh.Open, Sh.Join, Sh.Leave, Sh.Of, Sh.With. Whisper windows: Sh.Seat, Sh.Return, Sh.Gather.
+-- API: Sh.Stand, Sh.Open, Sh.Join, Sh.Leave, Sh.Of, Sh.With. After a drag: Sh.Settled. Whisper windows: Sh.Seat,
+-- Sh.Return, Sh.Gather.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -21,6 +22,8 @@ local followed = setmetatable({}, { __mode = "k" })   -- windows with OnShow and
 local taken = {}                                      -- window id -> the saved entry it is in
 local owed = setmetatable({}, { __mode = "k" })       -- windows whose place is saved once combat ends
 local away = setmetatable({}, { __mode = "k" })       -- windows a shell has hidden
+-- NEAR: how far off a header a drop still counts. SAME: closer than this is the same place. Both in units.
+-- PEOPLE: how many closed whisper windows keep their place.
 local K = { soon = false, none = {}, with = {}, NEAR = 10, SAME = 0.05, PEOPLE = 24,
 	seen = {},                                        -- saved entries with two or more windows here. Only these show.
 	waiting = setmetatable({}, { __mode = "k" }),     -- whisper windows to place once combat ends
@@ -56,8 +59,8 @@ local function Loose(id)
 	return (shown and not docked) and true or false
 end
 
--- Ids held by the screen lock (the minimap's, the only one). Windows out of the dock when the screen locks are held,
--- across reloads. A held window or shell won't move but still takes and gives up tabs. Unlocked, nothing is held.
+-- The ids of windows held by the minimap's screen lock: those out of the dock when you lock the screen. Kept across
+-- reloads. A held window or shell won't move, but you can still add and remove tabs.
 function K.HeldIds()
 	ShyChatHistory = ShyChatHistory or {}
 	local held = ShyChatHistory.held
@@ -81,6 +84,7 @@ function K.Mark(frame)
 	if (K.marked[frame] or false) == held then return end
 	K.marked[frame] = held or nil
 	Shy.HUD.LockMark(ns.Look.Under(frame), held)
+	if ns.Look.Corner then ns.Look.Corner(frame) end
 end
 function K.Marks()
 	ChatFrameUtil.ForEachChatFrame(K.Mark)
@@ -104,8 +108,8 @@ Shy:On("SHY_HUD_LOCK", function(locked)
 	end
 end)
 
--- Lays out rows, click areas, the toolbar and levels before returning. Every shell change ends here.
--- So nothing waits on a later frame or a game event.
+-- Lays out rows, click areas, the toolbar and levels at once, not on a later frame or event. Call it after every shell
+-- change.
 function K.Settle()
 	Row.Rest()
 	local W = ns.Window
@@ -114,7 +118,7 @@ function K.Settle()
 	K.Berth()
 end
 
--- The game saves a hidden window as closed. So a shell's windows stay shown in its settings. Only this sets it.
+-- Marks a window as shown in the game's settings, because the game saves a hidden one as closed.
 function Sh.Shown(frame)
 	-- The game saves nothing for a whisper window.
 	if frame.isTemporary then return end
@@ -124,16 +128,17 @@ function Sh.Shown(frame)
 end
 
 -- Hides a window but keeps it shown in the game's settings.
+-- In gamepad mode its tab stays, invisible over the row's, to take the mouse (Row.lua).
 function Sh.Away(frame)
 	away[frame] = true
 	local tab = TabOf(frame)
-	if tab and tab:IsShown() then tab:Hide() end
+	if tab and tab:IsShown() and not Row.TabLevel(frame) then tab:Hide() end
 	if frame:IsShown() then frame:Hide() end
 	Sh.Shown(frame)
 end
 
--- Makes a window's own tab its header. The game does this after undocking. Until then the tab hangs where the dock had
--- it. In combat it waits until combat ends.
+-- Makes a window's tab its header, as the game does after undocking. Until then the tab stays where it was in the
+-- dock. In combat it waits until combat ends.
 local function Own(frame)
 	if InCombatLockdown() then
 		K.unowned[frame] = true
@@ -146,6 +151,7 @@ local function Own(frame)
 	ns.Look.FitTab(frame)
 end
 
+-- Shows a window that left its shell, with its tab.
 local function Back(frame)
 	away[frame] = nil
 	if not frame:IsShown() then frame:Show() end
@@ -154,13 +160,13 @@ local function Back(frame)
 	Own(frame)
 end
 
--- Its own tab is hidden. Out of the dock it would sit over the row and take its clicks.
+-- Shows a shell's open window. The window's tab is hidden, because it would cover the row and take its clicks.
 local function Up(frame)
 	away[frame] = nil
 	if not frame:IsShown() then frame:Show() end
 	Sh.Shown(frame)
 	local tab = TabOf(frame)
-	if tab and tab:IsShown() then tab:Hide() end
+	if tab and tab:IsShown() and not Row.TabLevel(frame) then tab:Hide() end
 end
 
 -- How far a window's background reaches above its top. The game sets the combat log's higher for its filter bar.
@@ -171,14 +177,16 @@ local function Rise(frame)
 	return over - top
 end
 
--- Places a window on another at the same size, so the row sits at one height whichever is open.
+-- Places a window on another at the same size, so the row sits at one height whichever is open. A docked window is
+-- skipped: the game anchors it to the dock's first window, and other anchors would stop it following the chat.
+-- shellOf can still list a window that was docked a moment ago, until the next Sync.
 local function Lay(frame, onto)
-	if frame == onto then return end
+	if frame == onto or frame.isDocked then return end
 	local left, foot, wide, tall = onto:GetLeft(), onto:GetBottom(), onto:GetWidth(), onto:GetHeight()
 	if not (left and foot) or issecretvalue(left) or issecretvalue(foot) or issecretvalue(wide) or issecretvalue(tall) then return end
 	local k = onto:GetEffectiveScale() / frame:GetEffectiveScale()
 	left, foot, wide, tall = left * k, foot * k, wide * k, (tall + Rise(onto)) * k - Rise(frame)
-	-- Skip it if it's already there. Not if it still hangs on the dock's first window, which would move it.
+	-- Skip it if it's already there. Not if it's still anchored to the dock's first window, which would move it.
 	local l, f, w, t = frame:GetLeft(), frame:GetBottom(), frame:GetWidth(), frame:GetHeight()
 	local _, hung = frame:GetPoint(1)
 	if frame:GetNumPoints() == 1 and (hung == nil or hung == UIParent)
@@ -204,14 +212,23 @@ local function Save(frame)
 	if not (left and foot) or issecretvalue(left) or issecretvalue(foot) then return end
 	if frame:IsShown() and not frame.isDocked then FCF_SavePositionAndDimensions(frame) end
 end
+Sh.Loose, Sh.Save = Loose, Save   -- for Piece.lua
 K.watch = CreateFrame("Frame")
 K.watch:SetScript("OnEvent", Shy.Clocked("chat: a shell's place kept", function(self, event)
 	self:UnregisterEvent(event)
 	for frame in pairs(K.unowned) do Own(frame) end
 	for frame in pairs(owed) do Save(frame) end
+	-- If you switched to a gamepad meanwhile, they stay docked (Sh.Seat).
+	local docked = UI.PadOn()
 	for frame, how in pairs(K.waiting) do
 		K.waiting[frame] = nil
-		if how == 3 then Sh.Gather(frame) else Sh.Return(frame, how == 2) end
+		if docked then
+			-- nothing to move
+		elseif how == 3 then
+			Sh.Gather(frame)
+		else
+			Sh.Return(frame, how == 2)
+		end
 	end
 	if K.homing and not on then K.Docked() end
 	if K.secondOwed then
@@ -224,13 +241,15 @@ end))
 local function Kept(frame)
 	if not on then return end
 	K.Note(frame)
-	Sh.Follows(frame)
+	-- Not while it's dragged or Sync is halfway. Both update the pieces when they're done.
+	if not (K.building or Row.Carries(frame)) then K.Berth() end
 	local sh = shellOf[frame]
 	if not (sh and sh.open == frame) then return end
 	for _, other in ipairs(sh.list) do Lay(other, frame) end
 end
 
--- The shell's body covers its open window's background at the same scale and shows with it. The row hangs on it.
+-- The shell's body covers its open window's background at the same scale and shows with it. The row is anchored to
+-- the body.
 local function Seat(sh)
 	local open, body = sh.open, sh.body
 	if not open then
@@ -264,8 +283,6 @@ local function Show(sh, frame)
 	Up(frame)
 	Seat(sh)
 	if was ~= frame then Save(frame) end
-	-- The second chat switched tabs. The info bar under it follows the new window's panel.
-	if was and was ~= frame and K.berthOf == was then K.Berth() end
 end
 
 -- A shell's window showed or hid. Check once on the next frame.
@@ -300,7 +317,7 @@ local function Make()
 			if not Sh.Leave(frame) then return end
 			Back(frame)
 			Row.ByTab(frame, tab, x, y)
-			frame:StartMoving()
+			Row.Start(frame)
 		end,
 		-- A dragged window dropped on the row joins at the gap the row showed. One that came with another (`after`)
 		-- joins hidden, so the other stays open.
@@ -314,9 +331,9 @@ local function Make()
 			end)
 		end,
 		parent = function() return sh.body end,
-		stand = function(row)
+		stand = function(row, start)
 			local foot = ns.Look.STRIP_FOOT - UI.LINE
-			row:SetPoint("BOTTOMLEFT", sh.body, "TOPLEFT", 0, foot)
+			row:SetPoint("BOTTOMLEFT", sh.body, "TOPLEFT", start or 0, foot)
 			row:SetPoint("BOTTOMRIGHT", sh.body, "TOPRIGHT", 0, foot)
 		end,
 		-- Stop short of the open window's toolbar while it covers the row's end.
@@ -328,7 +345,7 @@ local function Make()
 			if button == "LeftButton" then Sh.Open(frame) end
 		end,
 	})
-	-- View walks the pad to it like the other pieces: its tabs are the stops.
+	-- The gamepad's View button steps to it like the other pieces. Its tabs are the stops.
 	if UI.PadPiece then UI.PadPiece(sh.body) end
 	shells[#shells + 1] = sh
 	return sh
@@ -354,6 +371,7 @@ end
 
 -- Rebuilds every shell from the saved entries and the game's windows. A shell left with one window ends.
 local function Sync()
+	K.building = true
 	local kept = Saved()
 	wipe(taken)
 	wipe(K.seen)
@@ -416,14 +434,16 @@ local function Sync()
 	end
 	K.Marks()
 	ChatFrameUtil.ForEachChatFrame(ns.Look.Veil)
+	K.building = false
 	K.Settle()
 end
 
+-- Shows a rebuilt shell and fills its row.
 function K.Up(sh, entry)
 	if not sh then return end
 	local open = FrameOf(entry.open)
 	if not (open and shellOf[open] == sh) then
-		-- The open one is gone, closed by the game. The first left opens in its place.
+		-- The game closed the open window. The first one left opens in its place.
 		local was = open
 		open = sh.list[1]
 		if was and sh.open == was and not was.isDocked then Lay(open, was) end
@@ -443,7 +463,7 @@ function K.Gone(id)
 	return frame == nil or frame.isDocked ~= nil
 end
 
--- The game saves nothing for whisper windows. Where each stood alone is saved here by id, up to K.PEOPLE.
+-- The game saves nothing for whisper windows. The place of each one outside a shell is saved here by id, up to K.PEOPLE.
 -- Format { ["w:Name"] = { left, bottom, width, height, time } } in UIParent units.
 local function Places()
 	ShyChatHistory = ShyChatHistory or {}
@@ -470,13 +490,13 @@ local function Stand(frame, rect)
 	frame:SetSize(rect[3] * k, rect[4] * k)
 end
 
--- Where new whisper windows go. ShyChatHistory.tellsHome is "chat" (you docked them) or the last place one stood
--- alone, { left, bottom, width, height }.
+-- Where new whisper windows go. ShyChatHistory.tellsHome is "chat" (you docked them) or the last place you put one,
+-- { left, bottom, width, height }.
 function K.HomeAt(rect)
 	ShyChatHistory.tellsHome = { rect[1], rect[2], rect[3], rect[4] }
 end
 
--- The game saved a window's place. A shell's open window saves it for the shell. A lone whisper window saves its own.
+-- The game saved a window's place. Kept in sh.entry for a shell's open window, in Places() for a lone whisper window.
 function K.Note(frame)
 	if frame.isDocked then return end
 	local id = frame.isTemporary and Id(frame)
@@ -523,6 +543,14 @@ function Sh.Docked(frame)
 	elseif entry then
 		Places()[id] = nil
 	end
+end
+
+-- Call after a docked window is undocked by hand. A whisper window that opened docked (in gamepad mode, or with new
+-- whispers set to open in the chat) can still be listed in a saved shell. Left there, Sh.Join refuses to join it to
+-- another member, and Sync groups the two wherever it's dropped.
+function Sh.Pulled(frame)
+	local entry, at = EntryOf(Saved(), Id(frame))
+	if entry then table.remove(entry.ids, at) end
 end
 
 -- Moves a whisper window the game just opened (docked, as it opens all) to that person's saved shell or lone place.
@@ -646,9 +674,9 @@ function Sh.Company(frame, into)
 end
 
 -- Windows closed by their header (Window.lua). Any whisper windows are closed by the game already. The rest dock back.
--- Returns false in combat.
+-- Returns false in combat, and in gamepad mode, where only the game docks (Row.lua).
 function Sh.Shut(list)
-	if InCombatLockdown() then return false end
+	if InCombatLockdown() or UI.PadOn() then return false end
 	for _, frame in ipairs(list) do
 		if not frame.isTemporary and not frame.isDocked and frame ~= DEFAULT_CHAT_FRAME then FCF_DockFrame(frame, nil, false) end
 	end
@@ -656,9 +684,9 @@ function Sh.Shut(list)
 	return true
 end
 
--- A whisper window the game just opened goes to its place out of the dock. Not in gamepad mode: there it stays in
--- the dock. Undocked from our code, the game's dock removal runs as ours, and the next tab press on the pad has
--- the game refuse its gamepad keys (SetPreferredGamepadInteractTarget).
+-- Moves a whisper window the game just opened to its place out of the dock. In gamepad mode it stays docked: undocking
+-- it from our code taints the game's dock, and at the next tab press the game would refuse its gamepad keys
+-- (SetPreferredGamepadInteractTarget).
 function Sh.Seat(frame)
 	if UI.PadOn() then return false end
 	if Sh.Return(frame, false) then return true end
@@ -673,7 +701,7 @@ K.tidy = Shy.Clocked("chat: the windows of a shell", function()
 			for _, frame in ipairs(sh.list) do
 				if not Loose(Id(frame)) then return Sync() end
 			end
-			-- The game shows hidden windows when it checks them. Hide them again, and the open one's own tab.
+			-- The game shows hidden windows when it checks them. Hide them again, and the open one's tab.
 			for _, frame in ipairs(sh.list) do
 				if frame ~= sh.open then
 					Sh.Away(frame)
@@ -792,6 +820,7 @@ end
 function Sh.Aimed() return K.aimed end
 function Sh.Over() return K.over end
 
+-- Call after a drag with the dropped window, or with nil to only rebuild the shells.
 function Sh.Settled(frame)
 	if frame then Sh.Docked(frame) end
 	if frame then K.Carried(frame) end
@@ -833,12 +862,14 @@ end
 -- The game never undocks its first chat window. So the dock moves with it and its docked windows trade places with it.
 -- Pull its tab off and the others stay behind as a shell. Drop the chat on a shell and those dock into it.
 
+-- Not in gamepad mode, where only the game undocks (Row.lua).
 function Sh.CanSplit()
 	local L = ns.Look
-	return on and L.CanTake ~= nil and L.CanTake()
+	return on and not UI.PadOn() and L.CanTake ~= nil and L.CanTake()
 end
 
--- The chat comes away with its header start at x, y (UIParent units), so the grab point stays under the mouse.
+-- Pulls the chat away from its docked windows. x, y (UIParent units) is where its header starts, so the point you
+-- grabbed stays under the mouse.
 function Sh.Split(x, y)
 	K.Stay()
 	ns.Look.Take(x, y)
@@ -892,9 +923,9 @@ function K.Home()
 	local at = sh and to.Room() or 2
 	local left, top, scale = where:GetLeft(), where:GetTop(), where:GetEffectiveScale()
 	local known = left and top and not issecretvalue(left) and not issecretvalue(top)
-	-- Match visible tops. The combat log's own top sits lower than its background's.
+	-- Match visible tops. The combat log's background reaches above its top.
 	if known then top = top + Rise(where) - Rise(home) * home:GetEffectiveScale() / scale end
-	-- Theirs before the gap, then the dock's own, then the rest of theirs.
+	-- The new row: the shell's tabs before the gap, the dock's tabs, then the rest of the shell's.
 	local theirs, ids = K.with, {}
 	wipe(theirs)
 	for _, id in ipairs(sh and sh.entry.ids or K.none) do theirs[#theirs + 1] = FrameOf(id) end
@@ -941,16 +972,20 @@ K.carry:Rest()
 
 Shy:On("SHY_HUD_MOVING", function(box)
 	local L = ns.Look
-	if not (on and L.IsChat and L.IsChat(box)) then return end
+	-- K.Home docks the windows it's dropped on. In gamepad mode only the game docks.
+	if not (on and L.IsChat and L.IsChat(box)) or UI.PadOn() then return end
 	K.inHand, K.atX, K.atY = true, nil, nil
 	K.carry:Wake()
 end)
 
 -- A layout can have a home for a second chat window (Shy.Console.ChatHome). The chat's tabs undock there, except
--- General and whispers. With tabs of your own, only the combat log goes. Each tab goes once. One you dock back stays.
+-- General and whispers. With tabs of your own, only the combat log goes. Each tab goes once. One you dock back stays
+-- until you pick a layout, this one again included (K.Try).
 -- Saved per character: ShyChatHistory.second = { known = { [id] = true }, out = { [id] = true }, rect = { left,
 -- bottom, width, height } }. Those are tabs already checked, tabs taken out, and the home in UIParent units.
--- When the layout goes off: ShyChatHistory.lastSecond = { stay = tabs you docked back, ids = row order, open = id }.
+-- With the layout off, or in gamepad mode: ShyChatHistory.lastSecond = { ids = row order, open = id, pad = true if
+-- they docked for gamepad mode, stay = tabs you had docked back }. `stay` counts only with `pad`, when the layout is still
+-- the one you docked them back in. Older saves have `stay` without `pad`.
 K.SECOND = { SOON = 0.05, HAND = 0.3, LOGIN = 2 }
 
 function K.StaysHome(frame)
@@ -979,6 +1014,7 @@ function K.AtHome(frame)
 	if x > home[1] and x < home[1] + home[3] and y > home[2] and y < home[2] + home[4] then K.found = frame end
 end
 K.atHome = {}
+-- Returns a shown window out of the dock whose center is inside `rect`, or nil.
 function K.Standing(rect)
 	if type(rect) ~= "table" or not rect[4] then return nil end
 	K.found, K.homeRect = nil, rect
@@ -1035,9 +1071,9 @@ function K.Carried(frame)
 	end
 end
 
--- An unseen frame the size of the second chat's panel, so an info bar docks under it (Shy.HUD.Find("shychat.second")).
--- It follows the open window. Fires SHY_SECOND_CHAT (up).
-K.berthAt, K.berthWas = {}, {}
+-- Updates the HUD pieces of the windows out of the dock (Piece.lua). The second chat's is "shychat.second", which an info
+-- bar docks to. Fires SHY_SECOND_CHAT (up).
+K.berthAt = {}
 function K.Berthed()
 	local second = on and ShyChatHistory.second
 	if type(second) ~= "table" or type(second.known) ~= "table" then return nil end
@@ -1046,34 +1082,28 @@ function K.Berthed()
 	return K.Showing(FrameOf(second.mine))
 end
 function K.Berth()
-	local frame, at, was = K.Berthed(), K.berthAt, K.berthWas
-	local up = frame ~= nil and Rect(Shy.HUD.HousingOf(frame) or frame.Background or frame, at)
+	local Piece = ns.Piece
+	if not Piece then return end
+	local frame = K.Berthed()
+	local up = frame ~= nil and Piece.Rect(Shy.HUD.HousingOf(frame) or frame.Background, K.berthAt)
 	-- No readable rect, as mid-move. Keep the last one.
 	if frame and not up then return end
 	K.berthOf = up and frame or nil
-	local stand = K.berth
-	if not stand then
-		if not up then return end
-		stand = CreateFrame("Frame", nil, UIParent)
-		stand:Hide()
-		K.berth = stand
-		K.berthBox = Shy.HUD.Adopt(stand, { id = "shychat.second", title = "Second chat", group = "screen", mover = false,
-			host = true, active = function() return K.berthOf ~= nil end })
-	end
-	if up and not (was[1] == at[1] and was[2] == at[2] and was[3] == at[3] and was[4] == at[4]) then
-		for i = 1, 4 do was[i] = at[i] end
-		stand:ClearAllPoints()
-		stand:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", at[1], at[2])
-		stand:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", at[1] + at[3], at[2] + at[4])
-	end
-	if stand:IsShown() ~= up then
-		stand:SetShown(up)
-		Shy.HUD.Apply(K.berthBox)
+	Piece.Sync(on, K.berthOf)
+	if (K.berthUp or false) ~= up then
+		K.berthUp = up
 		Shy:Fire("SHY_SECOND_CHAT", up)
 	end
 end
+-- A window changed size. Its piece follows once a frame, after whatever resizes the window has also placed it.
+function K.Followed()
+	K.following = false
+	if on then K.Berth() end
+end
 function Sh.Follows(frame)
-	if K.berthOf == frame then K.Berth() end
+	if K.following or frame == DEFAULT_CHAT_FRAME or frame.isDocked or Row.Carries(frame) then return end
+	K.following = true
+	C_Timer.After(0, K.Followed)
 end
 
 -- Places a window at the home with its header level with the chat's. The combat log's background sits higher.
@@ -1082,13 +1112,27 @@ function K.StandAt(frame, rect)
 	Stand(frame, { rect[1], rect[2], rect[3], rect[4] - over })
 end
 
+-- Older versions lost `second` at logout, so tabs a layout had taken out looked like windows you had moved. A window
+-- exactly at the home was put there by the layout, so it and its shell count as taken out again.
+function K.Reclaim(second, rect)
+	local there, at = K.Standing(rect), K.atHome
+	if not (there and Rect(there, at)) then return end
+	if abs(at[1] - rect[1]) > 1 or abs(at[2] - rect[2]) > 1 or abs(at[3] - rect[3]) > 1 then return end
+	second.out = {}
+	for _, frame in ipairs(Sh.Company(there, {})) do
+		if not K.StaysHome(frame) then second.known[Id(frame)], second.out[Id(frame)] = true, true end
+	end
+end
+
+-- The layout has a home at `rect`. Moves what's already out to it, and takes out the docked tabs not checked before.
 function K.FillHome(rect)
 	local second = ShyChatHistory.second
 	local last = type(ShyChatHistory.lastSecond) == "table" and ShyChatHistory.lastSecond or K.none
 	if type(second) ~= "table" or type(second.known) ~= "table" then
 		second = { known = {} }
 		ShyChatHistory.second = second
-		for _, id in ipairs(last.stay or K.none) do second.known[id] = true end
+		for _, id in ipairs(last.pad and last.stay or K.none) do second.known[id] = true end
+		if last == K.none then K.Reclaim(second, rect) end
 	end
 	local known, was = second.known, second.rect
 	local there = K.There(second, rect)
@@ -1156,32 +1200,47 @@ function K.FillHome(rect)
 	end
 end
 
--- The layout has no home. Tabs taken to the last one dock back. One you moved away stays.
-function K.EmptyHome()
-	local second = ShyChatHistory.second
+-- Returns the windows taken out to the home, in row order, and the open one. Whispers added to their row count too. One
+-- you moved away doesn't.
+function K.Taken(second)
 	if type(second.known) ~= "table" then second.known = {} end
 	local outs, there = K.OutIds(second), K.There(second)
-	ShyChatHistory.second = nil
-	local entry, list = there and EntryOf(Saved(), Id(there)), {}
-	local last = { stay = {}, ids = entry and Shy.CopyTable(entry.ids) or {}, open = there and Id(there) or nil }
-	for id in pairs(second.known) do
-		local frame = FrameOf(id)
-		if frame and frame.isDocked then last.stay[#last.stay + 1] = id end
-	end
-	ShyChatHistory.lastSecond = last
-	local back = {}
+	local list, back = {}, {}
 	for _, frame in ipairs(there and next(outs) and Sh.Company(there, {}) or K.none) do
 		if frame.isTemporary or outs[Id(frame)] then back[Id(frame)], list[#list + 1] = true, frame end
 	end
 	for id in pairs(outs) do
 		if not back[id] then back[id], list[#list + 1] = true, FrameOf(id) end
 	end
-	if #list == 0 then return end
+	return list, there
+end
+-- Moves ShyChatHistory.second to lastSecond and takes its windows out of the saved shells. Docks nothing. Returns the
+-- windows to dock. pad: true when it's for gamepad mode.
+function K.Release(pad)
+	local second = ShyChatHistory.second
+	local list, there = K.Taken(second)
+	ShyChatHistory.second = nil
+	local entry = there and EntryOf(Saved(), Id(there))
+	local last = { stay = {}, ids = entry and Shy.CopyTable(entry.ids) or {}, open = there and Id(there) or nil, pad = pad }
+	-- K.toPad: ids stored as docked on the way to gamepad mode. If the game docked them already, you didn't.
+	local back = Shy.CopyTable(K.toPad or K.none)
+	for _, frame in ipairs(list) do back[Id(frame)] = true end
+	for id in pairs(second.known) do
+		local frame = FrameOf(id)
+		if frame and frame.isDocked and not back[id] then last.stay[#last.stay + 1] = id end
+	end
+	ShyChatHistory.lastSecond = last
 	for _, kept in ipairs(Saved()) do
 		for i = #kept.ids, 1, -1 do
 			if back[kept.ids[i]] then table.remove(kept.ids, i) end
 		end
 	end
+	return list
+end
+-- The layout has no home. Tabs taken to the last one dock back. One you moved away stays.
+function K.EmptyHome()
+	local list = K.Release()
+	if #list == 0 then return end
 	Sync()
 	for _, frame in ipairs(list) do
 		K.Touch(frame)
@@ -1190,8 +1249,50 @@ function K.EmptyHome()
 	Sync()
 end
 
+-- Going to gamepad mode. Its screen has no second chat, so the tabs taken out go back into the dock. FCF_DockFrame called
+-- from here would taint the dock (see Row.lua), and gamepad mode reads it. But turning gamepad mode on reloads the UI, and
+-- while loading the game docks windows by its saved chat settings, without taint. So only those settings are written.
+-- They're written on the click that turns it on, and again at logout, since a window hidden or saved in between writes
+-- them too. The logout also covers gamepad mode turned on from the game's settings.
+function K.StoreDocked(list)
+	local n = #GeneralDockManager.DOCKED_CHAT_FRAMES
+	for _, frame in ipairs(list) do
+		-- The game saves nothing for a whisper window.
+		if not frame.isTemporary then
+			local id = Id(frame)
+			n = n + 1
+			SetChatWindowDocked(id, n)
+			SetChatWindowLocked(id, true)
+			SetChatWindowShown(id, false)   -- as the game saves a docked tab that isn't open
+		end
+	end
+end
+if Shy.PadScreen and Shy.PadScreen.Along then
+	Shy.PadScreen.Along("chat", {
+		says = function()
+			local second = on and ShyChatHistory.second
+			if type(second) ~= "table" or #K.Taken(second) == 0 then return nil end
+			return "Your second chat's tabs go back into the main chat."
+		end,
+		take = function()
+			local list = K.Taken(ShyChatHistory.second)
+			K.toPad = {}
+			for _, frame in ipairs(list) do K.toPad[Id(frame)] = true end
+			K.StoreDocked(list)
+		end,
+	})
+end
+K.leaving = CreateFrame("Frame")
+K.leaving:RegisterEvent("PLAYER_LOGOUT")
+K.leaving:SetScript("OnEvent", function()
+	if not (on and (K.toPad or UI.PadOn()) and type(ShyChatHistory.second) == "table") then return end
+	K.StoreDocked(K.Release(true))
+	K.toPad = nil
+end)
+
 -- Trying layouts (the Screen room, setup) moves the chat each time. Cancelling restores it as before the first try.
 -- A window you moved by hand meanwhile stays.
+-- K.trial: `at` is where each window was (true for docked), `touched` those a layout moved, `hand` those you moved.
 function K.Touch(frame)
 	if K.trial then K.trial.touched[frame] = true end
 end
@@ -1210,6 +1311,13 @@ function K.Try()
 	K.trial = { touched = {}, hand = {}, at = {}, selected = GeneralDockManager.selected, shells = Shy.CopyTable(Saved()),
 		held = Shy.CopyTable(K.HeldIds()), second = H.second and Shy.CopyTable(H.second), last = H.lastSecond and Shy.CopyTable(H.lastSecond) }
 	ChatFrameUtil.ForEachChatFrame(K.Stood)
+	-- Picking the layout you're on shows it as designed too, so the tabs you docked back go out again. Canceling restores
+	-- the copy above.
+	local known = H.second and H.second.known
+	for id in pairs(type(known) == "table" and known or K.none) do
+		local frame = FrameOf(id)
+		if frame and frame.isDocked then known[id] = nil end
+	end
 end
 function K.Cancel()
 	local trial, H = K.trial, ShyChatHistory
@@ -1227,7 +1335,6 @@ function K.Cancel()
 	for frame in pairs(trial.touched) do
 		local at = trial.at[frame]
 		if at == nil or (trial.hand[frame] and Loose(Id(frame))) then
-			-- You moved it meanwhile. It stays where you put it.
 			local entry, i = EntryOf(trial.shells, Id(frame))
 			if entry then table.remove(entry.ids, i) end
 		elseif at == true then
@@ -1267,9 +1374,15 @@ Shy:On("SHY_TRYING", function(trying, cancelled)
 end)
 
 -- Runs a moment after the layout changes. Waits out combat and any tab or window being dragged.
+-- In gamepad mode nothing is docked or undocked (see Sh.Seat). The tabs went back into the dock before the reload that
+-- turned it on (K.StoreDocked), and on the keyboard K.FillHome takes them out again.
 K.second = Shy.Clocked("chat: the layout's second chat", function()
 	K.looking = false
 	if not on then return end
+	if UI.PadOn() then
+		K.Berth()
+		return
+	end
 	if InCombatLockdown() then
 		K.secondOwed = true
 		K.watch:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -1281,6 +1394,8 @@ K.second = Shy.Clocked("chat: the layout's second chat", function()
 		K.FillHome({ l, b, w, h })
 	elseif ShyChatHistory.second then
 		K.EmptyHome()
+	elseif type(ShyChatHistory.lastSecond) == "table" then
+		ShyChatHistory.lastSecond.pad = nil   -- the layout changed while in gamepad mode
 	end
 	K.Berth()
 end)
@@ -1292,10 +1407,21 @@ end
 for _, word in ipairs({ "SHY_CONSOLE", "SHY_WINGS", "SHY_LAYOUTS" }) do
 	Shy:On(word, function() K.Look() end)
 end
+-- Gamepad mode turned on or off. Catches up on what K.second and K.Docked left undone in it. The wait lets the game
+-- change its Edit Mode layout first.
+Shy:On("SHY_PAD_SCREEN", function(pad)
+	Later()   -- hides or keeps the tabs of a shell's windows
+	if pad then return end
+	if on then K.Look(K.SECOND.LOGIN) elseif K.homing then K.Docked() end
+end)
 
 -- Without the chat's look there are no rows. Every shell's windows dock back into the chat in row order.
--- In combat it waits until combat ends.
+-- In combat it waits until combat ends, and in gamepad mode until you leave it (see Sh.Seat).
 function K.Docked()
+	if UI.PadOn() then
+		K.homing = true
+		return
+	end
 	if InCombatLockdown() then
 		K.homing = true
 		K.watch:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -1322,6 +1448,7 @@ function K.Docked()
 	end
 end
 
+-- Turns the shells on or off with the chat's look.
 function Sh.Stand(up)
 	local was = on
 	on = up == true

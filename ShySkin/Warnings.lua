@@ -1,24 +1,20 @@
--- Raid warnings and boss emotes: the lines the game writes large over the middle of the screen. They keep the
--- game's place (Edit Mode's), its colors, how long each stays and the swell it comes in with. Here they are
--- set in the theme's lettering, outlined, over the fine shadow words over the world have.
+-- Shows raid warnings and boss emotes in the theme's font, with an outline and a shadow. The game still places, colors
+-- and times them.
 --
--- The game's own lines are dressed, never stood in for. A boss's words can be secret: words that can't be read
--- can't be measured or laid out by us. The game also hangs pieces of its own under its lowest line.
---
--- A line's words are never read. Only its font, color, sides and shadow are, and those are left as the game's
--- if it won't tell them. Nothing is shown, hidden, placed or sized.
+-- We restyle the game's lines and don't make new ones, because a boss's words can be a secret value, which we can't
+-- measure or lay out. The font, color and shadow can be secret too. Such a line stays as the game made it.
 
 local ADDON, ns = ...
 local UI = Shy.UI
 
-local SIZE = 20   -- the game's own; it swells a line from this as it comes in
+local SIZE = 20   -- the same as the game's, which makes a new line grow from this size
 local FLAGS = "OUTLINE"
 
--- The lines wearing our font, each with the shadow the game gave it. The game keeps its lines to use again, so
--- one dressed stays dressed.
+-- The lines that have our font -> how they were before. The game uses its lines again, so each is only done once.
 local faced = setmetatable({}, { __mode = "k" })
 
--- A font object brings its own color, sides and shadow: what a line has now, or nil when the game won't say.
+-- Setting a font object also sets the text's color, alignment and shadow. Returns the current ones, to put them back, or
+-- nil if any is secret.
 local function Wearing(line)
 	local h, v = line:GetJustifyH(), line:GetJustifyV()
 	local r, g, b, a = line:GetTextColor()
@@ -43,7 +39,7 @@ end
 local function Face(kit, line)
 	local was = Wearing(line)
 	if not was then
-		faced[line] = nil   -- (left as the game's; looked at again with its next words)
+		faced[line] = nil   -- tried again at the next message
 		return
 	end
 	kit:FontObject(line, UI.TitleFont(SIZE, FLAGS))
@@ -53,15 +49,15 @@ local function Face(kit, line)
 	faced[line] = faced[line] or was
 end
 
--- The lines on screen that aren't dressed yet.
+-- Restyles the lines on screen that don't have our font yet.
 local function Dress(kit)
 	for line in RaidWarningFrame.fontStringPool:EnumerateActive() do
 		if not faced[line] then Face(kit, line) end
 	end
 end
 
--- The kit is our own table, so wrapping its Restore taints nothing. A line goes back to the game's font in the
--- color it has now and under the shadow it had.
+-- Wraps kit.Restore, so a line gets the game's font and its first shadow back, but keeps its current color. The kit is
+-- our table, not Blizzard's, so wrapping it doesn't taint anything.
 local function Keep(kit)
 	local restore = kit.Restore
 	kit.Restore = function(self)
@@ -79,7 +75,7 @@ end
 ns.Module({
 	id = "warnings",
 	title = "Raid warnings",
-	desc = "Raid warnings and boss emotes over the middle of your screen are written in your theme's lettering.",
+	desc = "Raid warnings and boss emotes over the middle of your screen use your theme's font.",
 	group = "screen",
 	words = "boss emote rw announce",
 
@@ -87,13 +83,13 @@ ns.Module({
 
 	Hook = function(m)
 		Keep(m.kit)
-		-- (A new line is dressed as its first words go up. Four lines at most: a cheap look.)
 		hooksecurefunc(RaidWarningFrame, "AddMessage", function()
 			if m.on then Dress(m.kit) end
 		end)
 	end,
 
-	-- Every line dressed before is dressed again, on screen or not: one left out would go back to the game's font.
+	-- Include the lines that aren't on screen. Any we leave out keeps the game's font, because the kit restores all of them
+	-- before a repaint.
 	Paint = function(_, kit)
 		local lines = {}
 		for line in pairs(faced) do lines[#lines + 1] = line end

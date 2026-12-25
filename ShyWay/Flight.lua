@@ -1,69 +1,60 @@
--- Shy.Way.Flight: the flight the character is on, for every addon, and what the maps show of it.
+-- Tracks the flight you're on: where it goes, how long is left, and its path on the maps.
 --
--- In the air the minimap and the world map show the flight's own line, from the character to where it
--- lands, in the travel color, and a mark where it lands (on the minimap, waiting at the rim while that
--- is out of range) with the time left under it. The mark's hover says where the flight goes and how long
--- it has to go. The line is the one the game flies: the points each path of the flight passes through
--- (Data\Flights.lua), hop after hop, as a smooth curve.
+-- Flights are timed and saved for the account by node chain (ShyWayDB.air.times: "2>4>6" -> seconds). One that
+-- hasn't been timed is estimated from the length of its paths. Early landings, and flights with a reload in the
+-- middle, aren't saved.
 --
--- Each flight is timed take-off to landing and kept per account by its node chain (ShyWayDB.air.times:
--- "2>4>6" -> seconds). An untimed one is estimated from its paths' yards at AIR_SPEED, scaled by how
--- flights timed so far compare with their estimates; with no path data it counts up. An early landing
--- or a flight spanning a reload is not kept.
+-- The Frequent Flier perk makes flights 20% faster. Saved times are always without it, and are converted for the
+-- character asking.
 --
--- The account's Frequent Flier perk flies a fifth faster. Times are kept as a flight without it takes
--- (one flown with it is kept 1.2 times as long) and every time given out is for the character asking,
--- so characters with and without it each see their own. Times kept before this was known are taken to
--- be without it.
+-- "Node" is the game's flight point id. A "hop" is the path between two nodes.
 --
---   Shy.Way.Flight.Now() -> flight or nil      { to = name, key = "2>4>6", seconds = estimate or nil, sure = timed
---                                           before, started = GetTime(), early = landing early }
---   Shy.Way.Flight.Left() -> label, left, share, said   the countdown: "Flying to X", seconds left (or so far),
---                                           share of the flight left, and the time in words ("about 1:23");
---                                           nil when not in the air
---   Shy.Way.Flight.Line(continent, north, west) -> line, first, last   the line ({ continent, north = {}, west = {},
---                                           n }), the first of its points still ahead of the player at
---                                           (north, west), and its last; nil when unknown
---   Shy.Way.Flight.Landing() -> continent, north, west   where the flight lands; nil when unknown
---   Shy.Way.Flight.Seconds(from, to, known, stamp) -> seconds, timed   between two flight points by node, for a
---                                           flight not yet on the flight map: the quickest time kept, else the
---                                           shortest way over the paths through the nodes in `known` (node ->
---                                           true; `stamp` changes when it does); nil with no way
---   Shy.Way.Flight.Route(from, to, known) -> hops, yards   the shortest way between two flight points over the nodes in
---                                           `known` (to may be unknown): { from, ..., to } and its yards; nil with none
---   Shy.Way.Flight.Path(hops) -> line          the line flown along hops: { continent, north, west, ... }; nil unknown
---   Shy.Way.Flight.Adopt(air)                  times another addon kept before ShyWay did ({ times, timed, reckoned })
---   Shy.Way.Flight.Speed() -> yards a second   a flight's speed for the character (Frequent Flier counted)
---   Shy.Way.Flight.Perk() -> true              the character has Frequent Flier
---   Shy.Way.Flight.Offer(slot) -> seconds, timed   the flight to a slot of the flight master's map now open
+--   Shy.Way.Flight.Now() -> flight or nil      { to = name, key = "2>4>6", seconds = estimate or nil,
+--                                              sure = timed before, started = GetTime(), early = landing early }
+--   Shy.Way.Flight.Left() -> label, left, share, said   "Flying to X", seconds left (or so far), share of the
+--                                              flight left, the time in words ("about 1:23"). nil if not flying.
+--   Shy.Way.Flight.Line(continent, north, west) -> line, first, last   the path (Shy.Maps.Smooth), the first point
+--                                              still ahead of that position, and the last. nil if unknown, or while
+--                                              ShyWay is off.
+--   Shy.Way.Flight.Landing() -> continent, north, west   nil if unknown
+--   Shy.Way.Flight.Seconds(from, to, known, stamp) -> seconds, timed   between two nodes, through the nodes in
+--                                              `known` (node -> true). Change `stamp` when `known` changes. nil if
+--                                              there's no way.
+--   Shy.Way.Flight.Route(from, to, known) -> hops, yards   the shortest way: { from, ..., to }. `to` doesn't have to
+--                                              be known.
+--   Shy.Way.Flight.Path(hops) -> { continent, north, west, north, west, ... }   nil if unknown
+--   Shy.Way.Flight.Adopt(air)                  takes over times saved by another addon: { times, timed, reckoned }
+--   Shy.Way.Flight.Speed() -> yards a second   for this character
+--   Shy.Way.Flight.Perk() -> true              this character has Frequent Flier
+--   Shy.Way.Flight.Offer(slot) -> seconds, timed   the flight to a slot on the open flight master's map
 --   Shy.Way.Flight.Clock(seconds) -> "1:23"
 --
--- Bus: SHY_FLIGHT (flight or nil), at take-off, at landing and when an early landing is asked for.
+-- Event: SHY_FLIGHT (flight or nil) on take-off, on landing, and when you ask to land early.
 
 local _, ns = ...
 local Maps = Shy.Maps
 
-local T = Shy.Way    -- (ShyWay's own: Shy.Way is ShyCore's while ShyWay sleeps)
+local T = Shy.Way
 local Flight = {}
 T.Flight = Flight
 
 local AIR_SPEED = 30         -- yards a second, without the perk
-local FREQUENT_FLIER = 1225490   -- the perk's spell (the client's SpellName); its aura makes flights 20% faster
+local FREQUENT_FLIER = 1225490   -- the perk's spell id
 local PERK = 1.2
-local RECKONED_AT = 32       -- yards a second estimates were reckoned at before air.speed was kept
-local TAKE_OFF = 30          -- seconds from asking for a flight within which the character must be in the air
-local SHORTEST = 5           -- seconds: less than this was no flight
-local WATCH = 0.25           -- seconds between looks at whether the character is in the air
-local BEND = 15              -- yards: the curve is drawn in pieces no longer than this
-local MADE = 8               -- flights' lines kept made, by their chain
--- Following the player along the line: how much faster than its pace they may fly, yards ahead looked at on top,
--- and how near a point must be to be where they are.
+local RECKONED_AT = 32       -- AIR_SPEED before air.speed was saved
+local TAKE_OFF = 30          -- seconds after picking a flight before we give up on it starting
+local SHORTEST = 5           -- shorter than this many seconds isn't a flight
+local WATCH = 0.25           -- seconds between checks while flying
+local BEND = 15              -- the curve's pieces are at most this many yards
+local MADE = 8               -- lines cached
+-- For following you along the line: how many times faster than expected you may go, extra yards to search ahead,
+-- and how close in yards a point must be to count as your position.
 local FASTEST, SLACK, NEAR = 1.5, 60, 60
 
-local board                  -- the flight master's map as it last opened: [slot] = { to, key, yards }
-local asked                  -- the point taken from it, and when: { offer, at }
-local flight                 -- the flight being flown
-local air                    -- ShyWayDB.air
+local board                  -- the flight master's map when last opened: [slot] = { to, key, yards }
+local asked                  -- the flight you picked: { offer = a board entry, at = when }
+local flight                 -- the current flight
+local air                    -- ShyWayDB.air: times, and the totals Pace uses (timed, reckoned, speed)
 
 local function Saved()
 	local saved = T.Saved()
@@ -73,13 +64,12 @@ end
 
 -- Times
 
--- Measured seconds per estimated second.
+-- How long flights really took compared to their estimates. Corrects new estimates.
 local function Pace()
 	if air.reckoned <= 0 then return 1 end
 	return math.min(2, math.max(0.5, air.timed / air.reckoned))
 end
 
--- How many times faster than a flight without the perk the character flies.
 local function Fast()
 	if C_SpellBook.IsSpellKnown(FREQUENT_FLIER, Enum.SpellBookSpellBank.Player) == true then return PERK end
 	return 1
@@ -94,24 +84,25 @@ function Flight.Speed()
 	return AIR_SPEED * Fast()
 end
 
--- A time kept (as without the perk), for the character: as kept when it has no perk.
+-- Converts a saved time for this character.
 local function Theirs(seconds)
 	local fast = Fast()
 	if fast == 1 then return seconds end
 	return seconds / fast
 end
 
--- Returns seconds, timed; nil when unknown.
+-- Returns seconds, and true if it has been timed. nil if unknown.
 local function Known(offer)
 	local timed = air.times[offer.key]
 	if timed then return Theirs(timed), true end
 	if offer.yards then return offer.yards / Flight.Speed() * Pace(), false end
 end
 
-local ends                   -- from * 65536 + to -> seconds, from the times kept; rebuilt after a landing
-local ways, waysFrom, waysFor = {}, {}, nil   -- from * 65536 + to -> yards, populated per source for `waysFor`
-local wayBest, wayDone, wayBack = {}, {}, {}
--- Incrementing counter in the addon namespace for landings that record a new flight time.
+-- Pairs of nodes are keyed as from * 65536 + to.
+local ends                   -- pair -> the shortest saved time. nil: rebuild it.
+local ways, waysFrom, waysFor = {}, {}, nil   -- pair -> yards, the starting nodes filled in, and their `stamp`
+local wayBest, wayDone, wayBack = {}, {}, {}  -- reused by FillWays and Flight.Route
+-- Goes up when a new time is saved. Journey.lua reads it to know when to recalculate.
 if ns then ns.flightTimedVersion = 0 end
 
 local function Timed(from, to)
@@ -127,6 +118,7 @@ local function Timed(from, to)
 	return ends[from * 65536 + to]
 end
 
+-- Finds the shortest way from one node to every other (Dijkstra) and adds them to `ways`.
 local function FillWays(from, known)
 	local paths = T.data.flightPaths
 	waysFrom[from] = true
@@ -152,7 +144,7 @@ local function FillWays(from, known)
 	end
 end
 
--- The hops of the shortest way between two flight points over the nodes in `known`: { from, ..., to }, and its yards.
+-- The same search, but it stops at `to` and returns the nodes on the way.
 function Flight.Route(from, to, known)
 	local paths = T.data.flightPaths
 	if not (paths and from and to) then return nil end
@@ -206,7 +198,7 @@ function Flight.Adopt(older)
 			changed = true
 		end
 	end
-	-- (Reckoned at the speed estimates used then.)
+	-- Those estimates used the old speed.
 	if air.reckoned <= 0 and (older.reckoned or 0) > 0 then
 		air.timed, air.reckoned = older.timed or 0, older.reckoned * RECKONED_AT / AIR_SPEED
 		changed = true
@@ -215,9 +207,8 @@ function Flight.Adopt(older)
 	if changed and ns then ns.flightTimedVersion = (ns.flightTimedVersion or 0) + 1 end
 end
 
--- The flight master's map: destination, node chain and yards per reachable slot; and every flight point's
--- name on it by node (names), for where a flight lands when it is asked to land early.
-local names = {}
+local names = {}   -- node -> name, for early landings
+-- Reads the open flight master's map into `board`.
 local function Board()
 	local nodes = C_TaxiMap.GetAllTaxiNodes(GetTaxiMapID())
 	board = {}
@@ -238,7 +229,7 @@ local function Board()
 				yards = run and yards + run or nil
 				key[#key + 1] = to or 0
 			end
-			-- No hops reported: key by the two ends, no estimate.
+			-- The game listed no hops, so there's nothing to estimate from.
 			if #key == 1 then key[2], yards = node.nodeID or 0, nil end
 			board[slot] = { to = node.name:match("^[^,]+"), key = table.concat(key, ">"), yards = yards }
 		end
@@ -247,20 +238,23 @@ end
 
 -- The line
 
--- A line (Shy.Maps.Smooth) with: flight, key, continent, ends (each hop's last point), hops (the node each
--- hop lands at), masters (where each hop's master stands), before (yards flown on another map before it), at (the
--- point the player was last at) and seen (when).
+-- The current flight's path. Shy.Maps.Smooth's fields, plus:
+--   flight, key, continent
+--   ends      each hop's last point
+--   hops      the node each hop ends at
+--   masters   the position of each hop's flight master: { north, west }
+--   before    yards flown on another continent before this line starts
+--   at, seen, atNorth, atWest   the point you were last at, when, and your position then
 local line
 
--- Passing a flight master without landing, the game doesn't fly the points of either path within PASS yards of
--- it: no landing, no climb out, and none of the way back over points already flown.
+-- When a flight passes a flight master without landing, the game skips the points of both paths within PASS yards
+-- of them.
 local PASS = 40
 local function Apart(an, aw, bn, bw)
 	return (an - bn) ^ 2 + (aw - bw) ^ 2 > PASS * PASS
 end
 
--- The line of a flight by its node chain ("2>4>6"); nil when a path of it is unknown. The last few are kept.
-local lined, linedCount = {}, 0
+local lined, linedCount = {}, 0   -- node chain -> line, or false if a hop's path is unknown
 local Make
 local function Lined(key)
 	local kept = lined[key]
@@ -279,7 +273,7 @@ if Shy.Memory then
 		linedCount = 0
 	end, function() return linedCount end)
 end
-local makeHops, makePoints, makeLast = {}, {}, {}
+local makeHops, makePoints, makeLast = {}, {}, {}   -- reused by Make
 Make = function(key)
 	local all = T.data.flightWays
 	if not all then return nil end
@@ -291,7 +285,7 @@ Make = function(key)
 	for i = 2, #hops do
 		local way = all[hops[i - 1]] and all[hops[i - 1]][hops[i]]
 		if not way then return nil end
-		-- (A path onto another map: what comes after it is what is flown there. The yards flown before it are kept.)
+		-- The flight changes continent: start the line over there, but remember the yards flown so far.
 		if continent and continent ~= way[1] then
 			for j = 3, #points - 1, 2 do
 				before = before + math.sqrt((points[j] - points[j - 2]) ^ 2 + (points[j + 1] - points[j - 1]) ^ 2)
@@ -301,9 +295,8 @@ Make = function(key)
 			wipe(masters)
 		end
 		continent = way[1]
-		-- (The points flown of this path, as the game picks them: the first path's from its start, the last's to
-		-- its end. Between, those clear of the master passed; and while this path still runs back over the last
-		-- one's points, those of the last are let go.)
+		-- Skip the points near the flight masters it only passes (PASS). A path often starts back over the end of
+		-- the one before, so drop points from that end until this path has moved away from it.
 		local first, final = i == 2 or #points == 0, i == #hops
 		local count = (#way - 1) / 2
 		local sn, sw, en, ew = way[2], way[3], way[#way - 1], way[#way]
@@ -328,12 +321,12 @@ Make = function(key)
 	if not made then return nil end
 	made.key, made.continent, made.ends, made.hops, made.before, made.masters = key, continent, {}, {}, before, masters
 	for hop, point in ipairs(last) do made.ends[hop] = made.point[point] end
-	-- (A path onto another map drops the hops before it.)
+	-- Only the hops on the last continent.
 	for i = #hops - #last + 1, #hops do made.hops[#made.hops + 1] = hops[i] end
 	return made
 end
 
--- The line flown along those hops: { continent, north, west, north, west, ... } on the map it lands on, or nil.
+-- Only the part on the continent it lands on.
 function Flight.Path(hops)
 	local made = hops and #hops > 1 and Lined(table.concat(hops, ">"))
 	if not (made and made.n) then return nil end
@@ -342,6 +335,7 @@ function Flight.Path(hops)
 	return flat
 end
 
+-- Points `line` at the current flight. Returns nil if its path is unknown.
 local function Lines()
 	if not flight then return nil end
 	if not line or line.flight ~= flight then
@@ -351,13 +345,12 @@ local function Lines()
 	return line.n and line or nil
 end
 
--- The last point of the line the flight will fly: the end of the hop it was on when asked to land early.
+-- The point where the flight lands. stopAt is set by an early landing.
 local function Last()
 	return flight.stopAt or line.n
 end
 
--- Seconds a yard of the line takes: the flight's own time over its length where that is known (on another
--- map first, those yards too), else a flight's speed at the pace flights have kept.
+-- Seconds per yard of the line.
 local function Rate()
 	if flight.rate then return flight.rate end
 	if flight.seconds and line and line.n and line.along[line.n] > 0 then
@@ -366,9 +359,9 @@ local function Rate()
 	return Pace() / Flight.Speed()
 end
 
--- The passes of the line from point `from` that come within NEAR yards of the player (a line that loops, or
--- flies into a town and out the way it came, passes the same ground twice). Of these, the closest point of
--- the one nearest `expect` yards along it; nil with none.
+-- A line can pass the same spot more than once: it loops, or leaves a town the way it came in. Of the stretches
+-- within NEAR yards of you, picks the one closest to `expect` yards along the line, and returns its nearest point.
+-- nil if there are none. Searches from point `from` onward.
 local function Pass(north, west, from, expect)
 	local near, best, off = NEAR * NEAR, nil, math.huge
 	local i = from
@@ -389,13 +382,12 @@ local function Pass(north, west, from, expect)
 	return best
 end
 
--- The point of the line the player at (north, west) is at, only ever onward. It looks only as far ahead as the
--- flight can have flown since the last look, so a loop's later pass close by is never taken for it. Far from all
--- of that (a jump, the first look, the line come in from another map), the pass near them that is nearest where
--- the clock puts them; with none, the nearest point at first and where it was after.
+-- Returns the point of the line you're at. It never goes back, and only searches as far ahead as you can have flown
+-- since the last call, so it can't jump to a later pass of a loop. If you're nowhere near that part, Pass picks a
+-- stretch by how long you've been flying.
 local function Passed(north, west)
 	local now, at = GetTime(), line.at
-	-- (Both maps ask in the same frame, from the same place: found once.)
+	-- Both maps ask in the same frame.
 	if at and now == line.seen and north == line.atNorth and west == line.atWest then return at end
 	line.atNorth, line.atWest = north, west
 	local best
@@ -415,7 +407,7 @@ local function Passed(north, west)
 	return best
 end
 
--- The same, for where the player is now; nil when the game won't say or the line isn't known.
+-- The same for your current position. Without one, returns the last point. nil if the path is unknown.
 local function Here()
 	if not Lines() then return nil end
 	local continent, north, west = Shy.Here(true)
@@ -424,7 +416,7 @@ local function Here()
 end
 
 function Flight.Line(continent, north, west)
-	if not north or not UnitOnTaxi("player") or not Lines() or line.continent ~= continent then return nil end
+	if T.asleep or not north or not UnitOnTaxi("player") or not Lines() or line.continent ~= continent then return nil end
 	local at, last = Passed(north, west), Last()
 	return line, math.min(at + 1, last), last
 end
@@ -437,9 +429,9 @@ end
 
 -- Taking off and landing
 
-local Redraw, trip           -- the maps' (below)
+local Redraw, trip           -- the line on the maps (Shy.Maps.Trip), created at login
 
--- (The maps are laid the next frame, in a call of their own: a take-off's look stays small.)
+-- Drawn on the next frame, so take-off doesn't do all its work in one. flight.laidWide is the minimap's width then.
 local laying = false
 local Lay = Shy.Clocked("flight: laid on the maps", function()
 	laying = false
@@ -454,7 +446,7 @@ local function Tell()
 	Shy:Fire("SHY_FLIGHT", flight)
 end
 
--- flight.names: the names of the flight points it goes by, by node (as the flight master's map had them).
+-- offer: a board entry, or the one saved before a reload. rough: don't save its time.
 local function TakeOff(offer, started, rough)
 	local seconds, sure = Known(offer)
 	local named = offer.names or {}
@@ -466,17 +458,15 @@ local function TakeOff(offer, started, rough)
 	Tell()
 end
 
--- Asked to land early: the flight lands where the hop it is on ends. It is now a flight there, counted down
--- from how far that is along the line (flight.stopAt: the line's point there; earlyLeft: the seconds it
--- had to go when asked). With the line unknown, where it lands isn't known either. The master it was to pass it
--- now lands at: the line is the one to there, flown into it (the same up to where it would have cut across).
--- The pace stays the whole flight's (flight.rate).
+-- Landing early takes you to the end of the current hop. Sets where that is on the line (flight.stopAt), the seconds
+-- left from now (earlyLeft, earlyAt), and flight.rate, because Rate would divide by the new line's length. Does
+-- nothing if the path is unknown.
 local function Early()
 	flight.early = true
 	local at = Here()
 	if not at then return end
 	for hop, last in ipairs(line.ends) do
-		-- (Beside the master a hop ends at is still on that hop: the line cuts past it, the flight can land there.)
+		-- The line cuts past the flight master, so you can be past the hop's last point and still land there.
 		local master = line.masters and line.masters[hop]
 		if last >= at or (master and (line.north[at] - master[1]) ^ 2 + (line.west[at] - master[2]) ^ 2 <= NEAR * NEAR) then
 			local node, final = line.hops[hop], hop == #line.ends
@@ -487,9 +477,9 @@ local function Early()
 					chain[#chain + 1] = each
 					if #chain > 1 and tonumber(each) == node then break end
 				end
+				-- Switch to the line that ends here. It flies all the way in, so its points differ near the end.
 				local made = Lined(table.concat(chain, ">"))
 				if made and made.n then
-					-- (Where the player is on it, found afresh: past the cut, the old line's points aren't its own.)
 					made.flight = flight
 					line, last = made, made.n
 					at = math.min(Here() or last, last)
@@ -506,9 +496,8 @@ end
 local function Land()
 	local took = GetTime() - flight.started
 	if not flight.rough and not flight.early and took >= SHORTEST then
-		-- Kept as long as it takes without the perk.
 		took = took * Fast()
-		-- Feed the pace once per route.
+		-- Each route counts toward Pace once.
 		if flight.yards and not air.times[flight.key] then
 			air.timed, air.reckoned = air.timed + took, air.reckoned + flight.yards / AIR_SPEED
 		end
@@ -533,9 +522,7 @@ local function Watch()
 	elseif flight then
 		Land()
 	end
-	-- (In the air with the minimap's line not up: the minimap wasn't ready when it took off. Laid again once
-	-- there is a line to lay and the minimap is up at a new size, not before: laying both maps for a minimap
-	-- that shows nothing cost more than the flight.)
+	-- The minimap may have no size yet at take-off. Try again when its width changes, not on every check: it's slow.
 	if flight and trip and not laying and not trip.mini.frame:IsShown() and Minimap:IsVisible() then
 		local wide = Minimap:GetWidth()
 		if wide > 0 and wide ~= flight.laidWide then
@@ -548,7 +535,7 @@ local function Watch()
 	end
 end
 
--- After a reload mid-flight: count down again, but don't keep the time.
+-- Picks a flight up again after a reload.
 local function Resume()
 	local saved = Saved()[Shy.Profiles.Character()]
 	if saved and saved.key and saved.at and UnitOnTaxi("player") then
@@ -569,7 +556,7 @@ end
 function Flight.Left()
 	if not flight then return nil end
 	if flight.early then
-		-- (Where it now lands, unknown: nothing to count.)
+		-- We don't know where it lands.
 		if not flight.earlyLeft then return nil end
 		local label, at = "Flying to " .. flight.to, Here()
 		local left = at and (line.along[flight.stopAt] - line.along[at]) * Rate() or flight.earlyLeft - (GetTime() - flight.earlyAt)
@@ -579,18 +566,14 @@ function Flight.Left()
 	local label, gone = "Flying to " .. flight.to, GetTime() - flight.started
 	local left = flight.seconds and flight.seconds - gone
 	if left and left > 0 then return label, left, left / flight.seconds, (flight.sure and "" or "about ") .. Clock(left) end
-	-- Past the known time, or no estimate: count up.
 	if flight.sure then return label, 0, 0, "landing" end
 	return label, gone, 0, Clock(gone) .. " so far"
 end
-
--- What the maps show: the flight as a trip (Shy.Maps.Trip), in the travel color under the flight's wing.
 
 Redraw = function()
 	if trip then trip:Update() end
 end
 
--- The flight to a slot of the flight master's map now open (Aloft.lua says it in its hover).
 function Flight.Offer(slot)
 	local offer = air and board and board[slot]
 	if offer then return Known(offer) end
@@ -601,14 +584,14 @@ Flight.Clock = Clock
 Shy:On("SHY_LOGIN", function()
 	local saved = T.Saved().air or {}
 	saved.times, saved.timed, saved.reckoned = saved.times or {}, saved.timed or 0, saved.reckoned or 0
-	-- The pace compares times with estimates at one speed: those reckoned at another are made over.
+	-- air.reckoned is a total of estimates at one speed, so convert it if AIR_SPEED has changed.
 	if saved.speed ~= AIR_SPEED then
 		saved.reckoned = saved.reckoned * (saved.speed or RECKONED_AT) / AIR_SPEED
 		saved.speed = AIR_SPEED
 	end
 	T.Saved().air = saved
 	air = saved
-	-- (The line of the flight asked for is made the next frame, before it takes off.)
+	-- Builds the line before take-off, which has enough to do.
 	local Ready = Shy.Clocked("flight: its line", function()
 		if asked then Lined(asked.offer.key) end
 	end)
@@ -625,9 +608,12 @@ Shy:On("SHY_LOGIN", function()
 	end)
 	trip = Maps.Trip({ color = Shy.Theme.TRAVEL.flight, sign = "flight", strip = "Flight", Line = Flight.Line, Left = Flight.Left,
 		To = function() return flight and flight.to end, unknown = { "Next flight point", "Landing early" }, aboard = true })
-	-- Looked at only from asking for a flight until it lands: the game says when control of the character is
-	-- taken and given back (a flight's take-off and landing, as its own action bars go by), and between them
-	-- a look every WATCH seconds keeps the countdown and the minimap's line, and notices a landing it didn't say.
+	-- ShyWay was turned off or on: hide or show the line.
+	Shy:On("SHY_TERRAIN", function(why)
+		if why == "way" then Redraw() end
+	end)
+	-- Runs every WATCH seconds from picking a flight until it lands. PLAYER_CONTROL_LOST and GAINED fire at take-off
+	-- and landing, and wake it.
 	local looking = false
 	local Look
 	Look = Shy.Clocked("flight: a look", function()

@@ -77,7 +77,7 @@ function Marks.Register(def)
 	if ns.TellMark then ns.TellMark(def) end
 end
 
--- A mark with `with` has no switch of its own. It's on while that mark is.
+-- A mark with `with` has no switch. It's on while the mark it names is.
 function Marks.IsOn(def)
 	def = def.with and byId[def.with] or def
 	local set = T.db.marks[def.id]

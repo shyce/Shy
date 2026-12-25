@@ -3,7 +3,7 @@
 local _, ns = ...
 ns.data = ns.data or {}
 -- What quests ask for, as players measured it dropping in this game: [item] = "npc:chance;..." (a chance
--- per kill, in a hundred, for a player on the quest). Over the item's own sources where they name the creature.
+-- per kill, in a hundred, for a player on the quest). Over the item's sources where they name the creature.
 ns.data.dropsSeen = {
 [159]="5822:9;14428:7",
 [182]="103:100",

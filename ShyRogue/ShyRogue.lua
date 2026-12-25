@@ -42,6 +42,7 @@ ns.POISONS = {
 	{ key = "atrophic",    name = "Atrophic Poison",     items = { 217347 } },
 }
 
+ns.SPELL_POISONS = 2842   -- the skill to make and use poisons, learned at level 20 or later
 ns.SPELL_PICK_LOCK = 1804
 ns.SPELL_PICK_POCKET = 921
 ns.SKILL_LOCKPICKING = 633
@@ -66,12 +67,14 @@ function T:OnLogin()
 	ns.SetupPoisons()
 	ns.SetupCombo()
 	ns.SetupThief()
-	if ns.SetupSwing then ns.SetupSwing() end   -- a newly added file only loads after the client restarts
 end
 
--- True while the poison box is reminding you, so nothing else needs to.
+-- Joins the swing bar after login, or as soon as ShyDock is turned on.
+T:With("ShyDock", nil, function() if ns.isRogue then ns.SetupSwing() end end)
+
+-- True while the poison box does the reminding, so nothing else needs to. False until poisons are learned.
 function T:Poisons()
-	return ns.isRogue and T.db.poisons.shown and UnitLevel("player") >= 20 or false
+	return ns.poisonsReady and T.db.poisons.shown or false
 end
 
 if ns.isRogue then

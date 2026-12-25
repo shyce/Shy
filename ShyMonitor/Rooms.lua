@@ -1,9 +1,10 @@
 -- Rooms: what other addons add to the window (Shy.MonitorPlugin, kept by ShyCore), one row each on a rail at its
--- left. With any plugin, the window's own pages become a room too (Addons), and Overview sums up every room.
+-- left. With any plugin, the window's built-in pages become a room too (Addons), and Overview sums up every room.
 --
 -- A plugin (Shy.MonitorPlugin(def)):
 --   def.id, def.addon            its id; its Shy addon
---   def.rooms = { { key, label, glyph, group, order, view, key (the view's), sub = fn -> words,
+--   def.session = fn -> text     optional. Leads the line under Overview's title
+--   def.rooms = { { key, label, glyph, group, order, view, viewKey (what W.Open gets as key), sub = fn -> words,
 --       flag = fn -> n, color (a palette key: "bad", "alert") , overview = { side = "left" | "right",
 --       build = fn(frame), lay = fn(w, h) -> tall, refresh = fn(), copy = fn() -> text, sum = fn() -> words,
 --       fill = true (takes the rest of its column) } }, ... }
@@ -11,8 +12,8 @@
 --       (another view takes the body, or the window closes) and `quiet()` (true while the plugin draws the view
 --       itself: no samples, memory walk or beats; it redraws with K.Redraw())
 --   def.attach = fn(K)           gets the kit (T:AddView's, plus the page pieces) when the plugin is read
--- A room's sub and flag are read every few seconds while the window is open, never while closed. An error there
--- goes to the error bag and the row shows nothing.
+-- A room's sub and flag are read every few seconds while the window is open, never while closed. If one errors, the
+-- error is reported and the row shows nothing.
 
 local _, ns = ...
 local T = ns.T
@@ -81,7 +82,7 @@ function R.Read(def)
 	if W.RoomsChanged then W.RoomsChanged() end
 end
 
--- A view's room: its own, Overview for that page, else the window's own pages (Addons).
+-- A view's room: def.room, Overview for that page, else the built-in pages (Addons).
 function R.Of(def)
 	if not R.any or not def then return nil end
 	local key = def.room or OWN_VIEWS[def.name] or "addons"

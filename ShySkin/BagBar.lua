@@ -1,12 +1,13 @@
--- The bag bar: backpack, bag slots and key ring as slots.
--- Blizzard resets a bag button's art in UpdateTextures, so each is repainted after it.
+-- The game's bag bar: the backpack, bag slots and key ring.
+-- Blizzard resets a button's art in UpdateTextures, so we repaint it after that. ShyBags dresses the bar itself while
+-- it's on.
 
 local ADDON, ns = ...
 local C = Shy.Skin.colors
 
-local CROP = 0.08   -- trims the icon's own dark rim
+local CROP = 0.08   -- cuts off the icon's dark rim
 
--- The backpack and key ring always count as filled; a bag slot only with a bag in it.
+-- The backpack and key ring always count as filled.
 local function Filled(button)
 	local name = button:GetName()
 	if not (type(name) == "string" and name:find("^Character%a*Bag%d+Slot$") and button.HasBagEquipped) then return true end
@@ -24,19 +25,18 @@ local function PaintButton(kit, button)
 	ns.Lit(kit, button:GetPushedTexture(), button, C.lit)
 	ns.Lit(kit, button.SlotHighlightTexture, button, C.on)   -- shown while that bag is open
 	ns.Number(kit, button.Count)
-	ns.Number(kit, button.FreeSlots)   -- the backpack's count of free slots
+	ns.Number(kit, button.FreeSlots)   -- only on the backpack
 end
 
--- ShyBags dresses the bag bar itself while it's on.
 local function BagsOn() return Shy.addons.Bags ~= nil end
 
 local m = ns.Module({
 	id = "bagbar",
 	title = "Bag bar",
-	desc = "Your bag buttons get steel frames and light up while their bag is open.",
+	desc = "Your bag buttons match your theme and light up while their bag is open.",
 	group = "screen",
 	words = "backpack key ring",
-	keepsGameArt = true,   -- (under the game's own look its bag buttons stay the game's, tinted with its bars: Silver.lua)
+	keepsGameArt = true,   -- Silver.lua tints the buttons there
 	shown = function() return not BagsOn() end,
 	yields = BagsOn,
 
@@ -59,7 +59,7 @@ local m = ns.Module({
 	end,
 })
 
--- ShyBags turned off or on: the bar is dressed here, or left to it.
+-- ShyBags went off or came on.
 local function Follow() if not ns.T.asleep then m:Refresh() end end
 Shy:On("SHY_SLEPT", function(a) if a ~= ns.T then Follow() end end)
 Shy:On("SHY_JOINED", Follow)

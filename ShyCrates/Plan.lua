@@ -194,7 +194,7 @@ local function Copy(from, to)
 	for i = #to, n + 1, -1 do to[i] = nil end
 end
 
-local seen, biggest = {}, {}   -- a pass's own, reused between passes
+local seen, biggest = {}, {}   -- wiped and reused by each pass
 local labelled, stacked = {}, {}   -- reused by the next pass: labels by place, stacks by item
 function Plan.Held()
 	if held.at == bagStamp then return held end

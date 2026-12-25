@@ -1,5 +1,5 @@
 -- A hunter's pet mood on its frame (ns.Mood, T.db.mood). A heart leads its name and the portrait ring takes its color.
--- Only our own regions change, so it works in combat. The face takes no click. The frame under it does.
+-- Only our regions change, so it works in combat. Clicks on the face go to the frame under it.
 
 local ADDON, ns = ...
 local T = ns.T

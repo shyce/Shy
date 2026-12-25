@@ -1,18 +1,18 @@
--- Quest progress notices: completion sounds, party chat announcements, a chat line for an item
--- that starts a quest, and the "Quests your guide skips" window.
--- Announcements go to a party only (not raids), never twice, and not during chat lockdown. Each is
--- marked as an addon's line (Shy.Brand.Chat).
+-- Sounds and party messages for quest progress, and the "Quests your guide skips" window.
+--
+-- Party messages never go to a raid, and the same line isn't sent twice. The game blocks chat during a messaging
+-- lockdown, so those lines are dropped.
 
 local ADDON, ns = ...
 local T = ns.T
 local D, L, W, G, R = ns.Data, ns.Log, ns.World, ns.Guide, ns.Route
 local UI = Shy.UI
 
-local finished = {}          -- objectives finished in this log update: { entry, goal }
-local ready = false          -- a quest became ready in it
+local finished = {}          -- objectives finished since the last Speak
+local ready = false          -- a quest became ready to turn in since then
 local waiting = false
-local said = {}              -- lines sent already
-local handedIn = {}          -- quests just turned in, so their removal isn't announced as abandoned
+local said = {}              -- lines already sent
+local handedIn = {}          -- quest ID -> when you turned it in, so we don't call it abandoned
 
 -- Announcing
 
@@ -20,15 +20,15 @@ local function InParty()
 	return IsInGroup() and not IsInRaid()
 end
 
-local OTHER = "Questie"      -- the quest addon ShyQuest works beside: its folder
+local OTHER = "Questie"      -- the folder of the other quest addon we work with
 
--- A line the other quest addon says itself with its own setting for that kind on (Yield.lua).
+-- Whether the other quest addon announces this kind of thing itself (Yield.lua).
 local function Theirs(kind)
 	if ns.Yield then return ns.Yield.To("announce", kind) end
 	return C_AddOns.IsAddOnLoaded(OTHER)
 end
 
--- Sends a party line if that kind is enabled. True when sent now or earlier.
+-- Returns true if the party has the line, now or from before.
 local function Say(kind, text)
 	if not T.db.party.tell[kind] or not InParty() or Theirs(kind) then return false end
 	if said[text] then return true end
@@ -52,7 +52,7 @@ local function Speak()
 			Say("objectives", ("%s for %s"):format(item.goal.text, QuestName(item.entry.id, item.entry.title)))
 		end
 	end
-	-- One sound per log update; a ready quest outranks an objective.
+	-- Only one sound, even when several things finish at once.
 	if ready and sound ~= "off" then
 		PlaySound(SOUNDKIT.IG_QUEST_LIST_COMPLETE)
 	elseif #finished > 0 and sound == "all" then
@@ -70,23 +70,23 @@ L.OnProgress(function(kind, entry, goal)
 	else
 		return
 	end
-	-- One log update reports all its changes in the same frame: announce on the next.
+	-- A log update reports all its changes in one frame, so wait for the next.
 	if not waiting then
 		waiting = true
 		C_Timer.After(0, Speak)
 	end
 end)
 
--- An item that starts a quest
+-- Items that start a quest
 
--- A loot global string ("You receive loot: %s.") as a Lua pattern.
+-- Turns a loot message like "You receive loot: %s." into a Lua pattern.
 local function Pattern(text)
 	local pattern = text:gsub("[%(%)%.%+%-%*%?%[%]%^%$]", "%%%0"):gsub("%%s", ".+"):gsub("%%d", "%%d+")
 	return "^" .. pattern
 end
 local LOOTED = { Pattern(LOOT_ITEM_SELF_MULTIPLE), Pattern(LOOT_ITEM_SELF), Pattern(LOOT_ITEM_PUSHED_SELF_MULTIPLE), Pattern(LOOT_ITEM_PUSHED_SELF) }
 
--- A loot chat line; only the player's own loot counts.
+-- Chat text can be secret, so check that first.
 local function OnLoot(text)
 	if issecretvalue(text) or type(text) ~= "string" then return end
 	local mine = false
@@ -95,7 +95,6 @@ local function OnLoot(text)
 	end
 	local id = mine and tonumber(text:match("|Hitem:(%d+)"))
 	local item = id and D.Item(id)
-	-- The other quest addon tells of such an item itself, to the party or to the player.
 	if not item or not item.begins or Theirs("starts") then return end
 	local link = text:match("|c%x+|Hitem:.-|h.-|h|r") or ("[" .. item.name .. "]")
 	for _, quest in ipairs(item.begins) do
@@ -110,30 +109,27 @@ local function OnLoot(text)
 	end
 end
 
--- Off the guide
--- One window for quests the followed guide doesn't use: per zone, "Guide only" or "Quest here too"
--- (R.Extras, saved per character), and for each such quest in the log (R.Strays), keep or drop.
--- It opens by itself only after such a quest is accepted, never in combat or on a flight. A zone the
--- guide doesn't visit asks nothing: zone mode is there for questing where you are. ns.OffGuide opens
--- it on request.
+-- The "Quests your guide skips" window
+--
+-- For each zone you pick "Guide only" or "Quest here too" (R.Extras). For each quest in your log that isn't in your
+-- guide (a "stray", R.Strays) you keep or drop it. It opens when you accept such a quest, or from ns.OffGuide.
 
 local OFF_WIDTH, OFF_PAD = 360, 14
 local OFF_ROWS, OFF_ROW = 6, 28
 local INNER = OFF_WIDTH - OFF_PAD * 2
-local SURE = 4               -- seconds a "Sure?" stays armed
-local SOON = 1.5             -- seconds after a quest is accepted before asking: more may follow
-local LATER = 2              -- seconds before retrying when in combat or on a flight
-local off                    -- the window, created on first use
-local why                    -- what it opened for: { quests = { id, ... } } | nil (opened by the player)
-local want                   -- pending question, the same shape
-local armed, armedUntil      -- the button showing "Sure?", and until when
+local SURE = 4               -- seconds a button says "Sure?"
+local SOON = 1.5             -- seconds to wait after you accept a quest, in case you accept more
+local LATER = 2              -- seconds before trying again in combat or on a flight
+local off                    -- the window
+local why                    -- { quests = { id, ... } } you just accepted, or nil if you opened it yourself
+local want                   -- the same, for a window that's waiting to open
+local armed, armedUntil      -- the button that says "Sure?", and until when
 local Fill
 
 local function Guided()
 	return ns.Following() and G.current ~= nil and not G.finished
 end
 
--- How many available quests on a map the guide doesn't use.
 local function Others(map)
 	local count = 0
 	for _, quest in ipairs(L.StartsOn(map)) do
@@ -153,7 +149,7 @@ local function Drop(id)
 	L.Abandon(id)
 end
 
--- True on a second click within SURE seconds; the first click shows "Sure?".
+-- The first click shows "Sure?" and returns false. A second one in time returns true.
 local function Sure(button)
 	if armed == button and GetTime() < armedUntil then
 		armed = nil
@@ -186,12 +182,11 @@ local function Create()
 	off = CreateFrame("Frame", "ShyQuestOffGuide", UIParent)
 	off:SetWidth(OFF_WIDTH)
 	off:SetPoint("TOP", UIParent, "TOP", 0, -150)
-	off:SetFrameStrata("HIGH")
-	off:SetToplevel(true)
 	off:EnableMouse(true)
 	off:Hide()
+	Shy.Layers.Window(off, "toast")
 	UI.Head(off, { size = "window", title = "Quests your guide skips", close = function() off:Hide() end })
-	-- (its words stand on a frame above the body, whose sheet would cover them)
+	-- The window's body would cover text placed on `off` itself.
 	local face = CreateFrame("Frame", nil, off)
 	face:SetAllPoints(off)
 	UI.EscClose(off)
@@ -241,14 +236,13 @@ local function Create()
 		off.rows[i] = row
 	end
 	off.more = Lines(11, C.dim)
-	-- On the gamepad the pad starts on the safe choice: Keep on the first quest, else the way it works.
+	-- The gamepad cursor starts on a safe button, not on Drop.
 	UI.PadFirst(off, function()
 		for _, row in ipairs(off.rows) do
 			if row:IsVisible() then return row.keep end
 		end
 		return off.only:IsVisible() and off.only or nil
 	end)
-	-- The sweep: every quest listed, in one confirmed click; one the game won't let go is kept and said.
 	off.all = UI.Button(off, "", 130, function(self)
 		if not Sure(self) then return end
 		local dropped, kept = 0, {}
@@ -261,7 +255,9 @@ local function Create()
 			end
 		end
 		if dropped > 0 then T:Print(("dropped %d quest%s your guide skips."):format(dropped, dropped == 1 and "" or "s")) end
-		if #kept > 0 then T:Print(("couldn't drop %s: the game won't let you abandon it."):format(table.concat(kept, ", "))) end
+		if #kept > 0 then
+			T:Print(("couldn't drop %s. The game won't let you abandon %s."):format(table.concat(kept, ", "), #kept == 1 and "it" or "them"))
+		end
 	end)
 end
 
@@ -274,7 +270,7 @@ function Fill()
 	local y = 40
 	local function Put(thing, gap, height)
 		thing:ClearAllPoints()
-		thing:SetPoint("TOPLEFT", UI.Body(off), "TOPLEFT", OFF_PAD, -y)   -- (on its body: UI.Body)
+		thing:SetPoint("TOPLEFT", UI.Body(off), "TOPLEFT", OFF_PAD, -y)
 		thing:Show()
 		y = y + (height or math.max(12, thing:GetStringHeight())) + (gap or 0)
 	end
@@ -333,6 +329,8 @@ function Fill()
 		local entry = strays[i]
 		row:SetShown(entry ~= nil)
 		if entry then
+			-- "Sure?" was about the quest this row had before.
+			if armed == row.drop and row.id ~= entry.id then armed = nil end
 			row.id, row.begun = entry.id, Begun(entry)
 			row.title:SetText(entry.title)
 			row.note:SetText(("%d  \194\183  %d%%"):format(entry.level or 0, math.floor(L.Share(entry.level or 0) * 100 + 0.5)))
@@ -351,10 +349,10 @@ function Fill()
 		y = y + 6
 		Put(off.all, 0, 24)
 	end
-	UI.BodyFit(off, OFF_WIDTH, y + OFF_PAD)   -- (and the look's clearance round it: UI.Body)
+	UI.BodyFit(off, OFF_WIDTH, y + OFF_PAD)
 end
 
--- Opens the window, or closes it with show == false. reason: see `why`.
+-- Opens the window, or closes it if `show` is false. `reason` becomes `why`.
 function ns.OffGuide(show, reason)
 	if not off then Create() end
 	if show == false then return off:Hide() end
@@ -363,7 +361,7 @@ function ns.OffGuide(show, reason)
 	off:Show()
 end
 
--- Asks once out of combat and off a flight.
+-- Opens the window once you're out of combat and off a flight. This `waiting` is separate from the one above.
 local waiting = false
 local function Ask()
 	waiting = false
@@ -375,7 +373,7 @@ local function Ask()
 	local reason = want
 	want = nil
 	if not Guided() then return end
-	-- Only quests that are still strays: the zone may have been answered or the quest dropped since.
+	-- You may have dropped some of them by now.
 	local stray, kept = {}, {}
 	for _, entry in ipairs(R.Strays()) do stray[entry.id] = true end
 	for _, id in ipairs(reason.quests) do
@@ -392,7 +390,7 @@ local function AskSoon(delay)
 	C_Timer.After(delay, Ask)
 end
 
--- A quest was accepted. Ask about one the guide doesn't use, unless the route itself offered it.
+-- Runs when you accept a quest. Ones your route offered are kept without asking.
 local function OnTaken(id)
 	if not Guided() or G.Uses(id) or ns.char.kept[id] then return end
 	if not R.offGuide or R.Takes(id) then
@@ -404,9 +402,8 @@ local function OnTaken(id)
 	AskSoon(SOON)
 end
 
--- Whether the card takes this quest: the route has it to pick up, you kept it, the guide picks it up within its
--- next AHEAD steps, or it's a class quest the card's own row has (ClassQuests.lua: any town's version of it).
-local AHEAD = 12
+-- Whether your card, your guide or you want this quest.
+local AHEAD = 12             -- how many guide steps to look ahead for it
 function T:GuideTakes(quest)
 	if quest == nil then return false end
 	if R.Takes(quest) or ns.char.kept[quest] then return true end
@@ -419,16 +416,14 @@ function T:GuideTakes(quest)
 	return false
 end
 
--- Whether auto-accept (GuideTalk.lua) should leave this quest to the player because guide-only mode is in
--- force and the card doesn't take it.
+-- Whether auto-accept should leave this quest alone, because this zone is "Guide only".
 function T:GuideSkips(quest)
 	return R.offGuide == true and quest ~= nil and not T:GuideTakes(quest)
 end
 
--- Whether the immersive dialog's Space passes an offered quest by (Shy.Talk.Pass, GuideTalk.lua). Following the
--- guide, with no zone chosen to quest in too: one the card doesn't take. Otherwise, as in zone mode: one your
--- settings leave out of the card's quests (one you hid, a repeatable or outgrown one, a gray one). Your class's
--- own quests are always yours.
+-- Whether Space skips this quest in the quest dialog (Shy.Talk.Pass) instead of accepting it. In "Guide only" that's
+-- anything GuideTakes turns down. Otherwise it's quests your settings leave out. Class quests aren't skipped, unless
+-- you hid them.
 function T:TalkPasses(quest)
 	if quest == nil then return false end
 	if Guided() and not R.Extras() then return not T:GuideTakes(quest) end
@@ -463,9 +458,9 @@ Shy:On("SHY_LOGIN", function()
 			Say("handedIn", "Turned in " .. QuestName(id))
 		else
 			ns.char.kept[id] = nil
-			-- A quest can be accepted again, so its lines may repeat.
+			-- You might take it again, and then its lines should be sent again.
 			wipe(said)
-			-- QUEST_REMOVED also fires on turn-in, in no fixed order with QUEST_TURNED_IN: wait.
+			-- QUEST_REMOVED also fires when you turn a quest in, sometimes before QUEST_TURNED_IN. Wait to tell.
 			C_Timer.After(1, function()
 				local when = handedIn[id]
 				handedIn[id] = nil

@@ -1,23 +1,23 @@
--- Where a carried thing would land, shown on what it would land on. What it is over lights: softly anywhere on it,
--- in full where it would join. There the shape of the thing to come stands in the room opened for it, with the
--- carried thing's own words on it and no others. Over a place it would join, the carried thing itself can fade right
--- out, so only the shape to come shows.
--- One for the screen: the mouse carries one thing at a time. Anchored, never measured. It moves only as it comes,
--- goes or the room changes place; at rest nothing runs.
+-- Shy.UI.Landing: shows where something you drag (a chat tab, a bar plugin) would land. There's one for the whole
+-- screen. It has two parts, shown separately: the light over whatever you're dragging onto, and the shape, an
+-- outline in the exact spot the dragged thing would take.
+--
+-- The calls can be repeated every frame. They only do something when an argument changed.
 --
 --   local L = Shy.UI.Landing
---   L.Light(key, full, region, top)   what `key` stands for lights over `region`, its top raised by `top`: softly,
---                                     or in full. Another key lights afresh
---   L.Tab(on, point, x, y, wide, tall, words)   the shape to come, `wide` by `tall`, its foot `x` along and `y` over
---                                     `point` of `on`. words: a font string whose text and font it wears, or nil.
---                                     Along the same `on` it glides; on another it stands there at once
---   L.NoTab()                         the shape goes
---   L.Over(carried, onto, each, bring)   the carried thing over a place of `onto` it would join: each(carried, fade)
---                                     fades every region of it right out (alpha alone). bring(onto) raises onto,
---                                     bring(nil) puts it back. onto nil: all of it seen again
---   L.Off()                           nothing carried over anything: the light goes out
---   L.Gone()                          the same, at once (a fight begins, or the look goes)
---   L.State() -> light, shape, state, driver, over    (for tests)
+--   L.Light(key, full, region, top)   lights `region`, extended upward by `top`. full: brighter, for when dropping here
+--                                     would join. A new key starts the fade over
+--   L.Tab(on, point, x, y, wide, tall, words)   the shape, with its bottom left at x, y from `point` of `on`. words: a
+--                                     font string to copy the text and font from, or nil. It slides when only x
+--                                     changes, and jumps to a new `on`
+--   L.NoTab()                         fades the shape out
+--   L.Over(carried, onto, each, bring)   makes the dragged frame invisible while it's over `onto`, so only the shape
+--                                     shows. each(carried, fade) must call fade(region) for all its regions.
+--                                     bring(onto) is called to raise `onto`, and bring(nil) to put it back. With `onto`
+--                                     nil, everything is restored
+--   L.Off()                           fades everything out
+--   L.Gone()                          hides everything at once
+--   L.State() -> light, shape, state, driver, over    for tests
 
 local UI, Theme = Shy.UI, Shy.Theme
 local abs, floor, min = math.abs, math.floor, math.min
@@ -25,17 +25,21 @@ local abs, floor, min = math.abs, math.floor, math.min
 local Landing = {}
 UI.Landing = Landing
 
--- EDGE: the outline. NEAR: how lit with the mouse anywhere on it. WASH: the accent over it, at its top and its foot.
--- FILL, LINE: the accent in the shape to come, and the line it stands on. RIM: how lit its top and sides are.
--- COME, SLIDE: how fast it lights and the shape glides, the share of what is left a second. THERE: nearer than
--- this it is there.
+-- EDGE         the light's outline, in units
+-- NEAR         the light's alpha when not full
+-- WASH         alpha of the accent color over the lit region, top and bottom
+-- FILL         the same inside the shape, bottom and top
+-- LINE, RIM    the shape's bottom line (units), and the alpha of its other three sides
+-- COME, SLIDE  speed of the fades and the slide: the share of what's left covered per second
+-- THERE        an alpha this close to its target counts as there
 local K = {
 	EDGE = 2, NEAR = 0.4, WASH = { 0.16, 0.03 }, FILL = { 0.34, 0.08 }, LINE = 2, RIM = 0.55,
 	COME = 14, SLIDE = UI.MOTION.slide, THERE = 0.02, STRATA = "HIGH", LEVEL = 40,
 }
+-- What's drawn now, and what it's heading for: a, to (the light's alpha), tab, tabTo (the shape's), x, xTo.
 local S = { a = 0, to = 0, tab = 0, tabTo = 0, x = 0, xTo = 0 }
-local light, ghost, driver
--- The carried thing faded over a place it would join, and what it would join. was: each faded region's alpha before.
+local light, ghost, driver   -- ghost is the shape
+-- For Landing.Over. was: region -> the alpha it had before it was hidden.
 local over = { frame = nil, onto = nil, bring = nil, was = setmetatable({}, { __mode = "k" }) }
 
 local function Fade(region)
@@ -45,7 +49,7 @@ local function Fade(region)
 	region:SetAlpha(0)
 end
 
--- A region something else set since is left as that has it.
+-- Leaves a region alone if something else changed its alpha meanwhile.
 local function Unfade()
 	for region, a in pairs(over.was) do
 		over.was[region] = nil
@@ -54,7 +58,6 @@ local function Unfade()
 	end
 end
 
--- Asked as often as you like: only a change of either sets anything.
 function Landing.Over(frame, onto, each, bring)
 	if not onto then frame = nil end
 	if over.frame == frame and over.onto == onto then return end
@@ -159,12 +162,10 @@ local function Build()
 	ghost.line:SetPoint("BOTTOMLEFT")
 	ghost.line:SetPoint("BOTTOMRIGHT")
 	ghost.line:SetHeight(K.LINE)
-	-- The carried thing's own words, in its own font: it has faded out over the place.
-	-- A font from the start: clearing text on a font string that never had one is an error.
+	-- Needs a font right away: SetText errors on a font string without one.
 	ghost.name = ghost:CreateFontString(nil, "OVERLAY")
 	ghost.name:SetFontObject(UI.NameFont(UI.TYPE.small))
 	ghost.name:SetPoint("CENTER")
-	-- Its top and sides, a line each.
 	local px = UI.LINE
 	local rim, lside, rside = Line(ghost, K.RIM), Line(ghost, K.RIM), Line(ghost, K.RIM)
 	rim:SetPoint("TOPLEFT")
@@ -180,7 +181,7 @@ local function Build()
 	driver:Rest()
 end
 
--- The accent as it is now: asked as the light comes up, never while it shows.
+-- Colors the gradients with your accent. Only when the light appears, not while it shows.
 local function Wear()
 	local r, g, b = Theme.AccentSolid()
 	if S.r == r and S.g == g and S.b == b then return end
@@ -197,10 +198,10 @@ function Landing.Light(key, full, region, top)
 		light:ClearAllPoints()
 		light:SetPoint("TOPLEFT", region, "TOPLEFT", 0, top or 0)
 		light:SetPoint("BOTTOMRIGHT", region, "BOTTOMRIGHT")
-		-- (Another's: it comes up there afresh.)
 		S.a = 0
 		light:SetAlpha(0)
 		light:Show()
+		driver:Wake()
 	end
 	local to = full and 1 or K.NEAR
 	if S.to ~= to then
@@ -209,7 +210,7 @@ function Landing.Light(key, full, region, top)
 	end
 end
 
--- The words on the shape: the font is set as the words change hands, the text only when it changed.
+-- Copies the text and font of `words` onto the shape. Nothing for nil or secret text.
 local function Name(words)
 	local text = words and words:GetText()
 	if not words or issecretvalue(text) then

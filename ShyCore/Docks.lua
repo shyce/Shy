@@ -1,57 +1,34 @@
--- Shy.HUD.Docks: which piece docks to which, the same in every layout. Each dock is written through the HUD's one
--- docking path (HUD.DockTo), into the layout's own set (Editor.lua), so a docked piece goes where its host goes and
--- the stack moves as one when its host is dragged.
+-- Shy.HUD.Docks: the docks a layout starts with (bar 2 under the main bar, buffs beside the minimap...).
 --
--- The plan names pieces by what they are, never by who draws them: a bar by its id in Shy.Bars ("bar1" to "bar8"),
--- the rest by a list of piece ids, the first one up taking the part (ShyBars' bar where it is on, else the game's
--- own; ShyBuffs' rows, else the game's). So a dock carries over when another addon takes the part.
+-- PLAN lists them by part, not by piece: "bar1" to "bar8", or a name from PARTS. The piece for a part is the first
+-- one that's up, ours or the game's, so a dock carries over when another addon takes the part.
 --
---   minimap   buffs on its left (debuffs under the buffs: their own dock); in the console the deck under it, flush
---             with its right edge
---   bar1      bar5 on its left, bar4 on its right, bar2 under it
---   bar2      bar3 under it.   bar3: the experience bar under it.   xp: in the console the pet bar under it
---   bar5      in a console with the map in the middle, bar 4 under it: the side bars' block right of the map (a
---             `named` entry, taken only where D.Console names that host: only.bar4 = "bar5")
---   bar1/bar2 in a console whose lowest row is one of them, the experience bar under it (named: only.xp = "bar1")
---   target    the target's target under it
---   (made docks, only checked: the debuffs under the buffs, the menu under the deck, the info bars under chat and
---   the damage meter)
--- The main bar stands where the stack under it fits: in the screen's middle, a seam off its foot.
+-- Only pieces still where setup left them are docked. Pieces you moved, docked or locked are left alone, and so are
+-- game pieces you moved in Edit Mode, or all of them if you chose the game's look (GameLook). The game's layouts
+-- (Modern, Classic) get no docks. ShyDock's layouts ("the console" in names here) pick the docks they want and write
+-- them with D.Console.
 --
--- Only a piece as setup left it is docked: never one you placed, docked somewhere else, or locked; never one an
--- addon of ours seats (HUD.Seated) or one made to dock to its own host. A game piece moved in the game's own Edit
--- Mode is yours too. In the console the layout's own plan seats the main bar (its home) and the target's target. Of
--- this plan it takes the docks of the rows that stand under the main bar in its layout and of the side bars it has
--- racks for, while they are bars of ours, the game's pet bar under the experience bar, and the deck's under the map,
--- written as it lays them (D.Console). A
--- character that chose the game's look has the game's own pieces left as the game has them; pieces of ours still dock.
--- On one of the game's own layouts (Modern, Classic) nothing docks: every piece stands where that layout puts it.
+-- Each layout is done once. ShyCoreDB.docks.sets[layout][part] keeps the id of the piece it was done for, so a dock
+-- you take off stays off, but a different piece for that part is docked again.
 --
--- What it did is kept per layout (ShyCoreDB.docks.sets[layout][part] = the piece's id), so a layout is pre-set once:
--- a dock you take off later stays off. A part taken by another piece (ShyBars switched on) is pre-set again.
--- Kept by name, never by place in a list.
+-- Characters set up before a version of the plan (SHAPE) are asked first, on the login card (Shy.Changes).
 --
--- A character set up from this release on has every layout pre-set as it comes. One set up before is offered it on
--- the family's change card (Shy.Changes): Update docks the layout you're on, and the rest as they come; Keep mine asks
--- no more; the notice after it puts the old layout back.
---
---   Shy.HUD.Docks.PLAN               the docks, in the order they are written
---   Shy.HUD.Docks.Piece(part)        the piece that stands for a part now, or nil
---   Shy.HUD.Docks.Kind(box)          "attached" | "flyout": the plan's kind for the dock it stands in now, or nil
---   Shy.HUD.Docks.Racked(part, fn)   while fn() is true the part keeps its plan kind docked on any side of its host
---                                    (a side bar in a rack: a housing and a drawer of its own over the bars too)
---   Shy.HUD.Docks.Due() -> n         how many docks and places the layout you're on would take
---   Shy.HUD.Docks.Apply(keep) -> n   writes them; keep: what it changed is kept to be put back (Undo)
---   Shy.HUD.Docks.Undo() -> ok       the layout as it was before the update
---   Shy.HUD.Docks.Settle()           pre-sets the layout you're on, for a character that has them
---   Shy.HUD.Docks.Console(only) -> n the console's docks (only: part -> true) on the layout you're on, whatever the
---                                    update said, as it lays its bars. Pieces of ours alone; one you moved stays.
---                                    only[part] = { host = part, side = side, level = edge }: a dock of the console's
---                                    own that the plan has no entry for (a side bar beside the row it flanks)
---   Shy.HUD.Docks.Reset() -> n       Edit Mode's Reset: every dock and place the layout's plan has, written again on
---                                    the layout you're on whatever the record says, Edit Mode open or not
---   Shy.HUD.Docks.Leave(parts, place)  those parts (and the lead's spot) kept as they stand on the layout you're on
---   Shy.HUD.Docks.SHAPE             the plan's version; a character set up before it is offered it
+--   Shy.HUD.Docks.PLAN               the docks, in the order they're written
+--   Shy.HUD.Docks.Piece(part)        the piece for a part right now, or nil
+--   Shy.HUD.Docks.Kind(box)          "attached" or "flyout" if the plan has the dock it's in now, else nil
+--   Shy.HUD.Docks.Racked(part, fn)   while fn() returns true, Kind answers for the part on any side of its host
+--   Shy.HUD.Docks.Due() -> n         how many pieces the plan would dock or place on this layout
+--   Shy.HUD.Docks.Apply(keep) -> n   docks and places them. keep: save the old places for Undo
+--   Shy.HUD.Docks.Laying()           true while a plan is docking pieces. A SHY_HUD_MOVED then isn't the player's
+--   Shy.HUD.Docks.Undo() -> ok       undoes the last Apply(true)
+--   Shy.HUD.Docks.Settle()           applies the plan to this layout, if the character has agreed to it
+--   Shy.HUD.Docks.Console(only) -> n docks for a ShyDock layout. Pieces you moved stay. only[part] is one of:
+--                                    true (the plan's dock), a host part (the plan's `named` dock to it), or
+--                                    { host = part, side = side, level = edge } for a dock the plan doesn't have
+--   Shy.HUD.Docks.Reset() -> n       docks and places everything again, for Edit Mode's Reset
+--   Shy.HUD.Docks.Leave(parts, place)  marks parts as done on this layout, so the plan won't touch them. place: the
+--                                    main bar's position too
+--   Shy.HUD.Docks.SHAPE              the plan's version
 
 local Shy = Shy
 local HUD = Shy.HUD
@@ -61,10 +38,10 @@ local D = {}
 HUD.Docks = D
 
 D.SHAPE = 1
--- hair: less than this apart is rounding. wait: seconds after login before a layout is pre-set (the pieces made).
+-- hair: positions closer than this count as equal. wait: seconds after login, so every piece has been made.
 local K = { hair = 0.5, wait = 8, none = {} }
 
--- A part's pieces, the first one up taking it. A bar part is read from Shy.Bars.
+-- The first one that's up is used. Bars aren't here: they come from Shy.Bars.
 local PARTS = {
 	minimap = { "game.MinimapCluster" },
 	buffs = { "shybuffs-shelf", "game.BuffFrame" },
@@ -82,22 +59,22 @@ local PARTS = {
 	info2 = { "shypanel.left" },
 }
 local BARS = { bar1 = true, bar2 = true, bar3 = true, bar4 = true, bar5 = true, bar6 = true, bar7 = true, bar8 = true }
--- Whether the game's damage meter is switched on: enabled and not set to Hidden. Shown now or not.
+-- Whether the game's damage meter is turned on, even if it isn't showing right now.
 function D.MeterOn()
 	local meter = rawget(_G, "DamageMeter")
 	if not meter or C_CVar.GetCVarBool("damageMeterEnabled") ~= true then return false end
 	return meter.visibility ~= Enum.DamageMeterVisibility.Hidden
 end
--- Parts the game shows and hides by itself: docked whether they show now or not (the pet bar comes with your pet,
--- the meter may show only in combat).
+-- Parts the game hides and shows itself. While the function returns true, they're docked even when hidden.
 local COMES = { pet = function() return true end, meter = D.MeterOn }
 
--- made: the piece's own dock (its `dock`), only checked. console: written by the console alone (D.Console), never by
--- the update. level: the edge it lines up with along its host ("RIGHT": flush with the host's right edge).
--- kind: "attached" (in its host's stack, one housing) or "flyout" (beside it, a housing of its own and a drawer).
--- game: the console docks the game's own piece too (the pet bar has no piece of ours). apart: the piece reads as a part
--- of its own, not more of its host's bar: a line between the two in a joined group, a housing of its own in a separate
--- one (Shy.Housings.Apart).
+-- level    the host's edge to line up with. Without it, the piece is centered over or under its host
+-- kind     "attached": one stack and housing with its host. "flyout": a separate housing and drawer beside it
+-- made     the piece docks itself. Listed for Kind, never written here
+-- console  written only by D.Console
+-- named    written only when D.Console asks for this host
+-- game     D.Console docks the game's piece too, not only ours
+-- apart    drawn as a separate part of its host's group (Shy.Housings.Apart)
 D.PLAN = {
 	{ part = "buffs", host = "minimap", side = "LEFT", kind = "flyout" },
 	{ part = "debuffs", host = "buffs", side = "BOTTOM", made = true, kind = "attached" },
@@ -109,16 +86,16 @@ D.PLAN = {
 	{ part = "bar3", host = "bar2", side = "BOTTOM", kind = "attached" },
 	{ part = "xp", host = "bar3", side = "BOTTOM", kind = "attached" },
 	{ part = "pet", host = "xp", side = "BOTTOM", console = true, game = true, kind = "attached", apart = true },
-	-- (A console whose lowest row isn't bar 3 hangs the experience bar under the row that is.)
+	-- For layouts where bar 3 isn't the lowest row.
 	{ part = "xp", host = "bar1", side = "BOTTOM", console = true, named = true, kind = "attached" },
 	{ part = "xp", host = "bar2", side = "BOTTOM", console = true, named = true, kind = "attached" },
-	-- (A console with the map in the middle stands the side bars as one block right of the map: bar 4 under bar 5.)
+	-- For layouts with the map in the middle, which stack the side bars to its right.
 	{ part = "bar4", host = "bar5", side = "BOTTOM", console = true, named = true, kind = "attached" },
 	{ part = "targettarget", host = "target", side = "BOTTOM" },
 	{ part = "info2", host = "chat", side = "BOTTOM", made = true },
 	{ part = "info", host = "meter", side = "BOTTOM", made = true },
 }
--- The part that stands where the stack under it fits, and the record its place is kept under.
+-- The part that gets a position as well (Place), and the key that's recorded under.
 local LEAD, PLACE = "bar1", "place"
 
 ---------------------------------------------------------------------------
@@ -127,7 +104,7 @@ local LEAD, PLACE = "bar1", "place"
 
 local function Known(v) return v ~= nil and not issecretvalue(v) end
 
--- Up: made, not put away, its switch on, shown (`comes`: shown or not).
+-- comes: a hidden piece counts too.
 local function Up(box, comes)
 	if not box or box.retired then return false end
 	if box.switch and box.switch.get() ~= true then return false end
@@ -147,7 +124,7 @@ function D.Piece(part)
 		return nil
 	end
 	for _, id in ipairs(PARTS[part] or {}) do
-		-- (A game frame by the frame itself: the piece that adopted it, whatever its id.)
+		-- The piece made for a game frame can have another id.
 		local name = id:match("^game%.(.+)$")
 		local frame = name and rawget(_G, name)
 		local box = HUD.Find(id) or (type(frame) == "table" and HUD.Adopted(frame)) or nil
@@ -157,8 +134,7 @@ function D.Piece(part)
 	return nil
 end
 
--- Whether a piece is one of a part's, shown or not: what a dock it stands in is read by. (D.Piece asks which piece
--- stands for a part now, to dock it; a piece hidden for a moment, as Edit Mode opens, is still the one docked.)
+-- Whether `box` is one of a part's pieces, even while hidden. D.Piece only returns one that's up.
 local function Is(part, box)
 	if BARS[part] then
 		if box.id == "shybars." .. part then return true end
@@ -173,12 +149,10 @@ local function Is(part, box)
 end
 D.Is = Is
 
--- Parts that keep the plan's kind on any side of their host while their owner says so: part -> fn() -> bool.
-local racked = {}
+local racked = {}   -- part -> fn() -> bool
 function D.Racked(part, fn) racked[part] = fn end
 
--- The plan's entry for the dock a piece stands in now, nil where the plan has no such dock.
--- On the plan's side only: a side bar stood as a row over the main bar is no flyout. One in a rack is, on any side.
+-- The plan's entry for the dock a piece is in now, or nil. The side has to match too, unless the part is racked.
 local function Entry(box)
 	local housings = Shy.Housings
 	local host = box and (housings and housings.HostOf or HUD.HostOf)(box)
@@ -193,20 +167,18 @@ local function Entry(box)
 	return nil
 end
 
--- The kind the plan gives a piece's dock to the host it stands docked to now, nil where the plan has no such dock.
 function D.Kind(box)
 	local entry = Entry(box)
 	return entry and entry.kind or nil
 end
 
--- Whether the plan says the piece reads as a part of its own beside the host it stands docked to now.
+-- Whether the dock a piece is in now is marked `apart` in the plan.
 function D.Apart(box)
 	local entry = Entry(box)
 	return entry ~= nil and entry.apart == true
 end
 
--- The same of a seat it is tried in, docked to `host` (a drag: asked each frame, so only the plan's `apart` docks
--- are looked at).
+-- The same if `box` were docked to `host`, on any side. A drag asks every frame, so the `apart` entries are cached.
 local aparts
 function D.ApartTo(box, host)
 	if not aparts then
@@ -231,13 +203,13 @@ local function GameLayout()
 	return console ~= nil and console.GameLayout ~= nil and console.GameLayout() == true
 end
 
--- The game's own pieces are left alone for a character that chose the game's look.
+-- Whether you chose the game's look in setup.
 local function GameLook()
 	local setup = Shy.Setup
 	return setup ~= nil and setup.Preset and setup.Preset() == "game"
 end
 
--- Where the game's layout has a game piece: at the game's own place (a preset can't be moved).
+-- Whether a game piece is where the game puts it. Always true on the game's presets, which can't be changed.
 local function GameHome(box)
 	local theirs = HUD.Theirs
 	if not (theirs and theirs.AtHome and theirs.Preset) then return true end
@@ -245,7 +217,7 @@ local function GameHome(box)
 end
 
 ---------------------------------------------------------------------------
--- What is kept
+-- Saved data
 ---------------------------------------------------------------------------
 
 local function Book()
@@ -261,7 +233,7 @@ local function LayoutKey()
 	return type(key) == "string" and key ~= "" and key or nil
 end
 
--- The record of the layout you're on: part -> the piece's id it was settled for.
+-- This layout's record: part -> the id of the piece it was done for. Also holds PLACE, "spot" and "asked".
 local function Set(make)
 	local key = LayoutKey()
 	if not key then return nil end
@@ -277,9 +249,7 @@ end
 
 local function Saved(box) return core.db.hud[box.id] end
 
--- Whether a piece's dock is the console's own, as a layout wrote it, not one you made: kept in the piece's entry, so
--- it goes and comes back with the dock (a layout tried and let go of puts the entries back). Any dock written again
--- by hand drops it (Hand.Write).
+-- Whether D.Console made a piece's dock, not you. Saved with the piece's position, so docking it by hand clears it.
 function D.Planned(box)
 	local saved = box and box.id and Saved(box)
 	return type(saved) == "table" and saved.planned == true
@@ -289,8 +259,9 @@ function D.MarkPlanned(box)
 	if type(saved) == "table" and saved.dockTo then saved.planned = true end
 end
 
--- Ours to move: as setup left it. `place`: the spot this plan gave it, which counts as its home. `game`: a game
--- piece the console docks, where the console's own layout placed it.
+-- Whether the plan may move a piece: you haven't placed, docked or locked it.
+-- place: a position this plan gave it earlier, which doesn't count as you placing it.
+-- game: allow a game piece that's away from the game's place, since a ShyDock layout puts it there.
 local function Free(box, place, game)
 	if box.leader or box.carried or box.still or box.window or box.dock then return false end
 	if HUD.IsHeld(box) then return false end
@@ -304,11 +275,10 @@ local function Free(box, place, game)
 end
 
 ---------------------------------------------------------------------------
--- The plan, worked out
+-- What needs docking
 ---------------------------------------------------------------------------
 
--- Whether an entry is asked for: every entry but a named one without `only`; with it, only[part] = true takes the
--- plan's usual entry for the part, and only[part] = a host's part takes the named entry to that host.
+-- only: D.Console's list, or nil for the whole plan.
 local function Wanted(entry, only)
 	if not only then return not entry.named end
 	local want = only[entry.part]
@@ -316,17 +286,15 @@ local function Wanted(entry, only)
 	return want == true
 end
 
--- Each dock due now: { entry, piece, host }. Settled parts (kept for the same piece) and pieces that aren't free are
--- told in `settle` (part -> id) so a write can keep them. `only`: the console's docks (part -> true, the host part
--- of a named entry, or a dock of the console's own: { host = part, side = side, level = edge }), pieces of ours alone,
--- whatever the record says; without it the console's layout has none.
+-- Adds { entry, piece, host } to `list` if the entry's dock has to be written. If the piece is docked there already or
+-- can't be moved, it goes in `settle` (part -> id) instead, to be recorded as done. With `only`, the record is ignored
+-- and game pieces are skipped unless the entry has `game`.
 local function Due(list, entry, set, settle, only)
 	local piece = not entry.made and (only or not entry.console) and D.Piece(entry.part)
 	if piece and only and piece.foreign and not entry.game then piece = nil end
 	local host = piece and D.Piece(entry.host)
 	if host and (only or set[entry.part] ~= piece.id) then
 		if HUD.HostOf(piece) == host or not Free(piece, nil, only ~= nil and entry.game) or HUD.Refused(piece, host) then
-			-- (Docked as the console asks already: its dock, marked the console's.)
 			if only and HUD.HostOf(piece) == host then D.MarkPlanned(piece) end
 			settle[entry.part] = piece.id
 		else
@@ -351,14 +319,15 @@ local function Docks(set, settle, only)
 		for _, part in ipairs(own) do
 			local want = only[part]
 			local side = want.side or "BOTTOM"
+			local usual = (side == "LEFT" or side == "RIGHT") and "flyout" or "attached"
 			Due(list, { part = part, host = want.host, side = side, level = want.level, console = true,
-				kind = (side == "LEFT" or side == "RIGHT") and "flyout" or "attached" }, set, settle, only)
+				kind = want.kind or usual, saves = want.kind ~= nil and want.kind ~= usual }, set, settle, only)
 		end
 	end
 	return list
 end
 
--- The parts docked under `part`, one under the next, as the plan has them: the pieces up for them.
+-- Adds the pieces the plan stacks under `part` to `into`.
 local function Under(part, into)
 	for _, entry in ipairs(D.PLAN) do
 		if entry.host == part and entry.side == "BOTTOM" and not entry.made and not entry.console then
@@ -377,8 +346,8 @@ local function Scaled(box)
 	return Known(s) and s > 0 and s or 1
 end
 
--- Where the lead part stands so the stack under it fits: across the screen's middle, the stack a seam off its foot.
--- Its spot in its own units (HUD.SetSpot), or nil where it stands there already or isn't ours to move.
+-- The main bar's position (for HUD.SetSpot): centered, just high enough for the stack under it. Returns nil if it's
+-- there already or can't be moved.
 local function Place(set, settle)
 	if Console() or GameLayout() then return nil end
 	local lead = D.Piece(LEAD)
@@ -423,10 +392,9 @@ function D.Due()
 	return #Docks(set, settle) + (Place(set, settle) and 1 or 0)
 end
 
--- A piece docked over or under another stands in its middle, or flush with the edge its entry names.
+-- Lines a docked piece up with its host's `level` edge. Without one, a piece above or below is centered.
 local function Middle(piece, host, side, level)
 	if side ~= "TOP" and side ~= "BOTTOM" then
-		-- (Beside it: flush with the edge its entry names.)
 		if level then HUD.StickAt(piece, 0, level) end
 		return
 	end
@@ -434,17 +402,19 @@ local function Middle(piece, host, side, level)
 		HUD.StickAt(piece, 0, level)
 		return
 	end
-	local _, _, hw = Rect(Face(host))
-	local _, _, w = Rect(Face(piece))
-	if not (hw and w) or math.abs(hw - w) < K.hair then return end
-	HUD.StickAt(piece, (hw - w) / 2, "LEFT")
+	-- "MIDDLE" instead of a distance, since the host's width can still change.
+	HUD.StickAt(piece, 0, "MIDDLE")
 end
 
--- Writes what is due on the layout you're on. keep: a copy of every entry it changes is kept to be put back.
--- only: the console's docks alone (part -> true), whatever the record says (D.Console).
--- fresh: every dock and place of the plan is due, whatever the record says, Edit Mode open or not (D.Reset).
+-- SHY_HUD_MOVED fires for each piece the plan docks, as it does when you drop one. This tells them apart.
+local laying = false
+function D.Laying() return laying end
+
+-- Docks and places what's due on this layout. Returns how many, or 0 when it can't run now.
+-- keep: save the old places for Undo.
+-- only: D.Console's list, or nil for the whole plan. Setup can be open, since it lays bars out itself.
+-- fresh: ignore the record, and run even in Edit Mode.
 function D.Apply(keep, only, fresh)
-	-- (The console lays its bars with setup open: only a fight and Edit Mode hold its own docks.)
 	local busy
 	if fresh then
 		busy = InCombatLockdown()
@@ -471,6 +441,7 @@ function D.Apply(keep, only, fresh)
 		for _, d in ipairs(docks) do Take(d.piece) end
 	end
 	local n = 0
+	laying = true
 	if spot then
 		HUD.SetSpot(spot.box, spot)
 		set.spot = { id = spot.id, x = spot.x, y = spot.y }
@@ -480,20 +451,26 @@ function D.Apply(keep, only, fresh)
 	for _, d in ipairs(docks) do
 		local ok = HUD.DockTo(d.piece, d.host, d.entry.side)
 		if ok then
-			-- (The console's own dock, marked so it is let go of when a layout has none such: D.Planned.)
-			if only then D.MarkPlanned(d.piece) end
+			-- So the next layout can undo it if it doesn't want this dock.
+			if only then
+				D.MarkPlanned(d.piece)
+				-- Housings.Kind looks the kind up in PLAN. A dock that isn't there gets the default for its side, so any
+				-- other kind has to be saved with the piece.
+				local saved = Saved(d.piece)
+				if saved then saved.kind = d.entry.saves and d.entry.kind or nil end
+			end
 			Middle(d.piece, d.host, d.entry.side, d.entry.level)
 			set[d.entry.part] = d.piece.id
 			n = n + 1
 		end
 	end
+	laying = false
 	for part, id in pairs(settle) do set[part] = id end
 	if keep and n > 0 then Book().undo = before end
 	return n
 end
 
--- The layout as it was before the update: each entry it changed put back, and its record. This update is asked for no
--- more, and no layout is pre-set after it.
+-- Puts back the pieces the update moved. The update isn't offered again, and no other layout gets it.
 function D.Undo()
 	local book = Book()
 	local undo = book.undo
@@ -517,10 +494,10 @@ function D.Undo()
 end
 
 ---------------------------------------------------------------------------
--- When
+-- When it runs
 ---------------------------------------------------------------------------
 
--- Pre-set as layouts come: a character set up from this release on, or one that took the update.
+-- Whether this character gets the plan: it was set up with this version, or took the update.
 local function Has()
 	local book = Book()
 	return (book.shape or 0) >= D.SHAPE and (book.skipped or 0) < D.SHAPE
@@ -533,14 +510,12 @@ end
 
 function D.Console(only)
 	if not (Console() and only and next(only)) then return 0 end
-	-- (What it asked is kept with the record, so Edit Mode's Reset asks the same.)
+	-- Saved so D.Reset can ask for the same docks.
 	local set = Set(true)
 	if set then set.asked = Shy.CopyTable(only) end
 	return D.Apply(false, only)
 end
 
--- The plan leaves these parts as they stand on the layout you're on: kept as settled, never docked or placed by it
--- later (the bars of ours taking the game's own layout's places). `place`: the lead part's spot too.
 function D.Leave(parts, place)
 	local set = Set(true)
 	if not set then return end
@@ -554,9 +529,8 @@ function D.Leave(parts, place)
 	end
 end
 
--- Edit Mode's Reset, once every piece's entry was dropped: the plan's docks and the lead's place written again on
--- the layout you're on, Edit Mode open or not. In the console, the docks the console wrote there (its record).
--- Elsewhere, the plan's, for a character that has them. Returns how many were written.
+-- Clear the pieces' saved positions first, or they count as moved by you. On a ShyDock layout this writes the docks
+-- that layout asked for last.
 function D.Reset()
 	if InCombatLockdown() or not LayoutKey() then return 0 end
 	if Console() then
@@ -574,8 +548,7 @@ function D.Reset()
 	return D.Apply(false, nil, true)
 end
 
--- The panel's Reset place on one piece: the docks the layout gives it written again, as D.Reset does for every piece.
--- True when one was written.
+-- D.Reset for one piece. Returns whether it was docked.
 function D.ResetPiece(box)
 	if not box or InCombatLockdown() or not LayoutKey() then return false end
 	local only
@@ -609,7 +582,7 @@ function D.Settle()
 	D.Apply(false)
 end
 
--- The update card's job: a character set up before is offered the docks of the layout it is on.
+-- How many pieces the login card should offer to dock. nil before setup is done.
 local function Waiting()
 	if not SetUp() then return nil end
 	local book = Book()
@@ -627,9 +600,8 @@ local function Update()
 	return true
 end
 
--- The card's words for n pieces.
 function D.Words(n)
-	if n == 1 then return "One piece can dock to its neighbour and move with it. Anything you moved stays put." end
+	if n == 1 then return "One piece can dock to its neighbor and move with it. Anything you moved stays put." end
 	return ("%d pieces can dock together and move as one. Anything you moved stays put."):format(n)
 end
 
@@ -656,7 +628,7 @@ if card and card.Add then
 	})
 end
 
--- A setup just saved has the newest plan: its layouts are pre-set as they come.
+-- Finishing setup counts as agreeing to the plan.
 Shy:On("SHY_SETUP_SAVED", function()
 	local book = Book()
 	book.shape, book.skipped = D.SHAPE, nil

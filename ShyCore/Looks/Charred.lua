@@ -1,6 +1,7 @@
--- The charred look: wood burnt the way shou sugi ban is, the char cracked into alligator checks and the fire still
--- alive deep in the cracks in your color. The char and the fire gather where fire takes hold (the plate's edge, its
--- corners, the seam under the head), plain burnt wood between; what is written stands on planed boards.
+-- The Charred look: burnt wood (shou sugi ban) with cracked char, and fire in your color deep in the cracks.
+--
+-- Char and fire gather at the plate's edge, its corners and the seam under the head. The rest is plain burnt wood, and
+-- text sits on planed boards. UI.LookKind says what each field of a look means.
 local UI, Theme = Shy.UI, Shy.Theme
 local max, min, floor = math.max, math.min, math.floor
 
@@ -9,79 +10,84 @@ local ART = {
 	wood = M .. "CharWood", ember = M .. "CharEmber", core = M .. "CharCore", planed = M .. "CharPlaned",
 	seam = M .. "CharSeam", groove = M .. "CharGroove", edge = M .. "CharEdge", well = M .. "CharWell", blot = M .. "CharBlot",
 }
--- The art's measures, in units: the char, its fire and the planed grain tile TILE across (the grain PLANED down);
--- the seam is SEAM_H tall; the edge and the wells are nine slices of SLICE.
+-- Units. TILE: how wide the char, fire and grain textures repeat (the grain is PLANED tall). SEAM_H: the seam's height.
+-- SLICE: the nine-slice margin of the edge and the wells.
 local TILE, PLANED, SEAM_H, SLICE = 256, 32, 8, 4
 
--- The look's measures:
---   char, tone       what the fill leans to (burnt wood, near black, a little warm), and how far
---   board, boardA    the planed board under what is written, and its opacity on screen (by the strength's root)
---   inset, shade     the fill set in under the edge; the shade under a piece on screen
---   wood, plain      the char's strength and the plain wood's grain (on screen by the strength's root)
---   head             how much darker the head plank is (the strip)
---   edge             how deep the char reaches in from the plate's edge, dying away (units)
---   headTop          how far down the head it reaches from its top (of the head's height)
---   seamUp           how far above the seam it rises from it (units)
---   corner           its blot round each corner (units, radius)
---   lip              what is left of it at a placed content's well (of its strength at the edge)
---   fire, core, hot  the embers' and their hot core's strength, and how far the core's tint goes toward white
---   seam, footSeam   the fire along the head's seam and along the foot band's; bareSeam along the line of a piece
---                    with no head (the bars: their fire is at their spots, the line only a burnt groove)
---   glow             the Glow setting the strengths above are drawn for
+-- Alphas are at full Background; boardA, wood and plain fade with it (UI.LookThrough).
+--   char, tone       the fill's color, and how far the panel color blends to it
+--   board, boardA    the board under text: color, and alpha on a piece on screen (a window's is 1)
+--   inset, shade     how far the fill sits inside the edge; the shadow under a piece on screen
+--   wood, plain      alpha of the char, and of the plain wood's grain
+--   head             how much darker the head is
+--   edge             how far char reaches in from the plate's edge, in units
+--   headTop          how far down the head char reaches, as a share of its height
+--   seamUp           how far char rises above the head's seam, in units
+--   corner           radius of the char at each corner, in units
+--   lip              char left where the rim meets a placed content, as a share of its strength at the edge
+--   fire, core, hot  strength of the embers and of their hot core; how far the core blends to white
+--   seam, footSeam   strength of the fire along the head's seam and the foot band's
+--   bareSeam         the same for a piece with no head, such as the action bars
+--   glow             the Glow setting these strengths were tuned at
 local CH = {
 	char = { 0.050, 0.043, 0.038 }, tone = 0.85, board = { 0.072, 0.058, 0.048 }, boardA = 0.70,
 	inset = 1, shade = 0.8, wood = 0.95, plain = 0.8, head = 0.30,
 	edge = 9, headTop = 0.75, seamUp = 7, corner = 28, lip = 0.7,
 	fire = 1.0, core = 0.9, hot = 0.55, seam = 1.0, footSeam = 0.55, bareSeam = 0.15, glow = 70,
 }
--- Where the fire has taken hold, by the Embers setting: round a placed content (the bars), a corner (`corner`, its
--- reach) and a short stretch of the foot (`foot`: half its length and its height), each `spot` strong, and with
--- `far` a stretch of the top on the far side; `base` along the rest of the rim. A headed piece: `headBase` along
--- its head's top, a spot at the head's far end (`headSpot`), and with `low` one at a bottom corner.
+-- Where fire shows, by the Embers setting. Sizes are in units, the rest are strengths.
+-- With no head (the action bars):
+--   corner     radius of the fire at one corner
+--   foot, far  { half width, half height } of the fire along the foot, and along the top
+--   spot       strength of those three
+--   base       strength along the rest of the rim
+-- With a head:
+--   headBase, headSpot  strength along the head's top, and at its right end
+--   low        radius of the fire at the bottom left corner
 local EMBERS = {
 	few = { corner = 28, foot = { 40, 10 }, spot = 1.2, base = 0, headBase = 0.25, headSpot = 0.6 },
 	many = { corner = 34, foot = { 56, 10 }, far = { 44, 10 }, spot = 1.3, base = 0.3, headBase = 0.4, headSpot = 0.8, low = 30 },
 }
-local IN = 3   -- the boards' inset from the plate's sides and foot (the zones' IN)
+local IN = 3   -- the boards' inset from the plate's sides and foot
 
-local function Glow()
-	return Theme.LookOption("charred", "glow") / CH.glow
+-- x: a housing or a frame, or nil for the theme's setting.
+local function Glow(x)
+	return UI.LookOption(x, "glow", "charred") / CH.glow
 end
 
--- r, g, b of the color a housing (or a header's owner) wears: a sample's own, else yours.
+-- x: a housing or a frame.
 local function Accent(x)
 	local c = UI.LookAccent(x)
 	if type(c) == "function" then return c() end
 	return c[1], c[2], c[3]
 end
 
--- r, g, b of the fire's core: that color toward white.
 local function Hot(r, g, b)
 	return UI.LookBlend(r, g, b, 1, 1, 1, CH.hot)
 end
 
--- A texture tiling `file` over a rect in units in from the plate's top left ({ x0, y0, x1, y1 }), its texcoords
--- counted from the housing's own place on the sheet (u, v: the seed's, in tiles).
+-- Positions a texture. x0, y0, x1 and y1 are units right and down from the plate's top left.
 local function Place(h, t, x0, y0, x1, y1)
 	local to, inset = h.to, h.inset
 	t:ClearAllPoints()
 	t:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1] + x0, -inset[2] - y0)
 	t:SetPoint("BOTTOMRIGHT", to, "TOPLEFT", inset[1] + x1, -inset[2] - y1)
 end
+-- Place, tiled: u and v are where the tile starts (UI.LookSeed), `across` and `down` its size in units.
 local function Lay(h, t, x0, y0, x1, y1, u, v, across, down)
 	Place(h, t, x0, y0, x1, y1)
 	t:SetTexCoord(u + x0 / across, u + x1 / across, v + y0 / down, v + y1 / down)
 	t:Show()
 end
 
--- Rect a cut to rect b, or nil when nothing of it is left.
+-- Returns where rects a and b overlap, or nil.
 local function Cut(a, b)
 	local x0, y0, x1, y1 = max(a[1], b[1]), max(a[2], b[2]), min(a[3], b[3]), min(a[4], b[4])
 	if x1 - x0 < 0.5 or y1 - y0 < 0.5 then return nil end
 	return x0, y0, x1, y1
 end
 
--- A pool's texture, its art set when it is made: `file` tiling, `add` added, masked by `mask`.
+-- Returns a pool's texture i. `file`, `add` (additive) and `mask` only count the first time.
 local function Piece(pool, i, file, add, mask)
 	local t = pool:Get(i)
 	if not t.shyChar then
@@ -93,7 +99,7 @@ local function Piece(pool, i, file, add, mask)
 	return t
 end
 
--- A ramp of alpha over a texture: a0 at its top (or left) to a1 at its foot (or right).
+-- Fades a texture from alpha a0 at the top (left with `across`) to a1 at the bottom (right).
 local function Ramp(t, r, g, b, a0, a1, across)
 	if across then
 		Shy.Gradient(t, "HORIZONTAL", r, g, b, a0, r, g, b, a1)
@@ -102,8 +108,9 @@ local function Ramp(t, r, g, b, a0, a1, across)
 	end
 end
 
-local worn = setmetatable({}, { __mode = "k" })   -- housing -> true while it wears the look
+local worn = setmetatable({}, { __mode = "k" })   -- housing -> true while it has this look
 
+-- g: the housing's size, head, foot and content well (UI.LookKind's fit). The edge itself is laid by the core.
 local function Fit(h, g)
 	worn[h] = true
 	local line = h.line and h.line.shyKinds and h.line.shyKinds.charred
@@ -111,14 +118,14 @@ local function Fit(h, g)
 	local w, tall, head, foot = g.w, g.tall, g.head or 0, g.foot or 0
 	local n = CH.inset
 	local X0, Y0, X1, Y1 = n, n, w - n, tall - n
-	local k = UI.LookThrough("charred")   -- (the wood fades with the Background, on a window too)
+	local k = UI.LookThrough("charred")
 	local u, v = UI.LookSeed(h, "char")
-	-- The boards: the content's well (the core's), and under a foot band the foot's own.
+	-- The boards: under the content, and under a foot band. The second has the same rect as the core's foot well.
 	local wells = {}
 	if g.well then wells[1] = { g.well[1], g.well[2], w - g.well[3], tall - g.well[4] } end
 	local floored = foot > 0 and w > 2 * (IN + SLICE) and foot - 1 - IN > 2 * SLICE
 	if floored and g.well then wells[2] = { IN, tall - foot + 1, w - IN, tall - IN } end
-	-- The bands round them: plain burnt wood.
+	-- Plain burnt wood around the boards: top, bottom, left, right, and between the two boards.
 	local bands = {}
 	if wells[1] then
 		local first, last = wells[1], wells[#wells]
@@ -141,8 +148,8 @@ local function Fit(h, g)
 		end
 	end
 	plain:Done(used)
-	-- The char, where the fire took hold: in from the edge (round a placed content, across the whole rim to its
-	-- lip), down from the head's top, up from the seam, and a blot at each corner.
+	-- Char: in from the edge, down from the head's top, up from the seam and at each corner. Around a placed content it
+	-- covers the whole rim.
 	local char = UI.LookPool(h, "charBand", "BACKGROUND", -4)
 	local a = CH.wood * k
 	used = 0
@@ -190,13 +197,12 @@ local function Fit(h, g)
 		end
 		pool:Done(laid)
 	end
-	-- The fire: in the char's cracks and the joints, added, your color; faint along the edge, strong where it has
-	-- taken hold, never behind what is written.
-	local embers = EMBERS[Theme.LookOption("charred", "embers")]
+	-- Fire: only in the bands, never on the boards. nil with Embers off.
+	local embers = EMBERS[UI.LookOption(h, "embers", "charred")]
 	local base = UI.LookPool(h, "charFire", "BORDER", -1)
 	local baseCore = UI.LookPool(h, "charFireCore", "BORDER", 0)
 	local fu, fv = UI.LookSeed(h, "fire")
-	local glow = Glow()
+	local glow = Glow(h)
 	local r, gr, bl = Accent(h)
 	local hr, hg, hb = Hot(r, gr, bl)
 	used = 0
@@ -210,7 +216,7 @@ local function Fit(h, g)
 		Lay(h, t, x0, y0, x1, y1, fu, fv, TILE, TILE)
 		Ramp(t, hr, hg, hb, CH.core * glow * s0, CH.core * glow * s1, across)
 	end
-	-- A spot: the fire through a soft round mask over `square` ({ x0, y0, x1, y1 }), in the bands it crosses.
+	-- Fire of strength s through a soft round mask over `square`, cut to the bands (or to `within`).
 	local spots = 0
 	local function Spot(square, s, within)
 		spots = spots + 1
@@ -238,13 +244,16 @@ local function Fit(h, g)
 		local su, sv = UI.LookSeed(h, "hot")
 		local corners = { { X0, Y1 }, { X1, Y1 }, { X0, Y0 }, { X1, Y0 } }
 		if head > 0 then
-			-- Along the head's top, and at its far end, away from the title.
+			-- Along the head's top, and at its right end, away from the title. The spots are not on tooltips and menus: a
+			-- few glowing cracks in one corner look like a mistake on a small list.
 			if embers.headBase > 0 then Base(X0, Y0, X1, Y0 + 4, embers.headBase, 0) end
-			local q = embers.corner * 0.7
-			Spot({ X1 - q, Y0 - q, X1 + q, Y0 + q }, embers.headSpot, { { X0, Y0, X1, head - 3 } })
-			if embers.low then
-				local q2 = embers.low
-				Spot({ X0 - q2, Y1 - q2, X0 + q2, Y1 + q2 }, embers.headSpot)
+			if not h.tip then
+				local q = embers.corner * 0.7
+				Spot({ X1 - q, Y0 - q, X1 + q, Y0 + q }, embers.headSpot, { { X0, Y0, X1, head - 3 } })
+				if embers.low then
+					local q2 = embers.low
+					Spot({ X0 - q2, Y1 - q2, X0 + q2, Y1 + q2 }, embers.headSpot)
+				end
 			end
 		else
 			if placed and embers.base > 0 then
@@ -254,18 +263,20 @@ local function Fit(h, g)
 				Base(X0, wl[2], wl[1], wl[4], embers.base, 0, true)
 				Base(wl[3], wl[2], X1, wl[4], 0, embers.base, true)
 			end
-			-- A corner (the piece's own pick) and a short stretch of the foot away from it.
-			local at = corners[floor(su * 4) % 4 + 1]
-			local q = embers.corner
-			Spot({ at[1] - q, at[2] - q, at[1] + q, at[2] + q }, embers.spot)
-			local f = 0.3 + 0.25 * sv
-			local fx = at[1] == X0 and X1 - (X1 - X0) * f or X0 + (X1 - X0) * f
-			local hw, hh = embers.foot[1], embers.foot[2]
-			Spot({ fx - hw, Y1 - hh, fx + hw, Y1 + hh }, embers.spot)
-			if embers.far then
-				local tx = at[1] == X0 and X1 - (X1 - X0) * (1 - f) or X0 + (X1 - X0) * (1 - f)
-				hw, hh = embers.far[1], embers.far[2]
-				Spot({ tx - hw, Y0 - hh, tx + hw, Y0 + hh }, embers.spot * 0.8)
+			-- One corner, picked by the seed, and part of the foot away from it. Not on tooltips and menus, as above.
+			if not h.tip then
+				local at = corners[floor(su * 4) % 4 + 1]
+				local q = embers.corner
+				Spot({ at[1] - q, at[2] - q, at[1] + q, at[2] + q }, embers.spot)
+				local f = 0.3 + 0.25 * sv
+				local fx = at[1] == X0 and X1 - (X1 - X0) * f or X0 + (X1 - X0) * f
+				local hw, hh = embers.foot[1], embers.foot[2]
+				Spot({ fx - hw, Y1 - hh, fx + hw, Y1 + hh }, embers.spot)
+				if embers.far then
+					local tx = at[1] == X0 and X1 - (X1 - X0) * (1 - f) or X0 + (X1 - X0) * (1 - f)
+					hw, hh = embers.far[1], embers.far[2]
+					Spot({ tx - hw, Y0 - hh, tx + hw, Y0 + hh }, embers.spot * 0.8)
+				end
 			end
 		end
 	end
@@ -275,7 +286,7 @@ local function Fit(h, g)
 		UI.LookPool(h, "charSpot" .. i, "BORDER", -1):Done(0)
 		UI.LookPool(h, "charSpotCore" .. i, "BORDER", 0):Done(0)
 	end
-	-- The foot band's seam: burnt in along its top, the fire along it, dimmer than the head's.
+	-- The seam along the foot band's top.
 	local seam = UI.LookPool(h, "charFootSeam", "ARTWORK", -1)
 	if foot > 0 and g.well then
 		local y = tall - foot
@@ -289,7 +300,7 @@ local function Fit(h, g)
 	else
 		seam:Done(0)
 	end
-	-- The boards' grain, over their fill.
+	-- The boards' grain.
 	local boards = UI.LookPool(h, "charBoard", "BACKGROUND", -1)
 	used = 0
 	for _, wl in ipairs(wells) do
@@ -301,8 +312,7 @@ local function Fit(h, g)
 	boards:Done(used)
 end
 
--- A header's line: a seam burnt in, a groove of char with the fire along it, tiling across from the piece's own
--- place on the sheet.
+-- A header's line as a burnt groove with fire along it. strip: the header's strip, nil on a piece with no head.
 local function Seam(owner, line, strip)
 	local groove = owner:CreateTexture(nil, "ARTWORK", nil, -1)
 	local fire = owner:CreateTexture(nil, "ARTWORK", nil, -1)
@@ -312,7 +322,7 @@ local function Seam(owner, line, strip)
 	local strength = strip and CH.seam or CH.bareSeam
 	Theme.Tint(fire, function()
 		local r, g, b = Accent(owner)
-		return r, g, b, min(1, strength * Glow())
+		return r, g, b, min(1, strength * Glow(owner))
 	end)
 	local u = UI.LookSeed({ owner = owner }, "seam")
 	for _, t in ipairs({ groove, fire }) do
@@ -324,8 +334,8 @@ local function Seam(owner, line, strip)
 		if not wide or issecretvalue(wide) or wide <= 0 then return end
 		for _, t in ipairs({ groove, fire }) do t:SetTexCoord(u, u + wide / TILE, 0, 1) end
 	end
-	groove.charTile = Tile   -- laid again with the housing (its art may have been given back since)
-	-- (A game frame that is protected can't take a hook in a fight: its seam keeps the width it was laid at.)
+	groove.charTile = Tile   -- Fit runs it: setting the art again may have reset the coords
+	-- A protected frame can't be hooked in combat, so its seam keeps this width.
 	if owner.HookScript and owner:HasScript("OnSizeChanged") and not (InCombatLockdown() and owner:IsProtected())
 		and not (Shy.IsScriptless and Shy.IsScriptless(owner)) then
 		owner:HookScript("OnSizeChanged", Tile)
@@ -347,14 +357,12 @@ do
 	end)
 end
 
--- A button: a burnt plank in the burnt edge, its face planed down to the wood under the char (lighter than the boards
--- round it, lit from above and darker toward its foot, the grain over it), a faint ember along its foot at rest;
--- under the mouse or held, the ember lit (the fire and its core, dying away upward), in your color.
--- The primary is the plank scorched in your color, its ember lit at rest; the hover is the ember (no wash), with a
--- little light along the top.
-local KEY_IN, KEY_EMBER, KEY_SMOULDER, KEY_REST = 1.5, 5, 0.6, 0.25   -- the face's inset; how far up the ember reaches; the primary's at rest; the rest's
--- The planed wood (a color kin to your accent, as the presets wear it) and how much of it shows over the face: at
--- rest, on the primary (its scorch shows through), held; its light at the top and the foot.
+-- Buttons: a plank planed lighter than the boards, so it reads as a button, with an ember along its foot that lights
+-- under the mouse or when pressed. The primary button is dyed in your color and its ember is lit at rest.
+-- KEY_IN: the face's inset. KEY_EMBER: the ember's height. The other two: the ember's strength at rest, on the primary
+-- button and on any other.
+local KEY_IN, KEY_EMBER, KEY_SMOULDER, KEY_REST = 1.5, 5, 0.6, 0.25
+-- rest, primary: the plank's alpha. held: multiplies it while pressed. top, foot: brightness at each end.
 local PLANK = { color = { 0.30, 0.25, 0.21 }, rest = 0.6, primary = 0.15, held = 0.6, top = 1.15, foot = 0.65 }
 local plankColor = Theme.Kin(PLANK.color, { "hellfire", "felwood", "cinder" })
 local function KeyLay(f)
@@ -404,7 +412,7 @@ local function KeyMark(f, lit, down, primary)
 		Shy.Gradient(s.plank, "VERTICAL", r * foot, g * foot, b * foot, a, min(1, r * top), min(1, g * top), min(1, b * top), a)
 	end
 	s.grain:SetVertexColor(1, 1, 1, primary and 0.3 or CH.plain)
-	-- The primary smoulders at rest, softer than under the mouse; any other plated one barely.
+	-- nil: no ember (a button that shows no plate at rest).
 	local burning = (lit or down) and 1 or primary and KEY_SMOULDER or f.shyPlate ~= false and KEY_REST or nil
 	s.ember:SetShown(burning ~= nil)
 	s.core:SetShown(burning ~= nil)
@@ -424,7 +432,6 @@ UI.KEY_MAKES.charred = { edge = { ART.edge, SLICE }, rim = "dark", hot = true, p
 UI.LookKind("charred", {
 	name = "Charred",
 	docks = "ornate",
-	-- A crack in the char, the fire alive deep in it.
 	divider = { lines = { { -1, "dark", 0.75 }, { 0, "accent", 0.55 }, { 1, "dark", 0.75 } }, fade = 0.45 },
 	strength = 82,
 	words = "Burnt wood with fire still glowing in your color in the cracks.",
@@ -448,29 +455,26 @@ UI.LookKind("charred", {
 	strip = function(_, _, _, a) return 0, 0, 0, a * CH.head, false end,
 	toneFill = function(r, g, b) return UI.LookBlend(r, g, b, CH.char[1], CH.char[2], CH.char[3], CH.tone * 0.6) end,
 	shade = CH.shade,
-	surface = { file = ART.planed, alpha = CH.plain },   -- a plaque or a card: planed boards, as its buttons
+	surface = { file = ART.planed, alpha = CH.plain },
 	inset = CH.inset,
 	border = 5,
-	-- Its ring round a circle (UI.LookRingFiles): the burnt wood bent round, its cracks burning in your color.
 	ring = function() return UI.LookRingFiles(Shy.MEDIA .. "RingCharred", { key = true, light = true, glow = 0.45, fine = true }) end,
-	crisp = true,   -- (its burnt edge is a nine slice: UI.LookKind)
+	crisp = true,
 	rims = false,
-	-- The wood, its char and its fire lie across the whole face (round a content's boards, and the boards under it);
-	-- only the burnt edge is the edge's.
+	rimPools = { "charPlain", "charBand" },
 	face = { "charPlain", "charBand", "charCorner1", "charCorner2", "charCorner3", "charCorner4", "charFire", "charFireCore",
 		"charSpot1", "charSpot2", "charSpot3", "charSpotCore1", "charSpotCore2", "charSpotCore3", "charFootSeam", "charBoard" },
-	-- A chat bubble's tail (UI.LookTail): the burnt edge running on round it.
 	tail = function() return "Charred", { { layer = "Edge", color = { 1, 1, 1 } } } end,
 	edge = { "charEdge" },
-	bar = "ember",   -- char, still burning in its cracks
+	bar = "ember",
 	slot = "sunken",
-	ground = "char",   -- char under the icons, fire still in its cracks
+	ground = "char",
 	build = function(h, kit)
 		local edge = kit.Reg("charEdge", kit.owner:CreateTexture(nil, "BORDER"))
 		UI.LookWear(edge, ART.edge, nil, nil, SLICE)
 		kit.Out(edge, 0)
-		-- The masks: a blot at each corner (the char) and at each spot the fire has taken hold of. What they cut lies
-		-- over the face, so they go with it under a content the housing stands over (h.faceMasks, UI.LookFace).
+		-- Masks for the char at the corners and for the fire's spots. They're in h.faceMasks because they must share a
+		-- parent with what they cut (UI.LookFace moves the face under a housing's content).
 		h.charCorners, h.charSpots = {}, {}
 		h.faceMasks = h.faceMasks or {}
 		for i = 1, 4 do

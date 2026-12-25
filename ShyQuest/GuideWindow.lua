@@ -1,69 +1,73 @@
--- The guide's steps on the card, after its route: every step of the current guide still ahead of you, one short row
--- each, in the body that scrolls (Card.lua lays the card out and asks for heights). With the whole guide open
--- (ns.char.guideFull) the steps behind you are listed too, with a progress strip over them.
+-- The list of the guide's steps in the quest window (Card.lua's "card"). It goes in the card's scrolling body, below
+-- the route's stops, and Card.lua's Lay places it. Normally it has the steps still ahead of you. With the whole guide open
+-- (ns.char.guideFull), it also has the ones behind you, and a progress bar on top.
 --
--- Hundreds of steps, few rows: only the rows in sight exist. Each is a frame of a small pool, filled as it comes into
--- sight and placed again as the body scrolls (GL.Place). Every row is ROW tall, so where a step stands is its place
--- in the list times ROW, and nothing is measured.
+-- A guide can have hundreds of steps, so only the visible rows exist, and scrolling reuses them (GL.Place). Every row
+-- is K.ROW tall, so a step's position is just its place in the list times K.ROW.
 --
--- Which steps are listed depends on how each stands. That is worked out a slice a frame (Sweep), not all at once:
--- the list is laid from what was known and laid again only if the sweep changes it.
+-- Working out the state of every step (done, skipped, to do...) is slow, so Sweep does a few each frame. Until it's
+-- through, the list uses the last known states.
 --
--- The filter box finds steps by every word they hold: who, the quests, the guide's lines, what each quest asks and
--- its story. The words stand in a Shy.Search.Text made a slice a frame once a guide is shown.
+-- The search also finds steps by NPC, quest, the guide's text and the quest's text. That index is also built a bit
+-- each frame (MakeWords).
 
 local ADDON, ns = ...
 local G, D = ns.Guide, ns.Data
 local UI = Shy.UI
 local C = UI.colors
 
--- WIDTH, PAD, GUTTER, RAIL, MARK: as Card.lua has them. ROW: a row, its name over one line. NODE: its mark's middle
--- under its top. HEAD: its line's top. STRIP, PERCENT: the progress strip and its share. SLICE: ms a frame spent
--- sweeping or indexing. FADE: the body coming back after a jump to its top. HEADING, LIP: a heading's row and its
--- words' drop into it, as the card's. GO, GO_TALL: the button on a row of what is set aside.
+-- PAD, GUTTER, RAIL, MARK, HEADING and LIP must match Card.lua's (HEADING_ROW, HEADING_LIP).
+--   ROW, PAST      the height of a step's row, and of the "Earlier steps" row
+--   NODE, HEAD     from a row's top to the middle of its mark, and to its second line
+--   STRIP, PERCENT the progress bar's row height, and the width of its percentage
+--   SLICE          the most milliseconds a frame for Sweep or MakeWords
+--   FADE           how long the fade of GL.Fade takes, in seconds
+--   CUT            the most letters shown of a quest text the search found
+--   GO, GO_TALL    the size of the "Do it now" button
 local K = {
-	WIDTH = 270, PAD = 10, GUTTER = 46, RAIL = 23, MARK = 22,
+	PAD = 10, GUTTER = 46, RAIL = 23, MARK = 22,
 	ROW = 30, PAST = 32, NODE = 12, HEAD = 16, STRIP = 14, PERCENT = 28, SLICE = 1.5, FADE = UI.MOTION.slow, CUT = 44,
 	HEADING = 14, LIP = 3, GO = 76, GO_TALL = 22,
 }
-K.BAR = K.WIDTH - K.PAD * 2 - K.PERCENT - 4
 local FILL = Shy.MEDIA .. "Bar"
 
--- The words of a step, by field and weight; and the words typed before a colon for each.
+-- What the search looks through in a step, with how much each counts. NAMES: what you can type before a colon to search
+-- only one of them, such as "npc:marshal".
 local FIELDS = { { "who", 10 }, { "quest", 8 }, { "step", 6 }, { "asks", 3 }, { "story", 2 } }
 local NAMES = { who = "who", npc = "who", from = "who", quest = "quest", name = "quest", step = "step",
 	asks = "asks", goal = "asks", story = "story", text = "story" }
-local SAID = { asks = "quest goal", story = "quest text" }   -- what a find there is called at the row's right
+local SAID = { asks = "quest goal", story = "quest text" }   -- shown at the row's right for a match there
 local QuestWords
-local GLASS = "|TInterface\\Common\\UI-Searchbox-Icon:12:12:0:-1|t "
+local GLASS = "|T" .. Shy.MEDIA .. "GlyphLens:12:12:0:-1|t "
 
 local GL = {}
 ns.GuideList = GL
 
 local card, list, progress, pastHead
-local pool = {}            -- rows by slot
-local items = {}           -- the steps listed, by their index in the guide
-local count = 0
-local listTop = 0          -- where the list stands in the body
-local query                -- the filter as parsed, or nil
-local wanted               -- a step to bring into sight once laid (0: back to the body's top)
-local pastOpen = false     -- whether earlier (done / skipped) steps are unfolded in whole-guide mode
+local pool = {}            -- the reused rows
+local items = {}           -- the listed steps, as their index in the guide
+local count = 0            -- how many are listed
+local listTop = 0          -- from the body's top to the list
+local query                -- the parsed search text, or nil
+local wanted               -- the step to scroll to at the next layout. 0: the top
+local pastOpen = false     -- whether "Earlier steps" is open
 local pastDone, pastSkipped, pastTotal, showPast = 0, 0, 0, false
-local states = { guide = nil, of = {}, key = nil, at = 1 }   -- how each step stands, swept
-local views = { stamp = -1, guide = nil, of = {} }           -- each step as shown, while the guide stands as it did
-local words = { guide = nil, index = nil, at = 1, made = false, ranges = {}, cut = {} }   -- the guide's words
+local states = { guide = nil, of = {}, key = nil, at = 1 }   -- of: each step's state. at: where Sweep is
+local views = { stamp = -1, guide = nil, of = {} }           -- a cache for View
+local words = { guide = nil, index = nil, at = 1, made = false, ranges = {}, cut = {} }   -- the search index
 
 local function Clicked(mouse)
 	return mouse == "LeftButton" and not (card.wasDragged and card.wasDragged())
 end
 
--- The step the guide is on itself (nil: it is done).
+-- The guide's current step ("live"), not one you picked. nil when the guide is done.
 local function LiveIndex()
 	local place = ns.Route.GuidePlace and ns.Route.GuidePlace()
 	if place then return place end
 	return G.waiting and G.waiting.step.index or nil
 end
 
+-- Whether a step is active now. The second value: it's a side step, done along the way.
 local function IsLive(index)
 	for _, entry in ipairs(G.active) do
 		if entry.step.index == index then return true, entry.side end
@@ -71,8 +75,8 @@ local function IsLive(index)
 	return false
 end
 
--- A step as shown, kept while the guide stands as it did (G.stamp). nil, state for one that isn't shown now.
--- (What they read is noted, views.read: a refresh that reads the guide the same moves the stamp if it reads otherwise.)
+-- Returns a step's view and state, cached until G.stamp changes. The view is nil for a step that doesn't apply now.
+-- G.Noting records what the view was made from, so G.stamp also changes when any of that does.
 local function View(index)
 	if views.stamp ~= G.stamp or views.guide ~= G.current or views.tint ~= G.tint or not views.read then
 		views.stamp, views.guide, views.tint = G.stamp, G.current, G.tint
@@ -89,9 +93,9 @@ local function View(index)
 	return kept.view, kept.state
 end
 
--- How steps stand
+-- The states of the steps
 
--- What a step's state hangs on: the log, what is offered, your place, your level. Changed, the sweep starts again.
+-- When this text changes, the states may have too: it has the quest log, your place in the guide and your level.
 local function StateKey()
 	local L = ns.Log
 	return ("%s:%s:%s:%s"):format(L.stamp, L.version, tostring(LiveIndex()), L.Level() or 0)
@@ -105,7 +109,7 @@ local function SweepSoon()
 	C_Timer.After(0, Sweep)
 end
 
--- A slice of steps judged a frame, from the start of the guide. Done, the card is laid again if the list would change.
+-- Updates the states, for K.SLICE ms a frame. At the end it fills the card again if any of them changed.
 Sweep = Shy.Clocked("ShyQuest guide list: steps judged", function()
 	sweeping = false
 	local guide = G.current
@@ -135,7 +139,7 @@ Sweep = Shy.Clocked("ShyQuest guide list: steps judged", function()
 	end
 end)
 
--- Starts the sweep again when what states hang on has changed; what was known stands until it is through.
+-- Starts Sweep again if anything the states depend on changed.
 local function Judge()
 	local guide = G.current
 	if states.guide ~= guide then
@@ -149,11 +153,10 @@ local function Judge()
 	end
 end
 
--- The words
+-- The search
 
 local function Plain(text) return text and UI.PlainText(text) or nil end
 
--- The words of one step, added to the index.
 local function AddWords(index)
 	local view = G.Read(index)
 	if not view then return end
@@ -176,7 +179,7 @@ end
 
 local Index
 local indexing = false
--- A slice of the guide's steps put into the index a frame. now: all that is left at once (a search waits on it).
+-- Adds the guide's steps to the index, for K.SLICE ms a frame. now: do the rest at once, because a search needs it.
 local function MakeWords(now)
 	local guide = G.current
 	if words.guide ~= guide then
@@ -202,8 +205,8 @@ Index = function()
 end
 MakeWords = Shy.Clocked("ShyQuest guide list: words", MakeWords)
 
--- The steps found for what was typed, in the guide's order: index -> true.
-local found = {}
+local found = {}   -- the steps the search found: index -> true
+-- Runs the search. Returns the parsed query, or nil without an index.
 local function Find(typed)
 	wipe(found)
 	MakeWords(true)
@@ -214,9 +217,8 @@ local function Find(typed)
 	return q
 end
 
--- What a find says on its row: the step's name lit, and a line with the words found lit (cut round them where the
--- find was in the quest's own words, with where it was found at the right).
 local LIT = "|cff%02x%02x%02x"
+-- Returns text with the search's matches colored. field: one of FIELDS.
 local function Lit(text, field)
 	if not (query and text) then return text end
 	local out = words.index:Ranges(text, words.ranges, field)
@@ -225,6 +227,8 @@ local function Lit(text, field)
 	return Shy.Search.Mark(text, out, LIT:format(hot[1] * 255, hot[2] * 255, hot[3] * 255), "|r")
 end
 
+-- For a step found by its quest's text, which the row doesn't show: a snippet around the match, and where it was found.
+-- nil for other matches.
 local function Found(index)
 	local field = words.index:Field(index)
 	if field ~= "asks" and field ~= "story" then return nil end
@@ -245,7 +249,7 @@ end
 
 -- Rows
 
--- A step's stop, as the card's rows have it: its own on the route if it has one, else one for it.
+-- Returns the route's stop for a step, or makes one. nil when the step isn't still to do.
 local function StopFor(index, view, state)
 	for _, each in ipairs(ns.Route.stops) do
 		if each.kind == "guide" and each.view.step.index == index and (each.view.guide or G.current) == G.current then return each end
@@ -261,21 +265,16 @@ local function RowMenu(root, row)
 	if not view then return end
 	local live = LiveIndex()
 	local ahead = live ~= nil and index > live
-	-- The header, as the card's rows have it: the guide's glyph in your color, the step and its zone. No distance: the
-	-- row shows it.
 	local title = root:CreateTitle("Step " .. view.number)
 	title:SetIcon(UI.MenuGlyph("guide", Shy.Theme.Accent))
 	local zone = view.map and ns.World.MapName(view.map) or nil
 	if zone then title:SetSub(zone) end
-	-- Each entry with its glyph on the rail (UI.MenuGlyph), as the card's rows have them.
 	local function Row(text, glyph, click)
 		local entry = root:CreateButton(text, click)
 		entry:SetIcon(UI.MenuGlyph(glyph))
 		return entry
 	end
-	-- A step still to do can be taken, with the same row as in the quest window (Card.lua, ns.TakeHint): it is done
-	-- after the steps you took already, and "Back to guide" restores the guide's order. Taking it is the menu's main
-	-- action. With nothing to take, marking the step done is. The words are ns.SAY's.
+	-- Keep this in line with a guide step's menu in Card.lua (StopMenu).
 	local SAY = ns.SAY
 	local stop = StopFor(index, view, state)
 	local take = stop and ns.TakeHint(stop)
@@ -286,7 +285,7 @@ local function RowMenu(root, row)
 	end
 	if stop and stop.taken and ns.TakenMenu then ns.TakenMenu(root, stop) end
 	if state == "skipped" and view.skipped ~= index then
-		-- Skipped along with the step that dropped its quest: undo that one.
+		-- It was skipped because an earlier step that you skipped gives its quest. Undo that one.
 		Row(("Go back to step %d to undo the skip"):format(G.Number(view.skipped)), "back", function() G.BackTo(view.skipped) end)
 	elseif state == "skipped" then
 		Row(ahead and "Don't skip it after all" or "Go back to this step", "back", function() G.BackTo(index) end)
@@ -302,7 +301,6 @@ local function RowMenu(root, row)
 		elseif index ~= live and G.Returnable(index) then
 			Row("Go back to this step", "back", function() G.BackTo(index) end)
 		end
-		-- (Done before skip, as in the quest window's menu for a step.)
 		local done = Row(SAY.done, "done", function() G.MarkDone(index, true) end)
 		if not taking then done:SetPrimary() end
 		Row(SAY.skip, "skip", function() G.Skip(index) end)
@@ -313,12 +311,11 @@ local function RowMenu(root, row)
 	root:CreateDivider()
 end
 
--- A row's hover: its quests' own words, which the row has no room for (what each asks, then what its giver says).
--- The row itself is never said again. A step with no quest has none.
 local HOVER = { width = 300 }
+-- Shows a row's tooltip: the goal and the text of each of its quests. A step without quests has no tooltip.
 function QuestWords(row, view)
 	local found, seen = {}, {}
-	-- Its quests: those still open, and those its lines name (one done, or dropped by a skip, is still its quest).
+	-- view.actions only has the open quests. The lines also name the done and skipped ones.
 	local quests = {}
 	for _, action in ipairs(view.actions or {}) do quests[#quests + 1] = { id = action.id, title = action.title } end
 	for _, line in ipairs(view.lines or {}) do
@@ -336,14 +333,14 @@ function QuestWords(row, view)
 			local log = ns.Log.Has(id) and ns.Log.Text(id)
 			local story = log and log.story or D.Story(id)
 			if story then
-				-- (Paragraphs a blank line apart, however the game spaced them.)
+				-- Put exactly one blank line between paragraphs.
 				story = story:gsub("^%s+", ""):gsub("%s+$", ""):gsub("\n%s*\n[%s\n]*", "\n\n")
 			end
 			if asks or story then found[#found + 1] = { name = action.title, asks = asks, story = story } end
 		end
 	end
 	if not found[1] then return end
-	-- One quest: its name heads the hover. Several: each under its own name.
+	-- With one quest, its name is the tooltip's title. With several, each gets a section with its name.
 	local sections = {}
 	for _, one in ipairs(found) do
 		local several = #found > 1
@@ -360,7 +357,7 @@ local function NewRow(slot)
 	local row = CreateFrame("Frame", nil, list)
 	row:SetHeight(K.ROW)
 	row.light = UI.RowLight(row)
-	-- A step you took: the gold wash the card's rows wear for it (Card.lua, Node.Mine).
+	-- The background color for the live step or one you picked, like Node.Mine in Card.lua.
 	row.mine = row:CreateTexture(nil, "BACKGROUND", nil, -1)
 	row.mine:SetAllPoints()
 	row.mine:SetColorTexture(1, 1, 1, 1)
@@ -395,19 +392,19 @@ local function NewRow(slot)
 		self.light:Set(false, false)
 		Shy.Hover.Hide(self)
 	end)
-	-- A left click opens the step's menu. A right click opens the same menu with the Settings tool (card.manage).
+	-- Both buttons open the step's menu. With a right-click (card.manage) it also has Settings.
 	row:SetScript("OnMouseUp", function(self, mouse)
 		if Clicked(mouse) then UI.ContextMenu(self, function(root) RowMenu(root, self) end, { row = self }) end
 	end)
 	card.manage(row, function(root) RowMenu(root, row) end, row)
-	-- (On the gamepad, A is the left click: the step's menu.)
+	-- On a gamepad, A does the left-click.
 	UI.PadMouse(row, "Menu")
 	pool[slot] = row
 	return row
 end
 
-local GOLD = { from = 0.20, to = 0.03 }
--- Writes step `index` into a row. (A row that shows the same step as it stands is left as it is.)
+local GOLD = { from = 0.20, to = 0.03 }   -- the opacity of a picked step's background, left and right
+-- Shows step `index` in a row. Does nothing if the row already shows it.
 local function Fill(row, index, width)
 	local view, state = View(index)
 	local taken = ns.Route.TakenAt(index) ~= nil
@@ -417,7 +414,7 @@ local function Fill(row, index, width)
 	row.said = said
 	row.index, row.state, row.view = index, state, view
 	local live, side = IsLive(index)
-	-- Its name, and the first thing still to do there (any line, for a step behind you).
+	-- The step's name, and below it the first line that isn't done. For a step you've done, just its first line.
 	local title, line, color
 	if view then
 		title = view.who
@@ -429,7 +426,6 @@ local function Fill(row, index, width)
 		end
 	end
 	title = title or ("Step " .. (view and view.number or G.Number(index)))
-	-- Found by the filter: the words lit where they are, or a line of the quest's own words where it was found there.
 	local where
 	if query then
 		title = Lit(title, view and view.who and "who" or "step")
@@ -461,13 +457,12 @@ local function Fill(row, index, width)
 	row.line:SetText(line or "")
 	UI.Ink(row.line, color or C.dim)
 	row.line:SetWidth(width - K.GUTTER - K.PAD - (where and row.where:GetStringWidth() + 6 or 0))
-	-- Its mark: what the step is for, as the card's rows show it.
 	local stop = view and { kind = "guide", view = view, actions = view.actions or {} }
 	local sign, tone
 	if stop then sign, tone = ns.StopSign(stop) end
 	row.mark:Set(sign or "guide", false, nil, tone)
 	row.mark:SetAlpha(state == "todo" and 1 or 0.45)
-	-- The step the guide is on, lit as the card lights it; a step you took, in gold.
+	-- Gold for a step you picked, the accent color for the guide's current step.
 	row.mine:SetShown(taken or (live and not side))
 	if taken then
 		local ink = C.alert
@@ -478,7 +473,7 @@ local function Fill(row, index, width)
 	end
 end
 
--- The rows in sight, placed where their steps stand. Asked as the body scrolls and when it is laid.
+-- Fills and places the visible rows. Runs on every scroll and layout.
 function GL.Place()
 	if not (card and list and list:IsShown() and count > 0) then return end
 	local body = card.body
@@ -486,7 +481,7 @@ function GL.Place()
 	local first = math.max(1, math.floor((at - listTop) / K.ROW) + 1)
 	local last = math.min(count, math.floor((at + view - listTop) / K.ROW) + 1)
 	local width = card:GetWidth()
-	-- (A slot a step: the steps in sight are always fewer than the slots, so two never share one.)
+	-- More rows than can be visible at once, so two visible steps never get the same one.
 	local slots = math.max(1, math.ceil(view / K.ROW) + 2)
 	for i = first, last do
 		local slot = (i - 1) % slots + 1
@@ -498,7 +493,7 @@ function GL.Place()
 			row:SetPoint("TOPLEFT", 0, -(i - 1) * K.ROW)
 			row:SetPoint("TOPRIGHT", 0, -(i - 1) * K.ROW)
 		end
-		-- The rail runs on through every row, and ends at the last one's mark.
+		-- The rail ends at the last step's mark.
 		local ends = i == count
 		if row.ends ~= ends then
 			row.ends = ends
@@ -518,9 +513,9 @@ function GL.Place()
 	end
 end
 
--- Called by the card
+-- Functions Card.lua calls
 
--- Places the progress strip at y below the card's top; returns its height (0 without a guide).
+-- Places the progress bar at y below the card's top. Returns its height, or 0 without a guide.
 function GL.Progress(owner, y)
 	local guide = G.current
 	progress:SetShown(guide ~= nil)
@@ -529,15 +524,20 @@ function GL.Progress(owner, y)
 	progress.at, progress.total = at, total
 	progress.share:SetText(math.floor(share * 100 + 0.5) .. "%")
 	progress.fill:SetShown(share > 0)
-	progress.fill:SetWidth(math.max(1, (K.BAR - 2) * share))
+	-- As wide as the card allows, up to the percentage.
+	local wide = owner:GetWidth() - K.PAD * 2 - K.PERCENT - 4
+	progress.bar:SetWidth(wide)
+	progress.fill:SetWidth(math.max(1, (wide - 2) * share))
 	progress:ClearAllPoints()
 	progress:SetPoint("TOPLEFT", 0, -y)
 	progress:SetPoint("TOPRIGHT", 0, -y)
 	return K.STRIP
 end
 
--- Chooses the steps to list. covered: index -> true for those the card has rows for already. filter: what was typed
--- (nil: nothing). full: the whole guide, with earlier (done / skipped) steps behind a fold until opened. Returns how many.
+-- Chooses the steps to list. Returns how many, with one more for the "Earlier steps" row.
+--   covered  steps that already have a row on the card: index -> true
+--   filter   the search text, or nil
+--   full     the whole guide. Earlier steps are hidden until you open "Earlier steps"
 function GL.Choose(owner, covered, filter, full)
 	local guide = G.current
 	count, pastDone, pastSkipped, pastTotal, showPast = 0, 0, 0, 0, false
@@ -554,14 +554,14 @@ function GL.Choose(owner, covered, filter, full)
 	if query and not query.terms[1] then query = nil end
 	local counted = G.Counted(guide)
 	local of = states.of
-	-- Bringing a specific step into sight (GL.Bring) unfolds earlier steps if it sits behind the fold.
+	-- If GL.Bring asked for an earlier step, open "Earlier steps" to show it.
 	if full and not query and not pastOpen and wanted and wanted > 0 then
 		local state = of[wanted] or "todo"
 		if wanted < live or state == "done" or state == "skipped" or covered[wanted] then
 			pastOpen = true
 		end
 	end
-	-- Unfolded, the whole guide lists every step (those with a row too) so numbering runs unbroken.
+	-- With earlier steps open, list the covered ones too, so the step numbers have no gaps.
 	local skipCovered = not (full and pastOpen and not query) and covered or nil
 	for index = 1, #guide.raw do
 		if counted[index] then
@@ -594,14 +594,14 @@ function GL.Choose(owner, covered, filter, full)
 	return count + (showPast and 1 or 0)
 end
 
--- Nothing listed (not following a guide).
+-- Empties the list, for when you're not following a guide.
 function GL.Clear()
 	count, query, pastDone, pastSkipped, pastTotal, showPast = 0, nil, 0, 0, 0, false
 	if list then list:Hide() end
 	if pastHead then pastHead:Hide() end
 end
 
--- Places the earlier-steps fold (if any) and the list at y in the body; returns their height.
+-- Places the "Earlier steps" row and the list at y in the body. Returns their height.
 function GL.Layout(owner, y)
 	local tall = 0
 	if showPast and pastHead then
@@ -638,15 +638,13 @@ function GL.Layout(owner, y)
 	return tall + count * K.ROW
 end
 
--- What is set aside for now (Choice.lua), under the steps: a row a quest with why it waits, and a button that
--- brings it back to stay.
+-- Quests the guide saves for later (Choice.lua), below the steps. Each row tells why, and has a button to do it now.
 local asides = { rows = {}, shown = 0 }
 
 local function AsideRow(i)
 	local row = CreateFrame("Frame", nil, card.body.content)
 	row:SetHeight(K.ROW)
 	row.light = UI.RowLight(row)
-	-- (Off the rail, its emblem alone: it is on no route now.)
 	row.mark = ns.CreateMark(row, K.MARK)
 	row.mark:SetPoint("CENTER", row, "LEFT", K.RAIL, 0)
 	row.mark:SetFlat(true)
@@ -676,14 +674,13 @@ local function AsideHead()
 	head.rule = body:CreateTexture(nil, "ARTWORK")
 	head.rule:SetHeight(1)
 	UI.Paint(head.rule, C.rowEdge, 0.8)
-	-- (Lettered as the card's headings are.)
 	if ns.CardHeading then ns.CardHeading.Letter(head, "section") end
 	asides.head = head
 	return head
 end
 
--- Places what is set aside at y in the body, under a heading; returns its height (0 with nothing waiting).
--- hide: none is listed now (a filter is typed).
+-- Places those quests and their heading at y in the body. Returns the height, or 0 when there are none.
+-- hide: true while a search is typed.
 function GL.Asides(owner, y, hide)
 	local guide = ns.Following() and G.current
 	local rows = not hide and ns.Choice and owner.list and guide and not guide.run and ns.Choice.List()
@@ -706,7 +703,7 @@ function GL.Asides(owner, y, hide)
 	head:ClearAllPoints()
 	head:SetPoint("TOPLEFT", K.PAD, -y - K.LIP)
 	head:Show()
-	-- (In a look that dresses the card's headings: a section's header, its band in place of the hairline.)
+	-- Some looks draw a band behind the heading. The others get a thin line.
 	local tall = heading and heading.Section(head, owner.body.content, y, width)
 	if not tall then
 		tall = K.HEADING
@@ -726,7 +723,6 @@ function GL.Asides(owner, y, hide)
 		row.title:SetWidth(width - K.GUTTER - K.PAD - K.GO - 6)
 		row.line:SetText(each.words)
 		row.line:SetWidth(width - K.GUTTER - K.PAD - K.GO - 6)
-		-- A quest you hold is one to hand in or work on; one you don't is one to take.
 		row.mark:Set(ns.Log.Has(each.quest) and "turnin" or "pickup")
 		row.mark:SetMood("aside")
 		row:Show()
@@ -734,8 +730,9 @@ function GL.Asides(owner, y, hide)
 	return tall + n * K.ROW
 end
 
--- Where the step at the top of the body stands now: { index, off } to keep it there (GL.Kept), or nil when the body
--- shows no step of the list at its top.
+-- Scrolling. These return a scroll position, or nil to leave it alone.
+
+-- The step at the top of the body, for GL.Kept: { index, off = how far it's scrolled past }. nil if there isn't one.
 function GL.Anchor()
 	if not (card and list and list:IsShown() and count > 0) then return nil end
 	local at = card.body:At()
@@ -744,7 +741,7 @@ function GL.Anchor()
 	return { index = items[i], off = at - (listTop + (i - 1) * K.ROW) }
 end
 
--- Where the body goes to keep that step where it stood (the next one still listed, if it is gone). nil: stay.
+-- The position that keeps that step at the top, or the next listed one if it's gone.
 function GL.Kept(anchor)
 	if not anchor or count == 0 then return nil end
 	for i = 1, count do
@@ -753,7 +750,7 @@ function GL.Kept(anchor)
 	return listTop + (count - 1) * K.ROW
 end
 
--- Where the body goes to bring a step into sight, with a few steps before it above. 0: body's top. nil: not listed.
+-- The position that shows a step, with three steps above it. index 0 is the body's top.
 local function Where(index)
 	if not index then return nil end
 	if index == 0 then return 0 end
@@ -763,48 +760,46 @@ local function Where(index)
 	return nil
 end
 
--- Where the body goes to bring the step asked for into sight (GL.Bring), with a few steps before it above. nil: none
--- asked for, or it isn't listed.
+-- The position for the step GL.Bring asked for. Only answers once.
 function GL.Wanted()
 	local index = wanted
 	wanted = nil
 	return Where(index)
 end
 
--- Where the body goes to bring the guide's live step into sight. nil: none, or it isn't listed.
+-- The position for the guide's current step.
 function GL.Live()
 	return Where(LiveIndex())
 end
 
--- Whether earlier (done / skipped) steps are currently unfolded.
+-- Whether "Earlier steps" is open.
 function GL.PastOpen() return pastOpen end
 
--- Asks for a step to be brought into sight when the card is next laid.
+-- Scrolls to a step at the card's next fill.
 function GL.Bring(index) wanted = index end
 
--- The body jumped to its top: it comes back in with a short fade.
+-- Fades the body in after a jump to its top.
 function GL.Fade()
 	if card and card.body then UI.FadeIn(card.body.content, K.FADE) end
 end
 
-function GL.Hide(owner)
+function GL.Hide()
 	list:Hide()
 	progress:Hide()
 	if pastHead then pastHead:Hide() end
 end
 
--- How many steps are listed.
 function GL.Count() return count end
 
--- Where the list's n-th step ends in the body, as last laid out.
+-- The bottom of the list's n-th row, from the body's top.
 function GL.RowFoot(n) return listTop + n * K.ROW end
 
--- Adds the guide picker to any menu.
+-- Adds the guide picker to a menu.
 function GL.Menu(root)
 	root:CreateTitle("Guides for this character")
 	for _, guide in ipairs(G.List()) do
 		local at, total = G.Place(guide)
-		-- Careful-route guides share names with the normal ones.
+		-- A careful-route guide has the same name as the normal one.
 		local name = guide.careful and (guide.name .. "  \194\183  careful route") or guide.name
 		local label = at and at > 1 and ("%s  (step %d of %d)"):format(name, at, total)
 			or ("%s  (%d steps)"):format(name, total)
@@ -813,17 +808,15 @@ function GL.Menu(root)
 			function() G.Pick(guide) end)
 	end
 	root:CreateDivider()
-	-- Re-picks guide and step from completed quests, dropping manual ticks, skips and backs.
+	-- Picks the guide and step from your completed quests, and forgets the steps you ticked or skipped yourself.
 	root:CreateButton("Find my place again", function() G.Auto() end)
-	-- A dungeon's quests from the start, whatever your place (Run.lua).
+	-- The dungeon list.
 	if ns.Run then ns.Run.Menu(root) end
 end
 
 function GL.Pick(owner)
-	UI.ContextMenu(owner, function(root) GL.Menu(root) end, { row = owner })   -- (opens from the switch that was clicked)
+	UI.ContextMenu(owner, function(root) GL.Menu(root) end, { row = owner })
 end
-
--- Construction
 
 local function CreateProgress()
 	progress = CreateFrame("Frame", nil, card)
@@ -833,8 +826,9 @@ local function CreateProgress()
 	progress.share:SetWidth(K.PERCENT)
 	progress.share:SetJustifyH("RIGHT")
 	local bar = CreateFrame("Frame", nil, progress)
-	bar:SetSize(K.BAR, 5)
+	bar:SetHeight(5)
 	bar:SetPoint("LEFT", K.PAD, 0)
+	progress.bar = bar
 	UI.Skin(bar)
 	progress.fill = bar:CreateTexture(nil, "ARTWORK")
 	progress.fill:SetPoint("TOPLEFT", 1, -1)
@@ -852,15 +846,14 @@ local function CreateProgress()
 	card.progress = progress
 end
 
--- Called by Card.lua (SetupCard) once card.manage exists.
+-- Card.lua calls this once card.manage exists.
 function GL.Create(owner)
 	card = owner
 	CreateProgress()
-	-- Collapsed fold row for earlier (done / skipped) steps in whole-guide mode.
 	pastHead = UI.GroupHead(card.body.content, { height = K.PAST, rail = K.RAIL, gutter = K.GUTTER, right = K.PAD, foldSize = K.MARK,
 		tip = function()
 			return "Earlier steps", "Steps behind you in this guide. Open to look back or undo a skip.",
-				{ side = "LEFT", hints = { { "left", pastOpen and "Fold" or "Show them" } } }
+				{ side = "LEFT" }
 		end,
 		click = function(_, mouse)
 			if not Clicked(mouse) then return end
@@ -871,13 +864,12 @@ function GL.Create(owner)
 	card.manage(pastHead, nil, false)
 	pastHead:Hide()
 	card.pastHead = pastHead
-	-- (In the card's body, which scrolls: the steps stand under its route.)
 	list = CreateFrame("Frame", nil, card.body.content)
 	list:Hide()
 	card.list = list
 end
 
--- open: true for the whole guide, false for the steps ahead only, nil to toggle.
+-- Switches between the whole guide (true) and only the steps ahead (false). nil: toggles.
 function ns.ToggleGuideWindow(open)
 	if open == nil then open = not ns.char.guideFull end
 	ns.char.guideFull = open and true or false

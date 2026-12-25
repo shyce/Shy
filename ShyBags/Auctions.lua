@@ -1,4 +1,4 @@
--- Your own auctions. What's listed, and what has sold but isn't paid yet.
+-- Your auctions. What's listed, and what has sold but isn't paid yet.
 --   character.auctions = { at = time, { id, item, n, bid, buyout, exp, sold, soldAt }, ... }
 -- A sale only marks the auction sold. Mail.lua books the gold and drops the auction when the invoice arrives.
 

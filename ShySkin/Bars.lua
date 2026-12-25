@@ -1,27 +1,25 @@
--- The game's bars ShyBars doesn't stand in for yet: stance, pet and possess, and the extra ability's button, each
--- button a slot (kit:Tile). The action bars are ShyBars', or the game's as it ships.
--- Nothing is drawn on a bar itself: bars measure every region on them to size themselves.
--- A button's states each keep to a channel of their own: pressed and on are the slot's light; your pet's attack blink
--- is the same light in red; a cooldown is the slot's sweep; out of range is the key in the game's red; a proc is the
--- Proc glow part's.
--- A button's key is words of ours (Kit:KeyLabel) over the game's own, put away: the game's cuts it short in a box of
--- its own size. A button with no key shows the game's range dot.
--- No script of ours goes on a button, its holder or its bar: the game refuses to show or hide its own secure frame in a
--- fight while it carries one. A button out of sight is dressed from post-hooks on the game's own updates instead.
+-- The game's stance, pet and possess bars, and the extra action button. Its action bars aren't touched: ShyBars has
+-- those.
+--
+-- Never put a script on a button, its container or its bar. The game then refuses to show or hide them in combat.
+-- Hidden buttons are painted later, from post-hooks on the game's updates (see Catch).
+-- Don't draw on a bar either. Bars size themselves around every region on them.
+-- Painting only touches regions, so all of it is safe in combat.
+--
+-- The key shown is our text (Kit:KeyLabel), because the game's is cut short.
 
 local ADDON, ns = ...
 local C = Shy.Skin.colors
 local BT = Shy.Skin.BUTTON
 
 local bars
-local ours = {}      -- every button of those bars, and the extra one
-local slim = false   -- the frames worn: slim while a layout of the game's is in use
+local ours = {}      -- set of every button here, the extra one too
+local slim = false   -- thinner slot frames, used on the game's screen layouts
 
 local function Slim() return not Shy.Console.Active() end
 local function Rim() return slim and BT.slim or BT.rim end
--- (One table for every button's slot and gloss: neither keeps it.)
--- Each button wears the finish every button on the screen wears (Shy.Slot's buttons), as ShyBars' bars do: on the
--- game's layouts a bar with no bar art, so the game's add-row art where it wears the game's; elsewhere the main bar's.
+-- Reused for every button. kit:Tile and ns.Gloss don't keep the table.
+-- `row`: with the game's button art, use the art of a bar that has no background.
 local TILED, GLOSSED, LOST = { button = true }, { alpha = BT.gloss }, { color = BT.lost }
 local function Tiled(button)
 	TILED.icon, TILED.slim, TILED.row = button.icon, slim, slim
@@ -33,9 +31,7 @@ local function Glossed()
 	return GLOSSED
 end
 
--- The command a button's key is bound to: a stance or bar button's, a pet button's; else a click binding on the
--- button by name.
-local petButtons   -- a pet button -> its id (its pet action slot), read once
+local petButtons   -- pet button -> its pet action slot
 local function IsPet(button)
 	if not petButtons and PetActionBar then
 		petButtons = {}
@@ -44,8 +40,8 @@ local function IsPet(button)
 	return petButtons ~= nil and petButtons[button] ~= nil
 end
 
--- (The commands are made once a button: a pet button's and a click binding's.)
-local commands, clicks = {}, {}
+local commands, clicks = {}, {}   -- button -> its binding command, and its click binding's
+-- Returns the key bound to the button's command, or else to a click on it.
 local function Binding(button)
 	local command = button.bindingAction or button.commandName or commands[button]
 	if not command and IsPet(button) then
@@ -65,22 +61,25 @@ local function Binding(button)
 	return key
 end
 
--- What each button's key label says (nil: no key), whether its action is out of range, and the label itself. bound:
--- the key its label was made from (false: none). fills: whether its slot was filled when last dressed.
+-- By button:
+--   keys     the text of its key label, or nil
+--   far      true out of range, false in range, nil when the action has no range
+--   labels   the key label
+--   bound    the key the label was made from, or false
+--   fills    whether its slot had something in it when last painted
+--   dressed  true once painted
+--   flashes  true once its attack blink is painted
+-- waits: bar -> true while it still has hidden buttons to paint
 local keys, far, labels, bound, fills = {}, {}, {}, {}, {}
--- The buttons dressed: one out of sight (its bar switched off, no pet, an empty slot the game hides, a stance you
--- don't have) is dressed as the game shows it (Catch). The buttons whose blink is dressed: as the game first starts
--- it, or with the button when it blinks already. The bars with a button still waiting.
 local dressed, flashes, waits = {}, {}, {}
 
--- The key's ink: the theme's text, the game's red out of range.
 local function KeyInk(label, button)
 	if far[button] then return label:SetTextColor(RED_FONT_COLOR:GetRGB()) end
 	local c = C.text
 	label:SetTextColor(c[1], c[2], c[3])
 end
 
--- A button's key at its top right. With no key, the game's range dot while its action checks range.
+-- With no key bound, shows a dot while the action has a range, as the game does.
 local function PaintKey(m, kit, button)
 	kit:Hide(button.HotKey)
 	local key = m.opt.hotkeys and Binding(button) or nil
@@ -88,7 +87,7 @@ local function PaintKey(m, kit, button)
 	local caption = Shy.Skin.KeyCaption(key)
 	keys[button] = caption
 	local text = caption
-	-- RANGE_INDICATOR (U+25CF) is missing from BarlowCondensed-Bold; U+2022 (•) is present.
+	-- U+2022, because the game's RANGE_INDICATOR (U+25CF) is missing from BarlowCondensed-Bold.
 	if not caption and m.opt.hotkeys and far[button] ~= nil then text = "\226\128\162" end
 	local label = kit:KeyLabel(button, text)
 	labels[button] = label
@@ -96,8 +95,7 @@ local function PaintKey(m, kit, button)
 	return label
 end
 
--- A secret action counts as filled. A pet button is filled while its slot holds a pet action (it has no `action`:
--- its slot is its id); an empty one shows its well and its key.
+-- True when we can't tell: a secret action, or a stance or possess button (no `action`).
 local function Filled(button)
 	if IsPet(button) then
 		local _, texture = GetPetActionInfo(petButtons[button])
@@ -106,26 +104,40 @@ local function Filled(button)
 	end
 	local action = button.action
 	if action == nil or issecretvalue(action) then return true end
-	local has = HasAction(action)
+	local has = C_ActionBar.HasAction(action)
 	if issecretvalue(has) then return true end
 	return has and true or false
 end
 
--- Touches only our own regions, so it is safe in combat.
 local function PaintFill(m, kit, button)
 	local tile = kit:Tile(button, Tiled(button))
 	local filled = Filled(button)
 	fills[button] = filled
 	tile:Empty(not filled)
-	-- (An empty slot keeps its key, dim: the keys say which key presses a button you could fill.)
+	-- An empty slot keeps its key, so you know what it would be on.
 	PaintKey(m, kit, button):SetAlpha(filled and 1 or BT.keyEmpty)
 	return tile
 end
 
--- A button's light as ShyBars lays its own: the slot's light it follows ("pushed", "checked", "flash"), the game's
--- own where the slot wears the game's button art.
+-- Gives one of Blizzard's state textures the slot's light. `piece`: "pushed", "checked" or "flash".
 local function Light(kit, texture, button, color, piece)
 	kit:Piece(texture, piece, button, { color = color, blend = "BLEND" })
+end
+
+-- The game's button art has round corners, so it needs a mask on the icon. Our slots are square and have none. The game's
+-- mask is made for its bars' sizes, so this one follows the slot. tile: the button's slot, or nil to remove the mask.
+local masks, masked, tiles = {}, {}, {}   -- by button: its mask, whether it's on the icon, and its slot
+local function Round(button, tile)
+	local on = tile ~= nil and tile:GameArt() ~= nil
+	if (masked[button] or false) == on then return end
+	masked[button] = on
+	local mask = masks[button]
+	if on and not mask then
+		mask = button:CreateMaskTexture()
+		masks[button] = mask
+		Shy.Slot.Follow(mask, "iconMask", button)
+	end
+	if on then button.icon:AddMaskTexture(mask) else button.icon:RemoveMaskTexture(mask) end
 end
 
 local function PaintButton(m, kit, button)
@@ -135,14 +147,14 @@ local function PaintButton(m, kit, button)
 	kit:Hide(button.HighlightTexture)
 	kit:Unmask(button.icon, button.IconMask)
 	kit:Crop(button.icon, BT.crop, 1 - BT.crop, BT.crop, 1 - BT.crop)
-	PaintFill(m, kit, button)
+	tiles[button] = PaintFill(m, kit, button)
+	Round(button, tiles[button])
 	if m.opt.gloss then ns.Gloss(kit, button, Glossed()) end
 	kit:Swipe(button.cooldown)
 	kit:Swipe(button.lossOfControlCooldown, LOST)
 	Light(kit, button.PushedTexture, button, C.lit, "pushed")
 	Light(kit, button.CheckedTexture, button, C.on, "checked")
-	-- The game's blink while your pet attacks: drawn for the game's own button, a square over our frame. In the slot's
-	-- shape instead; the game still shows and hides it. It waits for the game to start one (StartFlash, before it shows).
+	-- The blink while your pet attacks. Most buttons never blink, so it's painted at the first StartFlash (see Hook).
 	if flashes[button] or not button.StartFlash or button.flashing == 1 or button.flashing == true then
 		flashes[button] = true
 		Light(kit, button.Flash, button, Shy.UI.colors.bad, "flash")
@@ -151,14 +163,15 @@ local function PaintButton(m, kit, button)
 	dressed[button] = true
 end
 
--- The extra ability's button (one a fight or a quest hands you) is a slot like the rest. It has no slot
--- art of its own to put away, and the picture the game draws round it is left to whoever seats the button.
+-- The extra action button, which some fights and quests give you. The big art around it (button.style) isn't ours to
+-- touch here.
 local function PaintExtra(m, kit)
 	local button = ExtraActionButton1
 	kit:Hide(button.HighlightTexture)
 	kit:Unmask(button.icon, button.IconMask)
 	kit:Crop(button.icon, BT.crop, 1 - BT.crop, BT.crop, 1 - BT.crop)
-	kit:Tile(button, Tiled(button))
+	tiles[button] = kit:Tile(button, Tiled(button))
+	Round(button, tiles[button])
 	if m.opt.gloss then ns.Gloss(kit, button, Glossed()) end
 	kit:Swipe(button.cooldown)
 	kit:Swipe(button.lossOfControlCooldown, LOST)
@@ -168,10 +181,10 @@ local function PaintExtra(m, kit)
 	dressed[button] = true
 end
 
--- A new theme: only what wears its colors. The slots, the pieces laid as slot pieces and the words' faces follow it on
--- their own.
+-- The slots and fonts follow a new theme by themselves.
 local function RecolorButton(kit, button)
 	if not dressed[button] then return end
+	Round(button, tiles[button])
 	kit:Tint(button.PushedTexture, C.lit, true)
 	if button ~= ExtraActionButton1 then kit:Tint(button.CheckedTexture, C.on, true) end
 	if flashes[button] then kit:Tint(button.Flash, Shy.UI.colors.bad, true) end
@@ -179,16 +192,56 @@ local function RecolorButton(kit, button)
 	if label then KeyInk(label, button) end
 end
 
--- Whether a button is in sight now; one that can't say is taken to be.
+-- A secret answer counts as visible.
 local function Seen(frame)
 	local v = frame:IsVisible()
 	return issecretvalue(v) or v == true
 end
 
--- A bar's buttons in sight, dressed now; the rest wait for the game to show them. It is asked again as the game
--- decides which of the bar's buttons show (UpdateShownButtons: forms learned, a pet called). A button the game
--- updates as it shows is dressed then (the Update hook). Dressing touches only regions, never the secure button
--- itself, so it is safe in a fight.
+-- The game hides a pet button without an action and has no option to show it. So each empty place gets an empty slot with
+-- its key, on a frame in the button's container. It's shown while the button is hidden.
+-- Each is made the first time it shows. UpdateShownButtons can run on every hover, so ShowBlanks only does something when
+-- `changed` is set.
+local blanks = {}      -- pet button -> its frame
+local hidden = {}      -- pet button -> true while the game hides it
+local changed = true   -- a button was shown or hidden since the last ShowBlanks
+local function PaintBlank(m, kit, button)
+	local blank = blanks[button]
+	kit:Tile(blank, Tiled(blank)):Empty(true)
+	if m.opt.gloss then ns.Gloss(kit, blank, Glossed()) end
+	local label = kit:KeyLabel(blank, m.opt.hotkeys and Shy.Skin.KeyCaption(Binding(button)) or nil)
+	KeyInk(label, blank)
+	label:SetAlpha(BT.keyEmpty)
+end
+local function PaintBlanks(m, kit)
+	for button in pairs(blanks) do PaintBlank(m, kit, button) end
+end
+local function ShowBlanks(m)
+	if not changed or (m.on and not Seen(PetActionBar)) then return end
+	changed = false
+	for _, button in ipairs(PetActionBar.actionButtons) do
+		local blank, show = blanks[button], m.on and hidden[button] == true
+		if show and not blank then
+			blank = CreateFrame("Frame", nil, button.container)
+			blank:EnableMouse(false)
+			blank:SetPoint("CENTER")
+			blank:SetSize(button:GetSize())
+			blanks[button] = blank
+			PaintBlank(m, m.kit, button)
+		end
+		if blank then blank:SetShown(show) end
+	end
+end
+-- A post-hook on the button's SetShown.
+local function NoteHidden(button, shown)
+	if issecretvalue(shown) then return end
+	local now = not shown
+	if hidden[button] == now then return end
+	hidden[button], changed = now, true
+end
+
+-- Paints the bar's visible buttons. Hidden ones wait for the game's next UpdateShownButtons, which runs when you learn
+-- a form or call a pet.
 local function Catch(m, bar)
 	local left = false
 	for _, button in ipairs(bar.actionButtons) do
@@ -199,8 +252,7 @@ local function Catch(m, bar)
 	waits[bar] = left
 end
 
--- The layout in use changed, the console's or one of the game's: every button's frame follows, slim or not. Only our
--- own art is touched, so it is safe in a fight.
+-- Switches every button between the slim and the full frame, after a change of screen layout.
 local function Thin(m)
 	if not m.on or Slim() == slim then return end
 	slim = not slim
@@ -209,6 +261,7 @@ local function Thin(m)
 		kit:Tile(button, Tiled(button))
 		if m.opt.gloss then ns.Gloss(kit, button, Glossed()) end
 	end
+	PaintBlanks(m, kit)
 end
 
 local function WatchLayout(m)
@@ -217,7 +270,7 @@ local function WatchLayout(m)
 	events:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
 	events:SetScript("OnEvent", Later)
 	Shy:On("SHY_CONSOLE", function() Thin(m) end)
-	-- (ShyDock turned off or on: the console goes or comes with it.)
+	-- Our layouts need ShyDock, which may have been turned on or off.
 	Shy:On("SHY_SLEPT", Later)
 	Shy:On("SHY_JOINED", Later)
 end
@@ -225,10 +278,9 @@ end
 ns.Module({
 	id = "bars",
 	title = "Stance and pet bars",
-	desc = "Your stance, pet and possess buttons wear your icon frames. Empty ones go dim but keep their key.",
+	desc = "Your stance, pet and possess buttons get your icon frames. Empty ones go dim but keep their key.",
 	group = "screen",
-	-- (In the game's own look too: its buttons then wear the game's own art in its metal through the slot, as every
-	-- button of ours does.)
+	-- No keepsGameArt: the slot has a style that uses the game's button art.
 	words = "buttons hotkeys keybinds stance pet possess extra",
 	options = {
 		{ key = "gloss", label = "Glossy buttons", default = true,
@@ -238,7 +290,7 @@ ns.Module({
 	},
 
 	Hook = function(m)
-		-- (Gone with the action bars, which are ShyBars' now: the gryphons' steel, the heal fit and macro names.)
+		-- Settings from when this part had the action bars too.
 		local saved = ns.T.db.options.bars
 		if type(saved) == "table" then saved.endCaps, saved.fit, saved.macros = nil, nil, nil end
 		bars = { StanceBar, PetActionBar, PossessActionBar }
@@ -246,7 +298,6 @@ ns.Module({
 			for _, button in ipairs(bar.actionButtons) do ours[button] = true end
 		end
 		ours[ExtraActionButton1] = true
-		-- A key bound or let go: the labels whose key changed follow.
 		local binds = CreateFrame("Frame")
 		binds:RegisterEvent("UPDATE_BINDINGS")
 		binds:SetScript("OnEvent", function()
@@ -255,9 +306,9 @@ ns.Module({
 				local key = m.opt.hotkeys and Binding(button) or false
 				if key ~= bound[button] then PaintKey(m, m.kit, button) end
 			end
+			PaintBlanks(m, m.kit)
 		end)
-		-- In range or out: the game says so to its own key (put away), and ours takes the same ink. (It runs for the
-		-- game's action buttons too: one look-up, and they are left alone.)
+		-- The game colors its hidden key here, so ours has to copy that. It runs for every action button: keep it cheap.
 		hooksecurefunc("ActionButton_UpdateRangeIndicator", function(button, checksRange, inRange)
 			if not (m.on and ours[button]) or issecretvalue(checksRange) or issecretvalue(inRange) then return end
 			local was = far[button]
@@ -270,12 +321,12 @@ ns.Module({
 			end
 		end)
 		for _, bar in ipairs(bars) do
-			-- Blizzard reapplies a button's art when Edit Mode switches the bar's art.
+			-- Edit Mode can turn the bar's art on or off, and Blizzard then sets it on every button.
 			for _, button in ipairs(bar.actionButtons) do
 				hooksecurefunc(button, "UpdateButtonArt", function(self)
 					if m.on and dressed[self] then PaintButton(m, m.kit, self) end
 				end)
-				-- The game starts a blink before it shows it: dressed then, the first time.
+				-- StartFlash runs before the blink shows.
 				if button.StartFlash then
 					hooksecurefunc(button, "StartFlash", function(self)
 						if flashes[self] or not (m.on and dressed[self]) then return end
@@ -286,18 +337,27 @@ ns.Module({
 			end
 			hooksecurefunc(bar, "UpdateSystemSettingIconSize", function(self)
 				if not m.on then return end
-				Shy.Skin.Reword()   -- (the buttons' scale changed: their words are sized again)
+				Shy.Skin.Reword()   -- sizes the key text for the new scale
 				for _, button in ipairs(self.actionButtons) do
 					if dressed[button] then PaintFill(m, m.kit, button) end
 				end
+				if self == PetActionBar then PaintBlanks(m, m.kit) end
 			end)
-			-- (Runs at every hover of a button: one look-up unless a button of the bar waits.)
+			if bar == PetActionBar then
+				for _, button in ipairs(bar.actionButtons) do
+					NoteHidden(button, button:IsShown())
+					hooksecurefunc(button, "SetShown", NoteHidden)
+				end
+			end
+			-- This can run on every hover: keep it cheap.
 			hooksecurefunc(bar, "UpdateShownButtons", function(self)
-				if m.on and waits[self] then Catch(m, self) end
+				if not m.on then return end
+				if waits[self] then Catch(m, self) end
+				if self == PetActionBar then ShowBlanks(m) end
 			end)
 		end
 		WatchLayout(m)
-		-- Slot contents changed: refill once on the next frame, however many events arrive.
+		-- These come in bursts, so check the slots once, on the next frame.
 		local slots = CreateFrame("Frame")
 		for _, event in ipairs({ "ACTIONBAR_SLOT_CHANGED", "UPDATE_BONUS_ACTIONBAR", "UPDATE_SHAPESHIFT_FORM",
 			"UPDATE_VEHICLE_ACTIONBAR", "UPDATE_OVERRIDE_ACTIONBAR", "PLAYER_ENTERING_WORLD", "PET_BAR_UPDATE",
@@ -305,7 +365,6 @@ ns.Module({
 			slots:RegisterEvent(event)
 		end
 		Shy.Entered(slots)
-		-- (Only a button whose slot filled or emptied is dressed again: its key changes with the binds alone.)
 		local pending
 		local function Refill()
 			pending = nil
@@ -321,12 +380,15 @@ ns.Module({
 		end)
 	end,
 
-	-- (A button out of sight is dressed as the game shows it: Catch. A paint over itself lets go of what it doesn't
-	-- touch again. The extra button is dressed now, shown or not: the game shows it in a fight.)
+	-- Painting again restores the hidden buttons, so `dressed` starts empty and Catch paints them when they show.
+	-- The extra button is painted even while hidden.
 	Paint = function(m, kit)
 		slim = Slim()
 		wipe(dressed)
 		for _, bar in ipairs(bars) do Catch(m, bar) end
+		PaintBlanks(m, kit)
+		changed = true
+		ShowBlanks(m)
 		PaintExtra(m, kit)
 	end,
 
@@ -334,11 +396,18 @@ ns.Module({
 		for button in pairs(dressed) do RecolorButton(kit, button) end
 	end,
 
+	slotStyle = function()
+		for button in pairs(dressed) do Round(button, tiles[button]) end
+	end,
+
 	Clear = function(m)
 		if not m.on then
+			for button in pairs(dressed) do Round(button, nil) end
 			wipe(dressed)
 			wipe(flashes)
 			wipe(waits)
+			changed = true
+			ShowBlanks(m)
 		end
 	end,
 })

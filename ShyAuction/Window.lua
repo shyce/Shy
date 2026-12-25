@@ -1,4 +1,4 @@
--- The auction house window, our own in place of the game's. AuctionHouseFrame stays the panel the game opens and
+-- The auction house window, which replaces the game's. AuctionHouseFrame stays the panel the game opens and
 -- closes, so its events, warnings and errors keep working. Ours is its child. The game's parts stay put, hidden
 -- (Shy.Shop.Veil), since each one asks its parent for the window. A page registers itself:
 --   ns.AddPage{ key, label, order, Build = function(page) end, Draw = function(page, width, height) end,
@@ -12,7 +12,7 @@
 --               Keep = function() return on end,         -- optional: closed on this page, the next visit opens on it
 --                                                        -- again while true (something still going); else on Buy
 --               Foot = { Build = function(band, L) end, Draw = function(band, width) end } }
---   Foot: the page's own foot in place of the scan bar, a band like it (Foot.Band). L holds the scan bar's measures.
+--   Foot: replaces the scan bar, in the same kind of band (Foot.Band). L holds the scan bar's measures.
 -- W.Draw() redraws the page in view, W.Stale() next frame. Pages out of view are built in turns once the window is
 -- up (W.Waiting() counts what's left). W.Open(key) builds a page whole at once.
 
@@ -165,7 +165,7 @@ function W.Waiting()
 	end
 	return n
 end
--- Runs at most one pre-build step per frame so ahead-building never stacks multiple widget steps into a spike.
+-- True while the next build step waits for its frame. At most one runs per frame.
 local aheadTimer = false
 local MakeAhead
 local function QueueAhead()
@@ -442,7 +442,7 @@ local function Build()
 		id = "shyauction", portrait = "Interface\\Icons\\INV_Misc_Coin_02", is = "auction", title = "Auction house", width = L.w, height = L.h,
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return T.db.window == true end,
-		-- The × presses the game's own close button securely, so the auction house closes its usual way. That covers
+		-- The × presses the game's close button securely, so the auction house closes its usual way. That covers
 		-- its events, its warnings and the gamepad's B. Closing it from our code would run the game's closing as ours.
 		head = { size = "window", title = "Auction House", icon = T.mark,
 			close = { press = function() return AuctionHouseFrame.CloseButton end, name = "ShyAuctionClose" },
@@ -469,8 +469,8 @@ local function Build()
 	PadKeys()
 end
 
--- At least its smallest size. (Its secure × makes the game guard it: in a fight it keeps its size, as the HUD keeps
--- it where it stands.)
+-- Makes the window at least its smallest size. Its secure × makes it protected, so in combat it can't be sized or
+-- moved.
 local function Least()
 	if InCombatLockdown() and box:IsProtected() then return end
 	local bw, bh = box:GetWidth(), box:GetHeight()

@@ -13,7 +13,7 @@
 --   BagBar.Kind(bag)    a special bag's color, name and plural ("Herb bag", "Herb bags").
 --                       The key ring has them too ("Keys")
 --   BagBar.KeysShown()  whether your keys show in the grid: you carry one, and the key ring's slot (or the
---                       game's own key ring) has them up
+--                       game's key ring) has them up
 --   BagBar.ToggleKeys() shows or hides them, remembered
 --   BagBar.Fight()      whether combat stops a bag slot from changing. Prints a message when it does
 -- For other addons, the column or the default bar as one choice: T:BagButtons(), T:SetBagButtons(where).
@@ -29,7 +29,7 @@ ns.BagBar = BagBar
 T.defaults.bagRow = false        -- the column of bag slots in the window
 T.defaults.bar = false           -- hide the default bag bar
 T.defaults.bagbar = false        -- with the default bar shown: restyle it
-T.defaults.keys = true           -- your keys show in the grid, in a run of their own
+T.defaults.keys = true           -- your keys show in the grid, in a separate run
 
 local KEYS = Enum.BagIndex.Keyring
 local BLOCKED = "alwaysBlocked"
@@ -58,7 +58,7 @@ local OTHER = { color = { 0.62, 0.66, 0.72 }, name = "Special bag", many = "Spec
 local REAGENTS = Enum.BagIndex.ReagentBag
 local REAGENT = { color = { 0.42, 0.76, 0.70 }, name = "Reagent bag", many = "Reagent bags" }
 local KEYS_COLOR = { 0.84, 0.70, 0.40 }  -- brass
--- The game's own reagent bag tutorial. It waits for the game's bags to open, which never happens while ours replace
+-- The game's reagent bag tutorial. It waits for the game's bags to open, which never happens while ours replace
 -- them, so its tip would stay up. The column teaches it instead.
 local REAGENT_LESSON = "TutorialReagentBag"
 local CARRIED = { first = Enum.BagIndex.Backpack, last = Enum.BagIndex.Bag_4 }   -- the bags that hold items
@@ -74,7 +74,7 @@ local SWAP_SAY = {
 
 local band, rule
 local entries = {}         -- our slots
-local own, down, refused   -- the default bar's own rolesets; whether it's hidden; whether the engine refused
+local own, down, refused   -- the default bar's original rolesets; whether it's hidden; whether the engine refused
 local later = {}           -- protected work waiting for the end of combat, by key
 local kit = Skin.NewKit()  -- the restyle of the default bar
 local hooked, painted = false, false
@@ -226,7 +226,7 @@ local function KindColor(bag)
 end
 BagBar.KindColor = KindColor
 
--- The same, plus its name and plural. The key ring is a kind of its own.
+-- The same, plus its name and plural. The key ring is a separate kind.
 function BagBar.Kind(bag)
 	if bag == KEYS then return KEYS_COLOR, "Keys", "Keys" end
 	local def = Kind(bag)
@@ -339,7 +339,7 @@ local function Settle()
 	PutItemInBag(s.inv)
 end
 
--- Whether the keys' run is wanted: by the key ring's slot, or by the game's own key ring while it's open.
+-- Whether the keys' run is wanted: by the key ring's slot, or by the game's key ring while it's open.
 local function KeysUp()
 	local _, keys = ns.Takeover.Visible()
 	return keys == true or T.db.keys == true
@@ -474,10 +474,7 @@ local function Enter(e)
 	local button = e.button
 	if e.kind == "keys" then
 		local n = Keys()
-		UI.Tip(button, "Key ring", n == 0 and "No keys yet." or (n .. (n == 1 and " key" or " keys")), {
-			side = "RIGHT",
-			hints = n > 0 and { { "left", KeysUp() and "Hide your keys" or "Show your keys" } } or nil,
-		})
+		UI.Tip(button, "Key ring", n == 0 and "No keys yet." or (n .. (n == 1 and " key" or " keys")), { side = "RIGHT" })
 		if BagBar.KeysShown() then ns.Window.Focus(KEYS, KEYS_COLOR) end
 	elseif e.filled then
 		GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
@@ -499,15 +496,13 @@ local function Leave(e)
 	ns.Window.Focus(nil)
 end
 
--- If the game's own key ring is what has them up, it closes too.
+-- If the game's key ring is what has them up, it closes too.
 function BagBar.ToggleKeys()
 	local show = not KeysUp()
 	local _, keysUp = ns.Takeover.Visible()
 	if keysUp then ns.Takeover.CloseKeys() end
-	T.db.keys = show
-	Relight()
-	ns.Window.Refresh()
-	if ns.RefreshOptions then ns.RefreshOptions() end
+	Shy.Settings.Change("Bags", "keys", show)   -- its row refreshes the window
+	Relight()   -- for the game's bag bar, which a closed window's refresh doesn't reach
 end
 
 local function Click(e, button)
@@ -522,8 +517,8 @@ end
 
 -- While our window holds your bags, a catch frame sits over each of the game's bag slots. It takes no mouse
 -- motion, so the game's tooltip and highlight still work. Clicks the game handles like the column pass through,
--- which keeps its pickups clean. The catch takes only a bag's right-click, the key ring's click and a bag dropped
--- on its own bag. Pass-through is set as the cursor changes, out of combat, so the handlers still do everything.
+-- which keeps its pickups untainted. The catch takes only a bag's right-click, the key ring's click and a bag dropped
+-- on the bag that holds it. Pass-through can't change in combat, so BarClick still handles every click.
 
 local keybinding = false   -- the game's quick keybind mode is up, so clicks go to the game
 
@@ -771,7 +766,7 @@ local function Build()
 	Relight()
 	local placed = ns.Window.SetBand(band, nil,
 		function(mine) return T.db.bagRow == true and mine ~= false end,
-		function(on) T.db.bagRow = on and true or false end)
+		function(on) Shy.Settings.Change("Bags", "bagRow", on and true or false) end)
 	if not placed then error("the window is not there to hold the bag column") end
 end
 
@@ -790,7 +785,7 @@ local function Dress()
 	end
 end
 
--- Its slots follow the theme on their own.
+-- The slots (Shy.Slot) follow the theme without this.
 local function Recolor()
 	for _, button in MainMenuBarBagManager:EnumerateBagButtons() do
 		kit:Tint(button:GetPushedTexture(), SC.lit, true)
@@ -871,7 +866,7 @@ function BagBar.Init()
 	EventRegistry:RegisterCallback("ContainerFrameItemButton.ExitButton", function()
 		C_Timer.After(0, LightDefault)
 	end, BagBar)
-	-- Repaints the game's bar in the current theme, or as the game's own in a look that keeps its art. A switch of
+	-- Repaints the game's bar in the current theme, or as the game has it in a look that keeps its art. A switch of
 	-- look or restyle gets a full repaint as a job in turns. Asked again before its turn, it runs once.
 	local function Painted()
 		painted = false

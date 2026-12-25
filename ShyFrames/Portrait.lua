@@ -3,8 +3,8 @@
 --   blizzard  a circle as tall as the frame at its end. Our dial sits under the look's fine ring (UI.LookRing), or
 --             the dial's ring is tinted by your color, a player's class (T.db.portrait.ring) or a pet's mood.
 -- A picture is a class icon, the game's flat portrait, or a 3D head. A model takes no mask, so a round head is drawn
--- in strips, each clipped by its own frame to a band inside the ring (Strips).
--- Layout.lua decides which frames get one and at which end (L.PORTRAITS, L.UNITS). Only our own regions move, so a
+-- in strips, each clipped by a separate frame to a band inside the ring (Strips).
+-- Layout.lua decides which frames get one and at which end (L.PORTRAITS, L.UNITS). Only our regions move, so a
 -- portrait can come and go in combat.
 
 local ADDON, ns = ...
@@ -27,15 +27,15 @@ local FADE, TIME = 0.52, 0.36   -- the cover's bottom shade and its time text, a
 local CLEAR = 0.25              -- how far inside the ring's outer edge a round head's strip stops, in units
 local Light = Shy.Head.Light
 
--- What "look" stands for when the unit style worn says nothing.
+-- What "look" means when the unit frame style doesn't set it.
 local OURS = ns.PORTRAIT_OURS
 
--- What "look" gives a portrait setting now: the unit style's say (Theme.StylePart), then OURS.
+-- Returns what "look" means for a portrait setting right now: the unit frame style's value, else the one in OURS.
 function P.Look(key)
 	return Theme.StylePart("frames", "portrait." .. key) or OURS[key]
 end
 
--- A portrait setting as it is worn. A pick stands.
+-- Returns a portrait setting's value, with "look" resolved (P.Look).
 function P.Pick(key)
 	local db = T.db.portrait
 	local value = db and db[key]
@@ -106,7 +106,7 @@ local function Build(plate)
 	return box
 end
 
--- The ring's own color, used instead of the look's ring: a hunter pet's mood (Mood.lua), your color, or a player's
+-- The dial ring's color, used instead of the look's ring: a hunter pet's mood (Mood.lua), your color, or a player's
 -- class (T.db.portrait.ring). Returns nil for the look's ring.
 local function OwnColor(unit)
 	local mood = ns.Mood and ns.Mood.Ring(unit)
@@ -129,7 +129,7 @@ local function OwnColor(unit)
 	return nil
 end
 
--- Either the look's ring over a dimmed dial ring, or the dial ring alone in its own color.
+-- Either the look's ring over a dimmed dial ring, or the dial ring alone in OwnColor.
 local function Tint(box, unit)
 	if not box.ringed then return end
 	local own = OwnColor(unit)
@@ -390,7 +390,7 @@ function P.Framed(plate)
 		-- Never mirrored with mirrored art. A mirrored mask cuts away everything it covers in game, and a circle is
 		-- symmetric anyway.
 		local mask = pic.mask
-		-- A style's own file goes on in L.SetAtlas, once it is loaded.
+		-- L.SetAtlas sets a style's file, once it is loaded.
 		if not L.OwnArt(p[4]) then mask:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE") end
 		L.SetAtlas(mask, p[4], false, "CLAMPTOBLACKADDITIVE")
 		local inset = p.inset or { 0, 0, 0, 0 }
@@ -639,7 +639,7 @@ end
 -- The level in a small dial on the round picture's lower edge (T.db.portrait.level). Your frame and target only.
 -- Returns whether the level shows there. The class line then leaves it out.
 local BADGE = { ring = 24, face = 29, x = 0.6, y = 0.62, font = UI.TYPE.note,   -- x, y: offset as a fraction of r
-	-- On the game's own level circle: a quarter larger, and further out on the portrait's edge.
+	-- With the game's level circle: larger, and further out on the portrait's edge.
 	game = { ring = 34, font = UI.TYPE.note, x = 0.72, y = 0.74 } }
 
 local function Badge(plate, box)
@@ -666,23 +666,34 @@ end
 local function Words(plate)
 	local art = plate.gameFramed and plate.gameDef
 	local at = art and art.levelText
-	local word = plate.levelWord
-	if not (at and T.db.portrait.level and plate.unit ~= nil) then
-		if word and word:IsShown() then word:Hide() end
-		return false
-	end
+	local on = at and T.db.portrait.level and plate.unit ~= nil
+	-- Two strings, because Theme.Centre can't be undone on one: levelInk is centered by its digits, for "CENTER", and
+	-- levelWord is anchored by its box.
+	local use = on and (at.point == "CENTER" and "levelInk" or "levelWord")
+	local ink, boxed = plate.levelInk, plate.levelWord
+	if ink and use ~= "levelInk" and ink:IsShown() then ink:Hide() end
+	if boxed and use ~= "levelWord" and boxed:IsShown() then boxed:Hide() end
+	if not on then return false end
 	local k = plate.gameK or 1
+	local word = plate[use]
 	if not word then
 		word = UI.Words(plate.overlay, ns.Plate.BandFont(at.size), UI.colors.text, { world = true })
 		word:SetWordWrap(false)
-		plate.levelWord = word
+		plate[use] = word
 	end
-	local key = at.point .. ":" .. at.x .. ":" .. at.y .. ":" .. k
+	local key = at.point .. ":" .. at.x .. ":" .. at.y .. ":" .. k .. ":" .. tostring(plate.useOrigin)
 	if word.at ~= key then
 		word.at = key
 		word:SetFontObject(ns.Plate.BandFont(math.max(6, math.floor(at.size * k + 0.5))))
-		word:ClearAllPoints()
-		plate:At(word, at.point, (at.x - art.at[1]) * k, -(at.y - art.at[2]) * k)
+		local x, y = (at.x - art.at[1]) * k, -(at.y - art.at[2]) * k
+		if use == "levelInk" then
+			local origin = plate.useOrigin
+			Theme.Centre(word, origin and plate.gameOrigin or plate.owner, origin and x + plate.originX or x,
+				origin and y - plate.originY or y, "TOPLEFT")
+		else
+			word:ClearAllPoints()
+			plate:At(word, at.point, x, y)
+		end
 	end
 	local level, red, green, blue = ns.Units.Level(plate.unit)
 	word:SetText(level)
@@ -691,6 +702,55 @@ local function Words(plate)
 	word:SetTextColor(red, green, blue)
 	if not word:IsShown() then word:Show() end
 	return true
+end
+
+-- Draws the badge as the client has it, from a unit frame style's `circle` (L.GAME_ART): at its size and place, with its
+-- number, or its skull for a hidden level. circle nil: leaves that to P.Level again.
+local function Circled(plate, badge, art, circle)
+	local number, skull = badge.number, badge.skull
+	badge.word:SetShown(circle == nil)
+	if not circle then
+		if number then number:Hide() end
+		if skull then skull:Hide() end
+		return
+	end
+	if not number then
+		-- Placed by its box, as the client's is. badge.word is placed by its ink.
+		number = UI.Words(badge, ns.Plate.BandFont(circle.size), nil, { world = true, justify = "CENTER" })
+		number:SetWordWrap(false)
+		skull = badge:CreateTexture(nil, "OVERLAY")
+		skull:SetPoint("CENTER")
+		badge.number, badge.skull = number, skull
+	end
+	local _, k = plate:GameScale()
+	if badge.sized ~= k then
+		badge.sized, badge.at = k, nil
+		local ring = L.AtlasSize(L.GAME_LEVEL.atlas) or BADGE.game.ring
+		badge:SetSize(ring * k, ring * k)
+		ns.Plate.Letter(number, ns.Plate.BandFont(math.max(6, math.floor(circle.size * k + 0.5))))
+		number:ClearAllPoints()
+		number:SetPoint("CENTER", badge, "CENTER", 0, -circle.drop * k)
+		local width, height = L.AtlasSize(circle.skull)
+		if width then
+			L.SetAtlas(skull, circle.skull)
+			skull:SetSize(width * k, height * k)
+		end
+	end
+	badge:ClearAllPoints()
+	plate:At(badge, "CENTER", (circle.x - art.at[1]) * k, -(circle.y - art.at[2]) * k)
+	local level, red, green, blue = ns.Units.Level(plate.unit)
+	local hidden = type(level) ~= "number"
+	number:SetShown(not hidden)
+	skull:SetShown(hidden)
+	if hidden then return end
+	number:SetText(level)
+	local ink = plate.unit == "player" and circle.own or nil
+	if not ink then
+		local foe = UnitCanAttack("player", plate.unit)
+		if not issecretvalue(foe) and not foe then ink = circle.calm end
+	end
+	if ink then red, green, blue = ink[1], ink[2], ink[3] end
+	number:SetTextColor(red, green, blue)
 end
 
 function P.Level(plate)
@@ -723,13 +783,16 @@ function P.Level(plate)
 			badge.game:SetAllPoints()
 		end
 		L.SetAtlas(badge.game, L.GAME_LEVEL.atlas)
-		local metal = UI.ForeverMetal and UI.ForeverMetal()
-		badge.game:SetDesaturated(metal ~= nil)
-		if metal then badge.game:SetVertexColor(metal[1], metal[2], metal[3])
-		else badge.game:SetVertexColor(1, 1, 1) end
+		if UI.ForeverTint then UI.ForeverTint(badge.game) end
 	end
 	if badge.game then badge.game:SetShown(gameFace) end
 	if badge.dial:IsShown() == gameFace then badge.dial:SetShown(not gameFace) end
+	local circle = gameFace and art.circle or nil
+	Circled(plate, badge, art, circle)
+	if circle then
+		if not badge:IsShown() then badge:Show() end
+		return true
+	end
 	if badge.sized ~= gameFace then
 		badge.sized = gameFace
 		local size = gameFace and BADGE.game or BADGE
@@ -864,7 +927,7 @@ local function MakeButton(button, plate)
 	cooldown:SetAllPoints(icon)
 	cooldown:SetDrawBling(false)
 	cooldown:SetDrawEdge(false)
-	cooldown:SetHideCountdownNumbers(true)   -- the time is our own text
+	cooldown:SetHideCountdownNumbers(true)   -- we draw the time as text
 	cooldown:SetReverse(true)                -- the shade grows as time runs out
 	parts.cooldown = cooldown
 	local over = CreateFrame("Frame", nil, button)

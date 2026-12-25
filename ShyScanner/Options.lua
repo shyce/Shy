@@ -13,7 +13,7 @@ local function MutedCount()
 	return n
 end
 
--- One creature at a time through T:SetMuted, so the map and the plates hear each one.
+-- Goes through T:SetMuted for each one, so the map and the nameplates update. Returns how many there were.
 local function ClearMuted()
 	local ids = {}
 	for id, on in pairs(T.db.muted) do
@@ -28,15 +28,15 @@ T:Settings({
 
 	{ section = "What to watch for" },
 	{ key = "rares", label = "Rare creatures", words = "rare elite silver dragon spawn",
-		desc = "Alert in the head when a rare creature appears nearby." },
+		desc = "Alerts you when a rare creature is nearby." },
 	{ key = "quests", label = "Elusive quest spawns", needs = "Quest", words = "quest starter stealth scattered roamer",
-		desc = "Watch for scattered quest mobs as you pass through their zone instead of walking every spawn." },
+		desc = "Watches for scattered quest mobs while you play in their zone, so you don't have to search every spawn." },
 	{ key = "plates", label = "Marks on nameplates", words = "nameplate icon horn rare",
 		desc = "Put the rare emblem on a rare creature's nameplate." },
 	{ key = "share", label = "Share with your party", words = "group sync party sighting",
-		desc = "Tell your party when you spot something, and hear about theirs. They need these addons too." },
+		desc = "Tells your party when you spot something, and tells you when they do. They need these addons too." },
 
-	{ section = "In the head" },
+	{ section = "Alerts" },
 	{ key = "sound", label = "Alert sound", words = "audio chime warning mute",
 		items = {
 			{ value = "raid", text = "Warning" },
@@ -49,13 +49,13 @@ T:Settings({
 		desc = "Light the game's icon on your taskbar when a creature is spotted." },
 	{ key = "hold", label = "Time on screen", min = 5, max = 30, step = 1,
 		format = function(v) return v .. "s" end,
-		desc = "How long a sighting stays in the head before it moves to recent sightings." },
+		desc = "How long an alert stays up before it moves to your recent sightings." },
 	{ key = "cooldown", label = "Quiet time", min = 30, max = 300, step = 15,
 		format = function(v) return v .. "s" end,
-		desc = "How long before the same creature can ring the alert again." },
+		desc = "How long before the same creature can alert you again." },
 	{ id = "test", label = "Test alert", button = "Play",
 		run = function() T:Test() end,
-		desc = "Show a sample sighting in the head right now." },
+		desc = "Shows a sample alert. Your party won't get it." },
 
 	{ section = "Sweep key and marking" },
 	{ key = "autoMark", label = "Auto-mark nearby mobs", words = "raid target skull moon quest",
@@ -78,7 +78,7 @@ T:Settings({
 		desc = "Turn alerts back on for every creature you muted." },
 })
 
-T:Command("test", "show a sample sighting in the head", function(rest)
+T:Command("test", "show a sample alert", function(rest)
 	T:Test(tonumber(rest))
 end)
 

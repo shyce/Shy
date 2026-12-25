@@ -1,6 +1,7 @@
--- The Browse tab: LFM and LFG posts from chat channels and Group Finder
--- listings in one list, by category, with filters, a sort order and a detail
--- tooltip. Someone who both posted and listed shows once, as the chat post.
+-- The Browse tab: chat posts and Group Finder listings in one list, with filters and a sort order. Someone who did both
+-- shows once, as the chat post.
+--
+-- A post's `kind` is "lfm" for a group and "lfg" for a player.
 
 local ADDON, ns = ...
 local T, D, W = ns.T, ns.Data, ns.W
@@ -11,30 +12,26 @@ local Bt = {}
 ns.BoardTab = Bt
 
 local PAD = 16
--- The filter rows, down from the page's top, and the class strip's gap from the levels before it.
+-- The three rows of filters, down from the page's top. STRIP is the gap before the class icons.
 local ROW = { FIRST = 12, SECOND = 44, THIRD = 76, STRIP = 18 }
 local LIST_TOP = 112
--- A row: two lines (W.Line), each in two parts. At the left from X: the name and what we know of them over the
--- dungeon and what they wrote. At the right, RIGHT wide: the seats over the place and the source, beside the
--- buttons. TOP and FOOT: each line's middle from the row's top and foot. A wider window gives the left the room.
--- Their class stands at the row's left (ICON, ICON_X in). BUTTON: the room the words at its right keep.
+-- A post has two lines, each split in a left part from X and a right part RIGHT wide. A wider window only widens the
+-- left. CLEAR is the gap between them. TOP and FOOT are the middles of the lines, from the row's top and bottom.
 local COL = { ICON = 28, ICON_X = 10, X = 46, RIGHT = 276, CLEAR = 12, TOP = -13, FOOT = 14, EDGE = 8, BUTTON = 96 }
 local KINDS = { false, "lfm", "lfg" }
 local ROLES = { false, "tank", "healer", "dps" }
 -- Palette tables by reference, so they follow a theme change.
 local GROUP, PLAYER = C.hot, C.good
-local HINTS = { { "left", "Whisper" }, { "right", "More" } }
 
--- Nearest first: a tier outweighs any gap (yards) inside it.
+-- For the "Nearest first" order. TIER is bigger than GAP, so the gap in yards only counts within a tier.
 local NEAREST = { TIER = 1e7, GAP = 1e6 }
 
--- Where they are: what the post says, else a friend's or guildmate's zone (or where they were seen), else the zone
--- whose channel they posted in.
+-- Where the author is, best guess first. post.zone is the zone of the channel they posted in.
 local function Area(post)
 	return post.area or Search.Where(post.name) or post.zone
 end
 
--- Sort orders: higher key first, newer post on a tie.
+-- Higher keys come first. A tie goes to the newer post. Saved as an index (browse.order), so only add at the end.
 local SORTS = {
 	{ text = "Newest first", key = function(post) return 0 end },
 	{ text = "By dungeon", key = function(post)
@@ -46,16 +43,14 @@ local SORTS = {
 		return post.kind == "lfm" and post.count and post.size and post.size > 0 and post.count / post.size or -1
 	end },
 	{ text = "Highest level first", key = function(post) return post.level or 0 end },
-	-- In enum order; posts with no style last.
 	{ text = "By style", key = function(post) return post.style and post.style > 0 and -post.style or -math.huge end },
-	-- Your zone first, then next door, your continent, another, an instance; nowhere known last.
 	{ text = "Nearest first", key = function(post)
 		local near, gap = W.NearRank(Area(post))
 		return -(near * NEAREST.TIER + math.min(gap, NEAREST.GAP))
 	end },
 }
 
--- Filters only a Group Finder listing can match; ticking one hides chat posts.
+-- Only Group Finder listings can match these, so ticking one hides chat posts.
 local QUALITIES = {
 	{ key = "friendly", text = "New players welcome", has = function(post) return post.friendly == true end },
 	{ key = "known", text = "Friend or guildmate inside", has = function(post) return (post.guild or post.friends) == true end },
@@ -67,21 +62,21 @@ local SOURCES = {
 	{ value = "chat", text = "Only chat" },
 }
 
--- The filters live in ns.char.browse (ns.BROWSE): kind, role, dungeon, order, source, styles (style value -> true),
--- wanted (quality key -> true), classes (class -> true) and levels ({ on, low, high }: unset follows yours). The words
--- typed in the search box are this session's only: a word from last week never empties the list.
-local LEVELS = { AROUND = 3 }   -- levels either side of yours while the range follows you
+-- Filters are saved per character in ns.char.browse (defaults in ns.BROWSE).
+--   styles, wanted, classes   sets: style value, QUALITIES key, class -> true. Empty means any.
+--   levels                    { on, low, high }. low and high are nil until you change them, and follow your level.
+-- The search text isn't saved, so an old search never hides posts at the next login.
+local LEVELS = { AROUND = 3 }   -- levels above and below yours
 local function B() return ns.char.browse end
 local typed = ""
 
--- The levels in view: what you set, else yours and a few either side.
 local function Range()
 	local levels = B().levels
 	local mine, top = UnitLevel("player"), GetMaxPlayerLevel()
 	return levels.low or math.max(1, mine - LEVELS.AROUND), levels.high or math.min(top, mine + LEVELS.AROUND)
 end
 
--- A stepper's press: the range stops following you and keeps what you set.
+-- Saves both ends, so the range stops following your level.
 local function StepLevel(which, delta)
 	local levels = B().levels
 	levels.low, levels.high = Range()
@@ -92,16 +87,16 @@ local function StepLevel(which, delta)
 	ns.Changed()
 end
 
--- A word the summary says once: what a role took off your class picks (text, and until when).
+-- A short message in the summary, shown until `till`.
 local notice = { text = nil, till = 0 }
 local NOTICE_SECONDS = 8
 
--- The category in view: shared with the Run tab's start screen.
+-- "dungeon", "raid", "zone" or "custom". Shared with the Run tab's start screen.
 local function ViewKind()
 	return Search.Kind()
 end
 
--- A post belongs to the category when it names something of that kind, or names nothing.
+-- Whether a post is in a category. One that names nothing is in all of them.
 local function OfKind(post, which)
 	if #post.keys == 0 then return true end
 	for _, key in ipairs(post.keys) do
@@ -111,9 +106,10 @@ local function OfKind(post, which)
 	return false
 end
 
--- Whether a post shows, and when it doesn't, which filter left it out: "level", "class" (a class you didn't pick),
--- "unclassed" (a class not known while you picked some) or "other". low, high: the levels in view. anyKind: groups
--- and players both, whichever is picked (for the counts on those filters).
+-- Returns true, or false and the key in `hidden` to count it under. "unclassed": you picked classes and theirs isn't
+-- known.
+--   which     the category
+--   anyKind   true ignores the Groups and Players filter, for the counts on it
 local function Matches(post, low, high, which, anyKind)
 	local b = B()
 	if not OfKind(post, which) then return false, "other" end
@@ -129,7 +125,7 @@ local function Matches(post, low, high, which, anyKind)
 		local hay = (post.name .. " " .. post.text .. " " .. (Board.DungeonText(post) or "")):lower()
 		if not hay:find(typed, 1, true) then return false, "other" end
 	end
-	-- A player by their own level and class; a group by its dungeon's levels, whoever leads it.
+	-- Players are matched by level and class, groups only by their dungeon's levels.
 	local solo = post.kind == "lfg"
 	if b.levels.on then
 		local fits = solo and Board.InRange(post.level, low, high) or (not solo and Board.FitsLevel(post, low, high))
@@ -142,7 +138,7 @@ local function Matches(post, low, high, which, anyKind)
 	return true
 end
 
--- The style button's label and whether any filter is on.
+-- Returns the label of the style and filter menu, and whether anything in it is on.
 local function QualityLabel()
 	local b = B()
 	local names, more = {}, b.source and 1 or 0
@@ -157,16 +153,15 @@ local function QualityLabel()
 	return text == "" and (more == 1 and "1 filter" or (more .. " filters")) or (text .. "  +" .. more), true
 end
 
--- "dungeon", "raid", "zone", "listing" for the buttons' words.
 local function Noun(which)
 	if which == "dungeon" or which == "raid" or which == "zone" then return which end
 	return "listing"
 end
 
--- What the filters left out, by why, counted as the list is made; and what can't be read.
+-- How many posts the last refresh left out, by reason (see Matches). foreign: in a language you can't read.
 local hidden = { level = 0, class = 0, unclassed = 0, other = 0, foreign = 0 }
 
--- Where a value stands in a list of choices (the first when it isn't there).
+-- 1 if it isn't there.
 local function IndexOf(list, value)
 	for i, v in ipairs(list) do
 		if v == value then return i end
@@ -179,7 +174,7 @@ local function CreateRow(content)
 	row.padA, row.padMore = "Whisper", true
 	row.class = W.ClassIcon(row, COL.ICON)
 	row.class:SetPoint("LEFT", COL.ICON_X, 0)
-	-- The left: the name, their level and class, what the post is, how long ago; under it the dungeon, then their words.
+	-- The left part.
 	row.name = W.Name(row, 13)
 	row.info = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.chip = W.Chip(row)
@@ -191,7 +186,7 @@ local function CreateRow(content)
 	row.foot = W.Line(row, "BOTTOMLEFT", COL.X, COL.FOOT)
 	row.topFacts = { row.name, row.info, row.chip, row.ago }
 	row.footFacts = { row.dungeon }
-	-- The right: the seats; under them how near they are, then where the post came from.
+	-- The right part.
 	row.seats = W.Seats(row, 14)
 	row.near = W.Near(row)
 	row.source = UI.Text(row, "", UI.TYPE.note, false, C.dim)
@@ -199,12 +194,10 @@ local function CreateRow(content)
 	row.under = W.Line(row, "BOTTOMRIGHT", -COL.RIGHT, COL.FOOT)
 	row.rightFacts = { row.seats }
 	row.underFacts = { row.near, row.source }
-	-- Once asked, their standing takes the button's place.
+	-- Takes the Ask button's place once you've asked.
 	row.state = W.Chip(row)
 	row.state:SetPoint("TOPRIGHT", -COL.EDGE, -5)
 
-	-- A group can be asked for a spot; a player asked into your run, or invited outright. Quiet words, as on the
-	-- Run tab: a list of them reads as a column, not a wall of buttons.
 	row.action = W.Quiet(row, "Ask", function(self)
 		local post = row.item
 		if post.kind == "lfg" then
@@ -215,7 +208,6 @@ local function CreateRow(content)
 	end)
 	row.action:SetGlyph("talk")
 	row.action:SetPoint("TOPRIGHT", -COL.EDGE, -3)
-	-- (What the whisper will say: only a hover can show it.)
 	W.Tip(row.action, function() return row.item.kind == "lfg" and "Ask them to join you" or "Ask for a spot" end, function()
 		local post = row.item
 		if post.kind == "lfg" then return "Whispers: " .. Run.AskText(post, nil) end
@@ -234,7 +226,7 @@ local function CreateRow(content)
 		end
 	end)
 	row:HookScript("OnEnter", function(self)
-		local name, opts = W.PostDetails(self.item, HINTS)
+		local name, opts = W.PostDetails(self.item)
 		UI.Tip(self, name, nil, opts)
 	end)
 	row:HookScript("OnLeave", function(self) UI.TipHide(self) end)
@@ -242,7 +234,7 @@ local function CreateRow(content)
 end
 
 local UpdateRow
--- The clock's turn for a row: its age says the next thing.
+-- For W.Clock, to update the age.
 local function Again(row) UpdateRow(row, row.item) end
 
 function UpdateRow(row, post)
@@ -272,8 +264,7 @@ function UpdateRow(row, post)
 	row.source:SetText(source or "")
 	row.source:SetShown(source ~= nil)
 
-	-- A player can be asked into your run (if there is one); a group for a spot.
-	-- Someone ignored is shown as such, with nothing to press.
+	-- You can always ask a group for a spot, but only ask a player when you have a run.
 	local p = People.Get(post.name)
 	local ignored = People.IsIgnored(post.name)
 	local asked = p and p.status ~= "found" and p.status ~= "passed"
@@ -292,7 +283,6 @@ function UpdateRow(row, post)
 	if ignored then row.chip:Set("Ignored", C.bad) end
 	row:SetAlpha(ignored and 0.5 or 1)
 
-	-- Each line within what really stands beside it.
 	local width = row:GetWidth()
 	local left = width - COL.X - COL.RIGHT - COL.CLEAR
 	row.top:Lay(left, row.topFacts, nil, true)
@@ -303,7 +293,7 @@ function UpdateRow(row, post)
 end
 
 function Bt.Create(page)
-	-- First row: kind, role, search, refresh
+	-- First row of filters
 	local kinds = W.Segments(page, { "Everything", "Groups", "Players" }, function(i)
 		B().kind = KINDS[i]
 		ns.Changed()
@@ -323,7 +313,6 @@ function Bt.Create(page)
 		W.Tip(b, "Role", "Groups with this role open, and players who can fill it. Chat posts that name no roles still show.")
 	end
 
-	-- (Refresh on the foot, with what the list holds.)
 	local refresh = W.Button(page, "Refresh", 90, function() Search.Browse() end)
 	W.PadKey(page, "Y", "Refresh", refresh)
 	refresh:SetHeight(24)
@@ -332,7 +321,7 @@ function Bt.Create(page)
 	W.Tip(refresh, "Refresh", function()
 		local finder = Search.finder
 		local when = finder.when and finder.kind == ViewKind() and ("Last asked " .. W.When(finder.when) .. ". ") or ""
-		return when .. "Asks the Group Finder again for " .. D.KindName(ViewKind()):lower() .. ". Listings update on their own after that. Chat posts show up as people post them."
+		return when .. "Asks the Group Finder again for " .. D.KindName(ViewKind()):lower() .. ". Listings update automatically after that."
 	end)
 
 	local find = UI.Input(page, nil, function() return typed end, function(v)
@@ -342,23 +331,22 @@ function Bt.Create(page)
 	find:SetPoint("TOPRIGHT", -PAD, -ROW.FIRST)
 	find:Refresh()
 
-	-- Second row: category, dungeon, order, style
+	-- Second row
 	local category = W.MenuButton(page, "", 130, function(root)
 		root:CreateTitle("Category")
 		for _, k in ipairs(D.kinds) do
 			root:CreateRadio(k.name, function() return ViewKind() == k.kind end, function()
 				ns.char.kind = k.kind
 				B().dungeon = false
-				Search.Look(k.kind)   -- from a click
+				Search.Look(k.kind)   -- the game only allows this from a click
 				ns.Changed()
 			end)
 		end
-	end, "Dungeons, raids, quest zones or custom listings, as the Group Finder sorts them. Pick one to search the Group Finder for it.")
+	end, "What kind of run you're after. Picking one searches the Group Finder for it.")
 	category:SetHeight(24)
 	category:SetPoint("TOPLEFT", PAD, -ROW.SECOND)
 
 	local which = W.MenuButton(page, "", 184, function(root)
-		-- Those with posts right now, with a count; with levels picked, everything for them too.
 		local counts = Search.Counts()
 		local run = Run.Get()
 		local mine = run and D.byKey[run.key]
@@ -367,8 +355,7 @@ function Bt.Create(page)
 		local low, high = Range()
 		do
 			root:CreateTitle("Which " .. Noun(view) .. "?")
-			-- A row per dungeon: its range and size under the name, who's listed at the right. `lead` opens its line
-			-- (your run's: the name alone is the label, so it is never cut).
+			-- lead: goes before the levels on the second line, for "Your run".
 			local function Pick(text, key, d, lead)
 				local entry = root:CreateRadio(text, function() return b.dungeon == key end, function()
 					b.dungeon = key
@@ -395,7 +382,7 @@ function Bt.Create(page)
 				if d ~= mine and (counts[d.key] or (b.levels.on and Board.ForLevel(d, low, high))) then Pick(d.name, d.key, d) end
 			end
 		end
-	end, "Posts for one dungeon, raid or zone. It lists the ones with posts right now, plus everything for the levels you picked.")
+	end, "Shows posts for one place. The menu has places with posts right now, plus any for the levels you picked.")
 	which:SetHeight(24)
 	which:SetPoint("LEFT", category, "RIGHT", 8, 0)
 
@@ -407,13 +394,11 @@ function Bt.Create(page)
 				ns.Changed()
 			end)
 		end
-	end, "Sort by newest, dungeon level, fullest group, highest level, style or who's nearest.")
+	end, "Which posts come first.")
 	sort:SetHeight(24)
 	sort:SetPoint("LEFT", which, "RIGHT", 8, 0)
 
-	-- Three groups: the listing's style (the game's own names, straight under the title: a section there would join
-	-- the title as one header), then what the group has and where posts come from under their sections. Clearing
-	-- them is last, greyed while nothing is picked.
+	-- The styles have no section title, because a section right under the menu's title merges with it.
 	local qualities = W.MenuButton(page, "", 150, function(root)
 		local b = B()
 		root:CreateTitle("Filters")
@@ -448,12 +433,12 @@ function Bt.Create(page)
 			clear:SetEnabled(false)
 			clear:SetTooltip("No filters are on.")
 		end
-	end, "Listing style, new players welcome, a guildmate or friend inside, a fresh run, or where posts come from. Only Group Finder listings carry these, so picking one hides chat posts.")
+	end, "Filter by style, group or where it was posted. Chat posts have no style or group details, so those filters hide them.")
 	qualities:SetHeight(24)
 	qualities:SetPoint("LEFT", sort, "RIGHT", 8, 0)
 
-	-- Third row: the levels (any, or a range that follows yours until you step it), then the classes of players.
-	local LEVEL_TIP = { "Levels", "A player shows by their own level, a group by its dungeon's. Shift-click steps by five. The mouse wheel works too." }
+	-- Third row
+	local LEVEL_TIP = { "Levels", "Players go by their level, groups by their dungeon's. Shift-click steps by five, and the mouse wheel works too." }
 	local anyLevel = W.Segments(page, { "Any level", "Levels" }, function(i)
 		B().levels.on = i == 2
 		ns.Changed()
@@ -484,8 +469,7 @@ function Bt.Create(page)
 	summary:SetWordWrap(false)
 	ns.Window.OnFoot(summary, "LEFT")
 
-	-- The foot's words: a notice while it lasts, the counts, when the Group Finder was asked. Each whole while it fits
-	-- beside Refresh, in that order. Said again only as a notice runs out or the age moves on.
+	-- Say writes the summary at the bottom, and runs again when a notice expires or the age changes.
 	local said = { counts = {}, parts = {}, view = nil, room = ns.Window.WIDTH - PAD * 2 - 90 - W.LINE.GAP }
 	local function Say(fs)
 		local parts, finder = said.parts, Search.finder
@@ -510,14 +494,13 @@ function Bt.Create(page)
 	empty:SetSpacing(4)
 	empty:SetPoint("CENTER", 0, 0)
 
-	-- Laid out for the room the page has: the list fills it under the filters.
 	function page:Fit(w, h)
 		if not (w and h) or w <= 0 or h <= 0 then return end
 		list:Fit(w - PAD * 2, h - LIST_TOP - 8)
 		empty:SetWidth(w - PAD * 2 - 80)
 		said.room = w - PAD * 2 - 90 - W.LINE.GAP
 	end
-	-- Every filter at once back to the start, from the empty list itself: any level, every class, the order kept.
+	-- Clears every filter, the level range too, so all posts in the category show. Keeps the sort order.
 	local function ClearFilters()
 		local b = B()
 		b.kind, b.role, b.dungeon, b.source = false, false, false, false
@@ -550,13 +533,12 @@ function Bt.Create(page)
 		local parts = {}
 		if hidden.level > 0 then parts[#parts + 1] = W.Plural(hidden.level, "post") .. " outside " .. low .. "-" .. high end
 		local classed = hidden.class + hidden.unclassed
-		if classed > 0 then parts[#parts + 1] = W.Plural(classed, "player") .. " of other classes, or of a class not known" end
+		if classed > 0 then parts[#parts + 1] = W.Plural(classed, "player") .. " of other or unknown classes" end
 		if hidden.other > 0 then parts[#parts + 1] = W.Plural(hidden.other, "post") .. " hidden by your filters" end
 		if hidden.foreign > 0 then
-			parts[#parts + 1] = hidden.foreign .. " in a language you can't read (shown with \"Posts you can read\" off in the settings)"
+			parts[#parts + 1] = hidden.foreign .. " in other languages. Turn off \"Posts you can read\" in the settings to see them."
 		end
-		-- (Class picks narrow players only: say so when they leave groups showing nowhere.)
-		if next(b.classes) and b.kind ~= "lfg" then parts[#parts + 1] = "Your class picks only narrow players. Groups show whoever leads them." end
+		if next(b.classes) and b.kind ~= "lfg" then parts[#parts + 1] = "Your class picks only filter players, not groups." end
 		return "Nothing matches.\n" .. table.concat(parts, "\n")
 	end
 
@@ -566,7 +548,7 @@ function Bt.Create(page)
 		local view = ViewKind()
 		local all = Search.Everything()
 		local rows, groups = {}, 0
-		-- How many each of Everything, Groups and Players would show, with every other filter as it stands.
+		-- The counts on Everything, Groups and Players. The other filters apply.
 		local would = { lfm = 0, lfg = 0 }
 		hidden.level, hidden.class, hidden.unclassed, hidden.other, hidden.foreign = 0, 0, 0, 0, 0
 		for _, post in ipairs(all) do
@@ -592,7 +574,7 @@ function Bt.Create(page)
 		end
 		local order = SORTS[b.order] and b.order or 1
 		local key = SORTS[order].key
-		-- (Each post's key once, not once a comparison.)
+		-- Worked out once per post, not on every comparison.
 		local keys = {}
 		for _, post in ipairs(rows) do keys[post] = key(post) end
 		table.sort(rows, function(a, b)
@@ -617,10 +599,9 @@ function Bt.Create(page)
 			lowStep:Refresh()
 			highStep:Refresh()
 		end
-		-- (Classes narrow players: no use with groups alone in view.)
+		-- Classes only filter players.
 		classes:SetShown(b.kind ~= "lfm")
 		classes:Refresh()
-		-- A filter that narrows the list shows its pick in the accent's light.
 		which:SetLabel(picked and (picked.short or picked.name) or ("Any " .. Noun(view)), picked and C.hot or C.text)
 		sort:SetLabel(SORTS[order].text, C.text)
 		local label, picky = QualityLabel()
@@ -628,7 +609,7 @@ function Bt.Create(page)
 
 		refresh:SetShown(Listing.Available())
 		W.Countdown(refresh, Search.LookLeft, Searching, "Refresh")
-		-- (A category picked with the gamepad's own press couldn't search: Refresh does, and stands out till then.)
+		-- `owed`: a category picked from a menu with the gamepad, which the game doesn't let search. Refresh can.
 		refresh:SetPrimary(Search.finder.owed ~= nil)
 
 		local players = #rows - groups
@@ -651,7 +632,8 @@ function Bt.Create(page)
 		clear:SetShown(#rows == 0 and filtering ~= nil and filtering ~= false)
 	end
 
-	-- Gamepad: First, Edge routing across the 3 filter rows + list + foot, and BACK to focus Search.
+	-- Gamepad. BACK goes to the search box. First is where it starts, and Edge(dir, at) moves it from the control `at`
+	-- through the filter rows, the list and Refresh. Edge returns whether it handled the move.
 	UI.PadAction(page, "BACK", {
 		text = function() return find:IsVisible() and "Search" or nil end,
 		run = function() if find:IsVisible() then ns.Window.Focus(find) end end,

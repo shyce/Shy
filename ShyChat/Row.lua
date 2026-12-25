@@ -1,19 +1,21 @@
 -- The chat's tab row, along its whole header. Every docked window gets a core tab (like the docked conversations
--- in Whispers.lua), in an order saved per character. The game's own tabs are hidden under the row (Look.lua).
+-- in Whispers.lua), in an order saved per character. The game's tabs are hidden under the row (Look.lua).
 -- A tab dragged along the row lands where it's dropped (UI.Lane). A tab pulled off the row comes away as its
 -- window. The chat's first window never leaves the dock. The screen lock is the one switch.
 --
 -- A carried window is dropped by the mouse button alone, checked each frame it's carried. A drag's end is never
--- sent to a button that changed under it, the same as with the game's own tab.
+-- sent to a button that changed under it, the same as with the game's tab.
 --
--- Taint: a press on a tab is the game's own. A secure button sits over each visible tab, and over each undocked
+-- Taint: a press on a tab goes to the game's tab. A secure button sits over each visible tab, and over each undocked
 -- window's tab, and clicks the window's game tab. A right click opens our menu (UI.Menu).
 -- The chat's one exception to its taint rule (Look.lua) is docking and undocking by drag. Only the game can do it,
 -- so this calls its steps at the moments its tab does (OnDragStart, FCF_StopDragging): FCF_UnDockFrame,
 -- FCF_SetLocked, FCF_SetTabPosition, FCF_UpdateButtonSide, FCF_DockFrame, FCF_SavePositionAndDimensions.
 -- Only from the drag, never in combat. None of the game's marks for a carried window is written (MOVING_CHATFRAME,
 -- SELECTED_CHAT_FRAME, the tab's fields and scripts), because the press that began the drag was the game's.
--- The dock fields those calls write are then tainted by us. That's the risk taken for the drag.
+-- The dock fields those calls write are then tainted by us. That's the risk taken for the drag with a mouse and
+-- keyboard. In gamepad mode the game reads those fields when chat is focused and then refuses the gamepad's keys, so
+-- there the game's tab takes the drag and the game docks and undocks (N, "Gamepad mode" below).
 -- The buttons are children of UIParent, placed by coordinates. Anything a protected frame anchors to becomes
 -- protected, and the chat must stay free to move. They can't move in combat, so the row doesn't move then. A
 -- button whose tab moved under it anyway stays covered until combat ends, so nothing unseen is clicked.
@@ -30,7 +32,7 @@ local C = UI.colors
 -- fast a tab held at a shaded end scrolls the row, per second. LEAST: the least visible width of a tab that takes a
 -- click. GAP: between tabs. AIMED: seconds after a window was last shown its room that docking counts as dropped
 -- there. REACH: how far over the strip the row takes the mouse (the game's tabs reach that high). QUIET: how far a
--- tab's own color dims at rest. WASH: your color on a carried tab. APPEAR: how fast a new tab fades in. SIDES: the
+-- tab's color dims at rest. WASH: your color on a carried tab. APPEAR: how fast a new tab fades in. SIDES: the
 -- room around a tab's name. PEOPLE: how many gone whisper windows a shell's row remembers.
 -- ROW to OVER: frame levels. The row sits under its tabs, a carried tab over the others, the shades over all of
 -- them, and the click buttons over those.
@@ -47,7 +49,7 @@ local K = {
 	tall = UI.HEAD_STRIP + UI.LINE,
 	CLICKS = { [1] = "LeftButton", [3] = "MiddleButton" },   -- by button number, for *type1 and *type3
 	CLICK = "/click %sTab %s",
-	BEAT = { 0.25, 0.5, 0.25, 0.5 },   -- alert flash seconds: up, held, down, off. The game's own timing
+	BEAT = { 0.25, 0.5, 0.25, 0.5 },   -- alert flash seconds: up, held, down, off. The game's timing
 	fight = "Tabs stay put in a fight. Move them when it's over.",
 	stays = "This is your main chat. It stays in the row.",
 	held = "The screen is locked. Unlock it to move the chat.",
@@ -115,6 +117,19 @@ function G.Keep(frame, x, y)
 	frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left + dx, top + dy)
 	frame:StartMoving()
 end
+
+-- Makes a window out of the dock follow the mouse. ShyCore drags the window's HUD piece, so it snaps and docks to the
+-- rest of the HUD (Piece.lua). If it refuses, the game moves the window and nothing snaps.
+-- x, y: the spot of the window to hold, in screen pixels. Nil for the spot under the mouse.
+function G.Start(frame, x, y)
+	frame:StopMovingOrSizing()
+	local Piece = ns.Piece
+	if Piece and Piece.Take(frame, x, y) then
+		G.byCore, G.gripL = true, nil
+		return
+	end
+	frame:StartMoving()
+end
 local Lift, Drop, Hold, Unhold, Taken, Land, Floats, Soon, Once
 
 local function TabOf(frame)
@@ -154,6 +169,28 @@ local function Tenths(n)
 	return floor(n * 10 + 0.5)
 end
 
+-- What a tab is wide besides its name.
+function G.Sides(tab)
+	local D = ns.Dress
+	return D and D.Room(tab) or K.SIDES
+end
+
+-- The light under the mouse in a look that dresses chat as a game client. The click buttons cover the tabs, so none
+-- of them hears the mouse itself. A lone window's tab is the game's, and is lit as the game lights one it holds.
+function G.Under(b, over)
+	local D = ns.Dress
+	if not D then return end
+	D.Hover(over and b.slot or nil)
+	local was = b.lights
+	b.lights = nil
+	-- A carried window's tab stays lit until it's put down (Land).
+	if was and not (G.float and TabOf(G.float) == was) then was:UnlockHighlight() end
+	if over and b.frame and not b.slot and D.Worn() then
+		b.lights = TabOf(b.frame)
+		b.lights:LockHighlight()
+	end
+end
+
 local function Tell(script)
 	return function(self)
 		local slot = self.slot
@@ -184,10 +221,15 @@ local function Over(i, pool)
 	local came = Tell("OnEnter")
 	b:SetScript("OnEnter", function(self)
 		came(self)
+		G.Under(self, true)
 		local owner = self.owner or rows[1]
 		if owner then owner.Check() end
 	end)
-	b:SetScript("OnLeave", Tell("OnLeave"))
+	local went = Tell("OnLeave")
+	b:SetScript("OnLeave", function(self)
+		went(self)
+		G.Under(self, false)
+	end)
 	b:HookScript("OnMouseDown", G.Press)
 	b:SetScript("OnDragStart", function(self)
 		if self.frame then Lift(self.frame) end
@@ -231,24 +273,195 @@ local function Stood(f, x, y, w, h)
 	f:SetSize(w, h)
 end
 
+-- Gamepad mode. FCF_DockFrame and FCF_UnDockFrame called from here taint the dock, and once chat is focused the game
+-- refuses SetPreferredGamepadInteractTarget and UseAction. So the game's tab is placed over ours, invisible, and takes
+-- the clicks and the drag. Its OnDragStart undocks the window and its OnUpdate (FCFTab_OnUpdate) docks it. This only
+-- post-hooks them. The dock's first window never leaves, so it keeps our click button.
+-- N.at: game tab -> { frame, slot, owner }. slot and owner (the row) are nil for a window alone.
+-- N.out, N.outAt: the window the game last undocked, and when. N.unseen: tabs scrolled out of view, their mouse off.
+local N = { at = setmetatable({}, { __mode = "k" }), hooked = setmetatable({}, { __mode = "k" }),
+	unseen = setmetatable({}, { __mode = "k" }) }
+
+function N.Takes(frame)
+	if not UI.PadOn() or frame == DEFAULT_CHAT_FRAME or frame == GeneralDockManager.primary then return false end
+	-- The game doesn't drag a locked window that's out of the dock.
+	return frame.isDocked ~= nil or not frame.isLocked
+end
+
+function N.Hook(tab)
+	if N.hooked[tab] then return end
+	N.hooked[tab] = true
+	local enter, leave = Tell("OnEnter"), Tell("OnLeave")
+	tab:HookScript("OnEnter", function(self)
+		local at = N.at[self]
+		if not at then return end
+		if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+		at.over = true
+		enter(at)
+		G.Under(at, true)
+		if at.owner then at.owner.Check() end
+	end)
+	tab:HookScript("OnLeave", function(self)
+		local at = N.at[self]
+		if not (at and at.over) then return end
+		at.over = nil
+		leave(at)
+		G.Under(at, false)
+	end)
+	tab:HookScript("OnClick", function(self, button)
+		local at = N.at[self]
+		if at and at.owner then at.owner.Clicked(at.frame, button) end
+	end)
+	tab:HookScript("OnMouseUp", function(self, button)
+		local at = N.at[self]
+		if at and button == "RightButton" then K.Menu(at.frame, at.slot and at.slot.tab) end
+	end)
+	-- For a docked window N.at is already nil here: the game's OnDragStart undocks it first, the row refills and Release
+	-- calls N.Free. So the frame comes from the tab's id.
+	tab:HookScript("OnDragStart", function(self)
+		if not (G.on and UI.PadOn()) then return end
+		local at = N.at[self]
+		local frame = at and at.frame or _G["ChatFrame" .. self:GetID()]
+		if frame then N.Taken(frame, self, at and at.owner) end
+	end)
+end
+
+-- Gives a tab back to the game. `unseen`: it stays in its row but is scrolled out of view, so it takes no mouse.
+function N.Free(frame, unseen)
+	local tab = TabOf(frame)
+	local at = tab and N.at[tab]
+	if at then
+		if at.over then
+			Tell("OnLeave")(at)
+			G.Under(at, false)
+		end
+		N.at[tab] = nil
+		tab:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
+		if ns.Order then ns.Order.Stir() end
+	end
+	unseen = unseen or nil
+	if tab and N.unseen[tab] ~= unseen then
+		N.unseen[tab] = unseen
+		tab:EnableMouse(not unseen)
+	end
+end
+
+-- Whether a tab takes the mouse over ours now, for its frame level (Order.lua). Nil when it doesn't.
+function N.Level(frame)
+	local at = N.at[TabOf(frame)]
+	return at and at.slot and K.OVER or nil
+end
+
+-- Lets a tab take the mouse for us. A right click opens our menu, so the game's tab doesn't get it.
+function N.Hold(frame, tab, slot, owner)
+	local at = N.at[tab]
+	if at and at.frame == frame and at.slot == slot then return end
+	N.Free(frame)
+	N.Hook(tab)
+	N.at[tab] = { frame = frame, slot = slot, owner = owner }
+	tab:RegisterForClicks("LeftButtonUp", "MiddleButtonUp")
+	if ns.Order then ns.Order.Stir() end
+end
+
+-- The dock's scroll frame is anchored to its last fixed tab (General, the combat log). Moving that tab would resize it,
+-- so it's anchored to the dock where it is now. The game anchors it to the tab again at its next pass.
+function N.Pin(tab)
+	local dock = GeneralDockManager
+	local scroll = dock.scrollFrame
+	for i = 1, scroll:GetNumPoints() do
+		local _, to = scroll:GetPoint(i)
+		if to == tab then
+			local l, r, foot = scroll:GetLeft(), scroll:GetRight(), scroll:GetBottom()
+			local left, under = dock:GetLeft(), dock:GetBottom()
+			if not (l and r and foot and left and under) or issecretvalue(l) or issecretvalue(left) then return end
+			scroll:SetPoint("LEFT", dock, "LEFT", l - left, 0)
+			scroll:SetPoint("BOTTOMRIGHT", dock, "BOTTOMLEFT", r - left, foot - under)
+			return
+		end
+	end
+end
+
+-- Places a window's game tab over our tab: x from the left of `row`, `wide` wide, both in the row's units.
+function N.Seat(slot, owner, row, x, wide)
+	local frame = slot.frame
+	local tab = TabOf(frame)
+	N.Hold(frame, tab, slot, owner)
+	local dock = GeneralDockManager
+	-- The dock's scroll frame would clip it.
+	if frame.isDocked and tab:GetParent() == dock.scrollFrame:GetScrollChild() then tab:SetParent(dock) end
+	local k = row:GetEffectiveScale() / tab:GetEffectiveScale()
+	x, wide = x * k, wide * k
+	local point, to, _, atX, atY = tab:GetPoint(1)
+	if point ~= "BOTTOMLEFT" or to ~= row or tab:GetNumPoints() ~= 1 or abs(atX - x) > 0.05 or atY ~= 0 then
+		if frame.isDocked then N.Pin(tab) end
+		tab:ClearAllPoints()
+		tab:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", x, 0)
+	end
+	local now = tab:GetWidth()
+	if issecretvalue(now) or abs(now - wide) > 0.05 then tab:SetWidth(wide) end
+	local O = ns.Order
+	local level = O and O.Level(frame, K.OVER) or K.OVER
+	if tab:GetFrameLevel() ~= level then tab:SetFrameLevel(level) end
+	-- A shell's windows have their tabs hidden (Shells.lua).
+	if not tab:IsShown() then tab:Show() end
+end
+
+-- The game began to drag a window by its tab. It's followed like one we carry, so rows open a gap for it.
+-- `owner`: the row its tab was in, nil for one that was docked, since the game undocked it before this.
+function N.Taken(frame, tab, owner)
+	if MOVING_CHATFRAME ~= frame then return end
+	local docked = N.out == frame and N.outAt == GetTime()
+	N.out = nil
+	if docked and ns.Shells then ns.Shells.Pulled(frame) end
+	-- In combat the game carries it alone. It's sorted out when it lands (N.Landed).
+	if G.float or InCombatLockdown() then return end
+	G.theirs, G.late = true, 0
+	Hold(frame)
+	if docked then
+		-- Out of the dock the game restores its last size there. Keep the size it had docked.
+		local wide, tall = G.Seen(DEFAULT_CHAT_FRAME)
+		local x, y = frame:GetLeft(), frame:GetTop()
+		if x and y and not issecretvalue(x) and not issecretvalue(y) then
+			frame:StopMovingOrSizing()
+			G.ByTab(frame, tab, x, y, wide, tall)
+			G.Start(frame)
+		end
+	elseif owner then
+		owner.Pulled(frame, tab)
+	else
+		G.Start(frame)
+	end
+	Taken(frame, tab)
+end
+
+-- The game let go of a window it carried, and docked it if it was over the dock.
+function N.Landed(tab)
+	local frame = _G["ChatFrame" .. tab:GetID()]
+	if not (frame and G.on and UI.PadOn()) then return end
+	if G.float == frame then return Land() end
+	if ns.Shells then ns.Shells.Settled(frame) end
+	G.Rest(true)
+end
+
 -- A row for the windows `spec` owns. The row calls:
 --   list()                  its windows, as the game lists them
 --   kept()                  their numbers in the row's order, kept for the character
 --   selected()              the one showing
 --   has(frame)              whether a window is in it now
 --   leaves(frame)           whether a window can be carried out of it
---   out(frame, tab, x, y)   a window taken out, its tab's left and foot at x, y, following the mouse from there
---   take(frame)             a carried window let go of on the row
---   clicked(frame, button)  a tab was clicked (the game's own click on that window's tab came first)
---   parent(), stand(row)    what the row's frame is a child of, and the frame placed
---   made(row)               its pieces are made
---   seenTo()                how far the row is seen (the screen's x), when something stands over its end
---   reach()                 how far what stands after its tabs reaches on the screen
---   openTab()               a tab open over the windows' own (a conversation docked after them)
---   over(frame)             whether something lies over a window's text
---   rowed()                 the row stood up or went away
---   stays                   said of a window that can't leave
---   dock                    the game's own dock: the look's switch is this row's
+--   out(frame, tab, x, y)   takes a window out, its tab's left and foot at x, y. It follows the mouse from there
+--   take(frame)             a carried window was dropped on the row
+--   clicked(frame, button)  a tab was clicked (the game's click on that window's tab came first)
+--   parent()                the parent for the row's frame
+--   stand(row, start)       places the row's frame. `start`: how far in from the window's left its tabs begin (nil: 0)
+--   made(row)               its frames were just made
+--   seenTo()                the screen x where the row's visible part ends, when something covers its end
+--   reach()                 the screen x where whatever follows its tabs ends
+--   openTab()               the open tab, when it isn't one of the windows' (a conversation docked after them)
+--   over(frame)             whether something covers a window's text
+--   rowed()                 the row was shown or hidden
+--   stays                   the text shown for a window that can't leave
+--   dock                    true for the game's dock. The look's switch turns this row on and off
 -- Everything down to `return R` belongs to one row and is unindented.
 local function New(spec)
 local R = {}
@@ -396,6 +609,8 @@ local function Lifted(slot, lifted)
 	if (slot.lifted == true) == lifted then return end
 	slot.lifted = lifted
 	slot.tabs:SetFrameLevel(S.At(lifted and K.LIFTED or K.STRIP + 1))
+	-- A dressed tab already has a background.
+	if S.worn then return end
 	if lifted and not slot.plate then
 		local tab = slot.tab
 		slot.plate, slot.wash = slot.tabs:CreateTexture(nil, "BACKGROUND", nil, -3), slot.tabs:CreateTexture(nil, "BACKGROUND", nil, -2)
@@ -469,7 +684,7 @@ local function Pressed(slot)
 	R.Check()
 end
 
--- The chat's menu for a window (Window.lua), hung from our clicked tab (`at`), else the window's own.
+-- Opens the chat's menu for a window (Window.lua) at our clicked tab (`at`), else at the window's game tab.
 function K.Menu(frame, at)
 	local W = ns.Window
 	if W and W.TabMenu then W.TabMenu(TabOf(frame), frame, at) end
@@ -489,12 +704,52 @@ local function Slot()
 	slot.tabs:SetFrameLevel(S.At(K.STRIP + 1))
 	slot.tab = slot.tabs.tabs[1]
 	slot.tab:HookScript("OnEnter", R.Check)
+	if ns.Dress then
+		slot.tab:HookScript("OnEnter", function() ns.Dress.Hover(slot) end)
+		slot.tab:HookScript("OnLeave", function() ns.Dress.Hover(nil) end)
+	end
 	-- Only reached with no button over the tab.
 	slot.tab:HookScript("OnMouseUp", function(_, button)
 		if button == "RightButton" then Asked(slot) end
 	end)
 	slots[#slots + 1] = slot
+	if S.worn then ns.Dress.Slot(slot, S.worn) end
 	return slot
+end
+
+-- Puts the look's chat dress on the row, or takes it off. The tabs then start where that client starts them, and the
+-- view begins earlier by as much as a tab's art reaches past its tab.
+function S.Dress()
+	local D = ns.Dress
+	local worn = D and D.Worn() or nil
+	if worn or S.worn then
+		if D then D.Hover(nil) end
+		for _, slot in ipairs(slots) do
+			if worn then
+				Flash(slot, false)
+				if slot.plate then
+					slot.plate:Hide()
+					slot.wash:Hide()
+				end
+			end
+			D.Slot(slot, worn)
+			slot.ink, slot.open = nil, nil
+		end
+	end
+	if S.worn == worn then return end
+	S.worn = worn
+	local out, start = worn and worn.tab.out or 0, worn and worn.tab.start or 0
+	lane.gap = worn and worn.tab.gap or K.GAP
+	spec.stand(row, start)
+	view:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", -out, 0)
+	strip:SetPoint("TOPLEFT", child, "TOPLEFT", out, 0)
+	-- That client's header has no background, so a shaded end shows only its glint.
+	for _, shade in ipairs(S.shades) do shade.fill:SetAlpha(worn and 0 or 1) end
+end
+
+-- Runs when the game fades a window's tab. The row's tabs fade with the open window's.
+function R.Fade(frame)
+	if on and S.worn and spec.selected() == frame then ns.Dress.Fade(S.own, TabOf(frame)) end
 end
 
 -- Only changes are applied, because this runs on every game recolor.
@@ -515,7 +770,11 @@ function R.Paint()
 		elseif own then
 			ink = own
 		end
-		if slot.ink ~= ink then
+		if S.worn then
+			-- The client's colors. `ink` still says there's news.
+			slot.ink = ink
+			ns.Dress.Ink(slot, tab)
+		elseif slot.ink ~= ink then
 			slot.ink = ink
 			if ink == 1 then
 				-- Gold at rest. Under the mouse it moves part way to plain ink, like any tab.
@@ -537,17 +796,20 @@ function R.Paint()
 			slot.open = open
 			slot.tabs:Select(open and 1 or nil)
 		end
-		Flash(slot, alerting and not open)
+		if S.worn then ns.Dress.Set(slot, open, alerting and not open) else Flash(slot, alerting and not open) end
 	end
+	if S.worn then ns.Dress.Fade(S.own, selected and TabOf(selected)) end
 	S.syncing = false
 	if S.News then S.News() end
 end
 
 -- Frees a window's tab for reuse. It goes back on the row's line, or it would sit off the row for the next window.
 local function Release(frame, slot)
+	N.Free(frame)
 	slotOf[frame] = nil
 	slot.frame, slot.open, slot.ink, slot.name = nil, nil, nil, nil
 	Flash(slot, false)
+	if S.worn then ns.Dress.Set(slot, false, false) end
 	Lifted(slot, false)
 	Sunk(slot)
 	slot.tabs:Hide()
@@ -625,6 +887,7 @@ function R.Fill(force)
 				slot.label[1] = name
 				slot.tabs:SetLabels(slot.label)
 				slot.open = nil
+				if S.worn then ns.Dress.Fit(slot, TabOf(frame)) end
 			end
 			slot.w = slot.tabs:GetWidth()
 		end
@@ -669,7 +932,7 @@ function R.Fill(force)
 	driver:Wake()
 end
 
--- Its windows in row order, or the game's own list while the row is away.
+-- The row's windows in order, or the game's list while the row is hidden.
 function R.Frames()
 	if on and S.filled then return frames end
 	return spec.list()
@@ -737,7 +1000,7 @@ local function Shades()
 	S.News()
 end
 
--- A tab with news out of sight past a shaded end: that end's glint is gold (UI.PaintEdge), so you know to look.
+-- Turns a shaded end's glint gold (UI.PaintEdge) while a tab with new messages is scrolled out of sight there.
 function S.News()
 	local shades = S.shades
 	if not (shades and S.left) then return end
@@ -781,6 +1044,17 @@ local function Cover()
 	if lane.carried or G.float or not row then return end
 	local up = on and S.left ~= nil and row:IsVisible()
 	local scale = row:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	-- In gamepad mode the game's tabs take the mouse. They aren't protected, so they're placed in combat too.
+	for _, slot in ipairs(S.own) do
+		local frame = slot.frame
+		if frame and N.Takes(frame) then
+			local l, r
+			if up then l, r = SeenPart(slot) end
+			if l then N.Seat(slot, R, row, l - S.left, r - l) else N.Free(frame, true) end
+		elseif frame then
+			N.Free(frame)
+		end
+	end
 	if InCombatLockdown() then
 		for _, b in ipairs(overs) do
 			if b.frame then
@@ -801,7 +1075,7 @@ local function Cover()
 	local n = 0
 	for _, slot in ipairs(up and S.own or NONE) do
 		local l, r = SeenPart(slot)
-		if l then
+		if l and not N.Takes(slot.frame) then
 			n = n + 1
 			local b = Over(n, overs)
 			Clicks(b, slot.frame)
@@ -922,6 +1196,17 @@ local function TearOff(slot)
 	return true
 end
 
+-- The game began to drag this row's tab (N.Taken), and the row isn't the dock's. Takes the window out as TearOff does.
+function R.Pulled(frame, tab)
+	local x, ui = tab:GetLeft(), UIParent:GetEffectiveScale()
+	if not (x and S.foot) or issecretvalue(x) then return end
+	frame:StopMovingOrSizing()
+	local ok, err = pcall(spec.out, frame, tab, x * tab:GetEffectiveScale() / ui,
+		(S.foot - (ns.Look.STRIP_FOOT - UI.LINE)) * S.scale / ui)
+	if not ok then geterrorhandler()(err) end
+	if slotOf[frame] and not spec.has(frame) then Release(frame, slotOf[frame]) end
+end
+
 local function Untold()
 	local slot = S.told
 	if not slot then return end
@@ -1030,7 +1315,7 @@ function R.Aim(frame, x)
 			local name = tab and tab:GetFontString()
 			local wide = name and name:GetStringWidth()
 			if not wide or issecretvalue(wide) then wide = 2 * K.STEP end
-			S.incoming, S.room = frame, wide + K.SIDES
+			S.incoming, S.room = frame, wide + G.Sides(tab)
 		end
 	end
 	S.aimedAt = GetTime()
@@ -1089,8 +1374,8 @@ function R.Step(elapsed)
 	return moving
 end
 
--- Everything to its target at once, because combat is about to start and the buttons must be laid now. A carried
--- window is put down first by the combat watch.
+-- Moves everything to its target at once. Combat is about to start, and the buttons can't be placed after that. The
+-- combat watch has already dropped a carried window.
 function R.Snap()
 	R.DropTab()
 	if S.sinking then Sunk(S.sinking) end
@@ -1186,7 +1471,7 @@ function R.Scroll(delta)
 	return true
 end
 
--- Whether a window's tab stands whole in the row's view. Nil while the row isn't laid out.
+-- Whether a window's whole tab is visible in the row. Nil while the row isn't laid out.
 function R.InView(frame)
 	local slot = on and slotOf[frame]
 	if not (slot and S.left) then return nil end
@@ -1228,7 +1513,7 @@ local function Make()
 	child = CreateFrame("Frame", nil, view)
 	child:SetSize(1, K.tall)
 	view:SetScrollChild(child)
-	-- The strip's line is the chat's own. Ours lies along it unseen, for the open tab's mark.
+	-- The chat's panel already draws this line. Ours is hidden on top of it, only to place the open tab's mark.
 	strip = CreateFrame("Frame", nil, child)
 	strip:SetFrameLevel(K.STRIP)
 	strip:SetPoint("TOPLEFT", child, "TOPLEFT")
@@ -1278,11 +1563,18 @@ end
 
 -- For a carried window from any row: measure, near, whether it lands here (its room was shown here), land, forget.
 function R.Measured() return on and Measure() end
-function R.Near(x, y) return on and OnRow(x, y) end
+-- In gamepad mode only the game docks a window, so the dock's row takes only one the game carries, in the area where
+-- FCF_StopDragging docks it.
+function R.Near(x, y)
+	if spec.dock and UI.PadOn() then
+		return on and G.theirs == true and GeneralDockManager:IsMouseOver(10, -10, 0, 10)
+	end
+	return on and OnRow(x, y)
+end
 function R.Takes(frame, x, y) return on and S.incoming == frame and Measure() and OnRow(x, y) end
 -- `after`: it came with that window and sits after it. The first goes where the room was shown (Fill).
 function R.Take(frame, after)
-	-- The game docks it last. Its place in the row is the row's to set.
+	-- The game always docks it last. The row then moves its tab to the right place.
 	S.aimedAt = GetTime()
 	spec.take(frame, after)
 	if not (after and spec.has(frame)) then return end
@@ -1374,6 +1666,7 @@ function R.Stand(up)
 		wipe(S.sigFrame)
 		wipe(S.sigName)
 	end
+	S.Dress()
 	for _, slot in ipairs(slots) do slot.tabs:Restand() end
 	S.Edges()
 	R.Fill(true)
@@ -1386,6 +1679,7 @@ function R.OnTheme(layoutChanged)
 	if not on then return end
 	S.Edges()
 	if layoutChanged then
+		S.Dress()
 		for _, slot in ipairs(slots) do slot.tabs:Restand() end
 		R.Fill(true)
 		R.Settle()
@@ -1430,6 +1724,9 @@ local function Followed(frame)
 		tab:HookScript("OnShow", Soon)
 		tab:HookScript("OnHide", Soon)
 		tab:HookScript("OnSizeChanged", Soon)
+		hooksecurefunc(tab, "SetAlpha", function()
+			for _, r in ipairs(rows) do r.Fade(frame) end
+		end)
 	end
 end
 
@@ -1455,10 +1752,16 @@ local function Floater(frame)
 	if right and not issecretvalue(right) then
 		local reach = right * bg:GetEffectiveScale() / ui - l * scale
 		if reach > w * scale + 0.5 then
-			if not F.fight and ns.Look.FitTab then ns.Look.FitTab(frame) end
+			-- A dressed look's tab is as wide as its name.
+			local D = ns.Dress
+			if not F.fight and ns.Look.FitTab and not (D and D.Worn()) then ns.Look.FitTab(frame) end
 			w = reach / scale
 		end
 	end
+	-- In gamepad mode the game's tab takes the mouse itself. One the screen lock holds keeps our button, which refuses
+	-- the drag.
+	if N.Takes(frame) and not G.Stays(frame) then return N.Hold(frame, tab) end
+	N.Free(frame)
 	local x, y, wide, tall = Tenths(l * scale), Tenths(foot * scale), Tenths(w * scale), Tenths(h * scale)
 	if F.fight then
 		for _, b in ipairs(floats) do
@@ -1520,6 +1823,8 @@ G.follow = Shy.Clocked("chat: the tabs of windows out of the dock", function()
 	local held = G.float
 	if held and not held:IsShown() then Land(true) end
 	Floats()
+	-- FCF_SetTabPosition moves a tab off its row's place, also a docked one (FloatingChatFrame_Update).
+	ns.Row.Relaid()
 end)
 
 -- Lights where a carried window could go at x, y. A row it's over opens its room. Off every row, a lone window
@@ -1536,6 +1841,7 @@ function G.Aimed(frame, x, y)
 	end
 	local Sh = ns.Shells
 	if Sh then Sh.Aim(not near and frame or nil) end
+	G.aiming = near ~= nil or (Sh ~= nil and Sh.Aimed() ~= nil)
 	G.Lit(frame, near)
 end
 
@@ -1544,7 +1850,7 @@ function G.Wide(frame)
 	local name = tab and tab:GetFontString()
 	local wide = name and name:GetStringWidth()
 	if not wide or issecretvalue(wide) then wide = 2 * K.STEP end
-	return wide + K.SIDES
+	return wide + G.Sides(tab)
 end
 
 -- Shows the carried window's tab shape where it would land (Drop.lua): in row `r`'s room, after a lone window's
@@ -1617,18 +1923,26 @@ function G.Home(frame)
 end
 
 -- Drops a carried window. On a row that showed its room it docks there (Fill). Elsewhere it stays put, or snaps to
--- the second chat's home (G.Home). The game's own steps (FCF_StopDragging) run at the same moment.
+-- the second chat's home (G.Home). The game's steps (FCF_StopDragging) run at the same moment.
 -- `fight`: combat began under it, so it's put down where it is and the dock isn't touched.
 -- It stops following the mouse first, whatever comes after.
 Land = function(fight)
-	local frame = G.float
+	local frame, theirs = G.float, G.theirs
 	if not frame then return end
+	-- Combat began while the game carries it. The game keeps carrying it, and N.Landed sorts it out when it lands.
+	if theirs and fight then
+		Unhold(frame, true)
+		G.Landing(frame, 0, 0, false)
+		if ns.Shells then ns.Shells.Aim(nil) end
+		return
+	end
 	Unhold(frame)
 	local tab = TabOf(frame)
 	if tab then tab:UnlockHighlight() end
 	local free = not fight and not InCombatLockdown()
 	local x, y = GetCursorPosition()
-	local to = G.Landing(frame, x, y, free)
+	local docked = theirs and frame.isDocked ~= nil
+	local to = G.Landing(frame, x, y, free and not docked)
 	-- Windows grouped with it follow, after it in their order (Shells.lua). Dropped on a lone window, they group from
 	-- then on.
 	local Sh = ns.Shells
@@ -1641,14 +1955,18 @@ Land = function(fight)
 			to.Take(other, last)
 			last = other
 		end
+	elseif docked then
+		-- The game docked it. R.Fill put its tab where the room was.
 	elseif free and onto and Sh.Join(frame, onto) then
 		for _, other in ipairs(with) do Sh.Join(other, frame, nil, true) end
 	elseif free then
-		G.Home(frame)
+		if not (ns.Piece and ns.Piece.Docked(frame)) then G.Home(frame) end
 		FCF_SetTabPosition(frame, 0)
-		FCF_UpdateButtonSide(frame)
+		-- It writes frame.buttonSide, which the game reads when it docks the window. In gamepad mode that would taint
+		-- the dock. The game calls it itself as it carries a window.
+		if not UI.PadOn() then FCF_UpdateButtonSide(frame) end
 	end
-	FCF_SavePositionAndDimensions(frame)
+	if not docked then FCF_SavePositionAndDimensions(frame) end
 	if free and Sh then Sh.Settled(frame) end
 	-- Everything settles before this returns: rows measured, buttons laid, levels set (Order.lua). Nothing waits for
 	-- a later frame.
@@ -1677,14 +1995,24 @@ local function Held()
 	local frame = G.float
 	if not frame then return false end
 	if not IsMouseButtonDown("LeftButton") then
+		-- The game lands what it carries (N.Landed), from its tab's OnUpdate this frame or the next. If that never
+		-- comes, because the tab was hidden, it's put down here.
+		-- ShyCore also drops the HUD piece this frame or the next, and it has to be docked before Land looks.
+		G.late = (G.late or 0) + 1
+		if (G.theirs or (G.byCore and ns.Piece.Dragging(frame))) and G.late < 3 then return true end
 		Land()
+		return false
+	end
+	-- Escape ended ShyCore's drag and put the window back. The button is still down.
+	if G.byCore and not ns.Piece.Dragging(frame) then
+		Land(true)
+		if ns.Shells then ns.Shells.Settled(frame) end
 		return false
 	end
 	local x, y = Shy.Hover.Cursor()
 	if x == G.heldX and y == G.heldY then return true end
 	G.heldX, G.heldY = x, y
 	G.Keep(frame, x, y)
-	if ns.Shells then ns.Shells.Follows(frame) end
 	G.Aimed(frame, x, y)
 	return true
 end
@@ -1692,16 +2020,21 @@ end
 -- Held before the game is asked anything, so a later error can't leave it stuck to the mouse.
 Hold = function(frame)
 	G.float, G.heldX, G.heldY = frame, nil, nil
+	G.byCore, G.aiming = nil, false
+	-- N.Taken counts from 0 too, but only in gamepad mode.
+	G.late = 0
 	G.carry:Wake()
 	G.Hand()
-	-- While carried its ground counts nowhere, so nothing is measured as it moves.
+	-- Its background is left out of the overlap checks while it's carried, so nothing is measured as it moves.
 	if ns.Order and ns.Order.Carry then ns.Order.Carry(frame) end
 end
 
-Unhold = function(frame)
-	G.float = nil
+-- `moving`: the game still carries it.
+Unhold = function(frame, moving)
+	local core = G.byCore
+	G.float, G.theirs, G.byCore, G.aiming = nil, nil, nil, false
 	G.carry:Rest()
-	frame:StopMovingOrSizing()
+	if not (moving or core) then frame:StopMovingOrSizing() end
 	G.Hand()
 	if ns.Order and ns.Order.Carry then ns.Order.Carry(nil) end
 end
@@ -1716,9 +2049,10 @@ local function Carry(frame)
 	local tab = TabOf(frame)
 	if not tab then return false end
 	-- Held by the spot the mouse went down on, so it catches up with the mouse at once.
-	G.Grip(frame, G.Pressed())
+	local x, y = G.Pressed()
+	G.Grip(frame, x, y)
 	Hold(frame)
-	frame:StartMoving()
+	G.Start(frame, x, y)
 	G.Keep(frame, GetCursorPosition())
 	Taken(frame, tab)
 	return true
@@ -1776,6 +2110,14 @@ Once = function()
 	G.carry = Shy.Driver(G.letGo, "chat: a window carried", Held)
 	hooksecurefunc("FCF_SetTabPosition", Soon)
 	hooksecurefunc("FCF_SavePositionAndDimensions", Soon)
+	hooksecurefunc("FCF_UnDockFrame", function(frame) N.out, N.outAt = frame, GetTime() end)
+	hooksecurefunc("FCFTab_OnDragStop", N.Landed)
+	-- Gamepad mode turned on or off: the other kind of tab takes the mouse.
+	Shy:On("SHY_PAD_SCREEN", function()
+		if not G.on then return end
+		G.Rest(true)
+		if ns.Order then ns.Order.Stir() end
+	end)
 	local watch = CreateFrame("Frame")
 	watch:RegisterEvent("PLAYER_REGEN_DISABLED")
 	watch:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -1808,15 +2150,16 @@ local function Kept()
 end
 
 -- Takes a window out of the dock with its tab's left and foot at x, y (UIParent units). It follows the mouse from
--- there. These are the game's own steps for a tab dragged out (its OnDragStart), at the same moment.
+-- there. These are the game's steps for a tab dragged out (its OnDragStart), at the same moment.
 local function Out(frame, tab, x, y)
 	-- Measured before undocking, so it's as big out of the dock as it was in it.
 	local wide, tall = G.Seen(DEFAULT_CHAT_FRAME)
 	FCF_UnDockFrame(frame)
 	if frame.isDocked then return end
+	if ns.Shells then ns.Shells.Pulled(frame) end
 	FCF_SetLocked(frame, false)
 	G.ByTab(frame, tab, x, y, wide, tall)
-	frame:StartMoving()
+	G.Start(frame)
 end
 
 -- Returns a window's visible size in screen pixels: its background. Nil while it's secret.
@@ -1879,9 +2222,9 @@ local R = New({
 	-- A window that came with another leaves that other one open.
 	take = function(frame, after) FCF_DockFrame(frame, nil, after == nil) end,
 	parent = function() return GeneralDockManager end,
-	stand = function(row)
+	stand = function(row, start)
 		local bg, foot = DEFAULT_CHAT_FRAME.Background, ns.Look.STRIP_FOOT - UI.LINE
-		row:SetPoint("BOTTOMLEFT", bg, "TOPLEFT", 0, foot)
+		row:SetPoint("BOTTOMLEFT", bg, "TOPLEFT", start or 0, foot)
 		row:SetPoint("BOTTOMRIGHT", bg, "TOPRIGHT", 0, foot)
 	end,
 	-- Stays visible with the chat while the HUD is faded. The header where no tab sits drags the chat.
@@ -1896,6 +2239,12 @@ local R = New({
 	end,
 })
 ns.Row = R
+R.TabLevel = N.Level
+-- The game laid its tabs out (FCFDock_UpdateTabs). In gamepad mode they go back over ours.
+function R.Relaid()
+	if not (G.on and UI.PadOn()) then return end
+	for _, r in ipairs(rows) do r.Cover() end
+end
 R.Lift, R.Drop, R.Floats, R.New, R.Rowed, R.ByTab, R.Carry = Lift, Drop, Floats, New, Rowed, G.ByTab, Whole
 R.Top = G.Top
 R.Rest = G.Rest
@@ -1910,7 +2259,12 @@ function R.ThemeAll(layoutChanged)
 	for _, r in ipairs(rows) do r.OnTheme(layoutChanged) end
 end
 R.Aimed, R.Landing, R.Press, R.Id, R.FrameOf = G.Aimed, G.Landing, G.Press, G.Id, G.Frame
+R.Start = G.Start
 function R.InHand() return G.lifted ~= nil or G.float ~= nil end
+-- Whether this window is being dragged by its tab or header.
+function R.Carries(frame) return frame ~= nil and G.float == frame end
+-- Whether the dragged window is over a row or header it could join.
+function R.Aiming() return G.aiming == true end
 
 -- Sets and saves the dock row's order by window id. Setup sends its planned row this way.
 function R.Order(ids)

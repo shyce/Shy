@@ -1,36 +1,28 @@
--- Shy.Cost: "can I afford it". A fine mark on your power bar at the cost of the ability you lean on (rage for the
--- big hit, energy for the finisher, mana for the heal or the cast), lit once you can afford it. One drawing for every
--- bar of the family. Which ability: Data/Costs.lua, by class, by the power you have now and by build; or your pick.
+-- Shy.Cost: a thin line on your power bar at the cost of your main ability, which lights up while you can afford it.
+-- The ability comes from Data/Costs.lua (by class, power type and build), or is the player's pick.
 --
---   Shy.Cost.Of(spell [, power])   -> amount, powerType: what a spell costs you now, as the game says it (talents and
---                                  ranks change it). Where it has several costs, the one in `power`. nil when it is
---                                  free, unknown or kept from addons
---   Shy.Cost.Spell([power])        -> spellID, key: the ability marked. Your pick while you know it, else the first
---                                  you know of your build's list, at the highest rank you know. nil when none
---   Shy.Cost.Now([power])          -> nil, or { spell, key, cost, power, max, share, afford }. share = cost / max, 1 at
---                                  most. afford: as Affordable says, when it was last read. The table is kept and
---                                  written over. A max the game keeps secret: the last one it said
---   Shy.Cost.Affordable([power])   -> true, false, or nil when the game doesn't say (it can't be used for another
---                                  reason, or nothing is marked). The game's own answer, never your power compared
---   Shy.Cost.Choices([power])      -> { { value = key, text = name }, ... } for a chooser: your build's ("auto")
---                                  first, then every ability of the data you know, by name
+-- power below is an Enum.PowerType. Left out, it's the one you're using now.
+--   Shy.Cost.Of(spell [, power])   -> amount, powerType: what a spell costs you now. With several costs, prefers the one
+--                                  in `power`. nil when it's free, unknown or secret.
+--   Shy.Cost.Spell([power])        -> spellID, key: the marked ability at your highest rank, or nil. Your pick if you
+--                                  know it, else the first one you know from your build's list.
+--   Shy.Cost.Now([power])          -> nil, or { spell, key, cost, power, max, share, afford }. share = cost / max, at most
+--                                  1. afford: what Affordable last returned. The table is reused, so don't keep it.
+--                                  If your max power is secret, the last known one is used.
+--   Shy.Cost.Affordable([power])   -> true, false, or nil when nothing is marked or it's unusable for another reason.
+--                                  Asks the game, because your power can be secret.
+--   Shy.Cost.Choices([power])      -> { { value = key, text = name }, ... } for a dropdown: "auto" (your build's) first,
+--                                  then the abilities you know, by name
 --   Shy.Cost.Picked([power])       -> your pick for this class and power, or "auto"
---   Shy.Cost.Pick(key [, power])   picks one ("auto": your build's again)
---   Shy.Cost.On() / Shy.Cost.SetOn(on)   the Cost mark setting
---   Shy.Cost.Mark(parent, opts)    -> the mark on a power bar. parent: a frame of ours over the bar's fill, end to
---                                  end. It stands at `share` of the parent's width, on whole pixels: a bright
---                                  hairline with a dark one beside it, and a soft light over it while you can
---                                  afford the ability. Shown only while something is marked for the bar's power
---                                  and the setting is on.
---       opts.power      the bar's power where it isn't yours of the moment (a druid's own mana bar)
---       mark:Refresh()  read again            mark:SetShown(on)  the owner's own gate
---       mark:Fit(w, h)  the bar's size from the owner's plan, where it would rather not be measured
---       mark.frame      its frame, a child of parent (give it a frame level where words stand over the bar)
--- `power` is a power type (Enum.PowerType): yours now unless told.
--- Bus SHY_COST: the marked ability, its cost, the max, your power or whether you can afford it changed.
---
--- A cost is read as your spells, build, form or power change, when the game's answer to "can I afford it" turns,
--- and for a moment after each cast of yours (a spell dearer each cast).
+--   Shy.Cost.Pick(key [, power])   sets it ("auto": your build's)
+--   Shy.Cost.On() / Shy.Cost.SetOn(on)   the "Cost mark" setting
+--   Shy.Cost.Mark(parent, opts)    -> a line for a power bar. parent: a frame of ours exactly over the bar's fill.
+--       opts.power      the bar's power type, if it isn't the one you're using (a druid's separate mana bar)
+--       mark:Refresh()  redraws it if something changed
+--       mark:SetShown(on)  shows or hides it for your own reasons
+--       mark:Fit(w, h)  sets the bar's size, instead of reading it from the parent
+--       mark.frame      its frame, a child of parent. Raise its frame level if the bar has text.
+-- Bus: SHY_COST when anything Now returns changed, or the setting did.
 
 local Shy = Shy
 local UI, Theme = Shy.UI, Shy.Theme
@@ -41,17 +33,18 @@ Shy.Cost = Cost
 
 local AUTO = "auto"
 local SOLID = "Interface\\Buttons\\WHITE8X8"
-local RECAST = 0.5   -- seconds after a cast of yours in which its cost may still move
--- The mark: a hairline `line` units wide in `ink`, a dark one beside it, and the light `glow` units to each side.
+local RECAST = 0.5   -- seconds after your cast in which a cost may still change (some spells cost more each cast)
+-- The line is `line` wide in color `ink`, with a dark one (`shade`) beside it. The light reaches `glow` to each side,
+-- with opacity `lit`.
 local M = { line = 1, glow = 7, ink = { 0.97, 0.98, 1, 0.95 }, shade = { 0, 0, 0, 0.8 }, lit = 0.5 }
 local TOKEN = { [Enum.PowerType.Mana] = "MANA", [Enum.PowerType.Rage] = "RAGE", [Enum.PowerType.Energy] = "ENERGY" }
 
-local states = {}    -- power type -> what Now gives, read or not
-local known = {}     -- a power's data -> { key = the highest rank you know, or false }
-local maxes = {}     -- power type -> the last max the game said
+local states = {}    -- power type -> the table Now returns. Without `read` it hasn't been filled yet.
+local known = {}     -- a power's data -> { [key] = the highest rank you know, or false }
+local maxes = {}     -- power type -> the last max power that wasn't secret
 local marks = {}
-local current        -- your power type as last read
-local cast = -RECAST -- when you last cast
+local current        -- your power type at the last Tell
+local cast = -RECAST -- GetTime() of your last cast
 
 ---------------------------------------------------------------------------
 -- What is marked
@@ -75,7 +68,7 @@ local function Current()
 	return kind
 end
 
--- The class's abilities for a power, its token, and where a pick for it is kept.
+-- Your class's entry in Data/Costs.lua for a power, and the key its pick is saved under.
 local function Data(power)
 	local token = power and TOKEN[power]
 	local class = UnitClassBase("player")
@@ -113,7 +106,7 @@ local function First(data, list)
 	end
 end
 
--- Your build's: the first you know of its list, else of the class's.
+-- The first spell you know from your build's list, else from the class's.
 local function Auto(data)
 	local build = Shy.Build and Shy.Build.Played and Shy.Build.Played()
 	local own = build and data.builds and data.builds[build.id]
@@ -152,7 +145,7 @@ function Cost.Of(spell, power)
 	return need, kind
 end
 
--- The game's answer: it says "not enough power" apart from every other reason.
+-- IsSpellUsable's second value is true when only power is missing.
 local function Afford(spell)
 	local usable, lacking = C_Spell.IsSpellUsable(spell)
 	if not canaccessvalue(usable, lacking) then return nil end
@@ -161,7 +154,7 @@ local function Afford(spell)
 	return nil
 end
 
--- Reads a power's state again. True when anything a mark shows changed.
+-- Updates a power's state. Returns true if something a mark shows changed.
 local function Read(power)
 	local s = states[power]
 	if not s then
@@ -190,7 +183,7 @@ local function State(power)
 	if not (power and TOKEN[power]) then return nil end
 	local s = states[power]
 	if not (s and s.read) then
-		Heard()   -- (kept true from here on)
+		Heard()   -- from now on, events keep it up to date
 		Read(power)
 		s = states[power]
 	end
@@ -213,9 +206,9 @@ local function Tell()
 	local now = Current()
 	if now ~= current then
 		current, changed = now, true
-		Shy.Settings.Refresh()   -- (the chooser lists this power's abilities)
+		Shy.Settings.Refresh()   -- the "Marked ability" choices depend on the power
 	end
-	-- (Only what a bar wears or someone asked for is read.)
+	-- Without a mark, only powers someone asked for are read.
 	if now and TOKEN[now] and not states[now] and #marks > 0 then states[now] = { power = now } end
 	for power in pairs(states) do
 		if Read(power) then changed = true end
@@ -232,7 +225,7 @@ function Cost.SetOn(on)
 	local db = Db()
 	if not db then return end
 	db.on = on and true or false
-	for power in pairs(states) do Read(power) end   -- (nothing was read while it was off)
+	for power in pairs(states) do Read(power) end   -- SPELL_UPDATE_USABLE is ignored while it's off
 	Shy:Fire("SHY_COST")
 	Shy.Settings.Refresh()
 end
@@ -289,7 +282,6 @@ local function Glow(texture, from, to)
 	Shy.Gradient(texture, "HORIZONTAL", c[1], c[2], c[3], from, c[1], c[2], c[3], to)
 end
 
--- (Only when the light's color changed: a theme change of anything else leaves it.)
 function Mark:Tint()
 	local c = Theme.light
 	if self.tinted == c and self.r == c[1] and self.g == c[2] and self.b == c[3] then return end
@@ -309,7 +301,6 @@ function Mark:Refresh()
 		end
 		return
 	end
-	-- Placed only when its share, the bar's width or the screen's pixels changed.
 	local per = Shy.Per(frame)
 	if now.share ~= self.share or wide ~= self.laid or per ~= self.per then
 		local line = UI.Px(M.line, per, 1)
@@ -371,7 +362,7 @@ function Cost.Mark(parent, opts)
 	shade:SetColorTexture(M.shade[1], M.shade[2], M.shade[3], M.shade[4])
 	shade:SetPoint("TOPLEFT", line, "TOPRIGHT", 0, 0)
 	shade:SetPoint("BOTTOMLEFT", line, "BOTTOMRIGHT", 0, 0)
-	-- The light, its own channel: a soft fall to each side of the line.
+	-- The light, fading out to each side of the line.
 	local left = frame:CreateTexture(nil, "OVERLAY", nil, 1)
 	left:SetTexture(SOLID)
 	left:SetBlendMode("ADD")
@@ -409,7 +400,7 @@ local function Forget()
 	Changed()
 end
 
--- The game says this whenever what you can use may have changed: one question of it for each power read.
+-- Runs on SPELL_UPDATE_USABLE. Just after a cast everything is read, because the cost itself may have changed.
 local Usable = Shy.Clocked("cost: can you afford it", function()
 	if not Cost.On() then return end
 	if GetTime() - cast < RECAST then return Tell() end
@@ -418,9 +409,8 @@ local Usable = Shy.Clocked("cost: can you afford it", function()
 	end
 end)
 
--- Out of a fight the game says it many times a second (your power filling, cooldowns), and the answer seldom turns:
--- it is asked at most every SOON seconds there, the last word kept (the light comes that much later at most). In a
--- fight, or just after a cast of yours, at once.
+-- Out of combat the event comes many times a second while your power refills, so Usable runs at most every SOON seconds
+-- there. In combat and just after your casts it runs at once.
 local asking = { SOON = 0.3, at = -1, waiting = false }
 function asking.Later()
 	asking.waiting, asking.at = false, GetTime()
@@ -463,7 +453,7 @@ events:SetScript("OnEvent", function(_, event)
 end)
 Shy.Entered(events)
 
--- The busy ones only once a bar wears a mark or something asks.
+-- Registers the frequent events. Called once there's a mark, or something asked for a cost.
 local heard = false
 function Heard()
 	if heard then return end
@@ -495,7 +485,7 @@ end
 -- Settings
 ---------------------------------------------------------------------------
 
--- Only where a bar of ours can wear it.
+-- Whether one of our power bars can show the mark.
 local function Drawn()
 	return Shy.Console.Present() or Shy.addons.Frames ~= nil
 end
@@ -515,7 +505,7 @@ Shy.core:Settings({
 			end
 			return "Which ability the line marks. Until you pick one, it goes by your build."
 		end },
-	-- (Shy.Regen's, told here so it stands under the same question.)
+	-- This one belongs to Regen.lua.
 	{ id = "regenSpark", label = "Five-second spark", words = "mana regen spirit rule 5 second fsr tick", default = true,
 		shown = function() return Drawn() and Shy.Regen ~= nil and Shy.Regen.Has() end,
 		get = function() return Shy.Regen ~= nil and Shy.Regen.On() end,

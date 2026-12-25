@@ -1,0 +1,21 @@
+## Interface: 16001
+## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffPet|r
+## Notes: You'll know it when you find it
+## Author: Shyce Cream
+## Version: 6.2.6
+## X-Date: 2026-12-24
+## IconTexture: Interface\AddOns\ShyCore\Media\ShyCoreMarkColor
+## Dependencies: ShyCore
+## LoadOnDemand: 1
+## Group: ShyCore
+
+ShyPet.lua
+Data\Frames.lua
+Ground.lua
+Body.lua
+Things.lua
+Temper.lua
+Life.lua
+Idle.lua
+Toys.lua
+Yarn.lua

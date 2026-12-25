@@ -1,27 +1,20 @@
--- The map window's two sides: the world (the map) and its dungeons (the journal, DungeonWindow.lua). One window,
--- turned over: you only ever read one of them.
---   The switch leads the top bar on both sides, at the same spot: on the map's breadcrumb row (Nav.lua) and on
---   the journal's bar. Two pictures on one small plate, the globe and the journal's sign (the first build wrote
---   World | Dungeons on it and took the breadcrumb's room: its maps folded away): the half of the side you are
---   on is lit; the other turns the window. Each says what it is under the mouse.
---   Dungeons lays the journal's face on a host of ours over everything under the window's header (the row, the
---   map), its bar where the row is (Window.Room). The window's header and its keys are never touched.
---   The map opens on the world; inside a dungeon the journal has, on that dungeon, until you turn it to the world
---   yourself in there.
---   The door joins them: an entrance on the map goes in (Sides.Enter), the journal's ways out show the door on
---   the map (Sides.ToDoor).
--- With the map shut the journal stands in a window of its own; there its World half and its ways out open the
--- map's window, on the world.
---   Sides.Switch(parent, mine) -> frame   the switch, for the side `mine` ("world" | "dungeons")
+-- The map window has two sides: "world" (the map) and "dungeons" (the dungeon journal, DungeonWindow.lua). This file
+-- switches between them.
+--
+-- For the dungeons side, the journal is laid on a frame of ours (`host`) that covers the map and its row, but not the
+-- window's header. With the map closed the journal is in a separate window, and switching to the world from there opens
+-- the map. Dungeons are identified by their instance map ID.
+--
+--   Sides.Switch(parent, mine) -> frame   makes the two-button switch. mine: the side it's drawn on
 --   Sides.Now() -> "world" | "dungeons"   the side the map window shows
---   Sides.MapUp()                         the map window is open, with our view in use
---   Sides.Turn(side)                      turns the open map window to a side
---   Sides.Enter(dungeon, x, y)            in through a door: the view glides to x, y of the map shown as the
---                                         journal comes up on the dungeon (its instance map)
---   Sides.Back(dungeon) -> bool           back out of the door you came in by: the view as it stood then
---   Sides.Forget()                        the journal left that dungeon: its way out is every dungeon again
---   Sides.ToDoor(dungeon)                out through it: the world, the view flown to its entrance
---   Sides.Door(dungeon) -> { map, x, y }  its entrance as the game's own maps have it, or nil
+--   Sides.MapUp() -> bool                 whether the map window is open and using our view
+--   Sides.Turn(side)                      switches the open map window to a side
+--   Sides.Enter(dungeon, x, y)            zooms in on x, y of the shown map and opens the journal on the dungeon
+--   Sides.Back(dungeon) -> bool           undoes Enter: the world, with the view where it was. False if you didn't
+--                                         come in that way
+--   Sides.Forget()                        Back no longer works. Call it when the journal leaves the dungeon
+--   Sides.ToDoor(dungeon)                 shows the dungeon's entrance on the map
+--   Sides.Door(dungeon) -> { map, x, y }  the entrance on the game's zone maps, or nil
 
 local ADDON, ns = ...
 local T = ns.T
@@ -32,17 +25,17 @@ local Sides = {}
 ns.Sides = Sides
 
 local S = {
-	tall = 22, half = 24, glyph = 12,   -- the switch: a plate of the bar's, a half and its picture
-	fade = UI.MOTION.slow,             -- seconds the journal takes to come up over the map
-	deep = 2.2,                -- how close the view comes to a door, times the whole map's size, at the least
-	fresh = 1,                 -- seconds an asked opening of the map window answers for
+	tall = 22, half = 24, glyph = 12,   -- the switch: its height, each half's width, the picture's size
+	fade = UI.MOTION.slow,     -- seconds the journal takes to fade in
+	deep = 2.2,                -- the least zoom on an entrance (1 shows the whole map)
+	fresh = 1,                 -- seconds before `after` is ignored
 }
 local side = "world"
-local host                   -- ours, in the map window: the journal's face stands on it
-local stay                   -- { map, side }: the side turned to by hand inside that dungeon
-local doors                  -- dungeon -> its entrance, read from the game's maps once
-local after                  -- { dungeon, at }: the map window asked open on the world (at a door), to answer as it opens
-local came                   -- { dungeon, map, x, y, zoom }: where the view stood as you went in at a door
+local host                   -- the frame in the map window that holds the journal
+local stay                   -- { map, side }: the side you picked by hand while inside the dungeon `map`
+local doors                  -- dungeon -> { map, x, y }
+local after                  -- { dungeon, at }: OpenWorld is opening the window. dungeon: whose entrance to show, or nil
+local came                   -- { dungeon, map, x, y, zoom }: the view before Sides.Enter
 
 local function View() return ns.View end
 local function Window() return ns.Window end
@@ -57,14 +50,13 @@ end
 ---------------------------------------------------------------------------
 -- The host
 ---------------------------------------------------------------------------
--- Over everything under the window's header, from the body's edges: the journal's bar where the window's row is,
--- its pieces beginning where the map's edge is (the switch stands there on both sides). Returns its size, and how
--- far in the bar's pieces begin.
+-- Places the host. Returns its width, its height, and the inset that lines the journal's bar up with the map's edge,
+-- so the switch is at the same spot on both sides.
 local function Stand()
 	local box, body, top, pad = Window().Room()
 	if not host then
 		host = CreateFrame("Frame", nil, box)
-		-- (Over the window's own plates on the map, which stand in its strata; menus and hovers stand higher still.)
+		-- Above the map's controls, below menus and tooltips.
 		host:SetFrameStrata("DIALOG")
 		host:SetFrameLevel(20)
 		host:EnableMouse(true)
@@ -75,7 +67,7 @@ local function Stand()
 		host.ground:SetColorTexture(0, 0, 0, 1)
 		host:Hide()
 	end
-	-- (Inside the look's frame and its work round the edge: UI.BodyFlush.)
+	-- How far the theme's border reaches into the body.
 	local l, r, b = UI.BodyFlush(box)
 	host:ClearAllPoints()
 	host:SetPoint("TOPLEFT", body, "TOPLEFT", l, -top)
@@ -83,8 +75,7 @@ local function Stand()
 	return body:GetWidth() - l - r, body:GetHeight() - top - b, math.max(0, pad - l)
 end
 
--- The window was sized (maximized, put back, dragged): the face is laid out for it again.
-local sizing = false
+local sizing = false   -- laying the journal out can resize things and call Sized again
 local function Sized()
 	if sizing or side ~= "dungeons" or not (host and host:IsShown()) then return end
 	sizing = true
@@ -101,7 +92,6 @@ function Sides.Turn(to)
 		sizing = true
 		local width, height, x = Stand()
 		host:Show()
-		-- (Under its bar the journal is as small as everything laid over the map: the map gets the room.)
 		ns.Journal.Home(host, width, height, x, Shy.Maps.OVER)
 		sizing = false
 		if was ~= "dungeons" then UI.FadeIn(host, S.fade) end
@@ -111,13 +101,12 @@ function Sides.Turn(to)
 	end
 end
 
--- The map window opened on the world (from the journal in its own window: its World half, a way out), at a
--- dungeon's door where one is named.
+-- Opens the map window on the world, at the dungeon's entrance if one is given. Shown finishes the job.
 local function OpenWorld(dungeon)
 	local window = Window()
 	if not (window and T.db.on) then
-		-- (The view off: the game's map is the map, and not ours to open.)
-		T:Print("open the map with its own key to see the world.")
+		-- With our map switched off, Blizzard's is in use, and we don't open that one.
+		T:Print("press your map key to see the world.")
 		return
 	end
 	after = { dungeon = dungeon, at = GetTime() }
@@ -129,15 +118,14 @@ end
 ---------------------------------------------------------------------------
 -- The switch
 ---------------------------------------------------------------------------
--- A half is pressed for its side: the other side's turns the window; your own side's goes to its top (every
--- dungeon), or does nothing on the world.
+-- `key` is the half clicked, `mine` the side the switch is on. Clicking Dungeons again goes back to the full list.
 local function Pick(key, mine)
 	local journal = ns.Journal
 	if key == mine then
 		if key == "dungeons" then journal.Open() end
 		return
 	end
-	-- (Turned by hand inside a dungeon, the map opens on that side while you are still in there.)
+	-- Inside a dungeon, the map keeps opening on the side you picked until you leave.
 	local here = journal.Here()
 	if here then stay = { map = here, side = key } end
 	if key == "dungeons" then
@@ -165,14 +153,12 @@ function Sides.Switch(parent, mine)
 			UI.Mipped(b.glyph, Shy.MEDIA .. "GlyphGlobe")
 		end
 		UI.Press(b, { fill = C.bgHot, bare = true, sink = { b.glyph } })
-		-- The half of the side you are on wears the theme's selected fill, as the look's does.
 		function b:OnLook(s)
 			if s.on and not s.down then UI.Paint(self.shyBg, C.fill) end
 			UI.Tint(self.glyph, s.on and C.head or C.text)
 		end
 		b:SetOn(key == mine)
 		b:SetScript("OnClick", function() Pick(key, mine) end)
-		-- (A picture alone: its name under the mouse, under the bar, which is the window's top edge.)
 		b:HookScript("OnEnter", function(self) UI.Tip(self, label, says, { side = "BOTTOM" }) end)
 		b:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 		return b
@@ -188,8 +174,8 @@ end
 ---------------------------------------------------------------------------
 -- The door
 ---------------------------------------------------------------------------
--- Every dungeon's entrance, as the game's own zone maps have them, by the name each gives.
--- Indexed incrementally ahead of first map open (ns.Ahead), or finished on demand if asked earlier.
+-- Finds every dungeon's entrance on the game's zone maps, matched by name. That's many zones, so ns.Ahead does a few
+-- at a time after login. limit: zones per call, nil for all. Returns true while there are more.
 local doorScan = { zones = nil, at = 0, done = false, EACH = 6 }
 local function ScanDoors(limit)
 	if doorScan.done then return false end
@@ -236,13 +222,11 @@ function Sides.Door(dungeon)
 	return doors and doors[dungeon] or nil
 end
 
--- The view to a door on the map it shows or another: there in one move, then in close.
+-- Moves the view to the door's map, then zooms in on it.
 local function Land(door)
 	local view = View()
 	local function Close()
-		-- (A flight within one world ends on whichever map its zoom came down through, the continent's as
-		-- often as the zone's: the door's place is a share of its own zone's map, and glided to on another it
-		-- was a place somewhere else, the zone under which the view then stepped into. Its zone first.)
+		-- View.Fly can end on the continent instead of the zone. The door's x and y only fit its zone's map.
 		if view.Map() ~= door.map and not view.Show(door.map, "into") then return end
 		view.Glide(door.x, door.y, math.max(view.Scale() / view.Fit(), S.deep))
 	end
@@ -263,14 +247,11 @@ function Sides.Enter(dungeon, x, y)
 	end
 	if x and y and on then view.Glide(x, y, math.max(view.Scale() / view.Fit(), S.deep)) end
 	ns.Journal.Open(dungeon)
-	came = was
+	came = was   -- after Open, which can call Sides.Forget
 end
 
--- The journal left the dungeon you came in on: out of it is every dungeon again, not the door.
 function Sides.Forget() came = nil end
 
--- Back out of the door you came in by: the world, the view gliding back to where it stood as you went in.
--- False when you didn't come in by one (the journal then goes to every dungeon).
 function Sides.Back(dungeon)
 	local was = came
 	if not (was and was.dungeon == dungeon and side == "dungeons" and Sides.MapUp()) then return false end
@@ -299,8 +280,8 @@ end
 ---------------------------------------------------------------------------
 -- The map's window
 ---------------------------------------------------------------------------
--- The map window opened. Asked open on the world (at a door, with a dungeon named), on the world; else on the world,
--- or inside a dungeon the journal has, on that dungeon.
+-- Picks the side the map window opens on: the world if OpenWorld opened it, the journal if you're inside a dungeon it
+-- has (unless you switched to the world in there), else the world.
 local function Shown()
 	local journal = ns.Journal
 	local asked = after
@@ -313,7 +294,7 @@ local function Shown()
 	if asked and GetTime() - asked.at <= S.fresh then
 		Sides.Turn("world")
 		local door = asked.dungeon and journal.Door(asked.dungeon)
-		-- (A frame on: the view has opened by then.)
+		-- The view isn't open until the next frame.
 		if door then C_Timer.After(0, function()
 			if Sides.MapUp() and side == "world" then Land(door) end
 		end) end
@@ -345,15 +326,15 @@ if ns.Window then
 			Sized()
 		end
 	end)
-	-- (Another look, or the body's clearance changed: the host stands inside the new frame.)
+	-- Themes have borders of different widths.
 	Shy:On("SHY_THEME", function() Sized() end)
-	-- (Only its window's: asking for the room would place that window's body for every other window's change.)
+	-- Fires for every window whose body changed.
 	Shy:On("SHY_BODY", function(f)
 		if f == ns.Window.Box() then Sized() end
 	end)
 end
 
--- (The view given up while the journal lies on the map: the map's window closes with it.)
+-- Our map was switched off with the journal showing.
 ns.OnApply(function()
 	if side == "dungeons" and not Sides.MapUp() then Hidden() end
 end)

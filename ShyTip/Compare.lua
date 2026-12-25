@@ -1,7 +1,10 @@
--- What an item compares to (Compare.Read): a band for each equipped item it would replace, with the stat
--- changes, and those items themselves, for a card each beside the item's. The item's own lines stay as the
--- game wrote them (Wing.lua). With ShyGear, each change says what it is worth to you ("+3 Agility" and
--- "+1.4% damage", most first); without it, the differences alone.
+-- Compares an item with what you have equipped, for the item's card (Compare.Read).
+--
+-- The result is a list of "bands", one for each equipped item it would replace: that item's name, then the stat
+-- changes. With ShyGear, each change also says what it's worth to you ("+3 Agility", "+1.4% damage").
+--
+-- Bands and rows are pooled tables. Wing.lua keeps them on cards and hands them back when no card uses them
+-- (Compare.Recycle and the others), so don't hold on to one elsewhere.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -15,7 +18,7 @@ local function Link(item)
 	return item.hyperlink
 end
 
--- Cached formatted signed integers for common stat deltas (-50..100) to avoid repeated format allocations.
+-- "+3" and so on for common changes, made once.
 local signedCache = {}
 for i = -50, 100 do signedCache[i] = ("%+d"):format(i) end
 
@@ -27,8 +30,8 @@ local function Signed(amount)
 	return ("%+.1f"):format(amount)
 end
 
--- A stat's name as the game words it. ShyGear knows the keys the game has no word for (resistances);
--- without it such a key is spelled out rather than shown raw.
+-- Returns a stat's name from its key. The game has no name for some keys, such as resistances. ShyGear knows those.
+-- Without it, the name is made from the key.
 local statNames = {}
 local function Name(stat)
 	local gear = Shy.addons.Gear
@@ -42,13 +45,11 @@ local function Name(stat)
 	return kept
 end
 
--- An item's stats by name, kept by link: what you wear is held against every item you point at. Read only.
--- Kept only once the game gives the item's stats. The names depend on whether ShyGear is there to word them.
-local statsOf = { by = {}, n = 0, MOST = 32 }
-local NONE = {}              -- (never written)
+local statsOf = { by = {}, n = 0, MOST = 32 }   -- by: link -> stats. gear: whose names they use (Name)
+local NONE = {}   -- never write to this
 
--- An item's stats by name. The game can give one stat under two keys (a resistance as
--- ITEM_MOD_NATURE_RESISTANCE_SHORT and as RESISTANCE3_NAME): under one name it counts once, the larger.
+-- Returns an item's stats as { name = amount }. The table is cached, so don't change it. The game can list one stat
+-- under two keys (ITEM_MOD_NATURE_RESISTANCE_SHORT and RESISTANCE3_NAME). Only the larger amount counts.
 local function Stats(item)
 	local link = Link(item)
 	if issecretvalue(link) or type(link) ~= "string" then return NONE end
@@ -73,7 +74,7 @@ local function Stats(item)
 	statsOf.by[link], statsOf.n = out, statsOf.n + 1
 	return out
 end
--- DPS and armor lead the changes: cached per gear provider state.
+-- Sorts DPS first, then armor, then the rest by name.
 local leading, leadingGear = {}, false
 local function ByLead(a, b)
 	local fa, fb = leading[a] or 9, leading[b] or 9
@@ -81,8 +82,7 @@ local function ByLead(a, b)
 	return a < b
 end
 
--- Reusable scratch tables, and pools for comparison bands and rows. The pools are ShyCore's: a table taken
--- again counts as new, and one put back twice is kept once, so no two cards share it.
+-- `scratch` is reused by every comparison. Tables that end up on a card come from `pool`.
 local scratch = { by = {}, order = {}, stats = {}, wornLinks = {}, before = {}, sum = {}, uncountedMine = {}, uncountedWorn = {},
 	probe = {}, oneWorn = {}, twoWorn = {}, named = {}, namedN = 0, NAMED_MOST = 32 }
 local pool = { bands = Shy.Pool.New(16), band = Shy.Pool.New(32), rows = Shy.Pool.New(32), row = Shy.Pool.New(128),
@@ -103,7 +103,7 @@ local function AcquireRows() return pool.rows:Get() end
 local function AcquireBand() return pool.band:Get() end
 local function AcquireList(bucket) return bucket:Get() end
 
--- A list of rows back to the pools, the rows with it. (The shared "Same stats" list is never pooled.)
+-- Puts a list and its rows back. SAME_STATS_ROWS is shared, so it must never go in the pool.
 local function PutRows(rows)
 	if type(rows) ~= "table" or rows == SAME_STATS_ROWS then return end
 	for j = 1, #rows do pool.row:Put(rows[j]) end
@@ -133,7 +133,7 @@ function Compare.Recycle(bands, worn)
 	Compare.RecycleWorn(worn)
 end
 
--- The stat differences as rows, DPS and armor first.
+-- Returns a row for each stat that differs. Both parameters are { name = amount }.
 local function Changes(new, old)
 	local gear = Shy.addons.Gear or false
 	if leadingGear ~= gear or next(leading) == nil then
@@ -165,7 +165,7 @@ local function Changes(new, old)
 	return rows
 end
 
--- An item's stats by name, only those ShyGear doesn't weigh, written into `out`.
+-- Like Stats, but only the stats ShyGear doesn't count, written into `out`.
 local function Uncounted(item, gear, out)
 	wipe(out)
 	local link = Link(item)
@@ -180,10 +180,12 @@ local function Uncounted(item, gear, out)
 	return out
 end
 
--- Set while a comparison is read when ShyGear is on but had nothing to say: it may still be loading the item.
+-- Set during Compare.Read when ShyGear has no answer, maybe because the item is still loading. Wing.lua then asks
+-- again later.
 local quiet = false
 
--- ShyGear's worth of each change as rows, then the stats it doesn't weigh; nil without ShyGear's say.
+-- Returns a row for each change with what ShyGear says it's worth, then the stats it doesn't count. nil if ShyGear
+-- isn't used here or has no answer. `worn` is the list of items being replaced.
 local function Worth(mine, worn)
 	local gear = ns.GearSays()
 	if not (gear and gear.Trade and gear.Counted) then return nil end
@@ -223,7 +225,7 @@ local function Worth(mine, worn)
 	return rows
 end
 
--- False when ShyGear says your build would never put `mine` in place of `worn`.
+-- Returns false only when ShyGear says your build would never replace `worn` with `mine`.
 local function Weighed(mine, worn)
 	local gear = ns.GearSays()
 	if not (gear and gear.Weighs) then return true end
@@ -242,7 +244,7 @@ local function Sum(a, b)
 	return out
 end
 
--- Cached item display metadata (seat, title, titleColor) by link so equipped items are not re-queried per hover.
+-- Returns an item's icon, name and quality color, cached. nil until the game has loaded its name.
 local function NamedInfo(item)
 	local link = Link(item)
 	if not link then return nil end
@@ -250,7 +252,7 @@ local function NamedInfo(item)
 	if kept then return kept end
 	local name = C_Item.GetItemNameByID(link)
 	if not name then
-		-- (The card waits on it: said again as it comes in.)
+		-- Wing.lua rebuilds the card when the item arrives.
 		ns.Await((C_Item.GetItemInfoInstant(link)))
 		return nil
 	end
@@ -269,9 +271,9 @@ local function NamedInfo(item)
 	return kept
 end
 
--- A band for what is worn, and the stat changes.
---   partner   also replaced (both hands, against a two-hander): named under it the same way
---   with      worn with this one from the bags (one of a pair, against a two-hander): a quiet line
+-- Returns the band for one equipped item, or nil if its name isn't loaded. Takes over `rows`.
+--   partner   a second item that is replaced too, when a two-hander replaces both hands
+--   with      an item from your bags that the change includes, when a one-hander replaces a two-hander
 local function Band(worn, rows, partner, with)
 	local info = NamedInfo(worn)
 	if not info then
@@ -288,6 +290,7 @@ local function Band(worn, rows, partner, with)
 	if #rows == 0 then
 		if rows ~= SAME_STATS_ROWS then pool.rows:Put(rows) end
 		if paired then
+			-- A row is added below, so this can't be SAME_STATS_ROWS.
 			rows = AcquireRows()
 			local r = AcquireRow()
 			r.text, r.quiet = "Same stats", true
@@ -305,6 +308,10 @@ local function Band(worn, rows, partner, with)
 	return band
 end
 
+-- Returns the bands, the equipped items they replace, and `quiet`. nil if there's nothing to compare, the item is
+-- one you're wearing, or anything is secret.
+--   about.info, about.data   the tooltip's first info and its data
+--   about.side               true for the game's comparison tooltips, which are skipped
 function Compare.Read(about)
 	local data = about.data
 	local kind = data.type
@@ -334,8 +341,8 @@ function Compare.Read(about)
 		on = AcquireList(pool.worn)
 		on[1], on[2] = found.item, other
 	elseif (found.method == M.WithBagMainHandItem or found.method == M.WithBagOffHandItem) and other then
-		-- The game pairs a one-hander against your two-hander with something from your bags (a shield a two-hand
-		-- build never wears). With ShyGear it is weighed alone, as its verdict is: no stats of the bag's item in it.
+		-- When a one-hander would replace your two-hander, the game adds something from your bags for the other hand.
+		-- ShyGear leaves that item out of its verdict, so its worth is shown without it too.
 		scratch.oneWorn[1] = found.item
 		local worth = Worth(item, scratch.oneWorn)
 		if worth then
@@ -346,8 +353,7 @@ function Compare.Read(about)
 		on = AcquireList(pool.worn)
 		on[1] = found.item
 	else
-		-- Only what your build would put it in place of (a tank's one-hander leaves the shield be); both
-		-- when that can't be said.
+		-- Only slots your build would use it in. A tank's one-hander isn't compared with the shield.
 		local places = AcquireList(pool.worn)
 		if Weighed(item, found.item) then places[#places + 1] = found.item end
 		if other and Weighed(item, other) then places[#places + 1] = other end

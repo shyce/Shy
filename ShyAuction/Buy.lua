@@ -56,7 +56,7 @@ local function HasFavorites()
 	return next(Favorites()) ~= nil
 end
 
--- The game's own category table: read only. The WoW Token category is left out.
+-- The game's category table: read only. The WoW Token category is left out.
 local cats_
 local function Categories()
 	if not cats_ and AuctionCategories then
@@ -133,7 +133,7 @@ local function Filters()
 	return filtersScratch
 end
 
--- A category's filters. A mid-level grouping like One-Handed has none of its own, so it uses all its children's.
+-- A category's filters. A mid-level grouping like One-Handed has none, so its children's filters are used.
 local function AppendCatFilters(cat, out)
 	if not cat then return end
 	if cat.filters and #cat.filters > 0 then
@@ -258,7 +258,7 @@ local function BuildName()
 	return info and info.name or nil
 end
 
--- "Best upgrade" sort. Tier strictly dominates score so gear above your level can never outrank wearable upgrades.
+-- "Best upgrade" sort. Tier comes before score, so gear above your level never outranks what you can wear.
 local rankTier, rankScore = {}, {}
 local function UpgradeRank(r)
 	local v = P.Gear(r.item, r.key)
@@ -362,8 +362,8 @@ local function SavedRows()
 	return out
 end
 
--- Frozen snapshot of Deals now so clicking a deal never shifts or removes rows under your cursor.
--- Rebuilt only on a full scan, category/threshold/market change, or reopening the auction house.
+-- The rows of Deals now, kept still so clicking a deal never moves rows under your cursor. Rebuilt only after a full
+-- scan, when the category, threshold or market changes, or when the auction house opens again.
 local dealSnap = { rows = {}, pool = {}, byItem = {}, checked = {}, dirty = true }
 local function DealsRows()
 	local least = (T.db.deals or 10) / 100
@@ -543,7 +543,7 @@ local function Pick(item, key, pinned)
 	ns.Window.Stale()
 end
 
--- Prepares Buy for T:Find(item[, key]) BEFORE Window.Open("buy") runs so Buy draws synchronously and sends one query.
+-- For T:Find(item[, key]). Runs before Window.Open("buy"), so the page draws with the item picked and sends one query.
 local function FindItem(item, key)
 	if not key then
 		for i = 1, #state.rows do
@@ -1131,7 +1131,7 @@ local function RescanPicked()
 	ns.Window.Stale()
 end
 
--- Lazily created outdated-deal strip with a single-item Re-scan button (zero cost until an outdated deal is opened).
+-- The strip on an outdated deal's card, with a button that scans that item again. Made when the first one is opened.
 local function EnsureStaleBar()
 	if card.staleBar then return card.staleBar end
 	local b = CreateFrame("Frame", nil, card)
@@ -1342,7 +1342,7 @@ local function DrawBrief(width, cardH, showBrief)
 	brief.active, brief.sold, brief.under, brief.soldGold, brief.bagItems, brief.bagWorth = active, sold, under, soldGold, bagItems, bagWorth
 	brief.allKnown = true
 
-	-- Section 1: Watching (up to WATCH_MAX tracked items, buy hits first).
+	-- Watching: up to WATCH_MAX tracked items, those at their buy price first.
 	local y = 0
 	brief.watchKick:ClearAllPoints()
 	brief.watchKick:SetPoint("TOPLEFT", 0, -y)
@@ -1411,7 +1411,7 @@ local function DrawBrief(width, cardH, showBrief)
 		y = y + 10
 	end
 
-	-- Section 2: Recent searches (one click runs them again).
+	-- Recent searches. A click runs one again.
 	local ledgerH = 74
 	local roomForRecent = math.max(0, cardH - y - ledgerH - 28)
 	local maxRecent = math.min(RECENT_MAX, math.floor(roomForRecent / 22))
@@ -1442,7 +1442,7 @@ local function DrawBrief(width, cardH, showBrief)
 		brief.recentEmpty:SetPoint("RIGHT", -2, 0)
 	end
 
-	-- Footer ledger: clean key-value hairline rows anchored at the bottom (no boxed cards).
+	-- The figures at the bottom: a name and a value per row.
 	local l1, l2, l3 = brief.ledger[1], brief.ledger[2], brief.ledger[3]
 	if under > 0 then
 		l1.val:SetText(("%d active · %d undercut"):format(active, under))
@@ -1509,7 +1509,7 @@ local function DrawCard(width, cardH, showBrief)
 		end
 	end
 
-	-- Each listing is judged by its own link, because a random-suffix group holds rolls with different stats.
+	-- Each listing is judged by its item link, because a random-suffix group holds rolls with different stats.
 	-- The verdict is for the cheapest one, which is the one Buy takes.
 	state.ladder = Ladder()
 	local varies = not state.commodity and P.JudgeRungs(state.ladder) or false
@@ -1884,7 +1884,7 @@ Steps[#Steps + 1] = function()
 	savedChip:SetHeight(16)
 	savedChip:Hide()
 
-	-- Sleek hairline underline category tabs for Deals now (clips cleanly and adapts labels to width).
+	-- The category tabs of Deals now. Their labels shorten to fit the width.
 	local dealBar = CreateFrame("Frame", nil, mid)
 	dealBar:SetHeight(L.tabs)
 	dealBar:SetClipsChildren(true)
@@ -1972,7 +1972,7 @@ Steps[#Steps + 1] = function()
 	card:SetPoint("BOTTOM", 0, L.cardPad)
 	card:SetWidth(cardInnerW)
 
-	-- Market Brief panel shown in cardWell on the landing view before an item is picked (zero layout shift).
+	-- The market summary, shown in the card's place until an item is picked.
 	local brief = CreateFrame("Frame", nil, cardWell)
 	brief:SetPoint("TOPLEFT", L.cardPad, -L.cardPad)
 	brief:SetPoint("BOTTOM", 0, L.cardPad)
@@ -2083,13 +2083,13 @@ Steps[#Steps + 1] = function()
 	card.star:SetScript("OnEnter", function(self)
 		self.hot:Show()
 		self.glyph:SetAlpha(1)
-		if UI.Tip then UI.Tip(self, IsSaved(state.pick) and "Tracked to buy" or "Track to buy", "Keep on your Track and Saved lists for quick price checks.") end
+		if UI.Tip then UI.Tip(self, IsSaved(state.pick) and "Tracked to buy" or "Track to buy", "Keeps it on your Track and Saved lists.") end
 	end)
 	card.star:SetScript("OnLeave", function(self)
 		self.hot:Hide()
 		local on = IsSaved(state.pick)
 		self.glyph:SetAlpha(on and 1 or 0.45)
-		GameTooltip:Hide()
+		UI.TipHide(self)
 	end)
 	card.star:SetScript("OnClick", function()
 		if not state.pick then return end
@@ -2279,13 +2279,13 @@ local function MidHeaderTarget()
 	return nil
 end
 
--- (A category the pad lands on is scrolled into view by the core, UI.PadArea.)
+-- UI.PadArea scrolls the category the pad lands on into view.
 local function FocusSide(to)
 	if not to then return false end
 	return ns.Window.Focus(to)
 end
 
--- (Up and Down within a list that scrolls are the core's: what lands here is past its first or last stop.)
+-- The core handles Up and Down within a list that scrolls. This runs past its first or last stop.
 local function Edge(dir, at)
 	if P.In(at, side) then
 		if dir == "UP" or dir == "DOWN" then
@@ -2518,7 +2518,7 @@ local function FillBuyRow(row, i)
 end
 
 local function Draw(_, width, height)
-	-- Responsive pane sizing: midWell anchors directly to cardWell when shown so panes can never overlap.
+	-- The middle is anchored to the card while the card shows, so the two never overlap.
 	local sideW = width >= 880 and L.side or 188
 	if side.w ~= sideW then
 		side.w = sideW
@@ -2578,7 +2578,7 @@ local function Draw(_, width, height)
 		UI.Ink(savedChip.text, state.savedOnly and C.hot or C.dim)
 	end
 
-	-- Constrain kicker aside to stop before the leftmost right-side control so text never overlaps chips.
+	-- The heading's side text ends before the leftmost control at the right.
 	local leftCtrl = (showSaved and savedChip) or (hasGear and gearChip) or sortBtn
 	if head.bound ~= leftCtrl then
 		head.bound = leftCtrl

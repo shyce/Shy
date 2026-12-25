@@ -10,7 +10,7 @@ local function AtWork(feature)
 	return feature:IsOn() and not feature:Away()
 end
 
--- A tweak's own option, indented under it and shown while the tweak runs.
+-- An option of one tweak, indented under it and shown while the tweak runs.
 local function Option(feature, o)
 	local entry = { sub = true, label = o.label, desc = o.desc, words = feature.title, settle = o.settle,
 		shown = function() return AtWork(feature) and (not o.shown or o.shown(feature)) and true or false end,

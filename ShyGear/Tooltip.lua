@@ -16,7 +16,7 @@ local undecided = {}   -- link -> true: no verdict when its section was made
 local unsure = 0
 local MOST = 200       -- undecided links kept before all are let go
 
--- The item's own link, because two rolls of one item ("of the Bear") weigh differently.
+-- The link of this exact item, because two rolls of one item ("of the Bear") score differently.
 local function Link(about)
 	local link = about.link
 	if not link and type(about.guid) == "string" then link = C_Item.GetItemLinkByGUID(about.guid) end

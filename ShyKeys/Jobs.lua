@@ -1,159 +1,141 @@
--- ShyKeys: What a key does: a class's jobs, their macros, and what the bags hold
--- (Shy.Keys is written across this folder's files, in the order the TOC lists them.)
-
-local ADDON, ns = ...
-
-
--- A class's keys, laid out once for every level. Each key has a job (Strike, Wall, Potion, ...) and each job is
--- a macro of the character's own that chooses the ability by stance and by what has been learned. A job is put
--- on its key when it has something to do (one of its spells is known, or the bags hold what it uses) and not
--- before, so no key stands empty; from then on its ability changes by itself as more is trained. What stood
--- on a button before is remembered, and one press puts it all back. A class addon gives its jobs; this lays
--- them out the same way for every class.
+-- What each key does: a class's jobs, the macros made for them, and the items they use from your bags.
 --
---   Shy.Keys.Apply(addon, jobs, opts)   writes the macros of the jobs that have something to do, puts each on the
---                                       action button its key presses, and binds the keys that press nothing yet
---                                       (the stance bar's first buttons on 1 2 3 for a class that has one:
---                                       opts.stances; and a job's spare button). Only a macro made here is
---                                       rewritten: one of the player's by the same name is left alone and named.
---                                       Out of a fight.
---                                       -> { placed, waiting, bound, left = { { job, why } }, new = { job }, learns }
---                                       Apply(addon, jobs, opts, only): every surface laid out (the keyboard, the
---                                       gamepad), or only "keys" or "pad"; -> the keyboard's result, its pad the
---                                       gamepad's (or the gamepad's alone)
---   Shy.Keys.Revert(addon)              the macros made here go, and every button and key is as it was before
---                                       the first layout.  -> { put, lost } (buttons put back; ones that couldn't be)
---                                       Revert(addon, "keys" | "pad"): that surface alone, the other kept laid out
---   Shy.Keys.Run / Shy.Keys.Back        the same two, said in chat. Run(addon, jobs, opts, asked, "force"): every
---                                       key laid out, even ones you kept or moved. Run(..., "pad"), Back(addon, "pad"):
---                                       the gamepad's buttons
---   Shy.Keys.Watch(addon, jobs, opts)   from then on: a job comes to its key when it first has something to do
---                                       (said in chat), a job from the bags follows what the bags hold, and the
---                                       whole layout follows the talent build
---   Shy.Keys.Has(addon, surface)        whether this character's keys are laid out (the keyboard; "pad"; "any")
---   Shy.Keys.List(jobs, opts, addon)    every key and what it does, as text (addon: one you moved, where it is)
---   Shy.Keys.Text(job)                  a job's macro as it would be written now, or nil
---   Shy.Keys.Bags()                     the best of each kind of supply in the bags now: kind -> item
---   Shy.Keys.At(jobs, opts, level, addon)   the keys as they would stand at a level: job -> { key, name, icon, ... }
---   Shy.Keys.Story(jobs, opts, addon)   every level's keys, what changes at each, and each key's abilities by level
---                                       At, Story and Play take "pad" last: the gamepad's spots instead
---   Shy.Keys.Viewing() / SetView(view)  what the room and the guide draw: "pad", else the way you move
---   Shy.Keys.Panel(parent, width)       the keys' controls for this character's class: lay out, put back, follow the
---                                       build, and the keys drawn on two hands at any level (Keys.WIDE across).
---                                       On the hub's page, and on a class addon's own.
+-- Shy.Keys is one table that all of this folder's files add to, in the order the TOC loads them.
 --
--- A job: name (the macro's, it stands under the button), key, what (the job in words), spare (the button its key
--- is bound to when the key presses nothing), and either its lines, naming spells by ID in braces ("/cast {78}":
--- written as the game's own names), or supply = { kind, ... } (food, drink, potion, mana, rage, energy, bandage,
--- healthstone, soulstone, managem): the best of each kind in the bags that the character can use, one line a
--- kind; me = true uses it on yourself, friend = true on a friend or you, over = true on the friend the mouse is
--- on, else you; turns = true uses one a press, in the order of its kinds (a healthstone, then the potion); lines
--- beside a supply come after it (the spell that makes one). item = true: the job stands as the item itself, no
--- macro (the first of its kinds the bags hold): its button shows the item and how many you have. hand = a spell:
--- the supply isn't used, it is handed to that spell (a hunter's Feed Pet, which waits for the food: Keys.Hand).
--- live = true: the class addon changes the job's lines as things change (a hunter's dead pet), then calls
--- Keys.Follow, and its macro is written again (after a fight, if in one).
--- An ability stands on one key: a job that could only cast what earlier jobs already have waits
--- (shared = true: it stands all the same, as an attack key named for a strike). early = a key (asdfEarly: for
--- ASDF): the easy key it stands on until that key's own job arrives (it made way there for the stop, which
--- comes later). stay = true: it never stands in on an easy key (a summon, a long buff on the number row).
--- A job's by = { [build id] = job } is what its key does for that talent build instead (no key of
--- its own); a macro made for a job the build doesn't have is deleted, so a class stays within a character's
--- macros. builds = { [build id] = true }: the job is there for those builds alone, and with no build it isn't (a
--- talent one build takes, whose key another build's job or a racial has).
--- On the gamepad (a surface of its own, laid only when you ask for it): pad = a spot ("RT+FBOTTOM", "2:LT+DUP":
--- Keys.PAD), or false for no button; without one the job takes its keyboard key's spot (Keys.PadOf). upkeep = true:
--- that derived spot is on page 2 (what you keep up, out of a fight). padEarly = a spot: as early, on the gamepad
--- (without it, early's own spot). A build's own job may name its own (pad, padEarly; false for none), else the job's.
--- opts: build (a function: the build's id and name; Shy.Keys.Build asks ShyCore), forms (the stances whose
--- page of the main bar gets the job too) with plain (and the bar's own page: a class not always in a form),
--- knows (a spell the class always has, to ask whether macros can tell what is learned), stances (what 1 2 3
--- are, in words), list (the command that lists the keys), keep (what to stay in on the stance bar, by build: { plain =
--- { spell, ... }, [build id] = { spell, ... } }, the first of a list you have counts; any rank, by name) and keeps
--- (what one is called: "aura", "stance", "form").
+-- A job is one ability on one key (Strike, Wall, Potion...). Its macro picks the spell by your stance and by what
+-- you've learned, so it keeps working as you level. A job only gets its key once it has something to do: you know
+-- one of its spells, or your bags have what it uses. The class addons list the jobs.
 --
--- Laid out, the keys are yours: a key's ability you move to another button (or take off the bars) stays where
--- you put it from then on, and is moved no more; put it back where it was and it follows the layout again. An
--- ability the layout tidied away and you put back on a bar stays too. Putting the keys back leaves what you put
--- on a button since, and a key you bound to something else since.
+-- Words used in all of these files:
+--   lay out        put the macros on the buttons and bind the keys
+--   surface        "keys" (the keyboard) or "pad" (the gamepad). Each is set up separately.
+--   solid          a job whose button has the item or spell itself, with no macro
+--   stand in       a job uses an easier key until the ability meant for that key is learned
+--   pinned         an ability you moved yourself. It isn't moved again until you put it back.
 --
--- Nothing of yours is lost to a layout: your own button for an ability or a kind of item a key now holds is
--- taken off and remembered; anything else a job takes a button from (a racial, a trinket, a macro of yours)
--- moves to a free button, and goes back where it was when the keys are put back.
+-- For class addons and the other files (all out of combat, except the ones that only read):
+--   Keys.Apply(addon, jobs, opts, only)     sets the keys up (Apply.lua). only: "keys", "pad" or nil for both.
+--   Keys.Revert(addon, surface)             puts back what you had before
+--   Keys.Lay(...), Keys.Unlay(...)          the same two, with your hotkeys too
+--   Keys.Run(...), Keys.Back(...)           the same two, with a chat message
+--   Keys.Watch(addon, jobs, opts)           keeps the keys up to date (Watch.lua)
+--   Keys.Has(addon, surface)                whether the keys are set up. surface: "keys" (default), "pad" or "any".
+--   Keys.List(jobs, opts, addon)            every key and what it does, as text
+--   Keys.At(jobs, opts, level, addon)       the keys at a level: job -> { key, name, icon, ... }
+--   Keys.Story(jobs, opts, addon)           the keys at every level, and what changes at each
+--   Keys.Text(job)                          a job's macro, or nil if it can't be written now
+--   Keys.Bags()                             the best item of each kind in your bags: kind -> item ID
 --
--- addon.db holds, by character: keysMade (the macros made here), keysBuild (the build last laid out) and
--- keysBefore (what was on each button and key before, and where each macro was put and where you moved it).
--- Name the three in the addon's `keep`.
+-- A job's fields:
+--   name       also the macro's name, which shows under the button
+--   key, asdf  its key with WASD, and with ASDF
+--   what       what it does, in words
+--   [1], [2]   its macro's lines. "{78}" is a spell ID, written into the macro as the spell's name.
+--   show       the macro's first line, instead of "#showtooltip"
+--   supply     { kind, ... }: use the best item of each kind in your bags instead (the kinds are in SUPPLIES).
+--              Any lines are added after it. These change how the item is used:
+--                me     on yourself
+--                friend on a friend, or on you without one
+--                over   on the friend under your mouse, or on you
+--                turns  one item per press, in the order of the kinds
+--                only   only the first kind you have
+--                item   the button has the item itself and shows how many you have. No macro.
+--                hand   a spell ID: the item is given to this spell, such as food to Feed Pet (Keys.Hand)
+--   spell      the button has this spell itself, with no macro. A list: the first one you know.
+--   make       a function that returns the macro's lines and an icon, or nil for nothing to do
+--   live       the class addon changes the lines itself and then calls Keys.Follow
+--   shared     keep the key even if earlier jobs already cast the same spells. Without it the job waits.
+--   early      an easy key to use until the ability meant for that key is learned (asdfEarly for ASDF)
+--   stay       never stand in on an easier key
+--   spare      the binding command to give the key if it does nothing yet
+--   by         { [build id] = job or false }: what the key does for that talent build. false: nothing.
+--   builds     { [build id] = true }: only these builds have the job
+--   race       { [race ID] = job }: what the key does for that race
+--   pad        its gamepad spot (Move.lua), or false for none. Without it, the spot comes from its keyboard key.
+--   padEarly   the same as early, for the gamepad
+--   near, far  whether the gamepad needs it on page 1, or can do without it there. Set by Keys.Pages.
 --
--- Your hotkeys are a choice of their own (Keys.Mode: "shy" or "own"), made before anything changes:
---   Keys.Board(opts, scheme)         the keys a layout is made for: key -> binding, and the keys in order
---   Keys.Hotkeys.Plan(opts)          what setting them would change now, with nothing done
---   Keys.Hotkeys.Take / Back / On    set them, put every one back as it was, whether they are set
---   Keys.Lay(addon, jobs, opts)      the hotkeys as picked, then Apply; Keys.Unlay(addon): Revert, then the hotkeys back
---                                    (Lay(..., "pad"), Unlay(addon, "pad"): the gamepad alone, no hotkey touched;
---                                    Unlay(addon, "all"): both)
---   Keys.SetMode(mode)               picks; with keys laid out it is done at once
--- See "Your hotkeys" below.
+-- opts, one table for each class:
+--   build      a function that returns the talent build's id and name
+--   forms      how many stances have a separate page on the main bar
+--   plain      true if the class can also be in no stance
+--   knows      a spell the class always has, to test whether macros can check what you know
+--   stances    what 1 2 3 are, in words
+--   keep       { plain = { spell, ... }, [build id] = { ... } }: the stance to stay in. The first one you know counts.
+--   keeps      what the class calls one: "aura", "stance" or "form"
+--
+-- What the player had is always kept. Before a job takes a button, what was on it is saved, and it goes back when
+-- the keys are put back. Until then it also gets a free button, unless one of the new keys does the same thing.
+-- What the player changes after that is left alone.
+--
+-- Saved in the class addon's settings, by character (all three must be in its `keep`):
+--   keysMade     the jobs that are set up: [name] = its key, or true for none. Also barsWere: see BarsOn in Apply.lua.
+--   keysBuild    the build the keys were set up for
+--   keysBefore   what was there before, and where each job was put (Before)
 
 local ADDON, ns = ...
 local Shy = Shy
-local UI = Shy.UI
 
 local Keys = {}
 Shy.Keys = Keys
 
--- What this addon keeps, account-wide and by profile: hotkeys (the board's state, the keys you keep and what
--- you picked), keysMove (how you move), keysGuide (the guide left on screen), keysLog (the bindings' log), and
--- by character keysBefore/keysMade/keysBuild, which are the class addon's own. Asked for as it is used: the
--- saved settings are only there from this addon's own load.
+-- This addon's settings: hotkeys (yours and the ones set here), keysMove (WASD or ASDF), keysGuide (the How to play
+-- card), and keysLog (binding changes). nil until the addon has loaded.
 local function DB() return ns.T and ns.T.db end
 
-local ICON = 134400          -- the question mark: the game then shows what the macro will cast or use
-local LONGEST = 255          -- characters a macro holds
-local FORM_KEYS = 3          -- the stance bar's buttons that get a key: 1 2 3
-local SOON = 1               -- seconds after spells change before the keys are looked at again
-local LAYOUT = 4             -- a layout's make (keysBefore.layout): 2 puts macros by their names; 3 has a key for each
-                             -- thing in the bags, what you stay in on 1 2 3 and your people's abilities; 4 has the
-                             -- number row on the two flyouts, and what you stay in there as the spell itself
-local NAMED = 2              -- the make from which a macro off its button was moved by you
+local ICON = 134400          -- the question mark icon. The game then shows the icon of what the macro casts.
+local LONGEST = 255          -- characters in a macro
+local FORM_KEYS = 3          -- how many stances get a key: 1 2 3
+local SOON = 1               -- seconds to wait after your spells change, so several changes make one update
+-- The version of the layout, saved in keysBefore.layout. Keys set up by an older version stay as they are until the
+-- player sets them up again (Keys.Old).
+--   2: finds macros on the bars by name   3: a key for each kind of item, stances on 1 2 3, racials
+--   4: the number row on the two side bars, stances as spells instead of macros
+local LAYOUT = 4
+local NAMED = 2              -- from this version, a macro missing from its button means the player moved it
 
-local watched = {}           -- { addon, jobs, opts, waiting }: the class whose keys are followed (Keys.Watch)
+local watched = {}           -- { addon, jobs, opts, waiting }, one for each Keys.Watch
 
--- Your hotkeys: the two side bars the number row presses (the left flyout's with a plain key, the right flyout's
--- with Shift: their bindings), the board's rows as a hand meets them, and what moves you sideways (a side key that
--- turns you is left turning you).
+-- Constants and shared state for all of these files, in one table because a file can only have 200 locals.
 local HOT = {
+	-- The left side bar, for the number row, and the right side bar, for Shift + the number row.
 	plain = "MULTIACTIONBAR4BUTTON", bar = "MULTIACTIONBAR3BUTTON",
 	rows = { "1234567890-=", "QWERT", "ASDFG", "ZXCVB" }, mouse = { "BUTTON4", "BUTTON5" },
 	sides = { STRAFELEFT = true, STRAFERIGHT = true, TURNLEFT = true, TURNRIGHT = true },
-	never = 9,               -- a place no stance bar has: a macro's "[stance:9]" is never so
-	feeds = 15,              -- levels under a pet's that food still feeds it well
-	stories = {}, told = 0, tells = 4,   -- the stories kept (Keys.Story), how many, and the most
-	-- What a hand reaches for without looking: a key of yours that does one of these is listed first, and in gold,
-	-- before the hotkeys take it (so is one that casts, uses or clicks something of yours).
+	never = 9,               -- "[stance:9]" is never true. Used for a stance you don't have.
+	feeds = 15,              -- food up to this many levels below your pet still feeds it well
+	stories = {}, told = 0, tells = 4,   -- Keys.Story's cache, how many are in it, and the most
+	-- Basic bindings you use without looking. If the new hotkeys take one, it's listed first and in gold.
 	musts = { TOGGLEAUTORUN = true, STARTAUTORUN = true, JUMP = true, TOGGLERUN = true, MOVEANDSTEER = true,
 		MOVEFORWARD = true, MOVEBACKWARD = true, STRAFELEFT = true, STRAFERIGHT = true, TURNLEFT = true, TURNRIGHT = true,
 		SITORSTAND = true, OPENALLBAGS = true, TOGGLEBACKPACK = true, TOGGLEWORLDMAP = true, TOGGLEMINIMAP = true,
 		TOGGLECHARACTER0 = true, TOGGLESPELLBOOK = true, TOGGLETALENTS = true, TOGGLEQUESTLOG = true,
 		INTERACTTARGET = true, INTERACTMOUSEOVER = true, TARGETNEARESTENEMY = true, TARGETNEARESTFRIEND = true,
 		TOGGLEGAMEMENU = true, OPENCHAT = true, REPLY = true },
-	named = 10,              -- the most of those named in a chat line before "and N more"
-	-- What moves you: the board's keys do that, so nothing of it moves to Ctrl + its key (Hot.HomeOf).
+	-- The mount macro's second line, and the pattern that finds the whole macro (see HOT.Reclaim).
+	ride = "/run if IsMounted() then Dismount() else C_MountJournal.SummonByID(%d) end",
+	rides = "^#showtooltip [^\n]+\n/run if IsMounted%(%) then Dismount%(%) else C_MountJournal%.SummonByID%(%d+%) end$",
+	-- The version of the gamepad's layout, saved in keysBefore.pad.layout. See LAYOUT.
+	--   2: food, water and what a class can't do without on page 1
+	padLayout = 2,
+	also = 100,              -- a job's `near` from this number up never takes another job's button (Keys.Pages)
+	named = 10,              -- the most names in a chat line before "and N more"
+	-- These never move to Ctrl + their key, because the layout binds movement itself (Hot.HomeOf).
 	moving = { MOVEFORWARD = true, MOVEBACKWARD = true, STRAFELEFT = true, STRAFERIGHT = true, TURNLEFT = true,
 		TURNRIGHT = true, MOVEANDSTEER = true },
-	home = "CTRL-",          -- where what a key did goes: Ctrl + that key
-	homeElse = "ALT-",       -- or Alt + it, where Ctrl + it does something already (Ctrl + V: all nameplates)
-	step = 22, stepGap = 10, -- a step of the keys' page: its number's plate, and the room after it
-	followGap = 12, buttons = 12 + 24 + 12 + 20,   -- the button under the choices, and Follow my talents under it
-	steer = { STRAFELEFT = "TURNLEFT", STRAFERIGHT = "TURNRIGHT" },   -- the turn each side key did before it strafed
-	-- Keys the hand on the board can't reach: strafing there is no strafing for it, so the side keys strafe anyway.
+	home = "CTRL-",          -- what a key did before moves to Ctrl + that key
+	homeElse = "ALT-",       -- or to Alt + it if Ctrl + it is in use
+	step = 22, stepGap = 10, -- the size of a step's number on the keys page, and the space after it
+	followGap = 12, buttons = 12 + 24 + 12 + 20,   -- the button under the choices, and Follow my talents under that
+	steer = { STRAFELEFT = "TURNLEFT", STRAFERIGHT = "TURNRIGHT" },   -- what a side key did before it strafed
+	-- Your left hand can't reach the arrow keys, so strafing on them doesn't count as having a strafe key.
 	away = { LEFT = true, RIGHT = true, UP = true, DOWN = true },
-	-- Picking a key in the list: a key held with another is no key of its own; the mouse's other buttons are keys.
+	-- For picking a key: modifiers don't count as a key, and mouse buttons do.
 	metas = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true, LMETA = true, RMETA = true },
 	mice = { MiddleButton = "BUTTON3", Button4 = "BUTTON4", Button5 = "BUTTON5" },
 }
 
--- The bars a key can press a button of: the binding's name -> the bar's page (the main bar has none of its own).
+-- Binding command -> the bar's action page. The main bar isn't here because its page changes.
 local PAGES = {
 	MULTIACTIONBAR1BUTTON = BOTTOMLEFT_ACTIONBAR_PAGE,
 	MULTIACTIONBAR2BUTTON = BOTTOMRIGHT_ACTIONBAR_PAGE,
@@ -161,7 +143,11 @@ local PAGES = {
 	MULTIACTIONBAR4BUTTON = LEFT_ACTIONBAR_PAGE,
 }
 
--- What is in the bags, by the spell it casts: a kind -> spells of that name (any rank of food is "Food").
+---------------------------------------------------------------------------
+-- Items in your bags
+---------------------------------------------------------------------------
+
+-- kind -> spells. An item is of this kind if using it casts a spell with one of their names.
 local SUPPLIES = {
 	food = { 433, 1248377 },
 	drink = { 430, 1249906 },
@@ -173,15 +159,15 @@ local SUPPLIES = {
 	healthstone = { 6262, 6263, 5720, 5723, 11732 },
 	soulstone = { 20707 },
 	managem = { 5405 },
-	-- A rogue's poisons: the quick one for the main hand, the others for the off hand.
+	-- A rogue's poisons: instant for the main hand, venom (all the others) for the off hand.
 	instant = { 8679, 8686, 8688, 11338, 11339, 11340 },
 	venom = { 2823, 2824, 11355, 11356, 25351, 3408, 5761, 8693, 11399, 13219, 439465, 439464, 458821, 1214171, 439462 },
-	-- What a hunter's pet eats (told by the pet's diet, not by a spell: this one is the key's picture).
+	-- Feed Pet, for the key's icon. Pet food is found by the pet's diet instead.
 	petfood = { 6991 },
 }
 local EMPTY = {}
 local kinds              -- spell name -> kind
-local loading = {}       -- item -> true: asked of the game, its answer still to come (Keys.Watch looks again then)
+local loading = {}       -- item ID -> true until the game loads it. Watch.lua then checks the bags again.
 
 local function Kinds()
 	if kinds then return kinds end
@@ -195,8 +181,7 @@ local function Kinds()
 	return kinds
 end
 
--- The kind an item is (food, drink, ...), or nil: something you use up, told by the spell it casts (a belt
--- that casts "Rage" is no rage potion). One the game hasn't loaded yet is asked for.
+-- An item's kind, or nil. Only consumables count, so a belt that casts "Rage" isn't a rage potion.
 local function Kind(item)
 	local _, _, _, _, _, class = C_Item.GetItemInfoInstant(item)
 	if class ~= Enum.ItemClass.Consumable then return nil end
@@ -212,19 +197,16 @@ local function Kind(item)
 end
 Keys.Kind = Kind
 
--- The best of each kind in the bags that the character is of a level to use: kind -> item. The best is the one
--- that asks the highest level, where what was conjured counts CONJURED levels higher: it costs nothing and is
--- gone when you log out, so a mage's water goes first against what you bought a tier up (Conjured Fresh Water
--- before Melon Juice), and what you bought is left for when it runs out. Two tiers down it is too weak to.
--- Of two the same, the better made.
+-- The best item of each kind that you're high enough level to use: kind -> item ID.
+-- The best has the highest required level, then the highest item level. Conjured food and water count as CONJURED
+-- levels higher, because they're free and disappear when you log out.
 local CONJURED = 10
 local function Bags()
 	local best, rank = {}, {}
 	local level = UnitLevel("player")
 	local conjured = Shy.KeyConjured or EMPTY
-	-- What your pet eats (a hunter's, with its pet out): the diets the game says it has, by their place. Only
-	-- once you know Feed Pet: a hunter has a pet a quest or two before the trainer teaches it, and till then
-	-- there is nothing to feed it with.
+	-- eats: the diets of the pet you have out, by their index in food.names. Hunters get a pet before they learn
+	-- Feed Pet, so check that spell first.
 	local food, eats = Shy.KeyPetFood, nil
 	local feed = food and C_Spell.GetSpellName(SUPPLIES.petfood[1])
 	local diets = feed and SecureCmdOptionParse("[known:" .. feed .. "] 1; 0") == "1" and C_PetInfo.GetPetFoodTypes()
@@ -244,7 +226,7 @@ local function Bags()
 				local _, _, _, _, need = C_Item.GetItemInfo(item)
 				need = need or 0
 				if need <= level then
-					-- (the plainest food that still feeds a pet of its level well: the good food is yours; else the best)
+					-- The lowest food that still feeds it well, so you keep the good food. Without any, the highest.
 					local value = need >= enough and -need or need - 1000
 					if not rank.petfood or value > rank.petfood then best.petfood, rank.petfood = item, value end
 				end
@@ -264,13 +246,11 @@ local function Bags()
 end
 Keys.Bags = Bags
 
--- A spell that waits for an item out of your bags (Feed Pet waits for the food): a button of the game's own
--- secure make that casts it and then gives it the item where it lies, as a click on the item in your bags would.
--- A macro's "/use" won't do: with the spell waiting it uses the item on you all the same (you ate the pet's
--- food), and with the spell not cast it does too. This gives the item only to a spell that is waiting for one.
--- Returns the button's name for a macro's "/click". The item's place is found again whenever the bags change,
--- out of a fight (in one its place is kept: the game lets nothing here change then).
-local hands = {}
+-- Feed Pet waits for you to click a food. A macro can't do that with "/use", because you'd eat the food yourself.
+-- So Keys.Hand makes a secure button that casts the spell and gives it the item in your bags.
+-- Returns the button's name, for "/click". The button can't change in combat, so if the item moves then, it's found
+-- again after combat.
+local hands = {}   -- spell ID -> its button
 local function Lies(item)
 	for bag = BACKPACK_CONTAINER, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
@@ -289,9 +269,9 @@ function Keys.Hand(spell, item)
 	local name = "ShyKeysHand" .. spell
 	local hand = hands[spell]
 	if not hand then
-		if InCombatLockdown() then return name end   -- (made after the fight: the keys are written again then)
+		if InCombatLockdown() then return name end   -- made after combat, when the macros are written again
 		hand = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
-		-- (A macro's click is a release: it counts whatever "cast on key down" is set to.)
+		-- A macro's /click is a key release, so the button must work without "cast on key down".
 		hand:RegisterForClicks("AnyUp", "AnyDown")
 		hand:SetAttribute("useOnKeyDown", false)
 		hand:SetAttribute("type", "spell")
@@ -306,8 +286,12 @@ function Keys.Hand(spell, item)
 	return name
 end
 
--- A macro's text: its spells named, or its supplies as the bags hold them. nil when the game can't name a
--- spell yet or the text is longer than a macro holds.
+---------------------------------------------------------------------------
+-- A job's macro
+---------------------------------------------------------------------------
+
+-- A job's macro as text. nil if the game doesn't know a spell's name yet or the text is too long for a macro.
+-- best: what Bags() found, if you already have it.
 function Keys.Text(job, best)
 	local lines = job
 	if job.make then
@@ -323,23 +307,21 @@ function Keys.Text(job, best)
 			if best[kind] and not (job.only and #held > 0) then held[#held + 1] = best[kind] end
 		end
 		if job.hand then
-			-- (handed to its spell, never used: with none in the bags the spell is cast and waits for you to pick)
+			-- With no item, the spell is still cast and waits for you to click one.
 			lines[#lines + 1] = "/click " .. Keys.Hand(job.hand, held[1])
 		elseif job.turns and #held > 1 then
-			-- One a press, in turn (a healthstone, then the potion: each has its own cooldown, and one press
-			-- shouldn't spend both); the end of the fight starts it over.
+			-- A healthstone and a potion have separate cooldowns, so two /use lines would use both at once.
 			for i, item in ipairs(held) do held[i] = "item:" .. item end
 			lines[#lines + 1] = "/castsequence reset=combat " .. table.concat(held, ", ")
 		else
 			for _, item in ipairs(held) do lines[#lines + 1] = use:format(item) end
 		end
-		-- Its own lines come after: what makes one when the bags hold none (a warlock's stones).
+		-- Such as the spell that makes a warlock's stone when you have none.
 		for _, line in ipairs(job) do lines[#lines + 1] = line end
 	end
 	local whole = true
-	-- A stance named by its spell ("[stance:{768}]") is written as its place on your stance bar, so the macro
-	-- asks for the form you have there whatever you skipped; one the bar doesn't hold is a place it never has.
-	-- ("{9634|5487}": whichever of them the bar holds, a form and the one that replaces it.)
+	-- "[stance:{768}]" is written with the stance's position on your stance bar, which depends on the ones you've
+	-- learned. "{9634|5487}" means whichever of the two you have, for a form that replaces another.
 	local at
 	local function Place(ids)
 		at = at or Keys.Stances() or HOT.stances or EMPTY
@@ -360,21 +342,23 @@ function Keys.Text(job, best)
 	if whole and #text <= LONGEST then return text end
 end
 
--- Lines a class's jobs are written with.
--- A heal or a blessing's target: the friend the mouse is on, else the friend targeted, else you.
+-- Macro targets for the class addons' jobs.
 Keys.FRIEND = "[@mouseover,help,nodead][help,nodead][@player]"
-Keys.OTHER = "[@mouseover,help,nodead][help,nodead]"   -- (a friend, never you)
--- A raise's target: the dead friend the mouse is on, else the one targeted, else nobody, so the game gives you its
--- glowing hand and you click who to raise (a body whose owner has let go of it is reached no other way).
+Keys.OTHER = "[@mouseover,help,nodead][help,nodead]"   -- a friend, never you
+-- With @none the cursor glows and you click who to raise. That's the only way to reach a player who released.
 Keys.DEAD = "[@mouseover,help,dead][help,dead][@none]"
+-- A macro line for a pet class's attacks: the pet attacks your target, but only when it has no living target. So a
+-- damage over time spell on a second enemy doesn't pull it off the first. /petattack ignores @pettarget as a target and
+-- uses yours. A plain "/petattack" always sends the pet to your target.
+Keys.PET = "/petattack [@pettarget,noexists][@pettarget,dead]"
 
--- A spell for a friend, and the one it stands in for until it is learned: "/cast (friend) New; (friend) Old".
+-- Casts `new` on a friend, or `old` until you've learned `new`.
 function Keys.Grows(new, old)
 	local known = ("[known:{%d},@mouseover,help,nodead][known:{%d},help,nodead][known:{%d},@player]"):format(new, new, new)
 	return ("/cast %s {%d}; %s {%d}"):format(known, new, Keys.FRIEND, old)
 end
 
--- Whichever one of several spells is known (asked by ID, so a long list fits a macro).
+-- Casts the first of several spells you know. It checks them by ID, because names would make the macro too long.
 function Keys.Either(spells)
 	local parts = {}
 	for i, id in ipairs(spells) do
@@ -383,24 +367,24 @@ function Keys.Either(spells)
 	return "/cast " .. table.concat(parts, "; ")
 end
 
--- The bags' keys, the same on every class: with Shift on the bottom row, Eat, Drink, Bandage, Healing, and the
--- class's own potion. Added to a class's jobs, after its own.
---   spec.drink    a class with mana drinks: one without has nothing on Shift + X, so the row reads the same on
---                 every character
---   spec.stone    a healthstone someone gave you comes before the potion (not for the class that makes them on
---                 a key of its own)
---   spec.potion   { name, kind, what }: the class's own (mana, rage, energy)
---   spec.with     { [job name] = { field = value } }: a class's own fields on one of these (a gamepad spot, upkeep)
--- Eat and Drink stand on page 2's d-pad on the gamepad: out of a fight.
+---------------------------------------------------------------------------
+-- Jobs every class has
+---------------------------------------------------------------------------
+
+-- Adds the item jobs: Shift + Z X C V B for Eat, Drink, Bandage, Healing, and the class's potion.
+--   spec.drink    the class uses mana. Without it Shift + X stays empty, so the row is the same for every class.
+--   spec.stone    use a healthstone before the potion. Not for warlocks, who have a key for theirs.
+--   spec.potion   { name, kind, what }: the class's mana, rage or energy potion
+--   spec.with     { [job name] = { field = value } }: fields to change for this class
 function Keys.Carried(jobs, spec)
 	local function Add(job)
 		job.asdf = job.key
 		for field, value in pairs(spec.with and spec.with[job.name] or EMPTY) do job[field] = value end
 		jobs[#jobs + 1] = job
 	end
-	Add({ name = "Eat", key = "SHIFT-Z", pad = "2:DUP", what = "Eat your best food", supply = { "food" }, item = true })
+	Add({ name = "Eat", key = "SHIFT-Z", what = "Eat your best food", supply = { "food" }, item = true })
 	if spec.drink then
-		Add({ name = "Drink", key = "SHIFT-X", pad = "2:DRIGHT", what = "Drink your best water", supply = { "drink" }, item = true })
+		Add({ name = "Drink", key = "SHIFT-X", what = "Drink your best water", supply = { "drink" }, item = true })
 	end
 	Add({ name = "Bandage", key = "SHIFT-C", what = "Bandage the friend under your mouse, or yourself", supply = { "bandage" }, over = true })
 	if spec.stone then
@@ -416,31 +400,36 @@ function Keys.Carried(jobs, spec)
 end
 Keys.MANA = { name = "Mana", kind = "mana", what = "Drink your best mana potion" }
 
--- Who you are, for what your people alone can do: the race's ID (two peoples share a name in the game's files).
+-- The race's ID, because two races share a file name.
 local function Race()
 	local _, _, id = UnitRace("player")
 	return id
 end
 
--- Your mount, as a macro's lines, and its picture: a favorite first, and of those one you can ride here; nil with
--- none. Pressed again it gets you off. (A job's make = a function that gives its lines so: it stands once it has any.)
--- Mounts are the account's: another class's own (a paladin's warhorse) is collected on every character, and the
--- game doesn't hide it. Data/ClassMounts.lua says whose each such mount is. Only one you can ride counts: here, or
--- once you're out of doors. Below riding level none is, and the key waits (the keys look again as you level).
--- Cache the selected mount macro until mount collection, usability, level, zone, spells, or key layout changes.
-local mountCache = { dirty = true }
-local function InvalidateMount()
+-- Going through every mount is slow, so Mount's answer is kept until one of these events or until Keys.gen changes.
+-- MOUNT_JOURNAL_USABILITY_CHANGED comes often, such as at every door. It can't change which mounts are yours, so
+-- `mine`, the few that are, is kept through it, and only those are asked about.
+local mountCache = { dirty = true, mine = nil, mineGen = nil }
+local function InvalidateMount(_, event)
 	mountCache.dirty = true
+	if event == "NEW_MOUNT_ADDED" or event == "MOUNT_JOURNAL_SEARCH_UPDATED" then mountCache.mine = nil end
 end
 do
 	local watch = CreateFrame("Frame")
-	for _, event in ipairs({ "NEW_MOUNT_ADDED", "MOUNT_JOURNAL_USABILITY_CHANGED", "PLAYER_LEVEL_UP", "ZONE_CHANGED_NEW_AREA" }) do
+	-- MOUNT_JOURNAL_SEARCH_UPDATED: the list was rebuilt, for example after you picked a favorite.
+	for _, event in ipairs({ "NEW_MOUNT_ADDED", "MOUNT_JOURNAL_USABILITY_CHANGED", "MOUNT_JOURNAL_SEARCH_UPDATED",
+		"PLAYER_LEVEL_UP", "ZONE_CHANGED_NEW_AREA" }) do
 		watch:RegisterEvent(event)
 	end
 	watch:SetScript("OnEvent", InvalidateMount)
 	Shy:On("SHY_SPELLS", InvalidateMount)
 end
 
+-- The mount job's macro lines and icon, or nil if you can't ride any. Favorites come first, then mounts you can use
+-- right here, then the fastest.
+-- Every character on the account has all collected mounts, even the ones for another class. The game doesn't hide
+-- those, and it can say you're able to ride one, because class mounts ask for no riding skill. ns.ClassMounts says
+-- which classes can really ride them.
 local function Mount()
 	local class = select(2, UnitClass("player"))
 	local level = UnitLevel("player")
@@ -448,29 +437,34 @@ local function Mount()
 	if not mountCache.dirty and mountCache.class == class and mountCache.level == level and mountCache.gen == gen then
 		return mountCache.lines, mountCache.icon
 	end
-	local pick, name, icon, worth
-	for i, id in ipairs(C_MountJournal.GetMountIDs()) do
-		if i % 32 == 0 then
-			if ns.Pause then ns.Pause() elseif Shy.HubTurn then Shy.HubTurn() end
-		end
-		local called, _, picture, _, usable, _, favorite, _, _, hidden, collected = C_MountJournal.GetMountInfoByID(id)
-		if collected and not hidden then
+	local mine = mountCache.mineGen == gen and mountCache.mine
+	if not mine then
+		mine = {}
+		for i, id in ipairs(C_MountJournal.GetMountIDs()) do
+			if i % 32 == 0 then
+				if ns.Pause then ns.Pause() elseif Shy.HubTurn then Shy.HubTurn() end
+			end
 			local whose = ns.ClassMounts and ns.ClassMounts[id]
 			if not whose or whose[class] then
-				local value = (favorite and 2 or 0) + (usable and 1 or 0)
-				if not worth or value > worth then
-					local rides = usable or C_MountJournal.GetMountUsabilityByID(id, false) == true
-					if rides then
-						pick, name, icon, worth = id, called, picture, value
-						if worth == 3 then break end
-					end
-				end
+				local _, _, _, _, _, _, _, _, _, hidden, collected = C_MountJournal.GetMountInfoByID(id)
+				if collected and not hidden then mine[#mine + 1] = id end
 			end
+		end
+		mountCache.mine, mountCache.mineGen = mine, gen
+	end
+	local pick, name, icon, worth
+	for _, id in ipairs(mine) do
+		local called, _, picture, _, usable, _, favorite = C_MountJournal.GetMountInfoByID(id)
+		local value = (favorite and 4 or 0) + (usable and 2 or 0) + (ns.FastMounts and ns.FastMounts[id] and 1 or 0)
+		-- false: whether you're indoors doesn't matter.
+		if (not worth or value > worth) and (usable or C_MountJournal.GetMountUsabilityByID(id, false) == true) then
+			pick, name, icon, worth = id, called, picture, value
+			if worth == 7 then break end
 		end
 	end
 	local lines
 	if pick then
-		lines = { "#showtooltip " .. name, ("/run if IsMounted() then Dismount() else C_MountJournal.SummonByID(%d) end"):format(pick) }
+		lines = { "#showtooltip " .. name, HOT.ride:format(pick) }
 	else
 		icon = nil
 	end
@@ -479,38 +473,38 @@ local function Mount()
 	return lines, icon
 end
 
--- Your people's two abilities, and your mount on Shift + 3 (page 1's d-pad left on the gamepad). Added to a class's
--- jobs; a job's race = { [race ID] = job } is what its key does for that people (a people with none has no job).
--- Shy.KeyRacials: race -> its two, each { spell, its name on a key, kind = "answer" | "burst" | "utility", and a
--- class's own spell where it has one: CLASS = spell }.
---   Keys.People(jobs, spots)   spots: where this class puts each kind of racial, and any one racial by its spell
---     (the first ID, or the class's own), and the mount. Each entry has a job's fields: key, asdf, pad, early,
---     asdfEarly, padEarly; by = { [build] = the same fields | false } (a build's own place, or none);
---     over = "Job": this race's racial takes that job's key (for every other people the job is as it was).
---     A racial goes to its spell's entry if there is one, else its kind's; a kind's spot taken already (two of one
---     kind) or not given: the first free of answer, burst, utility; none: its place with no spots at all (the first
---     on Shift + 1, the second on Shift + 2). spots.mount: the mount's own fields.
--- One job a spot, its race table holding each people's racial there (a people has at most one racial on a spot):
--- with no spots, the two of today ("Racial" on Shift + 1, "Racial 2" on Shift + 2). Laid out, a job takes its
--- people's racial's own name. A racial always stays on its own key (stay = true, whatever the spot says): it never
--- stands in on an easy key and then moves.
+-- The mount macro's second line as it would be now, or false if you can't ride any mount.
+function HOT.Riding()
+	local lines = Mount()
+	return lines and lines[2] or false
+end
+
+-- Adds a job for the mount and one for each racial ability. Each race has two racials, in Shy.KeyRacials:
+-- { spell, name, kind = "answer" | "burst" | "utility", CLASS = that class's version of the spell }.
+--
+-- spots says where a class wants them, by racial spell ID, by kind, and spots.mount for the mount. An entry has a
+-- job's key fields (key, asdf, pad, early...), and:
+--   by = { [build id] = the same fields, or false for none }
+--   over = "Job name"    for that race, the racial replaces this job on its key
+-- A racial looks for its spell's entry, then its kind's, then the first free one in the order of Keys.KINDS, and
+-- last FALLBACK. Races that use the same entry share one job, with each race's racial in job.race.
 Keys.KINDS = { "answer", "burst", "utility" }
 local FALLBACK = { { key = "SHIFT-1", asdf = "SHIFT-1", stay = true }, { key = "SHIFT-2", asdf = "SHIFT-2", stay = true } }
-local SPOT_FIELDS = { "key", "asdf", "pad", "early", "asdfEarly", "padEarly", "stay", "upkeep" }
+local SPOT_FIELDS = { "key", "asdf", "pad", "early", "asdfEarly", "padEarly", "stay" }
 function Keys.People(jobs, spots)
 	spots = spots or EMPTY
 	local mount = { name = "Mount", key = "SHIFT-3", asdf = "SHIFT-3", stay = true,
-		what = "Your mount, a favorite first. Press again to dismount", make = Mount }
+		what = "Your mount: a favorite first, then your fastest. Press again to dismount", make = Mount }
 	for field, value in pairs(spots.mount or EMPTY) do mount[field] = value end
 	jobs[#jobs + 1] = mount
 	local class = select(2, UnitClass("player"))
 	local byName = {}
 	for _, job in ipairs(jobs) do byName[job.name] = job end
-	local made, order = {}, {}   -- entry -> its job; and the jobs in the order made
+	local made, order = {}, {}   -- entry -> its job, and the jobs in order
 	local races = {}
 	for id in pairs(Shy.KeyRacials or EMPTY) do races[#races + 1] = id end
 	table.sort(races)
-	-- (each people's two placed first, the first of each pair before any second, so the jobs keep that order)
+	-- Find every entry first, so the jobs can be added below with all first racials before any second.
 	local placed = {}            -- race -> n -> entry
 	for _, id in ipairs(races) do
 		local pair, taken = Shy.KeyRacials[id], {}
@@ -536,7 +530,8 @@ function Keys.People(jobs, spots)
 		for _, id in ipairs(races) do
 			local racial, entry = Shy.KeyRacials[id][n], placed[id][n]
 			local cast = racial[class] or racial[1]
-			-- (the spell itself on its button, no macro: its lines say what it casts, for what is learned and shown)
+			-- The button has the spell itself. The lines aren't made into a macro. They're only read to see what
+			-- the job casts.
 			local own = { name = racial[2], what = racial[2], spell = cast, "#showtooltip", ("/cast {%d}"):format(cast) }
 			local over = entry.over and byName[entry.over]
 			if over then
@@ -551,10 +546,10 @@ function Keys.People(jobs, spots)
 			else
 				local job = made[entry]
 				if not job then
-					-- (named by its people's racial as it is laid out; this name only tells the spots apart)
+					-- The job in job.race has the real name. This one only has to be unique.
 					job = { name = #order == 0 and "Racial" or ("Racial " .. (#order + 1)), what = "Your racial ability", race = {} }
 					for _, field in ipairs(SPOT_FIELDS) do job[field] = entry[field] end
-					-- (a racial never stands in on an easy key: it would move once that key's job is learned)
+					-- On an easier key, it would move away once that key's ability is learned.
 					job.stay = true
 					if entry.by then
 						job.by = {}
@@ -580,12 +575,11 @@ function Keys.People(jobs, spots)
 	return jobs
 end
 
--- What you stay in (a stance, a form, an aura) on 1 2 3: the spell itself on the left flyout's first buttons,
--- a second place for what the game's own bar of them holds. Added to a class's jobs. modes = { plain = { mode,
--- ... }, [build id] = { ... } }: a mode is { name = "Bear Form", spell, ... } (the first of its spells you know
--- stands there), a build's list is what it has on 1 2 3 instead, and a build with none says {}.
--- A class whose stances the game keeps on its class wheel on the gamepad (Keys.WHEEL: the two shoulder buttons
--- held with) has no gamepad button for them: the wheel holds every one.
+-- Adds the stances, forms or auras on 1 2 3, as the spells themselves.
+-- modes = { plain = { mode, ... }, [build id] = { mode, ... } }. A mode is { name = "Bear Form", spell, ... }, and
+-- the first spell you know is used. A build's list replaces the plain one. Use {} for a build with none.
+-- WHEEL: on the gamepad, the game shows these classes' stances on a wheel while you hold these two buttons. So they
+-- get no gamepad button.
 Keys.WHEEL = { DRUID = "LB+LT", PALADIN = "LB+LT", WARRIOR = "RB+RT" }
 function Keys.Stays(jobs, modes)
 	local wheel = Keys.WHEEL[select(2, UnitClass("player"))] ~= nil
@@ -595,8 +589,8 @@ function Keys.Stays(jobs, modes)
 			casts[i] = (i < #mode and "[known:{%d}] {%d}" or "{%d}"):format(spell, spell)
 			spells[i] = spell
 		end
-		-- (shared among themselves alone: a key that also takes you into a stance doesn't keep the stance off its
-		-- own button, while of two that come to the same aura the second waits)
+		-- shared = "stays": a stance keeps its button even if another key also casts it. But if two of these jobs
+		-- come to the same spell, only the first gets a button.
 		return { name = mode.name, what = mode.what or mode.name, spell = #spells == 1 and spells[1] or spells, shared = "stays",
 			stay = true, "#showtooltip", "/cast " .. table.concat(casts, "; ") }
 	end
@@ -626,10 +620,35 @@ function Keys.Stays(jobs, modes)
 	return jobs
 end
 
--- What a class teaches one people alone (Shy.KeyGifts: class -> race -> its two, each { spell, name, on a
--- friend }): the nth of each, as a job's `race`. One for a friend goes to the friend under the mouse, else the
--- friend you target, else you; one the game won't cast on yourself ("other") waits for a friend, and shows
--- itself all the same (with no friend its cast is no spell, and the button would be a question mark).
+-- Says which jobs a class needs on the gamepad's page 1. Without this, a job's page comes from its keyboard key: the
+-- whole number row is on page 2, even a warrior's shout. Call it after every other job is added.
+--   down    the job for d-pad down, which no key has: what you keep up, or do between fights
+--   right   the job for d-pad right, if the class doesn't drink
+--   near    jobs to bring to page 1, the most needed first. They get the buttons the build leaves free there.
+--   also    jobs to bring if there's still a free button after that. Racials always come last.
+--   far     jobs that trade places with the near ones when there's no free button, the least needed first
+-- Jobs are given by name. A name can also be a build's version of a job, from `by`.
+function Keys.Pages(jobs, pages)
+	local near, far = {}, {}
+	for i, name in ipairs(pages.near or EMPTY) do near[name] = i end
+	for i, name in ipairs(pages.also or EMPTY) do near[name] = HOT.also + i end
+	near["Racial"], near["Racial 2"] = 2 * HOT.also, 2 * HOT.also + 1
+	for i, name in ipairs(pages.far or EMPTY) do far[name] = i end
+	for _, job in ipairs(jobs) do
+		if job.name == pages.down then job.pad = "DDOWN" elseif job.name == pages.right then job.pad = "DRIGHT" end
+		job.near, job.far = near[job.name], far[job.name]
+		for _, own in pairs(job.by or EMPTY) do
+			-- false, not nil: with nil, Base would use the value of `job`.
+			if own and own.name then own.near, own.far = near[own.name] or false, far[own.name] or false end
+		end
+	end
+	return jobs
+end
+
+-- The nth spell that only one race of a class can learn, as a job's `race` table.
+-- Shy.KeyGifts: class -> race -> { { spell, name, friend }, ... }. friend: true if it's cast on a friend or you, or
+-- "other" if it can't be cast on you. An "other" spell names itself in #showtooltip, or the button would show a
+-- question mark while you have no friend targeted.
 function Keys.Gifts(class, n)
 	local race = {}
 	for id, pair in pairs(Shy.KeyGifts and Shy.KeyGifts[class] or EMPTY) do
@@ -647,13 +666,18 @@ local function Lines(text)
 	return select(2, text:gsub("\n", "\n"))
 end
 
--- Whether the game's macros can ask what you have learned: the keys that change as you level need it.
+---------------------------------------------------------------------------
+-- What you know and what a job can cast
+---------------------------------------------------------------------------
+
+-- Whether a macro's [known:...] is true for a spell. With opts.knows, a spell the class always has, this says
+-- whether macros can check what you know at all.
 local function Learns(spell)
 	local name = spell and C_Spell.GetSpellName(spell)
 	return name ~= nil and SecureCmdOptionParse("[known:" .. name .. "] 1; 0") == "1"
 end
 
--- The best rank of a spell in your spellbook (by the level it is learned at), else the spell as given.
+-- The highest rank of a spell in your spellbook, or the spell passed in if you don't have it.
 local function Highest(spell)
 	local name = C_Spell.GetSpellName(spell)
 	if not name then return spell end
@@ -671,7 +695,7 @@ local function Highest(spell)
 	return best
 end
 
--- Whether a spell is known, asked as a macro asks: its name, or nil. `known` keeps the answers of one layout.
+-- A spell's name if you know it, or nil. known: a cache of the answers, spell ID -> name or false.
 local function Known(id, known)
 	if known[id] == nil then
 		local name = C_Spell.GetSpellName(tonumber(id))
@@ -680,10 +704,11 @@ local function Known(id, known)
 	return known[id] or nil
 end
 
--- Parsed macro #showtooltip / /cast chains, cached by chain string so Does never re-runs regexes or table.sort.
-local parsedChains = {}
-local doesMet = {}
+local parsedChains = {}   -- chain -> what ParseChain returned
+local doesMet = {}        -- reused by Does
 
+-- Splits what comes after "/cast" at each ";". For every part: its spell ID and its [condition] groups. A group's
+-- checks are pairs of (spell ID, true if it's "noknown"), and others is the rest of its conditions as text.
 local function ParseChain(chain)
 	local parsed = parsedChains[chain]
 	if parsed then return parsed end
@@ -697,7 +722,7 @@ local function ParseChain(chain)
 				if id then
 					checks[#checks + 1] = id
 					checks[#checks + 1] = (no == "no")
-				elseif not cond:match("^%s*@") then   -- (whom it is cast on is no condition)
+				elseif not cond:match("^%s*@") then   -- a target isn't a condition
 					rest[#rest + 1] = strtrim(cond)
 				end
 			end
@@ -716,14 +741,15 @@ local function ParseChain(chain)
 	return parsed
 end
 
--- What a job can cast now, as names: the spells its macro could come to (the line its button shows: a written
--- "#showtooltip ...", else its first /cast), with what is learned decided and every other condition (a stance,
--- a fight, a target) left open; a spell not known yet, and one in `shifts` (a stance the key only passes
--- through), is no part of it. nil for a job that casts nothing by name.
+-- The spells a job's macro could cast with what you know now, whatever your stance or target is. It reads the first
+-- "#showtooltip <spells>" or "/cast" line.
+-- Returns three lists in the same order: the names, the spell IDs, and the macro part each comes from. nil if the
+-- job casts nothing.
+--   known    the cache for Known
+--   shifts   spell ID -> true: stances to leave out, because the key only passes through them
+--   every    read all /cast lines instead, and return only the names
 local function Does(job, known, shifts, every)
-	-- (a job that stands as the spell itself is for that spell, whatever other keys only pass through)
-	if job.spell ~= nil then shifts = nil end
-	-- (every: all it casts, on any of its lines, as a Charge that ends in Bloodrage does.)
+	if job.spell ~= nil then shifts = nil end   -- here the stance is what the key is for
 	if every then
 		local all = {}
 		for _, line in ipairs(job) do
@@ -740,8 +766,8 @@ local function Does(job, known, shifts, every)
 	end
 	if not chain then return nil end
 	local parsed = ParseChain(chain)
-	local does, ids, whens = {}, {}, {}   -- (and each one's spell, by ID, and the clause it comes from)
-	wipe(doesMet)           -- the other conditions an earlier clause already answers: the same again is never come to
+	local does, ids, whens = {}, {}, {}
+	wipe(doesMet)   -- conditions of earlier parts. A later part with the same ones can never be reached.
 	for ci = 1, #parsed do
 		local entry = parsed[ci]
 		local open, sure = false, false
@@ -786,15 +812,16 @@ end
 
 Keys.Does = Does
 
--- Whether a job has something to do now: the bags hold what it uses, or its macro could cast a spell that is
--- known. Where macros can't ask what is known, every job is taken to.  -> ready, and what it can cast
+-- Whether a job has something to do now, followed by what Does returns.
+--   best     what Bags() found
+--   learns   whether macros can check what you know. If not, every spell job counts as ready.
 local function Ready(job, best, learns, known, shifts)
-	if job.make then return job.make() ~= nil end   -- (a job that writes its own lines: when it has any)
+	if job.make then return job.make() ~= nil end
 	if job.supply then
 		for _, kind in ipairs(job.supply) do
 			if best[kind] then return true end
 		end
-		-- (with none in the bags it has something to do only when its own lines make one: a warlock's stones)
+		-- With no item, it's still ready if it can make one, like a warlock's stones.
 		local makes = false
 		for _, line in ipairs(job) do
 			if line:find("^/cast") then makes = true end
@@ -807,7 +834,11 @@ local function Ready(job, best, learns, known, shifts)
 	return #does > 0, does, ids, whens
 end
 
--- The action slots a binding's button holds: one, or the main bar's on each stance's page.  -> { slot, ... } or nil
+---------------------------------------------------------------------------
+-- Macros and what's saved
+---------------------------------------------------------------------------
+
+-- The action slots of a binding command's button, or nil. A main bar button has one for each stance's page.
 local function Slots(command, opts)
 	local n = tonumber(command:match("^ACTIONBUTTON(%d+)$"))
 	if n then
@@ -824,16 +855,16 @@ local function Slots(command, opts)
 	if page then return { (page - 1) * NUM_ACTIONBAR_BUTTONS + tonumber(button) } end
 end
 
--- A macro's text as it was written. The game keeps macros in a file a line each, and one read back from it can
--- end in a line's end that it wasn't written with: the same text then looks like another.
+-- A macro's text without extra line endings. The game can add them when it saves macros, and then the text wouldn't
+-- match what was written.
 local function Body(text)
 	if not text then return nil end
 	text = text:gsub("\r", "")
 	return (text:gsub("%s+$", ""))
 end
 
--- A macro by that name: this character's (its index and text); with `any` true the account's too, after it;
--- with "account" the account's alone (one made here that had no room among the character's).
+-- The index and text of the macro with a name, or nil.
+-- any: nil for this character's macros, "account" for the account's, true for both.
 local function Find(name, any)
 	local account, own = GetNumMacros()
 	local base = Constants.MacroConsts.MAX_ACCOUNT_MACROS
@@ -847,7 +878,7 @@ local function Find(name, any)
 	end
 end
 
--- What the addon keeps for this character under a name: a table, made when first asked for.
+-- This character's table in one of the class addon's settings. It's created if it isn't there yet.
 local function Mine(addon, field)
 	local db = addon.db
 	db[field] = db[field] or {}
@@ -858,21 +889,25 @@ end
 
 local function Made(addon) return Mine(addon, "keysMade") end
 
--- What stood on each button and key before a job took it: slots[slot] = { kind, id } (a macro by its name) or
--- false for an empty one; keys[key] = the binding given to a key that pressed nothing. And each macro's
--- buttons: placed[name] = { slot, ... } where the layout put it, pinned[name] = { slot, ... } where you moved it.
--- And the macros: account[name] = true for one made here among the account's (the character's were full), and
--- theirs = { account = { name = true }, character = { ... } }, every macro you had before the first layout:
--- none of those is ever deleted here, whatever its name.
--- last[name] = the item a job that stands as its item holds (or last held: its button then shows what to buy),
--- or the spell one stands as (sorts[name] = "spell").
--- homes[slot] = the button something of yours stood on before a job took it and it moved to `slot`.
--- The gamepad keeps its own book beside the keyboard's: pad = { placed, pinned, spots, at (name -> its spot) };
--- slots, homes, last and sorts are shared (the two surfaces' buttons never overlap). surfaces = { keys = true,
--- pad = true }: the ones you asked for, each on its own. None written (an older save): the keyboard alone.
+-- What this character had before, and where each job is. Names are job names.
+--   slots      [slot] = { kind, id } or false if it was empty. A macro's id is its name.
+--              A third value, true, means it was removed because a key does the same thing.
+--   homes      [slot] = the slot the player's button there was moved from
+--   keys       [key] = the binding command given to a key that did nothing
+--   placed     [name] = { slot, ... } where the job was put
+--   pinned     [name] = { slot, ... } where the player moved it. {} if it's off the bars.
+--   spots      [name] = the key chosen for a seldom-pressed job (Spots.lua)
+--   last       [name] = the item or spell on a solid job's button. An item stays when you run out.
+--   sorts      [name] = "spell" if `last` is a spell
+--   account    [name] = true if its macro is an account macro, because the character had no room
+--   theirs     { account = { [name] = true }, character = { ... } }: the player's macros from before the first
+--              setup. They're never deleted.
+--   pad        for the gamepad: { placed, pinned, spots, at = { [name] = spot }, layout = its HOT.padLayout version }
+--   surfaces   { keys = true, pad = true }: which are set up. Older saves don't have it, which means the keyboard.
+--   layout     the LAYOUT version. ranked: see Moved in Layout.lua.
 local function Before(addon)
 	local before = Mine(addon, "keysBefore")
-	if before.placed == nil then before.ranked = true end   -- (a new layout knows a spell at any rank: Moved)
+	if before.placed == nil then before.ranked = true end
 	before.slots, before.keys = before.slots or {}, before.keys or {}
 	before.placed, before.pinned = before.placed or {}, before.pinned or {}
 	before.account = before.account or {}
@@ -883,51 +918,47 @@ local function Before(addon)
 	return before
 end
 
--- The surfaces laid out for this character: { keys = true, pad = true }. An older save, or keys laid out with no
--- word of which: the keyboard alone.
 local function Surfaces(before)
 	return before and before.surfaces or { keys = true }
 end
 
--- What a job that stands as the thing itself stands as: "item" (a bags' job), or "spell".
+-- What a solid job has on its button: "item" or "spell".
 local function Sort(name, before)
 	return before.sorts[name] or "item"
 end
 
--- What a button holds (kind, id), as such a job is known by: an item by itself, a spell by its name, so any rank
--- of it is the same job's (the game puts a new rank in an old one's place).
+-- A string to compare buttons by. Spells go by name, because the game replaces an old rank with the new one.
 local function Ident(kind, id)
 	local name = kind == "spell" and C_Spell.GetSpellName(id)
 	return name and ("spell:" .. name) or (tostring(kind) .. ":" .. tostring(id))
 end
 
--- Whether a button holding (kind, id) holds what the job `name` stands as.
+-- Whether a button with (kind, id) has a solid job's item or spell.
 local function Owns(name, before, kind, id)
 	local item = before.last[name]
 	return item ~= nil and kind == Sort(name, before) and Ident(kind, id) == Ident(kind, item)
 end
 
--- Whether a job stands as the thing itself, with no macro: its item (job.item), or the spell (job.spell).
 local function Solid(job)
 	return job.item == true or job.spell ~= nil
 end
 
--- Where a macro made here is: among the account's, or (nil) the character's.
+-- What to pass to Find for a job's macro.
 local function Where(name, before)
 	return before.account[name] and "account" or nil
 end
 
--- The character's macros made here, by name, in the character's own file (ShyKeysCharDB). The game keeps that file
--- and the character's macros in one place, under its name: a new character with the name of one that is gone finds
--- both there. What we know of a character goes by who it is, so without this the macros made for the old one would
--- be taken for yours, and the jobs by those names would never get a key.
+-- The names of the character macros made here: name -> true.
+-- If you delete a character and make a new one with the same name, the game gives it the old one's macros and
+-- ShyKeysCharDB. keysMade goes by GUID, so only this list says those macros were made here. Without it they'd be
+-- taken for the player's, and their jobs would never get a key.
 local function Ours()
 	ShyKeysCharDB = ShyKeysCharDB or {}
 	ShyKeysCharDB.macros = ShyKeysCharDB.macros or {}
 	return ShyKeysCharDB.macros
 end
 
--- Every macro you have that wasn't made here, by name: the account's and the character's.
+-- The names of the macros the player made, for before.theirs.
 local function Theirs(made)
 	local theirs = { account = {}, character = {} }
 	local account, own = GetNumMacros()
@@ -944,24 +975,47 @@ local function Theirs(made)
 	return theirs
 end
 
--- The character's macros a layout made before that file was kept are written into it: each made here that stands
--- among the character's and wasn't yours before the first layout.
+-- Takes back a mount macro that was written here but is saved as the player's, or isn't saved at all. That happens when
+-- the saved settings are lost and the game keeps the macros. A macro of the player's is never rewritten, so the button
+-- would keep a mount you can't ride. Nobody else writes these exact lines, so the text proves whose it is.
+-- Returns true if it took one back.
+function HOT.Reclaim(made, before)
+	local took = false
+	for _, where in ipairs({ "character", "account" }) do
+		local filed = before.theirs and before.theirs[where].Mount
+		if filed or not made.Mount then
+			local _, text = Find("Mount", where == "account" and where or nil)
+			if text and text:find(HOT.rides) then
+				if filed then before.theirs[where].Mount = nil end
+				if where == "account" then before.account.Mount = true else Ours().Mount = true end
+				made.Mount = made.Mount or true
+				took = true
+			end
+		end
+	end
+	return took
+end
+
+-- Adds macros made by an older version, which didn't have the Ours list yet. Returns true if the mount's macro was
+-- taken back, because then the keys need a new layout.
 local function Owned(made, before)
+	local took = HOT.Reclaim(made, before)
 	local ours = Ours()
 	local theirs = before.theirs and before.theirs.character or EMPTY
 	for name in pairs(made) do
 		if not ours[name] and not before.account[name] and not theirs[name] and Find(name) then ours[name] = true end
 	end
+	return took
 end
 
--- A macro made here goes: deleted where it was made, unless one by that name there was yours before the first layout.
+-- Deletes a job's macro and forgets the job, on both surfaces. A macro the player had before is never deleted.
 local function Remove(name, made, before)
 	local where = Where(name, before)
 	local index = Find(name, where)
 	local yours = before.theirs and before.theirs[where or "character"][name]
 	if index and not yours then DeleteMacro(index) end
 	if not where and not yours then Ours()[name] = nil end
-	-- (a job that stood as its item or its spell: off the buttons it was put on, or you moved it to, on either surface)
+	-- A solid job has no macro to delete, so take its item or spell off the buttons.
 	local item = before.last[name]
 	local pad = before.pad or EMPTY
 	if item then
@@ -980,32 +1034,34 @@ local function Remove(name, made, before)
 	if pad.placed then pad.placed[name], pad.pinned[name], pad.at[name] = nil, nil, nil end
 end
 
--- Whether this character's keys are laid out: on the keyboard (surface nil or "keys"), the gamepad ("pad"), or
--- either ("any").
+-- Whether this character's keys are set up. surface: "keys" (default), "pad" or "any".
 function Keys.Has(addon, surface)
 	local who = UnitGUID("player")
 	local made = addon.db and addon.db.keysMade and addon.db.keysMade[who]
-	if not (made ~= nil and next(made) ~= nil) then return false end
+	-- barsWere isn't a macro. After Revert it can be the only thing left (see BarsBack in Apply.lua).
+	local first = made and next(made)
+	if first == "barsWere" then first = next(made, first) end
+	if first == nil then return false end
 	local on = Surfaces(addon.db.keysBefore and addon.db.keysBefore[who])
 	if surface == "any" then return on.keys == true or on.pad == true end
 	return on[surface or "keys"] == true
 end
 
--- Whether a character's keys were laid out by an earlier make of the layout: they stay exactly as they are (nothing
--- follows the bags, the spells or the build) until the player takes the new one, from the keys' panel or setup.
-function Keys.Old(addon)
-	if not Keys.Has(addon, "any") then return false end
+-- Whether the keys were set up by an older version of the layout. Nothing updates them until the player sets them up
+-- again. surface: "keys" (default) or "pad". Each has a separate version, so a new gamepad layout doesn't stop the
+-- keyboard's updates.
+function Keys.Old(addon, surface)
+	if not Keys.Has(addon, surface) then return false end
 	local before = addon.db.keysBefore and addon.db.keysBefore[UnitGUID("player")]
+	if surface == "pad" then return not (before and before.pad) or before.pad.layout ~= HOT.padLayout end
 	return not before or before.layout ~= LAYOUT
 end
 
--- The job's macro as it should be: its index, or nil and why ("yours": a macro of the player's has the name;
--- "full": no room for another; "name": a spell the game can't name yet), and true when it was made just now.
--- A job from the bags keeps what it last held of a kind the bags have run out of: its button then shows what
--- to buy.
--- A new macro is one of the character's while they have room, else one of the account's (before.account
--- says so; never beside one of yours by that name there, which a look by name couldn't tell from it).
--- One among the character's that was made here for a character of this name before (Ours) is this one's now.
+-- Writes a job's macro. Returns its index, why it couldn't be written, and true if it's new.
+--   "yours"  the player has a macro with that name
+--   "full"   there's no room for another macro
+--   "name"   the game doesn't know a spell's name yet
+-- A new macro is an account macro only if the character has no room.
 local function Macro(job, made, best, before)
 	local text = Keys.Text(job, best)
 	if not text then return nil, "name" end
@@ -1016,9 +1072,11 @@ local function Macro(job, made, best, before)
 			made[job.name] = made[job.name] or true
 			return index
 		end
+		-- left: made for a deleted character with this name (Ours), so it can be reused.
 		local left = not made[job.name] and not where and Ours()[job.name]
 		if not made[job.name] and not left then return nil, "yours" end
-		-- (What is handed to a spell isn't named in the macro: its text is one, whatever the bags hold.)
+		-- Fewer lines means you ran out of an item. Keep the old macro, so its button shows what to buy.
+		-- A `hand` job's text doesn't name the item, so it never gets shorter that way.
 		if job.supply and not job.hand and not left and Lines(text) < Lines(old) then return index end
 		EditMacro(index, job.name, ICON, text)
 		made[job.name] = made[job.name] or true
@@ -1034,16 +1092,15 @@ local function Macro(job, made, best, before)
 	end
 	CreateMacro(job.name, ICON, text, character)
 	made[job.name] = true
-	-- (No macro had the name there: one of yours that did is gone, and this one is ours.)
+	-- The player deleted a macro they had with this name, so the new one isn't theirs.
 	if before.theirs then before.theirs[character and "character" or "account"][job.name] = nil end
 	if character then Ours()[job.name] = true end
 	return (Find(job.name, Where(job.name, before))), nil, true
 end
 
--- The item a job that stands as its item (job.item) should hold now: the best of the first of its kinds the
--- bags hold, else what it last held (its button then shows what to buy), or nil.
+-- The item or spell ID for a solid job's button, or nil. If you run out of an item, it's the last one you had, so
+-- the button shows what to buy.
 local function Pick(job, best, before)
-	-- (the spell itself, at the best rank you have: a people's ability, or the first you know of what you stay in)
 	if type(job.spell) == "table" then
 		for _, spell in ipairs(job.spell) do
 			if Learns(spell) then return Highest(spell) end
@@ -1058,13 +1115,14 @@ local function Pick(job, best, before)
 	return before.last[job.name]
 end
 
--- Such a job as it should be: its item (kept as what the job holds), or nil and why ("none": the bags never held
--- one), and true when the job is new here. A macro an earlier layout made for the job goes.
+-- Macro, but for a solid job: returns the item or spell ID, why there is none ("none": you never had the item), and
+-- true if the job is new.
 local function Held(job, made, best, before)
 	local item = Pick(job, best, before)
 	if not item then return nil, "none" end
 	local new = made[job.name] == nil
 	if not new and before.last[job.name] == nil then
+		-- An older version made a macro for this job.
 		local where = Where(job.name, before)
 		local index = Find(job.name, where)
 		local yours = before.theirs and before.theirs[where or "character"][job.name]
@@ -1077,16 +1135,17 @@ local function Held(job, made, best, before)
 	return item, nil, new
 end
 
--- The room a layout's macros have. A layout comes to one macro a job: those not made yet need a place, the
--- character's first, then the account's.
---   -> { need, character, account (free places), spill (how many go among the account's), short (how many have no place) }
--- (scheme: "pad" for the gamepad's jobs; nil: the keyboard's)
+-- Whether there's room for the macros still to make. scheme: "pad" for the gamepad's.
+--   need                how many macros are needed
+--   character, account  how many each has room for
+--   spill               how many have to be account macros
+--   short               how many don't fit anywhere
 function Keys.Space(addon, jobs, opts, scheme)
 	opts = opts or {}
 	local made = addon.db and addon.db.keysMade and addon.db.keysMade[UnitGUID("player")] or {}
 	local need = 0
 	for _, job in ipairs(Keys.Jobs(jobs, opts.build and (opts.build()), scheme)) do
-		if job.key and not made[job.name] and not Solid(job) then need = need + 1 end   -- (the thing itself needs no macro)
+		if job.key and not made[job.name] and not Solid(job) then need = need + 1 end
 	end
 	local account, own = GetNumMacros()
 	local character = Constants.MacroConsts.MAX_CHARACTER_MACROS - own
@@ -1095,7 +1154,7 @@ function Keys.Space(addon, jobs, opts, scheme)
 		spill = math.max(0, math.min(need - character, shared)), short = math.max(0, need - character - shared) }
 end
 
--- What the files after this one use.
+-- For the files after this one.
 ns.Bags, ns.Before, ns.Does, ns.EMPTY = Bags, Before, Does, EMPTY
 ns.FORM_KEYS, ns.Find, ns.HOT, ns.Held = FORM_KEYS, Find, HOT, Held
 ns.ICON, ns.Ident, ns.Kind, ns.LAYOUT = ICON, Ident, Kind, LAYOUT
@@ -1104,5 +1163,5 @@ ns.Mine, ns.NAMED, ns.Owns, ns.PAGES = Mine, NAMED, Owns, PAGES
 ns.Pick, ns.Race, ns.Ready, ns.Remove = Pick, Race, Ready, Remove
 ns.SOON, ns.SUPPLIES, ns.Slots, ns.Solid = SOON, SUPPLIES, Slots, Solid
 ns.Sort, ns.Theirs, ns.Where, ns.loading = Sort, Theirs, Where, loading
-ns.Owned, ns.Surfaces = Owned, Surfaces
+ns.Owned = Owned
 ns.watched, ns.DB = watched, DB

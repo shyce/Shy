@@ -29,7 +29,7 @@ T:Settings({
 	end,
 	{ key = "on", label = "Track your HoTs", words = "healing over time renew rejuvenation overheal wasted",
 		desc = "Shows how much your HoTs still have to heal, past the end of a friend's health. Overheal wraps back over the bar." },
-	{ note = "Each spell shows in its color, gold for holy and green for nature. Your unit frames have their own switch for it." },
+	{ note = "Each spell shows in its color, gold for holy and green for nature. Unit frames have a separate switch for it." },
 	{ id = "forget", label = "Heal sizes", button = "Forget", confirm = true, words = "learned reset tick talents", says = Learned,
 		run = function() T:Forget() end,
 		desc = "Your heal and tick sizes are learned out of combat. Forget them after a talent change." },

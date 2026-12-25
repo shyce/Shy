@@ -1,80 +1,58 @@
--- Drawers: a piece of the screen that slides out of a pull and tucks away into it.
+-- Shy.Drawer: groups of frames you tuck away with a click (side bars, the deck of tools under the map).
 --
--- A drawer is a set of frames (the game's or ours) standing in a bay, a pull beside the bay, and a
--- panel of the console's make behind the frames that slides. The pull is on the bay's `side`, the edge
--- the drawer tucks toward: a drawer with its pull on the left slides out rightward and back leftward,
--- one with its pull on top slides down and back up. Tucked, only the pull shows. An upright pull is a
--- handle of steel in its middle (the rest takes the mouse unseen), a level one a strip saying what the
--- drawer holds; a level one at a grip of its own is the header of the panel, a console piece's, and folds as
--- every piece does (UI.PieceHead: its title, the caret after it pointing down while pinned out and onward while
--- tucked, the strip lit under the mouse); tucked, the panel is that header alone, UI.FOLDED tall, with no line
--- under it. The other pulls carry a chevron pointing the way a click sends the drawer.
--- A header whose box was let go of low on the screen (Shy.HUD.OpensUp) opens upward: the panel grows up from the box's
--- foot and the header rides on its top, so it never leaps to where it stands once out.
--- A click on the pull slides the drawer out (the panel grows from that edge, the frames fade in as it
--- covers them) and keeps it out; another click tucks it. Resting the mouse on it never moves it.
--- A header's click folds it as every piece folds (the quest card's): at once, with no slide, so what
--- hangs under it moves in that same frame and never jumps while the panel is still on its way.
--- The pin is kept per Edit Mode layout, beside Shy's pieces (ShyCoreDB.hud, the active layout's
--- table: Editor.lua switches it, Edit Mode's Revert puts it back).
+-- Words used here:
+--   bay      the area the drawer's frames fill
+--   pull     the button that opens and closes it, on the bay's `side`. The drawer slides toward that side to close.
+--   panel    the background that slides
+--   upright  a pull on the left or right: a small handle in the middle, clickable along its whole height
+--   level    a pull on the top or bottom: a strip with the drawer's title
+--   joined   a level pull with `grip` is the panel's header. It folds at once, like other pieces, with no slide. If
+--            its box opens upward (Shy.HUD.OpensUp), the panel grows up and carries the header with it.
+--   pinned   open. Saved per layout, with the pieces (ShyCoreDB.hud)
 --
---   Shy.Drawer.Create{ id, title, side = "top" | "bottom" | "left" | "right" | function() return side end,
---                      -- (a function: the side follows what it says, its pull turned to it as it is measured)
---                      default = "open" | "tucked",
---                      by = function() return frame end,   -- what the drawer hangs from (its pull, catcher and
---                                                          -- panel go where that goes, in the same frame), when it
---                                                          -- is carried by no box of its own
---                      frames = { frame, ... } | function() return { ... } end,
---                      rect = function() return left, bottom, right, top end,   -- the bay, UIParent units; nil:
---                                                                                -- nothing to show; false: secret, keep
---                      grip = function() return left, bottom, right, top end,   -- where the pull stands; without one
---                                                                                -- it is a strip inside the bay's side
---                      near = function() return true end,   -- the pull shows only while this says so (or the mouse
---                                                           -- is on the pull or the drawer); without one, always
---                      housing = frame | nil,   -- a panel of the caller's over the bay, kept out of sight
---                                               -- while the drawer draws its own, sliding one
---                      wrap = housing | nil,    -- a housing of the caller's (Shy.Housings): the drawer draws no
---                                               -- panel of its own and slides that one (h:Out), so there is one
---                                               -- frame behind what it holds and never a second one to go stale;
---                                               -- the bay is that housing's whole rect (h:Rect)
---                      over = true,             -- the drawer slides out over other pieces: its panel stands over
---                                               -- them, solid while it does (pinned or held out it has room
---                                               -- of its own, and the opacity setting's fill)
---                      pad = 5,                 -- the panel's reach past the bay (0: the bay is the panel)
---                      bars = true,             -- it holds action bars: its panel wears the look's bars' frame
---                      held = function() return false end,     -- true: out always, with no pull (a switch of
---                                                              -- the caller's turned the drawer off)
---                      paneled = function() return true end,   -- false: no panel is drawn
---                      help = "...",            -- a sentence for the pull's hover
---                      carry = box,             -- a Shy.HUD box the pull drags, like a window's title bar
---                                               -- (a click that ends a drag leaves the drawer as it is)
---                      catch = function() return true end,     -- false: no catcher is needed (the caller has put
---                                                              -- the frames out of the mouse's way itself)
---                      onOut = function(d) end,       -- the drawer starts out of its pull (before anything shows)
---                      onTucked = function(d) end,    -- the drawer is all the way in
---                      shown = function() return true end }   -- whether the drawer is in use at all
---   d:Touch()        measure again next frame and once settled (the frames laid out, a layout applied)
---   d:Apply()        measure now and show the drawer's state, with no motion
---   d:Sync()         measure now, keeping the drawer as it is (mid-slide, out under the mouse); its state is
---                    shown afresh only when it comes into use or goes out of it
---   d:SetShown(on)   off: the frames and the caller's panel get their own alpha back and the pull goes
---   d:IsOpen()       pinned out
---   d:Pin(open)      pin it out or tuck it, and keep that for this layout
+-- The drawer's frames can be protected, so they're only ever faded with SetAlpha. That works in combat. Never show,
+-- hide, move or reparent them, and never anchor the pull, the panel or the catcher to a game frame. While they're
+-- faded out, the catcher covers them so you can't click what you can't see. Their keys still work.
+--
+-- All drawers are open while you arrange the screen. Don't also give a drawer's frames to Immersion's fade: it fades
+-- UIParent, so they fade with it already.
+--
+--   Shy.Drawer.Create{ id, title,
+--                      side = "top", "bottom", "left", "right", or a function returning one if it can change,
+--                      default = "open" or "tucked",
+--                      frames = { frame, ... }, or a function returning that,
+--                      rect = function() return left, bottom, right, top end,   -- the bay, in UIParent units.
+--                                                -- nil: nothing to show. false: secret, so keep the last one
+--                      grip = function() return left, bottom, right, top end,   -- where the pull goes. Without it,
+--                                                -- the pull is a strip along the inside of the bay
+--                      near = function() return true end,   -- show the pull only while this is true, or the mouse is
+--                                                -- on the pull or the open drawer. Without it, always
+--                      by = function() return frame end,    -- a frame to follow, for a drawer without `carry`
+--                      carry = box,              -- a Shy.HUD box: dragging the pull moves it
+--                      housing = frame,          -- the caller's background, hidden because the drawer draws one
+--                      wrap = housing,           -- a Shy.Housings housing to slide instead of drawing a panel. The bay
+--                                                -- must be its whole rect (h:Rect)
+--                      over = true,              -- opens on top of other pieces, so its panel is solid while it slides
+--                      pad = 5,                  -- how far the panel reaches past the bay
+--                      bars = true,              -- it holds action bars: use the look's action bar frame
+--                      held = function() return false end,     -- true: always open, with no pull
+--                      paneled = function() return true end,   -- false: no panel
+--                      catch = function() return true end,     -- false: no catcher
+--                      help = "...",             -- the pull's tooltip
+--                      onOut = function(d) end,       -- before it starts to open
+--                      onTucked = function(d) end,    -- once it's fully closed
+--                      shown = function() return true end }    -- false: not in use, frames shown as normal
+--   d:Touch()        measures again next frame, and again once the frames have settled
+--   d:Apply()        measures now, and jumps to open or closed without sliding
+--   d:Sync()         measures now, and lets a slide carry on
+--   d:SetShown(on)   false: takes it out of use, and restores the frames' alpha
+--   d:IsOpen()       whether it's pinned open
+--   d:Pin(open)      opens or closes it, and saves that for this layout
 --   d:Toggle()
 --   Shy.Drawer.Find(id)   Shy.Drawer.SetDefault(id, mode)   Shy.Drawer.Reset(id, mode)   Shy.Drawer.ApplyAll()
---   Shy.Drawer.Holding(frame)   the drawer in use that holds this frame (or a frame it is in) and shows a pull,
---                    and that pull: what points at something a drawer may tuck away points at its pull
---   Shy.Drawer.Tick(dt)   a moment passes (the driver's OnUpdate)
--- Bus: "SHY_DRAWER" (id, open) when a drawer is pinned or tucked.
---
--- Rules. A frame is faded with SetAlpha and nothing else: never shown, hidden, moved or reparented,
--- so a protected frame (an action bar) can be in a drawer and tucked in a fight; what moves is the
--- drawer's own panel. While its frames are out of sight a catcher of ours lies over the bay, so no
--- button nobody can see is clicked. The pull, the catcher and the panel are plain frames placed by
--- coordinates, never anchored to a frame of the game's. A frame is in one fader: a drawer's frames
--- are not Immersion's pieces (its fade of UIParent multiplies into theirs by itself). The frames'
--- own alpha is followed through a post-hook on SetAlpha and laid under the drawer's, as Immersion
--- does. In Edit Mode and in layout mode every drawer is out. Keys still press what a tucked drawer holds.
+--   Shy.Drawer.Holding(frame) -> d, pull   the drawer holding this frame or one of its parents, if its pull is showing
+--   Shy.Drawer.Tick(dt)   one step of the animation
+-- Bus: "SHY_DRAWER" (id, open) when a drawer is opened or closed.
 
 local Shy = Shy
 local UI, Theme = Shy.UI, Shy.Theme
@@ -85,31 +63,29 @@ local D = {}
 Shy.Drawer = D
 
 D.STRIP = 12            -- the pull's thickness
-D.PIN = 30              -- a pull with no grip of its own: the tab's length while pinned out
-D.LINGER = Shy.UI.MOTION.linger   -- seconds the drawer stays out after the mouse leaves it
-D.OUT, D.BACK = Shy.UI.MOTION.slow, Shy.UI.MOTION.fade    -- seconds to slide out and to slide back
-D.SHOW, D.HIDE = Shy.UI.MOTION.quick, 0.25   -- seconds for a pull to come up and to go
-local PAD = 5           -- the panel's reach past the bay, unless the caller says
-local SETTLE = 0.3      -- the frames have laid out by now
-local STEP = 0.02       -- the driver looks this often while anything is under way
-local REST = 0.25       -- ... and this often while the mouse alone holds a drawer out
-local resting = false   -- every drawer at rest, as the last step left them
-local stirred = false   -- something was said to a drawer since: looked at on the next frame, mouse or no
+D.PIN = 30              -- length of a pull without `grip` while the drawer is open
+D.LINGER = Shy.UI.MOTION.linger   -- seconds before it closes once nothing holds it open. A click skips this
+D.OUT, D.BACK = Shy.UI.MOTION.slow, Shy.UI.MOTION.fade    -- seconds to open and to close
+D.SHOW, D.HIDE = Shy.UI.MOTION.quick, 0.25   -- seconds for a pull to fade in and out
+local PAD = 5           -- default for `pad`
+local SETTLE = 0.3      -- seconds until the frames are laid out
+local STEP = 0.02       -- seconds between checks while waiting for something
+local resting = false   -- the last step left nothing moving
+local stirred = false   -- take another step soon
 local EMPTY = {}
-local scratch = {}      -- Measure's own: the frames a drawer keeps, while it looks
+local scratch = {}      -- reused by Measure
 
 local drawers, order = {}, {}
 local fading = {}       -- frame -> the drawer fading it
-local base = {}         -- frame -> its own alpha, the one its owner set
-local hooked = {}       -- frames whose SetAlpha is followed
-local overrides = {}    -- id -> "open" | "tucked", set by an addon over the drawer's own default
-local writing = false
-local editing, unlocked = false, false
-local covered = false   -- the world map has the whole screen (Shy.HUD's SHY_HUD_COVERED)
+local base = {}         -- frame -> the alpha its owner set
+local hooked = {}       -- frames with a SetAlpha hook
+local overrides = {}    -- id -> "open" | "tucked", from D.SetDefault
+local writing = false   -- the SetAlpha calls are ours
+local editing, unlocked = false, false   -- arranging the screen: the game's Edit Mode, ours
+local covered = false   -- the world map fills the screen
 local driver
 
--- Something was said to a drawer, or the mouse moved: the driver looks again (it rests with nothing under way).
--- (Stirred already, it is awake: it rests only once a look finds nothing stirred.)
+-- Wakes the driver. It hides itself when nothing is moving.
 local function Stir()
 	if stirred and driver then return end
 	stirred = true
@@ -128,19 +104,19 @@ local function Over(frame)
 	return not issecretvalue(over) and over == true
 end
 
--- The slide, eased: out quick and settling. Whatever else slides as a drawer does takes it (D.Ease, D.OUT, D.BACK).
+-- Fast start, slow end. Public so other sliding pieces can match.
 local function Ease(p)
 	return 1 - (1 - p) * (1 - p)
 end
 D.Ease = Ease
 
--- The frames come up over the second half of the slide, once the panel is under them.
+-- The frames fade in over the second half of the slide, once the panel is behind them.
 local function Fade(p)
 	if p <= 0.5 then return 0 end
 	return (p - 0.5) * 2
 end
 
--- (Kept on the drawer: read at every step, and joined each time it was a string made and thrown away.)
+-- Cached, since every step reads it.
 local function Key(d)
 	local key = d.key
 	if not key then
@@ -155,7 +131,7 @@ local function Saved(d)
 	return hud and hud[Key(d)]
 end
 
--- Pinned out: as saved for this layout, else as the addon or the drawer itself says.
+-- As saved for this layout, else the default.
 local function Pinned(d)
 	local saved = Saved(d)
 	if saved and saved.open ~= nil then return saved.open == true end
@@ -166,23 +142,20 @@ local function Held(d)
 	return d.held ~= nil and d.held() == true
 end
 
--- Under the world map at full screen (covered) every drawer is away: tucked, with no pull.
+-- Whether it should be open right now.
 local function Out(d)
 	return not covered and (Pinned(d) or editing or unlocked or Held(d))
 end
 
--- A level pull standing at a grip of its own is the header of the panel's housing: the panel runs from the
--- pull's far edge and is exactly as wide as the pull, the pull's rect alone while tucked, so the two are one
--- piece (the pull's own housing steps aside, Paint). Held out there is no pull, and the panel is the bay's
--- alone, its header put away.
+-- Whether the pull is the panel's header right now (see the top of the file). The panel is then as wide as the pull,
+-- and only covers the pull while closed. A held drawer has no pull, so no header.
 local function Joined(d)
 	return d.gripRect ~= nil and (d.side == "top" or d.side == "bottom") and not Held(d)
 end
 
--- Stood at x, y on the screen. Hung from the box that carries it, where it has one (d.by, its bottom left at
--- d.ox, d.oy as Measure found it): the engine moves the drawer with the box, so a drag never leaves it behind.
--- Sized w, h. Each of the drawer's own frames keeps where and how big it was put: a drawer measured again where it
--- stands (a piece let go where it was) sets nothing. (A pull laid another way forgets it: Unstood.)
+-- Places one of the drawer's frames at x, y in UIParent units. It's anchored to the box that carries the drawer
+-- (d.by, whose corner was at d.ox, d.oy), so the two stay together in a drag. Sets nothing if nothing changed. After
+-- placing the frame any other way, call Unstood.
 local function Put(d, frame, x, y, w, h)
 	local by = d.by or UIParent
 	if by ~= UIParent then x, y = x - d.ox, y - d.oy end
@@ -206,17 +179,15 @@ local function Unstood(frame)
 	frame:ClearAllPoints()
 end
 
--- A header that opens upward rides on its panel: the pull stands on the panel's top as it slides, from its box's
--- foot (where it is tucked) to where it stands once out.
+-- Moves the header along with a panel that opens upward.
 local function Ride(d, g, bottom)
 	local gh = g[4] - g[2]
 	Put(d, d.pull, g[1], bottom, g[3] - g[1], gh)
 	d.at[2], d.at[4] = bottom, bottom + gh
 end
 
--- The panel slid out `p` of the way from the pull's edge across the bay.
+-- Draws the panel `p` of the way open (0 to 1).
 local function Slide(d, p)
-	-- (A housing of the caller's slides itself: tucked all the way it is hidden, never left at alpha 0.)
 	if d.wrap then
 		if d.paneled == nil or d.paneled() == true then d.wrap:Out(d.side, Ease(p)) else d.wrap:Out(d.side, 0) end
 		return
@@ -232,8 +203,7 @@ local function Slide(d, p)
 		local _, foot = nil, nil
 		if side == "top" and d.carry and Shy.HUD.OpensUp(d.carry) then _, foot = Shy.HUD.Act.Rect(d.carry) end
 		if foot then
-			-- Let go of low on the screen it opens upward: its foot stays, and the header rides up as the panel
-			-- grows (and down as it tucks), never leaping to where it stands once out.
+			-- Opens upward: the bottom stays put and the header moves.
 			local gh, full = g[4] - g[2], g[4] - (b - pad)
 			pb, pt = foot, foot + gh + max(0, full - gh) * k
 			Ride(d, g, pt - gh)
@@ -251,15 +221,14 @@ local function Slide(d, p)
 	end
 	pl, pb, pr, pt = max(0, pl), max(0, pb), min(W, pr), min(H, pt)
 	Put(d, panel, pl, pb, max(1, pr - pl), max(1, pt - pb))
-	-- The frames are the panel's content (a look with a well sinks them, its rim round them), never nearer an
-	-- edge than they stand out (so the rim keeps its width while the panel slides). Headed by the pull, the
-	-- panel's head and its well are the look's zones instead.
+	-- Tells the look how far in from each edge the frames are, so it can draw its rim around them. Never less than
+	-- when fully open, so the rim keeps its width during the slide. A joined panel uses the look's header zone.
 	local h, holds, bay = d.panel.shyLook, d.holds, d.bay
 	if holds and not Joined(d) then
-		-- Out all the way the panel is the bay and its pad: how far in the frames stand then, on each side.
+		-- The distances when fully open.
 		local ol, ob = holds[1] - max(0, bay[1] - pad), holds[2] - max(0, bay[2] - pad)
 		local orr, ot = min(W, bay[3] + pad) - holds[3], min(H, bay[4] + pad) - holds[4]
-		-- (One table a drawer, written over each step: a slide is many steps.)
+		-- Reused, since this runs every frame of a slide.
 		local keep = d.keepIn or {}
 		d.keepIn = keep
 		keep[1], keep[2], keep[3], keep[4] = max(holds[1] - pl, ol), max(pt - holds[4], ot), max(pr - holds[3], orr), max(holds[2] - pb, ob)
@@ -267,8 +236,8 @@ local function Slide(d, p)
 	else
 		UI.LookContent(h, nil)
 	end
-	-- Headed by the pull, the panel is the pull's housing too: there while the pull is, slid out or not; its line
-	-- comes with the content under it, so tucked it is the header alone (UI.FoldLine).
+	-- A joined panel is the pull's background too, so it shows whenever the pull does. The line under the header only
+	-- shows when there's something below it.
 	if Joined(d) then
 		panel:SetAlpha(p > 0.001 and 1 or d.reveal)
 		panel:SetShown(p > 0.001 or d.reveal > 0)
@@ -279,7 +248,7 @@ local function Slide(d, p)
 	end
 end
 
--- The frames' alpha: their own, times how far the drawer is out; the panel slid that far.
+-- Draws the drawer at its current level: the frames' alpha, the panel and the catcher.
 local function Paint(d)
 	local fade = Fade(d.level)
 	writing = true
@@ -287,13 +256,12 @@ local function Paint(d)
 	if d.house then d.house:SetAlpha(0) end
 	writing = false
 	if d.bay then Slide(d, d.level) end
-	-- Joined to the panel, the pull's housing gives way to the panel's: one piece.
 	if d.pull.plate then d.pull.plate:SetShown(not (d.bay ~= nil and Joined(d))) end
-	-- No catcher under the full-screen map: it would lie over the map and take the map's clicks.
+	-- Off under the full-screen map, where it would take the map's clicks.
 	d.catcher:SetShown(d.bay ~= nil and fade <= 0 and not covered and (d.catch == nil or d.catch() == true))
 end
 
--- Says so when the drawer starts out of its pull, and when it is all the way in.
+-- Calls onOut and onTucked.
 local function Tell(d)
 	local out = d.want == true or d.level > 0
 	if out == d.told then return end
@@ -302,9 +270,8 @@ local function Tell(d)
 	if fn then fn(d) end
 end
 
--- An owner setting its frame's alpha while it is in a drawer: kept as the frame's own, the drawer laid over it.
--- (Only that frame is laid again: the panel, the pull and the catcher stand as they did. The game sets a bar's
--- alpha again and again, and each time the whole drawer was painted and its panel's look fitted anew.)
+-- After someone else sets a frame's alpha: remember it, and apply the drawer's fade on top. The game does this to
+-- action bars constantly, so only this frame is redrawn.
 local function Followed(frame, a)
 	if writing or issecretvalue(a) then return end
 	base[frame] = a
@@ -329,7 +296,6 @@ local function Follow(frame, d)
 	end
 end
 
--- A frame let out of a drawer gets its own alpha back.
 local function Release(frame)
 	fading[frame] = nil
 	writing = true
@@ -337,40 +303,36 @@ local function Release(frame)
 	writing = false
 end
 
--- A pull's chevron points the way a click sends the drawer: out of the pull, or back into it while pinned.
--- An upright pull is a handle of steel standing in the seam (PullRim, PullFill: 10 x 40 at two texels a unit).
+-- The handle's size. Its art (PullRim, PullFill) has two texels to a unit.
 local KNOB_W, KNOB_H = 10, 40
-local CARET_STRIP = 10   -- the caret glyph's own size
+local CARET_STRIP = 10   -- the caret art's size
+-- The caret points the way a click moves the drawer: AWAY from the pull's side while closed, BACK while open.
 local TURN = { right = math.pi / 2, left = -math.pi / 2, up = math.pi, down = 0 }
 local AWAY = { left = "right", right = "left", top = "down", bottom = "up" }
 local BACK = { left = "left", right = "right", top = "up", bottom = "down" }
 local PUSH = { right = { 1, 0 }, left = { -1, 0 }, up = { 0, 1 }, down = { 0, -1 } }
 
--- The handle: its round ends keep their shape at any height (only the straight middle stretches), and it stands on
--- whole pixels, so its edges stay crisp. The chevron is the glyph's own size, clear of the bevel, raised off the
--- steel by a shade a pixel under it. Open (what it pulls is out), the steel holds your color and the chevron is
--- bright; shut (put away), steel and chevron go dark, so either reads at a glance. Under the mouse the rim and
--- chevron light and the steel takes a glow; pressed, the chevron gives a pixel the way it points.
 local HANDLE = {
-	ends = 10,       -- texels the art's round ends take, top and bottom (its radius at two texels a unit)
-	sides = 4,       -- texels at either side, drawn as they are
-	shade = 0.55,    -- the chevron's shade
-	glow = 0.16,     -- the steel's light under the mouse
-	lamp = 0.24,     -- your color in the steel while open
-	dark = 0.5,      -- the steel's and rim's light while shut
+	ends = 10,       -- texels at the top and bottom that never stretch (the round ends)
+	sides = 4,       -- the same, left and right
+	shade = 0.55,    -- alpha of the caret's shadow
+	glow = 0.16,     -- alpha of the light under the mouse
+	lamp = 0.24,     -- alpha of your accent color while open
+	dark = 0.5,      -- brightness while closed
 }
 
--- A color at `k` of its light, asked afresh as the theme changes.
+-- `color` at `k` of its brightness. A function, so UI.Tint can follow theme changes.
 local function Dark(color, k)
 	return function() return color[1] * k, color[2] * k, color[3] * k end
 end
 
+-- One screen pixel, in the pull's units.
 local function Px(pull)
 	local per = Shy.Per(pull)
 	return per and 1 / per or 1
 end
 
--- The chevron and its shade, a pixel the way it points while pressed.
+-- Places the caret. While pressed, it moves a pixel the way it points.
 local function Seat(pull)
 	local px = Px(pull)
 	local push = pull.pressed and PUSH[pull.way or "right"] or nil
@@ -383,6 +345,7 @@ local function Seat(pull)
 	end
 end
 
+-- Colors a pull. pull.open is nil for one that never shows open or closed.
 local function Look(pull, over)
 	pull.over = over
 	local shut = pull.open == false and not over
@@ -400,14 +363,13 @@ local function Look(pull, over)
 	end
 end
 
--- The handle on a button of yours, the one every upright pull wears (a drawer's, the buffs' beside the minimap):
--- the steel in its middle, the chevron on it. The whole button takes the mouse.
---   Shy.Drawer.Handle(button)        makes it (button.fill, .rim, .caret)
---   Shy.Drawer.HandleLook(button, over)   lit under the mouse, or at rest
---   Shy.Drawer.HandleOpen(button, open)   what it pulls is out (your color in its steel) or put away (dark)
---   Shy.Drawer.HandlePoint(button, way)   the chevron points "left", "right", "up" or "down"
---   Shy.Drawer.HandlePoint(button, way, from, p)   turning from `from` to `way`, `p` of the way there (0 to 1)
---   Shy.Drawer.HandleFit(button, tall)    the steel no taller than the button, or KNOB_H at most, on whole pixels
+-- The handle every upright pull uses, for any button of yours.
+--   Shy.Drawer.Handle(button)        draws it in the middle of the button (button.fill, .rim, .caret)
+--   Shy.Drawer.HandleLook(button, over)   lit, for the mouse on it
+--   Shy.Drawer.HandleOpen(button, open)   open: your accent color. Closed: dark
+--   Shy.Drawer.HandlePoint(button, way, from, p)   points the caret "left", "right", "up" or "down". With from and p
+--                                    (0 to 1), part of the way there from `from`
+--   Shy.Drawer.HandleFit(button, tall)    sizes it for a button `tall` high, KNOB_H at most
 D.KNOB_W = KNOB_W
 function D.Handle(pull)
 	local function Slices(t)
@@ -475,7 +437,7 @@ function D.HandleFit(pull, tall)
 	Seat(pull)
 end
 
--- The pull's light: a line along the edge facing the drawer, lit while the drawer is pinned out.
+-- Places the bright line on a strip's inner edge, shown while the drawer is open.
 local function Light(d)
 	local light, side = d.pull.light, d.side
 	if not light then return end
@@ -499,26 +461,24 @@ local function Light(d)
 	end
 end
 
--- The panel of a drawer that slides out over other pieces is solid only while it is over them: out for
--- good (pinned, or held out), or a header tucked in, it stands in room of its own, as see-through as
--- every other panel.
+-- An `over` drawer's panel is solid while it covers other pieces. Pinned, held, or closed down to its header, it's as
+-- see-through as any other panel.
 local function Ground(d)
 	if not d.over or d.wrap then return end
 	local roomy = Pinned(d) or Held(d) or (d.headed ~= nil and d.level <= 0)
 	if roomy == d.roomy then return end
 	d.roomy = roomy
 	if d.panel.shyStrip then d.panel.shyStripColor = roomy and C.hudStrip or C.bgHot end
-	-- (Its own make, only the fill changed: the housing and its look stay as they are.)
 	UI.SetFill(d.panel, roomy and C.hud or C.panel)
 end
 
--- The pull: at its grip, or a strip inside the bay's side (a tab at the strip's end while pinned).
+-- Places and draws the pull. Without a grip, it's a strip along the bay that shrinks to a short tab while open.
 local function Dress(d)
 	Ground(d)
 	local pull, side, pinned = d.pull, d.side, Pinned(d)
 	local upright = side == "left" or side == "right"
-	local tall   -- an upright pull's height, for its handle
-	-- (d.at: where the pull stands, left, bottom, right, top on the screen, for Lidded.)
+	local tall   -- an upright pull's height
+	-- `at` becomes the pull's place on the screen (left, bottom, right, top), for Lidded.
 	local at, bay = d.at, d.bay
 	if d.gripRect then
 		local g = d.gripRect
@@ -557,10 +517,8 @@ local function Dress(d)
 		pull.turned = turn
 		pull.caret:SetRotation(turn)
 	end
-	-- Heading the panel, the pull is the piece's header: the panel's strip and line (put away while there is
-	-- none to head), the title and the chevron on its middle as on every piece.
 	local joined = Joined(d)
-	-- (Its header as tall as its dress says, where a look dresses a drawer's: UI.PieceDress "drawer".)
+	-- A look can set the height of a drawer's header.
 	local dress = d.headed and UI.Dressed("drawer")
 	local headed = dress and dress.head and dress.head.tall or d.headed
 	if d.headed and (joined ~= d.joined or headed ~= d.headedAt) then
@@ -578,8 +536,7 @@ local function Dress(d)
 		pull.light:Hide()
 		return
 	end
-	-- A strip says what it holds; the short tab of a pinned one has room for the chevron alone. (The chevron is
-	-- placed again only when it moves: a drawer measured where it stands sets nothing.)
+	-- The short tab of an open drawer only has room for the caret.
 	local text, ink = (pinned and not d.gripRect) and "" or d.title, pinned and C.head or C.text
 	if pull.said ~= text then
 		pull.said = text
@@ -599,10 +556,8 @@ local function Dress(d)
 	pull.light:SetShown(pinned)
 end
 
--- Where the bay is now, and the handle over it.
--- Where the drawer's frames stand, all together: { left, bottom, right, top } in UIParent units, or nil (none on
--- screen, or a rect the game keeps to itself).
--- (One table a drawer, written over at each look: a drawer in hand is measured every frame.)
+-- The rect around all the visible frames, { left, bottom, right, top } in UIParent units. nil if there are none, or one
+-- is secret. The table is reused.
 local function Holds(d)
 	local out
 	for _, frame in ipairs(d.list) do
@@ -621,7 +576,9 @@ local function Holds(d)
 	return out
 end
 
-local Turn   -- (below, with the pulls it makes)
+local Turn   -- defined below
+
+-- Reads the frames, the bay and the grip again, and redraws.
 local function Measure(d)
 	Stir()
 	if not d.on then return end
@@ -650,7 +607,7 @@ local function Measure(d)
 		Follow(d.house, d)
 	end
 	local l, b, r, t = d.rect()
-	if l == false then return end   -- secret: the handle stays where it was
+	if l == false then return end   -- secret
 	d.gripRect = nil
 	if d.grip then
 		local gl, gb, gr, gt = d.grip()
@@ -660,9 +617,8 @@ local function Measure(d)
 			d.gripRect = g
 		end
 	end
-	-- Clamped to the screen, like the console's housings. Not up and down for a header that opens upward: tucked low
-	-- on the screen, its box is the header alone and what it holds hangs under it, past the screen's foot. That bay
-	-- says how tall the panel grows, and the header stays where it stands.
+	-- Kept on the screen, except up and down when it opens upward. That bay hangs below the screen while closed, and
+	-- its height says how far the panel will grow.
 	local W, H = UIParent:GetWidth(), UIParent:GetHeight()
 	local upward = d.gripRect ~= nil and Joined(d) and d.side == "top" and d.carry ~= nil and Shy.HUD.OpensUp(d.carry)
 	if l ~= nil then
@@ -672,14 +628,14 @@ local function Measure(d)
 	if l == nil or #d.list == 0 or r - l < 1 or t - b < 1 then
 		d.bay, d.gripRect = nil, nil
 		d.handle:Hide()
-		if not d.wrap then d.panel:Hide() end   -- (a housing of the caller's stays the caller's)
+		if not d.wrap then d.panel:Hide() end
 		return
 	end
 	local bay = d.bayAt
 	bay[1], bay[2], bay[3], bay[4] = l, b, r, t
 	d.bay = bay
 	d.holds = Holds(d)
-	-- Where the box that carries it stands now: everything of the drawer hangs from it (Put).
+	-- What Put anchors to.
 	d.by = nil
 	local carry = d.carry or (d.hangFrom and d.hangFrom())
 	if carry and carry:IsShown() then
@@ -695,44 +651,35 @@ local function Measure(d)
 	Paint(d)
 end
 
--- How much of the pull shows.
+-- Sets the pull's alpha.
 local function Reveal(d, reveal)
 	d.reveal = reveal
 	d.pull:SetAlpha(reveal)
 	d.pull:EnableMouse(reveal > 0 and not d.yields)
-	if d.bay and Joined(d) then Slide(d, d.level) end   -- the header is the panel's: it comes and goes with the pull
+	if d.bay and Joined(d) then Slide(d, d.level) end   -- the panel is the header's background
 end
 
--- A window lies over the pieces of the screen, a drawer with them; the pull and the catcher stand a layer
--- above it, over the game's frames. So the mouse on a window is on nothing of a drawer's (Shy.HUD.OverWindow):
--- its catcher and its pull let the mouse through to the window, and it does not come out for it.
+-- Lets clicks through while the mouse is on a window, since the pull and the catcher are in a higher strata.
 local function Yield(d, on)
 	d.yields = on or nil
 	d.catcher:EnableMouse(not on)
 	d.pull:EnableMouse(d.reveal > 0 and not on)
 end
 
--- And a pull a window lies over is away while it does: it would be drawn across the window.
+-- Whether a window covers the pull. It hides then, or it would be drawn over the window.
 local function Lidded(d)
 	local at = d.at
 	return at[1] ~= nil and Shy.HUD.WindowOn(at[1], at[2], at[3], at[4])
 end
 
--- A moment passes: every drawer pinned out (or out while the screen is being arranged) slides out, and every
--- other slides back a moment after. The mouse moves none of them. A pull with a `near` shows only while that says
--- so, or while the mouse is on it or its drawer.
--- Returns whether anything is under way (a drawer sliding or waiting to slide back, a pull coming or going, a
--- piece in hand), and whether anything moved. With nothing under way the driver rests: it looks again as the mouse
--- moves, a window comes or goes, or something is said to a drawer.
+-- Moves every drawer and pull one step. The mouse can bring up a pull, but only a click opens a drawer.
+-- Returns whether to keep going (something is moving, waiting to close, or being dragged), and whether anything moved.
 function D.Tick(dt)
-	if covered then return false, false end   -- away, as ApplyAll left them
+	if covered then return false, false end   -- ApplyAll closed them
 	local busy, moved = false, false
-	-- (While the screen is being arranged every drawer is out and its pull is the arranging's.)
 	local arranging = editing or unlocked
 	local windowed = not arranging and Shy.HUD.OverWindow()
-	-- A piece dragged, or sized by a handle (the quest card's foot drawn down over the menu's pull): the mouse is
-	-- that piece's until it is let go. A drawer goes on to where it was going, and neither comes out nor is let
-	-- go of for a mouse that only passes over it; no pull comes up for it either.
+	-- While you drag or resize a piece, the mouse doesn't count, and no drawer changes its mind.
 	local inHand = not arranging and Shy.HUD.InHand()
 	for _, d in ipairs(order) do
 		if d.on and d.bay then
@@ -762,15 +709,12 @@ function D.Tick(dt)
 				if level ~= d.level then moved = true end
 				d.want, d.level = want, level
 				Tell(d)
-				-- (The pull stands as it did while the panel slides: only the panel's ground follows the slide.)
 				if turned then Dress(d) else Ground(d) end
 				Paint(d)
 				busy = true
 			end
-			-- (On its way out, or out with nothing holding it: it slides back once its moment is up.)
 			if inHand or (want and level < 1) or (not want and level > 0) then busy = true end
-			-- The pull: none while the drawer is held out, always while the screen is arranged, none under a window;
-			-- else while it has nothing to be near, or is near it (as it was, while a piece is in hand: nil).
+			-- Whether to show the pull. nil leaves it alone.
 			local near
 			if Held(d) then
 				near = false
@@ -800,7 +744,6 @@ Drawer.__index = Drawer
 
 function Drawer:Measure() Measure(self) end
 
--- (Its two timers are made once a drawer: a touch makes nothing.)
 function Drawer:Touch()
 	if self.pending then return end
 	self.pending = true
@@ -815,7 +758,6 @@ function Drawer:Touch()
 	C_Timer.After(SETTLE, self.touchSettled)
 end
 
--- The drawer's state as it stands, with no motion: out while pinned (or the screen is being arranged), else tucked.
 function Drawer:Apply()
 	self.on = self.shownFn == nil or self.shownFn() == true
 	if not self.on then
@@ -852,15 +794,14 @@ function Drawer:SetShown(on)
 	end
 	self.bay, self.gripRect = nil, nil
 	self.handle:Hide()
-	if self.wrap then self.wrap:Out(self.side, 1) else self.panel:Hide() end   -- (the caller's housing: all of it, theirs again)
-	self.want, self.level = true, 1   -- no drawer: its frames are simply there
+	if self.wrap then self.wrap:Out(self.side, 1) else self.panel:Hide() end
+	self.want, self.level = true, 1   -- the frames are fully shown
 	Tell(self)
 end
 
 function Drawer:IsOpen() return Pinned(self) end
 
--- Pinned out or tucked by hand: the drawer slides there from where it is. Headed by its pull, it is there at
--- once: a piece's header folds it in one frame.
+-- Slides from where it is, or jumps there if joined.
 function Drawer:Pin(open)
 	local hud = Shy.core and Shy.core.db and Shy.core.db.hud
 	if hud then hud[Key(self)] = { open = open and true or false } end
@@ -870,7 +811,7 @@ function Drawer:Pin(open)
 	if folds then self.level = self.want and 1 or 0 end
 	Stir()
 	Tell(self)
-	if self.bay then Dress(self) end   -- nothing on screen: dressed when it is measured there
+	if self.bay then Dress(self) end
 	if folds then Paint(self) end
 	Shy:Fire("SHY_DRAWER", self.id, Pinned(self))
 end
@@ -881,20 +822,17 @@ local function Start()
 	if driver then return end
 	driver = CreateFrame("Frame")
 	local waited, pace = 0, STEP
-	-- With every drawer at rest nothing changes but by the mouse (onto a pull, off a drawer), by a window coming or
-	-- going, or by something said to a drawer: each stirs the driver, which looks once and rests again, hidden.
-	-- While the mouse alone holds a drawer out it looks every REST seconds too, for what goes from under a still mouse.
-	-- While something moves (a panel sliding, a pull fading) it steps every frame: at STEP a fast screen showed each
-	-- place two frames running, and the slide stuttered. Waiting (to tuck, for a piece let go) is STEP enough.
+	-- Runs every frame while something moves, every STEP while waiting, and hides itself otherwise. Moving every STEP
+	-- stutters at high frame rates.
 	driver:SetScript("OnUpdate", Shy.Clocked("drawer: each step", function(self, elapsed)
 		waited = waited + elapsed
-		if waited < (stirred and min(pace, STEP) or pace) then return end
-		-- (Its first step after a rest is one step long: a drawer woken slides, it doesn't leap.)
+		if waited < pace then return end
+		-- The first step after a rest is a short one, so the drawer doesn't jump.
 		local dt = resting and STEP or waited
 		stirred = false
 		local busy, moved = D.Tick(dt)
 		resting = not busy
-		waited, pace = 0, (moved and 0) or (busy and STEP) or REST
+		waited, pace = 0, moved and 0 or STEP
 		if not (busy or stirred) then self:Hide() end
 	end))
 	if Shy.Hover and Shy.Hover.OnCursor then
@@ -919,23 +857,21 @@ local function Start()
 		covered = on and true or false
 		D.ApplyAll()
 	end)
-	-- Another layout's table, or one put back (Editor.lua's Follow and Revert, HUD.ResetAll): the pins re-read.
+	-- Pins are saved per layout.
 	hooksecurefunc(Shy.HUD.Act, "ApplyAll", D.ApplyAll)
 	hooksecurefunc(Shy.HUD, "ResetAll", D.ApplyAll)
 end
 
--- The pull for the drawer's side as it is now: an upright one (a handle) or a level one (a strip). A drawer whose
--- side follows its dock makes the other kind the first time it turns, and keeps both (d.pulls).
+-- Makes the kind of pull the drawer's side needs. One that changes sides ends up with both kinds in d.pulls.
+-- heads: it will be the panel's header.
 local function MakePull(d, def, heads)
 	local upright = d.side == "left" or d.side == "right"
 	local pull = CreateFrame("Button", nil, d.handle)
 	pull:SetFrameLevel(d.handle:GetFrameLevel() + 2)
-	-- A level pull's housing is a frame of its own (it gives way to the panel's, Paint), its words and
-	-- chevron on a face over it.
 	if upright then
-		-- The whole pull takes the mouse; only the handle in its middle is drawn.
 		D.Handle(pull)
 	else
+		-- The background is a separate frame so Paint can hide it when the panel takes over.
 		pull.plate = CreateFrame("Frame", nil, pull)
 		pull.plate:SetAllPoints()
 		local face = CreateFrame("Frame", nil, pull)
@@ -968,8 +904,7 @@ local function MakePull(d, def, heads)
 	return pull
 end
 
--- A drawer whose side follows its dock (def.side a function): turned to the side it says, its pull of that kind
--- shown and the other put away. Laid again from scratch (Dress places it).
+-- Switches to the side def.side() returns now, and to the right pull. Dress places it.
 function Turn(d)
 	local side = d.sideOf()
 	if not side or side == d.side then return end
@@ -990,7 +925,7 @@ function Turn(d)
 end
 
 function D.Create(def)
-	assert(def and def.id and not drawers[def.id], "a drawer needs an id of its own")
+	assert(def and def.id and not drawers[def.id], "a drawer needs a unique id")
 	Start()
 	local sideOf = type(def.side) == "function" and def.side or nil
 	local d = setmetatable({
@@ -1005,20 +940,14 @@ function D.Create(def)
 	handle:EnableMouse(false)
 	handle:Hide()
 	d.handle = handle
-	-- Over the bay while its frames are out of sight: nothing nobody can see takes a click.
 	local catcher = CreateFrame("Frame", nil, handle)
 	catcher:SetAllPoints()
 	catcher:EnableMouse(true)
 	catcher:Hide()
 	d.catcher = catcher
 	local upright = d.side == "left" or d.side == "right"
-	-- At a grip of its own a level pull may head the panel, folding it as every piece folds. (Not a housing of the
-	-- caller's, nor a drawer that turns: that one is its own piece, with no header.)
 	local heads = def.grip ~= nil and not upright and not def.wrap and not sideOf
 	local pull = MakePull(d, def, heads)
-	-- The sliding panel: the console's make, under the frames it carries. One that slides out over
-	-- other pieces is solid and stands over them (the game's buttons are a level above still). One a
-	-- level pull may head is a console piece with a header (d.headed: top edge to its line's foot).
 	if def.wrap then
 		d.panel = def.wrap.frame
 		drawers[def.id] = d
@@ -1030,7 +959,6 @@ function D.Create(def)
 	panel:SetFrameLevel(def.over and 1 or 30)
 	panel:EnableMouse(false)
 	panel:Hide()
-	-- (Its make, kept: laid again with another fill as it slides over other pieces or stands in its own room, Ground.)
 	if heads then
 		d.make = { cap = true, title = UI.HEAD_STRIP, facets = false, hud = true, is = "drawer" }
 	else
@@ -1039,8 +967,8 @@ function D.Create(def)
 	UI.Panel(panel, d.make)
 	if def.carry and Shy.Chrome then Shy.Chrome.Bind(def.carry, panel) end
 	if heads then
-		d.headed = UI.HEAD_STRIP + UI.LINE
-		d.fold = UI.PieceHead(panel, { button = pull, title = d.title, box = def.carry })   -- (its caret: up where its box opens upward)
+		d.headed = UI.HEAD_STRIP + UI.LINE   -- the header's height, with the line under it
+		d.fold = UI.PieceHead(panel, { button = pull, title = d.title, box = def.carry })
 		d.fold:SetShown(false)
 	end
 	d.panel = panel
@@ -1065,14 +993,14 @@ function D.Holding(frame)
 	end
 end
 
--- An addon's own default for a drawer, over the one it was made with (a layout's choice).
+-- Replaces the drawer's default. nil goes back to the one it was made with. A pin saved for this layout still wins.
 function D.SetDefault(id, mode)
 	overrides[id] = mode
 	local d = drawers[id]
 	if d then d:Apply() end
 end
 
--- Back to a default: the pin kept for this layout is dropped.
+-- SetDefault, and forgets the pin saved for this layout.
 function D.Reset(id, mode)
 	local d = drawers[id]
 	local hud = Shy.core and Shy.core.db and Shy.core.db.hud

@@ -1,109 +1,93 @@
--- Housings: a frame of the console's make behind a piece of the screen, that goes wherever the piece goes.
+-- Housings: the background panels behind action bars and other pieces of the screen. There are two sorts.
 --
--- A group's housing (Groups, below) hangs from its host; where that host is protected it is placed, shown and hidden
--- only out of a fight, and only its alpha follows in one. Any other housing reads the rectangles of what it holds and
--- is placed by coordinates. It is either
--- placed by its owner (h:Place) or follows its frames by itself (Shy.Housings.New with `frames`): then it is looked at
--- again on every frame while Edit Mode is open or a piece of Shy.HUD's is in hand, and once things settle otherwise.
---
--- Docking. Followed housings whose frames stand side by side closer than their two pads (edge on edge in Edit Mode, or
--- docked in Shy.HUD) reach halfway across the gap between them and no further, so the two meet edge on edge and
--- UI.Meet draws them as one outline. Pulled apart, each wears its full pad again: their art splits as the pieces do.
--- A frame of another's that stands still (a housing round a block of frames) is told with Shy.Housings.Stand, and a
--- followed housing beside it stops at its edge.
---
--- Folding. h:Out(side, k) tucks the housing toward its `side` ("left", "right", "top" or "bottom", the edge it tucks
--- toward): k = 1 is all of it, 0 none, and then it is hidden, never left at alpha 0. A drawer (Shy.Drawer's `wrap`)
--- slides the housing itself this way, so there is one frame behind the bars and never a second one to go stale.
---
--- Keys. A housing stands behind one dock group: the pieces docked on one host (Shy.HUD.DockTo). Its key is the host
--- piece's id (a bar's: its Shy.Bars rule, "shybars.bar1" or "game.MainActionBar"), so whoever draws behind that group
--- finds the one housing there (Shy.Housings.Of) and never makes a second.
+-- 1. Followed or placed (Shy.Housings.New). Placed by coordinates, so it can move in combat. Its owner places it
+-- (h:Place), or it follows a list of frames. Those are measured every frame in Edit Mode or while you drag a piece,
+-- else only after a change. Two followed housings closer than their padding both stop halfway, so UI.Meet draws them
+-- as one outline.
 --
 --   Shy.Housings.New{ name = "Global" | nil, strata = "LOW", level = 30,
---                     key = "shybars.bar1" | nil,     -- the dock group's host piece it stands behind
---                     frame = frame | nil,            -- a frame of the owner's to draw on (else one is made); its
---                                                     -- make is laid the first time it stands somewhere
---                     make = { ... },                 -- UI.Panel's make (default: the console's, with the bars' frame)
---                     fill = color | nil,             -- UI.SetFill's
---                     frames = { frame, ... } | function() return { ... } end,   -- followed: what it goes round
---                     shape = function(l, b, r, t) return l, b, r, t end,          -- followed: the frame round them
---                     pad = 8,                        -- ... without a shape: this far past them on every side
---                     stays = function() return on end } -- followed: while its frames are out of sight, whether it
---                                                     -- comes back round them (what is docked to it then stays put)
+--                     key = "shybars.bar1" | nil,     -- see h:Key
+--                     frame = frame | nil,            -- a frame to draw on, else one is made
+--                     make = { ... },                 -- UI.Panel's options, else MAKE
+--                     fill = color | nil,             -- for UI.SetFill
+--                     frames = { frame, ... } | function() return { ... } end,   -- the frames to follow
+--                     shape = function(l, b, r, t) return l, b, r, t end,          -- their bounds to the housing's
+--                     pad = 8,                        -- without a shape: padding on every side
+--                     stays = function() return on end, -- true: what's docked to it stays put while its frames are
+--                                                     -- hidden, since it's coming back
+--                     alone = true }                  -- the owner draws it: it gets no look and never joins another
 --     -> h
---   h.frame                     the drawn frame
---   h:Place(l, b, r, t, keep)   stand it there, UIParent units; keep: UI.LookContent's (the content's insets)
---   h:Out(side, k)              tucked toward `side`, k of it out (1: all of it)
---   h:Rect() -> l, b, r, t      where it stands all the way out; nil while away
---   h:Away()                    hide it
---   h:Measure()                 a followed housing: round its frames now (Shy.Housings.Measure does them all)
---   h:Release()                 a followed housing: no longer followed, and away
---   h:Key(key)                  stands behind another group now (nil: none); h.key is the one it has
---   Shy.Housings.Of(key) -> h   the housing behind that dock group's host, nil with none
---   Shy.Housings.Around(box) -> h   the followed housing a piece stands in, nil with none; h.lead: its first piece
---   Shy.Housings.Is(frame) -> on    whether a frame is a housing's, a group's or another
---   Shy.Housings.Stand(key, fn) fn() -> l, b, r, t of another's frame that stands still (nil: none); nil fn: forget it
---   Shy.Housings.Measure()      every followed housing, now
---   Shy.Housings.Touch()        next frame and once settled
+--   h.frame                     the panel's frame
+--   h:Place(l, b, r, t, keep)   places it, in UIParent units. keep: its content's insets, for UI.LookContent
+--   h:Out(side, k)              slides it in toward an edge ("left", "right", "top", "bottom"): k is 1 for all of it,
+--                               0 for hidden. A drawer slides its bars' housing with this.
+--   h:Rect() -> l, b, r, t      its full place, even while slid in; nil while it has none
+--   h:Away()                    hides it
+--   h:Measure()                 measures all followed housings now
+--   h:Release()                 stops following and hides it
+--   h:Key(key)                  files it under a piece's id (nil for none), so other files find it with Of. h.key
+--   Shy.Housings.Of(key) -> h   the housing filed under that id, or nil
+--   Shy.Housings.Around(box) -> h   the followed housing around a piece, or nil. h.lead is the first piece in it.
+--   Shy.Housings.Is(frame) -> on    whether a frame is any housing's
+--   Shy.Housings.Stand(key, fn) a frame of someone else's that followed housings stop at. fn() returns its l, b, r, t,
+--                               or nil. A nil fn removes it.
+--   Shy.Housings.Measure()      measures all followed housings now
+--   Shy.Housings.Touch()        measures next frame, and again once things settle
 --
--- Groups. One housing stands behind each dock group (a piece and every piece attached to it, however deep), round the
--- union of their faces, that far past it on each side as its art reaches in and a margin (Housings.Pads). It hangs from
--- the group's host by two points, so the engine carries it wherever the host goes, a drag too: nothing is measured
--- while anything moves. It is laid once each time a dock, a place, a size, a switch or the look changes. A piece in
--- hand stands for a group of its own with what rides on it, so pulling a piece out splits the housing, and dropping
--- it in a seat joins them again. A piece with nothing drawn adds nothing. A bar docked in a group whose host is no
--- bar (the pet bar under your target) heads a group of its own: it keeps its housing, cut halfway across the seam.
--- A dock is "attached" (over or under its host, in the stack: one housing) or a "flyout" (beside it: a group and a
--- housing of its own, meeting the host's halfway across the seam, which a drawer may tuck: h:Out). The kind is yours
--- where you set it, saved with the layout, else the dock plan's (Shy.HUD.Docks), else by the side.
--- Only housed groups wear one: an action bar's by default (the console's housing is the bars' look); any group as you
--- set it, saved with the layout on its host. Who draws the housings gives their make (Groups.Want).
---   Shy.Housings.Pads(x) -> l, t, r, b        where the look's art ends and the margin past it, each side (x: a look
---                                              or a housing; nil: the look worn)
---   Shy.Housings.Margin(x) -> units           that margin: its border family's, never under UI.LOOK_MARGIN
---   Shy.Housings.BarGap(box) -> units         the gap a bar of ours keeps between its buttons (its rows in a housing
---                                              keep it too); nil for none
+-- 2. Groups (Shy.Housings.Groups). One housing behind each group of docked pieces. The "root" is the piece the others
+-- are docked to, and its id is the housing's key. The housing is anchored to the root, so it follows a drag without
+-- measuring. If the root is protected, only the housing's alpha can change in combat. Groups are laid out again when
+-- a dock, a place, a size, a switch or the look changes. Dragging a piece splits it off into a separate group.
+--
+-- A docked piece is "attached" (above or below its host, sharing one housing) or a "flyout" (beside it, with a
+-- separate housing). A bar docked to something that isn't a bar (the pet bar under your target) is always separate.
+-- A protected game bar can't dock to our bars (HUD.Refused). Right above or below them it joins their housing anyway
+-- (G.next). If it's narrower than they are (the pet bar), it gets a "tab": a housing as wide as the bar, with one outline
+-- around it and the main one (G.tab).
+-- Action bars have a housing by default. You can change both in Edit Mode, saved with the layout.
+--
+--   Shy.Housings.Pads(x) -> l, t, r, b        padding between a housing's edge and its content: the look's art plus
+--                                              Margin. x is a look or a housing's shyLook, nil for the current look.
+--   Shy.Housings.Margin(x) -> units           the space between the art and the content
+--   Shy.Housings.BarGap(box) -> units         the gap between a bar's buttons, or nil if it isn't one of our bars
 --   Shy.Housings.Kind(box) -> "attached" | "flyout"
---   Shy.Housings.Windowed(box) -> on          whether a piece stands on its own (chat, the meter, the quests, any
---                                              piece that is no bar and no stack piece): it never shares a bar's
---                                              housing, and docks to the housing's border
---   Shy.Housings.Housed(box) -> on            whether the group a piece stands in wears a housing
---   Shy.HUD.SetDockKind(box, kind)            a docked piece made a flyout or attached (nil: the plan's), in the layout
---                                              in use; the housings split or join at once
---   Shy.HUD.SetHoused(box, on)                the housing of a piece's group on or off (nil: by its kind), the same way
---   Shy.Housings.Groups.Want(fn)              fn(root, members) -> def or nil, for each housed group: { make, fill,
---                                              level, strata, shape = function(root, l, b, r, t) -> l, b, r, t (UIParent
---                                              units, after the pads), skip = function(box) -> true (left out) }
---   Shy.Housings.Groups.Soon(quiet)           laid again next frame (said by the core's own events too); quiet: a
---                                              piece moved or sized, told only if a housing changed (below)
---   Shy.Housings.Groups.Lay()                 laid now (out of a fight; in one, as it ends)
---   Shy.Housings.Groups.Of(box) -> h          the housing behind the group a piece stands in, nil with none
---   h.root, h.members                         the group's host and its pieces, as last laid
---   Bus "SHY_HOUSINGS" once the groups were laid again. A lay that only quiet asks led to is told only when a
---                                              housing came, went, moved, took other pieces, wore another look or
---                                              hung a docked piece again.
+--   Shy.Housings.Windowed(box) -> on          true for a piece that draws a panel (chat, the meter, the quests). It
+--                                              never shares a bar's housing, and docks to the housing's border.
+--   Shy.Housings.Housed(box) -> on            whether the piece's group has a housing
+--   Shy.HUD.SetDockKind(box, kind)            saves a docked piece's kind in this layout; nil for the default
+--   Shy.HUD.SetHoused(box, on)                saves whether its group has a housing; nil for the default
+--   Shy.Housings.Groups.Want(fn)              sets how housings look. fn(root, members) returns nil for none, or
+--                                              { make, fill, level, strata, shape = function(root, l, b, r, t) that
+--                                              returns the final bounds in UIParent units, skip = function(box) that
+--                                              returns true to leave a piece out }
+--   Shy.Housings.Groups.Soon(quiet)           lays the groups out next frame. quiet: a piece only moved or changed
+--                                              size, so only fire the event if a housing changed.
+--   Shy.Housings.Groups.Lay()                 lays them out now, or after combat
+--   Shy.Housings.Groups.Of(box) -> h          the housing behind the piece's group, or nil
+--   h.root, h.members                         the group's root and all its pieces, the root included
+--
+-- Fires "SHY_HOUSINGS" after the groups are laid out (see `quiet`).
 
 local Shy = Shy
 local UI = Shy.UI
 local max, min, abs, floor = math.max, math.min, math.abs, math.floor
 
--- `v` UIParent units on a whole screen pixel, at `per` pixels a unit (Shy.Per; nil: as it is).
+-- Rounds `v` to a whole screen pixel. `per` is pixels per unit (Shy.Per); nil leaves it as it is.
 local function Px(v, per) return per and floor(v * per + 0.5) / per or v end
 
 local Housings = {}
 Shy.Housings = Housings
 
 Housings.PAD = 8
-Housings.SETTLE = 0.3
-Housings.TOL = 1   -- frames overlapping this much still stand side by side
+Housings.SETTLE = 0.3   -- seconds until the second measure (Touch)
+Housings.TOL = 1        -- frames can overlap this much and still count as side by side
 
-local followed = {}   -- the followed housings, in the order made
-local stands = {}     -- key -> fn: another's frames that stand still
-local keyed = {}      -- host piece id -> the housing behind its dock group
+local followed = {}   -- the followed housings
+local stands = {}     -- Housings.Stand: key -> fn
+local keyed = {}      -- piece id -> housing (h:Key)
 local drawnOn = setmetatable({}, { __mode = "k" })   -- every housing's frame
-local around, was = {}, {}   -- piece -> the followed housing round it: now, and at the measure before
-local pieces = setmetatable({}, { __mode = "k" })    -- frame -> the piece it belongs to
+local around, was = {}, {}   -- piece -> the followed housing around it, now and at the last measure
+local pieces = setmetatable({}, { __mode = "k" })    -- frame -> its piece (Piece)
 local Housing = {}
 Housing.__index = Housing
 
@@ -116,7 +100,7 @@ local function Put(h, l, b, r, t)
 	f:SetSize(max(1, r - l), max(1, t - b))
 end
 
--- Stand it at its rect, `k` of the way out from `side`.
+-- Places the frame at h.rect, slid in by h.side and h.k (h:Out).
 local function Show(h)
 	local rect, side, k = h.rect, h.side, h.k
 	if not rect then return end
@@ -139,10 +123,10 @@ local function Show(h)
 	if UI.Meet then UI.Meet.Soon() end
 end
 
--- Its make, laid the first time it stands somewhere: a screen that never shows it never builds it.
+-- Draws the panel. Called the first time it's placed, so one that never shows costs nothing.
 local function Dress(h)
 	local frame = h.frame
-	if frame.shyLook then return end
+	if h.alone or frame.shyLook then return end
 	UI.Panel(frame, h.make)
 	if h.fill then UI.SetFill(frame, h.fill) end
 end
@@ -158,13 +142,13 @@ end
 
 function Housing:Out(side, k)
 	self.side, self.k = side, max(0, min(1, k or 1))
-	-- (A group's hangs from its host: only its points change.)
+	-- `root` is only set for a group's housing.
 	if self.root then Housings.Groups.Hang(self) else Show(self) end
 end
 
 function Housing:Rect()
 	if self.root then
-		-- (A group's hangs from its host: where it stands all the way out, off the host where it is now.)
+		-- at: the offsets from the root's bottom left corner.
 		local at = self.at
 		if not (at and at.to) then return nil end
 		local l, b = Shy.HUD.Act.Rect(at.to)
@@ -184,8 +168,8 @@ function Housing:Away()
 	end
 end
 
--- What it holds as it is now: their own alpha, the most of them (a bar that fades takes its housing with it).
 local EMPTY_LIST = {}
+-- Fades a followed housing with its frames: it takes the highest alpha of them.
 local function Alpha(h)
 	local list = h.list
 	if not list then return end
@@ -201,6 +185,7 @@ local function Alpha(h)
 	end
 end
 
+-- Returns the frames a housing follows now, and hooks new ones for Alpha.
 local function Frames(h)
 	local frames = h.frames
 	if type(frames) == "function" then frames = frames() end
@@ -219,8 +204,8 @@ local function Frames(h)
 	return frames
 end
 
--- The union of a followed housing's frames: nil with none on the screen, false while one is secret.
--- (Both fill lists the housing keeps, h.unionKept and h.outKept: Edit Mode measures every frame, and makes nothing.)
+-- Returns the bounds of a housing's frames together: nil if none is on screen, false if one is secret. Union and Shape
+-- reuse their tables (unionKept, outKept), since Edit Mode measures every frame.
 local function Union(h)
 	local u
 	for _, frame in ipairs(Frames(h)) do
@@ -239,6 +224,7 @@ local function Union(h)
 	return u
 end
 
+-- Returns the housing's bounds for its frames' bounds `u`.
 local function Shape(h, u)
 	local o = h.outKept or {}
 	h.outKept = o
@@ -251,10 +237,10 @@ local function Shape(h, u)
 	return o
 end
 
--- How far two spans overlap (negative: apart).
+-- How far two spans overlap. Negative if they're apart.
 local function Across(a1, a2, b1, b2) return min(a2, b2) - max(a1, b1) end
 
--- Two followed housings side by side: where their frames are closer than their pads reach, both stop halfway.
+-- Ends two followed housings halfway between their frames if they'd overlap otherwise.
 local function Meet(a, b)
 	local fa, fb, oa, ob = a.union, b.union, a.out, b.out
 	local tol = Housings.TOL
@@ -278,12 +264,12 @@ local function Meet(a, b)
 	end
 end
 
--- A followed housing beside another's frame that stands still: it stops at that frame's edge, the side facing it.
--- (Which side faces it is told by their middles: a bar laid a little into the other's lip still stands over it.)
+-- Ends a followed housing at the edge of a frame `s` from Housings.Stand. The middle of its frames decides which side
+-- of `s` it's on, so a small overlap doesn't matter.
 local function Against(h, s)
 	local f, o = h.union, h.out
 	if (f[1] + f[3]) / 2 >= s[1] and (f[1] + f[3]) / 2 <= s[3] and (f[2] + f[4]) / 2 >= s[2] and (f[2] + f[4]) / 2 <= s[4] then
-		return   -- inside it: not beside it
+		return   -- inside it
 	end
 	local cx, cy = (f[1] + f[3]) / 2, (f[2] + f[4]) / 2
 	if Across(o[1], o[3], s[1], s[3]) > 0 and Across(f[1], f[3], s[1], s[3]) > 0 then
@@ -295,7 +281,7 @@ local function Against(h, s)
 	end
 end
 
--- The piece a housed frame belongs to: the one that adopted it, the frame itself, or the one it fills (a bar's).
+-- Returns the HUD piece a frame belongs to: the one that adopted it, the frame itself, or its parent. Else nil.
 local function Piece(frame)
 	local box = pieces[frame]
 	if box then return box end
@@ -308,11 +294,11 @@ local function Piece(frame)
 	return box
 end
 
--- Notes which pieces each followed housing stands round. True where that changed since the last measure.
+-- Updates `around` and each housing's lead. Returns true if `around` changed.
 local function Note()
 	around, was = wipe(was), around
 	for _, h in ipairs(followed) do
-		if h.rect then
+		if h.rect and not h.alone then
 			h.lead = nil
 			if h.list then
 				for _, frame in ipairs(h.list) do
@@ -325,7 +311,7 @@ local function Note()
 			end
 		end
 	end
-	-- (Out of sight for now, its frame still stands where it was: what is docked to it keeps its place.)
+	-- Hidden for now but coming back (`stays`): keep it, so what's docked to it doesn't move.
 	for box, h in pairs(was) do
 		if not (around[box] or h.rect) and h.following and h.stays and h.stays() then around[box] = h end
 	end
@@ -346,14 +332,14 @@ function Housings.Is(frame)
 	return frame ~= nil and drawnOn[frame] == true
 end
 
--- (Its working lists kept: in Edit Mode it measures every frame.)
+-- Reused, since this can run every frame.
 local live, standing = {}, {}
 function Housings.Measure()
 	for i = #live, 1, -1 do live[i] = nil end
 	for _, h in ipairs(followed) do
 		local u = Union(h)
 		if u == false then
-			h.union = nil   -- secret: it stands as it was
+			h.union = nil   -- secret, so leave it where it is
 		elseif not u then
 			h.union = nil
 			h:Away()
@@ -363,14 +349,18 @@ function Housings.Measure()
 		end
 	end
 	for i = 1, #live do
-		for j = i + 1, #live do Meet(live[i], live[j]) end
+		for j = i + 1, #live do
+			if not (live[i].alone or live[j].alone) then Meet(live[i], live[j]) end
+		end
 	end
 	for _, fn in pairs(stands) do
 		local l, b, r, t = fn()
 		if l then
 			local s = standing
 			s[1], s[2], s[3], s[4] = l, b, r, t
-			for _, h in ipairs(live) do Against(h, s) end
+			for _, h in ipairs(live) do
+				if not h.alone then Against(h, s) end
+			end
 		end
 	end
 	for _, h in ipairs(live) do
@@ -385,7 +375,7 @@ function Housings.Measure()
 		end
 		Alpha(h)
 	end
-	-- (A window docked to a piece hangs from its housing: hung again as that comes or goes, at the end of a lay.)
+	-- A window docked to a piece is anchored to the housing around it, and laying the groups out anchors it again.
 	if Note() then Housings.Groups.Soon() end
 end
 
@@ -414,11 +404,12 @@ function Housings.Of(key)
 	return key and keyed[key] or nil
 end
 
--- Edit Mode open or a followed piece in hand: follows while active, skipping Measure when the
--- cursor stands still during a drag and resting automatically otherwise.
+-- FollowRun measures every frame in Edit Mode or while a piece is dragged (`watching`). In a drag it skips frames where
+-- the cursor didn't move (followX, followY), unless followDirty.
 local driver, follow, pending, watching
 local followX, followY, followDirty = nil, nil, true
 
+-- Whether moving `box` can move a followed housing.
 local function FollowsBox(box)
 	if #followed == 0 then return false end
 	if type(box) ~= "table" then return true end
@@ -523,7 +514,8 @@ function Housings.New(def)
 		frame:Hide()
 	end
 	local h = setmetatable({ frame = frame, side = "left", k = 1, frames = def.frames, shape = def.shape,
-		make = def.make or MAKE, fill = def.fill, pad = def.pad or Housings.PAD, stays = def.stays, hooked = {} }, Housing)
+		make = def.make or MAKE, fill = def.fill, pad = def.pad or Housings.PAD, stays = def.stays, hooked = {},
+		alone = def.alone }, Housing)
 	drawnOn[frame] = true
 	h:Key(def.key)
 	if def.frames then
@@ -540,10 +532,6 @@ end
 -- Groups
 ---------------------------------------------------------------------------
 
--- The room a housing keeps round what it holds, each side, units: where its frame's art ends (UI.LookReach, measured
--- off the art) and the margin past that, the same on all four sides and in every housing of a look: its border
--- family's (UI.LookDocks), never under UI.LOOK_MARGIN, the bars' least gap between buttons. A look's border keeps
--- words clear of its art; this keeps buttons.
 function Housings.Margin(x)
 	return max(UI.LOOK_MARGIN, tonumber(UI.LookDocks(x).margin) or UI.LOOK_MARGIN)
 end
@@ -554,14 +542,13 @@ function Housings.Pads(x)
 	return l + m, t + m, r + m, b + m
 end
 
--- The most room any look keeps round a housed group's content on each side (Pads). Read from the looks' metadata
--- once, and again when a look is added.
+-- Returns the largest Pads of any look (l, t, r, b), and sets G.most to the largest gap between two separate housings,
+-- with the art drawn past their frames. Cached until a look is added.
 local reach = { n = -1 }
 function Housings.Reach()
 	local names, n = UI.LOOK_NAMES or Housings.Groups.none, 0
 	for _ in pairs(names) do n = n + 1 end
 	if reach.n ~= n then
-		-- (Each look's pads, and its gap between separate housings with the art it draws past their frames.)
 		local l, t, r, b, most = 0, 0, 0, 0, 0
 		for name in pairs(names) do
 			local ok, bl, bt, br, bb = pcall(Housings.Pads, name)
@@ -575,18 +562,29 @@ function Housings.Reach()
 	return reach[1], reach[2], reach[3], reach[4]
 end
 
--- byRoot: the housing kept for a host, by its id. of: a piece -> the housing behind its group, as last laid.
--- DEPTH: a chain of docks no longer than this. LEAST: offsets nearer than this are the same. EMPTY: a piece this
--- small or smaller has nothing drawn, and adds nothing to its group's housing. lone: pieces made to be housed as a bar
--- that stood alone at the last lay (Housings.Housed).
+-- byRoot   root id -> housing, kept once made
+-- of       piece -> the housing behind its group
+-- cache    a table while Lay runs, else false (HostOf, G.Def)
+-- due      Lay runs next frame. late: it waits for combat to end.
+-- DEPTH    the longest chain of docks to follow
+-- LEAST    smaller changes of an offset are ignored
+-- EMPTY    a piece this small has nothing in it and doesn't count
+-- lone     `housed` pieces with nothing docked to them (Housings.Housed)
+-- next     a game bar that can't dock -> the piece it's right above or below. nextOn: the side of that piece. Both from
+--          the last Lay (G.Near)
+-- tab      the bars in `next` that have a tab. The others share the piece's housing
+-- INSET    how much narrower than that piece a bar has to be at both ends to get a tab
+-- TUCK     how far a tab's frame continues behind the main housing, clipped, to hide the border on that side
+-- PAST     how far around its frame a tab's clip frame and the opening for it reach, enough for any look's art
 local G = { byRoot = {}, of = setmetatable({}, { __mode = "k" }), due = false, late = false, cache = false, DEPTH = 8, LEAST = 0.01,
 	EMPTY = 1, hooked = setmetatable({}, { __mode = "k" }), KINDS = { attached = true, flyout = true }, none = {},
-	lone = setmetatable({}, { __mode = "k" }) }
+	lone = setmetatable({}, { __mode = "k" }), next = setmetatable({}, { __mode = "k" }), nextOn = setmetatable({}, { __mode = "k" }),
+	tab = setmetatable({}, { __mode = "k" }), INSET = 16, TUCK = 64, PAST = 64 }
 Housings.Groups = G
 
 local function Known(v) return v ~= nil and not issecretvalue(v) end
 
--- A piece's entry in the layout in use (Edit Mode's Revert puts it back with the rest).
+-- Returns a piece's saved entry in the current layout, or nil. `make` creates it.
 local function Saved(box, make)
 	local db = Shy.core and Shy.core.db
 	local hud = db and db.hud
@@ -599,8 +597,7 @@ local function Saved(box, make)
 	return saved
 end
 
--- The piece a piece is docked to (Shy.HUD.HostOf), asked once a piece while the groups are laid: a made dock asks
--- its owner where it goes, and that is not free.
+-- Shy.HUD.HostOf, the piece a piece is docked to. Cached during Lay, because it can be slow.
 function Housings.HostOf(box)
 	local cache = G.cache
 	if not cache then return Shy.HUD.HostOf(box) end
@@ -618,9 +615,8 @@ function Housings.HostOf(box)
 end
 local HostOf = Housings.HostOf
 
--- Whether a piece stands on its own beside the bars, never in their housing: a game window in its panel (chat, the
--- meter, the map), or any piece of ours that is no bar and isn't made to stand in a stack (the experience bar, the
--- info bars). It meets a bar's housing by the housing's border.
+-- True for a game window with a panel, and for any piece of ours except bars and pieces made to stack with them (the
+-- experience bar, the info bars: HUD.Skirts).
 function Housings.Windowed(box)
 	if not box or box.window or Housings.IsBar(box) then return false end
 	if box.foreign then return box.host == true or Shy.HUD.HousingOf(box.foreign) ~= nil end
@@ -628,15 +624,14 @@ function Housings.Windowed(box)
 	return not (skirts and skirts(box))
 end
 
--- How a docked piece stands with its host: "attached" in its stack, sharing the group's housing, or "flyout", its own.
--- Yours where you set one, else the dock plan's, else by the side: beside its host a flyout, over or under attached.
+-- The saved kind, else the dock plan's (Docks.lua), else by side: a flyout beside its host, attached above or below.
 function Housings.Kind(box)
 	local saved = Saved(box)
 	if saved and G.KINDS[saved.kind] then return saved.kind end
 	local docks = Shy.HUD.Docks
 	local planned = docks and docks.Kind and docks.Kind(box)
 	if planned then return planned end
-	-- (A window never shares a bar's housing: chat, the meter, the quests.)
+	-- Windowed pieces are always flyouts, so they never share a bar's housing.
 	if box.foreign then
 		if Shy.HUD.HousingOf(box.foreign) then return "flyout" end
 	elseif Housings.Windowed(box) then
@@ -647,22 +642,21 @@ function Housings.Kind(box)
 	return (side == "LEFT" or side == "RIGHT") and "flyout" or "attached"
 end
 
--- A piece on the screen now: ours shown, a game frame shown.
+-- Whether a piece is shown and takes part in groups.
 local function Up(box)
 	if rawget(box, "window") or rawget(box, "retired") or rawget(box, "still") or rawget(box, "carried")
 		or rawget(box, "leader") or rawget(box, "over") then return false end
 	local foreign = rawget(box, "foreign")
 	local shown = (foreign or box):IsShown()
 	if not (Known(shown) and shown == true) then return false end
-	-- (Up for play with nothing in it: no room is kept for it. It is laid round once it has something.)
+	-- Shown but empty: no space for it until it has something.
 	local emptyFn = not foreign and rawget(box, "emptyFn")
 	return not (emptyFn and emptyFn() == true)
 end
 
--- A group wears a housing: as you set it for its host, else when its host is an action bar (the console's housing
--- is the bars' look; a window wears its own).
--- (A bar of Shy.Bars is the piece whose id is its rule: "shybars.bar1", "game.PetActionBar". A piece's own `bars`
--- says only that stack pieces dock over and under it: the map, chat and the meter have it too.)
+-- Bar(box): whether the piece is one of Shy.Bars, whose `rule` is the piece's id ("shybars.bar1",
+-- "game.PetActionBar"). Don't use box.bars for this. It only means that stack pieces can dock above and below, and the
+-- map and chat have it too. findBar is the loop's state, kept so a call makes no closure.
 G.findBar = { id = nil, foreign = nil, found = false }
 function G.findBar.Each(bar)
 	local fb = G.findBar
@@ -677,9 +671,8 @@ local function Bar(box)
 	return fb.found
 end
 
--- An action bar: one of ours, or the game's (the pet and stance bars), or a piece made to be housed as one
--- (`housed`, the experience bar). Kept until the bars change (SHY_BARS), so a seat tried in a drag asks nothing of
--- Shy.Bars.
+-- True for any action bar, ours or the game's, and for a piece with `housed` set (the experience bar). Cached until
+-- SHY_BARS, since a drag asks this often.
 G.bars = setmetatable({}, { __mode = "k" })
 local function IsBar(box)
 	if box and box.housed then return true end
@@ -692,8 +685,8 @@ local function IsBar(box)
 end
 Housings.IsBar = IsBar
 
--- The gap a bar of ours keeps between its buttons, UIParent units, read off its first two buttons; nil for a bar of
--- one button, a game bar or no bar. Kept until the bars, a size or the scale change (G.Fresh).
+-- Housings.BarGap, measured between the bar's first two buttons, in UIParent units. Nil for a bar with one button too.
+-- Cached until the bars, a size or the scale change. G.find is the loop's state.
 G.gaps = setmetatable({}, { __mode = "k" })
 G.find = { id = nil, bar = nil }
 function G.find.Each(bar)
@@ -736,24 +729,25 @@ function Housings.BarGap(box)
 	return g or nil
 end
 
--- A game bar the game hides and shows by itself, in a fight too (the pet bar), that heads a group of its own: hidden,
--- it keeps its housing hung from it at no alpha, so its art comes up with it in a fight (Fade). One docked in a group
--- waits for the fight's end instead: its own housing would lie over the group's.
+-- Whether a hidden game bar keeps its housing, at alpha 0. The game can show the pet bar in combat, when a housing can't
+-- be made or placed, but its alpha can still change (Fade). Not for one docked in a group: its housing would cover the
+-- group's, so that waits for combat to end.
 local Root
-local function Waits(box)
+local function Resting(box)
 	if not box.foreign or box.window or box.retired or box.still or box.carried or box.leader then return false end
 	local shown = box.foreign:IsShown()
-	return Known(shown) and shown == false and IsBar(box) and Root(box) == box
+	return Known(shown) and shown == false and IsBar(box)
 end
+local function Waits(box) return Resting(box) and Root(box) == box end
 
--- What a piece is docked to, or the piece whose place it takes while that one is away (the experience bar at the
--- level cap): a chain goes on through it.
+-- Returns what a piece is docked to. If that piece is turned off (the experience bar at the level cap), returns the
+-- one whose place it takes. For a game bar that can't dock, returns the piece it's next to.
 local function Above(box)
 	local HUD = Shy.HUD
-	return HostOf(box) or (HUD.Vacated and HUD.Vacated(box)) or nil
+	return HostOf(box) or (HUD.Vacated and HUD.Vacated(box)) or G.next[box] or nil
 end
 
--- The piece at the very top of a piece's docks, whatever their kinds: the docked group's host, where its style is kept.
+-- Returns the piece at the top of a chain of docks, through flyouts too. The group's style is saved on it. Compare Root.
 local function Top(box)
 	local up, n = box, 0
 	while n < G.DEPTH do
@@ -764,24 +758,24 @@ local function Top(box)
 	return up
 end
 
--- Docked groups' backgrounds: "joined" (docked panels meet border to border, one outline round the group, a thin
--- line where a piece that stands apart meets its host) or "separate" (a piece that stands apart wears a whole housing
--- of its own, the look's gap off its host's). As the family of the look's border has it (UI.LOOK_DOCKS).
+-- Styles for pieces that are "apart" from their host (Housings.Apart):
+--   joined     the panels touch and share one outline, with a thin line between them
+--   separate   one whole panel each, with a gap between
 G.STYLES = { joined = true, separate = true }
-G.LINE = { alpha = 0.55, pixels = 1 }   -- the line in a joined group: its strength (the look's `separator` else), width
+G.LINE = { alpha = 0.55, pixels = 1 }   -- the line between joined panels. A look's `separator` replaces the alpha.
 function Housings.LookStyle(look)
 	local family = UI.LookDocks(look)
 	if G.STYLES[family.groups] then return family.groups end
 	return "joined"
 end
 
--- The gap a look keeps between two separate housings, frame to frame: its border family's, else the dock's seam.
+-- Returns the gap between two separate housings in a look.
 function Housings.Gap(look)
 	return tonumber(UI.LookDocks(look).gap) or Shy.HUD.SEAM
 end
 
--- The style a piece's docked group wears: yours on the group's host in the layout in use, else the one you set for
--- every group, else the look's.
+-- Returns "joined" or "separate" for the piece's group: as set for the group in this layout, else for all groups, else
+-- the look's.
 function Housings.Style(box)
 	local saved = box and Saved(Top(box))
 	if saved and G.STYLES[saved.groups] then return saved.groups end
@@ -790,19 +784,18 @@ function Housings.Style(box)
 	return Housings.LookStyle()
 end
 
--- Whether a docked piece reads as a part of its own beside its host, not as more of the same bar: a flyout, a piece
--- made so (`apart`), or a dock the plan says so of (the pet bar under the experience bar).
+-- Whether a docked piece looks like a separate part instead of more of the same bar: a flyout, a piece with `apart` set,
+-- or a dock the plan marks so (Docks.lua, as for the pet bar under the experience bar).
 function Housings.Apart(box)
 	if box.apart or Housings.Kind(box) == "flyout" then return true end
 	local docks = Shy.HUD.Docks
 	return docks ~= nil and docks.Apart ~= nil and docks.Apart(box) == true
 end
 
--- Whether a docked piece wears a housing of its own off its host's: a flyout, or one apart in a separate group.
--- `host`, `side`: a seat it is tried in while carried (its kind then by the side; nil: the dock it stands in).
+-- Whether a docked piece gets a separate housing: a flyout, or one that's apart in a "separate" group.
+-- `host`, `side` and `as` (a kind) ask about a dock it's being dragged to. Nil means the one it's in.
 local function Separated(box, host, side, as)
 	local now = host == nil or host == HostOf(box)
-	-- (`as`: the kind it is tried as, at a seat that offers both.)
 	local kind = as
 	if not kind and now then
 		kind = Housings.Kind(box)
@@ -819,14 +812,12 @@ local function Separated(box, host, side, as)
 			apart = docks ~= nil and docks.ApartTo ~= nil and docks.ApartTo(box, host) == true
 		end
 	end
-	-- (Docked, a piece's group is its host's: the style is kept on the same piece at the top.)
 	return apart and Housings.Style(now and box or host) == "separate"
 end
 
--- The host at the top of a piece's chain of attached docks. A piece in hand, and a separated one, heads a group of its
--- own; so does the highest bar in a chain headed by a piece that is no bar (the pet bar under your target): it keeps a
--- housing of its own. A host that is away (the experience bar at the level cap) is passed through: what hangs under it
--- stays in the group above it, its room kept, so the housing never splits as a piece comes and goes.
+-- Returns the root of a piece's group: the top of its chain of docks, stopping at a piece being dragged or one that's
+-- Separated. If the top isn't a bar (your target frame), it's the highest bar instead, so bars there have a housing.
+-- Hidden hosts are passed through, so a group doesn't split when a piece in the middle hides.
 function Root(box)
 	local HUD = Shy.HUD
 	local up, top, n, bar = box, box, 0, nil
@@ -837,14 +828,13 @@ function Root(box)
 		end
 		if HUD.IsDragging(up) then break end
 		local host = Above(up)
-		if not host or host == box or Separated(up) then break end
+		if not host or host == box or G.tab[up] or (not G.next[up] and Separated(up)) then break end
 		up, n = host, n + 1
 	end
 	if bar and not IsBar(top) then return bar end
 	return top
 end
--- A piece made to be housed as a bar (`housed`, the experience bar) heads no housing while nothing is docked to it.
--- It wears its own look then, so it never wears two frames.
+-- A `housed` piece (the experience bar) with nothing docked to it draws a panel, so it gets no housing (G.lone).
 function Housings.Housed(box)
 	local root = Root(box)
 	local saved = Saved(root)
@@ -852,8 +842,8 @@ function Housings.Housed(box)
 	return IsBar(root) and not G.lone[root]
 end
 
--- Turn a docked piece into a flyout or back to attached ("attached" | "flyout"; nil: as the plan has it), in the
--- layout in use. The housings split or join at once.
+-- The setters below save to the current layout, on the piece or on its group's top piece, and Edit Mode can undo them.
+-- They return false for a value that isn't valid. Nil goes back to the default.
 function Housings.SetDockKind(box, kind)
 	if not box or (kind ~= nil and not G.KINDS[kind]) then return false end
 	local saved = Saved(box, kind ~= nil)
@@ -864,7 +854,6 @@ function Housings.SetDockKind(box, kind)
 	return true
 end
 
--- A group's housing on or off (nil: as the piece's kind has it), kept on the group's host in the layout in use.
 function Housings.SetHoused(box, on)
 	if not box then return false end
 	local root = Root(box)
@@ -877,8 +866,7 @@ function Housings.SetHoused(box, on)
 end
 Shy.HUD.SetDockKind, Shy.HUD.SetHoused = Housings.SetDockKind, Housings.SetHoused
 
--- A docked group's backgrounds, "joined" or "separate" (nil: as you set them for every group, else the look's), kept
--- on the group's host in the layout in use. Laid again at once, and a step Edit Mode's Undo takes back.
+-- `style` is "joined" or "separate".
 function Housings.SetStyle(box, style)
 	if not box or (style ~= nil and not G.STYLES[style]) then return false end
 	local top = Top(box)
@@ -889,14 +877,13 @@ function Housings.SetStyle(box, style)
 	return true
 end
 
--- The backgrounds you set for a piece's docked group in the layout in use, nil for none.
+-- Returns the style set for the piece's group in this layout, or nil.
 function Housings.StyleSet(box)
 	local saved = box and Saved(Top(box))
 	return saved and G.STYLES[saved.groups] and saved.groups or nil
 end
 
--- Whether a piece stands in a docked group whose backgrounds can be joined or kept apart: one docked apart from its
--- host (a flyout, the pet bar) in a housed group, or the host of one.
+-- Whether the style makes a difference for the piece's group: some piece in it is apart and has a housing.
 function Housings.Styled(box)
 	if not (G.want and box) then return false end
 	local top = Top(box)
@@ -910,30 +897,27 @@ function Housings.Styled(box)
 	return found
 end
 
--- The look a piece's group housing wears, its options counted (a bold frame is wider than the look's own); else the
--- look worn.
+-- Returns the shyLook of the housing behind the piece, else the current look. A housing's options can make its
+-- border wider than the look's, so prefer it for measuring.
 function Housings.Worn(box)
 	local worn = box and G.of[box]
 	return worn and worn.frame.shyLook or Shy.Theme.Look()
 end
 
--- The gap between a host's group housing and one docked beside it in a housing of its own, frame to frame, on a whole
--- pixel: none joined; apart, the gap of its look's border family and the art the look draws past both frames.
+-- Returns the gap between a host's housing and one docked to it: 0 if joined, else the look's gap plus the art drawn
+-- past both frames.
 function Housings.Spacing(host, per)
 	if Housings.Style(host) ~= "separate" then return 0 end
 	local look = Housings.Worn(host)
 	return Px(Housings.Gap(look) + 2 * UI.LookOut(look), per or Shy.Per(UIParent))
 end
 
--- How far past the seam a piece docked to `host` on `side` keeps off it, UIParent units, when it wears a housing of
--- its own beside the host's (Separated): the host's border on that side, its own border facing it, and the gap
--- between the two frames (Spacing). Every housing keeps its pads on all four sides (Pads: where its art ends, and the
--- margin), so the two contents stand two pads and the gap apart; both housings' edges there come from one coordinate
--- (Join).
--- nil for one docked flush. Asked of seats as a piece is carried too, so cheap: a piece that is no bar is let go.
+-- Returns the extra distance between a piece and `host` when docked on `side`, in UIParent units, or nil for none. It
+-- comes on top of the seam every dock leaves (Shy.HUD.Seam). Two separate housings need room for both their pads and
+-- the gap. `as` is a kind to try. Also called for every possible dock during a drag, so keep it cheap.
 function Housings.Facing(box, host, side, as)
 	if not (G.want and box and host and side) then return nil end
-	-- (On the screen's top or foot its housing reaches the edge: it stands its border and the one inner pad in.)
+	-- The host is the top or bottom of the screen. The housing reaches the edge, so only the housing's pad counts.
 	if host.edge then
 		if not (IsBar(box) and Housings.Housed(box)) then return nil end
 		local worn = G.of[box]
@@ -941,12 +925,12 @@ function Housings.Facing(box, host, side, as)
 		return Px(side == "BOTTOM" and pt or pb, Shy.Per(UIParent)) - Shy.HUD.Seam()
 	end
 	if not Separated(box, host, side, as) then
-		-- (A bar of ours over or under another in one housing: its row stands the bars' own gap off, as their buttons
-		-- do in a row. Anything else docks the dock's seam off.)
+		-- Two of our bars in one housing: leave the same gap between them as between their buttons.
 		local g = Housings.BarGap(host)
 		local own = g and Housings.BarGap(box)
 		if not (own and Housings.Housed(host)) then return nil end
-		return Px(max(g, own), Shy.Per(UIParent)) - Shy.HUD.Seam()
+		-- Not rounded: a side bar's rows aren't either, and the two have to line up.
+		return max(g, own) - Shy.HUD.Seam()
 	end
 	if host == HostOf(box) then
 		if not Housings.Housed(box) then return nil end
@@ -956,7 +940,6 @@ function Housings.Facing(box, host, side, as)
 	if not Housings.Housed(host) then return nil end
 	local per = Shy.Per(UIParent)
 	local look = Housings.Worn(host)
-	-- (Each keeps its whole pads: the host's side runs on past a shorter piece as outline, its art there.)
 	local pl, pt, pr, pb = Housings.Pads(look)
 	local near, far
 	if side == "BOTTOM" then near, far = pb, pt
@@ -964,13 +947,10 @@ function Housings.Facing(box, host, side, as)
 	elseif side == "LEFT" then near, far = pl, pr
 	elseif side == "RIGHT" then near, far = pr, pl
 	else return nil end
-	-- (The two contents stand two pads and the gap apart. The dock keeps its seam itself, in whole pixels:
-	-- Shy.HUD.Seam.)
 	return Px(near, per) + Px(far, per) + Housings.Spacing(host, per) - Shy.HUD.Seam()
 end
 
--- The same as a docked piece's pads, on its four sides (the one facing its host), for HUD's ApplyDocked. `side`:
--- the side it docks on, while it is being docked.
+-- Facing as four pads (left, top, right, bottom of the piece), or nil. `side` is nil for the side it's docked on.
 function Housings.ArtPads(box, side)
 	side = side or (box and box.dockedOn)
 	local pad = box and Housings.Facing(box, HostOf(box), side)
@@ -982,11 +962,10 @@ function Housings.ArtPads(box, side)
 end
 Shy.HUD.ArtPads, Shy.HUD.ArtFacing = Housings.ArtPads, Housings.Facing
 
--- The frame a group's housing hangs from: the host's own (a game frame's, for one of the game's).
+-- The frame a group's housing is anchored to. `foreign` is the game frame a piece wraps.
 local function Anchor(root) return root.foreign or root end
 
--- Its alpha: the most of its pieces' own. Ours are followed through their SetAlpha; a game frame gets no hook and is
--- read as the group is laid. Called from their SetAlpha, so cheap.
+-- Gives a group's housing the highest alpha of its pieces. Runs on every SetAlpha of a piece, so keep it cheap.
 local function Fade(h)
 	local a = 0
 	for _, box in ipairs(h.members) do
@@ -996,16 +975,16 @@ local function Fade(h)
 		if shown and own > a then a = own end
 	end
 	if h.alpha ~= a then
-		-- (Coming into sight or going out of it changes what it joins: the outline is looked at again.)
+		-- Fading in or out of sight changes which panels share an outline.
 		local seen = UI.Meet and UI.Meet.SEEN or 0
 		if UI.Meet and (a > seen) ~= ((h.alpha or 0) > seen) then UI.Meet.Soon() end
 		h.alpha = a
-		h.frame:SetAlpha(a)
+		h.frame:SetAlpha(h.faded and a * (h.k or 1) or a)
+		if h.tabOf then G.Open(h) end
 	end
 end
 
--- Ours through SetAlpha. A game frame (the pet bar) through its OnShow and OnHide, which the game runs in a fight
--- too: the housing's alpha follows it there, and it is laid again once the fight is over.
+-- Runs Fade when a piece's alpha changes, or when a game frame (the pet bar) shows or hides, which can be in combat.
 local function Hook(box)
 	if G.hooked[box] then return end
 	G.hooked[box] = true
@@ -1013,10 +992,15 @@ local function Hook(box)
 		local h = G.of[box]
 		if h and h.members then Fade(h) end
 	end
+	-- An undocked game bar that shows or hides joins or leaves the housing it's next to. In combat, Lay waits for the end.
+	local function Turned()
+		Follow()
+		if not HostOf(box) and IsBar(box) then G.Soon(true) end
+	end
 	if box.foreign then
 		if not (Shy.IsScriptless and Shy.IsScriptless(box.foreign)) then
-			box.foreign:HookScript("OnShow", Follow)
-			box.foreign:HookScript("OnHide", Follow)
+			box.foreign:HookScript("OnShow", Turned)
+			box.foreign:HookScript("OnHide", Turned)
 		end
 	else
 		hooksecurefunc(box, "SetAlpha", Follow)
@@ -1035,24 +1019,23 @@ local function Make(root, def)
 	return h
 end
 
--- Whether a group's housing stands all the way out (HUD's Hand.Housing): a window docked to its bars meets its border
--- then, else the bars' own. Changed outside a lay (a drawer's slide), the groups are laid again, which hangs the
--- windows again.
+-- Updates h.ready: whether the housing is all the way out. A window docked to its bars is anchored to its border then,
+-- else to the bars (HUD's Hand.Housing). Laying the groups out anchors the window again, so ask for that unless it's
+-- already running.
 function G.Ready(h)
 	local ready = (h.k or 1) >= 1 and h.frame:IsShown()
 	if h.ready == ready then return end
 	h.ready = ready
-	-- (In a lay, its end hangs the windows again: only a change outside one asks for a lay.)
 	if not G.cache then G.Soon() end
 end
 
--- Its frame hung from the host at its offsets, `k` of it out from its `side` (a drawer tucks it toward that edge).
--- Only what changed is set: a drawer's slide is one pair of points a step.
+-- Anchors the housing to its root by the offsets in h.at, slid in by h.side and h.k. Runs every frame of a drawer's
+-- slide, so it only sets what changed.
 local function Hang(h)
 	local at, f = h.at, h.frame
 	if not (at and at.to) then return end
 	local k = h.k or 1
-	-- (Hung from a guarded piece it is guarded too: in a fight it fades for a tuck instead of sliding.)
+	-- Anchored to a protected piece it's protected too, so in combat it can only fade instead of slide (h.faded).
 	if InCombatLockdown() and at.to:IsProtected() then
 		h.faded = k < 1 or nil
 		f:SetAlpha((h.alpha or 1) * k)
@@ -1078,6 +1061,9 @@ local function Hang(h)
 		elseif side == "top" then y1 = y2 - (y2 - y1) * k
 		elseif side == "bottom" then y2 = y1 + (y2 - y1) * k end
 	end
+	if h.tabOf then
+		if h.tabOn == "BOTTOM" then y2 = y2 + G.TUCK else y1 = y1 - G.TUCK end
+	end
 	local hung = h.hung or {}
 	h.hung = hung
 	local least = G.LEAST
@@ -1097,9 +1083,8 @@ local function Hang(h)
 end
 G.Hang = Hang
 
--- The middle of the seam between a piece docked flush and its host, UIParent units on a whole pixel: across the x
--- axis for one beside its host, else the y axis.
--- A piece's face rect, read once a lay (Measure reads every member's): l, b, w, h.
+-- Returns the left, bottom, width and height of a piece's visible part (HUD.Face). Cached for one layout pass
+-- (G.lays counts them).
 G.faces = setmetatable({}, { __mode = "k" })
 local function FaceRect(box)
 	local kept = G.faces[box]
@@ -1113,8 +1098,10 @@ local function FaceRect(box)
 	return l, b, w, h
 end
 
+-- Returns the middle of the space between a docked piece and its host, on a whole pixel: an x if it's docked to the left
+-- or right, else a y.
 local function Middle(box, host, per)
-	local side = box.dockedOn
+	local side = box.dockedOn or G.nextOn[box]
 	local fl, fb, fw, fh = FaceRect(box)
 	local hl, hb, hw, hh = FaceRect(host)
 	if not (fl and hl) then return nil end
@@ -1125,19 +1112,20 @@ local function Middle(box, host, per)
 	return nil
 end
 
--- Whether a piece docked in a housing of its own meets its host's edge on edge: in a joined group beside a bar.
+-- Whether a flyout's housing touches its host's.
 local function Meets(box, host)
 	return Housings.Style(host) ~= "separate" and IsBar(host)
 end
 
--- A housing's edge cut halfway across the seam where a piece docked to its group's host meets it, flush: `own`, the
--- docked piece's housing (its edge toward the host), else the host's (its edge toward the piece). A piece docked
--- apart (Facing) stands far enough off that neither needs a cut.
+-- Cut and Join take a housing's bounds (left, bottom, right, top) and return them with the edge between a docked piece
+-- and its host moved. `own`: the bounds are the docked piece's housing, else the host's.
+--
+-- Cut is for a piece docked without extra room (no Facing): the edge moves in to the middle between the two.
 local function Cut(box, host, own, per, ol, ob, or_, ot)
 	local mid = Middle(box, host, per)
 	if not mid then return ol, ob, or_, ot end
 	local side = box.dockedOn
-	local low   -- (whether this housing's low edge, left or foot, is the one cut)
+	local low   -- whether to cut the left or bottom edge, not the right or top
 	if side == "RIGHT" or side == "TOP" then low = own else low = not own end
 	if side == "LEFT" or side == "RIGHT" then
 		if low then ol = max(ol, mid) else or_ = min(or_, mid) end
@@ -1147,11 +1135,10 @@ local function Cut(box, host, own, per, ol, ob, or_, ot)
 	return ol, ob, or_, ot
 end
 
--- Where a piece docked in a housing of its own beside its host's meets it (Facing): both housings' edges there from
--- one coordinate, the middle between the two contents on a whole pixel. Joined they share it, so no crack shows at
--- any scale; apart they stand the family's gap round it. `own`: the docked piece's housing, else the host's.
+-- Join is for a piece with extra room (Facing). Both housings take their edge from the same middle, half the gap to each
+-- side, so there's no crack between joined ones at any scale.
 local function Join(box, host, own, per, ol, ob, or_, ot)
-	-- (A host that is away, the experience bar at the level cap: the piece stands in its place, against the one above.)
+	-- A hidden host's place is taken by the piece, so use the next one up.
 	local n = 0
 	while host and not Up(host) and n < G.DEPTH do
 		local up = HostOf(host)
@@ -1177,10 +1164,155 @@ local function Join(box, host, own, per, ol, ob, or_, ot)
 	return ol, ob, or_, ot
 end
 
--- The lines inside a joined group: one between each piece that stands apart in it and its host, in the middle of the
--- band between them, across the housing inside its border. Kept on the housing and laid only as the group is.
--- (What the group's lines are laid with, one group at a time: G.join, filled in place by Lines and read by its two
--- helpers, so a lay makes no functions.)
+-- Returns how wide the line around a housing is on each side (left, top, right, bottom): where its background begins.
+-- LookReach is no use for that, since it includes art that only some looks have.
+function G.Rim(look)
+	local at = look.fillAt
+	if not at then return 0, 0, 0, 0 end
+	return max(0, at[1]), max(0, at[2]), max(0, at[3]), max(0, at[4])
+end
+
+-- Returns how wide the solid part of a housing's border is on the left and right: the look's `thick` or `flush`, else
+-- where its background begins, else its whole border.
+function G.Solid(look)
+	local flush = UI.LookSays("thick", look.look) or UI.LookSays("flush", look.look)
+	if type(flush) == "function" then flush = flush(look) end
+	if type(flush) == "table" then return flush[1], flush[3] end
+	if flush then return flush, flush end
+	local l, _, r = G.Rim(look)
+	if l > 1 and r > 1 then return l, r end
+	l, _, r = UI.LookBorder(look)
+	return l, r
+end
+
+-- Clips a tab's frame where the main housing's background ends, or stops clipping it. h.lap is how far that is inside
+-- the main one's edge. Not in combat.
+function G.Clip(h)
+	local f, clip = h.frame, h.clip
+	local to = UIParent
+	if h.tabOf then
+		if not clip then
+			clip = CreateFrame("Frame", nil, UIParent)
+			clip:EnableMouse(false)
+			clip:SetClipsChildren(true)
+			h.clip = clip
+		end
+		to = clip
+		local at, past = h.at, G.PAST
+		local x1, y1, x2, y2 = at[1] - past, at[2] - past, at[3] + past, at[4] + past
+		if h.tabOn == "BOTTOM" then y2 = at[4] + h.lap else y1 = at[2] - h.lap end
+		clip:ClearAllPoints()
+		clip:SetPoint("BOTTOMLEFT", at.to, "BOTTOMLEFT", x1, y1)
+		clip:SetPoint("TOPRIGHT", at.to, "BOTTOMLEFT", x2, y2)
+	end
+	if f:GetParent() ~= to then
+		-- SetParent resets both.
+		local strata, level = f:GetFrameStrata(), f:GetFrameLevel()
+		f:SetParent(to)
+		f:SetFrameStrata(strata)
+		f:SetFrameLevel(level)
+	end
+	f.shyLook.lap = h.tabOf and h.lap or nil
+	f.shyLook.lapOn = h.tabOf and h.tabOn or nil
+end
+
+-- Opens the main housing's border where a tab joins it, while the tab is visible, else closes it. The border and the
+-- shadow behind the housing get a mask each, per frame they're on and per tab. The background doesn't need one, since it
+-- ends where the tab begins. A mask hides what's under its rect, so a closed one is moved off the screen. Only regions and
+-- masks change, which is allowed in combat.
+--   DEEP   how far into the main housing the border's mask reaches at least: leaves, icicles and rivets go further in than
+--          LookReach
+G.FAR, G.DEEP = -20000, 14
+G.CUTS = { "edge", "behind" }
+-- tab: h.opening. tab.edge and tab.behind are the rects of the two masks, relative to the bottom left of `first`, the main
+-- housing's frame.
+function G.MaskAll(frame, tab, first)
+	local masks = tab.masks[frame]
+	local n = select("#", frame:GetRegions())
+	if not masks or tab.counts[frame] ~= n then
+		masks = masks or {}
+		tab.masks[frame], tab.counts[frame] = masks, n
+		for i = 1, n do
+			local region = select(i, frame:GetRegions())
+			-- GetRegions returns the masks too, and IsObjectType("Texture") is true for them. They have no GetNumMaskTextures.
+			if region.GetNumMaskTextures and not tab.masked[region] and not UI.LookBacks(first.shyLook, region)
+				and (region:GetNumMaskTextures() or 0) < UI.Meet.CUT.MOST then
+				local cut = UI.LookBehind(first.shyLook, region) and "behind" or "edge"
+				local mask = masks[cut]
+				if not mask then
+					mask = frame:CreateMaskTexture()
+					mask:SetTexture(Shy.MEDIA .. "JoinOpen", UI.Meet.CUT.WRAP, UI.Meet.CUT.WRAP)
+					masks[cut] = mask
+				end
+				tab.masked[region] = true
+				region:AddMaskTexture(mask)
+			end
+		end
+	end
+	for _, cut in ipairs(G.CUTS) do
+		local mask, at = masks[cut], tab[cut]
+		if mask then
+			mask:ClearAllPoints()
+			mask:SetPoint("BOTTOMLEFT", first, "BOTTOMLEFT", at[1], at[2])
+			mask:SetPoint("TOPRIGHT", first, "BOTTOMLEFT", at[3], at[4])
+		end
+	end
+	for i = 1, select("#", frame:GetChildren()) do G.MaskAll(select(i, frame:GetChildren()), tab, first) end
+end
+function G.Open(h)
+	local tab = h.opening
+	if not tab then return end
+	local main = h.tabOf
+	local on = main ~= nil and h.frame:IsShown() and (h.alpha or 0) > (UI.Meet and UI.Meet.SEEN or 0)
+	local edge, behind = tab.edge, tab.behind
+	if on then
+		-- The border: from the inside of the tab's left border to the inside of its right one, so the main one's border runs
+		-- on under them and closes the corner, and through all of the main one's border. The shadow: as wide as the tab, up to
+		-- the main one's edge.
+		local r, m, look = h.rect, main.rect, main.frame.shyLook
+		local bl, br = G.Solid(h.frame.shyLook)
+		local _, bt, _, bb = UI.LookReach(look)
+		bt, bb = max(bt, G.DEEP), max(bb, G.DEEP)
+		edge[1], edge[3] = r[1] + bl - m[1], r[3] - br - m[1]
+		behind[1], behind[3] = r[1] - m[1], r[3] - m[1]
+		if h.tabOn == "BOTTOM" then
+			edge[2], edge[4], behind[2], behind[4] = -G.PAST, bb, -G.PAST, 0
+		else
+			local tall = m[4] - m[2]
+			edge[2], edge[4], behind[2], behind[4] = tall - bt, tall + G.PAST, tall, tall + G.PAST
+		end
+	else
+		for _, cut in ipairs(G.CUTS) do
+			local at = tab[cut]
+			at[1], at[2], at[3], at[4] = G.FAR, G.FAR, G.FAR + 1, G.FAR + 1
+		end
+	end
+	G.MaskAll(tab.frame, tab, tab.frame)
+end
+
+-- Sets `seam` on the housing of each section docked beside another: the housing it's docked to, whose border runs between
+-- them (UI.Meet).
+function G.Seams(measured, holds)
+	for _, h in ipairs(measured) do
+		local root, look = h.root, h.frame.shyLook
+		local host = HostOf(root)
+		local main = host and not host.edge and holds[host]
+		local seam = main and main ~= h and Separated(root) and Meets(root, host) and main.frame.shyLook or nil
+		if look.seam ~= seam then
+			look.seam = seam
+			if UI.Meet then UI.Meet.Again() end
+		end
+	end
+end
+
+-- The thin lines in a joined group, one between each piece that's apart and its host. Lines fills G.join and its two
+-- helpers read it, so no closures are made.
+--   per, h, f        pixels per unit, the housing, its frame
+--   n                lines used so far
+--   ol, ob           the housing's left and bottom
+--   il, ib, ir, it   the bounds inside its border
+--   thick, alpha     the line's width and strength
+--   border           draw it in the border's color, not the accent
 G.join = { n = 0 }
 function G.JoinLine(x1, y1, x2, y2)
 	local J = G.join
@@ -1197,7 +1329,7 @@ function G.JoinLine(x1, y1, x2, y2)
 		line:SetTexture("Interface\\Buttons\\WHITE8x8")
 		lines[n] = line
 	end
-	-- (Kept as offsets from the housing's corner: the housing moves under its lines.)
+	-- As offsets from the housing's corner, so the lines move with it.
 	x1, y1, x2, y2 = x1 - J.ol, y1 - J.ob, x2 - J.ol, y2 - J.ob
 	local alpha, border = J.alpha, J.border
 	local at = line.shyAt or {}
@@ -1212,7 +1344,7 @@ function G.JoinLine(x1, y1, x2, y2)
 	if UI.ScaleChrome then UI.ScaleChrome(line, UI.ChromeScale(f, "bodyBorder")) end
 	if not line:IsShown() then line:Show() end
 end
--- (`a`: the line's low edge, a whole pixel; it runs from `lo` to `hi` along the join, inside the border.)
+-- Draws the line for a docked piece. `a` is its left or bottom edge. It runs from `lo` to `hi`, inside the border.
 function G.JoinAcross(box, a, lo, hi)
 	local J = G.join
 	local side = box.dockedOn
@@ -1223,13 +1355,13 @@ function G.JoinAcross(box, a, lo, hi)
 	end
 end
 
-local function Lines(h, members, flyouts, per, ol, ob, or_, ot)
+-- A tab or a section beside this one gets no line, since a border already separates them.
+local function Lines(h, members, per, ol, ob, or_, ot)
 	local f = h.frame
 	local bl, bt, br, bb = UI.LookReach(f.shyLook)
 	local thick = G.LINE.pixels / (per or 1)
 	local meta = UI.LookMeta(f.shyLook)
 	local alpha = meta and tonumber(meta.separator) or G.LINE.alpha
-	-- (A thin border's family draws the seam in the border's own tone, at its full strength.)
 	local border = UI.LookDocks(f.shyLook).seam == "border"
 	if border then alpha = 1 end
 	local J = G.join
@@ -1237,36 +1369,24 @@ local function Lines(h, members, flyouts, per, ol, ob, or_, ot)
 	J.il, J.ib, J.ir, J.it = ol + Px(bl, per), ob + Px(bb, per), or_ - Px(br, per), ot - Px(bt, per)
 	local Across = G.JoinAcross
 	local half = Px(thick / 2, per)
-	for _, box in ipairs(members) do
-		local host = box ~= h.root and Housings.Apart(box) and HostOf(box)
+	-- separator = false: a look with no panels behind its bars.
+	for _, box in ipairs(meta and meta.separator == false and G.none or members) do
+		local host = box ~= h.root and (G.next[box] or Housings.Apart(box) and HostOf(box))
 		if host then
 			local mid = Middle(box, host, per)
 			if mid then Across(box, mid - half, -math.huge, math.huge) end
-		end
-		-- (A flyout met edge on edge: the line just inside this housing's edge there, as far along as the flyout
-		-- reaches. The join wears no border.)
-		for _, fly in ipairs(flyouts[box] or G.none) do
-			local l, b, w, ht = Shy.HUD.Act.Rect(fly)
-			if l and Meets(fly, box) then
-				local side = fly.dockedOn
-				if side == "RIGHT" then Across(fly, or_ - thick, b, b + ht)
-				elseif side == "LEFT" then Across(fly, ol, b, b + ht)
-				elseif side == "TOP" then Across(fly, ot - thick, l, l + w)
-				elseif side == "BOTTOM" then Across(fly, ob, l, l + w) end
-			end
 		end
 	end
 	local lines = h.lines or G.none
 	for i = J.n + 1, #lines do
 		if lines[i]:IsShown() then lines[i]:Hide() end
 	end
-	-- (Nothing of this group held once laid.)
 	J.h, J.f = nil, nil
 end
 
--- Where one group's housing goes round `members` (UIParent units), into h.want; hung from `root` by Stand once every
--- group is measured. `flyouts`: piece -> the housed pieces docked to it in housings of their own. True when it can
--- stand. A piece with nothing drawn (an empty row) adds nothing.
+-- Works out a group housing's bounds, for Stand to apply once every group is measured. h.want gets the housing's bounds
+-- (1 to 4), its content's (5 to 8), the anchor, the anchor's left and bottom (rl, rb) and `per`. Returns false if
+-- something can't be measured. `flyouts`: piece -> the pieces docked to it that have separate housings.
 local function Measure(h, root, members, def, flyouts)
 	local HUD = Shy.HUD
 	local Rect, Face = HUD.Act.Rect, HUD.Face
@@ -1286,8 +1406,6 @@ local function Measure(h, root, members, def, flyouts)
 	local rl, rb = Rect(anchor)
 	if not (l and rl) then return false end
 	Dress(h)
-	-- Its edges its pads off what it holds (Pads: where the art ends, and the margin), on whole pixels. The look grows
-	-- it outward and never moves what it holds.
 	local per = Shy.Per(UIParent)
 	local pl, pt, pr, pb = Housings.Pads(h.frame.shyLook)
 	local ol, ob = Px(l - pl, per), Px(b - pb, per)
@@ -1295,16 +1413,14 @@ local function Measure(h, root, members, def, flyouts)
 	if def.shape then ol, ob, or_, ot = def.shape(root, ol, ob, or_, ot) end
 	local host = HostOf(root)
 	local look = h.frame.shyLook
-	-- (A separate group's housings keep their whole outlines: none joins the one beside it.)
+	-- look.alone: UI.Meet never joins its outline with another.
 	local alone = Housings.Style(root) == "separate" or nil
 	if look.alone ~= alone then
 		look.alone = alone
 		G.changed = true
 		if UI.Meet then UI.Meet.Again() end
 	end
-	-- (One in a housing of its own that stands flush with its host, or a bar docked to a piece that is no bar, ends
-	-- halfway across the seam; and the host's ends there too. A piece in hand stands whole.)
-	-- (One beside its host's housing meets it on one coordinate: Join.)
+	-- The edge toward its host, then the edges toward its flyouts. A piece being dragged keeps its whole housing.
 	if host and not host.edge and not HUD.IsDragging(root) then
 		if Housings.ArtPads(root) then
 			ol, ob, or_, ot = Join(root, host, true, per, ol, ob, or_, ot)
@@ -1321,7 +1437,7 @@ local function Measure(h, root, members, def, flyouts)
 			end
 		end
 	end
-	-- (Docked to the screen's top or foot it reaches that edge, flush, and never past the screen.)
+	-- Docked to the top or bottom of the screen: reach that edge, and stay on the screen.
 	if host and host.edge and not HUD.IsDragging(root) then
 		ol, or_ = max(ol, 0), min(or_, UIParent:GetWidth())
 		if host.edge == "BOTTOM" then ot = UIParent:GetHeight() else ob = 0 end
@@ -1333,27 +1449,30 @@ local function Measure(h, root, members, def, flyouts)
 	return true
 end
 
--- A group's housing hung where Measure put it.
+-- Applies what Measure worked out.
 local function Stand(h, members, def, flyouts)
 	local want = h.want
 	local per, anchor, rl, rb = want.per, want.anchor, want.rl, want.rb
 	local l, b, r, t = want[5], want[6], want[7], want[8]
-	-- (A shape may leave an edge between pixels: on whole ones again.)
+	-- def.shape may have left whole pixels.
 	local ol, ob, or_, ot = Px(want[1], per), Px(want[2], per), Px(want[3], per), Px(want[4], per)
-	-- (A piece in hand keeps its housing's offsets while its size holds: snapped again on each frame of the drag it
-	-- would shift by part of a pixel. It stands on whole pixels again once let go.)
+	-- During a drag, keep the old offsets if the size is the same. Rounding again each frame would make it jitter.
 	local at = h.at
 	if at and at.to == anchor and Shy.HUD.IsDragging(h.root) and abs((at[3] - at[1]) - (or_ - ol)) < 0.01
 		and abs((at[4] - at[2]) - (ot - ob)) < 0.01 then
 		ol, ob, or_, ot = rl + at[1], rb + at[2], rl + at[3], rb + at[4]
 	end
-	if #members > 1 or flyouts[members[1]] or (h.lines and #h.lines > 0) then
-		Lines(h, members, flyouts, per, ol, ob, or_, ot)
+	if #members > 1 or (h.lines and #h.lines > 0) then
+		Lines(h, members, per, ol, ob, or_, ot)
 	end
-	-- (What it holds stands this far in from its edges: a look with a well sinks it there.)
+	-- The content's insets: left, top, right, bottom. Some looks draw a sunken area around the content.
 	local keep = h.keep or {}
 	h.keep = keep
 	local k1, k2, k3, k4 = max(0, l - ol), max(0, ot - t), max(0, or_ - r), max(0, b - ob)
+	if h.tabOf then
+		-- The frame continues behind the main housing (Hang), and a sunken area with it: its rim would cross the opening.
+		if h.tabOn == "BOTTOM" then k2 = 0 else k4 = 0 end
+	end
 	if keep[1] ~= k1 or keep[2] ~= k2 or keep[3] ~= k3 or keep[4] ~= k4 or h.keptOn ~= h.frame.shyLook then
 		keep[1], keep[2], keep[3], keep[4], h.keptOn = k1, k2, k3, k4, h.frame.shyLook
 		UI.LookContent(h.frame.shyLook, keep)
@@ -1377,38 +1496,126 @@ local function Stand(h, members, def, flyouts)
 		G.changed = true
 	end
 	rect[1], rect[2], rect[3], rect[4] = ol, ob, or_, ot
+	if h.tabOf or h.clip then G.Clip(h) end
 	Hang(h)
-	-- Its art's outer edge (the frame and what the look draws past it): what a flyout docks against.
+	-- h.art covers the frame and the art the look draws past it.
 	local out = UI.LookOut(h.frame.shyLook)
 	if not h.art then
 		h.art = CreateFrame("Frame", nil, UIParent)
 		h.art:EnableMouse(false)
 	end
-	if h.artOut ~= out then
-		h.artOut = out
+	local on = h.tabOf and h.tabOn or false
+	if h.artOut ~= out or h.artOn ~= on then
+		h.artOut, h.artOn = out, on
 		G.changed = true
 		h.art:ClearAllPoints()
-		h.art:SetPoint("BOTTOMLEFT", h.frame, "BOTTOMLEFT", -out, -out)
-		h.art:SetPoint("TOPRIGHT", h.frame, "TOPRIGHT", out, out)
+		h.art:SetPoint("BOTTOMLEFT", h.frame, "BOTTOMLEFT", -out, on == "TOP" and G.TUCK or -out)
+		h.art:SetPoint("TOPRIGHT", h.frame, "TOPRIGHT", out, on == "BOTTOM" and -G.TUCK or out)
 	end
 	return true
 end
 
+-- Whether a piece moves with the one being dragged.
+function G.Carried(box)
+	local up, n = box, 0
+	while up and n < G.DEPTH do
+		if Shy.HUD.IsDragging(up) then return true end
+		up, n = HostOf(up), n + 1
+	end
+	return false
+end
+
+-- Fills G.next, G.nextOn and G.tab: for each protected game bar that isn't docked, the nearest of our bars right above or
+-- below it. "Right" means no further than the padding of two housings that touch, which is where the layouts put the pet
+-- bar (ShyDock/Console.lua, petRow). The bar has to be within the other one's width. A hidden one counts if it gets a tab, which can then show in combat (Waits).
+G.near = { bars = {}, hosts = {} }
+function G.near.Each(box)
+	local N = G.near
+	if not IsBar(box) then return end
+	if not box.foreign then
+		if Up(box) then N.hosts[#N.hosts + 1] = box end
+	elseif (Up(box) or Resting(box)) and box.foreign:IsProtected() and not HostOf(box) and not Shy.HUD.IsDragging(box) then
+		N.bars[#N.bars + 1] = box
+	end
+end
+-- Whether a bar's ends are both far enough inside a piece's for a tab.
+function G.Narrower(box, host)
+	local l, _, w = FaceRect(box)
+	local hl, _, hw = FaceRect(host)
+	return l ~= nil and hl ~= nil and l - hl >= G.INSET and hl + hw - (l + w) >= G.INSET
+end
+function G.Near()
+	local N = G.near
+	wipe(N.bars)
+	wipe(N.hosts)
+	wipe(G.next)
+	wipe(G.nextOn)
+	wipe(G.tab)
+	Shy.HUD.Each(N.Each)
+	for _, box in ipairs(N.bars) do
+		local l, b, w, h = FaceRect(box)
+		local best, near, on
+		for _, host in ipairs(l and N.hosts or G.none) do
+			local hl, hb, hw, hh = FaceRect(host)
+			if hl and l >= hl - G.EMPTY and l + w <= hl + hw + G.EMPTY then
+				local under, over = hb - (b + h), b - (hb + hh)
+				local gap, side = max(under, over), under >= over and "BOTTOM" or "TOP"
+				if gap >= -G.EMPTY and (not near or gap < near) then best, near, on = host, gap, side end
+			end
+		end
+		if best and Housings.Style(best) ~= "separate" and Housings.Housed(best) and not G.Carried(best) then
+			local _, pt, _, pb = Housings.Pads(Housings.Worn(best))
+			if near <= 2 * max(pt, pb) + 1 / Shy.Per(UIParent) then
+				local tab = G.Narrower(box, best)
+				if tab or Up(box) then G.next[box], G.nextOn[box], G.tab[box] = best, on, tab or nil end
+			end
+		end
+	end
+end
+
+-- Joins each tab to its main housing. Between Measure and Stand, since it changes the bounds in h.want: a tab begins at
+-- the main one's edge. Sets on a tab: tabOf (the main housing), tabOn (the side of it), lap (G.Clip) and opening (the masks
+-- in the main one's frame, see G.Open).
+--   measured   the housings to place. holds: piece -> its housing
+function G.Tabs(measured, holds)
+	for _, h in ipairs(measured) do
+		local root = h.root
+		local main = G.tab[root] and holds[G.next[root]] or nil
+		if main == h or (main and main.frame.shyLook.alone) then main = nil end
+		h.tabOf, h.tabOn = main, main and G.nextOn[root]
+		if main then
+			local a, b = h.want, main.want
+			local _, bt, _, bb = G.Rim(main.frame.shyLook)
+			if h.tabOn == "BOTTOM" then
+				a[4], h.lap = b[2], Px(bb, a.per)
+			else
+				a[2], h.lap = b[4], Px(bt, a.per)
+			end
+			if not h.opening or h.opening.frame ~= main.frame then
+				h.openings = h.openings or {}
+				h.opening = h.openings[main.frame] or { frame = main.frame, masks = {}, masked = {}, counts = {}, edge = {}, behind = {} }
+				h.openings[main.frame] = h.opening
+			end
+		end
+	end
+end
+
+-- Hides a group housing that isn't needed now.
 local function Gone(h)
 	if h.rect then G.changed = true end
 	if h.at then h.at.to = nil end
-	h.rect, h.hung = nil, nil
+	h.rect, h.hung, h.tabOf = nil, nil, nil
+	G.Open(h)
 	if h.frame:IsShown() then
 		h.frame:Hide()
 		if UI.Meet then UI.Meet.Soon() end
 	end
-	-- (Its list of members back to the spares, and none held: a lay makes no list for a housing that stays away.)
 	local was, S = h.members, G.scratch
 	if was and was ~= G.none and #S.spare < S.SPARE then S.spare[#S.spare + 1] = wipe(was) end
 	h.members = G.none
 end
 
--- The make a group's housing wears (Want's), asked once a group while the groups are laid.
+-- Returns what Want's function gives for a group, or nil. Cached during Lay.
 function G.Def(root, members)
 	local cache = G.cache
 	if not cache then return G.want(root, members or G.none) end
@@ -1420,7 +1627,20 @@ function G.Def(root, members)
 	return def or nil
 end
 
--- Every group laid again: who is docked to whom read now, each group's housing hung from its host.
+-- Places a docked piece again if its distance to its host changed. HUD.Apply reads ArtPads. Returns whether it did.
+function G.Reseat(box)
+	local al, ab, ar, at = Housings.ArtPads(box, box.dockedOn)
+	local seat = box.shyArtSeat
+	if seat and seat[1] == al and seat[2] == ab and seat[3] == ar and seat[4] == at then return false end
+	seat = seat or {}
+	box.shyArtSeat = seat
+	seat[1], seat[2], seat[3], seat[4] = al, ab, ar, at
+	Shy.HUD.Apply(box)
+	G.changed = true
+	return true
+end
+
+-- Finds the groups and lays out every housing. After combat if there's combat now.
 local function Lay()
 	G.due = false
 	if not G.want then return end
@@ -1430,18 +1650,18 @@ local function Lay()
 	end
 	G.late = false
 	G.lays = (G.lays or 0) + 1
-	-- (Told at the end when anything but a quiet ask led here, or when a housing changed.)
+	-- loud: fire the event even if nothing changed (see Soon). G.said is nil before the first time.
 	local loud = G.loud
 	G.loud = false
 	G.changed = G.said == nil
 	local HUD = Shy.HUD
-	-- (Its working lists are kept and wiped each lay: a lay runs on every move. A group's list of members is its
-	-- housing's own after; the one it held before goes back to the spares.)
+	-- This runs on every move, so its tables are reused. A group's member list becomes h.members, and the housing's old
+	-- list goes into S.spare.
 	local S = G.scratch
 	local groups, order, docked = wipe(S.groups), wipe(S.order), wipe(S.docked)
 	S.Each = S.Each or function(box)
 		local up = Up(box)
-		-- (A window out of sight is hung again too: it shows where it hangs.)
+		-- Hidden windows count too, so they're in the right place when they show.
 		if not up and box.dockedBy and Housings.Windowed(box) and not HUD.IsDragging(box) then
 			S.docked[#S.docked + 1] = box
 		end
@@ -1459,9 +1679,10 @@ local function Lay()
 			list[#list + 1] = box
 		end
 	end
+	G.Near()
 	HUD.Each(S.Each)
-	-- (Housed pieces docked apart in a housing of their own, by the piece they are docked to: that group's housing
-	-- ends where theirs does, across the band between them.)
+	-- Before anything is measured, so that a new look's distances and housings show in the same frame.
+	for _, box in ipairs(docked) do G.Reseat(box) end
 	local flyouts = wipe(S.flyouts)
 	for _, root in ipairs(order) do
 		local host = HostOf(root)
@@ -1502,13 +1723,15 @@ local function Lay()
 			end
 		end
 	end
+	G.Tabs(measured, holds)
+	G.Seams(measured, holds)
 	local spare = S.spare
 	for _, h in ipairs(measured) do
 		local members, root = h.laid, h.root
 		Stand(h, members, h.def, flyouts)
 		local was = h.members
 		if not G.changed and not G.Same(was, members) then G.changed = true end
-		-- (A piece that left the group isn't held by its housing any more: one undocked by a layout, or pulled out.)
+		-- Forget the pieces that left the group.
 		if was and was ~= members then
 			for _, box in ipairs(was) do
 				if G.of[box] == h then G.of[box] = nil end
@@ -1525,6 +1748,8 @@ local function Lay()
 		end
 		Fade(h)
 	end
+	-- After every housing has its place and alpha.
+	for _, h in ipairs(measured) do G.Open(h) end
 	for _, root in ipairs(order) do
 		local list = groups[root]
 		if not holds[root] and #spare < S.SPARE then spare[#spare + 1] = wipe(list) end
@@ -1538,20 +1763,10 @@ local function Lay()
 			if h.key == id then h:Key(nil) end
 		end
 	end
-	-- A docked piece that stands apart now, or no longer, is seated again: the band off its host, or a seam (HUD's
-	-- ApplyDocked asks ArtPads).
 	for _, box in ipairs(docked) do
-		local al, ab, ar, at = Housings.ArtPads(box, box.dockedOn)
-		local seat = box.shyArtSeat
-		if not seat or seat[1] ~= al or seat[2] ~= ab or seat[3] ~= ar or seat[4] ~= at then
-			seat = seat or {}
-			box.shyArtSeat = seat
-			seat[1], seat[2], seat[3], seat[4] = al, ab, ar, at
-			HUD.Apply(box)
-			G.changed = true
-			G.Soon(true)   -- (its housing and its host's laid again where it stands now)
-		end
-		-- (A window docked to housed bars hangs from their housing: hung again as that comes or goes.)
+		-- A housing made just now can have changed the distance. The piece moved, so the housings have to follow.
+		if G.Reseat(box) then G.Soon(true) end
+		-- A window docked to bars is anchored to their housing, which may have come or gone.
 		if Housings.Windowed(box) and not HUD.HungRight(box) then
 			HUD.Apply(box)
 			G.changed = true
@@ -1563,7 +1778,6 @@ local function Lay()
 		Shy:Fire("SHY_HOUSINGS")
 	end
 end
--- Whether two lists of a group's pieces hold the same pieces in the same order.
 function G.Same(a, b)
 	if a == b then return true end
 	if not (a and b) or #a ~= #b then return false end
@@ -1582,23 +1796,29 @@ function G.Run()
 	cache.hosts = wipe(S.hosts)
 	G.cache = cache
 	local ok, err = pcall(Lay)
-	G.cache = false   -- (false, never nil: the key stays, so setting it makes no table anew)
+	G.cache = false
 	if not ok then geterrorhandler()(err) end
 end
 G.Run = Shy.Clocked and Shy.Clocked("housings: groups laid", G.Run) or G.Run
 
--- Laid now, and told whatever came of it.
 function G.Lay()
 	G.loud = true
 	G.Run()
 end
 
+-- G.due: a pass is needed. Lay clears it, so the timer does nothing if G.Lay ran in the meantime.
+-- G.timed: the timer is running.
+local function Due()
+	G.timed = false
+	if G.due then G.Run() end
+end
 function G.Soon(quiet)
 	if not G.want then return end
 	if not quiet then G.loud = true end
-	if G.due then return end
 	G.due = true
-	C_Timer.After(0, G.Run)
+	if G.timed then return end
+	G.timed = true
+	C_Timer.After(0, Due)
 end
 
 function G.Want(fn)
@@ -1610,8 +1830,9 @@ function G.Of(box)
 	return box and G.of[box] or nil
 end
 
--- What moves pieces, docks them, sizes them or changes the look lays the groups again, a frame on.
+-- When to lay the groups out again
 do
+	-- Whether a change to `box` can change a housing.
 	local function AffectsGroups(box)
 		if not G.said or type(box) ~= "table" then return true end
 		if G.of[box] ~= nil or G.byRoot[rawget(box, "id")] ~= nil or HostOf(box) ~= nil then return true end
@@ -1625,11 +1846,11 @@ do
 	local function Moved(box)
 		if AffectsGroups(box) then G.Soon() end
 	end
-	-- (A piece in hand, or one that sized itself: told on only if a housing changed. Both come many times a second.)
+	-- For a drag, which comes many times a second.
 	local function Quiet(box)
 		if AffectsGroups(box) then G.Soon(true) end
 	end
-	-- (A bar sized, scaled or laid anew may keep another gap between its buttons: read again.)
+	-- The gaps between the buttons may have changed.
 	local function Fresh()
 		wipe(G.gaps)
 		G.Soon()
@@ -1639,7 +1860,7 @@ do
 		wipe(G.gaps)
 		G.Soon(true)
 	end
-	-- (Which pieces are bars is read again once the bars change. A page turned alone changes no bar's shape.)
+	-- A turned page (`slots`) doesn't change any bar's shape.
 	local function Bars(what)
 		if type(what) == "table" and what.slots and not (what.list or what.shown or what.grid or what.switched) then return end
 		wipe(G.bars)
@@ -1656,13 +1877,12 @@ do
 	for _, event in ipairs({ "SHY_HUD_LAYOUT", "SHY_HUD_SCALED" }) do
 		Shy:On(event, Fresh)
 	end
-	-- (Edit Mode's Revert, or another layout: every piece and its saved kind and housing read again.)
+	-- Edit Mode's Revert, or another layout.
 	hooksecurefunc(Shy.HUD.Act, "ApplyAll", Soon)
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	events:RegisterEvent("UI_SCALE_CHANGED")
 	events:RegisterEvent("DISPLAY_SIZE_CHANGED")
-	-- (The game shows and hides its pet and stance bars itself: Shy.Bars says so, SHY_BARS with `shown`, once.)
 	events:SetScript("OnEvent", function(_, event)
 		if event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then wipe(G.gaps) end
 		if event ~= "PLAYER_REGEN_ENABLED" or G.late then Soon() end

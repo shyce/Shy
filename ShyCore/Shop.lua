@@ -1,41 +1,38 @@
--- Shy.Shop: the shared parts of a window of our own standing in a game window's place (ShySkin's vendor, trainer,
--- mailbox, professions, social and guild windows, ShyAuction's auction house) or laying one out again (the spellbook,
--- the talents). How they stay safe:
---   * Blizzard's window (MerchantFrame, ClassTrainerFrame, MailFrame) stays the UI panel, with all its
---     scripts and events. Ours is a window that is its child, so it opens and closes with it.
---   * Blizzard's children are reparented to a hidden frame the size of the window ("attic").
---     Blizzard keeps showing and anchoring them there; nothing is hidden, shown or re-anchored
---     by us. Shop.BringBack restores each one's parent, level and strata.
---   * The window may be resized (Shop.Size / Shop.Unsize). The panel manager reads the width itself
---     (GetUIPanelWidth); it is never called from here.
---   * No field is written on a Blizzard frame. Blizzard's buy code is handed a row of ours that
---     carries the fields its item buttons do.
+-- Shy.Shop: shared parts for our windows that replace a Blizzard window (vendor, trainer, mailbox, auction house) or lay
+-- one out again (spellbook, talents). How this avoids taint:
+--   * Blizzard's window (MerchantFrame, ClassTrainerFrame, MailFrame) stays the UI panel and keeps its scripts and
+--     events. Our window is its child, so it opens and closes with it.
+--   * Blizzard's children are reparented to a hidden frame of the window's size, the "attic". Blizzard's code can keep
+--     showing and anchoring them there. Shop.BringBack restores each one's parent, level and strata.
+--   * The window may be resized (Shop.Size, Shop.Unsize). The panel manager reads its width; never call it from here.
+--   * No fields are written on Blizzard frames. Blizzard's buy code gets one of our rows, with the fields its item
+--     buttons have.
 --
---   Shop.PutAway(window, ...)       -- Blizzard frames into the attic (nil and repeats are skipped)
---   Shop.AtticOf(window)            -- the attic frame, once made
---   Shop.BringBack(window[, only])  -- only: a set of pieces to bring back, the rest left where they are
---   Shop.Empty(kit, window, ours) / Shop.Refill(window)   -- a game window emptied for ours, and given back
---   Shop.Veil(kit, window, ours) / Shop.Unveil(window)    -- the same for a window whose pieces need their parent (the
---                                   -- auction house's): hidden where they stand, never moved
---   Shop.Theirs(over, piece, yield) / Shop.Ours(over)   -- the game's own frame takes the mouse where a frame of ours
---                                   -- stands, so the game picks a thing up or lets it go, never our code (see there)
+--   Shop.PutAway(window, ...)       -- moves Blizzard frames to the attic. nil and frames already there are skipped
+--   Shop.AtticOf(window)            -- the attic frame, or nil. Skip it when putting every child away
+--   Shop.IsAway(window, piece)      -- true while the piece is in the attic
+--   Shop.BringBack(window[, only])  -- only: { [piece] = true }, brings back just these
+--   Shop.Empty(kit, window, ours) / Shop.Refill(window)   -- empties a Blizzard window for ours, and restores it
+--   Shop.Veil(kit, window, ours) / Shop.Unveil(window)    -- the same without reparenting: hides the children in place
+--   Shop.Theirs(over, piece, yield) / Shop.Ours(over)     -- lets a Blizzard frame take the mouse over our frame. See
+--                                   -- "Mouse handover" below
 --   Shop.Size(window, w, h) / Shop.Unsize(window)
---   Shop.Desk(def)                 -- a window of ours in a game window's place for someone you deal with, in the
---                                   -- quest giver's window's make, with its opening (see there)
+--   Shop.Desk(def)                  -- a window for an NPC, styled like the quest window. See Shop.Desk
 --   Shop.Text(parent, font, color)  -- a one-line font string
 --   Shop.Upper(text)                -- upper case, A to Z only
---   Shop.Money(copper)              -- coin text at the list's font size
---   Shop.Button(parent, look, onClick)   -- look: "go" (gold, the primary action), "accent", or nil
---       button:Say(text)   button:SetOff(off)   button.tip = { title, text }
---   Shop.Chip(parent, label, onClick)    -- a pill of the family's make (a filter); chip:Say(text), chip:SetOn(on)
---   Shop.Search(parent, hint, onText)    -- a search box: the glass, a hint while empty, onText(text) as it changes
---   Shop.Stepper(parent, opts)      -- a count you step or type
---   Shop.Kicker(parent)             -- a section's name in small capitals over a hairline
---   Shop.Lines(holder, opts)        -- a game tooltip's lines laid down a holder
---   Shop.Rule(parent)               -- a hairline
---   Shop.Later(fn)                  -- runs fn once, next frame
---   Shop.Try(module, draw, say)     -- draws the layout; on error restores Blizzard's window for the session and
---                                   -- says so through say(text) (the owner's chat line)
+--   Shop.Money(copper)              -- coin text
+--   Shop.Button(parent, look, onClick)   -- look: "go" (gold, the main action), "accent", or nil
+--       button:Say(text) sets the text and fits the width   button.tip = { title, text }
+--       button:SetOff(off) dims it and ignores clicks; the tooltip still works
+--   Shop.Chip(parent, label, onClick)    -- a small filter button; chip:Say(text), chip:SetOn(on)
+--   Shop.Search(parent, hint, onText)    -- a search box; onText(text) on every change, trimmed
+--   Shop.Stepper(parent, opts)      -- a number you step or type. See Shop.Stepper
+--   Shop.Kicker(parent)             -- a small section heading. See Shop.Kicker
+--   Shop.Lines(holder, opts)        -- draws a tooltip's lines in a frame. See Shop.Lines
+--   Shop.Rule(parent)               -- a 1px line
+--   Shop.Later(fn)                  -- returns a function that runs fn once, next frame, however often it's called
+--   Shop.Try(module, draw, say)     -- runs draw. On an error it restores Blizzard's window until the next load and
+--                                   -- calls say(text) with a message for the player
 
 local UI = Shy.UI
 local Theme = Shy.Theme
@@ -44,7 +41,7 @@ local C = UI.colors
 local Shop = {}
 Shy.Shop = Shop
 
-Shop.ICON = UI.ICON_TRIM   -- trims an icon's dark rim (the same table)
+Shop.ICON = UI.ICON_TRIM   -- texture coordinates that crop an icon's dark rim
 
 local weak = { __mode = "k" }
 
@@ -56,7 +53,7 @@ local function Attic(window)
 	local attic = attics[window]
 	if not attic then
 		attic = { frame = CreateFrame("Frame", nil, window), away = {} }
-		-- The window's size, so a point Blizzard anchors "to its parent" lands where it would have.
+		-- The window's size, so points Blizzard anchors to the parent land in the right place.
 		attic.frame:SetAllPoints(window)
 		attic.frame:Hide()
 		attics[window] = attic
@@ -64,9 +61,8 @@ local function Attic(window)
 	return attic
 end
 
--- The window's own close button stays in its window, shown, out of sight and out of the mouse's and d-pad's way:
--- the game's navigation B presses it securely there, and our × presses it too. In the attic or hidden it would do
--- nothing. Given back as the rest is.
+-- Blizzard's close button stays in its window, shown but invisible, and skipped by the mouse and d-pad. The gamepad's B
+-- and our × both press it securely, which wouldn't work if it were hidden or in the attic.
 local function Fade(holder, close)
 	if holder.close then return end
 	holder.close = { button = close, alpha = close:GetAlpha(), mouse = close:IsMouseEnabled() }
@@ -91,14 +87,14 @@ function Shop.PutAway(window, ...)
 			Fade(attic, close)
 		elseif piece and not attic.away[piece] then
 			local parent = piece:GetParent()
-			-- Level relative to the parent's: the window and its children are raised on click.
+			-- The level is saved relative to the parent's, which changes when a click raises the window.
 			attic.away[piece] = { parent = parent, level = piece:GetFrameLevel() - parent:GetFrameLevel(), strata = piece:GetFrameStrata() }
 			piece:SetParent(attic.frame)
 		end
 	end
 end
 
--- only: a set of pieces, the rest left in the attic (two of ours dressing one window each bring back their own).
+-- `only` is for two modules that change the same window: each brings back only the pieces it removed.
 function Shop.BringBack(window, only)
 	local attic = attics[window]
 	if not attic then return end
@@ -118,46 +114,40 @@ function Shop.BringBack(window, only)
 	Unfade(attic)
 end
 
--- The attic itself (a child of the window): what a caller putting every child away must leave where it is.
 function Shop.AtticOf(window)
 	return attics[window] and attics[window].frame or nil
 end
 
--- True while the piece is in the attic.
 function Shop.IsAway(window, piece)
 	local attic = attics[window]
 	return attic ~= nil and attic.away[piece] ~= nil
 end
 
--- Theirs: the game takes the mouse on a frame of ours
+-- Mouse handover
 --
--- Picking a thing up or letting it go changes the cursor, and the game shows or hides the action bars' empty
--- buttons inside that very call. Made from our code, the call can leave the bars' own state tainted until a
--- reload, and in a fight the game is then kept from its own bars. So in a window of the game's that ours stands
--- in, the game's own frame takes the mouse where a thing is picked up or let go, and its own code makes the call.
--- This is a layer over ours, never the only way: the frame of ours under it keeps handlers that do the same by
--- themselves, so nothing is dead where the game's frame is not over it.
+-- Picking something up or dropping it changes the cursor, and Blizzard shows or hides the action bars' empty buttons in
+-- the same call. Called from addon code, that can taint the action bars until a reload and block them in combat. So a
+-- Blizzard frame takes the mouse where things are picked up or dropped, and Blizzard's code makes the call. Our frame
+-- keeps its handlers for when the Blizzard frame isn't over it.
 --
---   Shop.Theirs(over, piece)          a button of the game's stands on `over`, a frame of ours, unseen: every click,
---                                     drag, drop and hover there is the game's. `over` is lit under the mouse and
---                                     hears the hover (its OnEnter and OnLeave)
---   Shop.Theirs(over, window, yield)  while something is held on the cursor, the game's window ours stands in lies
---                                     under `over` and takes the mouse, and the frames of ours in `yield` (a list,
---                                     read each time) take no clicks: let go there, the thing is the game's to deal with
---   Shop.Ours(over)                   ours again: the piece where it was, as it was
+--   Shop.Theirs(over, piece)          puts a Blizzard button, invisible, over our frame `over`. It gets every click, drag,
+--                                     drop and hover. `over` still highlights and gets OnEnter and OnLeave
+--   Shop.Theirs(over, window, yield)  for a window that `over` is inside. While something is on the cursor, the window is
+--                                     moved under `over` and takes the mouse. Our frames in `yield` (a list, read each
+--                                     time) ignore clicks, so the drop reaches the window
+--   Shop.Ours(over)                   undoes either one
 --
--- A button stays put whatever the game tells it next (its SetPoint, Hide and SetShown are followed), and becomes a
--- child of `over`: not for one whose own scripts ask for their parent. The window lies under ours only while
--- something is held and stands where the game put it otherwise: nothing of its own is followed, and what the game
--- reads of it (its width, for the panels beside it) stays the game's. A protected piece is moved out of a fight only.
-local THEIRS = { lift = 5 }             -- frame levels a button stands over ours
-local stands = setmetatable({}, weak)   -- piece -> { over, under, yield, was, lay } while it is theirs
+-- The button becomes a child of `over`, so don't use this for a button whose scripts call GetParent(). It's put back in
+-- place after Blizzard's SetPoint, Hide or SetShown. A protected piece only moves out of combat.
+local THEIRS = { lift = 5 }             -- frame levels the button is above `over`
+local stands = setmetatable({}, weak)   -- piece -> { over, under, yield, was, lay }. under: it's a window. lay: its
+                                        -- saved points while it's under `over`
 local stood = setmetatable({}, weak)    -- over -> its piece
-local followed = setmetatable({}, weak) -- button -> true: what the game tells it is followed
-local waiting = {}                      -- piece -> what to do once the fight ends ("seat", or the stand to put back)
-local theirs                            -- the frame that hears the cursor and the end of a fight
+local followed = setmetatable({}, weak) -- button -> true once hooked
+local waiting = {}                      -- piece -> what to do after combat: "seat", or the state to restore
+local theirs                            -- the event frame
 
--- Where a frame is anchored, to put it back: {} when the game won't say.
+-- A frame's points, or {} when any are secret.
 local function Anchors(frame)
 	local points = {}
 	local n = frame:GetNumPoints()
@@ -188,7 +178,7 @@ local function Busy(piece)
 	return piece:IsProtected() and InCombatLockdown()
 end
 
--- A button on ours.
+-- Places a Blizzard button over our frame.
 local function Seat(piece)
 	local s = stands[piece]
 	if not s or s.under or s.seating then return end
@@ -198,7 +188,7 @@ local function Seat(piece)
 	end
 	s.seating = true
 	if piece:GetParent() ~= s.over then piece:SetParent(s.over) end
-	-- (In ours' own layer, whatever layer the game gave it: under ours it would never get the mouse.)
+	-- In a lower strata than `over` it would never get the mouse.
 	local strata = s.over:GetFrameStrata()
 	if piece:GetFrameStrata() ~= strata then piece:SetFrameStrata(strata) end
 	piece:SetFrameLevel(s.over:GetFrameLevel() + THEIRS.lift)
@@ -209,13 +199,13 @@ local function Seat(piece)
 	s.seating = false
 end
 
--- The window under ours while something is held (s.lay: where the game had it), and back when it is let go.
+-- Moves a Blizzard window under our frame while something is on the cursor, and back afterwards.
 local function Lay(piece, s)
 	if Busy(piece) then return end
 	local held = GetCursorInfo() ~= nil
 	if held and not s.lay then
 		local lay = Anchors(piece)
-		-- (Placed nowhere the game will say, it couldn't be put back: left alone.)
+		-- Without readable points it couldn't be put back.
 		if #lay > 0 then
 			s.lay = lay
 			piece:ClearAllPoints()
@@ -246,12 +236,11 @@ local function Back(piece, s)
 	if piece:GetFrameStrata() ~= was.strata then piece:SetFrameStrata(was.strata) end
 	piece:SetFrameLevel(math.max(0, was.parent:GetFrameLevel() + was.level))
 	piece:SetAlpha(was.alpha)
-	Anchor(piece, was.points)   -- (with none the game would say, it waits unplaced: the game places its buttons again)
+	Anchor(piece, was.points)   -- may be {}: then it has no points until Blizzard places it again
 end
 
--- What a mouse script on the button tells ours under it: the highlight it locks or lets go (LockHighlight), and
--- the state a button in the family's make (UI.KeyPress) shows as its own, under the mouse and held. "here": under
--- the mouse if it still is (let go off it).
+-- What our frame does when a mouse script runs on the Blizzard button over it. light: the highlight method to call.
+-- tell: also run our frame's script. over, down: passed to SetMouse on a UI.KeyPress button. "here": check IsMouseOver().
 local TOLD = {
 	OnEnter = { light = "LockHighlight", tell = true, over = true, down = false },
 	OnLeave = { light = "UnlockHighlight", tell = true, over = false, down = false },
@@ -280,12 +269,11 @@ local function Follow(piece)
 	if followed[piece] then return end
 	followed[piece] = true
 	for _, method in ipairs({ "SetPoint", "Hide", "SetShown" }) do hooksecurefunc(piece, method, Seat) end
-	-- (The mouse is on the button, never on ours under it: ours is lit by hand and told.)
 	for script in pairs(TOLD) do
 		piece:HookScript(script, function(self) Tell(self, script) end)
 	end
-	-- The game sets a script of its button again (the trainer's swaps its hover as it turns the button on and
-	-- off), and that drops every hook on it: ours go back on.
+	-- SetScript drops all hooks on that script, so hook it again. The trainer does this when it enables or disables its
+	-- button.
 	hooksecurefunc(piece, "SetScript", function(self, script)
 		if TOLD[script] then self:HookScript(script, function(me) Tell(me, script) end) end
 	end)
@@ -369,7 +357,7 @@ function Shop.Text(parent, font, color)
 	return UI.Words(parent, font, color, { wrap = false })
 end
 
--- A to Z only: string.upper follows the machine's locale and breaks UTF-8 letters.
+-- string.upper on the whole text follows the computer's locale and breaks UTF-8 letters.
 function Shop.Upper(text)
 	return (text:gsub("[a-z]", string.upper))
 end
@@ -378,10 +366,8 @@ function Shop.Money(copper)
 	return UI.Money(copper, nil, 10)
 end
 
--- A button
+-- Buttons
 
--- A button of the family's make (UI.KeyPress). "go", the primary action, is in the merchant's gold (its face
--- deep, its edge and words gold); "accent", the one the shop suggests, wears an edge in your color at rest.
 function Shop.Button(parent, look, onClick)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(60, 18)
@@ -400,22 +386,19 @@ function Shop.Button(parent, look, onClick)
 	UI.KeyPress(b, { tone = look == "go" and C.alert or nil, words = b.label, sink = { b.label }, plain = true })
 	if look == "accent" then UI.SetBorder(b, Theme.Accent) end
 
-	-- Sets the text and sizes the button to it.
 	function b:Say(text)
 		self.label:SetText(text)
 		self:SetWidth(math.ceil(self.label:GetStringWidth()) + 14)
 	end
-	-- Dims the button and ignores clicks; the mouse stays enabled for its tooltip.
 	function b:SetOff(off)
 		self.off = off and true or false
 		self.dimmed = self.off
 		self:SetAlpha(self.off and 0.4 or 1)
-		self:SetOn(false)   -- paints it again
+		self:SetOn(false)   -- repaints it
 	end
 	return b
 end
 
--- A chip: a pill holding a word or two, lit while on (a filter); sized to its words.
 function Shop.Chip(parent, label, onClick)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetHeight(18)
@@ -434,8 +417,6 @@ function Shop.Chip(parent, label, onClick)
 	return b
 end
 
--- A search box: the lens at its left, a hint while it is empty, a cross to clear it, and a line of your color
--- along its foot while it has the keys. onText(text) as it changes, trimmed.
 function Shop.Search(parent, hint, onText)
 	local tall = UI.HEAD.window.control
 	local box = CreateFrame("EditBox", nil, parent)
@@ -523,9 +504,8 @@ end
 
 -- Refreshing
 
--- With Blizzard's children in the attic, an error in our layout would leave an unusable window.
--- On error the module is off for the session and Blizzard's window is restored; the saved
--- setting is untouched, so the next load tries again.
+-- With Blizzard's children in the attic, an error in our layout would leave an unusable window. The saved setting isn't
+-- changed, so the next load tries again.
 function Shop.Try(module, draw, say)
 	if module.failed then return end
 	if xpcall(draw, geterrorhandler()) then return end
@@ -535,7 +515,7 @@ function Shop.Try(module, draw, say)
 	if say then say(module.title:lower() .. ": hit an error, so this window is back to default until you reload.") end
 end
 
--- Update events arrive many times a frame (every bag slot of a sale): lay out once, next frame.
+-- For events that can fire many times in a frame, such as bag updates during a sale.
 function Shop.Later(fn)
 	local waiting = false
 	local function Run()
@@ -549,8 +529,8 @@ function Shop.Later(fn)
 	end
 end
 
--- A kicker: a section's name in small capitals over a hairline that runs out to the right, a few quiet words after it.
---   local k = Shop.Kicker(parent)   k:Say(word, aside, color)
+-- A section heading in small capitals over a 1px line that fades out to the right.
+--   local k = Shop.Kicker(parent)   k:Say(word, aside, color)   aside: smaller text after the heading, in `color`
 function Shop.Kicker(parent)
 	local k = CreateFrame("Frame", nil, parent)
 	k:SetHeight(18)
@@ -573,20 +553,21 @@ function Shop.Kicker(parent)
 	return k
 end
 
--- A count you step or type: one plate holding a step at either end of the number and, with opts.max, a word past
--- a hairline at its right end that takes the count to its most. Digits only, read as you type; Enter or a click
--- away settles it within its bounds and onto a whole step, Escape puts back what was there.
+-- A number with - and + buttons. You can also type it. Losing focus clamps it to its range and rounds it down to a whole
+-- step; Escape restores the old number.
 --   local s = Shop.Stepper(parent, { width = 128, height = 22, max = "Max", onChange = function(n) end })
---   s:Set(n, least, most, step)   -- the count, its bounds, and what a press adds (a typed number is cut down to one)
---   s:Get()                       s.box: the edit box; s.less, s.more, s.max: its keys (.off while one can't go on)
+--       max: the label of a button that sets the largest count (nil: no button)
+--       onChange: also runs while typing, when n can still be below `least` or between steps
+--   s:Set(n, least, most, step)   -- step: what a press adds (1). Doesn't call onChange
+--   s:Get()                       s.box: the edit box; s.less, s.more, s.max: the buttons (.off at the end of the range)
 function Shop.Stepper(parent, opts)
 	opts = opts or {}
 	local tall = opts.height or 22
 	local s = UI.KeyPlate(CreateFrame("Button", nil, parent))
 	s.n, s.least, s.most, s.step = 1, 1, 999, 1
-	local STEP = 26                      -- a step's width
-	local WORD = opts.max and 40 or 0    -- the word's
-	local ROOM = 40                      -- the number's, at the least: four digits whole
+	local STEP = 26                      -- width of the - and + buttons
+	local WORD = opts.max and 40 or 0    -- width of the max button
+	local ROOM = 40                      -- the number's smallest width: fits four digits
 	s:SetSize(math.max(opts.width or 96, STEP * 2 + WORD + ROOM), tall)
 	local function Within(n)
 		n = math.max(s.least, math.min(s.most, n))
@@ -605,8 +586,7 @@ function Shop.Stepper(parent, opts)
 		Show()
 		if opts.onChange then opts.onChange(n) end
 	end
-	-- A key on the plate: its sign or word alone, brighter under the mouse, faint while it can't go on. to(): the
-	-- count a press asks for.
+	-- to(): the count a press asks for, before clamping.
 	local function Key(sign, size, wide, side, x, to)
 		local b = CreateFrame("Button", nil, s)
 		b:SetSize(wide, tall)
@@ -688,11 +668,11 @@ function Shop.Stepper(parent, opts)
 	return s
 end
 
--- A game tooltip's lines laid down a holder as the game colors them: one alone wraps to the holder's width (a Use:
--- line runs long), one with words at its right stays a line, cut short of them.
+-- Draws a tooltip's lines in a frame, in their tooltip colors. Lines wrap, except those with text on the right.
 --   local lines = Shop.Lines(holder, { font = 12, pad = 10, gap = 2 })
---   local tall, shown = lines:Lay(data, from, width, room)   -- data: C_TooltipInfo's table; from: the first line laid
---                                         -- (2: past the name); room: the most height; tall: what they took
+--   local tall, shown = lines:Lay(data, from, width, room)   -- data: from C_TooltipInfo. from: the first line to draw
+--                                         -- (2 skips the name). room: the most height. tall: the height used. shown:
+--                                         -- how many lines were drawn
 function Shop.Lines(holder, opts)
 	opts = opts or {}
 	local font, pad, gap = opts.font or 12, opts.pad or 10, opts.gap or 2
@@ -750,9 +730,9 @@ function Shop.Lines(holder, opts)
 	return lines
 end
 
--- A game window emptied for a window of ours to stand in: every child of it but `ours` in the attic, the art drawn
--- on it hidden through the kit (which puts it back), no mouse. Shop.Refill gives it all back.
-local mice = setmetatable({}, weak)    -- window -> { mouse, wheel } as it was
+-- Moves every child but `ours` to the attic, hides the window's art through `kit` and turns its mouse off.
+-- Shop.Refill undoes it, except the art: the caller's kit:Restore does that.
+local mice = setmetatable({}, weak)    -- window -> { mouse, wheel }: whether each was enabled
 
 function Shop.Empty(kit, window, ours)
 	local attic = Shop.AtticOf(window)
@@ -776,12 +756,17 @@ function Shop.Refill(window)
 	window:EnableMouseWheel(was[2])
 end
 
--- A game window veiled for a window of ours, for one whose pieces ask their parent for the window (the auction house's
--- every frame calls GetParent() for it, so none may be moved to the attic): each child but `ours` stays where it is and
--- is hidden, again whenever the game shows it; the art on the window is hidden through the kit; no mouse.
--- Shop.Unveil shows again what it hid and gives the mouse back. Children the game makes later are veiled at the next
--- Shop.Veil (the owner calls it at each opening).
-local veiled = setmetatable({}, weak)   -- window -> { on, kids = { kid -> true } }
+-- Like Shop.Empty, for a window whose children call GetParent() to find it, such as the auction house: they can't be
+-- reparented. Each child but `ours` is hidden in place, and again whenever Blizzard shows it. Call it at each opening,
+-- to catch children made since.
+local veiled = setmetatable({}, weak)   -- window -> { on, kids = { [kid] = true once hooked }, hid = { [kid] = true } }
+
+-- v.hiding marks our Hide call, so the hook below can ignore it and only handle Blizzard's.
+local function Conceal(v, kid)
+	v.hid[kid], v.hiding = true, kid
+	kid:Hide()
+	v.hiding = nil
+end
 
 function Shop.Veil(kit, window, ours)
 	local v = veiled[window]
@@ -798,16 +783,17 @@ function Shop.Veil(kit, window, ours)
 			if not v.kids[kid] then
 				v.kids[kid] = true
 				kid:HookScript("OnShow", function(self)
-					if v.on then
-						v.hid[self] = true
-						self:Hide()
-					end
+					if v.on then Conceal(v, self) end
+				end)
+				-- Blizzard hid it since (another tab of its window), so Unveil must not show it.
+				hooksecurefunc(kid, "Hide", function(self)
+					if v.hiding ~= self then v.hid[self] = nil end
+				end)
+				hooksecurefunc(kid, "SetShown", function(self, shown)
+					if not shown then v.hid[self] = nil end
 				end)
 			end
-			if kid:IsShown() then
-				v.hid[kid] = true
-				kid:Hide()
-			end
+			if kid:IsShown() then Conceal(v, kid) end
 		end
 	end
 	for _, region in ipairs({ window:GetRegions() }) do kit:Hide(region) end
@@ -816,7 +802,7 @@ function Shop.Veil(kit, window, ours)
 	window:EnableMouseWheel(false)
 end
 
--- (What it hid is shown again; the window's art comes back with the owner's kit:Restore.)
+-- The window's art comes back with the caller's kit:Restore.
 function Shop.Unveil(window)
 	local v = veiled[window]
 	if v then
@@ -832,45 +818,42 @@ function Shop.Unveil(window)
 	window:EnableMouseWheel(was[2])
 end
 
--- A desk: a window of our own in a game window's place for someone you deal with (a vendor, a trainer), in the make of
--- the quest giver's window (Shy.Talk.Shell: the band with their face, the foot, the plain ground), so a talk that
--- leads to it turns into it where it stands. It is the game window's child, so it opens and closes with it, and it
--- flows.
+-- A window for an NPC, such as a vendor or trainer, in place of Blizzard's. It shares the quest window's frame
+-- (Shy.Talk.Shell), so a dialog that leads to it can turn into it. It's a child of Blizzard's window and opens and closes
+-- with it.
 --   local desk = Shop.Desk({
---       id = "shyskin.merchant", title = "Vendor",   -- its place in the layout, and its name there
---       frame = function() return MerchantFrame end,  -- the game's window
---       on = function() return M.on end,              -- the module paints
---       try = function(fn) Shop.Try(M, fn) end,       -- how a draw of the module's is run
---       glyph = "coin",                               -- the mark at the face's corner (one of Shy.Hover's)
---       portrait = "Interface\\Icons\\...",         -- the picture in a look's round portrait
---       is = "vendor",                                -- what it is (UI.Window's `is`): a look may show who you deal with there
---       width, height, least = { w, h },              -- its made and least size (the talk window's, unless told)
---       flow = function() end,                        -- dragged to another size
---       close = function() end,                       -- closed by its ×: leave them
+--       id = "shyskin.merchant", title = "Vendor",   -- its saved position's id, and its name in Edit Mode
+--       frame = function() return MerchantFrame end,  -- Blizzard's window
+--       on = function() return M.on end,              -- true while the module replaces the window
+--       try = function(fn) Shop.Try(M, fn) end,       -- runs each step of the opening animation
+--       glyph = "coin",                               -- the badge on the portrait, a Shy.Hover glyph
+--       portrait = "Interface\\Icons\\...",         -- the picture for looks with a round portrait
+--       is = "vendor",                                -- UI.Window's `is`
+--       width, height, least = { w, h },              -- default and smallest size (Shy.Talk.WIN's if nil)
+--       flow = function() end,                        -- the window was resized
+--       close = function() end,                       -- its × was clicked: end the interaction
 --   })
 --   desk.box, desk.shell, desk.driver
---   desk:Meet(unit, visit) -> role, place   -- the header names them, the band says who they are (kept in visit.role
---                                           -- once the game's tooltip knows) or where you are; each draw
+--   desk:Meet(unit, visit) -> role, place   -- fills in the header: the unit's name, and its role or else the zone. Call it
+--                                           -- on each draw. visit: a table for this visit; the role is kept in visit.role
 --
--- The opening. The owner says what moves:
---   desk.Pieces = function(list) return list end          -- what comes a line after a line: each a .line (0 first).
---                                                         -- list: the desk's own, empty, to fill (nothing made a frame)
---   desk.Firsts = function(list) return list end          -- what comes with the first line (one that .dims or is
---                                                         -- .off stands at 0.4 while it can't be pressed); list the same
---   desk.risers = { { frame, parent, x, y }, ... }        -- what rises into place: frame's TOPLEFT on parent's
---   desk.Draw = function() end                            -- lays the window out again (at each size of a glide)
---   desk.First = function() return control end            -- where the gamepad starts as a visit begins: what you
---                                                         -- came for (your guide's flight); else the first thing in
---                                                         -- its body in reading order
---   desk:Begin(unit)   -- a visit begins (the game's window shows). After a talk in a window (Shy.Talk.Yield) this
---                      -- one stands at once where that stood and glides to its own place and size where they
---                      -- differ, only its body and foot arriving; after none it fades in
---   desk:Motion()      -- everything at its moment of the opening, or as it stands once that is over: after each draw
---   desk:Rest()        -- the opening is over or cut short: the visit ended, the module stood down
+-- The opening animation. Set these on the desk:
+--   desk.Pieces = function(list) return list end          -- frames that fade in one line after another. piece.line: 0 is
+--                                                         -- first. `list` is empty and reused each frame: fill it
+--   desk.Firsts = function(list) return list end          -- frames that fade in with line 0. One with .off, or with .dims
+--                                                         -- while disabled, only fades to 0.4
+--   desk.risers = { { frame, parent, x, y }, ... }        -- frames that slide up to (x, y) from the parent's TOPLEFT
+--   desk.Draw = function() end                            -- lays the window out; runs at each size of a glide
+--   desk.First = function() return control end            -- where the gamepad starts (optional; else the first control
+--                                                         -- in the window)
+--   desk:Begin(unit)   -- call when Blizzard's window shows. If a dialog was open (Shy.Talk.Yield), the window starts at
+--                      -- its place and size and glides to the window's. Otherwise it fades in
+--   desk:Motion()      -- applies the animation's current alphas and offsets. Call after each draw
+--   desk:Rest()        -- ends the animation. Call when the visit ends or the module turns off
 local Desk = {}
 Desk.__index = Desk
--- The window's own fade (after no talk), a piece's fade, the gap from a line to the next and the longest any line
--- waits, how far the risers rise, and the glide from where a talk stood.
+-- In seconds, except rise. fade: the window, when no dialog was open. cascade: one piece's fade. stagger: the delay
+-- between lines, and most: the longest delay. rise: how far the risers move. glide: the move from the dialog's place.
 Shop.MOVE = { fade = UI.MOTION.fade, cascade = 0.2, stagger = 0.025, most = 0.3, rise = 8, glide = 0.24 }
 local MOVE = Shop.MOVE
 
@@ -889,34 +872,31 @@ function Shop.Desk(def)
 		is = def.is,
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return def.on() == true end,
-		-- (No way back to the talk before it: the game keeps that to itself, ReopenInteraction being refused to addons.)
-		-- Its ×: the game's own close of the window it stands in, pressed securely, so the game closes its window its
-		-- own way, at a click or the gamepad's B alike. Closed from our code instead, the game's closing (its gamepad
-		-- state among it) would run as ours, and the gamepad's keys could stay with the window gone.
+		-- There is no back button: C_PlayerInteractionManager.ReopenInteraction is blocked for addons.
+		-- The × presses Blizzard's close button securely. Closing from addon code would run Blizzard's close handler
+		-- tainted, gamepad state included, and the gamepad's buttons could stay bound with no window open.
 		head = { size = "window", title = " ",
 			close = { press = frame.CloseButton, name = "ShyDeskClose" .. (tostring(def.id or ""):gsub("%W", "")) } },
 		hang = true,
 		grip = { flow = function() if def.flow then def.flow() end end, min = { least[1], least[2] } },
-		-- Closed by its ×: they are left, as the game's window leaves them.
 		onClose = function()
 			if def.on() and frame:IsShown() then def.close() end
 		end,
 	})
 	UI.WindowIn(box, frame)
 	desk.box = box
-	-- (Where the pad goes as the game's window comes back to the focus, a window over it closed: the desk's first.)
+	-- Where the gamepad goes when a window on top closes and focus returns here.
 	UI.PadFirst(box, function() return desk.First and desk.First() or nil end)
 	desk.driver = CreateFrame("Frame", nil, box)
 	desk.shell = Shy.Talk.Shell(box)
 	desk.shell:Sign(nil, nil, def.glyph)
-	-- The opening's frame: the window, then everything in it, at this moment of it.
 	local function Step()
 		local now = desk.motion
 		local t = now.t
 		if now.fresh then box:SetAlpha(Ease(t / MOVE.fade)) end
 		if now.from then
 			desk:Glide(Ease(t / MOVE.glide))
-			if now.sized and desk.Draw then desk.Draw() end   -- laid again at each size on the way
+			if now.sized and desk.Draw then desk.Draw() end   -- the size changed
 		end
 		if t >= MOVE.most + MOVE.cascade and t >= MOVE.glide then desk:Rest() else desk:Motion() end
 	end
@@ -934,7 +914,7 @@ function Desk:Meet(unit, visit)
 	local name = UnitName(unit)
 	if issecretvalue(name) or name then title:SetText(name) else title:SetText("") end
 	if not visit.role then
-		local who = shell:Who(unit)   -- asked again until the tooltip's data is there
+		local who = shell:Who(unit)   -- "" until the tooltip data has loaded
 		if who ~= "" then visit.role = who end
 	end
 	local role, place = visit.role or "", GetMinimapZoneText() or ""
@@ -942,14 +922,14 @@ function Desk:Meet(unit, visit)
 	return role, place
 end
 
--- (One that can't be pressed stands dim: a button that says so by .off, or by .dims and the game's own word.)
+-- A piece's full alpha: 0.4 when it can't be clicked.
 local function Dim(piece)
 	return (piece.off or piece.dimmed or (piece.dims and not piece:IsEnabled())) and 0.4 or 1
 end
 local NONE = {}
 
--- A desk's list of pieces (its Pieces or Firsts): the owner is handed a list of the desk's own, emptied, to fill and
--- return, so a frame of the opening makes nothing. (One that returns a list of its own works as well.)
+-- Calls desk.Pieces or desk.Firsts with a list that's emptied and reused, so the animation makes no garbage. The callback
+-- may return another list.
 local function Listed(desk, fn, key)
 	if not fn then return NONE end
 	local list = desk[key]
@@ -980,14 +960,14 @@ function Desk:Rest()
 	self.motion = nil
 	self.driver:SetScript("OnUpdate", nil)
 	self.box:SetAlpha(1)
-	if glided then Shy.HUD.Apply(self.box) end   -- its own place and size again (the glide ended on them)
+	if glided then Shy.HUD.Apply(self.box) end   -- back to its saved points and size
 	self:Motion()
 end
 
--- The window on its way from where the talk stood to its own place, k of the way there.
+-- Places the window between the dialog's place (k = 0) and its final place (k = 1).
 function Desk:Glide(k)
 	local m, box = self.motion, self.box
-	-- (A fight begun on the way: a guarded window stays where it got to, and is placed as the fight ends, HUD.Apply.)
+	-- Combat started mid-glide: a protected window stays put, and HUD.Apply places it after combat.
 	if InCombatLockdown() and box:IsProtected() then return end
 	local a, b, s = m.from, m.to, m.scale
 	box:ClearAllPoints()
@@ -1001,8 +981,7 @@ function Desk:Begin(unit)
 	local left, top, wide, tall = Shy.Talk.Yield()
 	local m = { t = 0, fresh = left == nil }
 	self.motion = m
-	-- (A window with a secure × is guarded by the game: in a fight it can't be moved, so it opens where it stands,
-	-- fading in, rather than gliding from the talk before it.)
+	-- The secure × makes the window protected, so it can't move in combat. It fades in instead of gliding.
 	if left and InCombatLockdown() and box:IsProtected() then left, m.fresh = nil, true end
 	if left then
 		local s = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
@@ -1021,11 +1000,11 @@ function Desk:Begin(unit)
 		end
 	end
 	box:SetAlpha(m.fresh and 0 or 1)
-	UI.WindowPortrait(box, unit or false)   -- (who stands before it now)
+	UI.WindowPortrait(box, unit or false)
 	self.shell:Head(unit)
 	self.driver:SetScript("OnUpdate", self.Tick)
-	-- In gamepad mode the navigation has the game's window this one stands in: it starts where the desk says
-	-- (desk.First: what you came for), else on the first thing in its body in reading order, never the head's ×.
+	-- The client's gamepad navigation focuses Blizzard's window. Send it to desk.First, else to the first control in
+	-- our window, never the ×.
 	local x = box.head and box.head.close
 	if type(x) == "table" and x.GetObjectType then UI.PadSkip(x, true) end
 	UI.PadAim(self.def.frame(), function() return (self.First and self.First()) or UI.PadStart(box) end)

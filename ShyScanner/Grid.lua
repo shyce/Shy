@@ -1,5 +1,5 @@
--- Finds watched spawns and rares near you on your current map. A driver looks every STEP_SECONDS while you move
--- on foot, once when you stop, and never in flight. A look makes no tables, because pocket records are reused.
+-- Fills the pocket: the watched creatures and rares with a spawn point near you on your current map. It checks every
+-- STEP_SECONDS while you move on foot, once when you stop, and never in flight. Checking makes no tables.
 
 local _, ns = ...
 local T, D = ns.T, ns.Data
@@ -8,9 +8,9 @@ local Grid = {}
 ns.Grid = Grid
 
 local STEP_SECONDS = 0.45
-local MIN_MOVE_SQ = 0.000004      -- about 2-4 yards on a zone map. A smaller step doesn't look again
+local MIN_MOVE_SQ = 0.000004      -- squared share of the map, about 2-4 yards. A smaller step isn't checked
 local EMPTY = {}
-local pocket = {}                 -- nearby creatures, sorted: { { creature, yards, x, y, map, quest }, ... }
+local pocket = {}                 -- see T:Pocket
 local pool = {}                   -- pocket records, reused
 local lastIds, lastCount = {}, 0  -- creature ids of the last pocket sent out, in order
 local lastMap, lastX, lastY
@@ -27,10 +27,11 @@ local function MapWorldSize(map)
 	return 3500, 2333
 end
 
--- Nearest point of a flat x, y list to (x, y), compared with the best so far.
+-- Finds the point of a flat { x, y, x, y, ... } list nearest to (x, y), if it's nearer than bestSq (squared yards).
+-- wide, tall: the map's size in yards.
 local function ScanFlat(pts, x, y, wide, tall, bestSq, bx, by)
 	if not pts then return bestSq, bx, by end
-	-- Watched entries may hold 0..9999 integers or 0..1 shares.
+	-- Watched creatures can use 0 to 9999 instead of 0 to 1.
 	local scale = (pts[1] and pts[1] > 1.5) and 0.0001 or 1
 	for i = 1, #pts - 1, 2 do
 		local px, py = pts[i] * scale, pts[i + 1] * scale
@@ -43,7 +44,7 @@ local function ScanFlat(pts, x, y, wide, tall, bestSq, bx, by)
 	return bestSq, bx, by
 end
 
--- Nearest spawn or patrol point of `c` on `map` to (x, y) in 0..1 shares. Returns yards, px, py.
+-- Returns the distance in yards to the nearest spawn or patrol point of `c`, and that point. nil if it has none on `map`.
 local function NearestPoint(c, map, x, y, wide, tall)
 	local bestSq, bx, by = math.huge, nil, nil
 	if c.points and (not c.map or c.map == map) then
@@ -77,7 +78,7 @@ local function Put(c, d, px, py, map, quest)
 	pocket[n] = r
 end
 
--- Returns whether the pocket's ids changed since last time, and stores the new ones.
+-- Whether the pocket holds other creatures, or another order, than at the last call.
 local function Changed()
 	local n = #pocket
 	local changed = n ~= lastCount
@@ -146,10 +147,7 @@ local function Evaluate(force)
 	if #pocket > 1 then table.sort(pocket, ByDistance) end
 	if Changed() then
 		if ns.ArmDirty then ns.ArmDirty() end
-		if ns.PocketUpdated then ns.PocketUpdated() end
 		Shy:Fire("SHY_SCANNER_POCKET", pocket)
-	elseif ns.PocketDistanceUpdated then
-		ns.PocketDistanceUpdated()
 	end
 end
 

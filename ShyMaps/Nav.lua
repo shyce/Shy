@@ -1,9 +1,10 @@
--- Getting about: a click into the zone under the mouse, a right click out a step (zoomed in, to the whole
--- of the map shown; from the whole of it, to the map round it), a pin
--- dropped with Ctrl (or the bar's share button: Nav.PinNext), the zone under the mouse lit with its name and
--- levels, and the breadcrumb on the window's strip, after the side switch (World | Dungeons, Sides.lua) that leads
--- its row: the maps from the world down to the one shown, each a split button (its words go there, its caret
--- lists the maps in it; on a map of floors, the last one lists the floors).
+-- Moving between maps: clicks on the map, the name and highlight of the zone under the mouse, and the breadcrumb.
+--
+-- Left-click opens the zone under the mouse. Right-click zooms out to the whole map first, then goes to the map above.
+-- Ctrl-click places a map pin.
+--
+-- In this file, x and y are fractions of the map's art. They can be below 0 or above 1, because the view also shows
+-- the land around the map.
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
@@ -13,49 +14,48 @@ local C = UI.colors
 local Nav = {}
 ns.Nav = Nav
 
-local LOOK = 0.05           -- seconds between looks under the mouse
-local LIT = 0.7             -- the hovered zone's light at its fullest
+local LOOK = 0.05           -- seconds between checks of what's under the mouse
+local LIT = 0.7             -- alpha of the zone highlight
 local LIGHT_SPEED = 14
 local CRUMB_FONT = 11
-local CRUMB_INSET = 7       -- a crumb's words from its left edge
+local CRUMB_INSET = 7       -- space left of the text
 local CRUMB_TALL = 20
-local CRUMB_Y = -5          -- the crumbs' line against the middle of the window's strip (the row's middle)
+local CRUMB_Y = -5          -- puts the crumbs in the middle of the window's row, which isn't the strip's middle
 local CRUMB_CARET = 1
-local SLASH = 10            -- room for the slash between two crumbs
-local SLASH_X = 0.5         -- nudged right: a crumb's words begin CRUMB_INSET in from its edge but end 6 short of it
-local LABEL_Y = -14         -- the hovered place's name, under the map's top edge
-local LABEL_GAP = 6         -- and under what stands at the map's top (Shy.Maps.Top)
+local SLASH = 10            -- width of the slash between two crumbs
+local SLASH_X = 0.5         -- centers the slash. Crumbs have 7 of space on the left but 6 on the right.
+local LABEL_Y = -14         -- the hovered zone's name, from the top of the map
+local LABEL_GAP = 6         -- space under a note at the top of the map (Shy.Maps.Top)
 
-local highlight, hl         -- the lit zone's frame and texture
-local label                 -- the name over the map
+local highlight, hl         -- the zone highlight's frame and texture
+local label                 -- the zone name at the top
 local litAlpha, litWant = 0, 0
 local labelAlpha, labelWant = 0, 0
 local lookIn = 0
--- What is under the mouse may be another thing now: the cursor moved (x, y: where it was), or the map under it, or a
--- key was held or let go (stirred); the view was moving at the last look (busy). None of it, and nothing under the
--- mouse can have changed.
+-- Look only runs when what's under the mouse may have changed. x, y: the cursor last time. stirred: the map moved or
+-- a modifier key changed. busy: the view was moving last time.
 local watch = { stirred = true, busy = false }
-local cursorPin = false
+local cursorPin = false     -- the pin cursor is showing
 
 -- Placing a pin
 
--- (Nav.PinNext: the next click on the map drops the pin, asked for from the bar's share button.)
-local pinNext = false
+local pinNext = false       -- the next click places the pin, without Ctrl
+local nextClick             -- the next click calls this instead (Nav.Next)
 
--- (Nav.Next(fn): the next click on the map is fn(map, x, y)'s instead, a note put down.)
-local nextClick
-
+-- True if a click would place something rather than open a zone.
 local function CanPin()
 	if nextClick then return true end
 	if C_GameRules.IsGameRuleActive(Enum.GameRule.WorldMapTrackingPinDisabled) then return false end
 	return pinNext or IsControlKeyDown()
 end
 
+-- Calls fn(map, x, y) on the next left click. Notes.lua uses it to place a note.
 function Nav.Next(fn)
 	nextClick = fn
 	watch.stirred = true
 end
 
+-- Makes the next click place the map pin. Returns false if this game mode doesn't allow pins.
 function Nav.PinNext(on)
 	pinNext = on ~= false and not C_GameRules.IsGameRuleActive(Enum.GameRule.WorldMapTrackingPinDisabled)
 	watch.stirred = true
@@ -71,7 +71,6 @@ do
 	end)
 end
 
--- Whether the next click on the map drops the pin (Nav.PinNext).
 function Nav.Pinning() return pinNext end
 
 local function DropPin(map, x, y)
@@ -87,15 +86,13 @@ end
 
 -- Going somewhere
 
-local ZOOMED = 1.15         -- times its whole size from which the map shown counts as zoomed in: a right click
-                            -- then goes out to the whole of it, not yet to the map round it
-local HOLD = 1.4            -- seconds the name of a map gone to stays up once there, the mouse kept still
-local STILL = 6             -- screen pixels the mouse may move from where it clicked and still be kept still
+local ZOOMED = 1.15         -- past this zoom (1 is the whole map), right-click zooms out before leaving the map
+local HOLD = 1.4            -- seconds the new map's name stays up after you arrive
+local STILL = 6             -- moving the mouse more than this many pixels ends that early
 local holdUntil = 0
-local heldX, heldY = 0, 0   -- where the mouse clicked to go there
+local heldX, heldY = 0, 0   -- where you clicked
 
--- The name of a map gone to stands while it flies there, and a moment after while the mouse stays put;
--- moved, the hover answers at once.
+-- True while flying to a map and shortly after. Hovering is ignored then, so the new map's name stays up.
 local function Held()
 	if View.Flying() then return true end
 	if GetTime() >= holdUntil then return false end
@@ -105,9 +102,9 @@ local function Held()
 	holdUntil = 0
 	return false
 end
-local hovered               -- the map under the mouse, inside the one shown
+local hovered               -- the map a click would open
 
--- The map round one, as a right click goes out to it: a city's zone, a zone's continent, the world's map.
+-- Returns the map above this one, or nil. A city's is its zone, though the game says it's the continent.
 function Nav.Up(map)
 	local up = ns.Steps and ns.Steps.Up(map)
 	if up then return up end
@@ -116,14 +113,7 @@ function Nav.Up(map)
 	return parent and parent > 0 and parent or nil
 end
 
--- The map a click at x, y of `map` goes to (shares, past its edges too): one inside it as the game has it
--- (a zone on a continent, a continent on the world), a city on its zone's map (a city's map lies on the
--- continent, so the zone's doesn't hand it over), or, on a zone's or city's map, the zone or city its
--- continent has there (the land drawn round it). Also the map whose highlight art lights it, and x, y on
--- that map; nil for none.
---
--- (Over a zone's own art the game also names a zone beside it whose ground the art shows; its highlight
--- isn't the zone's to light, so that one is told from the continent like the land past the art's edge.)
+-- True if map `id` is somewhere below `map`.
 local function Within(id, map)
 	local info, guard = Shy.MapInfo(id), 0
 	while info and guard < 8 do
@@ -135,9 +125,13 @@ local function Within(id, map)
 	return false
 end
 
+-- Returns the map a click at x, y opens, or nil. If it can be highlighted, also returns the map to ask for the
+-- highlight and the position on that map.
 local function Inside(map, x, y)
 	local on = x >= 0 and x <= 1 and y >= 0 and y <= 1
 	if on then
+		-- A zone's art can show part of the next zone, and the game returns that zone here. It isn't inside this map and
+		-- this map has no highlight for it, so leave it for Steps.At below.
 		local info = C_Map.GetMapInfoAtPosition(map, x, y)
 		local id = info and info.mapID
 		if id and id ~= map and C_Map.MapHasArt(id) and Within(id, map) then return id, map, x, y end
@@ -145,6 +139,7 @@ local function Inside(map, x, y)
 	local kind = Shy.MapInfo(map)
 	local world, n0, w0, n1, w1 = View.World(map)
 	if not (world and ns.Steps and kind and kind.mapType == Enum.UIMapType.Zone) then return nil end
+	-- The game doesn't return cities on a zone map, because it keeps them on the continent.
 	if on then
 		local north, west = n0 + y * (n1 - n0), w0 + x * (w1 - w0)
 		for _, city in ipairs(ns.Steps.Cities(map)) do
@@ -157,23 +152,21 @@ local function Inside(map, x, y)
 	end
 	local there, continent, cx, cy, isZone = ns.Steps.At(map, x, y)
 	if not there or there == map or not C_Map.MapHasArt(there) then return nil end
-	-- The continent's highlight is a zone's own; a city takes none.
+	-- The continent only has highlights for zones, not cities.
 	if isZone then return there, continent, cx, cy end
 	return there
 end
 
 local Say, Levels, SayZone
 
--- Goes to the whole of map `target` in one move (View.Fly): within its world straight there, onto a map
--- lying on the one shown over where it lies, and out to the world's map round a continent drawn out from
--- where the continent lies on it. Its name stands over the map on the way and a moment after.
+-- Flies to a map until all of it is in view, and shows its name. Returns true if it's on its way.
 function Nav.Go(target)
 	local map = View.Map()
 	if not (map and target and C_Map.MapHasArt(target)) then return false end
 	if target == map then return View.Fly(map) end
 	local world = View.World(map)
 	local same = world ~= nil and world == View.World(target)
-	-- (The terrain look's world's map, its continents side by side, is stepped onto and off in place.)
+	-- The terrain look's world map shows the same land as the continents, so the switch can happen in place (Rebase).
 	local out = ns.Terrain ~= nil and ns.Terrain.Joined(target) ~= nil
 	local joined = out or (ns.Terrain ~= nil and ns.Terrain.Joined(map) ~= nil)
 	local function Landed()
@@ -182,16 +175,12 @@ function Nav.Go(target)
 		if (same or joined) and View.Rebase(target) then return end
 		if not same then View.Show(target, "into") end
 	end
-	-- Out to the world's map: it takes over where the map left lies on it, and is flown out to the whole.
 	if out then View.Rebase(target) end
 	local gone = View.Fly(target, Landed)
 	if not gone and View.Show(target, "out") then
-		-- Out to the world's map, which lies in no world: shown where the map left lies on it, then flown
-		-- out to the whole of it.
+		-- The drawn world map has no world position to fly to. Show it zoomed in where the old map is, then zoom out.
 		gone = View.Fly(target, Landed)
 	end
-	-- (While it flies the hover waits on View.Flying(), and a moment more once it lands while the mouse
-	-- stays where it clicked; a flight ended on the way, by a press or the wheel, hands the hover straight back.)
 	if gone then
 		local info = Shy.MapInfo(target)
 		heldX, heldY = GetCursorPosition()
@@ -201,8 +190,10 @@ function Nav.Go(target)
 	return gone
 end
 
--- Clicks on bare map (the view hands them over)
+-- Clicks
 
+-- The view calls this for clicks that don't hit a pin. x and y are nil past the edge of the art. Returns true if the
+-- click did something.
 function Nav.Click(button, x, y)
 	local map = View.Map()
 	if not map then return false end
@@ -219,14 +210,11 @@ function Nav.Click(button, x, y)
 			DropPin(map, x, y)
 			return true
 		end
-		-- Past the art's edge too: the land drawn round the map shown.
 		if not x then x, y = View.Cursor(true) end
 		if not x then return false end
 		local inside = Inside(map, x, y)
 		if inside then return Nav.Go(inside) end
 	elseif button == "RightButton" then
-		-- Out a step at a time: zoomed in on the map shown, to the whole of it first (the zone you stand in,
-		-- zoomed in on you); from the whole of it, to the map round it.
 		if View.Scale() > View.Fit() * ZOOMED then return Nav.Go(map) end
 		local up = Nav.Up(map)
 		if up then return Nav.Go(up) end
@@ -234,14 +222,14 @@ function Nav.Click(button, x, y)
 	return false
 end
 
--- Whether a right click would go out a step: zoomed in on the map shown, or a map round it.
+-- True if a right-click would do something.
 function Nav.CanOut()
 	local map = View.Map()
 	if not map then return false end
 	return View.Scale() > View.Fit() * ZOOMED or Nav.Up(map) ~= nil
 end
 
--- The map under the mouse, inside the one shown (a zone on a continent); nil off one.
+-- Returns the map a click would open, or nil.
 function Nav.Hovered() return hovered end
 
 -- The place under the mouse
@@ -277,6 +265,7 @@ local function Build()
 	label:EnableMouse(false)
 end
 
+-- Shows a name at the top of the map, or hides it if name is nil.
 function Say(name, levels, color, fish, fishColor)
 	if not label then return end
 	if not name then
@@ -306,7 +295,7 @@ function Say(name, levels, color, fish, fishColor)
 	label.shade:SetSize(wide + 120, 50 + 20 * under)
 end
 
--- The name stands under the map's top edge, or under a note or status shown there.
+-- Moves the name below any note at the top of the map.
 local function Seat()
 	local port, y = View.Port(), LABEL_Y
 	local foot, top = Shy.Maps.TopFoot(), port:GetTop()
@@ -319,15 +308,15 @@ local function Seat()
 	label:SetPoint("TOP", port, "TOP", 0, y)
 end
 
--- A zone's name over the map, with its levels and its waters for you.
+-- Shows a zone's name with its levels and fishing skill.
 function SayZone(map, name)
 	if not (map and name) then return Say(name) end
 	local levels, color = Levels(map)
 	Say(name, levels, color, ns.Fishing(map))
 end
 
--- Lights the zone at x, y of map `on` as the game does (its highlight art, carried to the canvas's size);
--- a zone round the map shown is lit from its continent, carried onto the map shown.
+-- Shows Blizzard's highlight for the zone `inside`, which is at x, y on map `on`. For a neighboring zone, `on` is the
+-- continent, and the highlight is converted to the map shown.
 local litFor = { map = nil, on = nil, zone = nil }
 local function Light(on, x, y, inside)
 	local map = View.Map()
@@ -374,12 +363,12 @@ local function Light(on, x, y, inside)
 	litWant = LIT
 end
 
--- A zone seen from afar (on a continent's map, or the world's) has a card by the mouse: its name, its levels
--- and what you have to do there, as ShyQuest tells it (its ZoneSummary: the route's stops in that zone and
--- the quests waiting there). A zone with nothing to do has none: the name over the map says it as ever.
--- card.zone: the zone last asked about (asked once, not at every look); card.up: its card is up.
+-- On a continent or world map, a zone where you have something to do gets a tooltip with ShyQuest's summary.
+-- card.zone is the last zone checked, so the summary is only built once. card.up is true while the tooltip shows.
+-- The tables are reused.
 local card = { up = false, rows = {}, fishRow = {}, section = {}, content = {}, opts = { side = "CURSOR", keep = false } }
 card.content.sections = { card.section }
+-- Shows the zone's tooltip. Returns false if it doesn't have one. nil hides it.
 local function Card(zone)
 	if zone == card.zone then return card.up end
 	card.zone = zone
@@ -388,7 +377,7 @@ local function Card(zone)
 	local rows = quest and quest.ZoneSummary and quest:ZoneSummary(zone)
 	local info = rows and #rows > 0 and Shy.MapInfo(zone)
 	if not info then
-		-- (At once: a card left up would stand over the map being flown to.)
+		-- `true` hides it without a fade, so it isn't left over the map you're flying to.
 		if card.up then Shy.Hover.Hide(port, true) end
 		card.up = false
 		return false
@@ -409,28 +398,27 @@ local function Card(zone)
 	return true
 end
 
--- A continent's map, or the world's: where a zone is one of many.
+-- True for a continent or world map.
 local function Far(map)
 	local info = Shy.MapInfo(map)
 	return info ~= nil and info.mapType <= Enum.UIMapType.Continent
 end
 
-local areaVec
-local lastLook = { map = nil, inside = nil, level = nil }
+local areaVec   -- one vector, reused
+local lastLook = { map = nil, inside = nil, level = nil }   -- what the name was last set for
+-- Finds what's under the mouse and updates the highlight, the name, the tooltip and the cursor.
 local function Look()
 	local map = View.Map()
 	local port = View.Port()
-	local bare = port:IsMouseMotionFocus()
+	local bare = port:IsMouseMotionFocus()   -- on the map itself, not on a pin
 	local x, y
 	if bare and not View.Busy() then x, y = View.Cursor(true) end
 	local onArt = x and x >= 0 and x <= 1 and y >= 0 and y <= 1
-	-- The game's pin cursor while a click would drop a pin.
 	local pinning = bare and CanPin() or false
 	if pinning ~= cursorPin then
 		cursorPin = pinning
 		if pinning then SetCursor("MAP_PIN_CURSOR") else ResetCursor() end
 	end
-	-- On the way somewhere, and a moment after: its name stays, the zone clicked stays lit.
 	if Held() then
 		lastLook.inside = nil
 		Card(nil)
@@ -450,8 +438,7 @@ local function Look()
 	if inside then
 		hovered = inside
 		if on then Light(on, lx, ly, inside) else litWant = 0 end
-		-- From afar its card says its name; a zone named on the map lights its own name; the name over the
-		-- map is for the rest.
+		-- Skip the name at the top if the tooltip or a label on the map (Labels.lua) already shows it.
 		if Card(Far(map) and inside or nil) or (ns.Labels and ns.Labels.Has(inside)) then
 			lastLook.inside = nil
 			Say(nil)
@@ -471,11 +458,12 @@ local function Look()
 	Card(nil)
 	litWant = 0
 	if not onArt then
-		-- Past the zone's edge on the terrain look: the zone the ground there is in.
+		-- Past the edge of the art. The terrain look can still name the zone there.
 		local zone = ns.Terrain and ns.Terrain.Covers(map) and ns.Terrain.ZoneAt(map, x, y)
 		SayZone(zone and zone.mapID, zone and zone.name)
 		return
 	end
+	-- No zone to open here, so show the name of the explored area.
 	local v = areaVec
 	if not v then
 		v = CreateVector2D(x, y)
@@ -496,14 +484,18 @@ local function Ease(now, goal, dt)
 end
 
 -- The breadcrumb
+--
+-- The maps from the world down to the one shown. Each crumb is a split button: the text opens that map, and the arrow
+-- lists the maps inside it. The last crumb's arrow lists floors, or nearby zones on the terrain look. Crumbs that
+-- don't fit go behind a "..." button.
 
-local row, more           -- the breadcrumb, and its overflow button
-local sides               -- the side switch at the row's left (Sides.lua)
-local SIDES_GAP = 6       -- from it to the first crumb
-local crumbs = {}         -- pooled split buttons
+local row, more           -- the breadcrumb and its "..." button
+local sides               -- the World / Dungeons switch before the first crumb (Sides.lua)
+local SIDES_GAP = 6
+local crumbs = {}
 local slashes = {}
 
--- (The same all session: read once a map. The crumbs ask at every map shown.)
+-- Maps inside each map, and floors (false if none), by map ID.
 local kidsOf, floorsOf = {}, {}
 if Shy.Memory then
 	Shy.Memory.Cache("maps: the crumbs' maps inside", function()
@@ -519,7 +511,7 @@ local function Kids(map)
 	for _, child in ipairs(C_Map.GetMapChildrenInfo(map) or {}) do
 		if C_Map.IsMapValidForNavBarDropdown(child.mapID) then list[#list + 1] = child end
 	end
-	-- A zone's cities, whose maps the game keeps on the continent.
+	-- The game lists cities under the continent, so add a zone's cities here.
 	local info = Shy.MapInfo(map)
 	if ns.Steps and info and info.mapType == Enum.UIMapType.Zone then
 		for _, city in ipairs(ns.Steps.Cities(map)) do
@@ -541,8 +533,8 @@ local function Floors(map)
 	return floors or nil
 end
 
--- A crumb measured again (its face loaded after it was first laid, or another chosen) grows or shrinks: the row is
--- laid again on the next frame, once however many did, so none stands over the next.
+-- A crumb changes width when its font loads late or the theme's font changes. LaySoon places the row again on the next
+-- frame, once for all of them.
 local Lay
 local laying = false
 local function LaySoon()
@@ -559,11 +551,11 @@ local function Crumb(i)
 	if b then return b end
 	b = UI.SplitButton(row, { font = UI.NameFont(CRUMB_FONT), height = CRUMB_TALL, inset = CRUMB_INSET, caretY = CRUMB_CARET,
 		write = function(root) if b.write then b.write(root) end end })
-	-- Its words: the map shown bright, those above it dim, the hover color while a click on them would go there.
+	-- The hover color only shows where a click does something: the text (if it has an action) or the arrow (s.tail).
 	local look = b.OnLook
 	function b:OnLook(s)
 		look(self, s)
-		local color = self.rest or C.dim
+		local color = self.rest or C.dim   -- set in Fill
 		if s.on then
 			color = C.text
 		elseif s.over and not (s.tail and self.act) then
@@ -588,8 +580,7 @@ local function Slash(i)
 	return text
 end
 
--- The crumbs a map's chain takes (the world, its continent, a zone, a place in it) made ahead of the first opening,
--- one a turn: the frame the map opens in only writes them.
+-- Create enough crumbs for world, continent, zone and city before the map first opens, one per call.
 local AHEAD = 4
 if ns.Ahead then
 	ns.Ahead(function()
@@ -600,19 +591,19 @@ if ns.Ahead then
 	end)
 end
 
--- The terrain look: the middle of the view off the zone's own ground.
+-- True on the terrain look when the middle of the view is past the map's edges. The last crumb then says "Near ...".
 local function Astray()
 	local cx, cy = View.Center()
 	return ns.Terrain and ns.Terrain.Covers(View.Map()) and (cx < 0 or cx > 1 or cy < 0 or cy > 1) or false
 end
 
+-- Sets a crumb's text, menu and action. `here` is true for the last one, the map shown.
 local function Fill(b, info, here, map)
 	local kids = Kids(info.mapID)
 	local floors = here and Floors(map)
 	local terrain = here and ns.Terrain and ns.Terrain.Covers(map)
 	b.rest = here and C.text or C.dim
 	if terrain then
-		-- The world goes on: the zones in view, to snap to one.
 		b.write = function(root)
 			root:CreateTitle("Snap to")
 			for _, zone in ipairs(ns.Terrain.Nearby()) do
@@ -639,8 +630,7 @@ local function Fill(b, info, here, map)
 	end
 	b:SetAction(not here and function() Nav.Go(info.mapID) end or nil)
 	b:SetChoices(terrain or (floors and #floors > 1) or #kids > 0)
-	-- The world's crumb wears the globe before its words.
-	-- (Where the side switch leads the row, its globe stands just before these words already.)
+	-- The world gets a globe icon, unless the World / Dungeons switch before it already shows one.
 	b:SetIcon(not (sides and sides:IsShown()) and info.mapType <= Enum.UIMapType.World and Shy.MEDIA .. "GlyphGlobe" or nil)
 	local name = info.name
 	if terrain and Astray() then name = "Near " .. name end
@@ -653,9 +643,14 @@ local function Fill(b, info, here, map)
 	b:OnLook(b.shyPress)
 end
 
--- What the row was last laid for: laid for the same again, it stands as it is.
+-- What Lay last did, so it can skip an unchanged row. The tables are reused:
+--   chain    map info from the world down to the map shown
+--   folded   true for each crumb that's behind "..."
+--   shown    the frames in the row, in order
+--   hidden   map info of the folded crumbs, for the "..." menu
 local laidFor = { chain = {}, folded = {}, shown = {}, hidden = {} }
 
+-- Folds crumbs lo to hi, and `also`, out of n. Returns whether the rest fit in `room`, and how many frames are left.
 local function TryFold(n, room, lo, hi, also)
 	local folded, shown = laidFor.folded, laidFor.shown
 	for i = 1, n do folded[i] = false end
@@ -681,7 +676,7 @@ local function TryFold(n, room, lo, hi, also)
 	return total <= room, count
 end
 
--- anew: laid even so (a crumb's size, the theme or a setting changed).
+-- Fills and places the row. `anew` forces it even if nothing seems to have changed.
 function Lay(anew)
 	if not row then return end
 	local map = View.Map()
@@ -691,6 +686,7 @@ function Lay(anew)
 	local terrain = map ~= nil and ns.Terrain ~= nil and ns.Terrain.Covers(map) == true
 	local was = laidFor
 	if anew ~= true and was.map == map and was.room == room and was.lead == lead and was.far == far and was.terrain == terrain then return end
+	-- If only "Near" changed, just set the last crumb's text. This happens while panning.
 	local onlyFar = anew ~= true and was.map == map and was.room == room and was.lead == lead and was.terrain == terrain and terrain and was.count and was.count > 0
 		and not (Floors(map) and #Floors(map) > 1)
 	was.map, was.room, was.lead, was.far, was.terrain = map, room, lead, far, terrain
@@ -721,7 +717,7 @@ function Lay(anew)
 		if info.mapType <= Enum.UIMapType.World then break end
 		id = Nav.Up(id)
 	end
-	-- Reverse in place so world is first and current map is last.
+	-- Reverse it, so the world comes first.
 	for i = 1, math.floor(n / 2) do
 		chain[i], chain[n - i + 1] = chain[n - i + 1], chain[i]
 	end
@@ -731,7 +727,7 @@ function Lay(anew)
 		local b = Crumb(i)
 		Fill(b, chain[i], i == n, map)
 	end
-	-- Overflow order: none folded; then fold n-1..3 one by one; then world + 3..n-1; then 2..n-1; then 1..n-1.
+	-- Fold as little as possible, starting next to the last crumb. The continent (2) stays longer than the world (1).
 	local fits, shownCount = TryFold(n, room)
 	if not fits then
 		for from = n - 1, 3, -1 do
@@ -772,13 +768,13 @@ function Lay(anew)
 	end
 end
 
--- A button added to the bar (Controls.lua): the breadcrumb stops short of it.
+-- Controls.lua calls this when the bar gets wider or narrower.
 function ns.BarRoomChanged()
 	if not row then return end
 	row:SetPoint("BOTTOMRIGHT", View.Strip(), "BOTTOMRIGHT", -ns.BarRoom(), 0)
 end
 
--- The view moved into the window or out of it: the crumbs go with it, to the strip of the window holding it.
+-- The view moved to or from the map window. The breadcrumb goes with it.
 View.OnHost(function()
 	if not row then return end
 	local window = View.Window()
@@ -794,7 +790,6 @@ end)
 local function BuildRow()
 	local strip = View.Strip()
 	row = CreateFrame("Frame", nil, View.Window())
-	-- On the window's strip, short of the look switch and the buttons before it at its right end (Controls.lua).
 	row:SetPoint("TOPLEFT", strip, "TOPLEFT", 0, 0)
 	row:SetPoint("BOTTOMRIGHT", strip, "BOTTOMRIGHT", -ns.BarRoom(), 0)
 	row:SetFrameLevel(View.Level("PIN_FRAME_LEVEL_TOPMOST") + 200)
@@ -808,7 +803,6 @@ local function BuildRow()
 		end })
 	more:SetLabel("...", C.dim)
 	more:HookScript("OnSizeChanged", LaySoon)
-	-- The side switch (World | Dungeons) leads the row, where the journal's own stands on its bar (Sides.lua).
 	if ns.Sides and ns.Sides.Switch then
 		sides = ns.Sides.Switch(row, "world")
 		sides:SetPoint("LEFT", row, "LEFT", 0, CRUMB_Y)
@@ -829,16 +823,17 @@ local function Use(on)
 	end
 end
 
-local astray = false
+local astray = false   -- Astray() at the last pan step
 
--- (A setting or the theme changed: the crumbs are laid anew the next time.)
--- (A note or status coming or going at the map's top: the name steps under it.)
+-- A note at the top of the map appeared or went away. Tick moves the zone name.
 Shy:On("SHY_MAP_TOP", function() View.Wake() end)
 
+-- A setting or the theme changed.
 local function Stale()
 	laidFor.map = false
 	litFor.zone, lastLook.inside = nil, nil
 	if label then label.shownName = nil end
+	if View.IsOpen() then Lay(true) end
 end
 ns.OnApply(Stale)
 Shy:On("SHY_THEME", Stale)
@@ -853,7 +848,6 @@ ns.Layer({
 		litFor.zone, lastLook.inside = nil, nil
 		litWant = 0
 		Card(nil)
-		-- (A map gone to keeps its name up as it arrives.)
 		if not Held() then labelWant = 0 end
 		watch.stirred = true
 	end,
@@ -886,7 +880,7 @@ ns.Layer({
 		lookIn = lookIn - dt
 		if lookIn <= 0 then
 			lookIn = LOOK
-			-- (While a map gone to holds its name, the look says when that ends.)
+			-- Keep looking while holdUntil is set, because Look is what ends it (Held).
 			local busy = View.Busy()
 			local mx, my = Shy.Hover.Cursor()
 			if mx ~= watch.x or my ~= watch.y then watch.x, watch.y, watch.stirred = mx, my, true end
@@ -903,10 +897,10 @@ ns.Layer({
 			labelAlpha = Ease(labelAlpha, labelWant, dt)
 			label:SetAlpha(labelAlpha)
 		end
-		-- (Up under a note or status, it follows that one as it moves.)
+		-- The note above can move, so place the name every frame while it shows.
 		local up = labelWant > 0 or labelAlpha > 0
 		if up then Seat() end
-		-- (A map gone to holds its name until the mouse moves or its time is up.)
+		-- True keeps this running every frame.
 		return watch.stirred or litAlpha ~= litWant or labelAlpha ~= labelWant or holdUntil > GetTime()
 			or (up and Shy.Maps.TopFoot() ~= nil)
 	end,

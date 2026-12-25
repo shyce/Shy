@@ -8,7 +8,7 @@
 -- The frames are secure, so every change waits for the end of combat (ns.AfterCombat).
 --   A click is set as frame attributes ("shift-type1" = "spell", "shift-spell1").
 --   The frame swallows Mouse 3 to 5. Unbound ones press what their key does on your bars instead (C.Through).
---   A key can't be a frame attribute. Each key gets its own secure button (KEYS.helpers). Restricted code (ENTER,
+--   A key can't be a frame attribute. There is one secure button per key (KEYS.helpers). Restricted code (ENTER,
 --   LEAVE, LET_GO) hands it the frame's unit and binds the key only while the mouse is on the frame.
 -- With "Cast on press" a bound click casts on the down. A button that can open the menu stays on the up, because a
 -- menu opened on the down would take the up as a pick.
@@ -38,7 +38,7 @@ end
 
 -- The click casting icon is three layers: a grey base in the theme's icon color, a gold spark and a white pointer.
 -- A texture holds one file, so the spark and pointer are extra textures that copy its show, alpha and crop.
--- They hide while it shows any other picture. Other pictures keep their own colors.
+-- They hide while it shows any other picture. Other pictures aren't tinted.
 local OWN = { 1, 1, 1 }
 local OVER = { C.ICON .. "Spark", C.ICON .. "Pointer" }
 local over = setmetatable({}, { __mode = "k" })   -- texture -> { on, shown, overlay textures }
@@ -243,7 +243,7 @@ end
 local worn = setmetatable({}, { __mode = "k" })   -- a frame's button -> the attributes it was given
 
 local function Dress(button, binds, clicks, through)
-	-- Clearing them lets the frame's own "*type1" and "*type2" answer again.
+	-- Without these the frame's "*type1" and "*type2" attributes apply again.
 	for _, name in ipairs(worn[button] or {}) do button:SetAttribute(name, nil) end
 	local set = {}
 	for input, text in pairs(through) do
@@ -286,10 +286,10 @@ local LEAVE = [[
 	self:ClearBindings()
 	if lit == self then lit = nil end
 ]]
--- A frame that hides with the mouse on it lets its keys go too. In a fight only the game hides a frame, so a guard of
--- its own (KEYS.Guard) does it in restricted code. The guard is there only in a fight: out of one our own code may hide
--- a frame, and the game refuses restricted code run from ours. Our hook lets the keys go then. The guard also hides as
--- the fight ends, with its frame still up: that keeps the keys.
+-- Releases the keys when a frame hides while the mouse is on it. In combat only the game hides these frames, so this
+-- runs as restricted code on a child frame of the button (KEYS.Guard). Out of combat our code can hide a frame, and
+-- the game doesn't allow our code to trigger restricted code. A normal hook releases the keys then, and the guard is
+-- hidden. Hiding the guard after combat also runs this, but the button is still visible, so the keys are kept.
 local LET_GO = [[
 	local button = self:GetParent()
 	if button:IsVisible() then return end
@@ -349,7 +349,7 @@ local function Keys(binds)
 			SecureHandlerWrapScript(button, "OnEnter", header, ENTER)
 			SecureHandlerWrapScript(button, "OnLeave", header, LEAVE)
 		end
-		-- (Made once a key is bound: with none, nothing is bound to let go.)
+		-- The guard is only needed once a key is bound.
 		if #list > 0 and not KEYS.guarded[button] then
 			KEYS.guarded[button] = true
 			KEYS.Guard(button, header)
@@ -512,7 +512,7 @@ local function Row(panel, i)
 	row.icon:SetSize(P.icon, P.icon)
 	row.icon:SetPoint("LEFT")
 	row.icon:SetTexCoord(unpack(UI.ICON_TRIM))
-	-- One hover highlight from the icon's edge to the row's end. The slot's own hover is off. A ring round the icon
+	-- One hover highlight from the icon's edge to the row's end. The slot's hover is off. A ring round the icon
 	-- plus a band read as two things.
 	row.slot = Shy.Slot.New(row, { to = row.icon, icon = row.icon, size = P.icon, hover = false })
 	row.hot = row:CreateTexture(nil, "HIGHLIGHT")
@@ -533,7 +533,7 @@ local function Row(panel, i)
 	UI.Mipped(row.cross, Shy.MEDIA .. "GlyphClose")
 	UI.Tint(row.cross, UI.colors.dim)
 	row.cross:Hide()
-	-- The new-binding flash sits on its own frame so its alpha can animate.
+	-- The new-binding flash is on a separate frame so its alpha can animate.
 	local light = CreateFrame("Frame", nil, row)
 	light:SetAllPoints()
 	light:SetFrameLevel(row:GetFrameLevel())
@@ -752,7 +752,7 @@ local function Create()
 	WIN.top = top
 	win.panel = C.Panel(body)
 	win.panel.how = "Nothing bound yet."
-	-- Opens the book through the game's own spellbook button. Clicking it from our code would open it tainted.
+	-- Opens the book through the game's spellbook button. Clicking it from our code would open it tainted.
 	win.book = UI.Button(body, "Open your spellbook", WIN.width - 2 * WIN.pad, function() C.Open() end)
 	win.book:SetPrimary(true)
 	if Shy.GameClick then
@@ -777,7 +777,7 @@ local function Lay(book)
 	win.panel:Fit(WIN.width - 2 * WIN.pad, room)
 end
 
--- The list in its own window, for when there's no page. `say` replaces the default hint. `book` shows the open
+-- The list in a separate window, for when there's no page. `say` replaces the default hint. `book` shows the open
 -- book button under the note.
 function C.Window(say, book)
 	if not win then Create() end

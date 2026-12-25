@@ -1,19 +1,15 @@
--- The other quest addon and ShyQuest on at the same time: where it draws or does the same thing with its
--- own setting on, ShyQuest leaves that thing to it and keeps what it has no counterpart for (the route,
--- the trail, numbered places, errands, danger warnings). Only its public API and its settings are read;
--- nothing of it is called or written.
+-- Avoids doing the same thing twice when another popular quest addon is on too. Whatever that addon has switched on,
+-- ShyQuest leaves to it. We only read its public API and settings, and never change them.
 --
 --   Y.To(what, ...)   true while the other addon does `what`:
---     "tooltips"                  quest lines on the game's tooltips
---     "drops"                     ... with drop chances
---     "map", kind, mini           marks of `kind` ("pickup", "turnin", "goal", "party") on the world map,
---                                 or with `mini` the minimap. The world map is ShyQuest's while ShyMaps
---                                 draws it: the other addon's marks are under its view.
---     "plates", unit              an icon on that unit's nameplate
---     "giver"                     accepting or handing in at quest givers
---     "tracker"                   a quest tracker of its own, built from the watch list
---     "announce", kind            the party line ShyQuest's T.db.party.tell[kind] would say
---   Settings changed there apply here within a couple of seconds (ns.Apply).
+--     "tooltips"            quest lines on the game's tooltips
+--     "drops"               drop chances in those lines
+--     "map", kind, mini     pins of `kind` ("pickup", "turnin", "goal", "party") on the world map, or on the minimap
+--                           with `mini`. Always false for the world map while ShyMaps draws it, which covers its pins
+--     "plates", unit        an icon on this unit's nameplate
+--     "giver"               accepting or turning in at quest givers
+--     "tracker"             the other addon's quest tracker
+--     "announce", kind      the party chat line for T.db.party.tell[kind]
 
 local ADDON, ns = ...
 local T = ns.T
@@ -21,18 +17,17 @@ local T = ns.T
 local Y = {}
 ns.Yield = Y
 
-local OTHER = "Questie"         -- its folder and its global
-local SHUT_UP = "questieShutUp" -- its switch that silences every party line
+local OTHER = "Questie"         -- its folder, and its global table
+local SHUT_UP = "questieShutUp" -- its setting that turns off all its party lines
 
-local EVERY = 2              -- seconds between looks at the other addon's settings
+local EVERY = 2              -- seconds between checks of its settings
 
--- ShyQuest's announcement kinds to the other addon's own switches.
+-- Our kinds to the names of its settings.
 local ANNOUNCE = { objectives = "questAnnounceObjectives", accepted = "questAnnounceAccepted",
 	handedIn = "questAnnounceCompleted", abandoned = "questAnnounceAbandoned" }
--- Map kinds to the switch for that kind of icon.
 local KINDS = { pickup = "enableAvailable", turnin = "enableTurnins", goal = "enableObjectives", party = "showPartyQuestObjectives" }
 
--- The other addon's settings once it has started, else nil.
+-- Its settings, or nil until it has finished loading.
 local function Profile()
 	if not C_AddOns.IsAddOnLoaded(OTHER) then return nil end
 	local other = _G[OTHER]
@@ -48,7 +43,6 @@ local function On(value)
 	return value == true
 end
 
--- Whether the other addon's nameplate icon stands on this unit's plate.
 local function Plated(profile, unit)
 	if not On(profile.nameplateEnabled) or IsInInstance() then return false end
 	if type(unit) ~= "string" or issecretvalue(unit) then return false end
@@ -62,7 +56,7 @@ end
 
 local function Says(profile, kind)
 	if On(profile[SHUT_UP]) then return false end
-	-- An item that starts a quest: the other addon tells the party, or else the player alone.
+	-- It always announces an item that starts a quest, to the party or just to you.
 	if kind == "starts" then return true end
 	local channel = profile.questAnnounceChannel
 	local key = ANNOUNCE[kind]
@@ -96,8 +90,7 @@ function Y.To(what, a, b)
 	return false
 end
 
--- Everything ShyQuest steps aside for, as one string: a change means it applies its settings again.
--- What is yielded, as one number: a bit an answer.
+-- All the answers in one number, one bit each. When it changes, ShyQuest applies its settings again.
 local ASKED = { "tooltips", "drops", "giver", "tracker" }
 local function Signature()
 	local bits, bit = 0, 1

@@ -1,21 +1,20 @@
--- Whether the data the addons carry was made for this game. Shy.DataBuilds names the game build this
--- release's data was last checked against, and the few sets that weren't checked against it. A release
--- older than the running game, or a set left unchecked, is a notice at the top until the game updates
--- again; it speaks in Shy's own version, not the game's build. The /shy window says quietly what it matches.
+-- Warns when Shy's data may not match the game. Shy.DataBuilds (Data/Client.lua) holds the game build the data was
+-- checked against, and the sets that weren't checked. If the game is newer, or a loaded addon has an unchecked set,
+-- a notice shows until it's hidden for that game build.
 --
 --   Shy.DataCheck.Game()     -- the running game's build, a number
---   Shy.DataCheck.Checked()  -- the game build this release was checked against, a number
+--   Shy.DataCheck.Checked()  -- the build the data was checked against, 0 if unknown
 --   Shy.DataCheck.Version()  -- Shy's version, "4.0.21"
---   Shy.DataCheck.Newer()    -- whether the game is past the build this release was checked against
---   Shy.DataCheck.Late()     -- the loaded addons' sets left unchecked: { name, addon, build }
---   Shy.DataCheck.Words()    -- a line for the /shy window and its color, or nil with nothing to say
---   Shy.DataCheck.Copy()     -- the whole list in the copy box
+--   Shy.DataCheck.Newer()    -- true when the game is newer than Checked()
+--   Shy.DataCheck.Late()     -- unchecked sets of loaded addons: { { name, addon, build }, ... }
+--   Shy.DataCheck.Words()    -- a line for the /shy window and its color, or nil without DataBuilds
+--   Shy.DataCheck.Copy()     -- opens the copy box with the whole list
 
 local Shy = Shy
 local UI = Shy.UI
 local C = UI.colors
 local core = Shy.core
-core.keep.dataSeen = true   -- the game build the notice was hidden at: the account's
+core.keep.dataSeen = true   -- the game build the notice was hidden on, account-wide
 
 local D = {}
 Shy.DataCheck = D
@@ -114,5 +113,5 @@ local function Notice()
 end
 
 Shy:On("SHY_LOGIN", Notice)
--- (For finding faults: the addons' data compared with this game. Not listed.)
+-- For bug reports. No help text, so /shy doesn't list it.
 Shy.Command("data", nil, function() D.Copy() end)

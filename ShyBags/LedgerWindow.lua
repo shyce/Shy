@@ -1,6 +1,6 @@
--- Gold Ledger window: net worth, daily gold history across this character and all alts,
--- best profit sources, top earning items, character breakdown, and source-attributed activity.
--- Built lazily on first Open() (zero frames created at login). Zero steady-state OnUpdate.
+-- The Gold Ledger window: what you have, a chart of your gold by day, where it came from and went, your best-selling
+-- items, and recent activity, for one character or all of them. The numbers come from Ledger.lua.
+-- Made on the first Open(), so it costs nothing at login.
 --   LedgerWindow.Open([guid])   LedgerWindow.Close()   LedgerWindow.Toggle([guid])   LedgerWindow.IsShown()
 
 local ADDON, ns = ...
@@ -38,7 +38,7 @@ local WORDS = {
 	title = "Gold Ledger",
 	allChars = "All characters",
 	chartHead = "GOLD HISTORY",
-	chartEmpty = "Check back tomorrow \226\128\148 your gold curve builds as you play.",
+	chartEmpty = "Check back tomorrow. Your gold history builds as you play.",
 	noSources = "No gold flow recorded in this period.",
 	noItems = "No auction sales recorded in this period.",
 	noChars = "No characters saved on this realm yet.",
@@ -57,9 +57,9 @@ local P = {}
 local state = {
 	open = false,
 	scope = "all",
-	period = 2,      -- 30 days
-	leftTab = 1,     -- Sources
-	actFilter = 1,   -- All
+	period = 2,      -- index into PERIODS
+	leftTab = 1,     -- index into LEFT_LABELS
+	actFilter = 1,   -- index into ACT_FILTERS
 	stale = true,
 	building = false,
 	hooked = false,
@@ -141,6 +141,7 @@ local function ShowReg(reg)
 	end
 end
 
+-- Shows or hides a region only when that changes it. reg.hidden keeps the state, so don't call Show or Hide on it directly.
 local function SetShown(reg, on)
 	if on then
 		if reg.hidden then
@@ -168,11 +169,13 @@ local function Reanchor(reg)
 end
 
 ---------------------------------------------------------------------------
--- Interactive Gold History Chart (pooled textures, zero-alloc on hover)
+-- The gold history chart
 ---------------------------------------------------------------------------
 
 local chartScratch = { x = {}, y = {}, d = {}, m = {}, show = {} }
 
+-- Fills chartScratch.m with the slope at each point, for SampleSpline. The curve never goes above or below the points
+-- beside it, so it can't show gold you never had.
 local function PrepareSpline(xs, ys, n)
 	local d, m = chartScratch.d, chartScratch.m
 	for i = 1, n - 1 do
@@ -598,7 +601,7 @@ local function DrawChart(chart, points, width, height)
 		end
 	end
 
-	-- X-axis labels: first, middle (when wide enough), last.
+	-- Dates under the first, middle and last point.
 	local labelIdxs = n >= 3 and { 1, floor((n + 1) / 2), n } or { 1, n }
 	for i = 1, max(#labelIdxs, #chart.xLabels) do
 		local fs = chart.xLabels[i]
@@ -630,7 +633,7 @@ local function DrawChart(chart, points, width, height)
 end
 
 ---------------------------------------------------------------------------
--- KPI strip & two-column virtual lists
+-- The four totals, and the rows of the two lists
 ---------------------------------------------------------------------------
 
 local function MakeKpiTile(parent, idx)
@@ -924,7 +927,7 @@ local function FillActRow(row, e)
 end
 
 ---------------------------------------------------------------------------
--- Layout & Refresh
+-- Layout and refresh
 ---------------------------------------------------------------------------
 
 local function ScopeItems()
@@ -955,14 +958,13 @@ local function Layout(force)
 	P.laidW, P.laidH = bodyW, bodyH
 	local innerW = bodyW - 2 * L.pad
 
-	-- Top control bar: size segmented via SetLeast so buttons and highlight pill stay strictly inside its border.
+	-- Wide fonts need more than the default width.
 	P.periodSeg:SetLeast(max(176, UI.SegmentedNeeds(PERIOD_LABELS)))
 	P.scopeDrop:ClearAllPoints()
 	P.scopeDrop:SetPoint("TOPLEFT", body, "TOPLEFT", L.pad, -L.top)
 	P.periodSeg:ClearAllPoints()
 	P.periodSeg:SetPoint("TOPRIGHT", body, "TOPRIGHT", -L.pad, -(L.top + 1))
 
-	-- KPI strip
 	local kpiTop = L.top + L.barH + L.gap
 	P.kpiWell:ClearAllPoints()
 	P.kpiWell:SetPoint("TOPLEFT", body, "TOPLEFT", L.pad, -kpiTop)
@@ -974,13 +976,12 @@ local function Layout(force)
 		tile:SetWidth(i == 4 and (innerW - tileW * 3) or tileW)
 	end
 
-	-- History chart
 	local chartTop = kpiTop + L.kpiH + L.gap
 	P.chart:ClearAllPoints()
 	P.chart:SetPoint("TOPLEFT", body, "TOPLEFT", L.pad, -chartTop)
 	P.chart:SetSize(innerW, L.chartH)
 
-	-- Lower two columns: measure natural segmented widths first so wide fonts (monospace/ornate looks) never overhang.
+	-- The two lists share the width, but each gets at least what its tabs need in the current font.
 	local lowerTop = chartTop + L.chartH + L.gap
 	local lowerH = max(96, bodyH - lowerTop - L.pad)
 	local avail = innerW - L.colGap
@@ -994,7 +995,7 @@ local function Layout(force)
 	if avail - leftW < rightNeed then leftW = max(leftNeed, avail - rightNeed) end
 	local rightW = max(rightNeed, avail - leftW)
 	if leftW + rightW > avail then
-		-- Ultra-wide font fallback: let segmented controls shrink to their exact label minimum.
+		-- Still too wide: shrink the tabs to just their labels.
 		P.leftSeg:SetLeast(0)
 		P.actSeg:SetLeast(0)
 		leftNeed = P.leftSeg:GetWidth() + 12
@@ -1049,7 +1050,7 @@ Refresh = function()
 	if state.building then return end
 	state.stale = false
 
-	-- Validate scope if a character was forgotten.
+	-- The character shown may have been removed.
 	if state.scope ~= "all" and not Store.Char(state.scope) then
 		state.scope = "all"
 	end
@@ -1079,7 +1080,7 @@ Refresh = function()
 		P.actSeg:Refresh()
 	end
 
-	-- Hero KPI strip + History chart (only when data, scope, period, or size/theme changed)
+	-- Each part is redrawn only when its data, character, period or tab changed.
 	local sources
 	if P.kpiVer ~= ver or P.kpiScope ~= state.scope or P.kpiPeriod ~= state.period then
 		P.kpiVer, P.kpiScope, P.kpiPeriod = ver, state.scope, state.period
@@ -1124,7 +1125,6 @@ Refresh = function()
 
 	DrawChart(P.chart, Ledger.History(state.scope, days), P.innerW or (L.w - 2 * L.pad), L.chartH)
 
-	-- Left column list
 	if P.leftVer ~= ver or P.leftScope ~= state.scope or P.leftPeriod ~= state.period or P.leftRenderedTab ~= state.leftTab then
 		P.leftVer, P.leftScope, P.leftPeriod, P.leftRenderedTab = ver, state.scope, state.period, state.leftTab
 		local leftThings, leftNone
@@ -1146,7 +1146,6 @@ Refresh = function()
 		P.leftList:SetThings(leftThings)
 	end
 
-	-- Right column activity list
 	if P.rightVer ~= ver or P.rightScope ~= state.scope or P.rightPeriod ~= state.period or P.rightRenderedFilter ~= state.actFilter then
 		P.rightVer, P.rightScope, P.rightPeriod, P.rightRenderedFilter = ver, state.scope, state.period, state.actFilter
 		local entries = Ledger.Entries(state.scope, ACT_FILTERS[state.actFilter], days)
@@ -1184,7 +1183,7 @@ local function CycleLeftTab()
 end
 
 ---------------------------------------------------------------------------
--- Lazy Window Construction (0 frames created until first Open)
+-- Making the window
 ---------------------------------------------------------------------------
 
 local function Build()
@@ -1209,7 +1208,6 @@ local function Build()
 	})
 	body = UI.Body(win)
 
-	-- Top control bar
 	P.scopeDrop = UI.Dropdown(body, nil, {}, function() return state.scope end, function(v)
 		state.scope = v or "all"
 		Refresh()
@@ -1221,7 +1219,6 @@ local function Build()
 		Refresh()
 	end, { width = periodW, height = 22 })
 
-	-- Hero KPI strip
 	P.kpiWell = CreateFrame("Frame", nil, body)
 	UI.Skin(P.kpiWell, C.bg, C.border)
 	P.kpis = {
@@ -1235,10 +1232,8 @@ local function Build()
 	P.kpis[3].label:SetText("EARNED")
 	P.kpis[4].label:SetText("SPENT")
 
-	-- Interactive Gold History chart
 	P.chart = MakeChart(body)
 
-	-- Left column: Best Sources / Top Items / Characters
 	P.leftWell = CreateFrame("Frame", nil, body)
 	UI.Skin(P.leftWell, C.bg, C.border)
 	P.leftSeg = UI.Segmented(P.leftWell, LEFT_LABELS, function() return state.leftTab end, function(i)
@@ -1256,7 +1251,6 @@ local function Build()
 	P.leftEmpty:SetWordWrap(true)
 	P.leftList = ns.Rows.New(P.leftWell, L.leftRow, MakeLeftRow, FillLeftRow)
 
-	-- Right column: Activity
 	P.rightWell = CreateFrame("Frame", nil, body)
 	UI.Skin(P.rightWell, C.bg, C.border)
 	P.actTitle = Words(P.rightWell, 9.5, C.dim, "LEFT")
@@ -1277,7 +1271,6 @@ local function Build()
 	P.rightEmpty:SetWordWrap(true)
 	P.rightList = ns.Rows.New(P.rightWell, L.actRow, MakeActRow, FillActRow)
 
-	-- GamepadUI actions
 	if UI.PadAction then
 		UI.PadAction(win, "LB", { text = "Earlier", pair = "Period", run = function() CyclePeriod(-1) end })
 		UI.PadAction(win, "RB", { text = "Later", pair = "Period", run = function() CyclePeriod(1) end })
@@ -1300,7 +1293,7 @@ local function Build()
 		end)
 	end
 
-	-- Defer redraws when hidden (zero work while closed).
+	-- A change while it's hidden only sets state.stale.
 	win:HookScript("OnShow", function()
 		if state.stale then Refresh() end
 	end)
@@ -1388,6 +1381,7 @@ function LedgerWindow.SetActivityFilter(index)
 	end
 end
 
+-- The window's parts and choices, to look at from outside.
 function LedgerWindow.State()
 	return {
 		win = win,
@@ -1409,7 +1403,6 @@ function LedgerWindow.State()
 	}
 end
 
--- Registers command and public API only; zero frames created at login.
 function LedgerWindow.Init()
 	T:Command("ledger", "gold history and best sources of profit", function()
 		LedgerWindow.Toggle()

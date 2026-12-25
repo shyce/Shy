@@ -13,7 +13,7 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyChat",
 	smallIcon = MEDIA .. "ShyChatSmall",
 	savedVariables = "ShyChatDB",
-	-- What a setup code carries. `mine` lists the words you typed. Those stay yours.
+	-- What a setup code carries. `mine` lists text you typed yourself, which is never sent.
 	share = { settings = "arrowKeys autoBottom brackets bubbleNames bubbleSize bubbles channelStyle classColors compact compactLoot editSkin "
 		.. "enabled fade fadeTime font hideRealm history historyLines hoverLinks maxLines mentionColor mentionName mentionSound move "
 		.. "nameBrackets outline shadow sidebar spacing spam spamWindow timeColor timeCopy timestamps toolbar whisperInChat whisperLines "
@@ -49,7 +49,7 @@ local T = Shy:NewAddon(ADDON, {
 		spacing = 1,
 		fade = true,
 		fadeTime = 60,
-		toolbar = "hover",       -- ShyChat's own buttons: show | hover | hide
+		toolbar = "hover",       -- ShyChat's buttons: show | hover | hide
 		sidebar = "hide",        -- Blizzard's button column: show | hover | hide
 		autoBottom = 0,          -- seconds before snapping back to the newest line; 0 = off
 		arrowKeys = true,
@@ -57,11 +57,11 @@ local T = Shy:NewAddon(ADDON, {
 		windowSkin = true,       -- restyle the windows and tabs (opacity is Theme.Strength)
 		move = true,             -- drag the restyled chat by its title strip, resize it by its corner
 		bubbles = true,          -- chat bubbles in the hover's housing, class and kind shown
-		bubbleNames = true,      -- the speaker's name on a plaque
+		bubbleNames = true,      -- the speaker's name at the bubble's top
 		bubbleSize = 13,         -- text size (the game's is 13)
 		whispers = false,        -- a window per person you whisper. Off by default because it changes whisperMode
 		whisperInChat = true,    -- whispers show in the chat as well as in their window
-		whisperOpen = "shell",   -- shell: its own window, away from the chat | chat: a tab in the chat's row
+		whisperOpen = "shell",   -- shell: a separate window, away from the chat | chat: a tab in the chat's row
 		whisperLines = ns.HISTORY,   -- lines kept per conversation
 		whisperSound = false,    -- the whisper sound for every whisper, not only the first in a while
 		maxLines = 300,
@@ -96,13 +96,13 @@ ns.PRESETS = {
 			compactLoot = true, timestamps = "none", toolbar = "hide", sidebar = "hide", fade = true, fadeTime = 20, spacing = 2 },
 	},
 	{
-		text = "Classic+", desc = "Channel numbers, names in brackets and the game's own wording and buttons.",
+		text = "Classic+", desc = "Channel numbers, names in brackets and the game's wording and buttons.",
 		values = { channelStyle = "number", brackets = "square", nameBrackets = true, compact = false,
 			compactLoot = false, timestamps = "24s", toolbar = "hover", sidebar = "show", fade = false, spacing = 0 },
 	},
 }
 
--- Through the list, so each row's apply runs and the rest of the family hears it.
+-- Goes through Shy.Settings, so each row's apply runs and other addons are told.
 function T:ApplyPreset(preset)
 	Shy.Settings.Batch(function()
 		for k, v in pairs(preset.values) do Shy.Settings.Change("Chat", k, v) end
@@ -284,6 +284,7 @@ function T:OnLoad()
 	if ns.Tells then ns.Tells.Init() end
 	if ns.Bubbles then ns.Bubbles.Init(self.db) end
 	if ns.Pad then ns.Pad.Init() end
+	if ns.Talk then ns.Talk.Init() end
 
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("CHANNEL_UI_UPDATE")

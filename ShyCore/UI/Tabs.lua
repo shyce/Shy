@@ -1,44 +1,41 @@
--- Shy.UI's tabs: UI.Tabs, the edges a strip of them runs past (UI.EdgeArt), and UI.GlyphArt.
--- (A part of Shy.UI: what it shares with the others comes and goes through ns.ui. UI.lua says what each holds.)
+-- Shy.UI's tabs: UI.Tabs, UI.TabsMenu (a menu of all tabs) and UI.EdgeArt (the shade where tabs are cut off). Also here:
+-- UI.PageFill (builds a page over several frames), UI.GlyphArt, and the sizes for UI.Rail.
 
 local _, ns = ...
 local P = ns.ui
 local UI, Theme, C = Shy.UI, Shy.Theme, Shy.UI.colors
 local Color, MENU_CELL, Sound = P.Color, P.MENU_CELL, P.Sound
 
--- Tabs. Returns a frame with :Select(i); onSelect(i) is called on change.
---
--- On a page the tabs sit on a thin rule with an accent line under the open one. In a window's title
--- strip, pass the window's UI.Panel as `strip` and anchor the tabs to the strip's foot: they then sit
--- on the panel's own accent line, and the open tab is the lit stretch of it.
---   local tabs = UI.Tabs(header, labels, onSelect, nil, 17, box)   -- box: a UI.Panel with a title
---   tabs:SetPoint("BOTTOMLEFT", 230, 0)
--- opts, the seventh: `tall`, the tabs' height (30), and `mid`, where their words stand down from their top (a
--- piece's strip: UI.HEAD_MID); the open tab's glow rises no higher than the tabs.
--- A strip whose tabs come and go (a window's conversations):
---   tabs:SetLabels(labels)   other tabs in place of these; returns the tabs, for scripts of the caller's own
---   tabs:SetTint(i, color)   tab i's lit stretch and glow in this color (nil: the theme's)
---   tabs:SetInk(i, open, rest)  tab i's words in colors of their own, open (or under the mouse) and at rest (nil: the strip's)
---   tabs:SetCount(i, n)      a quiet dim count after tab i's words (nil: none); SetBadge is the gold one, for attention
---   tabs:SetMark(i, glyph, color)  a small glyph right after tab i's words (the spec you're in: a tick); nil: none
---   tabs:SetLocked(i, why)   tab i shut: its words dim, a click does nothing, its hover says `why`. nil: open again
---   tabs:SetRoom(width)      the most they take: past it they scroll (the wheel, unless they stand in a page that
---                            scrolls: UI.InScroll; the open tab is kept in view),
---                            and an edge they run past is shaded, the strip's face thickening over them, a click
---                            there scrolling that way. tabs.overflow says whether they do
---   tabs:ScrollBy(dx)        scrolls them dx along (held within what there is)
---   tabs:Reveal(i)           scrolls tab i into view
---   tabs:InView(i)           whether tab i stands whole in the room (true with no room)
--- While they run past the room, a caret at the strip's end lists them all (UI.TabsMenu): a pick opens that tab and
--- scrolls it into view. tabs.more is that button.
+-- UI.Tabs(parent, labels, onSelect, width, size, strip, opts) -> tabs. onSelect(i) runs on every tabs:Select(i) and click.
+--   width   the length of the line under the tabs (580). Not used with `strip`.
+--   size    the text's size (UI.TYPE.figure)
+--   strip   for tabs in a window's title bar: its UI.Panel. The open tab is then marked on the panel's accent line. Anchor
+--           the tabs to the bottom of the title bar.
+--   opts    tall: the tabs' height (30). gap: the space between them (4). sides: a tab's width without its text.
+--           mid: from a tab's top to the middle of its text, or a function returning that
+-- No tab is open until you call Select.
+--   tabs:Select(i)              opens a tab, even if it's open already. tabs.selected is the open one.
+--   tabs:SetLabels(labels) -> tabs   changes the tabs and returns the buttons, hidden ones included. The open tab stays the
+--                               same number, or none if that's gone. Counts, marks, inks and locks stay too: set them again.
+--   tabs:SetTint(i, color)      the color of a tab's line and glow when open. nil: the theme's. Only with `strip`.
+--   tabs:SetBare(i, bare)       hides the open tab's line and glow, for a tab with other art. Only with `strip`.
+--   tabs:SetInk(i, open, rest) the text's colors, `open` when open or hovered. `open` nil: the normal ones.
+--   tabs:SetCount(i, n)         a dim number after the text, nil for none
+--   tabs:SetBadge(i, n)         a gold number for something new, nil or 0 for none
+--   tabs:SetMark(i, glyph, color)   a small glyph after the text, nil for none
+--   tabs:SetLocked(i, why)      dims the tab and ignores clicks. why: the tooltip's text. nil unlocks it.
+--   tabs:SetRoom(width)         the most width they get, nil for no limit. If they need more, tabs.overflow is true and they
+--                               scroll, with shades to click at the cut off ends, and a button (tabs.more) at the right that
+--                               lists all of them. The mouse wheel scrolls them only outside scrolling pages.
+--   tabs:ScrollBy(dx)   tabs:Reveal(i)   tabs:ListAll(owner)   scrolls, scrolls to a tab, opens the list at `owner`
+--   tabs:InView(i)              whether a tab is completely visible
+--   tabs:SetTextSize(px)        another text size, nil for the first one
+--   tabs:Measure()              fits the tabs to their text again, after a font change
+--   tabs:Restand()              places the texts again, when the value `mid` returns has changed
 
--- An edge that tabs run past (a strip scrolled along): the strip's own face thickening over them, and at the very edge
--- a glint in your color, held to read on that face (drawn lighter on a dark strip, darker on a light one, just far
--- enough: Theme.Legible), so it shows there is more that way. UI.EdgeArt makes the two on a frame along its `side`;
--- UI.PaintEdge paints them for a face of r, g, b (again as the theme changes).
--- The face's and the glint's alpha at the edge, and how far it stands off the face. The glint reaches half way
--- across: to the frame's middle, whatever size the frame takes (nothing is measured, at build or after). `news`: the
--- glint's alpha when a tab out of sight that way has news, and it is gold then (C.alert), so you know to look.
+-- The shade at an end where tabs are cut off. UI.EdgeArt(frame, side) makes the two textures on a frame at that end ("LEFT"
+-- or "RIGHT"): a fill in the strip's color, and a glint in the accent color on the outer half.
+-- face, glint, news: alphas at the outer end. ratio: the glint's least contrast to the strip (Theme.Legible).
 local EDGE = { face = 0.95, glint = 0.5, news = 0.9, ratio = 3, OTHER = { LEFT = "RIGHT", RIGHT = "LEFT" } }
 
 function UI.EdgeArt(frame, side)
@@ -52,7 +49,8 @@ function UI.EdgeArt(frame, side)
 	return fill, glint
 end
 
--- news: a tab out of sight that way has news (the glint gold and stronger).
+-- Colors them for a strip of color r, g, b. Call it again on a theme change. news: true makes the glint gold and stronger,
+-- because a hidden tab has something new.
 function UI.PaintEdge(fill, glint, side, r, g, b, news)
 	local ar, ag, ab
 	if news then
@@ -72,48 +70,43 @@ function UI.PaintEdge(fill, glint, side, r, g, b, news)
 	end
 end
 
--- GLOW the height of the open tab's glow in a title strip; FADE how much of the room tabs that run past it fade
--- out over; WHEEL how far a notch of the wheel scrolls them; WASH how much of the accent the open tab's glow lays
--- under its words. MARK: a mark's size after a tab's words; SHUT: a locked tab's alpha.
--- MORE: the room the caret that lists every tab takes at the strip's end; CARET: its glyph's size.
+-- GLOW: the most height of the open tab's glow. FADE: the width of a shade. WHEEL: how far one step of the wheel scrolls.
+-- WASH: how much accent color to assume behind the open tab's text. MARK: a mark's size. SHUT: a locked tab's alpha.
+-- MORE: the width of the button that lists all tabs. CARET: its glyph's size.
 local TAB = { GLOW = 28, FADE = 24, WHEEL = 40, WASH = 0.35, MARK = 12, SHUT = 0.55, MORE = 22, CARET = 14 }
--- A tab clicked: its page opens (what the page builds is timed with it).
+-- A tab's OnClick. The time includes building the page.
 TAB.Picked = Shy.Clocked("ui: a tab picked", function(self)
 	if self.locked then return end
 	Sound("IG_CHARACTER_INFO_TAB")
 	self.shyTabs:Select(self.shyTab)
 end)
 
--- A page filled in turns (a tab picked): its first step runs at once, in the click (the page's shell: what you see
--- first), the rest in order as each frame's turn has time (Shy.Turns), first rank. A step returns true to be run
--- again (one more block of a long list). Filling again (another tab, or the same one again) lets go of what was left
--- of the last fill. Given a page, a fill waits while the page is out of sight. In a fight every step runs at once.
---   local fill = UI.PageFill(page)
---   fill:Run(steps, arg)   steps: a list of functions, each step(arg)
---   fill:Finish()          every step left, now (whoever must read the page whole)
---   fill:Stop()            what is left let go (the window closed)
---   fill.done              true once every step has run
+-- UI.PageFill(page) -> fill. Builds a page in steps over several frames, so opening it doesn't freeze the game. Shy.Turns
+-- decides how much runs per frame, and in combat runs it all at once. Hidden pages wait until they're shown. `page` can be
+-- nil: then it never waits.
+--   fill:Run(steps, arg)   calls each step(arg) in order, the first one right away. A step that returns true is called
+--                          again, for long lists. Another Run cancels the last one.
+--   fill:Finish()          runs all remaining steps now
+--   fill:Stop()            drops them
+--   fill.done              true when all steps have run
 do
 	local Fill = {}
 	Fill.__index = Fill
 	local rank = Shy.Turns.RANK.first
 	local Step
-	-- The rest asked of Shy.Turns, timed with its turn.
 	local function Turn(fill)
 		if fill.page then Shy.Turns.Seen(fill.page, Step, fill, rank) else Shy.Turns.Do(Step, fill, rank) end
 	end
-	-- Ask for the rest: in turns, once the page shows when it is out of sight. (Shown, it is handed to the turns
-	-- rather than run there: the whole page would be built in the frame it shows.)
+	-- A hidden page waits for Turn, not Step. Step would build all of it in the frame it's shown.
 	local function Ask(fill)
 		if fill.page and Shy.WhenSeen(fill.page, fill, Turn) then return end
 		Turn(fill)
 	end
-	-- Steps while the turn has time; asked again for the rest.
 	function Step(fill)
 		local steps, run = fill.steps, fill.run
 		while steps and steps[fill.at] do
 			if not steps[fill.at](fill.arg) then fill.at = fill.at + 1 end
-			-- (Another fill began inside a step: this one is over.)
+			-- The step itself called Run or Stop.
 			if fill.run ~= run then return end
 			if steps[fill.at] and not Shy.Turns.Room() then return Ask(fill) end
 		end
@@ -150,7 +143,7 @@ do
 	end
 end
 
--- What a tab's words stand on: the window's strip as its look paints it, or the panel on a page.
+-- The background color behind tabs on a page. With `strip` it's the title bar's.
 local function PanelFace()
 	local p = C.panel
 	return p[1], p[2], p[3], 1
@@ -159,7 +152,7 @@ end
 local function StripLight(tab, panel, tall)
 	local glow = tab:CreateTexture(nil, "BACKGROUND")
 	UI.Mipped(glow, UI.GLOSS)
-	glow:SetTexCoord(0, 1, 1, 0)   -- flipped: light from below
+	glow:SetTexCoord(0, 1, 1, 0)   -- flipped, so it's brightest at the bottom
 	glow:SetPoint("BOTTOMLEFT", 0, 2)
 	glow:SetPoint("BOTTOMRIGHT", 0, 2)
 	glow:SetHeight(math.min(TAB.GLOW, tall - 2))
@@ -169,44 +162,67 @@ local function StripLight(tab, panel, tall)
 	return glow, mark
 end
 
-UI.ROOM_TABS = 14   -- the words' size on a room's tabs (the /shy window's, the theme's)
+UI.ROOM_TABS = 14   -- the text size of tabs on a settings page
 function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 	opts = opts or {}
 	local tall = opts.tall or 30
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetHeight(tall)
-	f.shyTall = tall   -- (its own height: a look's title bar may hold it shorter, UI.HeadBand)
+	f.shyTall = tall   -- kept because a look's title bar can make the tabs lower (UI.HeadBand)
 	f.tabs = {}
 	f.scroll = 0
-	UI.PadTabs(f)   -- (LB and RB open the tab before and after, in gamepad mode: UI\Footer.lua)
+	UI.PadTabs(f)   -- LB and RB on a gamepad
 	local sides = opts.sides or (size and size < 17 and 20 or 28)
-	local gap = opts.gap or 4   -- between one tab and the next
+	local gap = opts.gap or 4
 	local face = PanelFace
 	if strip then
 		face = strip.shyStripFace or function() return Color(strip.shyStripColor or C.panel) end
 	end
-	-- (`mid` may be a function: a piece's strip whose words move with the look, UI.HeadDrop. f:Restand after.)
 	local function Mid()
 		if type(opts.mid) == "function" then return opts.mid() end
 		return opts.mid
 	end
+	-- Sizes a tab for its text and what follows it: the mark, the count and the badge, in that order. The text moves left by
+	-- half their width, so that all of it is centered. Call Line after it.
+	local function Size(t)
+		local after, room = t.text, 0
+		if t.mark and t.mark:IsShown() then
+			room = room + TAB.MARK + 4
+			after = t.mark
+		end
+		if t.count then
+			t.count:ClearAllPoints()
+			t.count:SetPoint("LEFT", after, "RIGHT", 4, 0)
+			if t.count:IsShown() then
+				room = room + t.count:GetStringWidth() + 4
+				after = t.count
+			end
+		end
+		if t.badge then
+			t.badge:ClearAllPoints()
+			t.badge:SetPoint("LEFT", after, "RIGHT", 6, 0)
+			if t.badge:IsShown() then room = room + 24 end
+		end
+		t.text:ClearAllPoints()
+		if opts.mid then
+			t.text:SetPoint("CENTER", t, "TOP", -room / 2, -Mid())
+		else
+			t.text:SetPoint("CENTER", -room / 2, 2)
+		end
+		t:SetWidth(t.text:GetStringWidth() + sides + room)
+	end
 	local function Make(i, label)
 		local t = CreateFrame("Button", nil, f)
-		t.text = UI.TitleText(t, label, size or UI.TYPE.figure, C.text)
-		-- Its words held to read on what they stand on (the contrast floor), the open one's on its glow too:
-		-- made once, worked out again only as the theme or the look changes.
+		t.text = UI.TitleText(t, label, f.shyTextNow or size or UI.TYPE.figure, C.text)
+		-- Text colors with enough contrast to the background. They're functions that follow the theme.
 		t.inkRest = UI.KeyFloor(C.dim, UI.KeySeen(t, face, 0), Theme.LC_LABEL)
 		t.inkHot = UI.KeyFloor(C.text, UI.KeySeen(t, face, 0), Theme.LC_LABEL)
 		t.inkOpen = UI.KeyFloor(C.text, UI.KeySeen(t, face, strip and TAB.WASH or 0), Theme.LC_LABEL)
-		if opts.mid then
-			t.text:SetPoint("CENTER", t, "TOP", 0, -Mid())
-		else
-			t.text:SetPoint("CENTER", 0, 2)
-		end
-		t:SetSize(t.text:GetStringWidth() + sides, tall)
+		t:SetHeight(tall)
+		Size(t)
 		if strip then
 			t.glow, t.bar = StripLight(t, strip, tall)
-			strip.shyLine.shyMarks:SetFrameLevel(f:GetFrameLevel() + 3)   -- the open tab's mark over the tabs
+			strip.shyLine.shyMarks:SetFrameLevel(f:GetFrameLevel() + 3)   -- draw the open tab's mark over the tabs
 		else
 			t.bar = UI.HeadLine(t)
 			t.bar:SetPoint("BOTTOMLEFT")
@@ -228,8 +244,8 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 		f.tabs[i] = t
 		return t
 	end
-	-- Each shown tab after the one before it, less the scroll; with a room, cut to it and faded where cut. Running
-	-- past it, the caret that lists them all takes its room at the end: `seen` is what is left for the tabs.
+	-- Places the tabs in a row and shows the shades and the list button if they don't fit. f.seen: the width left for tabs
+	-- next to that button.
 	local Shade, More
 	local function Line()
 		local total = 0
@@ -248,7 +264,6 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 				t:ClearAllPoints()
 				t:SetPoint("LEFT", at, 0)
 				local w = t:GetWidth()
-				-- (A tab with news out of sight: that edge's glint goes gold.)
 				if f.overflow and t.badge and t.badge:IsShown() then
 					if at < -0.5 then newsLeft = true elseif at + w > seen + 0.5 then newsRight = true end
 				end
@@ -262,12 +277,12 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			return
 		end
 		f:SetWidth(math.max(1, math.min(total, room)))
-		-- (In a page that scrolls, the wheel is the page's: the shaded edges take a click to slide them.)
+		-- In a scrolling page the wheel scrolls the page.
 		f:EnableMouseWheel(f.overflow and not UI.InScroll(f))
 		Shade(f.scroll > 0.5, f.overflow and total - gap - f.scroll > seen + 0.5, newsLeft, newsRight)
 		More(f.overflow, newsLeft or newsRight)
 	end
-	-- The edges the tabs run past: the strip's own face thickening over them, a click scrolling that way.
+	-- Shows the shades. They're buttons that scroll their way.
 	function Shade(left, right, newsLeft, newsRight)
 		if not (left or right or f.shades) then return end
 		if not f.shades then
@@ -287,7 +302,7 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			Shy:On("SHY_THEME", function() if f.room and not Shy.WhenSeen(f, f, Line) then Line() end end)
 		end
 		local r, g, b = face()
-		-- (The right one stands short of the caret while that shows.)
+		-- The right shade ends at the list button.
 		local off = f.overflow and -TAB.MORE or 0
 		local edge = f.shades[2]
 		if edge.off ~= off then
@@ -303,9 +318,7 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			if on then UI.PaintEdge(s.fill, s.glint, i == 1 and "LEFT" or "RIGHT", r, g, b, s.news) end
 		end
 	end
-	-- The caret at the strip's end while the tabs run past it: every tab in a list (UI.TabsMenu), on the strip's own
-	-- face so nothing shows through it.
-	-- news: a tab out of sight has news, and the caret is gold.
+	-- Shows the button that lists all tabs. It has a solid background because tabs can be behind it. news: true makes it gold.
 	function More(on, news)
 		local b = f.more
 		if not (on or b) then return end
@@ -360,7 +373,6 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 		self.scroll = self.scroll + dx
 		Line()
 	end
-	-- Their words at another size (a look's title bar holds smaller ones), each tab as wide as its words; nil: their own.
 	f.shyText = size or 17
 	function f:SetTextSize(px)
 		px = px or self.shyText
@@ -369,16 +381,15 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 		for _, t in ipairs(self.tabs) do
 			local font, _, flags = t.text:GetFont()
 			if font then t.text:SetFont(font, px, flags) end
-			t:SetWidth(t.text:GetStringWidth() + sides)
+			Size(t)
 		end
 		Line()
 	end
-	-- Each tab as wide as its words again: the UI's font changed under them.
 	function f:Measure()
-		for _, t in ipairs(self.tabs) do t:SetWidth(t.text:GetStringWidth() + sides) end
+		for _, t in ipairs(self.tabs) do Size(t) end
 		Line()
 	end
-	-- The wheel slides tabs that run past the strip; with none hidden that way it scrolls the page they stand in.
+	-- If there's nothing more to scroll, the page around the tabs gets the wheel.
 	f:SetScript("OnMouseWheel", function(self, delta)
 		local was = self.scroll
 		self:ScrollBy(-delta * TAB.WHEEL)
@@ -390,12 +401,11 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 		Theme.Paint(rule, C.border, UI.RULE.faint)
 		rule:SetSize(width or 580, 1)
 		rule:SetPoint("BOTTOMLEFT")
-		f.rule = rule   -- (its owner may run it to another width)
+		f.rule = rule   -- the owner can change its width
 	end
 	Line()
 
-	-- A strip's marks stand on the panel's line, not on the tabs: they show for the open tab alone, and only while the
-	-- tabs are shown (tabs put away leave no lines behind).
+	-- With `strip` the open tab's line belongs to the panel, so it has to be hidden with the tabs.
 	local function TabMarks()
 		local shown = f:IsShown()
 		for j, t in ipairs(f.tabs) do
@@ -422,7 +432,7 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 		for j = 1, i - 1 do
 			if self.tabs[j]:IsShown() then x = x + self.tabs[j]:GetWidth() + gap end
 		end
-		-- Clear of the fade on either side, unless it is the first or last.
+		-- Keep it clear of the shades. The first and last tab don't have one next to them.
 		local w, seen = t:GetWidth(), self.seen or self.room
 		if x - self.scroll < (x > 0 and TAB.FADE or 0) then
 			self.scroll = x - (x > 0 and TAB.FADE or 0)
@@ -441,8 +451,6 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 		end
 		return x >= self.scroll - 0.5 and x + t:GetWidth() <= self.scroll + self.seen + 0.5
 	end
-	-- Every shown tab in a list hung from `owner` (the caret): a pick opens it, as its own click does, and scrolls it
-	-- into view (Select).
 	function f:ListAll(owner)
 		owner = owner or self.more
 		if not owner then return end
@@ -465,8 +473,6 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 		Line()
 		if self.selected then self:Reveal(self.selected) end
 	end
-	-- Tab i's words in a color of their own (a whisper's): `open` while it is the open one or under the mouse, `rest`
-	-- otherwise. nil: the strip's inks again.
 	function f:SetInk(i, open, rest)
 		local t = self.tabs[i]
 		if not t then return end
@@ -481,19 +487,22 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 	function f:SetTint(i, color)
 		local t = self.tabs[i]
 		if not (t and t.glow) then return end
-		t.bar.shyColor = color or Theme.light
-		Theme.Tint(t.bar, t.bar.shyColor, 1)
-		Theme.Tint(t.glow, color or C.hot)
+		t.tint = color
+		t.bar:Recolor(color)
+		Theme.Tint(t.glow, color or C.hot, t.bare and 0 or nil)
 	end
-	-- Other tabs in place of these (a window's conversations come and go): a tab is made for each label
-	-- beyond those made before, the rest are hidden. Nothing is selected again: Select once they are set.
-	-- Returns the tabs, so the caller can give a new one scripts of its own.
+	function f:SetBare(i, bare)
+		local t = self.tabs[i]
+		if not (t and t.glow) then return end
+		t.bare = bare or nil
+		t.bar:SetAway(bare)
+		Theme.Tint(t.glow, t.tint or C.hot, bare and 0 or nil)
+	end
 	function f:SetLabels(list)
 		for i, label in ipairs(list) do
 			local t = self.tabs[i] or Make(i, label)
 			t.text:SetText(label)
-			t.badgeWidth = nil
-			t:SetWidth(t.text:GetStringWidth() + sides + (t.badge and t.badge:IsShown() and 24 or 0))
+			Size(t)
 			t:Show()
 		end
 		for i = #list + 1, #self.tabs do
@@ -505,57 +514,12 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 		TabMarks()
 		return self.tabs
 	end
-	-- Each tab as wide as its words: measured again in another font, the ones after it moved along.
-	UI.KeyWords(f, function(self)
-		for _, t in ipairs(self.tabs) do
-			t.badgeWidth = nil
-			t:SetWidth(t.text:GetStringWidth() + sides + (t.badge and t.badge:IsShown() and 24 or 0))
-		end
-		Line()
-	end)
-	-- A count on a tab (unread replies): gold, after the words. The tab grows to hold it and the
-	-- tabs after it move along; nothing is shown for zero.
-	-- A quiet count after a tab's words (how many it holds), dim; the tab grows for it. nil: none.
-	-- A tab's room for what follows its words (a quiet count, a badge): the tab grows by it and the words step left by
-	-- half of it, so words and all sit in the tab's middle. One place for both, so neither undoes the other's room.
+	UI.KeyWords(f, f.Measure)
+	f.Restand = f.Measure
 	local function Fit(t)
-		if t.badge then
-			-- The badge after the count when there is one, else after the words.
-			t.badge:ClearAllPoints()
-			t.badge:SetPoint("LEFT", (t.count and t.count:IsShown()) and t.count or (t.mark and t.mark:IsShown() and t.mark)
-				or t.text, "RIGHT", 6, 0)
-		end
-		-- (Words, then the mark, then the count, then the badge.)
-		local after = t.text
-		local room = 0
-		if t.mark and t.mark:IsShown() then
-			room = room + TAB.MARK + 4
-			after = t.mark
-		end
-		if t.count then
-			t.count:ClearAllPoints()
-			t.count:SetPoint("LEFT", after, "RIGHT", 4, 0)
-		end
-		if t.count and t.count:IsShown() then room = room + t.count:GetStringWidth() + 4 end
-		if t.badge and t.badge:IsShown() then room = room + 24 end
-		local want = t.text:GetStringWidth() + sides + room
-		if t.fitted == want and t.fittedRoom == room then return end
-		t.fitted, t.fittedRoom = want, room
-		t.text:ClearAllPoints()
-		if opts.mid then
-			t.text:SetPoint("CENTER", t, "TOP", -room / 2, -Mid())
-		else
-			t.text:SetPoint("CENTER", -room / 2, 2)
-		end
-		t:SetWidth(want)
-		Line()
-	end
-	-- The words stood again where `mid` says now (the look changed).
-	function f:Restand()
-		for _, t in ipairs(self.tabs) do
-			t.fitted = nil
-			Fit(t)
-		end
+		local was = t:GetWidth()
+		Size(t)
+		if t:GetWidth() ~= was then Line() end
 	end
 	function f:SetMark(i, glyph, color)
 		local t = self.tabs[i]
@@ -604,7 +568,7 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			badge.bg:SetAllPoints()
 			Theme.Paint(badge.bg, C.alert)
 			badge.text = UI.Text(badge, "", UI.TYPE.note, true, C.onAlert)
-			badge.text:SetShadowColor(0, 0, 0, 0)   -- no shadow under dark text on gold
+			badge.text:SetShadowColor(0, 0, 0, 0)   -- the text is dark on gold
 			Theme.Centre(badge.text, badge)
 			t.badge = badge
 		end
@@ -616,17 +580,18 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 	return f
 end
 
--- Every tab of a strip as menu rows, for a strip whose tabs run past its room (UI.Tabs' caret, the chat's gear). One
--- list for the family, so it reads the same wherever tabs pile up.
---   UI.TabsMenu(root, list, opts) -> how many rows it wrote (root: a UI.ContextMenu or UI.DropMenu writer)
---   list: the tabs in the strip's order, each
---     { text, click = function() end, open = true (the one showing), seen = false (out of sight on the strip),
---       news = true or a count (new lines or replies: in gold), color = { r, g, b } (its words), icon,
---       sub = "a second line" (where they stand: a whisper's person in your group run),
---       secure = { ... } and after (a secure row, UI.Menu's), locked = "why" (shut: greyed, its hover says why) }
---   opts.title   the section's name ("Tabs")
---   opts.many    up to this many stand in the list as they are (10). Past it the ones out of sight come first, those
---                with news before the rest, and every tab is a row further down, in its own list in the strip's order.
+-- UI.TabsMenu(root, list, opts) -> the number of rows added. Lists tabs in a menu, for UI.Tabs and the chat window. root: the
+-- menu, inside UI.ContextMenu or UI.DropMenu.
+--   list: the tabs in order, each { text, click = function() end, and optionally:
+--     open = true          the open tab
+--     seen = false         it isn't visible in the strip
+--     news = true or a number of new messages
+--     color, icon, sub     as in UI.Menu
+--     secure, after        for a secure row (entry:SetSecure)
+--     locked = "why"       disabled, with this tooltip }
+--   opts.title   the heading ("Tabs")
+--   opts.many    with more tabs than this (10), only the hidden ones are listed, those with news first, and a submenu has all
+-- ROWS: how many rows that submenu shows before it scrolls.
 local LIST = { MANY = 10, ROWS = 16 }
 
 local function TabRow(parent, tab)
@@ -652,8 +617,8 @@ local function TabRow(parent, tab)
 	return row
 end
 
+-- Adds the hidden tabs to `out`, those with news first.
 local function Hidden(list, out)
-	-- (News first, then the rest, each in the strip's order.)
 	for pass = 1, 2 do
 		for _, tab in ipairs(list) do
 			local news = tab.news and tab.news ~= 0 and not tab.open
@@ -673,7 +638,6 @@ function UI.TabsMenu(root, list, opts)
 		for _, tab in ipairs(list) do TabRow(root, tab) end
 		return n
 	end
-	-- Many: what you came for first (the ones you can't see), then everything.
 	local hidden = Hidden(list, {})
 	local wrote, fresh = 0, 0
 	for _, tab in ipairs(list) do
@@ -697,40 +661,20 @@ function UI.TabsMenu(root, list, opts)
 	return wrote + 1
 end
 
--- Rail: a window's rooms down its left side, one open at a time: a column flush with the window's edge (the
--- caller draws the rule down its right), the rows edge to edge. A row is its glyph, its name and a few words
--- under that (what it holds now), with a check at its right end once it is done. Rows may stand in groups, each
--- under a quiet caption. The open one is lifted: a bar of your color down the column's edge with the color
--- washing in from there, its glyph lit and glowing. Under the mouse a row lifts a little. A click opens a row.
---   local rail = UI.Rail(parent, onSelect, opts)   -- opts.width (220), opts.height;
---                                                  -- opts.again: a click on the open row tells onSelect again
---   rail:SetItems({ { key = "theme", label = "Theme", sub = "Forged", glyph = "star" }, { caption = "Your screen" }, ... })
---                              -- top down, made as needed; an item with a caption alone heads a group. An item's
---                              -- step (a number) stands in its glyph's place as the family's numbered pin
---                              -- (UI.NumberMark), lit in your color while the row is open: a walk's pages in order
---   rail:SetSubs({ theme = "Forged", ... })   -- the words under each again, by key (a pick changed)
---   rail:Select(key, quiet)    -- open it, and onSelect(key) unless quiet
---   rail:SetDone(key, done)    -- checked off, or not
---   rail:SetFlag(key, n, color)   -- a number on the family's pin at the row's right end (UI.NumberMark), lit in
---                              -- color (C.bad unless told): something there wants a look. nil or 0 takes it away
---   rail:SetKids(key, { { key = "moving", label = "How you move" }, ... })   -- what a row holds, a line each: they
---                              -- hang under it on a fine branch while it is open (unfolding as it opens, folding
---                              -- as another does; a click on the open row folds or unfolds them, a caret at its
---                              -- right turning with them); a click on one tells opts.onKid(key, kid). A third
---                              -- argument, held: not laid out yet, as a SetItems follows that lays it out
---   rail:SetSlim(on, width)    -- a narrow window's rail: each row its glyph and its name, shorter, that wide
---   rail:Fit(height)           -- the room it has. Taller than that, it scrolls (the wheel), the open row kept in sight
---   rail:SetKid(kid)           -- the one in view: marked on the branch, its words lit
---   rail.selected              -- the open row's key;   rail.tall: how far down its rows reach
---   UI.GlyphArt(texture, name) -- a glyph by name on a texture, sized as it was drawn for: a hover glyph
---                              -- (Shy.Hover.GLYPHS), a menu glyph (UI.MENU_GLYPHS), else a file's path (sized by
---                              -- the caller). Returns the size it gave, or nil for a file
--- A row, a caption, the glyph's middle and where the words begin from a row's left; a glyph's size by its sheet.
--- KID: a held line's height; TICK: its branch's length; FOLD: seconds to unfold or fold; CARET: the caret's size.
--- SLIM: a slim rail's row and held line; WHEEL: how far a notch scrolls a rail taller than its room.
+-- Sizes for UI.Rail (Rail.lua) and UI.GlyphArt.
+--   ROW, CAPTION, KID   the heights of a row, a heading and a sub-row. SLIM: for a slim rail.
+--   MID, WORDS          from a row's left to the middle of its glyph and to its text
+--   HOVER, MENU         the sizes of Shy.Hover's glyphs and of menu glyphs
+--   PIN, CARET          the sizes of a numbered pin and of the caret
+--   TICK                the length of the short line next to a sub-row
+--   FOLD                seconds to fold or unfold
+--   WHEEL               how far one step of the mouse wheel scrolls
+--   lists               all rails
 local RAIL = { ROW = 40, CAPTION = 26, MID = 24, WORDS = 46, HOVER = 14, MENU = 16, KID = 26, TICK = 12, FOLD = 0.22, PIN = 22,
 	CARET = 10, SLIM = { ROW = 30, KID = 22 }, WHEEL = 30, lists = setmetatable({}, { __mode = "k" }) }
 
+-- UI.GlyphArt(texture, name) -> size. Shows a glyph on a texture and sizes it. name: one of Shy.Hover.GLYPHS, one of
+-- UI.MENU_GLYPHS, or a file. A file isn't sized, and the result is nil.
 function UI.GlyphArt(texture, name)
 	local Hover = Shy.Hover
 	if not RAIL.hovers and Hover then
@@ -752,5 +696,4 @@ function UI.GlyphArt(texture, name)
 	texture:SetTexCoord(0, 1, 0, 1)
 end
 
--- (For the parts after this one.)
 P.RAIL = RAIL

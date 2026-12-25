@@ -1,17 +1,9 @@
--- Loot rolls: the game's roll frames (GroupLootFrame1 to 4) emptied, a card of ours in each, where the frame
--- stands (the game's column, or the piece that seats it: ShyCore's Frames.lua) and at its size. A card answers, in
--- the order you ask:
---   what it is        the item in its slot, its name in its quality's color
---   is it for you     ShyGear's verdict against what you wear ("Upgrade: +4% damage"), while ShyGear is on
---   what you may do   Need, Greed and Pass as keys; one the game refuses is dim and says why under the mouse
---   how long is left  seconds at the top right, and a line along the bottom that runs out (gold near the end)
---   who rolled        "1 need · 2 greed · 1 to go" as the game's loot history hears of it, the names under the mouse
--- After a Need the keys give way to your roll, mint while it leads.
+-- Our loot roll cards. Each one is a child of one of Blizzard's roll frames (GroupLootFrame1 to 4), whose own art is
+-- hidden. Blizzard still shows, hides and places those frames, and ShyCore's Frames.lua can move them.
+-- Each card also shows ShyGear's opinion of the item and what others rolled, from the loot history.
 --
--- The game still starts, stacks and ends each roll: its frame is shown and hidden by its own code, ours is its
--- child. A key calls the game's roll for that frame's roll. Nothing is read from a value the game keeps secret.
---
---   ns.TimeLine(card, inset)   -- the line that runs out, for a card with a time limit: line:Set(left, whole)
+--   ns.TimeLine(card, inset)   the line along the bottom that shows the time left. line:Set(left, whole) updates it
+--   ns.NameList(names, all)    the names in one line. If all is more than #names, it ends with "and N more"
 
 local ADDON, ns = ...
 local UI, Slot = Shy.UI, Shy.Slot
@@ -20,15 +12,15 @@ local Shop = ns.Shop
 
 local M
 local L = { w = 277, h = 67, pad = 9, slot = 40, key = 26, gap = 3, text = 58, line = 2 }
-local FRAMES = 4      -- the game makes this many
-local SOON = 10       -- seconds left: the line turns gold
-local MOST = 8        -- names under the mouse, a kind of roll
+local FRAMES = 4      -- how many roll frames Blizzard has
+local SOON = 10       -- the line turns gold at this many seconds left
+local MOST = 8        -- names per kind of roll in the tooltip
 local SAY = {
 	upgrade = "Upgrade", later = "Upgrade at level %d", worse = "Worse than yours", same = "About the same as yours",
 	cant = "You can't use it", need = "%d need", greed = "%d greed", pass = "%d pass", left = "%d to go",
 	rolled = "You rolled %d", sofar = "Rolls so far", more = "and %d more",
 }
--- The game's roll kinds, as its own keys number them.
+-- id: the number RollOnLoot takes. name: a global string. can, why: indexes into the `can` table in Fill.
 local KEYS = {
 	{ id = 1, atlas = "lootroll-toast-icon-need-up", name = "NEED", can = 1, why = 4 },
 	{ id = 2, atlas = "lootroll-toast-icon-greed-up", name = "GREED", can = 2, why = 5 },
@@ -36,9 +28,9 @@ local KEYS = {
 	{ id = 0, atlas = "lootroll-toast-icon-pass-up", name = "PASS" },
 }
 local cards = {}
-local drops = {}      -- item id -> what the loot history last said of its roll; let go with the last card
+local drops = {}      -- item id -> its loot history info. Cleared when the last card hides
 
--- A value the game lets us read, else nil.
+-- Returns nil for a secret value.
 local function Open(v)
 	if v == nil or issecretvalue(v) then return nil end
 	return v
@@ -50,7 +42,6 @@ local function ItemOf(link)
 	return tonumber(link:match("item:(%d+)"))
 end
 
--- The line that runs out.
 function ns.TimeLine(card, inset)
 	local line = card:CreateTexture(nil, "OVERLAY")
 	line:SetHeight(L.line)
@@ -74,7 +65,13 @@ function ns.TimeLine(card, inset)
 	return line
 end
 
--- ShyGear's word on the item: the line and its color, or nil.
+function ns.NameList(names, all)
+	local text = table.concat(names, ", ")
+	if all > #names then text = text .. (text ~= "" and ", " or "") .. SAY.more:format(all - #names) end
+	return text
+end
+
+-- ShyGear's opinion of the item. Returns a text and its color, or nil.
 local function Verdict(link)
 	local gear = Shy.addons.Gear
 	if not (gear and gear.Judge and gear.Words) or type(Open(link)) ~= "string" then return nil end
@@ -90,7 +87,8 @@ local function Verdict(link)
 	return nil
 end
 
--- Who rolled what so far, from the loot history: a line, and the names by kind for under the mouse.
+-- What others rolled. Returns the line for the card and the names for its tooltip, or nil if nobody has rolled yet.
+-- In the names, false is a secret name.
 local STATE = Enum.EncounterLootDropRollState
 local function Tally(item)
 	local drop = item and drops[item]
@@ -118,12 +116,10 @@ local function Names(list)
 	for i = 1, math.min(MOST, #list) do
 		if list[i] then names[#names + 1] = list[i] end
 	end
-	local text = table.concat(names, ", ")
-	if #list > #names then text = text .. (text ~= "" and ", " or "") .. SAY.more:format(#list - #names) end
-	return text
+	return ns.NameList(names, #list)
 end
 
--- A key: one of the game's roll kinds.
+-- Makes a roll button. def is an entry of KEYS.
 local function Key(card, def)
 	local b = CreateFrame("Button", nil, card)
 	b:SetSize(L.key, L.key)
@@ -137,7 +133,6 @@ local function Key(card, def)
 		if self.off or not card.rollID then return end
 		RollOnLoot(card.rollID, self.def.id)
 	end)
-	-- (Its art says the kind to those who know it; the word, and why not, are under the mouse.)
 	b:HookScript("OnEnter", function(self) UI.Tip(self, _G[self.def.name], self.off and self.why or nil, { side = "TOP" }) end)
 	b:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 	function b:SetOff(off, why)
@@ -160,7 +155,7 @@ local function Seat(card, keys)
 	end
 end
 
--- What changes while a roll runs: the verdict, the rolls so far, your own roll.
+-- Updates what can change during a roll: ShyGear's opinion, the others' rolls and yours.
 local function Said(card)
 	local text, color = Verdict(card.link)
 	if not text and card.bound then text, color = ITEM_BIND_ON_PICKUP, C.dim end
@@ -185,7 +180,7 @@ local function Fill(card)
 	card.rollID, card.mine, card.second = id, nil, nil
 	if not id then return end
 	local texture, name, count, quality, bound, canNeed, canGreed, _, whyNeed, whyGreed, _, _, canTransmog = GetLootRollItemInfo(id)
-	if name == nil then return end   -- (the game takes the frame away itself)
+	if name == nil then return end   -- Blizzard hides the frame in this case
 	card.icon:SetTexture(texture)
 	card.name:SetText(name)
 	quality = Open(quality)
@@ -200,7 +195,7 @@ local function Fill(card)
 	local can = { Open(canNeed) == true, Open(canGreed) == true, Open(canTransmog) == true, whyNeed, whyGreed }
 	for _, b in ipairs(card.keys) do
 		local def = b.def
-		-- (As the game has it: the look roll takes greed's place where it is offered.)
+		-- Like Blizzard's frame, Transmogrification replaces Greed when it's available.
 		if def.id == 4 then b.offered = can[3]
 		elseif def.id == 2 then b.offered = not can[3]
 		else b.offered = true end
@@ -217,6 +212,7 @@ local Tick = Shy.Clocked("ShySkin rolls", function(card)
 	local left = Open(GetLootRollTimeLeft(id))
 	local whole = Open(card.frame.rollTime)
 	if not left or not whole then return end
+	if left < 0 or left > whole then left = 0 end   -- the roll is over. GroupLootFrame_OnUpdate does this too
 	card.line:Set(left / 1000, whole / 1000)
 	local second = math.ceil(left / 1000)
 	if second ~= card.second then
@@ -232,7 +228,7 @@ local function Card(frame)
 	card:SetPoint("CENTER")
 	card:SetFrameLevel(frame:GetFrameLevel() + 2)
 	card:EnableMouse(true)
-	UI.Panel(card, { hud = true, read = true })   -- (read at a glance over the world: never as clear as a low Background)
+	UI.Panel(card, { hud = true, read = true })   -- read: solid enough to read, even with a low Background
 	card.icon = card:CreateTexture(nil, "ARTWORK")
 	card.icon:SetSize(L.slot, L.slot)
 	card.icon:SetPoint("LEFT", L.pad, 1)
@@ -242,7 +238,6 @@ local function Card(frame)
 	card.count:SetFontObject(NumberFontNormal)
 	card.count:SetPoint("BOTTOMRIGHT", card.icon, "BOTTOMRIGHT", 1, 0)
 	card.slot:Count(card.count)
-	-- The item: the game's own tooltip for the roll, off the card's corner; a click with Shift or Ctrl as on any item.
 	card.item = CreateFrame("Button", nil, card)
 	card.item:SetAllPoints(card.icon)
 	card.item:SetScript("OnEnter", function()
@@ -265,7 +260,6 @@ local function Card(frame)
 	card.verdict:SetPoint("TOPLEFT", L.text, -L.pad - 15)
 	card.verdict:SetPoint("RIGHT", card, "RIGHT", -L.pad - 3 * (L.key + L.gap), 0)
 	card.verdict:SetJustifyH("LEFT")
-	-- Who rolled so far: the count in sight, the names under the mouse.
 	card.tally = CreateFrame("Frame", nil, card)
 	card.tally:SetSize(1, 12)
 	card.tally:SetPoint("TOPLEFT", L.text, -L.pad - 29)
@@ -287,7 +281,7 @@ local function Card(frame)
 	card.keys = {}
 	for i, def in ipairs(KEYS) do card.keys[i] = Key(card, def) end
 	card.line = ns.TimeLine(card, L.pad)
-	-- (The game tells its frame the roll, then shows it.)
+	-- Blizzard sets frame.rollID before it shows the frame.
 	frame:HookScript("OnShow", function()
 		if M and M.on then Fill(card) end
 	end)
@@ -333,7 +327,7 @@ local function Hook()
 			end)
 		end
 	end)
-	-- (A verdict waits on the game for an item it hasn't loaded: asked again when ShyGear says so.)
+	-- ShyGear may not have an answer until the item's data loads. It fires this when its answers can change.
 	Shy:On("SHY_GEAR", function()
 		if M.on then Each(Said) end
 	end)
@@ -362,7 +356,7 @@ local function Frames()
 end
 
 local function Clear(m)
-	if m.on then return end   -- a repaint: the cards stay
+	if m.on then return end   -- only a refresh
 	for i = 1, FRAMES do
 		local frame = _G["GroupLootFrame" .. i]
 		if cards[i] then cards[i]:Hide() end
@@ -375,12 +369,12 @@ M = ns.Module({
 	title = "Loot rolls",
 	desc = "A loot roll says if the item beats what you wear, who has rolled and how long is left.",
 	group = "screen",
-	made = true,   -- (a card of ours in the game's roll frame: yours to pick)
+	made = true,
 	words = "need greed pass roll group loot dice upgrade",
 	Ready = function() return GroupLootFrame1 ~= nil end,
-	opens = Frames,   -- (the cards are made as the first roll comes up)
+	opens = Frames,
 	Hook = Hook,
 	Paint = Paint,
 	Clear = Clear,
-	cards = cards,   -- exposed for inspection
+	cards = cards,   -- only for tests
 })

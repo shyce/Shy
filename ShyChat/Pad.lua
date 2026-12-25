@@ -1,14 +1,14 @@
 -- Chat on a gamepad, in the game's gamepad mode. While a chat window's edit box has the pad, the core's footer
 -- (UI.PadHost) replaces the game's. The game's footer fades out while ours is up.
---   A      Send. The game's own key, labeled only.
---   B      Back. The game's own.
+--   A      Send. The game handles it, we only label it.
+--   B      Back. The game handles it too.
 --   X      Channel. Picks where the line talks (Pad.Channels).
 --   Y      Menu. The open window's tab menu (W.TabMenu).
 --   LB/RB  Tabs. Every visible chat window in screen order (Pad.Ring). Each press is a secure click on the game's
 --          tab, because the dock is the game's (Look.lua).
 --   View   Newest. Back to the newest line while scrolled up.
--- With the row away (ShyChat off) all of it is the game's again. A menu of ours gets the chat as `padBack`, so the
--- core hands the pad back on close.
+-- With the row away (ShyChat off) the game handles everything again. Our menus get the chat as `padBack`, so ShyCore
+-- gives the pad back to it when they close.
 -- Our code never opens chat or gives its edit box the pad. Only you do. Pad.Hold(link) and
 -- Pad.HoldTell(chatType, target, shown) wait for that, on "ChatFrame.OnEditBoxFocusGained".
 
@@ -28,7 +28,7 @@ local function Tab(frame)
 end
 local function Ours() return ns.Row ~= nil and ns.Row.Window() ~= nil end
 
--- Every visible chat window in the order the shoulders walk them. A row keeps its own order (the dock's or a shell's,
+-- Every visible chat window in the order the shoulders walk them. A row keeps its order (the dock's or a shell's,
 -- Shells.lua). A lone window counts as one. Groups go left to right, higher first on a tie. Built once per frame,
 -- because the footer asks four times a draw.
 local RING = { at = -1, list = {}, groups = {}, seen = {} }
@@ -206,12 +206,12 @@ function Pad.Talk(box, chatType, target)
 	local info = ChatTypeInfo[chatType]
 	local frame = windowOf[box] or box.chatFrame
 	if info and info.sticky == 1 and not (frame and frame.isTemporary) then box:SetStickyType(chatType) end
-	-- The game writes the label ("Say:"). It must be told, as the game's own whisper does, or the line opens on the old
-	-- one. Our look of the line follows through its hook.
+	-- Has the game write the new label ("Say:"), as its whispers do. Otherwise the line opens with the old one. Our
+	-- restyle follows through its hook on UpdateHeader.
 	box:UpdateHeader()
 end
 
--- A Battle.net friend with a character in game gets a character whisper, as the game's own does.
+-- A Battle.net friend with a character in game gets a character whisper, as in the game.
 local function Whisper(chatType, target)
 	if chatType == "BN_WHISPER" and not issecretvalue(target) then
 		local character = ChatFrameUtil.GetCharacterWhisperTargetIfTitleFriend(target)
@@ -220,7 +220,7 @@ local function Whisper(chatType, target)
 	return chatType, target
 end
 
--- Says where you talk next time, a frame after the menu, unless chat is open again.
+-- Tells you where you'll talk next time, a frame after the menu closes. Not if chat is open again.
 local function Told(box, words)
 	C_Timer.After(0, function()
 		if box:HasFocus() then return end
@@ -232,13 +232,20 @@ end
 -- Waits for chat to open. `link` goes in the line. `talkType` and `talk` say where it talks and to whom.
 local held = {}
 
--- A menu pick. The line talks there now and again when you next open it. The game resets a line to its lasting type
--- (Say) when it loses the keyboard. A pick that doesn't last (Yell, a whisper) wouldn't survive until then.
+-- Keeps a pick for when you next open chat. The game resets a line to its lasting type (Say) when it loses the keyboard,
+-- so a pick that doesn't last (Yell, a whisper) wouldn't survive until then. With the mouse the line keeps the keyboard
+-- while the menu is open, so there's nothing to keep.
+local function Hold(box, kind, who)
+	if not UI.PadOn() and box:HasFocus() then return end
+	held.talkType, held.talk = kind, who
+end
+
+-- A menu pick. The line talks there now.
 local function Pick(root, box, words, chatType, target)
 	local row = root:CreateRadio(words, function() return Is(box, chatType, target) end, function()
 		local kind, who = Whisper(chatType, target)
 		Pad.Talk(box, kind, who)
-		held.talkType, held.talk = kind, who
+		Hold(box, kind, who)
 		Told(box, words)
 	end)
 	return row
@@ -258,7 +265,7 @@ local function People(root, box)
 	root:CreateSection("People")
 	if last then
 		local reply = Pick(root, box, "Reply", lastType, last)
-		if not issecretvalue(last) then reply:SetSub(Ambiguate(last, "none")) end
+		if not issecretvalue(last) then reply:SetDetail(Ambiguate(last, "none")) end
 	end
 	for i = 1, math.min(PEOPLE, #list) do
 		local talk = list[i]
@@ -267,7 +274,7 @@ local function People(root, box)
 end
 
 -- World channels you aren't in (General, Trade...), by name, from the game's channel list.
-local JOIN = { SUB = "Joins it", OFF = "Not available here", FAILED = "Couldn't join it here", WAIT = 0.25, TRIES = 12,
+local JOIN = { NEW = "Join", OFF = "Not here", FAILED = "Couldn't join it here", WAIT = 0.25, TRIES = 12,
 	WORLD = "CHANNEL_CATEGORY_WORLD" }
 local function Unjoined(joined)
 	local list, have = {}, {}
@@ -289,7 +296,7 @@ function Pad.Join(box, name)
 		for _, channel in ipairs(F and F.channels or {}) do
 			if channel.name == name and not channel.off then
 				Pad.Talk(box, "CHANNEL", channel.num)
-				held.talkType, held.talk = "CHANNEL", channel.num
+				Hold(box, "CHANNEL", channel.num)
 				Told(box, channel.num .. ". " .. name)
 				return
 			end
@@ -306,11 +313,12 @@ function Pad.Join(box, name)
 	C_Timer.After(JOIN.WAIT, Look)
 end
 
--- X's menu of where the line talks. Each row is a place you can be heard now. The current one is ticked.
-function Pad.Channels(box)
+-- Opens the menu of where the line talks. Each row is a place you can be heard now. The current one is ticked. The X key
+-- opens it beside the line. With the mouse it opens at `button`, the line's label (Talk.lua).
+function Pad.Channels(box, button)
 	local frame = box and windowOf[box]
 	if not frame then return end
-	UI.ContextMenu(box, function(root)
+	local function Write(root)
 		root:CreateTitle("Talk in")
 		for _, kind in ipairs(TALK) do
 			if not kind.can or kind.can() then Pick(root, box, kind.text, kind.chatType) end
@@ -321,18 +329,19 @@ function Pad.Channels(box)
 		if channels[1] or open[1] then root:CreateSection("Channels") end
 		for _, channel in ipairs(channels) do
 			local row = Pick(root, box, channel.num .. ". " .. channel.name, "CHANNEL", channel.num)
-			-- Listed but you can't talk in it here. Greyed, as in the game's own menus.
+			-- Listed but you can't talk in it here. Greyed, as in the game's menus.
 			if channel.off then
 				row:SetEnabled(false)
-				row:SetSub(JOIN.OFF)
+				row:SetDetail(JOIN.OFF)
 			end
 		end
 		for _, name in ipairs(open) do
 			local row = root:CreateRadio(name, function() return false end, function() Pad.Join(box, name) end)
-			row:SetSub(JOIN.SUB)
+			row:SetDetail(JOIN.NEW)
 		end
 		People(root, box)
 		root:CreateDivider()
+		if ns.Talk then ns.Talk.Rows(root, box) end
 		local manage = root:CreateButton("Join or leave")
 		if InCombatLockdown() then
 			manage:SetEnabled(false)
@@ -340,7 +349,12 @@ function Pad.Channels(box)
 		else
 			manage:SetSecure({ type = "macro", macrotext = CHANNELS })
 		end
-	end, { row = box, padBack = frame })
+	end
+	if button then
+		UI.DropMenu(button, Write)
+	else
+		UI.ContextMenu(box, Write, { row = box, padBack = frame })
+	end
 end
 
 local HELD, HELD_VOICE = "chat-held", "chat-held-voice"

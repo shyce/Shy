@@ -1,14 +1,13 @@
--- Your build on the talent window (PlayerSpellsFrame.TalentsFrame). Nothing of the game's is moved, sized or
--- written on; our frames stand on its talent buttons.
---   On the talents: your build's next talents numbered on pins at their corners (UI.NumberMark), the next one ringed,
---     the ring breathing while you have a point to put in it.
---   A talent you hold past your build (bought before the build changed, or by hand): a crimson ring round it, and its
---     hover says so (Shy.Build.OverSays). Not while you're past Shy.Build.STRAYED.
---   In a talent's hover: its turn.
--- The build is ShyCore's (Shy.Build: the one you picked, else the one your talents fit), read against the tree the
--- window shows, staged ranks and all. With more of your points outside it than it allows, nothing is numbered.
--- ShyQuest's own pins stand aside while this is on (T.owns.talentMarks).
---   ns.TalentBuild.On(on)    from the spells module: on while the module is on
+-- Marks your build (Shy.Build) on the talent window, PlayerSpellsFrame.TalentsFrame:
+--   numbers on the next talents to take, with a ring on the first that pulses while you have a point to spend
+--   a red ring on talents you put more points in than the build does
+--   a line in each marked talent's tooltip
+-- Nothing is marked once more than Shy.Build.STRAYED points are outside the build. Points you've placed but not
+-- applied yet count.
+--
+-- The marks are separate frames, parented to the game's talent buttons.
+-- ShyQuest has marks like these. It hides them while T.owns.talentMarks is set.
+--   ns.TalentBuild.On(on)    called by Spellbook.lua
 
 local ADDON, ns = ...
 local UI, Skin, Theme = Shy.UI, Shy.Skin, Shy.Theme
@@ -18,19 +17,19 @@ local TB = {}
 ns.TalentBuild = TB
 
 local M = {
-	steps = 6,                  -- next talents numbered
-	turn = 20, turnIn = 2,      -- a turn's pin, its middle this far in from the talent's top left corner
-	ring = 4,                   -- the next talent's ring, this far out round the button
-	over = 3,                   -- a talent past your build: its crimson ring, this far out
+	steps = 6,                  -- how many talents get a number
+	turn = 20, turnIn = 2,      -- the number's size, and how far its center is in from the button's top left corner
+	ring = 4,                   -- how far the next talent's ring sits outside the button
+	over = 3,                   -- the same for the red ring
 }
 local PLACE = { "next", "2nd", "3rd", "4th", "5th", "6th" }
 
 local on = false
 local hooked = false
 local soon = false
-local marks = {}            -- [turn] our frame on that talent's button
-local overs = {}            -- crimson rings, one for each talent past your build
-local plan                  -- your build against the window's tree (Planned), or nil
+local marks = {}            -- turn -> number frame. A turn is a talent's place in the order, 1 is next.
+local overs = {}            -- red ring frames, reused
+local plan                  -- from Planned, or nil
 
 local function Num(v)
 	if type(v) ~= "number" or issecretvalue(v) then return 0 end
@@ -43,16 +42,21 @@ local function Window()
 	return window and window:IsVisible() and window or nil
 end
 
--- The window shows your own talents, of the spec you're in.
+-- True when the window shows your active talents, not someone else's or your other spec's.
 local function Ours(window)
 	if window:IsInspecting() then return false end
 	local active = C_SpecializationInfo.GetCombatConfigIDForSpecGroup(C_SpecializationInfo.GetActiveSpecGroup())
 	return active ~= nil and window:GetConfigID() == active
 end
 
--- { name, left, turns, steps, want, over, strayed }, or nil: steps is what is still to buy, in the build's order
--- ({ node, count }, a talent's ranks in a row one step); turns[node] a talent's first step; want[node] the ranks the
--- build puts there, over[node] the ranks you hold past it; strayed past Shy.Build.STRAYED points outside the build.
+-- Compares the build with the talents in the window. Returns nil when there's no build to show, or:
+--   left       points you can spend
+--   steps      what to buy next, in order: { node, count }
+--   turns      node -> its first index in steps
+--   ranks      node -> the ranks you have
+--   want       node -> the ranks the build takes
+--   over       node -> your ranks beyond that
+--   strayed    true when too many points are outside the build
 local function Planned(window)
 	local Build = Shy.Build
 	local spec = Build and Build.Class()
@@ -93,7 +97,6 @@ local function Planned(window)
 	return p
 end
 
--- A crimson ring for the nth talent past your build.
 local function Over(n)
 	local ring = overs[n]
 	if ring then return ring end
@@ -104,8 +107,6 @@ local function Over(n)
 	return ring
 end
 
--- Our frame on a talent's button: its turn on the family's numbered pin (UI.NumberMark: the next one lit in your
--- color), and for the next one a ring that breathes while a point waits.
 local function Mark(turn)
 	local mark = marks[turn]
 	if mark then return mark end
@@ -136,7 +137,7 @@ local function Mark(turn)
 	return mark
 end
 
--- Every mark stood again on the window's buttons (the game pools them: placed afresh on every lay).
+-- Puts the marks on the right buttons. The game reuses its buttons, so all of them are placed again each time.
 local function Lay()
 	for _, mark in pairs(marks) do mark:Hide() end
 	for _, ring in pairs(overs) do ring:Hide() end
@@ -167,7 +168,7 @@ local function Lay()
 			mark:ClearAllPoints()
 			mark:SetAllPoints(button)
 			if mark.breathe then
-				-- (A breath already going is left to go on.)
+				-- Playing it again would restart the pulse.
 				if plan.left <= 0 then mark.breathe:Stop() elseif not mark.breathe:IsPlaying() then mark.breathe:Play() end
 			end
 			mark:Show()
@@ -175,6 +176,7 @@ local function Lay()
 	end
 end
 
+-- One Lay for all the events of a frame.
 local function Soon()
 	if soon then return end
 	soon = true
@@ -184,7 +186,7 @@ local function Soon()
 	end)
 end
 
--- A marked talent's hover says its turn, and one past your build says so.
+-- Adds our line to a talent's tooltip.
 local function Tell(_, button, tooltip)
 	if not (on and plan and not plan.strayed and button and button.GetNodeID) then return end
 	local node = button:GetNodeID()
@@ -217,7 +219,6 @@ local function Hook()
 	end
 	events:SetScript("OnEvent", function() if on then Soon() end end)
 	Shy:On("SHY_BUILD", function() if on then Soon() end end)
-	-- The talents' page shown again (the marks went with it).
 	local window = PlayerSpellsFrame.TalentsFrame
 	if window then window:HookScript("OnShow", function() if on then Soon() end end) end
 end
@@ -234,7 +235,7 @@ function TB.On(want)
 	Lay()
 end
 
--- For a look (and the tests).
+-- Talents.lua uses Plan. The others are for tests.
 function TB.Plan() return plan end
 function TB.Mark(turn) return marks[turn] end
 function TB.Over(n) return overs[n] end

@@ -121,6 +121,11 @@ Shy.Keys.Utility(JOBS, {
 	{ name = "Disease Totem", what = "Disease Cleansing Totem", spells = { 8170 } },
 	{ name = "Far Sight", spells = { 6196 } },
 })
+-- Your totem bar already sets out most totems at once, so single ones give up their buttons first.
+Shy.Keys.Pages(JOBS, { down = "Weapon",
+	near = { "Shield", "Burst", "Raise" },
+	also = { "Recall" },
+	far = { "Magma", "Wind Totem", "Stoneclaw", "Disease" } })
 K.JOBS = JOBS
 
 -- How to play by level and build. Each step names a job above, for one enemy and for a few.

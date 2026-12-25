@@ -28,7 +28,7 @@ ns.Feature({
 })
 
 -- Train all buys everything you can afford in one click. The game only takes a purchase from a click.
--- Never for pet lessons. The game teaches those only from its own Train button.
+-- Never for pet lessons. The game teaches those only from its Train button.
 local trainButton
 
 local function PetLessons()
@@ -62,7 +62,7 @@ local function TrainAll()
 	for n = #plan, 1, -1 do BuyTrainerService(plan[n]) end
 end
 
--- ShySkin's trainer window has its own Train all. This button hides then, and so does the tweak's row.
+-- ShySkin's trainer window has a Train all too. This button hides then, and so does the tweak's row.
 local function SkinTrains()
 	local skin = Shy.addons.Skin
 	return skin ~= nil and skin.owns ~= nil and skin.owns.trainAll == true

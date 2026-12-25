@@ -1,11 +1,5 @@
--- A suggested route, waiting for your answer: a row of ShyCore's group piece (Shy.Party), in the drawer under the
--- head, while a place someone shared (Share.lua) is open. It says who suggests it, in their class's color, where it
--- is and how long the way there takes, with Accept and Decline at its end; its weave is the time left to answer,
--- draining. A click on it shows the place on the map. It comes in with the game's world quest chime.
---
--- A ping (something a group member pointed out) has no row: the head at the top says it for a moment.
---
--- /shy routes switches suggestions off and on, and so does the group piece's layout panel.
+-- Shows the pins other players share with you (Share.lua). A suggested route is a row in ShyCore's group window
+-- (Shy.Party) with Accept and Decline. A ping is a short message at the top of the screen (Shy.Notices).
 
 local Way = Shy.Way
 local Share = Way.Share
@@ -13,7 +7,7 @@ local UI = Shy.UI
 local C = UI.colors
 
 local K = {
-	PINGED = 8,                     -- seconds the head says what was pointed out
+	PINGED = 8,                     -- seconds a ping is shown
 }
 local DOT = "  \194\183  "
 
@@ -22,16 +16,23 @@ local function Minutes(seconds)
 	return ("%d min"):format(math.floor(seconds / 60 + 0.5))
 end
 
--- "Goldshire  ·  Elwynn Forest 42.1, 65.0  ·  4 min": the place's own name where it has one.
+local Refresh
+-- Always the same function: a journey remembers who to call by it.
+local function Timed() Refresh() end
+
+-- Returns "Goldshire  ·  Elwynn Forest 42.1, 65.0  ·  4 min". offer.away caches the last part, false if there's none.
+-- While the time is still being worked out it isn't cached, and Timed updates the row.
 local function Says(offer)
 	local parts = {}
 	if offer.title ~= ("%s's pin"):format(offer.from) then parts[#parts + 1] = offer.title end
 	parts[#parts + 1] = offer.where
-	if offer.away == nil then
-		local seconds, yards = Share.Away(offer)
-		offer.away = seconds and Minutes(seconds) or yards and ("%d yd"):format(math.floor(yards + 0.5)) or false
+	local away = offer.away
+	if away == nil then
+		local seconds, yards, working = Share.Away(offer, Timed)
+		away = seconds and Minutes(seconds) or yards and ("%d yd"):format(math.floor(yards + 0.5)) or false
+		if not working then offer.away = away end
 	end
-	if offer.away then parts[#parts + 1] = offer.away end
+	if away then parts[#parts + 1] = away end
 	return table.concat(parts, DOT)
 end
 
@@ -39,8 +40,8 @@ local function Accept(row) Share.Accept(row.offer) end
 local function Decline(row) Share.Decline(row.offer) end
 local function Show(row) Shy.Maps.Open(row.offer.map) end
 
--- The open suggestions, oldest first, as the group piece's rows. A new one rings as it comes.
-local function Refresh(what, record)
+-- Rebuilds the rows. `what` and `record` come from SHY_WAY_SHARE. A new offer plays a sound once.
+Refresh = function(what, record)
 	local Party = Shy.Party
 	if not Party then return end
 	if what == "offer" and record and not record.rung then
@@ -55,8 +56,6 @@ local function Refresh(what, record)
 	Party.Offers(rows)
 end
 
--- Something a group member pointed out (Share.Ping): the head says what and who for a few seconds, in
--- their class's color, the raid mark before its name; a click on it has it lead you there.
 local function Pinged(ping)
 	local head = Shy.Notices
 	if not (head and head.Voice) then return end
@@ -81,14 +80,14 @@ Shy:On("SHY_LOGIN", function()
 		label = "Suggested routes", hint = "Places your friends send you, to take or leave.",
 		shown = function() return not Way.asleep end,
 		get = Share.On,
-		set = function(on) Share.SetOn(on) end,
+		set = function(on) Shy.Settings.Change("Way", "routes", on) end,
 	})
 	Refresh()
 end)
 
--- (For finding faults: the routes your friends suggest, offered or not. Not listed.)
+-- nil leaves it out of the /shy list.
 Shy.Command("routes", nil, function()
 	if Way.asleep then return end
-	Share.SetOn(not Share.On())
-	Shy.addons.Way:Print(Share.On() and "routes your friends suggest are offered again." or "routes your friends suggest are off.")
+	Shy.Settings.Change("Way", "routes", not Share.On())
+	Shy.addons.Way:Print(Share.On() and "suggested routes are on." or "suggested routes are off.")
 end)

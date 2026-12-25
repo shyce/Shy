@@ -1,36 +1,36 @@
--- The core's minimap button and addon compartment entry (click: the hub; right-click: a menu of
--- every addon), and Shy.MinimapButton for addons that need a button of their own.
--- On a round map a button is a round icon on the rim. On a square map nothing of ours stands on
--- the map: the buttons are flat ones in a row in the map's title strip.
--- The strip holds what it has room for (the ladder, below): the rest are rows of the core button's menu.
+-- Shy's minimap button, its menu (Shy.WriteMenu), the addon compartment entry, and Shy.MinimapButton, which addons use
+-- to add a button.
+--
+-- On a round minimap the buttons are round icons around the edge. On a square one they're small flat icons in a row in
+-- the map's title bar (the "strip"). ShySkin lays the strip out, and calls Shy.MinimapStrip and Shy.MinimapFit here.
+-- Buttons that don't fit the strip are "folded": they become rows in the Shy button's menu.
 
 local Shy = Shy
 local B, UI, Theme = Shy.Brand, Shy.UI, Shy.Theme
 local S = Shy.Skin.colors
 local core = Shy.core
-local WriteGathered   -- the menu's rows for other addons' buttons ("Other addons' buttons", below)
-local buttons = {}    -- the family's buttons, in the order made (Shy.MinimapButton, below)
-local pieces = {}     -- the strip owner's own tools on the ladder (Shy.MinimapPiece, below)
-local tracked = false -- tracking has a place of its own on the map (Shy.SetMinimapTracking): not a row of the menu
-local room            -- how wide the strip's tools may stand together (Shy.MinimapFit); nil: as wide as they are
-local short = false   -- the ladder folded a tool for want of room
-local lead            -- gives the menu its first line (Shy.MinimapLead)
+local WriteGathered   -- the menu's rows for other addons' buttons
+local buttons = {}    -- made by Shy.MinimapButton
+local pieces = {}     -- made by Shy.MinimapPiece
+local tracked = false -- Shy.SetMinimapTracking
+local room            -- the width from Shy.MinimapFit, or nil for no limit
+local short = false   -- something is folded because the strip is too narrow
+local lead            -- Shy.MinimapLead
 
--- The ladder. A strip short of room keeps the zone's name and the time whole: its tools give way, the lowest rank
--- first, and each is a row of the menu until there is room again. The family's own button never folds: it holds the
--- menu. A button's rank is def.rank, else `stay` for one made to stay and `loose` for the rest.
+-- When the strip is too narrow, the tools with the lowest rank fold first, so the zone's name and the time stay whole.
+-- Shy's button never folds, because it holds the menu. A button without def.rank is `stay` if def.stay is set, or else
+-- `loose`.
 Shy.MINIMAP_RANK = {
-	lock = 1,       -- set once and left: the first to go
-	loose = 2,      -- a button with no place of its own (the launch, the bug reporter)
-	tracking = 3,   -- the game's tracking button
-	calendar = 4,   -- the game's calendar
-	stay = 5,       -- quick access (the group's button, with its count): the last to go
-	mail = 6,       -- mail waiting with the map folded: never in the strip, first in the menu
+	lock = 1,
+	loose = 2,
+	tracking = 3,
+	calendar = 4,
+	stay = 5,       -- buttons you need often, like the group's
+	mail = 6,       -- only in the menu, and first there: mail is waiting and the map is folded
 }
 local RANK = Shy.MINIMAP_RANK
 
--- Frame levels over the minimap. Pins take the first `pins`; what stands on the map for you to use (the zoom, the
--- dials, the letter, the foot's words) stands at `over`, above every pin.
+-- Frame levels above the minimap's. Pins use up to `pins`. Controls on the map (zoom, mail) use `over`, above them.
 Shy.MINIMAP_LEVEL = { pins = 20, over = 24 }
 
 local function OpenHub()
@@ -41,13 +41,12 @@ local function Rank(button)
 	return button.def.rank or (button.def.stay and RANK.stay or RANK.loose)
 end
 
--- A row's picture: a UI.Menu icon, or what gives one.
 local function Icon(icon)
 	if type(icon) == "function" then return icon() end
 	return icon
 end
 
--- A folded button's row: its words, its glyph, what it says now, its click (either mouse button).
+-- The menu row for a folded button. Then wraps a click so the menu's `done` runs after it.
 local function WriteButton(root, b, Then, done)
 	local def = b.def
 	local label = def.label
@@ -65,7 +64,7 @@ local function WriteButton(root, b, Then, done)
 	if said then entry:SetDetail(said) end
 end
 
--- A folded piece's row: a game dropdown's rows as a submenu of ours, else its click.
+-- The menu row for a folded piece.
 local function WritePiece(root, p, Then, done)
 	local entry
 	if p.dropdown then
@@ -77,11 +76,11 @@ local function WritePiece(root, p, Then, done)
 		entry = root:CreateButton(p.label, p.onClick and Then(p.onClick) or nil)
 		if p.secure then
 			entry:SetSecure(p.secure, done)
-			-- (A secure row waits for the fight's end.)
+			-- Secure clicks can't be set up in combat.
 			if not p.onClick and InCombatLockdown() then entry:SetEnabled(false) end
 		end
 	end
-	local sub = Icon(p.sub)   -- (words, or what gives them)
+	local sub = Icon(p.sub)   -- works for text too: a value, or a function that returns it
 	if sub then entry:SetSub(sub) end
 	local icon = Icon(p.icon)
 	if icon then entry:SetIcon(icon) end
@@ -89,8 +88,8 @@ local function WritePiece(root, p, Then, done)
 	if said then entry:SetDetail(said) end
 end
 
--- What the strip isn't showing, as rows under "Minimap": the tools that stay longest first. The screen's lock is
--- not a row: it is a tool in the menu's foot (def.listed). Returns the folded buttons by their addon.
+-- Everything folded, as rows under "Minimap", highest rank first. def.listed skips a button that's already in the menu,
+-- like the lock in its footer. Returns { [addon] = its folded button }.
 local function WriteFolded(root, Then, done)
 	local byAddon, list = {}, {}
 	for _, b in ipairs(buttons) do
@@ -117,19 +116,10 @@ local function WriteFolded(root, Then, done)
 	return byAddon
 end
 
--- The one menu's width: room for a row's words and what stands at its right, never squeezed to its button.
 Shy.MENU_WIDTH = 270
 
--- The one menu, short enough to need no scrolling:
---   what you come for: Settings (the main row), the theme, setup until it is done
---   "Minimap": the tools its strip isn't showing, each with how it is now; then other addons' buttons
---   the family: its addons, what's new, the addons it stands in for, the task manager with its new errors
---   "Open": each addon that has a window of its own
---   apart, last and marked: the way back to the game's UI
---   in the foot, as in every piece's menu: the screen's lock and Edit Mode
--- An addon with settings and no window has no row: Settings lists every addon.
--- Shy.WriteMenu(root, done) writes it into a menu writer's root (the game menu's Shy button opens it
--- too); done(), if given, runs after an entry has done its work.
+-- Writes Shy's menu into `root` (a UI.Menu writer). done() runs after any click, if given. The Shy button in the game
+-- menu uses this too. Keep it short enough to not need scrolling.
 function Shy.WriteMenu(root, done)
 	local function Then(fn)
 		if not done then return fn end
@@ -143,22 +133,18 @@ function Shy.WriteMenu(root, done)
 	settings:SetPrimary()
 	if Shy.Setup then
 		root:CreateButton("Change theme", Then(function() Shy.Hub.Open("theme") end)):SetIcon({ Shy.Skin.GLYPH.star, UI.colors.dim })
-		-- (Until you're set up every row here opens the walk: this one says so. After, the window is the way.)
 		if not Shy.Setup.Done() then
 			root:CreateButton("Set up", Then(function() Shy.Setup.Start() end)):SetIcon({ Theme.MarkArt(Shy.MEDIA .. "SetupMark", UI.MENU_ROW.icon) })
 		end
 	end
-	-- The minimap's own: the tools its strip isn't showing, then other addons' buttons.
 	local byAddon = WriteFolded(root, Then, done)
 	WriteGathered(root, Then)
 	root:CreateDivider()
-	-- The family at a glance: every addon, what each does, which are on.
 	root:CreateButton(Shy.Brand.FAMILY .. " addons", Then(function() Shy.Hub.Open("home") end)):SetIcon({ Theme.MarkArt(Shy.core.mark, UI.MENU_ROW.icon) })
-	-- What's new again, told or not.
 	if Shy.News then
 		root:CreateButton("What's new", Then(function() Shy.News.Open(true) end)):SetIcon(UI.MenuGlyph("info"))
 	end
-	-- The addons Shy does, while there are any: how many are still on and not kept, beside it.
+	-- Your addons that do the same as one of ours. The count is the ones still on that you haven't chosen to keep.
 	local others = Shy.Others and Shy.Others.Doubled(true) or {}
 	if #others > 0 then
 		local row = root:CreateButton("Your addons", Then(function() Shy.Others.Open(true) end))
@@ -169,15 +155,12 @@ function Shy.WriteMenu(root, done)
 		end
 		if due > 0 then row:SetDetail(UI.Wrap(UI.colors.alert, due == 1 and "1 to look at" or (due .. " to look at"))) end
 	end
-	-- (ShyMonitor loads as it is first asked for.)
 	local fresh = Shy.Errors and Shy.Errors.Fresh() or 0
 	local monitor = root:CreateButton("Task manager", Then(function() Shy.Monitor() end))
 	monitor:SetIcon({ Theme.MarkArt("Interface\\AddOns\\ShyMonitor\\Media\\ShyMonitorMark", UI.MENU_ROW.icon) })
 	if fresh > 0 then monitor:SetDetail(Shy.UI.Wrap(Shy.UI.colors.alert, fresh == 1 and "1 error" or (fresh .. " errors"))) end
 
-	-- The addons with a window of their own, by name. None is listed twice: not one whose button is among the
-	-- minimap's rows above, nor the task manager. (One turned off with no reload has nothing to open: it is left
-	-- out until it is on again.)
+	-- Addons with a window, except the ones already listed above and the ones that are turned off.
 	local listedAbove = Shy.addons.Monitor
 	root:CreateSection("Open")
 	for _, group in ipairs(Shy.Listed(function(a) return a.OpenWindow ~= nil and a ~= listedAbove and not Shy.Asleep(a) and not byAddon[a] end)) do
@@ -185,26 +168,23 @@ function Shy.WriteMenu(root, done)
 			root:CreateButton(a.suffix, Then(function() a:OpenWindow() end)):SetIcon({ Theme.MarkArt(a.mark, UI.MENU_ROW.icon) })
 		end
 	end
-	-- Last and apart: the way back to the game's own UI. Its window says what is put back and asks before it does.
 	if Shy.Leave then
 		root:CreateDivider()
 		local leave = root:CreateButton("Back to the game's UI", Then(function() Shy.Leave.Open() end))
 		leave:SetIcon(UI.MenuGlyph("reset", UI.colors.bad))
 		leave:SetDanger()
 	end
-	-- The screen's lock and Edit Mode, as tools in the foot.
+	-- The lock and Edit Mode, in the footer.
 	Shy.HUD.ScreenTools(root, done)
 end
 
--- The one menu's title: the family's name and mark, wherever the menu is opened from. Returns the title.
 function Shy.WriteMenuTitle(root)
 	local title = root:CreateTitle(Shy.Brand.FAMILY)
 	title:SetIcon({ Theme.MarkArt(Shy.core.mark, UI.MENU_ROW.icon) })
 	return title
 end
 
--- From the map's button the title's line is what the strip's owner says (the zone's whole name while the strip
--- cuts it).
+-- owner: the button, or nil when it's opened from the addon compartment.
 local function OpenMenu(owner)
 	Shy.UI.ContextMenu(owner, function(root)
 		local title = Shy.WriteMenuTitle(root)
@@ -214,7 +194,7 @@ local function OpenMenu(owner)
 	end, { width = Shy.MENU_WIDTH })
 end
 
--- The game's master volume, 0 to 1, and what the hover says of it.
+-- The mouse wheel on Shy's button changes the master volume.
 local VOLUME = "Sound_MasterVolume"
 local function Volume()
 	return tonumber(C_CVar.GetCVar(VOLUME)) or 1
@@ -225,10 +205,7 @@ local function Loudness()
 	return ("Volume %d%%"):format(math.floor(Volume() * 100 + 0.5))
 end
 
--- The hover of the core's button and of its entry in the game's addon menu: what a click does, said
--- at once, close to the mouse. The list of addons is the right click's menu: listed in a hover it
--- looked like something to click, and was gone before the mouse reached it.
--- The button on the map (`draggable`) also takes the mouse wheel: its note is the volume then.
+-- draggable: true for the button on the map, which also handles the mouse wheel. nil for the addon compartment.
 local function ShowTip(owner, side, draggable)
 	local n = 0
 	for _, a in ipairs(Shy.order) do
@@ -237,13 +214,12 @@ local function ShowTip(owner, side, draggable)
 	local menu = "Right-click lists your addons."
 	if short then
 		menu = "Right-click: the tools with no room here, your addons, the task manager."
-	elseif Shy.MinimapShape() == "SQUARE" then
+	elseif Shy.MinimapShape() == "SQUARE" or owner.inStrip then
 		menu = "Right-click: your addons, the task manager."
 		for _, p in ipairs(pieces) do
 			if p.folded and p.id == "tracking" and not tracked then menu = "Right-click: tracking, your addons, the task manager." end
 		end
 	end
-	-- (What waits for you in the menu is said first.)
 	for _, p in ipairs(pieces) do
 		if p.folded and p.alert then menu = p.label .. ". " .. menu end
 	end
@@ -251,8 +227,6 @@ local function ShowTip(owner, side, draggable)
 		or ("Click opens /shy. " .. menu), {
 		side = side,
 		note = draggable and Loudness() or (n == 1 and "1 addon" or (n .. " addons")),
-		-- In the square map's strip the buttons are a fixed row: nothing to drag.
-		hints = draggable and Shy.MinimapShape() == "ROUND" and { { "left", "Drag" } } or nil,
 	})
 end
 
@@ -276,41 +250,45 @@ end
 
 -- Minimap buttons
 
-local SIZE, ICON, ICON_HOVER, ICON_PRESSED = 31, 27, 31, 24   -- on the rim
+-- Around a round map
+local SIZE, ICON, ICON_HOVER, ICON_PRESSED = 31, 27, 31, 24
+local RING = 5                        -- how far past the map's edge a button's middle is
 
--- Round minimap: each button on the ring at its saved angle.
-local RING = 5                        -- button center, this far past the round map's rim
--- Square minimap: a row in the map's title strip, in creation order, each button a flat plate like
--- the strip's own (tracking, the calendar) with the addon's glyph on it. A button with a count is
--- wider: glyph and number in gold.
-local STRIP, GLYPH, GAP = 16, 12, 2   -- a strip button's side; its glyph; between two buttons
-local REST = 0.62                     -- a strip glyph's opacity at rest
+-- In the strip
+local STRIP, GLYPH, GAP = 16, 12, 2   -- the size of a button and of its glyph, and the space between buttons
+local REST = 0.62                     -- a glyph's alpha without the mouse on it
 local CLEAR = { 0, 0, 0, 0 }
-local COUNT_IN, COUNT_END = 2, 4      -- a count: this far past the glyph; the plate's end past it
-local LIGHT, LIGHT_PEAK = 1.2, 0.7    -- Light(): seconds it takes, up and down; its brightest
+local COUNT_IN, COUNT_END = 2, 4      -- the space before and after a count
 local shape = "ROUND"
+-- What Shy.SetMinimapRim was given, for a theme with special buttons on a round map. nil for our round icons.
+--   { disc, scale, out }     the theme's round buttons (Shy.MinimapDisc) around its ring. scale: their size. out: how
+--                            far past the map's edge their middles are.
+--   { row = true, plate }    a row like the strip's (Shy.MinimapStrip says where), growing to the left. plate: the art
+--                            behind each button, { look, art, w, h, ends = { left, right } }.
+local rim
+local function InRow() return shape == "SQUARE" or (rim ~= nil and rim.row == true) end
 
--- The row: a frame as wide as the buttons showing, in the strip's own units whatever size the map is
--- set to. It ends `gap` before the frame the strip's owner names (Shy.MinimapStrip); with none named
--- it stands over the map's top right corner.
+-- The row of buttons, always as wide as the buttons shown. Its right end is `railGap` left of `railEnd` (from
+-- Shy.MinimapStrip), or at the map's top right corner without one.
 local rail = CreateFrame("Frame", nil, Minimap)
 rail:SetSize(1, STRIP)
 local railEnd, railGap = nil, GAP
 
 local PlaceAll
 
--- Who stands in the strip and who is a row of the menu. With "Gather addon buttons" on, every button not made to
--- `stay` folds (a piece that is `loose` too). Then, short of the room the strip's owner gives (Shy.MinimapFit), the
--- lowest rank still standing folds, again and again until the rest fits: among equals, the one made last. Each
--- pass starts from everyone standing, so a tool comes back as soon as it fits.
--- Returns whether a button's place changed, and whether one of the owner's pieces did.
+-- Decides what's in the strip and what's folded.
+-- "Gather addon buttons" folds every button without def.stay, and every `loose` piece. Then, while the rest is wider
+-- than `room`, the lowest rank folds, and the newest one if two have the same. It always starts from everything shown,
+-- so a tool comes back when it fits again.
+-- Returns two booleans: whether a button changed, and whether a piece did.
 local function Ladder()
-	-- (Only while the family's own button is there to hold what folds.)
-	local menu = shape == "SQUARE" and core.db.minimap
+	-- Nothing folds without Shy's button, because its menu is where folded tools go.
+	local menu = (shape == "SQUARE" or rim ~= nil) and core.db.minimap
 	local gathering = menu and core.db.gather ~= false
 	local used, held = 0, 0
 	for _, b in ipairs(buttons) do
-		b.fold = gathering and not b.def.core and not b.def.stay or false
+		b.fold = gathering and not b.def.core and not b.def.stay
+			or menu and rim ~= nil and shape == "ROUND" and Rank(b) == RANK.lock or false
 		if not b.fold and b:IsShown() then used = used + GAP + (b.wide or STRIP) end
 	end
 	if used > 0 then used = used - GAP end
@@ -344,40 +322,40 @@ local function Ladder()
 		if p.folded ~= fold then p.folded, theirs = fold, true end
 		waiting = waiting or (fold and p.alert == true)
 	end
-	-- (A count or a piece that says something waits, folded away, shows on the button that holds the menu: its
-	-- glyph in gold.)
+	-- Shy's button turns gold if a folded button has a count or a folded piece has an alert.
 	for _, b in ipairs(buttons) do
 		if b.def.core then b:SetAlert(held > 0 or waiting) end
 	end
 	return ours, theirs
 end
 
--- A tool of the strip owner's own (the game's calendar, its tracking button) takes its turn on the ladder with the
--- family's buttons. The owner says when it has a place and how wide, then asks (Shy.MinimapFit) and reads `folded`.
+-- Adds one of the game's tools (the calendar, tracking) to the strip, so it can fold like our buttons. The caller
+-- keeps `on` and `width` current, calls Shy.MinimapFit, and then hides the tool if piece.folded is true.
 --   local piece = Shy.MinimapPiece({
 --       id = "calendar", rank = Shy.MINIMAP_RANK.calendar,
---       on = false, width = 0,                   -- it has a place in the strip; the room it takes there, its gap too
---       loose = true,                            -- folds with "Gather addon buttons" on, as a button not made to stay
---       menu = true,                             -- or: always a row of the menu while it is on, never in the strip
---       alert = true,                            -- folded, it turns the family's button gold: something waits
---       -- Its row in the menu while folded:
---       label = "Calendar", sub = "a second line",   -- (sub: or a function giving it)
---       icon = icon,                             -- a UI.Menu icon, or a function giving one
---       detail = function() return "..." end,    -- dim words at the row's right
---       secure = { ... },                        -- a click the game must make itself (a SecureActionButton's attributes)
---       onClick = function() end,                -- else its click
---       dropdown = aGameDropdown,                -- or: that dropdown's rows, as a submenu
+--       on = false,                              -- whether it's in use now
+--       width = 0,                               -- its width in the strip, with its gap
+--       loose = true,                            -- "Gather addon buttons" folds it
+--       menu = true,                             -- always in the menu, never in the strip
+--       alert = true,                            -- turns Shy's button gold while it's folded
+--       -- Its row in the menu:
+--       label = "Calendar",
+--       sub = "a second line",                   -- or a function that returns it
+--       icon = icon,                             -- a UI.Menu icon, or a function that returns one
+--       detail = function() return "..." end,    -- dim text on the right
+--       -- One of these for the click:
+--       onClick = function() end,
+--       secure = { ... },                        -- a SecureActionButton's attributes. With onClick too, both run.
+--       dropdown = aGameDropdown,                -- shows that dropdown's rows as a submenu
 --   })
---   piece.folded                                 -- it is a row of the menu, not in the strip
 function Shy.MinimapPiece(piece)
 	piece.on, piece.width, piece.folded = piece.on or false, piece.width or 0, false
 	pieces[#pieces + 1] = piece
 	return piece
 end
 
--- Whoever lays out the square map's strip says how wide its tools may stand together: the family's row and the
--- owner's own pieces, all but the zone's name, the time and what never gives way. nil: as wide as they are.
--- Returns true when one of the owner's pieces changed places: the owner lays the strip out again.
+-- width: how much room our buttons and the pieces have together in the strip. nil for no limit.
+-- Returns true if a piece folded or came back. The caller must then lay the strip out again.
 function Shy.MinimapFit(width)
 	room = width
 	local ours, theirs = Ladder()
@@ -385,18 +363,19 @@ function Shy.MinimapFit(width)
 	return theirs
 end
 
--- Whoever lays the strip out may give the menu a first line: fn() returns it, or nil for none.
+-- fn() returns a line to show under the menu's title, or nil. ShySkin shows the zone's whole name there when the strip
+-- cuts it off.
 function Shy.MinimapLead(fn)
 	lead = fn
 end
 
--- Whoever dresses the map says tracking has a place of its own on it: the menu then leaves it out.
+-- own: true if the tracking button is on the map itself. The menu then leaves it out.
 function Shy.SetMinimapTracking(own)
 	tracked = own == true
 end
 
--- What the row and its buttons hang from: what the strip's owner stands them beside, so a map folded away (hidden)
--- leaves its strip standing; the map itself on its rim.
+-- Sets the parent of the row and the buttons. In the strip that isn't the minimap, so they stay visible when the map is
+-- folded.
 local function Hang(holder)
 	if rail:GetParent() ~= holder then rail:SetParent(holder) end
 	for _, button in ipairs(buttons) do
@@ -404,8 +383,16 @@ local function Hang(holder)
 			button:SetParent(holder)
 			button:SetFrameStrata("MEDIUM")
 			button:SetFrameLevel(Minimap:GetFrameLevel() + 8)
+			button.raised = false
 		end
 	end
+end
+
+-- A row on a round map can overlap it, so it goes above the pins.
+local function Raise(button, up)
+	if (button.raised or false) == up then return end
+	button.raised = up
+	button:SetFrameLevel(Minimap:GetFrameLevel() + (up and Shy.MINIMAP_LEVEL.over or 8))
 end
 
 local function PlaceRow()
@@ -420,37 +407,51 @@ local function PlaceRow()
 	else
 		rail:SetPoint("BOTTOMRIGHT", Minimap, "TOPRIGHT", 0, railGap)
 	end
-	for _, button in ipairs(buttons) do button:Dress(true, scale) end
+	for _, button in ipairs(buttons) do
+		button:Dress(true, scale)
+		Raise(button, shape ~= "SQUARE")
+	end
 	local _, theirs = Ladder()
 	local x = 0
+	-- On a round map the row grows from its right end.
+	local side, way = "LEFT", 1
+	if shape ~= "SQUARE" then side, way = "RIGHT", -1 end
 	for _, button in ipairs(buttons) do
 		if button.folded then
-			button:ClearAllPoints()   -- (nowhere: a frame with no point is not drawn and takes no mouse)
+			button:ClearAllPoints()   -- a frame without a point isn't drawn and doesn't take the mouse
 		elseif button:IsShown() then
 			if x > 0 then x = x + GAP end
 			button:ClearAllPoints()
-			button:SetPoint("LEFT", rail, "LEFT", x, 0)
+			button:SetPoint(side, rail, side, x * way, 0)
 			x = x + button:GetWidth()
 		end
 	end
-	-- Never nothing wide: what ends at the row's left edge keeps a place to end at.
+	-- Not 0: other frames are anchored to its left edge.
 	rail:SetWidth(math.max(x, 0.01))
-	-- (A button's count or showing moved one of the owner's pieces on the ladder: the owner lays the strip out again.)
+	-- A piece folded or came back, so the strip has to be laid out again.
 	if theirs then Shy:Fire("SHY_MINIMAP_FIT") end
 end
 
 function PlaceAll()
-	if shape == "SQUARE" then
+	if InRow() then
 		PlaceRow()
 	else
 		Hang(Minimap)
-		for _, button in ipairs(buttons) do button:Dress(false, 1) end
-		local _, theirs = Ladder()   -- (on the rim nothing folds)
+		rail:SetWidth(0.01)
+		rail:ClearAllPoints()
+		local scale = rim and rim.scale or 1
+		for _, button in ipairs(buttons) do button:Dress(false, scale) end
+		local _, theirs = Ladder()   -- without a `rim` this unfolds everything
 		if theirs then Shy:Fire("SHY_MINIMAP_FIT") end
+		local reach = (Minimap:GetWidth() / 2 + (rim and rim.out or RING)) / scale
 		for _, button in ipairs(buttons) do
-			if button.placed then
+			if button.folded then
+				button:ClearAllPoints()
+			elseif button.placed then
+				-- Above the theme's ring art.
+				local level = Minimap:GetFrameLevel() + (rim and Shy.MINIMAP_LEVEL.over or 8)
+				if button:GetFrameLevel() ~= level then button:SetFrameLevel(level) end
 				local angle = math.rad(button.def.getAngle())
-				local reach = Minimap:GetWidth() / 2 + RING
 				button:ClearAllPoints()
 				button:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * reach, math.sin(angle) * reach)
 			end
@@ -461,7 +462,7 @@ function PlaceAll()
 	end
 end
 
--- Called by whichever addon reshapes the minimap: "SQUARE", or "ROUND" to hand it back.
+-- to: "SQUARE" or "ROUND". Called by the addon that changes the minimap's shape.
 function Shy.SetMinimapShape(to)
 	shape = to
 	PlaceAll()
@@ -471,9 +472,85 @@ function Shy.MinimapShape()
 	return shape
 end
 
--- The minimap as you see it: the panel an addon draws round it (HUD.SetHousing) while it shows, else the game's
--- cluster. Left, bottom, right, top in UIParent units; nil while it can't be measured. With `home`: where it stands
--- at its home, wherever you moved it. What stands by the map goes by that, so moving the map moves only the map.
+-- to: a table as described at `rim` above, or nil. Call it again when the map's size changes. A `row` one must be set
+-- before Shy.MinimapStrip, and only needs to be set once.
+function Shy.SetMinimapRim(to)
+	if to == nil and rim == nil or to ~= nil and to.row and to == rim then return end
+	rim = to
+	PlaceAll()
+end
+
+-- A theme's round minimap button: a dark circle, an icon, a ring around them, and a light for the mouse.
+--   local disc = Shy.MinimapDisc(owner)
+--   disc:Wear(art)          shows the art on `owner`, or hides it (nil). It comes from the look's metadata:
+--                           { look, size, icon, ground = { art, w, h, x, y }, ring = ..., light = ... }
+--                           size and icon: the size of the button and of its icon. x, y: from the button's middle.
+--   disc:Light(on)
+--   disc:Icon(file, size)   file: one of the look's pieces by name, or a texture, whose border is cut off
+local Disc = {}
+Disc.__index = Disc
+Disc.CROP = 0.08   -- the border of a spell icon, as a share of its size
+local DISC_LAYERS = { ground = { "BACKGROUND", 2 }, ring = { "OVERLAY", 1 }, light = { "OVERLAY", 2 } }
+function Shy.MinimapDisc(owner)
+	return setmetatable({ owner = owner }, Disc)
+end
+function Disc:Part(name)
+	local t = self[name .. "Art"]
+	if not t then
+		local at = DISC_LAYERS[name]
+		t = self.owner:CreateTexture(nil, at[1], nil, at[2])
+		if name == "light" then
+			t:SetBlendMode("ADD")
+			t:Hide()
+		end
+		self[name .. "Art"] = t
+	end
+	return t
+end
+function Disc:Wear(art)
+	if art == self.art then return end
+	self.art = art
+	for name in pairs(DISC_LAYERS) do
+		local piece = art and art[name]
+		if piece then
+			local t = self:Part(name)
+			UI.DressArt(t, art, piece.art)
+			t:SetSize(piece.w, piece.h)
+			t:ClearAllPoints()
+			t:SetPoint("CENTER", piece.x or 0, piece.y or 0)
+			t:SetShown(name ~= "light")
+		elseif self[name .. "Art"] then
+			self[name .. "Art"]:Hide()
+		end
+	end
+	if self.picture then self.picture:SetShown(art ~= nil) end
+end
+function Disc:Light(on)
+	if self.lightArt then self.lightArt:SetShown(on == true and self.art ~= nil) end
+end
+function Disc:Icon(file, size)
+	local t = self.picture
+	if not t then
+		t = self.owner:CreateTexture(nil, "ARTWORK", nil, 1)
+		t:SetPoint("CENTER")
+		self.picture = t
+	end
+	if self.file ~= file then
+		self.file = file
+		if type(file) == "string" and self.art and Shy.UI.GamePiece(file, self.art.look) then
+			UI.DressArt(t, self.art, file, false, false)
+		else
+			t:SetTexture(file)
+			t:SetTexCoord(Disc.CROP, 1 - Disc.CROP, Disc.CROP, 1 - Disc.CROP)
+		end
+	end
+	t:SetSize(size, size)
+	t:SetShown(self.art ~= nil)
+end
+
+-- Returns the minimap's left, bottom, right, top in UIParent units, with the panel around it (HUD.SetHousing) if there
+-- is one. nil if it can't be measured yet.
+-- home: true for its default place, even if you moved it. Frames next to the map use that, so they don't move with it.
 function Shy.MinimapRect(home)
 	local cluster = MinimapCluster
 	if not cluster then return nil end
@@ -487,10 +564,8 @@ function Shy.MinimapRect(home)
 	return l, b, r, t
 end
 
--- Called by whoever lays out the square map's title strip, each time it does: the row of buttons
--- ends `gap` left of `before`, a frame standing in the strip (none: the strip is gone), and hangs
--- from what `before` hangs from. Returns the row's frame, as wide as the buttons showing: what
--- stands left of them ends at its left edge.
+-- Puts the row of buttons `gap` left of `before`, a frame in the strip, with the same parent. nil when there's no strip.
+-- Call it every time the strip is laid out. Returns the row's frame, for anchoring what goes left of it.
 function Shy.MinimapStrip(before, gap)
 	railEnd, railGap = before, gap or GAP
 	PlaceAll()
@@ -499,10 +574,9 @@ end
 
 Minimap:HookScript("OnSizeChanged", function() PlaceAll() end)
 
--- A button with def.secure is covered by the game's click (Shy.GameClick, standing): its left click does the
--- secure action, and hover, press, drag and every click are passed on to the button under it. A click from
--- addon code would run the game's handler in our taint, and what it builds would stay tainted (the issue
--- reporter's survey then can't send). The cover follows the button out of a fight and stays put in one.
+-- Puts an invisible secure button (Shy.GameClick) over a button with def.secure. Its left click does the secure action, and
+-- it passes every mouse event on to ours. A click from our code would taint the game's handler and whatever it creates.
+-- The issue reporter's survey couldn't be sent then, for example. It can't move in combat.
 local function Cover(button)
 	local GameClick = Shy.GameClick
 	if not GameClick then return end
@@ -510,7 +584,7 @@ local function Cover(button)
 		hidden = function(self) return self.folded end })
 end
 
--- A fight's end: every cover to where its button now is.
+-- Moves the covers that couldn't move in combat.
 local afterFight = CreateFrame("Frame")
 afterFight:RegisterEvent("PLAYER_REGEN_ENABLED")
 afterFight:SetScript("OnEvent", function() PlaceAll() end)
@@ -518,34 +592,30 @@ Minimap:HookScript("OnShow", function() PlaceAll() end)
 
 --   local button = Shy.MinimapButton({
 --       name = "ShyThingMinimapButton",          -- global frame name
---       icon = path,                             -- a round icon, for the round map's rim
---                                                -- (or function(button) returning a frame of the caller's: the round face)
---       glyph = path,                            -- a flat white glyph (32 x 32), for the square map's strip
---                                                -- (or function(texture, size) that puts one on the texture)
---       getAngle = function() return db.minimapAngle end,   -- degrees around the round minimap
+--       icon = path,                             -- a round icon, for a round map, or function(button) returning one
+--       glyph = path,                            -- a white 32 x 32 glyph, for the strip, or function(texture, size)
+--       getAngle = function() return db.minimapAngle end,   -- degrees around a round map, 0 is right, 90 is up
 --       setAngle = function(v) db.minimapAngle = v end,
 --       onClick = function(self, mouseButton) end,
 --       onEnter = function(self) end,
 --       onLeave = function(self) end,
---       -- In the square map's strip the button folds into the core's menu as a row (its click is the row's,
---       -- either mouse button) with "Gather addon buttons" on, or while the strip is short of room (the ladder):
---       addon = T,                               -- the row wears the addon's mark and name
---       label = "Report a bug",                  -- or function() -> the row's words (no addon)
---       menuIcon = icon,                         -- the row's picture (a UI.Menu icon, or a function giving one);
---                                                -- without one: the addon's mark, else the glyph's file
---       detail = function() return "..." end,    -- dim words at the row's right (none: its count)
---       stay = true,                             -- quick access: gathering leaves it its place in the strip
---       rank = Shy.MINIMAP_RANK.lock,            -- its turn on the ladder (none: `stay` or `loose`)
---       -- A left click that must run in the game's own hands (pressing one of the game's buttons):
---       -- a SecureActionButton's attributes, done before onClick is told of the click.
+--       stay = true,                             -- "Gather addon buttons" doesn't fold it
+--       rank = Shy.MINIMAP_RANK.lock,            -- when it folds (default: stay or loose)
+--       -- Its row in the menu while it's folded. A click there calls onClick.
+--       addon = T,                               -- uses the addon's icon and name
+--       label = "Report a bug",                  -- or a function that returns it
+--       menuIcon = icon,                         -- a UI.Menu icon, or a function that returns one. Default: the
+--                                                -- addon's icon, or the glyph if that's a path.
+--       detail = function() return "..." end,    -- dim text on the right. Default: its count.
+--       listed = true,                           -- no row, because it's somewhere else in the menu
+--       -- For a left click that presses one of the game's buttons: a SecureActionButton's attributes. It runs before
+--       -- onClick.
 --       secure = { type = "click", clickbutton = SomeGameButton },
 --   })
---   button:Place()        -- after the saved angle is known
+--   button:Place()        -- call it once the saved angle is loaded
 --   button:SetShown(...)  -- starts hidden
---   button:SetBadge(n)    -- a count: on the corner of a round button, beside the glyph in the strip; 0 hides it
---   button:SetTint(color) -- the glyph's color at rest in the strip (a palette table); nil: steel
---   button:Light(color)   -- lights up once, as something comes into play
---   button:TipSide()      -- for its hover's opts.side: under the button in the strip, left of it on the rim
+--   button:SetBadge(n)    -- a count, 0 for none
+--   button:TipSide()      -- which side its tooltip goes on (opts.side)
 function Shy.MinimapButton(def)
 	local button = CreateFrame("Button", def.name, Minimap)
 	button.def = def
@@ -556,7 +626,7 @@ function Shy.MinimapButton(def)
 	button:RegisterForDrag("LeftButton")
 	button:Hide()
 
-	-- On the rim: the round icon, a turning halo under it on hover, the count on its corner.
+	-- For a round map: the icon, a halo that turns while the mouse is on it, and the badge.
 	local halo = button:CreateTexture(nil, "BACKGROUND")
 	halo:SetTexture(B.GLOW)
 	halo:SetBlendMode("ADD")
@@ -574,19 +644,17 @@ function Shy.MinimapButton(def)
 	icon:SetSize(ICON, ICON)
 	icon:SetPoint("CENTER")
 
-	-- Light(): when it lit up, and in what color.
-	local litAt, litColor
-
 	local anim = CreateFrame("Frame", nil, button)
+	local rest = ICON   -- the icon's normal size (smaller in a theme's button)
 	local target = { size = ICON, halo = 0 }
 	local current = { size = ICON, halo = 0 }
 	local spin = 0
-	-- (At rest, its icon at size and its halo out, it stops: Wake starts it as anything changes.)
+	-- Hides itself when nothing moves anymore, which stops OnUpdate. Wake starts it again.
 	anim:SetScript("OnUpdate", Shy.Clocked("minimap: a button's light", function(self, dt)
 		local k = math.min(1, dt * 12)
 		current.size = current.size + (target.size - current.size) * k
 		current.halo = current.halo + (target.halo - current.halo) * k
-		if not litAt and target.halo == 0 and math.abs(target.size - current.size) < 0.01 and current.halo < 0.002 then
+		if target.halo == 0 and math.abs(target.size - current.size) < 0.01 and current.halo < 0.002 then
 			current.size, current.halo = target.size, 0
 			icon:SetSize(current.size, current.size)
 			halo:SetAlpha(0)
@@ -595,18 +663,9 @@ function Shy.MinimapButton(def)
 		end
 		icon:SetSize(current.size, current.size)
 		spin = spin + dt
-		local light = 0
-		if litAt then
-			local t = (GetTime() - litAt) / LIGHT
-			if t >= 1 then litAt = nil else light = LIGHT_PEAK * math.sin(t * math.pi) end
-		end
-		halo:SetAlpha(math.max(current.halo, light))
+		halo:SetAlpha(current.halo)
 		halo:SetRotation(spin * 0.6)
-		if light > current.halo then
-			UI.Tint(halo, litColor)
-		else
-			halo:SetVertexColor(B.Cycle(spin * 0.4))
-		end
+		halo:SetVertexColor(B.Cycle(spin * 0.4))
 	end))
 	local function Wake()
 		if not button.inStrip then anim:Show() end
@@ -620,17 +679,16 @@ function Shy.MinimapButton(def)
 	badge.bg:SetAllPoints()
 	Theme.Paint(badge.bg, UI.colors.alert)
 	badge.text = UI.Text(badge, "", UI.TYPE.note, true, UI.colors.onAlert)
-	badge.text:SetShadowColor(0, 0, 0, 0)   -- no shadow under dark text on gold
+	badge.text:SetShadowColor(0, 0, 0, 0)
 	Shy.Theme.Centre(badge.text, badge)
 	badge:Hide()
 
-	-- In the strip: the glyph bare on the header, the count after it. No plate: it rests quiet and
-	-- lights up under the mouse.
+	-- For the strip: the glyph and the count, on an invisible plate.
 	local plate = CreateFrame("Frame", nil, button)
 	plate:SetAllPoints()
 	UI.Skin(plate, CLEAR, CLEAR)
 	plate:Hide()
-	-- The plate is housing: it fades with the HUD, as the strip's own plates do.
+	-- shyHousing: regions that fade with the rest of the HUD's backgrounds.
 	button.shyHousing = { plate.shyBg, plate.shyEdges[1], plate.shyEdges[2], plate.shyEdges[3], plate.shyEdges[4] }
 	Shy.Skin.NewHome()
 	local glyph = plate:CreateTexture(nil, "ARTWORK")
@@ -639,7 +697,25 @@ function Shy.MinimapButton(def)
 	local count = UI.Text(plate, "", UI.TYPE.note, true, UI.colors.alert)
 	count:SetPoint("LEFT", glyph, "RIGHT", COUNT_IN, 0)
 	button.stripGlyph, button.stripWords = glyph, count
-	-- Light():a soft light behind the glyph, up and down once.
+	-- Shows a theme's art behind the button (rim.plate), or hides it (nil).
+	local backing
+	local function Back(art, wide)
+		if art and not backing then
+			backing = UI.DressThree(plate, "BACKGROUND", 1)
+			for _, t in ipairs({ backing.left, backing.run, backing.right }) do
+				button.shyHousing[#button.shyHousing + 1] = t
+			end
+			Shy.Skin.NewHome()
+		end
+		if not backing then return end
+		if art then
+			backing:Wear(art, art.art, art.ends[1], art.ends[2])
+			backing:Stand(plate, 0, 0, STRIP, STRIP / art.h)
+			backing:SetWidth(wide)
+		end
+		backing:SetShown(art ~= nil)
+	end
+	-- The light behind the glyph while the mouse is on it.
 	local shine = plate:CreateTexture(nil, "BORDER", nil, 7)
 	shine:SetTexture(B.GLOW)
 	shine:SetSize(STRIP * 2, STRIP * 2)
@@ -647,26 +723,23 @@ function Shy.MinimapButton(def)
 	shine:SetAlpha(0)
 
 	local unread = 0
-	local tint
 	local over, down = false, false
-	local alert = false   -- SetAlert: gold as with a count
+	local alert = false   -- SetAlert
 
-	-- The glyph as it is now: quiet at rest, gold while there is a count, lit under the mouse with a
-	-- soft light behind it, a step down while pressed.
+	-- Colors and places the glyph for its current state.
 	local function Ink()
 		local gold = unread > 0 or alert
-		UI.Tint(glyph, gold and UI.colors.alert or over and S.lit or tint or S.glyph)
+		UI.Tint(glyph, gold and UI.colors.alert or over and S.lit or S.glyph)
 		glyph:SetAlpha(over and 1 or gold and 1 or REST)
-		UI.Ink(count, unread > 0 and UI.colors.alert or tint or UI.colors.text)
-		if not litAt then
-			UI.Tint(shine, S.lit)
-			shine:SetAlpha(over and 0.35 or 0)
-		end
+		UI.Ink(count, unread > 0 and UI.colors.alert or UI.colors.text)
+		UI.Tint(shine, S.lit)
+		shine:SetAlpha(over and 0.35 or 0)
 		glyph:ClearAllPoints()
 		glyph:SetPoint("LEFT", plate, "LEFT", (STRIP - GLYPH) / 2 + (down and 1 or 0), down and -1 or 0)
 	end
 
-	-- One face or the other. `scale` brings a strip button to the strip's units.
+	-- strip: true for the strip's flat glyph, false for the round icon. scale: the button's scale. In the strip it makes
+	-- its units the same as the strip's.
 	function button:Dress(strip, scale)
 		self.inStrip = strip
 		self:SetScale(scale)
@@ -675,18 +748,31 @@ function Shy.MinimapButton(def)
 		halo:SetShown(not strip)
 		anim:SetShown(not strip)
 		badge:SetShown(not strip and unread > 0)
+		-- A theme's round button. Its icon doesn't grow for the mouse, because the disc has a light for that (`ringed`).
+		local art = not strip and rim and rim.disc or nil
+		if art and not self.disc then self.disc = Shy.MinimapDisc(self) end
+		if self.disc then self.disc:Wear(art) end
+		self.ringed = art ~= nil
 		if strip then
 			local say = unread > 0 and (unread > 9 and "9+" or tostring(unread)) or ""
 			count:SetText(say)
 			self.wide = say ~= "" and (STRIP - GLYPH) / 2 + GLYPH + COUNT_IN + count:GetStringWidth() + COUNT_END or STRIP
 			self:SetSize(self.wide, STRIP)
+			Back(shape ~= "SQUARE" and rim and rim.plate or nil, self.wide)
 			Ink()
 		else
-			self:SetSize(SIZE, SIZE)
+			local side = art and art.icon or ICON
+			if rest ~= side then
+				rest = side
+				target.size, target.halo, current.size = side, 0, side
+				icon:SetSize(side, side)
+			end
+			side = art and art.size or SIZE
+			self:SetSize(side, side)
 		end
 	end
 
-	-- Something folded into its menu waits for you (the ladder): its glyph in gold, as with a count of its own.
+	-- Turns the glyph gold, like a count does. Ladder uses it on Shy's button.
 	function button:SetAlert(on)
 		on = on == true
 		if alert == on then return end
@@ -702,33 +788,12 @@ function Shy.MinimapButton(def)
 		PlaceAll()   -- a count makes a strip button wider, and the row with it
 	end
 
-	function button:SetTint(color)
-		tint = color
-		Ink()
-	end
-
-	function button:Light(color)
-		litAt, litColor = GetTime(), color or UI.colors.hot
-		Wake()
-		UI.Tint(shine, litColor)
-		local at = litAt
-		plate:SetScript("OnUpdate", function(frame)
-			local t = (GetTime() - at) / LIGHT
-			if t >= 1 then
-				shine:SetAlpha(0)
-				frame:SetScript("OnUpdate", nil)
-			else
-				shine:SetAlpha(LIGHT_PEAK * math.sin(t * math.pi))
-			end
-		end)
-	end
-
 	function button:Place()
 		self.placed = true
 		PlaceAll()
 	end
 
-	-- (In the strip, toward the screen's middle: under it, or over it where the strip stands low.)
+	-- In the strip: toward the middle of the screen.
 	function button:TipSide()
 		if not self.inStrip then return "LEFT" end
 		local _, y = self:GetCenter()
@@ -737,7 +802,6 @@ function Shy.MinimapButton(def)
 	end
 
 	buttons[#buttons + 1] = button
-	-- Showing or hiding a button moves the ones after it in the row.
 	button:HookScript("OnShow", PlaceAll)
 	button:HookScript("OnHide", PlaceAll)
 
@@ -757,11 +821,11 @@ function Shy.MinimapButton(def)
 	end
 
 	button:SetScript("OnDragStart", function(self)
-		if shape == "SQUARE" then return end   -- the row is fixed
+		if InRow() then return end
 		self.dragging = true
 		def.onLeave(self)
 		self:SetScript("OnUpdate", FollowCursor)
-		-- This client sometimes never fires OnDragStop; any mouse release ends the drag.
+		-- The client doesn't always fire OnDragStop, so any mouse button going up ends the drag.
 		self:RegisterEvent("GLOBAL_MOUSE_UP")
 	end)
 	button:SetScript("OnDragStop", StopDrag)
@@ -770,28 +834,29 @@ function Shy.MinimapButton(def)
 	button:SetScript("OnClick", def.onClick)
 
 	button:SetScript("OnEnter", function(self)
-		if self.cover then self.cover:Fit() end   -- the mouse found the button itself: the cover was out of place
+		if self.cover then self.cover:Fit() end   -- if the mouse reached this button, the cover isn't over it
 		if not self.dragging then def.onEnter(self) end
-		target.size, target.halo = ICON_HOVER, 0.85
+		if self.ringed then self.disc:Light(true) else target.size, target.halo = ICON_HOVER, 0.85 end
 		over = true
 		Wake()
 		Ink()
 	end)
 	button:SetScript("OnLeave", function(self)
 		def.onLeave(self)
-		target.size, target.halo = ICON, 0
+		target.size, target.halo = rest, 0
+		if self.disc then self.disc:Light(false) end
 		over, down = false, false
 		Wake()
 		Ink()
 	end)
-	button:SetScript("OnMouseDown", function()
-		target.size = ICON_PRESSED
+	button:SetScript("OnMouseDown", function(self)
+		if not self.ringed then target.size = ICON_PRESSED end
 		down = true
 		Wake()
 		Ink()
 	end)
 	button:SetScript("OnMouseUp", function(self)
-		target.size = self:IsMouseOver() and ICON_HOVER or ICON
+		if not self.ringed then target.size = self:IsMouseOver() and ICON_HOVER or ICON end
 		down = false
 		Wake()
 		Ink()
@@ -816,7 +881,6 @@ local button = Shy.MinimapButton({
 	onLeave = HideTip,
 })
 
--- The mouse wheel on it sets the game's master volume, a step a notch; the hover says where it is.
 local VOLUME_STEP = 0.05
 button:EnableMouseWheel(true)
 button:SetScript("OnMouseWheel", function(self, delta)
@@ -827,21 +891,21 @@ button:SetScript("OnMouseWheel", function(self, delta)
 end)
 
 -- Other addons' buttons
--- Buttons other addons stand on the minimap leave it for a hidden holder of ours and are listed in the
--- core button's right-click menu, where a click (left or right) clicks them. Only while the core's button
--- is there to list them, and the setting is on (ShyCoreDB.gather, on unless set false). Taken: a named
--- Button of another addon, neither forbidden nor protected, button sized, that answers a click, and either
--- wears the ring nearly every addon's minimap button wears, or comes from an addon's folder and can be
--- dragged (a map pin can't). Blizzard's frames never wear that ring here; nothing of a Blizzard_ or a Shy
--- folder is taken. Given back, each goes to the parent, layer and level it had.
+--
+-- With "Gather addon buttons" on (ShyCoreDB.gather, nil counts as on), other addons' minimap buttons move to a hidden
+-- frame (`attic`) and are listed in the Shy button's menu. Turning it off puts them back.
+-- Theirs decides what counts as one: a named Button that takes clicks, is neither forbidden nor protected, has the size
+-- of a button, and isn't Blizzard's or ours. It must also have the ring most minimap buttons use, or come from an addon
+-- and be draggable, which a map pin isn't.
 local RING_FILE = "Interface\\Minimap\\MiniMap-TrackingBorder"
-local SMALLEST, LARGEST = 16, 48   -- a button's side; pins are smaller, panels larger
+local SMALLEST, LARGEST = 16, 48   -- pins are smaller, panels are bigger
 local attic = CreateFrame("Frame", nil, UIParent)
 attic:Hide()
 local ringProbe = attic:CreateTexture()
 ringProbe:SetTexture(RING_FILE)
-local taken, gathered = {}, {}   -- frame -> { parent, strata, level }; the frames, in the order found
-local owed = false               -- a change waits for the fight to end
+-- taken: frame -> where it was, { parent, strata, level }. gathered: the same frames as a list.
+local taken, gathered = {}, {}
+local owed = false               -- run Gather after combat
 
 local function Gathering()
 	return core.db.minimap and core.db.gather ~= false
@@ -852,7 +916,7 @@ local function Plain(value)
 	return value
 end
 
--- The addon folder a frame was made from, when the game says.
+-- The folder of the addon that made a frame, or nil if the game doesn't say.
 local function Folder(frame)
 	local where = Plain(frame:GetSourceLocation())
 	return type(where) == "string" and where:match("[Aa]dd[Oo]ns[/\\]([^/\\]+)") or nil
@@ -923,7 +987,7 @@ local function Gather()
 	end
 	for _, holder in ipairs({ Minimap, MinimapBackdrop }) do
 		for _, frame in ipairs({ holder:GetChildren() }) do
-			-- Its addon stood it on the map again: taken again.
+			-- If its addon put it back on the map, it's taken again.
 			local ok, theirs = true, taken[frame] ~= nil
 			if not theirs then ok, theirs = pcall(Theirs, frame) end
 			if ok and theirs then Take(frame) end
@@ -931,12 +995,13 @@ local function Gather()
 	end
 end
 
+-- Removes color codes and inline icons.
 local function Strip(text)
 	return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("|A.-|a", ""))
 end
 
--- What the button is called: its data's label, else its addon's title, else its frame's name without
--- the prefix a shared library gives it (up to an underscore) or the words "minimap" and "button".
+-- The button's name for the menu: its data object's label, or its addon's title, or its frame's name without the prefix
+-- a library adds (up to the last underscore) and without "MinimapButton".
 local function Called(frame)
 	local data = frame.dataObject
 	local label = type(data) == "table" and Plain(data.label)
@@ -949,7 +1014,7 @@ local function Called(frame)
 	return short ~= "" and short or name
 end
 
--- Its picture for the menu row: the `icon` it keeps, else its first picture that isn't the ring.
+-- Its icon for the menu: frame.icon, or else its first ARTWORK texture that isn't the ring. nil if there's none.
 local function Picture(frame)
 	local icon = frame.icon
 	if not (type(icon) == "table" and icon.GetObjectType and icon:GetObjectType() == "Texture") then
@@ -973,7 +1038,6 @@ local function Picture(frame)
 	return { file }
 end
 
--- A click from the menu is a click on the button, with the mouse button the row was clicked with.
 local function Press(frame, mouseButton)
 	if frame:GetScript("OnClick") then
 		frame:Click(mouseButton)
@@ -982,10 +1046,8 @@ local function Press(frame, mouseButton)
 	end
 end
 
--- Their rows, by name, under "Other addons": each with its own picture, clicked with either mouse button. More than
--- INLINE of them are one row that says how many and opens the list, so the menu stays short.
--- A button with no picture to read gets the window glyph: every row of the group has a picture.
--- then_(fn): Shy.WriteMenu's wrap for an entry's click.
+-- Up to INLINE of them are rows in the menu. More go in a submenu, so the menu stays short.
+-- then_: Shy.WriteMenu's Then.
 local INLINE = 2
 function WriteGathered(root, then_)
 	Gather()
@@ -1016,14 +1078,14 @@ function WriteGathered(root, then_)
 	end
 end
 
--- The buttons gathered now, for whoever asks (the tests, a report).
+-- Returns a copy of the list.
 function Shy.GatheredButtons()
 	local out = {}
 	for i, frame in ipairs(gathered) do out[i] = frame end
 	return out
 end
 
--- Other addons make their buttons as they load and at login: looked for again after each.
+-- Addons create their buttons when they load, at login, or a few seconds later (see OnLogin).
 local watch = CreateFrame("Frame")
 watch:RegisterEvent("ADDON_LOADED")
 watch:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -1040,7 +1102,6 @@ end
 
 function core:OnLogin()
 	Shy.UpdateMinimapButton()
-	-- Some make theirs a little after login.
 	C_Timer.After(2, Gather)
 	C_Timer.After(10, Gather)
 end

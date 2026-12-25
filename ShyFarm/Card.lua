@@ -1,16 +1,16 @@
--- The piece on the screen while you farm. Its header says what you are doing and where, the clock (stopped while
--- you rest) and the cog. Under it, side by side, the two figures that matter: what the session made and what that
--- comes to an hour; under them kills and corpses looted (or catches and the ones that got away). What you farm, once
--- picked with Find, stands next in a slot (nothing picked: no block, the room is the loot's): a creature (all it drops:
--- what a kill brings and how many you have looted), or the item counted on its own (how many you hold of how many
--- you want, the odds you have had and when you will have them all); an item with no price asks how to value it (the
--- auction house, a price you type, or the vendor's). Then the loot, the best first, each at what it is worth: coin,
--- things, and junk as one row. What was just looted lights a moment. At the auction house its foot looks up the
--- prices it lacks. How it stands is the clock's word in the header (paused, ready) and Start or Pause: no banners.
+-- Draws the farm window. Box.lua places it on screen, fills it and handles clicks.
 --
--- In ShyDock's deck it is a box with a tab ("Farm") that is offered while a session goes on, lowest in the deck so
--- nothing else moves for it; alone it stands where you put it, and is sized from its corners: the rows that fit
--- show, the rest are added up in the last.
+-- Card.View turns a session into plain data, then card:Fill draws that. From the top:
+--   header     title, clock, menu and close buttons
+--   figures    gold made, and gold an hour
+--   stats      kills and corpses, or catches. Free bag slots on the right
+--   tools      Start or Pause, Find, Reset
+--   want       what you farm, if you picked something
+--   ask        how to price it, if there's no price yet
+--   list       the loot, most valuable first. Scrolls
+--   foot       a button to look up missing prices, at the auction house
+--
+-- Box.lua loads later and adds what the buttons call (Card.Tool, Card.Answer, Card.RowTip and so on).
 
 local ADDON, ns = ...
 local T, S, P, A = ns.T, ns.Session, ns.Prices, ns.Auction
@@ -22,34 +22,33 @@ local Card = {}
 ns.Card = Card
 
 local K = {
-	WIDTH = 300,                  -- room for the theme's widest lettering on its buttons
-	HEAD = UI.HEAD.window.line,   -- a window's header: the icon, the title, the clock, the cog and the ×
-	PAD = 9,                      -- in from the sides
-	HERO = 38,                    -- the two figures and their captions
-	STATS = 20,                   -- kills and corpses, or catches
-	WANT = 48,                    -- the item farmed
-	ASK = 50,                     -- the question of its price
-	FEW = 5,                      -- free bag slots at or under which they're said in gold
-	THUMB = 12,                   -- the list's thumb, while it has more to show
-	ROW = 22,                     -- a loot row
-	ICON = 18,                    -- a loot row's picture
-	SLOT = 32,                    -- the farmed item's picture
-	SIGN = 20,                    -- a creature's sign in that slot, or the bag's for everything you loot
-	GLYPH = 20,                   -- Go there and Favorite, on what you farm
-	BAR = 3,                      -- the farmed item's progress
-	FOOT = 30,                    -- the auction house's button
-	TOOLS = 30,                   -- the controls: start or pause, go there, favorite, end
-	END = 8,                      -- under the last row
-	LEAST = 3,                    -- loot rows at the least
+	WIDTH = 300,                  -- fits the button labels in every theme's font
+	HEAD = UI.HEAD.window.line,   -- header height
+	PAD = 9,                      -- space at the sides
+	HERO = 38,                    -- height of the figures
+	STATS = 20,                   -- and of the other parts
+	WANT = 48,
+	ASK = 50,
+	FEW = 5,                      -- this many free bag slots or fewer turn gold
+	THUMB = 12,                   -- width kept for the scroll bar
+	ROW = 22,                     -- height of a loot row
+	ICON = 18,                    -- and its icon
+	SLOT = 32,                    -- icon of the item you farm
+	SIGN = 20,                    -- the glyph there when it's no item
+	GLYPH = 20,                   -- the Go there and Favorite buttons
+	BAR = 3,                      -- height of the progress bar
+	FOOT = 30,                    -- height of the part with the auction house button
+	TOOLS = 30,                   -- and of the Start, Find and Reset buttons
+	END = 8,                      -- space at the bottom
+	LEAST = 3,                    -- fewest loot rows
 	MIN_W = 280,
-	GLOW = 0.9,                   -- seconds the light of a new loot takes to fade
-	WASH = 0.16, EDGE = 0.9,      -- that light's strength: the wash over the row, the line at its edge (as the kit's)
+	GLOW = 0.9,                   -- seconds the highlight on new loot takes to fade
+	WASH = 0.16, EDGE = 0.9,      -- alpha of that highlight, and of the line at its left
 	SEP = "  \194\183  ",
-	HINTS = { { "left", "Move" }, { "right", "Menu" } },
 }
 local TOP = K.HEAD + UI.LINE + 6
 
--- Whether the block of what you farm shows: for something picked (an item, a creature), never for anything at all.
+-- Whether you picked something to farm.
 local function Picked(view)
 	return view.want ~= nil or (view.target ~= nil and view.target.kind ~= "any")
 end
@@ -88,23 +87,31 @@ local function QualityColor(q)
 	return { r, g, b }
 end
 
--- Rows by what they came to, most first; then by how many; then steady (coin before things of the same worth).
+-- Sorts loot rows by value, then count, then item ID. Coin has no ID, so it comes first in a tie.
 local function Worthier(a, b)
 	if a.value ~= b.value then return a.value > b.value end
 	if (a.n or 0) ~= (b.n or 0) then return (a.n or 0) > (b.n or 0) end
 	return (a.item or 0) < (b.item or 0)
 end
 
--- What the card shows, from a session: everything worked out, nothing drawn. Tests read it.
+-- Returns what the window shows for a session. The less obvious fields:
+--   clockWords   shown in place of the time: "paused" or "ready"
+--   stats        up to three { glyph, text }
+--   tools        which buttons show and how
+--   target       S.Farmed, plus kills, worth, rate and level for a creature
+--   want         S.Wanted. `from`: the creature it comes from
+--   ask          the item that needs a price
+--   rows         loot, best first. coin: the row for looted money. unpriced: no price known
+--   foot         the auction house button. busy: lookups are running
+--   quiet        two lines to show in place of an empty list
 function Card.View(s)
 	local view = { title = S.Kind(s) == "fishing" and "Fishing" or "Grinding", zone = s.map and C_Map.GetMapInfo(s.map),
 		seconds = S.Seconds(s), running = S.Running(s), state = s.state, value = S.Value(s), perHour = S.PerHour(s), rows = {} }
 	view.zone = view.zone and view.zone.name or nil
 	local used = S.Used(s)
 	view.target = S.Farmed(s)
-	-- (Its clock's word: paused or ready only once there is something to pause or start.)
 	view.clockWords = (s.state == "paused" and used and "paused") or (s.state == "ready" and view.target.kind ~= "any" and "ready") or nil
-	-- (Waiting, its clock at rest with nothing counted: Start, and no End, there is nothing to end yet.)
+	-- A new session is "running" with its clock stopped (Session.lua), so it needs Start too.
 	local waiting = s.state == "running" and not used and not S.Running(s)
 	view.tools = { main = (not waiting and s.state == "running") and "Pause" or "Start",
 		primary = s.state ~= "running" or waiting, want = s.want and s.want.item, farmed = view.target.kind ~= "any",
@@ -119,7 +126,6 @@ function Card.View(s)
 	end
 	view.want = S.Wanted(s)
 	if view.want and P.Needs(view.want.item) then view.ask = view.want.item end
-	-- A creature farmed: what a kill of it brings, how many you have looted this session and how fast.
 	local target = view.target
 	if target.kind == "mob" then
 		local mob = s.mobs[target.npc]
@@ -134,8 +140,6 @@ function Card.View(s)
 		end
 		if view.want then view.want.from = target.name end
 	end
-	-- The loot: every thing on its own row (grey junk too), coin among them, the most it came to first; what you loot
-	-- next finds its place by its worth. Unpriced last.
 	if s.coin > 0 then view.rows[1] = { coin = true, name = "Coin", value = s.coin } end
 	for item, n in pairs(s.items) do
 		local each = P.Value(item)
@@ -160,7 +164,7 @@ function Card.View(s)
 	return view
 end
 
--- A made-up session, for layout mode: what the piece looks like at work.
+-- A made-up view. Box.lua uses it when there's no session, and to work out the window's height before one starts.
 local SAMPLE = {
 	title = "Grinding", zone = "Westfall", room = { free = 14, total = 64 }, seconds = 1873, running = true, state = "running", value = 42350, perHour = 81400,
 	tools = { main = "Pause", favorite = true, want = true },
@@ -178,7 +182,6 @@ Card.SAMPLE = SAMPLE
 
 -- Drawing
 
--- A loot row: its picture in a slot, its name in its quality's color, the count, what it came to.
 local function NewRow(card)
 	local row = CreateFrame("Frame", nil, card.list.content)
 	row:SetHeight(K.ROW)
@@ -195,9 +198,7 @@ local function NewRow(card)
 	row.name = UI.Words(row, UI.NameFont(UI.TYPE.body), C.text, { wrap = false })
 	row.name:SetPoint("LEFT", row.icon, "RIGHT", 7, 0)
 	row.count:SetPoint("LEFT", row.name, "RIGHT", 4, 0)
-	-- The light a row takes as something lands in it, as the kit lights a picked row: your color washed over it,
-	-- faint, with a fine line of it at its left edge; painted through the theme (it follows your color and look),
-	-- under the words, fading out. (The faintness is in the paint itself, not only in the fade.)
+	-- The highlight on new loot (card:Light plays the fades). UI.Paint keeps it in the accent color when that changes.
 	row.lit = {}
 	row.wash = row:CreateTexture(nil, "BACKGROUND", nil, 1)
 	row.wash:SetAllPoints()
@@ -240,7 +241,7 @@ local function NewRow(card)
 	return row
 end
 
--- width: the row's, from the card (a row just anchored has not been measured by the game yet).
+-- width: passed in because a new row's GetWidth isn't right until the next frame.
 local function PaintRow(row, data, width)
 	row.data = data
 	local item = data.item
@@ -273,28 +274,27 @@ local function PaintRow(row, data, width)
 		row.value:SetText(P.Text(data.value or 0, 12, row.value))
 	end
 	UI.Ink(row.value, C.text)
-	-- (The name gives way to the count and the value.)
+	-- The name gets the space the count and value leave.
 	local room = width - K.ICON - 11 - row.value:GetStringWidth() - 8 - row.count:GetStringWidth() - 6
 	row.name:SetWidth(math.max(20, math.min(row.name:GetUnboundedStringWidth() + 1, room)))
 end
 
--- The room under the card's header: its box's size on screen (it is anchored all round to it), its own as a
--- preview, less the look's clearance round its body (UI.Body).
+-- Returns the width and height inside the theme's border.
 local function Room(card)
 	local l, t, r, b = UI.BodyIn(card)
 	local f = card.box or card
 	return f:GetWidth() - l - r, f:GetHeight() - t - b
 end
 
+-- box: its Shy.HUD box, or nil for a copy that can't be dragged or closed.
 function ns.CreateCard(parent, box)
 	local card = CreateFrame("Frame", nil, parent)
 	card.box = box
 	card:SetSize(K.WIDTH, 200)
-	-- The header, a window's: ShyFarm's icon, what you do and where, the clock, the cog and the ×.
 	card.head = UI.Head(card, { size = "window", icon = T.mark, title = "Farming", drag = box,
 		close = box and function() if Card.Close then Card.Close() end end or nil,
-		buttons = { { glyph = GLYPH.gear, tip = { "Farming menu", "Pause, what you farm and its price, past sessions." },
-			-- (The cog opens the piece's whole menu, the same as a right click on it.)
+		buttons = { { glyph = GLYPH.gear, tip = { "Farming menu", "Change what you farm or see past sessions." },
+			-- The same menu as a right-click on the window.
 			click = function(b)
 				if box and HUD.ButtonMenu then
 					HUD.ButtonMenu(box, b)
@@ -302,14 +302,13 @@ function ns.CreateCard(parent, box)
 					UI.ContextMenu(b, function(root) if Card.Menu then Card.Menu(root) end end)
 				end
 			end } },
-		-- (its body inside the size the screen's plan gives it: the rows give the room, UI.Body)
+		-- body: keeps the content inside the theme's border (UI.Body)
 		panel = { hud = true, facets = false }, body = true })
 	card.title = card.head.title
-	-- Everything drawn straight on the card: a frame of its own above the body, whose sheet would cover it.
+	-- Text and textures go on a frame above the body, whose background would cover them.
 	local face = CreateFrame("Frame", nil, card)
 	face:SetAllPoints(card)
-	-- Room left in your bags, at the stats line's right: how many slots are free, in words (a bag's sign there would
-	-- read as another "looted"); gold when few, red when full (then nothing more is looted).
+	-- Free bag slots. No bag glyph, since it would look like another loot count.
 	card.room = UI.Text(face, "", UI.TYPE.note, false, C.dim)
 	card.room:SetWordWrap(false)
 	card.clock = UI.Words(face, UI.NameFont(UI.TYPE.body))
@@ -317,13 +316,13 @@ function ns.CreateCard(parent, box)
 	card.clockGlyph:SetSize(12, 12)
 	Hover.Glyph(card.clockGlyph, "clock", 12)
 
-	-- The two figures, side by side, each with a small caption under it.
+	-- The figures: gold made, and gold an hour.
 	card.made = UI.Words(face, UI.NameFont(UI.TYPE.figure))
 	card.madeSays = UI.Text(face, "MADE", UI.TYPE.tiny, true, C.dim)
 	card.rate = UI.Words(face, UI.NameFont(UI.TYPE.figure), C.hot, { justify = "RIGHT" })
 	card.rateSays = UI.Text(face, "AN HOUR", UI.TYPE.tiny, true, C.dim)
 	card.rateSays:SetJustifyH("RIGHT")
-	-- A light behind the figures when the session's worth goes up: gold, fading.
+	-- A gold glow behind them when the session's value goes up.
 	card.glow = face:CreateTexture(nil, "BACKGROUND", nil, 2)
 	card.glow:SetTexture(Shy.Brand.GLOW)
 	card.glow:SetBlendMode("ADD")
@@ -336,7 +335,6 @@ function ns.CreateCard(parent, box)
 	fade:SetDuration(K.GLOW * 1.4)
 	fade:SetSmoothing("OUT")
 
-	-- Kills and corpses (or catches): glyphs and words on one quiet line, a hairline over it.
 	card.rule = face:CreateTexture(nil, "ARTWORK")
 	card.rule:SetHeight(1)
 	UI.Paint(card.rule, C.rowEdge, 0.8)
@@ -349,8 +347,7 @@ function ns.CreateCard(parent, box)
 		card.stats[i] = { glyph = glyph, words = words }
 	end
 
-	-- What you farm: its slot (an item's picture; a creature's sign, or the bag's for everything you loot), its name,
-	-- how many of how many, the odds and when, a bar under it all; with nothing picked, Find at its right.
+	-- What you farm.
 	local want = CreateFrame("Frame", nil, card)
 	want:SetHeight(K.WANT)
 	want.icon = want:CreateTexture(nil, "ARTWORK")
@@ -363,8 +360,6 @@ function ns.CreateCard(parent, box)
 	want.sign:Hide()
 	want.count = UI.Words(want, UI.NameFont(UI.TYPE.title), C.hot, { justify = "RIGHT" })
 	want.count:SetPoint("TOPRIGHT", -2, -5)
-	-- What you can do with what you farm, at the block's foot on the right: put where to farm it on your route, keep
-	-- the item as a favorite (lit in gold while it is one).
 	want.star = UI.GlyphButton(want, Shy.MEDIA .. "GlyphStar", K.GLYPH, function() if Card.Tool then Card.Tool("favorite") end end,
 		{ tip = { "Favorite", "You'll find your favorites in Find, with how each one went." } })
 	want.star:SetPoint("BOTTOMRIGHT", 0, 4)
@@ -403,7 +398,7 @@ function ns.CreateCard(parent, box)
 	if box then HUD.Manage(box, want, false) end
 	card.want = want
 
-	-- How to value it: a line, then the three ways (or the box to type a price in).
+	-- How to price it: three buttons, or a box to type in (card.typing is the item you're typing a price for).
 	local ask = CreateFrame("Frame", nil, card)
 	ask:SetHeight(K.ASK)
 	ask.says = UI.Text(ask, "", UI.TYPE.note, false, C.alert)
@@ -427,11 +422,8 @@ function ns.CreateCard(parent, box)
 	ask.cancel:SetHeight(22)
 	card.ask = ask
 
-	-- At the auction house: the prices it lacks, a click away.
 	card.foot = UI.Button(card, "", 100, function() A.Check() end)
 
-	-- The controls, in view: start or pause (lit while it isn't running), go where it drops, keep it as a favorite,
-	-- reset: the session saved in your past ones, the table cleared (asked twice).
 	card.tools = {}
 	local WORDS = { main = "Start", find = "Find", stop = "Reset" }
 	for i, key in ipairs({ "main", "find", "stop" }) do
@@ -440,8 +432,7 @@ function ns.CreateCard(parent, box)
 		card.tools[i], card.tools[key] = b, b
 	end
 	UI.Twice(card.tools.stop, function() if Card.Tool then Card.Tool("stop") end end)
-	-- (What can't be seen on it: the session isn't lost.)
-	UI.Help(card.tools.stop, "Reset", "Clears the table and starts fresh. This session is saved in your past sessions.", { side = "CURSOR" })
+	UI.Help(card.tools.stop, "Reset", "Starts a fresh session. This one is saved in your past sessions.", { side = "CURSOR" })
 	card.foot:SetHeight(22)
 
 	card.quiet = UI.Text(face, "", UI.TYPE.body, true, C.dim)
@@ -450,17 +441,16 @@ function ns.CreateCard(parent, box)
 	card.quietLine:SetJustifyH("CENTER")
 
 	card.rows = {}
-	-- The loot's list: it scrolls when there is more than the card has room for (the wheel is the list's only then, the
-	-- camera's otherwise), every thing in it.
+	-- quiet: the mouse wheel still zooms the camera when there's nothing to scroll.
 	card.list = UI.ScrollArea(card, K.WIDTH - 2 * K.PAD, 100, { quiet = true, smooth = true, shades = C.hud })
 
-	-- Where everything stands, from the top, for the blocks the view has.
-	-- (Everything under the header stands on the card's body: clear of the look's work round the edge, UI.Body.)
+	-- Places everything from the top down, skipping the parts this view doesn't have. card:Places and Card.Height add
+	-- up the same heights, so change them together.
 	function card:Lay(view)
 		local inside = UI.Body(self)
 		local width = UI.BodySize(self)
 		local inner = width - 2 * K.PAD
-		-- In the strip: the clock where the controls end.
+		-- The clock goes left of the header's buttons.
 		local head = self.head
 		self.clock:ClearAllPoints()
 		self.clock:SetPoint("RIGHT", self, "TOPRIGHT", -head.right, -head.mid)
@@ -496,7 +486,7 @@ function ns.CreateCard(parent, box)
 		self.room:SetJustifyH("RIGHT")
 		y = y + K.STATS
 		do
-			-- (Only the controls that mean something now, sharing the width: no Go there or Favorite with nothing picked.)
+			-- The buttons that show share the width.
 			local gap, shown = 5, {}
 			for _, b in ipairs(self.tools) do if b:IsShown() then shown[#shown + 1] = b end end
 			local each = math.floor((inner - (#shown - 1) * gap) / math.max(1, #shown))
@@ -548,7 +538,7 @@ function ns.CreateCard(parent, box)
 		self.quietLine:SetWidth(inner - 16)
 	end
 
-	-- Loot rows the card has room for at its height.
+	-- Returns how many loot rows fit.
 	function card:Places(view)
 		local fixed = TOP + 4 + K.HERO + K.STATS + K.TOOLS + (Picked(view) and K.WANT or 0)
 			+ (view.ask and K.ASK or 0)
@@ -557,7 +547,7 @@ function ns.CreateCard(parent, box)
 		return math.max(1, math.floor((height - fixed) / K.ROW))
 	end
 
-	-- Draws a view (Card.View's, or the sample).
+	-- Draws a view. Tools go before want, whose text makes space for the buttons FillTools shows there.
 	function card:Fill(view)
 		self.view = view
 		self.title:SetText(view.title)
@@ -597,7 +587,6 @@ function ns.CreateCard(parent, box)
 		local list = self.list
 		list.content:SetHeight(math.max(1, #rows * K.ROW))
 		list:Update()
-		-- (Room for the list's thumb only while it has more to show.)
 		local width = Room(self) - 2 * K.PAD - (list:Overflows() and K.THUMB or 0)
 		list.content:SetWidth(width)
 		for i = 1, math.max(#rows, #self.rows) do
@@ -624,7 +613,7 @@ function ns.CreateCard(parent, box)
 		end
 	end
 
-	-- Bag space: { free, total }, or nil where it can't be told (nothing shows then).
+	-- room: { free, total }, or nil when unknown.
 	function card:FillRoom(room)
 		self.room:SetShown(room ~= nil)
 		if not room then return end
@@ -638,10 +627,8 @@ function ns.CreateCard(parent, box)
 		t = t or {}
 		tools.main:SetLabel(t.main or "Start")
 		if tools.main.SetPrimary then tools.main:SetPrimary(t.primary == true) end
-		-- (The same three in the same places, always: Find while there is a finder, Reset dim with nothing to reset.)
 		tools.find:SetShown(Card.CanFind ~= nil and Card.CanFind())
 		tools.stop:SetUsable(t.ends ~= false, "Nothing to reset yet")
-		-- On what you farm: Go there with something picked, Favorite with an item counted.
 		local want = self.want
 		local farmed = t.farmed or t.want ~= nil
 		want.go:SetShown(farmed and t.go ~= false)
@@ -649,12 +636,11 @@ function ns.CreateCard(parent, box)
 		if want.star.SetOn then want.star:SetOn(t.favorite == true) end
 	end
 
-	-- What you farm: the item counted (w), else the creature (target.kind "mob"), else everything you loot, with Find.
+	-- w: view.want. The item shows if you picked one, else the creature.
 	function card:FillWant(w, target)
 		local want = self.want
 		local mode = w and "item" or (target and target.kind == "mob" and "mob") or "any"
 		want.mode = mode
-		-- (The line gives way to Go there and Favorite where they stand: FillTools says which, before this.)
 		local first = (want.go:IsShown() and want.go) or (want.star:IsShown() and want.star) or nil
 		want.name:ClearAllPoints()
 		want.name:SetPoint("TOPLEFT", want.icon, "TOPRIGHT", 9, -2)
@@ -711,7 +697,6 @@ function ns.CreateCard(parent, box)
 		elseif w.eta then
 			words[#words + 1] = Minutes(w.eta) .. " to go"
 		end
-		-- (One of a creature's drops: whose, first.)
 		if target and target.kind == "mob" and w.from then table.insert(words, 1, "from " .. w.from) end
 		if #words == 0 then
 			local from = w.from
@@ -750,7 +735,7 @@ function ns.CreateCard(parent, box)
 		ask.cancel:SetShown(typing)
 	end
 
-	-- A light on what just landed: the figures, and the row it is in.
+	-- Glows the figures and the row that just went up. item: an item ID, or "coin".
 	function card:Light(item)
 		if self.glowFade:IsPlaying() then self.glowFade:Stop() end
 		UI.Tint(self.glow, C.alert)
@@ -778,7 +763,7 @@ function ns.CreateCard(parent, box)
 	return card
 end
 
--- The card's height with the view's blocks and `rows` loot rows.
+-- Returns the height a view needs with `rows` loot rows.
 function Card.Height(view, rows)
 	return TOP + 4 + K.HERO + K.STATS + K.TOOLS + (Picked(view) and K.WANT or 0) + (view.ask and K.ASK or 0)
 		+ rows * K.ROW

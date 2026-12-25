@@ -20,7 +20,7 @@ local L = {
 	UNDO = 18, TICK_W = 2, TICK_H = 5, LEAST = 0.02, SNAP = 0.015, NAME_AIR = 12, FOOT = 12, FIRST = 3,
 }
 local SHOW = { "What matters", "Every stat" }
--- Stats the ranking leaves out. Weapon damage is weighed in its own units, and the rest is on few items.
+-- Stats the ranking leaves out. Weapon damage is weighed in different units, and the rest is on few items.
 local APART = { weapon = true, versus = true, skill = true, resist = true }
 -- A family worth less than this share of the best one is left to Every stat.
 local MATTERS = 0.05
@@ -99,9 +99,8 @@ local function Round(need)
 	return need
 end
 
--- A slider's top: the stat's own, or higher where twice its worked-out worth reaches past it, rounded by Round.
--- Your own weight never stretches it, so a knob dragged to the end stays there. Only a saved weight already past
--- the top makes room for itself.
+-- A slider's maximum: entry.top, or twice the calculated weight if that's higher, rounded by Round. Dragging the knob
+-- to the end doesn't raise it. Only a saved weight already past the maximum does.
 local function Top(entry, auto, own)
 	local need = max(entry.top, (auto or 0) * 2, own or 0)
 	if need <= entry.top then return entry.top end
@@ -116,7 +115,7 @@ local function Lead(scale, target)
 	elseif target.now and target.spec then
 		first = ("Weighed for %s, the build you play."):format(name)
 	elseif target.spec then
-		first = ("%s is your other spec. Its own talents count, so you don't need to switch."):format(name)
+		first = ("%s is your other spec. The talents from that spec count, so you don't need to switch."):format(name)
 	else
 		first = ("A look at %s with your gear and level. Talents you don't have aren't counted."):format(name)
 	end
@@ -455,7 +454,7 @@ function ns.WeightsSection(parent, width)
 			y = max(tops[1], tops[2])
 			self.foot:SetText("A longer bar is worth more, counting how much of it an item carries."
 				.. " The number is one point's worth. The tick is what it's worth for your character."
-				.. " Every stat sets each one on its own.")
+				.. " Every stat lets you set them one by one.")
 			self.foot:ClearAllPoints()
 			self.foot:SetPoint("TOPLEFT", 0, -(y + L.FOOT))
 			self.foot:Show()

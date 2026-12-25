@@ -38,7 +38,7 @@ NunitoSansText.ttf, NunitoSansTextLarge.ttf
     from the Noto fonts (github.com/google/fonts: ofl/notosans,
     notosansthai, notosanssymbols, notosanssymbols2, notosansmath,
     notosansmono, notoemoji), under the SIL Open Font License:
-    OFL-Noto.txt beside them. Chinese and Korean come from the game's own
+    OFL-Noto.txt beside them. Chinese and Korean come from the game's
     fonts through Shy.UI.NameFont.
 
 Everything else (the icons, Bar, Frame, FrameGlow, Well, PanelEdge, Bracket,

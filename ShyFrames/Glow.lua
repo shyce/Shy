@@ -73,7 +73,7 @@ local function Cut(plate, g, art, k)
 	end
 end
 
--- Threat on this frame: yours against your target or focus on theirs, else the unit's own. 0 for none, nil while
+-- Threat on this frame: yours against your target or focus on theirs, else the unit's. 0 for none, nil while
 -- secret. Your pet's goes with the glow setting. The game's threat warning setting turns every frame's off.
 local function Threat(plate)
 	local unit = plate.unit
@@ -138,7 +138,7 @@ function G.State(plate, threat)
 end
 
 -- Set only when the state, threat or portrait changes. G.Dress resets it with the frame.
--- `color` pulses. `threat` (0 to 3) is a steady light under it in its own color (Ink).
+-- `color` pulses. `threat` (0 to 3) is a steady light under it, colored by Ink.
 local function Light(plate, color, threat)
 	local box, house = plate.portrait, plate.house
 	local held = threat > 0
@@ -158,7 +158,7 @@ local function Light(plate, color, threat)
 	UI.StatusHalo(house, not round and color or nil)
 end
 
--- The game's glows on a frame in its art. 1 keeps the art at its own strength.
+-- The game's glows on a frame in its art. 1 is the art's normal strength.
 local function Flash(plate, threat)
 	for _, t in ipairs(plate.glow.flashes) do
 		if threat > 0 then t:SetVertexColor(Ink(plate, threat)) end

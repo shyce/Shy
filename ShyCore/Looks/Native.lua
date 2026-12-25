@@ -1,23 +1,16 @@
--- The native look: the frame the game's windows wear (the character window, the bags, the group finder), laid on our
--- windows as the game lays it on its own: its round portrait at the top left (the window's mark in it), its title in
--- the title bar. Its pieces and their offsets are read from the game's own layout (NineSliceUtil's
--- PortraitFrameTemplate, with this client's adjustments already in it), its background, portrait and title stand as
--- PortraitFrameTexturedBaseTemplate stands them, and its buttons and × are the game's (UI.KEY_MAKES.native), a plate
--- (a card, a well) the game's inset.
--- A window's head is the title bar, at the bar's own height: its words, tabs and buttons stand on the bar's dark, past
--- the portrait (UI.HeadBand). What the window holds starts under the portrait, as in the game's windows.
--- Nothing of it is ours, so a window of ours stands beside one of the game's as its twin. A piece on screen (chat, the
--- meter, a hover) wears a thin line of ours, drawn white and lit in the look's metal. Inside it, cut at its corners,
--- the piece stands on the game's ground: the rock under the dark of the game's damage meter, its title band along the
--- head. A window too small for the frame wears it smaller.
+-- The Native look, and the code for every look built from the game's art (Retail and Classic register their frames
+-- through UI.GameFrame below).
+-- Windows get the frame Blizzard's windows have: portrait, title bar, close button and background. Its art and offsets
+-- come from NineSliceUtil's layouts, so our windows match the game's.
+-- Other pieces (chat, the meter, tooltips) get "our line", a thin metal frame from Media, around one of the game's
+-- backgrounds. A look can replace that with other frames (House).
 local UI = Shy.UI
 local floor, max, min = math.floor, math.max, math.min
 
--- The game's frame with the small portrait its bags wear (HeldBagLayout: the corner's ring sized for a 36 portrait); a
--- window with a maximize takes the top right corner of the minimizable layout, its socket for two.
+-- HeldBagLayout is the bags' frame, whose portrait ring fits a 36 unit portrait. A window with a maximize button takes
+-- its top right corner from the other layout, which has room for two buttons.
 local LAYOUT, MINIMIZABLE = "HeldBagLayout", "PortraitFrameTemplateMinimizable"
--- The pieces, in NineSlice's order: its name in the layout, ours, the corner it stands on (corners), or the two pieces
--- it runs between and their points (edges).
+-- piece: its name in the layout. key: its field on the housing. Edges run from piece a to piece b.
 local CORNERS = {
 	{ piece = "TopLeftCorner", key = "nativeTL", point = "TOPLEFT" },
 	{ piece = "TopRightCorner", key = "nativeTR", point = "TOPRIGHT", flipX = true },
@@ -30,19 +23,17 @@ local EDGES = {
 	{ piece = "LeftEdge", key = "nativeLeft", a = "nativeTL", b = "nativeBL", point = "TOPLEFT", rel = "BOTTOMLEFT" },
 	{ piece = "RightEdge", key = "nativeRight", a = "nativeTR", b = "nativeBR", point = "TOPRIGHT", rel = "BOTTOMRIGHT", flipX = true },
 }
--- The template's background: the rock tiled from (2, -21) to (-2, 2), its streaks along the top of it from (6, -21).
--- The ground ends under the frame's metal on each side. The metal stands LEFT in from a left corner's outer edge,
--- RIGHT from a right one's and FOOT up from a foot one's (read off the art), so the ground goes as far in as the
--- layout's corners stand out: 2 on each side with a portrait, 7 from the left without one, as the game's own windows
--- have it (ButtonFrameTemplate_UpdateAnchors).
+-- A window's background: tiled rock with streaks along its top. TOP, SIDE: its insets. STREAK_IN: the streaks' inset.
+-- It must end under the frame's metal. LEFT, RIGHT, FOOT: where the metal is within a corner's art, measured from the
+-- corner's outer edge. BG.In adds the corner's offset, which differs with and without a portrait.
 local BG = { FILE = "Interface\\FrameGeneral\\UI-Background-Rock", STREAKS = "_UI-Frame-TopTileStreaks", TOP = 21, SIDE = 2, STREAK_IN = 6,
 	LEFT = 15, RIGHT = 4, FOOT = 10 }
--- How far in a ground ends for corners standing `left`, `right` and `foot` from the window's own (each nil: unread).
--- B: the look's own measures of it.
+-- Returns the background's left, right and bottom insets. left, right, foot: the corners' offsets from the window, nil
+-- if unknown. B: a look's BG table.
 function BG.In(B, left, right, foot)
 	return left and B.LEFT + left or B.SIDE, right and B.RIGHT - right or B.SIDE, foot and B.FOOT + foot or B.SIDE
 end
--- Where a piece of a game frame's border stands from the frame's corner: x, y. Nil when it can't be read.
+-- Returns the x, y offset of a piece of a game frame's NineSlice, or nil if it can't be read.
 function BG.Stands(nine, piece)
 	local t = type(nine) == "table" and rawget(nine, piece) or nil
 	if type(t) ~= "table" or not t.GetPoint then return nil end
@@ -50,9 +41,8 @@ function BG.Stands(nine, piece)
 	if type(x) ~= "number" or type(y) ~= "number" or issecretvalue(x) or issecretvalue(y) then return nil end
 	return x, y
 end
--- The rock our windows lay, on a texture of the caller's over `to`: a game window kept in this look whose own ground
--- was put away stands on it too. It ends under the metal of the frame round it: nine, the game's own (its NineSlice),
--- or laid, the frame of ours a look's own was laid on (UI.GameFrameLay).
+-- Puts the window background on a texture, over the frame `to`. For game windows whose own background is hidden.
+-- nine: the game frame's NineSlice. laid: or the frame UI.GameFrameLay was used on. They give the insets.
 function UI.NativeGround(t, to, nine, laid)
 	t:SetTexture(BG.FILE, "REPEAT", "REPEAT")
 	t:SetHorizTile(true)
@@ -71,73 +61,60 @@ function UI.NativeGround(t, to, nine, laid)
 	local gl, gr, gb = BG.In(B, left, right, foot)
 	t:SetPoint("TOPLEFT", to, "TOPLEFT", gl, -B.TOP)
 	t:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -gr, gb)
+	UI.GameTint(t, UI.NATIVE_GROUND_LIT)
 end
--- How far in its content keeps from each side (the template's inset). SMALL: a window shorter or narrower than this
--- wears the frame smaller, so its corners never meet. BEND: how much of a foot corner is its rail and the bend up into
--- the side (the game's art, in its units); above that it is the side's straight line. STRAIGHT: how far down a top
--- corner its side runs straight, past the flare under its title bar (the portrait's corner flares longer).
+-- TOP, SIDE, FOOT: the content's insets. SMALL: below this width or height the frame is scaled down, so its corners
+-- don't overlap. BEND: the height of a bottom corner's art before its side is straight. STRAIGHT: how far down a top
+-- corner's art its side becomes straight, by atlas.
 local N = { TOP = 21, SIDE = 6, FOOT = 6, SMALL = 120, BEND = 15,
 	STRAIGHT = { default = 41, ["ui-frame-portraitmetal-cornertopleftsmall"] = 54 } }
--- The frame each look lays on a window, by look (UI.GameFrame): this look's below, read from the game.
+-- Look key -> its frame table (FRAMES.native below; others through UI.GameFrame).
 local FRAMES = {}
--- (A look may frame one window otherwise than another: its frame's `For(h)`, the frame that housing wears.)
+-- Returns the frame table for a housing. A look can give a housing another one, with its For(h).
 local function Of(h)
 	local F = FRAMES[h and h.look] or FRAMES[Shy.Theme.Look()] or FRAMES.native
 	local For = F.For
 	return For and For(h) or F
 end
--- The look a piece wears as its own (Mine): a second made on a window (the housing behind its side tabs) is a piece,
--- lined as any is, and leaves the window's frame, head, ×, line and page to the window's own look.
+-- Whether h is the main housing of the frame h.owner. A window can have a second one, behind its side tabs, which must
+-- not touch the window's frame, header or close button.
 local function Mine(h)
 	local owner = h.owner
 	return owner ~= nil and (owner.shyLook == nil or owner.shyLook == h)
 end
 local function Window(h) return h ~= nil and Mine(h) and h.owner.shyWindow == true end
--- A window's header plate while it is folded (Fold.lua's shyFoldFor) speaks for the window: its words, its portrait,
--- its tabs, its buttons, and its frame at the window's scale, not the strip's. Folding moves none of them.
+-- While a window folds, Fold.lua uses two extra frames ("plates") in its place: one for the header (shyFoldFor is the
+-- window) and one for the body (shyFoldBody). Speaker returns the window the title, portrait and buttons come from.
 local function Speaker(owner) return owner and owner.shyFoldFor or owner end
 local function Portraitless(owner) return owner ~= nil and Speaker(owner).shyPortraitless == true end
--- The head a piece titles: its own, or its window's while it is that window's header plate. Only while the head
--- stands on it: a window's head is the plate's to title while folded, and the window's again once open.
+-- Returns the window header that is on this housing now, or nil. While folded, that's the header plate's housing.
 local function Titles(h)
 	local owner = h and h.owner
 	local head = owner and Speaker(owner).head
 	if not head or (head._house or owner) ~= owner then return nil end
 	return head
 end
--- The plate over a window's header while the window stands over it (Fold.lua's shyFoldBody) has no title bar: its top
--- is its foot's art turned over, so it closes as its foot does. The window's portrait and words are on the header
--- plate under it. LID: the foot's piece each top piece wears.
+-- The body plate has no title bar. Its top uses the bottom's art, flipped (LID: top piece -> bottom piece).
 local LID = { TopLeftCorner = "BottomLeftCorner", TopRightCorner = "BottomRightCorner", TopEdge = "BottomEdge" }
 local function Lidded(h) return h ~= nil and h.owner ~= nil and h.owner.shyFoldBody ~= nil end
--- A housing of the action bars (the bars' own, the pet's deck, the side bars' racks: UI.Panel's `bars`) stands on the
--- game's ground inside our line, as every piece on screen does (Grounded).
+-- A housing around action bars (UI.Panel's `bars`).
 local function Barred(h) return h.bars == true and not Window(h) end
--- A hover of ours (h.tip) stands on the game's own tooltip ground (TooltipDefaultLayout's Center, in
--- TOOLTIP_DEFAULT_BACKGROUND_COLOR) inside our line. The accent stays ours: the light in its top edge and its title's
--- band. IN: how far in what stands on any lined piece starts; GROUND: the color while the game's can't be read. (Its
--- ground starts at METAL.GROUND.) ART: how dense the game's ground art is. It lets the rest of the world through, so
--- the piece's own fill lies under it (UNDER: its sublevel), as dense as brings the two to the ground a hover keeps
--- (UI.GROUND.tip).
+-- Our tooltips (h.tip) use the game's tooltip background (CENTER) inside our line.
+--   IN      the content's inset
+--   GROUND  its color if TOOLTIP_DEFAULT_BACKGROUND_COLOR is missing
+--   ART     the alpha in that art. The piece's fill is drawn below it, at sublevel UNDER, to make up the difference
 local TIP = { CENTER = "Tooltip-NineSlice-Center", IN = 4, GROUND = { 0.09, 0.09, 0.19 }, ART = 0.765, UNDER = -6 }
 local function Tipped(h) return h ~= nil and h.tip == true and not Window(h) end
--- Every piece on screen but a window (the bars, chat, the meter, quests, the XP bar, a hover) wears our metal line
--- (Media\NativeFrame), as the game's action bars wear theirs: two texels of lit metal in a black keyline, a soft
--- shadow falling down and to the right, the corners cut. Drawn white, so the look's metal (or a meaning's color) is
--- all its tint. Laid at its own size, a texel a unit. Each picture is a nine-slice: its corners CORNER across (left,
--- top, right, foot), a one-texel strip between them for the edges. Its line runs round the piece's edge, its shadow
--- falling OUT past the piece's right and foot. A piece too short or narrow for those corners wears the same line round
--- smaller ones (Media\NativeLine), and one shorter still smaller ones again, with a shorter cut (Media\NativeLineSmall):
--- corners laid over each other would meet in a point. IN: what stands inside the line starts this far in (its square
--- corners hide under the cut metal). GROUND: a ground inside the line starts a texel sooner, under its inner keyline and
--- soft inner shadow: started at IN, the world showed through them as a pale seam between the line and what it holds.
--- (Each corner's texel there lies under the cut's own keyline.)
--- NOTCH: how far its line cuts each corner as drawn. Its inside starts where a texel's distance from the two sides
--- (u + v, in from the edge) reaches NOTCH + 5: a ground is cut that far (Notch).
+-- Our line, for every piece that isn't a window: white art to tint, 1 texel per unit, with cut corners and a shadow at
+-- the right and bottom. Three sizes, as corners that overlap look wrong on a small piece (Fitting picks one).
+--   CORNER   the widths of the art's corners: left, top, right, bottom. Between them is 1 texel for the edges
+--   NOTCH    how far the line cuts off a corner, in texels
+--   CUT      how far its inner edge cuts off a corner of the content, along each side from IN
+--   OUT      how far the shadow goes past the piece
+--   IN       the content's inset
+--   GROUND   the background's inset. Less than IN: it must reach under the line's soft inner edge, or a pale seam shows
 local METAL = {
 	FRAME = { FILE = Shy.MEDIA .. "NativeFrame", CORNER = { 17, 16, 22, 23 }, NOTCH = 5 },
-	-- CUT: how far its inner keyline cuts across a corner of what it holds (from IN, along each side); the small
-	-- line's inside is square.
 	LINE = { FILE = Shy.MEDIA .. "NativeLine", CORNER = { 12, 12, 14, 14 }, CUT = 3, NOTCH = 5 },
 	SMALL = { FILE = Shy.MEDIA .. "NativeLineSmall", CORNER = { 7, 7, 11, 11 }, CUT = 0, NOTCH = 2 },
 	OUT = 4, IN = 4, GROUND = 3,
@@ -146,7 +123,7 @@ do
 	for _, spec in ipairs({ METAL.FRAME, METAL.LINE, METAL.SMALL }) do
 		local l, t, r, f = spec.CORNER[1], spec.CORNER[2], spec.CORNER[3], spec.CORNER[4]
 		local w, h, o = l + 1 + r, t + 1 + f, METAL.OUT
-		-- (An edge samples its strip's middle: it reads the same however long it is laid.)
+		-- xm, ym: the middle of the 1 texel strip, so an edge can be stretched to any length.
 		local x0, x1, xm = l / w, (l + 1) / w, (l + 0.5) / w
 		local y0, y1, ym = t / h, (t + 1) / h, (t + 0.5) / h
 		spec.PIECES = {
@@ -157,7 +134,7 @@ do
 			TopEdge = { xm, xm, 0, y0, h = t }, BottomEdge = { xm, xm, y1, 1, h = f },
 			LeftEdge = { 0, x0, ym, ym, w = l }, RightEdge = { x1, 1, ym, ym, w = r },
 		}
-		-- (The least a piece may be for these corners never to meet.)
+		-- The smallest side on which the corners don't overlap.
 		spec.LEAST = math.max(l + r, t + f) - o
 	end
 end
@@ -165,65 +142,66 @@ local function Lined(h)
 	return h ~= nil and not Barred(h) and not Window(h)
 end
 local function Metal(h) return h ~= nil and (Barred(h) or Lined(h)) end
--- The picture a piece wears: the largest whose corners fit it (Fit keeps h.nativeSpec; the game's until then).
+-- Which size of our line a housing has. Fit sets h.nativeSpec.
 local function Spec(h)
 	if h == nil then return METAL.LINE end
 	return h.nativeSpec or METAL.FRAME
 end
--- How far a ground inside the line is cut at each corner, along each side from where it starts (METAL.GROUND in).
+-- How much to cut off the background's corners, along each side. The line's inner edge is 5 texels from its outer one.
 local function Notch(h)
 	return max(1, Spec(h).NOTCH + 5 - 2 * METAL.GROUND)
 end
--- The ground a piece on screen stands on: the game's rock under the ground of the game's own damage meter (its dark,
--- soft at the top) and the meter's title band along its head. Untinted: the game's art as it ships. GROUND: the meter's
--- dark, 154 by 148. FADE: its soft top, in rows of its height: laid over the head, so the dark is whole from the head's
--- line down (no head: FADE of the piece, FADE_MAX at most). SIDES and FOOT: where its soft rim ends, cut off so the dark
--- meets our line evenly on every side. BAND: the title band; RULE: its gold rule's foot, in rows, laid on the head's line.
--- BARS: the dark's share under the action bars' housings, so the rock shows faintly round the buttons set in it.
+-- The background of these pieces: the rock, then the art of the game's damage meter over it.
+--   GROUND, BAND  the meter's dark background (154 x 148 texels) and its title band
+--   FADE          the share of GROUND that fades in at the top. It's drawn over the header; with no header it covers
+--                 this share of the piece, at most FADE_MAX units
+--   SIDES, FOOT   where to crop GROUND's soft edges
+--   RULE          where the gold rule ends in BAND, which goes on the header's line
+--   BARS          GROUND's alpha behind action bars, to let some rock show
 local HUD = { GROUND = "damagemeters-background", FADE = 51 / 148, FADE_MAX = 60, SIDES = { 6 / 154, 148 / 154 },
 	FOOT = 141 / 148, BAND = "ui-damagemeters-header-bar", RULE = 24 / 28, BARS = 0.8 }
--- A piece on the game's ground: the action bars' housings and the thin bars beside them (the pet's, the XP bar), a
--- console piece, or any other on screen with a ground of its own. A hover stands on the tooltip's; a unit's or a
--- nameplate's small frame and a row of icons on a veil of their own fill.
+-- Whether a piece has that background. Tooltips have the game's; panels in a window (solid), small pieces (mini) and
+-- rows of icons (row) only have their fill, called the "veil" below.
 local function Grounded(h)
 	if not Metal(h) or Tipped(h) then return false end
 	if Barred(h) or h.cap or h.slim then return true end
 	return not h.solid and not h.mini and not h.row
 end
--- What a piece on screen wears where its look has housings of its own (its frame's HOUSE), nil for our line and the
--- grounds under it. By kind, the first that fits:
---   tip      a hover
---   bars     the bars' housing
---   by       by what the piece is (UI.Panel's `is`): by.meter, by.chat
---   panel    a panel that stands in a window
---   card     a notice, or what is read at a glance over the world
---   piece    any other piece on screen
--- Each says what it lays:
---   layout   its frame, as a window's is said (each piece's art and how far from its corner it stands). None: no line.
---            Its IN: where a ground inside it starts. Its LEAST: a piece smaller than this wears it smaller.
---   ground   art laid whole under the piece
---   band     art along its head; `wide` and `tall`: the art's size over the header's it was drawn for
---   center   art inside its frame, in `color` (the name of one of the game's colors)
---   fill     a color inside its frame; `under`: from under the head
---   alpha    how dense its ground is (none: as dense as the Background says)
---   veil     the piece's own fill inside its frame
---   rim      its frame is the ground's own edge: in the ground's color and as dense
--- One that says nothing lays nothing. A frame wears a meaning's color where the piece has one.
--- AWAY: how far off a corner's mask stands while nothing is cut there. WHITE: what a plain color is drawn from.
+-- AWAY: how far outside a corner's mask is moved when nothing is cut. WHITE: the file for a plain color.
 local HOUSED = { AWAY = 64, WHITE = "Interface\\Buttons\\WHITE8X8" }
+-- Returns a look's housing for a piece, or nil for our line. They're in the HOUSE field of its frame table, and the
+-- first that fits is used:
+--   tip      a tooltip
+--   bars     around action bars
+--   by       by UI.Panel's `is`, such as by.meter. It may have an `alone` one, for a piece that isn't in a column
+--            (UI.ColumnDress), and a `ringed` one, for the round minimap (UI.RingDress)
+--   panel    a panel in a window
+--   card     a notice
+--   piece    any other piece
+-- The fields of a housing, all optional:
+--   layout   its frame, like a NineSliceUtil layout. IN: the background's inset. LEAST: a smaller piece has the frame
+--            scaled down
+--   ground   an atlas under the whole piece
+--   center   or an atlas inside the frame, tinted `color`, the name of a global color
+--   fill     or a color inside the frame
+--   band     an atlas or a color along the header. wide, tall: the art's size over the size of the header it's for
+--   plate    or art in three parts under the whole piece: { look, art, ends = { left, right }, tall }. look: the one the
+--            art belongs to. ends, tall: the widths of the parts that don't stretch and the height, in the art's units
+--   alpha    the background's alpha, instead of the Background setting
+--   veil     true: also show the piece's fill
+--   rim      true: the frame has the background's color and alpha
 local function House(h)
 	local H = Of(h).HOUSE
 	if not H or not Metal(h) then return nil end
 	if Tipped(h) then return H.tip end
 	if Barred(h) then return H.bars end
 	local own = h.is and H.by and H.by[h.is]
-	-- (`alone`: its housing away from a column of pieces, UI.ColumnDress.)
-	if own then return h.alone and own.alone or own end
+	if own then return h.alone and own.alone or h.ringed and own.ringed or own end
 	if h.solid then return H.panel end
 	if h.read or h.notice then return H.card end
 	return H.piece
 end
--- ... for a piece `w` by `tall`: the smaller line where they can't be read.
+-- Returns the largest size of our line that fits a piece. LINE if its size is secret or unknown.
 local function Fitting(w, tall)
 	if type(w) ~= "number" or type(tall) ~= "number" or issecretvalue(w) or issecretvalue(tall) then return METAL.LINE end
 	local least = min(w, tall)
@@ -231,16 +209,14 @@ local function Fitting(w, tall)
 	if least >= METAL.LINE.LEAST then return METAL.LINE end
 	return METAL.SMALL
 end
--- A ground's corners, each cut at 45 degrees on the line's own diagonal (Media\Bevel<corner>: a mask taking the
--- corner's triangle off, white past it): the top's two on its top strip, the foot's on the rest (LayGround).
+-- The masks that cut a background's corners at 45 degrees: { Media\Bevel file, point }.
 local NOTCHES = { { "TL", "TOPLEFT", top = true }, { "TR", "TOPRIGHT", top = true }, { "BL", "BOTTOMLEFT" },
 	{ "BR", "BOTTOMRIGHT" } }
 local DARK = { 0.06, 0.06, 0.06 }
--- The grounds in a piece's color: the game's rock greyed and lit ROCK of the way to the color at full strength (in
--- Bronze it reads as the game's own warm rock); a piece's dark fill the color at full strength, darkened to FILL.
+-- Backgrounds in your color. ROCK: how far the grey rock is tinted toward it. FILL: the brightness of a dark fill.
 local GROUND = { ROCK = 0.5, FILL = 0.16 }
--- `color` (a function) at full strength, `k` of the way from white: what lights grey art in it.
--- (One for each color and strength, kept: the same asked again is the same function, nothing new to paint.)
+-- Returns a function for a color at full brightness, blended k of the way from white, to tint grey art. Cached:
+-- Theme.Tint skips a texture that already has the same function.
 local litMade = setmetatable({}, { __mode = "k" })
 local function Lit(color, k)
 	local by = litMade[color]
@@ -258,27 +234,79 @@ local function Lit(color, k)
 	by[k] = fn
 	return fn
 end
--- The frame's metal (the look's option `metal`): the game's bronze as its art draws it, or silver (its art greyed and
--- lit a cool white). The game's bars and minimap follow it (ShySkin's Silver.lua).
+-- The `metal` option: "bronze" leaves the game's art as it is, "silver" desaturates and tints it. ShySkin's Silver.lua
+-- does the same to the game's bars and minimap.
 local SILVER = { 0.86, 0.88, 0.92 }
 function UI.NativeSilver() return Shy.Theme.Look() == "native" and Shy.Theme.LookOption("native", "metal") == "silver" end
 UI.NATIVE_SILVER = SILVER
--- A housing's metal: its own (a preset's card, Native Silver while bronze is worn), else the theme's.
+-- h nil: the theme's setting. Only Native has this option.
 local function Silver(h)
 	if not h then return UI.NativeSilver() end
-	if Of(h).plain then return false end
-	return UI.LookOption(h, "metal", "native") == "silver"
+	return UI.LookOption(h, "metal", Of(h).key) == "silver"
 end
--- Whether the game's art wears your color (the look's switch `tint`; a housing's own, a preset card's, first).
+-- The `tint` option, which every look built here has: the game's art in your color. h nil: the current look's.
 local function Tinted(h)
-	if not h then return Shy.Theme.Look() == "native" and Shy.Theme.LookOption("native", "tint") == true end
-	if Of(h).plain then return false end
-	return UI.LookOption(h, "tint", "native") == true
+	if not h then
+		local look = Shy.Theme.Look()
+		return FRAMES[look] ~= nil and Shy.Theme.LookOption(look, "tint") == true
+	end
+	return UI.LookOption(h, "tint", Of(h).key) == true
 end
 UI.NativeTinted = function() return Tinted() end
 local WHITE = { 1, 1, 1 }
--- A housing's ground colors in this look, one function each, made once a housing: the meter's dark at its share of
--- the Background (h.nativeShare), the rock lit in the piece's color (h.nativeRockAccent), and the game's own.
+-- UI.GameTone(k, look) returns the color function for art tinted that way, for Theme.Tint, or nil while the look leaves
+-- its art as it is. k: how far from white, 1 if nil. look nil: the current one.
+-- UI.GameTint(t, k, look, grey) tints a texture that shows a look's art, and keeps it right as the theme changes: gray
+-- and in your color, or untouched. Call it after setting the art. look: the one the art belongs to; in another one the
+-- texture is left untouched. nil: any. grey: the art is gray without the tint too. k false: the texture is used for
+-- something else now.
+do
+	local worn = setmetatable({}, { __mode = "k" })   -- texture -> { k, look, grey, on = the tone it has, or false }
+	function UI.GameTone(k, look)
+		look = look or Shy.Theme.Look()
+		if not FRAMES[look] or Shy.Theme.LookOption(look, "tint") ~= true then return nil end
+		return Lit(Shy.Theme.Accent, k or 1)
+	end
+	local function ToneOf(e)
+		if e.look and e.look ~= Shy.Theme.Look() then return false end
+		return UI.GameTone(e.k) or false
+	end
+	local function Put(t, tone, grey)
+		t:SetDesaturated(grey)
+		-- A texture's alpha is part of its tint, so pass on the one it has.
+		local a = t:GetAlpha()
+		if issecretvalue(a) then a = nil end
+		Shy.Theme.Tint(t, tone or WHITE, a)
+	end
+	local function Color(t, e)
+		local tone = ToneOf(e)
+		if not tone and not e.on then return end
+		e.on = tone
+		Put(t, tone, tone ~= false or e.grey == true)
+	end
+	function UI.GameTint(t, k, look, grey)
+		local e = worn[t]
+		if k == false then
+			if e and e.on then Put(t, false, false) end
+			worn[t] = nil
+			return
+		end
+		if not e then
+			e = { on = false }
+			worn[t] = e
+		end
+		e.k, e.look, e.grey = k or 1, look, grey
+		Color(t, e)
+	end
+	-- Theme.Tint follows the color. Only tinting itself going on or off is handled here.
+	Shy:On("SHY_THEME", function()
+		for t, e in pairs(worn) do
+			if ToneOf(e) ~= e.on then Color(t, e) end
+		end
+	end)
+end
+-- Returns a housing's background tints, all at the Background setting's alpha. hud: the meter art, times h.nativeShare.
+-- rock: in the color h.nativeRockAccent, a function or nil. plain: untinted.
 local function NativeTones(h)
 	local function Ground() return UI.GroundAlpha(Of(h).key) end
 	return {
@@ -293,65 +321,103 @@ local function NativeTones(h)
 		plain = function() return 1, 1, 1, Ground() end,
 	}
 end
--- The game's art in this look (its windows' frames, its bars, the gryphons): greyed and lit in your color at full
--- strength while the switch is on; else in its metal (silver, or nil: as the game ships it). `k` lights it only that
--- far toward the color (its grounds take half). nil while another look is worn. (A table per strength, filled anew.)
-local nativeMetals = {}
+-- UI.NativeMetal returns the tint for the game's desaturated art, as { r, g, b }: your color or silver. nil: leave the
+-- art as it is (untinted metal, or a look of ours). k: blend only this far from white, 1 if nil. The table is reused.
+-- Your color's table is a Theme.Tone: pass it to Theme.Tint (or a kit's Tint) and the texture follows a gradient. With
+-- SetVertexColor it gets one color.
+local nativeMetals, silverMetals = {}, {}   -- k -> table
 local function LitMetal(k, r, g, b)
 	k = k or 1
 	local t = nativeMetals[k]
 	if not t then
-		t = {}
+		t = Shy.Theme.Tone({}, function(r1, g1, b1)
+			local top = max(r1, g1, b1, 0.01)
+			return 1 + (r1 / top - 1) * k, 1 + (g1 / top - 1) * k, 1 + (b1 / top - 1) * k
+		end)
 		nativeMetals[k] = t
 	end
 	local top = max(r, g, b, 0.01)
 	t[1], t[2], t[3] = 1 + (r / top - 1) * k, 1 + (g / top - 1) * k, 1 + (b / top - 1) * k
 	return t
 end
+local function SilverMetal(k)
+	k = k or 1
+	local t = silverMetals[k]
+	if not t then
+		local top = max(SILVER[1], SILVER[2], SILVER[3])
+		t = { 1 + (SILVER[1] / top - 1) * k, 1 + (SILVER[2] / top - 1) * k, 1 + (SILVER[3] / top - 1) * k }
+		silverMetals[k] = t
+	end
+	return t
+end
 function UI.NativeMetal(k)
-	if Shy.Theme.Look() ~= "native" then return nil end
 	if Tinted() then return LitMetal(k, Shy.Theme.Accent()) end
-	if UI.NativeSilver() then return LitMetal(k, SILVER[1], SILVER[2], SILVER[3]) end
+	if UI.NativeSilver() then return SilverMetal(k) end
 	return nil
 end
--- Forever's art picked in any look (a frame's): greyed and lit in your color, as this look lights its own. In this
--- look, its own metal (UI.NativeMetal).
+-- The same for the game's art used in a look of ours: always your color there.
 function UI.ForeverMetal(k)
-	if Shy.Theme.Look() == "native" then return UI.NativeMetal(k) end
+	if FRAMES[Shy.Theme.Look()] then return UI.NativeMetal(k) end
 	return LitMetal(k, Shy.Theme.Accent())
 end
--- The switch turns itself on as you leave the presets' Bronze or Silver for a color of your own. Only then: off
--- again, it stays off.
+-- Tints a texture of ours that shows the game's art with UI.ForeverMetal, and follows your color and gradient from then
+-- on. Call it again when the look or its options change. It does nothing if the tint is the same.
 do
-	local was
-	Shy:On("SHY_THEME", function()
-		local pick = Shy.Theme.Pick()
-		local preset = pick == "bronze" or pick == "silver"
-		if (was == "bronze" or was == "silver") and not preset and Shy.Theme.Look() == "native"
-			and not Tinted() then
-			Shy.Theme.SetLookOption("native", "tint", true)
+	local SILVERED = { SILVER[1] / SILVER[3], SILVER[2] / SILVER[3], 1 }
+	function UI.ForeverTint(t)
+		local tone = nil
+		if not FRAMES[Shy.Theme.Look()] or Tinted() then
+			tone = Lit(Shy.Theme.Accent, 1)
+		elseif UI.NativeSilver() then
+			tone = SILVERED
 		end
-		was = pick
+		if t.shyMetal == tone then return end
+		t.shyMetal = tone
+		t:SetDesaturated(tone ~= nil)
+		Shy.Theme.Tint(t, tone or WHITE)
+	end
+end
+-- Turns `tint` on when you change from the color of a look's preset (its REST) to another one. Only on that change, so
+-- you can turn it off again. Back on the preset's color, a look with `own` or `UNTINT` turns it off.
+do
+	local wasLook, wasPick
+	Shy:On("SHY_THEME", function()
+		local look, pick = Shy.Theme.Look(), Shy.Theme.Pick()
+		local F = FRAMES[look]
+		if F and look == wasLook and pick ~= wasPick then
+			local tinted = Tinted()
+			if F.REST[wasPick] and not F.REST[pick] and not tinted then
+				Shy.Theme.SetLookOption(look, "tint", true)
+			elseif (F.own or F.UNTINT) and F.REST[pick] and tinted then
+				Shy.Theme.SetLookOption(look, "tint", false)
+			end
+		end
+		wasLook, wasPick = look, pick
 	end)
 end
-UI.NATIVE_GROUND_LIT = 0.5   -- how far the game's grounds are lit toward your color
--- The game's own metal, its bronze or silver as the look's option says, while this look is worn (nil otherwise): what
--- stays out of your color (a bag slot's frame, whose color says an item's quality).
+-- Whether a look's art would show nothing of the color you have now, so that picking the look should turn `tint` on.
+function UI.GameUntinted(look)
+	local F = FRAMES[look]
+	return F ~= nil and not F.REST[Shy.Theme.Pick()] and Shy.Theme.LookOption(look, "tint") ~= true
+end
+UI.NATIVE_GROUND_LIT = 0.5   -- the k of UI.NativeMetal for backgrounds
+-- The metal without your color, for art where color means something, like an item's quality. nil in a look whose art
+-- isn't this client's.
 local BRONZE = { 0.80, 0.62, 0.38 }
 function UI.NativeGameMetal()
-	if Shy.Theme.Look() ~= "native" then return nil end
+	local F = FRAMES[Shy.Theme.Look()]
+	if not F or F.own then return nil end
 	return UI.NativeSilver() and SILVER or BRONZE
 end
--- The game's chrome in each metal, for our pieces that stand in its place (the minimap's, a window's foot): the metal
--- itself, an edge's line, a glyph, a glyph lit, a control at rest and a strip's dark (its alpha the fourth).
+-- Colors for our controls next to the game's art, such as the minimap's. idle: a control at rest. strip: a dark
+-- background, with alpha.
 local CHROME = {
 	bronze = { metal = BRONZE, edge = { 0.55, 0.42, 0.26 }, glyph = { 0.90, 0.75, 0.50 }, lit = { 1, 0.86, 0.55 },
 		idle = { 0.55, 0.45, 0.32 }, strip = { 0.09, 0.065, 0.045, 0.9 } },
 	silver = { metal = SILVER, edge = { 0.55, 0.57, 0.62 }, glyph = SILVER, lit = { 1, 1, 1 },
 		idle = { 0.50, 0.52, 0.56 }, strip = { 0.07, 0.07, 0.08, 0.9 } },
 }
--- What our own rings and dials wear in this look (the look's `metal`, UI.LookMetal): your color, as the game's metal
--- beside them.
+-- The color of our rings and dials (UI.LookMetal). The table is reused.
 local ownMetal = {}
 local RING = { base = false, grey = true, fine = true, tint = function()
 	local r, g, b = Shy.Theme.Accent()
@@ -363,37 +429,33 @@ local function OwnMetal()
 	ownMetal[1], ownMetal[2], ownMetal[3] = Shy.Theme.Accent()
 	return ownMetal
 end
--- As the game stacks its own: the frame over everything the window holds (NineSlicePanelTemplate's level 500), its
--- head and × over the frame (TitleContainer and the close button, 510). Levels over the window's own.
-local LEVEL = { FRAME = 400, HEAD = 410, BAND = 40 }   -- BAND: how far down a window's head reaches, for what stands in it
--- The ×: the game's size and place for this client (UIPanelCloseButtonDefaultAnchorsMixin: 28 a side, its top right
--- corner 3 over the window's), over the frame's corner.
+-- Frame levels above the window's: the frame is over the content, and the header and close button over the frame, as in
+-- the game (NineSlicePanelTemplate). BAND: children this close to the top, in units, count as part of the header.
+local LEVEL = { FRAME = 400, HEAD = 410, BAND = 40 }
+-- The close button: UIPanelCloseButtonDefaultAnchorsMixin's size and offset from the top right.
 local CLOSE = { SIZE = 28, X = 0, Y = 3 }
--- The portrait: as the game's bags have it (ContainerFrame's SetPortraitTextureSizeAndOffset), 36 a side at (-4, 1)
--- from the window's top left, under the small ring of their frame's corner, cut round by the game's mask; the window's
--- mark in it, on the dark of a portrait, FOX of its size, or a game icon filling it (a window's `shyPortraitIcon`).
--- The title: the game's normal font (gold), centered between 58 in from the left and 24 in from the right (the ×), as
--- the game's TitleContainer stands.
+-- The portrait, as on the game's bags. SIZE, X, Y: its size and offset from the top left. FOX, ICON: the share of it
+-- our mark or a game icon fills. CROP: cut off each side of an icon, for its dark border.
 local PORTRAIT = { SIZE = 36, X = -4, Y = 1, MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask", FOX = 0.72,
-	ICON = 0.8, CROP = 0.07,   -- a game icon's share of it, its own dark rim trimmed
+	ICON = 0.8, CROP = 0.07,
 	ART = Shy.MEDIA .. "ShyCoreMarkColor", GROUND = { 0.05, 0.04, 0.035 } }
+-- The title is centered between these insets.
 local TITLE = { LEFT = 58, RIGHT = 24, FONT = "GameFontNormal" }
--- The title bar, the head of every window here: its dark runs 21 down from the window's top, its middle 11 down.
--- What stands on it: from LEFT in (past the portrait), its buttons CONTROL tall, GAP from the ×, the tabs AFTER the
--- title's words, in TEXT's size.
+-- The title bar: its height, its middle from the top, and for what's on it the start past the portrait (LEFT), the
+-- buttons' height (CONTROL), their gap to the close button (GAP), the tabs' gap after the title (AFTER) and font size.
 local BAR = { H = 21, MID = 11, LEFT = PORTRAIT.X + PORTRAIT.SIZE + 12, CONTROL = 19, GAP = 6, AFTER = 18, TEXT = UI.TYPE.title }
--- Content keeps clear of the portrait: it starts this far under the window's top (the portrait's foot, and a little).
+-- The content's top inset, below the portrait.
 local UNDER = PORTRAIT.SIZE - PORTRAIT.Y + 3
--- The game's flat ground (FlatPanelBackgroundTemplate), the panel's color a little see-through, in place of the rock:
--- under a window that asks for it (`shyFlatGround`) and under those a look's frame names by what they are (IS: a
--- window's `is`), as the game's own bags and loot. COLOR: the game's, read from it; this only while that can't be.
--- TOP: how far under the window's top. IN: how much nearer the left line than the rock, with no portrait. UP: how
--- much higher at the foot, with one. (PortraitFrameFlatTemplate: 2,-20 and -2,3. DefaultPanelFlatTemplate: 6,-20
--- and -2,2.)
--- A look's frame may say more: AT[kind], that kind's own place (its TOP, and how much further in at the RIGHT and the
--- FOOT than the rock); ROUND, the art of the ground's two rounded foot corners, left then right.
+-- The flat background (FlatPanelBackgroundTemplate), instead of the rock: for windows with shyFlatGround, and by a
+-- window's `is` (IS).
+--   COLOR   used if PANEL_BACKGROUND_COLOR is missing
+--   TOP     its top inset
+--   IN, UP  differences from the rock's insets: less at the left without a portrait, more at the bottom with one
+-- Only in other looks' frames:
+--   AT      by `is`, other insets: TOP, and RIGHT and FOOT, added to the rock's
+--   ROUND   the atlases of rounded bottom corners, { left, right }
 local FLAT = { COLOR = { 0.122, 0.118, 0.129, 0.8 }, TOP = 20, IN = 1, UP = 1, IS = { bags = true, loot = true } }
--- The flat ground of the frame a housing wears, where its window stands on it, and that kind's own place if it has one.
+-- Returns the look's FLAT table and its AT entry if the housing's window has a flat background, else nil.
 function FLAT.On(h)
 	local owner = h.owner
 	local window = owner and (owner.shyFoldFor or owner.shyFoldBody or owner)
@@ -403,40 +465,37 @@ function FLAT.On(h)
 	if window.shyFlatGround == true or (flat and is and flat.IS[is] == true) then return flat, is and flat.AT and flat.AT[is] or nil end
 	return nil
 end
--- Its color: the game's panel color.
 function FLAT.Color(flat)
 	local c = rawget(_G, "PANEL_BACKGROUND_COLOR")
 	if c and c.GetRGBA then return c:GetRGBA() end
 	return flat.COLOR[1], flat.COLOR[2], flat.COLOR[3], flat.COLOR[4]
 end
--- The tone its art wears: that color, as dense as the Background says. One function a housing.
+-- Its tint: the color, with the Background setting in its alpha.
 function FLAT.Tone(h)
 	return function()
 		local r, g, b, a = FLAT.Color(Of(h).FLAT)
 		return r, g, b, a * UI.GroundAlpha(Of(h).key)
 	end
 end
--- Its rounded foot corners on a window: not on a folded window's plates.
+-- Whether it has rounded corners. Not on the plates of a folding window.
 function FLAT.Round(h, flat)
 	return flat ~= nil and flat.ROUND ~= nil and h.owner.shyFoldFor == nil and h.owner.shyFoldBody == nil
 end
--- A game window on the game's own flat ground (its bags, its loot): it keeps that, and takes no rock.
+-- Whether a game window has the game's flat background (FlatPanelBackgroundTemplate), which stays instead of the rock.
 function UI.GameFlat(frame)
 	local bg = rawget(frame, "Bg")
 	return type(bg) == "table" and rawget(bg, "TopSection") ~= nil
 end
--- A window made without a portrait (UI.Window's `portrait = false`: the map and the quests beside it) wears the game's
--- frame without one (ButtonFrameTemplateNoPortrait): its title centered on the whole bar, what stands on the bar from
--- BARE_LEFT in, and its content right under the bar.
--- IN: its left metal stands that much further in than the portrait frame's (the layout's corners at -8, not -13), and
--- its content with it. UNDER: what the window holds starts this far under the bar, whatever its head was made for.
+-- A window without a portrait (UI.Window's portrait = false).
+-- LEFT: where things on its title bar start. IN: how much further in its left metal is than with a portrait (its
+-- corners' offset is -8, not -13). UNDER: the content's gap below the title bar.
 local BARE = { LAYOUT = "ButtonFrameTemplateNoPortrait", LEFT = 10, IN = 5, UNDER = 3 }
--- For a game window a part dresses in this look, laid out to the same measures (ShySkin's spellbook): the title bar,
--- the title, the portrait and where content starts.
-UI.NATIVE = { BAR = BAR, TITLE = TITLE, PORTRAIT = PORTRAIT, UNDER = UNDER, CLOSE = CLOSE }
--- This look's frame. Layout(name): the game's layout of that name. Info(atlas): a piece's size and place, as
--- C_Texture.GetAtlasInfo tells it. Put(t, atlas, info, l, r, top, bottom): the piece worn, cut by those coordinates.
-FRAMES.native = { key = "native", small = true, LAYOUT = LAYOUT, MINIMIZABLE = MINIMIZABLE, N = N, BG = BG, CLOSE = CLOSE, PORTRAIT = PORTRAIT,
+-- The same sizes, for a game window laid out like ours (ShySkin's spellbook). BRONZE: the colors of this client's metal.
+UI.NATIVE = { BAR = BAR, TITLE = TITLE, PORTRAIT = PORTRAIT, UNDER = UNDER, CLOSE = CLOSE, BRONZE = CHROME.bronze }
+-- Layout(name): a NineSliceUtil layout. Info(atlas): like C_Texture.GetAtlasInfo. Put: sets a piece's art on a texture,
+-- cropped to those texcoords.
+-- REST: the colors its presets have, by key. In those the art is left as it is.
+FRAMES.native = { key = "native", REST = { bronze = true, silver = true }, small = true, LAYOUT = LAYOUT, MINIMIZABLE = MINIMIZABLE, N = N, BG = BG, CLOSE = CLOSE, PORTRAIT = PORTRAIT,
 	TITLE = TITLE, BAR = BAR, UNDER = UNDER, BARE = BARE, FLAT = FLAT,
 	Layout = function(name) return NineSliceUtil.GetLayout(name) end,
 	Info = function(atlas) return C_Texture.GetAtlasInfo(atlas) end,
@@ -448,11 +507,11 @@ FRAMES.native = { key = "native", small = true, LAYOUT = LAYOUT, MINIMIZABLE = M
 		t:SetVertTile(info.tilesVertically or false)
 	end }
 
--- The colors of a look's own housing (House): one function each, made once a housing.
+-- Returns the tints for a housing made with House.
 local function HouseTones(h)
 	local tones = h.nativeHouseTones
 	if tones then return tones end
-	-- (As dense as its look says with the Background whole, fainter under it. Else as the Background does.)
+	-- A housing's `alpha` is for the Background setting at full, and is scaled by it.
 	local function Ground()
 		local house = h.nativeHouse
 		local own = house and house.alpha
@@ -465,7 +524,15 @@ local function HouseTones(h)
 			return c[1], c[2], c[3], Ground()
 		end,
 		art = function() return 1, 1, 1, Ground() end,
-		-- (A band that is a color: as dense as its look says with the Background whole.)
+		-- The same in your color, for the `tint` option.
+		tinted = function()
+			local r, g, b = Lit(UI.LookAccent(h), GROUND.ROCK)()
+			return r, g, b, Ground()
+		end,
+		plated = function()
+			local r, g, b = Lit(UI.LookAccent(h), 1)()
+			return r, g, b, Ground()
+		end,
 		band = function()
 			local house = h.nativeHouse
 			local c = house and house.band
@@ -486,13 +553,11 @@ local function HouseTones(h)
 	return tones
 end
 
--- The layout piece a window wears, as its look has it (nil should it not have it). A window with a maximize
--- wears the minimizable layout (its top right corner seats two buttons), as the game's own do.
+-- Returns a piece's entry in the housing's layout, and that layout. nil if it has none.
 local function Piece(name, h)
 	local owner = h and h.owner
 	local layout
 	if Metal(h) then
-		-- (Its look's own frame for such a piece, else our line.)
 		local house = h.nativeHouse
 		layout = house and house.layout or Spec(h).PIECES
 	else
@@ -513,18 +578,19 @@ local function Piece(name, h)
 	return layout and layout[name], layout
 end
 
--- A window of ours (UI.Panel's `window`): the only kind that wears the frame.
+-- Whether it gets the window frame.
 local function Framed(h) return Window(h) end
--- ... and one of them made without a portrait (or a body over its header, whose portrait is the header's).
+-- Whether that frame has no portrait.
 local function Bare(h) return Framed(h) and (Portraitless(h.owner) or Lidded(h)) end
--- Where the bar's words and what stands on it begin, from the window's left: past the portrait, or near the edge.
+-- Where the title bar's content starts, from the left.
 local function BarLeft(h) return Bare(h) and Of(h).BARE.LEFT or Of(h).BAR.LEFT end
 
+-- The scale of a frame's art: 1, less when a side is under `small`.
 local function Scale(w, tall, small)
 	if not w or not tall or issecretvalue(w) or issecretvalue(tall) or w <= 0 or tall <= 0 then return 1 end
 	return max(0.25, min(1, min(w, tall) / small))
 end
--- ... as a housing's frame wears it: a folded window's plates at their window's open size (Speaker).
+-- The same for a housing. The plates of a folding window use its open size, so the frame doesn't change scale.
 local function FrameScale(h, w, tall)
 	local small = Of(h).N.SMALL
 	local window = h.owner and (h.owner.shyFoldFor or h.owner.shyFoldBody)
@@ -534,25 +600,23 @@ local function FrameScale(h, w, tall)
 	return Scale(window:GetWidth(), open, small)
 end
 
--- Where our fill stands in from the housing (the look's `inset`): 4 in, in a window's frame and inside our line.
 local function Inset(_) return METAL.IN end
 
--- The line's light: the piece's color (yours, a preset card's, a meaning's). Native Bronze and Native Silver are the
--- Bronze and Silver colors: in Bronze it reads as the game's own bars.
--- A look with a metal of its own (its frame's LINE) wears that, under a meaning's color.
+-- Our line's color for a frame or housing: the look's LINE, if it has one and neither the piece nor the `tint` option
+-- gives another color, else the piece's accent.
 local function LineColor(x)
-	local line = Of(x and x.shyLook or x).LINE
-	if line and not (x and (x.accent or x.shyAccent)) then return line end
+	local h = x and x.shyLook or x
+	local line = Of(h).LINE
+	if line and not (x and (x.accent or x.shyAccent)) and not Tinted(h) then return line end
 	return UI.LookAccent(x)
 end
 
--- A piece of our line on `t`: its part of `spec`'s picture at its own size (a corner; an edge as deep as its
--- corners, as long as it is laid), lit `color` (a function, or a color), through the theme: it follows a new color.
+-- Puts a piece of our line on a texture. spec: METAL.FRAME, LINE or SMALL. name: a key of its PIECES. color: a table,
+-- or a function to follow the theme.
 local function LineWear(t, spec, name, color)
 	local p = spec.PIECES[name]
 	UI.LookWear(t, spec.FILE, "CLAMP", "CLAMP")
-	-- (How the piece is cut from the picture and sized is set as it first wears it: worn again, only its color is
-	-- new. Wear lets it go as it lays the game's frame there.)
+	-- The crop and size are only set when the piece changes. Wear clears shyLineCut when it puts other art here.
 	if t.shyLineCut ~= p then
 		t.shyLineCut = p
 		t:SetTexCoord(p[1], p[2], p[3], p[4])
@@ -567,15 +631,13 @@ local function LineWear(t, spec, name, color)
 	Shy.Theme.Tint(t, color)
 end
 
--- A piece of the frame as NineSlice sets one up: its atlas at its own size, tiled as the atlas says, mirrored as the
--- layout asks, unsharpened (the layout's disableSharpening). False when the game has no such piece. Any piece but a
--- window wears its part of our line instead.
+-- Puts a piece of the housing's frame on a texture, the way NineSlice does it, or of our line. def: an entry of CORNERS
+-- or EDGES. Returns false if there's nothing to show.
 local function Wear(t, def, h)
-	-- (A piece in its look's own housing wears that housing's frame as a window wears its own, or no line at all.)
 	local house = Metal(h) and h.nativeHouse or nil
 	if Metal(h) and not house then
 		LineWear(t, Spec(h), def.piece, LineColor(h))
-		-- (A row of icons wears it as a nameplate does: on whole pixels.)
+		-- On whole pixels, as on nameplates (UI.NativeLine).
 		if h.row then t:SetSnapToPixelGrid(true) end
 		return true
 	end
@@ -586,7 +648,7 @@ local function Wear(t, def, h)
 	if not info then return false end
 	t.shyLineCut = nil
 	local l, r, top, bottom = 0, 1, 0, 1
-	-- (A lid wears its foot piece, flipped as the foot wears it, then turned over.)
+	-- lid: this top piece uses a bottom one, so it's flipped vertically after the layout's mirroring.
 	local lid = not house and Lidded(h) and LID[def.piece]
 	local flipX, flipY = def.flipX, def.flipY
 	if lid then flipY = true end
@@ -598,13 +660,9 @@ local function Wear(t, def, h)
 	F.Put(t, layout.atlas, info, l, r, top, bottom)
 	t:SetSnapToPixelGrid(false)
 	t:SetTexelSnappingBias(0)
-	-- The metal: a window's frame greyed and lit in its color at full strength (the switch on), following a new one;
-	-- else silver, or the game's own colors.
 	local tint = Tinted(h)
 	local silver = not tint and Silver(h)
-	-- (A housing's frame in a meaning's color, where the piece has one: greyed first, as our line is lit.)
-	local meant = house ~= nil and (h.accent or h.shyAccent) ~= nil
-	-- (A frame that is its ground's own edge: the ground's color, as dense as it.)
+	local meant = house ~= nil and (h.accent or h.shyAccent) ~= nil   -- the piece sets an accent color
 	if house and house.rim then
 		t:SetDesaturated(false)
 		Shy.Theme.Tint(t, HouseTones(h).fill)
@@ -615,14 +673,12 @@ local function Wear(t, def, h)
 	return true
 end
 
--- Our line laid on `frame` for a piece nothing may measure (a nameplate), round the smaller corners: its inside
--- UI.NATIVE_LINE in from the frame's edge, over what the frame's parent holds. Lit in your color, or in `color` (a
--- meaning's). Again: lit anew. Its pieces keep to whole pixels, as what it frames does: a nameplate's unit is rarely
--- one, and a line left between pixels drifts off its bar. `tall`: the frame's height, when the caller knows it. A
--- frame too short for the line's corners wears the small line: corners laid over each other darken where they meet.
+-- The insets of what's inside UI.NativeLine's line: the content, and the background, which must reach under the line.
 UI.NATIVE_LINE = METAL.IN
--- A ground inside the line starts this far in from its edge: under its keyline, inside its cut corners.
 UI.NATIVE_GROUND = METAL.GROUND
+-- Puts our line around a frame whose size can't be read, such as a nameplate. Call again to change the color.
+-- color: nil for yours. tall: the frame's height if known, to pick the small line for a short one.
+-- It snaps to whole pixels like the bar inside it. Nameplates are scaled, so it would shift against the bar otherwise.
 function UI.NativeLine(frame, color, tall)
 	local pieces = frame.nativeLine
 	local made = pieces == nil
@@ -653,16 +709,12 @@ function UI.NativeLine(frame, color, tall)
 	return true
 end
 
--- The frame's own holder over the window's content, and the head raised over it (the game's order), set again as the
--- window is raised.
+-- Sets the frame levels: see LEVEL.
 local function Stack(h)
 	local owner, holder = h.owner, h.nativeHolder
 	if not (owner and holder) then return end
 	local base = owner:GetFrameLevel()
-	-- (A piece on screen's frame lies at the piece's own level, under all it holds: what stands on it, a portrait's
-	-- ring, stands over the frame's line, as on every other look.)
-	-- (A piece that holds a frame of another's, drawn over the piece, names it: `shyLineOver`, the minimap. The line
-	-- stands just over that frame, so its cut corners and its shadow fall over it.)
+	-- Not a window: the line is below the content. shyLineOver: a frame the line must be above, such as the Minimap.
 	if not Framed(h) then
 		local over = owner.shyLineOver
 		if over then
@@ -677,8 +729,8 @@ local function Stack(h)
 	local head = Titles(h)
 	if head and head:GetFrameLevel() < base + LEVEL.HEAD then head:SetFrameLevel(base + LEVEL.HEAD) end
 	if h.nativeTitleHost then h.nativeTitleHost:SetFrameLevel(base + LEVEL.HEAD) end
-	-- What a window stands in its head of its own (the bags' name and search): over the frame's title bar as well, as
-	-- the game's TitleContainer is. Those it says are its head's (`shyHeadPiece`), and those standing in the bar.
+	-- Children in the title bar must be above the frame too, like the bags' search box: those with shyHeadPiece, and
+	-- small ones at the top, right of the portrait.
 	local top, left = owner:GetTop(), owner:GetLeft()
 	local placed = top and left and not issecretvalue(top) and not issecretvalue(left)
 	for _, child in ipairs({ owner:GetChildren() }) do
@@ -695,15 +747,15 @@ local function Stack(h)
 	end
 end
 
--- The window's × where the game stands its own, while this look frames the window; where the header put it otherwise.
--- The header stands it again whenever it lays itself out: it is stood here again after.
+-- Places the close, maximize and minimize buttons in the frame's corner. The header moves them on every layout, so a
+-- hook on their SetPoint places them again. In another look it restores their sizes.
 local function Close(h)
 	if not Mine(h) then return end
 	local owner = h.owner
 	local head = Titles(h)
 	local b = head and head.close
 	if not b or b.nativePlacing then return end
-	-- (Dressed in this look now: a window that put its look away for its plates leaves the × to them.)
+	-- A folding window has its look taken off, and one of its plates has the buttons.
 	local on = Framed(h) and FRAMES[h.look] ~= nil and h.nativeInset ~= nil
 	local CLOSE = Of(h).CLOSE
 	if not b.nativeSize then b.nativeSize = { b:GetWidth(), b:GetHeight() } end
@@ -712,8 +764,8 @@ local function Close(h)
 	for _, button in ipairs({ maxi or false, mini or false }) do
 		if button and not button.nativeSize then button.nativeSize = { button:GetWidth(), button:GetHeight() } end
 	end
-	-- (A secure × is moved out of a fight only, and only against a frame: where the window's art is a texture, against
-	-- its owner, by as much as the art stands in from it.)
+	-- A secure close button can't be moved in combat, and can only be anchored to a frame. If nativeTo is a texture, it's
+	-- anchored to the owner instead, with the difference as an offset.
 	local secure = b:IsProtected()
 	if secure and InCombatLockdown() then
 		b.nativePlacing = nil
@@ -732,8 +784,7 @@ local function Close(h)
 		b:SetSize(CLOSE.SIZE, CLOSE.SIZE)
 		b:ClearAllPoints()
 		b:SetPoint("TOPRIGHT", to, "TOPRIGHT", CLOSE.X - inset[3] + dx, CLOSE.Y - inset[2] + dy)
-		-- (The maximize right beside it, as the game seats its own: MaxMinButtonFrame on the ×'s left.)
-		-- (Then the minimize on its left, the game's hide button at the same size.)
+		-- From right to left: close, maximize, minimize.
 		local left = b
 		for _, button in ipairs({ maxi or false, mini or false }) do
 			if button then
@@ -751,7 +802,6 @@ local function Close(h)
 	end
 	b.nativeMoved = on or nil
 	b.nativePlacing = nil
-	-- (Each stood again after the header stands it: the × first, the maximize and minimize after it.)
 	for _, button in ipairs({ b, maxi or false, mini or false }) do
 		if button and not button.nativeHooked then
 			button.nativeHooked = true
@@ -760,7 +810,7 @@ local function Close(h)
 	end
 end
 
--- A window's name: what it says of itself now (UI.WindowTitle), its logotype's name, else its head's words.
+-- Returns a window's title: set by UI.WindowTitle, its logo's text, or its header's text.
 local function Titled(owner)
 	if not owner then return nil end
 	if owner.shyTitle then return owner.shyTitle end
@@ -771,21 +821,20 @@ local function Titled(owner)
 	return nil
 end
 
--- A title bar holding more than its words (tabs, what the window is doing): its words stand at its left, past the
--- portrait, and the rest after them. Else they stand in its middle, as the game's windows say theirs.
+-- Whether the title bar has more than the title, such as tabs. The title is then at the left, not centered.
 local function Busy(owner)
 	local head = owner and owner.head
 	return head ~= nil and (head.tabs ~= nil or owner.shyHeadBusy == true)
 end
 
--- The title bar's words placed: at its left when it is busy, else in its middle.
 local function PlaceTitle(h)
 	local title, to, inset = h.nativeTitle, h.nativeTo, h.nativeInset
 	if not (title and to and inset) then return end
 	local l, top, r = inset[1], inset[2], inset[3]
 	local F = Of(h)
 	local TITLE = F.TITLE
-	-- (By its middle on the bar's, or by its top where the look says how far down its words start.)
+	-- TITLE.TOP, in some looks: the distance from the window's top to the text's. Without it the text's middle is on
+	-- the bar's.
 	local side, down = TITLE.TOP and "TOP" or "", TITLE.TOP or F.BAR.MID
 	title:ClearAllPoints()
 	if Busy(Speaker(h.owner)) then
@@ -793,29 +842,28 @@ local function PlaceTitle(h)
 		title:SetPoint(side .. "LEFT", to, "TOPLEFT", l + BarLeft(h), -top - down)
 	else
 		title:SetJustifyH("CENTER")
-		-- (With no portrait, as far in from the left as from the right: the middle of the whole bar.)
+		-- Without a portrait the insets are equal, to center it on the whole bar.
 		title:SetPoint(side .. "LEFT", to, "TOPLEFT", l + (Bare(h) and TITLE.RIGHT or TITLE.LEFT), -top - down)
 		title:SetPoint(side .. "RIGHT", to, "TOPRIGHT", -r - TITLE.RIGHT, -top - down)
 	end
 end
 
--- The portrait and the title bar's words, as the window says them now (its head and mark are made after it is
--- first dressed: read again at every fit).
---   The portrait: a window's own mark (an addon's, grey, worn in your color), else the fox in its own colors.
---   A look that fills portraits by what a window is (its frame's PORTRAIT.PICTURES, the window's `shyIs`) shows that:
---   someone's face (`unit`, or who the window says: `shyWho`), art (`file`, `atlas`), or the picture the window says
---   for itself (`said`: its `shyPicture`). A face there is no one for, or one the game keeps to itself, is the
---   look's art for that (a `file` beside the `unit`), else the window's own picture: never an empty circle.
---   `spec`: the spec's icon of whoever the window is about, with none their class in its circle (one of the game's
---   windows says a class and a spec's icon: UI.GamePortrait; unsaid, yours).
---   PORTRAIT.PLAIN: a mark in its own colors, not yours.
+-- The portrait. A window shows its addon's mark, tinted, or our fox. A look can show other pictures, by the window's
+-- `is`, with PORTRAIT.PICTURES. The fields of an entry, tried in this order:
+--   unit     a unit's face. The window can name another one in shyWho, or false for nobody
+--   spec     true: a spec's icon, or the class icon if there's none
+--   book     true: the icon of your spellbook's first tab
+--   said     true: the picture the window sets in shyPicture
+--   tabard   your guild's tabard, if you're in a guild: the layout of its three textures (SizePortrait)
+--   atlas, file   art. Used too when there's nobody to show
+--   icon     true: the picture is square like a game icon, so it's cropped and sized like one
+-- PORTRAIT.PLAIN, on a look: marks aren't tinted.
 local function Someone(unit)
 	local there = UnitExists(unit)
 	return not issecretvalue(there) and there == true
 end
--- Every class in a circle, one sheet (as the game's SetPortraitToClassIcon shows one): cut by CLASS_ICON_TCOORDS.
-local CLASSES = "Interface\\TargetingFrame\\UI-Classes-Circles"
--- Your spec's icon, as the game's SetPortraitToSpecIcon reads it. Nil with none.
+local CLASSES = "Interface\\TargetingFrame\\UI-Classes-Circles"   -- cropped with CLASS_ICON_TCOORDS
+-- Returns your spec's icon, or nil.
 local function SpecIcon()
 	local spec = C_SpecializationInfo.GetSpecialization()
 	if spec == nil or issecretvalue(spec) then return nil end
@@ -824,15 +872,14 @@ local function SpecIcon()
 	return icon or nil
 end
 local NO_ONE = {}
--- What a look's portrait shows in a window that is `is`: the look's entry, how ("unit": a face, "file": art), what, and
--- a file's cut (none: all of it). said: what the window says of itself (who, picture, class, spec). Nil: nothing of
--- the look's, the window's own stays.
+-- Returns the PICTURES entry for a window's `is`, a kind ("unit", "file" or "tabard"), its value (a unit, a file, the
+-- tabard's layout) and a file's texcoords, if cropped. nil if the look has no picture for it.
+-- said: what the window sets: { who, picture, class, spec }. class nil: your class and spec.
 local function Pictured(F, is, said)
 	local P = F.PORTRAIT
 	local picture = is and P.PICTURES and P.PICTURES[is] or nil
 	if not picture then return nil end
 	if picture.unit then
-		-- (Who the window says it deals with, false for no one. Unsaid: who the look says such a window does.)
 		local unit = picture.unit
 		if said.who ~= nil then unit = said.who end
 		if unit and Someone(unit) then return picture, "unit", unit end
@@ -847,10 +894,14 @@ local function Pictured(F, is, said)
 		local cut = type(class) == "string" and not issecretvalue(class) and CLASS_ICON_TCOORDS[class:upper()] or nil
 		if cut then return picture, "file", CLASSES, cut[1], cut[2], cut[3], cut[4] end
 	end
+	if picture.book then
+		local first = C_SpellBook.GetSpellBookSkillLineInfo(Enum.SpellBookSkillLineIndex.General)
+		if first and first.iconID then return picture, "file", first.iconID end
+	end
 	if picture.said and said.picture then return picture, "file", said.picture end
 	if picture.tabard and IsInGuild() then return picture, "tabard", picture.tabard end
 	if picture.atlas then
-		-- (By its file and rect, never its name: the look's own drawing of it, else the client's.)
+		-- The look's art for that atlas name, or this client's (`same`: they're the same).
 		local info = F.own and F.Info(picture.atlas) or nil
 		if not info or info.same then info = C_Texture.GetAtlasInfo(picture.atlas) end
 		if info then
@@ -860,8 +911,8 @@ local function Pictured(F, is, said)
 	if picture.file then return picture, "file", picture.file end
 	return nil
 end
--- The picture's size and place in its ring, at the scale the frame was last fitted at: a picture the look's ICON of it,
--- a mark FOX. A guild's tabard is laid as the look says: its cloth, emblem and rim, each from the window's top left.
+-- Sizes and places the portrait's picture, at the scale from the last Fit. A tabard is three textures (CLOTH, EMBLEM,
+-- RIM), with offsets from the window's top left.
 local function SizePortrait(h)
 	local P, s = Of(h).PORTRAIT, h.nativePortraitScale
 	if not s then return end
@@ -882,11 +933,12 @@ local function SizePortrait(h)
 	rim:ClearAllPoints()
 	rim:SetPoint("TOPLEFT", ground, "TOPLEFT", (T.RIM.x - P.X) * s, (T.RIM.y - P.Y) * s)
 	rim:SetSize(T.RIM.w * s, T.RIM.h * s)
-	-- (The game's own painter: the cloth's and the rim's colors, the emblem's picture, its color and its width.)
+	-- Sets the emblem's picture and width, and all three colors.
 	SetLargeGuildTabardTextures("player", emblem, t, rim)
 end
+-- Updates the title and portrait. Fit calls it too, as a window's header and mark are set after the first Dress.
 local function Face(h, framed)
-	if not h.nativeTitle then return end   -- (not a window: made with its window's parts)
+	if not h.nativeTitle then return end   -- not a window
 	local owner = h.owner
 	local words = Titled(Speaker(owner))
 	h.nativeTitle:SetText(words or "")
@@ -895,7 +947,6 @@ local function Face(h, framed)
 	owner = Speaker(owner)
 	local P = Of(h).PORTRAIT
 	local t = h.nativePortrait
-	-- (What the look shows in such a window, by what the window says of itself.)
 	local said = h.nativeSaid
 	if not said then
 		said = {}
@@ -905,13 +956,12 @@ local function Face(h, framed)
 	if owner then said.who, said.picture = owner.shyWho, owner.shyPicture end
 	local picture, how, what, l, r, top, bottom
 	if owner then picture, how, what, l, r, top, bottom = Pictured(Of(h), owner.shyIs, said) end
-	-- (A game icon fills the circle, in its own colors.)
+	-- icon: a file shown untinted. whole: a picture that isn't cropped like a game icon.
 	local icon = owner and owner.shyPortraitIcon or nil
 	if how == "file" then icon = what end
 	local whole = picture ~= nil and not picture.icon
 	h.nativeIcon = icon ~= nil or picture ~= nil
 	local mark = icon or (owner and (owner.shyPortrait or (owner.shyIcon ~= Shy.core.mark and owner.shyIcon))) or nil
-	-- (A guild's tabard: its cloth on the portrait, its emblem and rim on two more, made the first time one shows.)
 	local T = how == "tabard" and what or nil
 	if T then UI.LookMade(h, "nativeTabard") end
 	h.nativeTabard = T
@@ -931,11 +981,11 @@ local function Face(h, framed)
 		return SizePortrait(h)
 	end
 	if how == "unit" then
-		-- (Not a file: what UI.Mipped kept of the last one is let go, so nothing lays that file again.)
+		-- Or the theme would set the last UI.Mipped file again, over the face.
 		Shy.Theme.mipped[t] = nil
 		SetPortraitTexture(t, what)
 	else
-		-- (Its own colors: the mark's color drawing, where it has the family's two.)
+		-- Our marks are two files: "...Mark", grey to tint, and "...MarkColor".
 		if P.PLAIN and not icon and type(mark) == "string" and mark:find("Mark$") then mark = mark .. "Color" end
 		UI.Mipped(t, mark or PORTRAIT.ART)
 	end
@@ -947,7 +997,7 @@ local function Face(h, framed)
 	end
 	t:RemoveMaskTexture(h.nativeMask)
 	t:RemoveMaskTexture(h.nativeIconMask)
-	-- (An icon smaller than the ring is cut round at its own size. One that fills it is cut as the ring is.)
+	-- nativeIconMask is the icon's size, nativeMask the portrait's.
 	t:AddMaskTexture((icon and not whole and P.ICON < 1) and h.nativeIconMask or h.nativeMask)
 	if h.nativeIcon or P.PLAIN then
 		t:SetVertexColor(1, 1, 1)
@@ -959,12 +1009,12 @@ local function Face(h, framed)
 	SizePortrait(h)
 end
 
--- Its head placed again (UI\Windows.lua's PlaceHead): the × seated as this look seats it, one come since it was dressed too.
+-- Called by UI/Windows.lua after it lays out a header.
 function UI.OnHeadPlaced(h)
 	if FRAMES[h.look] then Close(h) end
 end
 
--- Said anew (UI.WindowTitle), or its bar busier or quieter (UI.HeadBusy): its title bar's words with it.
+-- Called when a window's title or Busy state changes (UI.WindowTitle, UI.HeadBusy).
 function UI.OnWindowTitle(box)
 	local h = box and box.shyLook
 	if not (h and h.nativeTitle and FRAMES[h.look]) then return end
@@ -972,10 +1022,8 @@ function UI.OnWindowTitle(box)
 	if box.head and box.head.Place then box.head:Place() end
 end
 
--- A head's line: a hairline of our metal along it, the top edge of the small line round a piece (its keyline, two
--- texels of lit metal, its inner keyline and the soft shadow under them). Lit in the piece's color as our line round
--- the piece is, so it follows yours. The metal lies on the line, its keyline a texel over it; the flat line itself is
--- put away (lineAlpha).
+-- The line under a header: the top edge of our small line. over: raised by this, as the art has a dark texel above its
+-- metal. The normal flat line is hidden (lineAlpha).
 local HAIR = { spec = METAL.SMALL, over = 1 }
 local function HeadLine(owner, line)
 	local t = owner:CreateTexture(nil, "ARTWORK", nil, 0)
@@ -985,9 +1033,7 @@ local function HeadLine(owner, line)
 	return { t }
 end
 
--- A window's own head line, and all laid on it, put away while this look is worn: the frame's title bar is its head,
--- as in the game's own windows. A piece on screen keeps its hairline. Given back when another look is worn.
--- (The look's half of it alone, UI.LineAway: a fold or a head that wants it shows it again once another look is worn.)
+-- Hides a window's header line (on) or brings it back. The frame has a title bar instead.
 local function Line(h, on)
 	if not Window(h) then return end
 	local line = h.owner.shyLine
@@ -999,8 +1045,7 @@ local function Line(h, on)
 	end
 end
 
--- The window's own head (its words, its logotype and its icon) put away while this look titles it: the title bar's
--- words and the portrait stand for them. Given back when another look is worn.
+-- Hides the header's title and icon (on) or shows them again. The title bar and portrait replace them.
 local function Head(h, on)
 	if not Mine(h) then return end
 	local owner = h.owner
@@ -1012,17 +1057,16 @@ end
 
 local function Build(h, kit)
 	local owner = kit.owner
-	-- (Its pieces on a frame of their own over what the window holds, as the game's NineSlice is: never covered.)
+	-- The frame's art is on a separate frame, to be above a window's content (Stack).
 	local holder = CreateFrame("Frame", nil, owner)
 	holder:SetAllPoints(owner)
 	holder:EnableMouse(false)
 	h.nativeHolder = holder
 	for _, c in ipairs(CORNERS) do Wear(kit.Reg(c.key, holder:CreateTexture(nil, "OVERLAY", nil, 2)), c) end
 	for _, e in ipairs(EDGES) do Wear(kit.Reg(e.key, holder:CreateTexture(nil, "OVERLAY", nil, 1)), e) end
-	-- A window's own parts, and each ground a piece on screen stands on: made the first time the piece wears them
-	-- (Made). A housing is mostly one kind all its life, so it makes one set.
+	-- The rest is made when first needed (Made). Most housings only ever use one of these sets.
 	kit.Later("nativeWindow", function()
-		-- The portrait, under the corner's ring (the ring is the corner piece's own art).
+		-- Under the top left corner, whose art has the portrait's ring.
 		local ground = kit.Reg("nativePortraitBg", holder:CreateTexture(nil, "OVERLAY", nil, -2))
 		ground:SetColorTexture(PORTRAIT.GROUND[1], PORTRAIT.GROUND[2], PORTRAIT.GROUND[3], 1)
 		local fox = kit.Reg("nativePortrait", holder:CreateTexture(nil, "OVERLAY", nil, -1))
@@ -1033,23 +1077,21 @@ local function Build(h, kit)
 		ground:AddMaskTexture(mask)
 		fox:AddMaskTexture(mask)
 		h.nativeMask = mask
-		-- (A game icon in it is square: cut round at its own size, a ring of the ground round it.)
 		h.nativeIconMask = holder:CreateMaskTexture()
 		h.nativeIconMask:SetTexture(PORTRAIT.MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 		h.nativeIconMask:SetAllPoints(fox)
-		-- (A guild's tabard in the ring, for a look that shows one there: its emblem and its rim, over the cloth.)
+		-- The tabard's cloth is on nativePortrait.
 		kit.Later("nativeTabard", function()
 			kit.Reg("nativeEmblem", holder:CreateTexture(nil, "OVERLAY", nil, 0)):Hide()
 			kit.Reg("nativeTabardRim", holder:CreateTexture(nil, "OVERLAY", nil, 1)):Hide()
 		end)
-		-- The title, in the game's own font, over the frame (the head's level: its TitleContainer's).
+		-- On a separate frame, to be above the holder.
 		local titleHost = CreateFrame("Frame", nil, owner)
 		titleHost:SetAllPoints(owner)
 		titleHost:EnableMouse(false)
 		h.nativeTitleHost = titleHost
 		local title = kit.Reg("nativeTitle", titleHost:CreateFontString(nil, "OVERLAY", TITLE.FONT))
 		title:SetWordWrap(false)
-		-- (Over our fill, under everything a window holds.)
 		local bg = kit.Reg("nativeBg", owner:CreateTexture(nil, "BACKGROUND", nil, -5))
 		bg:SetTexture(BG.FILE, "REPEAT", "REPEAT")
 		bg:SetHorizTile(true)
@@ -1058,14 +1100,14 @@ local function Build(h, kit)
 		streaks:SetAtlas(BG.STREAKS, true)
 		streaks:SetHorizTile(true)
 	end)
-	-- A flat ground's foot, where the look rounds its corners: the two corners and the run between them.
+	-- The rounded bottom of a flat background (FLAT.ROUND): two corners and the part between them.
 	kit.Later("nativeFlat", function()
 		for _, key in ipairs({ "nativeFlatL", "nativeFlatR", "nativeFlatFoot" }) do
 			kit.Reg(key, owner:CreateTexture(nil, "BACKGROUND", nil, -5))
 		end
 	end)
-	-- A piece's ground, cut at its line's notched corners. A texture takes three masks at most, so each that runs top to
-	-- foot is two: its top takes the top corners' masks, the rest the foot's. Laid by Fit (LayGround).
+	-- The masks that cut the background's corners. A texture can have at most three, so each background is two textures:
+	-- a top strip with the top corners' masks, and the rest with the bottom ones' (LayPair).
 	h.nativeNotch = {}
 	for _, def in ipairs(NOTCHES) do
 		local m = owner:CreateMaskTexture()
@@ -1077,7 +1119,6 @@ local function Build(h, kit)
 			if c.top then top:AddMaskTexture(c.mask) elseif body then body:AddMaskTexture(c.mask) end
 		end
 	end
-	-- (A hover's ground: the game's tooltip's own, in place of our fill.)
 	kit.Later("nativeTip", function()
 		local tipGround = kit.Reg("nativeTipBg", owner:CreateTexture(nil, "BACKGROUND", nil, -5))
 		tipGround:SetAtlas(TIP.CENTER)
@@ -1091,7 +1132,7 @@ local function Build(h, kit)
 			t:SetHorizTile(true)
 			t:SetVertTile(true)
 		end
-		-- (The meter's dark, its soft top and its body cut from the one picture, its soft sides and foot cut off.)
+		-- Both are cropped from one atlas: the part that fades in, and the part below it.
 		local info = C_Texture.GetAtlasInfo(HUD.GROUND)
 		local file = info and (info.file or info.filename)
 		h.nativeHudArt = file ~= nil
@@ -1109,24 +1150,31 @@ local function Build(h, kit)
 		Notched(h.nativeHudTop, h.nativeHud)
 		Notched(h.nativeHudBand)
 	end)
-	-- (A veil of the piece's own fill, where it stands on no ground of the game's: the fill's color, UI.SetFill.)
+	-- The veil: the piece's fill (UI.SetFill), with cut corners.
 	kit.Later("nativeVeil", function()
 		for _, key in ipairs({ "nativeVeilTop", "nativeVeil" }) do
 			Shy.Theme.Paint(kit.Reg(key, owner:CreateTexture(nil, "BACKGROUND", nil, -5)), function()
 				local paint = h.fillPaint
 				if not paint then return 0, 0, 0, 0 end
 				if not Tipped(h) then return paint() end
-				-- (Under a hover's ground: only what the game's art lets through is filled in.)
+				-- Under a tooltip's background: the alpha that, with TIP.ART above it, adds up to a.
 				local r, g, b, a = paint()
 				return r, g, b, max(0, 1 - (1 - a) / (1 - TIP.ART))
 			end)
 		end
 		Notched(h.nativeVeilTop, h.nativeVeil)
 	end)
-	-- (What a look's own housing lays under a piece: its ground, and its head's band over it. HouseDress.)
 	kit.Later("nativeHouse", function()
 		kit.Reg("nativeHouseBg", owner:CreateTexture(nil, "BACKGROUND", nil, -5))
 		kit.Reg("nativeHouseBand", owner:CreateTexture(nil, "BACKGROUND", nil, -3))
+	end)
+	kit.Later("nativePlate", function()
+		local plate = UI.DressThree(owner, "BACKGROUND", -5)
+		plate.tint = false   -- PlateDress tints it, since its alpha is the Background setting's
+		h.nativePlate = plate
+		kit.Reg("nativePlateL", plate.left)
+		kit.Reg("nativePlateRun", plate.run)
+		kit.Reg("nativePlateR", plate.right)
 	end)
 	h.refill = function()
 		if not h.nativeVeil then return end
@@ -1135,13 +1183,13 @@ local function Build(h, kit)
 	end
 end
 
--- The parts of the kind the piece is, made as it first wears them (Build): a window's, or the ground it stands on.
+-- Makes the set of parts the housing needs. Returns true if it made any.
 local function Made(h)
 	if Framed(h) then return UI.LookMade(h, "nativeWindow") end
-	-- (In its look's own housing: that housing's ground, and the piece's own fill where it keeps it.)
 	local house = House(h)
 	if house then
 		local made = UI.LookMade(h, "nativeHouse")
+		if house.plate and UI.LookMade(h, "nativePlate") then made = true end
 		if house.veil and UI.LookMade(h, "nativeVeil") then made = true end
 		if house.veil and Tipped(h) then
 			h.nativeVeilTop:SetDrawLayer("BACKGROUND", TIP.UNDER)
@@ -1150,7 +1198,6 @@ local function Made(h)
 		return made
 	end
 	if Tipped(h) then
-		-- (Its own fill too, a sublevel under the game's ground.)
 		if UI.LookMade(h, "nativeVeil") then
 			h.nativeVeilTop:SetDrawLayer("BACKGROUND", TIP.UNDER)
 			h.nativeVeil:SetDrawLayer("BACKGROUND", TIP.UNDER)
@@ -1162,16 +1209,14 @@ local function Made(h)
 	return false
 end
 
--- The rock and its streaks, tinted alike.
 local ROCKS = { "nativeBg", "nativeStreaks", "nativeRockTop", "nativeRock" }
--- A part shown or hidden, if the piece made it.
+-- t is nil if the housing hasn't made that part.
 local function Shown(t, on)
 	if t then t:SetShown(on) end
 end
 
--- A look's own housing under a piece (House), in the look's art.
--- Art of the look's on `t`, by its name: the name itself where it gives this art (cut in nine as the game cuts it),
--- else its file and rect. A color in its place: `name` a list.
+-- Puts a housing's art on a texture. name: an atlas, or a color table. This client's atlas (`same`) is set by name,
+-- which keeps its nine-slice; a look's art is set by file and texcoords.
 local function HouseArt(t, F, name)
 	local info = type(name) == "string" and F.Info(name) or nil
 	local art = info or name
@@ -1183,11 +1228,12 @@ local function HouseArt(t, F, name)
 		t:SetTexCoord(0, 1, 0, 1)
 	elseif not info or info.same then
 		UI.LookWear(t, { atlas = name })
-		t:SetAtlas(name, false, nil, true)   -- (whole: an atlas keeps a crop set before it)
+		t:SetAtlas(name, false, nil, true)   -- true resets the texcoords, which SetAtlas keeps otherwise
 	else
 		F.Put(t, name, info, 0, 1, 0, 1)
 	end
 end
+-- Shows and tints a House housing's background and band. house nil: hides them.
 local function HouseDress(h, house)
 	local bg, band = h.nativeHouseBg, h.nativeHouseBand
 	if not bg then return end
@@ -1197,13 +1243,32 @@ local function HouseDress(h, house)
 	if not house then return end
 	local F = Of(h)
 	local tones = HouseTones(h)
+	local tinted = Tinted(h)
 	if art then
 		HouseArt(bg, F, art)
-		Shy.Theme.Tint(bg, house.ground and tones.art or house.center and tones.center or tones.fill)
+		local own = tinted and house.ground ~= nil
+		bg:SetDesaturated(own)
+		Shy.Theme.Tint(bg, own and tones.tinted or house.ground and tones.art or house.center and tones.center or tones.fill)
 	end
 	if house.band then
 		HouseArt(band, F, house.band)
-		Shy.Theme.Tint(band, type(house.band) == "table" and tones.band or WHITE)
+		local own = tinted and type(house.band) ~= "table"
+		band:SetDesaturated(own)
+		Shy.Theme.Tint(band, own and Lit(UI.LookAccent(h), 1) or type(house.band) == "table" and tones.band or WHITE)
+	end
+end
+
+-- The same for a House housing's plate.
+local function PlateDress(h, house)
+	local three, plate = h.nativePlate, house and house.plate or nil
+	if not three then return end
+	three:SetShown(plate ~= nil)
+	if not plate then return end
+	three:Wear(plate, plate.art, plate.ends[1], plate.ends[2])
+	local tones, own = HouseTones(h), Tinted(h)
+	for _, t in ipairs({ three.left, three.run, three.right }) do
+		t:SetDesaturated(own)
+		Shy.Theme.Tint(t, own and tones.plated or tones.art)
 	end
 end
 
@@ -1212,7 +1277,6 @@ local function Dress(h)
 	local framed = Framed(h)
 	local house = House(h)
 	h.nativeHouse = house
-	-- (Its frame the ground's own edge: as see-through as the ground is, where a piece says how much.)
 	h.nativeRim = house and house.rim or nil
 	for _, list in ipairs({ CORNERS, EDGES }) do
 		for _, def in ipairs(list) do
@@ -1221,8 +1285,7 @@ local function Dress(h)
 		end
 	end
 	Shown(h.nativeBg, framed)
-	-- A piece on screen (the bars' housings too): the game's ground, the tooltip's, or a veil of its own fill, each cut
-	-- at the line's corners. One in its look's own housing stands on that housing's (HouseDress).
+	-- The background: a House housing's, the game's tooltip's, the rock and meter art, or only the veil.
 	local tipped, grounded = not house and Tipped(h), not house and Grounded(h)
 	local veiled = not house and Lined(h) and not tipped and not grounded
 	if house then veiled = house.veil == true end
@@ -1244,8 +1307,6 @@ local function Dress(h)
 	Shown(h.nativeHudTop, dark)
 	Shown(h.nativeHud, dark)
 	Shown(h.nativeHudBand, grounded and (h.zoneHead or 0) > METAL.GROUND + 2)
-	-- (The meter's dark at the Background's strength, softer under the bars; the band solid as every header's strip is.)
-	-- (Its colors: one function each for the housing, made once, reading what it wears now.)
 	h.nativeShare = Barred(h) and HUD.BARS or 1
 	local tones = h.nativeTones or NativeTones(h)
 	h.nativeTones = tones
@@ -1254,7 +1315,8 @@ local function Dress(h)
 		Shy.Theme.Tint(h.nativeHudBand, WHITE)
 	end
 	HouseDress(h, house)
-	-- A window on the game's flat ground (its bags'): the panel's color, a little see-through, no rock or streaks.
+	PlateDress(h, house)
+	-- nativeBg is the rock or the flat color.
 	local flat = framed and FLAT.On(h) or nil
 	if flat then
 		h.nativeBg:SetColorTexture(FLAT.Color(flat))
@@ -1264,7 +1326,6 @@ local function Dress(h)
 		h.nativeBg:SetVertTile(true)
 	end
 	h.nativeFlat = flat or nil
-	-- (Its foot's rounded corners in the look's art, in the panel's color, and the same color between them.)
 	local round = FLAT.Round(h, flat)
 	if round then
 		UI.LookMade(h, "nativeFlat")
@@ -1282,8 +1343,7 @@ local function Dress(h)
 	Shown(h.nativeFlatR, round)
 	Shown(h.nativeFlatFoot, round)
 	Shown(h.nativeStreaks, framed and not flat and not Lidded(h))
-	-- (The rock and its streaks greyed and lit in the piece's color while the switch is on, else the game's. A flat
-	-- ground is the game's panel color.)
+	-- The `tint` option colors the rock, but not a flat background.
 	local tinted = Tinted(h)
 	h.nativeRockAccent = tinted and UI.LookAccent(h) or nil
 	for _, key in ipairs(ROCKS) do
@@ -1291,7 +1351,6 @@ local function Dress(h)
 		if t then
 			local own = tinted and not (flat and key == "nativeBg")
 			t:SetDesaturated(own)
-			-- (The rock is the ground under what a window or a piece holds: it follows the Background.)
 			Shy.Theme.Tint(t, own and tones.rock or tones.plain)
 		end
 	end
@@ -1303,10 +1362,9 @@ local function Dress(h)
 	if framed then Stack(h) end
 end
 
--- A frame shorter than its corners (a folded window's strip, at its window's scale): each foot corner shows its bend
--- and rail, each top corner down to where that begins, and the sides between them go. A strip too short for both
--- keeps the top corner's flare whole: the two overlap on the straight side they share, so no seam shows. Cut through
--- the atlas's own coordinates. `tall`: the frame's height inside its insets, in the corners' own units.
+-- On a window shorter than its corners' art, such as a folded one, the corners are cropped to meet and the side edges
+-- are hidden (Cut, Sides and Short). If it's too short even for that, they overlap where both are straight.
+-- Crops a corner's art to a part of its height: from, to are 0 to 1, from the top.
 local function Cut(t, info, from, to)
 	if not info then return false end
 	local top, bottom = info.topTexCoord, info.bottomTexCoord
@@ -1315,7 +1373,7 @@ local function Cut(t, info, from, to)
 	t:SetSize(info.width, info.height * (to - from))
 	return true
 end
--- How much of each corner a side shows: { [piece] = units }, or nil where both corners show whole.
+-- Returns the height to show of each corner, by piece, or nil if they fit. tall: the frame's height in the art's units.
 local function Sides(h, tall)
 	local cut = nil
 	local F = Of(h)
@@ -1324,7 +1382,7 @@ local function Sides(h, tall)
 		local tl, bl = Piece(side[1], h), Piece(side[2], h)
 		local high = tl and F.Info(tl.atlas)
 		local low = bl and F.Info(bl.atlas)
-		-- (From the top corner's top to the foot corner's foot.)
+		-- span: from the top corner's top to the bottom corner's bottom, with their offsets.
 		local span = high and low and tall + (tl.y or 0) - (bl.y or 0)
 		if span and high.height + low.height > span + 0.01 then
 			local straight = N.STRAIGHT[tl.atlas:lower()] or N.STRAIGHT.default
@@ -1349,7 +1407,6 @@ local function Short(h, tall)
 			local top = def.point:find("TOP") ~= nil
 			t.nativeCut = Cut(t, info, top and 0 or 1 - shown / info.height, top and shown / info.height or 1)
 		elseif t.nativeCut then
-			-- (Whole again, at the art's own size.)
 			t.nativeCut = nil
 			Wear(t, def, h)
 			local whole = layout and F.Info(layout.atlas)
@@ -1360,7 +1417,7 @@ local function Short(h, tall)
 	h.nativeRight:SetShown(not cut)
 end
 
--- One ground in two: its top `split` tall, the rest under it, over `to` that far in.
+-- Places a background's two textures: the top one `split` high, the other below it. l, t, r, b: insets.
 local function LayPair(top, body, to, l, t, r, b, split)
 	top:ClearAllPoints()
 	top:SetPoint("TOPLEFT", to, "TOPLEFT", l, -t)
@@ -1370,11 +1427,7 @@ local function LayPair(top, body, to, l, t, r, b, split)
 	body:SetPoint("TOPLEFT", top, "BOTTOMLEFT")
 	body:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -r, b)
 end
--- A piece's ground inside our line, from under its inner keyline (METAL.GROUND): even on every side, as the line's art
--- is (its shadow falls outside it), each corner cut on the line's notch. The meter's soft top lies over the head, so
--- its dark is whole from the head's line down; the title band's gold rule lies on that line.
--- A piece in its look's own housing (House): its ground laid whole under it or inside its frame, its band as tall as
--- its head, the piece's own fill inside its frame. Nothing is cut at a corner: the masks stand off the piece.
+-- Places the background and band of a House housing. Its corners aren't cut, so the masks are moved off the piece.
 local function LayHouse(h, g, house)
 	local to, inset = g.to, g.inset
 	local l, t, r, b = inset[1], inset[2], inset[3], inset[4]
@@ -1392,13 +1445,17 @@ local function LayHouse(h, g, house)
 	local bg = h.nativeHouseBg
 	local head = g.head or 0
 	bg:ClearAllPoints()
-	bg:SetPoint("TOPLEFT", to, "TOPLEFT", l + within, -t - within - (house.under and head or 0))
+	bg:SetPoint("TOPLEFT", to, "TOPLEFT", l + within, -t - within)
 	bg:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -r - within, b + within)
+	if house.plate then
+		h.nativePlate:Stand(to, l, t, g.tall, g.tall / house.plate.tall)
+		h.nativePlate:SetWidth(g.w)
+	end
 	local band = h.nativeHouseBand
 	local headed = house.band ~= nil and head > METAL.GROUND + 2
 	band:SetShown(headed)
 	if headed then
-		-- (Art drawn larger than the header it lies on stands past the head by as much, on every side.)
+		-- Art made larger than the header extends past it equally on both sides.
 		local out = house.wide and g.w * (house.wide - 1) / 2 or 0
 		local up = house.tall and head * (house.tall - 1) / 2 or 0
 		band:ClearAllPoints()
@@ -1407,6 +1464,7 @@ local function LayHouse(h, g, house)
 		band:SetHeight(head + 2 * up)
 	end
 end
+-- Places the background of a piece that isn't a window.
 local function LayGround(h, g)
 	local house = h.nativeHouse
 	if house then return LayHouse(h, g, house) end
@@ -1438,10 +1496,11 @@ local function LayGround(h, g)
 	band:SetHeight(max(1, (head - G) / HUD.RULE))
 end
 
--- How far each edge of a window's frame runs between its corners, told to a look whose art repeats by its own
--- coordinates (its Run). `w` by `tall`: the frame inside its insets, in its pieces' own units.
+-- Edge -> the corners it runs between. true: a horizontal one.
 local RUNS = { nativeTop = { "TopLeftCorner", "TopRightCorner", true }, nativeBottom = { "BottomLeftCorner", "BottomRightCorner", true },
 	nativeLeft = { "TopLeftCorner", "BottomLeftCorner" }, nativeRight = { "TopRightCorner", "BottomRightCorner" } }
+-- Calls the look's Run with each edge's length, for art that has to be repeated with texcoords. w, tall: the frame's
+-- size in the art's units.
 local function Runs(h, F, w, tall)
 	local lidded = Lidded(h)
 	for _, e in ipairs(EDGES) do
@@ -1454,7 +1513,7 @@ local function Runs(h, F, w, tall)
 			if run[3] then
 				length = w + (b.x or 0) - ib.width - (a.x or 0) - ia.width
 			else
-				-- (A lid's top corner is its foot's, turned over: its offset up for down.)
+				-- A flipped bottom corner's offset is flipped too.
 				local up = (lidded and LID[run[1]]) and -(a.y or 0) or (a.y or 0)
 				length = tall - (ia.height - up) - (ib.height + (b.y or 0))
 			end
@@ -1464,13 +1523,11 @@ local function Runs(h, F, w, tall)
 end
 
 local function Fit(h, g)
-	if Made(h) then Dress(h) end   -- (fitted before it was dressed: its parts dressed as they are made)
+	if Made(h) then Dress(h) end
 	local framed = Framed(h)
 	Stack(h)
-	-- (Our line's pieces are small: at their own size on any piece.)
 	local metal = Metal(h)
-	-- (In its look's own housing: a head come or gone since it was dressed is another housing, dressed again. Its
-	-- frame at its own size, smaller only on a piece too small for its corners.)
+	-- House can return another housing than at the last Dress, for example once the piece has a header.
 	local house = metal and House(h) or nil
 	if h.nativeHouse ~= house then
 		h.nativeHouse = house
@@ -1480,11 +1537,10 @@ local function Fit(h, g)
 	local s = metal and (frame and frame.LEAST and Scale(g.w, g.tall, frame.LEAST) or 1) or FrameScale(h, g.w, g.tall)
 	local to, inset = g.to, g.inset
 	h.nativeTo, h.nativeInset = to, inset
-	-- (A maximize come since it was dressed: its corner seats two buttons. A piece grown past the game's corners or
-	-- shrunk under them: the other picture. Worn again.)
+	-- The art changes with a maximize button (its corner has room for two) and with the size our line needs.
 	local maxi = framed and Speaker(h.owner).maxButton ~= nil or false
-	-- (A row of icons on a frame's edge wears the small line, as a nameplate does: UI.NativeLine.)
-	local spec = metal and (h.row and METAL.SMALL or Fitting(g.w, g.tall)) or METAL.FRAME
+	-- Tooltips and menus always get the small line, for its nearly square corners.
+	local spec = metal and ((h.row or Tipped(h)) and METAL.SMALL or Fitting(g.w, g.tall)) or METAL.FRAME
 	if h.nativeMaxi ~= maxi or h.nativeSpec ~= spec then
 		h.nativeMaxi, h.nativeSpec = maxi, spec
 		for _, list in ipairs({ CORNERS, EDGES }) do
@@ -1498,8 +1554,7 @@ local function Fit(h, g)
 	end
 	Line(h, true)
 	local box ={ inset[1] / s, inset[2] / s, inset[3] / s, inset[4] / s }
-	-- (As NineSlice lays a corner: on the window's own corner, at the layout's offset.)
-	-- (A lid's top pieces stand as its foot's do, turned over: on its own corner, their offsets up for down.)
+	-- Anchored as NineSlice does it. On a lidded housing the top uses the bottom's offsets, flipped.
 	local lidded = Lidded(h)
 	for _, c in ipairs(CORNERS) do
 		local t, layout = h[c.key], Piece(c.piece, h) or {}
@@ -1513,7 +1568,6 @@ local function Fit(h, g)
 			t:SetPoint(layout.point or c.point, to, layout.relativePoint or c.point, sx + (layout.x or 0), sy + (layout.y or 0))
 		end
 	end
-	-- (And an edge: from one corner along to the other.)
 	for _, e in ipairs(EDGES) do
 		local t, layout = h[e.key], Piece(e.piece, h) or {}
 		local turn = (lidded and LID[e.piece]) and -1 or 1
@@ -1525,12 +1579,11 @@ local function Fit(h, g)
 	if not metal and not lidded then Short(h, g.tall / s) end
 	local F = Of(h)
 	if F.Run and (not metal or frame) then Runs(h, F, g.w / s, g.tall / s) end
-	-- (Every piece on screen, the bars' housings too: its ground inside our line.)
 	if metal then LayGround(h, g) end
 	if not framed then return end
 	local PORTRAIT, BG = F.PORTRAIT, F.BG
 	local l, top, r, b = inset[1], inset[2], inset[3], inset[4]
-	-- (Its mask as far inside the portrait as the look says, the whole of it otherwise.)
+	-- MASK_IN, in some looks: the mask's insets from the portrait, { left, top, right, bottom }.
 	local cut = PORTRAIT.MASK_IN
 	if h.nativeMaskIn ~= cut or (cut and h.nativeMaskScale ~= s) then
 		h.nativeMaskIn, h.nativeMaskScale = cut, s
@@ -1543,7 +1596,6 @@ local function Fit(h, g)
 			mask:SetAllPoints(ground)
 		end
 	end
-	-- (A window worn smaller, its corners smaller: the portrait and the ground under the bar with them.)
 	h.nativePortraitBg:ClearAllPoints()
 	h.nativePortraitBg:SetPoint("TOPLEFT", to, "TOPLEFT", l + PORTRAIT.X * s, -top + PORTRAIT.Y * s)
 	h.nativePortraitBg:SetSize(PORTRAIT.SIZE * s, PORTRAIT.SIZE * s)
@@ -1553,10 +1605,9 @@ local function Fit(h, g)
 	SizePortrait(h)
 	PlaceTitle(h)
 	h.nativeBg:ClearAllPoints()
-	-- (Under the frame's line on each side, as far in as this layout's corners stand out.)
+	-- gl, gt, gr, gb: the background's insets. See BG and FLAT.
 	local tl, tr, bl = Piece("TopLeftCorner", h), Piece("TopRightCorner", h), Piece("BottomLeftCorner", h)
 	local gl, gr, gb = BG.In(BG, tl and (tl.x or 0), tr and (tr.x or 0), bl and (bl.y or 0))
-	-- (The flat ground where the game's template has it: a little off the rock's place.)
 	local flat, at = FLAT.On(h)
 	local gt = flat and flat.TOP or BG.TOP
 	if at then
@@ -1566,9 +1617,9 @@ local function Fit(h, g)
 	elseif flat then
 		gb = gb + flat.UP
 	end
-	-- (From under the title bar: the frame's art is the bar's own dark. A lid has none: its top is its foot's.)
+	-- A lidded housing has no title bar, so its top inset is the bottom's.
 	h.nativeBg:SetPoint("TOPLEFT", to, "TOPLEFT", l + gl * s, -top - (lidded and gb or gt) * s)
-	-- (Rounded at the foot: the two corners in the ground's own, the run between them, and the rest over them.)
+	-- With rounded corners nativeBg ends above them.
 	local corner = FLAT.Round(h, flat) and h.nativeFlatL and Of(h).Info(flat.ROUND[1])
 	if corner then
 		local cw, ch = corner.width * s, corner.height * s
@@ -1589,7 +1640,8 @@ local function Fit(h, g)
 	if streaks and streaks.height then h.nativeStreaks:SetHeight(streaks.height * s) end
 end
 
--- The title bar a window's head stands on (UI.HeadBand), while this look frames it: nil otherwise.
+-- Returns the title bar's sizes for the window's header (UI.HeadBand), or nil. left, right: insets of its content,
+-- clear of the portrait and the buttons. after: where content can start after the title. The table is reused.
 local function Band(h)
 	if not (Framed(h) and FRAMES[h.look]) or Lidded(h) then return nil end
 	local F = Of(h)
@@ -1598,12 +1650,10 @@ local function Band(h)
 	local band = h.nativeBand or {}
 	h.nativeBand = band
 	band.height, band.mid, band.control, band.text = BAR.H, inset[2] + BAR.MID, BAR.CONTROL, BAR.TEXT
-	band.font = TITLE.FONT   -- (the title's own words' face: what follows them on the bar wears it too)
+	band.font = TITLE.FONT
 	band.left = inset[1] + BarLeft(h)
-	-- (Clear of the ×, and the maximize and minimize beside it.)
 	local speaker = Speaker(h.owner)
 	band.right = inset[3] + CLOSE.SIZE * (1 + (speaker.maxButton and 1 or 0) + (speaker.minButton and 1 or 0)) + BAR.GAP
-	-- (Past the title's words, when they stand at its left.)
 	local title = h.nativeTitle
 	local words = title and title:IsShown() and Busy(Speaker(h.owner)) and title:GetUnboundedStringWidth() or 0
 	if issecretvalue(words) then words = 0 end
@@ -1611,30 +1661,27 @@ local function Band(h)
 	return band
 end
 
+-- The option every look built here has (Tinted).
+local TINT = { key = "tint", label = "Tint the game's art", kind = "switch", default = false,
+	desc = "The game's frames, bars and buttons in your color. Turns on when you pick a color of your own." }
+-- UI.LookKind in UI/Looks.lua explains these fields.
 local KIND = {
 	name = "Native",
 	docks = "ornate",
-	-- A groove in the game's own chrome.
 	divider = { lines = { { 0, "dark", 0.6 }, { 1, "metal", 0.35 } } },
 	strength = 95,
-	words = "The game's own window frame, buttons and background, as every window of the game wears them.",
-	short = "The game's own windows",
-	gameArt = true,   -- (the game's gryphons and bar bands stay as the game draws them)
+	words = "The same frames, buttons and backgrounds as the game's windows.",
+	short = "The game's windows",
+	gameArt = true,
 	metal = OwnMetal,
-	-- (Its windows wear no accent lines; their title bar says their name, their portrait holds the fox.)
 	accentLines = false,
 	titleBar = true,
-	-- (A foot band in its frame's warm dark under a line of its bronze; names as the game draws them; the game's own
-	-- windows keep its chrome, in the metal picked.)
 	foot = { fill = CHROME.bronze.strip, fillA = CHROME.bronze.strip[4], rule = CHROME.bronze.edge, ruleA = 0.6 },
 	names = 0,
 	chrome = function() return UI.NativeSilver() and "silver" or "bronze" end,
 	chromeColors = CHROME,
-	-- (The game's own lettering on what stands at the top of the screen: its face, names in its gold, lines in white.)
-	letters = { object = "GameFontNormal", title = { 1, 0.82, 0 }, under = { 1, 1, 1 } },
-	-- (Our headings and names in the game's gold, as it letters its own.)
+	letters = { object = "GameFontNormal", title = { 1, 0.82, 0 }, under = { 1, 1, 1 } },   -- the game's gold and white
 	inks = { head = { 1, 0.82, 0 } },
-	-- (The rock its windows stand on, under our plaques' words: lit toward your color as theirs is, switch on.)
 	floor = function(t, to, inset)
 		t:SetTexture(BG.FILE, "REPEAT", "REPEAT")
 		t:SetHorizTile(true)
@@ -1646,35 +1693,26 @@ local KIND = {
 		t:SetPoint("TOPLEFT", to, "TOPLEFT", inset, -inset)
 		t:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -inset, inset)
 	end,
-	-- (Its metal is two presets, Native Bronze and Native Silver: no control of its own.)
+	-- `metal` has no row in Settings: it's set by the Native Bronze and Native Silver presets.
 	options = {
 		{ key = "metal", label = "Metal", kind = "choice", default = "bronze", preset = true,
-			desc = "The game's frames, its action bars and the minimap in bronze, as it ships them, or in silver.",
+			desc = "Bronze or silver for the game's frames, action bars and minimap.",
 			choices = { { value = "bronze", text = "Bronze" }, { value = "silver", text = "Silver" } } },
-		{ key = "tint", label = "Tint the game's art", kind = "switch", default = false,
-			desc = "The game's frames, bars and buttons in your color. Turns on when you pick a color of your own." },
+		TINT,
 	},
-	-- (Windows lay the game's rock, pieces the game's rock and its meter's dark (Grounded), the rest a veil of their
-	-- fill: each as dense as the Background's ground, the core's own density.)
+	-- The accent darkened until its brightest channel is GROUND.FILL.
 	fill = function(r, g, b, a)
 		local top = max(r, g, b, 0.01) / GROUND.FILL
 		return r / top, g / top, b / top, a
 	end,
-	-- (The head is the frame's own title bar: no strip of ours over it.)
 	strip = function() return 0, 0, 0, 0, false end,
 	toneFill = function(r, g, b) return UI.LookBlend(r, g, b, 0, 0, 0, 0.5) end,
-	-- (No shadow round it, as the game's windows have none. Our fill stands inside a window's frame, 4 in; on a piece on
-	-- screen inside our line.)
 	shade = false,
 	inset = Inset,
-	-- Its ring round a circle (UI.LookRingFiles): the game's own make of portrait ring, in its metal at full strength
-	-- (Bronze's reads as the game's gold).
 	ring = function() return UI.LookRingFiles(Shy.MEDIA .. "RingNative", RING) end,
-	-- (A bar's fill in a plaque stands inside our line, its square corners under the cut metal.)
 	fillIn = METAL.IN,
-	-- What the window holds starts under the portrait, whatever its head's height was made for: the head is the title
-	-- bar now. A window whose content keeps clear of the portrait's corner by itself (its `shyPortraitClear`: setup's
-	-- walk, its page in the middle) starts under the bar instead. Its foot's band and rule stay inside the frame's foot.
+	-- Extra insets for a window's content: left, top, right, bottom. It normally starts below the header (tall), but here
+	-- it must start below the portrait.
 	content = function(h)
 		if not Framed(h) then return 0 end
 		local F = Of(h)
@@ -1682,14 +1720,10 @@ local KIND = {
 		local owner = h.owner
 		local head = owner and owner.head
 		local tall = head and (head.shyUnder or head:GetHeight()) or 0
-		-- (No portrait: right under the bar, though the head was made taller than the bar; its left as far in as its metal.)
 		if Lidded(h) then return { BARE.IN, 0, 0, N.FOOT } end
 		if Bare(h) then return { BARE.IN, BAR.H + BARE.UNDER - tall, 0, N.FOOT } end
-		local clear = owner and owner.shyPortraitClear
-		if type(clear) == "function" then clear = clear() end
-		return { 0, math.max(0, (clear and BAR.H or UNDER) - tall), 0, N.FOOT }
+		return { 0, math.max(0, UNDER - tall), 0, N.FOOT }
 	end,
-	-- Content keeps clear of the frame as the game's windows keep theirs.
 	border = function(h)
 		local owner = h and h.owner
 		local N = Of(h).N
@@ -1699,52 +1733,43 @@ local KIND = {
 		local s = FrameScale(h, owner:GetWidth(), owner:GetHeight())
 		return { N.SIDE * s, (Lidded(h) and N.FOOT or N.TOP) * s, N.SIDE * s, N.FOOT * s }
 	end,
-	-- (A lined piece's corner cuts across what it holds by its line's CUT.)
 	cut = function(h)
 		return Lined(h) and (Spec(h).CUT or 0) or 0
 	end,
-	-- (Its line raised over what a lined piece holds: a fill runs on under the inner keyline to where the ground
-	-- starts, so no pale seam shows between them.)
+	-- With shyLineOver the line is above the content, so a fill can reach under its soft inner edge (METAL.GROUND).
 	under = function(h)
 		local owner = Lined(h) and h.owner
 		return owner and owner.shyLineOver and METAL.IN - METAL.GROUND or 0
 	end,
 	rims = false,
-	-- (A framed window's ground is the game's: its rock inside the frame, the frame's own title band over it. Nothing
-	-- of ours shows between the window's edge and the frame's line.)
-	-- (Nor round the bars: their frame's metal stands in from its edge, and a fill of ours would show square past it.
-	-- The rock lies inside it instead: Fit. A piece on screen lays its ground itself, cut at the line's corners, where
-	-- our square fill would show past them: LayGround.)
+	-- The normal fill is square and would show past the frames' cut corners. Fit places the backgrounds instead.
 	unfilled = function() return true end,
-	lineAlpha = 0,   -- the flat line put away: our metal hairline stands on it
+	lineAlpha = 0,   -- HeadLine replaces it
 	line = HeadLine,
 	band = Band,
-	-- (A window with a portrait folds to a plate that holds the portrait whole. One without folds to its header's row.)
+	-- The height a window folds to: the portrait has to fit in it.
 	folded = function(h)
 		if Framed(h) and not Bare(h) then return Of(h).UNDER end
 	end,
 	edge = { "nativeTL", "nativeTR", "nativeBL", "nativeBR", "nativeTop", "nativeBottom", "nativeLeft", "nativeRight",
 		"nativeBg", "nativeTipBg", "nativeStreaks", "nativePortraitBg", "nativePortrait", "nativeEmblem", "nativeTabardRim", "nativeTitle",
 		"nativeTipTop", "nativeRockTop", "nativeRock", "nativeVeilTop", "nativeVeil", "nativeHudTop", "nativeHud",
-		"nativeHudBand", "nativeHouseBg", "nativeHouseBand", "nativeFlatL", "nativeFlatR", "nativeFlatFoot" },
+		"nativeHudBand", "nativeHouseBg", "nativeHouseBand", "nativePlateL", "nativePlateRun", "nativePlateR", "nativeFlatL", "nativeFlatR", "nativeFlatFoot" },
+	backs = { "nativeBg", "nativeTipBg", "nativeStreaks", "nativeTipTop", "nativeRockTop", "nativeRock", "nativeVeilTop", "nativeVeil",
+		"nativeHudTop", "nativeHud", "nativeHouseBg" },
 	bar = "classic",
-	-- (Its icons wear the game's own frame and slot lit in your color; a bag slot's frame as the game ships it:
-	-- Slot.GameMetal.)
 	slot = "game",
-	-- (An action button of ours wears the game's own button art itself, as the game's bars do, in its metal.)
 	buttonSlot = "native",
-	-- (A slot of your bags wears the game's item button, as the game's bags have it.)
 	bagSlot = "native",
 	ground = "game",
 	build = Build,
 	dress = Dress,
 	fit = Fit,
-	-- (A framed window's name stands in its title bar's own words: the fold's caret goes after them.)
 	titleText = function(h)
 		local title = h.nativeTitle
 		return title and title:IsShown() and title or nil
 	end,
-	-- Another look worn: the head's own words and icon back, the × at its own size (the header stands it again).
+	-- Only the buttons' sizes are restored: the header places them again itself.
 	undress = function(h)
 		if not Mine(h) then return end
 		Head(h, false)
@@ -1763,17 +1788,22 @@ local KIND = {
 }
 UI.LookKind("native", KIND)
 
--- Another look that frames windows as this one does: its own layouts, art and measures, on this look's regions.
---   UI.GameFrame(key, frame, kind)
--- frame: what differs from this look's frame (FRAMES.native), table by table. `plain`: its art is never tinted.
--- `Run(t, info, length)`: an edge told how far it runs. kind: what its look kind says differently (UI.LookKind).
+-- Registers another look built like this one, with different art and sizes.
+--   frame   what differs from FRAMES.native, merged one table deep. It can also have
+--             own     its art isn't in this client's atlases, so other files must use its Info and Put
+--             UNTINT  picking its preset's color again turns `tint` off. Always so with `own`
+--             REST    the colors its art is left as it is in, { [Theme.Pick() key] = true }. Not merged
+--             Run(t, info, length)   called with each edge's length when it changes
+--             HOUSE, LINE, For, LIKE   see House, LineColor, Of and UI.GameFrameLay
+--   kind    what differs from KIND (UI.LookKind). Its only option is TINT, unless it lists others. steel: the colors of
+--           its metal, like an entry of CHROME, for the `metal`, `chrome`, `chromeColors` and `foot` fields
 function UI.GameFrame(key, frame, kind)
 	local base = FRAMES.native
 	for name, value in pairs(base) do
 		local own = frame[name]
 		if own == nil then
 			frame[name] = value
-		elseif type(value) == "table" then
+		elseif type(value) == "table" and name ~= "REST" then
 			for k, v in pairs(value) do
 				if own[k] == nil then own[k] = v end
 			end
@@ -1781,22 +1811,36 @@ function UI.GameFrame(key, frame, kind)
 	end
 	frame.key = key
 	FRAMES[key] = frame
-	local def = { kin = "native" }
-	for k, v in pairs(KIND) do def[k] = v end
+	local def = { kin = "native", options = { TINT } }
+	for k, v in pairs(KIND) do
+		if k ~= "options" then def[k] = v end
+	end
 	for k, v in pairs(kind) do def[k] = v end
+	local steel = kind.steel
+	if steel then
+		-- In your color our controls next to the art take the theme's colors, which follow it (`metal`).
+		def.chrome = function() return Tinted() and "tint" or "steel" end
+		def.chromeColors = { steel = steel, bronze = steel, silver = steel, tint = { strip = steel.strip } }
+		def.metal = function() return Tinted() and OwnMetal() or steel.metal end
+		def.foot = { fill = steel.strip, fillA = steel.strip[4], ruleA = 0.6, rule = function()
+			local c = steel.edge
+			if not Tinted() then return c[1], c[2], c[3] end
+			local r, g, b = Lit(Shy.Theme.Accent, 1)()
+			local top = max(c[1], c[2], c[3])
+			return r * top, g * top, b * top
+		end }
+	end
 	return UI.LookKind(key, def)
 end
 
--- The frame a look lays on a window, for a part that dresses one of the game's own: the worn look's, or `look`'s.
--- Its CLOSE, PORTRAIT, BAR, TITLE and UNDER are the measures. `own`: its art is not this client's, so the part lays
--- it over the game's frame (UI.GameFrameLay) and puts the game's away. `small`: it wears the small portrait.
+-- Returns a look's frame table, for code that restyles the game's windows: Native's if the look has none. look nil: the
+-- current one. `small`: its portrait is the small one, as on the game's bags.
 function UI.GameFrameOf(look)
 	return FRAMES[look or Shy.Theme.Look()] or FRAMES.native
 end
 
--- A look's own art for a piece this client names `atlas`: its file and rect, as GetAtlasInfo tells one (and `coords`,
--- the rect as a list; `run`, a repeating piece's length along its run in texels). Nil for a look that draws the
--- client's own, a piece it has no art for, and one the client's own name gives already (`same`).
+-- Returns a look's art for an atlas name, like GetAtlasInfo, with its texcoords also as a list in `coords`. nil if
+-- the client's atlas of that name is what the look uses.
 function UI.GamePiece(atlas, look)
 	local F = UI.GameFrameOf(look)
 	if not F.own then return nil end
@@ -1806,10 +1850,21 @@ function UI.GamePiece(atlas, look)
 	return info
 end
 
--- A look's picture for the portrait of one of the game's own windows, put on `t`: a texture of the caller's laid over
--- the game's portrait. is: what the window is (as UI.Window's `is`). said: { who, picture, class, spec }, as a window
--- of ours says them. False where the look shows nothing of its own in such a window: the game's stays. With no
--- texture it only answers.
+-- Returns how far to tint a look's piece (UI.GameTint's k), or false for a picture that keeps its colors: a class's
+-- background, and a bag slot, whose color would look like an item's quality.
+do
+	local PICTURES = { "^ui%-character%-info%-%a+%-bg$", "^bags%-item%-" }
+	function UI.GamePieceTint(atlas)
+		atlas = atlas:lower()
+		for _, pattern in ipairs(PICTURES) do
+			if atlas:find(pattern) then return false end
+		end
+		return 1
+	end
+end
+
+-- Puts a look's picture for a window (PORTRAIT.PICTURES) on a texture over a game window's portrait. is: as for
+-- UI.Window. said: as for Pictured. Returns false if the look has no picture for it. t nil: only checks that.
 function UI.GamePortrait(t, look, is, said)
 	local picture, how, what, l, r, top, bottom = Pictured(UI.GameFrameOf(look), is, said or NO_ONE)
 	if not picture then return false end
@@ -1819,12 +1874,13 @@ function UI.GamePortrait(t, look, is, said)
 	return true
 end
 
--- A look's frame laid on `frame`, a frame of the caller's that covers a game window. Again: laid anew.
---   UI.GameFrameLay(frame, { look, like = the game's NineSlice, portrait = false (none), maximize = true (two buttons) })
--- The layout is the one whose corners `like` wears. portrait and maximize say it only when they can't be read.
--- False for a look whose frame is the client's own, or a game frame of another kind: the game's stays.
+-- UI.GameFrameLay(frame, opts) puts a look's window frame on a frame of ours that covers a game window. Can be called
+-- again. Returns false if Blizzard's frame should stay: the look uses it, or has no layout like it.
+--   look       nil for the current one
+--   like       the game window's NineSlice. The look's layout is picked by its corners' atlases, from the list F.LIKE
+--   portrait, maximize   used when `like` can't be read. false: no portrait. true: room for a maximize button
 do
-	-- Each edge's run, as the frame is sized.
+	-- OnSizeChanged: like Runs.
 	local function Sized(frame)
 		local lay = frame.shyGameFrame
 		local F, layout = lay.F, lay.layout
@@ -1845,22 +1901,22 @@ do
 			end
 		end
 	end
-	-- The art a corner of the game's frame wears, in lower case. Nil when it can't be read.
+	-- Returns a NineSlice piece's atlas in lower case, or nil.
 	local function Worn(nine, piece)
 		local t = nine and rawget(nine, piece)
 		local atlas = type(t) == "table" and t.GetAtlas and t:GetAtlas() or nil
 		if not atlas or issecretvalue(atlas) or atlas == "" then return nil end
 		return atlas:lower()
 	end
-	-- How far a corner of the game's frame stands from the window's. Nil when it can't be read.
+	-- Returns a NineSlice corner's x offset, or nil.
 	local function Out(nine, piece)
 		local t = rawget(nine, piece)
 		local _, _, _, x = t:GetPoint(1)
 		if type(x) ~= "number" or issecretvalue(x) then return nil end
 		return floor(x + 0.5)
 	end
-	-- The look's layout (F.LIKE) whose top corners are the ones the game's frame wears: of two with the same corners,
-	-- the one that stands as far out, else the first. False when it wears none of them, nil when it can't be read.
+	-- Returns the layout with the same top corners as the NineSlice. Some share their corners: the one with the same
+	-- offsets, else the first. false: none has them. nil: they can't be read.
 	local function Like(F, nine)
 		local left, right = Worn(nine, "TopLeftCorner"), Worn(nine, "TopRightCorner")
 		if not (left and right and F.LIKE) then return nil end
@@ -1901,12 +1957,13 @@ do
 				local info = F.Info(piece.atlas)
 				if not info then return false end
 				F.Put(t, piece.atlas, info, 0, 1, 0, 1)
+				UI.GameTint(t, 1, F.key)
 				t:SetSnapToPixelGrid(false)
 				t:SetTexelSnappingBias(0)
 				t:ClearAllPoints()
 				if def.a then
-					t:SetPoint(def.point, lay[def.a], def.rel)
-					t:SetPoint(def.rel, lay[def.b], def.point)
+					t:SetPoint(def.point, lay[def.a], def.rel, piece.x or 0, piece.y or 0)
+					t:SetPoint(def.rel, lay[def.b], def.point, piece.x1 or 0, piece.y1 or 0)
 				else
 					t:SetPoint(def.point, frame, def.point, piece.x or 0, piece.y or 0)
 				end
@@ -1917,37 +1974,31 @@ do
 	end
 end
 
--- Its button (UI.KEY_MAKES): the game's own, as its templates make it. A button is UI-Panel-Button
--- (UIPanelButtonTemplate's), Down while held, Disabled out of use, and the template's highlight under the mouse. Cut in
--- nine: its ends 12 texels wide and its rims ROW texels tall at the art's own size (less on a piece too small for
--- them), only the middle stretched, so a tall card wears the same rim as a button (three slices sized by the height
--- swelled a card's ends and corners). At a button's own 22 the same picture as the template's. A window's × (UI.Close)
--- is the game's red close button (UIPanelCloseButton's RedButton-Exit), over the whole of it. Each wears the game art's
--- color (Slot.GameMetal): red as the game ships it, greyed and lit in the metal while the art is tinted.
+-- Our buttons in this look (UI.KEY_MAKES) use the game's button art: UI-Panel-Button for normal ones, RedButton for a
+-- window's close, maximize and minimize. Colored by Slot.GameMetal: the game's red, or your color with `tint` on.
 do
 local PANEL = "Interface\\Buttons\\UI-Panel-Button-"
--- (Texels of its 128 by 32 file: the art 80 by 22 from its top left; columns at 0, 12, 68, 80, rows at 0, ROW, 22 - ROW,
--- 22.)
+-- The art is cut in nine, so tall buttons don't get stretched ends. In texels: the file is 128 x 32, the art 80 x 22 at
+-- its top left. END: its ends' width. ROW: its top and bottom rows' height. L, M, R, V: the cuts as texcoords.
 local SLICE = { END = 12, TALL = 22, ROW = 7, FILE_W = 128, FILE_H = 32, ART_W = 80,
 	L = { 0, 0.09375 }, M = { 0.09375, 0.53125 }, R = { 0.53125, 0.625 }, V = 0.6875 }
 local ROWS = { { 0, SLICE.ROW / SLICE.FILE_H }, { SLICE.ROW / SLICE.FILE_H, (SLICE.TALL - SLICE.ROW) / SLICE.FILE_H },
 	{ (SLICE.TALL - SLICE.ROW) / SLICE.FILE_H, SLICE.V } }
 local COLS = { SLICE.L, SLICE.M, SLICE.R }
 local EXIT = { up = "RedButton-Exit", down = "RedButton-exit-pressed", off = "RedButton-Exit-Disabled", lit = "RedButton-Highlight" }
--- The game's highlight over a button: full under the mouse, and at REST on the primary, the one button to press, so it
--- stands apart from a plain one beside it.
+-- The highlight's alpha: under the mouse, and on a primary button at rest.
 local GLOW = { LIT = 1, REST = 0.45 }
 local EXPAND = { up = "RedButton-Expand", down = "RedButton-Expand-Pressed", off = "RedButton-Expand-Disabled" }
 local CONDENSE = { up = "RedButton-Condense", down = "RedButton-Condense-Pressed", off = "RedButton-Condense-disabled" }
 local HIDE = { up = "RedButton-MiniCondense", down = "RedButton-MiniCondense-pressed", off = "RedButton-MiniCondense-disabled" }
--- The make itself, for this look and any that wears the game's buttons its own way (UI.GameKeyMake). field: where a
--- button keeps this make's parts. Put(t, name): a red button's art worn by its name. inks: the ink of a button's
--- words where the look letters them itself, { rest, lit, off } (nil: the theme's). quiet: a bare button (its words or
--- glyph alone at rest) wears the button only under the mouse, held or on.
+-- Returns a UI.KEY_MAKES entry. Other looks call it as UI.GameKeyMake.
+--   field   the button's field for this entry's textures
+--   Put     (texture, atlas): sets a RedButton atlas
+--   inks    the text's colors, { rest, lit, off }. nil: the theme's
+--   quiet   true: buttons with plate = false have no art at rest
 local function Make(field, Put, inks, quiet)
--- The ends and rims at the art's own size (its texel a unit at a button's 22), smaller only on a piece too small for
--- them, never past half of it: a header's small tools wear the same red button, only smaller. (Fitted as it is sized
--- too.)
+-- Sizes the nine slices. The ends and rows are only scaled down, on buttons under 22 high. Returns false if the size
+-- can't be read.
 local function NativeCaps(f)
 	local parts = f[field]
 	local w, h = f:GetSize()
@@ -1969,15 +2020,12 @@ local function NativeCaps(f)
 	end
 	return true
 end
--- A plate (UI.KeyPlate: a card, a count's well, a pill) is no button: it wears the game's inset, the inner frame its
--- windows hold their content in (InsetFrameTemplate: the marble ground inside the inner edge), never the red button
--- stretched across it. It wears the game art's color as the rest of the look does (Slot.GameMetal): the edge greyed and
--- lit in the metal while the art is tinted, the marble lit halfway as the game's grounds are. A meaning's color (its
--- tone), or your hot color while it's lit, takes the edge over that.
+-- UI.KeyPlate's plates (cards, pills) use the game's inset frame instead (InsetFrameTemplate).
+-- FOOT: the y offset of its bottom corners. SIDES: { atlas, corner a, corner b, its point at a, its point at b, a's
+-- point, b's point }.
 local INSET = { GROUND = "Interface\\FrameGeneral\\UI-Background-Marble", FOOT = -1,
 	CORNERS = { { "UI-Frame-InnerTopLeft", "TOPLEFT" }, { "UI-Frame-InnerTopRight", "TOPRIGHT" },
 		{ "UI-Frame-InnerBotLeftCorner", "BOTTOMLEFT" }, { "UI-Frame-InnerBotRight", "BOTTOMRIGHT" } },
-	-- An edge runs between two corners, as NineSlice lays it: its atlas, its corners, their points.
 	SIDES = { { "_UI-Frame-InnerTopTile", 1, 2, "TOPLEFT", "TOPRIGHT", "TOPRIGHT", "TOPLEFT" },
 		{ "_UI-Frame-InnerBotTile", 3, 4, "BOTTOMLEFT", "BOTTOMRIGHT", "BOTTOMRIGHT", "BOTTOMLEFT" },
 		{ "!UI-Frame-InnerLeftTile", 1, 3, "TOPLEFT", "BOTTOMLEFT", "BOTTOMLEFT", "TOPLEFT" },
@@ -2007,9 +2055,8 @@ local function InsetBuild(f)
 	for _, t in ipairs(edges) do all[#all + 1] = t end
 	return all
 end
--- The game's inset laid on nine textures of the caller's: the marble first, then the four corners and the four edges.
--- It runs from (left, top) to (right, bottom), counted from `to`'s top left. The foot's corners stand one under it, as
--- the inset's layout has them.
+-- Puts the game's inset on nine textures: the background, four corners, four edges. left, top, right, bottom: its
+-- sides, as distances from the top left of `to`.
 function UI.GameInsetLay(parts, to, left, top, right, bottom)
 	local ground = parts[1]
 	ground:SetTexture(INSET.GROUND, "REPEAT", "REPEAT")
@@ -2031,10 +2078,10 @@ function UI.GameInsetLay(parts, to, left, top, right, bottom)
 		t:SetPoint(side[4], parts[1 + side[2]], side[6])
 		t:SetPoint(side[5], parts[1 + side[3]], side[7])
 	end
+	for i = 1, 9 do UI.GameTint(parts[i], i == 1 and UI.NATIVE_GROUND_LIT or 1) end
 end
--- A piece of the game's art in the metal (Slot.GameMetal), or in a meaning's color (`tone`) over it, set only when it
--- changed (the metal's table is filled anew: its numbers are kept). A tone is greyed first, so it reads as itself over
--- the bronze too. (Its art changed: NativeFresh, and it is set again.)
+-- Colors a texture with c (from Slot.GameMetal), or with tone if there is one. Only when it changed. c's numbers are
+-- kept to compare, as that table is reused. Call NativeFresh after changing the texture's art.
 local function InsetWear(t, c, grey, tone)
 	if tone then
 		if t.nativeEdge ~= tone then
@@ -2072,8 +2119,7 @@ end
 local function NativeMark(f, lit, down, primary)
 	local parts = f[field]
 	if parts.inset then return InsetMark(f, lit) end
-	-- (Its owner draws the look's own control in the button's place, or it is bare and at rest in a quiet make: nothing
-	-- of the button shows.)
+	-- shyUnplated: its owner draws something else instead.
 	if f.shyUnplated or (quiet and f.shyPlate == false and not (f.cross or f.maxi or f.mini)) then
 		for _, t in ipairs(parts.slices) do t:Hide() end
 		parts.glow:Hide()
@@ -2082,11 +2128,8 @@ local function NativeMark(f, lit, down, primary)
 		return
 	end
 	local off = f.dimmed or (f.IsEnabled and not f:IsEnabled())
-	-- Every button in the game art's color, as the rest of the look (Slot.GameMetal): greyed and lit in the metal while
-	-- its art is tinted, else the game's red. Its highlight with it.
 	local metal, grey = Shy.Slot.GameMetal(nil, true)
 	if f.cross or f.maxi or f.mini then
-		-- (The ×, the maximize and the minimize: the game's red buttons over our glyph, the highlight added under the mouse.)
 		for _, t in ipairs(parts.slices) do t:Hide() end
 		parts.glow:Hide()
 		local art = f.cross and EXIT or f.mini and HIDE or f.maxed and CONDENSE or EXPAND
@@ -2105,7 +2148,7 @@ local function NativeMark(f, lit, down, primary)
 	parts.exit:Hide()
 	parts.exitLit:Hide()
 	if not NativeCaps(f) then return end
-	-- (A choice that is on or off: the game's button while it is on, its dark one while it isn't.)
+	-- A toggle that's off uses the disabled art.
 	local s = f.shyPress
 	local idle = s and s.toggle and not s.on and not down
 	if parts.lit ~= "panel" then
@@ -2114,7 +2157,7 @@ local function NativeMark(f, lit, down, primary)
 		parts.glow:SetTexCoord(0, 0.625, 0, SLICE.V)
 		NativeFresh(parts.glow)
 	end
-	-- (A meaning's color, as a plate's edge takes it, once the art is greyed. The game's red keeps its words' color.)
+	-- A button's tone only colors the art when it's desaturated. With the game's red, only the text has it.
 	local tone = grey and s and s.tone or nil
 	local file = PANEL .. ((off or idle) and "Disabled" or down and "Down" or "Up")
 	for i, t in ipairs(parts.slices) do
@@ -2134,7 +2177,7 @@ local function NativeMark(f, lit, down, primary)
 	if parts.glow:GetAlpha() ~= glow and glow > 0 then parts.glow:SetAlpha(glow) end
 end
 return { edge = { UI.KEY_EDGE, UI.KEY_SLICE }, own = true, inks = inks,
-	-- (Painted again at rest: a maximize turned to restore while nothing about the pointer changed.)
+	-- Repaints it at rest, for a change that isn't the mouse's: a maximize button that becomes a restore one.
 	again = function(f)
 		local s = f.shyButton
 		NativeMark(f, false, false, s ~= nil and s.fill == UI.colors.fill)
@@ -2147,7 +2190,7 @@ return { edge = { UI.KEY_EDGE, UI.KEY_SLICE }, own = true, inks = inks,
 		glow:SetTexCoord(0, 0.625, 0, SLICE.V)
 		glow:SetBlendMode("ADD")
 		glow:SetAllPoints()
-		-- The ×: over its cross (OVERLAY), the whole button.
+		-- The RedButton art includes a symbol, so it covers ours.
 		local exit = f:CreateTexture(nil, "OVERLAY", nil, 6)
 		exit:SetAllPoints()
 		local exitLit = f:CreateTexture(nil, "OVERLAY", nil, 7)
@@ -2171,4 +2214,308 @@ return { edge = { UI.KEY_EDGE, UI.KEY_SLICE }, own = true, inks = inks,
 end
 UI.GameKeyMake = Make
 UI.KEY_MAKES.native = Make("nativeButton", function(t, atlas) t:SetAtlas(atlas) end)
+end
+
+-- UI.GameControls(look, Info) -> { check, tabs, picks, menu, drop }: the game's check boxes, tabs, menus and dropdowns,
+-- for the fields of those names in UI.LookKind. Info: the look's (see FRAMES.native), whose pieces also have `per`,
+-- the texels a unit, and `slice`, the margins of one drawn in nine parts. The numbers are the same in every client with
+-- these templates.
+function UI.GameControls(LOOK, Info)
+	-- The check box, from MinimalCheckboxTemplate. W, H: the art's size. BOX: the size of the box you see in it.
+	local CHECK = { W = 30, H = 29, BOX = 24,
+		PIECES = { box = "checkbox-minimal", tick = "checkmark-minimal", off = "checkmark-minimal-disabled" } }
+	function CHECK.Put(t, piece)
+		local name = CHECK.PIECES[piece]
+		local info = Info(name)
+		-- The last argument resets the texcoords. SetAtlas keeps old ones without it.
+		if not info then return t:SetAtlas(name, false, nil, true) end
+		t:SetTexture(info.file)
+		t:SetTexCoord(info.leftTexCoord, info.rightTexCoord, info.topTexCoord, info.bottomTexCoord)
+		UI.GameTint(t, 1, LOOK)
+	end
+	-- Tabs above a page, from PanelTopTabButtonTemplate. The art is the game's bottom tab, flipped.
+	--   rest, lit     a normal tab and the picked one: the atlases of its left end, middle and right end
+	--   ends, tall    the ends' widths and the art's height
+	--   LEFT, RIGHT   how far the art goes past the tab's edges
+	--   WORDS         from the tab's bottom to the middle of its text
+	--   KEEP          how much of the art's height shows, 0 to 1, from the tab's bottom up
+	--   APART         the gap between two tabs
+	--   OVER          under the mouse, the normal art is added again at this alpha
+	--   inks          text colors
+	local TABS = { KEEP = 0.75, APART = 3, OVER = 0.4,
+		rest = { left = "uiframe-tab-left", mid = "_uiframe-tab-center", right = "uiframe-tab-right",
+			ends = { 35, 37 }, tall = 36, LEFT = -3, RIGHT = 7, WORDS = 8 },
+		lit = { left = "uiframe-activetab-left", mid = "_uiframe-activetab-center", right = "uiframe-activetab-right",
+			ends = { 35, 37 }, tall = 42, LEFT = -1, RIGHT = 8, WORDS = 12 },
+		inks = { rest = { 1, 0.82, 0 }, lit = { 1, 1, 1 }, over = { 1, 1, 1 } } }
+	-- Puts a tab piece on a texture, flipped. l, r: the part of its width to show, 0 to 1. A piece one texel wide uses
+	-- the middle of that texel, so it can stretch without blending into its neighbors.
+	function TABS.Put(t, name, l, r)
+		local info = Info(name)
+		local u0, u1, v0, v1 = info.leftTexCoord, info.rightTexCoord, info.topTexCoord, info.bottomTexCoord
+		if info.width * info.per <= 1 then l, r = 0.5, 0.5 end
+		t:SetTexture(info.file)
+		t:SetTexCoord(u0 + (u1 - u0) * l, u0 + (u1 - u0) * r, v1, v1 - (v1 - v0) * TABS.KEEP)
+		UI.GameTint(t, 1, LOOK)
+	end
+	-- Puts a piece on three textures: left end, middle, right end. Returns the ends' widths. Only the middle may
+	-- stretch.
+	local function Thirds(parts, name)
+		local info = Info(name)
+		local u0, u1, v0, v1 = info.leftTexCoord, info.rightTexCoord, info.topTexCoord, info.bottomTexCoord
+		local l, r = info.slice[1], info.slice[3]
+		local a, b = u0 + (u1 - u0) * l / info.width, u1 - (u1 - u0) * r / info.width
+		for i = 1, 3 do parts[i]:SetTexture(info.file) end
+		parts[1]:SetTexCoord(u0, a, v0, v1)
+		parts[2]:SetTexCoord(a, b, v0, v1)
+		parts[3]:SetTexCoord(b, u1, v0, v1)
+		for i = 1, 3 do UI.GameTint(parts[i], 1, LOOK) end
+		return l, r
+	end
+	-- A row of choices where one is picked, like the raid manager's role filters (CRFManagerFilterRoleButtonTemplate).
+	-- Each choice is a small dark button with no gap to the next. The atlases are by state: normal, under the mouse,
+	-- held and picked (lit).
+	local PICKS = { rest = "common-button-tertiary-normal-small", over = "common-button-tertiary-hover-small",
+		down = "common-button-tertiary-pressed-small", lit = "common-button-tertiary-selected-small",
+		inks = { rest = { 1, 0.82, 0 }, lit = { 1, 0.82, 0 }, over = { 1, 1, 1 } } }
+	function PICKS.Put(parts, state) return Thirds(parts, PICKS[state]) end
+	-- Menus, from MenuStyle1Mixin and MenuVariants.
+	--   ground          the background, drawn in nine parts at ALPHA
+	--   PAD             how far its line is outside the frame the rows fill: left, top, right, bottom
+	--   SHADE           how far the art's shadow goes past that line, in the same order
+	--   ACROSS, DOWN    the anchor points of the nine parts' columns and rows
+	--   us, vs, xs, ys  scratch tables for MENUS.Put
+	--   GAME            Blizzard's menus have these rows already, so they only get the background
+	--   LAP             how far a submenu overlaps the end of its row
+	--   MARK, WORDS     from a row's left end to its box's middle and to its text, as in MenuVariants
+	--   HEAD            height of a section heading
+	--   over            the highlight under the mouse
+	--   more            the arrow of a row that opens a submenu
+	--   inks            text colors: normal, a title, disabled
+	--   SQUARE, ROUND   the box of a row you switch on or off, and of one you pick out of several. at: the tick's point
+	--                   on the box and its offset
+	local MENUS = { ground = "common-dropdown-bg", PAD = { 7, 2, 7, 3 }, SHADE = { 9, 6, 9, 12 }, ALPHA = 0.925,
+		ACROSS = { "LEFT", "LEFT", "RIGHT", "RIGHT" }, DOWN = { "TOP", "TOP", "BOTTOM", "BOTTOM" },
+		us = {}, vs = {}, xs = {}, ys = {},
+		GAME = true, LAP = 1, MARK = 6, WORDS = 19, HEAD = 26,
+		over = "Interface\\QuestFrame\\UI-QuestTitleHighlight",
+		divider = { file = "Interface\\Common\\UI-TooltipDivider-Transparent", tall = 13 },
+		more = { file = "Interface\\ChatFrame\\ChatFrameExpandArrow", size = 16 },
+		font = "GameFontHighlight", inks = { text = { 1, 1, 1 }, title = { 1, 0.82, 0 }, off = { 0.5, 0.5, 0.5 } },
+		SQUARE = { box = "common-dropdown-ticksquare", tick = "common-dropdown-icon-checkmark-yellow", at = { "CENTER", 2, 1 } },
+		ROUND = { box = "common-dropdown-tickradial", tick = "common-dropdown-icon-radialtick-yellow", at = { "TOPLEFT", 0, 0 } } }
+	-- Puts a whole piece on a texture, at its normal size.
+	function MENUS.Art(t, name)
+		local info = Info(name)
+		if info and not info.same then
+			t:SetTexture(info.file)
+			t:SetTexCoord(info.leftTexCoord, info.rightTexCoord, info.topTexCoord, info.bottomTexCoord)
+		else
+			t:SetAtlas(name, false, nil, true)
+		end
+		if info then t:SetSize(info.width, info.height) end
+		UI.GameTint(t, 1, LOOK)
+	end
+	-- Sets a row's box and tick. round: see ROUND above.
+	function MENUS.Tick(box, tick, round)
+		local T = round and MENUS.ROUND or MENUS.SQUARE
+		MENUS.Art(box, T.box)
+		MENUS.Art(tick, T.tick)
+		tick:ClearAllPoints()
+		tick:SetPoint(T.at[1], box, T.at[1], T.at[2], T.at[3])
+	end
+	-- Puts the background on nine textures around `f`, in rows from the top left.
+	function MENUS.Put(nine, f)
+		local info = Info(MENUS.ground)
+		local s, pad, shade = info.slice, MENUS.PAD, MENUS.SHADE
+		local us, vs, xs, ys = MENUS.us, MENUS.vs, MENUS.xs, MENUS.ys
+		local u0, u1, v0, v1 = info.leftTexCoord, info.rightTexCoord, info.topTexCoord, info.bottomTexCoord
+		us[1], us[2], us[3], us[4] = u0, u0 + (u1 - u0) * s[1] / info.width, u1 - (u1 - u0) * s[3] / info.width, u1
+		vs[1], vs[2], vs[3], vs[4] = v0, v0 + (v1 - v0) * s[2] / info.height, v1 - (v1 - v0) * s[4] / info.height, v1
+		local left, top, right, bottom = pad[1] + shade[1], pad[2] + shade[2], pad[3] + shade[3], pad[4] + shade[4]
+		xs[1], xs[2], xs[3], xs[4] = -left, s[1] - left, right - s[3], right
+		ys[1], ys[2], ys[3], ys[4] = top, top - s[2], s[4] - bottom, -bottom
+		for row = 1, 3 do
+			for col = 1, 3 do
+				local t = nine[(row - 1) * 3 + col]
+				t:SetTexture(info.file)
+				t:SetTexCoord(us[col], us[col + 1], vs[row], vs[row + 1])
+				t:ClearAllPoints()
+				t:SetPoint("TOPLEFT", f, MENUS.DOWN[row] .. MENUS.ACROSS[col], xs[col], ys[row])
+				t:SetPoint("BOTTOMRIGHT", f, MENUS.DOWN[row + 1] .. MENUS.ACROSS[col + 1], xs[col + 1], ys[row + 1])
+				t:SetAlpha(MENUS.ALPHA)
+				UI.GameTint(t, 1, LOOK)
+			end
+		end
+	end
+	-- The button that opens a dropdown, from WowStyle1DropdownTemplate.
+	--   holder       its dark box. OUT: how far that goes past the button: left, top, right, bottom
+	--   ARROWS, AT   the arrow button's atlases by state, and its offset from the button's right end
+	--   TEXT, ROOM   the text's left and right insets
+	local DROP = { holder = "common-dropdown-textholder", OUT = { 8, 7, 8, 9 }, AT = { 1, -3 }, TEXT = 8, ROOM = 26,
+		ARROWS = { rest = "common-dropdown-a-button", over = "common-dropdown-a-button-hover",
+			down = "common-dropdown-a-button-pressed", downOver = "common-dropdown-a-button-pressedhover",
+			open = "common-dropdown-a-button-open", off = "common-dropdown-a-button-disabled" },
+		font = "GameFontHighlight", inks = { rest = { 1, 1, 1 }, off = { 0.5, 0.5, 0.5 } } }
+	function DROP.Put(parts) return Thirds(parts, DROP.holder) end
+	-- state: a key of ARROWS.
+	function DROP.Arrow(t, state) MENUS.Art(t, DROP.ARROWS[state]) end
+	return { check = CHECK, tabs = TABS, picks = PICKS, menu = MENUS, drop = DROP }
+end
+
+-- UI.GameScroll(S) -> scroll function, for UI.LookKind's `scroll`: a scroll bar with an arrow button at each end. The normal
+-- slim bar is still there, but invisible. It handles the mouse between the arrows, and our art shows its position. S:
+--   field      the scroll area's field for this bar, a table { area, thumb, track, up, down, on } (thumb, track: the slim
+--              bar's)
+--   K          the art's scale. An area with little room for a bar gets a smaller one
+--   LEAST      with less room than this, an area keeps the slim bar, because the arrows would be too small to read
+--   Size(name) -> width, height, Put(t, name, off)   a piece's normal size, and putting it on a texture. off: it's for a
+--              disabled arrow
+--   up, down   the arrows' art: { rest, down, off, lit }. lit is laid over the others under the mouse, in the blend mode BLEND
+--   Make(s, area, k) -> regions   makes the rest of the bar. k: the scale for this area. The regions show and hide with it
+--   Lay(s, view, far, at)         places it. view: the area's height. far: how far it can scroll. at: 0 (top) to 1
+do
+	local FOLLOW = { "Show", "Hide", "SetShown", "SetPoint", "SetWidth" }   -- the slim thumb's methods that move or change it
+	local WHEEL = { up = 1, down = -1 }   -- how far a press on an arrow turns the mouse wheel
+	local function Lay(S, s)
+		local on = s.on == true and s.track:IsShown()
+		s.up:SetShown(on)
+		s.down:SetShown(on)
+		for _, region in ipairs(s.regions) do region:SetShown(on) end
+		if not on then return end
+		local view, far, now = s.area:GetHeight(), s.area:Range(), s.area:At()
+		if issecretvalue(view) or not (view and far and now) then return end
+		local at = far > 0 and min(1, max(0, now / far)) or 0
+		S.Lay(s, view, far, at)
+		-- An arrow with nothing left to scroll to is disabled.
+		local up, down = at > 0, at < 1
+		if s.canUp ~= up then
+			s.canUp = up
+			s.up:SetEnabled(up)
+		end
+		if s.canDown ~= down then
+			s.canDown = down
+			s.down:SetEnabled(down)
+		end
+	end
+	local function Arrow(S, area, side, k)
+		local art, b = S[side], CreateFrame("Button", nil, area)
+		local w, h = S.Size(art.rest)
+		b:SetSize(w * k, h * k)
+		b:SetFrameLevel(area:GetFrameLevel() + 12)   -- above the slim bar, which would take the click
+		b:SetPoint(side == "up" and "TOPRIGHT" or "BOTTOMRIGHT")
+		local function Piece(name, off)
+			local t = b:CreateTexture()
+			t:SetAllPoints()
+			S.Put(t, name, off)
+			return t
+		end
+		b:SetNormalTexture(Piece(art.rest))
+		b:SetPushedTexture(Piece(art.down))
+		b:SetDisabledTexture(Piece(art.off, true))
+		b:SetHighlightTexture(Piece(art.lit), S.BLEND or "ADD")
+		b:SetScript("OnClick", function()
+			local wheel = area:GetScript("OnMouseWheel")
+			if wheel then wheel(area, WHEEL[side]) end
+		end)
+		UI.PadSkip(b, true, true)
+		return b
+	end
+	function UI.GameScroll(S)
+		return function(area, thumb, track, on)
+			local s = area[S.field]
+			if not s then
+				if not on or (area.barRoom or S.LEAST) < S.LEAST then return end
+				s = { area = area, thumb = thumb, track = track }
+				area[S.field] = s
+				local wide = S.Size(S.up.rest)
+				local k = min(S.K, (area.barRoom or wide) / wide)
+				s.up, s.down = Arrow(S, area, "up", k), Arrow(S, area, "down", k)
+				s.regions = S.Make(s, area, k)
+				local function Follow() Lay(S, s) end
+				for _, method in ipairs(FOLLOW) do hooksecurefunc(thumb, method, Follow) end
+				area:HookScript("OnSizeChanged", Follow)
+			end
+			s.on = on == true
+			area:ShowSlim(not on, not on)
+			-- This also runs while an area is being made, before it has Range and At.
+			if not on or area.Range and area.At then Lay(S, s) end
+		end
+	end
+end
+
+-- UI.GAME_PICTURES: what the game's windows show in a large portrait, for a look's PORTRAIT.PICTURES. By a window's `is`,
+-- with the fields explained above Pictured. Windows without an entry keep their picture.
+do
+	local BOOK, GUILD = "Interface\\QuestFrame\\UI-QuestLog-BookIcon", "Interface\\GuildFrame\\GuildFrame"
+	-- Your guild's tabard, placed as in the guild window. x, y: from the window's top left, to the emblem's center but to
+	-- the others' top left. SetLargeGuildTabardTextures colors them.
+	local TABARD = {
+		CLOTH = { file = GUILD, w = 60, h = 60, x = -5, y = 8, cut = { 0.63183594, 0.69238281, 0.61914063, 0.74023438 } },
+		EMBLEM = { h = 64, x = 25, y = -23 },
+		RIM = { file = GUILD, w = 60, h = 59, x = -5, y = 7, cut = { 0.63183594, 0.69238281, 0.74414063, 0.86523438 } },
+	}
+	UI.GAME_PICTURES = {
+		vendor = { unit = "npc" }, trainer = { unit = "npc" }, auction = { unit = "npc" }, bank = { unit = "npc" },
+		buyback = { file = "Interface\\MerchantFrame\\UI-BuyBack-Icon" },
+		spells = { spec = true },
+		talk = { unit = "npc", file = BOOK },
+		mail = { file = "Interface\\MailFrame\\Mail-Icon" },
+		quests = { file = BOOK },
+		bags = { file = "Interface\\Icons\\INV_Misc_Bag_08" },
+		flight = { file = "Interface\\Icons\\icon_petfamily_flying" },
+		group = { atlas = "groupfinder-eye-frame" },
+		journal = { file = "Interface\\EncounterJournal\\UI-EJ-PortraitIcon" },
+		professions = { said = true },
+		guild = { tabard = TABARD },
+	}
+end
+
+-- UI.GameRings(F) -> small. Gives most of our windows the small portrait ring of the game's bags (HeldBagLayout), in a
+-- look whose frame table F has the large one. Returns the small ring's frame table. Call it after UI.GameFrame.
+--   SIZE, X, Y   the portrait's size and offset
+--   TITLE, BAR   where the title and the title bar's content start, from the left
+--   UNDER        the gap from the ring down to the content, which so starts 38 down
+--   LARGE        the windows that have the large ring in the game, by `is`
+-- Two kinds have the large ring, by UI.Window's `corner`: "centred" (nothing is near the ring) and "beside" (something is
+-- next to it) if the window is in LARGE. Blizzard's windows keep the ring they have.
+do
+	local RING = { SIZE = 36, X = -4, Y = 1, TITLE = 35, BAR = 43, UNDER = 3,
+		LARGE = { vendor = true, buyback = true, trainer = true, auction = true, bank = true, talk = true, mail = true,
+			quests = true, group = true, journal = true, professions = true, guild = true, spells = true, flight = true } }
+	-- Returns a copy of the tabard table T, scaled and moved from the portrait P to the small ring.
+	local function Shrunk(T, P)
+		local k = RING.SIZE / P.SIZE
+		local out = {}
+		for name, part in pairs(T) do
+			local p = {}
+			for key, value in pairs(part) do p[key] = value end
+			p.x, p.y = RING.X + (part.x - P.X) * k, RING.Y + (part.y - P.Y) * k
+			p.w, p.h = part.w and part.w * k, part.h and part.h * k
+			out[name] = p
+		end
+		return out
+	end
+	local function Over(base, own) return setmetatable(own, { __index = base }) end
+	function UI.GameRings(F)
+		local P = F.PORTRAIT
+		local small = Over(F, {
+			small = true, LAYOUT = "HeldBagLayout",
+			PORTRAIT = Over(P, { SIZE = RING.SIZE, X = RING.X, Y = RING.Y,
+				PICTURES = Over(P.PICTURES, { guild = { tabard = Shrunk(P.PICTURES.guild.tabard, P) } }) }),
+			TITLE = Over(F.TITLE, { LEFT = RING.TITLE }),
+			BAR = Over(F.BAR, { LEFT = RING.BAR }),
+			UNDER = RING.SIZE - RING.Y + RING.UNDER,
+		})
+		-- Returns the frame table for the housing h.
+		function F.For(h)
+			local owner = h and h.owner
+			local window = owner and (owner.shyFoldFor or owner)
+			if not window or window.shyWindow ~= true then return F end
+			local corner = window.shyCorner
+			if corner == "centred" or (corner == "beside" and RING.LARGE[window.shyIs]) then return F end
+			return small
+		end
+		return small
+	end
 end

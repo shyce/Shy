@@ -1,17 +1,20 @@
--- Shy.Share's window: your setup copied as a code, a code taken in, and part of another of your profiles taken.
--- Three pages, a question each: what am I sending, what would this do to my game, can I get mine back.
---   Copy mine        each subject with what it holds, a tick to leave one out, then the code to copy
---   Take a code      paste one: who it is from, what would change by subject, what can't be taken and why. It
---                    goes into a new profile beside yours
---   From a profile   another of your profiles: the same list, taken into the one you're on
--- While something taken can still go back, a line over every page says so: Go back to mine, or Keep it.
+-- The window for Shy.Share, with three pages:
+--   Copy mine        what your code will hold, with a checkbox per subject, then the code to copy
+--   Take a code      paste a code, see who it's from and what it would change. It goes into a new profile.
+--   From a profile   the same for another of your profiles, but it changes the profile you're on
+-- While a taken setup can still be undone, a line above every page offers "Go back to mine" and "Keep it".
 --
---   Shy.Share.Window.Open(page, code)   page: "copy", "code" or "profile"; code: pasted on the code page
+--   Shy.Share.Window.Open(page, code)   page: "copy", "code" or "profile" (nil: the last one). code: a code to paste
 --   Shy.Share.Window.IsOpen()   .Close()
---   .Paste(text)   .From(profile)   .Tick(key, on)   .TickPart(name, on)   .Agree(on)   .Name(text)
---                               what the page's own controls do: the picks of the page shown
---   .Make()                     the code of your setup, by the copy page's picks
---   .State() -> the window, the page shown, that page's state, its rows;   .room: its section of the Profile room
+--   .Paste(text, now)           reads a code a moment later, or at once with `now`
+--   .From(profile)              picks the profile to take from
+--   .Tick(key, on)   .TickPart(name, on)   the checkbox of a subject, or of one addon's settings, on the page shown
+--   .Agree(on)                  "Take the rest", for a code that can't be taken completely
+--   .Name(text)                 the new profile's name
+--   .Make() -> code             your setup with the copy page's checkboxes. nil when it's too long.
+--   .Lay()                      draws the page again
+--   .State() -> the window, the page shown, its state, its rows
+--   .room                       the section in the Profile room
 -- Commands: /shy share, and /shy share <code>.
 local Shy = Shy
 local S, P, UI = Shy.Share, Shy.Profiles, Shy.UI
@@ -21,6 +24,8 @@ local core = Shy.core
 local W = {}
 S.Window = W
 
+-- ROW: height of a checkbox row. LINE: of a text line under it. IN: their indent. WORDS: where a row's right text may
+-- start. LIST: the list's most height. PER_LINE: addons per line on the copy page. WAIT: seconds before a paste is read.
 local K = {
 	WIDTH = 540, PAD = 16, GAP = 8, TEXT = UI.TYPE.body, SMALL = UI.TYPE.note, ROW = 22, LINE = 17, IN = 22, WORDS = 190, LIST = 306, BUTTON = 24,
 	GO = 130, BAND = 32, BOX = 14, NAME = 170, PER_LINE = 5, WAIT = 0.05,
@@ -28,9 +33,9 @@ local K = {
 local PAGES = { "copy", "code", "profile" }
 local LABELS = { "Copy mine", "Take a code", "From a profile" }
 local SAY = {
-	copy = "A code holds how your UI looks and where things stand. Your names, gold, notes, keys and macros never go in.",
+	copy = "A code holds your look, positions and settings. Your names, gold, notes, keys and macros never go in.",
 	code = "Paste a code. Nothing changes until you take it.",
-	profile = "Take the look, the places or the settings of another of your profiles into the one you're on.",
+	profile = "Copy the look, positions or settings of another profile into the one you're on.",
 	noProfile = "You have no other profile to take from.",
 	empty = "That profile holds nothing for the features you have on.",
 	chat = "Chat cuts a long code short. Paste it here.",
@@ -43,6 +48,8 @@ local SAY = {
 local win, open
 local at = "copy"
 local rows = {}
+-- Per page. off, parts: subjects and addons that are unchecked. rest: "Take the rest" is checked. said: a message for the
+-- footer. Copy also has `code`. The other two have pack, plan (S.Plan) and why (why there's none). Code has text, name.
 local state = {
 	copy = { off = {} },
 	code = { off = {}, parts = {}, text = "", rest = false },
@@ -50,20 +57,20 @@ local state = {
 }
 
 ---------------------------------------------------------------------------
--- The picks of a page
+-- A page's checkboxes, as picks for Shy.Share
 ---------------------------------------------------------------------------
 
--- What the copy page sends: a subject each, true while ticked.
+-- For S.Pack: { [subject] = true or false }.
 local function Sends()
 	local picks = {}
 	for _, subject in ipairs(S.SUBJECTS) do picks[subject.key] = not state.copy.off[subject.key] end
-	-- (No console, no layout of it to send.)
+	-- Without ShyDock there's no screen layout to send.
 	if not Shy.Console.Present() then picks.console = false end
 	if not S.LayoutSent() then picks.layout = false end
 	return picks
 end
 
--- What a take page takes: a subject left out is false, and so is a part left out of the settings.
+-- For S.Take: the same, but `settings` is { [addon] = false } with the addons to leave out.
 local function Takes(st)
 	local picks = {}
 	for _, subject in ipairs(S.SUBJECTS) do picks[subject.key] = not st.off[subject.key] end
@@ -74,7 +81,8 @@ local function Takes(st)
 	return picks
 end
 
--- Whether those picks hold a part that only waits: a code is worth taking for it alone.
+-- Whether a checked addon only waits (part.waits: it's off now, and its settings apply once it's on). That alone is
+-- reason enough to take a code.
 local function Waits(plan, st)
 	if st.off.settings then return false end
 	for _, group in ipairs(plan.groups) do
@@ -85,6 +93,7 @@ local function Waits(plan, st)
 	return false
 end
 
+-- Your other profiles, for the dropdown.
 local function Others()
 	local items = {}
 	for _, entry in ipairs(P.List()) do
@@ -94,7 +103,7 @@ local function Others()
 end
 
 ---------------------------------------------------------------------------
--- The list: a subject a row, what it changes under it
+-- The list
 ---------------------------------------------------------------------------
 
 local function Row(i)
@@ -115,7 +124,8 @@ local function Row(i)
 	return row
 end
 
--- item: { kind = "subject" | "part" | "line", title, words, on(), put(v), color }
+-- item: { kind = "subject" | "part" | "line", title, words = the text at the right, on(), put(v), color }. A line has no
+-- checkbox. Returns the row's height.
 local function Fill(row, item, y, width)
 	local subject, part = item.kind == "subject", item.kind == "part"
 	local tall = (subject or part) and K.ROW or K.LINE
@@ -151,7 +161,7 @@ end
 
 local Refresh
 
--- The copy page's rows: each subject with what it holds, and under the settings the parts that have some of yours.
+-- The copy page's items. Under Settings, lines with each addon and how many settings of it you changed.
 local function CopyItems()
 	local st = state.copy
 	local holds = S.Holds(S.Pack())
@@ -160,7 +170,7 @@ local function CopyItems()
 	local items = {}
 	for _, subject in ipairs(S.SUBJECTS) do
 		local key = subject.key
-		-- (No console, no layout of it to send. With it in use the game's layout is the console's, and isn't sent.)
+		-- "console": ShyDock's screen layout. "layout": the game's Edit Mode layout, not sent while ShyDock is used.
 		if (key ~= "console" or Shy.Console.Present()) and (key ~= "layout" or holds.layout) then
 			items[#items + 1] = { kind = "subject", title = subject.title, words = words[key],
 				on = function() return not st.off[key] end,
@@ -183,7 +193,7 @@ local function CopyItems()
 	return items
 end
 
--- A take page's rows: each subject the plan holds with how much it changes, its lines, and the settings by part.
+-- The items of the other two pages, from S.Plan.
 local function PlanItems(plan, st)
 	local items = {}
 	for _, group in ipairs(plan.groups) do
@@ -205,9 +215,10 @@ local function PlanItems(plan, st)
 end
 
 ---------------------------------------------------------------------------
--- A code read as it is pasted
+-- What the controls do
 ---------------------------------------------------------------------------
 
+-- Sets a page's pack and plan, and resets its checkboxes. pack nil: nothing to take, and `why` is the message.
 local function Planned(st, pack, why)
 	st.pack, st.why = pack, why
 	st.plan = pack and S.Plan(pack) or nil
@@ -336,7 +347,7 @@ end
 -- The window
 ---------------------------------------------------------------------------
 
--- The foot as the page stands: what the button would do, and whether it can.
+-- Updates the checkboxes, and the footer: the button and the text beside it.
 function Refresh()
 	local st = state[at]
 	local trying = S.Trying()
@@ -402,7 +413,7 @@ local function Create()
 		end
 	end, function(i) W.Open(PAGES[i]) end, { width = inner, pages = true })
 
-	-- What can still go back, over every page.
+	-- "Go back to mine" and "Keep it".
 	local band = CreateFrame("Frame", nil, body)
 	band:SetSize(inner, K.BAND)
 	band.fill = band:CreateTexture(nil, "BACKGROUND")
@@ -450,7 +461,7 @@ local function Create()
 	win.name = UI.Input(body, nil, function() return state.code.name or "" end, function(v) W.Name(v) end,
 		{ width = K.NAME, live = true, maxLetters = 24, placeholder = function() return "Name" end })
 
-	-- The code made, all of it selected: Ctrl+C takes it. Typing can't change it.
+	-- The finished code, selected for Ctrl+C. Typing in it puts the code back.
 	win.out = UI.Input(body, nil, function() return state.copy.code or "" end, function() end,
 		{ width = inner, maxLetters = S.LIMIT.code + 8 })
 	win.out.box:HookScript("OnTextChanged", function(self, typed)
@@ -541,7 +552,6 @@ function W.Lay()
 		items = st.plan and PlanItems(st.plan, st)
 	end
 
-	-- The list, as tall as what it holds up to where it scrolls.
 	for _, row in ipairs(rows) do row:Hide() end
 	if items and #items > 0 then
 		local tall = 0
@@ -583,7 +593,6 @@ function W.Lay()
 		Stand(win.out, 24)
 	end
 
-	-- The foot: what it comes to at the left, the one button at the right.
 	win.go:ClearAllPoints()
 	win.go:SetPoint("TOPRIGHT", body, "TOPRIGHT", -K.PAD, -y)
 	win.sum:ClearAllPoints()
@@ -628,11 +637,11 @@ Shy:On("SHY_SHARE", function()
 end)
 
 ---------------------------------------------------------------------------
--- Ways in: the Profile room, the command, and once after the reload a taken setup asked for
+-- The Profile room, the command, and the window after a reload
 ---------------------------------------------------------------------------
 
 Shy.HubSection("profiles", function(page, top)
-	local head = Shy.HubHead(page, top, "Share your setup", "Your whole setup as a code to send a friend, and a friend's taken in beside yours.")
+	local head = Shy.HubHead(page, top, "Share your setup", "Send your setup to a friend as a code, or try theirs beside yours.")
 	local words = UI.Text(page, "", K.TEXT, false, C.dim)
 	words:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -8)
 	words:SetWidth(page.width)
@@ -658,7 +667,7 @@ Shy.HubSection("profiles", function(page, top)
 		local trying = S.Trying()
 		words:SetText(trying and (trying.mode == "code" and ("You're trying %s. Yours is kept until you keep this one."):format(trying.to or "a code")
 			or ("You took part of %s. Yours can still come back."):format(trying.to or "a profile"))
-			or "A code holds your look, where things stand and your settings. Nothing that names you or your friends goes in.")
+			or "A code holds your look, positions and settings. Nothing that names you or your friends goes in.")
 		back:SetShown(trying ~= nil)
 	end
 	page.refresh[#page.refresh + 1] = Again
@@ -666,19 +675,18 @@ Shy.HubSection("profiles", function(page, top)
 	return copy
 end, 60)
 
--- (Asked again as a setup is taken or put back: SHY_SHARE.)
 Shy.HubBrief("profiles", function()
 	local trying = S.Trying()
 	if trying and trying.mode == "code" then return "Trying " .. (trying.to or "a code") end
 end, true)
 
-Shy.Command("share", "copy your setup as a code, or take one in", function(rest)
+Shy.Command("share", "copy your setup as a code, or try a friend's", function(rest)
 	rest = strtrim(rest or "")
 	if rest == "" then
 		return W.Open(S.Trying() and "code" or "copy")
 	end
 	W.Open("code", rest)
-	-- (A line of chat holds less than most codes.)
+	-- Chat cuts off most codes, so say that instead of "not a code".
 	local st = state.code
 	if st.why and st.why ~= S.WHY.empty then
 		st.why = SAY.chat
@@ -687,6 +695,7 @@ Shy.Command("share", "copy your setup as a code, or take one in", function(rest)
 	end
 end)
 
+-- Opens once after the reload that a taken setup needed, so you see how to go back.
 Shy:On("SHY_LOGIN", function()
 	local trying = S.Trying()
 	if not (trying and trying.reload and not trying.shown) then return end

@@ -22,7 +22,7 @@ local attic
 local frames = {}      -- Blizzard's bag frames
 local home = {}        -- frame -> its original parent
 local want, on = false, false
-local soft = false     -- opened from our own controls while Blizzard's bags are closed
+local soft = false     -- opened from our controls while Blizzard's bags are closed
 local visible, keys = false, false
 local last             -- the last bag call: "toggle", "close", "bag" (one bag closed), "keys" or "sync"
 local lastAt           -- the frame it came in, as its time

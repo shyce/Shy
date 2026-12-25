@@ -1,82 +1,19 @@
--- The info bars: the HUD pieces that render the plugins.
+-- Draws the info bars, and handles their menus and dragging.
 --
--- Main bars. Two pieces: "shypanel.right" (the first bar) and "shypanel.left" (the second). A layout only says where
--- each is made to dock. A bar the player docks somewhere else stays there until a layout is picked again or the bars
--- are reset. db.place selects the layout:
---   auto    use the place the console layout reserves (ShyDock's PanelPlace). Without ShyDock: "own"
---   own     both bars docked under the minimap, the second over the first. What else is docked there (the quests)
---           stands under them
---   split   the second bar docked under chat, the first under the second chat window where the layout has one, else
---           under the damage meter while the console seats it or it stands as chat's pair (the gamepad's screen),
---           else under the minimap
---   under   one bar, rendered as the last row of ShyXP's piece under the action bars. Falls back to "own" when
---           ShyXP is missing or the game's own bars use that row. Dragged off that row (Row.lua) it is the first bar
---           on its own ("loose"), until it is reset
---   top    one bar docked to the top of the screen, as wide as the screen
---   foot    one bar docked to the bottom of the screen
--- A plugin's `bar` field picks its default bar. In "own" and "split", db.second = false disables the second bar. The
--- first bar then holds every plugin, as it does in "top" and "foot".
+--   piece, box   a bar's HUD piece, the thing you move and dock
+--   line         the frame that draws a bar's plugins, in the piece or in ShyXP's row under the action bars.
+--                line.half says which bar: "right" (the first), "left" (the second), "bar1" to "bar6" (extra bars),
+--                or nil for ShyXP's row
+--   item         one plugin's button on a line
 --
--- Extra bars. Up to six more, keys "bar1" to "bar6", pieces "shypanel.bar1" to "shypanel.bar6":
---   - db.bars[pluginId] = "bar2" assigns a plugin to an extra bar.
---   - An extra bar exists while at least one enabled plugin is assigned to it. There is no empty bar.
---   - It is made from a bar's "New bar" row (pick the plugin it starts with), by dragging a plugin onto empty space,
---     or by a plugin's "Move to: Its own bar". Made beside a docked bar it docks to the same place and stacks there.
---   - When its last plugin leaves or is disabled, the slot is freed. Its saved order, position, width, colors,
---     background and visibility rule are cleared.
---   - Its HUD piece is created the first time the slot is used.
---   - Its width fits its plugins until the player resizes it. After that it lays out like a main bar.
--- Every bar is a Shy.HUD `stack` piece: it can be moved, resized and docked in Edit Mode. Docked over or under a
--- piece, or to the top or bottom of the screen (Shy.HUD.ScreenEdge), it takes that width, bars docked to the same
--- place stand in the order they docked, and the other pieces docked there stand past them. Its Edit Mode panel has a
--- checkbox per plugin and a button with the bar's own rows.
+-- A main bar picks its plugins: the ones that fit, highest priority first (Fit). When you change something on it, it
+-- keeps what it shows and stops picking (Claim). From then on, plugins without room go behind a "+N" button.
 --
--- Per bar, saved by the bar's key (Key): its plugins' positions (db.spots), its colors (db.tones), its background
--- (db.glass). A plugin may have colors of its own (db.tone). See "Colors, background, new bars".
+-- An extra bar exists while it has at least one enabled plugin. When the last one leaves, everything saved for that
+-- bar is cleared (Census). It's as wide as its plugins until you resize or dock it.
 --
--- Plugins:
---   - A plugin whose fits() returns false (Shy.Panel.Fits) counts as disabled. No menu, checkbox or setting lists it.
---   - Layout: the left and right groups are anchored to the bar's ends. The middle group is centred, or shifted off
---     centre when an end group needs the room. A plugin moved to a split bar that is not its default bar goes to
---     the middle group.
---   - When the bar is too narrow, plugins are hidden one at a time, the lowest `priority` first. A "+N" button
---     takes their place and opens a menu that lists them.
---   - Left click: runs the plugin's click, or opens its list. A plugin with `secure` opens a game window through a
---     secure button laid over the item while the mouse is on it (Shy.GameClick). No protected frame is parented to
---     a bar, so bars can be moved, resized and hidden in combat. In combat the click falls back to the plugin's own
---     click, or prints that the window opens after combat.
---   - Right click on a bar: "Show" (a checkbox per plugin in two columns, grouped by subject; checked: enabled and
---     on this bar), "Dock this bar" (the top or bottom of the screen, under the map, chat or the damage meter, or on
---     its own), "Background" (its own opacity), "New bar", "Reset the bars" and "Settings". The layout of all bars
---     is picked in Settings and in setup. Right click on a plugin: a menu that
---     never covers the plugin, with its own actions (buttons, checkboxes, sliders), "Move to" and "Hide it". A
---     plugin enabled from the menu is inserted at the cursor position and highlighted briefly. With no text yet,
---     it shows its label for K.shown seconds.
---
--- Dragging a plugin (HUD unlocked):
---   along its bar      reorders it. The other plugins slide aside and a marker shows the drop position
---   onto another bar   that bar opens a gap at the cursor. Dropping moves the plugin to that bar
---   onto empty space   the plugin shows a bar background. Dropping creates an extra bar at that position. With all
---                      six slots used the plugin is dimmed, and dropping returns it to its bar
--- Dragging the only plugin of an extra bar drags the whole bar. Dropping an extra bar with the cursor on another bar
--- merges it into that bar: its plugins are inserted in order at the cursor. Dropping it beside a bar only docks it.
--- The menu rows "Move to", "Hide it", "Join with" and "Reset the bars" do the same without dragging.
---
---   ns.Bars.Place()               the current main layout: "under", "own", "split", "top", "foot", or nil while the
---                                 addon is asleep
---   ns.Bars.Create(parent, half)  creates a line: "left", "right", an extra bar key, or nil for the row under the
---                                 action bars. Hidden until its owner shows it
---   ns.Bars.BarTone(line) / SetBarTone(line, value)        a bar's colors: "color", "grey" or "accent" (B.TONES)
---   ns.Bars.PluginTone(plugin) / SetPluginTone(plugin, value)   a plugin's own colors; nil: as its bar
---   ns.Bars.Glass(line) / SetGlass(line, percent)          a bar's own background, 0 to 100; nil: the Background setting
---   ns.Bars.DockRows / GlassRows / NewRows / BarRows       a bar's menu rows
---   ns.Bars.Fresh(line, plugin)   makes a new extra bar that starts with a plugin
---   ns.Bars.Apply()               re-applies every setting
---   ns.Bars.Refresh(id)           re-renders one plugin, by id or fact name (nil: every plugin)
---   ns.Bars.Live(key)             whether an extra bar is in use ("bar1")
---   ns.Bars.Own(line, plugin)     moves a plugin to a new extra bar next to its current bar
---   ns.Bars.Join(from, to)        merges an extra bar into another bar
---   ns.Bars.Back()                resets every plugin to its default bar and position, and removes the extra bars
+-- Never parent or anchor a protected frame to a bar. Bars have to move, resize and hide in combat. Clicks that open
+-- a game window go through Shy.GameClick, which puts a secure button over the item.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -89,40 +26,41 @@ ns.Bars = B
 
 local K = {
 	text = 9, glyph = 10,
-	lead = 3,                -- gap between a plugin's glyph and its text
-	gap = 14,                -- gap between two plugins
+	lead = 3,                -- gap between an icon and its text
+	gap = 14,                -- gap between plugins
 	inset = 8,               -- padding at each end of a bar
-	wide = 460, tall = 18,   -- default size of the single bar
-	half = 300,              -- default width of a split bar that is not docked wide
-	least = 240, most = 1400, -- minimum and maximum width of the single bar
-	fewest = 120,            -- minimum width of a split bar
-	seam = 4,                -- gap between a bar and the piece it is docked under
+	tall = 18,
+	rule = 14,               -- least height a divider is sized for. Only its middle is solid: a dot in the row under XP
+	half = 300,             -- width of an undocked main bar
+	fewest = 120,            -- narrowest a main bar can be
+	most = 1400,             -- widest any bar can be
+	seam = 4,                -- gap between a bar and what it's docked to
 	rows = 14,               -- rows in a plugin's list before it scrolls
-	lifted = 4,              -- frame levels a dragged plugin is raised above its line
-	ends = 0.3,              -- share of the bar's width, at each end, that drops into that end's group
-	off = 30,                -- distance past the bar's edge at which a dragged plugin leaves the bar
-	back = 12,               -- distance from the bar at which it returns, and from another bar at which that bar takes it
-	rest = UI.MOTION.slow,   -- seconds the cursor stays on a bar before that bar opens a gap for a carried bar
-	gone = 0.4,              -- alpha of a dragged plugin while a drop would only return it to its bar
+	lifted = 4,              -- frame levels a dragged plugin is raised
+	ends = 0.3,              -- how much of each end of a bar, as a share of its width, drops into that end's group
+	off = 30,                -- how far you drag a plugin past its bar before it comes off
+	back = 12,               -- how close it has to be to go back on, or to go onto another bar
+	rest = UI.MOTION.slow,   -- seconds you hold a dragged bar over another before they'd merge
+	gone = 0.4,              -- alpha of a dragged plugin that can't be dropped there
 	mark = 2,                -- height of the drop marker, in pixels
-	shown = 4,               -- seconds a newly enabled plugin with no text shows its label
-	flash = 1.2,             -- seconds the highlight on a newly placed plugin takes to fade
-	lit = 0.3,               -- starting alpha of that highlight
-	extras = 6,              -- number of extra bar slots
-	small = 24,              -- minimum width of an extra bar
-	quiet = 80,              -- width of an extra bar with no text to show (its Edit Mode outline)
-	rise = 24,               -- vertical offset between the default positions of two extra bars
-	last = 99,               -- an index past the end of any group: inserts after the last plugin
-	priority = 50,           -- a plugin's priority when it sets none (see Least)
-	kept = 1000,             -- added to the priority of a plugin pulled out of a bar's tray: hidden last
-	trayPad = 4,             -- padding inside a bar's tray, round its rows
-	trayFoot = 16,           -- height of a row in the tray's foot
-	breath = 0.12,           -- share of its width a bar that picks what it shows keeps free (Fit)
-	unordered = 1000,        -- where a plugin a layout's set doesn't name stands in its order
+	shown = 4,               -- seconds a plugin with nothing to show shows its name after you turn it on
+	flash = 1.2,             -- fade time of the highlight on a plugin you just placed
+	lit = 0.3,               -- its starting alpha
+	extras = 6,              -- how many extra bars you can have
+	small = 24,              -- narrowest an extra bar can be
+	quiet = 80,              -- width of an extra bar with nothing to show, for its outline in Edit Mode
+	rise = 24,               -- vertical distance between the extra bars' default positions
+	last = 99,               -- past the end of any group
+	priority = 50,           -- for a plugin that doesn't set one
+	kept = 1000,             -- added to the priority of a plugin you placed yourself, so it's hidden last
+	trayPad = 4,
+	trayFoot = 16,           -- height of the rows at the bottom of the tray
+	breath = 0.12,           -- share of its width a bar leaves empty when it picks its plugins
+	unordered = 1000,        -- position of a plugin the layout's set doesn't list
 }
 B.K = K
 
--- Extra bar keys: EXTRA["bar1"] = 1, KEYS[1] = "bar1".
+-- EXTRA["bar1"] = 1, KEYS[1] = "bar1"
 local EXTRA, KEYS = {}, {}
 for n = 1, K.extras do
 	KEYS[n] = "bar" .. n
@@ -131,40 +69,41 @@ end
 B.KEYS = KEYS
 
 local lines = setmetatable({}, { __mode = "k" })
-local boxes = {}   -- HUD pieces by key: "one", "left", "right", "bar1" ...
-local live = {}    -- extra bar key -> number of enabled plugins assigned to it
-local held = {}    -- extra bar key -> true while a plugin that is not registered, or does not fit this character, is assigned to it
--- State of an extra bar that the core is dragging: .box (its piece), .wide (its content width), .target (the line
--- that has a drop gap open for it), .item (its only plugin, when the drag started on that plugin), .driver.
+local boxes = {}   -- HUD pieces by line.half
+local live = {}    -- extra bar key -> how many enabled plugins it has
+local held = {}    -- extra bar key -> true if it isn't free even though nothing on it shows here (Census)
+-- An extra bar being dragged.
+--   box, wide     its piece, and the width of its plugins
+--   over, since   the line under the cursor, and when it got there
+--   target        the line it would merge into
+--   item          its only plugin, if you grabbed it by that
 local hand = {}
 B.hand = hand
 
--- What the bars show: your own bars in the layout in use, or its set (Sets.lua). Read only. A change writes into
--- Mine(), which makes the layout's bars yours first, as they show then.
+-- Sets.lua. Db() is read only. To change something, write to Mine().
 local Db, Mine = ns.Sets.Db, ns.Sets.Mine
 B.Data, B.Mine = Db, Mine
 
 ---------------------------------------------------------------------------
--- Layout and plugin assignment
+-- Where the bars go, and which plugins are on them
 ---------------------------------------------------------------------------
 
--- The main layout that is wanted: db.place, or for "auto" the place ShyDock's console layout reserves ("own"
--- without ShyDock).
+-- The place you picked, with "auto" resolved. It isn't always possible: B.Place returns the one in use.
 function B.Wanted()
 	local place = T.db.place
 	if place ~= "auto" then return place end
 	return Shy.Console.PanelPlace() or "own"
 end
 
--- Whether the bar belongs in ShyXP's row under the action bars. True only while ShyXP has that row free.
-function B.RowFree()
-	if T.asleep or B.Wanted() ~= "under" then return false end
+-- True if the bar should go under the action bars, and ShyXP has room for it there.
+-- want: what B.Wanted returned, if you just asked it.
+function B.RowFree(want)
+	if T.asleep or (want or B.Wanted()) ~= "under" then return false end
 	local xp = Shy.addons.XP
 	return xp ~= nil and xp.UnderFree ~= nil and xp:UnderFree() == true
 end
 
--- Whether you took the bar off that row (Row.lua): it stands where you put it. Reset, it has no place of its own and
--- is the row again.
+-- True if you dragged the bar off that row (Row.lua). A reset clears its saved position, which puts it back.
 local FIRST = { id = "shypanel.right" }
 function B.Loose()
 	if Db().loose ~= true then return false end
@@ -172,39 +111,46 @@ function B.Loose()
 	return saved ~= nil and (saved.x ~= nil or saved.dockTo ~= nil)
 end
 
--- Whether the bar is rendered in that row.
 function B.Under()
 	return B.RowFree() and not B.Loose()
 end
 
--- The layouts that show the main bars as pieces. PAIR: the ones with room for two bars. In the others ("top",
--- "foot", and "loose", a bar taken off the row under the action bars) one bar holds every plugin.
+-- Returns the place in use: nil while the addon or the main bars are off (place "off"), "loose" for a bar dragged off
+-- the row under the action bars. PIECES: places where the main bars are pieces. PAIR: places with room for two.
 local PIECES, PAIR = { own = true, split = true, top = true, foot = true, loose = true }, { own = true, split = true }
 function B.Place()
 	if T.asleep then return nil end
-	if B.RowFree() then return B.Loose() and "loose" or "under" end
+	-- The HUD asks this thousands of times while a layout changes, so work it out once.
 	local want = B.Wanted()
-	return PIECES[want] and want or "own"
+	if want == "off" then return nil end
+	if B.RowFree(want) then return B.Loose() and "loose" or "under" end
+	if not PIECES[want] then want = "own" end
+	-- With the minimap between the action bars, the experience bar is right under it.
+	if want == "own" and Shy.Console.MapMiddle() then return "split" end
+	return want
 end
--- The place the layout gives the bars, wherever you took them.
+-- B.Place, ignoring that you dragged the bar off its row.
 local function Given()
 	local place = B.Place() or "own"
 	return place == "loose" and "under" or place
 end
 
--- Whether the main bars are HUD pieces now: every layout but "under".
 local function Main() return PIECES[B.Place()] == true end
-local function Split() return B.Place() == "split" end
--- The "Second bar" setting.
 local function Second() return Db().second ~= false end
--- Whether the second bar ("left") is shown: the setting is on and the layout has room for two bars.
-local function Left() return PAIR[B.Place()] == true and Second() end
+-- Whether there can be a second bar. Not where ShyDock says there's only room for one.
+local function Pairs()
+	if PAIR[B.Place()] ~= true then return false end
+	if T.db.place ~= "auto" then return true end
+	local _, alone = Shy.Console.PanelPlace()
+	return not alone
+end
+B.Pairs = Pairs
+local function Left() return Pairs() and Second() end
 
--- The room ShyDock's console keeps under chat, the second chat and the damage meter: the height of the tallest of the
--- bar stacks docked there, seams included. nil when no bar is docked under any. Second, the room under the meter
--- alone: it may stand on another window's roof, where only its own bars ask for room.
--- Counted by the piece each bar is docked to, not by where it landed: a bar with no room under chat yet stands over
--- it, and comes down once the console has made the room.
+-- How much room ShyDock should leave under chat, the second chat and the damage meter. Returns the tallest stack of
+-- bars, then the meter's stack alone, since the meter can sit on top of another window. Each is nil for none.
+--
+-- Goes by what a bar is docked to, not where it is. Until ShyDock makes room under chat, the bar sits above it.
 function B.Room()
 	if T.asleep then return nil end
 	local hud = Shy.HUD
@@ -227,15 +173,14 @@ end
 
 function B.Live(key) return live[key] ~= nil end
 
--- Whether bars read from `db` show a plugin you haven't switched: a layout's set, and your bars made from one, show
--- the plugins it names; with no set, the plugins on by default.
+-- Whether a plugin you never switched is on: the ones the layout's set lists, or if it has no set, the ones that are
+-- on by default.
 local function Named(db, plugin)
 	if db.only then return type(db.named) == "table" and db.named[plugin.id] == true end
 	return plugin.on ~= false
 end
 B.Named = Named
 
--- Whether a plugin is enabled and fits this character.
 local function On(plugin)
 	if not Panel.Fits(plugin) then return false end
 	local db = Db()
@@ -244,8 +189,7 @@ local function On(plugin)
 	return saved == true
 end
 
--- The bar key a plugin is assigned to: an extra bar, else "left" or "right" (used by the split layout). Unmoved:
--- the bar the layout's set puts it on, else its own.
+-- Returns the bar a plugin is assigned to. It can say "left" while there's no second bar. Holds deals with that.
 local function Bar(plugin)
 	local db = Db()
 	local saved = db.bars[plugin.id]
@@ -254,15 +198,13 @@ local function Bar(plugin)
 	return home or plugin.bar or "right"
 end
 
--- Whether a line is the one main bar that holds every plugin not on an extra bar: the row under the action bars,
--- or the first bar ("right") while the second bar is not shown.
+-- True for the only main bar, which has every plugin that isn't on an extra bar.
 local function Whole(line)
 	local half = line.half
 	return not half or (half == "right" and not Left())
 end
 
--- Whether a line renders a plugin. An extra bar renders the plugins assigned to it. With two main bars each
--- renders its own plugins. A main bar that stands alone (Whole) renders both bars' plugins.
+-- Whether a plugin belongs on a line. It may still be off, or not picked (Shows).
 local function Holds(line, plugin)
 	local bar, half = Bar(plugin), line.half
 	if EXTRA[bar] then return half == bar end
@@ -272,16 +214,15 @@ local function Holds(line, plugin)
 	return bar == half
 end
 
--- Whether a line shows a plugin: it is on and the line holds it, and on a bar that picks what it shows (Fit) it was
--- picked. line.picks: plugin id -> "full" or "short" on such a bar; nil on a bar whose content is yours.
+-- line.picks is plugin id -> "full" or "short" on a bar that picks its plugins, and nil once you've changed the bar.
 local function Shows(line, plugin)
 	if not (On(plugin) and Holds(line, plugin)) then return false end
 	local picks = line.picks
 	return picks == nil or picks[plugin.id] ~= nil
 end
 
--- Assigns a plugin to a line's bar in db.bars. A main bar that stands alone only clears an extra bar assignment.
--- One of two main bars is saved only when it is not the plugin's default bar.
+-- Saves which bar a plugin is on. The only main bar keeps "left" and "right" as they are, for when there are two
+-- again.
 local function Assign(plugin, line)
 	local bars, half = Mine().bars, line.half
 	if Whole(line) then
@@ -293,15 +234,13 @@ local function Assign(plugin, line)
 	end
 end
 
--- Frees an extra bar slot. Clears its plugin assignments, its saved order, its colors, its background, its saved
--- position and size, and its visibility rule.
+-- Clears everything saved for an extra bar, so the next one with this key starts fresh.
 local function Free(key)
 	local db = Db()
 	for id, at in pairs(db.bars) do
 		if at == key then db.bars[id] = nil end
 	end
 	if type(db.spots) == "table" then db.spots[key] = nil end
-	-- (Its colors and its background go with the slot: the next bar there starts as any new bar.)
 	if db.tones then db.tones[key] = nil end
 	if db.glass then db.glass[key] = nil end
 	local box = boxes[key]
@@ -311,16 +250,15 @@ local function Free(key)
 	if V and V.Saved and V.Saved(box.id) then V.SetRule(box.id, nil) end
 end
 
--- Holds the extra bars your bars in another layout use (Sets.Others).
+-- Marks the extra bars another layout uses.
 function B.Elsewhere(bars)
 	for _, key in pairs(bars) do
 		if EXTRA[key] then held[key] = true end
 	end
 end
 
--- Rebuilds `live` and `held`, then frees every slot that is in neither. A slot assigned to a plugin that is not
--- registered yet, or does not fit this character, is left untouched: it may belong to another character. So is one
--- your bars in another layout use.
+-- Counts the extra bars and clears the unused ones. A bar is kept (`held`) if another layout uses it, or if it has a
+-- plugin that isn't loaded yet or is for another class.
 local function Census()
 	for i = 1, K.extras do live[KEYS[i]], held[KEYS[i]] = nil, nil end
 	ns.Sets.Others(B.Elsewhere)
@@ -340,7 +278,7 @@ local function Census()
 	end
 end
 
--- The first free extra bar key. nil when all six are used.
+-- Returns a free extra bar key, or nil if all six are used.
 function B.Slot()
 	for i = 1, K.extras do
 		local key = KEYS[i]
@@ -349,42 +287,39 @@ function B.Slot()
 	return nil
 end
 
--- Whether a line is an extra bar with exactly one enabled plugin. Dragging that plugin drags the bar.
+-- True for an extra bar with one plugin. Dragging that plugin drags the whole bar.
 local function Alone(line)
 	return line.extra == true and live[line.half] == 1
 end
 
--- Whether an extra bar still fits its width to its content: the player has not resized it, and it is not docked
--- over or under a piece (there it is as wide as that piece, and lays out like a main bar).
+-- True for an extra bar that is as wide as its plugins: you haven't resized it, and no dock sets its width.
 local function Hugs(line)
 	return line.extra == true and not Shy.HUD.HasSize(line.box) and not Shy.HUD.DockWide(line.box)
 end
 
--- The width to lay a line out in. An extra bar's line uses its piece's width.
 local function Width(line)
 	if line.extra then return line.box:GetWidth() end
 	return line:GetWidth()
 end
 
--- Whether a line gets plugin refreshes: a visible line, or the line of an extra bar in use. An extra bar is hidden
--- while no plugin on it has text, and must still be refreshed to find out when one does.
+-- Whether a line gets updates. An extra bar hides while its plugins have nothing to show, but it still has to notice
+-- when one does.
 local function Heard(line)
 	if line:IsVisible() then return true end
 	return line.extra == true and live[line.half] ~= nil and not T.asleep
 end
 
--- Whether a line belongs to a bar that is active in the current layout.
+-- Whether a line's bar is in use. Others can exist, left over from another place.
 local function Used(line)
 	if T.asleep then return false end
 	local half = line.half
 	if EXTRA[half] then return live[half] ~= nil end
 	if half == "left" then return Left() end
 	if half == "right" then return Main() end
-	-- (The line in ShyXP's row under the action bars.)
 	return B.Under() and line:IsVisible()
 end
 
--- A bar's name in menus. B.TITLE is an extra bar's piece title, B.SHOWS the label of its visibility setting.
+-- Names of an extra bar: in menus, in Edit Mode, and on its settings row.
 B.EXTRA, B.TITLE, B.SHOWS = "Extra bar %d", "Extra info bar %d", "Extra %d shows"
 function B.Name(line)
 	local half = line.half
@@ -392,14 +327,13 @@ function B.Name(line)
 	return half == "left" and "Second bar" or "Info bar"
 end
 
--- The key a line's own settings are saved under (its plugins' positions, its colors, its background): "one" for a
--- main bar that holds every plugin, else "left", "right" or the extra bar's key.
+-- The key a bar's order, colors and background are saved under. The only main bar has a separate one, so its order
+-- survives switching between one bar and two.
 local function Key(line)
 	return Whole(line) and "one" or line.half
 end
 
--- The saved drop positions of a line: db.spots[lineKey][pluginId] = { side, n }. `make` creates the table, in
--- your own bars.
+-- Returns a line's saved order, plugin id -> { side, n, keep }. With `make`, creates it in your own bars.
 local function Spots(line, make)
 	local db = make and Mine() or Db()
 	local spots = db.spots
@@ -417,9 +351,8 @@ local function Spots(line, make)
 	return of
 end
 
--- The group a plugin is in on a line: "left", "mid" or "right". A saved drop position wins. Otherwise: on a bar that
--- picks what it shows, "mid" (Groups balances it), "left" on an extra bar, the plugin's
--- `side` on a main bar that stands alone, its `at` on its default bar of two, and "mid" on the other of the two.
+-- Returns which group a plugin is in: "left", "mid" or "right". On a bar that picks its plugins everything is "mid",
+-- and Groups spreads them out.
 local function Side(line, plugin)
 	local of = Spots(line)
 	local spot = of and of[plugin.id]
@@ -430,10 +363,8 @@ local function Side(line, plugin)
 	return (plugin.bar or "right") == line.half and plugin.at or "mid"
 end
 
--- Whether a bar's content is yours: an extra bar, or a main bar of your own bars in this layout. A main bar on the
--- layout's set picks from it what fits (Fit), and picks again whenever its width or the layout changes. Your bars
--- from an old save are yours bar by bar: a main bar with a choice of yours saved for it (a plugin it holds switched
--- on or off, one moved onto it, an order of its own). One with none picks as before.
+-- Whether you chose what's on a bar, so it shouldn't pick. Decided for each main bar: changing one leaves the other
+-- picking. It counts if you ordered its plugins, switched one, or moved one onto it.
 local function Chosen(line)
 	if line.extra then return true end
 	local db = Db()
@@ -451,9 +382,8 @@ local function Chosen(line)
 	return false
 end
 
--- Makes a bar's content yours before a choice of yours changes it: the layout's bars become your own, and a bar
--- that picked what it shows keeps just that. What it left out is written as off, and where each pick stands as its
--- order.
+-- Call this before changing what a bar shows. If the bar was picking its plugins, it saves exactly what's showing (the
+-- rest are turned off), so only your change is visible.
 local function Claim(line)
 	if line.extra then return end
 	local saved = Mine().plugins
@@ -467,7 +397,7 @@ local function Claim(line)
 	if line.byId and not Spots(line) then B.Stood(line) end
 	line.picks = nil
 end
--- Claims every bar in use that holds the plugin.
+-- Claims the bar a plugin is on.
 local function ClaimFor(plugin)
 	for line in pairs(lines) do
 		if Used(line) and Holds(line, plugin) then Claim(line) end
@@ -475,8 +405,7 @@ local function ClaimFor(plugin)
 end
 B.Claim, B.ClaimFor = Claim, ClaimFor
 
--- The layout the bars are in: the console's layout while "Wherever fits" follows it and the bars stand where it
--- puts them, else the place. (The row under the action bars taken by the game's own bars: under the map, as there.)
+-- Returns the key for Sets.lua: ShyDock's layout if the bars are where it wants them, otherwise the place.
 function B.Layout()
 	local place = Given()
 	if T.db.place == "auto" then
@@ -486,8 +415,7 @@ function B.Layout()
 	return place
 end
 
--- Changes a setting from a menu or a drag. Goes through its Settings row when there is one, so the Settings window
--- updates and can undo the change.
+-- Changes a setting through its row, so an open settings window follows and can undo it.
 local function Put(key, value)
 	local settings = Shy.Settings
 	local m = settings and settings.Entry and settings.Entry("Panel", key)
@@ -503,16 +431,13 @@ end
 B.Put = Put
 
 ---------------------------------------------------------------------------
--- A line: the frame that renders one bar's plugins
+-- Drawing a line and its items
 ---------------------------------------------------------------------------
 
--- Colors. A bar is painted "color" (each plugin in the colors it gives: the default), "grey" (the look's quiet
--- ink) or "accent" (your accent color). A plugin may have a choice of its own; without one it follows its bar.
--- db.tones[bar key] and db.tone[plugin id] hold the choices. A warning color (C.alert, C.bad) and the hover color
--- are never replaced. item.tone is "grey", "accent" or nil, set as the item is made and by B.Tones: painting reads
--- no setting.
+-- "color" keeps each plugin's colors. "grey" and "accent" replace them, except for warnings and the hover color.
 B.TONES = { { value = "color", text = "Per item" }, { value = "grey", text = "Grey" }, { value = "accent", text = "Accent" } }
 local TONE, WHITE = { grey = true, accent = true }, { 1, 1, 1 }
+-- Returns "grey", "accent", or nil for the plugin's colors. item.tone caches it, and B.Tones updates that.
 local function ToneOf(line, plugin)
 	local db = Db()
 	local own = db.tone and db.tone[plugin.id]
@@ -531,10 +456,10 @@ local function Ink(item, color)
 	if item.glyphed then UI.Tint(item.pic, color) end
 end
 
--- Paints an item for its tone: its text and glyph (Ink), and an icon desaturated for "grey" and "accent", tinted
--- with the accent for "accent". Called when the tone or the picture changed, never per frame.
+-- Recolors an item after its tone or picture changes.
 local function Paint(item)
 	local tone = item.tone
+	-- Glyphs are colored with the text, in Ink. This is for icons.
 	if item.picKey and not item.glyphed then
 		item.pic:SetDesaturated(tone ~= nil)
 		UI.Tint(item.pic, tone == "accent" and Shy.Theme.Accent or WHITE)
@@ -542,14 +467,12 @@ local function Paint(item)
 	if not item:IsMouseOver() then Ink(item, item.color or C.text) end
 end
 
--- Whether a mouse-up on an item is not a click: the item is being dragged, its press became a drag (UI.Pull: even
--- when the screen is locked and nothing moved), or a HUD piece is in hand.
+-- True if letting go of the mouse now ends a drag, so it shouldn't count as a click.
 local function NoClick(item)
 	return item.dragged == true or UI.Pull.Dragged(item) or Shy.HUD.InHand()
 end
 
--- The plugin's `secure` value for Shy.GameClick: the game button a left click presses. nil while a mouse-up would
--- not be a click (NoClick), so the secure button over the item presses nothing at the end of a drag.
+-- Tells Shy.GameClick which game button a left click presses. nil at the end of a drag.
 local function Secure(item)
 	if NoClick(item) then return nil end
 	return Panel.Call(item.plugin, "secure")
@@ -558,14 +481,13 @@ end
 B.FIGHT = "that opens once the fight is over."
 B.FULL = "All six extra bars are in use."
 
--- Runs a plugin action under pcall. An error goes to the error handler and does not break the menu.
+-- Runs a menu action. An error in one doesn't break the menu.
 local function Act(action, owner)
 	local ok, err = pcall(action.click, owner)
 	if not ok then geterrorhandler()(err) end
 end
 
--- What an item is drawn with, on a bar or in a hover's sample (B.Sample): its picture and its words, in the tone
--- and font of the bar it stands on.
+-- Adds the icon and text to an item. Also used for the preview in tooltips (B.Sample).
 function B.Face(item, line, plugin)
 	item.plugin = plugin
 	item.pic = item:CreateTexture(nil, "ARTWORK")
@@ -583,10 +505,9 @@ local function Item(line, plugin)
 	local item = CreateFrame("Button", nil, line)
 	B.Face(item, line, plugin)
 	item:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-	-- pressed: Shy.GameClick's secure button already handled this left click (the plugin's `secure`).
+	-- pressed: Shy.GameClick already clicked the game's button.
 	item:SetScript("OnClick", function(self, button, _, pressed)
 		local p = self.plugin
-		-- (This mouse-up ended a drag, or a press that moved: not a click.)
 		if NoClick(self) then
 			self.dragged = nil
 			return
@@ -602,19 +523,16 @@ local function Item(line, plugin)
 		Panel.Call(p, "click", self, button)
 	end)
 	item:SetScript("OnEnter", function(self)
-		-- (No highlight and no tooltip while anything is dragged: a plugin, a bar or another HUD piece.)
 		if line.busy or Shy.HUD.InHand() then return end
 		local p = self.plugin
 		if p.click or p.list or p.secure then Ink(self, C.hot) end
 		Panel.Call(p, "tip", self)
 	end)
-	-- A plugin with `secure`: Shy.GameClick lays a secure button over this item, which presses the game's button.
 	if Shy.GameClick then Shy.GameClick.Dress(item, Secure) end
 	item:SetScript("OnLeave", function(self)
 		if not self.dragged then Ink(self, self.color or C.text) end
 		UI.TipHide(self)
 	end)
-	-- (A press may become a drag. A press with no button name is taken as the left button.)
 	item:HookScript("OnMouseDown", function(self, button)
 		if button == nil or button == "LeftButton" then B.Press(line, self) end
 	end)
@@ -625,7 +543,7 @@ local function Item(line, plugin)
 	return item
 end
 
--- Updates the item's picture: a glyph tinted like its text, or an untinted icon. Returns true when it has one.
+-- Updates an item's icon or glyph. Returns true if it has one. Colors come later, in Paint.
 local function Picture(item)
 	local plugin = item.plugin
 	local icon = Panel.Call(plugin, "icon")
@@ -636,7 +554,6 @@ local function Picture(item)
 	if key ~= item.picKey then
 		item.picKey = key
 		item.glyphed = glyph ~= nil
-		-- (Its color and desaturation follow in Paint, which Say calls when the picture changed.)
 		if icon then
 			item.pic:SetTexture(icon)
 			local trim = UI.ICON_TRIM
@@ -650,7 +567,7 @@ local function Picture(item)
 	return key ~= nil
 end
 
--- Creates an item on the line for every registered plugin that has none yet, and keeps line.items sorted.
+-- Creates the items a line doesn't have yet, one for every plugin, shown or not.
 local function Fill(line)
 	line.byId = line.byId or {}
 	local more = false
@@ -664,8 +581,18 @@ local function Fill(line)
 	if more then table.sort(line.items, function(a, b) return Panel.Before(a.plugin, b.plugin) end) end
 end
 
--- Draws an item's words, picture and color, on a bar and in a hover's sample alike. Returns whether its words or
--- picture changed, its words as drawn and the room before them.
+-- Anchors an item's text: after its picture, or at the item's right edge if it's in the right group and has no picture.
+-- An item is often wider than its text (Say), and the empty part would leave a bigger margin at the bar's right end.
+local function Seat(item)
+	local trails = item.stoodAt == "RIGHT" and (item.lead or 0) == 0
+	local at = trails and "RIGHT" or item.lead or 0
+	if item.seatedAt == at then return end
+	item.seatedAt = at
+	item.text:ClearAllPoints()
+	if trails then item.text:SetPoint("RIGHT") else item.text:SetPoint("LEFT", at, 0) end
+end
+
+-- Draws an item's text, picture and color. Returns whether the text or picture changed, the text, and where it starts.
 function B.Draw(item, text, color)
 	if text ~= nil and type(text) ~= "string" then text = tostring(text) end
 	if type(color) ~= "table" then color = nil end
@@ -681,28 +608,24 @@ function B.Draw(item, text, color)
 	item.said = text
 	item.text:SetText(text or "")
 	local lead = pictured and (K.glyph + (text ~= "" and K.lead or 0)) or 0
-	if item.lead ~= lead then
-		item.lead = lead
-		item.text:ClearAllPoints()
-		item.text:SetPoint("LEFT", lead, 0)
-	end
+	item.lead = lead
+	Seat(item)
 	return true, text, lead
 end
 
--- Refreshes one item's text, color and picture. Returns true when its width changed, so the line needs a new
--- layout. An item keeps the room of its widest words (its sample: B.Most), so a change of words never moves the
--- others: a click that mutes the sound leaves the bar as it was. A text of the same length (60 fps, 61 fps) keeps
--- the widest width seen too.
+-- Updates one item. Returns true if its width changed, so the line needs laying out again.
+--
+-- The width is kept steady so the other plugins don't jump around: it's never less than the plugin's `sample`
+-- (fit.Most), and it doesn't shrink between texts of the same length, like "60 fps" and "61 fps".
 local function Say(line, item)
 	local plugin = item.plugin
 	local text, color, brief
 	if Shows(line, plugin) then
-		-- (Picked in brief, or put in brief by a bar short of room: its short form.)
+		-- `short` on a narrow bar. The tray has room for the full text.
 		local picks = line.picks
-		-- (In the tray there's room: its words in full.)
 		if picks then brief = picks[plugin.id] == "short" else brief = item.form == "short" and not item.inTray end
 		text, color = Panel.Call(plugin, brief and "short" or "say")
-		-- (No text: its label, dimmed, while it is new (item.shownTill, see B.Show) or in hand.)
+		-- Nothing to show: use its name while it's new on the bar (B.Show) or being dragged.
 		if text == nil and (item.shownTill or item.dragged) then text, color = plugin.label or plugin.id, C.dim end
 	end
 	local changed, lead
@@ -719,13 +642,14 @@ local function Say(line, item)
 	return true
 end
 
--- Anchors, sizes and shows an item. Skips the calls when the anchor, offset and size are unchanged.
+-- Places and shows an item, if that changes anything. item.up is whether it's on the bar.
 local function Stand(line, item, point, x, tall)
 	if item.up and item.stoodAt == point and item.stoodX == x and item.stoodW == item.wide and item.stoodH == tall then return end
 	item.stoodAt, item.stoodX, item.stoodW, item.stoodH = point, x, item.wide, tall
 	item:ClearAllPoints()
 	item:SetPoint(point, line, point, x, 0)
 	item:SetSize(item.wide, tall)
+	Seat(item)
 	if not item.up then
 		item.up = true
 		item:Show()
@@ -739,8 +663,7 @@ local function Away(item)
 	end
 end
 
--- Places divider i at x. Each divider is drawn once on a small frame of its own, so moving it only re-anchors that
--- frame. It is redrawn only when the line's height or the pixel scale changes.
+-- Places the divider with index `i`. Each has a frame, so moving one doesn't redraw it.
 local function Divide(line, i, x, tall)
 	local d = line.dividers[i]
 	if not d then
@@ -759,7 +682,7 @@ local function Divide(line, i, x, tall)
 	end
 	if d.tall ~= tall or d.per ~= per then
 		d.tall, d.per = tall, per
-		d.drawn:Lay(0, tall)
+		d.drawn:Lay(0, math.max(tall, K.rule))
 	end
 	if not d.up then
 		d.up = true
@@ -767,7 +690,8 @@ local function Divide(line, i, x, tall)
 	end
 end
 
--- (Scratch tables for the layout, reused so a layout allocates nothing.)
+-- The groups of the line being laid out. Groups fills them, and the functions below work on them. Shared by every
+-- line, so call Groups first.
 local left, mid, right = {}, {}, {}
 
 local function Span(list)
@@ -776,10 +700,7 @@ local function Span(list)
 	return span + math.max(0, #list - 1) * K.gap
 end
 
--- `more`: the width of the "+N" control while plugins are hidden. It stands where the bar ends, past the right
--- group, never among the plugins.
--- The minimum bar width for the current groups: the three groups, a gap between each two that are not empty, and
--- the insets. The middle group does not need equal room on both sides (MidAt shifts it off centre when needed).
+-- Returns the width the groups need. `more` is the width of the "+N" button, or nil without one.
 local function Need(more)
 	local l, m, r = Span(left), Span(mid), Span(right)
 	if more then r = r + more + (#right > 0 and K.gap or 0) end
@@ -790,9 +711,8 @@ local function Fits(width, more)
 	return Need(more) <= width
 end
 
--- The x where the middle group starts. l, m, r: the widths of the left, middle and right groups (an end group's
--- width includes the "+N" button when it is on that side). The group is centred on the bar when both end groups
--- leave room for that. Otherwise it is shifted just far enough to keep K.gap from the end group in its way.
+-- Returns where the middle group starts: centered, or shifted if an end group is in the way. l, m and r are the
+-- groups' widths. The "+N" button counts as part of the right one.
 local function MidAt(width, l, m, r)
 	local x = math.floor((width - m) / 2 + 0.5)
 	local least = K.inset + l + (l > 0 and K.gap or 0)
@@ -802,10 +722,7 @@ local function MidAt(width, l, m, r)
 	return x
 end
 
--- The index of the plugin in `list` to hide first, and its priority (plugin.priority, default K.priority): the
--- lowest priority. Among equals, the one nearest the bar's right end: in every group that is the last (the right
--- group is laid from its last, at the bar's right edge, inwards).
--- One you pulled out of the bar's tray (item.kept) goes after every other.
+-- Returns the index of the plugin in a group to hide first, and its priority. For a tie it's the one furthest right.
 local function Least(list)
 	local at, low
 	for i = #list, 1, -1 do
@@ -816,9 +733,7 @@ local function Least(list)
 	return at, low
 end
 
--- The group and index of the plugin to hide next: the lowest priority on the bar. Among equals, the one nearest the
--- bar's right end (the right group, then the middle, then the left). Only priorities and places decide it: never
--- which plugin changed or was clicked last.
+-- The same for the whole bar. Returns the group and the index.
 local function Lowest()
 	local list, i, low
 	local ri, rp = Least(right)
@@ -830,9 +745,8 @@ local function Lowest()
 	return list, i
 end
 
--- Sort order within a group, by rank: a saved index, or one Groups gives a plugin without one by its own order. One
--- with none goes to the inner end of its group: last in the left and middle groups (ByRank), first in the right
--- group (ByRankRight). Ties fall back to the plugins' own order (Panel.Before).
+-- Sorts a group by item.rank, its saved index. Items without one go nearest the middle of the bar: last here, first
+-- in ByRankRight.
 local function ByRank(a, b)
 	local x, y = a.rank, b.rank
 	if x and y then
@@ -842,7 +756,7 @@ local function ByRank(a, b)
 	end
 	return Panel.Before(a.plugin, b.plugin)
 end
--- The order a layout's set gives its plugins (Db().order), then their own.
+-- Sorts by the order in the layout's set.
 function B.ByOrder(a, b)
 	local order = Db().order
 	local x, y = order[a.plugin.id] or K.unordered, order[b.plugin.id] or K.unordered
@@ -859,8 +773,7 @@ local function ByRankRight(a, b)
 	return Panel.Before(a.plugin, b.plugin)
 end
 
--- Returns the "+N" control for n hidden plugins, creating it on first use: the count and a chevron, in the bar's ink,
--- at the bar's end. A click opens its tray (B.Rest); the mouse resting on it only names it ("2 more").
+-- Returns the "+N" button for n hidden plugins. Clicking it opens the tray.
 B.MORE = "%d more"
 local function More(line, n)
 	local more = line.more
@@ -881,7 +794,6 @@ local function More(line, n)
 			UI.Tip(self, B.MORE:format(self.n), nil, { side = "TOP" })
 		end)
 		more:SetScript("OnLeave", function(self)
-			-- (Lit while its tray is open: the tray hangs from it.)
 			if not self.open then
 				UI.Ink(self.text, C.dim)
 				UI.Tint(self.pic, C.dim)
@@ -904,7 +816,7 @@ local function More(line, n)
 	return more
 end
 
--- Highlights a newly placed plugin: an accent fill behind it that fades over K.flash seconds.
+-- Plays the highlight on a plugin you just placed.
 local function Flash(item)
 	local glow = item.glow
 	if not glow then
@@ -922,8 +834,7 @@ local function Flash(item)
 	glow:Show()
 	UI.FadeOut(glow, K.flash)
 end
--- Runs an item's pending highlight once the item is shown. During a drag, items are shown again when the line
--- settles.
+-- Plays it if it's due and the item is showing. During a drag it has to wait.
 local function Lit(item)
 	if item.flash and item.up then
 		item.flash = nil
@@ -931,8 +842,7 @@ local function Lit(item)
 	end
 end
 
--- Fills the scratch groups (left, mid, right) with the line's items that have text, sorted within each group.
--- Hides the items that have none.
+-- Sorts a line's items into `left`, `mid` and `right`. Items with nothing to show are hidden and left out.
 local function Groups(line)
 	wipe(left)
 	wipe(mid)
@@ -950,7 +860,7 @@ local function Groups(line)
 		end
 	end
 	if of then
-		-- (One with no saved place stands by its own order among those that have one: just after the one before it.)
+		-- A plugin without a saved index goes right after the one before it in the default order.
 		local l, m, r = 0, 0, 0
 		for _, plugin in ipairs(Panel.List()) do
 			local item = line.byId and line.byId[plugin.id]
@@ -970,8 +880,7 @@ local function Groups(line)
 		table.sort(mid, ByRank)
 		table.sort(right, ByRankRight)
 	end
-	-- (A bar that picks what it shows stands what says something now balanced, in its own order: a third at the
-	-- start, a third at the end, the rest centred. One or two stand together in the middle.)
+	-- A bar that picks its plugins spreads them out: a third at each end, the rest in the middle.
 	if line.picks and #left + #right == 0 then
 		if Db().order then table.sort(mid, B.ByOrder) end
 		local n = #mid
@@ -985,14 +894,13 @@ local function Groups(line)
 	end
 end
 
--- Writes where each of a picking bar's picks stands now as the bar's order, so the bar made yours keeps its look.
--- One that says nothing now goes where the next one that does stands.
+-- Saves the order a bar shows its picked plugins in, for Claim. Uses the same thirds as Groups. Ones with nothing to
+-- show go with the next one that has.
 function B.Stood(line)
 	Groups(line)
 	local n = #left + #mid + #right
 	local ends, k, at = math.floor(n / 3), 0, { left = 0, mid = 0, right = 0 }
 	local of, picks, items = Spots(line, true), line.picks, line.items
-	-- (In the order the bar showed them: its set's.)
 	if Db().order then
 		local sorted = B.sorted or {}
 		B.sorted = sorted
@@ -1012,32 +920,31 @@ function B.Stood(line)
 	end
 end
 
--- The width a line's plugins take, without the bar's insets. (A bar docked over or under a piece is wider than
--- that.)
+-- Returns the width of a line's plugins, without the padding at the ends.
 local function Content(line)
 	Groups(line)
 	return math.max(0, Need() - 2 * K.inset)
 end
 
--- Sets an extra bar's planned size (Shy.HUD.Made) to the width of the current groups, plus line.grown while a drop
--- gap is open. The core keeps the player's saved width instead when there is one. Call it right after Groups(line).
--- line.fitting blocks the layout that the resize would trigger. Returns the bar's width and height.
+-- Sizes an extra bar to its plugins and returns its width and height. If you resized the bar, your width wins. Call it
+-- right after Groups. `saying`: whether any plugin has something to show. line.grown is the extra room for a drop.
 local function Hug(line, saying)
 	local box = line.box
 	local want = saying and math.max(K.small, Need() + (line.grown or 0)) or K.quiet
-	line.fitting = true
+	line.fitting = true   -- resizing runs Lay
 	Shy.HUD.Made(box, want, K.tall)
 	line.fitting = nil
 	return box:GetWidth(), box:GetHeight()
 end
 
--- What a main bar shows while its content isn't yours (Chosen). From the plugins it holds that are on by default it
--- takes as many as the bar has room for, the highest priority first, each counted in its briefest form. Then each
--- is shown in full where the room allows, the highest priority first. The bar stays comfortably full: K.breath of
--- its width is kept free. What it leaves out is off, so it never needs a "+N" list. A plugin is measured by the
--- most it says (its `sample`), so nothing is pushed off later.
--- It picks again as its width or the layout changes (B.Apply forgets line.fitW), once the change is done: not
--- while a piece is sized or carried, nor in a fight. line.due marks one that waits. B.fits counts the picks.
+-- Picking the plugins for a main bar you haven't changed (see Chosen).
+--
+-- Fit takes as many as there's room for, highest priority first, counting each at its shortest. Then it switches them
+-- to their full text while that still fits. K.breath of the width stays free. Plugins are measured by the longest text
+-- in their `sample`, so nothing gets pushed off later.
+--
+-- It picks again when the bar's width changes, or when B.Apply clears line.fitW. That waits (line.due) during combat
+-- and while a piece is being moved or resized. B.fits counts how often it picked.
 B.fits = 0
 local fit = { list = {}, pool = {}, tray = {} }
 function fit.Before(a, b)
@@ -1049,13 +956,13 @@ function fit.Waits()
 	local hud = Shy.HUD
 	return InCombatLockdown() or hud.InHand() or (hud.Sizing and hud.Sizing()) == true
 end
--- The width an item of the plugin takes with this text: its picture and the words. nil: no text.
+-- Returns how wide a plugin's item is with this text, icon included. nil without text, or if the text is secret.
 function fit.Wide(line, plugin, text)
 	if text == nil or issecretvalue(text) then return nil end
 	text = tostring(text)
 	local m = line.measure
 	if not m then
-		-- (A measuring string in the line's own font: never shown.)
+		-- A hidden text used only for measuring. It needs the same font as the items.
 		m = UI.Text(line, "", K.text, false, C.text)
 		if line.thin then m:SetFont((GameFontHighlight:GetFont()), K.text, "OUTLINE") end
 		m:Hide()
@@ -1068,7 +975,7 @@ function fit.Wide(line, plugin, text)
 	local lead = pictured and (K.glyph + (text ~= "" and K.lead or 0)) or 0
 	return math.ceil(lead + (text ~= "" and m:GetStringWidth() or 0))
 end
--- The width of the widest words a plugin's sample gives: one text, or a list of what it can say. nil: no sample.
+-- Returns the width of the widest text in a sample, which is one text or a list of them.
 function fit.Sample(line, plugin, sample)
 	if type(sample) ~= "table" then return fit.Wide(line, plugin, sample) end
 	local most
@@ -1078,7 +985,7 @@ function fit.Sample(line, plugin, sample)
 	end
 	return most
 end
--- The room an item keeps for its sample, measured again only when the sample changes. nil: no sample.
+-- The same for an item, cached until its sample changes.
 function fit.Most(line, item)
 	local sample = Panel.Call(item.plugin, "sample")
 	if sample ~= item.sampled then
@@ -1087,26 +994,26 @@ function fit.Most(line, item)
 	end
 	return item.most
 end
--- The room a plugin keeps in full: the wider of what it says now and its sample; its label while it says nothing
--- and has no sample.
+-- Returns the width to reserve for a plugin: its current text or its sample, whichever is wider. Uses its name if it
+-- has neither.
 function fit.Full(line, plugin)
 	local now = fit.Wide(line, plugin, Panel.Call(plugin, "say"))
 	local most = fit.Sample(line, plugin, Panel.Call(plugin, "sample"))
 	if not now and not most then return fit.Wide(line, plugin, plugin.label or plugin.id) end
 	return math.max(now or 0, most or 0)
 end
--- Whether a bar may pick a plugin for you: the layout's set shows it (with no set: it is on by default), it fits
--- this character, and no piece on the screen shows what it tells already (the minimap's zone and clock).
+-- Whether Fit may pick a plugin. Skips ones that repeat something already on screen, like the minimap's clock.
 function fit.Offered(line, plugin)
 	if not (On(plugin) and Holds(line, plugin)) then return false end
 	return not (plugin.repeats and Panel.Seen and Panel.Seen(plugin.repeats))
 end
 B.Keeps, B.Holds, B.Offered, B.Most = fit.Full, Holds, fit.Offered, fit.Most
 
--- The "+N" set a layout would make (fit.cut, scratch), and the lines that wait to be laid till the mouse leaves.
+-- fit.cut: the items that don't fit, filled by fit.Lay. fit.owed: lines to lay out once the mouse leaves them.
 fit.cut, fit.owed = {}, {}
--- Whether a line keeps its last layout: the "+N" set would change while the mouse is on the line. Else the new set
--- is kept as the line's (line.was: item -> true) and false comes back.
+-- Returns true if a line should wait: the plugins behind "+N" would change, and the mouse is over the bar. That way
+-- nothing moves just as you click. A change you made yourself (line.arranged) doesn't wait. Otherwise remembers the new
+-- hidden items in line.was and closes their tray.
 function fit.Held(line, cut)
 	local was = line.was
 	if not was then
@@ -1123,7 +1030,7 @@ function fit.Held(line, cut)
 	end
 	if line:IsMouseOver() and not line.arranged then
 		fit.owed[line] = true
-		-- (The "+N" says what it said.)
+		-- fit.Lay already changed the number. Put the old one back.
 		if line.more and was.n > 0 then More(line, was.n) end
 		return true
 	end
@@ -1136,27 +1043,25 @@ function fit.Held(line, cut)
 	was.n = #cut
 	return false
 end
--- The width an item takes in full: its words now, or the room it keeps for its widest (its sample).
+-- Returns an item's width with its full text.
 function fit.FullOf(line, item)
 	local wide = fit.Wide(line, item.plugin, Panel.Call(item.plugin, "say")) or 0
 	local most = B.Most(line, item)
 	return most and most > wide and most or wide
 end
--- Which goes first, short of room: the lowest priority (one pulled out of the tray last), then the one nearer the
--- bar's right end.
+-- Sorts items by which to shorten first: lowest priority, then furthest right.
 function fit.Sooner(a, b)
 	local x = (a.plugin.priority or K.priority) + (a.kept and K.kept or 0)
 	local y = (b.plugin.priority or K.priority) + (b.kept and K.kept or 0)
 	if x ~= y then return x < y end
 	return a.pos > b.pos
 end
--- On a bar of yours short of room, before anything is hidden: its plugins say their short forms, the soonest first
--- (fit.Sooner), till the bar has room. Each is counted at the room it keeps, so a change of what one says decides
--- nothing. Works on the groups Groups left. An item whose form changes is said again in it. Nothing is measured
--- while the bar has room and nothing on it is in brief.
+-- Switches items to their short text until everything fits. Runs before anything gets hidden. Only for bars that don't
+-- pick their plugins. Call Groups first.
 fit.order, fit.groups = {}, { left, mid, right }
 function fit.Brief(line, width)
 	if line.picks then return end
+	-- Start from the full widths, so a bar that got wider goes back to full text.
 	local any = false
 	for _, list in ipairs(fit.groups) do
 		for _, item in ipairs(list) do
@@ -1190,17 +1095,18 @@ function fit.Brief(line, width)
 	for _, item in ipairs(order) do
 		local want = item.want
 		item.want = nil
-		-- (One in the open tray says its words in full there. It is hidden on the bar either way.)
+		-- Items in the open tray always show their full text.
 		if item.form ~= want and not item.inTray then
 			item.form = want
 			Say(line, item)
 			if not item.wide then quiet = true end
 		end
 	end
-	-- (One that says nothing now, switched off since the last refresh, leaves its group.)
+	-- Say may have found one with nothing to show anymore.
 	if quiet then Groups(line) end
 end
--- Picks what a line shows. True when it picked (and its items are to be said again).
+-- Picks the plugins for a line, into line.picks (plugin id -> "full" or "short"). Returns true if it picked. The caller
+-- must then run Say on every item.
 local function Fit(line)
 	if line.extra then return false end
 	if Chosen(line) then
@@ -1213,7 +1119,7 @@ local function Fit(line)
 		line.due = nil
 		return false
 	end
-	-- (A first pick never waits: the bar shows nothing until it has one.)
+	-- The first pick doesn't wait: the bar is empty without it.
 	if line.picks and fit.Waits() then
 		line.due = true
 		return false
@@ -1232,7 +1138,7 @@ local function Fit(line)
 	wipe(mid)
 	wipe(right)
 	local room = width * (1 - K.breath)
-	-- Which: as many as there is room for, by priority, each counted in its briefest form.
+	-- Take plugins at their shortest until the bar is full.
 	local n = 0
 	for i, plugin in ipairs(list) do
 		local p = fit.pool[i] or {}
@@ -1241,9 +1147,9 @@ local function Fit(line)
 		local short = plugin.short and fit.Wide(line, plugin, Panel.Call(plugin, "short"))
 		p.short = short and short < p.full and short or nil
 		p.wide = p.short or p.full
-		-- (Counted as one run: the room a bar needs is the same however its run is split.)
+		-- All in one group: the width needed is the same however they're split.
 		mid[#mid + 1] = p
-		-- (The first one stands while it fits at all: a bar is never empty for want of breathing room.)
+		-- The first one may use the free space too, so the bar isn't left empty.
 		if Need() > room and not (i == 1 and Need() <= width) then
 			mid[#mid] = nil
 			break
@@ -1251,7 +1157,7 @@ local function Fit(line)
 		n = i
 		picks[plugin.id] = p.short and "short" or "full"
 	end
-	-- How: each in full where the room allows, the highest priority first.
+	-- Then give them their full text while it fits.
 	for i = 1, n do
 		local p = fit.pool[i]
 		if p.short then
@@ -1263,17 +1169,12 @@ local function Fit(line)
 end
 B.Fit = Fit
 
--- Lays the line out. The left and right groups are anchored from the line's ends inward, and the middle group is
--- centred, or shifted off centre when an end group needs the room (MidAt). When the width is too small, plugins
--- are put in brief first (fit.Brief), then hidden one at a time, lowest priority first (Lowest), until the rest fit.
--- The "+N" control stands where the bar ends, and line.cut lists the hidden items (its tray). A divider (UI.Divider)
--- is centred in the gap between two neighbours of the same group. There is none between an end group and the middle
--- group.
+-- Places a line's items and dividers. If they don't fit, it shortens them, then hides the lowest priority ones behind
+-- "+N" (line.cut). Call Lay instead, which handles the cases where a line can't be laid out yet.
 function fit.Lay(line)
 	local width, tall = line:GetWidth(), line:GetHeight()
 	local extra = line.extra
 	if not extra and (not width or width <= 0) then return end
-	-- (A bar that picks what it shows picks again at a new width.)
 	if line.picks and line.fitW ~= width and Fit(line) then
 		for _, item in ipairs(line.items) do Say(line, item) end
 	end
@@ -1284,15 +1185,12 @@ function fit.Lay(line)
 	local cut = fit.cut
 	wipe(cut)
 	local more
-	-- (Always keep one plugin visible. A bar that picks what it shows has no "+N": what doesn't fit while it waits to
-	-- pick again is out of sight till then.)
+	-- At least one plugin stays visible. A bar that picks its plugins gets no "+N": these come back on its next pick.
 	while not Fits(width, more and more.wide) and #left + #mid + #right > 1 do
 		local list, i = Lowest()
 		cut[#cut + 1] = table.remove(list, i)
 		if not line.picks then more = More(line, #cut) end
 	end
-	-- (A new "+N" set waits while the mouse is on the bar: the bar is laid as it was till the mouse leaves. A new set
-	-- shuts the tray of the old one.)
 	if fit.Held(line, cut) then return end
 	local kept = line.cut
 	if not kept then
@@ -1328,7 +1226,7 @@ function fit.Lay(line)
 		Stand(line, item, "LEFT", x, tall)
 		x = x + item.wide + K.gap
 	end
-	-- Dividers: at the centre of each gap, measured from the line's left edge.
+	-- Dividers go between neighbors in a group, not between groups. `edge` is where the next item starts.
 	line.dividers = line.dividers or {}
 	local n, edge = 0, K.inset
 	for i = 2, #left do
@@ -1355,24 +1253,24 @@ function fit.Lay(line)
 			d:Hide()
 		end
 	end
-	-- (An extra bar is shown only while a plugin on it has text. Update its piece when that changes.)
+	-- An extra bar hides while none of its plugins has anything to show.
 	if extra and line.saying ~= saying then
 		line.saying = saying
 		line.fitting = true
 		Shy.HUD.Update(line.box)
 		line.fitting = nil
 	end
-	-- (Its tray's rows said other words: the tray is as wide as they are.)
 	if fit.tray.line == line then fit.tray.Lay() end
 end
 
--- One line is told or laid at a time. The game may size a line in the middle of either (asking whether the mouse is
--- over an item settles its size there and then): the layout that brings waits in fit.later till the work is done.
--- fit.at is when the work began. It holds for that frame alone, so an error can't leave the bars waiting for good.
+-- Only one line is updated or laid out at a time, because they share the group tables. Calls like IsMouseOver can make
+-- the game resize a line in the middle of that, which runs Lay again. Those lines wait in fit.later.
+--
+-- fit.at is the time the work started. It only counts for the same frame, so an error can't block the bars for good.
 fit.later = {}
 function fit.Busy() return fit.at ~= nil and fit.at == GetTime() end
 local function Lay(line)
-	-- (During a drag the lane positions the items. Layout resumes when the line settles.)
+	-- During a drag, UI.Lane places the items. B.Home runs this again afterwards.
 	if line.busy or line.fitting then return end
 	if fit.Busy() then
 		fit.later[line] = true
@@ -1384,7 +1282,6 @@ local function Lay(line)
 	fit.at = nil
 	fit.Later()
 end
--- Lays the lines that waited.
 function fit.Later()
 	local line = next(fit.later)
 	while line do
@@ -1394,7 +1291,7 @@ function fit.Later()
 	end
 end
 
--- A line that waited for the mouse is laid once the mouse is off it.
+-- Lays out the lines that waited for the mouse to leave (fit.Held).
 Hover.OnCursor(function()
 	if next(fit.owed) == nil then return end
 	for line in pairs(fit.owed) do
@@ -1405,11 +1302,11 @@ Hover.OnCursor(function()
 	end
 end)
 
--- Refreshes the items of a line. id: one plugin id or fact name. nil: every item, followed by a layout.
+-- Updates a line's items. `id` is a plugin id or a fact name, to update only the ones it concerns. Without it, updates
+-- everything and lays the line out again.
 local function Tell(line, id)
-	-- (Items are created on the first refresh, so a line that is never shown creates none.)
 	if not line.byId then Fill(line) end
-	-- (Told from inside another line's work: that work goes on holding the layouts back.)
+	-- If another line's update called this, that one clears fit.at.
 	local mine = not fit.Busy()
 	if mine then fit.at = GetTime() end
 	if id == nil then Fit(line) end
@@ -1426,13 +1323,19 @@ end
 -- Dragging a plugin
 ---------------------------------------------------------------------------
 
--- With the HUD unlocked, a pressed plugin is dragged once UI.Pull says the press is a drag. On its own bar it can be
--- dropped in any group, at any index. The core's lane (UI.Lane) slides the other plugins aside, a marker shows the drop position,
--- and the result is saved in db.spots. Past the bar's edge the plugin follows the cursor freely. Over another bar,
--- that bar opens a gap and a drop moves the plugin there. Over empty space it shows a bar background and a drop
--- creates an extra bar. With the HUD locked nothing is dragged, and the bar's padlock flashes.
+-- Where you drop a plugin decides what happens:
+--   on its bar        it moves to that position
+--   on another bar    it moves to that bar
+--   anywhere else     it gets a new extra bar
+--
+-- UI.Lane slides the other plugins aside during the drag. Each line has a lane, whose list holds the visible items.
+-- While a lane places a line's items, line.busy is set and Lay does nothing. line.aimed is set on a bar that has a gap
+-- open for something from another bar.
+--
+-- A lane needs a position to be one number, so it's group * 100 + index in the group (201 is first in the middle).
 
 local SIDES = { "left", "mid", "right" }
+-- Per group: width, number of items, and where it starts. Sides fills them.
 local span, count, at = { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }
 local sides = { left, mid, right }
 
@@ -1442,8 +1345,8 @@ local function CursorAt(line)
 	return GetCursorPosition() / line:GetEffectiveScale() - l
 end
 
--- Computes each group's width without the dragged plugin (plus `extra` in group `on`, when given) and each group's
--- start offset. Returns the line's width.
+-- Measures the groups without the dragged plugin, and returns the line's width. `on` and `extra`: the group with the
+-- drop gap, and the gap's width.
 local function Sides(lane, on, extra)
 	local width = Width(lane.line)
 	for s = 1, 3 do span[s], count[s] = 0, 0 end
@@ -1461,9 +1364,8 @@ local function Sides(lane, on, extra)
 	return width
 end
 
--- Shows where a drop lands, at x, `wide` across. x nil hides it. Along its own bar: an accent strip on the bar's
--- foot. From another bar, or a whole bar: the core's landing (UI.Landing). The bar lights, and the shape of what
--- comes stands in the room with its words (line.words, set as the room opens: Aim).
+-- Marks where a drop would land. Without `x`, hides the mark. A plugin moving along its bar gets a thin strip. Anything
+-- from another bar gets the outline of UI.Landing, with its text in it.
 local function Mark(line, x, wide)
 	local L = UI.Landing
 	if x and line.aimed and L then
@@ -1499,7 +1401,7 @@ local function Mark(line, x, wide)
 	end
 end
 
--- Lane layout callback. A drop position is encoded as group * 100 + index.
+-- UI.Lane's `lay`: sets where each item should go, leaving a gap at lane.room. Returns the line's width.
 local function LaneLay(lane)
 	local room = lane.room
 	local on, nth = room and math.floor(room / 100), room and room % 100
@@ -1518,15 +1420,13 @@ local function LaneLay(lane)
 			at[s] = at[s] + thing.w + K.gap
 		end
 	end
-	-- (Past the last plugin of the group: the gap is at the group's end.)
 	if on and not mark then mark = at[on] end
 	Mark(lane.line, mark, lane.wide)
 	return width
 end
 
--- The drop position of a dragged plugin: the group its centre is over and its index in that group, encoded as
--- group * 100 + index. nil while the plugin is off its bar. An extra bar that fits its content only has the left
--- group.
+-- UI.Lane's `find`: returns the position under a dragged item, or nil if it's off the bar. An extra bar as wide as its
+-- plugins only uses the left group.
 local function LaneFind(lane, x, w)
 	local line = lane.line
 	if line.off then return nil end
@@ -1550,7 +1450,7 @@ local function LaneFind(lane, x, w)
 	return s * 100 + nth
 end
 
--- Lane drop callback. Moves the item to the group and index of `place`, and saves the group's order (B.Seat).
+-- UI.Lane's `land`: moves the dropped item to `place` and saves it.
 local function LaneLand(lane, thing, place)
 	if not place then return end
 	local list = lane.list
@@ -1576,13 +1476,11 @@ local function LaneLand(lane, thing, place)
 	B.Seat(lane.line, thing.plugin, SIDES[s], nth)
 end
 
--- Inserts plugins into a group of a line, in the given order, before the `nth` visible plugin of that group (past
--- the last one: at the end). Then saves the order of the whole group to db.spots. Plugins of the group that have no
--- text keep their relative position.
+-- Puts a list of plugins into a group, before its nth visible one, and saves the group's order. Without an nth one they
+-- go at the end. Hidden plugins keep their place in the order.
 local seated, moved, single = {}, {}, {}
 local function SeatAll(line, list, side, nth)
 	if not line.byId then Fill(line) end
-	-- (An order of yours: the bar's content is yours.)
 	Claim(line)
 	local of = Spots(line, true)
 	wipe(seated)
@@ -1615,19 +1513,18 @@ local function SeatAll(line, list, side, nth)
 			spot = { side = side, n = i }
 			of[id] = spot
 		end
-		-- (What you put on the bar yourself stays in sight: the bar's tray takes others first.)
+		-- One you placed yourself is the last to be hidden.
 		if moved[item.plugin] then spot.keep = true end
 	end
-	-- (Your own move: the bar shows it now, even under the mouse.)
-	line.arranged = true
+	line.arranged = true   -- see fit.Held
 end
 function B.Seat(line, plugin, side, nth)
 	single[1] = plugin
 	SeatAll(line, single, side, nth)
 end
 
--- Lane position callback. A dragged plugin that left its bar follows the cursor: line.off is its vertical offset
--- from the bar's centre.
+-- UI.Lane's `put`: moves an item to x. line.off is set while the dragged plugin is off its bar: how far the cursor is
+-- above the bar's center.
 local function LanePut(thing, x)
 	local line = thing:GetParent()
 	local off = line.off
@@ -1637,7 +1534,7 @@ local function LanePut(thing, x)
 		thing:SetPoint("LEFT", line, "LEFT", math.floor(x + 0.5), math.floor(off + 0.5))
 		return
 	end
-	-- (A plugin that went quiet while the lane holds it is hidden. The line lays out again when it settles.)
+	-- It may have nothing to show anymore since the drag started.
 	if not thing.wide then return Away(thing) end
 	Stand(line, thing, "LEFT", math.floor(x + 0.5), line.extra and line.box:GetHeight() or line:GetHeight())
 end
@@ -1656,7 +1553,7 @@ local function NoDividers(line)
 	end
 end
 
--- Fills the lane's list with the line's visible items, group by group. Each starts at its laid-out position.
+-- Fills a lane's list with the line's visible items.
 local function Gather(line, lane)
 	Groups(line)
 	local things = lane.list
@@ -1671,8 +1568,7 @@ local function Gather(line, lane)
 	end
 end
 
--- The visible line, other than `line`, that the cursor is over. The cursor must be within the line's width and at
--- most `reach` above or below it. The nearest line wins.
+-- Returns the other bar's line under the cursor. `reach`: how far above or below a bar still counts.
 local function Over(line, reach)
 	local x, y = GetCursorPosition()
 	local best, near
@@ -1690,10 +1586,8 @@ local function Over(line, reach)
 	return best
 end
 
--- Where the cursor has the dragged plugin. Returns nil while it is on its own bar. Otherwise returns the vertical
--- offset from the bar's centre and, if the cursor is over another bar, that bar's line. The plugin leaves its bar
--- when the cursor is over another bar or more than K.off outside its own. It returns only within K.back, so it
--- does not flicker at the edge.
+-- Returns nil while the dragged plugin is on its bar. Otherwise returns line.off, and the line of the bar it's over.
+-- It leaves at K.off outside the bar and comes back within K.back, so it doesn't flicker at the edge.
 local function Where(line)
 	local b, t, l, r = line:GetBottom(), line:GetTop(), line:GetLeft(), line:GetRight()
 	if not (b and t and l and r) then return nil end
@@ -1709,9 +1603,7 @@ local function Where(line)
 	return off
 end
 
--- Shows a bar background behind a dragged plugin: a preview of the extra bar that a drop would create. nil hides
--- it. One frame is shared by all lines. B.GROUND: a bar's ground, as it stands under a plugin alone (here, and in
--- a hover's sample: B.Sample).
+-- Shows a bar's background behind a dragged plugin, to say that a drop makes a new bar. nil hides it.
 B.GROUND = { hud = true, mini = true, slim = true, brackets = false, line = false }
 local function Plate(item)
 	local plate = B.plate
@@ -1734,13 +1626,12 @@ local function Plate(item)
 	plate:SetPoint("LEFT", item, "LEFT", -K.inset, 0)
 	plate:SetPoint("RIGHT", item, "RIGHT", K.inset, 0)
 	plate:SetHeight(K.tall)
-	-- (One frame level below the item, so the item's text draws on top.)
+	-- A child draws over its parent by default. This one has to be behind the text.
 	plate:SetFrameLevel(math.max(0, item:GetFrameLevel() - 1))
 	plate:Show()
 end
 
--- Sets how a dragged plugin looks: "plate" (bar background: a drop creates an extra bar), "faint" (dimmed: a drop
--- returns it to its bar), or nil (normal).
+-- Sets how a dragged plugin looks: "plate" if a drop makes a new bar, "faint" if it can't be dropped here, or nil.
 local function Hang(item, state)
 	if item.hung == state then return end
 	item.hung = state
@@ -1748,21 +1639,18 @@ local function Hang(item, state)
 	Plate(state == "plate" and item or nil)
 end
 
--- Driver step of a line. Updates a running plugin drag, or ends it when the mouse button is released. Steps the
--- lane. Returns true while it must keep running.
+-- Runs every frame during a drag and until the items stop sliding. Returns whether to keep running.
 local function Run(line, elapsed)
 	local lane = line.lane
 	if lane.carried then
 		if IsMouseButtonDown("LeftButton") then B.Carry(line) else B.LetGo(line) end
 	end
 	local moving = lane:Step(elapsed)
-	-- (No drag, no animation and no open drop gap: return the line to its normal layout.)
 	if not moving and line.busy and not lane.carried and not line.aimed then B.Home(line) end
 	return moving
 end
 
--- Ends the lane's control of a line. Clears the drag flags, hides the marker, lays the line out and runs pending
--- highlights.
+-- Goes back to the normal layout after a drag. line.gone is the item that left for another bar.
 function B.Home(line)
 	if not line.busy or line.aimed then return end
 	local lane = line.lane
@@ -1777,15 +1665,16 @@ function B.Home(line)
 	for _, item in ipairs(line.items) do Lit(item) end
 end
 
+-- Returns a line's lane, creating it on first use.
 local function Lane(line)
 	local lane = line.lane
 	if lane then return lane end
 	lane = UI.Lane({
 		gap = K.gap, put = LanePut, lift = LaneLift, lay = LaneLay, find = LaneFind, land = LaneLand,
-		-- (Tells the core a plugin is carried: Shy.HUD.InHand() is true, so no hover or tooltip opens anywhere.)
+		-- Makes Shy.HUD.InHand() true during the drag, so no tooltips open.
 		hand = "panel",
 		cursor = function() return CursorAt(line) end,
-		-- (Off its bar the plugin is not clamped to the bar's width.)
+		-- Keeps the plugin inside the bar, unless you dragged it off.
 		hold = function(x, w)
 			if line.off then return x end
 			return math.max(K.inset, math.min(x, Width(line) - K.inset - w))
@@ -1798,10 +1687,8 @@ local function Lane(line)
 	return lane
 end
 
--- Opens a drop gap on `target` at the cursor, for something dragged from another bar. `thing.wide` is the width of
--- the dragged plugin, or of a dragged bar's content. An extra bar that fits its content grows by that width.
--- Unaim closes the gap and returns the drop position it had, and the landing goes out (`keep`: left up for now).
--- The words on the shape to come: a plugin's own, or a bar's when it holds one plugin.
+-- Opens a gap at the cursor in the `target` line, for something from another bar. `thing` is a dragged item, or a table
+-- for a whole dragged bar: { box, item, wide }.
 local function Aim(target, thing)
 	local lane = Lane(target)
 	if not target.aimed then
@@ -1820,6 +1707,7 @@ local function Aim(target, thing)
 	local x = CursorAt(target)
 	if x then lane:Aim(thing.wide, x) end
 end
+-- Closes the gap and returns the drop position it had. `keep` leaves the UI.Landing outline up.
 local function Unaim(target, keep)
 	if not target.aimed then return nil end
 	target.aimed, target.grown, target.words = nil, nil, nil
@@ -1830,11 +1718,11 @@ local function Unaim(target, keep)
 	return place
 end
 
--- The carried thing fades right out over a bar it would join: only the shape to come shows (UI.Landing.Over).
+-- For UI.Landing.Over: fades out whatever you drag while it's over a bar it can join, so only the outline shows.
 function hand.Fade(frame, fade) fade(frame) end
 
--- Moves a plugin to the extra bar `key` and places that bar with its bottom left corner at x, y (UIParent units),
--- saved as the player's own position. Clears anything saved for an earlier bar in that slot.
+-- Creates the extra bar `key` with one plugin, its bottom left corner at x, y in UIParent units. Clears what was saved
+-- for an earlier bar with that key.
 local function Raise(plugin, key, x, y)
 	ClaimFor(plugin)
 	local db = Mine()
@@ -1843,17 +1731,16 @@ local function Raise(plugin, key, x, y)
 	Census()
 	local box = B.Extra(key)
 	if Shy.HUD.IsChanged(box) then Shy.HUD.Forget(box, true) end
-	-- (Render the plugin first, so the bar has its final width when it is placed.)
+	-- The bar needs its final width before it's placed.
 	Tell(box.line)
 	Shy.HUD.SetSpot(box, { x = x, y = y })
 	ns.Apply()
 	B.Show(box.line, plugin.id)
 end
 
--- Starts a core drag (Shy.HUD.TakeUp) of an extra bar from a press on its only plugin. x, y: the point of the bar
--- to keep under the cursor, in screen pixels. Returns false when the core refuses the drag.
--- The bar lines up and shows its seat at every step, as any dragged piece does (hand.Lines). Without that the core
--- only looks for a seat on release, and the bar docks where no outline was shown.
+-- Drags a whole extra bar by its only plugin. x, y: the point to keep under the cursor, in screen pixels. Returns false
+-- if the HUD refuses the drag. hand.Lines makes the bar snap and show where it would dock during the drag. Without it,
+-- the bar would dock on release with no warning.
 function hand.Lines() return true end
 function B.Hand(line, item, x, y)
 	item.dragged = true
@@ -1863,24 +1750,24 @@ function B.Hand(line, item, x, y)
 		return false
 	end
 	hand.item = item
-	-- (A plugin with nothing to say keeps its label while in hand: the bar never goes empty under the mouse.)
+	-- Shows its name if it has no text, so you're not dragging an empty bar.
 	Tell(line, item.plugin.id)
 	return true
 end
 
--- A bar let go with its plugin: shown where it was let go, its label lit as a new bar's is (B.Show).
+-- Runs when that drag ends.
 local function Landed(item)
 	item.dragged = nil
 	if item.line then B.Show(item.line, item.plugin.id) end
 end
 
--- One frame of a plugin drag. Updates the target bar, its drop gap, and how the plugin looks.
+-- Runs every frame while a plugin is dragged.
 function B.Carry(line)
 	local lane = line.lane
 	local item = lane.carried
 	local off, target = Where(line)
 	if off and Alone(line) then
-		-- (The only plugin of an extra bar left the bar. End the plugin drag and drag the whole bar instead.)
+		-- An extra bar with one plugin moves as a whole. Stop this drag and start one for the bar.
 		if line.target then
 			Unaim(line.target)
 			line.target = nil
@@ -1912,9 +1799,7 @@ function B.Carry(line)
 	if L then L.Over(item, off and target and target.aimed and target or nil, hand.Fade) end
 end
 
--- Ends a plugin drag. On its own bar: drops it at the marked position. Over another bar: moves it to that bar, at
--- the gap. Over empty space: creates an extra bar at the drop point. With all slots used it returns to its bar
--- and B.FULL is printed.
+-- Drops the dragged plugin. If it needs a new bar and all of them are used, it goes back where it came from.
 function B.LetGo(line)
 	local lane = line.lane
 	local item = lane.carried
@@ -1951,7 +1836,7 @@ function B.LetGo(line)
 		end
 	end
 	lane:Lay()
-	-- (Keep the item's `dragged` flag until the line settles, so the mouse-up is not handled as a click.)
+	-- item.dragged stays set until B.Home, so letting go doesn't count as a click.
 	line.gone, item.stoodAt = item, nil
 	Away(item)
 	if place then
@@ -1966,7 +1851,7 @@ function B.LetGo(line)
 	end
 end
 
--- Cancels a drag or an open drop gap on a line that is being hidden. Every plugin snaps back at once.
+-- Cancels any drag on a line. Used when it hides.
 function B.Settle(line)
 	local lane = line.lane
 	if not lane or not line.busy then return end
@@ -1984,7 +1869,7 @@ function B.Settle(line)
 	B.Home(line)
 end
 
--- A drop took the gap a bar opened: the bar stands at once with what came into it, no closing glide first.
+-- Closes a gap without the slide, because the dropped plugin fills it.
 function B.Took(line)
 	local lane = line.lane
 	if not (lane and line.busy) or line.aimed or lane.carried then return end
@@ -1992,23 +1877,20 @@ function B.Took(line)
 	B.Home(line)
 end
 
--- Converts an x offset on a line to a drop position: the group's name and the index in it. nil during a drag.
+-- Returns the group and index at an x offset on a line. nil during a drag.
 local function Aimed(line, x)
 	if not UI.Lane or line.busy then return nil end
 	local lane = Lane(line)
 	Gather(line, lane)
 	local place = LaneFind(lane, x, 0)
-	-- (Only a query: leave the lane empty until a drag starts.)
 	wipe(lane.list)
 	if not place then return nil end
 	return SIDES[math.floor(place / 100)], place % 100
 end
 
--- Enables or disables a plugin from a line's menu. Enabling also assigns it to that line's bar. `x`: the cursor
--- offset on the line when the menu opened. The plugin is inserted there. An enabled plugin is highlighted, with or
--- without `x`.
+-- Turns a plugin on or off from a bar's menu. Turning it on moves it to that bar. `x`: where on the line the menu was
+-- opened, and so where to put the plugin.
 function B.Pick(line, plugin, on, x)
-	-- (Your choice: this bar's content is yours from now on, and so is the one it takes the plugin from.)
 	Claim(line)
 	ClaimFor(plugin)
 	if on then Assign(plugin, line) end
@@ -2020,8 +1902,7 @@ function B.Pick(line, plugin, on, x)
 	if on then B.Show(line, plugin.id) end
 end
 
--- Highlights a plugin that is new on a line or in a new position. If it has no text, it shows its label for
--- K.shown seconds and is then hidden until it has text.
+-- Highlights a plugin you just added or moved. If it has nothing to show, its name shows for K.shown seconds.
 function B.Show(line, id)
 	if not line.byId then Fill(line) end
 	local item = line.byId[id]
@@ -2037,18 +1918,15 @@ function B.Show(line, id)
 	end)
 end
 
--- The tray of a bar short of room: the plugins it hides, as they stand on the bar, in a column hung from its "+N"
--- (over it, or under it when the bar is in the screen's top half). Each row is the bar's own item, moved into the
--- tray while it is open: its words stay live, a click and a right click do what they do on the bar, and a drag takes
--- it out onto the bar (B.Lifted). In a fight it works as the bar does: a plugin that opens a game window says it
--- opens after the fight. Its foot offers the ways out: the second bar, a new bar. A click on the "+N" again, a click
--- elsewhere, the bar hiding, or the bar changing what it hides shuts it. Made once; built once per open; at rest
--- nothing runs.
+-- The tray: the list that opens from "+N", with the plugins that don't fit on the bar. One tray is shared by all bars.
+--
+-- Its rows are the line's items, reparented while it's open. So they update, click and drag as usual, and dragging one
+-- out puts it on the bar. Below them are buttons for getting more room: a second bar or a new one.
 local tray = fit.tray
 B.tray = tray
 B.SECOND, B.NEW = "Second bar", "New bar"
 
--- A text row of the tray's foot, made once.
+-- Returns the button with index `i` below the rows.
 function tray.Foot(i)
 	local foot = tray.foot[i]
 	if foot then return foot end
@@ -2068,7 +1946,7 @@ function tray.Make()
 	UI.Panel(f, { hud = true, mini = true, slim = true, brackets = false, line = false })
 	f:EnableMouse(true)
 	f:Hide()
-	-- (A press anywhere else shuts it; one in a menu opened from it doesn't.)
+	-- GLOBAL_MOUSE_DOWN: a click outside closes it, but not one in a menu opened from it.
 	f:SetScript("OnEvent", function()
 		if f:IsMouseOver() or (tray.more and tray.more:IsMouseOver()) or UI.MenuOwner() then return end
 		tray.Shut()
@@ -2077,7 +1955,7 @@ function tray.Make()
 	return f
 end
 
--- The ways out of the overflow, as the bar's menu offers them.
+-- Sets up the buttons and returns how many there are.
 function tray.Ways(line)
 	local n = 0
 	local function Add(text, run)
@@ -2101,7 +1979,7 @@ function tray.Ways(line)
 	return n
 end
 
--- Stands the rows and sizes the tray to them. Asked again as a row's words change width.
+-- Places the rows and buttons, and sizes the tray to them.
 function tray.Lay()
 	local line, f = tray.line, tray.frame
 	local pad, wide, n = K.trayPad, 0, 0
@@ -2113,6 +1991,7 @@ function tray.Lay()
 				item:ClearAllPoints()
 				item:SetPoint("TOPLEFT", f, "TOPLEFT", pad + K.lead, -(pad + (n - 1) * K.tall))
 				item:SetSize(item.wide or 0, K.tall)
+				Seat(item)
 			end
 			wide = math.max(wide, item.wide or 0)
 		end
@@ -2143,7 +2022,7 @@ function tray.Open(line, more)
 	end
 	tray.ways = tray.Ways(line)
 	tray.Lay()
-	-- (Hung over the "+N", or under it in the screen's top half; its chevron points the way it opens.)
+	-- Opens upward, or downward in the top half of the screen.
 	local _, y = more:GetCenter()
 	local low = y and y * more:GetEffectiveScale() > UIParent:GetHeight() * UIParent:GetEffectiveScale() / 2
 	f:ClearAllPoints()
@@ -2180,7 +2059,7 @@ function tray.Shut()
 	f:Hide()
 end
 
--- A click on the "+N": its tray opens, or shuts if it is open.
+-- Opens or closes a line's tray, when you click its "+N".
 function B.Rest(line, more)
 	local open = tray.line
 	tray.Shut()
@@ -2188,8 +2067,8 @@ function B.Rest(line, more)
 	tray.Open(line, more)
 end
 
--- A row dragged out of the tray: it stands on the bar from now on, hidden last (spots' keep), and the drag goes on
--- from there as on the bar. What ranks lowest takes its place in the tray.
+-- Moves an item from the tray back to the bar as you start dragging it. `keep` makes it the last to be hidden again, so
+-- another plugin takes its place in the tray.
 function tray.Out(item)
 	local line = item.line
 	tray.Shut()
@@ -2204,16 +2083,15 @@ function tray.Out(item)
 	Lay(line)
 end
 
--- A press on a plugin. UI.Pull decides whether it is a click or a drag. A drag lifts the plugin (B.Lifted).
+-- The mouse went down on a plugin. UI.Pull decides if it's a click or a drag, and a drag runs B.Lifted.
 function B.Press(line, item)
-	-- (A bar pressed on its way somewhere: how far it is from its place is noted, so the point pressed is the one held.)
+	-- The bar may still be gliding into place. This keeps the drag at the point you pressed.
 	local box = line:GetParent()
 	if box and box.shyPanel and Shy.HUD.GlidePress then Shy.HUD.GlidePress(box) end
 	UI.Pull.Down(item)
 end
 
--- A press on a plugin became a drag: it is no click, and loses its tooltip and highlight. A shown plugin of an idle
--- line is lifted. x, y: where it was pressed, in screen pixels.
+-- The press became a drag. x, y: where it started, in screen pixels.
 function B.Lifted(item, x, y)
 	local line = item.line
 	if not line then return end
@@ -2223,6 +2101,7 @@ function B.Lifted(item, x, y)
 	if UI.Lane and CursorAt(line) then B.Lift(line, item, x, y) end
 end
 
+-- Starts dragging a plugin. If the HUD is locked, flashes the bar's padlock instead.
 function B.Lift(line, item, x, y)
 	if Shy.HUD.Holding() then
 		local box = line:GetParent()
@@ -2230,12 +2109,13 @@ function B.Lift(line, item, x, y)
 		return
 	end
 	if line.busy or not item.up then return end
-	-- (The only plugin of an extra bar has nothing to be reordered with. Drag the whole bar instead.)
+	-- An extra bar with one plugin moves as a whole.
 	if Alone(line) and B.Hand(line, item, x, y) then return end
 	local lane = Lane(line)
 	Gather(line, lane)
 	line.busy = true
 	lane:Set()
+	-- How far from the item's left edge you grabbed it.
 	local grab = math.max(0, math.min((CursorAt(line) or item.x) - item.x, item.w))
 	if not lane:Lift(item, grab) then
 		line.busy = nil
@@ -2250,7 +2130,7 @@ end
 -- Splitting off and merging extra bars
 ---------------------------------------------------------------------------
 
--- Opens the Edit Mode panel on `box` next frame, while the HUD is unlocked.
+-- Opens a bar's panel in Edit Mode, on the next frame.
 local function Focus(box)
 	local panel = Shy.HUD.Panel
 	if not (box and panel and panel.Open and Shy.HUD.IsUnlocked()) then return end
@@ -2259,9 +2139,8 @@ local function Focus(box)
 	end)
 end
 
--- Moves a plugin to a new extra bar. Beside a bar that is docked, the new bar docks to the same place and joins the
--- stack there. Beside a free bar it is placed K.seam above it, or below it when that bar is in the upper half of the
--- screen. Returns the new bar's piece. Prints B.FULL and returns nil when all slots are used.
+-- Moves a plugin from `line` to a new extra bar next to it, docked to the same thing if `line` is docked. Returns the
+-- new bar's piece, or nil if all the extra bars are in use.
 function B.Own(line, plugin)
 	local key = B.Slot()
 	if not key then
@@ -2275,6 +2154,7 @@ function B.Own(line, plugin)
 	local l, b, t = line:GetLeft() or 0, line:GetBottom() or 0, line:GetTop() or 0
 	local item = line.byId and line.byId[plugin.id]
 	local x = (item and item.up and item:GetLeft() or l + K.inset) * s / ui - K.inset
+	-- In the bottom half of the screen it goes above, otherwise below.
 	local low = (b + t) / 2 * s / ui < UIParent:GetHeight() / 2
 	Raise(plugin, key, x, low and t * s / ui + K.seam or b * s / ui - K.seam - K.tall)
 	local box = boxes[key]
@@ -2282,8 +2162,8 @@ function B.Own(line, plugin)
 	return box
 end
 
--- Merges the extra bar `from` into the bar `to`, keeping the plugins' order. With `side` and `nth` they are inserted
--- at that position. Without them they are appended on an extra bar, and take their default positions on a main bar.
+-- Moves everything on the extra bar `from` to the bar `to`. `side` and `nth` are the position. Without them the plugins
+-- go at the end of an extra bar, or to their default positions on a main bar.
 local joined = {}
 function B.Join(from, to, side, nth)
 	if from == to or not from.extra then return end
@@ -2293,7 +2173,7 @@ function B.Join(from, to, side, nth)
 	for _, list in ipairs(sides) do
 		for _, item in ipairs(list) do joined[#joined + 1] = item.plugin end
 	end
-	-- (Enabled plugins that have no text right now move too.)
+	-- Groups leaves out plugins with nothing to show right now. Those move too.
 	for _, item in ipairs(from.items) do
 		local plugin = item.plugin
 		if not item.wide and On(plugin) and Holds(from, plugin) then joined[#joined + 1] = plugin end
@@ -2309,11 +2189,12 @@ function B.Join(from, to, side, nth)
 	if was and was == from.box then Focus(to.box) end
 end
 
--- The lines of every other active bar, main bars first.
+-- Sort order for B.Others: main bars first, then the extra ones.
 local function Rank(line)
 	local half = line.half
 	return EXTRA[half] and 2 + EXTRA[half] or half == "left" and 1 or half == "right" and 2 or 0
 end
+-- Returns the lines of the other bars in use.
 function B.Others(line)
 	local out = {}
 	for other in pairs(lines) do
@@ -2323,43 +2204,39 @@ function B.Others(line)
 	return out
 end
 
--- Writes the "Join with" menu: one row per other active bar.
+-- Fills the "Join with" menu.
 function B.Joins(root, line)
 	for _, other in ipairs(B.Others(line)) do
 		root:CreateButton(B.Name(other), function() B.Join(line, other) end)
 	end
 end
 
--- The main bars' pieces: the first bar ("right") and the second ("left").
 local MAIN = { "right", "left" }
 
--- Clears the saved position, size and docking of the main bars, so each goes back to the place its layout gives
--- it (Shy.HUD.Forget applies that place at once). The extra bars keep theirs. Called when the player picks a
--- layout, and by "Reset the bars".
+-- Moves the main bars back to their default position, size and dock. Extra bars stay where they are.
 function B.Rehome()
 	for _, which in ipairs(MAIN) do
 		local box = boxes[which]
 		if box and Shy.HUD.IsChanged(box) then Shy.HUD.Forget(box, true) end
 	end
-	-- (A bar taken off the row under the action bars goes back to it.)
+	-- `loose`: you moved the bar out of ShyXP's row. This puts it back.
 	local own = ns.Sets.Own()
 	if own then own.loose = nil end
 end
 
--- Picks a main layout from a menu. Picking the current layout again still puts moved bars back.
+-- Changes db.place. Picking the current one again still moves the bars back.
 function B.SetPlace(value)
 	B.Rehome()
 	if T.db.place ~= value then Put("place", value) else ns.Apply() end
 end
 
--- The `apply` of the "Where they go" setting: a layout picked in the Settings window also puts moved bars back.
+-- Runs after the "Where they go" setting changes.
 function B.Placed()
 	B.Rehome()
 	ns.Apply()
 end
 
--- Whether anything differs from the layout's set: a main bar the player moved or resized, or bars of your own in
--- this layout.
+-- Whether there's anything for "Reset the bars" to undo.
 function B.Changed()
 	for _, which in ipairs(MAIN) do
 		local box = boxes[which]
@@ -2368,24 +2245,22 @@ function B.Changed()
 	return ns.Sets.Own() ~= nil
 end
 
--- The "Reset the bars" action: nothing of yours is kept for this layout (its extra bars go too), and it is on its
--- newest set again. Moved main bars go back (B.Rehome). The main bars pick from the set what fits the width they
--- have (Fit). Where they go (the "Where they go" setting) is kept, and so are your bars in other layouts.
+-- "Reset the bars": puts this layout back on its newest set, which removes its extra bars. Keeps db.place and the bars
+-- of other layouts.
 function B.Back()
 	ns.Sets.Reset()
 	B.Rehome()
 	ns.Apply()
 end
 
--- Driver step while the core drags an extra bar. Opens a drop gap on the bar under the cursor. The cursor must be
--- on that bar (reach 0): next to it, the core only docks the dragged bar. The gap opens once the cursor has stayed
--- on that bar for K.rest seconds, so a bar carried across a stack of bars opens none of them. hand.over: the bar
--- the cursor is on, hand.since: since when. hand.target: the bar whose gap is open. A drop merges into that bar only.
+-- Runs every frame while the HUD drags an extra bar. After the cursor has been on another bar for K.rest seconds, that
+-- bar (hand.target) opens a gap, and a drop joins the two. The wait keeps bars you only pass over from opening. Next to
+-- a bar, the HUD docks as usual.
 local function Held()
 	local box = hand.box
 	if not box then return false end
 	if not Shy.HUD.IsDragging(box) then
-		-- (The drag ended without SHY_HUD_MOVED: the bar did not move.)
+		-- SHY_HUD_MOVED doesn't fire if the bar ended up where it was.
 		B.Unhand()
 		return false
 	end
@@ -2404,21 +2279,19 @@ local function Held()
 	return true
 end
 
--- Clears the bar drag state and closes any open drop gap.
+-- Ends a bar drag that isn't a drop.
 function B.Unhand()
 	if hand.target then Unaim(hand.target) end
 	local item = hand.item
 	hand.box, hand.target, hand.item, hand.over = nil, nil, nil, nil
-	-- (The drag started on a plugin. Keep its `dragged` flag for one frame so the mouse-up is not handled as a click.)
+	-- item.dragged stays set for one more frame, so letting go doesn't count as a click.
 	if item then
 		C_Timer.After(0, function() Landed(item) end)
 	end
 end
 
--- Handles the drop of a dragged extra bar. Dropped on a bar whose gap is open (hand.target), it merges into that bar
--- at the gap. Dropped anywhere else it is only placed by the core: nothing happens on release that was not shown
--- before it. The merge runs next frame, after the core has finished dropping the piece. The gap stays open until then,
--- and the bar stays faded out over it: the landing goes out only once it has joined.
+-- Joins a dropped extra bar with the bar that has a gap open for it. Without one, the HUD has already placed it. Waits
+-- a frame, so the HUD is done with the drop before the piece goes away.
 local function Dropped(box)
 	local from, to, item = box.line, hand.target, hand.item
 	hand.box, hand.target, hand.item, hand.over = nil, nil, nil, nil
@@ -2436,10 +2309,12 @@ local function Dropped(box)
 	end)
 end
 
+-- Creates a line. `half` says which bar it is (see the top of the file). It starts hidden, and its items are created
+-- when it first shows.
 function B.Create(parent, half)
 	local line = CreateFrame("Frame", nil, parent)
 	line.half, line.items = half, {}
-	-- (The line in ShyXP's row has no piece of its own, so it handles the right click itself.)
+	-- In ShyXP's row there's no HUD piece to open the menu.
 	if not parent.shyPanel then
 		line:EnableMouse(true)
 		line:SetScript("OnMouseUp", function(self, button)
@@ -2456,14 +2331,12 @@ function B.Create(parent, half)
 		B.Settle(self)
 		B.Watch()
 	end)
-	-- (Created hidden. Its plugins are rendered the first time it is shown.)
 	line:Hide()
 	lines[line] = true
 	return line
 end
 
--- Turns Facts sampling on while a refreshed line has an enabled plugin whose `pulse` is true (frame rate, latency,
--- clock), and off otherwise.
+-- Turns the once a second updates (SHY_PULSE) on if a visible plugin needs them, and off if none does.
 function B.Watch()
 	local want = false
 	for line in pairs(lines) do
@@ -2477,9 +2350,8 @@ function B.Watch()
 	Facts.Watch(B, want)
 end
 
--- Runs once a second (SHY_PULSE) while Facts sampling is on. Refreshes each plugin whose `pulse` is true, unless a
--- fact already drives it (timers and coordinates have no fact). Only enabled plugins on a line that gets refreshes
--- are asked, so a disabled plugin costs nothing. Sampling stays on while any plugin still wants it.
+-- Runs once a second while a visible plugin has `pulse`. Refreshes the ones that have no fact, like timers and
+-- coordinates. SHY_FACT refreshes the others.
 local pulsed = {}
 function B.Pulse()
 	local want = false
@@ -2505,8 +2377,7 @@ function B.Pulse()
 	Facts.Watch(B, want)
 end
 
--- Whether a plugin shows on the bar that holds it now (its Settings row). On no bar, or not for this character:
--- whether it is switched on.
+-- The value of a plugin's settings row: whether it shows on its bar. If no bar has it, whether it's turned on.
 function B.Showing(plugin)
 	if Panel.Fits(plugin) then
 		for line in pairs(lines) do
@@ -2518,8 +2389,7 @@ function B.Showing(plugin)
 	if saved == nil then return Named(db, plugin) end
 	return saved == true
 end
--- What its Settings row resets to: on a bar that picks what it shows, whether it was picked; else whether the
--- layout's set shows it (with no set: its default).
+-- The default of that row. On a bar that picks its plugins, it's whether this one was picked.
 function B.Default(plugin)
 	for line in pairs(lines) do
 		if Used(line) and Holds(line, plugin) and line.picks then return line.picks[plugin.id] ~= nil end
@@ -2527,7 +2397,7 @@ function B.Default(plugin)
 	local S = ns.Sets
 	return Named(S.Defaults(S.key, S.Rev(), S.place), plugin)
 end
--- Bars that waited to pick again (Fit) pick now: after a fight, or once a piece is let go of.
+-- Updates the bars that waited to pick their plugins again (see Fit).
 function B.Due()
 	if fit.Waits() then return end
 	for line in pairs(lines) do
@@ -2535,6 +2405,7 @@ function B.Due()
 	end
 end
 
+-- Updates every visible bar. `id` as in Tell.
 function B.Refresh(id)
 	for line in pairs(lines) do
 		if Heard(line) then Tell(line, id) end
@@ -2545,7 +2416,7 @@ end
 -- HUD pieces and menus
 ---------------------------------------------------------------------------
 
--- The main layout choices, with the labels every menu and setting uses.
+-- The choices for "Where they go".
 B.PLACES = {
 	{ value = "auto", text = "Wherever fits" },
 	{ value = "own", text = "Under the map" },
@@ -2553,16 +2424,15 @@ B.PLACES = {
 	{ value = "under", text = "Under your action bars" },
 	{ value = "top", text = "Top of the screen" },
 	{ value = "foot", text = "Bottom of the screen" },
+	{ value = "off", text = "Hidden" },
 }
 
--- The pieces the bars dock under: the minimap, chat, and the damage meter while ShyDock's console is active and
--- the meter is shown.
+-- The pieces a bar can dock to. Each of these functions returns nil if its piece isn't available.
 local function Adopted(frame)
 	return frame and Shy.HUD.Adopted(frame) or nil
 end
 
--- The damage meter, while we place it and it is switched on. Shown now or not: one set to show only in combat
--- keeps the bar under it.
+-- Only if ShyDock places the meter. It doesn't have to be visible: a meter that only shows in combat keeps its bar.
 local function Meter()
 	local meter = _G.DamageMeter
 	if not (meter and (Shy.Console.Active() or Shy.Console.MeterHomed())) then return nil end
@@ -2572,18 +2442,23 @@ end
 
 local function Map() return Adopted(MinimapCluster) end
 local function Chat() return Adopted(ChatFrame1) end
--- The second chat window, while the layout has a home for one and it is up (ShyChat).
+-- ShyChat's second chat window.
 local function SecondChat()
 	local box = Shy.Console.Active() and Shy.HUD.Find("shychat.second") or nil
 	return box and box:IsShown() and box or nil
 end
-local function Stats() return SecondChat() or Meter() or Map() end
+-- Where the first bar docks when the bars are split. nil if there's no room under any of them: it's in the bottom right
+-- corner then, where the meter would be.
+local function Stats()
+	local host = SecondChat() or Meter()
+	if host or Shy.Console.MapMiddle() then return host end
+	return Map()
+end
 
 local function Top() return Shy.HUD.ScreenEdge and Shy.HUD.ScreenEdge("top") or nil end
 local function Foot() return Shy.HUD.ScreenEdge and Shy.HUD.ScreenEdge("foot") or nil end
 
--- "Dock this bar": the places one bar can be docked to from its menu. Bars docked to the same place stack there, and
--- the core seats the other pieces docked to it past them (Shy.HUD's `stack`). `short`: the place as a row's value.
+-- The choices for "Dock this bar". `short` is shown next to that entry in the menu.
 B.DOCKS = {
 	{ key = "top", text = "Top of the screen", short = "Top", host = Top },
 	{ key = "foot", text = "Bottom of the screen", short = "Bottom", host = Foot },
@@ -2592,15 +2467,15 @@ B.DOCKS = {
 	{ key = "second", text = "Under your second chat", short = "Second chat", host = SecondChat },
 	{ key = "meter", text = "Under the damage meter", short = "Meter", host = Meter },
 }
--- The piece of a B.DOCKS key, nil while it is not on the screen.
+-- Returns the piece for a B.DOCKS key.
 function B.Host(key)
 	for _, dock in ipairs(B.DOCKS) do
 		if dock.key == key then return dock.host() end
 	end
 	return nil
 end
--- The B.DOCKS key of the piece a bar is docked to now, or nil while it is docked to something else or to nothing.
--- (A bar with no room under its piece stands over it. It still counts as docked to that piece.)
+-- Returns the B.DOCKS key of what a bar is docked to, or nil if it's something else or nothing. Docked above counts too:
+-- the HUD puts a bar there when there's no room below.
 function B.DockedTo(box)
 	local host, side = Shy.HUD.HostOf(box), Shy.HUD.Docked(box)
 	if not host or side == "LEFT" or side == "RIGHT" then return nil end
@@ -2609,11 +2484,9 @@ function B.DockedTo(box)
 	end
 	return nil
 end
--- Docks one bar under the piece of a B.DOCKS key. nil frees it where it stands. Returns false, and prints why,
--- when the core refuses the pair.
+-- Docks a bar to a B.DOCKS key, or undocks it if `key` is nil. Returns whether it worked.
 function B.DockUnder(box, key)
-	-- (Docking a bar is a change: the layout's bars are yours from now on.)
-	Mine()
+	Mine()   -- this counts as changing the bars, so the layout gets a saved copy
 	if not key then
 		Shy.HUD.Dock(box, false)
 		return true
@@ -2629,7 +2502,7 @@ function B.DockUnder(box, key)
 	end
 	return false
 end
--- Where a bar is docked now, in a word or two: a B.DOCKS place, "On its own", or the piece you stuck it to.
+-- Returns where a bar is docked, as text for the menu.
 function B.DockSays(box)
 	local key = B.DockedTo(box)
 	for _, dock in ipairs(B.DOCKS) do
@@ -2638,10 +2511,9 @@ function B.DockSays(box)
 	local host = Shy.HUD.HostOf(box)
 	local title = host and host.title
 	if type(title) == "function" then title = title() end
-	return host and (type(title) == "string" and title or "Docked") or "On its own"
+	return host and (type(title) == "string" and title or "Docked") or "Not docked"
 end
--- Writes the "Dock this bar" rows on `root` (the "Dock this bar" entry): one per place that is on the screen and
--- takes the bar, then "On its own". The entry's value is where the bar is now.
+-- Fills the "Dock this bar" menu.
 function B.DockRows(root, box)
 	if root.SetValue then root:SetValue(function() return B.DockSays(box) end) end
 	for _, dock in ipairs(B.DOCKS) do
@@ -2650,15 +2522,14 @@ function B.DockRows(root, box)
 			root:CreateRadio(dock.text, function() return B.DockedTo(box) == dock.key end, function() B.DockUnder(box, dock.key) end)
 		end
 	end
-	root:CreateRadio("On its own", function() return Shy.HUD.HostOf(box) == nil end, function() B.DockUnder(box, nil) end)
+	root:CreateRadio("Not docked", function() return Shy.HUD.HostOf(box) == nil end, function() B.DockUnder(box, nil) end)
 end
 
 ---------------------------------------------------------------------------
 -- Colors, background, new bars
 ---------------------------------------------------------------------------
 
--- Sets item.tone on every built line from the settings, and repaints the items whose tone changed. One pass per
--- change of a setting.
+-- Reads every item's tone from the settings again, and recolors the ones that changed.
 function B.Tones()
 	for line in pairs(lines) do
 		if line.byId then
@@ -2672,7 +2543,6 @@ function B.Tones()
 		end
 	end
 end
--- A bar's colors: "color", "grey" or "accent" (B.TONES).
 function B.BarTone(line)
 	local saved = Db().tones and Db().tones[Key(line)]
 	return TONE[saved] and saved or "color"
@@ -2683,7 +2553,7 @@ function B.SetBarTone(line, value)
 	db.tones[Key(line)] = TONE[value] and value or nil
 	B.Tones()
 end
--- A plugin's own colors: "color", "grey" or "accent"; nil while it follows its bar.
+-- nil: same as its bar.
 function B.PluginTone(plugin)
 	local saved = Db().tone and Db().tone[plugin.id]
 	return (saved == "color" or TONE[saved]) and saved or nil
@@ -2695,13 +2565,12 @@ function B.SetPluginTone(plugin, value)
 	B.Tones()
 end
 
--- A bar's own background strength in percent, 0 (clear) to 100; nil while it follows the Background setting.
+-- Returns a bar's background opacity, 0 to 100. nil if it follows the Background setting.
 function B.Glass(line)
 	local saved = Db().glass and Db().glass[Key(line)]
 	return type(saved) == "number" and saved or nil
 end
--- Applies each bar's background, and outlines the text of a bar whose background is too thin to carry it
--- (UI.GlassThin). Text that changes its outline is measured again.
+-- Applies the backgrounds. Text gets an outline on a bar that's too see-through to read it otherwise.
 function B.Grounds()
 	for line in pairs(lines) do
 		local box = line.box
@@ -2714,7 +2583,7 @@ function B.Grounds()
 					if (item.thin or false) ~= thin then
 						item.thin = thin or nil
 						item.text:SetFont((GameFontHighlight:GetFont()), K.text, thin and "OUTLINE" or "")
-						item.said = nil
+						item.said = nil   -- the outline changes the text's width, so measure it again
 					end
 				end
 				if line.byId and Heard(line) then Tell(line) end
@@ -2728,9 +2597,8 @@ function B.SetGlass(line, percent)
 	db.glass[Key(line)] = type(percent) == "number" and math.max(0, math.min(100, percent)) or nil
 	B.Grounds()
 end
--- Writes the "Background" rows on `root` (the "Background" entry): a slider from clear to solid, and a tick that
--- puts the bar back on the Background setting. The entry's value says which it is.
-B.GLASS = { step = 5, clear = "Clear", same = "As your UI" }
+-- The "Background" menu of a bar.
+B.GLASS = { step = 5, clear = "Clear", same = "Default" }
 local function GlassSays(value)
 	if value <= 0 then return B.GLASS.clear end
 	return ("%d%%"):format(value)
@@ -2747,8 +2615,8 @@ function B.GlassRows(root, line)
 		function() B.SetGlass(line, B.Glass(line) == nil and Now() or nil) end)
 end
 
--- Makes a new extra bar that starts with `plugin`, next to the bar `line`. The plugin is switched on if it was off
--- and moves there from the bar it was on. Returns the new bar's piece, nil when all slots are used.
+-- Creates an extra bar next to `line` with `plugin` on it, turning the plugin on if needed. Returns the new bar's piece,
+-- or nil if all the extra bars are in use.
 function B.Fresh(line, plugin)
 	if not B.Slot() then
 		T:Print(B.FULL)
@@ -2758,8 +2626,6 @@ function B.Fresh(line, plugin)
 	if not On(plugin) then Mine().plugins[plugin.id] = true end
 	return B.Own(line, plugin)
 end
--- Whether the layout has room for two main bars (the "Second bar" switch applies).
-function B.Pairs() return PAIR[B.Place()] == true end
 -- How many extra bars are in use.
 function B.Extras()
 	local n = 0
@@ -2768,7 +2634,7 @@ function B.Extras()
 	end
 	return n
 end
--- The main line in use: the first bar, or the row under the action bars. nil while the addon is asleep.
+-- Returns the first bar's line, or the one in ShyXP's row if that's used instead. nil while the addon is off.
 function B.Lead()
 	local right = boxes.right
 	if right and Used(right.line) then return right.line end
@@ -2777,8 +2643,7 @@ function B.Lead()
 	end
 	return nil
 end
--- Writes the "New bar" rows on `root`: the plugins a new bar can start with. With every slot in use it says so
--- instead. `line`: the bar the new one goes next to (the main bar when none is given).
+-- Fills the "New bar" menu. `line` is the bar the new one goes next to, by default the first bar.
 function B.NewRows(root, line)
 	line = line or B.Lead()
 	if not line then return end
@@ -2791,15 +2656,12 @@ function B.NewRows(root, line)
 		if Panel.Fits(plugin) then
 			local row = root:CreateButton(plugin.label or plugin.id, function() B.Fresh(line, plugin) end)
 			row:SetIcon(B.Pictured(plugin))
-			-- (Asked as the mouse comes onto the row: the plugin as it would stand on its bar.)
 			row:SetTooltip(function() return B.About(plugin, line) end)
 		end
 	end
 end
--- Writes the rows about one bar on its menu: where it is docked, its background, "New bar" (written as it opens),
--- "Join with" on an extra bar, and the "Second bar" switch on a main bar in a layout with room for two.
+-- Adds the menu rows about a bar itself. Also used by the "This bar" button in Edit Mode.
 function B.BarRows(root, line)
-	-- (How it looks first, then where it is.)
 	if line.box then
 		B.GlassRows(root:CreateButton("Background"), line)
 		B.DockRows(root:CreateButton("Dock this bar"), line.box)
@@ -2809,13 +2671,12 @@ function B.BarRows(root, line)
 	new:SetLater(function(entry) B.NewRows(entry, line) end)
 	if line.extra then
 		if #B.Others(line) > 0 then B.Joins(root:CreateButton("Join with"), line) end
-	elseif PAIR[B.Place()] then
+	elseif Pairs() then
 		root:CreateCheckbox("Second bar", Second, function() Put("second", not Second()) end)
 	end
 end
 
--- The headings of the "Show" list, in order. A plugin names one in its `group`. A plugin without one is listed
--- under the last heading.
+-- The headings in the "Show" list. A plugin's `group` is one of these keys, or else it's listed under "More".
 B.GROUPS = {
 	{ key = "people", text = "People" },
 	{ key = "character", text = "Character" },
@@ -2827,7 +2688,7 @@ B.GROUPS = {
 local GROUP = {}
 for _, group in ipairs(B.GROUPS) do GROUP[group.key] = group end
 
--- The line of another bar in use that shows the plugin. nil when none does, or it is on `line` itself.
+-- Returns the other line that shows a plugin, or nil.
 local function Elsewhere(line, plugin)
 	if Holds(line, plugin) then return nil end
 	for other in pairs(lines) do
@@ -2836,7 +2697,7 @@ local function Elsewhere(line, plugin)
 	return nil
 end
 
--- How many plugins that fit this character a line renders, and how many fit.
+-- Returns how many plugins a line shows, and how many this character could have.
 local function Shown(line)
 	local here, all = 0, 0
 	for _, item in ipairs(line.items) do
@@ -2849,23 +2710,22 @@ local function Shown(line)
 	return here, all
 end
 
--- A plugin's picture as a menu icon: its own icon, else its glyph in the dim ink. nil: it has neither.
--- `whole`: for a menu's header block. The icon is a plain file (the block crops an icon's rim itself), and the
--- glyph is in the bright ink.
+-- Returns a plugin's icon or glyph for a menu entry, or nil. `whole`: for a menu's title, which crops the icon itself and
+-- gets the glyph in the brighter text color.
 function B.Pictured(plugin, whole)
 	local icon = Panel.Call(plugin, "icon")
 	if type(icon) == "string" or type(icon) == "number" then
 		if whole then return icon end
 		return { icon, coords = UI.ICON_TRIM }
 	end
-	-- (plugin.mark: the glyph of a plugin that shows none on its bar.)
+	-- plugin.mark is a glyph for menus only.
 	local glyph = Panel.Call(plugin, "glyph")
 	if type(glyph) ~= "string" then glyph = plugin.mark end
 	if type(glyph) == "string" then return { hover = glyph, whole and C.text or C.dim } end
 	return nil
 end
 
--- What a plugin says now, for a menu: its words, or nil when it has none or they can't be read.
+-- Returns a plugin's text for a menu, or nil if it's empty or secret.
 function B.Saying(plugin)
 	local text = Panel.Call(plugin, "say")
 	if issecretvalue(text) or text == nil then return nil end
@@ -2873,9 +2733,8 @@ function B.Saying(plugin)
 	return text ~= "" and text or nil
 end
 
--- A plugin as it stands on `line`, in a hover's sample: on a bar's ground, its picture, words and color drawn by
--- the bar's own code (B.Face, B.Draw). With nothing to say, its label dimmed, as a new one shows on a bar. Made once
--- on the hover's frame, drawn again while the hover shows.
+-- Draws a plugin as it would look on `line`, for its tooltip. `frame` is the tooltip's preview frame. Runs repeatedly
+-- while the tooltip shows, to keep the text current.
 function B.Sample(frame, plugin, line)
 	local item = frame.item
 	if not item then
@@ -2890,7 +2749,6 @@ function B.Sample(frame, plugin, line)
 	local text, color = Panel.Call(plugin, "say")
 	if text == nil or issecretvalue(text) then text, color = plugin.label or plugin.id, C.dim end
 	local _, said, lead = B.Draw(item, text, color)
-	-- (Its tone as the bar's is now: a choice made since shows on it.)
 	local tone = ToneOf(line, plugin)
 	if item.tone ~= tone then
 		item.tone = tone
@@ -2904,8 +2762,7 @@ function B.Sample(frame, plugin, line)
 	end
 end
 
--- A plugin's hover in the lists that offer it ("Show", "New bar"): the plugin as it stands on the bar, what it
--- does, and `where`, a line on where it is now. Built as the mouse comes onto its row.
+-- Returns a plugin's tooltip for the "Show" and "New bar" lists. `where`: an optional last line.
 function B.About(plugin, line, where)
 	local body = { { sample = { key = plugin.id .. ":" .. tostring(line.half), tall = K.tall, live = true,
 		set = function(frame) B.Sample(frame, plugin, line) end } } }
@@ -2914,18 +2771,15 @@ function B.About(plugin, line, where)
 	return { card = true, about = plugin, body = body }
 end
 
--- A bar's name in a word or two, for a row of a list: "left", "right", "extra 2".
+-- Returns a short name for a bar: "main", "second", "extra 2".
 function B.Short(line)
 	local half = line.half
 	if EXTRA[half] then return ("extra %d"):format(EXTRA[half]) end
 	return half == "left" and "second" or "main"
 end
 
--- Writes the "Show" list: a checkbox per plugin that fits this character, under its group's heading. A row is
--- narrow: a tick, the plugin's picture and its name. Checked: enabled and on this bar. Ticking a plugin that is on
--- another bar moves it here, so its row names that bar in a word. What the plugin says now is in the row's
--- hover, with its description: read only for the row under the mouse, so the list costs nothing while it is open.
--- `aim`: the cursor offset on the bar, where a newly ticked plugin is inserted.
+-- Fills the "Show" list. Checking a plugin that's on another bar moves it here, so its row names that bar. `aim`: where
+-- on the bar to put a plugin you check.
 function B.Shows(root, line, aim)
 	local by = {}
 	for _, item in ipairs(line.items) do
@@ -2946,7 +2800,6 @@ function B.Shows(root, line, aim)
 				local other = Elsewhere(line, plugin)
 				return other and B.Short(other) or nil
 			end)
-			-- The hover is asked only as the mouse comes onto the row: the plugin as it stands on the bar (B.About).
 			entry:SetTooltip(function()
 				local other = Elsewhere(line, plugin)
 				return B.About(plugin, line, other and ("It's on the %s. Tick it to move it here."):format(B.Name(other):lower()))
@@ -2955,7 +2808,7 @@ function B.Shows(root, line, aim)
 	end
 end
 
--- Moves a plugin to another bar. On an extra bar it goes after that bar's last plugin.
+-- Moves a plugin to another bar: at the end of an extra bar, or at its default position on a main bar.
 function B.Move(plugin, to)
 	ClaimFor(plugin)
 	Claim(to)
@@ -2965,8 +2818,7 @@ function B.Move(plugin, to)
 	B.Show(to, plugin.id)
 end
 
--- Writes the "Colors" row of a bar, or of one plugin on it. The row's value is the choice in use. Its list is the
--- choices as radios: Per item, Grey, Accent (B.TONES). A plugin's list has "Same as bar" first, then the same three.
+-- Adds the "Colors" menu, for a plugin if one is given, else for the whole bar.
 B.AS_BAR = "Same as bar"
 function B.ToneRows(root, line, plugin)
 	local function Now()
@@ -2991,9 +2843,8 @@ function B.ToneRows(root, line, plugin)
 	end
 end
 
--- Writes a plugin's own rows. Each action is a button, a checkbox (action.on) or a slider (action.slider). The
--- first button is the menu's main action. Then "Colors" (B.ToneRows), "Move to" (every other bar in use, and a
--- bar of its own while a slot is free) and "Hide it".
+-- Adds a plugin's rows to its menu: its actions, then the rows every plugin has. An action with `slider` is a slider, one
+-- with `on` a checkbox, and the rest are buttons.
 local function PluginRows(root, line, plugin, owner)
 	local main = false
 	for _, action in ipairs(Panel.Actions(plugin)) do
@@ -3004,7 +2855,7 @@ local function PluginRows(root, line, plugin, owner)
 			root:CreateCheckbox(action.text, action.on, function() Act(action, owner) end)
 		else
 			local entry = root:CreateButton(action.text, function() Act(action, owner) end)
-			-- (An action with `secure` presses the game's button. Its click is the fallback in combat.)
+			-- `secure` clicks the game's button. action.click is only the fallback for combat.
 			local attrs = action.secure and Shy.GameClick and Shy.GameClick.Attrs(action.secure)
 			if attrs then entry:SetSecure(attrs) end
 			if not main then
@@ -3016,25 +2867,19 @@ local function PluginRows(root, line, plugin, owner)
 	root:CreateDivider()
 	B.ToneRows(root, line, plugin)
 	local others = B.Others(line)
-	-- (Not offered to the only plugin of an extra bar, or when all slots are used.)
 	local own = not Alone(line) and B.Slot() ~= nil
 	if #others > 0 or own then
 		local move = root:CreateButton("Move to")
 		for _, other in ipairs(others) do
 			move:CreateButton(B.Name(other), function() B.Move(plugin, other) end)
 		end
-		if own then move:CreateButton("Its own bar", function() B.Own(line, plugin) end) end
+		if own then move:CreateButton("A new bar", function() B.Own(line, plugin) end) end
 	end
 	root:CreateButton("Hide it", function() B.Pick(line, plugin, false) end)
 end
 
--- Writes the right-click menu of a bar, or of one plugin on it.
---   A plugin: a header (its picture, its name, and what it says now), its own rows (PluginRows), then the bar's
---   "Show" under a section with the bar's name, so the rows about the plugin and the row about the bar are apart.
---   A bar: "Show", then B.BarRows ("Dock this bar", "Background", "New bar", "Join with" on an extra bar, "Second
---   bar" on a main bar), and "Reset the bars" while something differs from the defaults.
---   The piece's own menu adds its title above.
---   Both: "Settings" is a tool in the menu's foot strip.
+-- Fills the right-click menu of a plugin, or of the bar if `plugin` is nil. A bar's title comes from the caller: B.Menu,
+-- or the HUD if the bar has a piece.
 function B.Write(root, line, plugin, owner)
 	Fill(line)
 	if plugin then
@@ -3044,48 +2889,41 @@ function B.Write(root, line, plugin, owner)
 		PluginRows(root, line, plugin, owner)
 		root:CreateSection(B.Name(line))
 	end
-	-- (The cursor offset on the bar as the menu opens. A plugin enabled from the menu is inserted there.)
+	-- A plugin you check in the menu goes where you clicked on the bar.
 	local aim = line:IsMouseOver() and CursorAt(line) or nil
-	-- The list is in two columns, and is written only as it opens: the menu itself opens without reading a plugin.
-	-- (A flyout shows its whole list while the screen has room: nothing here asks it to scroll.)
-	-- (How many are shown is the row's value, written as the value of the row under it is.)
 	local show = root:CreateButton("Show")
 	show:SetValue(function() return ("%d of %d"):format(Shown(line)) end)
 	show:SetColumns(2)
 	show:SetLater(function(entry) B.Shows(entry, line, aim) end)
 	if not plugin then
-		-- The bar's colors, then the rows about the one bar that was clicked (B.BarRows). The layout of all bars
-		-- is picked in Settings.
 		B.ToneRows(root, line)
 		B.BarRows(root, line)
 		if B.Changed() then
 			local reset = root:CreateButton("Reset the bars", B.Back)
 			reset:SetDanger()
 			reset:SetConfirm("Click again to reset")
-			reset:SetTooltip("Every plugin goes back to its own bar and place. The extra bars go away.")
+			reset:SetTooltip("Everything goes back where it started. Your extra bars go away.")
 		end
 	end
 	root:CreateButton("Settings", function() T:OpenOptions() end):SetTool("options")
 end
 
--- Opens the right-click menu. A plugin's menu is centred on the plugin and never covers it: under it, or above it
--- when the bar is low on the screen. A bar's menu opens at the cursor, clear of the bar in the same way. (A bar
--- that is a piece opens its menu through the piece, which writes the title. This one writes its own.)
+-- Opens the right-click menu of a plugin, or of the line in ShyXP's row if `plugin` is nil. For the other bars, the HUD
+-- opens it (Shy.HUD.Manage in Make).
 function B.Menu(line, owner, plugin)
 	local function Write(root)
 		if not plugin then root:CreateTitle(B.Name(line)) end
 		B.Write(root, line, plugin, owner)
 	end
 	if not plugin then return UI.ContextMenu(owner, Write, { clear = true }) end
-	-- (The plugin's list may be open on the same item. Close it, so this click opens the menu.)
+	-- If the plugin's list is open, close it first. Otherwise this click would only close it, and not open the menu.
 	if UI.MenuOwner() == owner and owner.menuKind ~= "menu" then UI.CloseMenu() end
 	owner.menuKind = "menu"
-	-- (row: the plugin is shown held down while its menu is open, and the menu hangs from it.)
 	UI.DropMenu(owner, Write, { align = "CENTER", row = owner })
 end
 
--- Opens a plugin's list as a menu at its item: the plugin's rows, and an optional footer (items.foot = { left,
--- right }).
+-- Opens a plugin's `list` as a menu, for example your friends online. The list's `foot` is an optional footer:
+-- { left text, right text }.
 function B.List(owner, plugin)
 	if UI.MenuOwner() == owner and owner.menuKind ~= "list" then UI.CloseMenu() end
 	owner.menuKind = "list"
@@ -3100,10 +2938,8 @@ function B.List(owner, plugin)
 	end })
 end
 
--- Builds the Edit Mode panel rows of a bar: a checkbox per plugin that fits this character, then one button that
--- opens the bar's own rows as a menu (B.BarRows: where it is docked, its background, "New bar", "Join with"). The
--- first bar also has the second bar's switch, because a disabled piece cannot be selected in Edit Mode. The button's
--- words say where the bar is docked now.
+-- Returns the function that fills a bar's Edit Mode panel: a switch per plugin, and a button with the bar's menu. The
+-- first bar's panel also has the "Second bar" switch, because you can't select a bar in Edit Mode while it's off.
 local function EditPanel(box)
 	return function(panel, place, group, width)
 		panel.shyPanel = panel.shyPanel or {}
@@ -3134,10 +2970,9 @@ local function EditPanel(box)
 				place(tick, 20)
 			end
 		end
-		-- (The second bar's switch only where the layout has room for two bars.)
 		if own.second then
-			own.second:SetShown(PAIR[B.Place()] == true)
-			if PAIR[B.Place()] then place(own.second, 20) end
+			own.second:SetShown(Pairs())
+			if Pairs() then place(own.second, 20) end
 		end
 		place(own.button, 22)
 	end
@@ -3145,26 +2980,24 @@ end
 
 B.EditPanel = EditPanel
 
+-- Turns a new HUD piece into a bar.
 local function Make(which, box)
 	box.shyPanel = which
-	UI.Panel(box, { hud = true, mini = true, slim = true, brackets = false, line = false })
+	UI.Panel(box, { hud = true, mini = true, slim = true, brackets = false, line = false, is = "info" })
 	local line = B.Create(box, which)
 	line.box, line.extra = box, EXTRA[which] ~= nil or nil
 	line:SetAllPoints(box)
 	line:Show()
 	box.line = line
-	-- (The bar's background drags the piece. A right click on it opens the bar's menu.)
+	-- Makes the background drag the bar, and a right click on it open the menu.
 	Shy.HUD.Manage(box, box, function(root) B.Write(root, line) end)
-	-- (The piece's menu opens clear of the bar: a menu hung over a bar this thin would cover it.)
 	box.menuOpts = { clear = true }
 	box.panel = EditPanel(box)
 	boxes[which] = box
 	return box
 end
 
--- Returns the HUD piece of an extra bar, creating it on first use. Its left and right handles resize its width.
--- Until the player uses them, its width fits its content. It is shown only while a plugin on it has text. In Edit
--- Mode a bar in use with no text is shown as an empty piece.
+-- Returns the piece of an extra bar, creating it on first use. It only shows while a plugin on it has text.
 function B.Extra(key)
 	local box = boxes[key]
 	if box then return box end
@@ -3180,18 +3013,16 @@ function B.Extra(key)
 		empty = function() return not Up() end,
 		grip = { flow = true, wide = true, min = { K.small, K.tall }, max = { K.most, K.tall }, points = { "LEFT", "RIGHT" } },
 		grab = true, stack = true, apart = true,
-		-- (While another bar has a gap open for it, a drop joins that bar: the core shows and takes no seat meanwhile.)
+		-- Stops the HUD from docking it while a drop would join it with another bar.
 		claims = function() return hand.target ~= nil and hand.box ~= nil and hand.box == boxes[key] end,
 	}))
 end
 
--- Shows or hides the two main pieces when the effective layout changes: a setting, or ShyXP's bar position or
--- style (the game's own bars can take the row under the action bars). Each is placed again: the piece a main bar is
--- made to dock to follows the layout.
+-- Shows, hides and docks the main bars again if their place or number changed.
 local stood
 function B.Stand()
 	if not boxes.right then return end
-	local now = (B.Place() or "off") .. (Second() and "" or " alone")
+	local now = (B.Place() or "off") .. (Second() and "" or " alone") .. (Pairs() and "" or " one")
 	if now == stood then return end
 	stood = now
 	if ns.Row then ns.Row.Stand() end
@@ -3203,13 +3034,16 @@ function B.Stand()
 	B.Watch()
 end
 
-local placed
-function B.Apply()
-	-- (The layout in use: what its bars show is your own bars there or its set.)
+-- Switches to the bar set of the layout in use.
+function B.Retarget()
 	ns.Sets.Retarget(B.Layout(), Given())
-	-- (What a bar picks may change with any setting: each picks again, once, as it is laid or told.)
-	for line in pairs(lines) do line.fitW = nil end
-	-- (Recount the extra bars, create the pieces of the ones in use, and update every piece that exists.)
+end
+
+local placed
+-- Updates everything from the settings. Runs after any setting or the layout changes.
+function B.Apply()
+	B.Retarget()
+	for line in pairs(lines) do line.fitW = nil end   -- picks the plugins again (see Fit)
 	if boxes.right then
 		Census()
 		for i = 1, K.extras do
@@ -3227,9 +3061,8 @@ function B.Apply()
 	B.Told()
 end
 
--- Fires "SHY_PANEL_PLACE" when the layout, or the room the bars need under chat and the meter (B.Room), changed
--- since it was last fired. In the "under" layout the bar is a row of ShyXP's piece: the event makes ShyXP lay that
--- row out again. ShyDock refits its console for the room.
+-- Fires SHY_PANEL_PLACE if the bars' place, or the room they need under chat and the meter, has changed. ShyXP then
+-- updates the row it keeps for the bar, and ShyDock makes room.
 function B.Told()
 	local room, meter = B.Room()
 	local now = (B.Place() or "off") .. " " .. B.Wanted() .. " " .. (room or 0) .. " " .. (meter or 0)
@@ -3239,12 +3072,12 @@ function B.Told()
 	end
 end
 
--- The place a layout docks each main bar to: the piece (or a function giving it), and the words for it. A layout
--- that names none for the second bar shows one bar.
+-- What the main bars dock to in each place, and the text for it in Edit Mode.
 local HOME = {
 	own = { right = Map, left = Map, says = "Under the map" },
 	split = { right = Stats, left = Chat, says = function()
-		return SecondChat() and "Under your second chat" or Meter() and "Under the damage meter" or "Under the map"
+		return SecondChat() and "Under your second chat" or Meter() and "Under the damage meter"
+			or Shy.Console.MapMiddle() and "Bottom right corner" or "Under the map"
 	end,
 		left_says = "Under chat" },
 	top = { right = Top, says = "Top of the screen" },
@@ -3268,13 +3101,11 @@ local function HomeSays(which)
 end
 
 function B.Start()
-	-- The two main bars. Each is a `stack` piece: docked over or under a piece it stands nearest to it, takes its
-	-- width, and the other pieces docked there (the quests under the map) stand past the bar. The piece each is made
-	-- to dock to follows the layout (HOME). The first bar is made first, so it stands nearest the map where both go
-	-- under it (pieces that were never docked by hand stand in the order they were made).
+	-- `stack` puts a bar right next to what it's docked to, at the same width. Other pieces there, like the quests under
+	-- the map, move past it. Create the first bar first: pieces you never docked yourself stack in the order they're made.
 	Make("right", Shy.HUD.Create({
 		id = "shypanel.right", group = "screen", addon = ADDON, title = "Info bar", shows = true,
-		width = K.half, height = K.tall, point = { "BOTTOMRIGHT", "BOTTOMRIGHT", -2, 2 },
+		width = K.half, height = K.tall, point = { "BOTTOMRIGHT", "BOTTOMRIGHT", -K.seam, K.seam },
 		shown = Main, away = function() return not Main() end,
 		dock = { to = Home("right"), side = "BOTTOM", wide = true, label = HomeSays("right") },
 		grip = { flow = true, min = { K.fewest, K.tall }, max = { K.most, K.tall }, points = { "LEFT", "RIGHT" } },
@@ -3290,22 +3121,20 @@ function B.Start()
 		grab = true, stack = true, apart = true,
 	}))
 	B.Apply()
-	-- (A bar docked or freed under chat, the second chat or the meter changes the room the console keeps there.)
+	-- Docking a bar under chat or the meter changes the room needed there.
 	Shy:On("SHY_HUD_STACK", function(host)
 		if host == Chat() or host == Meter() or host == SecondChat() then B.Told() end
 	end)
-	-- (The second chat came or went: the bar made to stand under it goes there, or back under the meter.)
+	-- The first bar docks under the second chat window while there is one (Stats).
 	Shy:On("SHY_SECOND_CHAT", function()
 		for _, which in ipairs(MAIN) do Shy.HUD.Apply(boxes[which]) end
 		B.Told()
 	end)
 
-	-- Dragging a whole extra bar: from Edit Mode, from the bar's background, or from its only plugin. While the core
-	-- drags it, the bar under the cursor opens a drop gap, and dropping it there merges the two. A resize fires the
-	-- same events and is ignored: HUD.IsDragging is false for it.
+	-- Dragging a whole extra bar onto another (Held, Dropped). Resizing a piece fires the same two events, but then
+	-- HUD.IsDragging is false.
 	hand.driver = Shy.Driver(CreateFrame("Frame"), "panel: a bar carried", Held)
 	Shy:On("SHY_HUD_MOVING", function(box)
-		-- (A main bar moved or sized by you: once it is let go where it isn't as it starts, the bars are yours.)
 		if box and (box == boxes.right or box == boxes.left) then box.lifted = true end
 		local line = box and box.line
 		if not (line and line.extra and box.shyPanel and Shy.HUD.IsDragging(box)) then return end
@@ -3315,16 +3144,17 @@ function B.Start()
 	Shy:On("SHY_HUD_MOVED", function(box)
 		if box and box.lifted and not Shy.HUD.IsDragging(box) then
 			box.lifted = nil
+			-- Moving or resizing a main bar counts as changing the bars, so the layout gets a saved copy.
 			if Shy.HUD.IsChanged(box) and not ns.Sets.Own() then
 				Mine()
 				ns.Apply()
 			end
 		end
 		if hand.box == box and not Shy.HUD.IsDragging(box) then Dropped(box) end
-		-- (The frame after: the hand and the handle are let go of by then.)
+		-- Next frame, because until then the HUD still counts the piece as being dragged.
 		C_Timer.After(0, B.Due)
 	end)
-	-- (A bar that waited out a fight to pick what it shows picks as the fight ends.)
+	-- Bars that waited for combat to end.
 	local fight = CreateFrame("Frame")
 	fight:RegisterEvent("PLAYER_REGEN_ENABLED")
 	fight:SetScript("OnEvent", Shy.Clocked("panel: a fight over", B.Due))
@@ -3334,38 +3164,35 @@ function B.Start()
 
 	Shy:On("SHY_FACT", Shy.Clocked("panel: a fact changed", function(name) B.Refresh(name) end))
 	Shy:On("SHY_MONEY", function() B.Refresh("gold") end)
-	-- (Theme change: redraw the dividers of visible lines now, and of hidden lines when they are shown.)
 	local function Redress(line)
 		if not line.byId then return end
 		for _, d in ipairs(line.dividers or {}) do d.drawn:Dress() end
 		if line:IsVisible() then Tell(line) end
 	end
 	Shy:On("SHY_THEME", function()
-		Shy.EachSeen(lines, Redress)
-		-- (The Background setting may have changed: a bar that follows it may now need its words outlined.)
+		Shy.EachSeen(lines, Redress)   -- hidden lines get theirs when they show
 		B.Grounds()
 	end)
 	Shy:On("SHY_PANEL_SAY", function(id) B.Refresh(id) end)
-	-- (A piece that shows a fact itself came or went: a bar that picks picks again, once.)
+	-- Something else started or stopped showing a plugin's information, like the minimap's clock (fit.Offered).
 	Shy:On("SHY_PANEL_SEEN", function()
 		for line in pairs(lines) do
 			if line.picks then line.fitW = nil end
 		end
 		B.Refresh()
 	end)
-	-- Game events that plugins list in `events`. After one fires, its plugins are refreshed once on the next frame,
-	-- however many events came. Events are registered only for enabled plugins. UNIT_ events are registered for
-	-- the player unit only. Registration runs under pcall, so an event this client lacks is skipped.
+	-- Game events from the plugins' `events`, registered only for plugins that are on. A plugin is updated once on the next
+	-- frame, no matter how many events came in. UNIT_ events are only registered for the player.
 	local heard, due = CreateFrame("Frame"), {}
 	local Flush = Shy.Shop.Later(Shy.Clocked("panel: a plugin's event", function()
 		for id in pairs(due) do
 			due[id] = nil
 			B.Refresh(id)
 		end
-		-- (A plugin's timer may have started or stopped.)
+		-- The event may have started or stopped a timer.
 		B.Watch()
 	end))
-	local byEvent, listened = {}, nil   -- event -> { plugin id, ... }; the ids of the enabled plugins at the last registration
+	local byEvent, listened = {}, nil   -- event -> { plugin id, ... }, and the plugins it was built for
 	local function Listen()
 		local now = ""
 		for _, plugin in ipairs(Panel.List()) do
@@ -3382,6 +3209,7 @@ function B.Start()
 					if not ids then
 						ids = {}
 						byEvent[event] = ids
+						-- Registering an unknown event is an error, so a bad one is skipped.
 						if event:find("^UNIT_") then
 							pcall(heard.RegisterUnitEvent, heard, event, "player")
 						else
@@ -3402,17 +3230,16 @@ function B.Start()
 	end)
 	Listen()
 	Shy:On("SHY_PULSE", Shy.Clocked("panel: what changes by the second", B.Pulse))
-	-- (A plugin registered late: add its item to every line that is built, then re-apply so an extra bar saved for
-	-- it is created.)
+	-- A plugin was added after login. It may be saved on an extra bar that doesn't exist yet.
 	Shy:On("SHY_PANEL_PLUGIN", function()
 		for line in pairs(lines) do
 			if line.byId then Fill(line) end
 		end
 		B.Apply()
 	end)
-	-- ShyXP's bars moved, or ShyDock's console was shown or hidden. The row under the action bars may now be free
-	-- or taken, and the piece each main bar is made to dock to may have changed (the meter or the minimap).
+	-- ShyXP's bars moved, so its row may be free now, or taken.
 	Shy:On("SHY_XP_PLACE", B.Apply)
+	-- ShyDock's layout changed. What the main bars dock to may be different now.
 	local function Rehome()
 		B.Apply()
 		for _, which in ipairs(MAIN) do
@@ -3420,34 +3247,33 @@ function B.Start()
 		end
 	end
 	Shy:On("SHY_CONSOLE", Rehome)
-	-- The damage meter only affects the right bar's default dock in the split layout and the room under it.
+	-- The first bar may dock under the damage meter (Stats).
 	Shy:On("SHY_METER_HOMED", function()
 		if boxes.right and B.Place() == "split" and Shy.HUD.HostOf(boxes.right) ~= Stats() then
 			Shy.HUD.Apply(boxes.right)
 		end
 		B.Told()
 	end)
-	-- (Our cooldown manager put on the gamepad's screen or taken off: the place it wants turned, so the bars follow.
-	-- Only then: the plate tells of every cast.)
-	local wanted = B.Wanted()
+	-- These can change where "auto" puts the bars. They fire often, so only react if it did change.
+	local function Now() return B.Wanted() .. (Pairs() and "" or " one") end
+	local wanted = Now()
 	local function Turned()
-		local now = B.Wanted()
+		local now = Now()
 		if now == wanted then return end
 		wanted = now
 		Rehome()
 	end
 	for _, event in ipairs({ "SHY_COCKPIT", "SHY_HUD_LAYOUT" }) do Shy:On(event, Turned) end
-	-- (A main bar's "Reset place and size": this layout's bars go back on its set as well.)
-	-- (Reset place and size on a main bar: the layout's bars as they start too. Its place alone, or its size, not.)
+	-- "Reset place and size" on a main bar (`what` is nil) also puts the layout back on its set. Resetting only the place
+	-- or only the size doesn't.
 	Shy:On("SHY_HUD_RESET", function(box, what)
 		if what == nil and box and (box == boxes.right or box == boxes.left) and ns.Sets.Own() then
 			ns.Sets.Reset()
 			ns.Apply()
 		end
 	end)
-	-- (A layout being tried may be one with bars of its own.)
-	Shy:On("SHY_TRYING", B.Apply)
-	-- (A setup just saved: the layout you picked there is on its newest set.)
+	Shy:On("SHY_TRYING", B.Apply)   -- a layout preview
+	-- A layout you picked in setup gets its newest set.
 	Shy:On("SHY_SETUP_SAVED", function()
 		ns.Sets.Saved()
 		B.Apply()

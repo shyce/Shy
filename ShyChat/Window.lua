@@ -10,7 +10,6 @@ W.SETTLE = 1   -- seconds after login or an Edit Mode layout change before the g
 
 local db
 local frames = {}          -- chat frames ShyChat has set up
-local tabs = {}
 local lastScroll = {}
 
 local function Each(fn) for frame in pairs(frames) do fn(frame) end end
@@ -44,7 +43,7 @@ local function Font()
 end
 
 -- The default face is a font family per size, covering every alphabet. The others are one file over ChatFontNormal.
--- A font object brings its own alignment, color and shadow, so keep the region's.
+-- SetFontObject also sets alignment, color and shadow, so keep the region's.
 local wearing
 
 local function Wear(region, flags, shadow)
@@ -73,7 +72,7 @@ local function WearChat(frame)
 end
 
 -- The client's per-box history (Alt+Up) is lost on reload; this list is saved and restored.
-local TYPED_MAX = 32   -- matches an edit box's own history size
+local TYPED_MAX = 32   -- matches an edit box's history size
 local typed = {}       -- oldest first
 local refilling
 
@@ -90,13 +89,11 @@ end
 
 -- On this client the arrow keys reach the chat box but its history doesn't step on them, so stepping is done here.
 -- A line put in with SetText is tainted, so the box's Enter refuses a protected command (/target and the rest).
--- Those lines go to a secure button that Enter clicks, with the box emptied first. In ShyChat's own typing rows the
--- rest run through the game's line parser (W.Run).
+-- Those lines go to a secure button that Enter clicks, with the box emptied first.
 local RECALL = "ShyChatRecall"
 local recall, armedBox, armedText, handing, combatWatch
 local placed = {}   -- edit box -> secure line we put there, until it is sent or replaced
 local passing       -- edit box passing keys through to the bindings, for the Enter that runs the line
-local own = setmetatable({}, { __mode = "k" })   -- ShyChat's own typing rows
 
 -- A box left passing keys on fires every hotkey while you type. Key passing can't change in combat. So this runs
 -- again when combat ends and whenever the box takes focus.
@@ -106,30 +103,11 @@ local function StopPassing()
 	passing = nil
 end
 
+-- Returns the line if it's a protected command, else nil.
 local function SecureLine(text)
 	if issecretvalue(text) or type(text) ~= "string" then return nil end
 	local command = text:match("^(/[^%s]+)")
 	if command and IsSecureCmd(command) then return text end
-end
-
-local function Runs(box, text)
-	return SecureLine(text)
-end
-
--- Runs an unprotected command typed in a row of ours (/rl, /dance) through the game's line parser, as a macro would.
-local runner
-function W.Run(text)
-	if not runner then
-		runner = Mixin(CreateFrame("EditBox"), ChatFrameEditBoxBaseMixin)
-		runner:SetAutoFocus(false)
-		runner:Hide()
-		runner:SetStickyType("SAY")
-		runner.chatFrame = DEFAULT_CHAT_FRAME
-	end
-	runner:SetChatType("SAY")
-	runner:SetText(text)
-	runner:SendText()
-	runner:SetText("")
 end
 
 local function Unbind()
@@ -156,7 +134,7 @@ local function RecallButton()
 		if box then
 			RememberTyped(box, text)
 			box:SetText("")
-			if not own[box] then box:Hide() end
+			box:Hide()
 		end
 	end)
 	combatWatch = CreateFrame("Frame")
@@ -165,7 +143,7 @@ local function RecallButton()
 		StopPassing()
 		local box = armedBox
 		local text = box and not issecretvalue(box:GetText()) and box:GetText()
-		if box and box:HasFocus() and Runs(box, text) then
+		if box and box:HasFocus() and SecureLine(text) then
 			Arm(box, text)
 		else
 			Unbind()
@@ -192,13 +170,11 @@ local function OnEnterKey(editBox)
 	-- Name completion accepts its pick on Enter. Leave that to the box.
 	if AutoCompleteBox:IsShown() and AutoCompleteBox.parent == editBox then return end
 	local text = editBox:GetText()
-	if not Runs(editBox, text) then
+	if not SecureLine(text) then
 		placed[editBox] = nil
 		Unbind()
 		return
 	end
-	-- In combat a row of ours can't pass its key on. The line stays for its own Enter to explain.
-	if own[editBox] and InCombatLockdown() then return end
 	if text ~= armedText then Arm(editBox, text) end
 	-- Keep the binding until this key has clicked it. Focusing the box again mustn't grab Enter.
 	placed[editBox] = nil
@@ -233,7 +209,7 @@ local function OnArrow(editBox, key)
 	state.at = math.max(1, math.min(#typed + 1, state.at + (key == "UP" and -1 or 1)))
 	local text = typed[state.at] or state.draft
 	if state.at > #typed then browsing[editBox] = nil end
-	if Runs(editBox, text) then
+	if SecureLine(text) then
 		Arm(editBox, text)
 	else
 		placed[editBox] = nil
@@ -250,13 +226,13 @@ local function HookCommands(editBox)
 		if key == "ENTER" or key == "NUMPADENTER" then OnEnterKey(self) end
 	end)
 	editBox:HookScript("OnTextChanged", function(self, userInput)
-		-- A chat box runs what's typed in it itself. Only a line we put there goes to the button.
-		if not userInput or (self ~= armedBox and not own[self]) then return end
+		-- A chat box runs what you type in it. Only a line we put there goes to the button.
+		if not userInput or self ~= armedBox then return end
 		local text = self:GetText()
-		if issecretvalue(text) or (self == armedBox and text == armedText) then return end
-		if Runs(self, text) then
+		if issecretvalue(text) or text == armedText then return end
+		if SecureLine(text) then
 			Arm(self, text)
-		elseif self == armedBox then
+		else
 			placed[self] = nil
 			Unbind()
 		end
@@ -269,7 +245,8 @@ local function HookCommands(editBox)
 	editBox:HookScript("OnEditFocusGained", function(self)
 		if self == passing then StopPassing() end
 		local text = self:GetText()
-		if (own[self] or (placed[self] and text == placed[self])) and Runs(self, text) then Arm(self, text) end
+		-- SecureLine first: it's nil for a secret text, which can't be compared.
+		if placed[self] and SecureLine(text) and text == placed[self] then Arm(self, text) end
 	end)
 	editBox:HookScript("OnHide", function(self)
 		browsing[self] = nil
@@ -277,12 +254,6 @@ local function HookCommands(editBox)
 		placed[self] = nil
 		if self == armedBox then Unbind() end
 	end)
-end
-
-function W.Commands(editBox)
-	if own[editBox] then return end
-	own[editBox] = true
-	HookCommands(editBox)
 end
 
 local function SetupEditBox(editBox)
@@ -334,12 +305,12 @@ function W.CopyFrame(frame)
 			local original, _, _, _, text = F.About(line)
 			if not issecretvalue(original) then message = text or original end
 		end
-		lines[#lines + 1] = (message == nil or issecretvalue(message)) and "(protected message)" or UI.PlainText(message)
+		lines[#lines + 1] = (issecretvalue(message) or message == nil) and "(protected message)" or UI.PlainText(message)
 	end
 	-- A whisper tab's name can be secret.
 	local tab = _G[frame:GetName() .. "Tab"]
 	local name = tab and tab:GetText()
-	if name == nil or issecretvalue(name) then name = "" end
+	if issecretvalue(name) or name == nil then name = "" end
 	ShowCopy(name, table.concat(lines, "\n"))
 end
 
@@ -349,7 +320,7 @@ end
 local Look = ns.Look
 local BESIDE = { size = 22, gap = 2, icon = 14 }
 local IN_STRIP = { size = UI.HEAD_TOOL.size, gap = UI.HEAD_TOOL.gap, icon = UI.HEAD_TOOL.glyph }
--- Asked every frame the toolbar is laid out, so cached until the theme changes.
+-- Read every time the toolbar is laid out, so cached until the theme changes.
 local stripGap
 local function StripGap()
 	if stripGap == nil then stripGap = UI.HeadToolGap() end
@@ -366,7 +337,7 @@ local TOOL_OFFSET = { RIGHT = 4, LEFT = -6 }     -- beside the window, from Bliz
 local STRIP_END = 3                              -- last button ends this far inside Blizzard's background
 local ARROW = 18                                 -- Blizzard's overflow arrow: 16 wide plus 2 clear
 -- Frame levels in MEDIUM strata. OVER_TABS clears the row, its click covers and the chat's grip on the header top.
--- OVER_COVER is the margin over a header's click cover where that sits higher, as on a lone window's own tab.
+-- OVER_COVER is the margin over a header's click cover where that sits higher, as on a lone window's tab.
 local OVER_TABS, OVER_COVER = 45, 16
 
 local tools = setmetatable({}, { __mode = "k" })
@@ -508,6 +479,8 @@ local function Closes(frame)
 	end
 	for _, other in ipairs(company) do
 		if other == DEFAULT_CHAT_FRAME or other == GeneralDockManager.primary then return false end
+		-- Closing docks every window but a whisper's, and in gamepad mode only the game docks (Row.lua).
+		if not other.isTemporary and Shy.UI.PadOn() then return false end
 	end
 	return true
 end
@@ -576,13 +549,14 @@ local function TabOf(frame)
 end
 
 -- How far right a window's tab name reaches, or nil if hidden or secret. DockRight is the furthest of the docked
--- windows, which share one strip. It's asked once a tick and handed to each.
+-- windows, which share one strip. It's read once a tick for all of them.
 local function TabRight(frame)
 	local tab = TabOf(frame)
 	-- Out of the dock its tab is the whole header, so its name ends where the text does.
 	if db.windowSkin and not frame.isDocked then return tab:IsShown() and Look.NameRight(frame) or nil end
-	local right = tab:IsShown() and tab:GetRight()
-	if right and not issecretvalue(right) then return right end
+	if not tab:IsShown() then return nil end
+	local right = tab:GetRight()
+	if not issecretvalue(right) then return right end
 end
 local function DockRight()
 	local row = Look.RowRight and Look.RowRight()
@@ -611,7 +585,7 @@ local function NearWindow(frame)
 	local side = tools[frame].side
 	local reach = BESIDE.size + 6
 	if side == "RIGHT" then right = right + reach elseif side == "LEFT" then left = left + reach end
-	-- The combat log by its panel. Its own top sits under its filter row, well below its header.
+	-- The combat log is measured by its panel, because its top is under its filter row, well below its header.
 	local on = frame == COMBATLOG and frame.Background or frame
 	return on:IsMouseOver(side == "STRIP" and 32 or 28, -8, -left, right)
 end
@@ -640,7 +614,7 @@ local function ApplyFrame(frame)
 	SetupEditBox(frame.editBox)
 end
 
--- Another addon's message frame (the away board's chat) gets the chat's face and spacing at its own size.
+-- Gives another addon's message frame, like the away screen's chat, the chat's font and spacing. Its text size stays.
 local dressed = setmetatable({}, { __mode = "k" })
 
 function W.Dress(frame)
@@ -654,8 +628,8 @@ local function DressAll()
 	for frame in pairs(dressed) do W.Dress(frame) end
 end
 
--- Blizzard's button column and the social button are hidden, not faded: Blizzard animates the
--- column's alpha itself and a transparent column still takes clicks. W.Tick does the hiding.
+-- Blizzard's button column and the social button are hidden, not faded. Blizzard animates the column's alpha, and a
+-- transparent column still takes clicks. W.Tick hides them.
 local unwanted = setmetatable({}, { __mode = "k" })   -- the setting wants it hidden
 local put = setmetatable({}, { __mode = "k" })        -- we hid it, so we show it again
 
@@ -683,7 +657,7 @@ local function FreeEdges(frame)
 	if db.sidebar ~= "hide" then return end
 	local _, _, top, bottom = frame:GetClampRectInsets()
 	-- Look.lua's reach, nil with default windows. The restyled edit box opens inside the panel, so the panel's foot is
-	-- the edge. Blizzard's hangs under the window and keeps its room.
+	-- the edge. Blizzard's is under the window and keeps its room.
 	local reach = Shy.wings.chat
 	local l, r, b
 	if reach then
@@ -702,9 +676,9 @@ local function FreeEdges(frame)
 	end
 end
 
--- The game's chat alerts (a friend online, a voice prompt) sit in ChatAlertFrame. The game hangs it once at load over
--- the first window's button column. With the column hidden that spot can be off screen. So while hidden they sit
--- along the panel's top instead (Blizzard's background with default windows). The game's anchors are restored after.
+-- The game's chat alerts (a friend online, a voice prompt) are in ChatAlertFrame. The game anchors it once, at load,
+-- above the first window's button column. With the column hidden that spot can be off screen, so the alerts go along the
+-- panel's top (Blizzard's background with default windows). The game's anchors are restored when the column is back.
 local ALERTS = { over = 6, bare = 24 }   -- over the panel's top; over Blizzard's background, clear of its tabs
 local alertsHome                         -- the game's anchors for the frame
 local alertsOn                           -- the region they sit over now
@@ -733,8 +707,8 @@ local function StandAlerts()
 	end
 end
 
--- The game's notes by the chat (a friend online, a shard refresh) share the chat's strata. One over a window shows
--- through it. With the chat's look on they go up to HIGH. The look off restores the game's strata.
+-- The game's notes by the chat (a friend online, a shard refresh) share the chat's strata, so a window can draw over
+-- them. With the chat's look on they're raised to HIGH. With it off they get the game's strata back.
 local NOTES = {
 	names = { "BNToastFrame", "TimeAlertFrame", "ShardTransferImminentFrame", "ShardTransferImminentMinimizeButton",
 		"VoiceChatPromptActivateChannel", "VoiceChatChannelActivatedNotification" },
@@ -749,7 +723,7 @@ local function LiftAlerts()
 		local note = _G[name]
 		if note and note.SetFrameStrata then
 			if note:IsProtected() and InCombatLockdown() then
-				NOTES.up = nil   -- asked again once combat ends
+				NOTES.up = nil   -- so the next tick tries again
 			elseif up then
 				NOTES.were[note] = NOTES.were[note] or note:GetFrameStrata()
 				note:SetFrameStrata("HIGH")
@@ -771,7 +745,7 @@ Shy:On("SHY_WINGS", function()
 	end
 	W.Wake()
 end)
--- The game lays its chat windows out after login, past the hooks. Once that settles, each is placed from there.
+-- The game lays out its chat windows after login without calling the hooked functions, so place them again after that.
 do
 	local settle = CreateFrame("Frame")
 	settle:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -793,7 +767,6 @@ local function Setup(frame)
 	if frames[frame] then return end
 	frames[frame] = true
 	local tab = _G[frame:GetName() .. "Tab"]
-	if tab then tabs[tab] = frame end
 	if frame.UpdateClampOffsets then
 		hooksecurefunc(frame, "UpdateClampOffsets", FreeEdges)
 		FreeEdges(frame)
@@ -865,10 +838,10 @@ local function ButtonFrames()
 	return columns
 end
 
--- The game closes a whisper window by a middle click on its tab, and only the game may. A window closed from addon
--- code would taint the game's whisper window data, and every whisper after. So a secure button over the X makes that
--- click for each person there, a macro's worth per click. The chat's own windows go back to its row (Shells.lua).
--- It's laid out of combat only, and hidden before combat locks it.
+-- The game closes a whisper window on a middle click on its tab. Closing one from addon code would taint the game's
+-- whisper data, and so every whisper after. So a secure button over the X makes that click for each whisper window
+-- there, up to SHUT.MOST per click. The other windows dock back into the chat (Shells.lua).
+-- It's only placed out of combat, and hidden before combat locks it.
 local function Person(frame)
 	local kind = frame.isTemporary and frame.chatType
 	if not kind or issecretvalue(kind) then return false end
@@ -892,7 +865,7 @@ local function ShutButton(frame)
 	b:SetScript("OnLeave", function(self) ShutPass(self, "OnLeave") end)
 	b:HookScript("OnMouseDown", function(self, ...) ShutPass(self, "OnMouseDown", ...) end)
 	b:HookScript("OnMouseUp", function(self, ...) ShutPass(self, "OnMouseUp", ...) end)
-	-- After the game's click, down or up. With the people gone, the rest go home.
+	-- Runs after the game's click, down or up. Once the whisper windows are closed, the rest dock back into the chat.
 	b:SetScript("PostClick", function(self)
 		for _, other in ipairs(self.list) do
 			if Person(other) and other.inUse and not other.isDocked then return end
@@ -918,8 +891,8 @@ function ShutAway()
 	end
 end
 
--- A plain button of ours over the gear takes its click, whatever of the chat's sits under it on the header (a tab's
--- cover, the header's own). It follows the gear.
+-- A plain button over the gear that takes its clicks, because the click cover of a tab or the header can be above the
+-- gear. It follows the gear.
 function Gear(frame, bar, visible)
 	local b = SHUT.gear[frame]
 	local up = bar.up and visible
@@ -955,8 +928,8 @@ function Gear(frame, bar, visible)
 	end
 end
 
--- The secure button over a window's X, laid where the X is for the windows there now. It hangs from UIParent, since
--- what it would hang from couldn't move in combat.
+-- Places the secure button over a window's X, for the windows in its shell now. It's anchored to UIParent, because a
+-- frame it was anchored to couldn't move in combat.
 function Shut(frame, bar, visible)
 	local b = SHUT.over[frame]
 	local x = bar.buttons[#bar.buttons]
@@ -976,8 +949,8 @@ function Shut(frame, bar, visible)
 	end
 	b = b or ShutButton(frame)
 	b.x = x
-	-- In the game the glyph on the chat frame takes the mouse over the cover whatever their levels. So it takes none
-	-- while the cover is up, and the cover passes it the hover.
+	-- The game gives the X the mouse before the button over it, whatever their levels. So the X's mouse is off while
+	-- the button is up, and the button passes the hover on.
 	x:EnableMouse(false)
 	local same = #b.list == #company
 	for i, other in ipairs(company) do
@@ -1014,17 +987,18 @@ function Shut(frame, bar, visible)
 	end
 end
 
+-- For tests: by chat window, the toolbars, the buttons over the X and those over the gear.
 function W.State() return tools, SHUT.over, SHUT.gear end
 
--- One tick over every window. It leaves what W.Watch needs: whether anything still moves (a fading toolbar, a menu
--- holding its row) and when the next thing is due.
+-- One tick over every window. It saves what W.Watch needs in `rest`: whether anything still moves (a fading toolbar, an
+-- open menu) and when the next tick is due.
 function W.Tick()
 	local now = GetTime()
 	local over = false
 	local moving = false
 	local due = now + W.BEAT
 	local back = db.autoBottom
-	local dockRight   -- how far docked tabs reach, asked once per tick by the first docked window
+	local dockRight   -- how far docked tabs reach, read at the first docked window
 	local rowEnd = false   -- a toolbar came up or went away over the docked row's end
 	for frame in pairs(frames) do
 		local visible = frame:IsVisible()
@@ -1040,7 +1014,7 @@ function W.Tick()
 			-- Crowded means tab names reach it. It then sits on a patch of the strip and the row stops short of it.
 			if dockRight == nil and frame.isDocked and bar.side == "STRIP" then dockRight = DockRight() end
 			local crowded = Crowded(frame, bar, dockRight)
-			-- A menu opened from the toolbar keeps it up. The menu closes with the button it hangs from.
+			-- A menu opened from the toolbar keeps the toolbar up. If its button hid, the menu would close.
 			local menuOwner = UI.MenuOwner()
 			local wanted
 			if menuOwner and menuOwner:GetParent() == bar then
@@ -1288,15 +1262,25 @@ local function Wait(frame, lines)
 	end
 end
 
+-- What Row.lua, Shells.lua and Piece.lua save in ShyChatHistory: how the tabs and windows are arranged.
+local ARRANGED = { "tabRow", "shells", "held", "second", "lastSecond", "tells", "tellsHome", "stands" }
+-- Empties ShyChatHistory except for ARRANGED and the keys given.
+local function WipeLines(...)
+	local kept = {}
+	for _, key in ipairs(ARRANGED) do kept[key] = ShyChatHistory[key] end
+	for i = 1, select("#", ...) do
+		local key = select(i, ...)
+		kept[key] = ShyChatHistory[key]
+	end
+	wipe(ShyChatHistory)
+	for key, value in pairs(kept) do ShyChatHistory[key] = value end
+end
+
 function W.SaveHistory()
 	-- Lines never put back (window not seen this session) go back first, then save with the rest.
 	for frame in pairs(waiting) do PutBack(frame) end
-	-- Whispers, whisper windows, tab order and shells are kept whatever this setting says.
-	local whispers, windows, row = ShyChatHistory.whispers, ShyChatHistory.whisperWindows, ShyChatHistory.tabRow
-	local shells = ShyChatHistory.shells
-	wipe(ShyChatHistory)
-	ShyChatHistory.whispers, ShyChatHistory.whisperWindows, ShyChatHistory.tabRow = whispers, windows, row
-	ShyChatHistory.shells = shells
+	-- Whispers and whisper windows are kept whatever this setting says.
+	WipeLines("whispers", "whisperWindows")
 	if not db.history then return end
 	-- No chat window is named "typed", so the key can't clash.
 	if #typed > 0 then ShyChatHistory.typed = typed end
@@ -1331,9 +1315,12 @@ function W.SaveHistory()
 end
 
 function W.ForgetHistory()
-	local row, shells = ShyChatHistory.tabRow, ShyChatHistory.shells   -- tab layout isn't history
-	wipe(ShyChatHistory)
-	ShyChatHistory.tabRow, ShyChatHistory.shells = row, shells
+	WipeLines()
+	-- The places of whisper windows are saved under people's names, in both of these.
+	ShyChatHistory.tells = nil
+	for id in pairs(type(ShyChatHistory.stands) == "table" and ShyChatHistory.stands or {}) do
+		if type(id) == "string" then ShyChatHistory.stands[id] = nil end
+	end
 	wipe(waiting)
 	wipe(typed)
 	if ns.Whispers then ns.Whispers.Forget() end
@@ -1391,10 +1378,10 @@ local function PruneSpam()
 	end
 end
 
--- A tab's right-click menu and the gear's are ours (UI.Menu), with the same rows and gamepad navigation. Renaming,
--- opening and closing windows change the dock, which only the game may touch. Those rows press the game's own
--- (W.TheirRows). Nothing of ours goes into the game's tab menu. It would taint its gamepad bookkeeping, and the game
--- then blocks its gamepad bars (SetPreferredGamepadInteractTarget).
+-- A tab's right-click menu and the gear's menu are built with UI.Menu, with the same rows and gamepad navigation.
+-- Renaming, opening and closing windows change the dock, which only the game may touch, so those rows press the game's
+-- rows (W.TheirRows). Never add a row to the game's tab menu: it taints the game's gamepad data, and the game then
+-- blocks its gamepad bars (SetPreferredGamepadInteractTarget).
 
 local function SetTextSize(frame, height)
 	local file, _, flags = frame:GetFont()
@@ -1418,14 +1405,14 @@ local SELECT_TAB = "/click %sTab LeftButton"
 -- A window's name for a menu: a whisper tab's can be secret.
 local function WindowName(tab)
 	local name = tab and tab:GetText()
-	if name == nil or issecretvalue(name) or name == "" then return "Chat window" end
+	if issecretvalue(name) or name == nil or name == "" then return "Chat window" end
 	return name
 end
 
--- Every tab of the row this window sits in (the dock's, or a group of windows out of it), so any tab is reachable
--- once the row is full. Each is a secure row that clicks its tab, the game's own switch, and then brings it into
--- view. The open one, ones with news and ones out of sight are marked (UI.TabsMenu). A row of whisper windows only
--- is your conversations: each person in their class color. Returns true when there were any.
+-- Lists every tab of this window's row (the dock's or a shell's), so you can reach any tab when the row is full. Each is
+-- a secure row that clicks the game's tab and then scrolls it into view. UI.TabsMenu marks the open one, those with new
+-- lines and those out of sight. With only whisper windows the title is "Conversations", with each person in their class
+-- color. Returns false with fewer than two tabs.
 local function TabRows(root, frame)
 	local Row, Wh, dock = ns.Row, ns.Whispers, GeneralDockManager
 	local row = Row and Row.Rowed and Row.Rowed(frame)
@@ -1444,7 +1431,7 @@ local function TabRows(root, frame)
 		local color, waiting, standing
 		if other.isTemporary then
 			if Wh and Wh.Marks and Row.Id then color, waiting = Wh.Marks(Row.Id(other)) end
-			-- (Someone your group run reached: where they stand, under their name.)
+			-- Someone ShyGroup invited gets their status under their name.
 			local who = other.chatTarget
 			if group and group.Standing and other.chatType == "WHISPER" and not issecretvalue(who) then standing = group:Standing(who) end
 		else
@@ -1452,9 +1439,10 @@ local function TabRows(root, frame)
 		end
 		local news = waiting and waiting > 0 and waiting or nil
 		if not news and tab and (Look.Unread(other) or ChatFrameUtil.IsTabAlerting(tab)) then news = true end
-		local seen = row and row.InView and row.InView(other)
+		local seen   -- false when scrolled out of the row's view, else nil
+		if row and row.InView and row.InView(other) == false then seen = false end
 		tabs[#tabs + 1] = { text = WindowName(tab), open = other == open, news = news, color = color, sub = standing,
-			seen = seen == false and false or nil,
+			seen = seen,
 			secure = { type = "macro", macrotext = SELECT_TAB:format(other:GetName()) },
 			after = function()
 				if row then
@@ -1477,14 +1465,15 @@ local function ToolRows(root, frame)
 	clear:SetConfirm("Clear it?")
 end
 
--- Rename, new window, background and message settings live only on the game's own tab menu. Each acts on the window
--- a right click on that tab picks, and run from our code each would taint the window. So a row of ours makes that
--- right click and at once presses the game's row in its menu, all in one click. The game's menu closes unseen. A row
--- the game won't let us press leaves its menu up, so the way there isn't lost.
--- Closing is the game's middle click on the tab. Built-in windows can't close, and whisper windows have no name or
--- settings page. Not in combat, since secure attributes can't change then.
+-- Rename, new window, background and message settings are only in the game's tab menu, and calling them from our code
+-- would taint the window. So our row right-clicks the tab and presses the game's row in the menu that opens, all in one
+-- click, and that menu closes before you see it. If the game doesn't allow the press, its menu stays open for you.
+-- Close window is a middle click on the tab. Built-in windows can't close, and whisper windows have no name or settings
+-- page. Not in combat, because secure attributes can't change then.
+-- DEPTH: how deep in the menu's frames to look for the row.
 local THEIRS = { made = {}, DEPTH = 4, PRESS = "/click %sTab RightButton\n/click ShyChatGameRow%s" }
 
+-- Finds the menu row that shows `text`, or nil.
 function THEIRS.Row(frame, text, depth)
 	if frame:IsForbidden() then return nil end
 	if frame.GetElementDescription and frame:IsObjectType("Button")
@@ -1499,7 +1488,7 @@ function THEIRS.Row(frame, text, depth)
 	return nil
 end
 
--- The secure button that presses it. It finds the row only on click, once the game's menu is up.
+-- The secure button that presses the game's row. It looks for the row when clicked, once the game's menu is open.
 function THEIRS.Button(key, text)
 	local b = THEIRS.made[key]
 	if b then return b end
@@ -1510,8 +1499,8 @@ function THEIRS.Button(key, text)
 	b:SetAttribute("useOnKeyDown", false)
 	b:SetScript("PreClick", function(self, _, down)
 		if InCombatLockdown() then return end
-		-- A macro's /click says down or up by the game's cast-on-key-down setting, which gamepad mode turns on. It acts
-		-- on whichever it gets.
+		-- Whether a macro's /click is a down or an up click depends on the game's cast-on-key-down setting, which
+		-- gamepad mode turns on. This makes the button act on either.
 		self:SetAttribute("useOnKeyDown", down and true or false)
 		local menu = Menu.GetManager():GetOpenMenu()
 		local row = menu and THEIRS.Row(menu, text, THEIRS.DEPTH) or nil
@@ -1549,10 +1538,15 @@ function W.TheirRows(root, frame)
 		THEIRS.Add(root, "Messages and colors", "Shows", CHAT_CONFIGURATION, frame)
 		THEIRS.Add(root, "Rename", "Name", RENAME_CHAT_WINDOW, frame)
 	end
-	-- The game starts new windows from the first window's menu. With every window in use that row is greyed and its
-	-- menu stays up to say so.
+	-- The game starts new windows from the first window's menu. With every window in use that row is grey, so the game's
+	-- menu stays open and shows it.
 	THEIRS.Add(root, "New window", "New", NEW_CHAT_WINDOW, DEFAULT_CHAT_FRAME)
 	THEIRS.Add(root, "Background", "Ground", BACKGROUND, frame)
+	-- The game can make a window ignore clicks, so its links don't work. The game's menu undoes that, but it leaves the
+	-- row out in gamepad mode.
+	if frame.isUninteractable and not UI.PadOn() then
+		THEIRS.Add(root, "Make links clickable", "Interact", MAKE_INTERACTABLE, frame)
+	end
 	if not own then
 		local close = root:CreateButton("Close window")
 		if InCombatLockdown() then
@@ -1564,14 +1558,14 @@ function W.TheirRows(root, frame)
 	end
 end
 
--- The screen lock row. On a held window it unlocks the screen. On a window that came since, it locks again so this one
--- is held too. Unlocked, the minimap lock is the way.
+-- The screen lock row, only while the screen is locked. On a held window it unlocks the screen. On a window that isn't
+-- held yet, it locks the screen again, which holds this one too.
 function W.LockRow(root, frame)
 	local Sh = ns.Shells
 	if not (Sh and Look.Locked()) then return end
 	root:CreateDivider()
 	if Sh.Held(frame) then
-		root:CreateButton("Unlock the screen", function() Shy.HUD.SetLocked(false) end)
+		root:CreateButton("Unlock the screen", function() Shy.Settings.Change("Core", "locked", false) end)
 	else
 		root:CreateButton("Lock this window too", function() Sh.Hold() end)
 	end
@@ -1580,9 +1574,14 @@ end
 local function MenuRows(root, frame)
 	ToolRows(root, frame)
 	root:CreateDivider()
+	if ns.Talk then
+		ns.Talk.Rows(root, frame.editBox)
+		ns.Talk.EmoteRows(root)
+		root:CreateDivider()
+	end
 	root:CreateButton("Settings", function() ns.T:OpenOptions() end):SetTool("options")
-	-- On a gamepad no game window opens from our code. The channel list's own button is pressed for you, and friends
-	-- use the game's own key.
+	-- In gamepad mode our code can't open the game's windows. The Channels row presses the game's button. There's no
+	-- Friends row, because the game has a key for that.
 	if not UI.PadOn() then
 		root:CreateButton("Channels", function() ToggleChannelFrame() end)
 		root:CreateButton("Friends", function() ToggleFriendsFrame() end):SetDetail(FriendsOnline())
@@ -1615,8 +1614,8 @@ local function PersonRows(root, frame)
 	return Wh ~= nil and Wh.PersonRows ~= nil and Wh.PersonRows(root, frame) == true
 end
 
--- The right-click menu on any chat tab: placement, this window's tools, then the game's own (W.TheirRows). It hangs
--- from `at` (the row's tab), else the game's `tab`. `padBack` is the chat window it came from on a gamepad (Pad.lua).
+-- The right-click menu on any chat tab: placement, this window's tools, then the game's rows (W.TheirRows). It opens at
+-- `at` (the row's tab), else at the game's `tab`. `padBack` is the chat window it came from on a gamepad (Pad.lua).
 function W.TabMenu(tab, frame, at, opts)
 	at = at or tab
 	UI.ContextMenu(at, function(root)
@@ -1632,7 +1631,7 @@ function W.ChatMenu(owner, frame)
 		UI.CloseMenu()
 		return
 	end
-	-- The row's tabs first: the gear is where the ones that don't fit are found.
+	-- The row's tabs come first, because this is how you find the ones that don't fit in the row.
 	UI.DropMenu(owner, function(root)
 		root:CreateTitle(WindowName(_G[frame:GetName() .. "Tab"]))
 		TabRows(root, frame)
@@ -1658,9 +1657,9 @@ function W.Init(settings)
 		ChatFrameUtil.AddMessageEventFilter(event, SpamFilter)
 	end
 
-	-- The look reads things the game changes with no event: tabs relaid, a rename, buttons switching sides, the social
-	-- button showing. The row reports its own moves (Row.lua). The dock is asked every frame while its scroll settles,
-	-- so only a pass that laid its tabs counts.
+	-- The game changes some things with no event: tabs laid out again, a rename, buttons switching sides, the social
+	-- button showing. Row.lua reports when its row moves. FCFDock_UpdateTabs runs every frame while the dock's scroll
+	-- settles, so only a call that laid out the tabs counts.
 	local laid = ns.Look.DockPass()
 	hooksecurefunc("FCFDock_UpdateTabs", function(_, force)
 		local now = ns.Look.DockPass()

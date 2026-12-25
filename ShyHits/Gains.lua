@@ -1,6 +1,6 @@
 -- What you gain, drawn like hit numbers: experience, reputation, looted coin, skill ups and honor.
 -- Gains from a kill rise from the mob a moment after the killing blow. The rest show by your character.
--- Experience comes from PLAYER_XP_UPDATE. It's drawn only while the game's own XP text is off (Feed.OwnsXP),
+-- Experience comes from PLAYER_XP_UPDATE. It's drawn only while the game's XP text is off (Feed.OwnsXP),
 -- so it never shows twice. It also tells us a mob died.
 -- Coin is the rise in GetMoney when CHAT_MSG_MONEY says you looted. The rest is matched from the game's chat lines,
 -- with patterns built from its global strings. Secret values are skipped.
@@ -13,7 +13,7 @@ local Secret = issecretvalue
 local G = {}
 ns.Gains = G
 
--- Each kind has its own color, never the accent. Reputation uses the palette's good and bad.
+-- One color per kind, never the accent. Reputation uses the palette's good and bad.
 G.COLOR = {
 	xp    = { 0.80, 0.62, 1.00 },
 	coin  = { 1.00, 0.86, 0.36 },
@@ -129,7 +129,7 @@ local function Read(text, pattern)
 	return amount, name
 end
 
--- A faction that's only a header with no standing of its own, like a whole side. Its cities gain with it.
+-- A faction that's only a header without a standing, like a whole side. Its cities gain with it.
 local function Unseen(name)
 	for i = 1, C_Reputation.GetNumFactions() do
 		local faction = C_Reputation.GetFactionDataByIndex(i)

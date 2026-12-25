@@ -1,5 +1,6 @@
--- Shy.UI's panels: UI.Panel and its accent, wash, glass and look, and the look's card (UI.LookCard).
--- (A part of Shy.UI: what it shares with the others comes and goes through ns.ui. UI.lua says what each holds.)
+-- UI.Panel, the background and frame of our windows and screen pieces: its accent, wash, background strength and look.
+-- Also UI.LookCard, the card that shows a look. The files in UI\ share functions through ns.ui (listed in UI.lua).
+-- In here a "housing" is a panel's background, frame and header. Its look data is f.shyLook, usually called h.
 
 local _, ns = ...
 local P = ns.ui
@@ -7,12 +8,8 @@ local UI, Theme, C, max, min = Shy.UI, Shy.Theme, Shy.UI.colors, math.max, math.
 local BRACKETS, Cap, Color, Flare, Kin, Ramp, flares = P.BRACKETS, P.Cap, P.Color, P.Flare, P.Kin, P.Ramp, P.flares
 local looked = P.looked
 
--- A UI.Panel's housing, dressed in `look`, or in the theme's when nil (and again whenever that changes);
--- false: in none, as a piece standing inside another housing (a card docked in a deck).
--- A housing's own accent in place of the theme's, for what it means (a chat bubble's yell, in yell red): every part
--- of its look that wears your color wears this one instead, in every look (a galaxy's halo and glow, a grove's gems
--- and leaves, the terminal's phosphor, a leather's neon and stitching), and it is dressed again at once. A table
--- of r, g, b (kept: asking again for the same one changes nothing), or nil for the theme's again.
+-- Uses `color` ({ r, g, b }) instead of your accent color for everything on this panel, for example red for a yelled
+-- chat bubble. nil goes back to your accent color. The table is kept, so passing the same one again does nothing.
 function UI.SetAccent(f, color)
 	if f.shyAccentOf == color then return end
 	f.shyAccentOf = color
@@ -24,12 +21,11 @@ function UI.SetAccent(f, color)
 	f.shyAccent = accent
 	local h = f.shyLook
 	if h then h.accent = accent end
-	-- What took the accent as it was made (the brackets, a look's own line and trim) wears the new one, and what
-	-- asks for it through a function of its own asks again (Theme.Rewear).
+	-- Regions tinted with the old accent switch to the new one.
 	if f.shyHousing then
 		for _, region in ipairs(f.shyHousing) do Theme.Rewear(region, was, accent or Theme.Accent) end
 	end
-	-- The line under the header: one color, or the theme's ramp (Ramp); a look's flare over it.
+	-- The line under the header, and the flare some looks draw over it.
 	local line = f.shyLine
 	if line then
 		line.shyAccent = accent
@@ -44,32 +40,7 @@ function UI.SetAccent(f, color)
 	if h then UI.SetLook(f, f.shyLookFixed) end
 end
 
--- A wash of a meaning color over the whole of a piece, its content too: a state anyone tells at a glance (the quest
--- card while you've taken a step out of your guide's order). A frame of its own over the piece's, taking no clicks.
--- nil takes it away. Asking again for the color it has changes nothing.
-local WASH = { alpha = 0.15, over = 30 }   -- how strong; how many frame levels over the piece it lies
-function UI.SetWash(f, color, alpha)
-	local wash = f.shyWash
-	if not color then
-		if wash then wash:Hide() end
-		return
-	end
-	if not wash then
-		wash = CreateFrame("Frame", nil, f)
-		wash:SetAllPoints()
-		wash:EnableMouse(false)
-		wash.fill = wash:CreateTexture(nil, "OVERLAY")
-		wash.fill:SetAllPoints()
-		f.shyWash = wash
-	end
-	wash:SetFrameLevel(f:GetFrameLevel() + WASH.over)
-	if wash.color ~= color or wash.alpha ~= alpha then
-		wash.color, wash.alpha = color, alpha
-		Theme.Paint(wash.fill, color, alpha or WASH.alpha)
-	end
-	wash:Show()
-end
-
+-- look: a look's key. nil: your theme's look, updated when it changes. false: no look, for a piece inside another one.
 function UI.SetLook(f, look)
 	local h = f.shyLook
 	if not h then return end
@@ -78,13 +49,11 @@ function UI.SetLook(f, look)
 	Kin.PanelDress(f)
 end
 
--- A piece's own background strength, in place of the family's Background setting. For a UI.Panel made with `hud`.
---   UI.SetGlass(f, percent)   0 to 100; nil: the Background setting's again
---   UI.Glass(f)               its own percent, nil while it follows the setting
---   UI.GlassThin(f)           true while its ground is too thin to carry small words: its owner outlines them
--- From 1 to 100 its ground is painted at that strength and its frame stays whole. At 0 it is clear: no ground, no
--- frame, nothing of its look. Only what it holds is drawn. One repaint per change, nothing per frame.
-UI.GLASS_THIN = 40   -- percent: under it small words are outlined
+-- The background strength of one piece, instead of the Background setting. For a UI.Panel made with `hud`.
+--   UI.SetGlass(f, percent)   0 to 100, or nil to follow the setting. 0 also hides the frame, so only the content shows
+--   UI.Glass(f)               the percent set, nil while it follows the setting
+--   UI.GlassThin(f)           true when the background is too faint for small text, so the caller should outline it
+UI.GLASS_THIN = 40   -- percent
 function UI.SetGlass(f, percent)
 	if percent ~= nil then percent = max(0, min(100, percent)) end
 	if f.shyGlassAt == percent then return end
@@ -93,12 +62,11 @@ function UI.SetGlass(f, percent)
 	local h = f.shyLook
 	if not h then return end
 	if percent == 0 then
-		-- Clear: the look is taken off (every region of it put away) and the forged edge with it.
 		f.shyGlassLook = f.shyLookFixed
 		UI.SetLook(f, false)
 		f.shyEdge:Hide()
 	elseif was == 0 then
-		-- (Dressed again in the look it had: the dress shows the edge where that look wears it.)
+		-- SetLook shows f.shyEdge again if the look uses it.
 		local look = f.shyGlassLook
 		f.shyGlassLook = nil
 		UI.SetLook(f, look)
@@ -112,12 +80,12 @@ end
 function UI.GlassThin(f)
 	local a = f.shyGlass
 	if a == nil then a = Theme.Strength() end
-	-- (One read at a glance keeps a ground no clearer than UI.GROUND.read.)
+	-- A panel made with `read` never gets fainter than UI.GROUND.read.
 	if a > 0 and f.shyLook and f.shyLook.read then return false end
 	return a * 100 < UI.GLASS_THIN
 end
--- A panel dressed in its look (the one it is fixed to, else the theme's). One function for every panel, and one list
--- of what it is dressed with a panel, filled in place: a theme change dresses many.
+
+-- Applies the panel's look. A theme change runs it for many panels, so the table it passes on is kept and reused.
 function Kin.PanelDress(f)
 	local h = f.shyLook
 	local wear = f.shyLookFixed
@@ -125,17 +93,16 @@ function Kin.PanelDress(f)
 	local p = f.shyDressWith or {}
 	f.shyDressWith = p
 	p.fill, p.fitTo, p.fitInset, p.forged, p.metal = f.shyBg, h.fitTo, h.fitInset, h.forged, f.shyMetal or Theme.skin.metal
-	-- (A header put away, UI.PanelHead, stays so: its gloss isn't shown again.)
+	-- shyHeadless: UI.PanelHead hid the header, so its gloss stays hidden too.
 	p.gloss, p.line, p.strip = not f.shyHeadless and f.shyGloss or nil, f.shyLine, f.shyStrip
 	UI.LookDress(h, wear, p)
-	UI.PlaceBody(f)   -- its content clear of this look's work round the edge (UI.Body)
-	-- (The head's ground goes where the fill goes: a look laying its own ground puts both away.)
+	UI.PlaceBody(f)   -- keeps the content clear of the look's border (UI.Body)
+	-- A look that draws a background hides the fill, so the header's fill is hidden with it.
 	if f.shyHeadBack then f.shyHeadBack:SetAlpha(f.shyBg:GetAlpha()) end
 	UI.SetFill(f, f.shyFill)
 	if f.shyStrip then
-		-- The strip by look (UI.LookStrip), at the look's alpha for a solid strip (a window's as it is).
+		-- The color of the header strip. Also kept on the panel because UI.Tabs reads it to pick a readable text color.
 		local strip = f.shyStripColor
-		-- Kept on the panel too: what its tabs' words stand on (UI.Tabs).
 		f.shyStripFace = f.shyStripFace or function()
 			local r, g, b, a = Color(strip)
 			r, g, b, a = UI.LookStrip(h.look, r, g, b, h.solid and a or UI.LookAlpha(h.look, a), h)
@@ -158,14 +125,13 @@ function Kin.PanelDress(f)
 	end
 end
 
--- A housing in the theme's look, dressed again as the theme changes: in turns when in sight, else as it comes into
--- sight (a shut window as it opens). Dressed whole for another look or its options, else its art given back and fitted.
+-- After a theme change, updates the panels that follow it: visible ones over a few frames, hidden ones when they show.
+-- A new look or look option redoes the whole panel. A new color or font only needs UI.LookRestore. h.owed: still to do.
 local function Redress(f)
 	Shy.Turns.Drop(Redress, f)
 	local dress, h = looked[f], f.shyLook
 	if not (dress and h and h.owed) then return end
 	h.owed = nil
-	-- (Same look, same colors and font: only the words' effect changed, and nothing of the housing's.)
 	local painted, font = Theme.Painted(), Theme.FontShown()
 	if h.look ~= Theme.Look() or h.stamp ~= Theme.LookStamp() then
 		dress(f)
@@ -204,7 +170,7 @@ local FACET = 30   -- size of a bottom corner fold
 function UI.Panel(f, opts)
 	opts = opts or {}
 	if not f.shyBg then
-		-- Every region of the housing (not the content): the faded HUD's watch fades these alone.
+		-- Every region except the content. Fading a piece's background fades only these.
 		local house = {}
 		f.shyHousing = house
 		Shy.Skin.NewHome()
@@ -212,23 +178,20 @@ function UI.Panel(f, opts)
 			house[#house + 1] = region
 			return region
 		end
-		-- A sample's own accent (a preset's card), worn by its brackets, its line and its look's parts: always a
-		-- function, as Theme.Accent is (a look may call it).
+		-- An accent for this panel only, such as a preset's card. Looks call it, so a color becomes a function.
 		local accent = opts.accent
 		if type(accent) == "table" then
 			local c = accent
 			accent = function() return c[1], c[2], c[3] end
 		end
 		f.shyAccent = accent
-		-- Its own look options too (a preset's), read by its look through UI.LookOption.
+		-- Look options for this panel only. UI.LookOption reads them before yours.
 		f.shyOptions = opts.options
-		-- A window, not a piece on screen (a look may frame the two apart: the native look frames windows alone).
-		f.shyWindow = opts.window and true or nil
-		-- A piece on screen during play, and a window, wears the theme's look: its fill, strip and gloss stand a
-		-- few sublevels up, leaving the shade and the halo room under them (BACKGROUND -8 and -7, the sky, sheen
-		-- and foot -5 to -3). looks = false: an inner piece, none; looks = { to, inset }: fitted to that rect.
+		f.shyWindow = opts.window and true or nil   -- some looks draw windows and screen pieces differently
+		-- looks: false for a piece without a look, or { to, inset } to fit the look to that frame. A panel with a look
+		-- draws its fill, strip and gloss some sublevels higher: the look's art uses BACKGROUND -8, -7 and -5 to -3.
 		local looks = opts.looks ~= false and (opts.hud or opts.cap or opts.look or opts.window or opts.looks) and true or false
-		local forged = {}   -- the regions of the forged make alone
+		local forged = {}   -- the regions only the forged look shows
 		f.shyBg = House(f:CreateTexture(nil, "BACKGROUND", nil, looks and -6 or -8))
 		f.shyBg:SetAllPoints()
 		f.shyEdge = House(f:CreateTexture(nil, "BORDER"))
@@ -237,12 +200,10 @@ function UI.Panel(f, opts)
 		f.shyEdge:SetTextureSliceMargins(UI.EDGE_SLICE, UI.EDGE_SLICE, UI.EDGE_SLICE, UI.EDGE_SLICE)
 		forged[#forged + 1] = f.shyEdge
 		local top = 2   -- the title strip starts inside the edge
-		-- A console piece's `title` is its whole header height, so the strip is that less the edge.
+		-- With `cap`, `title` is the whole header height, so the strip is that minus the edge.
 		local strip = opts.title and (opts.cap and opts.title - top or opts.title)
 		local brackets = opts.brackets
 		if opts.cap then
-			f.shyCap = {}   -- always empty: a header has no cap art over it
-			-- A console piece has brackets only when it has a title.
 			if brackets == nil then brackets = opts.title and UI.BRACKET_SIZE or false end
 			local floor = 3
 			if opts.cap == "both" then
@@ -290,7 +251,7 @@ function UI.Panel(f, opts)
 			f.shyStrip:SetHeight(strip)
 			f.shyStripColor = (opts.hud or opts.glazed) and C.hudStrip or C.bgHot
 			Theme.Paint(f.shyStrip, f.shyStripColor)
-			-- Its middle (UI.OnHead): a piece on screen keeps a console piece's lip, a window a window's (opts.lip: UI.Head's).
+			-- The middle of the header, for UI.OnHead. opts.lip comes from UI.Head.
 			f.shyHeadMid = UI.HeadMiddle(top, strip, opts.lip or ((opts.cap or opts.hud) and UI.HEAD.piece.lip or UI.HEAD.window.lip))
 			local gloss = House(f:CreateTexture(nil, "BACKGROUND", nil, looks and -1 or -6))
 			gloss:SetAllPoints(f.shyStrip)
@@ -310,57 +271,57 @@ function UI.Panel(f, opts)
 			local fit = type(opts.looks) == "table" and opts.looks or nil
 			f.shyLook = UI.LookBuild(f, fit and fit.to or f, fit and fit.inset or { 0, 0, 0, 0 }, function(_, region) House(region) end)
 			f.shyLook.plate = true
-			-- The forged make's edge is a frame's nine slice too: drawn crisp with the look's own (Kin.Lay), its
-			-- strip and line inside it on the same pixels (UI.HeadLay).
+			-- The forged edge is a nine-slice, so Kin.Lay keeps it pixel sharp like the art of a look.
 			if not fit then
 				Kin.art[f.shyEdge] = { UI.EDGE, nil, nil, UI.EDGE_SLICE }
 				Kin.Lay(f.shyLook, f.shyEdge, 0)
 			end
-			-- (A piece that can't be measured tells its size: { w, tall, per }, UI.LookTell.)
+			-- The size of a piece the game won't let us measure: { w, tall, per }. See UI.LookTell.
 			f.shyLook.told = opts.told
 			UI.HeadParts(f.shyLook, { strip = f.shyStrip, line = f.shyLine, to = f, rim = top, height = strip or 0 })
-			-- Under the strip, the head's own ground at the fill's sublevel (UI.SetFill paints it): in a look whose strip
-			-- lets the plate show, the head stays as solid as the frame whatever the Background. (Where it meets the fill
-			-- the two are one color, so neither lies over the other.)
+			-- A solid fill behind the header (painted by UI.SetFill). Without it, a look with a see-through strip would
+			-- let a low Background setting fade the header.
 			if f.shyStrip then
 				f.shyHeadBack = House(f:CreateTexture(nil, "BACKGROUND", nil, -6))
 				f.shyHeadBack:SetAllPoints(f.shyStrip)
 			end
-			f.shyLook.mini = opts.mini == true   -- the look's mini border (its own simpler, smaller make: h.mini)
-			-- A bar's housing (h.slim): long, and barely taller than a frame's corners. A look whose frame is sized by
-			-- the piece keeps it whole on one while its corners fit at all (Heritage).
+			-- What kind of piece this is. Looks read these to pick their art:
+			--   mini     a small piece with the look's simpler border
+			--   slim     a long bar, barely taller than a frame's corners
+			--   row      a row of icons on a frame's edge
+			--   tip      a tooltip
+			--   read     read at a glance over the world, so its background is never fainter than UI.GROUND.read
+			--   is       "meter", "chat", "tracker", "tool"...
+			--   notice   has the tooltip fill
+			f.shyLook.mini = opts.mini == true
 			f.shyLook.slim = opts.slim == true
-			-- A row of icons on a frame's edge (h.row): a look whose nameplates wear a make of their own wears it here
-			-- too (Native: its small line, as a plate's).
 			f.shyLook.row = opts.row == true
-			f.shyLook.tip = opts.tip == true   -- a hover's (a look may wear its tooltip's make: Native, the game's own)
-			f.shyLook.read = opts.read == true   -- read at a glance over the world: its ground no clearer than UI.GROUND.read
-			-- What the piece is, for a look that houses pieces by what they are ("meter", "chat", "tracker", "tool"...),
-			-- and whether it asked for the tooltip's fill: a notice, housed as a hover is.
+			f.shyLook.tip = opts.tip == true
+			f.shyLook.read = opts.read == true
 			f.shyLook.is = opts.is
 			f.shyLook.notice = opts.fill ~= nil and opts.fill == UI.colors.tip
 			if strip then
 				local lip = (opts.cap or opts.hud) and UI.HEAD.piece.lip or UI.HEAD.window.lip
 				f.shyLook.headStripTop = top
 				f.shyLook.headStripH = strip
-				f.shyLook.headStripH0, f.shyLook.headLip = strip, lip   -- (as made: UI.HeadFit grows it from there)
+				f.shyLook.headStripH0, f.shyLook.headLip = strip, lip   -- the starting height; UI.HeadFit adds to it
 				f.shyLook.headLine = top + strip
 				f.shyLook.headTo = f
 				f.shyLook.headY = UI.HeadMiddle(top, strip, lip)
 			end
 			f.shyLook.forged = forged
-			f.shyLook.brackets = f.shyBrackets   -- (the forged make's corner accents: UI.LookCorners)
-			-- A window: no shade or glass round it, its ground at the Background itself rather than through the look's curve.
+			f.shyLook.brackets = f.shyBrackets   -- used by UI.LookCorners
+			-- solid: a window. It has no shadow around it and uses the Background setting as it is, without the look's curve.
 			f.shyLook.solid = not (opts.hud or opts.cap or opts.glazed)
-			f.shyLook.cap = opts.cap and true or nil   -- a housing (the console's deck behind the bars): a look may ground it
-			f.shyLook.bars = opts.bars and true or nil   -- the action bars' own housing: a look may frame it as the game's bars
-			-- (`fill`: the fill's own inset in the panel's rect, when it goes with the look's: a housing standing past it.)
+			f.shyLook.cap = opts.cap and true or nil   -- the panel behind the action bars and similar pieces
+			f.shyLook.bars = opts.bars and true or nil   -- the action bars, which some looks frame like the game's bars
+			-- looks.fill: the inset of the fill, for a look that reaches past the panel.
 			if fit then f.shyLook.fitTo, f.shyLook.fitInset = f, fit.fill or { 0, 0, 0, 0 } end
-			-- Its head (the zones, UI.LOOK_ZONES): its strip down to its line's foot; a look fitted elsewhere says its own.
+			-- The height of the header zone (UI.LOOK_ZONES), down to the bottom of its line.
 			f.shyLook.zoneHead = (fit and fit.head) or (strip and not fit and top + strip + UI.LINE) or 0
 		end
 	end
-	-- A window's ground and a piece's are the one Background setting's (a plain plate's, a card's, stay solid).
+	-- C.hud follows the Background setting. C.panel is always solid.
 	UI.SetFill(f, opts.fill or ((opts.hud or opts.glazed or opts.window) and C.hud) or C.panel)
 	UI.SetBorder(f, opts.border or Theme.skin.metal)
 	if f.shyLook then UI.SetLook(f, opts.look or f.shyLookFixed) end
@@ -408,16 +369,80 @@ function UI.ApplyChrome(f)
 	if Shy.Skin and Shy.Skin.ApplyChrome then Shy.Skin.ApplyChrome(f) end
 end
 
--- A look's card (the setup window's Theme page, the hub): a scene of dusk sky over dark ground with a
--- housing of that look standing in it, a row of cooldowns riding its top edge and two bars in it (the
--- vessel's silhouette, in the real art at true size), its name and its sentence under. The housing is a
--- UI.Panel in the look, so it carries the accent and the Background strength as the real ones do.
---   UI.LookCard(parent, width, look, { onClick(look), onEnter(look), onLeave(look), scene = height, accent = color })
---   (accent: a color or a function giving one, the card's own: a preset shown in its color while another is worn;
---   options: its look's options, the card's own, read through UI.LookOption)
---   card:Paint(on, inUse)   lit when picked; "in use" at its corner for the look the theme wears
--- The theme cards' scene: its world's colors, and the pieces standing in it.
-local STAGE = { badgeIn = 6, badgeLevel = 10,
+-- What the cards of every picker share: a theme's (UI.LookCard) and a gallery's (UI.GalleryCard).
+--   GLOW, GLOW_A, GLOW_SLICE   a picked card's glow: how far it reaches, its alpha, its art's margin
+--   LINE_A, WASH_A             alphas of the second line in its border and of the tint behind its name
+--   WORDS                      the height of that tint
+--   BADGE, BADGE_IN, BADGE_A   the badge's frame levels above the card, its inset, its back's alpha
+UI.CARD = { GLOW = 11, GLOW_A = 0.9, GLOW_SLICE = 24, LINE_A = 0.9, WASH_A = 0.13, WORDS = 44,
+	BADGE = 50, BADGE_IN = 6, BADGE_A = 0.92 }
+local CARD = UI.CARD
+
+-- A picked card's light: the accent glowing out from under it, a second line inside its border, and a tint behind its
+-- name. UI.CardGlow adds the glow. UI.CardShine turns all of it on or off. The line and tint are made the first time.
+function UI.CardGlow(card)
+	local glow, slice, out = card:CreateTexture(nil, "BACKGROUND", nil, -8), CARD.GLOW_SLICE, CARD.GLOW
+	glow:SetTexture(Shy.Brand.GLOW)
+	glow:SetTextureSliceMargins(slice, slice, slice, slice)
+	glow:SetPoint("TOPLEFT", -out, out)
+	glow:SetPoint("BOTTOMRIGHT", out, -out)
+	UI.Tint(glow, C.hot, CARD.GLOW_A)
+	glow:Hide()
+	card.glow = glow
+end
+local function CardLight(card)
+	local light = CreateFrame("Frame", nil, card)
+	light:SetAllPoints()
+	light:SetFrameLevel(card:GetFrameLevel() + CARD.BADGE - 1)
+	for _, side in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+		local line = light:CreateTexture(nil, "OVERLAY")
+		local a, b = side[1], side[2]
+		line:SetPoint(a, a:find("LEFT") and 1 or -1, a:find("TOP") and -1 or 1)
+		line:SetPoint(b, b:find("LEFT") and 1 or -1, b:find("TOP") and -1 or 1)
+		if a:sub(1, 3) == b:sub(1, 3) then line:SetHeight(1) else line:SetWidth(1) end
+		UI.Paint(line, C.hot, CARD.LINE_A)
+	end
+	local wash = card:CreateTexture(nil, "BORDER", nil, 1)
+	wash:SetPoint("BOTTOMLEFT", 1, 1)
+	wash:SetPoint("BOTTOMRIGHT", -1, 1)
+	wash:SetHeight(CARD.WORDS)
+	UI.Paint(wash, C.hot, CARD.WASH_A)
+	light.wash, card.light = wash, light
+	return light
+end
+function UI.CardShine(card, on)
+	on = on and true or false
+	card.glow:SetShown(on)
+	local light = card.light or on and CardLight(card)
+	if not light then return end
+	light:SetShown(on)
+	light.wash:SetShown(on)
+end
+-- A badge in the corner of a card's picture. Its dark back keeps the words clear of what's drawn there.
+function UI.CardBadge(card, picture)
+	local badge = UI.Badge(card)
+	badge:SetPoint("TOPRIGHT", picture, "TOPRIGHT", -CARD.BADGE_IN, -CARD.BADGE_IN)
+	badge:SetFrameLevel(card:GetFrameLevel() + CARD.BADGE)
+	local back = badge:CreateTexture(nil, "BACKGROUND")
+	back:SetAllPoints()
+	UI.Paint(back, C.well or C.bg, CARD.BADGE_A)
+	return badge
+end
+
+-- UI.LookCard(parent, width, look, opts): a card that shows a look. Its picture is a small real UI.Panel in front of a
+-- dusk sky, with four icons on its top edge and two bars. The name and a line of text are below. look nil: your theme's.
+--   opts.onClick, onEnter, onLeave   each called with the look
+--   opts.scene     height of the picture
+--   opts.short     one short line of text, not a wrapped sentence
+--   opts.accent    a color, or a function that returns one, used instead of your accent color
+--   opts.options   look options, used instead of yours
+--   card:Paint(on, inUse)   on: lit. inUse: shows the "In use" badge
+--   card:SetScene(look)     changes the look. nil follows your theme. A look with a `card` (see SCREEN below) shows a
+--                           small screen instead of the panel. The panel is card.piece, the screen card.screen
+--   card:SetSlots(key), card:SetBar(file)   the icon frames and the bar texture
+--   card:SetOptions(options)                changes opts.options. Call SetScene, SetBar and SetSlots after it
+-- STAGE: the picture's colors, sizes, and `horizon`, the sky's part of the height.
+local STAGE = {
 	sky = { 0.20, 0.26, 0.36 },
 	haze = { 0.44, 0.40, 0.36 },
 	ground = { 0.17, 0.17, 0.13 },
@@ -426,17 +451,343 @@ local STAGE = { badgeIn = 6, badgeLevel = 10,
 	pieceH = 38,
 	tile = 16,
 	tiles = 4,
+	horizon = 0.56,
 }
--- The scene's colors, for whoever draws a housing standing in the same world (the theme chooser's preview).
-UI.SCENE = { sky = STAGE.sky, haze = STAGE.haze, ground = STAGE.ground, deep = STAGE.deep, health = STAGE.health }
+-- For other small pictures. health: a health bar's color. map: a piece of land for a small minimap.
+UI.SCENE = { health = STAGE.health, map = { file = 204454, left = 0.6, right = 0.9, top = 0.5, bottom = 0.8 } }
+
+-- Draws a dusk sky over dark ground behind everything in `scene`. Returns the sky: give it the height of the horizon.
+function UI.Dusk(scene)
+	local function Fade(low, high)
+		local t = scene:CreateTexture(nil, "BACKGROUND")
+		t:SetColorTexture(1, 1, 1, 1)
+		Shy.Gradient(t, "VERTICAL", low[1], low[2], low[3], 1, high[1], high[2], high[3], 1)
+		return t
+	end
+	local sky, ground = Fade(STAGE.haze, STAGE.sky), Fade(STAGE.deep, STAGE.ground)
+	sky:SetPoint("TOPLEFT")
+	sky:SetPoint("TOPRIGHT")
+	ground:SetPoint("TOPLEFT", sky, "BOTTOMLEFT")
+	ground:SetPoint("BOTTOMRIGHT")
+	return sky
+end
+
+-- A look that copies one of the game's screens, like Retail, shows a small screen on its card: some land, your unit
+-- frame top left, the minimap top right and the main bar at the bottom, all in the game's art and colors. The look
+-- describes it in `card`:
+--   tall    the picture height the other numbers are for. Another height scales everything
+--   art     function() -> smaller unit frame art by atlas name. Without it the style's art is used
+--   land    { file, left, right, top, bottom, across }: the background picture and the part to use. across: that part's
+--           width divided by its height
+--   frame   { style, k, x, y, unit }: the unit frame style (Theme.NamedStyle), its scale, and its distance from the corner.
+--           unit: the player frame's measures, if the style has none (fields as in ShyFrames' GAME_ART)
+--   map     { across, x, y, face, Alliance, Horde }: the map's width, the ring's distance from the corner, and the land in
+--           it for each faction, { file, left, right, top, bottom }. face: the ring, if the look has no `minimap.face`
+--   bar     { k, foot, trim, least, drop }: its scale, the space below it, how much of each gryphon may be cut off at the
+--           card's edge, the fewest buttons, and how far the gryphons hang below the bar. foot is in the card's units,
+--           trim and drop in the game's
+local SCREEN = {
+	WRAP = "CLAMPTOBLACKADDITIVE", ROUND = "Interface\\CharacterFrame\\TempPortraitAlphaMask",
+	FRAME = "UI-HUD-UnitFrame-%s-PortraitOn", FILL = "UI-HUD-UnitFrame-%s-PortraitOn-Bar-%s",
+	ENDS = { left = "UI-HUD-ActionBar-Gryphon-Left", right = "UI-HUD-ActionBar-Gryphon-Right" },
+	ROUND_MAP = { "dial", "zoomIn", "zoomOut" },   -- fields of a look's `minimap.face`
+	MOST = 12,   -- buttons on a bar
+	NONE = { 0, 0, 0, 0 },
+	WAIT = 3,    -- seconds to wait for the files before showing the picture anyway
+	POWERS = { MANA = "Mana", RAGE = "Rage", FOCUS = "Focus", ENERGY = "Energy" },
+	-- Frame levels above the picture.
+	LEVEL = { bar = 1, dividers = 4, ends = 5, frame = 6, map = 6 },
+}
+
+-- A look's `card`, or nil if it has none or its unit frame style isn't loaded.
+function SCREEN.Of(look)
+	local def = UI.LookSays("card", look)
+	return def and Theme.NamedStyle("frames", def.frame.style) and def or nil
+end
+
+local function Side()
+	local side = UnitFactionGroup("player")
+	return not issecretvalue(side) and side or nil
+end
+
+function SCREEN.Part(g, level)
+	local f = CreateFrame("Frame", nil, g)
+	f:SetFrameLevel(g:GetFrameLevel() + level)
+	return f
+end
+
+-- The land, cropped to the picture's shape.
+function SCREEN.Land(g, land, w, h)
+	local t = g:CreateTexture(nil, "BACKGROUND", nil, 2)
+	t:SetAllPoints()
+	t:SetTexture(land.file, nil, nil, "TRILINEAR")
+	local l, r, top, bottom = land.left, land.right, land.top, land.bottom
+	local shape = w / h / land.across
+	if shape < 1 then
+		local off = (r - l) * (1 - shape) / 2
+		l, r = l + off, r - off
+	else
+		local off = (bottom - top) * (1 - 1 / shape) / 2
+		top, bottom = top + off, bottom - off
+	end
+	t:SetTexCoord(l, r, top, bottom)
+	g.files[land.file] = false
+end
+
+-- Your unit frame. The files in Styles\ explain the measurements.
+function SCREEN.Frame(g, def, s)
+	local style = Theme.NamedStyle("frames", def.frame.style)
+	local own, over = def.art and def.art() or style.art, style.over
+	local A = def.frame.unit
+	local name = A and A.atlas or over.GAME_FRAMES.player
+	A = A or over.GAME_ART[name]
+	local k = def.frame.k * s
+	local left, top = A.box[1], A.box[2]
+	local f = SCREEN.Part(g, SCREEN.LEVEL.frame)
+	f:SetSize(A.box[3] * k, A.box[4] * k)
+	f:SetPoint("TOPLEFT", def.frame.x * s, -def.frame.y * s)
+	g.unit = f
+	local function Seat(t, x, y, w, h)
+		t:SetSize(w * k, h * k)
+		t:SetPoint("TOPLEFT", (x - left) * k, -(y - top) * k)
+	end
+	local function Piece(sub, atlas, x, y, w, h)
+		local a = own[atlas]
+		if not a then return nil end
+		local t = f:CreateTexture(nil, "ARTWORK", nil, sub)
+		t:SetTexture(a[1])
+		t:SetTexCoord(a[2], a[3], a[4], a[5])
+		if a[8] then t:SetVertexColor(a[8][1], a[8][2], a[8][3]) end
+		w, h = w or a[6], h or a[7]
+		Seat(t, x or (A.frame[1] - w) / 2, y or (A.frame[2] - h) / 2, w, h)
+		g.files[a[1]] = false
+		return t
+	end
+	local function Masked(t, atlas, x, y, w, h)
+		local a = t and own[atlas]
+		if not a then return end
+		local mask = f:CreateMaskTexture()
+		Seat(mask, x, y, w or a[6], h or a[7])
+		Shy.Load.Mask(mask, a[1], SCREEN.WRAP, a[2], a[3], a[4], a[5])
+		g.cuts[a[1]] = false
+		t:AddMaskTexture(mask)
+	end
+	local ground = A.ground
+	if ground then
+		local t = f:CreateTexture(nil, "BACKGROUND")
+		t:SetColorTexture(0, 0, 0, ground[5] or 0.5)
+		Seat(t, ground[1], ground[2], ground[3], ground[4])
+	end
+	local kind = A.atlas or name
+	Piece(0, SCREEN.FRAME:format(kind))
+	local _, power = UnitPowerType("player")
+	power = not issecretvalue(power) and SCREEN.POWERS[power or ""] or SCREEN.POWERS.MANA
+	for id, fill in pairs({ health = "Health", power = power }) do
+		local at = A[id]
+		local t = Piece(1, SCREEN.FILL:format(kind, fill), at[1], at.y, at[2], at.h)
+		local mask = at.mask
+		if mask then Masked(t, mask[1], at[1] + mask[2], at.y - mask[3], mask.w, mask.h) end
+	end
+	-- Your portrait on black, below the art, whose ring covers its edge.
+	local P = A.portrait
+	local inset = P.inset or SCREEN.NONE
+	for sub = 1, 2 do
+		local t = f:CreateTexture(nil, "BACKGROUND", nil, sub)
+		if sub == 1 then t:SetColorTexture(0, 0, 0, 1) else g.face = t end
+		Seat(t, P[1], P[2], P[3], P[3])
+		Masked(t, P[4], P[1] + inset[1], P[2] + inset[2], P[3] - inset[1] - inset[3], P[3] - inset[2] - inset[4])
+	end
+	if A.corner then Piece(3, A.corner[1], A.corner[2], A.corner[3]) end
+end
+
+-- The minimap in the look's ring, showing land of your faction.
+function SCREEN.Map(g, def, look, s)
+	local M, says = def.map, UI.LookSays("minimap", look)
+	local face = M and M.face or says and says.face
+	local land = M and (M[Side() or ""] or M.Alliance)
+	if not (face and land) then return end
+	local k = M.across / face.across * s
+	local ring = face.ring
+	local f = SCREEN.Part(g, SCREEN.LEVEL.map)
+	f:SetSize(ring.w * k, ring.h * k)
+	f:SetPoint("TOPRIGHT", -M.x * s, -M.y * s)
+	g.map = f
+	local t = f:CreateTexture(nil, "ARTWORK")
+	t:SetSize(M.across * s, M.across * s)
+	t:SetPoint("CENTER", -ring.x * k, -ring.y * k)
+	t:SetTexture(land.file)
+	t:SetTexCoord(land.left, land.right, land.top, land.bottom)
+	g.files[land.file] = false
+	local mask = f:CreateMaskTexture()
+	mask:SetAllPoints(t)
+	Shy.Load.Mask(mask, SCREEN.ROUND, SCREEN.WRAP)
+	g.cuts[SCREEN.ROUND] = false
+	t:AddMaskTexture(mask)
+	local rim = f:CreateTexture(nil, "ARTWORK", nil, 1)
+	rim:SetAllPoints()
+	-- The buttons on the ring. `hover`: only shown under the mouse, so not here. `at`: the angle, and the distance from
+	-- the map's edge.
+	local function Lay(piece, art)
+		local own = Shy.Slot.GameWear(piece, art, look)
+		if own then g.files[own.file] = false end
+	end
+	Lay(rim, ring.art)
+	for i, name in ipairs(SCREEN.ROUND_MAP) do
+		local on = face[name]
+		if on and not on.hover then
+			local p = f:CreateTexture(nil, "ARTWORK", nil, 1 + i)
+			Lay(p, on.day or on.up)
+			p:SetSize(on.w * k, on.h * k)
+			local angle, out = math.rad(on.at.angle), face.across / 2 + on.at.out
+			p:SetPoint("CENTER", t, "CENTER", (math.cos(angle) * out + (on.x or 0)) * k,
+				(math.sin(angle) * out + (on.y or 0)) * k)
+		end
+	end
+end
+
+-- The main bar with as many buttons as fit and a gryphon on each side. Behind it is the look's `slab`, or else the game's
+-- bar frame and dividers.
+function SCREEN.Bar(g, def, look, w, s)
+	local B, S, game = def.bar, UI.LookSays("slab", look), Shy.Slot.GameBar(look)
+	local ends = UI.LookSays("ends", look)
+	if not (ends and (S or game)) then return end
+	local k, cap = B.k * s, S and S.CAP or ends
+	local side = S and S.BUTTON or game.button
+	local gap = S and S.PITCH - side or game.divider.gap
+	local pitch = side + gap
+	local n = math.floor((w / k - 2 * (cap.w - cap.into - B.trim)) / pitch)
+	n = max(B.least, min(n, SCREEN.MOST))
+	local width, first, step, mid = (n * pitch - gap) * k, side / 2 * k, pitch * k, side / 2 * k
+	if S then
+		width, first, step = Shy.Housings.SlabBar(n, k, look)
+		mid = S.MIDDLE * k
+	end
+	local f = SCREEN.Part(g, SCREEN.LEVEL.bar)
+	f:SetSize(width, (S and S.TALL or side) * k)
+	f:SetPoint("BOTTOM", 0, B.foot * s)
+	g.bar, g.buttons = f, {}
+	local function Wear(t, atlas)
+		local own = Shy.Slot.GameWear(t, atlas, look)
+		if own then g.files[own.file] = false end
+		return own
+	end
+	if S then
+		Shy.Housings.Slab(f, { { "bar", 0, width, n } }, k, look)
+	else
+		local own, out = UI.GamePiece(game.frame, look), game.out
+		if own and own.slice then
+			local nine = {}
+			Shy.Slot.BarNine(nine, f, f, own, -out[1] * k, out[2] * k, out[3] * k, -out[4] * k, k)
+			for _, t in ipairs(nine) do
+				t:SetDesaturated(false)
+				t:SetVertexColor(1, 1, 1)
+			end
+			g.files[own.file] = false
+		elseif not own then
+			-- The client's frame art. Its atlas has the nine-slice margins, which only scale with the texture.
+			local t = f:CreateTexture(nil, "BACKGROUND", nil, -3)
+			t:SetAtlas(game.frame)
+			t:SetScale(k)
+			t:SetPoint("TOPLEFT", -out[1], out[2])
+			t:SetPoint("BOTTOMRIGHT", out[3], -out[4])
+		end
+	end
+	for i = 1, n do
+		local b = CreateFrame("Frame", nil, f)
+		b:SetSize(side * k, side * k)
+		b:SetPoint("CENTER", f, "BOTTOMLEFT", first + (i - 1) * step, mid)
+		b.icon = b:CreateTexture(nil, "BACKGROUND")
+		b.icon:SetAllPoints()
+		b.slot = Shy.Slot.New(b, { size = side * k, hover = false, button = true, look = look, style = "native" })
+		local mask = b:CreateMaskTexture()
+		Shy.Slot.Follow(mask, "iconMask", b)
+		b.icon:AddMaskTexture(mask)
+		g.buttons[i] = b
+	end
+	if not S then
+		local d = game.divider
+		local holder = SCREEN.Part(g, SCREEN.LEVEL.dividers)
+		for i = 2, n do
+			local b, wide = g.buttons[i], d.width * k
+			local top, foot, middle = holder:CreateTexture(nil, "ARTWORK"), holder:CreateTexture(nil, "ARTWORK"),
+				holder:CreateTexture(nil, "ARTWORK")
+			local a, z = Wear(top, d.top), Wear(foot, d.bottom)
+			top:SetSize(wide, (a and a.height or d.width) * k)
+			top:SetPoint("TOPRIGHT", b, "TOPLEFT", d.over * k, 0)
+			foot:SetSize(wide, (z and z.height or d.width) * k)
+			foot:SetPoint("BOTTOMRIGHT", b, "BOTTOMLEFT", d.over * k, 0)
+			Wear(middle, d.center)
+			middle:SetPoint("TOPLEFT", top, "BOTTOMLEFT")
+			middle:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT")
+		end
+	end
+	local own = ends[Side() or ""] or SCREEN.ENDS
+	local caps = SCREEN.Part(g, SCREEN.LEVEL.ends)
+	local l, r = caps:CreateTexture(nil, "ARTWORK"), caps:CreateTexture(nil, "ARTWORK")
+	Wear(l, own.left)
+	Wear(r, own.right)
+	l:SetSize(cap.w * k, cap.h * k)
+	r:SetSize(cap.w * k, cap.h * k)
+	l:SetPoint("BOTTOMRIGHT", f, "BOTTOMLEFT", cap.into * k, -B.drop * k)
+	r:SetPoint("BOTTOMLEFT", f, "BOTTOMRIGHT", -cap.into * k, -B.drop * k)
+end
+
+-- Your portrait and the icons of your main bar. Runs each time the picture shows.
+function SCREEN.Yours(g)
+	SetPortraitTexture(g.face, "player", true)
+	local at = 0
+	for _, b in ipairs(g.buttons or {}) do
+		local picture
+		while not picture and at < SCREEN.MOST do
+			at = at + 1
+			picture = C_ActionBar.GetActionTexture(at)
+		end
+		b.icon:SetShown(picture ~= nil)
+		if picture then b.icon:SetTexture(picture) end
+	end
+end
+
+-- The small screen, w by h. It stays invisible until its files are loaded, so it doesn't pop in bit by bit.
+function SCREEN.New(scene, look, w, h)
+	local def = SCREEN.Of(look)
+	local s = h / def.tall
+	local g = CreateFrame("Frame", nil, scene)
+	g:SetAllPoints()
+	g.files, g.cuts, g.look = {}, {}, look   -- cuts: the mask files
+	SCREEN.Land(g, def.land, w, h)
+	SCREEN.Frame(g, def, s)
+	SCREEN.Map(g, def, look, s)
+	SCREEN.Bar(g, def, look, w, s)
+	SCREEN.Yours(g)
+	g:SetScript("OnShow", SCREEN.Yours)
+	local late = 0
+	local function In()
+		late = late - 1
+		if late <= 0 then g:SetAlpha(1) end
+	end
+	for file in pairs(g.files) do
+		if not Shy.Load.Art(file, nil, In) then late = late + 1 end
+	end
+	for file in pairs(g.cuts) do
+		if not Shy.Load.Art(file, SCREEN.WRAP, In) then late = late + 1 end
+	end
+	if late > 0 then
+		g:SetAlpha(0)
+		C_Timer.After(SCREEN.WAIT, function() g:SetAlpha(1) end)
+	end
+	return g
+end
 
 local cardSlotOpts = { size = STAGE.tile, hover = false }
 local function CardSetSlots(self, key)
+	self.slotKey = key
+	if not self.tiles then return end
 	cardSlotOpts.look, cardSlotOpts.style = self.look, key
 	for _, slot in ipairs(self.tiles) do slot:Set(cardSlotOpts) end
 end
 local function CardSetBar(self, file)
-	for _, fill in ipairs(self.fills) do
+	self.barFile = file
+	for _, fill in ipairs(self.fills or {}) do
 		UI.Mipped(fill, file, "REPEAT", "CLAMP")
 		fill:SetHorizTile(true)
 	end
@@ -454,13 +805,71 @@ local function CardBar(piece, pieceW, fills, y, h, color)
 	Theme.Tint(fill, color)
 	fills[#fills + 1] = fill
 end
+-- The panel in the picture, with its icons and bars.
+local function CardHousing(card, look)
+	local piece = CreateFrame("Frame", nil, card.scene)
+	local pieceW = max(60, card.wide - 2 * 24)
+	piece:SetSize(pieceW, STAGE.pieceH)
+	piece:SetPoint("CENTER", 0, -(STAGE.tile / 2) + 2)
+	-- bars: draws the frame the look has for action bars, which is usually its best.
+	UI.Panel(piece, { cap = true, facets = false, line = false, brackets = 10, hud = true, bars = true, look = look, accent = card.accent,
+		options = card.options })
+	card.piece = piece
+	local tiles = CreateFrame("Frame", nil, piece)
+	tiles:SetFrameLevel(piece:GetFrameLevel() + 2)
+	tiles:SetSize(STAGE.tiles * (STAGE.tile + 2) - 2, STAGE.tile)
+	tiles:SetPoint("TOP", piece, "TOP", 0, STAGE.tile / 2)
+	card.tiles = {}
+	cardSlotOpts.look, cardSlotOpts.style = look, card.slotKey
+	for i = 1, STAGE.tiles do
+		local tile = CreateFrame("Frame", nil, tiles)
+		tile:SetSize(STAGE.tile, STAGE.tile)
+		tile:SetPoint("LEFT", (i - 1) * (STAGE.tile + 2), 0)
+		card.tiles[i] = Shy.Slot.New(tile, cardSlotOpts)
+	end
+	-- Health, and power in the accent color.
+	card.fills = {}
+	CardBar(piece, pieceW, card.fills, STAGE.tile / 2 + 5, 9, STAGE.health)
+	CardBar(piece, pieceW, card.fills, STAGE.tile / 2 + 16, 6, card.accent or Theme.Accent)
+	card:SetBar(card.barFile)
+end
+-- The panel and each look's small screen are made when first needed, then kept and hidden.
+local function CardSetScene(self, look)
+	local worn = look or Theme.Look()
+	local screens = self.screens
+	local own = SCREEN.Of(worn) and worn or nil
+	if own and not (screens and screens[own]) then
+		screens = screens or {}
+		self.screens = screens
+		screens[own] = SCREEN.New(self.scene, own, self.wide, self.tall)
+	end
+	for key, screen in pairs(screens or {}) do screen:SetShown(key == own) end
+	self.screen = own and screens[own] or nil
+	if own then
+		if self.piece then self.piece:Hide() end
+	elseif not self.piece then
+		CardHousing(self, look)
+	else
+		self.piece:Show()
+		UI.SetLook(self.piece, look)
+	end
+end
+local function CardSetOptions(self, options)
+	if self.options == options then return end
+	self.options = options
+	local piece = self.piece
+	if not piece then return end
+	piece.shyOptions, piece.shyLook.options = options, options
+	-- A slot skips a Set with the same values, and it can't see that the options changed.
+	for _, slot in ipairs(self.tiles) do slot:Undress() end
+end
 local function CardPaint(self, on, inUse)
 	self.on = on
 	self.used:SetShown(inUse and true or false)
 	UI.SetFill(self, on and C.row or C.bg)
 	UI.SetBorder(self, (on or self.hover) and C.hot or C.border)
 	UI.Ink(self.name, on and C.head or C.text)
-	self.glow:SetShown(on and true or false)
+	UI.CardShine(self, on)
 end
 local function CardClick(self)
 	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
@@ -481,81 +890,34 @@ function UI.LookCard(parent, width, look, opts)
 	opts = opts or {}
 	local sceneH = opts.scene or 96
 	local card = CreateFrame("Button", nil, parent)
-	-- Its sentence under the name, or on a narrow card its few words on one line (opts.short).
 	card:SetSize(width, sceneH + (opts.short and 44 or 64))
 	UI.Skin(card)
 	card.look = look
 	card.shyOnClick, card.shyOnEnter, card.shyOnLeave = opts.onClick, opts.onEnter, opts.onLeave
-	card.glow = card:CreateTexture(nil, "BORDER", nil, -1)
-	card.glow:SetTexture(Shy.MEDIA .. "Glow")
-	card.glow:SetTextureSliceMargins(24, 24, 24, 24)
-	card.glow:SetPoint("TOPLEFT", -3, 3)
-	card.glow:SetPoint("BOTTOMRIGHT", 3, -3)
-	Theme.Tint(card.glow, C.hot, 0.6)
-	card.glow:Hide()
+	UI.CardGlow(card)
 
-	-- The scene: sky to a hazy horizon, then the ground falling dark; the world the housing stands over.
 	local scene = CreateFrame("Frame", nil, card)
 	scene:SetPoint("TOPLEFT", 1, -1)
 	scene:SetPoint("TOPRIGHT", -1, -1)
 	scene:SetHeight(sceneH)
 	scene:SetClipsChildren(true)
-	local sky = scene:CreateTexture(nil, "BACKGROUND")
-	sky:SetColorTexture(1, 1, 1, 1)
-	Shy.Gradient(sky, "VERTICAL", STAGE.haze[1], STAGE.haze[2], STAGE.haze[3], 1, STAGE.sky[1], STAGE.sky[2], STAGE.sky[3], 1)
-	sky:SetPoint("TOPLEFT")
-	sky:SetPoint("TOPRIGHT")
-	sky:SetHeight(sceneH * 0.56)
-	local ground = scene:CreateTexture(nil, "BACKGROUND")
-	ground:SetColorTexture(1, 1, 1, 1)
-	Shy.Gradient(ground, "VERTICAL", STAGE.deep[1], STAGE.deep[2], STAGE.deep[3], 1, STAGE.ground[1], STAGE.ground[2], STAGE.ground[3], 1)
-	ground:SetPoint("TOPLEFT", sky, "BOTTOMLEFT")
-	ground:SetPoint("BOTTOMRIGHT")
+	UI.Dusk(scene):SetHeight(sceneH * STAGE.horizon)
 	card.scene = scene
-	-- The card's hairline stands over the scene and everything in it: under them, the scene (a frame, a unit in)
-	-- covered its edge wherever that unit lands between two pixels.
+	-- Draws the card's 1px border above the picture. The picture's edge can fall between two pixels and cover it.
 	local rim = CreateFrame("Frame", nil, card)
 	rim:SetAllPoints()
 	rim:SetFrameLevel(card:GetFrameLevel() + 20)
 	for _, edge in ipairs(card.shyEdges) do edge:SetParent(rim) end
 
-	-- The housing, a little under the scene's middle, with the row of cooldowns riding its top edge.
-	local piece = CreateFrame("Frame", nil, scene)
-	local pieceW = max(60, width - 2 - 2 * 24)
-	piece:SetSize(pieceW, STAGE.pieceH)
-	piece:SetPoint("CENTER", 0, -(STAGE.tile / 2) + 2)
-	-- (In the bars' housing's own make, `bars`: the look's best frame on show. The game's look frames it as the game's bars.)
-	UI.Panel(piece, { cap = true, facets = false, line = false, brackets = 10, hud = true, bars = true, look = look, accent = opts.accent,
-		options = opts.options })
-	card.piece = piece
-	local tiles = CreateFrame("Frame", nil, piece)
-	tiles:SetFrameLevel(piece:GetFrameLevel() + 2)
-	tiles:SetSize(STAGE.tiles * (STAGE.tile + 2) - 2, STAGE.tile)
-	tiles:SetPoint("TOP", piece, "TOP", 0, STAGE.tile / 2)
-	-- Real slots, in the card's look: they wear the finish the look gives (card:SetSlots(key) another: the one picked).
-	card.tiles = {}
-	cardSlotOpts.look, cardSlotOpts.style = look, nil
-	for i = 1, STAGE.tiles do
-		local tile = CreateFrame("Frame", nil, tiles)
-		tile:SetSize(STAGE.tile, STAGE.tile)
-		tile:SetPoint("LEFT", (i - 1) * (STAGE.tile + 2), 0)
-		card.tiles[i] = Shy.Slot.New(tile, cardSlotOpts)
-	end
-	card.SetSlots = CardSetSlots
-	-- Two bars in the housing, in its block: health, then power in your color, filled as the look's bars are
-	-- (card:SetBar(file) fills them with another design: the one picked).
-	card.fills = {}
-	CardBar(piece, pieceW, card.fills, STAGE.tile / 2 + 5, 9, STAGE.health)
-	CardBar(piece, pieceW, card.fills, STAGE.tile / 2 + 16, 6, opts.accent or Theme.Accent)
-	card.SetBar = CardSetBar
-	card:SetBar(Shy.Skin and Shy.Skin.HatchFor(look) or Shy.MEDIA .. "Bar")
+	card.wide, card.tall, card.accent, card.options = width - 2, sceneH, opts.accent, opts.options
+	card.SetSlots, card.SetBar, card.SetScene, card.SetOptions = CardSetSlots, CardSetBar, CardSetScene, CardSetOptions
+	card:SetBar(Shy.Skin and Shy.Skin.HatchFor(look, nil, card) or Shy.MEDIA .. "Bar")
+	card:SetScene(look)
 
 	card.name = UI.Text(card, UI.LOOK_NAMES[look], UI.TYPE.card, true)
 	card.name:SetPoint("TOPLEFT", 10, -sceneH - 8)
-	-- "In use" on the picture's corner, a badge over it: never on the name's line, which a long name fills.
-	card.used = UI.Badge(card)
-	card.used:SetFrameLevel(card:GetFrameLevel() + STAGE.badgeLevel)
-	card.used:SetPoint("TOPRIGHT", scene, "TOPRIGHT", -STAGE.badgeIn, -STAGE.badgeIn)
+	-- On the picture, because a long name fills its line.
+	card.used = UI.CardBadge(card, scene)
 	card.used:Set({ text = "In use", color = C.good })
 	card.words = UI.Text(card, opts.short and UI.LOOK_SHORT[look] or UI.LOOK_WORDS[look], UI.TYPE.note, false, C.dim)
 	card.words:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -3)

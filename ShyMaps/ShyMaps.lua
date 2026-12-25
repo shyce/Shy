@@ -1,37 +1,36 @@
--- ShyMaps: the world map drawn by a view of its own in a window of its own (the map key's, while it is on): no
--- fog, smooth zoom and pan, the view kept between opens, the places that matter and friends who use it.
+-- Our world map, in a window. It replaces Blizzard's while it's switched on. This file has the addon's
+-- defaults, its API for other addons, the map's menu and a few helpers the other files share.
+--
+-- The view (View.lua) is the part that draws the map. It's usually in the window, but with the window closed it can also
+-- lie faintly over the whole screen (the "overlay"). A place on a map is given in map shares: x and y from 0 to 1.
+--
 -- API (Shy.addons.Maps):
---   :IsOn()          the view is in use (else the game's own map is the map)
---   :View()          the view while in use, else nil. It answers as the game's map canvas does:
+--   :IsOn()          whether this map is switched on
+--   :View()          the view, or nil while it's off. It has the methods of Blizzard's map canvas that our addons use:
 --                    GetCanvas(), GetCanvasContainer(), GetCanvasScale(), GetCanvasZoomPercent(), GetMapID(),
---                    GetNormalizedCursorPosition(), GetPinFrameLevel(name), GetPinFrameLevelsManager(), IsShown()
---                    A frame laid on its canvas stands on the view as one on the game's canvas would on
---                    the game's map. On the terrain look's world's map, which shows the ground alone, the
---                    canvas fades out.
---                    GetOverContainer(): where a note or key over the map's window goes. The view may lie
---                    over the whole screen instead, faint and taking no mouse (the overlay, open while the
---                    window is closed): the canvas goes with it, what is over the window stays there.
---                    GetBeyond(): how far past the map's edges it may show, in shares of the map (0 on a
---                    map held to its art): a line that leaves the map runs on that far.
---   :OnView(fn)      fn(why) when the view shows, changes map ("map"), zoom ("scale"), size ("size"), pans
---                    ("pan"), opens ("open"), closes ("close") or is taken into use or given up ("use")
---   :Open(map)       the open map goes to `map`; closed, it opens there next time
---   :MapMenu(root)   the map's menu while the view is in use (what shows on it), which the window's menu
---                    button opens
---   :Friends()       every friend online: { name, level, className, class, zone, map, x, y, placed, says }, on `map`
---                    at x, y where they answered from, else at the middle of the zone the list gives; says: why
---                    one isn't placed, once that is known. Asking for them has them asked where they are for a while
---   :ShareTargets()  every friend online as someone to share a place with (Shy.Way.Share): { label, class,
---                    uses, to }
---   :BarButton(key, { art, size, order, tip, text, hints, click, lit, made })
---                    a square plate of another addon's on the map's top bar, left of the look switch (Controls.lua)
---   :Dungeon(map, boss)   opens the dungeon journal (the map window's other side while it is open, else a window
---                    of its own): on a dungeon by its instance map (and one of its bosses, by its place in the
---                    order), on every dungeon with none
---   :PickSpot(fn)    the next left click on the map shown as a spot: fn(map, x, y); a right click or Escape: fn(nil)
---   :Drops(item)     where an item drops: { { map, name (the dungeon's), boss (its name, nil for the rest of the
---                    dungeon), chance (in a hundred, or nil), source ("forever" | "seen" | "classic") } }, or nil
--- Bus: SHY_MAPS (on): the view was taken into use or given up.
+--                    GetNormalizedCursorPosition(), GetPinFrameLevel(name), GetPinFrameLevelsManager(), IsShown().
+--                    The canvas fades out on the terrain look's world map. Two more:
+--                    GetOverContainer(): the parent for anything laid over the window. It doesn't follow the overlay.
+--                    GetBeyond(): how far past its edges the map can show, in map shares. 0 for most maps
+--   :OnView(fn)      calls fn(why) when the view changes: "map", "scale", "size", "pan", "open", "close", or "use"
+--                    (switched on or off)
+--   :Open(map)       switches to `map`. With the map closed, it opens there next time
+--   :ShowMap(map)    opens the window on `map`. Returns false while this map is off
+--   :Frame(map, points)   zooms the open map to fit `points`, a list of { x, y }. Returns false if it can't
+--   :MapMenu(root)   fills the map's menu
+--   :CloseWindow()
+--   :WindowShown()
+--   :Friends()       your online friends: { name, level, className, class, zone, map, x, y, placed, says }. If they
+--                    don't share their place, x and y are the middle of their zone, `placed` is false and `says` is the
+--                    reason, if known. Calling this also asks their copies for their place for a while
+--   :ShareTargets()  your online friends for Shy.Way.Share: { label, class, uses, to }
+--   :BarButton(key, opts)   adds a button to the map's top bar (Controls.lua)
+--   :Dungeon(map, boss)   opens the dungeon journal. map: the dungeon's instance map, nil for the full list. boss: its
+--                    number in the dungeon's order, or nil
+--   :PickSpot(fn)    calls fn(map, x, y) with your next left click on the map (details below)
+--   :Drops(item)     where an item drops, or nil: { { map, name, boss, chance, source }, ... }. name: the dungeon.
+--                    boss: nil for trash. chance: percent, or nil. source: "forever", "seen" or "classic"
+-- Bus: SHY_MAPS (on) when this map is switched on or off.
 
 local ADDON, ns = ...
 local MEDIA = "Interface\\AddOns\\ShyMaps\\Media\\"
@@ -39,68 +38,79 @@ local MEDIA = "Interface\\AddOns\\ShyMaps\\Media\\"
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Maps",
 	category = "leveling",
-	rest = { on = false },   -- off with no reload: the game's map back
+	rest = { on = false },   -- set while the addon is switched off without a reload
 	icon = MEDIA .. "ShyMaps",
 	smallIcon = MEDIA .. "ShyMapsSmall",
 	savedVariables = "ShyMapsDB",
-	-- What a code of your setup carries. `mine` stays yours: who sees where you are, whose notes you take, what you want.
+	-- For setup codes you give to others. The settings under `mine` are never put in one.
 	share = { settings = "coords directions drops dungeons flights fog follow followSmart friends guild journal links notesOn on overlay "
 		.. "overlayMarks overlayNight overlayOpacity places quietInside rares remember routes spirits style travel zones",
 		places = "windowScale", mine = "journal.open notesFromGroup share shareGuild want windowHome",
 		items = { ["journal.sort"] = { "chance", "upgrade" } } },
 	defaults = {
 		on = true,
-		style = "terrain",  -- a zone's map: "terrain" (the ground from overhead) | "drawn" (the game's art)
+		style = "terrain",  -- "terrain" (the ground from above) | "drawn" (the game's map art)
 		fog = "faded",      -- unexplored areas of a drawn map: "faded" | "clear" | "hidden"
-		remember = true,    -- reopen as it was left
-		follow = true,      -- the view keeps you in sight as you move (moved by hand, it stays until you walk out of sight)
-		followSmart = true, -- ... looking a little ahead along your way (View.lua, lean.LOOK); off, you in the very middle
+		remember = true,    -- reopen on the last view
+		follow = true,      -- keep you in view as you move
+		followSmart = true, -- with follow: show more of the way ahead instead of centering on you
 		flights = true,
-		routes = true,      -- the lines between the flight points you know
-		travel = true,      -- docks and the tram
+		routes = true,      -- lines between flight points you know
+		travel = true,      -- boats, zeppelins and the tram
 		dungeons = true,
 		spirits = true,
-		zones = true,       -- the zones' names and levels on a continent; the seas' and continents' on the terrain look
+		zones = true,       -- zone names and levels
 		places = true,
-		directions = true,  -- the place a guard pointed out, and the map opening on it
+		directions = true,  -- the place a guard pointed you to
 		links = true,
-		friends = true,     -- friends who use it, on the map, and every friend online at its rim
-		coords = true,      -- yours and the mouse's, on the map's controls
-		share = true,       -- friends who use it see you on theirs
-		guild = true,       -- your guild on the map: who shares where they are, the rest by zone
-		shareGuild = false, -- your guild sees you on theirs
-		notesOn = true,     -- your notes and drawings on the map (Notes.lua)
-		notesFromGroup = false,   -- a pin someone in your group shares is kept as a note too
-		rares = true,       -- rare creatures on a zone's map, where they come and go (ShyQuest's word on them)
+		friends = true,
+		coords = true,
+		share = true,       -- friends can see where you are
+		guild = true,
+		shareGuild = false, -- guild members can see where you are
+		notesOn = true,     -- your notes and drawings
+		notesFromGroup = false,   -- save pins from your group as notes
+		rares = true,
 		notes = {},         -- { id, world, north, west, map, x, y, text, ink, at }
 		drawings = {},      -- { world, ink, north, west, north, west, ... }
-		overlay = false,    -- the map faintly over the whole screen while its window is closed, clicks passing through
-		windowScale = 1,    -- that window's scale
-		windowHome = 0,     -- the home the window was last made at (Window.lua's L.home): a size kept from before it is let go of
-		quietInside = false,   -- inside an instance, the map without friends, guild, boats, notes or other addons' marks
-		overlayOpacity = 0.13,  -- how solid the overlay's map is by day: faint, the game plain under it
-		overlayNight = 0.08,    -- ... by night (dawn and dusk ease between them)
-		overlayMarks = 0.6,     -- how solid what stands on it is (you, the trail, the pins): plain on the faint map
-		views = {},         -- [map] = { zoom (times the whole map's size), x, y }
-		last = {},          -- [character] = { map, zone }: what was shown at the last close, and where
-		journal = { open = false, forMe = true, sort = "chance" },   -- the dungeon journal's window (DungeonWindow.lua)
+		overlay = false,    -- the faint map over the screen
+		windowScale = 1,
+		windowHome = 0,     -- L.home (Window.lua) when the window was last made
+		quietInside = false,   -- hide friends, guild, boats, notes and quest marks inside instances
+		overlayOpacity = 0.13,  -- by day
+		overlayNight = 0.08,
+		overlayMarks = 0.6,     -- opacity of you, your trail and the pins on the overlay
+		views = {},         -- [map] = { zoom, x, y }. A zoom of 1 shows the whole map
+		last = {},          -- [character] = { map, zone }: the map shown at the last close, and the zone you were in
+		journal = { open = false, forMe = true, sort = "chance" },   -- DungeonWindow.lua
 		want = {},          -- [item] = true: drops you starred in the journal
-		drops = true,       -- an item's hover says which boss drops it
-		seen = {},          -- [instance map][creature] = { k = kills looted, n = its name, i = { [item] = times } } (DungeonSeen.lua)
-		doors = {},         -- [instance map] = { north, west, up }: where you last came into it by a loading screen (DungeonSeen.lua)
-		run = false,        -- the dungeon run you are on: { map, name, copy, began, last, kills = { [boss] = seconds in }, ended } (DungeonRun.lua)
-		runs = {},          -- the runs that came to something, newest first: { map, at, took, killed, of }
+		drops = true,       -- item tooltips say which boss drops it
+		-- [instance map][creature] = { k = kills looted, n = its name, i = { [item] = times } } (DungeonSeen.lua)
+		seen = {},
+		doors = {},         -- [instance map] = { north, west, up }: where you last came in (DungeonSeen.lua)
+		-- The current dungeon run: { map, name, copy, began, last, kills = { [boss] = seconds in }, ended } (DungeonRun.lua)
+		run = false,
+		runs = {},          -- finished runs, newest first: { map, at, took, killed, of }
 	},
-	-- sharedOn: friends on the map and sharing where you are were turned on once for everyone.
+	-- Kept when you reset the settings. sharedOn: see OnLoad.
 	keep = { views = true, last = true, seen = true, doors = true, run = true, runs = true, sharedOn = true, notes = true, drawings = true,
 		noteId = true },
 })
 ns.T = T
 
+-- Resetting the settings leaves your starred drops. They aren't in `keep`, because that shares a value between profiles.
+local ResetDB = T.ResetDB
+function T:ResetDB()
+	local want = self.db and self.db.want
+	ResetDB(self)
+	if want then self.db.want = want end
+end
+
 function T:IsOn()
 	return self.db ~= nil and self.db.on == true
 end
 
+-- ns.Apply runs every ns.OnApply function: at login and whenever a setting changes.
 local appliers = {}
 function ns.OnApply(fn)
 	appliers[#appliers + 1] = fn
@@ -114,9 +124,9 @@ function ns.Apply()
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
--- Work done ahead of the map's first opening, so that opening doesn't pay for it: a little a frame, a
--- while after you log in, never in a fight. job(): a little of its work; true while it has more.
-local AHEAD = { wait = 5, budget = 1.5 }   -- seconds after logging in; milliseconds of a frame
+-- Spreads slow work over many frames after login, so the first time you open the map doesn't stutter. Paused in combat.
+-- job(): does a small part of its work and returns true if there's more.
+local AHEAD = { wait = 5, budget = 1.5 }   -- wait: seconds after login. budget: milliseconds per frame
 local ahead = CreateFrame("Frame")
 ahead.jobs = {}
 ahead:Hide()
@@ -148,7 +158,7 @@ Shy:On("SHY_LOGIN", function()
 	end)
 end)
 
--- (Switched on later: what waited is done then.)
+-- Jobs left from while the map was off.
 ns.OnApply(function()
 	if ahead.begun and #ahead.jobs > 0 and T:IsOn() then ahead:Show() end
 end)
@@ -165,8 +175,6 @@ function T:Open(map)
 	if ns.View then ns.View.Open(map) end
 end
 
--- The view turned to `map` and gliding to take in `points` whole ({ x, y } shares of that map): what someone points
--- at on the map (ShyQuest's list of your quests: one quest's ground). False while no map of ours is open.
 function T:Frame(map, points)
 	local View = ns.View
 	if not (View and View.InUse and View.InUse() and map) then return false end
@@ -174,14 +182,11 @@ function T:Frame(map, points)
 	for _, point in ipairs(points or {}) do
 		flat[#flat + 1], flat[#flat + 2] = point.x, point.y
 	end
-	-- (Another map: shown whole, not as it was last left, and framed at once. Left drawn back, or with the view
-	-- following you elsewhere, it would be another map again by the frame after, and nothing framed.)
+	-- Start from the whole map. From its saved view, the next frame could switch to another map before we zoom.
 	if View.Map() ~= map and not View.Show(map, "whole") then return false end
 	return View.Frame(flat)
 end
 
--- The map opened on `map` as you use it (Shy.Maps.Open): in its window. False while the view is off (the game's map
--- is then yours, and not ours to open).
 function T:ShowMap(map)
 	if not (self:IsOn() and ns.Window and ns.View) then return false end
 	if not ns.Window.Shown() then ns.Window.Set(true) end
@@ -189,10 +194,8 @@ function T:ShowMap(map)
 	return true
 end
 
--- T:PickSpot(fn)   the next left click on the map shown as a spot: fn(map, x, y) (shares of the map). A right click,
--- Escape or the map shutting lets it go: fn(nil). One pick at a time: a new one lets the last go. False while the
--- view isn't shown. The layer that takes the click is laid over the map only while picking. T:PickSpot(false)
--- lets the pick under way go, as Escape does.
+-- T:PickSpot(fn) calls fn(map, x, y) with your next left click on the map. A right click, Escape, closing the map or
+-- another PickSpot cancels it and calls fn(nil). T:PickSpot(false) cancels it too. Returns false if the map isn't shown.
 local pick = {}
 local function PickDone(map, x, y)
 	local fn = pick.fn
@@ -225,7 +228,7 @@ function T:PickSpot(fn)
 		end)
 		cover:SetScript("OnEnter", function() SetCursor("INSPECT_CURSOR") pick.cursor = true end)
 		cover:SetScript("OnLeave", function() ResetCursor() pick.cursor = nil end)
-		-- (Escape is taken while picking. Every other key goes on to the game.)
+		-- Every key but Escape still reaches the game. SetPropagateKeyboardInput is protected in combat.
 		cover:SetScript("OnKeyDown", function(self, key)
 			local escape = key == "ESCAPE"
 			if not InCombatLockdown() then self:SetPropagateKeyboardInput(not escape) end
@@ -246,27 +249,28 @@ end
 
 function T:Picking() return pick.fn ~= nil end
 
--- The map's window of its own closed, where it is open (whoever docks beside it closes it with their own x).
 function T:CloseWindow()
 	if ns.Window and ns.Window.Shown() then ns.Window.Set(false) end
 end
 
--- Whether the map stands in a window of its own now (Window.lua).
 function T:WindowShown()
 	return ns.Window ~= nil and ns.Window.Shown()
 end
 
--- Each layer's switch, as written in the settings and the map's menu. needs: the addon it shows nothing without.
--- way: it shows nothing without ShyWay (Shy.Way.missing while it's off), so the switch goes too.
+local function HasWay() return not Shy.Way.missing end
+local function HasRares() return ns.Rares ~= nil and ns.Rares.Can() end
+
+-- The map's layers, for the settings and the map's menu. offered: for a layer that shows nothing without another
+-- addon, returns whether that addon is on. If not, the layer is left out of both.
 ns.SWITCHES = {
 	{ key = "zones", label = "Place names" },
 	{ key = "flights", label = "Flight points" },
-	{ key = "routes", label = "Flight routes", way = true },
-	{ key = "travel", label = "Boats and zeppelins", way = true },
+	{ key = "routes", label = "Flight routes", offered = HasWay },
+	{ key = "travel", label = "Boats and zeppelins", offered = HasWay },
 	{ key = "dungeons", label = "Dungeon entrances" },
 	{ key = "spirits", label = "Spirit healers" },
 	{ key = "places", label = "Points of interest" },
-	{ key = "rares", label = "Rare creatures", needs = "Quest" },
+	{ key = "rares", label = "Rare creatures", offered = HasRares },
 	{ key = "directions", label = "Guard directions" },
 	{ key = "links", label = "Ways to other maps" },
 	{ key = "friends", label = "Friends" },
@@ -275,12 +279,10 @@ ns.SWITCHES = {
 	{ key = "coords", label = "Coordinates" },
 }
 
--- ShyQuest's town services the map draws as layers of its own (Places.lua leaves them out of the services).
+-- ShyQuest lists these among its town services, but the map has separate layers for them.
 ns.OWN_SERVICES = { flight = true, spirit = true }
 
--- The menu's layers in order. A group is a row whose flyout holds its switches, how many are on at its right: the
--- town (ShyQuest's services where "town" stands), the world's places, who is on the map. The map's own layers
--- stand in the menu itself.
+-- The layers in the map's menu, by key. A table is a submenu. "town" adds ShyQuest's town services.
 local MENU = {
 	{ "In town", { "flights", "town", "spirits" } },
 	{ "In the world", { "rares", "dungeons", "travel", "places", "directions", "links" } },
@@ -289,7 +291,7 @@ local MENU = {
 }
 local FOG = { { "faded", "Faded" }, { "clear", "As explored" }, { "hidden", "Hidden" } }
 
--- ShyQuest's town services, each a switch: the lesser shops in a submenu of their own.
+-- A checkbox for each of ShyQuest's town services, with ordinary shops in a submenu.
 local function Town(root)
 	local quest = Shy.addons.Quest
 	if not (quest and quest.ServiceKinds) then return end
@@ -305,9 +307,7 @@ local function Town(root)
 	end
 end
 
--- The map's one menu while the view is in use, on the window's menu button. Short enough to need no scrolling:
--- ShyQuest's rows where it is loaded; the layers, those of a kind in a flyout of their own; the map's own layers;
--- the map's tools; how unexplored ground looks, a row whose value is the one in use. Settings is a tool in the foot.
+-- The menu behind the window's menu button.
 function T:MapMenu(root)
 	if not self:IsOn() then return end
 	root:CreateTitle("Show on the map")
@@ -321,14 +321,13 @@ function T:MapMenu(root)
 	local function Offered(key)
 		if key == "town" then return quest ~= nil and quest.ServiceKinds ~= nil end
 		local switch = switches[key]
-		return switch ~= nil and (not switch.needs or Shy.addons[switch.needs] ~= nil) and not (switch.way and Shy.Way.missing)
+		return switch ~= nil and (not switch.offered or switch.offered())
 	end
 	local function Switch(into, key)
 		if key == "town" then return Town(into) end
 		local switch = switches[key]
 		into:CreateCheckbox(switch.label, function() return T.db[switch.key] == true end, function()
-			T.db[switch.key] = not T.db[switch.key]
-			ns.Apply()
+			Shy.Settings.Change("Maps", switch.key, not T.db[switch.key])
 		end)
 	end
 	for _, each in ipairs(MENU) do
@@ -346,12 +345,11 @@ function T:MapMenu(root)
 			Switch(root, each)
 		end
 	end
-	-- The map's own tools that keep off the bar (Controls.lua, T:BarButton's `menu`): notes, sharing, the overlay.
+	-- Rows added with T:BarButton's `menu`: notes, sharing and the overlay.
 	local tools = ns.MenuTools and ns.MenuTools() or {}
 	if #tools > 0 then root:CreateDivider() end
 	for _, write in ipairs(tools) do write(root) end
 	root:CreateDivider()
-	-- (The terrain look has no unexplored ground: the row is greyed then, and its hover says why.)
 	local fog = root:CreateButton("Unexplored areas")
 	if T.db.style == "terrain" then
 		fog:SetEnabled(false)
@@ -362,16 +360,14 @@ function T:MapMenu(root)
 	else
 		for _, item in ipairs(FOG) do
 			fog:CreateRadio(item[2], function() return T.db.fog == item[1] end, function()
-				T.db.fog = item[1]
-				ns.Apply()
+				Shy.Settings.Change("Maps", "fog", item[1])
 			end)
 		end
 	end
 	root:CreateButton("Settings", function() T:OpenOptions() end):SetTool("options")
 end
 
--- Levels against the player's: the game's quest colors, a range read as the game reads a quest of its
--- lowest level until you are in it, then as one of two under its highest.
+-- The color the game gives a quest of this level.
 local function Hue(level, mine)
 	local diff = level - mine
 	if diff >= 5 then return QuestDifficultyColors.impossible end
@@ -381,6 +377,7 @@ local function Hue(level, mine)
 	return QuestDifficultyColors.trivial
 end
 
+-- The color for a level range. Above it, you're compared with 2 levels below its top.
 function ns.LevelColor(low, high)
 	local mine = UnitLevel("player")
 	if mine < low then return Hue(low, mine) end
@@ -388,16 +385,14 @@ function ns.LevelColor(low, high)
 	return Hue(high - 2, mine)
 end
 
--- "12-18", "Level 12-18" (said), and its color; nil where the game gives no levels.
+-- Returns "12-18" (or "Level 12-18" with `said`) and its color. nil if the game gives no levels.
 function ns.Levels(low, high, said)
 	if not (low and high) or high <= 0 then return nil end
 	local text = low == high and tostring(low) or (low .. "-" .. high)
 	return said and ("Level " .. text) or text, ns.LevelColor(low, high)
 end
 
--- A zone's waters for you, if you fish: "Fishing 150" (every cast lands from that skill: Data/Fishing.lua's base
--- and 95) and its color against your skill with what you wear (good from there; gold while some get away; bad
--- while none land); nil where nothing is known, or you don't fish. Your skill is read again as it changes.
+-- Your fishing skill with its bonuses, or nil if you don't fish. Read again after SKILL_LINES_CHANGED.
 local angler = { read = false }
 local function Angler()
 	if not angler.read then
@@ -411,6 +406,9 @@ local function Angler()
 	return angler.skill
 end
 
+-- Returns "Fishing 150", the skill at which no fish gets away in a zone, and its color for your skill: green if you
+-- have it, yellow if some get away, red if you'd catch nothing. nil if you don't fish or the zone isn't known.
+-- You catch nothing until 5 below the zone's base level, and everything from 95 above it.
 function ns.Fishing(map)
 	local base = map and ns.fishing and ns.fishing[map]
 	local skill = base and Angler()
@@ -425,7 +423,7 @@ local skills = CreateFrame("Frame")
 skills:RegisterEvent("SKILL_LINES_CHANGED")
 skills:SetScript("OnEvent", function() angler.read = false end)
 
--- A flight point of your side or of nobody's.
+-- Whether your faction can use a flight point.
 function ns.Ours(node)
 	local side = UnitFactionGroup("player")
 	return node.faction == Enum.FlightPathFaction.Neutral
@@ -433,8 +431,8 @@ function ns.Ours(node)
 		or (node.faction == Enum.FlightPathFaction.Alliance and side == "Alliance")
 end
 
--- A place in the world (continent, north, west yards) as shares of a map, from where the map's corners
--- lie (View.World); nil off its world or for a map that is no zone or continent.
+-- Turns a world position (north and west in yards) into map shares. They can fall outside 0 to 1. nil if the map is on
+-- another continent, or isn't a zone or continent map.
 local placeable = {}
 function ns.OnMap(map, continent, north, west)
 	local ok = placeable[map]
@@ -449,7 +447,7 @@ function ns.OnMap(map, continent, north, west)
 	return (west - w0) / (w1 - w0), (north - n0) / (n1 - n0)
 end
 
--- The character's key for what it left the map showing: its whole name (a first name and a surname).
+-- "First Surname@Realm": the key for this character in T.db.last.
 local meName, meSur, meRealm, meKey
 function ns.Me()
 	local name, surname = UnitNameUnmodified("player")
@@ -463,16 +461,15 @@ function ns.Me()
 end
 
 function T:OnLoad()
-	-- Friends see each other only when both sides share: on for everyone once, off again only by choice.
+	-- These two were off by default once. Turn them on, one time, for saved settings from back then.
 	self:Once("sharedOn", function(settings)
 		settings.friends, settings.share = true, true
 	end)
-	-- (The map's own window is the map now: the switch that chose between it and the game's is gone.)
-	self.db.window = nil
+	self.db.window = nil   -- a setting that's gone
 end
 
--- Inside a dungeon, raid or battleground with the map kept clear there: friends, your guild, boats, notes and every
--- addon's marks (Shy.Maps.Hush) are put away. Never while the map is off: the game's map is left as it is.
+-- Whether the map should be clear now ("Clear in instances"). The layers for friends, guild, boats and notes check it.
+-- Other addons' marks are hidden below, with Shy.Maps.Hush.
 function ns.Inside()
 	if not (T.db.on and T.db.quietInside) then return false end
 	local inside, kind = IsInInstance()
@@ -492,7 +489,7 @@ inside:SetScript("OnEvent", function()
 		ns.Apply()
 	end
 end)
--- (Kept in step here too: the switch may change while you are inside.)
+-- The setting can change while you're inside.
 ns.OnApply(function()
 	inside.was = ns.Inside()
 	Shy.Maps.Hush("ShyMaps", inside.was)
@@ -503,7 +500,7 @@ function T:OnLogin()
 end
 
 function T:OnComm(msg, sender, channel)
-	-- (Which room of a dungeon someone of your group is in: the journal's. Everything else: your friends'.)
+	-- Which dungeon room someone in your group is in. All other messages are about friends and guild.
 	if type(msg) == "string" and msg:sub(1, 5) == "room\t" then
 		if ns.Journal and ns.Journal.Heard then ns.Journal.Heard(msg, sender) end
 		return
@@ -531,7 +528,6 @@ function T:Drops(item)
 	return ns.Dungeons and ns.Dungeons.Drops and ns.Dungeons.Drops(item) or nil
 end
 
--- Where every map was left, forgotten: each opens whole again.
 function ns.ForgetViews()
 	wipe(T.db.views)
 	wipe(T.db.last)
@@ -539,8 +535,7 @@ function ns.ForgetViews()
 end
 
 local function Switch(on)
-	T.db.on = on
-	ns.Apply()
+	Shy.Settings.Change("Maps", "on", on)
 	T:Print(on and "on." or "off, the default map is back.")
 end
 
@@ -556,7 +551,7 @@ T:Command("forget", "forget where you left every map", function()
 	ns.ForgetViews()
 	T:Print("saved views forgotten.")
 end)
--- For finding faults: who your list says is where, to copy. Not listed.
+-- For bug reports. No help text, so it isn't listed.
 T:Command("friends", nil, function()
 	if ns.Friends then Shy.UI.ShowCopyBox("ShyMaps friends", ns.Friends.Report()) end
 end)

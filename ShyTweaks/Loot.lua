@@ -249,7 +249,7 @@ local function BossLoot(_, _, encounter, _, link, count, who, class)
 	end
 end
 
--- The game's own list of rolls says who won and with what, once a roll is over.
+-- The game's list of rolls says who won and with what, once a roll is over.
 local function Rolled(_, _, encounter, key)
 	encounter, key = Plain(encounter), Plain(key)
 	if not (encounter and key) then return end

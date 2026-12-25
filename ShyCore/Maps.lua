@@ -1,89 +1,78 @@
--- Shy.Maps: lines on the world map and the minimap, for every addon that draws there.
+-- Shy.Maps: draws lines, marks and pins on the world map and the minimap, for every addon.
 --
--- A pen draws on one map: on a frame of the world map's canvas (from its top left, y down, in canvas
--- units) or on the minimap (from its middle, y up). pen.unit is one screen pixel at the world map's size,
--- in the pen's units: every thickness below is in those pixels, so a line keeps its look at any zoom.
+-- A "pen" draws on one map. Its positions are in the units of the frame it draws on: from the top left with y down on
+-- the world map's canvas, from the middle with y up on the minimap. Thicknesses are in pen.unit, one screen pixel in
+-- those units, so a line looks the same at any zoom.
 --
+-- Draw everything a pen shows between Begin and Finish, each time something changes. Its textures are reused, and
+-- Finish hides the ones left over. Drawing is slow, but a finished pen costs nothing.
+--
+-- "Level" or `depth`: 0 is on the ground, -1 under it (a cave, a building), 1 above it. Values in between fade.
+--
+-- Lines
 --   Shy.Maps.Pen(owner, point, anchor, down, over) -> pen
---        owner: the frame its lines are made on; point, anchor: what positions are measured from;
---        down: y grows downward (the world map); over: its strokes go over those of other pens on the
---        same frame
---   Shy.Maps.Begin(pen, unit), Shy.Maps.Finish(pen)       -- a pen's strokes are laid between the two
---   Shy.Maps.Segment(pen, ax, ay, bx, by, thick, alpha, color, depth) -> which of its lines is lit
---        one straight piece: `color` (moonlight, Maps.LIGHT, for none) over a soft shadow, on a soft halo of the color.
---        depth: the level it runs on: 0 the ground, down to -1 under it (its edge melting into a glow of its
---        color: Maps.BELOW), up to 1 a level over it (broader, over a wider shadow), by degrees between
---        pen.quiet: the pen's plain strokes have no halo (a quiet line: the halo is a lit one's)
---   Shy.Maps.Ribbon(pen, xs, ys, count, color)            -- a ribbon through count points, wide and bright at
---        the first and fine at the last, in `color` (the trail's, Maps.TrailColor, for none) in a crisp dark case
---        (Maps.CASE);
---        xs.depth[i]: point i's level;
---        xs.fall[i], xs.water[i]: how much of the stretch ending at point i is a slowed fall or crosses
---        water (swum or walked on), 0 to 1 (Maps.AIR)
---   Shy.Maps.Start(pen, x, y, head [, toward]) -> stray    -- a trail laid once (on a plate that slides) begins
---        where the player at (x, y) now is, clear of a circle `head` round them: the pieces behind are out of
---        sight, the first cut short. Off it, a trail with a link leads on from where they stand (see "Start").
---        toward: the point of it they walk toward, where the caller knows better. Returns how far the player
---        has strayed from it (a journey: lay it again past a little)
---   pen.link: a pen of the trail's own for the piece that leads to it from off it; pen.far: the furthest
---        that piece runs, in pen units
---   pen.arrow = { x, y, scale }: the trail starts on the minimap's player arrow, not on the `head` circle
---        (see Maps.ARROW). Shy.Maps.ArrowReach(arrow, ux, uy) -> how far the arrow's outline is from its centre
---   Shy.Maps.Link(pen, ax, ay, bx, by, color, from, to, depth)   -- one piece of a trail by itself, however long
---   pen.mask: a mask texture every region the pen makes is masked by (the minimap's round rim)
---   Shy.Maps.TrailColor() -> r, g, b                      -- the trail's color: the theme's accent, as it is now
---   Shy.Maps.LIGHT                                        -- moonlight: a journey's, or a stroke's, given no color
---   Shy.Maps.Trim(xs, ys, count, head, tail) -> count     -- cut `head` off a line's start and `tail` off its end
---   Shy.Maps.Smooth(flat, bend) -> line                   -- a smooth line through world points (flat: north, west,
---        ...), as a flight or a ship follows one: { north, west, n, along (yards to each), point }
---   Shy.Maps.Nearest(line, north, west, from, to) -> i, yards   -- the point of a line nearest a place
---   Shy.Maps.Within(ax, ay, bx, by, square, edge)         -- the part of a segment inside the minimap (points as
---        shares of its range): x1, y1, x2, y2, and whether the far end was cut; nil when none is inside.
---        edge: Maps.EDGE (where a pin waits at the rim, the default) or Maps.RIM (a line with no pin at its end)
---   Shy.Maps.RimMask(mask, radius, square)                -- shape a mask texture to the minimap's rim, its edge a
---        soft fade (set it on a pen's .mask: every line on the minimap melts away at the rim)
---   Shy.Maps.Mini(view) -> view or nil                   -- the minimap now: reach (yards to its rim), radius,
---        continent, north, west (where the player is), sin, cos (its turn), square; nil while unknown
---   Shy.Maps.OnMini(view, north, west) -> x, y            -- a place on the minimap, as shares of its range
---   Shy.Maps.MapLayer(above) -> frame                     -- a frame over the world map's canvas, at the level
---        of the game's quest pins (+ above)
---   Shy.Maps.LineLayer(above) -> frame                    -- one for lines and lit ground: over the land, under
---        every marker that stands on the map (the map's own and the pins)
---   Shy.Maps.Open(map) -> opened                          -- the map you use opened on `map`: ShyMaps' window
---        while ShyMaps is on (its :ShowMap), else the game's (not in a fight: the game's map is not ours to open)
---   Shy.Maps.Hush(who, on)                                -- every addon's layers out of sight while any `who` hushes
---        them (ShyMaps inside an instance), back as the last lets go
---   Shy.Maps.MapScale() -> unit, grow                     -- one screen pixel in canvas units, and the growth
---        with zoom ShyQuest's pins have
---   Shy.Maps.OnMap(fn)                                    -- fn() when the world map opens, changes map, zoom or size
---   Shy.Maps.OnPan(fn)                                    -- fn() at each step of a pan (cheap work only: see OnPan)
---   Shy.Maps.Seen(margin) -> left, right, top, bottom     -- the part of the shown map in view, in shares, grown by
---        `margin` times its own size on every side (nil: nothing shown)
---   Shy.Maps.Lead(who, continent, north, west [, line, first, last]), Shy.Maps.Led()   -- where you are led, for
---        a map that looks ahead (see "Where you are led")
---   Shy.Maps.ToMap(map, continent, north, west) -> x, y   -- a place as shares of a map (beyond 0-1 off it)
---   Shy.Maps.LineToMap(map, continent, norths, wests, count, xs, ys[, bare])   -- a line's points likewise, into
---        xs and ys (false where one has no place), without asking the game of each; bare: the map's rectangle
---        instead, where the whole line lies on it as one
---   Shy.Maps.You(map, seen) -> x, y                       -- where you stand as shares of a map, past its edges too;
---        nil where the map is no part of the world you are in. seen: nil too where its window can't show you
---   Shy.Maps.Mark(parent, size) -> mark                   -- the family's mark on a map (see "Marks");
---        mark:Set(sign, color, lit), sign one of Shy.Maps.SIGNS
---   Shy.Maps.Body(parent, size) -> body                   -- the mark of where your body lies (see "Your body")
---   Shy.Maps.Clear(far, touch) -> alpha                   -- how strongly a mark shows as your arrow comes over it
---   Shy.Maps.MARKER                                       -- how big a marker stands on each map, by its class
---        (see "Marker sizes"): every addon sizes its pins from it, so they stand as large as the game's beside them
---   Shy.Maps.TRAIL                                       -- the ribbon's look (thicknesses, gleam)
---   Shy.Maps.DEPTH                                        -- how a stroke off the ground looks
---   Shy.Maps.Tag(pen, tag)                                -- the strokes laid from now on are `tag`'s (nil: no one's)
---   Shy.Maps.Hit(pen, x, y, reach) -> tag                 -- the tag of the stroke nearest (x, y) (in the pen's units,
---        as strokes are laid), if its edge is within `reach`; nil for none. Lines take no mouse: this is how
---        the line under the mouse is found. A trail's link is its trail's (its tag); what Start put out of
---        sight is nobody's
+--        owner: the frame to draw on. point, anchor: where positions are measured from. down: y goes down.
+--        over: draw on top of other pens on the same frame.
+--     pen.mask     a mask for its textures. Set it before drawing (see RimMask).
+--     pen.quiet    Segment draws no halo
+--     pen.link     a second pen for the piece from you to a trail you've left (see Start)
+--     pen.far      how long that piece can be, in pen units
+--     pen.arrow    { x, y, scale }: the trail starts at the minimap's player arrow (see Maps.ARROW)
+--     pen.yield    called after each stroke, so a coroutine can draw over several frames
+--   Shy.Maps.Begin(pen, unit), Shy.Maps.Finish(pen)
+--   Shy.Maps.Segment(pen, ax, ay, bx, by, thick, alpha, color, depth, look, glow, halo)   one straight line
+--   Shy.Maps.Ribbon(pen, xs, ys, count, color, look)      a line through points: a trail that gets thinner toward its
+--        end, or with `look` a journey's even line (Maps.JOURNEY). color: nil for the trail's. Changes xs and ys.
+--        xs.depth[i]: point i's level. xs.fall[i], xs.water[i]: how much of the stretch that ends at point i is a slow
+--        fall or on water, 0 to 1. All optional.
+--   Shy.Maps.Start(pen, x, y, head, toward) -> stray      hides the part of a ribbon behind you, without redrawing it.
+--        Returns how far you are from it (see "Start").
+--   Shy.Maps.Link(pen, ax, ay, bx, by, color, from, to, depth)   one straight piece that looks like a trail's
+--   Shy.Maps.Tag(pen, tag)                                marks the strokes drawn after it, for Hit (nil: no mark)
+--   Shy.Maps.Hit(pen, x, y, reach) -> tag                 the tag of the closest visible stroke within `reach`, or nil.
+--        This is how to find the line under the mouse.
+--   Shy.Maps.TrailColor() -> r, g, b                      the trail's color: the accent, unless SetTrail changed it
+--   Shy.Maps.LIGHT                                        the color of a Segment without one, a pale blue
+--   Shy.Maps.Trim(xs, ys, count, head, tail) -> count     cuts `head` off a line's start and `tail` off its end.
+--        Changes xs and ys. 0 if nothing is left.
+--   Shy.Maps.Smooth(flat, bend) -> line                   a curve through world points (see below)
+--   Shy.Maps.Nearest(line, north, west, from, to) -> i, yards   the closest point of a line
+--   Shy.Maps.TRAIL, CASE, JOURNEY, DEPTH, BELOW, AIR      how lines look
 --
--- A pen keeps its lines and reuses them stroke after stroke: lay every stroke of a pen between Begin and
--- Finish each time anything moves (Finish hides what this round didn't use). Several ribbons may share a
--- pen. Nothing on a pen moves by itself: once laid, a pen costs nothing until it is laid again.
+-- The minimap
+--   Shy.Maps.Mini(view) -> view                           what the minimap shows now, or nil if unknown. Reuses `view`:
+--        reach (yards to its edge), radius (units), continent, north, west (you), sin, cos, facing (its rotation), square
+--   Shy.Maps.OnMini(view, north, west) -> x, y            a place on the minimap: 0, 0 is the middle, 1 the edge
+--   Shy.Maps.Within(ax, ay, bx, by, square, edge) -> x1, y1, x2, y2, cut   the part of a line that's on the minimap, or
+--        nil. In OnMini's coordinates. edge: Maps.EDGE (where pins stop, the default) or Maps.RIM. cut: the far end was
+--        outside.
+--   Shy.Maps.RimMask(mask, radius, square, crisp)         shapes a mask to the minimap, with a soft edge or a crisp one
+--   Shy.Maps.ArrowReach(arrow, ux, uy) -> units           from the player arrow's middle to its outline
+--
+-- The world map (see "The world map" for more)
+--   Shy.Maps.MapLayer(above) -> frame                     a frame on the map's canvas, `above` levels over the game's
+--        quest pins
+--   Shy.Maps.LineLayer(above) -> frame                    the same, for lines: over the land, under every pin
+--   Shy.Maps.Open(map) -> opened                          opens ShyMaps' map if it's in use, or else the game's, which
+--        can't be opened in combat
+--   Shy.Maps.Hush(who, on)                                hides every layer while anyone asks for it. `who` is any key.
+--   Shy.Maps.MapScale() -> unit, grow                     the unit for a pen on the canvas, and how much bigger pins
+--        are at this zoom (1 to 1 + GROW). nil if unknown.
+--   Shy.Maps.OnMap(fn)                                    fn(why) when the map opens or changes (see below)
+--   Shy.Maps.OnPan(fn)                                    fn() for each step of a pan. Keep it cheap.
+--   Shy.Maps.Seen(margin) -> left, right, top, bottom     the part of the map in view, 0 to 1, plus `margin` times its
+--        size on every side. nil if no map is open.
+--   Shy.Maps.Lead, Shy.Maps.Led                           where you're being guided (see "Guidance")
+--   Shy.Maps.ToMap(map, continent, north, west) -> x, y   a place on a map, 0 to 1 (outside that if it's off the map)
+--   Shy.Maps.LineToMap(map, continent, norths, wests, count, xs, ys, bare)   the same for a whole line (see below)
+--   Shy.Maps.You(map, seen) -> x, y                       your place on a map, even outside 0 to 1. nil if the map
+--        isn't part of the world you're in. seen: nil too if you're too far off the map to be in view.
+--
+-- Marks and pins
+--   Shy.Maps.Mark(parent, size) -> mark                   a round mark with a sign (see "Marks")
+--   Shy.Maps.Body(parent, size) -> body                   the skull where your body is (see "Your body")
+--   Shy.Maps.Clear(far, touch) -> alpha                   fades a mark as your arrow gets close to it
+--   Shy.Maps.MARKER                                       pin sizes, the same as the game's (see "Pin sizes")
 
 local UI = Shy.UI
 
@@ -91,76 +80,65 @@ local Maps = {}
 Shy.Maps = Maps
 
 local AREA = Shy.MEDIA .. "Area"
--- Crisp strokes. The Stroke texture holds `count` cross-sections side by side (`texels` each, `wide` in all),
--- band k for a stroke `from` * (`to` / `from`) ^ ((k - 1) / (count - 1)) screen pixels across its texture:
--- solid, an edge one screen pixel wide, half a pixel clear past it. A stroke wears the band for its width on
--- screen, so its edge fades over one pixel at any width, scale or zoom: sharp, and never a staircase. (An
--- edge that fades over a share of the width is under a pixel on a fine line: stepped; over a wide one: blurred.)
+-- The Stroke texture holds one cross-section ("band") for each of `count` widths, from `from` to `to` screen pixels.
+-- Each has an edge that fades over one pixel. A stroke uses the band for its width on screen, so its edge is sharp at any
+-- size. `texels` is a band's width in the texture, `wide` the texture's.
 local BAND = { count = 32, from = 2.5, to = 48, texels = 4, wide = 128 }
 BAND.step = math.log(BAND.to / BAND.from) / (BAND.count - 1)
 local STROKE = Shy.MEDIA .. "Stroke"
-local PAD = 2         -- screen pixels a crisp stroke's texture runs past its edges: the fade, and clear room
-local CRISP = 0.75    -- a crisp stroke's edge, as a share of the width it is given (the soft strip's that it replaced)
-local HALO, HALO_ALPHA = 9, 0.22   -- extra width of the soft halo round a stroke, and its alpha
--- The soft shadow under a stroke, which lets it stand off light ground as well as dark: its extra width
--- and its alpha. Soft all the way out, so it never shows as a rim (a hard one is jagged where pieces meet).
--- A fainter stroke's shadow fades faster than its color (Shade): a quiet line fades into the ground, not
--- into a dark band with a dull color down it.
+local PAD = 2         -- screen pixels a stroke's texture is wider than the stroke, for the fade
+local CRISP = 0.75    -- a stroke is drawn this share of the `thick` it's given
+local HALO, HALO_ALPHA = 9, 0.22   -- extra width of the halo round a stroke, and its alpha
+-- The shadow under a stroke: extra width and alpha. It fades faster than the color, so a faint line doesn't look like a
+-- dark band.
 local SHADE, SHADE_ALPHA = 4.5, 0.5
 local function Shade(alpha)
 	return SHADE_ALPHA * alpha * alpha
 end
-Maps.EDGE = 0.86             -- how far toward the minimap's rim a pin may sit
-Maps.RIM = 0.98              -- where a line that runs on off the minimap is cut: the rim
-Maps.OVER = 0.85             -- the scale of everything laid over the map's window (Maps.Over, ShyMaps' plate): the map gets the room
--- The ribbon: a tube of light in its case (Maps.CASE), so it stands off any ground whatever the color. Its
--- core's thickness at the start and the end; pieces no longer than `piece` and points no nearer than `least`;
--- its alpha at the end.
--- A long stretch is cut no finer than its look needs, so a ribbon zoomed in close is no more pieces than zoomed out:
--- where its level, fall or water changes along it, `steps` pieces over that stretch (past that a step in width or
--- shade is under a tenth of a pixel); elsewhere `even` over the whole ribbon, each narrowing along itself, so only its
--- fade steps, by a hundredth. A point is kept only where the line bends: one that stands within `bend` screen pixels of
--- the line through its neighbours is left out, so a smooth way is no more pieces than its turns need.
+-- Shares of the minimap's radius: where pins stop, and where lines are cut.
+Maps.EDGE = 0.86
+Maps.RIM = 0.98
+Maps.OVER = 0.85             -- scale of what's laid over the map's window (Maps.Over)
+-- A trail. In pen.unit:
+--   wide, fine    thickness at the start and the end
+--   piece         how long a piece may be
+--   least         points closer together than this are dropped
+--   bend          points this close to the line without them are dropped
+-- fade is the alpha at the end. steps and even limit the number of pieces, so zooming in doesn't add more: `steps` for
+-- a stretch where the level, fall or water changes, `even` for the whole ribbon everywhere else.
 Maps.TRAIL = { wide = 5.4, fine = 3, piece = 9, least = 3, fade = 0.92, steps = 32, even = 8, bend = 0.25 }
--- A ribbon's case (every ribbon but a journey's): its color inked round with a crisp dark edge, which stands it
--- off any ground, light or dark, whatever the color. The edge `edge` pixels (pen units) each side and never
--- under `least` screen pixels, `ink` at `alpha`; the color's own stroke never under `core` screen pixels. Down
--- its middle a gleam, `gleam` of its width, its color `light` of the way to white at `shine`, only on a broad
--- stroke: fading in as it widens from `none` screen pixels to `full`. Under it all a soft shadow, `spread`
--- pixels wider than the case, at `shadow`. (A glow of the color round the dark edge, or a gleam down a fine
--- line, read as stripes: the line looked doubled, not crisp.)
+-- A ribbon's "case": the dark edge and shadow that keep it readable on any ground.
+--   edge, least    the dark edge's width on each side, and its minimum in screen pixels
+--   ink, alpha     its color
+--   core           the colored part's minimum width in screen pixels
+--   gleam          the pale stripe down the middle, as a share of the width. Only on wide lines, because on thin ones
+--                  it looks like two lines: it fades in between `none` and `full` screen pixels, up to alpha `shine`.
+--   light          how much paler than the line it is, 0 to 1
+--   spread, shadow the shadow's extra width and alpha
 Maps.CASE = { edge = 1.2, least = 1.25, ink = { 0.02, 0.02, 0.03 }, alpha = 0.95, core = 1.5,
 	gleam = 0.34, light = 0.6, shine = 0.6, full = 7, none = 4.5, spread = 4, shadow = 0.4 }
--- A journey's look (Ribbon's `look`; Shy.Maps.Trip): in its case as a trail is (Maps.CASE), in the color of
--- its kind (a flight's, a boat's, a zeppelin's), and told from a trail at a glance: it keeps its width `wide`
--- all the way (a trail tapers), with no gleam down it.
+-- The `look` of a journey (a flight, a boat: Shy.Maps.Trip). The same width all the way and no gleam, so it doesn't
+-- look like a trail you walk.
 Maps.JOURNEY = { wide = 4.6 }
--- A stroke off the ground. A level up: its halo's share gained, how much darker and wider its shadow, how
--- much broader the stroke. edge: how near the world map's edge a line to a place off the map runs, as a
--- share of the map.
+-- A line above the ground: how much is added to its halo's alpha, its shadow's alpha and width, and the line's width.
+-- edge: for a line to a place off the world map, how close to the map's edge it stops, as a share of the map.
 Maps.DEPTH = { overHalo = 0.45, shade = 0.7, shadow = 1.5, wide = 0.2, edge = 0.004 }
--- Under the ground (a cave, a hall, a tunnel, a city's covered ways) a stroke is light seen through it: its
--- dark edge dissolves into a soft glow of its own color and the stroke itself grows paler, as though lit from
--- beneath. All by degrees as the way goes under (depth 0 to -1, eased), so a line going in at a door melts
--- into its glow and comes back out of it, one line all the way. At full depth: the edge kept at `edge` of its
--- strength (a pale color still reads on pale ground), the glow `glow` strong and `spread` pixels wider than
--- the edge, the stroke `pale` of the way to white and `thin` of its width.
+-- A line under the ground: the dark edge fades to `edge` of its alpha, the shadow becomes a glow in the line's color
+-- (alpha `glow`, `spread` wider), the line turns `pale` of the way to white and `thin` of its width.
 Maps.BELOW = { edge = 0.25, glow = 0.42, spread = 7, pale = 0.28, thin = 0.86 }
--- A stretch of a ribbon not walked on the ground (Ribbon's xs.fall and xs.water): a fall slowed off a cliff
--- turns toward the pale of the open sky and fines down, a contrail; water crossed turns partly toward
--- the sea's glass. `share` of the way to the color, the stroke's width times `thin`.
+-- A slow fall or water (Ribbon's xs.fall and xs.water): its color moves `share` of the way to `color`, and its width is
+-- multiplied by `thin`.
 Maps.AIR = { fall = { color = { 0.84, 0.94, 1.00 }, share = 0.85, thin = 0.6 }, water = { color = { 0.40, 0.86, 0.92 }, share = 0.55, thin = 1.12 } }
 
--- Where you are led
+-- Guidance
 --
--- Whoever draws the way you follow says where it goes, and a map that keeps you in its middle looks ahead
--- along it. `who`: a key of the leader's own (several may lead; the one that began last is followed).
+-- Whatever guides you says where to, so a map centered on you can show more of what's ahead.
 --   Shy.Maps.Lead(who, continent, north, west [, line, first, last])
---        the place led to, and the line there where the leader has one of its own (a flight's, a boat's:
---        { north = {}, west = {}, n }, from its point `first`, the next ahead of you, to `last`). With no
---        line the way is the trail kept to the place (Shy.Way.Trailed), or straight at it.
---        No continent: `who` leads nowhere now.
---   Shy.Maps.Led() -> continent, north, west, line, first, last     nil while nobody leads
+--        who: any key. If several guide you, the one that started last counts.
+--        line: { north = {}, west = {}, n }, for a flight or a boat. first: its next point ahead of you. last: its end.
+--        Without a line, the way is the trail to the place (Shy.Way.Trailed), or straight.
+--        No continent: `who` is done.
+--   Shy.Maps.Led() -> continent, north, west, line, first, last     nil if nothing guides you
 local leads, leading, began = {}, nil, 0
 function Maps.Lead(who, continent, north, west, line, first, last)
 	local lead = leads[who]
@@ -192,23 +170,21 @@ function Maps.Led()
 	return lead.continent, lead.north, lead.west, lead.line, lead.first, lead.last
 end
 
--- A line's regions are set only where something changed: the maps lay every line again many times a
--- second, mostly as it already stands. Each region keeps what it was last given (.up, .alpha, .r, .g, .b,
--- .a); only this file shows, hides, fades or colors them.
--- The game rebuilds a region's picture where it is shown again or placed anew (Fit), and what it keeps of
--- the color and alpha then is not always what it was given (a leg's shadow came back black and solid, and
--- stayed so until a zoom placed it again). So at those two moments a region is given its color and alpha
--- over again; between them, nothing is set that already stands.
+-- Lines are redrawn many times a second, mostly unchanged. So each region remembers what it was last given (.up,
+-- .alpha, .r, .g, .b, .a), and only changes are sent to the game. Nothing outside this file may show, hide or color them.
+--
+-- The game can lose a region's color and alpha when it's shown again or moved (a shadow came back solid black). So both
+-- are set again then.
 local function Up(region)
 	if not region.up then
 		region.up = true
 		region:Show()
-		-- (Back in sight: colored and faded again by whoever lays it, this round.)
+		-- Makes the next Tint, Color and Alpha set them.
 		region.r, region.alpha = nil, nil
 	end
 end
 
--- The color and alpha a region was last given, given again (Fit).
+-- After a move (Fit).
 local function Again(region)
 	if region.r ~= nil then region:SetVertexColor(region.r, region.g, region.b, region.a) end
 	if region.alpha ~= nil then region:SetAlpha(region.alpha) end
@@ -228,7 +204,7 @@ local function Alpha(region, alpha)
 	end
 end
 
--- Its color, through the theme (UI.Tint) whenever it changes, so a theme color still follows the accent.
+-- color: { r, g, b, a }, or a function that returns them, like Theme.Accent. UI.Tint makes that follow the theme.
 local function Tint(region, color, alpha)
 	local r, g, b, a
 	if type(color) == "function" then
@@ -243,7 +219,7 @@ local function Tint(region, color, alpha)
 	end
 end
 
--- A color of its own (a shadow), not the theme's.
+-- For colors that don't follow the theme.
 local function Color(region, r, g, b, a)
 	if region.r ~= r or region.g ~= g or region.b ~= b or region.a ~= a then
 		region.r, region.g, region.b, region.a = r, g, b, a
@@ -257,7 +233,7 @@ function Maps.Pen(owner, point, anchor, down, over)
 	return { owner = owner, point = point, anchor = anchor, down = down, unit = 1, px = 1, pad = PAD, lines = { used = 0 }, sub = over and 3 or 0 }
 end
 
--- Screen pixels a pen unit (pen.px) where its owner stands now, and a crisp stroke's room in pen units.
+-- pen.px: screen pixels per pen unit. pen.pad: PAD in pen units.
 local function Pixels(pen)
 	local per = UI.Per(pen.owner)
 	if per then
@@ -266,9 +242,9 @@ local function Pixels(pen)
 	end
 end
 
-local Settle   -- (Joints, below.)
-local Whole    -- (Start, below.)
-local Unlink   -- (Start, below.)
+local Settle
+local Whole
+local Unlink
 
 function Maps.Begin(pen, unit)
 	Settle(pen)
@@ -279,13 +255,12 @@ function Maps.Begin(pen, unit)
 	if pen.traced then pen.traced.n = 0 end
 end
 
--- Tagged strokes: each one's ends and half its width, kept in the pen's own lists as it is laid.
+-- pen.traced lists the tagged strokes: their ends, half their width, and the `set` (the textures) of each.
 function Maps.Tag(pen, tag)
 	pen.tag = tag
 	if tag ~= nil and not pen.traced then pen.traced = { n = 0, ax = {}, ay = {}, bx = {}, by = {}, half = {}, tag = {}, set = {} } end
 end
 
--- (set: the piece it is, for one put out of sight.)
 local function Trace(pen, set, ax, ay, bx, by, half)
 	local t = pen.traced
 	local n = t.n + 1
@@ -322,17 +297,14 @@ local function Lighter(color, by)
 	return { color[1] + (1 - color[1]) * by, color[2] + (1 - color[2]) * by, color[3] + (1 - color[3]) * by }
 end
 
--- Moonlight, a cool white-blue: a journey's light where it is given no color of its own.
 Maps.LIGHT = { 0.62, 0.78, 1.00 }
 
--- The trail's color: the theme's accent, as the theme has it now, so the trail follows it. Its dark case
--- (Maps.CASE) stands it off any ground. The gleam down its middle is paler: of the way to white.
 local Theme = Shy.Theme
 local function Toward(r, g, b, by)
 	return r + (1 - r) * by, g + (1 - g) * by, b + (1 - b) * by
 end
--- Maps.SetTrail({ r, g, b }): a color of its own for a while (a quest chain followed, in the chain's color); nil
--- gives it back to the accent. Whoever lays the trail lays it again to wear it.
+-- Maps.SetTrail({ r, g, b }): changes the trail's color, like while you follow a quest chain. nil goes back to the
+-- accent. It shows the next time the trail is drawn.
 local trailOwn
 function Maps.SetTrail(color)
 	trailOwn = color
@@ -346,7 +318,7 @@ local function TrailGleam()
 	return Toward(r, g, b, Maps.CASE.light)
 end
 
--- A caller's color `by` of the way to white: a color as it was given (a table, or a function the theme reads).
+-- A color moved `by` (0 to 1) toward white. A function gives a function, so it still follows the theme.
 local function Pale(color, by)
 	if type(color) == "function" then
 		return function()
@@ -357,35 +329,34 @@ local function Pale(color, by)
 	return Lighter(color, by)
 end
 
--- A region of a line, laid where its points fall to the fraction of a pixel. Snapped to the screen's
--- pixels, as regions are unless told, a thin line at a slant is a staircase, and one that moves shimmers.
+-- Regions snap to whole pixels by default, which makes a slanted line jagged and a moving one shimmer.
 local function Unsnapped(region)
 	region:SetSnapToPixelGrid(false)
 	region:SetTexelSnappingBias(0)
 	return region
 end
 
--- A crisp stroke: the Stroke texture, its band chosen as it is laid (Band).
+-- Gives a texture the sharp Stroke art. Band picks the part for its width.
 local function Crisp(texture)
 	texture:SetTexture(STROKE, "CLAMP", "CLAMP")
 	texture.crisp, texture.band = true, nil
 	return texture
 end
 
--- How wide a stroke's texture is laid, in pen units: a crisp one's edge (.wide) and the room for its fade.
+-- A stroke's texture width in pen units: the stroke's width (.wide), plus room for a sharp one's fade.
 local function Span(pen, texture)
 	if texture.crisp then return texture.wide + (pen.pad or PAD) end
 	return texture.wide
 end
 
--- ... at the end of its piece (`set`): narrower where the piece narrows along itself (Taper).
+-- The same at the end of its piece, which can be narrower (Taper).
 local function SpanEnd(pen, set, texture)
 	local far = set[1].corner[29] and texture.far
 	if not far then return Span(pen, texture) end
 	return texture.crisp and far + (pen.pad or PAD) or far
 end
 
--- A crisp stroke's band, for `span` pen units across (Span) on screen.
+-- span: the texture's width, from Span.
 local function Band(pen, texture, span)
 	local k = math.floor(math.log(math.max(span * (pen.px or 1), BAND.from) / BAND.from) / BAND.step + 1.5)
 	if k > BAND.count then k = BAND.count end
@@ -396,7 +367,7 @@ local function Band(pen, texture, span)
 	end
 end
 
--- A stroke's second line: the soft shadow under it, or (case) the crisp dark case round a ribbon.
+-- Makes a piece's second stroke the dark edge of a ribbon (case), or a soft shadow.
 local function Under(line, case)
 	local c = line.corner
 	if c[26] == case then return end
@@ -410,19 +381,26 @@ local function Under(line, case)
 	end
 end
 
--- Joints
--- A line of pieces is drawn as one band, as the game draws its quest areas. Each of a piece's strokes is
--- a texture whose four corners are set where they belong (SetVertexOffset), and where a piece starts where
--- the one before it ended, the two share their corners at the turn, on the line that halves it. Nothing
--- overlaps and nothing gaps, so a see-through line shows no seam where its pieces meet. A shared corner
--- comes in no farther along than half the shorter piece (a piece is never folded over itself) and sits no
--- more than MITER half-widths out (a hairpin's point is cut short).
+-- Pieces and strokes
+--
+-- A line is made of straight pieces. A piece (`set`) is three or four strokes on top of each other: [1] halo or shadow,
+-- [2] shadow or dark edge, [3] the color, [4] the gleam. Each stroke is a texture whose four corners are moved with
+-- SetVertexOffset. Where a piece starts at the end of the last one, the two share their corners, so a see-through line
+-- has no seams or gaps.
+--
+-- A shared corner sticks out at most MITER half-widths, which cuts the point off a sharp turn.
 local MITER = 3
 
--- One stroke of a piece: a texture, its corners moved where they belong (Fit).
--- corner layout: [1..8] current corners, [9..12] saved start corners (Start), [13..25] last Fit cache
--- (left, right, bottom, top, c1..c8, anchor), [26] case (0/true/false).
--- On set[1], [27..30] also hold the piece flags (turn, loose, tapered, cut) so `set` stays at 8 hash keys.
+-- texture.corner:
+--   1-4, 5-8   the corners at its start and end: left x, y, right x, y
+--   9-12       the start's corners before Start moved them
+--   13-25      what Fit last set
+--   26         what Under last set
+-- and on a piece's first stroke, for the whole piece (here so `set` stays at 8 hash keys):
+--   27         pen.turn when it was drawn, or false
+--   28         its start needs placing when it's shown again (Loose)
+--   29         it gets narrower toward its end (Taper)
+--   30         hidden by Start (Cut)
 local function Piece(pen, sub)
 	local texture = Unsnapped(pen.owner:CreateTexture(nil, "ARTWORK", nil, sub))
 	texture.corner = {
@@ -434,19 +412,13 @@ local function Piece(pen, sub)
 	return texture
 end
 
--- A stroke's ends across: its left and right corners at the start (from 1) or the end (from 5), half `h`
--- either side of (x, y) along the normal (nx, ny). Pen units, y up.
+-- Sets two corners, `h` to each side of (x, y) along (nx, ny). from: 1 for the start, 5 for the end. y is up here.
 local function Ends(corner, from, x, y, nx, ny, h)
 	corner[from], corner[from + 1], corner[from + 2], corner[from + 3] = x + nx * h, y + ny * h, x - nx * h, y - ny * h
 end
 
--- A stroke where its corners are: its rect is the box round all four, each corner moved from that box's
--- own. Its texture's top runs down the left of its way, as a Line's does.
--- The game culls and clips a region by its rect, never by where its corners were moved: a rect smaller
--- than the stroke would take the stroke out of sight wherever the rect left the map's window or fell
--- under a pixel, however much of the stroke was on screen. So the rect holds the whole stroke, and is
--- never under a screen pixel across (pen.unit).
--- (Set only where it moved: corner[13..25] holds what it was last given.)
+-- Places a stroke's texture on its corners. The game hides a region by its rect, not by its moved corners, so the rect
+-- holds all four corners and is at least a pixel wide and high. A smaller one can hide a stroke that's on screen.
 local function Fit(pen, texture)
 	local c = texture.corner
 	local left, right = math.min(c[1], c[3], c[5], c[7]), math.max(c[1], c[3], c[5], c[7])
@@ -474,9 +446,8 @@ local function Fit(pen, texture)
 	Again(texture)
 end
 
--- The last piece laid is placed only once the next one is laid (which may share its end) or the pen is
--- finished: each stroke is placed once a round. One out of sight is not placed at all: it is when a round
--- lays it in sight again. (A quiet leg's halo, never seen, was a third of what laying the leg asked of the game.)
+-- Places the last piece. That waits until the next one is drawn or the pen is finished, because the next can move its
+-- end. Hidden strokes are skipped.
 Settle = function(pen)
 	local set = pen.pending
 	if not set then return end
@@ -489,8 +460,8 @@ Settle = function(pen)
 	end
 end
 
--- Lay a piece's first `count` strokes (each .wide across) from a to b, joined to the piece before it when
--- it starts where that one ended.
+-- Works out the corners of a piece's first `count` strokes, from a to b, and joins it to the last piece if it starts
+-- where that one ended.
 local function Lay(pen, set, ax, ay, bx, by, count)
 	local sign = pen.down and -1 or 1
 	ay, by = ay * sign, by * sign
@@ -508,10 +479,11 @@ local function Lay(pen, set, ax, ay, bx, by, count)
 			mx, my = mx / m, my / m
 			cos = mx * nx + my * ny
 			sin = math.sqrt(math.max(0, 1 - cos * cos))
-			-- (A ribbon's long piece turns as the short ones it stands for would: pen.turn.)
+			-- How far along the shared corner may go: half the shorter piece, or it would fold over itself. pen.turn is the
+			-- length to use for a long piece that replaces several short ones.
 			reach = math.min(before[1].corner[27] or before.length, pen.turn or length) / 2
 		else
-			-- (It turns straight back: two square ends.)
+			-- It turns straight back, so they share nothing.
 			mx = nil
 		end
 	end
@@ -522,7 +494,6 @@ local function Lay(pen, set, ax, ay, bx, by, count)
 			local corner = texture.corner
 			local span = Span(pen, texture)
 			if texture.crisp then Band(pen, texture, span) end
-			-- (A piece that ends finer than it begins: each stroke's own width there, Taper.)
 			Ends(corner, 5, bx, by, nx, ny, (tapered and SpanEnd(pen, set, texture) or span) / 2)
 			local prior = mx and i <= before.count and before[i]
 			if prior and prior.up == false then prior = nil end
@@ -531,8 +502,7 @@ local function Lay(pen, set, ax, ay, bx, by, count)
 				h = (SpanEnd(pen, before, prior) + span) / 4
 				s = math.min(MITER, 1 / cos)
 				if h * s * sin > reach then s = reach / (h * sin) end
-				-- (A piece too short for the turn would bring the shared corner in under the stroke's own width,
-				-- and the long piece beside it is drawn down to a point: the two keep their square ends there.)
+				-- Too short for this turn: a shared corner would make the line thinner here.
 				if s < 1 then prior = nil end
 			end
 			if prior then
@@ -543,7 +513,6 @@ local function Lay(pen, set, ax, ay, bx, by, count)
 			end
 		end
 	end
-	-- (The piece before, its end now known; this one once the next is laid.)
 	Settle(pen)
 	pen.pending = set
 	set.ax, set.ay, set.bx, set.by, set.nx, set.ny, set.length, set.count = ax, ay, bx, by, nx, ny, length, count
@@ -551,17 +520,15 @@ local function Lay(pen, set, ax, ay, bx, by, count)
 	s1[27], s1[28] = pen.turn or false, false
 end
 
--- A piece's fourth stroke, over its others, made the first time it is asked for, in sight: a ribbon's
--- gleam, or a journey's core.
+-- Creates and shows an extra stroke, on top of the others.
 local function Over(pen, set, i)
 	if not set[i] then set[i] = Crisp(Piece(pen, pen.sub + i - 1)) end
-	-- (In sight first: Up forgets what a region back in sight was given, so it is faded and colored after.)
+	-- Before Alpha and any color, because Up clears both.
 	Up(set[i])
 	Alpha(set[i], 1)
 	return set[i]
 end
 
--- A color as it was given (a table, or a function the theme reads): r, g, b.
 local function RGB(color)
 	if type(color) == "function" then
 		local r, g, b = color()
@@ -570,18 +537,14 @@ local function RGB(color)
 	return color[1], color[2], color[3]
 end
 
--- How far under the ground a stroke at `depth` is, eased (Maps.BELOW): 0 on it, 1 fully under.
+-- How far under the ground: 0 on it, 1 fully under, eased in between.
 local function Below(depth)
 	local below = depth and depth < 0 and math.min(1, -depth) or 0
 	return below * below * (3 - 2 * below)
 end
 
--- A ribbon in its case (Maps.CASE): its color, in a crisp dark edge, with a pale gleam down its middle where
--- it is broad, on a soft shadow. Raised (depth over 0), broader on a deeper shadow. Under the ground (depth
--- under 0, Maps.BELOW) the edge melts into a glow of its color and the stroke pales. Which is lit, and how
--- many strokes it has.
--- A cased stroke's widths in pen units, for a core `thick` at `depth`: the color's stroke, its dark edge
--- either side, how far its shadow spreads past that; and how raised and how far under it is.
+-- A ribbon's widths in pen units: its color, the dark edge on each side, and the shadow's extra width. Also returns
+-- how far above and under the ground it is, 0 to 1.
 local function CaseWide(pen, thick, depth)
 	local CASE, DEPTH, BELOW, px = Maps.CASE, Maps.DEPTH, Maps.BELOW, pen.px or 1
 	local raised = depth and depth > 0 and depth or 0
@@ -591,8 +554,7 @@ local function CaseWide(pen, thick, depth)
 	return core, edge, (CASE.spread * (1 + DEPTH.shadow * raised) + (BELOW.spread - CASE.spread) * below) * pen.unit, raised, below
 end
 
--- A cased piece that ends finer than it begins: each stroke's width at its far end (.far), for a core
--- `thick` there. Lay reads them.
+-- Makes a piece narrow to `thick` at its end. .far is each stroke's width there, for Lay.
 local function Taper(pen, set, thick, depth)
 	local core, edge, spread = CaseWide(pen, thick, depth)
 	set[1].far, set[2].far, set[3].far = core + 2 * edge + spread, core + 2 * edge, core
@@ -600,10 +562,11 @@ local function Taper(pen, set, thick, depth)
 	set[1].corner[29] = true
 end
 
+-- Colors a ribbon's piece and sets its widths. Returns the same as Dress.
 local function Cased(pen, set, thick, alpha, color, depth, journey)
 	local CASE, DEPTH, BELOW, px = Maps.CASE, Maps.DEPTH, Maps.BELOW, pen.px or 1
 	local core, edge, spread, raised, below = CaseWide(pen, thick, depth)
-	-- The soft shadow under it, turning into a glow of its color as it goes under.
+	-- The shadow turns into a glow under the ground.
 	local shadow = CASE.shadow * (1 + DEPTH.shade * raised)
 	if below > 0 then
 		local r, g, b = RGB(color)
@@ -625,7 +588,6 @@ local function Cased(pen, set, thick, alpha, color, depth, journey)
 		Tint(set[3], color, alpha)
 	end
 	set[3].wide = core
-	-- (A journey: even, its color its kind's, no gleam down it.)
 	local shine = journey and 0 or CASE.shine * (1 - below) * math.min(1, math.max(0, (core * px - CASE.none) / (CASE.full - CASE.none)))
 	if shine <= 0 then
 		if set[4] then Down(set[4]) end
@@ -637,15 +599,13 @@ local function Cased(pen, set, thick, alpha, color, depth, journey)
 	return 3, 4
 end
 
--- How the strokes of a piece look; their widths (.wide, in pen units: a crisp one's to its edges), laid by
--- Lay. Which is lit, and how many strokes it has.
+-- Colors a piece's strokes and sets their widths (.wide, in pen units). bare: no halo.
+-- Returns the number of the colored stroke, and how many strokes the piece uses.
 local function Dress(pen, set, thick, alpha, color, depth, look, glow, halo, bare)
-	-- (Whole, as it is laid: nothing changes a stroke's alpha after.)
 	if not bare then Alpha(set[1], 1) end
 	Alpha(set[3], 1)
 	color = color or Maps.LIGHT
 	glow, halo = glow or 1, halo or color
-	-- A journey: in its case as a trail is, even all the way, in its own color (Maps.JOURNEY).
 	if look then return Cased(pen, set, thick, alpha, color, depth, true) end
 	if pen.cased then return Cased(pen, set, thick, alpha, color, depth) end
 	if set[4] then Down(set[4]) end
@@ -664,7 +624,7 @@ local function Dress(pen, set, thick, alpha, color, depth, look, glow, halo, bar
 		set[3].wide = thick * (1 + DEPTH.wide * raised) * pen.unit * CRISP
 		return 3, 3
 	end
-	-- (Under the ground, Maps.BELOW: its shadow fades, its halo grows into a glow and the stroke pales.)
+	-- On the ground or under it
 	local BELOW, below = Maps.BELOW, Below(depth)
 	if not bare then
 		Tint(set[1], halo, math.min(1, HALO_ALPHA * glow * alpha * (1 + 2 * below)))
@@ -685,8 +645,9 @@ local function Dress(pen, set, thick, alpha, color, depth, look, glow, halo, bar
 	return 3, 3
 end
 
--- look: a journey's (Maps.JOURNEY): even all the way, in its case, no gleam.
--- glow: the halo this many times a plain stroke's. halo: its color, where that isn't the stroke's.
+-- look: Maps.JOURNEY, for a dark edge instead of the halo.
+-- glow: the halo's strength (default 1, 0 for none). halo: its color, if it isn't the line's.
+-- Returns the number of the colored stroke in its set.
 function Maps.Segment(pen, ax, ay, bx, by, thick, alpha, color, depth, look, glow, halo)
 	local pool = pen.lines
 	pool.used = pool.used + 1
@@ -695,7 +656,7 @@ function Maps.Segment(pen, ax, ay, bx, by, thick, alpha, color, depth, look, glo
 		local sub = pen.sub
 		set = { Piece(pen, sub), Piece(pen, sub + 1), Piece(pen, sub + 2),
 			ax = 0, ay = 0, bx = 0, by = 0, nx = 0, ny = 0, length = 0, count = 0 }
-		-- Across the soft disc's middle: full along the halo's own middle, gone at its edges.
+		-- A thin slice through the middle of a soft disc, so it fades toward both sides.
 		set[1]:SetTexture(AREA)
 		set[1]:SetTexCoord(0.49, 0.51, 0, 1)
 		Under(set[2], look ~= nil or pen.cased == true)
@@ -703,14 +664,13 @@ function Maps.Segment(pen, ax, ay, bx, by, thick, alpha, color, depth, look, glo
 		pool[pool.used] = set
 	end
 	if pen.tag ~= nil then Trace(pen, set, ax, ay, bx, by, thick * pen.unit / 2) end
-	-- (pen.quiet: a plain stroke given no glow has no halo: its first line stays out of sight.)
 	if glow == nil and pen.quiet then glow = 0 end
 	local bare = glow == 0 and not look and not pen.cased
 	if bare then Down(set[1]) else Up(set[1]) end
 	Up(set[2])
 	Up(set[3])
 	local lit, count = Dress(pen, set, thick, alpha, color, depth, look, glow, halo, bare)
-	-- (pen.taper: the core it ends at, a link's. A piece laid plain after one is as wide all the way again.)
+	-- pen.taper: the thickness this piece ends at, if it narrows.
 	if pen.taper then Taper(pen, set, pen.taper, depth) else set[1].corner[29] = false end
 	Lay(pen, set, ax, ay, bx, by, count)
 	return lit
@@ -760,8 +720,8 @@ function Maps.Trim(xs, ys, count, head, tail)
 	return count
 end
 
--- How much of a stretch is in the air or on water at `t` of the way along it: its own share in the middle,
--- easing over its first and last EASE to halfway toward the stretch either side, so it fades in and out.
+-- How much of a fall or water (`list`: xs.fall or xs.water) stretch i has at `t`, 0 to 1 along it. Over the first and
+-- last EASE of the stretch it blends into its neighbours.
 local EASE = 0.25
 local function Share(list, i, t, count)
 	local here = list[i] or 0
@@ -775,18 +735,18 @@ local function Share(list, i, t, count)
 	return here
 end
 
--- Whether any of stretch i is in the air or on water, as Share reads it (its neighbours' ends too).
+-- Whether Share is over 0 anywhere on stretch i.
 local function Aloft(list, i, count)
 	return (list[i] or 0) > 0 or (i > 2 and (list[i - 1] or 0) > 0) or (i < count and (list[i + 1] or 0) > 0)
 end
 
--- A piece's width and color where it falls or crosses water (Maps.AIR), in the pen's own color tables.
+-- Returns a piece's thickness and color in a fall or on water. The color tables are kept on the pen and reused.
 local function Air(pen, piece, i, t, thick, color, fall, water, count)
 	local fell, wet = fall and Share(fall, i, t, count) or 0, water and Share(water, i, t, count) or 0
 	if fell <= 0 and wet <= 0 then return thick, color end
 	local AIR = Maps.AIR
 	local base = color or Maps.LIGHT
-	-- A color marked `plain` keeps its tint over water and in a fall. Only the width changes.
+	-- color.plain: only the width changes.
 	if type(base) == "table" and base.plain then
 		return thick * (1 + (AIR.fall.thin - 1) * fell) * (1 + (AIR.water.thin - 1) * wet), color
 	end
@@ -804,11 +764,10 @@ local function Air(pen, piece, i, t, thick, color, fall, water, count)
 	return thick * (1 + (AIR.fall.thin - 1) * fell) * (1 + (AIR.water.thin - 1) * wet), mixed
 end
 
--- A trail's color on a pen: a caller's own, or the trail's (the theme's accent) for none, and the paler gleam
--- down it (a color's own `gleam` where it has one). Returns the color.
--- (Laid many times a second: nothing is made for a color already seen. none: no levels given, every point on the
--- ground; it stays empty, as only nil is copied into it. pales: a color function's gleam, made once.)
+-- none: the depths of a ribbon without any. Only nil is ever written to it.
+-- pales: color function -> its gleam. Cached, because ribbons are drawn many times a second.
 local KEEP = { none = {}, pales = setmetatable({}, { __mode = "k" }) }
+-- Sets pen.gleam for a color (color.gleam, or a paler version of it), and returns the color, or the trail's for nil.
 local function Wear(pen, color)
 	if not color then
 		pen.gleam = TrailGleam
@@ -840,9 +799,9 @@ local function Wear(pen, color)
 	return color
 end
 
--- The points a ribbon keeps where its line bends (TRAIL.bend): Douglas and Peucker's way, from each point where its
--- level, fall or water changes to the next (those are always kept). A point left out goes into its stretch: of[i] is
--- the point before it. The lists are written over in place; the new count. (BEND: lists kept from ribbon to ribbon.)
+-- Drops the points a ribbon doesn't need (Douglas-Peucker, within TRAIL.bend), in place, and returns the new count.
+-- Points where the level, fall or water changes stay. `of` maps each point the caller gave (`fed` of them) to the one
+-- that's left for it. BEND holds lists it reuses.
 local BEND = { keep = {}, stack = {}, to = {} }
 local function Bends(pen, xs, ys, count, depth, fall, water, of, fed)
 	if count < 3 then return count end
@@ -874,7 +833,6 @@ local function Bends(pen, xs, ys, count, depth, fall, water, of, fed)
 		local span = dx * dx + dy * dy
 		local far, at = -1, nil
 		for i = a + 1, b - 1 do
-			-- (How far the point is from the stretch a to b: from its ends where it falls past them.)
 			local px, py = xs[i] - ax, ys[i] - ay
 			local t = span > 0 and (px * dx + py * dy) / span or 0
 			local off
@@ -916,9 +874,7 @@ local function Bends(pen, xs, ys, count, depth, fall, water, of, fed)
 	return n
 end
 
--- One piece of a trail by itself, from a to b, however long: in its case and `color` (the trail's for none)
--- as a ribbon is. from, to: how far down a ribbon's taper each end is (0 as broad and bright as a ribbon
--- begins, 1 as fine as it ends). A ribbon is many short pieces, each set again when it moves. This is one.
+-- from, to: which part of a trail it looks like. 0 is as thick as a trail's start, 1 as thin as its end.
 function Maps.Link(pen, ax, ay, bx, by, color, from, to, depth)
 	local TRAIL = Maps.TRAIL
 	color = Wear(pen, color)
@@ -927,18 +883,17 @@ function Maps.Link(pen, ax, ay, bx, by, color, from, to, depth)
 	pen.cased, pen.taper = nil, nil
 end
 
--- Short pieces, each a little finer and fainter than the one before. look: a journey's (Maps.JOURNEY)
--- instead: even all the way.
--- With no `color`, a trail wears the trail's color (Maps.TrailColor) in its case (CASE, TRAIL).
--- The line it was laid along is kept for Start (pen.trail, a journey's pen.path): x, y, along (pen units to
--- each point), level (each point's depth), n; of[i]: which of them the i-th point given is (a point too near
--- the last is left out), fed of them given. leadX, leadY: where its last stretch runs on to, for a line laid
--- cut short (whoever lays it says, after).
+-- Keeps the line for Start, in pen.trail (or pen.path for a journey):
+--   x, y, n         the points that are left
+--   along, level    each point's distance from the start in pen units, and its level
+--   of, fed         of[i]: the point left for the caller's point i. fed: how many the caller gave. Trails only.
+--   leadX, leadY    where the line goes after its last point, if the caller cut it short. The caller sets these.
+--   toX, toY        where the link leads, while there is one (Start)
+--   from, walked    set by Start: how far along the visible part begins, and how far along you are
 function Maps.Ribbon(pen, xs, ys, count, color, look)
 	local TRAIL = Maps.TRAIL
-	-- A point nearer the last one than a piece is worth drawing is left out: a line a fraction of a pixel
-	-- long isn't drawn at all, and a stretch made of those (a twist seen from afar, a way on a map
-	-- zoomed out) would be a gap in the ribbon.
+	-- Drop points that are too close together. The game doesn't draw a line shorter than a pixel, so several in a row
+	-- would leave a gap.
 	local least, kept = (TRAIL.least * pen.unit) ^ 2, 1
 	local depth = xs.depth or KEEP.none
 	local path = pen.kept
@@ -956,7 +911,7 @@ function Maps.Ribbon(pen, xs, ys, count, color, look)
 		of[1] = 1
 	end
 	path.fed = count
-	-- (A stretch left out is joined to the one after it, which then is as much fall or water as either.)
+	-- A dropped stretch passes its fall and water on to the next.
 	local fall, water, fell, wet = xs.fall, xs.water, 0, 0
 	for i = 2, count do
 		if fall then fell = math.max(fell, fall[i] or 0) end
@@ -968,7 +923,7 @@ function Maps.Ribbon(pen, xs, ys, count, color, look)
 			if water then water[kept] = wet end
 			fell, wet = 0, 0
 		elseif i == count and kept > 1 then
-			-- (It still ends where it ends.)
+			-- The end always stays.
 			xs[kept], ys[kept], depth[kept] = xs[i], ys[i], depth[i]
 			if fall then fall[kept] = math.max(fall[kept] or 0, fell) end
 			if water then water[kept] = math.max(water[kept] or 0, wet) end
@@ -979,20 +934,16 @@ function Maps.Ribbon(pen, xs, ys, count, color, look)
 	local whole = 0
 	for i = 2, count do whole = whole + math.sqrt((xs[i] - xs[i - 1]) ^ 2 + (ys[i] - ys[i - 1]) ^ 2) end
 	local sofar, pieces = 0, pen.lines.used
-	-- (Where each of a trail's pieces begins and ends along it, for Start.)
+	-- Where each piece starts and ends along the line, for Start. Start works on the pen's trail if it has one, or else
+	-- its journey.
 	pen.span0, pen.span1 = pen.span0 or {}, pen.span1 or {}
-	-- (A journey's too, for Start, where no trail shares the pen: a trail's come first.)
 	if not look or not pen.trail then pen.firstPiece = pieces + 1 end
-	-- A journey: in its kind's color, or the trail's (the theme's accent) for none.
 	if look then color = color or Maps.TrailColor end
-	-- A trail: in its case (Maps.CASE), in the trail's color (the theme's accent) or a caller's own, with a
-	-- paler gleam down it. (pen.wore: the color it was given, for its link.)
 	if not look then
-		pen.wore = color
+		pen.wore = color   -- for its link
 		color = Wear(pen, color)
 	end
 	pen.cased = true
-	-- The way Start follows the player along: its points, and the pixels along it to each.
 	if look then pen.path = path else pen.trail = path end
 	path.n, path.along[1], path.from, path.walked = count, 0, 0, 0
 	path.leadX, path.leadY, path.toX, path.toY = nil, nil, nil, nil
@@ -1005,12 +956,9 @@ function Maps.Ribbon(pen, xs, ys, count, color, look)
 		local dx, dy = xs[i] - ax, ys[i] - ay
 		local length = math.sqrt(dx * dx + dy * dy)
 		local parts = math.ceil(length / (TRAIL.piece * pen.unit))
-		-- (The level changes over the pieces between two points: a way goes under by degrees.)
 		local from, to = depth[i - 1] or 0, depth[i] or 0
-		-- A plain stretch (its level, fall and water the same all along) is laid in as few pieces as its fade needs
-		-- (TRAIL.even over the whole), each narrowing along itself as the ribbon does; a journey's, even all the
-		-- way, in one. One whose look changes along it, in pieces enough for that (TRAIL.steps). Each piece still
-		-- turns into the next stretch as a piece of TRAIL.piece pixels would (pen.turn).
+		-- A plain stretch (no change of level, no fall, no water) needs only a few pieces that get narrower toward their
+		-- end, and just one on a journey. pen.turn makes it bend at the corners like TRAIL.piece-long pieces would.
 		local plain = from == to and not (fall and Aloft(fall, i, count)) and not (water and Aloft(water, i, count))
 		if parts > 1 then
 			pen.turn = length / parts
@@ -1020,7 +968,6 @@ function Maps.Ribbon(pen, xs, ys, count, color, look)
 		else
 			pen.turn = nil
 		end
-		-- (Each piece starts where the last ended: Segment joins them.)
 		for part = 1, parts do
 			local along = (sofar + length * (part - 0.5) / parts) / whole
 			pieces = pieces + 1
@@ -1028,7 +975,6 @@ function Maps.Ribbon(pen, xs, ys, count, color, look)
 				Maps.Segment(pen, ax + dx * (part - 1) / parts, ay + dy * (part - 1) / parts, ax + dx * part / parts, ay + dy * part / parts,
 					look.wide, 1, color, nil, look)
 			elseif plain then
-				-- (Its width from where it begins to where it ends: pen.taper.)
 				local a0, a1 = (sofar + length * (part - 1) / parts) / whole, (sofar + length * part / parts) / whole
 				pen.taper = TRAIL.wide + (TRAIL.fine - TRAIL.wide) * a1
 				Maps.Segment(pen, ax + dx * (part - 1) / parts, ay + dy * (part - 1) / parts, ax + dx * part / parts, ay + dy * part / parts,
@@ -1041,57 +987,53 @@ function Maps.Ribbon(pen, xs, ys, count, color, look)
 					thick, 1 + (TRAIL.fade - 1) * along, tint, from + (to - from) * (part - 0.5) / parts)
 			end
 			pen.span0[pieces], pen.span1[pieces] = sofar + length * (part - 1) / parts, sofar + length * part / parts
-			-- (pen.yield: laid a piece at a time, from a coroutine, on a frame out of sight.)
 			if pen.yield then pen.yield() end
 		end
 		sofar = sofar + length
 	end
-	-- (A stroke laid on the same pen after the ribbon is a plain one.)
 	pen.cased, pen.turn, pen.taper = nil, nil, nil
 	if not look or not pen.trail then pen.lastPiece = pieces end
 end
 
--- Start: a trail laid once and slid under the player (on a plate) begins where the player now is.
--- Pieces behind are put out of sight, the first one left is cut short to begin there. Laid again (Begin), the
--- ribbon is whole.
--- How the player is followed along it (Start): stretches they may get on in one look (a bend is many short
--- ones), and pixels nearer the next stretch than this one that say a corner was cut. step: pixels the start
--- may lag the player before its piece is cut again: it begins `head` out from them (clear of their arrow) and
--- comes no nearer than this short of it. (Cutting a piece fits each of its strokes again, a handful of calls
--- apiece: done at every hundredth of a pixel it was most of a walking frame's cost.)
+-- Start
 --
--- Off it (`head` or more from the stretch they walk), a trail with a link (pen.link, a pen of its own) leads on
--- from where the player stands: one piece from them to the end of that stretch, and the trail from there. The
--- stretch itself goes out of sight. Never a line back to the nearest point of it: that reads as "go back".
--- The link is one piece however long (Maps.Link), laid again once either end has moved `link` pixels, and let
--- go once they are `back` pixels inside `head` again. It runs no further than pen.far.
+-- The minimap draws a trail once and then moves the frame it's on as you walk. Start keeps that trail up to date
+-- without drawing it again: it hides the pieces behind you and shortens the first one left, so the line starts `head`
+-- from you. Begin undoes that.
 --
--- A pen with pen.arrow starts its trail on the minimap's player arrow instead of on a circle round the
--- player. Start then runs every time it is called, with no `step` or `link` lag:
---   on the trail    the first piece shown is bent: its start is moved to the arrow's outline, on the straight
---                   line from the arrow's centre to that piece's end. The trail is still cut on the `head` circle.
---   off the trail   the link starts on the arrow's outline. It takes over at `bent` of `head` off the trail,
---                   so the bent piece never turns more than about 45 degrees from the trail.
+-- If you're off the trail and the pen has a pen.link, the link is a straight piece from you to the end of the stretch
+-- you're on, and that stretch is hidden. It never goes to the closest point, because that looks like "go back".
+--
+-- With pen.arrow, the line starts at the minimap's player arrow instead of on the `head` circle, and moves every call:
+--   on the trail     the first piece shown is bent, to run from the arrow's outline to the piece's end
+--   off the trail    the link starts on the arrow's outline
+--
+-- In pen.unit, except where noted:
+--   ahead   how many stretches you can pass in one call. A bend is made of many short ones.
+--   cut     you've cut the corner once the next stretch is this much closer than yours
+--   step    how far the start may lag behind you. Moving it costs several calls per stroke.
+--   link    how far either end of the link may lag
+--   back    how far inside `head` you must be before the link goes away
+--   bent    with an arrow, the link starts at this share of `head`, so the bent piece turns at most about 45 degrees
 local WALK = { ahead = 16, cut = 2, step = 4, link = 3, back = 2, bent = 0.7 }
 
--- The game's player arrow at the minimap's centre (Interface\Minimap\MinimapArrow, 32 texels square). The game
--- draws it with its centre on the player and turns it to the player's facing. Its ink is a kite. In texels from
--- the centre, the arrow pointing up: the tip at (0, tip), the widest points at (wing, -back) and (-wing, -back),
--- the tail at (0, -tail). Taken as one minimap unit a texel, times the minimap's Icon Scale.
---   tuck: how far inside the outline a line starts, so no ground shows between the line and the arrow
---   clear: the shortest link drawn past the outline, and how much wider than the arrow the cut circle is
--- pen.arrow = { x, y, scale }: the direction the arrow points in the pen's units (y up; nil while the facing
--- isn't known: the arrow is then taken as a disc of its tip's reach), and the Icon Scale.
+-- The game's player arrow (Interface\Minimap\MinimapArrow, 32 texels square), a kite. In texels from its middle, when
+-- it points up: the tip at (0, tip), the widest points at (wing, -back) and (-wing, -back), the tail at (0, -tail).
+-- One texel is one minimap unit, times the minimap's icon scale.
+--   tuck    how far inside the outline a line starts, so there's no gap
+--   clear   the shortest link past the outline, and how much bigger than the arrow the `head` circle is
+-- pen.arrow = { x, y, scale }: the direction it points (length 1, y up) and the icon scale. x is nil while the game
+-- doesn't say which way you face. Then the arrow counts as a circle that reaches as far as its tip.
 Maps.ARROW = { tip = 9, wing = 7.5, back = 4.5, tail = 9, tuck = 1, clear = 1 }
 
--- How far the arrow's outline is from its centre toward (ux, uy), a direction of length 1, less ARROW.tuck.
+-- ux, uy: a direction of length 1. The result is less ARROW.tuck.
 function Maps.ArrowReach(arrow, ux, uy)
 	local A = Maps.ARROW
 	local scale = arrow.scale or 1
 	local fx, fy = arrow.x, arrow.y
 	if not fx then return math.max(0, A.tip * scale - A.tuck) end
 	local fwd, side = ux * fx + uy * fy, math.abs(ux * fy - uy * fx)
-	-- The kite's front edge (tip to wing) and back edge (wing to tail): the nearer one the ray crosses.
+	-- The closer of the kite's front edge (tip to wing) and back edge (wing to tail).
 	local front = (A.tip + A.back) * side + A.wing * fwd
 	local rear = (A.tail - A.back) * side - A.wing * fwd
 	local reach = math.huge
@@ -1100,8 +1042,8 @@ function Maps.ArrowReach(arrow, ux, uy)
 	return math.max(0, reach * scale - A.tuck)
 end
 
--- How far (x, y) is from stretch k of points px, py (ending at point k), how far along it its nearest point
--- falls (unclamped), and that clamped to the stretch.
+-- Stretch k ends at point k. Returns how far (x, y) is from it, how far along it the closest point is (0 to 1, or
+-- outside that if it's past an end), and the same clamped to 0 to 1.
 function WALK.Stretch(px, py, x, y, k)
 	local ax, ay = px[k - 1], py[k - 1]
 	local dx, dy = px[k] - ax, py[k] - ay
@@ -1111,7 +1053,7 @@ function WALK.Stretch(px, py, x, y, k)
 	return math.sqrt((ax + dx * t - x) ^ 2 + (ay + dy * t - y) ^ 2), share, t
 end
 
--- A piece's strokes out of sight, or back.
+-- Hides a piece's strokes, or shows them again.
 local function Cut(set, out, pen)
 	local s1 = set[1].corner
 	s1[30] = out and true or false
@@ -1119,7 +1061,7 @@ local function Cut(set, out, pen)
 		local texture = set[i]
 		if texture and texture.up then texture:SetShown(not out) end
 	end
-	-- (Its start put back while out of sight is placed only now, back in sight with no round to place it: Loose.)
+	-- Loose reset its start while it was hidden, so it's placed now.
 	if pen and not out and s1[28] then
 		s1[28] = false
 		for i = 1, set.count do
@@ -1128,8 +1070,8 @@ local function Cut(set, out, pen)
 	end
 end
 
--- The first piece's start corners, as laid (kept), or as laid again (put back).
--- (Kept in the corners' own list, after the four: nothing is made as you walk on to the next piece.)
+-- KeepStart saves the start of the first piece before it's moved. PutStart puts it back. They're saved in the corner
+-- list itself, so walking on to the next piece creates no tables.
 local function KeepStart(set)
 	for i = 1, set.count do
 		local c = set[i].corner
@@ -1143,7 +1085,7 @@ local function PutStart(pen, set)
 		Fit(pen, set[i])
 	end
 end
--- ... for one just put out of sight: placed only if it comes back in sight before the trail is laid again (Cut).
+-- PutStart for a hidden piece: Cut places it if it's shown again.
 local function Loose(set)
 	for i = 1, set.count do
 		local c = set[i].corner
@@ -1152,7 +1094,7 @@ local function Loose(set)
 	set[1].corner[28] = true
 end
 
--- Every piece in sight again, before a trail is laid anew.
+-- Shows every piece again, before a new trail is drawn.
 Whole = function(pen)
 	local pool = pen.lines
 	if pen.cutTo then
@@ -1167,9 +1109,7 @@ Whole = function(pen)
 	pen.headBent = nil
 end
 
--- The ribbon from `at` pen units along it on.
--- arrow, x, y: the pen's arrow and its centre. The first piece shown is bent to start on the arrow's outline
--- (WALK, above).
+-- Shows the ribbon from `at` pen units along it. arrow, x, y: the arrow to bend the first piece to, and its middle.
 local function From(pen, at, arrow, x, y)
 	local first, last = pen.firstPiece, pen.lastPiece
 	local pool, span0, span1 = pen.lines, pen.span0, pen.span1
@@ -1195,8 +1135,6 @@ local function From(pen, at, arrow, x, y)
 		if arrow then dx, dy = set.bx - x, set.by - y end
 		local long = math.sqrt(dx * dx + dy * dy)
 		if long > 0 then
-			-- Bent: the start's two corners on the arrow's outline, square to the line from the arrow's centre to the
-			-- piece's end. Placed at every call (Fit sets only a stroke that moved).
 			local ux, uy = dx / long, dy / long
 			local reach = math.min(Maps.ArrowReach(arrow, ux, uy), long)
 			local sx, sy = x + ux * reach, y + uy * reach
@@ -1206,12 +1144,11 @@ local function From(pen, at, arrow, x, y)
 				Ends(set[i].corner, 1, sx, sy, -uy, ux, (near + (SpanEnd(pen, set, set[i]) - near) * t) / 2)
 				Fit(pen, set[i])
 			end
-		-- (Moved under WALK.step pixels: as it stands. A start that was bent is always cut square again.)
 		elseif pen.headBent or not pen.headAt or math.abs(pen.headAt - t) * (span1[k] - span0[k]) > pen.unit * WALK.step then
 			pen.headAt, pen.headBent = t, nil
 			local sx, sy = set.ax + (set.bx - set.ax) * t, set.ay + (set.by - set.ay) * t
 			for i = 1, set.count do
-				-- (As wide as the piece is there: it may narrow along itself.)
+				-- The piece may get narrower along the way, so this uses its width at `t`.
 				local near = Span(pen, set[i])
 				Ends(set[i].corner, 1, sx, sy, set.nx, set.ny, (near + (SpanEnd(pen, set, set[i]) - near) * t) / 2)
 				Fit(pen, set[i])
@@ -1224,7 +1161,6 @@ local function From(pen, at, arrow, x, y)
 	path.from = at
 end
 
--- A trail's link out of sight.
 Unlink = function(pen)
 	local link = pen.link
 	if link.laid then
@@ -1236,11 +1172,9 @@ Unlink = function(pen)
 	if path then path.toX, path.toY = nil, nil end
 end
 
--- A trail's link: from the player at (x, y), clear of `head` round them, to (tx, ty), where the trail takes
--- over at its point `k`. As broad as a trail begins where they stand and as fine as the trail is where it
--- takes over (all of it out of sight: as fine as it ends), so the two read as one line. No further than
--- pen.far. path.toX, path.toY: where it leads, for whoever asks where the line goes.
--- With pen.arrow it starts on the arrow's outline toward (tx, ty), and its ends are placed again at every call.
+-- Draws the link from you at (x, y), starting `head` away, to (tx, ty), where the trail goes on from its point k. Its
+-- thickness goes from that of a trail's start to the trail's at point k, so they look like one line. At most pen.far long.
+-- Returns false if it's too short to show.
 local function Linked(pen, path, x, y, tx, ty, head, k)
 	local link = pen.link
 	path.toX, path.toY = tx, ty
@@ -1266,7 +1200,7 @@ local function Linked(pen, path, x, y, tx, ty, head, k)
 	local laid = link.laid
 	if laid and laid.k == k then
 		if arrow then
-			-- The same piece with its ends moved: only its corners are set again, not its look.
+			-- Only its ends moved, so its look stays.
 			if laid.ax ~= ax or laid.ay ~= ay or laid.bx ~= bx or laid.by ~= by then
 				laid.ax, laid.ay, laid.bx, laid.by = ax, ay, bx, by
 				local set, traced = link.lines[1], link.traced
@@ -1284,21 +1218,18 @@ local function Linked(pen, path, x, y, tx, ty, head, k)
 	laid.k, laid.ax, laid.ay, laid.bx, laid.by = k, ax, ay, bx, by
 	Maps.Begin(link, pen.unit)
 	link.anchor = pen.anchor
-	-- (Found under the mouse as the trail is.)
 	if pen.tag ~= nil then Maps.Tag(link, pen.tag) end
-	-- (On the level of the stretch it stands in for.)
+	-- At the level of the stretch it replaces.
 	local level = path.level
 	Maps.Link(link, ax, ay, bx, by, pen.wore, 0, to, ((level[k - 1] or 0) + (level[k] or 0)) / 2)
 	Maps.Finish(link)
 	return true
 end
 
--- The trail begins clear of a circle `head` across round (x, y) (the player, in the pen's units, as its
--- points were given): where it leaves that circle on from the point of it nearest (x, y). Off it, with a
--- link: at the end of the stretch they walk, the link leading there (above). toward: the point of it they
--- walk toward as the caller knows it (a bend cut across is followed on its far side at once); never back
--- from the one found here. Returns how far (x, y) has strayed from it (from its start, past `head`, while
--- short of it), or nil with no trail.
+-- x, y: you, in the units the points were given in.
+-- head: how far from you the line starts, a radius.
+-- toward: the point you're walking to, if the caller knows better. An earlier one than Start found is ignored.
+-- Returns how far you are from the line. If you haven't reached its start yet, `head` is taken off. nil: no trail.
 function Maps.Start(pen, x, y, head, toward)
 	local path = pen.trail or pen.path
 	local link = pen.link
@@ -1307,17 +1238,15 @@ function Maps.Start(pen, x, y, head, toward)
 		return nil
 	end
 	local px, py, along, n = path.x, path.y, path.along, path.n
-	-- An arrow pen: the cut circle holds the whole arrow, and the link takes over at WALK.bent of it.
 	local arrow, linkAt = pen.arrow, head
 	if arrow then
 		local A = Maps.ARROW
 		head = math.max(head, math.max(A.tip, A.tail) * (arrow.scale or 1) + A.clear)
 		linkAt = head * WALK.bent
 	end
-	-- The stretch walked on, as a way is walked (Shy.Way.Along): on from the one found last to the next once
-	-- past its end, or plainly on the next (a corner cut); never to a later stretch for being near it, nor
-	-- back. A way round a corner, or in at a door and along the wall, passes near the player again further
-	-- on: taken for where they are, all the trail before it was put out of sight.
+	-- Which stretch you're on (Shy.Way.Along does the same). It only moves to the next one, when you're past the end or
+	-- have cut the corner. Taking the closest stretch would be wrong: a route around a wall passes close to you again
+	-- later, and everything before that would be hidden.
 	local bestAt = math.max(2, math.min(math.max(pen.seek or 2, toward or 2), n))
 	local off, share, bestT = WALK.Stretch(px, py, x, y, bestAt)
 	local cut = WALK.cut * pen.unit
@@ -1329,13 +1258,11 @@ function Maps.Start(pen, x, y, head, toward)
 	end
 	pen.seek = bestAt
 	local at = along[bestAt - 1] + (along[bestAt] - along[bestAt - 1]) * bestT
-	-- Off it: on from where they stand, to the end of the stretch they walk (where a line laid cut short runs
-	-- on to, on its last). path.walked: how far along it they are, whatever of it shows.
+	-- Off the trail.
 	if link and off >= (link.laid and linkAt - WALK.back * pen.unit or linkAt) then
 		local tx, ty = px[bestAt], py[bestAt]
 		if bestAt == n and path.leadX then tx, ty = path.leadX, path.leadY end
-		-- (An arrow pen with the stretch's end too near the arrow for a link: the trail's first piece from there is
-		-- bent to the arrow instead.)
+		-- If the link is too short to show, the trail's first piece is bent to the arrow instead.
 		local shown = Linked(pen, path, x, y, tx, ty, head, bestAt)
 		From(pen, along[bestAt], not shown and arrow or nil, x, y)
 		path.walked = at
@@ -1343,7 +1270,7 @@ function Maps.Start(pen, x, y, head, toward)
 	end
 	if link then Unlink(pen) end
 	if off < head then
-		-- On to where it leaves the circle: the far root of |A + D s - P| = head, on from where it was nearest.
+		-- Where it leaves the `head` circle: the larger root of |A + D s - P| = head, after the closest point.
 		at = along[n]
 		local t0 = bestT
 		for k = bestAt, n do
@@ -1371,10 +1298,10 @@ function Maps.Start(pen, x, y, head, toward)
 	return off
 end
 
--- A smooth line through points (flat: north, west, north, west, ...), as the game moves a flight or a
--- ship along such a line: Catmull-Rom, in pieces of no more than `bend` yards. Returns { north = {},
--- west = {}, n, along = {} (yards along it to each of its points), point = {} (the point of it each given
--- point is) }; nil for fewer than two points.
+-- A Catmull-Rom curve, which is how the game moves flights and ships between points.
+-- flat: { north, west, north, west, ... }. bend: the longest a piece may be, in yards.
+-- Returns { north, west, n, along (yards from the start to each point), point (point[i]: the index of the i-th given
+-- point) }, or nil for fewer than two points.
 function Maps.Smooth(flat, bend)
 	local m = math.floor(#flat / 2)
 	if m < 2 then return nil end
@@ -1399,8 +1326,7 @@ function Maps.Smooth(flat, bend)
 	return line
 end
 
--- The point of a line nearest (north, west), looked for from `from` (default 1) to `to` (default its
--- last): its index and how far away it is in yards.
+-- from, to: which points to look at (default all).
 function Maps.Nearest(line, north, west, from, to)
 	local best, least = from or 1, math.huge
 	for i = from or 1, to or line.n do
@@ -1438,29 +1364,31 @@ function Maps.Within(ax, ay, bx, by, square, edge)
 		from, to = math.max(from, (-b - root) / (2 * a)), math.min(to, (-b + root) / (2 * a))
 	end
 	if from >= to then return nil end
-	-- (Last: whether its far end was cut off. Told here, not by comparing what comes back with what went
-	-- in: a sum of fractions is seldom the number it started from.)
+	-- The last value says the far end was cut. Callers can't compare the points for that, because of rounding.
 	return ax + dx * from, ay + dy * from, ax + dx * to, ay + dy * to, to < 1
 end
 
--- A mask the minimap's lines are cut by: the rim (Maps.RIM), round or square, its edge a soft fade (the
--- RimFade textures fade over their outer eighth), so a line melts away there rather than stopping on a
--- hard edge. Set again only where the minimap's size or shape has changed.
+-- The soft edge ends at Maps.RIM and fades over the outer eighth of the texture. Cheap to call often: it only sets what
+-- changed.
+-- crisp: no fade, for areas on the ground (always the same for one mask). On a square map it's the map's size. On a
+-- round one it's ROUND_CUT of it, because the game's round mask ends there. Anything further out shows past a thin ring.
+local ROUND_CUT = 0.97
 local RIM_FADE = { [true] = Shy.MEDIA .. "RimFade", [false] = Shy.MEDIA .. "RimFadeRound" }
-function Maps.RimMask(mask, radius, square)
+local RIM_CRISP = { [true] = "Interface\\Buttons\\WHITE8X8", [false] = "Interface\\CharacterFrame\\TempPortraitAlphaMask" }
+function Maps.RimMask(mask, radius, square, crisp)
 	square = square and true or false
-	if mask.rimRadius ~= radius then
+	if mask.rimRadius ~= radius or mask.rimSquare ~= square then
 		mask.rimRadius = radius
-		mask:SetSize(2 * radius * Maps.RIM, 2 * radius * Maps.RIM)
+		local side = 2 * radius * (crisp and (square and 1 or ROUND_CUT) or Maps.RIM)
+		mask:SetSize(side, side)
 	end
 	if mask.rimSquare ~= square then
 		mask.rimSquare = square
-		mask:SetTexture(RIM_FADE[square], "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+		mask:SetTexture((crisp and RIM_CRISP or RIM_FADE)[square], "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 	end
 end
 
--- (Whether the minimap turns with you: read as it is first wanted, then again only as the game says the setting
--- changed.)
+-- on: the rotateMinimap CVar, nil when it needs to be read again.
 local miniTurns = { on = nil, heard = CreateFrame("Frame") }
 miniTurns.heard:RegisterEvent("CVAR_UPDATE")
 miniTurns.heard:SetScript("OnEvent", function(_, _, name)
@@ -1489,26 +1417,23 @@ function Maps.OnMini(view, north, west)
 end
 
 -- The world map
--- What shows the world map is the game's canvas in its map window, or ShyMaps' view while that is in use
--- (Shy.addons.Maps:View()), in ShyMaps' own window (the map then). Both answer
--- alike: a canvas the size of the map's art, scaled by the zoom, with the map shown, the zoom and the pin
--- levels. Everything here goes by the one in use, and a layer (MapLayer) or a frame over the map (Over)
--- moves to the other when that changes, so what is drawn there shows whichever draws the map.
---   Shy.Maps.Canvas() -> what answers as the canvas in use: WorldMapFrame, or ShyMaps' view
---   Shy.Maps.ShownMap() -> the map shown;   Shy.Maps.PinLevel(name) -> a pin level on the canvas in use
---   Shy.Maps.LineLevel() -> the level lines stand at on the canvas in use (LineLayer)
---   Shy.Maps.Beyond() -> how far past the map's edges the canvas in use may show, in shares of the map
---   Shy.Maps.PinLayer(above) -> a frame over the map's window that the zoom never scales: pins on it hang from a
---                                           point on a MapLayer and keep their size on screen
---   Shy.Maps.Over(frame, point, x, y)       a frame of one's own over the map's window (a note, a key), at Maps.OVER scale, placed
---                                           at `point` of the canvas's frame in use, and kept there; it stays with the
---                                           window when ShyMaps lays its view over the whole screen (its overlay)
---   Shy.Maps.Top(frame)                     a frame that stands at the map's top middle (a note, a status). The name
---                                           over the map stands under it while it shows. Bus: SHY_MAP_TOP as one
---                                           shows or hides
---   Shy.Maps.TopFoot() -> the lowest bottom of those showing, in screen pixels; nil when none shows
+--
+-- The world map is either the game's (WorldMapFrame) or ShyMaps' view (Shy.addons.Maps:View()) while that's in use.
+-- Both have the same methods. Everything here uses the current one, and layers and Over frames move when it changes.
+--   Shy.Maps.Canvas() -> canvas            WorldMapFrame, or ShyMaps' view
+--   Shy.Maps.ShownMap() -> map             the uiMapID it shows
+--   Shy.Maps.PinLevel(name) -> level       the frame level for one of the game's PIN_FRAME_LEVEL_* names
+--   Shy.Maps.LineLevel() -> level          the frame level for lines (LineLayer)
+--   Shy.Maps.Beyond() -> share             how far past the map's edges the view can show, as a share of the map
+--   Shy.Maps.PinLayer(above) -> frame      a layer that doesn't scale with the zoom, so its pins keep their size. Anchor
+--                                          a pin to a region on a MapLayer, and it follows the zoom without any code.
+--   Shy.Maps.Over(frame, point, x, y)      puts a frame over the map's window, at `point`, at Maps.OVER scale. Offsets
+--                                          are in the window's units.
+--   Shy.Maps.Top(frame)                    says a frame is at the map's top middle, so the map's name goes under it.
+--                                          Fires SHY_MAP_TOP when it shows or hides.
+--   Shy.Maps.TopFoot() -> pixels           the lowest bottom edge of those frames, in screen pixels, or nil
 
-local GROW = 0.4             -- extra size at the closest zoom, linear from the widest (ShyQuest's pins)
+local GROW = 0.4             -- how much bigger pins are at the closest zoom
 
 local function View()
 	local maps = Shy.addons.Maps
@@ -1531,9 +1456,8 @@ function Maps.Open(map)
 	return true
 end
 
--- How far past the shown map's edges what draws the map may show, in shares of the map: 0 on the game's
--- canvas; ShyMaps' view on a look whose ground goes on past the map says how far (GetBeyond). A line that
--- leaves the map is drawn that far, where a cut at the map's edge would end it in the middle of the window.
+-- Always 0 on the game's map. ShyMaps can show land past the map, so lines go on that far instead of stopping in the
+-- middle of the window.
 function Maps.Beyond()
 	local view = View()
 	return view and view.GetBeyond and view:GetBeyond() or 0
@@ -1545,10 +1469,8 @@ function Maps.PinLevel(name)
 	return WorldMapFrame:GetPinFrameLevelsManager():GetValidFrameLevel(name)
 end
 
--- Where lines stand: over the land, its highlights and the flight routes, under every marker. A line that ran
--- over a flight point or a town hid what you were looking for. ShyMaps' view keeps a level for them. On the
--- game's canvas it is LINES over the map's highlight, the levels the game leaves for itself and never uses.
--- (The LINES - 1 levels under it are a layer's own: a lit ground's fill, wash and sheet.)
+-- Lines go over the land and the flight routes, but under every pin. On the game's map that's LINES levels over its
+-- highlight, which the game doesn't use. The levels in between are for the caller's backgrounds.
 Maps.LINES = 4
 function Maps.LineLevel()
 	local view = View()
@@ -1556,10 +1478,11 @@ function Maps.LineLevel()
 	return WorldMapFrame:GetPinFrameLevelsManager():GetValidFrameLevel("PIN_FRAME_LEVEL_MAP_HIGHLIGHT") + Maps.LINES
 end
 
-local layers, overs = {}, {}  -- { frame, above, lines }; { frame, point, x, y }
+-- layers: { frame, above, lines (a LineLayer), still (a PinLayer), show, coming (waiting to be shown), faded }
+-- overs: { frame, point, x, y, on }
+local layers, overs = {}, {}
 
--- (Asked at every opening: only what is no longer so is set. A pin layer stands on the canvas's container, the
--- window the map shows in, which the zoom never scales.)
+-- Puts a layer on the current map. A PinLayer goes on the canvas's container, which the zoom doesn't scale.
 local function Home(entry)
 	local canvas = Maps.Canvas():GetCanvas()
 	local on = entry.still and Maps.Canvas():GetCanvasContainer() or canvas
@@ -1578,36 +1501,35 @@ local function Home(entry)
 end
 
 local function Place(entry)
-	-- (ShyMaps' view keeps what is over the window apart: its canvas may leave the window for the overlay.)
+	-- ShyMaps has a separate frame for these, because its canvas can leave the window for the map overlay.
 	local view = View()
 	local container = view and view.GetOverContainer and view:GetOverContainer() or Maps.Canvas():GetCanvasContainer()
 	local frame = entry.frame
 	if entry.on == container and frame:GetParent() == container then return end
 	entry.on = container
 	if frame:GetParent() ~= container then frame:SetParent(container) end
-	-- (Smaller over the map, by Maps.OVER; the offsets are the frame's own units, so they are kept in screen terms.)
+	-- Offsets are in the scaled frame's units, so the scale is divided out.
 	frame:SetScale(Maps.OVER)
 	frame:ClearAllPoints()
 	frame:SetPoint(entry.point, container, entry.point, entry.x / Maps.OVER, entry.y / Maps.OVER)
 end
 
--- Every layer and frame over the map onto what is in use now.
 local Rehome = Shy.Clocked("maps: layers onto the map in use", function()
 	for i = 1, #layers do Home(layers[i]) end
 	for i = 1, #overs do Place(overs[i]) end
 end)
 
--- On ShyMaps' view the layers stay out of sight from a close until the view has opened (it shows the
--- map at once and tells its opening a few frames after): each then draws itself once, as it comes into
--- sight, never in the frame the map window opens. They come into sight in turns, in the order they were
--- made: one a frame at least, more while the frame's share (seat.BUDGET ms) lasts. Out of sight is at once.
--- (Each owner's layers come into sight on a clock of its own, "maps: a layer into sight, <addon>": what a
--- layer draws as it shows is its owner's work.)
-local seated = true
-local hushed = {}           -- why every layer is out of sight besides (Maps.Hush): { [who] = true }
+-- Showing layers
+--
+-- Addons draw when their layer is shown. So that opening the map isn't slow, layers on ShyMaps' view are hidden when it
+-- closes, and shown a few at a time once it says it's open: at least one per frame, and more while BUDGET milliseconds
+-- last. Hiding is immediate.
+local seated = true         -- false while ShyMaps' view is closed or opening
+local hushed = {}           -- Maps.Hush: { [who] = true }
 local seat = {
 	BUDGET = 3,
-	shows = {},             -- owner -> the clocked show of its layers
+	-- addon -> a function that shows a layer, timed for that addon, because the drawing is its work.
+	shows = {},
 	hide = Shy.Clocked("maps: layers out of sight", function(frame) frame:Hide() end),
 }
 function seat.Show(owner)
@@ -1620,7 +1542,7 @@ function seat.Show(owner)
 	end
 	return show
 end
--- A frame's turn: the next layers waiting, while the share lasts. True while any still wait.
+-- Shows the next waiting layers. Returns true while there are more.
 function seat.Turn()
 	local from, served = debugprofilestop(), false
 	for i = 1, #layers do
@@ -1636,7 +1558,7 @@ function seat.Turn()
 end
 seat.frame = CreateFrame("Frame")
 seat.driver = Shy.Driver(seat.frame, "maps: layers coming into sight", seat.Turn)
-Maps.seat = seat   -- (for a test: what the layers come into sight by)
+Maps.seat = seat
 
 local function Seat(on)
 	seated = on
@@ -1655,9 +1577,9 @@ local function Seat(on)
 	if waiting then seat.driver:Wake() end
 end
 
--- A pin layer fades as the canvas it stands for does (ShyMaps' view fades what stands on the map for a focus), and
--- is out of sight with it at none, so nothing unseen takes the mouse.
-local faders = setmetatable({}, { __mode = "k" })   -- canvas -> true once its fading is followed
+-- A PinLayer isn't on the canvas, so it copies the canvas's alpha (ShyMaps fades it). At 0 it's hidden, or its pins
+-- would still take the mouse.
+local faders = setmetatable({}, { __mode = "k" })   -- canvases already hooked
 function layers.Fade(entry, alpha)
 	entry.frame:SetAlpha(alpha)
 	local faded = alpha <= 0
@@ -1677,15 +1599,13 @@ function layers.Follow(canvas)
 	end)
 end
 
--- Every addon's layers out of sight for a while (who: whoever asks, on: true to hush, false to let them back):
--- ShyMaps keeps the map clear inside an instance so.
 function Maps.Hush(who, on)
 	if (hushed[who] == true) == (on == true) then return end
 	hushed[who] = on and true or nil
 	Seat(seated)
 end
 
--- (owner: the addon whose layer it is.)
+-- owner: the addon that made it.
 function layers.New(above, lines, owner)
 	local entry = { frame = CreateFrame("Frame", nil, Maps.Canvas():GetCanvas()), above = above or 0, lines = lines,
 		show = seat.Show(owner) }
@@ -1697,19 +1617,15 @@ function layers.New(above, lines, owner)
 end
 
 function Maps.MapLayer(above)
-	local frame = layers.New(above, nil, Shy.AddonOf(2))   -- (not a tail call: the owner is read from the caller)
+	local frame = layers.New(above, nil, Shy.AddonOf(2))   -- no tail call: AddonOf reads the stack
 	return frame
 end
 
--- A layer for lines and lit ground (Maps.LineLevel): the markers stand over it, whoever's they are.
 function Maps.LineLayer(above)
 	local frame = layers.New(above, true, Shy.AddonOf(2))
 	return frame
 end
 
--- A layer for pins that keep their size on screen whatever the zoom: over the map's window at the layer's level,
--- cut to the window, moved with the canvas in use, and out of sight with the layers. A pin hangs from a point on a
--- MapLayer (anchored to a region there), so the zoom carries it to its place and nothing is told of a zoom's step.
 function Maps.PinLayer(above)
 	local entry = { frame = CreateFrame("Frame", nil, Maps.Canvas():GetCanvasContainer()), above = above or 0, still = true,
 		show = seat.Show(Shy.AddonOf(2)) }
@@ -1752,7 +1668,7 @@ end
 function Maps.MapScale()
 	local canvas = Maps.Canvas()
 	local zoomed = canvas:GetCanvasZoomPercent()
-	-- (A map with a single zoom level can give nil or NaN.)
+	-- nil or NaN on a map with a single zoom level.
 	if not zoomed or zoomed ~= zoomed then zoomed = 0 end
 	local grow = 1 + GROW * math.max(0, math.min(1, zoomed))
 	local scale = canvas:GetCanvasScale()
@@ -1760,10 +1676,14 @@ function Maps.MapScale()
 	return grow / scale, grow
 end
 
--- fn(why) when the map shows, changes map ("map"), zoom ("scale") or size ("size"), or ShyMaps' view is
--- taken into use or given up ("use"); why is the view's own word for what changed while it is in use.
+-- Maps.OnMap's `why`:
+--   "map"      the map was opened, or shows another map
+--   "scale"    the zoom changed
+--   "size"     the window's size changed
+--   "use"      ShyMaps' view was turned on or off
+--   While ShyMaps' view is in use, any other word it passes to its OnView, like "open".
 local onMap, hooked = {}, false
--- (Each word timed apart with every addon that hears it; in detail, each addon's listeners apart too.)
+-- Timers: one per `why`, and in detailed profiling one per addon too.
 local tellers, onMapBy, toldBy = {}, {}, {}
 local function Tell(why)
 	if Shy.ClockDetail() then
@@ -1805,13 +1725,12 @@ function Maps.OnMap(fn)
 	onMapBy[fn] = Shy.AddonOf(2)
 	if hooked then return end
 	hooked = true
-	-- The game's canvas tells only while it draws the map: under ShyMaps' view it is out of sight, and the
-	-- view tells its own changes (each would otherwise be told twice, the open four times).
+	-- ShyMaps' view reports map changes itself, so the game's are ignored while it's in use.
 	local function Game(why)
 		if not View() then MapChanged(why) end
 	end
-	-- The map's size and zoom are set after OnMapChanged: told now, and again next frame where the map, its zoom or
-	-- its size moved meanwhile. (Told again as it was, every addon laid the same map twice.)
+	-- The game sets the new map's size and zoom after OnMapChanged. So this checks again next frame, and calls the
+	-- listeners a second time only if something changed.
 	local told = {}
 	local function Measure()
 		local canvas = WorldMapFrame:GetCanvas()
@@ -1834,8 +1753,7 @@ function Maps.OnMap(fn)
 	WorldMapFrame:HookScript("OnShow", function() Game("map") end)
 end
 
--- The part of the shown map in view: ShyMaps' view where it is in use, else the game's canvas. Nil where that can't
--- be told: what lays by it lays everything.
+-- If this returns nil, draw everything.
 function Maps.Seen(margin)
 	local view = View()
 	local left, right, top, bottom
@@ -1853,9 +1771,8 @@ function Maps.Seen(margin)
 	return left - across, right + across, top - down, bottom + down
 end
 
--- fn() at each step of a pan, of the game's canvas or ShyMaps' view. A pan carries everything on the canvas, so
--- most need nothing: this is for what lays only the part in view (Seen), to lay more as the view nears its edge.
--- Heard every frame of a pan: a listener compares and returns, and makes no table or closure.
+-- Everything on the canvas moves with a pan, so this is only for addons that draw just the part in view (Seen). It runs
+-- every frame of a pan: compare, return early, and create nothing.
 local onPan, panHooked = {}, false
 local Panned = Shy.Clocked("maps: a pan, told every addon", function()
 	for i = 1, #onPan do
@@ -1872,16 +1789,16 @@ function Maps.OnPan(fn)
 	end)
 end
 
--- A zoom tells its every frame. While the listeners take no more than SHARE milliseconds they hear each;
--- slower, they hear one every so many frames as their cost asks while the zoom moves, and always one
--- more as it stops: a slow listener never costs the zoom its smoothness.
--- Stopped: a whole frame went by with nothing asked (owing.seen: when this frame last looked). The game may
--- run this frame before the view's or after it. Taken as stopped the frame after an asking, run first it
--- told every frame of a zoom, however slow the listeners.
+-- ShyMaps' view reports every frame of a zoom. If the listeners take over SHARE milliseconds together, they're called
+-- less often, so the zoom stays smooth, and always once more when it stops.
+--
+-- It has stopped when a whole frame passed without a report. `owing.seen` is when `owing` last ran. One frame isn't
+-- enough, because `owing` can run before or after the view does.
 local SHARE = 3
 local FRAME = 1 / 60
+-- How long the last call took (ms), when it was, and when the view last reported.
 local scaleCost, scaleAt, scaleAsked = 0, 0, 0
-local owing = CreateFrame("Frame")   -- shown while a zoom is owed to the listeners
+local owing = CreateFrame("Frame")   -- shown while the listeners still need a call
 owing:Hide()
 local function TellScale()
 	owing:Hide()
@@ -1910,21 +1827,18 @@ local function Scaled()
 	end
 end
 
--- ShyMaps (loaded after ShyCore, if at all): its view's changes are the map's, and taking it into use or
--- giving it up moves everything onto what now draws the map. Hooked once, at login or as ShyMaps comes in later.
+-- ShyMaps loads after ShyCore, or during play.
 local viewHooked
 local function HookView()
 	local maps = Shy.addons.Maps
 	if maps and maps.OnView and not viewHooked then
 		viewHooked = true
 		maps:OnView(function(why)
-			-- (A pan carries the canvas and all on it: only what lays the part in view hears it, OnPan. A close
-			-- shows nothing; being taken up or given up comes on the bus, below, once.)
 			if why == "pan" then
 				if #onPan > 0 then Panned() end
 				return
 			end
-			if why == "use" then return end
+			if why == "use" then return end   -- SHY_MAPS, below, handles it
 			if why == "close" then
 				owing:Hide()
 				Seat(false)
@@ -1935,10 +1849,9 @@ local function HookView()
 				return
 			end
 			if why == "open" then Rehome() end
-			-- (Everything is laid as it is now: no zoom is owed.)
-			owing:Hide()
+			owing:Hide()   -- this call covers the zoom too
 			MapChanged(why)
-			-- (Told while out of sight, a layer drew nothing: it draws as it comes into sight.)
+			-- Hidden layers skipped that call. They draw when they're shown.
 			if why == "open" then Seat(true) end
 		end)
 	end
@@ -1947,18 +1860,22 @@ Shy:On("SHY_LOGIN", HookView)
 Shy:On("SHY_JOINED", HookView)
 Shy:On("SHY_MAPS", function(on)
 	Rehome()
-	-- (Taken up, the layers wait for the view's opening; given up, the game's canvas has them at once.)
+	-- ShyMaps' view shows them once it opens. The game's map shows them at once.
 	Seat(not on)
 	MapChanged("use")
 end)
 
--- A place in the world as shares of a map. Asked of the game, a place makes two vectors. On a map that lies on its
--- continent as one rectangle (Shy.MapFrame) it is worked out instead, over the ground the game has borne out: the
--- box round every place it has put where the rectangle does (flat.box). The game lays a map out in boxes of the
--- world, so what holds at a box's edges holds inside it. A place outside the box is asked, and widens it. One the
--- game puts elsewhere marks the map uneven: asked place by place from then on.
+-- World places to map places
+--
+-- C_Map.GetMapPosFromWorldPos creates tables on every call. Most maps are a plain rectangle of their continent
+-- (Shy.MapFrame), so their places are calculated instead, where the game has confirmed the result.
+--   box[map]      { lowest north, highest north, lowest west, highest west } of every place where the game agreed with
+--                 the rectangle. Inside it, places are calculated. A place outside it is asked for, and makes it bigger.
+--   uneven[map]   the game disagreed once, so it's asked about every place on this map
+--   seeded[map]   its corners have been checked (Seed)
+--   SAME          how far apart the two may be, as a share of the map
 local flat = { uneven = {}, box = {}, seeded = {}, SAME = 0.0005 }
-Maps.flat = flat   -- (for a test, and to see which maps the game lays out otherwise)
+Maps.flat = flat
 
 function flat.Ask(map, continent, north, west)
 	local v = flat.vec
@@ -1975,7 +1892,7 @@ function flat.Ask(map, continent, north, west)
 	return spot:GetXY()
 end
 
--- The map's rectangle, where a place on it may be worked out at all.
+-- Returns the map's rectangle { continent, north, west, height, width }, or nil if places on it can't be calculated.
 function flat.Frame(map, continent)
 	if flat.uneven[map] then return nil end
 	local frame = Shy.MapFrame(map)
@@ -1987,8 +1904,8 @@ function flat.Within(map, north, west)
 	return box ~= nil and north >= box[1] and north <= box[2] and west >= box[3] and west <= box[4]
 end
 
--- One place asked of the game and held against the rectangle: true where they agree (the box takes it in), false
--- where the game puts it elsewhere (the map is uneven from now), nil where it has no place. Then the game's answer.
+-- Asks the game about a place and compares. Returns true if they agree, false if not (the map is then uneven), or nil
+-- if the game has no answer. Then the game's x, y.
 function flat.Hold(map, continent, north, west, frame)
 	local x, y = flat.Ask(map, continent, north, west)
 	if not x then return nil end
@@ -2006,8 +1923,7 @@ function flat.Hold(map, continent, north, west, frame)
 	return true, x, y
 end
 
--- A map's first use: the game asked of its two far corners. Where it agrees at both, the whole map is borne out at
--- once, and nothing on it is asked again.
+-- Checks two opposite corners, the first time a map is used. If both agree, the box is the whole map.
 function flat.Seed(map, continent, frame)
 	flat.seeded[map] = true
 	if flat.Hold(map, continent, frame[2], frame[3], frame) then
@@ -2028,12 +1944,11 @@ function Maps.ToMap(map, continent, north, west)
 	return x, y
 end
 
--- A line's points on a map (norths[i], wests[i], `count` of them), as shares of it, into xs and ys; false
--- where the game has no place for one. A way over the ground has hundreds of points. On a map that lies as one
--- rectangle they are worked out, and the game is asked only of the points at the line's four edges that lie
--- outside what it has borne out: the box round those holds the whole line. A line inside it asks nothing.
--- `bare`: where the whole line lies so, nothing is filled, and the map's rectangle is given instead (north, west,
--- tall, wide: a point is ((west - w) / wide, (north - n) / tall)), so a long line needs no lists of its own.
+-- Fills xs and ys with the points of a line, or false for a point the game has no place for. On a rectangular map only
+-- the line's outermost points are checked with the game, because the box around them covers the rest.
+-- bare: if the whole line can be calculated, xs and ys stay as they are, and it returns the map's rectangle: north,
+-- west, height, width. A point is then ((its west - west) / width, (its north - north) / height). Saves filling two
+-- long lists.
 function Maps.LineToMap(map, continent, norths, wests, count, xs, ys, bare)
 	local frame = map and continent and count > 0 and flat.Frame(map, continent)
 	if frame and not flat.seeded[map] then
@@ -2079,12 +1994,9 @@ function Maps.LineToMap(map, continent, norths, wests, count, xs, ys, bare)
 	end
 end
 
--- Where you stand on a map, as shares of it: past its edges too. The game says where you are only on a map you are
--- on, and what draws the map may show the land round it: the zone next to yours in the middle, and you still in
--- sight. A zone or a continent of the world you are in lies there as one rectangle (Shy.MapFrame), so your place on
--- it is worked out from where you stand (Shy.Here), and the game is asked nothing. On any other map (a dungeon's,
--- one the game lays some other way) the game's own answer: nil off that map.
-local you = { straight = {} }   -- map -> whether your place on it may be worked out (held against the game's once)
+-- The game only gives your position on a map you're on. ShyMaps can show the zone next to yours with you still in view,
+-- so on zones and continents your place is calculated from Shy.Here. Other maps, like dungeons, use the game's answer.
+local you = { straight = {} }   -- map -> whether it can be calculated, checked with the game once
 function you.Straight(map, continent, north, west, x, y)
 	if Shy.here.loose[map] then return false end
 	local known = you.straight[map]
@@ -2094,10 +2006,9 @@ function you.Straight(map, continent, north, west, x, y)
 		if kind ~= Enum.UIMapType.Zone and kind ~= Enum.UIMapType.Continent then
 			known = false
 		else
-			-- (The game's own answer, asked: this is what the working out is held against.)
+			-- Always the game's answer, never ToMap's, because this checks the calculation.
 			local gx, gy = flat.Ask(map, continent, north, west)
-			-- (Nothing said just now: asked again next time.)
-			if not gx then return false end
+			if not gx then return false end   -- not saved, so it's checked again next time
 			known = math.abs(gx - x) <= flat.SAME and math.abs(gy - y) <= flat.SAME
 		end
 		you.straight[map] = known
@@ -2105,8 +2016,8 @@ function you.Straight(map, continent, north, west, x, y)
 	return known
 end
 
--- seen: only where what draws the map may show you, on it or as far past its edges as its window shows (Maps.Beyond):
--- a line from you is laid on the map next to yours, and none on a map across the continent.
+-- seen: nil if you're further off the map than Maps.Beyond. For lines from you, which make sense on the zone next to
+-- yours but not across the continent.
 function Maps.You(map, seen)
 	if not map then return nil end
 	local continent, north, west = Shy.Here()
@@ -2124,43 +2035,34 @@ function Maps.You(map, seen)
 	local position = C_Map.GetPlayerMapPosition(map, "player")
 	if not position then return nil end
 	local x, y = position:GetXY()
-	-- (The game gives 0, 0 for a map you aren't on.)
+	-- The game returns 0, 0 for a map you aren't on.
 	if x == nil or issecretvalue(x) or issecretvalue(y) or (x <= 0 and y <= 0) then return nil end
 	return x, y
 end
 
 -- Marks
--- What ShyCore itself stands on the maps wears the family's mark (ShyQuest's look): a dark glass plate
--- with one bezel and a sign, both in the sign's color; lit, the face in the color, the bezel a lighter
--- tint of it, a soft bloom round it and the sign dark. One sheet, Mark.blp: 64px cells, and every smaller size
--- drawn at its own (never shrunk from the largest), so the game takes the one nearest a mark on screen by itself.
---   Shy.Maps.Mark(parent, size) -> mark;   mark:Set(sign, color, lit)   sign: Maps.SIGNS, one of Shy.Hover.GLYPHS,
---                                           nil for a plate its owner writes on (a number),
---                                           or another addon's own: { sheet, cell, cols, rows, subject }, a cell of
---                                           its sheet (a BLP with its smaller sizes, as Mark.blp)
---                                           A sign with a painted picture (Shy.Art; a table's `subject`) wears that.
+--
+-- A mark is a round dark plate with a ring and a sign in one color. Lit, the plate is in the color, with a glow, and
+-- the sign is dark.
+--   Shy.Maps.Mark(parent, size) -> mark
+--   mark:Set(sign, color, lit, ink)
+--        sign: a key of Maps.SIGNS or Shy.Hover.GLYPHS, a subject with a painted icon (Shy.Art), nil for an empty plate,
+--        or { sheet, cell, cols, rows, subject } for another addon's sheet, with mipmaps. `subject`'s painted icon is used
+--        first if there is one. Painted icons have no plate and keep their colors.
+--        color: a table or a function, like Theme.Accent. ink: the sign's color, if it's different.
+-- The art is Mark.blp, a sheet of 64 px cells.
 local SHEET = Shy.MEDIA .. "Mark"
-local GLYPH_SHARE = 0.56     -- a hover glyph as the sign: this share of the mark's width
+local GLYPH_SHARE = 0.56     -- a Shy.Hover glyph's size, as a share of the mark's
 local COLS, ROWS = 8, 4
 local CELL = { badge = 0, lit = 1, ring = 2, bloom = 3, flight = 4, sail = 5, tram = 6, zeppelin = 7, shut = 8, open = 9,
 	pin = 10 }
 local DIGIT = 11             -- the cell of "0"; 1 to 9 follow
--- flight: the wing (a flight); sail: a boat; tram: the tram's car; zeppelin: a zeppelin or the airboat. Each in
--- its way's color (Shy.Theme.TRAVEL).
+-- "zeppelin" is for the airboat too. Their colors are in Shy.Theme.TRAVEL.
 Maps.SIGNS = { flight = true, sail = true, tram = true, zeppelin = true }
-local BLOOM_SCALE = 1.6      -- the bloom's picture is shown this many times the mark's size
-local LIT_BEZEL, LIT_BLOOM = 0.45, 0.25   -- a lit plate's bezel and bloom: this far from its color toward white
+local BLOOM_SCALE = 1.6      -- the glow's texture, relative to the mark
+local LIT_BEZEL, LIT_BLOOM = 0.45, 0.25   -- how much paler than its color a lit mark's ring and glow are
 local GRAPHITE = Theme.MARK.graphite      -- the sign on a lit plate
 local WHITE = { 1, 1, 1 }
-
--- A color a share toward white: a table's, or the accent's as it is now (a function, so it follows the theme).
-local function Paler(color, by)
-	if type(color) ~= "function" then return Lighter(color, by) end
-	return function()
-		local r, g, b = color()
-		return r + (1 - r) * by, g + (1 - g) * by, b + (1 - b) * by
-	end
-end
 
 local function CellAt(texture, cell)
 	local col, row = cell % COLS, math.floor(cell / COLS)
@@ -2178,8 +2080,8 @@ function Maps.Mark(parent, size)
 	local bloom = mark:CreateTexture(nil, "BACKGROUND")
 	bloom:SetPoint("CENTER")
 	bloom:SetSize(size * BLOOM_SCALE, size * BLOOM_SCALE)
-	local glyphed = false        -- the sign is a hover glyph, sized apart from the mark
-	local pictured = false       -- it wears a painted picture: no plate, and the bloom is the picture's glow
+	local glyphed = false        -- shows a Shy.Hover glyph (GLYPH_SHARE)
+	local pictured = false       -- shows a painted icon, with that icon's glow
 	local sign
 	mark:SetScript("OnSizeChanged", function(_, width)
 		if pictured then
@@ -2198,10 +2100,7 @@ function Maps.Mark(parent, size)
 	sign = mark:CreateTexture(nil, "ARTWORK")
 	sign:SetAllPoints()
 	for _, region in ipairs({ bloom, plate, face, bezel }) do UI.Mipped(region, SHEET) end
-	-- ink: the sign's own color, where it isn't the bezel's (unlit) or graphite (lit).
 	function mark:Set(name, color, lit, ink)
-		-- A sign with a painted picture (Shy.Art: a way of travelling, another addon's sign naming its `subject`)
-		-- wears it whole: no plate and no bezel round it. Lit, its color is a light of its own shape under it.
 		if type(name) == "table" then name = name.subject and Shy.Art.File(name.subject) and name.subject or name end
 		if type(name) == "string" and Shy.Art.File(name) then
 			pictured, glyphed = true, false
@@ -2234,8 +2133,8 @@ function Maps.Mark(parent, size)
 		if lit then
 			UI.Tint(face, color, 1)
 			Cell(face, "lit")
-			UI.Tint(bezel, Paler(color, LIT_BEZEL), 1)
-			UI.Tint(bloom, Paler(color, LIT_BLOOM), 1)
+			UI.Tint(bezel, Pale(color, LIT_BEZEL), 1)
+			UI.Tint(bloom, Pale(color, LIT_BLOOM), 1)
 			Cell(bloom, "bloom")
 			UI.Tint(sign, ink or GRAPHITE, 1)
 		else
@@ -2247,11 +2146,9 @@ function Maps.Mark(parent, size)
 		Cell(bezel, "ring")
 		sign:ClearAllPoints()
 		if name == nil then
-			-- No sign of its own: its owner writes on it (a number).
 			glyphed = false
 			sign:Hide()
 		elseif type(name) == "table" then
-			-- Another addon's sign: a cell of its own sheet.
 			glyphed = false
 			UI.Mipped(sign, name.sheet)
 			sign:SetAllPoints()
@@ -2275,9 +2172,10 @@ function Maps.Mark(parent, size)
 	return mark
 end
 
--- A group's fold (UI.GroupHead's own, the quest card's zones): the family's mark with a chevron, pointing on while
--- shut and down while open, a steel bezel and a white sign; under the mouse it lights in your color.
---   local fold = UI.FoldMark(parent, size);   fold:Set("open" | "shut");   fold:SetHovered(on)
+-- The arrow of a group you can fold (UI.GroupHead, the quest list's zones).
+--   local fold = UI.FoldMark(parent, size)
+--   fold:Set("open" | "shut")
+--   fold:SetHovered(on)     lights it in the accent color. The caller handles the mouse.
 local FOLD_STEEL, FOLD_SIGN = Theme.MARK.steel, Theme.MARK.white
 function UI.FoldMark(parent, size)
 	local mark = Maps.Mark(parent, size)
@@ -2301,22 +2199,20 @@ function UI.FoldMark(parent, size)
 	return mark
 end
 
--- A numbered mark: the family's map pin (or its round plate) with a number on it, for any order to follow: the
--- route's places on the maps (ShyQuest's), a talent's turn, the next of anything. Unlit, slate with a white number;
--- lit, in your color with the number in the ink that reads on it, or in the owner's own colors (ShyQuest's live
--- place: the route's white, a graphite number). One digit stands in the middle; two share it by their ink widths.
+-- A map pin with a number, 0 to 99.
 --   local mark = UI.NumberMark(parent, size, opts)
---       opts.round    the round plate (glass, a steel bezel; lit, a face, a lighter bezel and a bloom) for the pin
---       opts.tipped   a pin on a map: its point on the mark's middle, its head above, the hit rect moved onto it
---   mark:Set(n, lit, color, ink)   n: 0 to 99. color, ink: the lit plate's and its number's, your color and the ink
---       on it unless told (a function follows the theme). Set again as it is, it does nothing at all.
+--       opts.round    a round plate instead of a pin
+--       opts.tipped   for a map: the pin's tip is at the mark's middle, and the mouse area moves up to its head
+--   mark:Set(n, lit, color, ink)   color, ink: the lit pin's and its number's (default: the accent and
+--       UI.colors.onAccent). Unlit ones are always gray. Cheap to call again with the same values.
 --   mark.number, mark.lit          what it shows
--- It costs nothing at rest: its sheet is set once (the game takes the size of it nearest the mark on screen), a
--- texture's place in it and its color are set only when what it shows changes, and nothing is made as it draws.
-UI.NUMBER = Theme.MARK   -- slate an unlit pin, white its number and an unlit round plate's, steel that plate's bezel
--- The pin's geometry and the numbers' (as shares of a cell; the media builder draws the same): its point and its
--- head's middle above the cell's middle, a number's scale on its head, the head's empty margin each side; two digits'
--- gap, the width they share and their largest scale; each digit's ink width.
+UI.NUMBER = Theme.MARK
+-- Measured from the art, as shares of a cell:
+--   tip, head         how far the pin's tip is below the cell's middle, and its head's middle above it
+--   scale             a number's size on the pin
+--   side              the empty space on each side of the head
+--   gap, fit, most    for two digits: the space between them, the width they share, and their biggest size
+--   ink               each digit's width
 local NUMBER = { tip = 0.46, head = 0.14, scale = 0.78, side = 0.12, gap = 0.045, fit = 0.58, most = 0.92,
 	ink = { [0] = 0.404, 0.359, 0.393, 0.395, 0.420, 0.393, 0.400, 0.389, 0.412, 0.400 } }
 
@@ -2325,8 +2221,8 @@ function UI.NumberMark(parent, size, opts)
 	local round = opts.round == true
 	local mark = CreateFrame("Frame", nil, parent)
 	mark:SetSize(size, size)
-	local lift = (not round and opts.tipped) and NUMBER.tip or 0   -- the picture's middle above the mark's, in sizes
-	local head = round and 0 or NUMBER.head                         -- the number's middle above the picture's
+	local lift = (not round and opts.tipped) and NUMBER.tip or 0   -- the texture's middle above the mark's
+	local head = round and 0 or NUMBER.head                         -- the number's middle above the texture's
 	local bloom = mark:CreateTexture(nil, "BACKGROUND")
 	local plate = mark:CreateTexture(nil, "BORDER")
 	local face = mark:CreateTexture(nil, "BORDER", nil, 1)
@@ -2346,7 +2242,7 @@ function UI.NumberMark(parent, size, opts)
 		mark:SetHitRectInsets(NUMBER.side * size, NUMBER.side * size, -up, up)
 	end
 	for _, region in ipairs({ bloom, plate, face, bezel, digits[1], digits[2] }) do UI.Mipped(region, SHEET) end
-	local cellOf = {}            -- region -> the cell it shows (its place in the sheet set only when that changes)
+	local cellOf = {}            -- texture -> the cell it shows
 	local function Show(texture, cell)
 		if cellOf[texture] ~= cell then
 			cellOf[texture] = cell
@@ -2355,7 +2251,7 @@ function UI.NumberMark(parent, size, opts)
 			texture:Show()
 		end
 	end
-	-- One digit: its cell, its share of the mark, `offset` sizes to the side of the head's middle.
+	-- share: its size. offset: how far right of the middle. Both as shares of the mark.
 	local function Digit(i, d, ink, share, offset)
 		local t = digits[i]
 		t:ClearAllPoints()
@@ -2365,7 +2261,7 @@ function UI.NumberMark(parent, size, opts)
 		Show(t, DIGIT + d)
 	end
 
-	local was = {}               -- what it was last set to
+	local was = {}
 	function mark:Set(n, lit, color, ink)
 		n = math.max(0, math.min(99, math.floor(tonumber(n) or 0)))
 		lit = lit and true or false
@@ -2380,8 +2276,8 @@ function UI.NumberMark(parent, size, opts)
 			if lit then
 				UI.Tint(face, color, 1)
 				Show(face, CELL.lit)
-				UI.Tint(bezel, Paler(color, LIT_BEZEL), 1)
-				UI.Tint(bloom, Paler(color, LIT_BLOOM), 1)
+				UI.Tint(bezel, Pale(color, LIT_BEZEL), 1)
+				UI.Tint(bloom, Pale(color, LIT_BLOOM), 1)
 				Show(bloom, CELL.bloom)
 			else
 				face:Hide()
@@ -2410,29 +2306,26 @@ function UI.NumberMark(parent, size, opts)
 end
 
 -- Your body
--- Where your body lies while you are a ghost: a skull of bone on a soft shadow, an ember in each eye. It stands
--- bare, with no plate and no ring, and is the same mark on both maps for every addon that stands one.
---   Shy.Maps.Body(parent, size) -> body     a frame for its owner to place, its middle on the body's place; size:
---                                           its picture's side. Faded with SetAlpha. body.skull, body.eyes,
---                                           body.shade: its pictures
---   Shy.Maps.BodyReach(dx, dy) -> share     how far the skull reaches from the mark's middle toward (dx, dy), a
---                                           direction of length 1 with y up: a share of the picture's side
---   Shy.Maps.Clear(far, touch) -> alpha     how strongly a mark shows as your arrow comes over it: whole while they are
---                                           `touch` apart (where their edges meet) or more, gone well before their middles
---                                           meet. far, touch: in the same units
---   Shy.Maps.SPIRIT                         a spirit healer's picture, for every addon that marks one: a winged
---                                           figure in white, drawn to stand beside the skull
--- The skull is taller than wide, as a real one is, and its picture is drawn to hide the gravestone the game stands on
--- the minimap where your body lies, which no addon can take away. The stone lies behind the skull's face, its foot at
--- the jaw's corners: BODY.stone is the picture's side in that stone's own texels when the stone just fits, and the
--- picture hangs BODY.sink of its side under the mark's middle (the media builder holds the art to both).
---   bone, color: the skull's tint and the embers' (the red the game writes "Corpse" in);  half: the skull's reach
---   from the mark's middle where one figure does for every side, as a share of its side;  dome, jaw: the two rounds
---   the whole skull lies within, each { how far up its middle is, its reach }, in sides (BodyReach);  shade, wide,
---   drop: the faint shadow under it (a tight one is drawn in), its size and how far under the picture's middle it
---   lies, in sides;  gone: Clear's share of `touch` at which a mark is gone
---   blood: the trail to it, whatever the theme: old blood, its gleam a fresher red (not paled toward white).
---   plain: it is not tinted over water or in a fall (mixed with the water's blue it turned grey).
+--
+-- The skull that shows where your body is while you're a ghost, the same on both maps.
+--   Shy.Maps.Body(parent, size) -> body     place its middle on the body's position. Has .skull, .eyes and .shade.
+--   Shy.Maps.BodyReach(dx, dy) -> share     how far the skull reaches from the middle in a direction (length 1, y up),
+--                                           as a share of its size
+--   Shy.Maps.Clear(far, touch) -> alpha     for any mark: 1 while your arrow is `touch` away or more (where their edges
+--                                           meet), down to 0 before their middles meet
+--   Shy.Maps.SPIRIT                         the spirit healer's icon
+--
+-- On the minimap the game draws a gravestone at your body, and addons can't hide it. So the skull is drawn to cover it.
+-- Shares are of the skull's size:
+--   bone, color        the tints of the skull and of the eyes (the game's red for "Corpse")
+--   half               how far it reaches, roughly the same on every side
+--   stone              the skull's smallest size that covers the gravestone, in the gravestone's texels
+--   sink               how far the art is moved down
+--   dome, jaw          two circles around the skull: { how far up the middle is, radius }
+--   shade, wide, drop  the shadow's color, its size, and how far down it is
+--   gone               for Clear: the alpha is 0 at this share of `touch`
+--   blood              the color of the trail to your body, on every theme. `plain`: it stays this color on water,
+--                      because mixed with blue it turns gray.
 Maps.BODY = { bone = { 1.00, 0.97, 0.90 }, color = { 1.00, 0.20, 0.20 }, half = 0.45, stone = 24, sink = 0.06,
 	dome = { 0.09, 0.38 }, jaw = { -0.215, 0.335 },
 	shade = { 0.02, 0.02, 0.03, 0.4 }, wide = 1.45, drop = 0.06, gone = 0.4,
@@ -2440,21 +2333,21 @@ Maps.BODY = { bone = { 1.00, 0.97, 0.90 }, color = { 1.00, 0.20, 0.20 }, half = 
 
 Maps.SPIRIT = Shy.Art.File("spirit")
 
--- Marker sizes. What of a marker is drawn (the longer side of its picture's ink, not its texture's square), by class:
--- the game's own pins measured, so ours stand as large as its beside them.
---   map: on the world map, in the map window's units at its widest zoom; a pin grows to `grow` times that at the
---   closest, as the game's do (their scaling limits run from 1 to 1.2).
---     glyph: a place's or a service's picture (the game's point of interest drawn without an atlas: 16 square)
---     quest: a quest's mark, to take, hand in or work on (the game's quest giver: 22 across, its "!" inked 0.91 of it)
---     number: a numbered stop (the game's numbered quest button: 20 across)
---     door: a dungeon's way in (its door atlas: 32 across, inked 0.66 of it)
---     flight: a flight master (its node atlas: 21 across, inked 0.91 of it)
---     spirit: a spirit healer (its graveyard picture: 16 tall)
---     body: where your body lies (its corpse pin: 24 across at 0.8, inked 0.94 of it)
---     way: a place you were sent (its waypoint pin: 30 across, inked 0.73 of it)
---     badge: the least a numbered pin's badge is drawn at (what the stop is for, small on the pin's head)
---   mini: on the minimap, in its pixels at scale 1. The game draws its own blips there and no file of its says how
---   big: these are the family's, to be held against the game's blips beside them.
+-- Pin sizes
+--
+-- The longer side of what you see, not of the texture. Measured from the game's pins, so ours are the same size.
+--   map: on the world map at its widest zoom, in the window's units. Pins grow to `grow` times this at the closest, like
+--   the game's.
+--     glyph     a place or a service
+--     quest     a quest to take, do or hand in
+--     number    a numbered stop
+--     door      a dungeon's entrance
+--     flight    a flight master
+--     spirit    a spirit healer
+--     body      your body
+--     way       a place you're being sent to
+--     badge     the smallest size for the small icon on a numbered pin
+--   mini: on the minimap, in pixels at scale 1. The game's sizes there aren't in its files, so these are chosen by eye.
 Maps.MARKER = {
 	grow = 1.2,
 	map = { glyph = 16, quest = 20, number = 20, door = 21, flight = 19, spirit = 16, body = 18, way = 22, badge = 10 },

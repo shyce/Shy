@@ -1,6 +1,7 @@
--- Your run at the top of the screen and the minimap button. The run (its name, group size, missing roles) and
--- the replies waiting are rows of ShyCore's group piece (Shy.Party), in the drawer under the head with the
--- routes your friends suggest. A deck holds that piece too, switched from its header's menu.
+-- What you see while the window is closed: the run status at the top of the screen, and the minimap button.
+--
+-- The status shows your run and unread replies. It's drawn by ShyCore's Shy.Party, and this file only tells it what to
+-- show (Say).
 
 local ADDON, ns = ...
 local T = ns.T
@@ -10,16 +11,16 @@ local Run, People = ns.Run, ns.People
 local Pl = {}
 ns.Pill = Pl
 
--- Something to say: a run on, or replies waiting.
+-- Whether to show the run status.
 local function Wanted()
 	if T.asleep or not T.db.pill or ns.char.open then return false end
 	return Run.Get() ~= nil or People.Unread() > 0
 end
 
 function Pl.Init()
-	-- (Without ShyCore's group piece there is nothing at the top to say it in; the minimap button stays.)
+	-- The minimap button still works without Shy.Party.
 	local Party = Shy.Party or { Setting = function() end, Toggle = function() end, Run = function() end }
-	-- Shown or put away through its setting, so the Settings room says the same at once.
+	-- Goes through the setting, so an open settings window follows.
 	local function Show(on)
 		on = on and true or false
 		if Shy.Settings and Shy.Settings.Change("Group", "pill", on) then
@@ -35,8 +36,7 @@ function Pl.Init()
 		get = function() return T.db.pill end,
 		set = Show,
 	})
-	-- ShyDock's deck holds the piece, switched by this name in its header's menu, offered only while there is a run
-	-- or a reply. A reply waiting is the piece's own row, in gold.
+	-- The status's on/off switch in ShyDock's menus. `wanted` false leaves it out.
 	Party.Toggle({
 		label = "Your run",
 		tip = "Your run: group size, roles still needed and unread replies.",
@@ -46,13 +46,13 @@ function Pl.Init()
 		wanted = function() return not T.asleep and (Run.Get() ~= nil or People.Unread() > 0) end,
 	})
 
-	-- Always from a click: the Group Finder can be asked on the way in.
+	-- Call from a click only, because it also searches the Group Finder.
 	local function Open()
 		ns.Window.SetOpen(true, People.Unread() > 0 and ns.Window.REPLIES or ns.Window.RUN, true)
 	end
+
 	-- Minimap button
-	-- The button's menu. A left click opens and closes the window, so the menu offers to open it only while it is
-	-- shut, as its main row. Then the run, the game's own lists, and Settings as the foot's tool.
+
 	local function ButtonMenu(owner)
 		Shy.UI.ContextMenu(owner, function(root)
 			root:CreateTitle(B.Name(T.suffix))
@@ -61,7 +61,7 @@ function Pl.Init()
 				root:CreateButton("Finish the run", function() Run.Stop() end)
 			end
 			if ns.Listing.Available() then
-				root:CreateSection("The game's own")
+				root:CreateSection("Game windows")
 				root:CreateButton("Who list", function() ns.Listing.OpenWho() end)
 				root:CreateButton("Group Finder", function() ns.Listing.OpenBlizzard() end)
 			end
@@ -74,7 +74,7 @@ function Pl.Init()
 		addon = T,
 		icon = T.smallIcon,
 		glyph = "Interface\\AddOns\\ShyGroup\\Media\\ShyGroupGlyph",
-		stay = true,   -- quick access: never folded into the core's button
+		stay = true,   -- keep it out when "Gather addon buttons" is on
 		getAngle = function() return T.db.minimapAngle end,
 		setAngle = function(v) T.db.minimapAngle = v end,
 		onClick = function(self, mouseButton)
@@ -106,22 +106,18 @@ function Pl.Init()
 			if unread > 0 then
 				rows[#rows + 1] = { glyph = "talk", tint = C.alert, text = unread == 1 and "1 reply waiting" or (unread .. " replies waiting"), color = C.alert }
 			end
-			local hints = { { "left", ns.char.open and "Close" or "Open" }, { "right", "More" } }
-			if Shy.MinimapShape() == "ROUND" then hints[3] = { "left", "Drag" } end
-			UI.Tip(self, "ShyGroup", text, { side = self:TipSide(), hints = hints, sections = #rows > 0 and { { rows = rows } } or nil })
+			UI.Tip(self, "ShyGroup", text, { side = self:TipSide(), sections = #rows > 0 and { { rows = rows } } or nil })
 		end,
 		onLeave = function(self) UI.TipHide(self) end,
 	})
 
-	-- The run as rows of the group piece: its name, what it still needs and how many of how many; the replies
-	-- waiting under it.
+	-- Updates the run status, or hides it.
 	local function Say()
 		if not Wanted() then
 			Party.Run(nil)
 			return
 		end
 		local run = Run.Get()
-		-- (What it still needs as counts by role: the piece draws them as the family's role marks.)
 		local need
 		if run then
 			local missing = Run.Missing()
@@ -133,7 +129,7 @@ function Pl.Init()
 			open = function(replies)
 				ns.Window.SetOpen(true, (replies or not run) and ns.Window.REPLIES or ns.Window.RUN, true)
 			end,
-			-- (Its rows under the run's name, which the party piece writes as the header.)
+			-- Right-click menu. Shy.Party adds the title.
 			menu = function(root)
 				root:CreateButton("Open window", Open):SetPrimary()
 				if Run.Get() then root:CreateButton("Finish the run", function() Run.Stop() end) end

@@ -1,83 +1,49 @@
--- The journal's place: a dungeon's rooms as the game's own pictures of them (laid by file), and for the few
--- rooms the game never pictured (the Deadmines' cove and its ship) pictures of our own, drawn from the rooms
--- themselves (Media\Floors), laid the same way; north up, with a numbered mark where each boss stands and one
--- where you come in. The whole dungeon is always
--- there: the floor you are on bright, the others dim round and under it with their bosses small on them (a cave
--- that winds over itself comes apart into floors, and one floor alone looked cut off at every edge). Where the
--- floor you are on leads onto another (a doorway of the dungeon's own model between the two) stands a small
--- mark with an arrow, up or down: a click goes to that floor, as a click on a boss of another floor does. It is read
--- as the map is: the wheel zooms about the mouse, a drag pans, a right click goes out a step (to the whole floor,
--- then to whatever the owner says is out). The game says nothing of where you are inside a dungeon, so this is a
--- picture to read, not a map that follows you. A room a boss stands in that the game has no picture of is drawn
--- as a quiet plate that says so, never left as a mark over nothing.
--- A dungeon that lies out of doors is its ground from above, the game's own overhead pictures, cut to the
--- ground that is the dungeon's; what lies under that ground (a crypt, a barrow, a city's sewers) is further
--- floors, laid round each other and never under the ground's picture (which shows its roofs, not them): one
--- that is a small part of what lies under opens framed.
--- A dungeon in several places far apart (a raid in four groves) has each as a floor that stands alone, under
--- its zone's name: no other is laid round it.
--- A dungeon the game has no floor of shows its own picture instead, its bosses a strip of the same marks along
--- its foot in the order you meet them: never a mark on ground that isn't the dungeon's. On a floor, the bosses
--- nothing places (a dungeon only this game has) are that strip at its foot, until they are met: a boss you
--- looted stands where you stood, where the game says that in there, else in the part of the dungeon the game
--- named as you met it (Stalker's Thicket), which the floor writes on its ground with the other parts' names.
--- The game says nothing of where you stand in a dungeon, but it names the room you are in (the words over the
--- minimap): the floor knows which of its pictures are that room, and which ground a named part is, so the room
--- you are in glows in your color, its name said at the sheet's top (`room`, its owner's word).
--- A dungeon whose data has no way in (one only this game has) shows where you came in yourself (J.Door), on
--- the floor that holds it, the nearest by height.
--- For the newest dungeons a second file (Data\DungeonRoutes.lua, another's work under its own notice) says
--- roughly where each boss stands and where you come in: those bosses and that way in are marks that say they
--- are rough, and where you met a boss or came in yourself, that stands instead.
--- Every dungeon has the way through it: from the way in boss to boss in the order they are met, walked over the
--- dungeon's own ground when the data was made, and drawn as the family draws a way on any map (Shy.Maps, a
--- journey's even line in your color): the ways out to the bosses off it finer and fainter, the legs to bosses
--- already down this run fainter too, and the stretches of it on the floors round the one shown fainter still.
--- Where it goes from one floor onto another is the way between them, the small mark with the arrow.
--- A floor laid dim round the one shown is a click away: under the mouse it comes up in its colors, and a click
--- on it turns the place to it (each floor says where it is painted, `hit`), so two floors are looked at in turn
--- without the floors' choice.
--- An instance the Group Finder lists as several dungeons (Scarlet Monastery's four) has each as a wing: its
--- floors go by the wing's name and lie round each other, never round another wing's.
---   Floors.Of(map)               { { w, h (yards), tiles, bosses = { { index, x, y } }, door = { x, y },
---                                bare = { { x, y, width, depth } }, ox, oy (where it lies in the box round
---                                every floor), ways = { { to (a floor), up, x, y } }, alone (a place of its
---                                own, laid with no other), name (its zone's), under (it lies beneath the
---                                ground the first shows) }, w, h (that box's) } or nil
---   Floors.FloorOf(map, boss)    the floor a boss (by its place in the order) stands on, or nil
---   Floors.RoomFloor(map, name)  the floor a room or a named part of the ground is on (the first that has it)
---   Floors.Spots(map)            { [floor] = { { index, x, y, met = "looted" | a part's name | nil, rough } } },
---                                { [boss] = true }: where every boss stands, by the data, by what was met in play,
---                                and roughly by the routes
---   Floors.Door(map)             floor, x, y: where you came in yourself (J.Door), on the floor that holds it; nil
---                                where the data has a way in (bar a rough one), or you never came in
---   Floors.Label(map, floor, short)  what a floor goes by: its place's or its wing's name ("Cathedral 2" where
---                                the wing has more floors than one), "Ground" and "Below 2" where some lie
---                                under the ground, else "Floor 2"; short: its number alone
---   Floors.Wings(map)            the dungeons an instance is listed as, or nil for one that is one: { { index,
---                                name, short (the game's short name), low, high, floors = { floor, ... },
---                                bosses = { boss, ... } (those that stand on its floors) } }
---   Floors.WingOf(map, boss)     the wing a boss stands in, or nil
---   Floors.Named(map)            whether its floors go by more than their numbers
---   Floors.Pane(parent) -> pane  pane:Open(map, floor, { picked = boss, onBoss = function(index) end,
---                                    onDoor = function() end (a click on the way in), door = "Westfall" (where it
---                                    leads out to), onOut = function() end (a right click on the whole floor),
---                                    clear = units kept clear at its foot for what its owner stands in its
---                                    corners: the whole floor is fitted over them, the strip stands over them,
---                                    tones = { [boss] = color } (a mark's color: what the boss has for you),
---                                    onHover = function(boss, on) end (the mouse on a boss's mark, or off it),
---                                    onFloor = function(floor) end (a click on a way onto another floor),
---                                    room = the name of the room you stand in (it glows, and is named),
---                                    others = { [room] = { name, ... } } (who of your group is in which room:
---                                    those rooms glow paler, in blue, and are named with who is in them),
---                                    done = { [boss] = true } (down this run: its mark faint, a tick on it),
---                                    next = boss (the next one standing: its mark in your color) })
---                                pane:Hover(boss): the boss under the mouse on its owner's list (its mark lit)
---                                pane:Lay(width, height): its size, the floor fitted inside
---                                pane:Zoom(factor, x, y): closer or further, the point x, y of the sheet held
---                                pane:Whole(): the whole floor again    pane:Focus(boss): zoomed in, to that boss
---                                pane.floor, pane.count: the floor shown, and how many there are
---                                pane.strip: it shows the dungeon's picture and the strip, having no floor
+-- The journal's dungeon map: floors, boss marks, the entrance and the route. The wheel zooms, a drag pans, and a
+-- right-click zooms out. Your position isn't shown. Only the name of the room you're in is used.
+--
+-- Terms:
+--   floor   one level of a dungeon. x and y on a floor are yards east and south of its northwest corner
+--   tile    one room texture, from the game or Media\Floors
+--   sheet   the area the map is drawn in
+--   set     floors that are drawn together: the open one bright, the rest dim around it
+--   under   a floor beneath an outdoor area, like a crypt. Never in the same set as the outdoor floor
+--   alone   a floor far from all others, in a set by itself
+--   wing    one dungeon of an instance that holds several, like Scarlet Monastery. Each has separate sets
+--   way     a passage to another floor, drawn as a mark with an arrow
+--   strip   a row of boss marks along the bottom, for bosses with no known position or a dungeon with no floors
+--   rough   an approximate position from Data\DungeonRoutes.lua, which has a separate license and credit
+--
+--   Floors.Of(map)               the floors, or nil. Each has w, h, tiles, bosses, door, bare, ox, oy, ways, alone,
+--                                name, under and more. ox, oy: its corner within its set
+--   Floors.Spots(map)            { [floor] = { { index, x, y, met, rough } } }, { [boss] = true if placed }.
+--                                met: "looted" for the exact place, or the name of the area where you met it
+--   Floors.FloorOf(map, boss)    the floor a boss is on, or nil
+--   Floors.RoomFloor(map, name)  the first floor with a room or area of that name, or nil
+--   Floors.Door(map)             floor, x, y where you entered. nil if the data has an exact entrance or you never did
+--   Floors.Label(map, floor, short)   "Cathedral 2", "Ground", "Below 2" or "Floor 2". short: just the number
+--   Floors.Named(map)            whether its floors have more than numbers for names
+--   Floors.Wings(map)            { { index, name, short, low, high, floors, bosses } }, or nil without wings
+--   Floors.WingOf(map, boss)     a wing's index, or nil
+--   Floors.Painted(floor, x, y)  whether anything is drawn there
+--   Floors.Pane(parent) -> pane
+--
+--   pane:Open(map, floor, opts)  opts, all optional:
+--       picked            the boss whose page is open
+--       next, done        the next boss of the run, and { [boss] = true } for dead ones
+--       tones             { [boss] = color } for the marks
+--       room, others      the room you're in, and { [room] = { name, ... } } for your group
+--       door              the name of the zone the entrance leads to
+--       clear             height to keep free at the bottom, for the window's buttons
+--       onBoss(boss)  onFloor(floor)  onHover(boss, on)
+--       onDoor()          the entrance was clicked
+--       onOut()           right-click with nothing left to zoom out of
+--   pane:Hover(boss)             highlights a mark, or none with nil
+--   pane:Lay(width, height)      resizes and redraws
+--   pane:Zoom(factor, x, y)      keeps x, y of the sheet in place. Defaults to the middle
+--   pane:Whole()                 zooms all the way out
+--   pane:Focus(boss)             centers on a boss, if zoomed in
+--   pane.floor, pane.count       the open floor, and how many there are
+--   pane.strip                   true if the dungeon has no floors, so only its picture and the strip are shown
 
 local ADDON, ns = ...
 local J = ns.Dungeons
@@ -89,51 +55,49 @@ local Floors = {}
 ns.Journal.Floors = Floors
 
 local L = {
-	frame = 3,                 -- this much of the housing shows round the sheet, inside the look's border
-	pad = 8,                   -- clear round the floor, inside the sheet
-	mark = 22, picked = 28,    -- a boss's mark, and the one whose page is open
-	door = 20,                 -- the way in
-	number = 11,               -- the number on a mark
-	apart = 24,                -- marks nearer than this stand apart (bosses on one deck are a yard from each other)
-	sunk = 26, shadow = 0.55,  -- the sheet is sunk: a shadow this deep in from each edge, this dark at the edge
-	away = 16,                 -- the mark of a boss on a floor that isn't the one shown
-	way = 16, arrow = 8,       -- a way onto another floor, and the arrow on it
-	faint = 0.6,               -- ... how solid it and that floor's pictureless rooms are
-	dim = 0.42,                -- how bright the pictures of a floor that isn't the one shown are
-	hover = 0.82,              -- ... and of such a floor under the mouse, in its colors: a click away
-	cell = 8,                  -- yards a side of the cells a floor says its paint by (`hit`)
-	ground = 0.8,              -- how solid the sheet's ground is over the look's own face
-	bare = 6,                  -- a pictureless room's words, in from its plate's corner
-	most = 2,                  -- a floor fitted whole is drawn no larger than this a yard: its pictures' own pixels
-	deep = 4,                  -- the wheel goes this many times closer than the whole floor
-	small = 1.5,               -- a floor under the ground that fits this many times larger alone than in the
-	                           -- whole opens framed
-	wheel = 1.3,               -- a notch of the wheel
-	click = 16,                -- a press that moves less than this (units, squared) is a click
-	band = 86,                 -- the strip's dark band at the picture's foot
-	caption = 10,              -- its caption's font
-	stride = 46,               -- from one mark of the strip to the next, at the most
-	least = 30,                -- ... and at the least, before the strip takes another line
-	line = 34,                 -- from one line of the strip to the next
-	order = 54,                -- the room the strip takes at a floor's foot
-	part = 9, under = 15,      -- the name of a part of the dungeon, on its ground, this far under its place
-	clear = { 70, 16 },        -- ... and moved under a mark that stands this near its middle (across, down)
-	route = 3.4, side = 2.2,   -- the way through, and a way out to a boss off it (the pen's pixels)
-	quiet = 0.7, gone = 0.35,  -- how solid a side way is, and a leg to a boss already down this run
-	far = 0.3,                 -- ... and a stretch of the way on a floor round the one shown
-	pale = 0.75,               -- how far toward steel the way to the last boss is: the way pales as it goes on
-	lead = 1.2,                -- on a run, the stretch to the next boss is this many times as wide
-	piece = 5,                 -- a piece of the way's line is no shorter than this: shorter ones can't be joined
-	                           -- at their corners, and the line thinned to nothing where the way turned
-	tick = 10, down = 0.5,     -- the tick on a boss down this run, and how solid its mark is
-	rare = 16,                 -- a creature that is not always there
-	glow = 0.45, lit = 0.2,    -- how much of your color the room you are in takes, and a named part of a ground
-	theirs = 0.7,              -- ... and how much of that a room someone of your group is in takes, in blue
-	you = 10,                  -- the words that say which room you are in
+	frame = 3,                 -- space between the theme's border and the sheet
+	pad = 8,                   -- space around the floor, inside the sheet
+	mark = 22, picked = 28,    -- a boss mark, and the one whose page is open
+	door = 20,                 -- entrance mark
+	number = 11,               -- font size on a mark
+	apart = 24,                -- marks closer than this are pushed apart
+	sunk = 26, shadow = 0.55,  -- size and alpha of the shadow along the sheet's edges
+	away = 16,                 -- a boss mark on a dim floor
+	way = 16, arrow = 8,       -- a way's mark, and its arrow
+	faint = 0.6,               -- alpha of marks and bare rooms on dim floors
+	dim = 0.42,                -- brightness of dim floors
+	hover = 0.82,              -- brightness of a dim floor under the mouse
+	cell = 8,                  -- yards per cell of `hit`, the grid that says where a floor has tiles
+	ground = 0.8,              -- alpha of the sheet's background over the theme's
+	bare = 6,                  -- text margin in a room without a texture
+	most = 2,                  -- most units per yard when zoomed out. The textures have 2 pixels per yard
+	deep = 4,                  -- most zoom, times the whole floor
+	small = 1.5,               -- an under floor opens zoomed in if that makes it at least this much larger
+	wheel = 1.3,               -- zoom per wheel step
+	click = 16,                -- squared distance in units. A press that moves less is a click, not a drag
+	band = 86,                 -- height of the dark band behind the strip
+	caption = 10,              -- font size of the strip's caption
+	stride = 46,               -- most space between marks in the strip
+	least = 30,                -- least space before it wraps to another line
+	line = 34,                 -- height of a line of the strip
+	order = 54,                -- height kept free for the strip below a floor
+	part = 9, under = 15,      -- font size of area names, and how far below their position they go
+	clear = { 70, 16 },        -- an area name this close to a mark (across, down) moves below it
+	route = 3.4, side = 2.2,   -- line width of the main route, and of side trips
+	quiet = 0.7, gone = 0.35,  -- alpha of side trips, and of the route to a dead boss
+	far = 0.3,                 -- alpha of the route on dim floors
+	pale = 0.75,               -- how gray the route is by the last boss
+	lead = 1.2,                -- the route to the next boss is this much wider during a run
+	piece = 5,                 -- shortest route segment. Shorter ones can't be joined at the corners
+	tick = 10, down = 0.5,     -- a dead boss: tick size, and the mark's alpha
+	rare = 16,                 -- a rare's mark
+	glow = 0.45, lit = 0.2,    -- alpha of the color on the room you're in, and on an outdoor area
+	theirs = 0.7,              -- multiplies that for your group's rooms
+	you = 10,                  -- font size of "YOU ARE IN"
 }
 local NONE = {}
-local OURS = "Interface\\AddOns\\ShyMaps\\Media\\Floors\\"   -- our own pictures of the rooms the game has none of
-local floors = {}            -- map -> its floors, read (false: none)
+local OURS = "Interface\\AddOns\\ShyMaps\\Media\\Floors\\"   -- textures for rooms the game has none for
+local floors = {}            -- map -> its floors, or false for none
 
 local function Numbers(text, sep)
 	local out = {}
@@ -150,7 +114,7 @@ function Floors.Of(map)
 		return nil
 	end
 	found = {}
-	-- (A way in the data has, on any floor, stands for a rough one.)
+	-- An entrance in the main data replaces rough ones on every floor.
 	local exact = false
 	for _, raw in ipairs(data) do exact = exact or raw.door ~= nil end
 	for i, raw in ipairs(data) do
@@ -162,13 +126,13 @@ function Floors.Of(map)
 		end
 		for part in (raw.tiles or ""):gmatch("[^;]+") do
 			local n = Numbers(part, ":")
+			-- { file, then x and y of the upper left, lower left and upper right corners }
 			if #n == 7 then floor.tiles[#floor.tiles + 1] = n end
 		end
-		-- (Our own pictures: a tile as any other, its file ours by name.)
 		for part in (raw.ours or ""):gmatch("[^;]+") do
 			local name, rest = part:match("^([^:]+):(.+)$")
 			local n = name and Numbers(rest, ":") or NONE
-			-- (white_...: ground one of the game's pictures left unpainted, laid over that picture.)
+			-- white_ files cover a blank part of a game texture, so they're drawn on top of it (the 8th field).
 			if #n == 6 then
 				floor.tiles[#floor.tiles + 1] = { OURS .. name, n[1], n[2], n[3], n[4], n[5], n[6], name:find("^white_") ~= nil }
 			end
@@ -181,7 +145,6 @@ function Floors.Of(map)
 			local n = Numbers(raw.door, ":")
 			floor.door = { x = n[1], y = n[2] }
 		end
-		-- What the rough routes say of it: bosses nothing else places, and the way in.
 		floor.rough = {}
 		local rough = ns.data.dungeonRoutes and ns.data.dungeonRoutes[map] and ns.data.dungeonRoutes[map][i]
 		if rough then
@@ -194,7 +157,7 @@ function Floors.Of(map)
 				floor.door = { x = n[1], y = n[2], rough = true }
 			end
 		end
-		-- Where it lies in the world (a place noted in play is set on it by this), and its parts' names.
+		-- World position of the northwest corner, to place what you've found yourself.
 		local from = raw.from and Numbers(raw.from, ":") or NONE
 		floor.north, floor.west, floor.up = from[1], from[2], from[3] or 0
 		floor.names = {}
@@ -202,16 +165,15 @@ function Floors.Of(map)
 			local name, x, y = part:match("^(.-)|([%d.-]+)|([%d.-]+)$")
 			if name then floor.names[#floor.names + 1] = { name = name, x = tonumber(x), y = tonumber(y) } end
 		end
-		-- Where it lies among the others: its north-west corner in the box round them all.
+		-- For now, its corner in the box around all floors. Made relative to its set below.
 		local at = raw.at and Numbers(raw.at, ":") or NONE
 		floor.ox, floor.oy = at[1] or 0, at[2] or 0
-		-- Where it leads onto another: the floor, whether that is up, and the place.
 		floor.ways = {}
 		for part in (raw.ways or ""):gmatch("[^;]+") do
 			local n = Numbers(part, ":")
 			if #n == 4 then floor.ways[#floor.ways + 1] = { to = n[1], up = n[2] == 1, x = n[3], y = n[4] } end
 		end
-		-- Its other ways in, and the creatures in it that are not always there.
+		-- doors: side entrances.
 		floor.doors, floor.rares = {}, {}
 		for part in (raw.doors or ""):gmatch("[^;]+") do
 			local x, y, what = part:match("^([%d.-]+):([%d.-]+):(.*)$")
@@ -221,7 +183,7 @@ function Floors.Of(map)
 			local name, x, y = part:match("^(.-)|([%d.-]+)|([%d.-]+)$")
 			if name then floor.rares[#floor.rares + 1] = { name = name, x = tonumber(x), y = tonumber(y) } end
 		end
-		-- What the game calls its rooms (each the pictures that are it), and a ground's named parts (boxes).
+		-- rooms: name -> indexes in `tiles`. parts: an outdoor area's name -> boxes { x, y, width, depth }.
 		floor.rooms, floor.parts = {}, {}
 		for part in (raw.rooms or ""):gmatch("[^;]+") do
 			local name, held = part:match("^(.-)=([%d,]+)$")
@@ -237,14 +199,14 @@ function Floors.Of(map)
 				end
 			end
 		end
-		-- Where it is painted, for the mouse: by row, the runs of cells that have paint.
+		-- [row] = { { first cell, count }, ... } where there are tiles, to find the floor under the mouse.
 		floor.hit = {}
 		for row, runs in (raw.hit or ""):gmatch("(%d+)=([^;]+)") do
 			local held = {}
 			for first, count in runs:gmatch("(%d+):(%d+)") do held[#held + 1] = { tonumber(first), tonumber(count) } end
 			floor.hit[tonumber(row)] = held
 		end
-		-- The way through, the stretches of it on this floor: the boss each leads to, then its points.
+		-- The route's sections on this floor. to: the boss it leads to. points: x, y, x, y, ...
 		floor.paths = {}
 		for _, kind in ipairs({ "main", "side" }) do
 			for path in (raw[kind] or ""):gmatch("[^;]+") do
@@ -260,9 +222,7 @@ function Floors.Of(map)
 		end
 		found[i] = floor
 	end
-	-- Floors are laid round each other in sets, each in the box round its own: a wing's with its wing's, what
-	-- lies under the ground with what else lies under it, a floor that stands alone by itself. Where a floor
-	-- lies (ox, oy) is from its set's corner.
+	-- Group the floors into sets, and measure each set's bounding box (spans).
 	found.spans = {}
 	for i, floor in ipairs(found) do
 		floor.set = floor.alone and ("alone" .. i) or ((floor.wing or 0) .. (floor.under and "u" or ""))
@@ -281,7 +241,6 @@ function Floors.Of(map)
 	return found
 end
 
--- Whether a floor is painted at a place of it (yards from its north-west corner).
 function Floors.Painted(floor, x, y)
 	if x < 0 or y < 0 or x > floor.w or y > floor.h then return false end
 	local col = math.floor(x / L.cell)
@@ -291,7 +250,7 @@ function Floors.Painted(floor, x, y)
 	return false
 end
 
--- Whether two floors are laid round each other: they are of one set.
+-- Whether two floors are drawn together.
 local function Beside(all, a, b)
 	return all[a].set == all[b].set
 end
@@ -337,7 +296,6 @@ function Floors.Label(map, index, short)
 	local floor = all and all[index]
 	if not floor or short then return tostring(index) end
 	if floor.name and floor.wing then
-		-- (A wing with more floors than one: numbered within it.)
 		local count, place = 0, 0
 		for i, other in ipairs(all) do
 			if other.wing == floor.wing then
@@ -360,9 +318,8 @@ function Floors.Label(map, index, short)
 	return ("Floor %d"):format(index)
 end
 
--- Where every boss stands: the data's word, and for one it has no place for, where it was met in play: the
--- place you looted it at on the floor that holds it (the nearest by height), else the middle of the part of the
--- dungeon it was met in, by that part's name.
+-- For each boss, the first of these that's known: the data's position, where you looted it, the middle of the area or
+-- room you met it in, the rough position.
 function Floors.Spots(map)
 	local all = Floors.Of(map)
 	if not all then return nil end
@@ -380,6 +337,7 @@ function Floors.Spots(map)
 			local at, part = J.Met(map, index)
 			local best, x, y, far
 			if at then
+				-- Floors overlap from above, so take the one closest in height.
 				for i, floor in ipairs(all) do
 					local fx, fy = floor.west and floor.west - at[2], floor.north and floor.north - at[1]
 					if fx and fx >= 0 and fy >= 0 and fx <= floor.w and fy <= floor.h then
@@ -394,7 +352,7 @@ function Floors.Spots(map)
 					for _, named in ipairs(floor.names) do
 						if named.name == part then best, x, y, met = i, named.x, named.y, part end
 					end
-					-- (A room the game names, in a dungeon of rooms: the middle of its first picture.)
+					-- An indoor room: the middle of its first tile, between two opposite corners.
 					local tile = not best and floor.rooms[part] and floor.tiles[floor.rooms[part][1]]
 					if tile then
 						best, met = i, part
@@ -410,7 +368,6 @@ function Floors.Spots(map)
 			end
 		end
 	end
-	-- (Roughly where the routes say, for a boss neither the data nor your play places.)
 	for i, floor in ipairs(all) do
 		for _, spot in ipairs(floor.rough) do
 			if not placed[spot.index] then
@@ -454,19 +411,17 @@ function Floors.FloorOf(map, boss)
 	end
 end
 
--- A boss's mark: the family's mark, as the dungeon's own on the world's map, its number on it: in the color of
--- what it has for you (its owner's word, `tones`), lit for the one whose page is open and the one under the
--- mouse, here or on its owner's list. The way in is one too, signed.
 local STEEL, GRAPHITE = Shy.Theme.MARK.steel, Shy.Theme.MARK.graphite
--- A mark's number at another size, the text effect worn again on it.
+-- SetFont drops the player's text effect, so it's applied again.
 local function NumberSize(text, size)
 	if text.size == size then return end
 	text.size = size
 	text:SetFont(Shy.FONT_ROUNDED, size, "")
 	Shy.Theme.Wear(text)
 end
-local SILVER = { 0.62, 0.76, 0.92 }   -- a creature that is not always there
-Floors.STEEL, Floors.GRAPHITE = STEEL, GRAPHITE   -- a mark with nothing to say for itself, and the number on a lit one
+local SILVER = { 0.62, 0.76, 0.92 }   -- rares, and your group's rooms
+Floors.STEEL, Floors.GRAPHITE = STEEL, GRAPHITE   -- a plain mark, and the number on a highlighted one
+-- Creates any mark on the map: a boss, an entrance, a way or a rare. Stand and Order fill in its fields.
 local function Mark(pane)
 	local mark = CreateFrame("Button", nil, pane.sheet)
 	mark:SetFrameLevel(pane.sheet:GetFrameLevel() + 5)
@@ -475,13 +430,12 @@ local function Mark(pane)
 	mark.text = UI.Words(mark.badge, L.number)
 	mark.text.size = L.number
 	Shy.Theme.Centre(mark.text, mark.badge)
-	-- (A way onto another floor wears an arrow: the family's caret, drawn pointing down, turned for up.)
+	-- The caret texture points down. Paint rotates it for up.
 	mark.arrow = mark.badge:CreateTexture(nil, "OVERLAY")
 	mark.arrow:SetSize(L.arrow, L.arrow)
 	mark.arrow:SetPoint("CENTER")
 	UI.Mipped(mark.arrow, Shy.Skin.GLYPH.caret)
 	mark.arrow:Hide()
-	-- (A boss down this run wears a tick where its number was.)
 	mark.tick = mark.badge:CreateTexture(nil, "OVERLAY")
 	mark.tick:SetSize(L.tick, L.tick)
 	mark.tick:SetPoint("CENTER")
@@ -494,15 +448,7 @@ local function Mark(pane)
 			if pane.onHover then pane.onHover(self.index, true) end
 		end
 		pane:Paint()
-		local hints
-		if self.way then
-			if pane.onFloor then hints = { { "left", "Go to that floor" } } end
-		elseif self.index then
-			if self.index ~= pane.picked then hints = { { "left", "Open its page" } } end
-		elseif pane.onDoor and not self.rare then
-			hints = { { "left", "Show it on the map" } }
-		end
-		UI.Tip(self, self.name, self.under, { side = "TOP", hints = hints })
+		UI.Tip(self, self.name, self.under, { side = "TOP" })
 	end)
 	mark:SetScript("OnLeave", function(self)
 		self.hover = false
@@ -530,8 +476,7 @@ function Floors.Pane(parent)
 	UI.Panel(pane, { looks = true, brackets = false, line = false })
 	local sheet = CreateFrame("Frame", nil, pane)
 	sheet:SetFrameLevel(pane:GetFrameLevel() + 1)
-	-- The sheet is sunk into the housing: no line round it, its ground the look's own face darkened (the theme's
-	-- stone, wood or sky still there under it), a shadow in from each edge.
+	-- Darkens the theme's texture but lets it show through.
 	sheet.ground = sheet:CreateTexture(nil, "BACKGROUND", nil, -8)
 	sheet.ground:SetAllPoints()
 	UI.Paint(sheet.ground, C.bg, L.ground)
@@ -542,36 +487,34 @@ function Floors.Pane(parent)
 		shadow:SetPoint(across and (side[1] .. "LEFT") or ("TOP" .. side[1]))
 		shadow:SetPoint(across and (side[1] .. "RIGHT") or ("BOTTOM" .. side[1]))
 		if across then shadow:SetHeight(L.sunk) else shadow:SetWidth(L.sunk) end
-		-- (Dark at the sheet's edge: a gradient's first color is its foot, or its left.)
+		-- A gradient starts at the bottom or the left. The dark end goes at the sheet's edge.
 		local a0, a1 = side[3] and L.shadow or 0, side[3] and 0 or L.shadow
 		Shy.Gradient(shadow, side[2], 0, 0, 0, a0, 0, 0, 0, a1)
 	end
 	sheet:SetClipsChildren(true)
 	sheet:EnableMouse(true)
 	pane.sheet = sheet
-	-- The floor's pictures lie on a frame of their own, laid for the zoom: a pan moves that one frame.
+	-- The tiles are on a separate frame, so a pan only moves that frame.
 	local land = CreateFrame("Frame", nil, sheet)
 	land:SetSize(1, 1)
-	-- (It is the box round the floors laid, and cuts their pictures to it: a ground's pictures are whole blocks
-	-- of the world, and run on past the ground that is the dungeon's.)
+	-- Outdoor tiles are whole world map blocks and reach past the dungeon, so they're clipped to the set's box.
 	land:SetClipsChildren(true)
 	pane.land = land
-	pane.tiles, pane.marks, pane.bare, pane.links, pane.parts, pane.strokes, pane.glows = {}, {}, {}, {}, {}, {}, {}
-	-- (The names of a floor's parts: written on its ground, under every mark.)
+	pane.tiles, pane.marks, pane.bare, pane.links, pane.parts, pane.glows = {}, {}, {}, {}, {}, {}
+	-- Area names and the route, above the tiles and below the marks.
 	local written = CreateFrame("Frame", nil, sheet)
 	written:SetAllPoints()
 	written:SetFrameLevel(sheet:GetFrameLevel() + 2)
 	pane.width, pane.height = 300, 300
 	pane.zoom, pane.clear = 1, 0
-	-- (The way through: the family's pen, on the frame the sheet clips, under every mark and name.)
 	local pen = Shy.Maps.Pen(written, "TOPLEFT", sheet, true)
 	pane.pen = pen
 
-	-- With no floor: the dungeon's own picture, dark toward its foot where the strip stands under its caption.
+	-- The dungeon's picture, for a dungeon with no floors.
 	local art = sheet:CreateTexture(nil, "BACKGROUND")
 	art:SetPoint("TOPLEFT", 1, -1)
 	art:SetPoint("BOTTOMRIGHT", -1, 1)
-	-- (The strip's band, caption and lines: on a frame over the land, since the strip stands over a floor too.)
+	-- The strip's band, caption and lines go above the tiles, since the strip can also be on top of a floor.
 	local over = CreateFrame("Frame", nil, sheet)
 	over:SetAllPoints()
 	over:SetFrameLevel(sheet:GetFrameLevel() + 3)
@@ -583,17 +526,16 @@ function Floors.Pane(parent)
 	local caption = UI.Words(over, UI.NameFont(L.caption), C.text)
 	caption:SetText("IN THE ORDER YOU MEET THEM")
 	pane.art, pane.shade, pane.caption = art, shade, caption
-	-- (Which room you are in, at the sheet's top: said where the floor shown has it.)
 	local you = UI.Words(over, UI.NameFont(L.you))
 	you:SetPoint("TOP", sheet, "TOP", 0, -8)
 	you:Hide()
 	pane.you = you
-	-- (Who of your group is in which room, under it.)
+	-- Your group's rooms.
 	local them = UI.Words(over, UI.NameFont(L.you - 1))
 	them:Hide()
 	pane.them = them
 
-	-- The sheet stands inside the look's border and a little of the housing, which is told where it stands.
+	-- Fits the sheet inside the theme's border, and returns the border's width.
 	local function Frame()
 		local rim = math.max(UI.LookBorder(pane.shyLook)) + L.frame
 		if rim == pane.rim then return rim end
@@ -605,25 +547,24 @@ function Floors.Pane(parent)
 		return rim
 	end
 
-	-- The room the floor has inside the sheet.
+	-- The width and height left for the floor.
 	local function Room()
 		local rim = Frame()
-		-- (Its foot is kept for what stands in its corners, and for the strip where the bosses stand in one.)
 		return math.max(1, pane.width - 2 * rim - 2 * L.pad),
 			math.max(1, pane.height - 2 * rim - 2 * L.pad - pane.clear - (pane.unplaced and L.order or 0))
 	end
 
-	-- The box the floor shown lies in: the one round every floor, or its own where it stands alone.
+	-- The size of the open floor's set, in yards.
 	local function Span()
 		local span = pane.all.spans[pane.shown.set]
 		return span.w, span.h
 	end
 
+	-- Sizes and colors the marks. Cheap enough to run on every hover, unlike Stand.
 	function pane:Paint()
 		for i = 1, self.shownMarks or 0 do
 			local mark = self.marks[i]
 			local index = mark.index
-			-- (One on another floor: small and faint, until it is the one opened or under the mouse.)
 			local lit = index ~= nil and (index == self.picked or index == self.hot) or (index == nil and mark.hover == true)
 			local away = mark.floor ~= self.floor and not lit
 			local size = (mark.way and L.way) or (mark.rare and L.rare) or (index and index == self.picked and L.picked)
@@ -633,24 +574,21 @@ function Floors.Pane(parent)
 			mark.arrow:SetShown(mark.way ~= nil)
 			mark.tick:Hide()
 			if mark.way then
-				-- A way onto another floor: your color, its arrow up or down.
 				mark.badge:Set(nil, Shy.Theme.Accent, lit)
 				mark.text:SetText("")
 				mark.arrow:SetRotation(mark.up and math.pi or 0)
 				if lit then UI.Tint(mark.arrow, GRAPHITE) else UI.Tint(mark.arrow, Shy.Theme.Accent) end
 			elseif mark.rare then
-				-- One that is not always there: small and silver, an R on it.
 				mark.badge:Set(nil, SILVER, mark.hover == true)
 				NumberSize(mark.text, L.number - 2)
 				mark.text:SetText("R")
 				UI.Ink(mark.text, mark.hover and GRAPHITE or SILVER)
 			elseif index then
-				-- (Down this run: faint, a tick for its number. The next one standing: in your color.)
 				local down = self.done ~= nil and self.done[index] == true
 				local color = (self.next == index and Shy.Theme.Accent) or (self.tones and self.tones[index]) or STEEL
 				mark.badge:Set(nil, color, lit)
 				NumberSize(mark.text, away and L.number - 2 or L.number)
-				-- (Its number: which boss of the run it is.)
+				-- The number is the order you meet the bosses in, not the index.
 				mark.text:SetText(down and "" or J.Step(self.map, index))
 				UI.Ink(mark.text, lit and GRAPHITE or color)
 				mark.tick:SetShown(down)
@@ -665,7 +603,6 @@ function Floors.Pane(parent)
 		end
 	end
 
-	-- The boss under the mouse on its owner's list (nil: none): its mark lit here too.
 	function pane:Hover(index)
 		if self.hot == index then return end
 		self.hot = index
@@ -683,11 +620,8 @@ function Floors.Pane(parent)
 		return mark
 	end
 
-	-- Every floor's pictures, each where its corners are at `k` units a yard: its rect the box round all four,
-	-- each corner moved from that box's own (a model may be turned any way). The land's units, y down from its
-	-- top. The floor shown (`at`) is laid bright over the others, which are dim and without their color.
-	-- A picture where its corners are at `k` units a yard on its floor: its rect the box round all four, each
-	-- corner moved from that box's own.
+	-- Places a texture on a tile's three corners, which can be at any angle. The texture covers the corners' bounding
+	-- box, and vertex offsets move its corners from there. k: units per yard.
 	local function Corners(t, floor, tile, k)
 		local ulx, uly = (floor.ox + tile[2]) * k, (floor.oy + tile[3]) * k
 		local llx, lly = (floor.ox + tile[4]) * k, (floor.oy + tile[5]) * k
@@ -705,6 +639,7 @@ function Floors.Pane(parent)
 		t:Show()
 	end
 
+	-- Draws the tiles of floor `at` and its set. Skipped if nothing has changed, so a pan is cheap.
 	local function Tiles(all, at, k)
 		if pane.laid == all and pane.laidAt == at and pane.laidK == k and pane.laidRoom == pane.room
 			and pane.laidOthers == pane.othersKey and pane.laidOver == pane.over then return end
@@ -715,7 +650,6 @@ function Floors.Pane(parent)
 		local used = 0
 		for index, floor in ipairs(all) do
 			local here = index == at
-			-- (A floor that stands alone is laid with no other, and round no other; a wing's with its wing's.)
 			for _, tile in ipairs(Beside(all, index, at) and floor.tiles or NONE) do
 				used = used + 1
 				local t = pane.tiles[used]
@@ -724,9 +658,7 @@ function Floors.Pane(parent)
 					pane.tiles[used] = t
 				end
 				t:SetTexture(tile[1])
-				-- (Ground laid over a picture lies over the pictures of its floor.)
 				t:SetDrawLayer("ARTWORK", (here and 1 or 0) + (tile[8] and here and 1 or 0))
-				-- (A floor under the mouse comes up in its colors: a click turns the place to it.)
 				local hot = index == pane.over
 				t:SetDesaturated(not here and not hot)
 				local light = here and 1 or (hot and L.hover or L.dim)
@@ -735,8 +667,8 @@ function Floors.Pane(parent)
 			end
 		end
 		for i = used + 1, #pane.tiles do pane.tiles[i]:Hide() end
-		-- The room you stand in, on the floor shown: its own pictures again in your color, added to them (the
-		-- room's shape, not a box round it); a named part of a ground, its boxes.
+		-- A room glows by drawing its tiles again, tinted and added on top, so the glow has the room's shape. An
+		-- outdoor area only has boxes.
 		local glows = 0
 		local floor = all[at]
 		local accent = { Shy.Theme.Accent() }
@@ -768,7 +700,6 @@ function Floors.Pane(parent)
 				Corners(g, floor, { nil, box[1], box[2], box[1], box[2] + box[4], box[1] + box[3], box[2] }, k)
 			end
 		end
-		-- (Your group's rooms first, paler and blue; yours over them.)
 		for room in pairs(pane.others or NONE) do
 			if room ~= pane.room then Light(room, SILVER, L.theirs) end
 		end
@@ -776,8 +707,8 @@ function Floors.Pane(parent)
 		for i = glows + 1, #pane.glows do pane.glows[i]:Hide() end
 	end
 
-	-- Stands the dungeon: every floor's pictures for the zoom, the middle held so it never leaves the sheet, then
-	-- what stands on it at its own size (the pictureless rooms, the marks), the floor shown's before the others'.
+	-- Draws the open floor and everything on it, for the current zoom and center (pane.cx, pane.cy, in yards of the
+	-- set). pane.k is units per yard, and pane.ox, pane.oy is where the set's corner is on the sheet.
 	local function Stand()
 		local all = pane.all
 		local here = all[pane.floor]
@@ -785,9 +716,8 @@ function Floors.Pane(parent)
 		local spanW, spanH = Span()
 		local fit = math.min(roomW / math.max(spanW, 1), roomH / math.max(spanH, 1), L.most)
 		if pane.frame then
-			-- Come to another floor: one under the ground that is a small part of the whole (a crypt under a
-			-- wide ground) is opened framed, the whole a right click out; back from such a one, the whole again.
-			-- (Floors of rooms alone are pieces of one place, and are read in the whole of it.)
+			-- The floor has just changed. A small under floor, like a crypt, opens zoomed in on itself. Leaving it
+			-- resets the zoom, unless you've zoomed all the way out since.
 			pane.frame = nil
 			local own = math.min(roomW / math.max(here.w, 1), roomH / math.max(here.h, 1), L.most)
 			if here.under and own / fit >= L.small then
@@ -798,6 +728,7 @@ function Floors.Pane(parent)
 			end
 		end
 		local k = fit * pane.zoom
+		-- Keeps the map from being dragged out of view.
 		local function Hold(c, span, room)
 			if span * k <= room then return span / 2 end
 			local half = room / 2 / k
@@ -813,7 +744,7 @@ function Floors.Pane(parent)
 			you:SetText("YOU ARE IN  " .. pane.room:upper())
 			UI.Ink(you, Shy.Theme.Accent)
 		end
-		-- Your group, by room: "Bob, Ann in The Grim Guzzler", the rooms in name order.
+		-- "Bob, Ann in The Grim Guzzler"
 		local said = {}
 		for room, names in pairs(pane.others or NONE) do
 			said[#said + 1] = ("%s in %s"):format(table.concat(names, ", "), room)
@@ -828,14 +759,13 @@ function Floors.Pane(parent)
 		end
 		land:ClearAllPoints()
 		land:SetPoint("TOPLEFT", sheet, "TOPLEFT", ox, -oy)
-		-- The rooms without a picture: a plate where each is, saying so where it has the room to.
+		-- Rooms without a texture get a plain box.
 		local plates = 0
 		for index, floor in ipairs(all) do
 			for _, room in ipairs(Beside(all, index, pane.floor) and floor.bare or NONE) do
 				plates = plates + 1
 				local plate = pane.bare[plates]
 				if not plate then
-					-- (A soft plate, no line round it: ground that is there, and not drawn.)
 					plate = CreateFrame("Frame", nil, sheet)
 					plate.fill = plate:CreateTexture(nil, "BACKGROUND", nil, 3)
 					plate.fill:SetAllPoints()
@@ -855,11 +785,11 @@ function Floors.Pane(parent)
 		end
 		for i = plates + 1, #pane.bare do pane.bare[i]:Hide() end
 		local used = 0
-		local stood = {}         -- where marks stand so far, in sheet units
+		local stood = {}         -- { x, y } of the marks placed so far, in sheet units
 		local function Put(x, y)
 			used = used + 1
 			local mark = Take(used)
-			-- Where it stands; moved off any mark it would lie on, a few times round until it has room.
+			-- Push it off the marks that are already placed. One push can cause another overlap, so try a few times.
 			local px, py = ox + x * k, oy + y * k
 			for _ = 1, 6 do
 				local moved = false
@@ -867,6 +797,7 @@ function Floors.Pane(parent)
 					local dx, dy = px - other[1], py - other[2]
 					local far = math.sqrt(dx * dx + dy * dy)
 					if far < L.apart then
+						-- Exactly on top of each other: pick a direction, different for each mark.
 						if far < 0.01 then dx, dy, far = math.cos(used * 2.4), math.sin(used * 2.4), 1 end
 						px, py = other[1] + dx / far * L.apart, other[2] + dy / far * L.apart
 						moved = true
@@ -882,7 +813,7 @@ function Floors.Pane(parent)
 		local book = J.Book(pane.map)
 		local cameFloor, cameX, cameY = Floors.Door(pane.map)
 		local function Marks(index, floor)
-			-- (Where you came in yourself stands for a rough way in, on whichever floor that is.)
+			-- Where you entered replaces a rough entrance, even one on another floor.
 			local wayIn
 			if cameFloor then
 				wayIn = cameFloor == index and { x = cameX, y = cameY, came = true } or nil
@@ -924,7 +855,6 @@ function Floors.Pane(parent)
 				elseif pane.next == spot.index then
 					mark.under = mark.under .. "\nNext"
 				end
-				-- (One the data has no place for: where you met it, and how well that is known.)
 				if spot.rough then
 					mark.under = mark.under .. "\nRoughly here, from guides"
 				elseif spot.met == "looted" then
@@ -934,14 +864,10 @@ function Floors.Pane(parent)
 				end
 			end
 		end
-		-- The way through the floor, where one is known: from the way in boss to boss, as the family draws a
-		-- way on a map (a journey's even line in its case, in your color). The ways out to the bosses off it
-		-- first, finer and fainter, the way itself over them; a leg to a boss down this run fainter.
 		local Maps = Shy.Maps
 		local legs = 0
-		-- A stretch's color says which step of the run it is. Off a run the way pales as it goes on, your color
-		-- to the first boss and nearer steel to the last, so its order reads at a glance. On a run the stretch to
-		-- the next boss is the one in your color, and wider; what is behind you is faint, what is ahead steel.
+		-- Route colors. Outside a run it fades from your color to gray, boss by boss. During a run only the part to
+		-- the next boss has your color.
 		local order = J.Order(pane.map)
 		local accent = { Shy.Theme.Accent() }
 		local tones = {}
@@ -956,7 +882,7 @@ function Floors.Pane(parent)
 			return tones[step]
 		end
 		Maps.Begin(pen, 1)
-		-- (The floors round the one shown first, so its own way lies over theirs.)
+		-- Later segments are drawn on top: dim floors first, then side trips, then the main route.
 		for _, own in ipairs({ false, true }) do
 			for _, main in ipairs({ false, true }) do
 				for index, floor in ipairs(all) do
@@ -969,8 +895,7 @@ function Floors.Pane(parent)
 								if own and pane.next ~= nil and path.to == pane.next then wide = wide * L.lead end
 								local alpha = (not own and L.far) or (gone and L.gone) or (main and 1 or L.quiet)
 								local color = Tone(path.to)
-								-- (From point to point, a point too near the last one left out: zoomed out, the
-								-- way's points are closer than a piece can be drawn.)
+								-- Skip points too close to the last one (L.piece).
 								local ax, ay
 								for j = 1, #points - 1, 2 do
 									local bx, by = ox + (floor.ox + points[j]) * k, oy + (floor.oy + points[j + 1]) * k
@@ -990,9 +915,8 @@ function Floors.Pane(parent)
 		end
 		Maps.Finish(pen)
 		pane.legs = legs
-		-- (The floor shown first: where marks would lie on each other, its own keep their places.)
+		-- The open floor goes first, because later marks are the ones pushed aside.
 		Marks(pane.floor, here)
-		-- Where it leads onto another floor: a small mark, an arrow on it, up or down.
 		for _, way in ipairs(here.ways) do
 			local mark = Put(here.ox + way.x, here.oy + way.y)
 			mark.index, mark.way, mark.up, mark.floor = nil, way.to, way.up, pane.floor
@@ -1003,9 +927,8 @@ function Floors.Pane(parent)
 		for index, floor in ipairs(all) do
 			if index ~= pane.floor and Beside(all, index, pane.floor) then Marks(index, floor) end
 		end
-		-- (Nothing says where its bosses stand: they are the strip along its foot, as with no floor.)
 		if pane.unplaced then used = pane.Order(used, pane.unplaced) end
-		-- The names of the floor's parts, on its ground, once its marks stand.
+		-- Area names, after the marks they have to avoid.
 		local parts = 0
 		for _, named in ipairs(here.names) do
 			parts = parts + 1
@@ -1016,8 +939,6 @@ function Floors.Pane(parent)
 			end
 			text:SetText(named.name:upper())
 			text:ClearAllPoints()
-			-- (Under its place, so a boss met there stands over its name.)
-			-- (Clear of a mark that stands on it: under that mark instead.)
 			local px, py = ox + (here.ox + named.x) * k, oy + (here.oy + named.y) * k + L.under
 			for _, mark in ipairs(stood) do
 				if math.abs(px - mark[1]) < L.clear[1] and math.abs(py + L.part / 2 - mark[2]) < L.clear[2] then py = mark[2] + L.under end
@@ -1031,8 +952,8 @@ function Floors.Pane(parent)
 		pane:Paint()
 	end
 
-	-- With no floor: the picture cut to the sheet's shape (its 2:1 cut cut again, a little above its middle, or
-	-- about its middle across), and the bosses in order along its foot, a line of them or as many as they need.
+	-- A dungeon with no floors: its picture, and all bosses in the strip. one.cut is a 2:1 part of the picture, and is
+	-- cropped again to the sheet's shape. Too tall is cropped a little above the middle.
 	local function Strip()
 		local book = J.Book(pane.map)
 		local one = book and book.one
@@ -1055,7 +976,6 @@ function Floors.Pane(parent)
 			art:SetVertexColor(0.78, 0.78, 0.78, 1)
 			art:Show()
 		else
-			-- (One this build has no picture of: the sheet's own ground, the strip alone on it.)
 			art:Hide()
 		end
 		shade:SetShown(art:IsShown())
@@ -1065,9 +985,8 @@ function Floors.Pane(parent)
 		pane:Paint()
 	end
 
-	-- The bosses in order along the sheet's foot under their caption, a line of them or as many as they need:
-	-- with no floor all of them, and at a floor's foot those nothing places on it (`which`: their places in the
-	-- order). Its marks are those after the `used` that stand already; how many stand now.
+	-- Draws the strip. which: the bosses to show, or nil for all. used: how many marks are in use already. Returns the
+	-- new count.
 	function pane.Order(used, which)
 		local book = J.Book(pane.map)
 		local rim = Frame()
@@ -1080,7 +999,7 @@ function Floors.Pane(parent)
 		local lines = math.max(1, math.ceil(count / per))
 		per = math.ceil(count / lines)
 		local stride = per > 1 and math.min(L.stride, room / (per - 1)) or 0
-		local foot = 18 + pane.clear + (lines - 1) * L.line     -- the first line's middle, up from the sheet's foot
+		local foot = 18 + pane.clear + (lines - 1) * L.line     -- from the sheet's bottom to the middle of the first line
 		shade:SetHeight(math.min(tall - 2, L.band + pane.clear + (lines - 1) * L.line))
 		caption:ClearAllPoints()
 		caption:SetPoint("BOTTOM", sheet, "BOTTOM", 0, foot + L.picked / 2 + 10)
@@ -1096,7 +1015,7 @@ function Floors.Pane(parent)
 			mark:SetPoint("CENTER", sheet, "BOTTOM", (at - (inLine - 1) / 2) * stride, foot - line * L.line)
 			mark.index, mark.way, mark.floor, mark.name = index, nil, pane.floor, book.bosses[index].name
 			mark.under = ("Boss %d of %d"):format(J.Step(pane.map, index), every)
-			-- The line from the mark before it, on its own line of the strip.
+			-- A thin line back to the mark before it.
 			local link = pane.links[place]
 			if not link then
 				link = over:CreateTexture(nil, "ARTWORK")
@@ -1115,7 +1034,6 @@ function Floors.Pane(parent)
 		return used
 	end
 
-	-- Lays what is shown into the sheet: the floor fitted (or as it was zoomed), or the picture and its strip.
 	function pane:Lay(width, height)
 		self.width, self.height = width or self.width, height or self.height
 		self:SetSize(self.width, self.height)
@@ -1127,14 +1045,13 @@ function Floors.Pane(parent)
 		end
 	end
 
-	-- Closer or further by `factor`, the sheet's point x, y (units from its top left; its middle with none) held.
+	-- x, y: units right and down from the sheet's top left.
 	function pane:Zoom(factor, x, y)
 		if not (self.shown and self.k) then return end
 		local zoom = math.max(1, math.min(L.deep, self.zoom * factor))
 		if zoom == self.zoom then return end
 		local roomW, roomH = Room()
 		x, y = x or (L.pad + roomW / 2), y or (L.pad + roomH / 2)
-		-- The yard under that point stays under it.
 		local yardX, yardY = (x - self.ox) / self.k, (y - self.oy) / self.k
 		local k = self.k / self.zoom * zoom
 		self.zoom = zoom
@@ -1149,7 +1066,6 @@ function Floors.Pane(parent)
 		if self.shown then Stand() end
 	end
 
-	-- Zoomed in, a boss comes to the middle (the whole dungeon shows it already).
 	function pane:Focus(boss)
 		if not self.shown or self.zoom <= 1 then return end
 		for index, floor in ipairs(self.all) do
@@ -1175,7 +1091,7 @@ function Floors.Pane(parent)
 		self.clear = opts.clear or 0
 		self.tones, self.onHover, self.hot = opts.tones, opts.onHover, nil
 		self.done, self.next, self.room = opts.done, opts.next, opts.room
-		-- (Who is where, and a word for it that changes when it does: what is laid is laid again then.)
+		-- The key is so Tiles can tell when someone in your group moves.
 		self.others = opts.others
 		local key = {}
 		for room, names in pairs(opts.others or NONE) do key[#key + 1] = room .. "=" .. table.concat(names, ",") end
@@ -1186,11 +1102,10 @@ function Floors.Pane(parent)
 			them:Hide()
 		end
 		self.onFloor = opts.onFloor
-		-- (Another dungeon is read from the whole of it; another floor of this one, from where it was left.)
+		-- Another floor of the same dungeon keeps the zoom.
 		if all ~= was then self.zoom, self.cx, self.cy, self.framed = 1, nil, nil, nil end
-		-- (Come to another floor, or another dungeon's: it is framed if it is a small part of the whole.)
+		-- frame: Stand checks whether to zoom in on the new floor. framed: it did.
 		self.frame = self.shown ~= nil and (all ~= was or self.floor ~= wasFloor)
-		-- Where its bosses stand, by the data and by what was met; those nothing places are a strip at its foot.
 		local placed
 		self.spots, placed = Floors.Spots(map)
 		self.unplaced = nil
@@ -1218,15 +1133,14 @@ function Floors.Pane(parent)
 		if self.shown or self.strip then self:Lay() end
 	end
 
-	-- The mouse, in the sheet's units from its top left.
+	-- The mouse's position, in units right and down from the sheet's top left.
 	local function Cursor()
 		local x, y = GetCursorPosition()
 		local s = sheet:GetEffectiveScale()
 		return x / s - (sheet:GetLeft() or 0), (sheet:GetTop() or 0) - y / s
 	end
 
-	-- The floor laid round the one shown that is painted under a place of the sheet, where the one shown is
-	-- not: its place among the floors, or nil.
+	-- The dim floor at a point of the sheet, or nil. The open floor covers any below it.
 	function pane.Under(x, y)
 		local all = pane.all
 		if not (pane.shown and pane.k and all) then return nil end
@@ -1241,20 +1155,20 @@ function Floors.Pane(parent)
 		return nil
 	end
 
-	-- The mouse over a place of the sheet: the floor under it comes up, and says what a click does.
+	-- Highlights the dim floor under the mouse. nil: none.
 	function pane:Point(x, y)
 		local over = x and pane.Under(x, y) or nil
 		if over == self.over then return end
 		self.over = over
 		if self.shown then Stand() end
 		if over then
-			UI.Tip(sheet, Floors.Label(self.map, over), nil, { side = "TOP", hints = { { "left", "Show this floor" } } })
+			UI.Tip(sheet, Floors.Label(self.map, over), nil, { side = "TOP" })
 		else
 			UI.TipHide(sheet)
 		end
 	end
 
-	-- A click on a place of the sheet: the floor under it is turned to.
+	-- Opens the dim floor at a point, and returns whether there was one.
 	function pane:Pick(x, y)
 		local over = pane.Under(x, y)
 		if not (over and self.onFloor) then return false end
@@ -1263,10 +1177,10 @@ function Floors.Pane(parent)
 		return true
 	end
 
-	local drag
+	local drag   -- while the left button is held: where the press and the map's center were
+	-- Runs every frame while the mouse is over the sheet or dragging it.
 	local function Dragged()
 		if not drag then
-			-- (Not held: the mouse looks for a floor under it.)
 			pane:Point(Cursor())
 			return
 		end
@@ -1279,7 +1193,10 @@ function Floors.Pane(parent)
 	end
 	local function Let()
 		drag = nil
-		sheet:SetScript("OnUpdate", sheet:IsMouseOver() and Dragged or nil)
+		local over = sheet:IsMouseOver()
+		sheet:SetScript("OnUpdate", over and Dragged or nil)
+		-- OnLeave did nothing if the mouse left while dragging.
+		if not over then pane:Point(nil) end
 	end
 	sheet:SetScript("OnEnter", function() sheet:SetScript("OnUpdate", Dragged) end)
 	sheet:SetScript("OnLeave", function()
@@ -1291,6 +1208,8 @@ function Floors.Pane(parent)
 	sheet:SetScript("OnMouseWheel", function(_, delta)
 		local x, y = Cursor()
 		pane:Zoom(L.wheel ^ delta, x, y)
+		-- During a drag, continue from here, or the map jumps by the distance dragged at the old zoom.
+		if drag then drag.x, drag.y, drag.cx, drag.cy = x, y, pane.cx, pane.cy end
 	end)
 	sheet:SetScript("OnMouseDown", function(_, button)
 		if button ~= "LeftButton" or not (pane.shown and pane.k) then return end
@@ -1300,12 +1219,10 @@ function Floors.Pane(parent)
 	end)
 	sheet:SetScript("OnMouseUp", function(_, button)
 		if button == "LeftButton" then
-			-- (A press that didn't move is a click: on a floor laid round the one shown, it turns to it.)
 			local clicked = drag ~= nil and not drag.moved
 			Let()
 			if clicked then pane:Pick(Cursor()) end
 		elseif button == "RightButton" then
-			-- Out a step: zoomed in, to the whole floor; from the whole of it, to what its owner says is out.
 			if pane.shown and pane.zoom > 1 then
 				pane:Whole()
 			elseif pane.onOut then
@@ -1320,7 +1237,8 @@ function Floors.Pane(parent)
 	end)
 
 	Shy:On("SHY_THEME", function()
-		pane.rim = nil
+		-- laid: the glow of your room has the accent color, so Tiles has to run again.
+		pane.rim, pane.laid = nil, nil
 		if pane:IsShown() then pane:Lay() end
 	end)
 	return pane

@@ -1,6 +1,6 @@
--- The bank, in its own window that docks beside the bags window (Shy.HUD's `dock`). It shows the bank of the
--- character the bags window shows: live at a banker (the game's own item buttons), remembered elsewhere.
--- The bank's bag slots are made like the bag column's (BagBar.NewSlot). The next slot to buy is the game's own
+-- The bank, in a separate window that docks beside the bags window (Shy.HUD's `dock`). It shows the bank of the
+-- character the bags window shows: live at a banker (the game's item buttons), remembered elsewhere.
+-- The bank's bag slots are made like the bag column's (BagBar.NewSlot). The next slot to buy is the game's
 -- purchase button (BankPanelPurchaseButtonScriptTemplate, Bank.Arm). A bank never opened offers its free first tab.
 -- At a banker, jobs other addons register (T:RegisterBankJob) sit under the footer.
 --   BankWindow.Toggle()        open or close the remembered bank (away from a banker)
@@ -205,7 +205,7 @@ local function PaintSocket(e, socket)
 	e.button:SetAlpha(socket.bought and 1 or 0.7)
 end
 
--- The game's purchase button. It opens its own prompt with the price.
+-- The game's purchase button. It opens Blizzard's prompt with the price.
 local function PaintBuy(bx, by)
 	local cost, can = Bank.Next()
 	local b = P.buy
@@ -225,7 +225,7 @@ local function BuyTip(self)
 	local rows = { { glyph = "coin", text = "Costs", right = Coins(cost), color = C.dim } }
 	if not can then rows[2] = { glyph = "coin", text = "You have", right = Coins(GetMoney()), color = C.dim } end
 	UI.Tip(self, "Buy a bag slot", can and "Room for one more bag in your bank." or "You can't afford it yet.", {
-		side = "RIGHT", sections = { { rows = rows } }, hints = can and { { "left", "Buy" } } or nil,
+		side = "RIGHT", sections = { { rows = rows } },
 	})
 end
 
@@ -263,7 +263,6 @@ local function HideSockets()
 end
 
 local function Size(W, H)
-	-- Its content goes on its body (UI.Body), and the window grows by the body's margin.
 	UI.BodyFit(win, W, H)
 	Shy.HUD.Resize(box, win:GetWidth(), win:GetHeight())
 end
@@ -290,7 +289,7 @@ local function JobButton(index)
 	b.fill:SetAllPoints()
 	UI.Paint(b.fill, C.row, 0.95)
 	b.fill:Hide()
-	-- A pin sits in from a corner, so it gets a box its own size to sit in.
+	-- Pins anchor to a corner of something, so this empty box places it on the line.
 	b.seat = b:CreateTexture(nil, "ARTWORK")
 	b.seat:SetSize(JOB.seat, JOB.seat)
 	b.seat:SetPoint("LEFT", b, "LEFT", JOB.pad, 0)
@@ -606,7 +605,7 @@ local function Build()
 		C_Container.SortBank(Enum.BankType.Character)
 	end)
 	P.sort:SetScript("OnEnter", function(self)
-		UI.Tip(self, "Clean up bank", nil, { side = "TOP", hints = { { "left", "Clean up" } } })
+		UI.Tip(self, "Clean up bank", nil, { side = "TOP" })
 	end)
 	P.sort:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	P.sort:Hide()
@@ -643,7 +642,7 @@ function T:RefreshBank()
 end
 
 local function Made()
-	-- Made at a banker, it may be asked to lay out while still being built. It lays out once, at the end.
+	-- `building` skips layouts requested while it's being built. It's laid out once, at the end.
 	building = true
 	local ok, err = pcall(Build)
 	building = false
@@ -671,7 +670,7 @@ local function Made()
 		end
 	end)
 	ns.Empty.OnChange(BankWindow.Refresh)
-	-- The marks changed, so the jobs' work may have too.
+	-- What your quests need may have changed, and with it what the jobs have to do.
 	ns.Marks.OnRefresh(function()
 		if Bank.IsLive() then BankWindow.Refresh() end
 	end)

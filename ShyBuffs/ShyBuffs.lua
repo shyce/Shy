@@ -12,20 +12,20 @@ local T = Shy:NewAddon(ADDON, {
 	smallIcon = MEDIA .. "ShyBuffsSmall",
 	savedVariables = "ShyBuffsDB",
 	-- What a shared setup code carries. `mine` stays personal: who you ask for buffs, and how.
-	share = { settings = "buffsGrow buffsWrap debuffs debuffsGrow debuffsWrap fadeHandles frames frameText give look missing missingGrow missingWrap offer remind rows shelf size", places = "fit",
+	share = { settings = "buffsGrow buffsWrap cure cureRun debuffs debuffsGrow debuffsWrap fadeHandles frames frameText give look missing missingGrow missingWrap offer remind rows shelf size", places = "fit",
 		mine = "askAgain askBlessings askFare askNear askNext askNowThen askRank askStones askThanks askVoice never wish",
 		range = { ["rows.target.most"] = { 4, 24 }, fit = { 1, 40 }, size = { 20, 44 } },
 		items = { buffsGrow = { "auto", "LEFT", "RIGHT" }, buffsWrap = { "DOWN", "UP" },
 			debuffsGrow = { "auto", "LEFT", "RIGHT" }, debuffsWrap = { "DOWN", "UP" },
-			missingGrow = { "auto", "LEFT", "RIGHT" }, missingWrap = { "DOWN", "UP" },
+			missingGrow = { "auto", "LEFT", "RIGHT" }, missingWrap = { "DOWN", "UP" }, cureRun = { "across", "down" },
 			remind = { "all", "group", "off" }, ["rows.target.lead"] = { "mine", "only", "all" }, ["rows.focus.lead"] = { "mine", "only", "all", "off" },
 			["rows.target.buffs"] = { "all", "magic", "off" }, ["rows.focus.buffs"] = { "all", "magic", "off" },
 			["rows.target.size"] = { "small", "normal", "large" } } },
 	-- Everything off, without a reload.
-	rest = { look = "off", debuffs = false, missing = false, give = false, offer = false, frames = false },
+	rest = { look = "off", debuffs = false, missing = false, give = false, offer = false, cure = false, frames = false },
 	defaults = {
 		shelf = true,          -- long buffs beside the minimap
-		look = "run",          -- how they stand there: "run", "pills", "bars" or "watch" (Shelf.lua)
+		look = "run",          -- their style: "run", "pills", "bars" or "watch" (Shelf.lua)
 		debuffs = true,        -- every debuff on you in a row under them
 		buffsGrow = "auto",    -- horizontal growth: "auto", "LEFT" or "RIGHT"
 		buffsWrap = "DOWN",    -- vertical wrap: "DOWN" or "UP"
@@ -48,6 +48,8 @@ local T = Shy:NewAddon(ADDON, {
 		askStones = true,
 		give = true,           -- the buffs you can give, with how many near you need each
 		offer = true,          -- what you can cast on your friendly target, in a row below
+		cure = true,           -- a button for each party member that lights up when you can cure them
+		cureRun = "across",    -- those in a row ("across") or a column ("down")
 		wish = "auto",         -- the blessing you'd like: "auto" (as your build has it), or "kings", "might", "wisdom"
 		size = 32,             -- icon size by the minimap
 		frameText = 11,        -- max size of the timers on frame icons
@@ -135,8 +137,8 @@ local function DressTip()
 	local ok = ns.Try(AuraContainerInbound.SetTooltipNineSlice, tipLook)
 	if ok then d[1], d[2], d[3], d[4], d[5], d[6], d[7] = fill[1], fill[2], fill[3], fill[4] or 1, edge[1], edge[2], edge[3] end
 end
--- The game rebuilds its tooltip frame each time it's styled. Style it while the icons' own tooltip can show, else
--- once it can again (combat about to start: ns.TipDue, from Caster.lua). Out of combat ours stands in for it.
+-- The game rebuilds the icons' built-in tooltip each time it's styled. Out of combat GameTooltip replaces it
+-- (Caster.lua), so styling waits until it's about to show: right before combat, when Caster.lua calls ns.TipDue.
 local tipDue = false
 function ns.TipDue()
 	if not tipDue then return end
@@ -163,6 +165,7 @@ function T:Apply()
 	if ns.Give then ns.Give.Apply() end
 	if ns.Offer then ns.Offer.Apply() end
 	if ns.Grid then ns.Grid.Apply() end
+	if ns.Cure then ns.Cure.Apply() end
 	if ns.Wish then ns.Wish.Changed() end
 	-- Icons may have moved, so find the one under the mouse again.
 	if ns.Caster and ns.Caster.Stir then ns.Caster.Stir() end
@@ -220,6 +223,7 @@ function T:OnLogin()
 		if ns.Ask then ns.Ask.Start() end
 		ns.Caster.Start()
 		if ns.Grid then ns.Grid.Start() end
+		if ns.Cure then ns.Cure.Start() end
 		T:Apply()
 	end)
 end

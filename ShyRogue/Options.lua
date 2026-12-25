@@ -23,7 +23,7 @@ T:Settings({
 
 	{ section = "Poisons", shown = Mine },
 	{ key = "poisons.shown", label = "Poison reminder", words = "weapon coat apply",
-		desc = "Out of combat, a box shows when a weapon has no poison or it's running out. Click the poison to put it on." },
+		desc = "Once you've learned poisons, a box shows out of combat when a weapon has none or it's running out. Click the poison to put it on." },
 	{ key = "poisons.mainHand", piece = "shyrogue-poisons", label = "Main hand poison", items = poisons, sub = true, enabled = Poisons,
 		desc = "You get the highest rank in your bags that you can use." },
 	{ key = "poisons.offHand", piece = "shyrogue-poisons", label = "Off hand poison", items = poisons, sub = true, enabled = Poisons },

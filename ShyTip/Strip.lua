@@ -1,15 +1,13 @@
--- Pings and raid markers for your target on secure buttons, shown while Shift is held with a target:
--- the pings in a row over the markers. A right-click on a marker puts it on the ground instead.
--- Secure buttons can't be created, moved or shown in combat, so they are built beforehand and shown by a
--- state driver. A Shy.HUD box sets the position; the holder is placed at the box's coordinates out of
--- combat, never anchored to it (anchoring would make the box protected).
--- With ShyDock's cockpit up the box is docked in the bay at the plate's end (ShyDock's Arrange.lua). The
--- cockpit plans the bay with the plate's own padding (Shy.Console.StripBays): as tall as the plate,
--- the buttons in three rows, two or one, whichever the plate's height gives the biggest buttons. The block
--- then has no panel of its own: the plate grows over the bay while it is up
--- (Shy.Console.CockpitWing). A fight can change the plate (the cooldowns that wait for one show), so
--- the bay is given as it stands and as a fight will have it; both layouts are worked out beforehand and
--- the state driver picks one, since a fight can start while Shift is held.
+-- Buttons that ping or mark your target while you hold Shift.
+--
+-- They're secure, so addon code can't create, move or show them in combat. They're built ahead of time, and a
+-- state driver places and shows them (HELD).
+--
+-- `strip` holds the buttons. `box` is what you drag in Edit Mode. Anchoring one to the other would make both
+-- protected, so Stand copies the position across instead.
+--
+-- With ShyDock, the buttons can sit in the "bay", a space beside your cooldowns (the "cockpit"). Its size can
+-- change in combat, so two layouts are saved: "base" and "fight".
 
 local ADDON, ns = ...
 local UI, Slot = Shy.UI, Shy.Slot
@@ -17,30 +15,28 @@ local UI, Slot = Shy.UI, Shy.Slot
 local Strip = {}
 ns.Strip = Strip
 
-local CELL, GAP, ROW_GAP, PAD = 24, 3, 4, 5   -- alone: button size, gap across, gap between rows, outer padding
-local ROWS = 2                                -- alone: rows of buttons (Measures)
+-- Sizes outside the bay.
+local CELL, GAP, ROW_GAP, PAD = 24, 3, 4, 5
+local ROWS = 2
 local MARKS = { 8, 7, 6, 5, 4, 3, 2, 1 } -- skull first
--- The world marker of each raid marker's shape (the game numbers them differently).
+-- The world marker for each raid marker. The game numbers them differently.
 local WORLD = { 5, 6, 3, 2, 7, 1, 4, 8 }
--- Pings left to right for something you can attack; number is /ping's own for it.
+-- In button order for enemies. `number` is what /ping calls it.
 local PINGS = {
 	{ kind = "Attack", name = "PING_TYPE_ATTACK", word = "Attack", number = 1 },
 	{ kind = "Warning", name = "PING_TYPE_WARNING", word = "Warning", number = 2 },
 	{ kind = "Assist", name = "PING_TYPE_ASSIST", word = "Assist", number = 4 },
 	{ kind = "OnMyWay", name = "PING_TYPE_ON_MY_WAY", word = "On my way", number = 3 },
 }
--- And for anyone else.
+-- Button order for everyone else.
 local FRIEND = { "Assist", "OnMyWay", "Warning", "Attack" }
 local ORDERS = { "foe", "friend" }
--- Shift held with a target: "foe" for something you can attack, "friend" for the rest. Only a target
--- counts, since the buttons act on it: the mouse has left whoever it was on by the time one is
--- clicked. A corpse counts only if it is an ally's, so looting with Shift brings nothing.
+-- Dead enemies are left out so you can Shift-loot. Mouseover wouldn't work: the mouse leaves the unit to click.
 local RULE = "[nomod:shift] hide; [@target,harm,nodead] foe; [@target,help][@target,exists,nodead] friend; hide"
--- In the cockpit's bay: the same, in a fight as the bay will be then ("fightfoe", "fightfriend").
+-- The same for the bay, with separate states in combat.
 local BAYS = "[nomod:shift] hide; [@target,harm,nodead,combat] fightfoe; [@target,help,combat][@target,exists,nodead,combat] fightfriend; "
 	.. "[@target,harm,nodead] foe; [@target,help][@target,exists,nodead] friend; hide"
--- Stands every button for the state's layout ("base" or "fight") and order, then shows the block.
--- Lay below does the same out of combat.
+-- Works in combat, where Lay can't. Both place the buttons, so change them together.
 local HELD = [[
 	if newstate == "hide" then
 		self:Hide()
@@ -66,19 +62,18 @@ local HELD = [[
 	end
 ]]
 local MARK_ART = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_"
-local ART = { "shyBg", "shyEdge", "shyLine", "shyStrip" }   -- a panel's own art, hidden while docked
+local ART = { "shyBg", "shyEdge", "shyLine", "shyStrip" }   -- background textures, hidden in the bay
 
-local box, strip                         -- the HUD box, and the secure holder placed over it
-local things, pings                      -- the buttons in order, and how many of them are pings
-local pending                            -- work queued for the end of combat
-local waiter                             -- frame that retries Start after combat
-local docked = false                     -- ShyDock has the box in the cockpit's bay
-local faded = {}                         -- what its "when it shows" rule fades: the holder
-local fitted                             -- what the block was last laid out for
-local inBay = false                      -- laid out for the cockpit's bay
+local box, strip
+local things, pings                      -- the buttons, and how many are pings
+local pending                            -- run Apply after combat
+local waiter
+local docked = false                     -- assigned to the bay
+local faded = {}
+local fitted                             -- the last layout, to skip an unchanged one
+local inBay = false                      -- shown in the bay (docked, and the cockpit is up)
 
--- Buttons in order: { icon = file | atlas = name, tip, text, secure = attributes }, the pings first.
--- A ping also has its kind and `friend`, its place in the other order. Returns them and the ping count.
+-- Returns the buttons, pings first, and how many are pings. `friend` is a ping's place in FRIEND order.
 local function Things()
 	local list = {}
 	if C_Ping and C_Ping.GetTextureKitForType and Enum.PingSubjectType then
@@ -103,7 +98,6 @@ local function Things()
 		end
 	end
 	for _, index in ipairs(MARKS) do
-		-- Right button: the game hands you the world marker to place with a click on the ground.
 		list[#list + 1] = { icon = MARK_ART .. index, tip = _G["RAID_TARGET_" .. index] or ("Mark " .. index),
 			text = "Marks your target. Click again to remove it. Right-click to place it on the ground instead (in a group).",
 			secure = { type = "raidtarget", action = "toggle", marker = index, unit = "target",
@@ -112,16 +106,14 @@ local function Things()
 	return list, count
 end
 
--- The cockpit's bay as it stands and as a fight will have it; nil when the block stands alone.
+-- Returns the bay now and in combat, or nil if it isn't up.
 local function Bays()
 	if not docked then return nil end
 	return Shy.Console.StripBays()
 end
 
--- The block's measures alone: { cell, width, height }, and x(column) and y(row) for a button's top left corner.
--- Two rows, as in the cockpit's bay: the pings two by two, then (the padding between the groups) the markers four
--- by two. So the block is as tall as a unit frame (2 x 24 + 4 + 2 x 5 = 62) and every look frames it alike: a
--- look sizes its corners from a piece's shorter side.
+-- Sizes outside the bay: four pings in a square, then two rows of markers starting at x = marksAt.
+-- It comes out 62 tall, like a unit frame, so the corner art matches.
 local function Measures()
 	local pingColumns = math.ceil(pings / ROWS)
 	local markColumns = math.ceil((#things - pings) / ROWS)
@@ -132,8 +124,7 @@ local function Measures()
 	return m
 end
 
--- Where a button stands alone: a ping in its place two by two (in `order`: attack and warning over assist and
--- on my way for something you can attack), a marker in the group after them, row by row.
+-- Returns a button's x and y outside the bay. `m` comes from Measures, `order` is "foe" or "friend".
 local function Seat(index, m, order)
 	if index <= pings then
 		local place = (order == "friend" and things[index].friend or index) - 1
@@ -144,7 +135,7 @@ local function Seat(index, m, order)
 	return m.marksAt + (at % columns) * (CELL + GAP), m.y(math.floor(at / columns) + 1)
 end
 
--- Where a button stands in a bay: the bay has a place for each of four pings, then for the markers.
+-- Returns a button's x, y and size in the bay. Places 1 to 4 are for pings, even if the game offers fewer.
 local function BaySeat(index, bay, order)
 	local place = 4 + index - pings
 	if index <= pings then place = order == "friend" and things[index].friend or index end
@@ -152,8 +143,7 @@ local function BaySeat(index, bay, order)
 	return at[1], -at[2], bay.cell
 end
 
--- Hands the holder's own code a layout: each button's size, and its place in either order from the
--- holder's top left corner. seat(index, order) returns x, y and size.
+-- Saves a layout ("base" or "fight") where HELD can read it. seat(index, order) returns x, y and size.
 local function Remember(layout, seat)
 	for index = 1, #things do
 		for _, order in ipairs(ORDERS) do
@@ -165,20 +155,19 @@ local function Remember(layout, seat)
 	end
 end
 
--- Stands a frame's buttons for a layout and order, as the holder's own code does. Out of combat only.
+-- Places the buttons from a saved layout. Out of combat only.
 local function Lay(frame, cells, layout, order)
 	for index, cell in ipairs(cells) do
 		local key = layout .. order .. index
 		local size = strip:GetAttribute(layout .. "size" .. index)
 		cell:SetSize(size, size)
-		if cell.slot then cell.slot:Set({ icon = cell.picture, size = size }) end   -- the level drawn for its size
+		if cell.slot then cell.slot:Set({ icon = cell.picture, size = size }) end
 		cell:ClearAllPoints()
 		cell:SetPoint("TOPLEFT", frame, "TOPLEFT", strip:GetAttribute(key .. "x"), strip:GetAttribute(key .. "y"))
 	end
 end
 
--- Draws the panel and a slot per button on the box (what you move in Edit Mode) and on the secure holder.
--- make(parent, thing, index) returns the frame for each slot.
+-- Adds the background and buttons. `make` creates each one: secure for `strip`, plain for the Edit Mode preview.
 local function Dress(frame, make)
 	UI.Panel(frame, { hud = true, brackets = false, line = false })
 	frame.cells = {}
@@ -194,14 +183,13 @@ local function Dress(frame, make)
 	end
 end
 
--- Tells the cockpit the block is up, so its plate grows over the bay under it; out false: back in.
+-- Slides the cockpit's background out behind the buttons, or back in.
 local function Wing(out)
 	if not inBay then return end
 	Shy.Console.CockpitWing(out, strip)
 end
 
--- Lays the block out for where it stands: in the cockpit's bay (as it is, and as a fight will have it) or
--- alone. Out of combat only.
+-- Lays out the buttons for the bay or for standing alone. Out of combat only.
 local function Fit()
 	local rest, fight = Bays()
 	local sign = "alone"
@@ -235,7 +223,7 @@ local function Fit()
 	Lay(strip, strip.buttons, (rest and strip:GetAttribute("layout") == "fight") and "fight" or "base", order)
 	strip:SetAttribute("order", order)
 	if not rest then strip:SetAttribute("layout", "base") end
-	-- In the bay the cockpit's plate is the panel.
+	-- The slide also fades the buttons in, so leaving the bay can catch them half faded.
 	if inBay and not rest then
 		Wing(false)
 		strip:SetAlpha(1)
@@ -247,7 +235,7 @@ local function Fit()
 	if strip:IsShown() then Wing(true) end
 end
 
--- Moves the holder to the box. Queued until combat ends.
+-- Moves the buttons to where `box` is.
 local function Stand()
 	if not (box and strip) then return end
 	if InCombatLockdown() then
@@ -262,7 +250,7 @@ local function Stand()
 	strip:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, bottom)
 end
 
--- Lays the block out and registers or removes the state driver to match the option.
+-- Turns the buttons on or off to match the setting, and updates their layout.
 function Strip.Apply()
 	if not strip then return end
 	if InCombatLockdown() then
@@ -272,7 +260,7 @@ function Strip.Apply()
 	Fit()
 	local on = ns.T.db.strip == true
 	if on then
-		-- The cockpit tells of every change, a fight's start among them: the driver is only given a new rule.
+		-- Apply runs often, so only register a rule that changed.
 		if strip.driven ~= strip.rule then
 			RegisterStateDriver(strip, "held", strip.rule)
 			strip.driven = strip.rule
@@ -280,24 +268,23 @@ function Strip.Apply()
 	else
 		UnregisterStateDriver(strip, "held")
 		strip.driven = nil
-		-- Back to "hide", so the rule starts from there when it is turned on again.
+		-- Unregistering keeps the last state, so reset it for next time.
 		strip:SetAttribute("state-held", "hide")
 		strip:Hide()
 	end
 	strip.ruled = on
 	Shy.HUD.Update(box)
-	if Shy.Visible then Shy.Visible.Refresh() end   -- its rule is in use while it is on and out of the bay
-	Shy:Fire("SHY_SWITCH", "shytip-strip")   -- its switch on the piece follows the setting
+	if Shy.Visible then Shy.Visible.Refresh() end
+	Shy:Fire("SHY_SWITCH", "shytip-strip")   -- for Edit Mode, which shows it as on or off
 	Stand()
 end
 
--- Returns the box, the holder and its buttons.
+-- For tests.
 function Strip.Pieces()
 	return box, strip, strip and strip.buttons
 end
 
--- When it shows (Shy.Visible, by the box's id), on top of Shift and a target: the holder is faded, and while it
--- is gone its buttons give the mouse away. In the cockpit's bay it comes and goes with the cockpit instead.
+-- The player's "when it shows" setting. In the bay, the cockpit's setting applies instead.
 local SHOWS = {
 	frames = function() return faded end,
 	secure = true,
@@ -312,7 +299,6 @@ function Strip.Docked() return docked end
 function Strip.Start()
 	if box then return end
 	if InCombatLockdown() then
-		-- Loaded in combat: build after it ends.
 		if not waiter then
 			waiter = CreateFrame("Frame")
 			waiter:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -332,18 +318,12 @@ function Strip.Start()
 		width = m.width,
 		height = m.height,
 		point = { "BOTTOM", "BOTTOM", 0, 300 },
-		-- The box itself only shows while pieces are arranged, under the strip when it is on; in play the secure
-		-- holder is here.
+		-- Only a preview for Edit Mode. In play you see `strip`.
 		shown = function() return box ~= nil and ns.T.db.strip == true and Shy.HUD.Sampling(box) end,
 		shows = SHOWS,
-		-- Off until you turn it on (in the settings, or on the piece itself).
 		switch = {
 			get = function() return ns.T.db.strip == true end,
-			set = function(on)
-				ns.T.db.strip = on
-				Strip.Apply()
-				if ns.RefreshOptions then ns.RefreshOptions() end
-			end,
+			set = function(on) Shy.Settings.Change("Tip", "strip", on) end,
 			hint = "Hold Shift on a target to ping or mark it",
 		},
 		docked = function(_, on)
@@ -366,18 +346,16 @@ function Strip.Start()
 	end)
 	strip.buttons = strip.cells
 	faded[1] = strip
-	-- What the holder's own code needs to stand the buttons (it can move them in combat).
+	-- HELD can't reach the buttons without these.
 	strip:SetAttribute("count", #things)
 	for index, button in ipairs(strip.buttons) do strip:SetFrameRef("button" .. index, button) end
 	strip:HookScript("OnShow", function() Wing(true) end)
 	strip:HookScript("OnHide", function() Wing(false) end)
 
-	-- The holder follows the box when it is moved.
 	Shy:On("SHY_HUD_MOVED", function(moved) if moved == box then Stand() end end)
 	Shy:On("SHY_HUD_LAYOUT", Stand)
-	-- The cockpit came, went or changed, or its bay did.
 	Shy:On("SHY_COCKPIT", Strip.Apply)
-	-- Also when the box is given a new home (setup, reset, the console arranging it).
+	-- Changing layouts can move it without SHY_HUD_MOVED.
 	hooksecurefunc(box, "SetPoint", function() C_Timer.After(0, Stand) end)
 	local after = CreateFrame("Frame")
 	after:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -388,6 +366,6 @@ function Strip.Start()
 		if event == "PLAYER_REGEN_ENABLED" and pending then Strip.Apply() else Stand() end
 	end)
 	Strip.Apply()
-	-- HUD boxes get their saved positions shortly after login.
+	-- Saved positions load shortly after login.
 	C_Timer.After(1, Stand)
 end

@@ -1,36 +1,17 @@
--- Restocking as a route errand: food, water, potions, ammo and spell reagents.
---   Carry: how many of each to keep, and a quarter of that as the point to refill. Automatic goes
---     by level, class and talents (Auto); the options set an amount per kind, 0 for off.
---   Food and water, automatic: what one fight costs this character (taken from the bags, out of
---     combat and with no vendor, bank, mail, trade or craft open, over the fights fought while
---     carrying some; a guess by class and talents until enough are seen), times the fights before
---     the next vendor on the way (the guide's places, else the log's quests). Short of what those
---     fights take is running low. It comes in whole stacks, one at least: a part stack takes a slot all the same.
---   Ammo, automatic: arrows for a bow or crossbow, bullets for a gun. What one fight costs is the ammo gone
---     between its start and end (a guess by class until enough are seen), times the fights before the next
---     seller, in whole stacks. Any of the right kind you can shoot counts; the best for your level is bought.
---     A quiver or pouch you wear is filled: what it holds is the least you carry, and a vendor offers to fill
---     it while a stack still fits.
---     Sellers seen in play are noted apart (T.db.shots): the older lists never looked for ammo.
---   Pet food, a hunter's: a stack of what the pet eats and still feeds it well (FEEDS item levels under its
---     own), looted or bought. Its diet and level are read while it is out, or at a stable master, and kept for
---     when it isn't. Letting it go (the game's abandon, or a stable with no pet out) forgets it.
---   Topping up: not low, but short of TOP_UP of the carry, in a town with a seller: a row to top up there.
---   Counted: food, drink and potions the character can use that restore at least GOOD of a full
---     bar, or of the best sold for the level when that is less; a weaker one for its share of that.
---     A reagent counts while one of its spells is known and no later rank has replaced it.
---   Bought: the cheapest a vendor sells that fills the bar at once, else the strongest, within
---     SHARE of the gold left after training.
---   Sellers: Data/Supplies.lua, replaced per vendor by what their window showed (T.db.stock).
---   Potions: a vendor keeps a few and runs out, so one who sells them is a stop of its own that
---     never leads, and stays a seller whatever their window showed; a window without any, or a
---     word from the stop's menu, puts them aside for OUT_FOR (T.db.soldOut).
---   Makings: what something made by hand is short of that vendors sell (Supplies.Mats, set by
---     whoever makes it) is bought like a reagent.
--- T:Supplies(ids) tells a vendor window what to offer from its goods. Nothing is bought for you unless
--- "Buy what you need" is on (off by default): then a vendor's window buys what a quest in the log still
--- needs and what restocking asks for within its gold, never anything the game would ask about first
--- (another currency, a high price, no refund). Holding Shift as it opens leaves it to the player.
+-- Restocking: food, water, potions, ammo, spell reagents and pet food.
+--   supplies  buy what you're low on, or top up while you're in town
+--   potions   look for potions at a vendor. They only have a few, so it's a separate errand
+--   quiver    buy a hunter a better quiver or ammo pouch
+--
+-- Work compares your bags with how much you should carry and makes a "plan" for each thing (see Supplies.Now).
+-- The automatic amount for food, water and ammo is what you use per fight times the fights before the next vendor.
+-- It learns how much you use, and starts from a guess for your class.
+--
+-- Who sells what comes from the data (Data/Supplies.lua) until you open a vendor's window. After that, what the
+-- window showed is used (T.db.stock and T.db.shots).
+--
+-- Nothing is bought for you unless "Buy what you need" is on (Buy). ShySkin's vendor window shows what to buy, from
+-- T:Supplies, T:Swaps and T:Restores.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -41,97 +22,101 @@ local Supplies = {}
 ns.Supplies = Supplies
 
 T.defaults.supplies = {
-	on = true,               -- a vendor as a stop on the card when running low
-	auto = false,            -- buy what quests and restocking need on opening a vendor's window
-	quiver = true,           -- a hunter's better quiver or pouch as an errand
-	carry = {},              -- amounts set by hand, by kind: water, food, heal, mana, ammo, reagents (unset: automatic)
+	on = true,               -- all three errands
+	auto = false,            -- buy what quests and restocking need when a vendor's window opens
+	quiver = true,           -- the quiver errand
+	carry = {},              -- the amounts you picked: water, food, heal, mana, ammo, petfood, reagents. nil: automatic
 }
-T.defaults.stock = {}        -- what a vendor's list showed of these goods, by NPC: "159,1179"
-T.keep.stock = true          -- read from the game: per account, not per profile
-T.defaults.shots = {}        -- the same of arrows and bullets: "2512,2516"
+-- What vendors sell, from their windows. These are shared by the account, not part of a profile (keep).
+T.defaults.stock = {}        -- [npc] = "159,1179", without the ammo
+T.keep.stock = true
+T.defaults.shots = {}        -- [npc] = "2512,2516", only ammo, quivers and pouches
 T.keep.shots = true
-T.defaults.soldOut = {}      -- when a vendor was last out of potions, by NPC: time()
+T.defaults.soldOut = {}      -- [npc] = time() they were last out of potions
 T.keep.soldOut = true
 
--- Kinds measured by what they restore: the item's field, the bar it fills, and its names.
--- limited: vendors keep a few of it and run out.
+-- The kinds that restore health or mana.
+--   field    the item's field with the amount it restores
+--   share    the item's field with the percent of your bar it restores
+--   limited  vendors only have a few
 local SIZED = {
 	water = { field = "water", share = "waterShare", bar = "mana", label = "Water", word = "water" },
 	food = { field = "food", share = "foodShare", bar = "health", label = "Food", word = "food" },
 	heal = { field = "heal", bar = "health", label = "Healing potions", word = "healing potions", limited = true },
 	mana = { field = "mana", bar = "mana", label = "Mana potions", word = "mana potions", limited = true },
 }
+-- The errand's sign (Marks.lua) by a plan's kind. For ammo, by its letter in the data.
+Supplies.MARK = { water = "water", food = "food", petfood = "food", heal = "potion", mana = "potion", reagent = "reagents",
+	a = "arrows", b = "bullets" }
 local ORDER = { "water", "food", "heal", "mana" }
--- How much a class leans on mana; a table is by talent tab, in the talent window's order, and
--- `early` before the first talent (a druid casts Wrath until it has forms). A judgement no game
--- table holds. A class not listed goes by whether it has mana.
+-- How each class fights, for the guesses below. A table is by talent tab, in the talent window's order. `early` is
+-- before your first talent point: a druid casts Wrath until it learns forms.
 local ROLE = {
 	WARRIOR = "melee", ROGUE = "melee", MAGE = "caster", PRIEST = "caster", WARLOCK = "drain", HUNTER = "pet",
 	DRUID = { "caster", "hybrid", "caster", early = "caster" },
 	PALADIN = { "caster", "hybrid", "hybrid" },
 	SHAMAN = { "caster", "hybrid", "caster" },
 }
--- Food and drink a fight costs, by role, until the character's own is known.
--- drain: health made into mana (Life Tap); pet: the pet takes the hits.
+-- How much food and water a fight uses, until enough of yours have been counted.
+-- drain: a warlock turns health into mana with Life Tap. pet: the pet takes the hits.
 local GUESS = {
 	caster = { water = 0.6, food = 0.15 }, hybrid = { water = 0.3, food = 0.3 }, melee = { water = 0, food = 0.45 },
 	drain = { water = 0.35, food = 0.35 }, pet = { water = 0.25, food = 0.25 },
 }
 local LEARNED = { "water", "food" }
--- Ammo: what each letter of the data is, and what a fight costs a class until its own is known. A pet holds
--- a hunter's fights while it shoots; anyone else shoots only to pull.
+-- The kinds of ammo, by their letter in the data.
 local AMMO = { a = { label = "Arrows", word = "arrows" }, b = { label = "Bullets", word = "bullets" } }
-local SHOTS = { HUNTER = 8 }
-local MOST_AMMO = 1000       -- five stacks at most, unless the quiver or pouch you wear holds more
--- A hunter's pet food: a stack of something it eats, low at a quarter. Food this many item levels under the
--- pet's still feeds it well; the plainest of that is bought, the good food is yours.
+local SHOTS = { HUNTER = 8 } -- shots per fight to start from. Other classes only shoot to pull
+local MOST_AMMO = 1000       -- unless your quiver or pouch holds more
+-- PET_FOOD: how much to carry. FEEDS: food up to this many item levels below the pet's level still feeds it well.
 local PET_FOOD, FEEDS = 20, 15
-local PRIOR = 15             -- fights the guess weighs as
-local KEEP = 150             -- fights remembered: older ones fade
-local MARGIN = 1.25          -- carried over what the fights ahead take
-local LEAST_FIGHTS = 20      -- enough for this many whatever lies ahead
-local MOST_FIGHTS = 150      -- fights ahead reckoned with, at most
-local LOG_FIGHTS = 60        -- ... with no guide: about an hour's
-local MOST_CARRY = 80
-local TOP_UP = 0.5           -- in a town with a seller, short of this share of the carry: a row to top up
-local TOWN = 300             -- yards: a place this near a seller is a stop to restock at
-local AHEAD = 40             -- guide places looked at for the fights ahead
-local AGAIN = 30             -- seconds the fights ahead are kept while the guide's place stays
+local PRIOR = 15             -- the starting guess counts as this many fights
+local KEEP = 150             -- about how many fights are remembered. Older ones fade out
+local MARGIN = 1.25          -- how much extra to carry
+local LEAST_FIGHTS = 20      -- always carry enough for this many
+local MOST_FIGHTS = 150      -- the most fights to plan for
+local LOG_FIGHTS = 60        -- the most without a guide, about an hour's worth
+local MOST_CARRY = 80        -- the most food or water, unless one stack is more
+local TOP_UP = 0.5           -- offer to top up when you have less than this share of the full amount
+local TOWN = 300             -- yards: a place this close to a seller counts as a chance to restock
+local AHEAD = 40             -- how many of the guide's places to look through for fights
 local BACKPACK, LAST_BAG = 0, 4    -- Enum.BagIndex.Backpack to Bag_4
-local GOOD = 0.5             -- restores at least this share of the bar, or of the best sold, to count
-local COMMON = 5             -- sellers an item needs to set what "the best sold" is
-local SHARE = 1 / 3          -- of the gold left after training, this much at most goes to supplies
-local REAGENT_MOST = 20      -- automatic: one stack of a reagent, up to this many
-local LISTED = 800           -- yards: running low, a seller this near gets a row on the card
-local LISTED_OUT = 2000      -- the same with no food or water left
-local OUT_REACH = 300        -- yards: with none left, a seller this near counts as on the way
-local FAR = 300              -- yards a seller is set back by for each kind they don't sell
-local WEAK = 300             -- ... and for each they have only weaker of than the best sold
-local OUT_FOR = 15 * 60      -- seconds a vendor out of potions is left alone
+local GOOD = 0.5             -- food counts as good if it restores this share of what the best one does (Good)
+local COMMON = 5             -- an item needs this many sellers to count as the best one sold
+local SHARE = 1 / 3          -- the most of your gold to spend, after training costs
+local REAGENT_MOST = 20      -- the most of a reagent to carry
+local LISTED = 800           -- yards: past this, a seller who isn't on your way is marked as far off
+local LISTED_OUT = 2000      -- the same when you're out of food, water or ammo
+local OUT_REACH = 300        -- yards: when you're out, a seller this close counts as on the way
+local FAR = 300              -- yards added to a seller's distance for each thing they don't sell
+local WEAK = 300             -- yards added for each thing they only have a weaker kind of
+local OUT_FOR = 15 * 60      -- seconds before a vendor who was out of potions is tried again
 
-local items                  -- food, drink, potions, reagents and makings, by item
-local shots                  -- arrows and bullets, by item: { id, ammo (a or b), level, price, lot, stack, sold }
-local shotsOf                -- the same by kind: a or b -> { shot, ... }, and stack: the most that stack
-local quivers                -- quivers and ammo pouches, by item: { id, holds (a or b), level, price, lot, slots, haste, sold }
-local apart                  -- ammo, quivers and pouches by item: what vendors' windows note on a list of its own
-local firing                 -- the ammo the ranged weapon worn shoots, as last worked out: a, b or nil
-local fightAmmo              -- the ammo held as a fight began: { kind, count }
-local fed, diets             -- what a pet eats, by item: { diet, ilvl }; and the diets' names, by number
-local pet                    -- a hunter's pet as last seen out (Mine().pet), worked out in Work: { eats, names, level }
-local sellers                -- NPC -> { [item] = true }
-local quiversSold            -- the quivers and pouches someone sells: { [item] = true }, built with `sellers`
-local potions                -- NPC -> { [item] = true }: the potions the data has them sell
-local stockAt = 0            -- bumps when a vendor's list is noted
+-- From the data, by item id. `lot` is how many one purchase gives, `sold` the vendors' ids. Load has the fields.
+local items                  -- food, water, potions, reagents and crafting materials
+local shots                  -- arrows and bullets. `ammo` is their kind, "a" or "b"
+local shotsOf                -- the same by kind: a list, with `stack` for the biggest stack
+local quivers                -- quivers and pouches. `holds` is the kind of ammo
+local apart                  -- both: what T.db.shots is about
+
+local firing                 -- the ammo your ranged weapon uses: "a", "b" or nil
+local fightAmmo              -- how much ammo you had when the fight started: { kind, count }
+local fed, diets             -- [item] = { diet, ilvl } for what pets eat, and the diets' names by number
+local pet                    -- the result of Pet
+local sellers                -- [npc] = { [item] = true }
+local quiversSold            -- [item] = true for quivers and pouches that anyone sells
+local potions                -- [npc] = { [item] = true }, the potions they sell according to the data
+local stockAt = 0            -- goes up when what a vendor sells changes
 local stale = true
-local state                  -- last result of Work
-local put = false            -- "Not now": no stop until stocked up again
-local bars = { health = 0, mana = 0 }
-local tab, tabStale = nil, true
-local best = {}              -- kind -> { level, amount }
-local counted = {}           -- kind -> food or drink of it in the bags, as last counted
-local open = {}              -- windows open that take or give things: vendor, bank, mail, trade, crafting
-local closed = 0             -- GetTime() one of those last closed
-local ahead = {}             -- the fights before the next vendor, by kind: { key, at, fights }
+local state                  -- the last result of Work
+local put = false            -- true after "Not now", until you've stocked up
+local bars = { health = 0, mana = 0 }   -- your maximums
+local tab, tabStale = nil, true         -- your main talent tab
+local best = {}              -- the results of Best, by kind
+local counted = {}           -- [kind] = how much food or water was in your bags at the last count
+local open = {}              -- the open windows that can take items from your bags: vendor, bank, mail, trade, crafting
+local closed = 0             -- GetTime() when one of those last closed
+local ahead = {}             -- the results of Ahead by kind, and of AheadPlaces as `places`
 local SellerNear
 
 local function Fields(text)
@@ -203,8 +188,8 @@ local function Load()
 	for name in (ns.data.diets or ""):gmatch("[^,]+") do diets[#diets + 1] = name end
 end
 
--- Who sells what: the data's lists, or for a vendor whose window was seen, that list, and with
--- it the potions the data has them sell (a window read while they were out says nothing).
+-- Who sells what: [npc] = { [item] = true }. A vendor whose window you've seen has what it showed, plus the potions
+-- from the data, because they may only have been sold out.
 local function Sellers()
 	if sellers then return sellers end
 	Load()
@@ -238,7 +223,7 @@ local function Sellers()
 		end
 		sellers[npc] = shop
 	end
-	-- Ammo and quivers by their own lists: the data's, or what a vendor's window showed of them.
+	-- The same for ammo and quivers.
 	local shown = T.db.shots
 	quiversSold = {}
 	for id, shot in pairs(apart) do
@@ -264,7 +249,7 @@ local function Sellers()
 	return sellers
 end
 
--- Whether a vendor was out of potions a moment ago.
+-- Whether a vendor was out of potions recently.
 local function Out(npc)
 	local at = T.db.soldOut[npc]
 	return at ~= nil and time() - at < OUT_FOR
@@ -278,8 +263,11 @@ local function Coins(copper)
 	return UI.Money(copper, false, 11)
 end
 
--- This character's choices and what they use: { off = { [reagent] = true }, use = { [kind] =
--- { taken, fights } } }.
+-- Saved per character:
+--   off          [item] = true for reagents you don't want to be asked about
+--   use          [kind] = { taken, fights }: how much you used, over how many fights
+--   pet          your pet's food (KeepPet)
+--   quiverLater  the level you pressed "Not now" at for a quiver
 local function Mine()
 	local mine = ns.char.supplies
 	if not mine then
@@ -294,7 +282,7 @@ local function Mine()
 	return mine
 end
 
--- The ammo the ranged weapon worn shoots: a for arrows (a bow or crossbow), b for bullets (a gun), else nil.
+-- The ammo your ranged weapon uses: "a" for arrows, "b" for bullets, or nil.
 local function Firing()
 	local ranged = GetInventoryItemID("player", INVSLOT_RANGED)
 	if not ranged then return nil end
@@ -305,7 +293,7 @@ local function Firing()
 	return sub == weapon.Guns and "b" or nil
 end
 
--- Keeps what a hunter's pet eats and its level with the character.
+-- Saves what your pet eats and its level, so food can be planned while it's dismissed or dead.
 local function KeepPet(names, level)
 	if not names or #names == 0 or not level or issecretvalue(level) then return end
 	local eats, said = {}, {}
@@ -320,9 +308,8 @@ local function KeepPet(names, level)
 	Mine().pet = { eats = table.concat(eats, ","), names = table.concat(said, ", "), level = level }
 end
 
--- The pet let go: the one out (the game's abandon with no pet named), or, at a stable master, whoever stands in
--- the slot for the pet you have out (CURRENT, as the game's stable window has it). Nothing there: no pet to feed.
-local CURRENT = 1
+local CURRENT = 1            -- the stable slot of the pet you have with you
+-- Runs when you abandon your pet, or leave it at the stable.
 function Supplies.PetGone()
 	if ns.char then Mine().pet = nil end
 	stale = true
@@ -341,14 +328,13 @@ local function Stabled()
 	end
 end
 hooksecurefunc(C_PetInfo, "PetAbandon", function(number)
+	-- nil means the pet you have out.
 	if number == nil and UnitClassBase("player") == "HUNTER" then Supplies.PetGone() end
 end)
 
--- A hunter's pet: what it eats (diet numbers as keys), the game's names for them, and its level. Read while it
--- is out, or from the stable master's window, and kept with the character, so a pet dismissed or dead still gets
--- fed. Gone once it is let go. nil for anyone else.
--- (Work runs at every change in the bags: the pet's diet is asked of the game only once it's said to have changed
--- (petRead, UNIT_PET) or its level moved, and what's kept is read into a table once.)
+-- Your pet's food: { eats = { [diet] = true }, names, level }, or nil if you have no pet. names: for the hover.
+-- This runs on every bag change, so the game is only asked again after UNIT_PET (petRead) or a new level, and the
+-- saved text is only parsed once.
 local petRead, parsed, parsedFrom = false, nil, nil
 local function Pet()
 	if UnitClassBase("player") ~= "HUNTER" then return nil end
@@ -370,20 +356,20 @@ local function Pet()
 	return parsed
 end
 
--- Whether the pet eats an item, and whether it feeds it well (not too far under its level).
+-- Whether your pet eats an item, and whether it still feeds it well.
 local function Feeds(id)
 	local food = pet and fed[id]
 	if not food or not pet.eats[food.diet] then return false, false end
 	return true, food.ilvl >= pet.level - FEEDS
 end
 
--- Whether a quiver or pouch beats another: more slots and shots no slower, or faster shots and as many slots.
+-- Whether a quiver is better than another: more slots or faster shots, and not worse at the other.
 local function Roomier(quiver, than)
 	return (quiver.slots > than.slots and quiver.haste >= than.haste) or (quiver.haste > than.haste and quiver.slots >= than.slots)
 end
 
--- What holds the ammo you shoot: the best quiver (arrows) or pouch (bullets) of that kind you wear, or nil; and
--- whether a new one has somewhere to go (a bag slot free, or one of the other kind to swap out).
+-- The best quiver or pouch you wear for this kind of ammo, or nil. Also whether there's a bag slot for a new one:
+-- an empty one, or one with a quiver for the other kind.
 local function Holder(kind)
 	local best, room = nil, false
 	for bag = BACKPACK + 1, LAST_BAG do
@@ -398,14 +384,14 @@ local function Holder(kind)
 	return best, room
 end
 
--- How much ammo of a kind the quiver or pouch you wear holds when full: its slots in whole stacks. 0 with none.
+-- How much ammo your quiver or pouch holds when full. 0 without one.
 local function Holds(kind)
 	local worn = Holder(kind)
 	return worn and worn.slots * shotsOf[kind].stack or 0
 end
 
--- How much ammo of a kind the bags hold that you can shoot at your level. held: the bags' counts, by item, when
--- they were just walked (Work); else each of that kind is asked of the game.
+-- How much ammo of a kind you have that you can use at your level. `held` is [item] = count, if your bags were just
+-- counted.
 local function Held(kind, level, held)
 	local count = 0
 	for _, shot in ipairs(shotsOf[kind] or NONE) do
@@ -428,7 +414,7 @@ local function ReadBars()
 	if mana and not issecretvalue(mana) then bars.mana = mana end
 end
 
--- The talent tab with the most points, or nil before the first.
+-- The talent tab with the most points, or nil before your first point.
 local function Tab(spec)
 	if not tabStale then return tab end
 	tabStale, tab = false, nil
@@ -459,7 +445,7 @@ local function Role()
 	return role or (bars.mana > 0 and "hybrid" or "melee")
 end
 
--- Whether the character can conjure this kind.
+-- Whether you can conjure this kind.
 local function Makes(kind)
 	local list = ns.data.conjure and ns.data.conjure[kind]
 	for spell in (list or ""):gmatch("%d+") do
@@ -468,7 +454,7 @@ local function Makes(kind)
 	return false
 end
 
--- Whether a spell the character casts uses this reagent.
+-- Whether one of your spells uses this reagent. A spell doesn't count once you know the rank that replaces it.
 local function Used(item)
 	for _, spell in ipairs(item.spells) do
 		if C_SpellBook.IsSpellKnown(spell[1]) and not (spell[2] and C_SpellBook.IsSpellKnown(spell[2])) then return true end
@@ -476,9 +462,9 @@ local function Used(item)
 	return false
 end
 
--- Learning what a fight costs
+-- Learning how much you use per fight
 
--- Food and drink in the bags, by kind: whatever restores any of it.
+-- How much food and water is in your bags, weak or not. Something that restores both counts for both.
 local function Count()
 	local found, seen = { water = 0, food = 0 }, {}
 	for bag = BACKPACK, LAST_BAG do
@@ -498,20 +484,23 @@ local function Count()
 	return found
 end
 
--- The bags changed: one of a kind gone, with nothing open to sell, store, send, trade or cook it,
--- out of combat and alive, was eaten or drunk. (One at a time: a stack gone at once was not.)
+-- Runs when your bags change. If exactly one food or water is gone, you're alive and out of combat, and no window is
+-- open that could have taken it, you ate or drank it.
+-- Food that went to your pet doesn't count. fedAt: GetTime() of your last Feed Pet.
+local FEED_PET, fedAt = 6991, -math.huge
 local function Track()
 	Load()
 	local now, use = Count(), Mine().use
 	local quiet = next(open) ~= nil or GetTime() - closed < 2 or InCombatLockdown() or UnitIsDeadOrGhost("player")
 	for _, kind in ipairs(LEARNED) do
 		local was = counted[kind]
-		if was and was - now[kind] == 1 and not quiet then use[kind].taken = use[kind].taken + 1 end
+		local fed = kind == "food" and GetTime() - fedAt < 2
+		if was and was - now[kind] == 1 and not quiet and not fed then use[kind].taken = use[kind].taken + 1 end
 		counted[kind] = now[kind]
 	end
 end
 
--- A fight began: counted for each kind carried (a fight with none says nothing of what it costs).
+-- Runs when a fight starts. It only counts for the kinds you have with you, because without any you can't use some.
 local function Fought()
 	local use = Mine().use
 	for _, kind in ipairs(LEARNED) do
@@ -523,7 +512,7 @@ local function Fought()
 	end
 end
 
--- A fight began, or ended: the ammo it took. (Nothing else takes ammo in a fight: no vendor, no trade.)
+-- Counts the ammo a fight used. Runs when it starts (`began`) and when it ends.
 local function Shooting(began)
 	Load()
 	local kind = Firing()
@@ -541,7 +530,7 @@ local function Shooting(began)
 	use.fights = use.fights * (1 - 1 / KEEP) + 1
 end
 
--- What a fight costs of a kind, and whether that is the character's own (enough fights seen).
+-- How much of a kind you use per fight, and whether enough of your fights were counted to say so on the card.
 local function Rate(kind)
 	if kind == "ammo" then
 		local mine = Mine().use.ammo
@@ -551,7 +540,7 @@ local function Rate(kind)
 	return (mine.taken + guess[kind] * PRIOR) / (mine.fights + PRIOR), mine.fights >= PRIOR
 end
 
--- Whether a shop has any of a kind.
+-- Whether a shop ({ [item] = true }) sells any of a kind.
 local function Sells(shop, kind)
 	if kind == "ammo" then
 		for id in pairs(shop) do
@@ -567,14 +556,15 @@ local function Sells(shop, kind)
 	return false
 end
 
--- The fights before the next vendor of a kind: the guide's places up to the first by a seller
--- after some fighting, else everything the log's quests still ask.
+-- Whether a result kept by Ahead still holds.
 local function SameAhead(rec, guide, stepIdx, gStamp, lStamp, side, ammoKind)
 	return rec ~= nil and rec.guide == guide and rec.step == stepIdx and rec.gStamp == gStamp
 		and rec.lStamp == lStamp and rec.side == side and rec.stock == stockAt
 		and rec.shops == D.shopsVersion and rec.firing == ammoKind
 end
 
+-- The guide's next places (G.Places), and whether they had to be worked out. nil if it ran out of time: see
+-- R.AddWarm for `over`.
 local function AheadPlaces(over)
 	local main = G.active and G.active[1]
 	local guide, stepIdx = main and G.current or nil, main and main.step.index or 0
@@ -592,6 +582,8 @@ local function AheadPlaces(over)
 	return list, true
 end
 
+-- How many fights you have before the next vendor who sells a kind. With a guide it adds up the places before one,
+-- otherwise everything left in your log. Its second result and `over` are the same as AheadPlaces'.
 local function Ahead(kind, over)
 	local main = G.active and G.active[1]
 	local guide, stepIdx = main and G.current or nil, main and main.step.index or 0
@@ -613,7 +605,7 @@ local function Ahead(kind, over)
 			if fights >= MOST_FIGHTS then break end
 		end
 	else
-		-- (Not where the vendors are between them: the log's quests are taken as one trip, LOG_FIGHTS at most.)
+		-- The order you'll do them in isn't known, so vendors on the way don't count.
 		for id in pairs(L.entries or NONE) do
 			for index in ipairs(L.Goals(id)) do fights = fights + R.Fights(id, index) end
 		end
@@ -625,9 +617,8 @@ local function Ahead(kind, over)
 	return fights, true
 end
 
--- The most a commonly sold item of a kind restores at this level, and how many of it stack.
--- Then the level its tier begins at: food and drink swap to a stronger tier at a few levels (5, 15, 25...), as
--- the data has them: the highest level a commonly sold one of the kind is for, of those you can use.
+-- The best item of a kind that vendors commonly sell at your level. Returns how much it restores, its stack size,
+-- and the level where that tier starts. New tiers of food and water start at 5, 15, 25 and so on.
 local function Best(kind, level)
 	local known = best[kind]
 	if known and known[1] == level then return known[2], known[3], known[4] end
@@ -642,8 +633,8 @@ local function Best(kind, level)
 	return most, stack, tier
 end
 
--- The automatic amount for a kind, or for a reagent; for food and water also what the fights
--- before the next vendor take.
+-- The automatic amount to carry of a kind, or of a reagent (`item`). For food, water and ammo also how much you'll use
+-- before the next vendor.
 local function Auto(key, item)
 	if item then return math.min(item.stack, REAGENT_MOST) end
 	local level, mana = UnitLevel("player"), bars.mana > 0
@@ -652,7 +643,7 @@ local function Auto(key, item)
 		local rate = Rate(key)
 		if rate <= 0 then return 0 end
 		local fights = Ahead(key)
-		-- (Whole stacks of what's sold: a part stack takes a bag slot all the same.)
+		-- Whole stacks, because half a stack takes a bag slot too.
 		Load()
 		local _, stack = Best(key, level)
 		local carry = math.ceil(rate * math.max(fights, LEAST_FIGHTS) * MARGIN / stack) * stack
@@ -662,7 +653,7 @@ local function Auto(key, item)
 		if not firing or rate <= 0 then return 0 end
 		local fights, stack = Ahead("ammo"), shotsOf[firing].stack
 		local carry = math.ceil(rate * math.max(fights, LEAST_FIGHTS) * MARGIN / stack) * stack
-		-- (The quiver or pouch you wear is filled.)
+		-- At least enough to fill your quiver.
 		local holds = Holds(firing)
 		return math.min(math.max(MOST_AMMO, stack, holds), math.max(carry, holds)), math.ceil(rate * fights)
 	elseif key == "petfood" then
@@ -687,21 +678,22 @@ local function Low(carry)
 	return math.min(math.max(1, math.floor(carry / 4)), carry - 1)
 end
 
--- What an item restores of a kind, for a bar of this size.
+-- How much an item restores. `bar` is your maximum health or mana.
 local function Gives(item, kind, bar)
 	local about = SIZED[kind]
 	return item[about.field] + (about.share and item[about.share] * bar / 100 or 0)
 end
 
--- Whether what an item gives counts in full: one of the tier you're in (Best), or about as much as the best sold
--- (ref) still. Bread at level 4 is food, whatever a fisherman sells; once the next tier opens at 5, it's a snack.
+-- Whether an item is good enough for your level: it's from your tier (Best), or restores at least GOOD of `ref`.
+-- ref: what the best sold one restores, or your whole bar if that's less.
 local function Good(item, gives, ref, kind, level)
 	if gives <= 0 then return false end
 	local _, _, tier = Best(kind, level)
 	return item.level >= tier or gives >= ref * GOOD
 end
 
--- The gold for supplies, and what is kept back for the trainer. What the trainer asks is a price weighed.
+-- The money for supplies, and the money set aside for your class trainer, in copper. Adds the trainer's cost to
+-- `weighs` (see Weigh).
 local function Budget(weighs)
 	local money = Shy.Money()
 	local due = ns.Train and ns.Train.Waiting()
@@ -711,25 +703,28 @@ local function Budget(weighs)
 	return math.floor((money - kept) * SHARE), kept
 end
 
--- A budget compared with `spent + need`: the gold at which that turns, a price the rows hang on (ns.Weighed).
--- weighing: where the prices go while a vendor's window is told what to buy (T:Supplies); else the route's.
+-- Whenever the budget is compared with a price, that price has to be passed to Weigh. It works out how much gold you'd
+-- need for it, and once you cross that amount everything is worked out again (ns.Weighed).
+-- weighing: the list T:Supplies fills with these while it runs.
 local weighing
 local function Weigh(spent, need)
 	local weighs = weighing or (state and state.weighs)
 	if weighs then weighs[#weighs + 1] = state.kept + math.ceil((spent + need) / SHARE) end
 end
 
--- What Work reads that the bags change, and what a fight costs: the count of each thing it counts, slot by slot,
--- the bars and what fights took. Read into `now` and held against `last`: true when it differs.
--- (A loot of anything else, a stack moved at the bank: nothing to work out again.)
+-- Most bag changes don't matter here, so Work only runs again when something it uses changed. reading.Take reads
+-- those things into a flat list and returns whether it differs from the last one.
+--   now, last, n   the new list, the previous one, and its length
+--   due            your bags changed since the last Take
+--   more, counted  extra items to include (Supplies.Counted), as a list and by item
 local reading = { now = {}, last = {}, n = 0, due = false, more = {}, counted = {} }
--- An item whose count what is made by hand reads (Supplies.Mats, Aid.lua): counted with the rest.
+-- Makes changes in this item's count matter too. Aid.lua uses it for First Aid materials.
 function Supplies.Counted(id)
 	if reading.counted[id] then return end
 	reading.counted[id] = true
 	reading.more[#reading.more + 1] = id
 end
--- The bags changed: what is short is worked out again only where what it counts did.
+-- Call it when your bags change. Supplies.Stale instead forces everything to be worked out again.
 function Supplies.Recount()
 	reading.due = true
 end
@@ -745,7 +740,7 @@ function reading.Take()
 		now[n + 1], now[n + 2] = use[kind].taken, use[kind].fights
 		n = n + 2
 	end
-	-- (The bags you wear: a quiver or pouch, and the room for one.)
+	-- The bags you wear, for quivers.
 	for bag = BACKPACK + 1, LAST_BAG do
 		n = n + 1
 		now[n] = GetInventoryItemID("player", C_Container.ContainerIDToInventoryID(bag)) or false
@@ -779,7 +774,7 @@ local function ByWeak(a, b)
 end
 local function ByItemId(a, b) return a.id < b.id end
 
--- Counts the bags and works out what is short.
+-- Makes `state`. See Supplies.Now for what's in it.
 local function Work()
 	stale = false
 	Load()
@@ -788,14 +783,12 @@ local function Work()
 	ReadBars()
 	firing, pet = Firing(), Pet()
 	local level = UnitLevel("player")
-	-- (Gold that crosses a price weighed here lets this go: worked out again at the next fitting.)
 	local weighs = ns.Weighed("supplies", Supplies.Stale)
 	local budget, kept = Budget(weighs)
 	state = { level = level, budget = budget, kept = kept, weighs = weighs, plans = {}, wants = {}, checks = {}, tops = {}, picked = {}, unpaid = {},
 		checked = {}, topped = {} }
 
-	-- (Ammo apart: the food, drink and reagents below are read off `held`. What the pet eats feeds it, looted or
-	-- bought: counted on its own.)
+	-- held, ammo: [item] = count. food: how much your pet can eat, which may also be food you looted.
 	local held, ammo, food, fedSeen = {}, {}, 0, pet and {} or nil
 	for bag = BACKPACK, LAST_BAG do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
@@ -819,9 +812,8 @@ local function Work()
 		local bar, sold = bars[about.bar], Best(key, level)
 		local ref = (bar > 0 and sold > 0) and math.min(bar, sold) or math.max(bar, sold)
 		if carry > 0 and ref > 0 then
-			-- A weaker one is food or drink all the same: it counts toward what you carry. How many are weak is kept
-			-- apart, for a row that offers better in town (an upgrade, below), never for "running low".
-			-- old: each weaker one by item, the weakest first, for a vendor's window to offer swapped (T:Swaps).
+			-- Weaker food still counts toward the amount you carry. `weak` is only for offering better food in town,
+			-- and `old` for T:Swaps.
 			local good, weak, old = 0, 0, nil
 			for id, count in pairs(held) do
 				local item = items[id]
@@ -837,7 +829,7 @@ local function Work()
 			if old then table.sort(old, ByWeak) end
 			local plan = { key = key, kind = key, label = about.label, word = about.word, carry = carry, low = Low(carry),
 				have = good + weak, all = good + weak, good = good, weak = weak, old = old, ref = ref, limited = about.limited }
-			-- Short of what the fights before the next vendor take.
+			-- You're low if you'd run out before the next vendor.
 			if need then
 				plan.low = math.min(carry - 1, math.max(plan.low, need - 1))
 				plan.fights, plan.rate, plan.own = Ahead(key), Rate(key)
@@ -845,14 +837,14 @@ local function Work()
 			plans[#plans + 1] = plan
 		end
 	end
-	-- Ammo for the bow or gun you wear: any of its kind you can shoot counts.
+	-- Ammo
 	if firing then
 		local carry, need = Carry("ammo")
 		if carry > 0 then
 			local have, about = Held(firing, level, ammo), AMMO[firing]
 			local plan = { key = "ammo", kind = "ammo", ammo = firing, label = about.label, word = about.word, carry = carry,
 				low = Low(carry), have = have, all = have, weak = 0 }
-			-- (Carrying what the quiver or pouch you wear holds: it is filled, a whole stack at a time.)
+			-- `fill`: the amount is what your quiver holds, so a vendor offers to fill it.
 			local holds = Holds(firing)
 			if holds > 0 and carry >= holds then
 				plan.fill, plan.stack = firing == "a" and "quiver" or "ammo pouch", shotsOf[firing].stack
@@ -864,7 +856,7 @@ local function Work()
 			plans[#plans + 1] = plan
 		end
 	end
-	-- A hunter's pet food: what it eats and still feeds it well, looted or bought.
+	-- Pet food
 	if pet then
 		local carry = Carry("petfood")
 		if carry > 0 then
@@ -872,10 +864,8 @@ local function Work()
 				low = Low(carry), have = food, all = food, weak = 0, eats = pet.names }
 		end
 	end
-	-- A hunter's quiver or pouch: one with more room or faster shots for the ammo you shoot. Its own errand, not
-	-- something running low.
-	-- (Only while one better is sold somewhere, for your level and within your gold: the errand never looks for a
-	-- seller of nothing. Its prices are weighed, so gold that reaches one asks again.)
+	-- A better quiver, for the quiver errand. Only set when someone sells one that you can use and afford, so the errand
+	-- doesn't search for sellers in vain.
 	state.quivered = {}
 	if firing and T.db.supplies.quiver ~= false and UnitClassBase("player") == "HUNTER" then
 		local worn, room = Holder(firing)
@@ -895,6 +885,7 @@ local function Work()
 				word = firing == "a" and "quiver" or "ammo pouch", ammo = AMMO[firing].word }
 		end
 	end
+	-- Spell reagents
 	local off, reagents = Mine().off, {}
 	for id, item in pairs(items) do
 		if item.reagent and not off[id] and Used(item) then reagents[#reagents + 1] = item end
@@ -908,7 +899,8 @@ local function Work()
 				low = Low(carry), have = held[item.id] or 0, weak = 0 }
 		end
 	end
-	-- Makings: bought at the next vendor's, and worth a stop once `urgent`.
+	-- Crafting materials from Supplies.Mats. Only the urgent ones are worth a stop. The rest are offered at any vendor
+	-- you visit.
 	local asked, makings = Supplies.Mats and Supplies.Mats() or NONE, {}
 	for id in pairs(asked) do
 		if items[id] and items[id].mat and not off[id] then makings[#makings + 1] = id end
@@ -924,11 +916,10 @@ local function Work()
 			local list = plan.limited and state.checks or state.wants
 			list[#list + 1] = plan
 		elseif (plan.kind == "food" or plan.kind == "water" or plan.kind == "ammo") and plan.have < plan.carry * TOP_UP then
-			-- (Not low yet, but well short: worth topping up while a seller is right there.)
+			-- Not low yet, but worth topping up in town.
 			state.tops[#state.tops + 1] = plan
 		elseif (plan.kind == "food" or plan.kind == "water") and (plan.weak or 0) > 0 then
-			-- Enough, but some of an older tier: better is offered while a seller is right there. Only what
-			-- replaces the weak is bought, and only of your tier (Pick).
+			-- You have enough, but some of it is weak. Offer better in town, only as much as replaces the weak ones.
 			local up = {}
 			for field, value in pairs(plan) do up[field] = value end
 			up.upgrade, up.have = true, plan.good
@@ -937,11 +928,22 @@ local function Work()
 	end
 end
 
--- What is carried and what is short: { level, budget, plans, wants, checks }, or nil before login.
--- A plan: { key, kind, label, word, carry, low, have, weak, ref, limited }; food and water also all
--- (how many, weak or not), worth (what the weak count as), and when automatic fights (before the
--- next vendor), rate (taken a fight) and own (learned, not guessed). wants: the plans running low;
--- checks: those of them that vendors only keep a few of.
+-- What you have and what you're short of, or nil before login:
+--   level, budget, kept  your level, and the money for supplies and for the trainer (Budget)
+--   plans                everything you should carry
+--   wants, checks, tops  the plans you're low on, the low ones vendors only have a few of, and those to top up
+--   quiver               the plan for a better quiver, if there is one
+-- The other tables in it are results kept by the errands.
+--
+-- A plan:
+--   key, kind            the kind twice. For a reagent, key is the item id and kind is "reagent"
+--   label, word          its name, and its name inside a sentence
+--   carry, low, have     how many you should carry, the count that's "low", and how many you have
+--   good, weak, old      food, water and potions: how many are good and weak (Good), and the weak ones by item
+--   ref                  what a good one is compared with (Good)
+--   fights, rate, own    automatic amounts: Ahead's fights, and Rate's two results
+--   upgrade              true: this one is about replacing the weak ones. `have` is only the good ones then
+--   limited, fill, stack see SIZED and the ammo part of Work
 function Supplies.Now()
 	if not ns.char then return nil end
 	if reading.due and not stale and state then
@@ -953,13 +955,13 @@ function Supplies.Now()
 	return state
 end
 
--- An item as the data has it ({ id, level, heal, mana, price, lot, ... }), or nil.
+-- An item from the data (see Load), or nil.
 function Supplies.Item(id)
 	Load()
 	return items[id]
 end
 
--- Whether an item is strong enough to count toward a plan of a kind measured by what it restores.
+-- Whether an item is good enough for a plan. Only for food, water and potions.
 function Supplies.Strong(id, plan)
 	Load()
 	local item = items[id]
@@ -967,15 +969,16 @@ function Supplies.Strong(id, plan)
 	return item.level <= state.level and Good(item, Gives(item, plan.kind, bars[SIZED[plan.kind].bar]), plan.ref, plan.kind, state.level)
 end
 
--- Something a plan goes by has changed: counted again at the next route build.
+-- Everything is worked out again the next time it's needed.
 function Supplies.Stale()
 	stale = true
 end
 
 -- What to buy
 
--- The item to buy for a plan from a shop's goods ({ [item] = true }), or nil. With a budget,
--- only what one purchase of fits in it. spent: what the budget had paid before it (its prices are weighed).
+-- The best item in a shop for a plan, or nil. Its second result is true if the shop only has weaker ones.
+--   budget  only items you can afford one purchase of. nil: any price
+--   spent   how much of the budget the plans before this one use. nil: don't pass prices to Weigh
 local function Pick(plan, shop, budget, spent)
 	if plan.kind == "reagent" then
 		local item = plan.item
@@ -983,7 +986,7 @@ local function Pick(plan, shop, budget, spent)
 		return shop[item.id] and item.price > 0 and (not budget or item.price <= budget) and item or nil
 	end
 	if plan.kind == "ammo" then
-		-- The best you can shoot at your level, then the cheaper.
+		-- The best you can use, then the cheapest.
 		local pick
 		for id in pairs(shop) do
 			local shot = shots[id]
@@ -998,7 +1001,7 @@ local function Pick(plan, shop, budget, spent)
 		return pick
 	end
 	if plan.kind == "quiver" then
-		-- Better than the one you wear: the most slots, then the fastest shots, then the cheaper.
+		-- The most slots, then the fastest shots, then the cheapest.
 		local pick
 		for id in pairs(shop) do
 			local quiver = quivers[id]
@@ -1016,7 +1019,7 @@ local function Pick(plan, shop, budget, spent)
 		return pick
 	end
 	if plan.kind == "petfood" then
-		-- The plainest that feeds the pet well, then the cheaper. (What feeds it less counts for nothing.)
+		-- The lowest item level that still feeds it well, then the cheapest.
 		local pick, low, unit
 		for id in pairs(shop) do
 			local item = items[id]
@@ -1032,6 +1035,7 @@ local function Pick(plan, shop, budget, spent)
 		end
 		return pick
 	end
+	-- Food, water and potions: the cheapest that restores all of `ref`, or else the strongest.
 	local field, level = SIZED[plan.kind].field, state.level
 	local pick, covers, unit, gives
 	for id in pairs(shop) do
@@ -1047,7 +1051,6 @@ local function Pick(plan, shop, budget, spent)
 			elseif full ~= covers then
 				better = full
 			elseif full then
-				-- Both fill the bar: the cheaper, then the stronger.
 				better = each < unit or (each == unit and (its > gives or (its == gives and id < pick.id)))
 			else
 				better = its > gives or (its == gives and (each < unit or (each == unit and id < pick.id)))
@@ -1056,8 +1059,7 @@ local function Pick(plan, shop, budget, spent)
 		end
 	end
 	if pick or plan.upgrade then return pick end
-	-- None as good as the best sold: the strongest it has, then the cheaper. Any food or drink of your level does
-	-- the job, and a shop that has only weaker is no reason to walk past it (Better weighs it a little behind).
+	-- There's no good one, so take the strongest weak one. That's still better than walking past the shop.
 	local weak, most, cheapest
 	for id in pairs(shop) do
 		local item = items[id]
@@ -1072,9 +1074,8 @@ local function Pick(plan, shop, budget, spent)
 	return weak, weak ~= nil
 end
 
--- How many to buy and what it costs: whole purchases up to the amount carried, within the budget.
--- spent: as Pick's. Below what these lots cost there are fewer. Short of what is carried, one more lot is more,
--- but a quiver is filled with what fits in it.
+-- How many to buy and what that costs, in whole purchases within the budget. It rounds up, except for a quiver, where
+-- the rest wouldn't fit. `spent` is the same as in Pick.
 local function Lot(plan, item, budget, spent)
 	local short = (plan.carry - plan.have) / item.lot
 	local want, can = plan.fill and math.floor(short) or math.ceil(short), math.floor(budget / item.price)
@@ -1087,7 +1088,7 @@ local function Lot(plan, item, budget, spent)
 	return lots * item.lot, lots * item.price
 end
 
--- What a shop can fill of the plans given, in order, sharing one budget: { { plan, item, qty, cost }, ... }.
+-- What to buy in a shop for these plans, in order, with one budget: { { plan, item, qty, cost, weak }, ... }.
 local function Fill(plans, shop, budget)
 	local picks, start = {}, budget
 	for _, plan in ipairs(plans) do
@@ -1102,10 +1103,10 @@ local function Fill(plans, shop, budget)
 	return picks
 end
 
--- Every friendly seller's position: { npc, shop, map, x, y, continent, north, west, order }, kept on a grid
--- of CELL yards a side for each continent. A seller is looked for in the squares around a place, not over the
--- whole world. order: where it came in the list, so even scores go the same way every time.
-local CELL = 400              -- yards: a grid square's side
+-- The friendly sellers, in squares on a grid per continent, so a search only looks at the squares nearby.
+-- A seller is { npc, shop, map, x, y, continent, north, west, order }. `order` breaks ties, so the same one always
+-- wins.
+local CELL = 400              -- yards: the size of a square
 local grids, gridsSide, gridsStock, gridsShops = {}, nil, -1, -1
 local gridJob
 
@@ -1113,7 +1114,8 @@ local function Square(row, column)
 	return row * 4096 + column
 end
 
--- Builds the spatial seller grid. When `over` is given, yields across turns and returns false while building.
+-- A continent's grid, or nil: { squares = { [Square] = sellers }, filled = the same squares as a list }.
+-- With `over` (see R.AddWarm) it's built in turns, and returns false until it's done.
 local function Grid(continent, over)
 	local side, shops = L.Side(), D.shopsVersion
 	if gridsSide ~= side or gridsStock ~= stockAt or gridsShops ~= shops then
@@ -1166,7 +1168,7 @@ local function Grid(continent, over)
 	return continent ~= nil and grids[continent] or nil
 end
 
--- Whether a seller of `kind` stands within `yards` of a place: the squares that reach that far, and no more.
+-- Whether there's a seller of `kind` within `yards` of a place.
 SellerNear = function(continent, north, west, yards, kind)
 	local grid = Grid(continent)
 	if not grid then return false end
@@ -1181,10 +1183,10 @@ SellerNear = function(continent, north, west, yards, kind)
 	return false
 end
 
--- The best of the two: the one found so far (found, least, far) or this seller.
+-- The better of two sellers: the best so far (found, its score `least`, its distance `far`) or this one. The score is
+-- the distance plus FAR and WEAK, and lower is better.
 local function Better(at, yards, picks, plans, found, least, far)
 	if #picks == 0 then return found, least, far end
-	-- (Weaker food or drink than the best sold: set back a little, so a seller of the best wins only nearby.)
 	local weak = 0
 	for _, pick in ipairs(picks) do
 		if pick.weak then weak = weak + 1 end
@@ -1194,7 +1196,7 @@ local function Better(at, yards, picks, plans, found, least, far)
 	return found, least, far
 end
 
--- How far a square's nearest edge is from a place.
+-- The distance from a place to a square's nearest edge. 0 inside it.
 local function Gap(square, north, west)
 	local top, left = square.row * CELL, square.column * CELL
 	local dn = north < top and top - north or north > top + CELL and north - top - CELL or 0
@@ -1202,11 +1204,12 @@ local function Gap(square, north, west)
 	return math.sqrt(dn * dn + dw * dw)
 end
 
--- The seller to go to for the plans given: the nearest, set back for each kind they lack.
---   picked: what each shop fills of them, kept between calls. stocked: not one who is out for now.
--- A seller's score is never under their yards. So the squares that hold sellers are opened nearest first,
--- and it stops at the first whose nearest edge is past the best score so far. Nobody beyond is filled.
-local shut = {}              -- the squares not yet opened, kept to be reused
+-- The best seller for these plans (Better). Returns the seller, their distance, and what to buy there (Fill).
+--   picked   [shop] = the result of Fill, kept between calls
+--   stocked  skip vendors who were out of potions recently
+-- It searches the nearest squares first. A score is never less than the distance, so it can stop once the next square
+-- is further away than the best score.
+local shut = {}              -- the squares still to search
 local function Nearest(now, plans, picked, stocked, budget)
 	if not W.Known() then return nil end
 	local grid = Grid(W.continent)
@@ -1246,7 +1249,7 @@ local function Nearest(now, plans, picked, stocked, budget)
 	return found, far, found and picked[found.shop]
 end
 
--- A vendor's list, as last seen or as the data has it, without some items: their goods, and their ammo and quivers.
+-- What a vendor sells without these picks, as the texts for T.db.stock and T.db.shots.
 local function Without(npc, picks)
 	local shop, gone, left, ammo = Sellers()[npc] or {}, {}, {}, {}
 	for _, pick in ipairs(picks) do gone[pick.item.id] = true end
@@ -1261,14 +1264,14 @@ local function Without(npc, picks)
 	return table.concat(left, ","), table.concat(ammo, ",")
 end
 
--- (Who sells supplies is the errands' alone: they are fitted again, the route's stops stand.)
+-- Runs after what a vendor sells changed.
 local function Restock()
 	stockAt = stockAt + 1
 	sellers, stale = nil, true
 	ns.RefreshErrands()
 end
 
--- The vendor as a route errand (R.AddErrand), or nil.
+-- The "supplies" errand.
 local function Find(lead)
 	if not T.db.supplies.on then return nil end
 	local now = Supplies.Now()
@@ -1278,11 +1281,10 @@ local function Find(lead)
 		return nil
 	end
 	if put then return nil end
-	-- Nothing low: only topping up, and only in a town with a seller (TOWN yards). A suggestion, never a lead.
+	-- You aren't low on anything, so only offer to top up, and only in town.
 	local topping = #now.wants == 0
 	local at, yards, picks = Nearest(now, topping and now.tops or now.wants, topping and now.topped or now.picked)
-	-- Nobody you can pay for it: the nearest who sells it, grey till you can (Route.lua). It waits on one
-	-- purchase of the first, with the gold kept for the class trainer.
+	-- You can't afford anything. Show the nearest seller anyway. The row is gray until you have `cost`.
 	local cost
 	if not at and not topping then
 		at, yards, picks = Nearest(now, now.wants, now.unpaid, nil, math.huge)
@@ -1295,7 +1297,6 @@ local function Find(lead)
 	end
 	local busy = InCombatLockdown() or UnitOnTaxi("player") or UnitIsDeadOrGhost("player")
 	local passing = not busy and R.Passing("supplies", at.map, at.x, at.y, lead, out and OUT_REACH or nil)
-	-- Far off the way: still the closest who sells it, and said so. It never leads unless you take it.
 	local far = not passing and yards > (out and LISTED_OUT or LISTED)
 
 	local first = picks[1]
@@ -1325,8 +1326,7 @@ local function Find(lead)
 		lines = lines,
 		caption = far and "NEAREST SELLER  \194\183  FAR OFF" or caption or "RUNNING LOW  \194\183  BUY HERE",
 		map = at.map, x = at.x, y = at.y, thing = at.npc, who = at.npc.name,
-		mark = "buy",
-		-- (Topping up is worth doing here and now, among the errands; it never leads.)
+		mark = Supplies.MARK[first.plan.ammo or first.plan.kind],   -- what the title names first
 		first = passing or nil,
 		cost = cost,
 		hover = function()
@@ -1361,7 +1361,6 @@ local function Find(lead)
 				tip:AddLine(("%d %s"):format(pick.qty, Name(pick.item.id)), 1, 1, 1)
 			end
 		end,
-		-- Its rows in the quest window's menu: another vendor, putting it off, and no longer asking for one thing.
 		menu = function(root)
 			root:CreateButton("Find another vendor", function()
 				T.db.stock[at.npc.id], T.db.shots[at.npc.id] = Without(at.npc.id, picks)
@@ -1374,16 +1373,19 @@ local function Find(lead)
 			for _, pick in ipairs(picks) do
 				local plan = pick.plan
 				root:CreateButton(("Stop asking for %s"):format(plan.word), function()
-					if plan.kind == "reagent" then Mine().off[plan.key] = true else T.db.supplies.carry[plan.key] = 0 end
-					ns.Apply()
+					if plan.kind == "reagent" then
+						Mine().off[plan.key] = true
+						ns.Apply()
+					else
+						Shy.Settings.Change("Quest", "supplies.carry." .. plan.key, 0)
+					end
 				end):SetTooltip("Turn it back on under Errands, in this menu.")
 			end
 		end,
 	}
 end
 
--- A vendor who may have potions, as a route errand of its own: a row to follow or leave, never a
--- lead, and gone for a while once they are known to be out.
+-- The "potions" errand. It has no `first`, so it only leads if you take it.
 local function Check(lead)
 	if not T.db.supplies.on then return nil end
 	local now = Supplies.Now()
@@ -1399,7 +1401,6 @@ local function Check(lead)
 		caption = "WORTH A LOOK  \194\183  MAY BE SOLD OUT",
 		map = at.map, x = at.x, y = at.y, thing = at.npc, who = at.npc.name,
 		mark = "potion",
-		-- (It leads only when you take it.)
 		hover = function()
 			local buy, bags = {}, {}
 			for i, pick in ipairs(picks) do
@@ -1423,23 +1424,20 @@ local function Check(lead)
 			end):SetDetail("check again later")
 			for _, pick in ipairs(picks) do
 				root:CreateButton(("Stop asking for %s"):format(pick.plan.word), function()
-					T.db.supplies.carry[pick.plan.key] = 0
-					ns.Apply()
+					Shy.Settings.Change("Quest", "supplies.carry." .. pick.plan.key, 0)
 				end):SetTooltip("Turn it back on under Errands, in this menu.")
 			end
 		end,
 	}
 end
 
--- A hunter's better quiver or pouch, as a route errand of its own: a vendor near by with one for your level that
--- your gold covers. A row to follow or leave, never a lead unless asked for; "Not now" waits for the next level.
+-- The "quiver" errand. Like "potions", it only leads if you take it.
 local function Upgrade(lead)
 	if not T.db.supplies.on or T.db.supplies.quiver == false then return nil end
 	local now = Supplies.Now()
 	local plan = now and now.quiver
 	if not plan or Mine().quiverLater == now.level or not W.Known() then return nil end
-	-- (The errands are fitted often and a quiver changes seldom: the nearest seller is kept while you stay in the
-	-- same grid square, and only how far is measured again.)
+	-- This runs often, so the seller is only searched for again when you enter another grid square.
 	local square = Square(math.floor(W.north / CELL), math.floor(W.west / CELL))
 	if now.quiverFrom ~= square or now.quiverOn ~= W.continent then
 		local found, _, got = Nearest(now, now.quiverPlans or { plan }, now.quivered)
@@ -1460,8 +1458,7 @@ local function Upgrade(lead)
 			("%s  \194\183  %s"):format(faster, Coins(new.price)) },
 		caption = (worn and "MORE ROOM FOR %s" or "SOMETHING TO HOLD YOUR %s"):format(plan.ammo:upper()) .. "  \194\183  BUY HERE",
 		map = at.map, x = at.x, y = at.y, thing = at.npc, who = at.npc.name,
-		mark = "buy",
-		-- (It leads only when you take it.)
+		mark = plan.holds == "a" and "quiver" or "bullets",
 		hover = function()
 			local wears = worn and { icon = C_Item.GetItemIconByID(worn.id), glyph = "bag", text = Name(worn.id),
 				right = ("%d slots"):format(worn.slots), rightColor = UI.colors.dim }
@@ -1488,17 +1485,20 @@ local function Upgrade(lead)
 				ns.Refresh()
 			end)
 			root:CreateButton(("Stop suggesting a better %s"):format(plan.word), function()
-				T.db.supplies.quiver = false
-				ns.Apply()
+				Shy.Settings.Change("Quest", "supplies.quiver", false)
 			end):SetTooltip("Turn it back on under Errands, in this menu.")
 		end,
 	}
 end
 
--- Public, via Shy.addons.Quest: what to offer from a vendor's goods (item IDs), most urgent
--- first: { { key, id, title, missing, have, need, low, within }, ... }. `missing` is how many to buy;
--- `key` names the kind, and stays the same when a better item is picked for it. within: the gold
--- set aside for supplies covers it (else `missing` is one purchase, shown for the window to grey).
+-- For other addons, through Shy.addons.Quest.
+
+-- What to buy from a vendor's items (`ids`), most urgent first: { { key, id, title, missing, have, need, low,
+-- within }, ... }.
+--   key      the plan's key. It stays the same if a better item is picked later
+--   missing  how many to buy
+--   need     how many you should carry
+--   within   you can afford it. If not, `missing` is one purchase, and the window shows it gray
 function T:Supplies(ids)
 	if type(ids) ~= "table" or not T.db.supplies.on then return nil end
 	local now = Supplies.Now()
@@ -1506,15 +1506,14 @@ function T:Supplies(ids)
 	local shop = {}
 	for _, id in ipairs(ids) do shop[id] = true end
 	local orders, budget = {}, now.budget
-	-- (The window's own prices to watch: what it offers changes with the gold, whoever else was weighed.)
 	weighing = ns.Weighed("supplies window", Supplies.Stale)
+	-- What you're low on first, then the rest.
 	for pass = 1, 2 do
 		for _, plan in ipairs(now.plans) do
 			local low = plan.have <= plan.low
-			-- (A quiver or pouch is offered filled while a stack still fits in it.)
+			-- At least one more stack fits in your quiver.
 			local fills = plan.fill ~= nil and plan.carry - plan.have >= plan.stack
 			if (pass == 1) == low and (low or plan.have <= plan.carry * TOP_UP or fills) then
-				-- Past the budget the order is still shown, one purchase of it: the window greys it when gold is short.
 				local item = Pick(plan, shop, budget, now.budget - budget) or Pick(plan, shop)
 				if item then
 					local qty, cost = Lot(plan, item, budget, now.budget - budget)
@@ -1533,8 +1532,7 @@ function T:Supplies(ids)
 	return orders
 end
 
--- Public, via Shy.addons.Quest: what a food or drink restores for you, its share of your bars counted: health, mana
--- (0 for the one it doesn't fill); nil for anything else.
+-- How much health and mana a food or drink restores for you. nil for other items.
 function T:Restores(id)
 	if not Supplies.Now() then return nil end
 	local item = items[id]
@@ -1544,10 +1542,13 @@ function T:Restores(id)
 	return math.floor(health + 0.5), math.floor(mana + 0.5)
 end
 
--- Public, via Shy.addons.Quest: the older food and drink you carry that a vendor's goods (item IDs) better, for its
--- window to offer swapped: { { key, word, bar ("health" | "mana"), id (the one to buy), gives (what one restores),
--- missing (how many bring the good ones to what you carry: 0 with enough), have (the good ones), need,
--- old = { { id, count, gives }, ... } (every older one, the weakest first) }, ... }; nil for none.
+-- Weak food, water and potions you could replace with something from a vendor's items (`ids`): { { key, word, bar, id,
+-- gives, missing, have, need, old }, ... }, or nil.
+--   bar      "health" or "mana"
+--   id       the item to buy, and how much one restores (gives)
+--   missing  how many to buy so you have enough good ones. 0 if you do already
+--   have     how many good ones you have
+--   old      the weak ones, weakest first: { { id, count, gives }, ... }
 function T:Swaps(ids)
 	if type(ids) ~= "table" or not T.db.supplies.on then return nil end
 	local now = Supplies.Now()
@@ -1559,9 +1560,9 @@ function T:Swaps(ids)
 				shop = {}
 				for _, id in ipairs(ids) do shop[id] = true end
 			end
-			-- (Only one of your tier betters them: Pick's upgrade.)
+			-- With `upgrade`, Pick only returns good ones.
 			local item = Pick(setmetatable({ upgrade = true }, { __index = plan }), shop)
-			-- (What feeds your pet well stays its food, unless the better one feeds it too.)
+			-- Don't swap what feeds your pet well, unless it eats the better one too.
 			local old, petToo = {}, item and Feeds(item.id)
 			for _, one in ipairs(item and plan.old or old) do
 				if petToo or not select(2, Feeds(one.id)) then old[#old + 1] = one end
@@ -1579,7 +1580,7 @@ function T:Swaps(ids)
 	return swaps
 end
 
--- A vendor's window: what it lists of these goods is that vendor's stock from now on.
+-- Vendor windows
 
 local function Talker()
 	local guid = UnitGUID("npc")
@@ -1588,10 +1589,12 @@ local function Talker()
 	return kind == "Creature" and tonumber(id) or nil
 end
 
+-- Saves what the open vendor sells. A vendor with none of these items is only saved if the data says they have some.
 local function Note()
 	local npc, count = Talker(), GetMerchantNumItems()
 	if not npc or count == 0 then return end
 	Load()
+	if GetMerchantFilter() == LE_LOOT_FILTER_BOE then return end   -- hides food and potions
 	local ids, ammo = {}, {}
 	for index = 1, count do
 		local id = GetMerchantItemID(index)
@@ -1601,20 +1604,19 @@ local function Note()
 	table.sort(ids)
 	table.sort(ammo)
 	local text = table.concat(ids, ",")
-	-- Their ammo and quivers, in a list of their own. Not worth noting for someone with none who isn't thought to
-	-- sell any.
 	local shown = table.concat(ammo, ",")
 	local thought = false
 	for id in pairs(Sellers()[npc] or {}) do thought = thought or apart[id] ~= nil end
-	if T.db.shots[npc] ~= shown and (shown ~= "" or T.db.shots[npc] ~= nil or thought) then
+	-- The vendor window's filter starts on your class and can hide ammo and quivers from everyone but hunters.
+	local whole = GetMerchantFilter() == LE_LOOT_FILTER_ALL or UnitClassBase("player") == "HUNTER"
+	if T.db.shots[npc] ~= shown and (shown ~= "" or whole and (T.db.shots[npc] ~= nil or thought)) then
 		T.db.shots[npc] = shown
 		Restock()
 	end
-	-- A list with none of these is only worth noting for someone thought to sell them.
 	local goods = false
 	for id in pairs(Sellers()[npc] or {}) do goods = goods or items[id] ~= nil end
 	if text == "" and T.db.stock[npc] == nil and not goods then return end
-	-- Their potions: there now, or out of them for a while.
+	-- A vendor who should have potions but shows none is sold out.
 	local sells, has = Sellers() and potions[npc], false
 	for _, id in ipairs(ids) do
 		if items[id].potion then has = true end
@@ -1631,16 +1633,17 @@ local function Note()
 	end
 end
 
--- Buying at the window (T.db.supplies.auto): what quests in the log still need, then what restocking asks
--- for within its gold. Only what the game buys without asking: no other currency, no high price, a refund.
-local PURCHASES = 4          -- purchases of one item at most per visit (a purchase is one vendor stack at most)
+-- Buying for you
 
+local PURCHASES = 4          -- the most purchases of one item per visit
+
+-- Whether the game sells an item without asking you to confirm: no other currency, no high price, refundable.
 local function Buyable(index, info)
 	return info and info.isPurchasable ~= false and not info.hasExtendedCost and (info.price or 0) > 0
 		and info.price < MERCHANT_HIGH_PRICE_COST and C_MerchantFrame.IsMerchantItemRefundable(index)
 end
 
--- Buys `want` of the item at `index` in whole vendor stacks; returns how many and what they cost.
+-- Buys at least `want` of an item, in the stacks the vendor sells. Returns how many, and what they cost.
 local function Purchase(index, info, want)
 	local stack = math.max(1, info.stackCount or 1)
 	local most = math.max(stack, math.floor((GetMerchantItemMaxStack(index) or stack) / stack) * stack)
@@ -1657,6 +1660,7 @@ local function Purchase(index, info, want)
 	return got, cost
 end
 
+-- Buys what your quests need, then what you're low on. Not while you hold Shift.
 local function Buy()
 	if not T.db.supplies.auto or IsShiftKeyDown() or InCombatLockdown() then return end
 	local count = GetMerchantNumItems()
@@ -1690,8 +1694,8 @@ end
 
 local TALENTS = { PLAYER_TALENT_UPDATE = true, TRAIT_CONFIG_UPDATED = true, ACTIVE_TALENT_GROUP_CHANGED = true }
 
-local trackSoon
-local trackAfter = false     -- the bags changed in a fight: counted when it ends
+local trackSoon              -- Track runs on the next frame
+local trackAfter = false     -- Track runs when the fight ends
 function reading.Track()
 	trackSoon = nil
 	Track()
@@ -1708,9 +1712,13 @@ Shy.Entered(events)
 events:RegisterUnitEvent("UNIT_MAXHEALTH", "player")
 events:RegisterUnitEvent("UNIT_MAXPOWER", "player")
 events:RegisterUnitEvent("UNIT_PET", "player")
-events:SetScript("OnEvent", function(_, event, kind)
+events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+events:SetScript("OnEvent", function(_, event, kind, _, spell)
 	if not ns.char then return end
-	-- What eating and drinking are told apart from: nothing to rebuild.
+	if event == "UNIT_SPELLCAST_SUCCEEDED" then
+		if not issecretvalue(spell) and spell == FEED_PET then fedAt = GetTime() end
+		return
+	end
 	if event == "PLAYER_REGEN_DISABLED" then
 		Fought()
 		Shooting(true)
@@ -1726,14 +1734,13 @@ events:SetScript("OnEvent", function(_, event, kind)
 		Stabled()
 		return
 	elseif event == "UNIT_PET" then
-		-- A pet called, tamed or let go: what it eats is read again, among the errands.
 		if UnitClassBase("player") == "HUNTER" then
 			stale, petRead = true, false
 			ns.RefreshErrands()
 		end
 		return
 	elseif event == "PLAYER_EQUIPMENT_CHANGED" then
-		-- A bow put on or a gun taken off: the ammo to carry is worked out again, among the errands.
+		-- Your ranged weapon decides which ammo you need.
 		if kind == INVSLOT_RANGED then
 			stale = true
 			ns.RefreshErrands()
@@ -1749,18 +1756,16 @@ events:SetScript("OnEvent", function(_, event, kind)
 	if event == "PLAYER_ENTERING_WORLD" then
 		Track()
 	elseif event == "BAG_UPDATE_DELAYED" and InCombatLockdown() then
-		-- (Nothing is eaten or drunk in a fight, and a hunter's shots change the bags all through it: counted
-		-- once it ends.)
+		-- You can't eat in combat, and every shot a hunter fires changes the bags.
 		trackAfter = true
 	elseif event == "BAG_UPDATE_DELAYED" then
-		-- A loot already has the bags and the log to read. Count food and drink on the next frame.
+		-- Looting already causes a lot of work this frame.
 		if not trackSoon then
 			trackSoon = true
 			C_Timer.After(0, reading.Track)
 		end
 	end
-	-- (A change in the bags builds the route again already, ShyQuest.lua: the guide is asked only when it reads them.
-	-- What is short is worked out again only where what it counts changed: reading.Take.)
+	-- ShyQuest.lua already rebuilds the route when your bags change.
 	if event == "BAG_UPDATE_DELAYED" then
 		reading.due = true
 		return
@@ -1769,18 +1774,16 @@ events:SetScript("OnEvent", function(_, event, kind)
 	if event == "MERCHANT_SHOW" or event == "MERCHANT_UPDATE" then
 		Note()
 		if event == "MERCHANT_SHOW" then Buy() end
-		-- (Every item bought or sold fires an update: what a vendor sells is the supplies errand's alone.)
+		-- MERCHANT_UPDATE fires for every item you buy or sell, so don't rebuild the whole route.
 		ns.RefreshErrands()
 		return
 	elseif event == "UNIT_MAXHEALTH" or event == "UNIT_MAXPOWER" then
-		-- Bars move with every buff: counted again at the next route build, no rebuild asked for.
+		-- Every buff can change these. The next route build is soon enough.
 		return
 	end
 	if TALENTS[event] then tabStale = true end
 	ns.Refresh()
 end)
--- The spellbook, told by ShyCore when it changes: what to buy is worked out again. The supplies are an errand,
--- so the errands are fitted again, not the route. (Gold: ns.Weighed in Work.)
 Shy:On("SHY_SPELLS", function()
 	stale, tabStale = true, true
 	if ns.char then ns.RefreshErrands() end
@@ -1792,17 +1795,15 @@ end)
 
 ns.CardSwitch("town", function(root)
 	root:CreateCheckbox("Restock supplies", function() return T.db.supplies.on end, function()
-		T.db.supplies.on = not T.db.supplies.on
-		ns.Apply()
+		Shy.Settings.Change("Quest", "supplies.on", not T.db.supplies.on)
 	end):SetDetail("when you run low")
-	-- Each thing a stop's "Stop asking for" turned off is listed here, to tick back on.
+	-- Whatever you turned off with a stop's "Stop asking for" is listed here, so you can turn it back on.
 	if not T.db.supplies.on or not ns.char then return end
 	local carry = T.db.supplies.carry
 	for _, key in ipairs(ORDER) do
 		if carry[key] == 0 then
 			root:CreateCheckbox("Ask for " .. SIZED[key].word, function() return carry[key] ~= 0 end, function()
-				carry[key] = carry[key] ~= 0 and 0 or nil
-				ns.Apply()
+				Shy.Settings.Change("Quest", "supplies.carry." .. key, carry[key] ~= 0 and 0 or "auto")
 			end)
 		end
 	end
@@ -1810,8 +1811,7 @@ ns.CardSwitch("town", function(root)
 		local key = kept[1]
 		if carry[key] == 0 then
 			root:CreateCheckbox("Ask for " .. kept[2], function() return carry[key] ~= 0 end, function()
-				carry[key] = carry[key] ~= 0 and 0 or nil
-				ns.Apply()
+				Shy.Settings.Change("Quest", "supplies.carry." .. key, carry[key] ~= 0 and 0 or "auto")
 			end)
 		end
 	end
@@ -1826,23 +1826,24 @@ ns.CardSwitch("town", function(root)
 	end
 	if T.db.supplies.quiver == false and UnitClassBase("player") == "HUNTER" then
 		root:CreateCheckbox("Suggest a better quiver", function() return T.db.supplies.quiver ~= false end, function()
-			T.db.supplies.quiver = T.db.supplies.quiver == false
-			ns.Apply()
+			Shy.Settings.Change("Quest", "supplies.quiver", T.db.supplies.quiver == false)
 		end)
 	end
 end)
 
--- Settings: whether vendors become stops when you run low, and how much of each thing to carry.
+-- Settings
+
 local AMOUNTS = { water = { 10, 20, 40, 60, 80 }, food = { 10, 20, 40, 60, 80 }, heal = { 5, 10, 20 }, mana = { 5, 10, 20 },
 	ammo = { 200, 400, 600, 1000 }, petfood = { 10, 20, 40 }, reagents = { 5, 10, 20 } }
--- Who a setting is for: ammo for those who shoot a bow or gun, pet food for hunters. (nil: everyone)
+-- The classes that see a setting. Without an entry, everyone does.
 local FOR = { ammo = { HUNTER = true, WARRIOR = true, ROGUE = true }, petfood = { HUNTER = true } }
 
 local function Amount(key, label, desc)
 	local choices = { { value = "auto", text = "Automatic" }, { value = 0, text = "Off" } }
 	for _, count in ipairs(AMOUNTS[key]) do choices[#choices + 1] = { value = count, text = tostring(count) } end
 	local only = FOR[key]
-	return { label = label, items = choices, default = "auto", sub = true, desc = desc, words = "carry stock amount",
+	return { id = "supplies.carry." .. key, label = label, items = choices, default = "auto", sub = true, desc = desc,
+		words = "carry stock amount",
 		shown = only and function() return only[UnitClassBase("player") or ""] == true end,
 		enabled = function() return T.db.supplies.on end,
 		get = function()
@@ -1866,46 +1867,43 @@ T:Settings({
 	Amount("petfood", "Pet food", "Food your pet eats, for Feed Pet. Automatic keeps a stack of what feeds it well."),
 	{ key = "supplies.quiver", label = "Better quivers", sub = true, words = "quiver ammo pouch bag slots haste hunter",
 		shown = function() return UnitClassBase("player") == "HUNTER" end, enabled = function() return T.db.supplies.on end,
-		desc = "A vendor near by with a bigger quiver or ammo pouch for your level shows up among your errands." },
+		desc = "A nearby vendor with a bigger quiver or ammo pouch for your level shows up in your errands." },
 	Amount("reagents", "Spell reagents", "Runes, ankhs, candles and seeds. Automatic keeps a stack of each, up to 20."),
 	Amount("heal", "Healing potions", "How many to carry. Automatic is 5 from level 10."),
 	Amount("mana", "Mana potions", "How many to carry. Automatic is 5 for casters from level 15."),
 })
 
--- Guarded: the loaded Route.lua may predate R.AddErrand until the client restarts.
-if R and R.AddErrand then
-	R.AddErrand("supplies", Find, "Restocking supplies")
-	R.AddErrand("potions", Check, "Checking for potions")
-	R.AddErrand("quiver", Upgrade, "Getting a better quiver")
-	R.AddWarm(function(over)
-		if not ns.char or not T.db.supplies.on then return true end
-		if not items then
-			Load()
-			if over() then return false end
-		end
-		if not sellers then
-			Sellers()
-			if over() then return false end
-		end
-		if Grid(W.continent, over) == false then return false end
-		local places, worked = AheadPlaces(over)
-		if not places then return false end
-		if worked and over() then return false end
-		ReadBars()
-		firing = Firing()
-		local f, wf = Ahead("food", over)
-		if f == nil then return false end
-		if wf and over() then return false end
-		if bars.mana > 0 then
-			local w, ww = Ahead("water", over)
-			if w == nil then return false end
-			if ww and over() then return false end
-		end
-		if firing then
-			local a, wa = Ahead("ammo", over)
-			if a == nil then return false end
-			if wa and over() then return false end
-		end
-		return true
-	end)
-end
+R.AddErrand("supplies", Find, "Restocking supplies")
+R.AddErrand("potions", Check, "Checking for potions")
+R.AddErrand("quiver", Upgrade, "Getting a better quiver")
+R.AddWarm(function(over)
+	if not ns.char or not T.db.supplies.on then return true end
+	if not items then
+		Load()
+		if over() then return false end
+	end
+	if not sellers then
+		Sellers()
+		if over() then return false end
+	end
+	if Grid(W.continent, over) == false then return false end
+	local places, worked = AheadPlaces(over)
+	if not places then return false end
+	if worked and over() then return false end
+	ReadBars()
+	firing = Firing()
+	local f, wf = Ahead("food", over)
+	if f == nil then return false end
+	if wf and over() then return false end
+	if bars.mana > 0 then
+		local w, ww = Ahead("water", over)
+		if w == nil then return false end
+		if ww and over() then return false end
+	end
+	if firing then
+		local a, wa = Ahead("ammo", over)
+		if a == nil then return false end
+		if wa and over() then return false end
+	end
+	return true
+end)

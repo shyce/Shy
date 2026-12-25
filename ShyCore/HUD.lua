@@ -1,392 +1,305 @@
--- Shy.HUD: on-screen boxes and the Edit Mode that arranges them (grid, snapping, arrow keys to nudge; a click
--- picks and opens the piece's panel, a drag moves, a click again in the same spot picks the next piece down; the
--- wheel does nothing here). Positions and scales are saved in ShyCoreDB.hud by id.
--- Its strip is LayoutBar.lua, what you did and take back Undo.lua, one piece sized as another Match.lua.
+-- Shy.HUD: the pieces on the screen, and the Edit Mode that arranges them.
 --
--- Carried in Edit Mode or by its header, any piece, ours or the game's, sticks to any other piece's side when dropped
--- against it, and goes where that one goes; a window only to windows (Sticks; saved as `dockTo`, `dock`, `along` like
--- every dock). In reach the seat shows and the host's side lights; let go, the seam lights and fades. Pulled off, it
--- is free. While its host is switched off it takes its place (Vacant). HUD.Stuck(box) says a stuck piece as numbers
--- and HUD.StickAt(box, offset) takes one typed. HUD.Refused(box, other) names the rule that keeps two apart.
--- Held a moment in reach of a seat, the piece is tried there: what would move for it glides to where the drop puts it,
--- and back as it leaves (Hand.Try, Glide.lua). A stack piece has a seat at each seam of a stack too, and keeps its
--- place there (saved.order). The seat it was taken from closes as it leaves. Escape puts it back.
+-- A piece is a "box": a frame made with HUD.Create, or a Blizzard frame taken over with HUD.Adopt. Its position, scale
+-- and size are saved in ShyCoreDB.hud by id. In Edit Mode a click picks a piece and opens its panel. Another click in
+-- the same spot picks the piece below. A drag moves a piece, and the arrow keys nudge the picked one.
+-- Related files: LayoutBar.lua (the Edit Mode panel), PiecePanel.lua (a piece's panel), Grip.lua (resizing), Undo.lua,
+-- Match.lua (sizing one piece like another), Glide.lua (the movement when pieces make room).
 --
--- A dragged box lines up with what is on the screen: other pieces as they look (a game frame's panel,
--- a deck's column), edge on edge or a seam apart, the screen's middle and a seam in from its edges.
--- Let go of within reach of its home it goes home: the place it was given is dropped (IsPlaced is false
--- again), so whoever arranges the screen has it back. An arranger therefore keeps a box's home up to
--- date while the player has it elsewhere too (SetHome moves nothing then).
+-- Docking. A piece dropped against another one docks to it and moves with it from then on (saved as dockTo, dock and
+-- along). Windows only dock to windows. During a drag an outline shows the seat, the spot where the piece would dock.
+-- Held there a moment, it is previewed: the pieces that have to make room glide away, and back if the drag goes on.
+-- Escape puts the piece back. While a host is turned off, the piece docked to it takes its place (Vacant).
 --
+-- Snapping. A dragged piece lines up with the visible edges of other pieces and the middle and edges of the screen.
+-- Dropped near its home it goes home: the saved position is deleted and HUD.IsPlaced is false again. So code that
+-- arranges the screen should keep calling HUD.SetHome for a piece the player has moved. That doesn't move it.
+--
+-- Creating a piece. Everything after `shown` is optional.
 --   local box = Shy.HUD.Create({
---       id = "xp", title = "XP stats",              -- its name in Edit Mode
+--       id = "xp", title = "XP stats",               -- the title is its name in Edit Mode
 --       width = 260, height = 90,
---       point = { "TOP", "TOP", 0, -140 },           -- default: box point, screen point, x, y
+--       point = { "TOP", "TOP", 0, -140 },           -- its home: box point, screen point, x, y
 --       shown = function() return db.box end,
---       comes = true,                                -- optional: it shows and hides during play. What is docked
---                                                    -- to it keeps its place while it is hidden
---       away = function() return docked end,         -- optional: while true, another piece shows this box's
---                                                    -- content, so it is out of layout mode too
---       toggle = { label = "Stats", tip = "...",     -- optional: an on/off switch other addons can offer
---           get = function() return db.box end,      -- (ShyDock's deck shows a tab per box with one)
+--       name = "GlobalName",
+--       addon = "ShyBuffs",                          -- the addon it belongs to, if another addon's file creates it
+--
+--     When it shows
+--       comes = true,                                -- it shows and hides during play. Pieces docked to it stay
+--       away = function() return docked end,         -- while true another piece shows its content, so it is hidden
+--       shows = true,                                -- it has a "When it shows" rule (Visible.lua). Or a table with
+--                                                    -- options for Visible.Piece. Shy.Settings.Shows makes its rows
+--       secure = true,                               -- it contains secure buttons, see "Secure boxes"
+--       inCombat = true,                             -- with secure: stays shown in combat
+--       switch = {                                   -- it can be turned off with the "On" box in its panel
+--           get = function() return on end,          -- If the setting is changed anywhere else, "SHY_SWITCH" (id)
+--           set = function(on) end,                  -- has to be fired
+--           hint = "Hold Shift on a target." },      -- optional: what it does and when
+--       toggle = {                                   -- an on/off switch other addons can show, like the deck's tabs
+--           label = "Stats", tip = "...",
+--           get = function() return db.box end,
 --           set = function(on) db.box = on end,
---           alert = function() return waiting end,   -- optional: wants attention
---           wanted = function() return run end,      -- optional: offer the switch only while true
---           caret = true,                             -- optional: the tab is a fold, as the menu's rows are: its name
---                                                    -- and a caret down while on, turned onward while off
---           menu = function(root) end,               -- optional, with caret: the box's header entries, which the
---                                                    -- deck's header offers while it stands for the box's
---           onText = "Just what's next",              -- optional: two or three words for what a click does
---           offText = "The whole guide" },            -- while on / off, when it isn't plain show / hide
---       switch = { get = function() return on end,  -- optional: it can be switched off. Its panel has an "On" box
---           set = function(on) end,                  -- (PiecePanel.lua). Off, it is not up in Edit Mode at all and
---           hint = "Hold Shift on a target." },      -- not counted in its group; found by name or picked it comes
---                                                    -- up grey, so it can be switched on.
---                                                    -- With `hint`, a few words on what it does and when. Whoever
---                                                    -- changes the setting behind it elsewhere (an options page)
---                                                    -- says so on the bus: "SHY_SWITCH" (id)
---       group = "trackers",                          -- what brings it up in Edit Mode. "screen": a piece you see
---                                                    -- as you play, always up there, as in a fight (a rule that
---                                                    -- fades it or keeps it for a fight is lifted: the piece asks
---                                                    -- HUD.Sampling(box)). Else the one of Show's groups it waits
---                                                    -- for (Show.ORDER, below). Here and on Adopt, where a game
---                                                    -- frame with none takes its Edit Mode system's (Frames.lua)
---       extent = frame,                              -- optional, here and on Adopt: the piece's whole window where
---                                                    -- that is more than the box (tabs over it, a head, a housing):
---                                                    -- a frame, or function(box) giving one (nil: the box). Edit
---                                                    -- Mode's line, fade and ground cover it, and a click on it
---                                                    -- picks the piece. On a piece of ours it is a frame of ours:
---                                                    -- it is raised with the piece while that is picked (Focus)
---       empty = function() return true end,          -- optional: true while it is up for play with nothing in it
---                                                    -- (a target's frame with no target). Edit Mode then shows
---                                                    -- its place only when asked for, by its name. A piece of
---                                                    -- the top's column says it in `top.empty`
---       grey = function() return words end,         -- optional: while it gives words, it shows grey in layout
---                                                    -- mode with them under its name (it stands in for something)
---       docked = function(box, on) end,             -- optional: taken into or out of a column of boxes;
---                                                    -- docked, a box hides its own panel art
---       fit = function(box, width, own) end,        -- optional: can be given another width (HUD.Fit); own:
---                                                    -- it is given none any longer, `width` the one it had
---       window = true,                               -- optional: a window: position saved and snapped, but
---                                                    -- not part of layout mode (no mover, no "Reset all")
---       dock = { to = box | id | function,           -- optional: it docks beside another window (a piece that
---                                                    -- isn't one: beside a `host`, the minimap's panel)
---                side = "LEFT", label = "Beside ..." },  -- (its host), a seam off, and moves with it. Docked
---                                                    -- on `side` until dragged away; dragged back near either
---                                                    -- side it docks there (an outline shows where). Docked, it
---                                                    -- takes the other side where its own runs off the screen,
---                                                    -- and lines its top up with the host's, or its foot where
---                                                    -- the tops would take it off the screen's foot. `label`
---                                                    -- names the switch in its menu (a function: asked each
---                                                    -- time, for a host that changes). `tall = true`, for a
---                                                    -- window that flows (`grip`): docked, it is as tall as
---                                                    -- its host on screen, however it is placed or sized, and
---                                                    -- only its width is the player's; free, it has the height
---                                                    -- of its own again (HUD.DockTall). `wide = true`, the
---                                                    -- same over or under it: as wide as its host on screen,
---                                                    -- only its height its own (HUD.DockWide; a function(box):
---                                                    -- asked each time, for a piece wide only at times). Such a
---                                                    -- piece is its host's skirt: the two land as one body, a
---                                                    -- push lands the host itself and turns the skirt to its
---                                                    -- other side, and a side you drop it on by hand is kept
---                                                    -- `back` names the pair from the host's end ("Over the
---                                                    -- debuffs"): shown as the host is brought to it to join
---       stack = true,                                -- optional: a piece that stacks. Docked to any host, it
---                                                    -- stands nearest that host. Other pieces docked on the
---                                                    -- same side stand past it, and are seated again when it
---                                                    -- shows, hides, docks, leaves or changes size. Several
---                                                    -- `stack` pieces stand in the order they docked.
---                                                    -- Over or under its host it is as wide as it; taken in
---                                                    -- hand it is its own width again. It docks only where
---                                                    -- bars stack: the screen's edges (HUD.ScreenEdge), a
---                                                    -- `host`, another `stack` piece, a piece made with
---                                                    -- `bars = true`, the game's map, chat and damage meter.
---                                                    -- Bus "SHY_HUD_STACK" (host)
---       bars = true,                                 -- optional: `stack` pieces dock over and under it
---       apart = true,                                -- optional: docked to action bars, it reads as a part of
---                                                    -- its own (a line between, or its own housing: Housings)
---       over = true,                                 -- optional: docked to action bars, it stands over their
---                                                    -- housing and never makes it bigger (the leave button)
---       housed = true,                               -- optional: it wears a housing as an action bar does (the
---                                                    -- experience bar): its own standing alone, and docked to
---                                                    -- bars, inside theirs or beside it (Housings)
---       host = true,                              -- optional: pieces with a `dock` dock beside it, and are
---                                                    -- dragged near it to dock (box.host = true on an adopted
---                                                    -- frame: measured by its housing, HUD.SetHousing)
---                                                    -- box.dockSlack = true: what docks under it hangs from rows
---                                                    -- the game keeps from us (the buffs'), so a piece docks under
---                                                    -- it let go of anywhere from its top to its foot
---       seat = false,                                -- optional, here and on Adopt: no piece docks to it, and one
---                                                    -- stuck to it before comes off. It docks to others as any
---                                                    -- piece does, and the one made for it (`dock.to`) hangs
---                                                    -- from it still. HUD.Refused says "nothing docks to it"
---       secure = true,                              -- optional: holds secure buttons (see below)
---       inCombat = true,                             -- optional, with secure: stay shown in combat
---       hang = true,                                 -- optional: keeps its top edge when resized (HUD.Resize),
---                                                    -- growing down while the screen has room under it, and
---                                                    -- up, standing on the screen's foot, while it hasn't.
---                                                    -- Let go of low on the screen, it keeps its foot instead
---                                                    -- and grows up (HUD.OpensUp)
---       grip = { flow = true, min = { 300, 200 } },  -- optional: how its corners and sides resize it (Grip.lua).
---                                                    -- Left out, they scale it; false, it has none
---       grab = true,                                 -- optional: a drag handle beside it (Grip.lua), for a piece
---                                                    -- that is small or covered by its own buttons
---       place = function(box) end,                   -- optional: its owner places it (anchored to what it keeps to);
---                                                    -- nothing saved places it. Its own numbers go in its entry
---                                                    -- (HUD.Entry), so layouts, undo and reset carry them
---       carry = function(box, dx, dy, done, px, py) end,   -- optional: it moves itself. A drag tells it how far
---                                                    -- the mouse went from the press (px, py), UIParent units, each
---                                                    -- frame, and once more let go (done true); an arrow key tells
---                                                    -- it one step (done "nudge"). Each lands as one undo step
---       claims = function() return false end,        -- optional: true while its owner takes the drop of it in
---                                                    -- hand (a bar joining another): no seat is shown or taken
---       free = true,                               -- optional: the screen's lock doesn't hold it (the window
---                                                    -- you set your screen up in). It never holds a window
---       top = { order = 30 },                        -- optional: it stands in the column down from the top's
---                                                    -- middle, which gives it its place (Top.lua). Asked
---                                                    -- back with Shy.HUD.TopOf(box): nothing is kept on the box
---       follow = function() return point end,       -- optional: a home that goes with what it stands by (the
---                                                    -- minimap's home: Shy.MinimapRect(true)). Looked at twice a second; nil
---                                                    -- keeps the last. A home another addon gives (SetHome)
---                                                    -- wins until SetHome(box, nil) hands it back
---       shows = true | { ... },                      -- optional: it wears a "when it shows" rule (Visible.lua;
---                                                    -- Shy.Settings.Shows gives its rows). A table: Visible.Piece's
---       name = "GlobalName",                         -- optional
---       addon = "ShyBuffs",                          -- optional: whose piece it is (box.addon), where another's file
---                                                    -- makes it; the addon whose file made it, unless told
---   })
---   box.ownSize = true                  -- the box offers its own sizes: no Size entries in its menu or panel
---   box.panel = function(panel, Put, group, width) end   -- adds the box's own controls to the editor's panel
---                                                        -- (PiecePanel.lua): build once, Put(widget, height) each time
---   Shy.HUD.Update(box)                 -- re-check `shown`
---   Shy.HUD.Switched(box)               -- its `switch` was turned: says so on the bus ("SHY_SWITCH"), and its look
---                                       -- in layout mode and its panel follow, as they do whoever says it
---   Shy.HUD.Resize(box, w, h)           -- new size; a `hang` box keeps its top edge (room allowing)
---   Shy.HUD.Folded(box, on)             -- folded away to its header (UI.PieceHead): no size to drag it to, so
---                                       -- its corner and sides offer none while it is (bus "SHY_HUD_FOLDED")
---   Shy.HUD.OpensUp(box)                -- a piece that folds (`hang`, or box.folds) opens upward: let go of low
---                                       -- on the screen it stands by its foot, or its home is a foot point
---   Shy.HUD.HasSize(box)                -- whether you sized this box by hand
---   Shy.HUD.SetUnlocked(true)           -- open layout mode; HUD.IsUnlocked()
---   Shy.HUD.Sample(box, fn)             -- a piece's sample, said after it was made (see Samples); HUD.Sampling(box),
---                                       -- HUD.Samples(); bus "SHY_HUD_SAMPLES", on
---   Shy.HUD.Extent(box)                 -- its whole window as Edit Mode's line runs round it, and how far off it the
---                                       -- line's middle stands: what stands on that line reads it (Grip.lua)
---   Shy.HUD.Picked()                    -- the piece picked in Edit Mode, and whether it may be moved and sized
---   Shy.HUD.DragHandle(box, titleBar)   -- a window's title bar drags it at any time
---   Shy.HUD.Carry(box, control)         -- a control on that bar: clicked as ever, but pressed and moved it
---                                       -- drags the window, and HUD.WasDragged(box) is true in its click
---                                       -- (UI.MenuButton does all of it with opts.drag = box)
---   Shy.HUD.CarryEdit(box, editBox, over)   -- an edit box on that bar: while nobody types in it, a click
---                                       -- puts the cursor in and a press that moves drags the window
---   Shy.HUD.Manage(box, frame, menu)    -- drag to move, right-click for the box's menu (size, align, lock,
---                                       -- reset) with menu(root)'s entries on top, in layout mode too;
---                                       -- box.more(root), set by whoever arranges it, adds entries after them;
---                                       -- box.menuOpts: UI.ContextMenu's opts for that menu ({ clear = true })
---   Shy.HUD.Menu(box, frame, menu)      -- what a piece with a header holds: right-click for the box's menu, as
---                                       -- Manage's, but a press never drags it (the header does)
---   Shy.HUD.RowMenu(box, row, menu)     -- opens the box's menu from a row inside the piece that was clicked: it
---                                       -- hangs from the row, held down while it is open (UI's opts.row)
---   Shy.HUD.ButtonMenu(box, button)     -- opens the box's whole menu from a button of the piece (a header's cog)
---   Shy.HUD.ScreenTools(root, before)   -- writes the two tools for the whole screen into a menu's foot: the lock
---                                       -- and Edit Mode. Every piece's menu has them, and the family's own menu
---   Shy.HUD.Manage(box, frame, false, when)   -- drag only, no menu (a frame with a right click of its own);
---                                       -- when: a function, the frame drags nothing while it is false
---   Shy.HUD.Grip(box, opts)             -- its corners and sides resize it (Grip.lua; a box of ours whose panel
---                                       -- wears brackets is held so without asking, and `grip` above says how)
---   Shy.HUD.Sized(frame)                -- an adopted game frame keeps a width and height of the player's
---   Shy.HUD.Lift(box, units, foot)      -- an adopted game frame stands that much shorter from its foot, its top
---                                       -- kept, for a moment (nothing saved; 0: as placed). `foot()` moves what is
---                                       -- drawn to its foot, before what is docked to it is placed again
---   Shy.HUD.Lifted(frame)               -- how far it stands lifted now, in UIParent units: add it back to dock to it
---   Shy.HUD.Cover(box, frame)           -- the box's mover lies over `frame` instead of the box (a deck's column)
---   Shy.HUD.SetOver(box, over)          -- how far that column stands over the box: its top stays put and on the screen
---   Shy.HUD.SetCarried(box, on)         -- another piece moves it (a box docked in a deck): no mover of its own,
---                                       -- nothing snaps to it; its own size and lock are kept
---   Shy.HUD.Lead(box, leader)           -- the box is part of `leader` (the top's column under its head): no mover,
---                                       -- handles, place, size or lock of its own, nothing snaps to it, and a
---                                       -- press that drags it drags the leader. nil frees it. HUD.Leader(box)
---   Shy.HUD.GoesWith(box, other)        -- while at home the box stands by `other` and follows it (Bookends' tall bar
---                                       -- by chat): `other` in hand can't dock to it or line up on it. nil or a new home
---                                       -- (SetHome) ends it
---   Shy.HUD.SetLocked(on)               -- the screen's lock: out of layout mode nothing is dragged or sized, title
---                                       -- bars and handles included; HUD.Locked(). Bus "SHY_HUD_LOCK" (on)
---   Shy.HUD.Release(box)                -- keeps the box where it stands, as a position the player set
---   Shy.HUD.StandAs(box, other)         -- a game frame stands as another did (place or dock, and what hung from
---                                       -- it); nothing is kept of the other's place
---   Shy.HUD.LetStand(box)               -- nothing is kept of where a game frame stands; it stays where it is
---   Shy.HUD.Dock(box, side)             -- a `dock` window docked on side ("LEFT", "RIGHT", true: the side it
---                                       -- had), or free where it stands (false). Shy.HUD.Docked(box): the side
---                                       -- it stands on now, nil while free
---   Shy.HUD.DockTo(box, host, side)     -- docks a piece to `host` on `side`, as dropping it there does. No host:
---                                       -- back to the host and side it was made for. Returns false and the rule's
---                                       -- name (HUD.Refused) when the two may not dock
---   Shy.HUD.HostOf(box)                 -- the piece it is docked to now, nil while free
---   Shy.HUD.Stacked(host, side)         -- the height the `stack` pieces docked on that side of `host` take, seams
---                                       -- included, UIParent units (0: none). Whoever places pieces of its own on
---                                       -- that side starts past it
---   Shy.HUD.ScreenEdge("top" | "foot")  -- the screen's top or bottom as a host (ids "screen.top", "screen.foot").
---                                       -- Only `stack` pieces dock to it, on the side that faces the screen
---                                       -- (host.edge), as wide as the screen less a seam each side. Dragged
---                                       -- within reach of the edge a `stack` piece docks there. HUD.Stacked(host,
---                                       -- host.edge) is the room the stack takes: whoever lays out the screen's
---                                       -- top or bottom starts past it, and hears "SHY_HUD_STACK" (host)
---                                       -- A `stack` piece hidden by its "when it shows" rule keeps its room.
---                                       -- Everything at its home placed from either edge (the game's map, buffs,
---                                       -- action bars and chat; a piece of ours at the point its addon made it
---                                       -- with) stands clear of that edge's stack, live as a bar is tried. One
---                                       -- placed from the screen's middle stays
---   Shy.HUD.EdgeLaid(fn)                -- fn(edge) is the room a layout wrote into the game's own places for the
---                                       -- stack on "top" or "foot" (ShyDock's console): those frames add the rest
---   Shy.HUD.Settled()                   -- a whole screen was laid in this call: bars' news and housings now,
---                                       -- then SHY_SETTLED, so nothing follows it a frame late
---   Shy.HUD.Turning()                   -- whether the bars hanging over or under the piece in hand turn to its
---                                       -- other side now (pushed home on a host or the screen's edge): they
---                                       -- glide there (Glide.lua)
---   Shy.HUD.Against(box)              -- what it stands against (in hand: where it would land): the side of it
---                                       -- facing its host and the edge it lines up with there, else the side
---                                       -- touching another piece or the screen's edge. Bus "SHY_HUD_AGAINST"
---   Shy.HUD.DockTall(box)               -- the height a `dock` window takes from its host now (`tall`), in its
---                                       -- own units; nil while it has its own (free, or never matched)
---   Shy.HUD.TallHost(box)               -- the window it stands beside so, as tall as it; nil while it doesn't
---   Shy.HUD.DockWide(box)               -- the width a `dock` piece takes from its host now (`wide`), in its own
---                                       -- units; nil while it has its own (free, beside its host, or never matched)
---   Shy.HUD.DockRoom(box, tall, own)    -- how wide a window docked beside its host may be before it meets another
---                                       -- piece or the screen's edge, UIParent units; nil while it isn't beside it
---   Shy.HUD.SetHousing(frame, region)   -- the panel an addon draws for a game frame, larger than the frame
---                                       -- itself (ShyChat's window, ShySkin's minimap): the editor's sheet
---                                       -- fits it. nil takes it back. Shy.HUD.HousingOf(frame)
---   Shy.HUD.SetBlock(region, frames, title) -- several game frames in one panel (the action bars' housing): other
---                                       -- pieces dock to the panel's edges and line up with them, not each frame's.
---                                       -- frames[1] speaks for it. No frames takes it back. Shy.HUD.BlockOf(frame)
---   Shy.HUD.KeepOnScreen(frame, region) -- only `region` of a game frame must stay on the screen (the minimap's
---                                       -- header): what hangs from it turns away from the edge by itself, so
---                                       -- the frame may be dragged as far as that region goes. nil: all of it
---   Shy.HUD.Turns(box, region, tall)    -- what hangs under `region` (its header) turns over it where the screen
---                                       -- has no room under it: tall() is how far it hangs, UIParent units. Only
---                                       -- the region stays on the screen. Measured live as the piece is dragged:
---                                       -- bus "SHY_HUD_TURNED" (box, up) the moment it turns. HUD.TurnedUp(box)
---   Shy.HUD.WasDragged(box)             -- in a click handler: did this press end a drag
---   Shy.HUD.IsHeld(box)                 -- locked where it is now: a press won't move it
---   Shy.HUD.Holding()                   -- the screen's lock holds its pieces now: locked, and Edit Mode isn't open.
---                                       -- The one question for anything else the lock holds (a chat's shell).
---                                       -- Not about a fight: what a fight guards is asked of its own
---   Shy.HUD.DRAG_START                  -- how far a press travels before it drags, pixels (UI.MOTION.pull)
---   Shy.HUD.Hand(who, on)               -- something that is no piece is carried by the mouse (a chat tab), or let go
---   Shy.HUD.InHand()                    -- a piece is being dragged, or sized by a handle: the mouse is its
---   Shy.HUD.OverWindow()                -- the mouse is on a window (ours, or a game window held by its corners)
---   Shy.HUD.WindowOn(left, bottom, right, top)   -- a window lies over some of that rectangle (UIParent units):
---                                       -- what stands over the game's frames gives way there (Drawer.lua)
---   Shy.HUD.AnyWindow()                 -- one of our windows is open: on the screen, not just shown by its own
---                                       -- flag (one hung from a game window goes with it)
+--           alert = function() return waiting end,   -- optional: true: it wants attention
+--           wanted = function() return run end,      -- optional: the switch is only offered while true
+--           caret = true,                            -- optional: the tab shows a caret, like a row that folds
+--           menu = function(root) end,               -- optional, with caret: menu rows for the deck's header
+--           onText = "Just what's next",             -- optional: what a click does while it is on and while it is
+--           offText = "The whole guide" },           -- off, if that isn't just hide and show
 --
---   local box = Shy.HUD.Adopt(DamageMeter, {        -- a Blizzard frame as a box
+--     In Edit Mode
+--       group = "trackers",                          -- "screen" for a piece that is visible in normal play, else one
+--                                                    -- of Show.ORDER. An adopted frame gets it from Frames.lua
+--       sample = function(on, box) end,              -- shows or hides example content, see Samples
+--       extent = frame,                              -- what its outline covers, if that is more than the box, like
+--                                                    -- tabs above it. Or a function(box) that returns a frame or nil.
+--                                                    -- For a Shy box it has to be a Shy frame, because it is raised
+--                                                    -- with the box
+--       empty = function() return true end,          -- true while it shows but has nothing in it, like a target frame
+--                                                    -- without a target. It is then only outlined when asked for
+--       grey = function() return words end,          -- while it returns text, the piece is grey with that text
+--       window = true,                               -- a window: it has no mover and "Reset all" leaves it alone
+--       free = true,                                 -- the screen lock doesn't apply to it. It never does to a window
+--
+--     Docking
+--       dock = {                                     -- it is docked by default. false: a window that can't dock
+--           to = box,                                -- its host: a box, an id or a function
+--           side = "LEFT",                           -- without room there it uses the other side. It lines up with
+--                                                    -- the host's top, or its bottom if there is no room
+--           label = "Beside ...",                    -- the name of the switch in its menu, or a function
+--           tall = true,                             -- docked, it is as high as its host. For a window that flows
+--           wide = true,                             -- the same for the width, above or below the host. Such a piece
+--                                                    -- is its host's skirt: both dock as one. Or a function(box)
+--           back = "Over the debuffs" },             -- the text when the host is dragged to this piece instead
+--       nodock = true,                               -- it can't dock to anything
+--       host = true,                                 -- pieces with `dock` can dock to it. Can be set on an adopted box
+--       seat = false,                                -- nothing can dock to it, except a piece that has it as dock.to
+--       stack = true,                                -- it stacks: it is always next to its host, and other pieces on
+--                                                    -- that side come after it. Above or below the host it is as wide
+--                                                    -- as that. It docks to HUD.ScreenEdge, a `host`, a `stack` or
+--                                                    -- `bars` piece, and the game's minimap, chat and damage meter.
+--                                                    -- Fires "SHY_HUD_STACK" (host)
+--       bars = true,                                 -- `stack` pieces can dock above and below it
+--       housed = true,                               -- it gets a housing like an action bar (Housings.lua)
+--       apart = true,                                -- docked to action bars, it isn't merged into their housing
+--       over = true,                                 -- docked to action bars, it lies over their housing without
+--                                                    -- making it bigger, like the leave button
+--       docked = function(box, on) end,              -- the deck took it in or let it out (HUD.SetDocked)
+--       fit = function(box, width, own) end,         -- it can get another width, see HUD.Fit
+--       claims = function() return false end,        -- while true its addon handles the drop, so no seat is offered
+--
+--     Size and position
+--       grip = { flow = true, min = { 300, 200 } },  -- how its handles resize it (Grip.lua). nil: they scale it.
+--                                                    -- false: it has none
+--       grab = true,                                 -- a drag handle next to it, for a piece that is small or covered
+--                                                    -- by its buttons
+--       hang = true,                                 -- it keeps its top when it is resized and grows down while there
+--                                                    -- is room. Dropped low on the screen it keeps its bottom and
+--                                                    -- grows up
+--       top = { order = 30 },                        -- it is part of the column at the top of the screen (Top.lua).
+--                                                    -- `empty` goes in this table then. Read it with HUD.TopOf(box)
+--       follow = function() return point end,        -- a home that depends on something else. Asked twice a second.
+--                                                    -- nil keeps the last one. HUD.SetHome overrides it
+--       place = function(box) end,                   -- its addon places it, not the HUD. It can save its numbers in
+--                                                    -- HUD.Entry, so that layouts, undo and reset include them
+--       carry = function(box, dx, dy, done, px, py) end,
+--                                                    -- its addon moves it. During a drag: the distance from the press
+--                                                    -- (px, py) in UIParent units, on each frame, and at the end with
+--                                                    -- done = true. For an arrow key: one step, done = "nudge"
+--   })
+-- Fields an addon can set on a box:
+--   box.ownSize = true       its addon has size settings, so its menu and panel show no Size
+--   box.panel = function(panel, Put, group, width)   adds controls to its panel. Create them once, and call
+--                            Put(widget, height) each time (PiecePanel.lua)
+--   box.more = function(root)   adds rows to its menu, after those from HUD.Manage
+--   box.menuOpts             options of UI.ContextMenu for its menu
+--   box.dockSlack = true     pieces dock below it when dropped anywhere from its top to its bottom. For the buffs,
+--                            whose rows can't be measured
+--   box.parts = function()   returns a list of the frames that draw the piece but aren't children of the box, like secure
+--                            unit buttons laid over it. For code that measures what is visible
+--
+-- Adopting a Blizzard frame. The fields group, sample, extent, empty, host and seat work as above.
+--   local box = Shy.HUD.Adopt(DamageMeter, {
 --       id = "shyskin.meter", title = "Damage meter",
---       active = function() return db.move end,     -- optional: while false, Blizzard places the frame
---       editMode = true,                             -- an Edit Mode frame: moving it there releases it
---       taken = function(box) end,                   -- optional, with editMode: it was moved in Edit Mode
---       reset = function(box) end,                   -- optional, with editMode: Edit Mode's "Reset To Default
---                                                    -- Position" was pressed (after Blizzard placed it)
---       plain = true,                                -- optional: anchor with SetPointBase (see Anchor)
---       scale = true,                                -- optional: layout mode may resize it
---       mover = false,                               -- optional: no mover in Edit Mode. Its owner moves it, and
---                                                    -- nothing docks to it unless `host` is set
---       host = true,                                 -- optional: pieces dock to it, as on Create
---       ghost = true,                                -- optional: its place can be shown while the game hides the
---                                                    -- frame (a cast bar), over any piece it stands within, once
---                                                    -- its group is on or it was looked for. A function(box) is
---                                                    -- asked each time
---       sample = function(on, box) end,              -- optional, here and on Create: show or put away a sample
---                                                    -- of the piece while the screen is arranged (Samples)
+--       active = function() return db.move end,      -- while false the game places the frame
+--       editMode = true,                             -- a frame of the game's Edit Mode. Moved there, Shy lets it go
+--       taken = function(box) end,                   -- with editMode: it was moved in the game's Edit Mode
+--       reset = function(box) end,                   -- with editMode: "Reset To Default Position" was pressed there
+--       plain = true,                                -- anchor it with SetPointBase, see Anchor
+--       scale = true,                                -- it can be scaled in Edit Mode
+--       mover = false,                               -- no mover. Nothing docks to it unless `host` is set
+--       ghost = true,                                -- Edit Mode can show its place while the game hides the frame,
+--                                                    -- like a cast bar. Or a function(box)
 --   })
---   Shy.HUD.Apply(box)                  -- after `active` changes
---   Shy.HUD.Adopted(frame)              -- the box a Blizzard frame was adopted as, or nil
+-- The box is a proxy table that forwards calls to the frame, and nothing is written on the frame itself. The game still
+-- shows and hides it, and sizes it unless `scale` is set. When the game anchors it again, it is moved back to its saved
+-- position or home. ShyCore adopts all Edit Mode frames (Frames.lua). If an addon adopts one of them later, the frame
+-- first goes back to the game's place and size, and the addon's box replaces ShyCore's.
 --
--- An adopted frame keeps Blizzard's visibility, and its size unless `scale`. Nothing is written onto it:
--- the box is a proxy table that forwards calls. When Blizzard re-anchors the frame it is moved back to
--- the saved position, or to its home (HUD.SetHome); reset returns it to the home or to Blizzard's last
--- anchors. ShyCore adopts every Edit Mode frame (Frames.lua); an addon that adopts one of them later
--- takes it over, and the frame is first handed back to Blizzard's place and size.
+-- Secure boxes contain secure buttons, so they can't be shown, hidden, moved or resized in combat. They hide in combat
+-- through a state driver unless `inCombat` is set, and changes made in combat are applied after it. Don't resize one in
+-- combat.
 --
--- Edit Mode is the layout editor, dressed in Shy's look by ShySkin: while it is open, movers stand on
--- Shy's own boxes (Edit Mode moves its frames itself), a veil lies over the world and IsUnlocked() is true.
---   Shy.HUD.LayoutButton(parent, width)   -- an "Edit Mode" button: opens Edit Mode (secure, see Key)
---   Shy.HUD.EditModeKey(button)           -- the same on a button of your own
---   Shy.HUD.Overlay(frame, opts)          -- the look of a piece being arranged (movers, Edit Mode's highlights)
---   Shy.HUD.Act                           -- what a picked piece can be asked to do (PiecePanel.lua)
---   Shy.HUD.Veil()                        -- how strong the veil lies now (0.5); nil while it is away
---   Shy.HUD.WantPanel(on)                 -- the picked piece's panel asked for, or closed. One owner: every right
---                                         -- click, double click and Settings goes through it. Bus "SHY_HUD_PANEL"
---                                         -- (on, box). Shy.HUD.PanelWanted() -> the piece whose panel is up, or nil
---   Shy.HUD.OnOpen(box), Shy.HUD.OnShut()  -- set by the panel (PiecePanel.lua): the core says when it opens and shuts
---   Shy.HUD.Tab()                         -- the picked piece's name tab as it stands (where: "above", "inside",
---                                         -- "below"; its Settings button's rect). It keeps clear of the handles'
---                                         -- reach: Shy.HUD.GripReach() -> a side's and a corner's, screen pixels
---   Shy.HUD.DragTurn(box)                 -- in hand, a piece that hangs over or under its header turns as the
---                                         -- screen's room says, and what rides on it is read again the next step
+-- Functions. "Units" are the box's; most positions are in UIParent units. Details are at each function.
+-- Showing and size
+--   Update(box)                        checks `shown` again
+--   Apply(box)                         places it again. Call it after `active` has changed
+--   Switched(box)                      its `switch` was changed. Fires "SHY_SWITCH"
+--   Resize(box, w, h)                  sets its size
+--   SetScale(box, scale)               sets its scale from an addon's setting
+--   HasSize(box)                       whether the player has set its size
+--   ForgetSize(box)                    deletes that size
+--   Folded(box, on)                    it is folded to its header, so it can't be resized
+--   OpensUp(box)                       whether a piece that folds opens upwards
+--   Grip(box, opts)                    gives it resize handles (Grip.lua)
+--   Sized(frame)                       lets the player set the width and height of an adopted frame
+--   Tall(box, height)                  gives such a frame another height for now
+--   Lift(box, units, foot)             raises the bottom edge of an adopted frame for now. Lifted(frame) says how far
+--   InLayout(box, comes)               whether it is part of the layout, even if it is hidden now
+-- Dragging and menus
+--   DragHandle(box, titleBar)          the title bar drags the window
+--   Carry(box, control)                a button on the title bar drags it too. UI.MenuButton does this with opts.drag
+--   CarryEdit(box, editBox, over)      the same for an edit box
+--   Manage(box, frame, menu, when)     a frame drags the box and opens its menu with a right click
+--   Menu(box, frame, menu)             only the menu
+--   MenuOn(frame, open)                registers a frame's menu for the gamepad
+--   RowMenu(box, row, menu)            opens the menu for a row inside the piece
+--   ButtonMenu(box, button)            opens the menu from a button
+--   ScreenTools(root, before)          adds the lock and Edit Mode to a menu
+--   TakeUp(box, byX, byY, lines)       starts a drag from code
+--   WasDragged(box)                    in a click handler: whether this press was a drag
+--   IsDragging(box)                    whether it is being dragged
+--   InHand()                           whether anything is being dragged or resized
+--   Hand(who, on)                      reports a drag of something that isn't a piece, like a chat tab
+--   DRAG_START                         how far the mouse has to move for a drag, in pixels (UI.MOTION.pull)
+--   Regrab(box)                        has to be called if it repositions itself during a drag
+--   Guide(frame), Unguide()            snapping for a game window that an addon drags itself
+--   GridStep(v)                        rounds a distance to the grid, unless Shift is held
+--   HangFrom(box, to, point, x, y)     the frame to anchor to if `to` is a texture, and the offsets from it
+-- The lock
+--   SetLocked(on), Locked()            the screen lock: nothing can be moved or resized outside Edit Mode
+--   IsHeld(box)                        whether it can't be moved now because of the lock
+--   Holding()                          whether the lock is in effect: it is on and Edit Mode isn't open. Says nothing
+--                                      about combat
+-- Position
+--   SetHome(box, point, scale, size)   sets its home. point nil: back to its normal home
+--   HomeShift(box, game)               the distance from where it is to its home
+--   IsPlaced(box)                      whether the player has moved it
+--   IsChanged(box)                     whether the player has moved, sized, scaled or docked it
+--   Release(box)                       saves where it is now as the player's position
+--   Forget(box, size)                  deletes its saved position, and its size with `size`
+--   Spot(box), SetSpot(box, spot)      a copy of its saved position, and putting that back
+--   Places(), PutPlaces(kept)          the same for all pieces. PutPlace(box, saved) for one of them
+--   Entry(box, make)                   its table in ShyCoreDB.hud
+--   Inherit(id, from)                  moves the saved entry of an old id to a new one
+--   ResetAll()                         resets all pieces except windows
+--   LetStand(box)                      forgets where an adopted frame was, without moving it
+--   StandAs(box, other)                gives an adopted frame the place of another
+--   Seated(box)                        whether a Shy addon has given an adopted frame its home
+--   LinkTopLeft(flag, ids, heights)    makes windows share one position
+--   KeepOnScreen(frame, region)        only this region of an adopted frame has to stay on the screen. nil: all of it
+--   WhenPlaced(id, fn)                 calls fn(id) whenever this piece was placed, once nothing glides or is dragged.
+--                                      Only for Shy's boxes, which can be created later
+--   Attach(box, to, point, relativePoint, x, y)   anchors it to another box for now
+-- Docking
+--   Dock(box, side)                    docks a box to its host, or undocks it with false
+--   DockTo(box, host, side)            docks it to any host
+--   Docked(box)                        the side of its host it is on, or nil
+--   HostOf(box)                        its host, or nil
+--   DockedByHand(box)                  its host, if the player docked it there
+--   Refused(box, other)                why it can't dock to `other`, or nil
+--   Stuck(box)                         where on its host's side it is: host, side, level, offset
+--   StickAt(box, offset, level)        moves it along that side
+--   Against(box)                       which of its sides touches something
+--   Stacked(host, side)                the height of the `stack` pieces there. Pieces an addon places on that side have
+--                                      to start after it
+--   ScreenEdge(edge)                   the "top" or "foot" (bottom) of the screen as a host for `stack` pieces. All
+--                                      pieces at a home measured from that edge move to make room for its stack
+--   EdgeLaid(fn)                       fn(edge) tells how much of that room a layout has already left
+--   DockTall(box), DockWide(box)       the height or width it takes from its host now, or nil
+--   TallHost(box)                      the host it takes its height from, or nil
+--   DockRoom(box, tall, own, also)     how wide it can get next to its host
+--   Turning()                          whether the bars docked to the dragged piece are moving to its other side
+--   SetHousing(frame, region)          the panel drawn around an adopted frame. HousingOf(frame) returns it
+--   SetBlock(region, frames, title)    makes several frames in one panel dock as one. BlockOf(frame) returns it
+--   Turns(box, region, tall)           its body opens above its header if there is no room below. TurnedUp(box) says
+--                                      whether it does now, DragTurn(box) checks again during a drag
+-- Pieces that belong to others
+--   Lead(box, leader), Leader(box)     the box is part of another piece and moves with it
+--   SetCarried(box, on)                another piece moves it, but it keeps its size
+--   SetStill(box, on)                  it is built into another piece
+--   SetDocked(box, on, hold)           it is in the deck. During a resize, hold(box, dx, dy, done) gets how far the
+--                                      edge that should stay still has drifted, in UIParent units
+--   Fit(box, width, own)               gives it the width of its column
+--   GoesWith(box, other)               its home is next to `other` and follows it, so `other` can't dock or snap to it.
+--                                      nil or SetHome ends that
+--   Cover(box, frame)                  its mover covers another frame, like the deck's column
+--   SetOver(box, over)                 how high that column is above the box
+-- Finding pieces and room
+--   Find(id), Adopted(frame)           the box with that id, or of an adopted frame. nil if there is none
+--   Each(fn)                           calls fn(box) for every box
+--   TopOf(box)                         its `top` table
+--   Stands(box)                        which part of the screen it is in
+--   Room(except)                       the empty area in the middle of the screen
+--   Corner(window, w, h)               a free spot at the bottom right for a window
+--   Clear(l, b, r, t, except)          whether no piece is in that rect
+--   OverWindow()                       whether the mouse is over a window
+--   WindowOn(l, b, r, t)               whether a window is in that rect
+--   AnyWindow()                        whether one of Shy's windows is open
+--   Settled()                          has to be called after laying out the whole screen
+-- Edit Mode
+--   SetUnlocked(on), IsUnlocked()      opens or closes it
+--   Toggle()                           the same for its key binding (HUD.TOGGLE)
+--   OpenAt(box, words)                 opens it with a piece picked. OpenFor(addon, id) for a piece of an addon
+--   Light(box, words)                  lights up a piece
+--   Picked()                           the picked piece, and whether it can be changed
+--   WantPanel(on), PanelWanted()       opens or closes the panel of the picked piece. Always use this, so there is only
+--                                      one way in. PiecePanel.lua provides OnOpen(box) and OnShut()
+--   Tab()                              the name tab of the picked piece
+--   GripReach()                        how far the handles on the sides and in the corners reach, in screen pixels
+--   Extent(box)                        the region its outline goes around, and how far outside of it the line is
+--   Sample(box, fn)                    adds an example after Create. Sampling(box) says whether to show it, Samples()
+--                                      lists all pieces that have one
+--   Groups(), SetGroup(id, on)         which groups of pieces show
+--   Overlay(frame, opts)               the look of a mover, also used for the highlights of the game's Edit Mode
+--   Veil()                             how dark the world is now, nil if it isn't
+--   IsCovered()                        whether the world map is maximized, which hides all pieces
+--   LayoutButton(parent, width)        creates an "Edit Mode" button. EditModeKey(button) for an existing one
+--   Act                                more functions for the other HUD files
+-- Functions another HUD file can wrap. It has to call the one from before.
+--   KeyDown(key)                       true: it has handled this key
+--   OnPress(box)                       true: it has handled this left press on a mover
+--   OnLook(box)                        the look of a mover has changed
+--   Sifted(box)                        true: hide this mover, for the search by name
 --
--- For an addon that arranges the whole screen:
---   Shy.HUD.Each(fn)   Shy.HUD.Find(id)   Shy.HUD.IsPlaced(box)   Shy.HUD.IsChanged(box)   Shy.HUD.SetHome(box, point, scale)
---   Shy.HUD.InLayout(box, comes)        -- part of the layout, visible or not: what placement code asks
---   Shy.HUD.HomeShift(box, game)        -- dx, dy from where the box stands to its home, in UIParent units (0, 0 at home);
---                                       -- game: to the game's own anchors, whoever seated it (nil: can't be told)
---   Shy.HUD.SetHome(box, point, scale, { w, h })   -- an adopted game frame (HUD.Sized) at that size too, in its own
---                                       -- units, until the player sizes it: nil gives it back its own
---   Shy.HUD.Corner(window, w, h) -> l, b, r, t   -- a window's own spot at the bottom right, clear of every piece
---   Shy.HUD.Clear(l, b, r, t, except)            -- true if a rect overlaps no visible piece (ignoring `except`)
---   Shy.HUD.Forget(box)   Shy.HUD.Fit(box, width)   Shy.HUD.SetDocked(box, on)   Shy.HUD.SetStill(box, on)
---   Shy.HUD.ForgetSize(box)              -- a size you gave it let go of, its place kept; true when it had one
---   Shy.HUD.LinkTopLeft(flag, ids, heights)      -- conversational views that share one top-left slot, synced both ways
---   Shy.HUD.SetDocked(box, true, hold)   -- held in a deck that moves itself as one of its handles sizes it:
---                                       -- hold(box, dx, dy, done), the UIParent units the side the handle doesn't
---                                       -- move has drifted (the deck seats it by its foot); done once let go
---   Shy.HUD.SetScale(box, scale)   -- a window's own Scale setting: kept as its scale, and drawn so now
---   Shy.HUD.Attach(box, to, point, relativePoint, x, y)   Shy.HUD.IsDragging(box)
---   local to, x, y = Shy.HUD.HangFrom(box, to, relativePoint, x, y)   -- the frame to hang `box` from where `to` is a
---                                       -- texture, and how far off it: the game hangs no guarded frame from a texture
---
---   Shy.HUD.GridStep(v)          -- a distance rounded to the grid (unchanged with Shift held)
---   local x, y = Shy.HUD.Guide(frame)   -- a game window an addon drags itself: on every frame of the drag
---                                -- and as it is let go of, the guides show what it lines up with, and
---                                -- x, y put its BOTTOMLEFT on the screen's there (its own units), or nil
---   Shy.HUD.Unguide()            -- that drag is over: the guides go
---   Shy.HUD.ResetAll()
---   Shy.HUD.Toggle()             -- layout mode opened or closed, as its key does (HUD.TOGGLE: the binding)
---   Shy.HUD.Light(box, words)    -- a piece lit with a few words on it; nil: none
---   Shy.HUD.OpenAt(box, words)   -- layout mode opened on a piece (a box or its id): picked, and lit for a moment so
---                                -- the eye finds it. Returns whether the mode is open, and the piece picked
---   Shy.HUD.OpenFor(addon, id)   -- the same on an addon's piece ("ShyBuffs"): the one with that id, else its first
---                                -- on the screen; none: the mode alone. box.addon is whose file made the piece
---                                -- (`addon` in its definition says otherwise)
--- A tool of layout mode joins in by wrapping one of these (each calls the one before it):
---   Shy.HUD.KeyDown(key) -> true      the key is its own, while the movers are out
---   Shy.HUD.OnPress(box) -> true      a left press on a mover is its own (the piece to match)
---   Shy.HUD.OnLook(box)               a mover's look changed (the mouse came or went, it was picked)
---   Shy.HUD.Sifted(box) -> true       the box's mover is put away for now (a piece looked for by name)
---
--- Secure boxes: frames holding secure buttons can't be shown, hidden, moved or resized in combat. A
--- `secure` box hides in combat through a state driver, and changes requested in combat are applied
--- after it. Resize one only when not InCombatLockdown().
---
--- Bus: "SHY_HUD_LAYOUT" (on) as layout mode opens and closes, once everything is up or put away; "SHY_HUD_CLOSING"
--- as it starts to close, before anything is put away (IsUnlocked() is false already): what a piece keeps in its
--- box for the mode comes out here; "SHY_HUD_PICKED" (box, was) as the picked piece changes;
--- "SHY_HUD_MOVING" / "SHY_HUD_MOVED" (box)
--- as a drag or resize starts and ends (MOVED otherwise only once the box stands otherwise: Act.Moved); "SHY_HUD_PLACES" once every piece's place and size were put back (HUD.PutPlaces); "SHY_HUD_SIZING" (box) after each step of a handle's drag, once the box is
--- held where the step leaves it; "SHY_HUD_RESIZED" (box) from HUD.Resize, when the size changed;
--- "SHY_HUD_RESET" (box, what) after its place, size or both ("place", "size", nil) were reset from its panel or menu;
--- "SHY_HUD_DRAGGING" (box) each frame a box in hand has moved: what stands by it follows it as it goes;
--- "SHY_SETTLED" from HUD.Settled, once a whole screen was laid in one call: measure now, not next frame;
--- "SHY_HUD_CARRIED" (box, host) as a box docked to one in hand (or to what is) is seated again on the way, each frame
--- the host moves: what lays itself out by where it stands does it then, not only once the host is let go of;
--- "SHY_HUD_STILL" (box) when a box becomes still (built into another piece) or free again: what draws its place in
--- Edit Mode (ShySkin) shows or hides it.
--- "SHY_HUD_AGAINST" (box, side, level) as what a piece in hand would stand against changes (HUD.Against);
--- "SHY_HUD_PREVIEW" (box, host, was) as a piece in hand is tried in a seat on `host` (nil: in none now; was: the host it
--- was tried on before, or nil), and as it is taken up from a seat on `was`. Said inside a glide (HUD.Glide): whatever
--- is arranged round it then glides with it;
--- "SHY_HUD_SCALED" (box) whenever a box's scale is set (what is drawn in whole screen pixels fits again);
--- "SHY_HUD_COVERED" (on) as the world map takes the whole screen and gives it back (HUD.IsCovered()).
+-- Bus messages
+--   SHY_HUD_LAYOUT (on)                Edit Mode has opened or closed
+--   SHY_HUD_CLOSING                    it is about to close and nothing is hidden yet. IsUnlocked() is already false
+--   SHY_HUD_PICKED (box, was)          another piece was picked
+--   SHY_HUD_PANEL (on, box)            the panel of the picked piece should open or close
+--   SHY_HUD_SAMPLES (on)               examples were shown or hidden
+--   SHY_HUD_GROUPS                     a group was turned on or off
+--   SHY_HUD_BARE (on)                  Alt shows the screen without Edit Mode
+--   SHY_HUD_LOCK (on)                  the screen lock
+--   SHY_HUD_MOVING, SHY_HUD_MOVED (box)   a drag or resize starts and ends. MOVED also comes when a piece got another
+--                                      position in another way
+--   SHY_HUD_DRAGGING (box)             on each frame in which the dragged box has moved
+--   SHY_HUD_CARRIED (box, host)        the same for a box docked to the dragged one, directly or not
+--   SHY_HUD_AGAINST (box, side, level) what HUD.Against returns has changed during a drag
+--   SHY_HUD_PREVIEW (box, host, was)   the dragged piece is previewed on `host` (nil: on none). was: the host before.
+--                                      Fired inside of HUD.Glide, so what a listener moves glides too
+--   SHY_HUD_SIZING (box)               after each step of a resize with a handle
+--   SHY_HUD_RESIZED (box)              HUD.Resize has changed the size
+--   SHY_HUD_SCALED (box)               its scale was set. For art that is drawn in whole screen pixels
+--   SHY_HUD_TALL (box, height)         the player dragged the height while HUD.Tall was in effect
+--   SHY_HUD_RESET (box, what)          the player has reset its "place", its "size", or both (nil)
+--   SHY_HUD_STACK (host)               the stack on a host has changed
+--   SHY_HUD_TURNED (box, up)           its body has turned above or below its header during a drag
+--   SHY_HUD_FOLDED (box)               it was folded or opened
+--   SHY_HUD_STILL (box)                HUD.SetStill has changed
+--   SHY_HUD_PLACES                     HUD.PutPlaces has put back all pieces
+--   SHY_HUD_RELAID                     the game has laid out its frames again (HUD.Relaid)
+--   SHY_SETTLED                        the whole screen was laid out (HUD.Settled), so it can be measured now
+--   SHY_HUD_COVERED (on)               the world map was maximized or made small
 
 local Shy = Shy
 local B, UI, Theme = Shy.Brand, Shy.UI, Shy.Theme
@@ -395,55 +308,58 @@ local HUD = {}
 Shy.HUD = HUD
 
 local boxes = {}
--- The windows: ours, and the game's held by their corners (HUD.Window). seen: those on screen as last looked up,
--- at: when, stale: one came or went since, KEEP: seconds they are kept at most.
+-- The windows: Shy's, and the game windows with resize corners (HUD.Window). seen: those on screen at the last lookup,
+-- at: when that was, stale: one opened or closed since, KEEP: the most seconds a lookup is used.
 local windows = { seen = {}, at = 0, stale = true, KEEP = 0.5 }
-local owners = {}          -- Blizzard frame -> the box it was adopted as
-local unlocked = false
-local alongside = false    -- unlocked because Edit Mode is open
-local covered = false      -- the world map has the whole screen: no box shows (see Covered)
-local selected             -- the box arrow keys nudge
+local owners = {}          -- Blizzard frame -> its adopted box
+local unlocked = false     -- Edit Mode is open, ours or the game's
+local alongside = false    -- unlocked because the game's Edit Mode is open
+local covered = false      -- the world map is full screen, so no box shows (see Covered)
+local selected             -- the piece picked in Edit Mode. The arrow keys move it
 local waiting = {}         -- secure boxes with changes to apply after combat
-local Follow               -- places again what is docked to a box (Docking, below)
-local Rect                 -- a box's rectangle in UIParent units (Dragging with snapping, below)
-local Face                 -- the edges a box stands by on the screen (Dragging with snapping, below)
-local MoverShown           -- whether a box's mover shows (Boxes, below)
-local Look                 -- a mover's look, by what its box is doing (below)
-local dragging             -- the box in hand (Dragging with snapping, below)
-local keeps = false        -- the box in hand keeps to the mouse: it lines up only as it is let go (HUD.TakeUp); a
-                           -- function: it lines up while that says so
-local Show = {}            -- what Edit Mode brings up that play isn't drawing (Show, below)
-local Samples = { list = {}, by = {}, on = false, up = 0 }   -- the pieces' samples (Samples, below)
-local Measure = {}         -- the picked piece measured against the screen (Measuring, below)
+-- Set further down:
+local Follow               -- places everything docked to a box again
+local Rect                 -- a box's rectangle in UIParent units
+local Face                 -- the edges a box has on screen, which can differ from its frame's
+local MoverShown           -- whether a box's mover shows
+local Look                 -- updates a mover's look
+local dragging             -- the box being dragged
+local keeps = false        -- true: the dragged box follows the mouse and only snaps when dropped (HUD.TakeUp).
+                           -- A function: it snaps while that returns true
+local Show = {}            -- pieces Edit Mode shows that aren't visible in play
+local Samples = { list = {}, by = {}, on = false, up = 0 }   -- example content for pieces that are empty
+local Measure = {}         -- the picked piece's distances to the screen's edges
 local GRID = 16
--- How a carry feels: every number of it, in UIParent units (speeds in units a second).
---   snap        this near a line (the screen's, another piece's edge, the grid's), a dragged edge lands on it
---   seam        the gap two pieces keep: a dragged box snaps this far off another's side
---   seat        a box let go of this near its home goes home
---   rejoin      a piece this near a seat docks there: any seat, its made one too, from either end of the pair
---   stay        the line or seat a piece stands on now is this much nearer than it measures: no flicker between two
---   push        a piece pushed past where its skirt lands lands itself at least this far on (Hand.Need)
---   keep        this much of a piece carried off the screen with Shift stays on it, to take it by again
--- The reach grows with the hand's speed: a quick or long move is caught from far, a slow fine one only a unit or two
--- off. slow, fast: the speeds at the two ends; snapSlow and rejoinSlow the reach at the slow end (snap and rejoin at
--- the fast one). smooth: the newest sample's share of the speed, each step. hold: a seat a piece stands in keeps it
--- this far at least, however slow the hand (the detent: felt, never fighting a clear pull).
--- Rails: a piece on a seat or a line, moved mostly along one axis (rail times as far along as across), keeps the
--- other; it breaks away once the hand goes breakSlow across (breakFast at speed).
---   border      a strong line reaches this share of a seat's reach: a twin's (Hand.Like), or a border a sized edge meets
---   twinPull    a twin's line counts as this much of its distance against a seat's other places
--- A window brought beside another docks by a fixed zone, not by the hand's speed (Snap):
---   windowIn    this near the side (past the seam) it takes the seat, where the hand has it along the side
---   windowOut   in the seat, it is kept till pulled this far off (and STAY): more to leave than to take
---   align       along the side, within this of the host's near edge, middle or far edge it is made level with it
---   near        a near twin: the smaller is at least this share of the larger, both ways (your frame and your target's)
+-- How dragging feels. Distances are UIParent units, speeds units per second. A "seat" is a spot to dock at.
+--   snap        a dragged edge this close to a line (the screen's, the grid's, another piece's edge) snaps to it
+--   seam        the gap between two pieces
+--   seat        a box dropped this close to its home goes home
+--   rejoin      a piece this close to a seat docks there
+--   stay        the current line or seat counts as this much closer, so the piece doesn't flicker between two
+--   push        a piece pushed past the spot where its skirt lands moves on by at least this much (Hand.Need)
+--   keep        this much of a piece dragged off the screen with Shift stays visible, so you can grab it again
+-- The reach grows with the drag's speed. slow and fast are the speeds at the two ends. At slow, snapSlow and rejoinSlow
+-- replace snap and rejoin.
+--   smooth      the share of the newest sample in the measured speed
+--   hold        the least distance needed to pull a piece out of its seat, however slow the drag
+-- Rails: a piece on a seat or line that moves mostly along it stays on it.
+--   rail        "mostly along": this many times as far along as across
+--   breakSlow, breakFast   how far across the mouse must go to leave the rail, at the slow and the fast speed
+--   border      strong lines (a twin's, see Hand.Like, or a border that a resized edge meets) reach this share of a
+--               seat's reach
+--   twinPull    a twin's distance is multiplied by this when compared with a seat's other places
+-- A window next to another docks within a fixed distance, whatever the speed (Snap):
+--   windowIn    it docks within this distance of the side, after the seam
+--   windowOut   it undocks this far away (plus stay). Larger than windowIn, so it doesn't flicker
+--   align       within this of the host's near edge, middle or far edge it lines up with it
+--   near        two pieces are near twins if the smaller is at least this share of the larger in both directions
 local FEEL = { snap = 5, seam = 4, seat = 12, rejoin = 36, stay = 2, push = 8, keep = 16,
 	slow = 90, fast = 900, smooth = 0.4, snapSlow = 1, rejoinSlow = 6, hold = 12, windowIn = 12, windowOut = 16, align = 10,
 	rail = 2.5, breakSlow = 6, breakFast = 22, border = 0.6, twinPull = 0.5, near = 0.75 }
 HUD.FEEL = FEEL
 local SNAP = FEEL.snap
 local SEAM = FEEL.seam
-HUD.SEAM = SEAM            -- (every piece of ours keeps it from its neighbour)
+HUD.SEAM = SEAM
 -- The seam in UIParent units, rounded to whole screen pixels.
 function HUD.Seam()
 	local per = Shy.Per(UIParent)
@@ -460,14 +376,14 @@ local function Saved(box)
 	return core.db.hud[box.id]
 end
 
--- The piece a box is part of (HUD.Lead), else the box itself: what a press on it drags.
+-- The piece a box is part of (HUD.Lead), or the box itself. Dragging the box drags this.
 local function Lead(box)
 	local n = 0
 	while box.leader and n < 8 do box, n = box.leader, n + 1 end
 	return box
 end
 
--- Drops a box's entry once nothing in it differs from where and how the box starts.
+-- Drops a box's saved entry when nothing in it differs from the defaults.
 local function Tidy(box)
 	local saved = Saved(box)
 	if not saved or saved.x or saved.w or saved.dock ~= nil or saved.dockTo or saved.along or saved.order or saved.chrome then return end
@@ -481,9 +397,9 @@ local function Keep(box)
 	return saved
 end
 
--- Off its host, to stand by itself: a piece made to dock keeps that it stands free (`dock = false`); one you stuck
--- to another forgets it. Either way the one it stood beside is forgotten: kept, it would count as hanging from that
--- one still, and that one could never dock to it (the bags pulled off the loot record).
+-- Undocks a box in its saved entry. A piece made to dock saves `dock = false`, since nil would mean its default side.
+-- The host is always cleared: with dockTo kept, the box would still count as docked and its old host could never dock
+-- to it.
 local function Loosen(box)
 	local saved = Keep(box)
 	saved.snug = nil
@@ -494,23 +410,22 @@ local function Loosen(box)
 	end
 end
 
--- Something of a piece's changed that you can take back (Undo.lua): what, in a word, and whether it carries on from
--- the last (a key held down). box nil: any piece may have.
+-- Adds an undo step (Undo.lua). box: nil when any piece may have changed. what: a word for the step. run: true to
+-- continue the last step (a key held down).
 local function Changed(box, what, run)
 	if HUD.Undo then HUD.Undo.Note(box, what, run) end
 end
 
--- Box units per UIParent unit. An adopted frame can have a scaled parent (the objective tracker),
--- and anchor offsets are in its effective scale.
--- (carry.ui: the screen's scale while a piece is in hand, read once a carry: Hand.Scale.)
+-- The box's scale relative to UIParent. Divide UIParent units by it to get the box's units, which anchor offsets use.
+-- An adopted frame can have a scaled parent (the objective tracker).
+-- carry.ui: UIParent's scale, read once per drag (Hand.Scale).
 local carry = {}
 local function Scaled(box)
 	return box:GetEffectiveScale() / (carry.ui or UIParent:GetEffectiveScale())
 end
 
--- What the game guards can't be moved, shown or hidden in a fight: a secure piece of ours, a game frame that is
--- protected, and one of ours the game guards for what it holds (a window with a secure ×, the shops' and the flight
--- master's: a frame with a protected frame in it, or one a protected frame is anchored to, is protected too).
+-- True if the box can't be moved, shown or hidden right now, because it's protected and you're in combat. A frame also
+-- becomes protected by holding a protected frame, or by having one anchored to it (a window with a secure × button).
 local function Busy(box)
 	if box.secure or (box.foreign ~= nil and box.foreign:IsProtected()) then return InCombatLockdown() end
 	return InCombatLockdown() and box:IsProtected()
@@ -524,29 +439,28 @@ local function Scalable(box)
 	return not box.foreign or box.scalable == true
 end
 
--- On screen, as far as can be told: an adopted frame's visibility can be secret.
+-- False when it can't be told: an adopted frame's visibility can be secret.
 local function Visible(frame)
 	local shown = frame:IsVisible()
 	return not issecretvalue(shown) and shown == true
 end
 
--- An Edit Mode frame's SetPoint is EditModeSystemMixin:SetPointOverride, which also notifies Edit
--- Mode's manager; the engine's own is kept as SetPointBase (SetScaleBase for SetScale). A `plain` box
--- uses the Base ones so no Edit Mode code runs tainted: required for protected frames (action bars).
+-- On an Edit Mode frame, SetPoint is EditModeSystemMixin:SetPointOverride, which also calls Edit Mode's manager. The
+-- original is SetPointBase (SetScaleBase for SetScale). A `plain` box uses those, so that no Edit Mode code runs
+-- tainted. Protected frames (action bars) need this.
 local function Clear(box)
 	if box.plain and box.ClearAllPointsBase then box:ClearAllPointsBase() else box:ClearAllPoints() end
 end
--- The game hangs no frame it guards from a region that is no frame (a texture: a housing's outline), nor from a frame
--- that hangs from one. So a piece hangs from frames alone. What to hang `box` from in place of `to`, and how far off
--- its `rel` point, the box's units: `to`, x and y themselves where it is a frame.
---   an outline hung by its two corners from one frame: that frame, by as far as the outline is set in from it. The
---   game then moves the box as the frame moves or is sized, as it would by the outline
---   any other region: the frame it is drawn on, by how far apart the two stand now
+-- The game refuses to anchor a protected frame to a texture, or to a frame that is itself anchored to one. This finds
+-- a frame to use instead of `to`. Returns frame, x, y: the offset from that frame's `rel` point, in the box's units.
+-- Returns to, x, y unchanged if `to` is a frame.
+--   A texture anchored to one frame by its two corners: that frame, so the box still follows when it moves or resizes.
+--   Any other texture: its parent, with the distance between the two as it is now.
 function HUD.HangFrom(box, to, rel, x, y)
 	x, y = x or 0, y or 0
 	if to == UIParent or type(to) ~= "table" or not to.IsObjectType or to:IsObjectType("Frame") then return to, x, y end
 	rel = rel or "CENTER"
-	-- (Where `rel` is along a side: 0 its left or foot, 1 its right or top.)
+	-- `rel` as fractions of the size: 0 is left or bottom, 1 is right or top.
 	local ax = rel:find("LEFT", 1, true) and 0 or rel:find("RIGHT", 1, true) and 1 or 0.5
 	local ay = rel:find("BOTTOM", 1, true) and 0 or rel:find("TOP", 1, true) and 1 or 0.5
 	local own = box:GetEffectiveScale()
@@ -587,12 +501,11 @@ local function ScaleTo(box, scale)
 	Shy:Fire("SHY_HUD_SCALED", box)
 end
 
--- Blizzard frames that keep a width and height of the player's (HUD.Sized) -> the size Blizzard last
--- gave them.
+-- Blizzard frames the player can resize (HUD.Sized) -> the size Blizzard last gave them.
 local sized = setmetatable({}, { __mode = "k" })
 
--- A saved width and height (the box's entry, as w and h), else Blizzard's own again; less a lift
--- (HUD.Lift), else as it was before the lift.
+-- Sets an adopted frame's size: the saved one, else the one its home gives it, else Blizzard's. A lift (HUD.Lift) is
+-- subtracted from the height.
 local function ApplySize(box, saved, active)
 	local own = sized[box.foreign]
 	local lift = box.lift or 0
@@ -602,7 +515,6 @@ local function ApplySize(box, saved, active)
 		w, h = saved.w, saved.h
 		box.resized = true
 	elseif own and active and box.givenSize then
-		-- (The size its home gives it, while you haven't sized it yourself.)
 		w, h = box.givenSize[1], box.givenSize[2]
 		box.resized = true
 	elseif box.resized or lift > 0 or box.lifted then
@@ -610,7 +522,7 @@ local function ApplySize(box, saved, active)
 		local base = own or box.unlifted
 		if base then w, h = base.w, base.h end
 	end
-	-- (A height its owner gives it, HUD.Tall: over the one it keeps, whichever that is. Taken away, that one is back.)
+	-- A height set by HUD.Tall wins over all of those.
 	if own and active and box.tallAs then
 		w, h = w or own.w, box.tallAs
 		box.resized = true
@@ -621,16 +533,16 @@ local function ApplySize(box, saved, active)
 	box.applying = false
 end
 
--- How much of a lift an anchor at `point` rises by: all of it at the foot, half at the middle, none at
--- the top, so the top stays where it was.
+-- The share of a lift to add to an anchor's y so that the frame's top stays in place: 1 for a bottom point, 0.5 for a
+-- middle one, 0 for a top one.
 local function Rise(point)
 	if type(point) ~= "string" or point:find("TOP") then return 0 end
 	return point:find("BOTTOM") and 1 or 0.5
 end
 
--- Whether a box already hangs by that one point of UIParent: it is applied again and again (Blizzard's
--- layout passes set an adopted frame's scale and points over and over, and each comes back here), and
--- moving it to where it is would run every hook on its SetPoint for nothing.
+-- Whether a box already has exactly this one anchor to UIParent. Blizzard's layout passes set an adopted frame's scale
+-- and points over and over, and each call leads back here. Setting the same point again would run every SetPoint hook
+-- for nothing.
 local function Stands(box, point, relativePoint, x, y)
 	if box:GetNumPoints() ~= 1 then return false end
 	local p, to, rp, px, py = box:GetPoint(1)
@@ -639,15 +551,17 @@ local function Stands(box, point, relativePoint, x, y)
 		and math.abs(px - x) < 0.01 and math.abs(py - y) < 0.01
 end
 
--- A placed piece holds the edge of the screen it stands nearest: a side, a corner or the middle. Its entry says which
--- (ax across and ay up: 0, 0.5 or 1) and how far its own corner stands from it (dx, dy, in its own units). So it
--- keeps its distance at any resolution and UI scale. By the right edge it holds by its right side and by the top by
--- its top, so it grows away from them; anywhere else by its left and its foot, as it always grew. x, y and top stay
--- beside them: its left, foot and top as it was kept. An entry without ax is from before: it is read by x and y,
--- and given its edge where it stands, once its piece is on screen (Edge.Sweep).
--- (A window holds by its left and its foot wherever it stands: its left edge stays as it changes width, and Across
--- keeps it on the screen. A piece that hangs holds by its top or its foot, whichever edge is near.)
--- (FAR: no typed offset puts a piece further than this from where it hangs.)
+-- A placed piece is anchored to the nearest screen edge, corner or the middle, so it keeps its distance at any
+-- resolution and UI scale. Its saved entry has:
+--   ax, ay    which screen point: 0, 0.5 or 1 across and up
+--   dx, dy    how far the piece's corner is from it, in the piece's units
+--   over      the height of the column over it when it was placed (Edge.Grown)
+--   x, y, top its left, bottom and top. Older entries have only these. They get the rest when their piece is next on
+--             screen (Edge.Sweep)
+-- Near the right edge the piece is anchored by its right side and near the top by its top, so it grows away from them.
+-- Anywhere else it's by its left and bottom. A window always is, so its left edge stays when its width changes (Across
+-- keeps it on the screen). A `hang` piece is anchored by its top or its bottom, whichever screen edge is nearer.
+-- FAR: the largest offset you can type, UIParent units.
 local Edge = { ACROSS = { [0] = "LEFT", [0.5] = "", [1] = "RIGHT" }, UP = { [0] = "BOTTOM", [0.5] = "", [1] = "TOP" }, WAIT = 0.5, FAR = 4000 }
 
 function Edge.Third(middle, whole)
@@ -659,7 +573,7 @@ function Edge.Point(ax, ay)
 	return point == "" and "CENTER" or point
 end
 
--- The corner of its own a piece holds by: 0 or 1 across, and up.
+-- The piece's corner to anchor: 0 or 1 across, 0 or 1 up.
 function Edge.Own(box, saved)
 	local across = saved.ax == 1 and not box.window and 1 or 0
 	if box.hang then return across, saved.top and 1 or 0 end
@@ -671,44 +585,53 @@ function Edge.Drop(saved)
 	saved.ax, saved.ay, saved.dx, saved.dy, saved.over = nil, nil, nil, nil, nil
 end
 
--- A piece that is the foot of a taller column (HUD.SetOver: box.over, how far the column stands over it). Its entry
--- keeps how tall the column was as it was placed (saved.over): grown since, the foot stands that much lower, so the
--- column's top stays where you put it.
-function Edge.Grown(box, saved)
-	return box.over and saved.over and box.over - saved.over or 0
+-- The height of the column above a piece that is at the bottom of one (HUD.SetOver), or nil. For a piece created with
+-- `over`, box.over is true instead of a height.
+function Edge.Column(box)
+	local over = box.over
+	return type(over) == "number" and over or nil
 end
 
--- `y` kept so that the column is on the screen: its foot first, then its top, which always wins.
+-- How much that column has grown since the piece was placed. The piece moves down by that much, so the column's top
+-- stays where you put it.
+function Edge.Grown(box, saved)
+	local over = Edge.Column(box)
+	return over and saved.over and over - saved.over or 0
+end
+
+-- Limits `y` so the whole column stays on the screen. If it's too tall, its top wins.
 function Edge.Under(box, saved, point, relativePoint, y)
-	if not box.over or saved.off then return y end
+	local over = Edge.Column(box)
+	if not over or saved.off then return y end
 	local s, tall, height = Scaled(box), UIParent:GetHeight(), box:GetHeight()
 	local level = relativePoint:sub(1, 3) == "TOP" and tall or relativePoint:sub(1, 6) == "BOTTOM" and 0 or tall / 2
 	local foot = level / s + y - (point:sub(1, 3) == "TOP" and height or 0)
-	local kept = math.min(math.max(foot, 0), tall / s - height - box.over)
+	local kept = math.min(math.max(foot, 0), tall / s - height - over)
 	return y + kept - foot
 end
 
--- The edge an entry's x, y and top stand nearest, for the size its piece has now.
+-- Works out ax, ay, dx and dy from an entry's x, y and top, for the piece's current size.
 function Edge.Keep(box, saved)
 	local s = Scaled(box)
 	local w, h = box:GetWidth(), box:GetHeight()
 	if not (saved.x and saved.y) or issecretvalue(w) or issecretvalue(h) or issecretvalue(s) or s <= 0 then return Edge.Drop(saved) end
 	local wide, tall = UIParent:GetWidth() / s, UIParent:GetHeight() / s
 	local bottom = saved.top and box.hang and saved.top - h or saved.y
-	saved.over = saved.over or box.over
+	-- An older version could save `true` here.
+	if type(saved.over) ~= "number" then saved.over = Edge.Column(box) end
 	saved.ax, saved.ay = Edge.Third(saved.x + w / 2, wide), Edge.Third(bottom + (h + (saved.over or 0)) / 2, tall)
 	local across, up = Edge.Own(box, saved)
 	saved.dx = saved.x + across * w - saved.ax * wide
 	saved.dy = bottom + up * h - saved.ay * tall
 end
 
--- The anchor an entry asks for: its own point, the screen's, and the offsets.
+-- The anchor for an entry: the piece's point, the screen's point, x, y.
 function Edge.Held(box, saved)
 	local point, to = Edge.Point(Edge.Own(box, saved)), Edge.Point(saved.ax, saved.ay)
 	return point, to, saved.dx, Edge.Under(box, saved, point, to, saved.dy - Edge.Grown(box, saved))
 end
 
--- Onto its edge where it stands, and nothing else: no size, scale or dock is looked at (HUD.Apply does those).
+-- Sets only the anchor. HUD.Apply also does size, scale and docking.
 function Edge.Seat(box, saved)
 	if not saved.ax or Busy(box) then return end
 	local point, to, x, y = Edge.Held(box, saved)
@@ -724,15 +647,15 @@ function Edge.Seat(box, saved)
 	box.applying = false
 end
 
--- As a layout goes on, the game measures its own pieces: its side bars get the room between the minimap and the menu.
--- A map we hold low leaves them none, and they are never placed. So while the game lays them, its pieces stay where it
--- puts them. They go to their places with us once it is done.
-Edge.late = {}   -- the pieces that wait, in order, and each as a key
+-- While the game applies a layout it measures its frames: the side bars get the room between the minimap and the menu.
+-- If we move the minimap low during that, there's no room and the bars are never placed. So game frames stay where the
+-- game puts them until it's done, and then go to our positions.
+Edge.late = {}   -- the boxes that wait, in order, and each as a key
 function Edge.Aside(box)
 	if EditModeManagerFrame.layoutApplyInProgress ~= true or Edge.late[box] then return end
 	Edge.late[box] = true
 	Edge.late[#Edge.late + 1] = box
-	-- (The game's code failed on the way: a frame on, they go anyway.)
+	-- In case the game's code errors and UpdateLayoutInfo never finishes.
 	if #Edge.late == 1 then C_Timer.After(0, Edge.Rejoin) end
 end
 function Edge.Rejoin()
@@ -745,7 +668,7 @@ function Edge.Rejoin()
 end
 hooksecurefunc(EditModeManagerFrame, "UpdateLayoutInfo", function() Edge.Rejoin() end)
 
--- x, y and top as the piece stands now: what reads them reads the truth after the screen changed.
+-- Updates an entry's x, y and top to where the piece is now.
 function Edge.Mirror(box, saved)
 	local left, bottom = box:GetLeft(), box:GetBottom()
 	if not left or issecretvalue(left) or issecretvalue(bottom) then return end
@@ -753,14 +676,13 @@ function Edge.Mirror(box, saved)
 	if saved.top then saved.top = box:GetTop() end
 end
 
--- Entries from before get their edge: each piece on screen with a size of its own, where it stands. Never while you
--- arrange (what you did not touch is not a change), and never in a fight for what a fight guards.
--- (After the screen changed size, each piece is placed again for the room it has now, and x, y and top read true.)
+-- Adds ax, ay, dx and dy to older entries, for pieces that are on screen. After the screen changed size (Edge.stale) it
+-- also places the others again and updates their x, y and top. Skipped in Edit Mode, where it would count as a change
+-- you made.
 function Edge.Sweep()
 	Edge.armed = nil
 	if unlocked then return end
-	-- (Never while something is in your hand: what you carry keeps to the mouse. Looked at again a moment later,
-	-- and as a piece is let go.)
+	-- Placing a piece during a drag would pull it from the mouse. Edge.due runs this again after the drop.
 	if HUD.InHand() then
 		Edge.due = true
 		return Edge.Later()
@@ -793,10 +715,10 @@ function Edge.Later()
 	C_Timer.After(Edge.WAIT, Edge.Swept)
 end
 
--- The screen's top and bottom as hosts. Each is a frame one unit tall just off the screen, a seam in from the left
--- and the right. A `stack` piece docks to one like to any host: only on the side that faces the screen (host.edge),
--- a seam in from the edge, as wide as the host. They are no pieces: no list holds them and Edit Mode never shows them.
--- HUD.Find gives them by id, HUD.ScreenEdge by name.
+-- The screen's top and bottom as hosts that `stack` pieces can dock to. Each is a frame one unit tall just off the
+-- screen, a seam narrower on the left and right. Pieces dock on the side facing the screen (host.edge) and are as wide
+-- as the host. They aren't in `boxes` and Edit Mode never shows them. Get one by id with HUD.Find, by name with
+-- HUD.ScreenEdge.
 Edge.hosts, Edge.NAMES = {}, { "top", "foot" }
 function Edge.Host(name, id, edge, title, words)
 	local host = CreateFrame("Frame", nil, UIParent)
@@ -807,7 +729,7 @@ function Edge.Host(name, id, edge, title, words)
 end
 Edge.Host("top", "screen.top", "BOTTOM", "Top of the screen", "top of the screen")
 Edge.Host("foot", "screen.foot", "TOP", "Bottom of the screen", "bottom of the screen")
--- Sizes both hosts to the screen. What is docked to one is placed again when its width changed.
+-- Sizes both hosts to the screen.
 function Edge.Fit()
 	local wide = math.max(1, UIParent:GetWidth() - 2 * SEAM)
 	for _, name in ipairs(Edge.NAMES) do
@@ -823,26 +745,22 @@ function HUD.ScreenEdge(name)
 	return Edge.hosts[name]
 end
 
--- Saved position first, then a given home, else Blizzard's own anchors; and a saved scale, else the
--- home's scale (SetHome's `scale`, on Blizzard's), else Blizzard's.
--- The scale a game anchor was set at. The game divides its offsets by the frame's scale as it stands, ours too
--- (a row shrunk in its drawer), so each anchor keeps the scale it came with.
+-- The frame scale one of the game's anchors was set at. The game divides its offsets by the frame's current scale, which
+-- can be Shy's, so each anchor remembers it.
 local function SetAt(box, point)
 	return point.scale or box.homeScale or 1
 end
 
--- The room an edge's stack takes, less what a layout already wrote into the game's own places for it
--- (HUD.EdgeLaid). UIParent units, never below 0.
+-- The room an edge's stack takes, minus what a layout already left for it in the game frames' positions (HUD.EdgeLaid).
+-- UIParent units, never below 0.
 function Edge.Room(name)
 	local done = Edge.laid and Edge.laid(name) or 0
 	return math.max(0, HUD.Stacked(Edge.hosts[name], name == "top" and "BOTTOM" or "TOP") - done)
 end
 
--- A game frame at its home on the screen's top or bottom (the map, the buffs and the objectives hung from the top;
--- the action bars, your frames and chat stood on the foot) stands clear of the bars stacked on that edge, as our
--- pieces do. Everything the game placed from that edge moves by the whole stack together, as a console of ours
--- stands higher on the foot's: what hangs under the map stays under it, the bars stay on each other. One placed
--- from the screen's middle stays. How far down, UIParent units: negative is up (the foot's stack), 0 for none.
+-- How far down a game frame at its home moves to clear the bars docked to a screen edge, in UIParent units. Negative is
+-- up, for the bottom edge. Every frame the game anchored to that edge moves by the same amount, so they keep their
+-- places relative to each other. 0 for a frame anchored to the screen's middle.
 function Edge.Sink(box)
 	local home = box.home
 	if #home ~= 1 then return 0 end
@@ -854,10 +772,8 @@ function Edge.Sink(box)
 	return 0
 end
 
--- The game frames at home by the screen's edges placed again: a stack there changed, or what a layout laid for it.
--- One of our pieces at the home its own addon made it with (no layout gave it another, it follows nothing) on the
--- screen's top or foot stands clear of that edge's stack, as the game's frames do (Edge.Sink). It moves by the whole
--- stack: no layout wrote it round the bars. How far down, UIParent units: negative is up, 0 for none. Windows stay.
+-- The same as Edge.Sink for one of our pieces, but only while it's at the home its addon created it with. If a layout
+-- gave it another one, that already leaves room for the bars. 0 for windows and for boxes with `follow`.
 function Edge.Made(box)
 	local p, made = box.defaultPoint, box.madePoint
 	if box.window or box.followFn or type(p) ~= "table" or type(made) ~= "table" then return 0 end
@@ -869,6 +785,7 @@ function Edge.Made(box)
 	return 0
 end
 
+-- Places everything again that moves with an edge's stack. Call it when a stack or HUD.EdgeLaid's result changed.
 function Edge.Resink()
 	for _, box in ipairs(boxes) do
 		if box.foreign then
@@ -879,11 +796,12 @@ function Edge.Resink()
 	end
 end
 
--- The game's two stacks: the one over its bottom bars (the cast bar, the extra ability) and the one beside its side
--- bars (the objectives). The game measures only bars that are visible. A bar of ours standing in for a game bar it put
--- away (in a hidden frame) isn't measured, so the stack drops onto ours. A frame hung in a stack moves by what the game
--- would have left for its bar: up, or left. Only a bar of ours over the game bar of its number counts.
--- gap: the right stack's gap to the side bars, as the game leaves it (EditModeUtil:GetRightContainerAnchor).
+-- The game's two managed containers: the bottom one over its action bars (the cast bar, the extra ability) and the right
+-- one next to its side bars (the objectives). The game places them clear of its visible bars only. When a ShyBars bar
+-- replaces a game bar, the game's is hidden, so the container would overlap Shy's. Frames in it then move up or left by
+-- the room the game would have left. Only counts for a bar that overlaps the game bar it replaces.
+-- gap: the game's distance between the right container and the side bars (EditModeUtil:GetRightContainerAnchor).
+-- rise, aside: how far the bottom one moves up and the right one left, UIParent units (Stacks.Measure).
 local Stacks = { BARS = { bar1 = "bottom", bar2 = "bottom", bar3 = "bottom", bar4 = "right", bar5 = "right" },
 	FRAMES = { bottom = "BottomManagedFrameContainer", right = "RightManagedFrameContainer" }, gap = 5, rise = 0, aside = 0 }
 
@@ -895,8 +813,8 @@ function Stacks.Rect(frame)
 	return { l * k, b * k, r * k, t * k }
 end
 
--- An anchor of a game frame in full: point, frame, its point, x, y. SetPoint may leave out the frame (then it is the
--- parent) and its point (then it is the same point). The stacks lay their frames out the short way: point, x, y.
+-- Fills in the SetPoint arguments the game left out: point, frame, relativePoint, x, y. No frame means the parent, no
+-- relativePoint means the same point. The containers anchor their frames with just point, x, y.
 function Stacks.Full(box, at)
 	local point, to, rel, x, y = at[1], at[2], at[3], at[4], at[5]
 	local parent = box.foreign and box.foreign:GetParent()
@@ -907,7 +825,7 @@ function Stacks.Full(box, at)
 	return point, to, rel or point, x or 0, y or 0
 end
 
--- Which stack an anchor's frame is: "bottom", "right", or nil.
+-- Which container a frame is: "bottom", "right", or nil.
 function Stacks.Of(to)
 	if type(to) ~= "table" then return nil end
 	for side, name in pairs(Stacks.FRAMES) do
@@ -917,7 +835,7 @@ function Stacks.Of(to)
 	return nil
 end
 
--- How far each stack moves: the bottom one up, the right one left (UIParent units). Measured once a frame.
+-- Returns rise, aside. Measured once per frame.
 function Stacks.Measure()
 	local now = GetTime()
 	if Stacks.at == now then return Stacks.rise, Stacks.aside end
@@ -949,7 +867,7 @@ function Stacks.Measure()
 	return Stacks.rise, Stacks.aside
 end
 
--- How far a game frame hung in a stack moves: across (negative is left) and up, UIParent units. 0, 0 for any other.
+-- How far a game frame moves for its container: x (negative is left) and y, UIParent units. 0, 0 if it isn't in one.
 function Edge.Stack(box)
 	local which
 	for _, at in ipairs(box.home) do
@@ -964,7 +882,7 @@ function Edge.Stack(box)
 	return -aside, 0
 end
 
--- The frames hung in a stack placed again: our bars or the game's came or went, or the game moved a stack.
+-- Places the containers' frames again, after an action bar changed or the game moved a container.
 function Edge.Restack()
 	Stacks.soon = nil
 	Stacks.at = nil
@@ -986,15 +904,17 @@ for _, name in pairs(Stacks.FRAMES) do
 	if stack then hooksecurefunc(stack, "SetPoint", Stacks.Soon) end
 end
 
--- fn(edge) is how far the game's own places already stand off the bars on that edge ("top" or "foot": a layout
--- written round them), UIParent units. Game frames at home there move by only the rest (Edge.Sink). Told again when
--- that changes.
+-- fn(edge) returns the room a layout already left for the bars docked to that edge ("top" or "foot") when it placed the
+-- game's frames, in UIParent units. Those frames then move only by the rest (Edge.Sink). Call it again when the result
+-- changes.
 function HUD.EdgeLaid(fn)
 	Edge.laid = fn
 	Edge.Resink()
 end
 
--- (docked: its size and scale alone; HUD.Apply hangs it from its host.)
+-- Places an adopted frame. Position: the saved one, else its home (SetHome), else Blizzard's anchors. Scale: the same
+-- order, and a home's scale is relative to Blizzard's.
+-- docked: sets only size and scale. HUD.Apply anchors it to its host.
 local function ApplyForeign(box, docked)
 	if box.handSized then return end
 	local saved = Saved(box)
@@ -1004,9 +924,7 @@ local function ApplyForeign(box, docked)
 	local given = not docked and not ours and box.given ~= nil and active
 	local scale = box.scalable and active and saved and saved.scale or nil
 	local lift = box.lift or 0
-	-- (At its home by the screen's top or bottom edge: clear of the bars stacked there, Edge.Sink.)
 	local sink = not docked and not ours and not given and Edge.Sink(box) or 0
-	-- (Hung in one of the game's stacks: clear of our bars standing in for the game's, Edge.Stack.)
 	local across, rise = 0, 0
 	if not docked and not ours and not given then across, rise = Edge.Stack(box) end
 	local stacked = across ~= 0 or rise ~= 0
@@ -1031,7 +949,7 @@ local function ApplyForeign(box, docked)
 			Anchor(box, point, UIParent, to, x, y + lift)
 		end
 	elseif given then
-		-- A home is in UIParent units; anchor offsets are in the frame's own.
+		-- A home is in UIParent units, anchor offsets are in the frame's.
 		local p, s = box.given, Scaled(box)
 		local y = p[4] / s + Rise(p[1]) * lift
 		if not Stands(box, p[1], p[2], p[3] / s, y) then
@@ -1039,7 +957,7 @@ local function ApplyForeign(box, docked)
 			Anchor(box, p[1], UIParent, p[2], p[3] / s, y)
 		end
 	elseif #box.home > 0 then
-		-- Each anchor where the game put it on the screen, at the scale the frame has now.
+		-- The game's offsets, converted from the scale they were set at to the frame's scale now.
 		local now, s = box:GetScale(), Scaled(box)
 		local down, dx, dy = sink / s, across / s, rise / s
 		Clear(box)
@@ -1061,10 +979,9 @@ local function ApplyForeign(box, docked)
 	box.stacked = stacked or nil
 end
 
--- A `hang` box stands by its top and grows down while the screen has room under it; where it hasn't (a piece
--- opened near the screen's foot), it grows up instead, standing on the foot, its top as high as it must be. One
--- standing by its foot (let go of low) is the mirror: it grows up, and stands from the screen's top where the room
--- runs out. One taller than the screen keeps its edge. y in the box's own units, as SetPoint takes it.
+-- Turns a `hang` box's anchor around when it doesn't fit. Anchored by its top it grows down. If that goes off the screen
+-- it's put on the screen's bottom and grows up instead. The same the other way around for one anchored by its bottom. A
+-- box taller than the screen keeps its anchor. y is in the box's units.
 local function Room(box, point, relativePoint, y)
 	if not box.hang or box.docked or box.carried then return point, relativePoint, y end
 	local up = point:sub(1, 6) == "BOTTOM"
@@ -1075,16 +992,15 @@ local function Room(box, point, relativePoint, y)
 	if height >= tall then return point, relativePoint, y end
 	if up and level + y * s + height <= tall then return point, relativePoint, y end
 	if not up and level + y * s - height >= 0 then return point, relativePoint, y end
-	-- The same side across, by the other edge: "TOPLEFT" stands as "BOTTOMLEFT", "BOTTOM" as "TOP".
+	-- Swaps TOP and BOTTOM and keeps LEFT or RIGHT: "TOPLEFT" becomes "BOTTOMLEFT".
 	local across = relativePoint:gsub("^TOP", ""):gsub("^BOTTOM", "")
 	if across == "CENTER" then across = "" end
 	if up then return "TOP" .. point:sub(7), "TOP" .. across, 0 end
 	return "BOTTOM" .. point:sub(4), "BOTTOM" .. across, 0
 end
 
--- A window keeps its place as it changes width (its top left corner, as placed), and is kept on the screen across:
--- wider than the room to the screen's right, it stands that much further left while it is, never as a place of its
--- own, so it is back where it was once narrower again (another character's bags). x in the box's own units.
+-- Limits a window's x so it stays on the screen as its width changes. This isn't saved, so the window goes back when
+-- it's narrower again. x is in the box's units.
 local function Across(box, point, relativePoint, x)
 	if not box.window then return x end
 	local s, sw = Scaled(box), UIParent:GetWidth()
@@ -1093,35 +1009,34 @@ local function Across(box, point, relativePoint, x)
 	local left = base + x * s - (point:find("LEFT") and 0 or point:find("RIGHT") and w or w / 2)
 	box.across = nil
 	if left + w > sw then left = math.max(0, sw - w) elseif left < 0 then left = 0 else return x end
-	box.across = true   -- standing aside: placed again as it changes width, to come back
+	box.across = true   -- moved aside, so it has to be placed again when its width changes
 	return (left - base + (point:find("LEFT") and 0 or point:find("RIGHT") and w or w / 2)) / s
 end
 
--- Docking: a window that stands beside another (its host), a seam off, on any of its four sides, anchored to it
--- so the engine moves the two together. Every window docks: dragged near a side of another window it docks
--- there. Its entry keeps the side (`dock`: "LEFT", "RIGHT", "TOP", "BOTTOM"; none: its made side; false: free)
--- and, docked to another than its made host, that host's id (`dockTo`).
--- Placed, it takes its side while that has room on the screen and nothing docked to the same host stands there;
--- else it stands past what does, then the other side, then the two across (the roomier first); where nothing
--- fits, wherever most of it shows. Windows docked to one host are seated in the order they opened, so one
--- already open keeps its place and the newcomer finds room.
+-- Docking: a piece anchored to a side of another one (its host), a seam away, so the two move together.
+--
+-- "Made host" and "made side" are the ones in its definition (`dock`). The saved entry has:
+--   dock      "LEFT", "RIGHT", "TOP" or "BOTTOM". nil: the made side. false: not docked
+--   dockTo    the host's id, if it isn't the made host
+-- When placed it tries, in this order: its side, past what's already docked there, the opposite side, then the other two
+-- sides (more room first). If nothing fits it goes where most of it is visible. Windows on one host are placed in the
+-- order they opened, so an open one keeps its spot.
 
 local SIDES = { "LEFT", "RIGHT", "TOP", "BOTTOM" }
 local OTHER_SIDE = { LEFT = "RIGHT", RIGHT = "LEFT", TOP = "BOTTOM", BOTTOM = "TOP" }
-local UPRIGHT = { LEFT = true, RIGHT = true }   -- beside it, not over or under it
-local STUCK = { TOP = "over ", BOTTOM = "under ", LEFT = "left of ", RIGHT = "right of " }   -- a seat's words, then the host
--- Where a docked piece stands, in words, made once each and kept: "under Objectives", beside its name in Edit Mode.
--- A pair made to dock says its own label ("under the quests"). A dock itself says nothing: the piece stands in its
--- seat, the host's side lights, and the seam lights as it is let go.
+local UPRIGHT = { LEFT = true, RIGHT = true }   -- the host's left and right side
+local STUCK = { TOP = "over ", BOTTOM = "under ", LEFT = "left of ", RIGHT = "right of " }
+-- Text for where a docked piece is ("under Objectives"), shown next to its name in Edit Mode. Each is built once and
+-- cached. A piece on its made host uses the label in its definition ("under the quests").
 local Words = { seats = setmetatable({}, { __mode = "k" }), labels = setmetatable({}, { __mode = "k" }) }
 function Words.Title(box)
 	local title = box.title
 	if type(title) == "function" then title = title() end
 	return type(title) == "string" and title or "it"
 end
--- (`box`: the piece that stands there. Against a panel of several frames it says the panel's name, not one bar's.)
+-- box: the docked piece. If the host is in a panel of several frames, the text has the panel's name.
 function Words.Seat(host, side, box)
-	if host.edge then return host.says end   -- (the screen's edge says its own words)
+	if host.edge then return host.says end
 	local block = box and Words.Block(host, box)
 	local title = block and block.title or Words.Title(host)
 	local kept = Words.seats[host]
@@ -1136,7 +1051,7 @@ function Words.Seat(host, side, box)
 	end
 	return words
 end
--- A seat at a housed bar's side, with how it stands there (Hand.Band): "under Bar 1, joined".
+-- The same for a bar that has a housing, with how the piece joins it (Hand.Band): "under Bar 1, joined".
 Words.BAND = { attached = ", inside", flyout = ", joined", apart = ", apart" }
 function Words.Band(host, side, box, kind)
 	local seat = Words.Seat(host, side, box)
@@ -1152,7 +1067,7 @@ function Words.Band(host, side, box, kind)
 		by = {}
 		bands[kind] = by
 	end
-	-- (Kept with the seat's words: both go when the host's title changes.)
+	-- Cached in the host's entry, which is replaced when its title changes.
 	local words = by[side]
 	if not words then
 		words = seat .. Words.BAND[kind]
@@ -1171,27 +1086,27 @@ function Words.Label(declared)
 	end
 	return kept.bare
 end
--- How a docked window hangs from what it stands beside: by side, then by how the two line up.
+-- A docked piece's anchor: by side, then by the edge the two line up on.
 local DOCK_POINTS = {
 	RIGHT = { TOP = { "TOPLEFT", "TOPRIGHT" }, BOTTOM = { "BOTTOMLEFT", "BOTTOMRIGHT" } },
 	LEFT = { TOP = { "TOPRIGHT", "TOPLEFT" }, BOTTOM = { "BOTTOMRIGHT", "BOTTOMLEFT" } },
-	TOP = { LEFT = { "BOTTOMLEFT", "TOPLEFT" }, RIGHT = { "BOTTOMRIGHT", "TOPRIGHT" } },
-	BOTTOM = { LEFT = { "TOPLEFT", "BOTTOMLEFT" }, RIGHT = { "TOPRIGHT", "BOTTOMRIGHT" } },
+	TOP = { LEFT = { "BOTTOMLEFT", "TOPLEFT" }, RIGHT = { "BOTTOMRIGHT", "TOPRIGHT" }, MIDDLE = { "BOTTOM", "TOP" } },
+	BOTTOM = { LEFT = { "TOPLEFT", "BOTTOMLEFT" }, RIGHT = { "TOPRIGHT", "BOTTOMRIGHT" }, MIDDLE = { "TOP", "BOTTOM" } },
 }
 local DOCK_OFF = { RIGHT = { 1, 0 }, LEFT = { -1, 0 }, TOP = { 0, 1 }, BOTTOM = { 0, -1 } }
-local DEPTH = 8            -- windows docked one to another: a chain no longer than this
-local opened = 0           -- windows shown so far: the order docked ones are seated in
-local made = 0             -- boxes made so far
--- When each box was made and last opened (box -> count): kept here, not on the box, where a window's own fields go.
+local DEPTH = 8            -- the longest chain of docked pieces that is followed
+local opened = 0           -- counts windows as they open
+local made = 0             -- counts boxes as they are created
+-- made, opened: box -> its count when it was created and last opened. hosts: see MadeHost. Not kept on the box, whose
+-- fields belong to the window's code.
 local seq = { made = setmetatable({}, { __mode = "k" }), opened = setmetatable({}, { __mode = "k" }),
 	hosts = setmetatable({}, { __mode = "k" }) }
 
--- The window it was made to dock to, if any.
+-- The host in the box's definition (dock.to), or nil.
 local function MadeHost(box)
 	local host = box.dock and box.dock.to
 	if type(host) == "function" then
-		-- (Asked many times a frame while a piece is carried, and nothing a made host is chosen by changes then:
-		-- each is asked once a drag.)
+		-- Needed many times per frame during a drag, and the answer doesn't change then, so it's cached per drag.
 		local kept = seq.hosts
 		if dragging then
 			if kept.of ~= dragging then
@@ -1213,8 +1128,8 @@ local function MadeHost(box)
 	return host
 end
 
--- The window a box docks to now: the one it was docked to, else its made one. A piece made with no docking of its own
--- has only the piece you stuck it to (Sticks).
+-- The host a box would dock to: the one you docked it to, else its made one. Doesn't check for loops or whether the host
+-- is off (Host does). Also cleans up entries that are no longer valid.
 local function RawHost(box)
 	local saved = Saved(box)
 	if box.nodock then
@@ -1224,14 +1139,13 @@ local function RawHost(box)
 		end
 		return nil
 	end
-	-- (Set free, with the one it stood beside still written down, from before Loosen forgot it: it hangs from nothing,
-	-- and that one may dock to it.)
+	-- Older versions kept the host of an undocked box. Loosen clears it now.
 	if saved and saved.dock == false and (saved.dockTo or saved.along) then
 		saved.dockTo, saved.along = nil, nil
 	end
 	local stuck = saved and saved.dockTo and HUD.Find(saved.dockTo) or nil
-	-- (Stuck to a piece that takes none, `seat = false`, from before it said so: the pairing is dropped. It hangs
-	-- where it was made to, or stands at its home. One you set free stays free.)
+	-- Docked to a piece that has since been made with `seat = false`. The box goes to its made host or its home. A saved
+	-- `dock = false` stays.
 	if stuck and stuck.seatless and stuck ~= MadeHost(box) then
 		saved.dockTo, saved.along, saved.snug, stuck = nil, nil, nil, nil
 		if saved.dock then saved.dock = nil end
@@ -1249,19 +1163,18 @@ local function RawHost(box)
 		return host
 	end
 	if host == box then return nil end
-	if host then host.holds = true end   -- (it is looked at as it goes off and comes back: Released)
+	if host then host.holds = true end   -- tells the code that hides and shows it to call Released
 	return host
 end
 
--- A piece that is switched off or put away holds nothing. What you stuck to it takes its place until it is back
--- (Vacant): it stands where that piece stood, by the corner it was level with, so a row of pieces closes up. Where
--- the place can't be told (a frame of the game's, or one that is gone for good) it stands at its own home.
--- (A piece only hidden for now, the target's frame with no target, is not gone: what is stuck to it stays beside it.)
+-- True if a host is switched off or retired. Pieces you docked to it then take its place until it's back (Vacant), so a
+-- row of pieces closes up. If its place isn't known they go to their homes. A host that's only hidden for now (the
+-- target frame without a target) isn't gone.
 local function Gone(host)
 	return host.retired or not Active(host) or (host.switch ~= nil and host.switch.get() ~= true)
 end
 
--- The same, never through a ring (two windows docked to each other): the one closing it stands free.
+-- The host a box is docked to, or nil. nil if that host is gone, or if following the hosts leads back to the box.
 local function Host(box)
 	local host = RawHost(box)
 	if host and not box.window and host ~= MadeHost(box) and Gone(host) then return nil end
@@ -1273,7 +1186,7 @@ local function Host(box)
 	return host
 end
 
--- A piece that holds others went off or came back: what you stuck to it comes home, or goes back to it.
+-- Places a host's docked pieces again after it was switched off or on.
 local function Released(host)
 	local gone = Gone(host) and true or false
 	if host.heldGone == gone then return end
@@ -1283,8 +1196,8 @@ local function Released(host)
 	end
 end
 
--- The piece whose place `box` takes: the one you stuck it to, switched off, where it is a piece of ours that still
--- has a place. nil otherwise.
+-- The switched-off host whose place `box` takes, or nil. Only for one of our pieces that you docked it to and that still
+-- has an anchor.
 local function Vacant(box)
 	if box.window or box.leader then return nil end
 	local saved = Saved(box)
@@ -1295,42 +1208,41 @@ local function Vacant(box)
 	return host
 end
 
--- The side it docks on, or nil while it stands free (or has no host).
+-- The host's side it docks on, or nil if it isn't docked.
 local function DockSide(box)
 	local saved = Saved(box)
 	if saved and saved.dock == false then return nil end
 	local host = Host(box)
 	if not host then return nil end
-	if host.edge then return host.edge end   -- (the screen's edge has one side)
+	if host.edge then return host.edge end
 	return (saved and saved.dock) or (box.dock and box.dock.side) or "LEFT"
 end
 
--- Stacks. A piece made with `stack` stands nearest its host. The other pieces docked on that side stand past it.
+-- Stacks: `stack` pieces (info bars) are docked nearest their host. Other pieces on that side come after them.
 function seq.First(box)
 	return box.stack == true
 end
--- Whether a `stack` piece takes its room in the stack. It does while it shows. It also does while only its "when it
--- shows" rule hides it (box.gone): the pieces past it keep their places, so nothing moves each time the rule turns.
--- A piece that is switched off, or has nothing to show, gives its room back.
+-- Whether a `stack` piece takes up room in its stack: while it's visible, or while only its "when it shows" rule hides
+-- it (box.gone). That way the pieces after it don't move each time the rule changes.
 function seq.Stands(box)
-	-- (In hand it has left the stack: the pieces past it close up, and open again as it is tried in a seat or lands.)
+	-- A dragged piece has left the stack, unless it's being tried in a seat.
 	if box == dragging and seq.tried ~= box then return false end
 	if box.gone and box.kept then return true end
 	local shown = box:IsShown()
 	return not issecretvalue(shown) and shown == true
 end
--- Whether a docked piece takes room: while it shows. A piece made with `comes` (it shows and hides during play,
--- like the threat meter) also does while hidden, so what is docked beside it doesn't move.
+-- Whether a docked piece takes up room: while it's visible. A `comes` piece (it shows and hides during play, like the
+-- threat meter) also does while hidden, so the pieces next to it don't move.
 function seq.Holds(other)
 	if seq.First(other) then return seq.Stands(other) end
 	local shown = other:IsVisible()
 	if not issecretvalue(shown) and shown == true then return true end
 	return other.comes == true and HUD.InLayout(other)
 end
--- Whether a piece takes `stack` pieces (info bars) over or under it. A bar docks only where a stack of bars makes
--- sense: the screen's edges, a `host` (the map's column), another bar, a piece made with `bars = true`, and the
--- game's map, chat and damage meter. Not a unit frame, a cast bar or the buffs. (A bar still docks to the piece it
--- was made for.) seq.takes: the answer for each game frame, kept: it is looked up once.
+-- Whether `stack` pieces can dock over or under a piece: the screen's edges, a `host`, another `stack` piece, one made
+-- with `bars = true`, and the game's map, chat and damage meter. Not unit frames, cast bars or buffs. A `stack` piece
+-- can always dock to its made host.
+-- seq.takes caches the answer for each game frame.
 seq.TAKES = { "MinimapCluster", "ChatFrame1", "DamageMeter" }
 seq.takes = setmetatable({}, { __mode = "k" })
 function seq.Takes(host)
@@ -1347,10 +1259,9 @@ function seq.Takes(host)
 	end
 	return takes
 end
--- A `stack` piece taken in hand while it is as wide as the piece it stands on (HUD.DockWide) is its own width again
--- at once: what is carried is what will land. It is placed so the point it was taken by (cx, the screen's pixels) is
--- still on it: where that point lies past its own width, its middle comes under the point. box.lifted: HUD.DockWide
--- gives nothing for it until it is let go.
+-- A docked `stack` piece is as wide as its host (HUD.DockWide). When you pick it up, this restores its undocked width.
+-- If the mouse (cx, in screen pixels) would then be past its end, the piece is centered under the mouse.
+-- box.lifted: HUD.DockWide returns nil for it until it's dropped.
 function seq.Lift(box, cx)
 	box.lifted = nil
 	if box.foreign or not (seq.First(box) and HUD.OwnWidth and HUD.DockWide(box)) then return end
@@ -1371,8 +1282,8 @@ function seq.Lift(box, cx)
 	box.applying = false
 	HUD.Resize(box, own / s, h / s)
 end
--- Whether `a` is seated before `b` on a host's side: `stack` pieces, then the rest, each in the order they opened.
--- Stack pieces with a place in their stack (seq.Rank) go by it, ahead of any without one.
+-- Whether `a` is nearer the host than `b` on the same side. `stack` pieces come first, by their rank if they have one.
+-- Everything else goes in the order it opened.
 function seq.Ahead(a, b)
 	local fa, fb = seq.First(a), seq.First(b)
 	if fa ~= fb then return fa end
@@ -1382,8 +1293,8 @@ function seq.Ahead(a, b)
 	end
 	return seq.Before(a, b)
 end
--- A stack piece's place in its stack: saved.order, kept as it is dropped there. While a piece is tried in a stack
--- (Hand.Try) the stack's pieces go by seq.ranks, its order with the tried one in it.
+-- A `stack` piece's position in its stack: saved.order, set when it's dropped there. While a dragged piece is tried in a
+-- stack (Hand.Try), seq.ranks has the order that includes it.
 seq.ranks = setmetatable({}, { __mode = "k" })
 function seq.Rank(box)
 	local rank = seq.ranks[box]
@@ -1391,19 +1302,19 @@ function seq.Rank(box)
 	local saved = Saved(box)
 	return saved and saved.order
 end
--- Called after a `stack` piece was placed, shown or hidden. seq.stood[box] is the host it last stood stacked on. When
--- that changed, the pieces docked to the old host and to the new one are seated again, and each host is announced.
+-- box -> the host it was last stacked on.
 seq.stood = setmetatable({}, { __mode = "k" })
--- The host whose stack it stands in now, or nil.
+-- The host whose stack it takes room in now, or nil.
 function seq.StandsOn(box)
 	return DockSide(box) and box.dockedOn and seq.Stands(box) and Host(box) or nil
 end
+-- Call it after a `stack` piece was placed, shown or hidden. If its host changed, everything docked to the old and the
+-- new one is placed again, and "SHY_HUD_STACK" is fired for each.
 function seq.Restack(box)
 	local host = seq.StandsOn(box)
 	local was = seq.stood[box]
 	if host == was then return end
 	seq.stood[box] = host
-	-- (The game frames at home by the screen's edges stand clear of their stacks: Edge.Sink.)
 	if was == Edge.hosts.top or host == Edge.hosts.top or was == Edge.hosts.foot or host == Edge.hosts.foot then Edge.Resink() end
 	if was and not was.retired then
 		Follow(was)
@@ -1413,18 +1324,16 @@ function seq.Restack(box)
 		Follow(host)
 		Shy:Fire("SHY_HUD_STACK", host)
 	end
-	-- (Gone from its stack or back in it: what hangs from it stands in its place or under it again: DockSeat.)
+	-- Pieces docked to this one take its place when it leaves the stack (DockSeat).
 	Follow(box)
 end
 
--- The width the screen's column is made at: the map's panel, the quests and the menu under it. One width, so as
--- they are made (and after a reset) their edges line up to the pixel. Each is yours to size after that.
+-- The default width of the minimap's panel, the quests and the menu under it, so that their edges line up.
 HUD.COLUMN = 270
 
--- The height a window docked `tall` takes from its host: as tall as the host on screen, in the window's own units
--- (the two may be drawn at different scales). Nil while its height is its own: free, over or under its host, or not
--- docked so. Whoever sizes a flowing box asks this (Grip.lua's Flow, UI.Window as it is made), so nothing else has to
--- put the height back after the box is placed again.
+-- The height a `tall` window takes from the host it's docked beside, in the window's units (the two can have different
+-- scales). nil if it isn't docked beside one. Code that sizes a flowing box asks this first (Flow in Grip.lua,
+-- UI.Window), so the height never has to be corrected afterwards.
 function HUD.DockTall(box)
 	if not (box.dock and box.dock.tall) then return nil end
 	local side = DockSide(box)
@@ -1433,17 +1342,18 @@ function HUD.DockTall(box)
 	return host:GetHeight() * Scaled(host) / Scaled(box)
 end
 
--- The window a `tall` window stands beside, as tall as it (HUD.DockTall), or nil: the two fold as one (UI.SetFolded).
+-- The host a window takes its height from (HUD.DockTall), or nil. The two fold together (UI.SetFolded).
 function HUD.TallHost(box)
 	if not HUD.DockTall(box) then return nil end
 	return Host(box)
 end
 
--- The piece in hand and what it lines up with (see Hand.Take, further down). sw, sh: the screen's size as it was
--- taken up. rides: the frames that move as one with it (itself, its face, its outline), each { off its left, off its
--- bottom, width, height }; sl, sb: where it stands, said by the drag each step (`at` while that is known), so a
--- rect of any of them is worked out, not asked of the game (Rect).
--- (Every field it takes in a carry stands from the start, false till then: one added later grows the table.)
+-- State of the current drag: the dragged piece and what it can line up with (Hand.Take fills it). Every field exists
+-- from the start, false when unused, because adding one during a drag would grow the table and make garbage.
+--   sw, sh   the screen's size when the drag began
+--   sl, sb   the piece's left and bottom, set on each step of the drag. `at` is true while they're valid
+--   rides    the frames that move with the piece (itself, its face, its outline), each { x, y from its bottom left,
+--            width, height }. With sl and sb, Rect can work out their rectangles without asking the game
 local Hand = { others = {}, n = 0, held = false, rides = {}, kept = {}, slack = setmetatable({}, { __mode = "k" }),
 	at = false, box = false, faced = false, loose = false, l = false, b = false, w = false, h = false, oHost = false, oSide = false,
 	sl = false, sb = false, sw = false, sh = false, fx = false, fy = false, fw = false, fh = false,
@@ -1451,30 +1361,32 @@ local Hand = { others = {}, n = 0, held = false, rides = {}, kept = {}, slack = 
 	xd = false, yd = false, xg = false, yg = false, xto = false, yto = false,
 	lowB = 0, highT = 0, skB = 0, skT = 0, flB = false, flT = false, pushed = false,
 	full = { LEFT = {}, RIGHT = {}, TOP = {}, BOTTOM = {} },
-	-- wide: the piece in hand stands as wide as a host it is over or under (Skirts). past[side][host]: the height the
-	-- other `stack` pieces take on that side of a host, read once for the carry.
+	-- wide: the piece becomes as wide as a host it's docked over or under (Skirts).
+	-- past[side][host]: the height of the other `stack` pieces on that side of a host, read once per drag.
 	wide = false, past = { TOP = {}, BOTTOM = {} },
-	-- game frame -> the panel it stands in with others (HUD.SetBlock): { region, lead, title, n }; panels: by region
+	-- blocks: game frame -> the panel it shares with others (HUD.SetBlock): { region, lead, title, n }. panels: the same
+	-- by region.
 	blocks = setmetatable({}, { __mode = "k" }), panels = setmetatable({}, { __mode = "k" }),
-	-- a housing's region -> how it was last laid (Hand.Relaid): { points, then each one's two offsets }
+	-- a housing's region -> how it was last anchored (Hand.Relaid): { number of points, then two offsets for each }
 	laid = setmetatable({}, { __mode = "k" }),
-	-- frame -> its glide while it glides (Glide.lua): Rect reads where it is going.
+	-- frame -> its glide while it's moving (Glide.lua). Rect then returns where it will end up.
 	shift = setmetatable({}, { __mode = "k" }),
-	-- The seat tried (Hand.Try): its side, host and the stack piece it goes before (false: the stack's end), and the
-	-- outline's rect. w*: the seat in reach now, tried in `due` seconds. ax, ay, aim: the mouse as last read for its heading,
-	-- and how far from the seat it was then. keyed: the keys were brought up for this carry (Escape puts it back).
-	-- tKind, wKind: the housing kind the seat is tried as (Hand.Band; false: as the side has it).
-	-- aHost, aSide: the host and side the piece stood apart from a step ago (Hand.Band's "apart"), else false.
+	-- t*: the seat being tried (Hand.Try). tSide, tHost, tIns: its side, its host, and the stack piece it goes before
+	-- (false: at the end). tl, tb, tw, th: the outline's rectangle. tKind: how it joins the housing (Hand.Band; false:
+	-- the side's default).
+	-- w*: the seat in reach now, which will be tried in `due` seconds.
+	-- ax, ay, aim: the mouse's last position and its distance to the seat then, to tell which way it's moving.
+	-- keyed: the keyboard was turned on for this drag, for Escape.
+	-- aHost, aSide: the host and side it was "apart" from on the last step (Hand.Band), else false.
 	tSide = false, tHost = false, tIns = false, tKind = false, tl = 0, tb = 0, tw = 0, th = 0,
 	wSide = false, wHost = false, wIns = false, wKind = false, due = 0, ax = 0, ay = 0, aim = 0, keyed = false, why = false,
 	aHost = false, aSide = false,
-	-- Stack pieces as the carry found them: { host, side, box, h, at } (at: the height of the ones ahead of it), nrows.
+	-- The `stack` pieces when the drag began: { host, side, box, h, at }. at: the height of the ones before it.
 	rows = {}, nrows = 0 }
--- What a carry notes of another piece, kept and filled again each carry. Every field is there from the start: one
--- added later grows the table.
--- pd, pa, pf, px: the pads a seat on each side keeps past the seam (Hand.Pads), read once a carry (padded).
--- ll, lb, lw, lh: the border it is lined up by (Hand.Lines). block: its seat and its face are the housing it stands
--- in (grows), read again as the housings are laid.
+-- An entry for another piece, reused for every drag. All fields exist from the start here too.
+--   pd, pa, pf, px   extra distances for each side (Hand.Pads). padded: they've been read for this drag
+--   ll, lb, lw, lh   the border other pieces line up with (Hand.Lines)
+--   block, grows     its seat and face are the housing it's in, so they're read again when the housings change
 function Hand.Entry()
 	return { box = false, dock = false, line = false, mate = false, shown = false, cover = false, hl = 0, hb = 0, hw = 0, hh = 0,
 		l = 0, b = 0, w = 0, h = 0, pl = 0, pb = 0, pw = 0, ph = 0, sb = 0, st = 0, why = false, padded = false, like = false,
@@ -1484,9 +1396,11 @@ function Hand.Entry()
 		pf = { LEFT = false, RIGHT = false, TOP = false, BOTTOM = false },
 		px = { LEFT = false, RIGHT = false, TOP = false, BOTTOM = false } }
 end
--- The pads past the seam a seat on each side of e's piece keeps for `box` (Housings.Facing), read once a carry.
--- pd: as the side has it. A bar brought to a housed bar has three seats there instead (Hand.Band): pa inside the
--- host's housing, pf joined to it in a housing of its own, px apart from it by the look's gap. pf false: one seat.
+-- Reads how far past the seam `box` docks on each side of e's piece (Housings.Facing). Done once per drag.
+-- pd is the normal distance. Next to a bar that has a housing, a bar has three seats instead (Hand.Band):
+--   pa  inside the host's housing
+--   pf  joined to it, in a second housing. false: this side has only one seat
+--   px  apart from it, by the look's gap
 function Hand.Pads(e, box)
 	e.padded = true
 	local facing, H = HUD.ArtFacing, Shy.Housings
@@ -1507,12 +1421,11 @@ function Hand.Pads(e, box)
 		end
 	end
 end
--- The seat a bar takes at a housed bar's side, by how far out from that side the hand holds it (t, UIParent units from
--- the seam's seat): the nearest of inside ("attached"), joined ("flyout") and apart. The one held a step ago counts
--- STAY nearer, so it switches once between two close seats.
+-- Which of those three seats is nearest: "attached" (inside), "flyout" (joined) or "apart". t: how far out the piece is,
+-- UIParent units past the seam. held: the seat of the last step, which counts as STAY nearer to avoid flicker.
 Hand.BANDS = { "attached", "flyout", "apart" }
 Hand.BAND_PADS = { attached = "pa", flyout = "pf", apart = "px" }
-Hand.OUT = { BOTTOM = -1, TOP = 1, LEFT = -1, RIGHT = 1 }   -- which way is out from a host's side, along its axis
+Hand.OUT = { BOTTOM = -1, TOP = 1, LEFT = -1, RIGHT = 1 }   -- the direction away from the host on each side
 function Hand.Band(e, side, t, held)
 	local best, bd
 	for i = 1, #Hand.BANDS do
@@ -1523,7 +1436,8 @@ function Hand.Band(e, side, t, held)
 	end
 	return best
 end
--- The stack rows, made ahead: a carry fills them and makes none. (A stack taller than this offers its end alone.)
+-- The stack rows are created here so that a drag makes no tables. Pieces past the 16th get no row, so you can't drop
+-- between them.
 for i = 1, 16 do Hand.rows[i] = { host = false, side = false, box = false, h = 0, at = 0 } end
 function Hand.Row(host, side, box, h)
 	local n = Hand.nrows + 1
@@ -1532,7 +1446,7 @@ function Hand.Row(host, side, box, h)
 	Hand.nrows = n
 	r.host, r.side, r.box, r.h, r.at = host, side, box, h, 0
 end
--- Each row's `at`: how tall the rows ahead of it in its stack are, seams and all.
+-- Sets each row's `at`: the height of the rows before it in its stack, seams included.
 function Hand.Rows()
 	local rows, n = Hand.rows, Hand.nrows
 	for i = 1, n do
@@ -1543,17 +1457,16 @@ function Hand.Rows()
 		end
 	end
 end
--- A seat tried: the fields of the piece's entry it writes, and the entry as it was, to put back (false: none).
+-- Trying a seat writes these fields of the piece's saved entry. Hand.back has their old values, to restore them.
 Hand.KEYS = { "x", "y", "top", "foot", "along", "snug", "off", "dock", "dockTo", "order", "ax", "ay", "dx", "dy", "over", "kind" }
 Hand.back = { had = false, opened = false, on = false, by = false, level = false, hostSnug = false }
 for _, key in ipairs(Hand.KEYS) do Hand.back[key] = false end
 Hand.along = { false, 0 }
--- A seat in reach waits this long before the pieces round it move (MOTION.slow), and a seat tried is left only this far
--- off: farther than any seat is taken from (REJOIN). Refusals in words, by piece (Hand.Why).
+-- HOLD: seconds a seat must be in reach before it's tried. LEAVE: the distance at which a tried seat is left, in
+-- UIParent units. It's more than REJOIN, which is the most a seat can be taken from.
 Hand.HOLD, Hand.LEAVE = UI.MOTION.slow, 56
-Hand.refusals = setmetatable({}, { __mode = "k" })
--- The screen's edge as the carry notes it: an entry that offers a dock and nothing else. sb, st: how far the `stack`
--- pieces docked there already reach.
+Hand.refusals = setmetatable({}, { __mode = "k" })   -- see Hand.Why
+-- Fills an entry for a screen edge, which can only be docked to. sb, st: the height of the `stack` pieces already there.
 function Hand.Edge(e, host, box)
 	e.box, e.grows, e.block, e.ll = host, false, false, false
 	e.dock, e.line, e.mate, e.shown, e.cover, e.why, e.padded, e.like = false, false, false, false, false, false, false, false
@@ -1563,10 +1476,9 @@ function Hand.Edge(e, host, box)
 	e.sb, e.st = Hand.past.BOTTOM[host] or 0, Hand.past.TOP[host] or 0
 end
 
--- Where a box `width` by `height` stands on `side` of the rectangle (l, b, w, h), all in UIParent units: its left
--- and bottom, and how the two line up. Beside it, tops level ("TOP"), or feet ("BOTTOM") where tops would take it
--- off the screen's foot; over or under it, left edges level ("LEFT"), or right ("RIGHT") where lefts would take it
--- off the screen's right.
+-- Where a box of `width` by `height` goes on `side` of the rectangle (l, b, w, h), in UIParent units. Returns its left,
+-- its bottom, and the edge the two line up on. Left and right of it that's "TOP", or "BOTTOM" if the box would go off
+-- the bottom of the screen. Over and under it, it's the edge nearer the side of the screen: "LEFT" or "RIGHT".
 local function Beside(l, b, w, h, side, width, height)
 	local sw, sh = Hand.sw, Hand.sh
 	if not Hand.held then sw, sh = UIParent:GetWidth(), UIParent:GetHeight() end
@@ -1577,13 +1489,12 @@ local function Beside(l, b, w, h, side, width, height)
 		return left, bottom, level
 	end
 	local bottom = side == "TOP" and b + h + SEAM or b - SEAM - height
-	-- (The edge nearer the screen's lines up: a column down the right side is flush with it.)
 	local level, left = "LEFT", l
 	if (l + w / 2 > sw / 2 or left + width > sw) and l + w - width >= 0 then level, left = "RIGHT", l + w - width end
 	return left, bottom, level
 end
 
--- How much of a rectangle is on the screen.
+-- The area of a rectangle that is on the screen.
 local function Shows(left, bottom, width, height)
 	local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
 	local w = math.min(left + width, sw) - math.max(left, 0)
@@ -1595,7 +1506,7 @@ local function Overlaps(l1, b1, w1, h1, l2, b2, w2, h2)
 	return l1 < l2 + w2 - 0.5 and l2 < l1 + w1 - 0.5 and b1 < b2 + h2 - 0.5 and b2 < b1 + h1 - 0.5
 end
 
--- Whether window `a` opened before `b` (by when each was last shown, then by when each was made).
+-- Whether `a` opened before `b`. If they never opened, whether it was created first.
 local function Before(a, b)
 	local oa, ob = seq.opened[a] or 0, seq.opened[b] or 0
 	if oa ~= ob then return oa < ob end
@@ -1603,8 +1514,8 @@ local function Before(a, b)
 end
 seq.Before = Before
 
--- Whether `other` hangs from `box`, straight or down a chain. It was seated while it came after `box`, and an
--- opening since turned the order round. `box` hung from it would hang from itself.
+-- Whether `other` is anchored to `box` now, directly or through other pieces. Anchoring `box` to it would make a loop.
+-- Can happen when the opening order changed after `other` was placed.
 local function HangsFrom(other, box)
 	local by, steps = other.dockedBy, 0
 	while by and steps < #boxes do
@@ -1614,9 +1525,9 @@ local function HangsFrom(other, box)
 	return false
 end
 
--- What a host's edges are to `box`: the panel it stands in with others (HUD.SetBlock: the bars' housing), an adopted
--- frame's housing (the minimap's panel), else what covers the box (ShyDock's deck: its whole column), else the box
--- itself. No `box`: as it stands alone.
+-- The region whose edges `box` docks to on a host: the panel the host shares with others (HUD.SetBlock), an adopted
+-- frame's housing (the minimap's panel), the frame that covers it (ShyDock's column), or the host itself. Without `box`,
+-- shared panels are ignored.
 local function HostFace(host, box)
 	local block = Hand.Block(host, box)
 	if block then return block.region end
@@ -1624,17 +1535,17 @@ local function HostFace(host, box)
 	return Face(host)
 end
 
--- What a piece docks by, where that isn't its own rect: the panel drawn round a game frame (chat's, the meter's, the
--- map's) or the frame it covers (a deck's column). So two pieces meet border to border. Nil: the piece itself.
+-- The region a piece docks with if it isn't the piece itself: the panel around a game frame (chat, the minimap) or the
+-- frame that covers it. That way two pieces meet border to border. nil: the piece itself.
 function Hand.DocksBy(box)
 	if box.foreign then return HUD.HousingOf(box.foreign) end
 	return box.cover
 end
 
--- Made to stand as wide as its host, over or under it: a skirt of its host (the info bar under the chat). It turns
--- to its host's other side where its own lies over another piece, and lands first as its host is carried.
+-- Whether a piece is a "skirt": docked over or under its host it's as wide as the host (the info bar under chat). If
+-- there's no room for it, it moves to the host's other side. While its host is dragged, the skirt's edge is what lines
+-- up. All `stack` pieces are skirts.
 local function Skirts(box)
-	-- (A bar, `stack`, is as wide as what it stands over or under: always one.)
 	if box.stack then return true end
 	local wide = box.dock and box.dock.wide
 	if type(wide) == "function" then wide = wide(box) end
@@ -1642,13 +1553,11 @@ local function Skirts(box)
 end
 HUD.Skirts = Skirts
 
--- The width a piece docked `wide` takes from its host: as wide as the host's face on screen (its panel, as it lines up
--- with it), in the piece's own units. Nil while its width is its own: free, beside its host, or not docked so. Asked
--- where `tall` is (Grip.lua's Flow), so a host that moves or changes size takes it along (Follow).
+-- The width a `wide` or `stack` piece takes from the host it's docked over or under, in the piece's units. nil if it
+-- isn't docked that way, or while it's dragged (seq.Lift). Used like HUD.DockTall.
 function HUD.DockWide(box)
 	local wide = box.dock and box.dock.wide
 	if type(wide) == "function" then wide = wide(box) end
-	-- (A `stack` piece is as wide as whatever it is docked over or under: a stack is one width. Not in hand: seq.Lift.)
 	if box.lifted or (not wide and not seq.First(box)) then return nil end
 	local side = DockSide(box)
 	if not side or UPRIGHT[box.dockedOn or side] then return nil end
@@ -1657,29 +1566,29 @@ function HUD.DockWide(box)
 	return w / Scaled(box)
 end
 
--- A piece the game guards in a fight: a secure one of ours, or a game frame that is protected now.
+-- Whether a piece is protected: a secure box or a protected game frame.
 local function Guarded(box)
 	return box.secure or (box.foreign ~= nil and box.foreign:IsProtected()) or false
 end
 
--- The panel `other` stands in with others (HUD.SetBlock), as `box` meets it: its entry, nil where `other` is met as
--- itself. The frames of one panel meet each other as themselves. So does a piece the game guards: hung from the
--- panel, the panel could not be moved in a fight.
+-- The panel `box` docks to in place of `other` (see HUD.SetBlock), as a block { region, lead, title }. nil means `other`
+-- itself. That's the case when both are in the same panel, and for a protected `box`: anchored to the panel, it would
+-- make the panel protected and so impossible to move in combat.
 function Hand.Block(other, box)
 	if not box or box == other then return nil end
 	local block = Hand.Followed(other, box) or (other.foreign and Hand.blocks[other.foreign]) or Hand.Group(other, box)
 	if not block or Guarded(box) or (box.foreign and Hand.blocks[box.foreign] == block) then return nil end
 	return block
 end
--- The housing a bar stands in (Shy.Housings), nil while it is away or part way into its drawer.
+-- The housing a bar is in (Shy.Housings). nil if there's none, or while it's hidden or sliding into its drawer.
 function Hand.Housing(box)
 	local groups = Shy.Housings and Shy.Housings.Groups
 	local h = groups and groups.Of(box)
 	if not (h and h.root and h.rect) or (h.k or 1) < 1 or not h.frame:IsShown() then return nil end
 	return h
 end
--- The same for a dock group in one housing (the action bars), met by a window (chat, the meter, the quests): the
--- housing's border, never a row of buttons inside it.
+-- The block for bars docked together in one housing. Only for a `box` that has a window's border (chat, the damage
+-- meter, the quests). It docks to the housing, not to one of the bars inside.
 function Hand.Group(other, box)
 	if not (Shy.Housings and Shy.Housings.Windowed(box)) then return nil end
 	local h = Hand.Housing(other)
@@ -1689,8 +1598,8 @@ function Hand.Group(other, box)
 	block.region, block.lead, block.group = h.frame, h.root.foreign or h.root, true
 	return block
 end
--- The same for a housing measured round its pieces (Shy.Housings.Around): on the game's own layouts, the side bars' and
--- the main bar's. (No `group`: bars stacked over the main bar there stand outside it.)
+-- The block for a housing that is fitted around its bars (Shy.Housings.Around): the side bars' and the main bar's in the
+-- game's layouts. It has no `group`, because bars stacked over the main bar are outside it.
 function Hand.Followed(other, box)
 	local housings = Shy.Housings
 	local h = housings and housings.Around(other)
@@ -1700,8 +1609,8 @@ function Hand.Followed(other, box)
 	block.region, block.lead = h.frame, h.lead.foreign or h.lead
 	return block
 end
--- The piece of such a housing that stands at its `side`, for `box` docking there: the bar beside it, so it still stands
--- clear of them all once no housing is drawn. `host` itself where none reaches farther.
+-- The bar of such a housing that is outermost on `side`, or `host` if none reaches farther. `box` docks to that one, so
+-- it's still clear of all the bars if the housing is turned off.
 function Hand.Outer(host, side, box)
 	if not Hand.Followed(host, box) then return host end
 	local h = Shy.Housings.Around(host)
@@ -1717,13 +1626,13 @@ function Hand.Outer(host, side, box)
 	end
 	return best
 end
--- Whether `other` speaks for the panel it stands in.
+-- Whether `other` is the piece that represents its panel.
 function Hand.Leads(block, other)
 	return block.lead == (other.foreign or other)
 end
 Words.Block = Hand.Block
--- What `other` is to `box` on the screen: its face, or the panel it stands in. The panel is told by the first of its
--- frames; the rest say nothing (nil).
+-- The region `box` lines up with for `other`: its face, or its panel. Only the panel's lead returns it. The others in
+-- the panel return nil, so it isn't counted twice.
 function Hand.Seen(other, box)
 	local block = Hand.Block(other, box)
 	if not block then return Face(other) end
@@ -1731,23 +1640,18 @@ function Hand.Seen(other, box)
 	return block.region
 end
 
--- Any piece, ours or the game's, sticks to any other piece's side whenever you carry it: dropped against it, it docks
--- there and goes where that one goes ("Pieces stick together", off: only the pairs made to). Never to a window. A
--- piece the game guards sticks only to another it guards: hung from one it doesn't, that one could not be moved in a
--- fight. Why each is refused: Refused.
+-- Whether `box` can dock to `other` though neither was made for it (the "Pieces stick together" setting). A protected
+-- piece only docks to another protected one: it would make its host protected, and you couldn't move that in combat.
 local function Sticks(box, other)
 	if box.leader or box.nodock then return false end
-	-- (One with no mover is moved by its owner. It takes pieces only where it is made a `host`.)
+	-- A `still` piece has no mover, its addon moves it. Pieces dock to it only if it's a `host`.
 	if (other.window and not box.window) or other.leader or (other.still and not other.host) or other.carried or other.retired then return false end
 	if Guarded(box) and not Guarded(other) then return false end
 	local grid = core.db.grid
 	return not (grid and grid.stick == false)
 end
 
--- Whether `box` may dock to `other`: a window beside windows; a piece made to dock, beside one that offers itself
--- (a `host`); any piece beside any other (Sticks). Never to one that takes none (`seat = false`), but the piece made
--- for it.
--- Whether `other` hangs from `box`, however far down: docked there, `box` would hang from itself.
+-- Whether `other` is docked to `box`, directly or through other pieces.
 local function Hangs(other, box)
 	local up = other
 	for _ = 1, DEPTH do
@@ -1758,14 +1662,12 @@ local function Hangs(other, box)
 	return false
 end
 
+-- Whether `box` can dock to `other`. HUD.Refused gives the reason when it can't.
 local function CanDock(box, other)
 	if box.nodock or other == box or Hangs(other, box) then return false end
-	if other.edge then return seq.First(box) end   -- (the screen's edge takes `stack` pieces only)
+	if other.edge then return seq.First(box) end
 	if other.seatless and other ~= MadeHost(box) then return false end
-	-- (A `stack` piece docks only where bars stack: seq.Takes.)
 	if seq.First(box) and other ~= MadeHost(box) and not seq.Takes(other) then return false end
-	-- (A window made with `dock = false` has no dock: it never docks.)
-	-- (One that has a dock docks to another window of ours, or to any piece that takes one: Sticks.)
 	if box.window then
 		if box.dock == nil then return false end
 		if other.window then return not other.foreign end
@@ -1775,8 +1677,7 @@ local function CanDock(box, other)
 	return (box.dock ~= nil and other.host and not (Guarded(box) and not Guarded(other))) or Sticks(box, other)
 end
 
--- The rule that keeps `box` from docking to `other`, in a word; nil where it may. (Asked by the tests: every refusal
--- has a name.)
+-- The reason `box` can't dock to `other`, or nil if it can.
 function HUD.Refused(box, other)
 	if CanDock(box, other) then return nil end
 	if box.nodock then return "not a piece" end
@@ -1795,48 +1696,51 @@ function HUD.Refused(box, other)
 	return "no seat"
 end
 
--- A seat you chose: a piece stands on the side you dropped it, where along it you dropped it. One rule for all four
--- sides of every piece. (The one a piece was made for seats it: DockSeat. So does a `host` over and under it for a
--- piece made to dock, where its column stands: the quests under the map, the menu under them.)
+-- Whether a piece stays exactly where along the host's side you dropped it. If not, DockSeat finds its place: for
+-- windows, `stack` pieces, and a piece on the side of its made host that it was made for.
 local function OwnSeat(box, host, side)
-	-- (A `stack` piece is never given an exact seat: it always takes its place in the stack.)
 	return host ~= nil and not box.window and not (host == MadeHost(box) and side == (box.dock and box.dock.side or "LEFT"))
 		and not seq.First(box) and not host.edge
 end
 
--- Twins: two pieces about the same size (chat and the meter, your frame and your target's). Wherever they stand, each
--- pulls the other level with it: foot to foot, top to top, and as far from the screen's middle on the other side.
--- True where the smaller is at least half of the larger both ways.
+-- Whether two sizes are "twins": the smaller is at least half of the larger both ways (chat and the damage meter). A
+-- dragged piece lines up with its twin's top and bottom anywhere on the screen, and with its mirror image across the
+-- screen's middle.
 function Hand.Like(w, h, ow, oh)
 	return math.min(w, ow) >= math.max(w, ow) / 2 and math.min(h, oh) >= math.max(h, oh) / 2
 end
--- Near twins: two pieces almost the same size both ways. One dragged beside the other lands on one level.
+-- Whether two sizes are almost the same both ways. Docked side by side, such pieces are always level.
 function Hand.Near(w, h, ow, oh)
 	return math.min(w, ow) >= math.max(w, ow) * FEEL.near and math.min(h, oh) >= math.max(h, oh) * FEEL.near
 end
 
--- One place along a host's side for a piece at `at`, `size` long: kept if it is in reach and nearer than the last one
--- kept (Hand.lvTo, lvD). `pull`: what its distance is multiplied by. `most`: the screen's length that way. A place
--- that takes the piece off the screen is none. `guide`: the line lit for it.
+-- Offers a place `to` along a host's side for a piece that is at `at` and `size` long. It's kept in Hand.lvTo, lvD and
+-- lvG if it's in reach, on the screen and nearer than the best one so far.
+--   most    the screen's length in that direction
+--   pull    a factor for the distance
+--   guide   the guide line to show for it
+--   reach   how near it must be. nil: REJOIN
 function Hand.Level(at, to, size, most, pull, guide, reach)
 	local d = math.abs(at - to)
 	if d * pull >= (reach or REJOIN) or (size <= most and (to < 0 or to + size > most)) then return end
 	if d * pull < Hand.lvD then Hand.lvTo, Hand.lvD, Hand.lvG = to, d * pull, guide end
 end
 
--- Where along a host's side a piece dropped there stands: level with the host's near edge, its far edge or its middle,
--- or with a twin's foot or top (over or under a host: as far out as the twin is on the other side), whichever is
--- nearest within a seat's reach (REJOIN, as across). Out of reach of all it stands where it is. at, size: the piece's,
--- along the side; from, span: the host's; `upright`: the side runs up the screen. Returns the place and the twin's line.
+-- Where along a host's side a dropped piece goes: the nearest place in reach, or where it is if there's none. Places are
+-- the host's two ends and its middle, the housing's ends, and the lines of twins (Hand.Like).
+--   at, size     the piece's position and length along the side
+--   from, span   the same for the host
+--   upright      true for the left and right side
+--   twin         true if host and piece are almost the same size (Hand.Near). They're then always level
+-- Returns the place, and the guide line to show or nil.
 local function AlongSide(at, size, from, span, upright, reach, twin)
 	local most = upright and Hand.sh or Hand.sw
 	reach = reach or REJOIN
-	-- (Held past the screen's edge, it is looked at from where it could stand.)
 	at = Hand.Inside(at, size, most)
 	Hand.lvTo, Hand.lvD, Hand.lvG = at, reach, nil
 	if twin then
-		-- Beside a near twin it lands on one level wherever the hand is, so it never hops between levels.
-		-- Feet level in the screen's lower half, tops level in the upper.
+		-- Bottoms level in the lower half of the screen, tops level in the upper half. Doesn't depend on the mouse, so the
+		-- piece doesn't jump between the two.
 		local foot, top = from, from + span - size
 		local to = from + span / 2 < most / 2 and foot or top
 		if to < 0 or to + size > most then to = to == foot and top or foot end
@@ -1847,8 +1751,7 @@ local function AlongSide(at, size, from, span, upright, reach, twin)
 		Hand.Level(at, from + (span - size) / 2, size, most, 1, nil, reach)
 	end
 	if not upright then Hand.Level(at, most / 2 - size / 2, size, most, 1, most / 2, reach) end
-	-- When docking beside a housed piece (e.g. Bar 5 beside the Main Bar housing), also align this piece's
-	-- outer border flush with the host housing's outer border top/bottom (or left/right).
+	-- Next to a piece with a housing (Bar 5 beside the main bar), the outer borders of the two can also line up.
 	local inset, face = upright and Hand.ly or Hand.lx, upright and Hand.lh or Hand.lw
 	if Hand.byFace then inset = inset - (upright and Hand.fy or Hand.fx) end
 	if Hand.hFrom and Hand.hSpan then
@@ -1863,8 +1766,8 @@ local function AlongSide(at, size, from, span, upright, reach, twin)
 				Hand.Level(at, e.lb - inset, size, most, FEEL.twinPull, e.lb, reach)
 				Hand.Level(at, e.lb + e.lh - face - inset, size, most, FEEL.twinPull, e.lb + e.lh, reach)
 			else
-				-- (The side of it that faces the screen's edge, mirrored. Under or over a host, the host's own ends
-				-- come first: this one only where none of them is in reach.)
+				-- The twin's outer edge, mirrored across the screen's middle. Only if none of the host's places is in
+				-- reach.
 				local left = e.ll + e.lw / 2 < most / 2
 				local line = left and most - e.ll or most - e.ll - e.lw
 				if not ends then Hand.Level(at, (left and line - face or line) - inset, size, most, 1, line, reach) end
@@ -1874,32 +1777,34 @@ local function AlongSide(at, size, from, span, upright, reach, twin)
 	return Hand.Inside(Hand.lvTo, size, most), Hand.lvG
 end
 
--- A place kept on the screen: a piece `size` long at `at`, the screen `most` long that way. One longer than the screen
--- is left where it is.
+-- Limits `at` so a piece of `size` stays on a screen of `most`. One longer than the screen is left where it is.
 function Hand.Inside(at, size, most)
 	if size > most then return at end
 	return math.max(0, math.min(at, most - size))
 end
 
--- How far a piece `under` a `slack` host (box.dockSlack) may stand off its seat and still be in it: anywhere from the
--- host's foot up to its top, as `tall` (the host's height) allows. Returns the nearest bottom to `bottom` there, given
--- the seat's bottom under the host's foot.
+-- The seat's bottom to compare the piece's `bottom` with. Under a host with box.dockSlack that's the nearest height
+-- between the host's bottom and its top, so the piece docks from anywhere along it. tall: the host's height.
 local function Slack(host, side, seatB, tall, bottom)
 	if not (host.dockSlack and side == "BOTTOM") then return seatB end
 	return math.max(seatB, math.min(seatB + tall, bottom))
 end
 
--- The piece in hand, and what it lines up with: every other piece where it stands as the drag begins (nothing else
--- moves meanwhile), taken once (Hand.Take) so a step asks the game for none of it. What rides on the piece moves
--- with it and is in no list. Each entry: box, its face's rect (l, b, w, h), its host face's (hl, hb, hw, hh) and
--- what it is to the piece: `line` (it lines up with it), `dock` (it may dock to it), `mate` (made to dock to it,
--- standing apart: pl, pb, pw, ph its own rect), `shown` (its outline is up: it is measured to). fx, fy, fw, fh: the
--- piece's face off its own corner, and the face's size; hx, hy, hw, hh: its host face the same way. (Hand itself
--- is made further up: Beside reads the screen's size from it.)
+-- Hand.Take reads the position of every other piece once, when a drag begins, so its steps don't ask the game. Pieces
+-- docked to the dragged one move with it and get no entry. Hand.others[i]:
+--   box
+--   l, b, w, h       the rectangle of its face
+--   hl, hb, hw, hh   the rectangle that pieces dock to (HostFace)
+--   line             the dragged piece can line up with it
+--   dock             the dragged piece can dock to it
+--   mate             it's made to dock to the dragged piece, but isn't docked. pl, pb, pw, ph: its rectangle
+--   shown            its outline is visible, so distances to it are shown
+-- For the dragged piece, Hand.fx, fy, fw, fh are its face (offset from its bottom left, and size), and Hand.hx, hy, hw,
+-- hh the same for the rectangle that pieces dock to.
 
--- Of the pieces made to dock to `box` and standing apart from it, the one it is nearest to joining, were its bottom
--- left at left, bottom: that piece, how far `box` is from where it would stand to have the piece in its made seat,
--- and that left and bottom. (Read from Hand: Snap has taken it.)
+-- The piece nearest to docking among those made for `box` but not docked to it, with `box` at left, bottom. Returns the
+-- piece, how far `box` is from the position where the piece would be in its seat, and that position's left and bottom.
+-- nil if there's none.
 local function Mate(box, left, bottom)
 	if Hand.box ~= box or not Hand.hw then return nil end
 	local fl, fb, fw, fh = left + Hand.hx, bottom + Hand.hy, Hand.hw, Hand.hh
@@ -1916,7 +1821,7 @@ local function Mate(box, left, bottom)
 				if oy then sb = sb + oy end
 			end
 			local ml, mb = pl - sl, pb - sb
-			-- (Where it would stand, the two may line up by their other edges: worked out once more from there.)
+			-- At that position the two may line up by other edges, so work it out again from there.
 			sl, sb = Beside(fl + ml, fb + mb, fw, fh, side, pw, ph)
 			if other.dock and other.dock.offset then
 				local ox, oy = other.dock.offset(other, box, side)
@@ -1924,7 +1829,7 @@ local function Mate(box, left, bottom)
 				if oy then sb = sb + oy end
 			end
 			ml, mb = ml + pl - sl, mb + pb - sb
-			-- (Under a slack host the piece may stand anywhere from its foot to its top: the host moves no more than that asks.)
+			-- With dockSlack the piece can be anywhere from the host's bottom to its top (see Slack).
 			if box.dockSlack and side == "BOTTOM" then mb = math.max(mb - fh, math.min(mb, 0)) end
 			local d = math.max(math.abs(ml), math.abs(mb))
 			if not best or d < best then mate, best, bestL, bestB = other, d, left + ml, bottom + mb end
@@ -1933,11 +1838,10 @@ local function Mate(box, left, bottom)
 	return mate, best, bestL, bestB
 end
 
--- Whether a seat lies over another piece that is up, asked of the game (nothing is in hand): as Hand.Over. `box`
--- itself, its host, what hangs from it, a window and a piece that is part of another don't count.
+-- Whether a seat at that rectangle would cover another visible piece. Like Hand.Over, but for when nothing is dragged.
+-- Windows, pieces that are part of another one, and pieces with nothing in them (traced == false) don't count.
 local function Lies(box, host, l, b, w, h)
 	for _, other in ipairs(boxes) do
-		-- (Up with nothing in it, a pet's frame with no pet: nothing is drawn there, so nothing is in the way.)
 		if other ~= box and other ~= host and not other.window and not other.leader and not other.retired and not other.cover
 			and other.traced ~= false and other.dockedBy ~= box and Visible(other) then
 			local ol, ob, ow, oh = Rect(Face(other))
@@ -1950,9 +1854,8 @@ local function Lies(box, host, l, b, w, h)
 	return false
 end
 
--- How far what is docked on `side` of `box` (over or under it) reaches past it, seams and all: the room `box` keeps
--- from a host of its own on that side, so the two land as one body. By the side each is made for, not where it
--- stands now: the room is there for it to stand in.
+-- The height of the pieces docked over or under `box` on `side`, seams included. If `box` has a host on that side it
+-- leaves this much room. Counts by the side they're meant for, which can differ from the one they're on now.
 local function Between(box, side)
 	local tall = 0
 	for _, other in ipairs(boxes) do
@@ -1964,11 +1867,10 @@ local function Between(box, side)
 	return tall
 end
 
--- The side a skirt of `host` has to take: `host` stands over or under a host of its own itself, pushed home, with
--- no room between the two. So the skirt stands on the side away from that one. In hand, by the seat the carry shows
--- now; at rest, by what was kept as it was let go (`snug`). Nil where the skirt's side is its own.
--- Pushed home on the screen's foot or top (Hand.Edges: Hand.pushed in hand, saved.snug "FOOT" or "TOP" at rest), the
--- skirt stands on the side away from that edge.
+-- The side of `host` its skirts must be on, or nil if they can choose. When you push a piece all the way against its
+-- host or a screen edge, there's no room between them, so its skirts go to the other side. During a drag that's
+-- known from the drag itself (Hand.pushed, host.docking), otherwise from saved.snug: "FOOT" or "TOP" for the screen's
+-- edges, true for a host.
 Hand.EDGE_TURN = { FOOT = "TOP", TOP = "BOTTOM" }
 function Hand.Forced(host)
 	local side, snug
@@ -1988,20 +1890,22 @@ function Hand.Forced(host)
 	return nil
 end
 
--- Where a box `width` by `height` (UIParent units) stands docked, asking for `side`: its left and bottom, the side it
--- takes, how it lines up (Beside) and what it hangs from (its host, or a window docked to it already). `exact`: on that
--- side of the host whatever stands there. Nil while the host can't be measured.
+-- Finds the place for a docked box of `width` by `height` (UIParent units) that wants to be on `side` of its host.
+-- Returns its left and bottom, the side it gets, the edge they line up on (Beside), and the piece to anchor it to: the
+-- host or one that's already docked there. nil if the host can't be measured.
+-- exact: use that side no matter what is there.
+-- Seat: scratch tables by depth, because placing one box can place others. Filled in place, since this runs every frame
+-- during a drag.
 local Seat = { depth = 0 }
 local function DockSeat(box, side, width, height, exact)
 	local host = Host(box)
-	-- (A host over or under that its own rule hides takes no room: what hangs from it on the same side stands in its
-	-- place, against the piece it hangs from. Shown again, it takes its place back: seq.Restack.)
+	-- A hidden host takes no room if it's itself docked on the same side, so use its host instead.
 	local n = 0
 	while host and not host.edge and not host.foreign and not UPRIGHT[side] and host.dockedOn == side and Host(host)
 		and n < DEPTH and host ~= dragging do
 		local shown = host:IsShown()
 		if issecretvalue(shown) or shown then break end
-		-- (A `comes` piece keeps its place while hidden: nothing drops into it.)
+		-- A `comes` piece keeps its room while hidden.
 		if host.comes == true and HUD.InLayout(host) then break end
 		host, n = Host(host), n + 1
 	end
@@ -2010,8 +1914,8 @@ local function DockSeat(box, side, width, height, exact)
 	if exact then
 		local by, l, b, w, h = host, hl, hb, hw, hh
 		local block = Hand.Block(host, box)
-		if not UPRIGHT[side] and not (block and block.group) then   -- (a group's housing is round its stack already)
-			-- (Stand past any `stack` pieces on this side of the host, so a docked piece never lands on top of them.)
+		if not UPRIGHT[side] and not (block and block.group) then   -- a group's housing already includes its stack
+			-- Go past any `stack` pieces on this side.
 			for _, other in ipairs(boxes) do
 				if other ~= box and (other ~= dragging or seq.tried == other) and other.dockedOn == side
 					and seq.First(other) and seq.stood[other] == host and not HangsFrom(other, box) then
@@ -2026,24 +1930,22 @@ local function DockSeat(box, side, width, height, exact)
 		local left, bottom, level = Beside(l, b, w, h, side, width, height)
 		return left, bottom, side, level, by
 	end
-	-- A skirt (made as wide as its host, over or under it). Its side is said in one place:
-	--   its host stands on a host of its own itself (pushed home, Hand.Forced): the side away from that one
-	--   the side you put it on by hand (its entry's `dock`): that one, whatever stands there
-	--   else the side it was made for; standing still, where that lies over another piece, its host's other side,
-	--   or it stays where neither is clear. Carried along with its host it keeps its side: nothing turns it but a push.
+	-- The side of a skirt (see Skirts):
+	--   the one it's forced to (Hand.Forced)
+	--   else the one you dropped it on (saved.dock), even if something is there
+	--   else its made side, or the opposite one if it would cover another piece there. If neither is free it stays.
+	-- While it's dragged along with its host, only Hand.Forced changes its side.
 	local skirt = not box.window and not host.host and not UPRIGHT[side] and Skirts(box)
 	local forced = skirt and Hand.Forced(host)
 	local saved = skirt and Saved(box)
 	local looks = skirt and not (saved and saved.dock) and not (dragging and HUD.Riding(box))
-	-- The pieces already docked to the same host: on the screen, and seated before this one (seq.Ahead).
-	-- (Kept in a scratch of this depth, filled in place: seats are asked every frame a piece is carried.)
+	-- taken: the pieces docked to the same host that come before this one (seq.Ahead).
 	Seat.depth = Seat.depth + 1
 	local S = Seat[Seat.depth] or { taken = {}, order = {}, best = {} }
 	Seat[Seat.depth] = S
 	local taken, nt = S.taken, 0
 	for _, other in ipairs(boxes) do
-		-- (A `stack` piece hidden only by its rule keeps its room: seq.Stands. The piece in hand has left its seat, but
-		-- for the seat it is tried in, where it takes the room its outline shows.)
+		-- The dragged piece only counts while it's tried in a seat. It then takes the room of its outline.
 		if other ~= box and (other ~= dragging or seq.tried == other) and other.dockedOn and RawHost(other) == host
 			and (seq.Holds(other) or seq.stood[other] == host) and seq.Ahead(other, box) and not HangsFrom(other, box) then
 			local l, b, w, h = Rect(other)
@@ -2057,8 +1959,7 @@ local function DockSeat(box, side, width, height, exact)
 		end
 	end
 	S.n = nt
-	-- Turned to the host's other side by a push: there whatever stands there, past what stands on that side already
-	-- (the farthest out), so the two stack and never lie on each other.
+	-- On a forced side it goes past everything that's already there.
 	if forced then
 		local by, l, b, w, h = host, hl, hb, hw, hh
 		for i = 1, nt do
@@ -2075,15 +1976,12 @@ local function DockSeat(box, side, width, height, exact)
 	S.sw, S.sh, S.most = UIParent:GetWidth(), UIParent:GetHeight(), nil
 	local order, no = S.order, 1
 	order[1] = side
-	-- (Docked to a piece of the screen's column, the map's panel or the menu under it, it keeps to its side however
-	-- little room is left there, and lays itself out shorter. Turned over its host, it would lie on the map. Beside
-	-- one, it takes the other side where its own has no room. A bar (`stack`) has nothing to lay out shorter: where
-	-- its side runs off the screen (a layout with the map low in the corner, or on the floor's middle) it stands on
-	-- the other, over the map.)
+	-- order: the sides to try. Over or under a `host` (the minimap's panel) a piece stays on its side however little room
+	-- there is, and gets shorter. On the other side it would cover the minimap. A `stack` piece can't get shorter, so it
+	-- may switch.
 	if host.host and (UPRIGHT[side] or (box.stack and not host.edge)) then
 		order[2], no = OTHER_SIDE[side], 2
 	elseif skirt then
-		-- (Over its host or under it, never beside it.)
 		order[2], no = OTHER_SIDE[side], 2
 	elseif not host.host then
 		order[2] = OTHER_SIDE[side]
@@ -2100,7 +1998,7 @@ local function DockSeat(box, side, width, height, exact)
 	for i = 1, no do
 		local s = order[i]
 		got = Seat.Try(S, s, host, hl, hb, hw, hh)
-		-- Past what stands on that side already, nearest first.
+		-- Then past each piece on that side, nearest first.
 		for k = 1, nt do
 			if got then break end
 			local t = taken[k]
@@ -2110,14 +2008,14 @@ local function DockSeat(box, side, width, height, exact)
 	end
 	Seat.depth = Seat.depth - 1
 	local best = S.best
-	-- (Nothing kept past the answer: the scratch holds no piece.)
+	-- Clears the scratch table's references to boxes. best[5] stays, it's part of the result.
 	S.box, S.host = nil, nil
 	for i = 1, nt do taken[i].box = nil end
 	if got or S.most then return best[1], best[2], best[3], best[4], best[5] end
 end
 
--- One side tried for DockSeat: true where it fits, clear of the others and open (S.best holds it). Nothing fits: S.best
--- keeps the seat clear of the others where it can be, then wherever most of it shows.
+-- Tries one side for DockSeat. Returns true if the box fits on the screen and covers nothing. S.best is then that place.
+-- Otherwise S.best keeps the best one so far: preferably clear of the other docked pieces, then the most visible.
 function Seat.Try(S, s, anchor, l, b, w, h)
 	local width, height, sw, sh = S.width, S.height, S.sw, S.sh
 	local left, bottom, level = Beside(l, b, w, h, s, width, height)
@@ -2144,13 +2042,13 @@ function Seat.Try(S, s, anchor, l, b, w, h)
 	return false
 end
 
--- Hung from what it stands beside (DockSeat): the matching corners, a seam off. box.dockedOn is the side it stands
--- on, box.dockedBy what it hangs from.
--- Sized by a handle, it may stand along that side off the edge it lined up with: saved.along = { edge, offset }, the
--- edge it keeps level with its host's ("LEFT" or "RIGHT" over or under it, "TOP" or "BOTTOM" beside it) and how far
--- off that it stands, UIParent units (box.alongNow while the handle is in hand).
+-- Anchors a docked box. Sets box.dockedOn (the side it's on), box.dockedBy (the piece it's anchored to) and
+-- box.dockedLevel (the edge they line up on).
+-- saved.along = { edge, offset }: a position along the side that you chose. The box's edge ("LEFT", "RIGHT" or "MIDDLE"
+-- over and under, "TOP" or "BOTTOM" left and right) is that far from the host's same edge, UIParent units.
+-- box.alongNow replaces it while a handle is dragged.
 local function ApplyDocked(box, side)
-	-- (The screen's scale is read once for the whole seat, as a carry reads it: every piece measured asks it.)
+	-- Reads UIParent's scale only once, since every piece that is measured needs it.
 	if not carry.ui then
 		carry.ui = UIParent:GetEffectiveScale()
 		local ok, err = pcall(ApplyDocked, box, side)
@@ -2159,8 +2057,9 @@ local function ApplyDocked(box, side)
 		return
 	end
 	local s = Scaled(box)
-	-- (A size that can't be read now, sized off the game's secret frames: its own side, lined up by its left.)
+	-- These can be secret when the size comes from the game's frames. It then goes on `side` without checking for room.
 	local w, h = box:GetWidth(), box:GetHeight()
+	-- The region it docks by (f*) relative to the box (b*), if that's not the box itself.
 	local fx, fy, bw, bh, fw, fh = 0, 0, nil, nil, nil, nil
 	local by = Hand.DocksBy(box)
 	if by then
@@ -2170,10 +2069,10 @@ local function ApplyDocked(box, side)
 			if fl then fx, fy, bw, bh, fw, fh = fl - bl, fb - bb, rw, rh, rfw, rfh end
 		end
 	elseif HUD.ArtPads and not (issecretvalue(w) or issecretvalue(h)) then
-		-- (A housed flyout docks by its housing's art: art to art, a seam apart.)
+		-- A bar with a separate housing docks by the housing's art.
 		local al, ab, ar, at = HUD.ArtPads(box, side)
 		if al then fx, fy, bw, bh, fw, fh = -al, -ab, w * s, h * s, w * s + al + ar, h * s + ab + at end
-		-- (Note the pads it was seated by. Housings' Lay seats it again only when they change.)
+		-- Housings compares these to know when the bar has to be placed again.
 		local seat = box.shyArtSeat
 		if seat then seat[1], seat[2], seat[3], seat[4] = al, ab, ar, at end
 	end
@@ -2184,8 +2083,8 @@ local function ApplyDocked(box, side)
 		left, bottom, took, level, anchor = DockSeat(box, side, w * s, h * s, OwnSeat(box, Host(box), side))
 	end
 	if not took then took, level, anchor = side, UPRIGHT[side] and "TOP" or "LEFT", Host(box) end
-	-- (Past the piece in hand, tried in its seat: it stands where it will, by the screen. Hung from the piece the
-	-- mouse moves, it would go where the mouse takes that. It is hung from it as that lands, Hand.Landed.)
+	-- Next to a dragged piece that's being tried in a seat: anchor to the screen, or the box would follow the mouse.
+	-- Hand.Landed anchors it to the piece after the drop.
 	if anchor == dragging and left and anchor ~= Host(box) then
 		box.dockedOn, box.dockedBy, box.dockedLevel = took, anchor, level
 		Clear(box)
@@ -2196,7 +2095,7 @@ local function ApplyDocked(box, side)
 	box.dockedOn, box.dockedBy = took, anchor
 	local saved = Saved(box)
 	local along = box.alongNow or (saved and saved.along)
-	if along and not DOCK_POINTS[took][along[1]] then along = nil end   -- (it took a side the other way round)
+	if along and not DOCK_POINTS[took][along[1]] then along = nil end   -- it's for a side of the other direction
 	if along then level = along[1] end
 	local dockOx, dockOy
 	if not along and box.dock and box.dock.offset and anchor == MadeHost(box) then
@@ -2204,29 +2103,26 @@ local function ApplyDocked(box, side)
 		if dockOx then level = "LEFT" end
 	end
 	local pair, off = DOCK_POINTS[took][level], DOCK_OFF[took]
-	-- (The seam in whole screen pixels: the piece's edge then falls between pixels just as its host's does, so the two
-	-- are drawn the same way and the seam shows the same in every dock.)
+	-- A seam of whole screen pixels looks the same everywhere: both edges then have the same fraction of a pixel.
 	local seam = HUD.Seam()
 	local x, y = off[1] * seam / s, off[2] * seam / s
 	if along and UPRIGHT[took] then y = y + along[2] / s elseif along then x = x + along[2] / s end
 	if dockOx then x = x + dockOx / s end
 	if dockOy then y = y + dockOy / s end
-	-- (Where a piece's visible face differs from its anchor box, e.g. a deck's 1px base under its column,
-	-- shift the anchor so the face's corner lands at the seam, not the anchor's.)
+	-- Shift the anchor so that the region it docks by is a seam away, not the box.
 	if fw then
 		if pair[1]:find("LEFT", 1, true) then x = x - fx / s
-		elseif pair[1]:find("RIGHT", 1, true) then x = x - (fx + fw - bw) / s end
+		elseif pair[1]:find("RIGHT", 1, true) then x = x - (fx + fw - bw) / s
+		elseif level == "MIDDLE" then x = x - (fx + (fw - bw) / 2) / s end
 		if pair[1]:find("BOTTOM", 1, true) then y = y - fy / s
 		elseif pair[1]:find("TOP", 1, true) then y = y - (fy + fh - bh) / s end
 	end
-	-- (Over or under its host with a skirt of its own between the two: it stands off by the skirt, the two one
-	-- body. Pushed home (saved.snug) it stands on the host itself, and the skirt turns to its other side.)
+	-- Leave room for its skirts between it and the host. With saved.snug they're on its other side (Hand.Forced).
 	if not UPRIGHT[took] and not (saved and saved.snug) then
 		local room = Between(box, OTHER_SIDE[took])
 		if room > 0 then y = y + off[2] * room / s end
 	end
 	box.dockedLevel = level
-	-- (A face that is no frame: hung from the frame it stands on, HUD.HangFrom.)
 	local face = HostFace(anchor, box)
 	face, x, y = HUD.HangFrom(box, face, pair[2], x, y)
 	local stands = false
@@ -2238,12 +2134,12 @@ local function ApplyDocked(box, side)
 	end
 	if not stands then
 		Clear(box)
-		-- (A frame by now: hung as it is, with nothing asked of it again.)
+		-- Not Anchor(), which would call HangFrom again.
 		if box.plain and box.SetPointBase then box:SetPointBase(pair[1], face, pair[2], x, y)
 		else box:SetPoint(pair[1], face, pair[2], x, y) end
 	end
-	-- (New on the side of its host that faces the host's own, or gone from it: the host makes room for it now, or
-	-- closes up.)
+	-- If it arrived at or left the side between its host and the host's host, the host has to change the room it
+	-- leaves there.
 	local faces = anchor.dockedOn and not UPRIGHT[anchor.dockedOn] and OTHER_SIDE[anchor.dockedOn]
 	if faces and (anchor ~= wasBy or took ~= wasOn) and (took == faces or (anchor == wasBy and wasOn == faces))
 		and anchor ~= dragging and not Busy(anchor) then
@@ -2251,12 +2147,11 @@ local function ApplyDocked(box, side)
 	end
 end
 
--- How wide a window docked beside its host may be before it meets another piece of the screen, or the screen's
--- edge, in UIParent units: measured outward from where it hangs, across the rows from its top down `tall` (UIParent
--- units; its own height left out). Windows come and go over the screen: they don't count, nor `own` (a piece that hangs
--- from it, as the debuffs from the buffs). Nil while it doesn't stand beside its host. Whoever lays out rows in a
--- docked window asks this, and makes them no wider (the buffs by the map).
-function HUD.DockRoom(box, tall, own)
+-- How wide a piece docked beside its host can get before it meets another piece or the screen's edge, in UIParent units.
+-- nil if it isn't docked beside one. Used to limit the width of rows (the buffs next to the minimap).
+--   tall        how far down from its top to look, UIParent units. nil: its height
+--   own, also   pieces to ignore, such as ones docked to it. Windows are always ignored
+function HUD.DockRoom(box, tall, own, also)
 	local side, anchor = box.dockedOn, box.dockedBy
 	if not (UPRIGHT[side] and anchor and DockSide(box)) then return nil end
 	local hl, _, hw = Rect(HostFace(anchor, box))
@@ -2267,7 +2162,10 @@ function HUD.DockRoom(box, tall, own)
 	local edge = side == "LEFT" and hl - SEAM or hl + hw + SEAM
 	local room = side == "LEFT" and edge or UIParent:GetWidth() - edge
 	for _, other in ipairs(boxes) do
-		if other ~= box and other ~= anchor and other ~= own and not other.window and other.dockedBy ~= box and Visible(other) then
+		if other ~= box and other ~= anchor and other ~= own and other ~= also and not other.window
+			and other.dockedBy ~= box and Visible(other)
+			-- A game frame that one of our pieces replaces still counts as visible. InLayout knows it isn't.
+			and (not other.foreign or HUD.InLayout(other)) then
 			local face = other.foreign and HUD.HousingOf(other.foreign) or other.cover or other
 			local l, b, w, h = Rect(face)
 			if l and b < top - 0.5 and b + h > foot + 0.5 then
@@ -2282,28 +2180,35 @@ function HUD.DockRoom(box, tall, own)
 	return math.max(0, room)
 end
 
+-- Call it after placing a box. Its glide goes on from where it was drawn, then everything docked to it is placed again.
+-- In this order, since Rect needs the new glide.
+function Hand.Placed(box)
+	if HUD.GlideAfter then HUD.GlideAfter(box) end
+	if Follow then Follow(box) end
+end
+
+-- Gives a box its scale, size and position from its saved entry, its dock or its home, then places everything docked to
+-- it. A protected box waits until combat ends.
 function HUD.Apply(box)
-	if Edge.late[box] then return end   -- (the game is laying it: Edge.Rejoin places it after)
+	if Edge.late[box] then return end   -- Edge.Rejoin places it later
 	if Busy(box) then
 		waiting[box] = true
 		return
 	end
-	-- (Placed again on its way: where it is drawn now is noted, so it glides on from there, Glide.lua.)
+	-- If it's gliding, the glide continues from where it's drawn now (Glide.lua).
 	if Hand.shift[box] and HUD.GlideBefore then HUD.GlideBefore(box) end
-	-- (Left off the screen with Shift: it may stand there. Any other place, and it is held on the screen again.)
+	-- saved.off: you dropped it partly off the screen with Shift. It isn't clamped to the screen then.
 	if not dragging then
 		local kept = core.db.hud[box.id]
 		local off = kept ~= nil and kept.off == true
 		if off ~= (box.slack ~= nil) then Hand.Loose(box, off) end
 	end
 	if box.foreign then
-		-- (Sized by its handle: the handle alone sizes and places it until it is let go, Grip.lua. What is docked to
-		-- it goes along.)
+		-- While a handle resizes it, only Grip.lua sizes and places it.
 		if box.handSized then
 			if Follow then Follow(box) end
 			return
 		end
-		-- Docked, a game frame hangs from its host as ours do: its size and scale as ever, its place the host's side.
 		local side = DockSide(box)
 		if side then
 			box.lastDock = side
@@ -2315,32 +2220,31 @@ function HUD.Apply(box)
 		else
 			ApplyForeign(box)
 		end
-		if Follow then Follow(box) end
+		Hand.Placed(box)
 		return
 	end
-	-- (A piece its owner places: nothing saved places it.)
 	if box.placeFn then
 		box.placeFn(box)
-		if Follow then Follow(box) end
+		Hand.Placed(box)
 		return
 	end
-	-- Part of a piece in hand: it hangs from it for the drag, and is placed again as it is let go of.
+	-- It's anchored to the dragged piece for the drag, and placed again after the drop.
 	if box.leader and dragging and Lead(box) == dragging then return end
-	-- (Part of another piece, nothing of its own counts: an entry from before, or another layout's.)
+	-- An entry of a box that has a leader is out of date, so it's ignored.
 	local saved = not box.leader and Saved(box) or nil
 	local scale = saved and saved.scale or box.givenScale or 1
 	if math.abs(box:GetScale() - scale) > 0.0001 then
 		box:SetScale(scale)
 		Shy:Fire("SHY_HUD_SCALED", box)
 	end
-	box.edged = nil   -- (set again below while it stands at its made home clear of an edge's stack)
+	box.edged = nil   -- set below if Edge.Made moved it
 	local side = DockSide(box)
 	if side then
-		box.lastDock = side   -- the side the player had it on, for docking it again (HUD.Dock)
+		box.lastDock = side   -- HUD.Dock(box, true) uses it
 		box.vacant = nil
 		ApplyDocked(box, side)
 	elseif Vacant(box) then
-		-- In its host's place: its own docking corner on the host's same corner, as far along as it stood.
+		-- The corner it docks with goes on the host's same corner, with the same offset along the side.
 		local host = Vacant(box)
 		local to = saved.dock or (box.dock and box.dock.side) or "LEFT"
 		local along = saved.along
@@ -2357,7 +2261,7 @@ function HUD.Apply(box)
 	else
 		local by = box.dockedBy
 		box.dockedOn, box.dockedBy, box.vacant = nil, nil, nil
-		-- (It stood between its host and the host's own: the host closes up.)
+		-- The piece it was docked to may have left room for it (Between).
 		if by and by.dockedOn and not UPRIGHT[by.dockedOn] and by ~= dragging and not Busy(by) then HUD.Apply(by) end
 		local point, relativePoint, x, y
 		if saved and saved.x and saved.ax then
@@ -2384,15 +2288,17 @@ function HUD.Apply(box)
 			box:SetPoint(point, UIParent, relativePoint, x, y)
 		end
 	end
-	if Follow then
-		Follow(box)
-		if seq.First(box) then seq.Restack(box) end
-	end
+	Hand.Placed(box)
+	if Follow and seq.First(box) then seq.Restack(box) end
 end
 
+-- Shows or hides a box by its `shown`, `switch`, `away` and "when it shows" rule. Sets:
+--   box.up       it should be visible
+--   box.traced   Edit Mode draws its outline: it's drawn in play, or was asked for
+--   box.kept     for `stack` pieces: it would be visible without its "when it shows" rule (seq.Stands)
 function HUD.Update(box)
 	if box.holds then
-		-- (Switched off or on again, what was stuck to it glides home or back, over the time a piece fades.)
+		-- Switched off or on: the pieces docked to it glide to their new places while it fades.
 		local gone = Gone(box) and true or false
 		if (box.heldGone or false) ~= gone then
 			Hand.turning = box
@@ -2401,30 +2307,22 @@ function HUD.Update(box)
 			Released(box)
 		end
 	end
-	if box.foreign then return end   -- Blizzard shows and hides its own frames
-	-- A piece shows as play draws it. In Edit Mode one that was asked for comes up too (Show.Asked: a piece of the
-	-- screen, its group, a pick, a find), but a window, a piece its own header drags (HUD.DragHandle) and one whose
-	-- content another piece shows (`away`).
+	if box.foreign then return end   -- Blizzard's code shows and hides these
+	-- away: another piece shows its content. plays: visible in play. draws: and there's something in it (a target frame
+	-- has nothing without a target). asked: Edit Mode wants it visible (Show.Asked).
 	local away = box.awayFn ~= nil and box.awayFn() == true
 	Samples.asking = box
-	-- (Switched off, its panel's On: hidden in play, whatever its addon draws of it.)
 	local plays = box.shownFn() and not (box.switch ~= nil and box.switch.get() ~= true)
-	-- (Up for play with nothing in it just now, a target's frame with no target: nothing of it is drawn.)
 	local draws = plays and not (box.emptyFn ~= nil and box.emptyFn() == true)
 	Samples.asking = nil
 	local asked = not box.window and not box.ownDrag and not away and Show.Asked(box)
 	local show = plays or asked
-	-- Under the world map at full screen nothing of the HUD shows; a window is its player's to open.
 	if covered and not box.window then show = false end
-	-- (Away by its "when it shows" rule, Visible.lua: hidden for good, so it takes no click. box.kept: it would show
-	-- but for that rule, so a `stack` piece keeps its room, seq.Stands. Only a `stack` piece asks it.)
 	if box.stack then box.kept = show and true or false end
 	if box.gone and not unlocked then show = false end
 	box.up = show and true or false
-	-- Traced in Edit Mode: play draws it, or it was asked for.
 	box.traced = (show and (draws or asked)) and true or false
-	-- Its mover follows (`away` can change while Edit Mode is open), and knows whether there is anything of the
-	-- piece under it: play's, or its sample.
+	-- The mover may have to change too. m.drawn: something of the piece is visible under it.
 	local m = box.mover
 	if m and unlocked then
 		local drawn = (draws or Samples.Sampled(box) or (show and Show.Headed(box))) and true or false
@@ -2436,14 +2334,13 @@ function HUD.Update(box)
 		m:SetShown(on)
 	end
 	if not box.secure then
-		-- Only as it changes: the game refuses even a show of what is already up when it guards it, in a fight. A
-		-- window the game guards (Busy) that has to change in one waits for its end, Hand.Flush. (The flight master's
-		-- stays up inside the game's window, so the game's window opening in a fight shows it without us.)
+		-- Only if it changes: in combat the game even refuses to show a protected frame that's already visible.
+		-- A protected box waits until combat ends (Hand.Flush).
 		if (box:IsShown() and true or false) ~= box.up then
 			if Busy(box) then
 				waiting[box] = true
 			else
-				-- (Going, with the gamepad's navigation on it: let go of first, UI.PadLetGo.)
+				-- Take the gamepad's cursor off a box before it's hidden.
 				if not box.up and Shy.UI and Shy.UI.PadLetGo then Shy.UI.PadLetGo(box) end
 				box:SetShown(box.up)
 			end
@@ -2458,10 +2355,9 @@ function HUD.Update(box)
 			RegisterStateDriver(box, "visibility", rule)
 		end
 	end
-	-- (A `stack` piece shown or hidden: the pieces that share its host's side are seated again. They glide over the
-	-- time a piece fades. One hidden by its "when it shows" rule keeps its room, so nothing moves for it.)
+	-- When a `stack` piece appears or disappears, the pieces after it glide to their new places while it fades.
 	if Follow and seq.First(box) and not box.secure then
-		-- (Only as it comes or goes while it stays docked: a piece docked or set free elsewhere moves as that says.)
+		-- Only while it stays docked. When it's docked or undocked, other code moves it.
 		local on, was = seq.StandsOn(box), seq.stood[box]
 		if (on == nil) ~= (was == nil) and box.dockedOn and DockSide(box) and Host(box) then
 			Hand.turning = box
@@ -2474,9 +2370,8 @@ end
 
 -- Edit Mode: the veil, the grid over it (Grid.lua), snap guides, toolbar
 
--- The veil: black over the world while you arrange, so the world steps back and your pieces stand out on it. The
--- lowest frame there is: every piece and window, ours and the game's, stands over it. The world, its nameplates
--- and the words over heads are under it.
+-- The veil: a dark layer that dims the world in Edit Mode. It has the lowest strata and level, so all UI frames are
+-- above it. The world, nameplates and names over heads are below it.
 local overlay = CreateFrame("Frame", nil, UIParent)
 overlay:SetAllPoints()
 overlay:SetFrameStrata("BACKGROUND")
@@ -2486,14 +2381,13 @@ overlay.strength = 0.5
 overlay.veil = overlay:CreateTexture(nil, "BACKGROUND", nil, -8)
 overlay.veil:SetAllPoints()
 Theme.Paint(overlay.veil, 0, 0, 0, overlay.strength)
--- How strong the veil lies now. Nil: it is away.
+-- The veil's opacity now, or nil if it's hidden.
 function HUD.Veil()
 	if not overlay:IsShown() then return nil end
 	return overlay.strength * overlay:GetAlpha()
 end
 
--- Guides shown while a box is snapped to something: the line it lands on, at full strength. Children of UIParent
--- so they also show over Edit Mode.
+-- The lines that show what a dragged box snaps to.
 local guides = CreateFrame("Frame", nil, UIParent)
 guides:SetAllPoints()
 guides:SetFrameStrata("DIALOG")
@@ -2504,8 +2398,8 @@ guideV:SetWidth(2)
 guideV:Hide()
 guideH:SetHeight(2)
 guideH:Hide()
--- The seat: where a dragged box goes if it is let go of now, drawn while it is within reach of its home. Docking
--- where it was made to, it says so. The beckon: fainter, where a piece apart from its pair would join it again.
+-- seat: the outline of where a dragged box will go when dropped. beckon: a fainter one, at the spot where it would join
+-- the piece it was made for.
 local seat = CreateFrame("Frame", nil, guides)
 UI.Skin(seat, function()
 	local r, g, b = Theme.Accent()
@@ -2522,15 +2416,15 @@ end, function()
 end)
 beckon:Hide()
 
--- Shown or hidden, told only as that changes: these are asked on every frame of a drag. (Everything that shows or
--- hides one of them comes through here.)
+-- Shows or hides a guide. Runs on every frame of a drag, so it only calls the game when something changes. Always use
+-- this one, or frame.up is wrong.
 function guides.Lit(frame, on)
 	if frame.up == on then return end
 	frame.up = on
 	frame:SetShown(on)
 end
 
--- (Laid again only where it changed: a drag asks for the same seat frame after frame.)
+-- Shows seat or beckon at a rectangle. words: optional text in its middle.
 local function Mark(frame, left, bottom, width, height, words)
 	if frame.up and frame.ml == left and frame.mb == bottom and frame.mw == width and frame.mh == height and frame.said == words then return end
 	frame.ml, frame.mb, frame.mw, frame.mh, frame.said = left, bottom, width, height, words
@@ -2549,7 +2443,7 @@ local function Mark(frame, left, bottom, width, height, words)
 	guides.Lit(frame, true)
 end
 
--- The guide lines at x across and y up (nil: none that way), set only where they changed.
+-- Shows the vertical guide at x and the horizontal one at y. nil hides it.
 function guides.At(x, y)
 	if x ~= nil and guideV.at ~= x then
 		guideV.at = x
@@ -2563,15 +2457,14 @@ function guides.At(x, y)
 		guideH:ClearAllPoints()
 		guideH:SetPoint("LEFT", guides, "BOTTOMLEFT", 0, y)
 	end
-	-- (Put away, a line is laid in full when it next shows: the screen may have changed size meanwhile.)
+	-- The screen's size may change while a line is hidden, so it's set up again when it's next shown.
 	if x == nil then guideV.at = nil end
 	if y == nil then guideH.at = nil end
 	guides.Lit(guideV, x ~= nil)
 	guides.Lit(guideH, y ~= nil)
 end
 
--- The side of the host a piece in reach would join, lit along its length (side nil: put away). Laid only as it
--- changes.
+-- A line along the side of the host that the dragged piece would dock to. l, b, w, h: the host. side nil hides it.
 local join = guides:CreateTexture(nil, "OVERLAY")
 Theme.Paint(join, UI.colors.hot)
 join:Hide()
@@ -2599,8 +2492,8 @@ local function Unseat()
 	guides.Join(nil)
 end
 
--- The moment a piece docks: the seam between it and its host lights along its length, holds a moment and fades,
--- once, with a soft click. No words: that is the whole of it. Made the first time a piece docks.
+-- When a piece docks, the seam between it and its host lights up and fades, with a click sound. HOLD and FADE are in
+-- seconds.
 local Joined = { HOLD = 0.2, FADE = 0.7, WIDE = 2, at = 0 }
 function Joined.Step()
 	local f = Joined.frame
@@ -2629,7 +2522,7 @@ function Joined.Flash(box)
 		f:Hide()
 		Joined.frame = f
 	end
-	-- In the seam, as long as the two stand side by side.
+	-- As long as the part where the two are next to each other.
 	local seam, wide = SEAM, Joined.WIDE
 	f.seam:ClearAllPoints()
 	if UPRIGHT[side] then
@@ -2650,8 +2543,7 @@ function Joined.Flash(box)
 	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 end
 
--- The rail's frame. LayoutBar.lua dresses it, lays what is on it and places it; here it is made, shown with the
--- mode and dragged.
+-- The frame of Edit Mode's toolbar. LayoutBar.lua fills it and places it. This file shows it and handles dragging it.
 local Bar = {}
 local toolbar = CreateFrame("Frame", nil, UIParent)
 toolbar:SetSize(1, 1)
@@ -2665,11 +2557,10 @@ toolbar:Hide()
 
 local function Round(v, step) return math.floor(v / step + 0.5) * step end
 
--- Nothing snaps or sticks now: Shift is held, or Edit Mode is open with its own Snap box off (Grid.lua).
+-- True while a dragged piece must not snap or dock: Shift is held, snapping is off in Edit Mode (Grid.lua), HUD.TakeUp's
+-- caller says no (keeps), or the piece's addon handles the drop itself (`claims`).
 function HUD.Free()
-	-- (Taken up from code: kept to the mouse, or lining up only while its owner says so.)
 	if keeps and dragging and (keeps == true or not keeps()) then return true end
-	-- (Its owner takes the drop now, a bar opening a gap for it: no seat is shown or taken.)
 	if dragging and dragging.claimFn and dragging.claimFn() then return true end
 	local grid = Shy.Grid
 	if grid and grid.Free then return grid.Free() end
@@ -2681,28 +2572,28 @@ function HUD.GridStep(v)
 	return Round(v, GRID / 2)
 end
 
--- Box rectangle in UIParent units: left, bottom, width, height. Nil when it can't be read.
+-- A box's or frame's rectangle in UIParent units: left, bottom, width, height. nil if it can't be read.
 function Rect(box)
 	local k = Hand.at and Hand.rides[box]
 	if k then return Hand.sl + k[1], Hand.sb + k[2], k[3], k[4] end
-	-- (A game frame's stand-in forwards each method: its frame is asked straight.)
+	-- An adopted box forwards every method. Asking the frame directly is cheaper.
 	local f = box.foreign or box
 	local left, bottom, width, height = f:GetLeft(), f:GetBottom(), f:GetWidth(), f:GetHeight()
 	if left == nil or bottom == nil or width == nil or height == nil then return nil end
 	if issecretvalue(left) or issecretvalue(bottom) or issecretvalue(width) or issecretvalue(height) then return nil end
 	local s = Scaled(box)
-	-- (Gliding to its place, Glide.lua: where it is going, not where it is on its way.)
-	local g = Hand.shift[box]
+	-- While it glides, or is anchored to a piece that does, return where it will end up.
+	local g = next(Hand.shift) and (Hand.shift[box] or Hand.Carrier(box))
 	if g then return left * s - g.vx, bottom * s - g.vy, width * s, height * s end
 	return left * s, bottom * s, width * s, height * s
 end
 
--- What stands on the screen for a box, and so what its edges are: the border its look draws, the one Meet joins
--- by. Snapping, sizing, docking and seats all go by it, for ours and the game's alike:
---   the panel an addon draws round a game frame (HUD.SetHousing: the minimap's, chat's, the meter's)
+-- A box's face: the region whose edges you see as the box's border. Snapping, sizing and docking all use it. It's the
+-- first of these that exists:
+--   the panel an addon draws around a game frame (HUD.SetHousing: the minimap, chat, the damage meter)
 --   the frame its mover covers (HUD.Cover: a deck's column)
---   the look fitted inside the box (UI.LookOutline: a border under a head, say)
---   else the box.
+--   the look's border, if that isn't the same size as the box (UI.LookOutline)
+--   the box
 function Face(box)
 	if box.foreign then return HUD.HousingOf(box.foreign) or box end
 	if box.cover then return box.cover end
@@ -2715,13 +2606,12 @@ function Face(box)
 end
 HUD.Face = Face
 
--- A piece's whole window, border and all: its line runs round it, its fade covers it and a click anywhere on it
--- picks the piece. One rule for every piece, ours and the game's:
---   what its def says (`extent`: a frame or a region, or a function giving one), where the window is bigger than
---   the box: tabs over it, a head, a housing nothing else tells of
---   else its face: the panel drawn round a game frame (HUD.SetHousing), the frame it covers (HUD.Cover)
---   else the frame its handles stand on (HUD.Grip's `over`: a housing of its own)
---   else the box.
+-- The region of a piece's whole window. In Edit Mode its outline and its fade cover this, and a click on it picks the
+-- piece. It's the first of these that exists:
+--   `extent` from its definition, for a window that's bigger than the box (tabs or a header over it)
+--   its face
+--   the frame its handles are on (HUD.Grip's `over`)
+--   the box
 local function Extent(box)
 	local e = box.extent
 	if type(e) == "function" then e = e(box) end
@@ -2735,9 +2625,10 @@ local function Extent(box)
 	return box
 end
 
--- Where a box's home has it, for a box this wide and tall: left and bottom in UIParent units. The home is
--- its default position, an adopted frame's given one, or the game's own single anchor on the screen; nil
--- where there is none to work out.
+-- The left and bottom of a box of that size at its home, in UIParent units. The home is the default position of our box,
+-- or for an adopted frame the one from HUD.SetHome, else the game's anchor. nil if the game anchors it to something
+-- other than the screen.
+-- game: true to use the game's anchor even if it was given a home.
 local function HomeAt(box, width, height, game)
 	local p
 	if not box.foreign then
@@ -2749,7 +2640,6 @@ local function HomeAt(box, width, height, game)
 		local at = box.home[1]
 		if (at[2] == UIParent or at[2] == "UIParent") and type(at[3]) == "string" and type(at[4]) == "number" and type(at[5]) == "number" then
 			local k = Scaled(box) * SetAt(box, at) / box:GetScale()
-			-- (Clear of the bars on the screen's edges, unless it is the game's own anchors that are asked for.)
 			p = { at[1], at[3], at[4] * k, at[5] * k - (game and 0 or Edge.Sink(box)) }
 		end
 	end
@@ -2761,21 +2651,20 @@ local function HomeAt(box, width, height, game)
 		y - (p[1]:find("BOTTOM") and 0 or p[1]:find("TOP") and height or height / 2)
 end
 
--- Whether a frame that shows is in sight: not faded out.
+-- Whether a frame isn't faded out. Doesn't check that it's shown.
 function Hand.Lit(frame)
 	local alpha = frame:GetEffectiveAlpha()
 	return not issecretvalue(alpha) and alpha >= 0.05
 end
 
--- The skirt of the piece in hand: what is docked straight under it or over it and goes where it goes (the info bar
--- under the chat). The two land as one body: lowB is how far that reaches under the piece's foot, highT over its
--- head, seams and all. flB, flT: the skirt may turn to the piece's other side (made as wide as its host and seated
--- by the core, not stuck there by hand). skB, skT: how tall it stands there, seam and all. Read once as the piece
--- is taken up, by the side each is on when nothing pushes it off (where it rides, carried).
+-- Measures the pieces docked under and over the dragged one (its skirts, like the info bar under chat), once when the
+-- drag begins. They move along and are dropped with it. Seams are included:
+--   skB, skT     the height of those under and over it
+--   lowB, highT  how far they reach past the piece's bottom and top
+--   flB, flT     true if they can move to the other side (HUD.Skirts, and not placed there by hand)
 function Hand.Skirt(box, bl, bh)
 	Hand.lowB, Hand.highT, Hand.skB, Hand.skT, Hand.flB, Hand.flT, Hand.pushed = 0, 0, 0, 0, false, false, false
 	if not bl then return end
-	-- (Every one docked to it counts, however far out it stacks: what it hangs from may be another of them.)
 	for _, other in ipairs(boxes) do
 		if other ~= box and other.dockedBy and RawHost(other) == box and Visible(other) then
 			local side = DockSide(other)
@@ -2794,38 +2683,37 @@ function Hand.Skirt(box, bl, bh)
 			end
 		end
 	end
-	-- (It hangs from the piece's host face: where that is not the piece's own rect, the body reaches that much less or more.)
+	-- They're docked to the piece's host face, which can be larger or smaller than the piece.
 	if Hand.skB > 0 then Hand.lowB = math.max(0, Hand.skB - Hand.hy) end
 	if Hand.skT > 0 then Hand.highT = math.max(0, Hand.skT + Hand.hy + Hand.hh - bh) end
-	-- (Left pushed home on the screen's edge, it is taken up so: the skirt stays turned till it is pulled clear.)
+	-- If it was pushed against the screen's edge, the skirts stay on the other side until it's pulled away.
 	local saved = Saved(box)
 	local was = saved and not DockSide(box) and saved.snug
 	if (was == "FOOT" and Hand.flB) or (was == "TOP" and Hand.flT) then Hand.pushed = was end
 end
 
--- Whether the skirt has room on the piece's other side, the piece itself seated with its bottom at db on `side` of
--- a host (or at the screen's edge): on the screen there, past a skirt that stands there already (it stacks on, as
--- the info bar under chat goes over the one on chat's head). What else stands there doesn't refuse it: a push always
--- lands the piece, as any seat is taken whatever stands in it.
+-- Whether the skirts fit on the screen on the piece's other side, after the ones already there. db: the piece's bottom
+-- in its seat. side: the host's side it's on. Other pieces that may be there aren't checked.
 function Hand.Room(db, side)
 	if side == "TOP" then return db + Hand.hy + Hand.hh + Hand.skT + Hand.skB <= Hand.sh end
 	return db + Hand.hy - Hand.skT - Hand.skB >= 0
 end
 
--- How far past the body's seat the hand has to push before the piece lands itself: till the piece's own edge is
--- within SNAP of its own line, as any edge snaps to a line. Never less than PUSH. lift: the skirt's height.
+-- How far you must push a piece past the spot where its skirt lines up, before the piece itself does: until its edge is
+-- within SNAP of the line, and at least PUSH. lift: the skirt's height.
 function Hand.Need(lift)
 	return math.max(PUSH, math.abs(lift) - SNAP)
 end
 
--- Where the piece in hand lands over ("TOP") or under ("BOTTOM") a host, its skirt between the two: first as one
--- body, the skirt's far edge a seam off the host. Pushed on (Hand.Need) the piece lands itself and the skirt turns
--- to its other side, where it has room; it stays so until pulled back to within SNAP of the body's seat (`was`:
--- it stood so a step ago). db: the piece's own seat, bottom: where the hand has it.
--- Returns the seat's bottom, whether the piece lands itself (snug), and how far the hand is from the pair: from the
--- nearer of the two seats, so a push on its way to landing the piece still counts as near.
+-- The seat over ("TOP") or under ("BOTTOM") a host for a dragged piece with skirts. First the skirts line up with the
+-- host, between it and the piece. If you push further (Hand.Need), the piece itself docks to the host and the skirts
+-- move to its other side if they fit. That lasts until you pull back to within SNAP of the first seat.
+--   db      the piece's bottom when it's docked itself
+--   bottom  the piece's bottom now
+--   was     true if it was docked itself on the last step
+-- Returns the seat's bottom, true if the piece itself docks ("snug"), and the distance to the nearer of the two seats.
 function Hand.Body(side, db, bottom, was)
-	-- (Docked by its panel, what hangs from it starts at the panel's edge: its whole height counts.)
+	-- When it docks by its panel, the skirts start at the panel's edge, so their whole height counts.
 	local low, high = Hand.lowB, Hand.highT
 	if Hand.byFace then low, high = Hand.skB, Hand.skT end
 	local lift = side == "TOP" and low or -high
@@ -2837,9 +2725,8 @@ function Hand.Body(side, db, bottom, was)
 	return db + lift, false, near
 end
 
--- Every other piece as `box` sees it, taken now (see Hand, above). `held`: for the whole drag or sizing, till
--- Hand.Drop; else for one Snap. What hangs from the piece (docked to it, however far down, or led by it) is in
--- none of the lists: it moves with it.
+-- Reads everything a drag of `box` needs into Hand. held: true for a whole drag or resize, until Hand.Drop. Otherwise
+-- it's only for one Snap.
 function Hand.Take(box, held)
 	Hand.box, Hand.held = box, held or false
 	Hand.sw, Hand.sh = UIParent:GetWidth(), UIParent:GetHeight()
@@ -2854,7 +2741,7 @@ function Hand.Take(box, held)
 	Hand.Others(box)
 end
 
--- What the piece in hand shows and docks by, off its own corner: read as it is taken, and again as that changes shape.
+-- Reads the dragged piece's face and host face, relative to its bottom left. Done again if its shape changes.
 function Hand.Fit(box, bl, bb, bw, bh)
 	Hand.faced = false
 	local face = Face(box)
@@ -2871,9 +2758,9 @@ function Hand.Fit(box, bl, bb, bw, bh)
 	end
 end
 
--- The border the piece in hand is lined up by, off its own corner (lx, ly, lw, lh): its face, or the housing a bar
--- heads. What is docked over or under the bar stands in that housing too, and is counted as its skirt (lowB, highT):
--- padB and padT are how far the housing reaches past the skirt's end.
+-- Reads the border the dragged piece lines up by (lx, ly from its bottom left, lw, lh): its face, or its housing if it's
+-- the root of one. Bars docked to it are in that housing too and already counted in lowB and highT. padB and padT are
+-- how far the housing goes past those.
 function Hand.Border(box, bl, bb, bw, bh)
 	Hand.lx, Hand.ly, Hand.lw, Hand.lh, Hand.padB, Hand.padT = 0, 0, bw, bh, 0, 0
 	if Hand.faced then Hand.lx, Hand.ly, Hand.lw, Hand.lh = Hand.fx, Hand.fy, Hand.fw, Hand.fh end
@@ -2893,8 +2780,8 @@ function Hand.Border(box, bl, bb, bw, bh)
 	Hand.lx, Hand.ly, Hand.lw, Hand.lh = l - bl, -foot, w, bh + foot + head
 end
 
--- The border e's piece is lined up by (e.ll, lb, lw, lh): its own edges, or those of the housing it stands in, given
--- once by the housing's first piece (e.ll false for the rest). Pieces in one housing with `box` line up by their own.
+-- Sets the border other pieces line up with (e.ll, lb, lw, lh): the piece's edges, or its housing's. Only the housing's
+-- root returns that, e.ll is false for the rest. If `box` is in the same housing, the pieces' edges are used.
 function Hand.Lines(e, box)
 	local h = not e.block and Hand.Housing(e.box)
 	if h and Shy.Housings.Groups.Of(box) ~= h then
@@ -2910,16 +2797,15 @@ function Hand.Lines(e, box)
 	e.near = e.like and Hand.Near(Hand.lw, Hand.lh, e.lw, e.lh)
 end
 
--- The other pieces as `box` sees them: Hand.others.
+-- Fills Hand.others for a drag of `box`.
 function Hand.Others(box)
 	local made = MadeHost(box)
-	-- The sides taken already: a piece docked there, or the piece's own host on the side it hangs from. Hand.full
-	-- [side][piece], read once for the carry. (What rides along is in none.)
+	-- Hand.full[side][piece]: that side is taken, by a docked piece or by the piece's host.
 	local full = Hand.full
 	for _, taken in pairs(full) do
 		for k in pairs(taken) do taken[k] = nil end
 	end
-	-- Any piece lands past the `stack` pieces that stand on a host's side already: how tall those are, by host.
+	-- Hand.past: how high the `stack` pieces on each side of a host are. Other pieces dock past them.
 	local stacks = seq.First(box)
 	Hand.wide = stacks or Skirts(box)
 	Hand.nrows = 0
@@ -2940,7 +2826,8 @@ function Hand.Others(box)
 	for _, other in ipairs(boxes) do
 		if other ~= box and Visible(other) and not (other.leader ~= nil and Lead(other) == box)
 			and not (other.goesWith == box and not HUD.IsPlaced(other)) then
-			-- (One that would dock to this box, however far down, can't be its host. One docked to it rides along.)
+			-- hosted: it would dock to `box`, directly or through others, so it can't be its host.
+			-- rides: it's docked to `box`, so it moves along.
 			local hosted, rides = false, false
 			local up, k = other, 0
 			while up and k < DEPTH and not hosted do
@@ -2960,25 +2847,21 @@ function Hand.Others(box)
 				end
 			end
 			do
-				-- (Up with nothing in it, a pet's frame with no pet: nothing is seen there, so it offers no seat and
-				-- no line, and is in nothing's way. The piece this one was made for keeps its seat: the debuffs go
-				-- under the buffs with no buff up.)
-				-- (One of several game frames in a panel, the bars in their housing: the panel's edges are the seat
-				-- and the lines, told once, by the first of them. The rest stand behind it.)
+				-- drawn: there's something to see. False for an empty piece (a pet frame without a pet) and for the
+				-- pieces of a panel that don't lead it. Only the made host still counts when it's empty: the debuffs
+				-- dock under the buffs even with no buff showing.
 				local block = Hand.Block(other, box)
 				local drawn = other.traced ~= false and not (block and not Hand.Leads(block, other))
-				-- (A `stack` piece offers another no seat while it stands in a stack: that one joins the stack, by the
-				-- stack's host.)
+				-- A `stack` piece doesn't dock to another one that's in a stack. It joins that stack, through its host.
 				local dock = (drawn or other == made) and not hosted and CanDock(box, other) and not (stacks and seq.stood[other])
 				local line = drawn and not rides and not other.still and not other.carried and not other.leader and not other.window
 				local mate = other.dock ~= nil and not other.foreign and MadeHost(other) == box and not DockSide(other)
 					and CanDock(other, box) and not Busy(other)
 				local m = other.mover
 				local shown = not rides and m ~= nil and m:IsShown() and Visible(m)
-				-- (A piece up on the screen that a seat would lay this one over: a seat clear of them comes first.
-				-- A window floats over pieces; what is part of another counts as that one; a deck's face is its
-				-- column, and what stands in it counts itself.)
-				-- One faded out of sight is not up (as the game's swing bars, stood in for).
+				-- cover: a visible piece that `box` shouldn't be placed on top of. Windows float over everything, a
+				-- piece with a leader counts as its leader, and in a deck (`cover`) the pieces inside count instead.
+				-- A faded out frame doesn't count (a game swing bar that Shy's replaces).
 				local cover = drawn and not box.window and not rides and not hosted and not other.window and not other.leader
 					and not other.retired and not other.cover and Hand.Lit(other.foreign or other)
 				if dock or line or mate or shown or cover then
@@ -2994,13 +2877,13 @@ function Hand.Others(box)
 					e.sb, e.st = 0, 0
 					e.block = block ~= nil and block.group == true
 					e.grows, e.ll = e.block and block.region or false, false
-					-- (Up on the screen and no seat for this one: why not, in a word, said as it is laid over it.)
+					-- The reason it can't dock here, shown when you drag it onto that piece.
 					e.why = not dock and drawn and not hosted and not rides and not box.window and not other.window
 						and HUD.Refused(box, other) or false
 					if dock then
 						e.hl, e.hb, e.hw, e.hh = Rect(HostFace(other, box))
 						e.dock = e.hl ~= nil
-						if not (block and block.group) then   -- (a group's housing is round its stack already)
+						if not (block and block.group) then   -- a group's housing already includes its stack
 							e.sb, e.st = Hand.past.BOTTOM[other] or 0, Hand.past.TOP[other] or 0
 						end
 					end
@@ -3018,7 +2901,7 @@ function Hand.Others(box)
 			end
 		end
 	end
-	-- The screen's top and bottom, for a piece that may dock there.
+	-- The screen's top and bottom.
 	if stacks and not box.nodock then
 		for _, name in ipairs(Edge.NAMES) do
 			n = n + 1
@@ -3034,14 +2917,12 @@ function Hand.Others(box)
 	Hand.n = n
 end
 
--- The housings were laid again while a piece is carried (a row opened for it, or it wears its own now), or the piece in
--- hand changed shape: their borders and its own are read again.
+-- Reads the borders again after the housings or the dragged piece changed shape during a drag (Hand.refit). Not done on
+-- every step: Hand.w and Hand.h keep the size from the start of the drag, so the face has to match that.
 Hand.refit = false
 function Hand.Grown()
 	if not Hand.refit then return end
 	Hand.refit = false
-	-- (Only then: its size stays the one it was taken at, so its face and border must too. Read at every step, a
-	-- piece that flows to another shape on the way would line up by its new face and its old size.)
 	local box = Hand.box
 	local bl, bb, bw, bh = Rect(box)
 	if bl then
@@ -3062,8 +2943,8 @@ function Hand.Grown()
 end
 Shy:On("SHY_HOUSINGS", function() Hand.refit = Hand.held == true end)
 
--- Whether a face at l, b, w wide and h tall would lie over another piece that is up: over it by more than a seam
--- both ways (a seam's touch is no more than standing beside it). `host` doesn't count, nor what rides along.
+-- Whether a face at that rectangle would cover another visible piece by more than a seam both ways. Ignores `host`
+-- and the pieces that move along.
 function Hand.Over(l, b, w, h, host)
 	local others = Hand.others
 	for i = 1, Hand.n do
@@ -3084,7 +2965,7 @@ function Hand.Drop()
 	for f in pairs(Hand.rides) do Hand.rides[f] = nil end
 end
 
--- What moves as one with the piece in hand, off its corner, read where it stands now (Hand.rides).
+-- Fills Hand.rides: the frames that move with the dragged piece.
 function Hand.Rides(box)
 	Hand.at, Hand.loose = nil, nil
 	local rides, kept = Hand.rides, Hand.kept
@@ -3108,17 +2989,18 @@ function Hand.Rides(box)
 		end
 	end
 end
--- (A window turned over its header lays itself out again: what rides on it is read again at the next step.)
+-- A piece that flips over its header changes its layout, so everything is read again on the next step.
 Shy:On("SHY_HUD_TURNED", function(box)
 	if Hand.box ~= box then return end
-	-- (Looked at again next frame, the mouse still or not: turned, it may go where its other side kept it from.)
+	-- Hand.again: take the next step even if the mouse doesn't move. It may fit in places now that it didn't before.
 	Hand.at, Hand.loose, Hand.refit, Hand.again = nil, true, Hand.held == true, Hand.held == true
 end)
 
--- The nearest line within reach, each way, for the face at Hand.l, Hand.b: how far, where the face's left or bottom
--- goes, the guide.
--- (The reach is the hand's: Hand.Pace. The line it stood on a step ago reaches STAY farther and counts STAY nearer:
--- between two lines close together it goes from one straight to the other, once.)
+-- Snapping to lines. Hand.X and Hand.Y offer a line and keep the nearest one in reach: Hand.xd (distance), xto (where
+-- the face's left goes) and xg (the guide), and the same with y for its bottom.
+
+-- The distance to compare, or nil if out of reach. The line it was on in the last step (held) reaches STAY further and
+-- counts as STAY nearer, so the piece doesn't flicker between two close lines.
 function Hand.Reached(d, held, reach)
 	if held then
 		if d > reach + STAY then return nil end
@@ -3127,12 +3009,12 @@ function Hand.Reached(d, held, reach)
 	if d >= reach then return nil end
 	return d
 end
--- The reach of a strong line: a share of a seat's at this speed. The one it stands on (`held`) keeps it as a seat does.
+-- The reach of a strong line (FEEL.border) at the current speed. held: it's on that line already.
 function Hand.Strong(held)
 	local reach = math.max(FEEL.rejoinSlow, Hand.rejoinR * FEEL.border)
 	return held and math.max(reach, FEEL.hold) or reach
 end
--- (A line that would take the face off the screen is none. Hand.across, up: the face's size.)
+-- Lines that would take the face off the screen are ignored. Hand.across, Hand.up: the face's width and height.
 function Hand.X(to, guide, reach)
 	if Hand.Inside(to, Hand.across, Hand.sw) ~= to then return end
 	local d = Hand.Reached(math.abs(Hand.l - to), to == Hand.onX, reach or Hand.snapR)
@@ -3144,8 +3026,7 @@ function Hand.Y(to, guide, reach)
 	if d and not (Hand.yd and Hand.yd <= d) then Hand.yd, Hand.yto, Hand.yg = d, to, guide end
 end
 
--- A carry starts: no speed yet (the first step reaches as far as any), no line or rail held.
--- (The screen's scale is read once a carry: Hand.Scale.)
+-- Resets speed, lines and rails for a new drag. Until there's a speed, the reach is the largest.
 function Hand.Fresh()
 	Hand.px, Hand.py, Hand.v, Hand.onX, Hand.onY, Hand.railed, carry.ui = nil, nil, nil, nil, nil, false, nil
 	Hand.aHost, Hand.aSide = false, false
@@ -3161,10 +3042,9 @@ function Hand.Scale()
 end
 Hand.Fresh()
 
--- The hand's speed, from the cursor each frame of the carry (x, y: GetCursorPosition's), smoothed over the last few
--- frames; and the reach that gives lines (Hand.snapR) and seats (Hand.rejoinR).
--- free: nothing lines up now (HUD.Free). The speed starts again, so the first step that lines up reaches as far as
--- any: Shift let go, an owner that says yes again, or the piece let go of.
+-- Measures the mouse's speed on each frame of a drag (x, y: from GetCursorPosition), and from it the reach of lines
+-- (Hand.snapR) and seats (Hand.rejoinR).
+-- free: HUD.Free(). The speed starts over, so when snapping is allowed again the reach is the largest.
 function Hand.Pace(x, y, elapsed, free)
 	local ui = Hand.Scale()
 	x, y = x / ui, y / ui
@@ -3184,13 +3064,10 @@ function Hand.Pace(x, y, elapsed, free)
 	Hand.rejoinR = FEEL.rejoinSlow + (REJOIN - FEEL.rejoinSlow) * k
 end
 
--- A piece on a seat or a line keeps the axis it isn't moved along. After a step's lining up (l, b: where it stands),
--- that axis is put back where the rail runs. A seat it is brought to comes first: the rail never keeps it from one.
--- A clear pull across (farther at speed), or a move that is no more one way than the other, breaks it away. Standing
--- on a seat or a line, a rail is laid from there (kept while one is laid already). x, y: the cursor's.
--- A window has no rail: it is placed from the hand afresh every frame (KWin's adjustWindowPosition and tldraw's
--- BoundsSnaps work it out from the raw pointer each time), so it never lags behind the hand and then leaps to it as a
--- rail breaks.
+-- Rails: a piece that is on a seat or line and moves mostly along it stays on it. Call it after snapping, with where the
+-- piece would go (l, b) and the mouse (x, y). Returns the corrected l, b.
+-- Pulling clearly across the rail, or moving about equally both ways, leaves it. Another seat in reach always wins.
+-- Windows have no rails, because after leaving one they would jump to the mouse.
 function Hand.Rail(box, x, y, l, b)
 	Hand.onX, Hand.onY = Hand.xto, Hand.yto
 	if not l or HUD.Free() or box.window then
@@ -3205,7 +3082,7 @@ function Hand.Rail(box, x, y, l, b)
 		local along, across = math.max(ax, ay), math.min(ax, ay)
 		local k = math.max(0, math.min(1, ((Hand.v or 0) - FEEL.slow) / (FEEL.fast - FEEL.slow)))
 		local away = FEEL.breakSlow + (FEEL.breakFast - FEEL.breakSlow) * k
-		-- (Nor is it held out from under the hand: the hand leaving the piece's edge breaks it too.)
+		-- off: the mouse isn't over the piece anymore, which also leaves the rail.
 		local w, h = Hand.w or math.huge, Hand.h or math.huge
 		local off = ax >= ay and (y < Hand.rb or y > Hand.rb + h) or ax < ay and (x < Hand.rl or x > Hand.rl + w)
 		if off or across >= away or (along < FEEL.rail * across and across >= FEEL.breakSlow / 2) then
@@ -3216,18 +3093,17 @@ function Hand.Rail(box, x, y, l, b)
 			return Hand.rl, b
 		end
 	end
-	-- (In a seat the rail runs from where it stands now: pulled off, it keeps that seat's line.)
+	-- In a seat the rail always starts from the current position.
 	if seated or (not Hand.railed and (Hand.xto or Hand.yto)) then
 		Hand.railed, Hand.rx, Hand.ry, Hand.rl, Hand.rb = true, x, y, l, b
 	end
 	return l, b
 end
 
--- The screen's foot and top for a piece with a skirt. The body lands first, its skirt a seam in from the edge. Pushed
--- on, it holds there: no other line takes it. Once the piece's own edge is within SNAP of the edge (Hand.Need) it
--- lands itself there and its skirt turns to its other side, where it has room; pulled back to within SNAP of the
--- body's line the two are one body again. Nothing lies between the two places. A skirt with no room to turn holds
--- the body however far it is pushed. left: the piece's; dy, fh: its face's bottom off its own, and its height.
+-- Lines up a piece with skirts at the bottom and top of the screen. Works like Hand.Body: first the skirt is a seam from
+-- the edge. If you push further it stays there, until the piece itself snaps to the edge and the skirt moves to its
+-- other side. If the skirt doesn't fit there, the piece stays where it is however far you push.
+-- dy, fh: the bottom of the piece's face relative to the piece, and the face's height.
 function Hand.Edges(left, dy, fh)
 	local b = Hand.b
 	local low, high = Hand.lowB + Hand.padB, Hand.highT + Hand.padT
@@ -3266,7 +3142,8 @@ function Hand.Edges(left, dy, fh)
 	end
 end
 
--- What Snap shows, set as it ends: the seat and the beckon where marked (off where not), the guide lines.
+-- Called at the end of Snap: hides the outlines that aren't in use and sets the guide lines.
+-- joined: true to keep the line on the host's side.
 local function Shows(seatOn, beckonOn, x, y, joined)
 	if not seatOn then guides.Lit(seat, false) end
 	if not beckonOn then guides.Lit(beckon, false) end
@@ -3274,7 +3151,8 @@ local function Shows(seatOn, beckonOn, x, y, joined)
 	guides.At(x, y)
 end
 
--- box.docking, kept in the box's own two tables: it is worked out on every frame of a drag.
+-- Returns the value for box.docking: { side, host, level, along }. off: how far it is from the host's `level` edge along
+-- the side, or nil. The tables are reused, since this runs every frame of a drag.
 function Hand.Docking(box, side, host, level, off)
 	local d = box.dockingKept or { false, false, false, false, words = false, snug = false, ins = false, kind = false }
 	box.dockingKept = d
@@ -3288,11 +3166,11 @@ function Hand.Docking(box, side, host, level, off)
 	return d
 end
 
--- The bars in hand brought to chat or the damage meter standing apart: their housing lands a seam off the window's
--- border, level with its foot, top or middle, and the window docks to them there as they are let go of (box.rejoin,
--- Hand.pair: the housing's root, the side of it the window takes, the edge the two keep level and how far off it).
--- `was`: the window it stood by a step ago, which keeps it a little longer. Returns where the bars' corner goes, how
--- far that is and the housing's rect there; nil with none in reach.
+-- When you drag action bars next to an undocked chat or damage meter, the housing snaps to that window, and on the drop
+-- the window docks to the bars (box.rejoin). Hand.pair says how: root (the housing's root), side (its side the window
+-- goes on), level and off (the edge the two line up on, and how far from it).
+-- was: the window from the last step, which has a longer reach. Returns the window, the bars' left and bottom, and the
+-- housing's rectangle there. nil if none is in reach.
 Hand.pair = { mate = false, root = false, side = false, level = false, off = 0 }
 function Hand.Pair(left, bottom, was)
 	local best, mate, toL, toB, fl, fb, fw, fh
@@ -3307,7 +3185,7 @@ function Hand.Pair(left, bottom, was)
 				Hand.Level(bb, e.b + (e.h - body.h) / 2, body.h, Hand.sh, 1)
 				local at = Hand.lvTo
 				for s = 1, 2 do
-					-- (The window at the housing's right, then at its left.)
+					-- 1: the window is right of the housing, 2: left of it.
 					local bl = s == 1 and e.l - SEAM - body.w or e.l + e.w + SEAM
 					local l, b = bl - body.x, at - body.y
 					local d = math.abs(l - left)
@@ -3330,7 +3208,7 @@ function Hand.Pair(left, bottom, was)
 	pair.off = high and (mate.b + mate.h) - (fb + fh) or mate.b - fb
 	return mate.box, toL, toB, fl, fb, fw, fh
 end
--- Whether another housing carried along would lie over the window, the bars' corner at l, b.
+-- Whether another dragged housing than `but` would cover the window `e`, with the bars at l, b.
 function Hand.Covers(e, but, l, b)
 	for _, body in ipairs(Hand.bodies) do
 		local x, y = l + body.x, b + body.y
@@ -3342,12 +3220,15 @@ function Hand.Covers(e, but, l, b)
 	return false
 end
 
--- Where a dragged box at (left, bottom) should stand. Within reach of its home it goes home (box.homing:
--- let go of now it is no longer a box the player placed). Else its face lines up with the screen's middle
--- and edges and with other pieces' faces, side to side or a seam apart; else the grid. In hand, it reads the
--- other pieces as they were taken (Hand), and asks the game for nothing more.
+-- Where a dragged box at (left, bottom) goes: returns the snapped left and bottom, and shows the outlines and guides. It
+-- takes the first of these that's in reach:
+--   its home. Sets box.homing
+--   a seat on another piece. Sets box.docking (Hand.Docking)
+--   a spot where a piece made for this box can dock to it. Sets box.rejoin, that piece
+--   lines: the screen's middle and edges, other pieces' borders, then the grid
+-- The drop code reads those fields.
 local function Snap(box, left, bottom, width, height)
-	-- (The seat it stood in a step ago, if any: it keeps it against another as near.)
+	-- The state of the last step. What it was in then has a longer reach.
 	local was = box.docking
 	local wasSide, wasHost = was and was[1], was and was[2]
 	local wasSnug = was and was.snug
@@ -3362,7 +3243,7 @@ local function Snap(box, left, bottom, width, height)
 		return left, bottom
 	end
 	if Hand.held and Hand.box == box then Hand.Grown() else Hand.Take(box) end
-	-- Not yet a seam from where it stood in its seat: it is still in it, whatever else is near.
+	-- Moved less than a seam from the seat it was in when the drag began: it stays there.
 	local at = box.leftSeat and box.leftAt
 	box.stays = nil
 	if at and at[1] and math.abs(left - at[1]) < SEAM and math.abs(bottom - at[2]) < SEAM then
@@ -3372,31 +3253,25 @@ local function Snap(box, left, bottom, width, height)
 	end
 	local sw, sh = Hand.sw, Hand.sh
 	local others = Hand.others
-	-- (The nearest place a piece apart from its pair would join it: beckoned to while nothing is in reach.)
+	-- Where it would join the piece it's made for: distance, left and bottom. Outlined while nothing is in reach.
 	local callD, callL, callB
 
-	-- A window: within reach of a side of another window it docks there (box.docking = { side, host }), and its
-	-- home is that side, not a place of its own. Its made host comes first; never one docked to it in turn. Every
-	-- seat reaches as far (REJOIN): docking takes no aim, and the piece stands in the seat while it is in reach.
-	-- A piece: the same beside a piece that offers itself, and beside any piece at all (Sticks). There it docks on the
-	-- side it is dropped against, level with that side's near edge, middle or far edge (OwnSeat, AlongSide), and the
-	-- outline says where: box.docking[4] = { the edge it keeps level with its host's, how far off it }.
-	-- A side with a piece docked on it already is taken (Hand.full): the seat is at the end of that row.
 	local declared = box.dock
-	-- (The face's place and size off the box's: what lies over another piece, or lines up, is the face.
-	-- A piece whose visible panel is a `cover` over a 1px anchor, like ShyDock's deck, docks by its cover.)
+	-- dx, dy, fw, fh: the face relative to the box. Lines and covering go by it.
+	-- ddx, ddy, dfw, dfh: the region it docks by. The box itself, or the face with Hand.byFace.
 	local dx, dy, fw, fh = 0, 0, width, height
 	if Hand.faced then dx, dy, fw, fh = Hand.fx, Hand.fy, Hand.fw, Hand.fh end
 	local ddx, ddy, dfw, dfh = 0, 0, width, height
 	if Hand.byFace then ddx, ddy, dfw, dfh = dx, dy, fw, fh end
 	local faceL, faceB = left + ddx, bottom + ddy
-	-- A piece with a home (not made to dock and not a stack bar) returns home when brought within reach of it,
-	-- rather than sticking to a neighbour that stands a seam off its home (the deck under the map).
+	-- The home is checked before the seats, or it would dock to a neighbor that's right next to its home. Not for pieces
+	-- made to dock. `stack` pieces check it after the seats.
 	local hl, hb = Hand.homeL, Hand.homeB
 	if not box.dock and (width ~= Hand.w or height ~= Hand.h) then hl, hb = HomeAt(box, width, height) end
-	-- (box.homeReach: its owner's reach for it, where a piece is meant to find its way back from farther.)
+	-- box.homeReach: a longer reach that the piece's addon can set.
 	local reach = box.homeReach or SEAT
-	-- (Pulled well clear of the home it was taken from, it is let go of that: brought back, it goes home as ever.)
+	-- leftHome: the drag began at its home, whose reach is then only a seam so that it comes loose. It has the normal
+	-- reach again once the piece was far enough away.
 	if box.leftHome and hl and math.max(math.abs(left - hl), math.abs(bottom - hb)) >= math.max(reach, REJOIN) then
 		box.leftHome = nil
 	end
@@ -3413,17 +3288,17 @@ local function Snap(box, left, bottom, width, height)
 		local near, fromD, nearOver
 		local fSide, fHost, fl, fb, fOb, fOh, fLevel, fOff, fOl, fOw, fMate, fSnug, fSpans, fIns, fKind, fLine
 		local aD, aHost, aSide, aL, aB
+		-- f*: the best seat so far. a*: the best "apart" spot (Hand.Band).
 		for i = 1, Hand.n do
 			local e = others[i]
-			-- (One docked to this box, however far down, can't be its host: Hand leaves those out.)
 			if e.dock then
 				local other = e.box
 				local ol, ob, ow, oh = e.hl, e.hb, e.hw, e.hh
 				do
-					-- (The screen's edge: its one side, an exact seat.)
-					local edge = other.edge
+					local edge = other.edge   -- the side to dock on, if it's one of the screen's edges
 					for s = 1, #SIDES do
 						local side = SIDES[s]
+						-- isMate: the seat it's made for. chosen: any other seat, where you pick the place along the side.
 						local isMate = other == made and side == own
 						local yours = not box.window and not isMate
 						local chosen = yours and not edge
@@ -3433,10 +3308,9 @@ local function Snap(box, left, bottom, width, height)
 							if ox then dl, level = ol + ox, "LEFT" end
 							if oy then db = db + oy end
 						end
-						-- (A `stack` piece lands past the `stack` pieces that stand there already.)
+						-- Past the `stack` pieces that are already there.
 						if side == "BOTTOM" then db = db - e.sb elseif side == "TOP" then db = db + e.st end
-						-- (One that would wear a housing of its own there seats past its host's, as it lands: Housings. A
-						-- bar at a housed bar's side is inside, joined or apart by where the hand holds it: Hand.Band.)
+						-- Past the housings (Hand.Pads). A bar next to a bar with a housing has three seats (Hand.Band).
 						if not e.padded then Hand.Pads(e, box) end
 						local out, pad, band, rowsDb = Hand.OUT[side], e.pd[side], false, db
 						if e.pf[side] then
@@ -3448,17 +3322,15 @@ local function Snap(box, left, bottom, width, height)
 						if pad then
 							if UPRIGHT[side] then dl = dl + out * pad else db = db + out * pad end
 						end
-						-- (The rows of a stack there stand as the side has it, whatever seat the hand picks at its end.)
+						-- rowsDb: the same without the seat picked by Hand.Band, for Hand.Between.
 						if e.pd[side] and not UPRIGHT[side] then rowsDb = rowsDb + out * e.pd[side] end
+						-- d: how far it is from this seat. nil: no seat here.
 						local d, off, snug, spans, line
-						-- (Over or under it with a skirt between the two: the body lands first, Hand.Body.)
 						local stood = wasSnug and other == wasHost and side == wasSide
 						if chosen and Hand.full[side][other] and not box.stack then
-							-- (Something is docked on that side already: no seat there. The end of that row has one.
-							-- A `stack` piece still docks there: the pieces on that side move under it.)
+							-- Taken: it can dock to the piece that's there instead. A `stack` piece goes in between.
 						elseif chosen then
-							-- (Against that side for at least half of the shorter of the two, where the hand has it: a
-							-- corner brushing past is no seat.)
+							-- The two must be next to each other for at least half of the shorter one.
 							local upright = UPRIGHT[side]
 							local at, size, lo, span = faceL, dfw, ol, ow
 							if upright then at, size, lo, span = faceB, dfh, ob, oh end
@@ -3475,12 +3347,11 @@ local function Snap(box, left, bottom, width, height)
 							local spanLo, spanHi = lo, lo + span
 							if Hand.hFrom then spanLo, spanHi = math.min(spanLo, Hand.hFrom), math.max(spanHi, Hand.hFrom + Hand.hSpan) end
 							if math.min(at + size, spanHi) - math.max(at, spanLo) >= math.min(size, spanHi - spanLo) / 2 then
-								-- Level with the host's near edge, middle or far edge, within as far along as across.
 								at, line = AlongSide(at, size, lo, span, upright, math.max(FEEL.align, Hand.rejoinR), upright and e.near)
 								Hand.hFrom, Hand.hSpan = nil, nil
 								local far = at + size / 2 > lo + span / 2
 								off = far and (at + size) - (lo + span) or at - lo
-								-- (Ranked by how far off the side it is: the side you bring it to is the one you aim at.)
+								-- Only the distance to the side counts, not the one along it.
 								if upright then
 									d, db, level = math.abs(faceL - dl), at, far and "TOP" or "BOTTOM"
 								else
@@ -3495,14 +3366,8 @@ local function Snap(box, left, bottom, width, height)
 							local upright = UPRIGHT[side]
 							local across, along = math.abs(faceL - dl), near
 							if not upright then across, along = near, across end
-							-- (A window held against a side of another, along it for half the shorter of the two, is in
-							-- reach of its seat there wherever along the side the hand has it: it lands in that seat. Only
-							-- how far off the side it is counts, so each of two windows docks to the other alike.)
-							-- It docks where the hand has it along that side, not at one set place on it: only how far off the
-							-- side it is counts, and it is never moved along the side more than FEEL.align, to be level with
-							-- the host's near edge, middle or far edge (AlongSide). Nothing jumps it there from afar (KWin's
-							-- window snapping lines edges up only once they are this close; tldraw's bounds snapping is the
-							-- same per axis), and so each of two windows docks to the other alike.
+							-- A window docks where you have it along the side. Only the distance to the side counts, and it's
+							-- moved along the side by at most FEEL.align, to line up with the host.
 							if box.window then
 								local at, size, lo, span = faceL, dfw, ol, ow
 								if upright then at, size, lo, span = faceB, dfh, ob, oh end
@@ -3516,14 +3381,14 @@ local function Snap(box, left, bottom, width, height)
 									else
 										dl, level, along = at, far and "RIGHT" or "LEFT", 0
 									end
-									-- (Level with the end Beside would pick anyway: nothing kept, so it keeps picking it, as the
-									-- host moves or is sized: right edges level once lefts would take it off the screen.)
+									-- If that's the edge Beside picks anyway, save no offset. Beside can then pick the other edge
+									-- when the host moves near the side of the screen.
 									if math.abs(off) < 0.01 and level == was then off = nil end
 								else
 									across = nil
 								end
 							elseif isMate and not (from and from[1] == side and from[2] == other) then
-								-- Re-docking to its own made host needs no exact corner aim: overlapping by half the narrower side suffices.
+								-- In its made seat the place along the side doesn't matter if they overlap by half the shorter one.
 								local at, size, lo, span = faceL, dfw, ol, ow
 								if upright then at, size, lo, span = faceB, dfh, ob, oh end
 								if math.min(at + size, lo + span) - math.max(at, lo) >= math.min(size, span) / 2 then
@@ -3532,13 +3397,13 @@ local function Snap(box, left, bottom, width, height)
 							end
 							d = across and math.max(across, along) or nil
 						end
-						-- A piece that will stand as wide as this host (the screen's edge, or a skirt over or under any
-						-- host) lands at the host's left, wherever along the side it is held. Only how far it is from
-						-- the side counts. It has to lie along the host for half of the narrower of the two.
-						-- (Between a host and a piece that hangs from it stands the host's stack. A `stack` piece brought
-						-- there joins that stack, by the host: the piece's own side there is no seat for it.)
-						-- (Nor is a side you pick with no room between it and the screen's edge.)
-						-- (DockSide: one let go keeps the side it hung from in its fields, and hangs from nothing.)
+						-- No seat on:
+						--   the side of a screen edge that faces away from the screen
+						--   for a `stack` piece, the side of a docked piece that faces its host. That's the host's stack.
+						--   (an adopted frame keeps dockedBy and dockedOn after an undock, so DockSide is checked too)
+						--   a side without enough room on the screen
+						-- A piece that gets as wide as this host goes to the host's left edge. Only its distance to the side
+						-- counts.
 						if (edge and side ~= edge) or (box.stack and other.dockedBy and other.dockedOn == OTHER_SIDE[side] and DockSide(other))
 							or (chosen and not edge and not box.stack and (UPRIGHT[side] and Hand.Inside(dl, dfw, sw) ~= dl
 								or not UPRIGHT[side] and Hand.Inside(db, dfh, sh) ~= db)) then
@@ -3550,11 +3415,10 @@ local function Snap(box, left, bottom, width, height)
 						end
 						if d then
 							if other == made then d = d - 1 end
-							-- (The seat it was taken from holds it only a seam's width: pulled off, it comes away at once.
-							-- Another band there is another seat.)
+							-- held: the seat it was in when the drag began. Its reach is only a seam, so it comes loose.
 							local held = from and from[1] == side and from[2] == other
 								and (not band or (pad or 0) == (e.pd[side] or 0))
-							-- (A `stack` piece over or under a stack has a seat before each piece in it too: Hand.Between.)
+							-- ins: the `stack` piece it would go before, or false (Hand.Between).
 							local ins = false
 							if box.stack and not UPRIGHT[side] and not held then
 								d, db, ins = Hand.Between(e, side, d, db, faceL, dl, faceB, dfh, spans,
@@ -3565,28 +3429,19 @@ local function Snap(box, left, bottom, width, height)
 							local mate = other == made and side == own
 							if mate then callD, callL, callB = d, dl - ddx, db - ddy end
 							if held then fromD = d end
-							-- One reach for every seat: the pair's, a host's and one you choose. No seat is refused for
-							-- what stands there: on a full screen most would be. Of the seats in reach, one that lays it
-							-- over no other piece comes before one that does; then the nearest.
-							-- (A window lies over pieces, and other windows, by nature. The pair's own seat is kept room
-							-- for by the plan that made the pair. A piece docked `tall` stands as tall as its host.)
-							-- (A seat tried keeps it farther than it took it: Hand.LEAVE. The reach is the hand's, Hand.Pace;
-							-- the seat it stands in keeps it FEEL.hold at least, however slow the hand.)
+							-- The reach is the same for every seat, longer for the one being tried and the one of the last step.
+							-- Seats that would cover another piece aren't refused, or a full screen would have few left, but a
+							-- free one is preferred. Windows and the made seat don't check that.
 							local reach = held and SEAM or (seq.tried == box and other == Hand.tHost and side == Hand.tSide
 								and ins == Hand.tIns) and Hand.LEAVE
 								or ((other == wasHost and side == wasSide) or mate) and math.max(Hand.rejoinR, FEEL.hold) or Hand.rejoinR
-							-- (A window's seat is taken from FEEL.windowIn and kept to FEEL.windowOut (more STAY), whatever
-							-- the hand's speed: a fixed zone, a little more to leave than to take (mutter's edge
-							-- resistance takes 16 toward a window, KWin's and Openbox's 10; Compiz holds half again as far
-							-- as it attracts), so it never jumps far and never flickers as the hand slows to let go. Tried there
-							-- (Hand.Try) it is kept no farther: Hand.LEAVE is a piece's. Shift held
-							-- lines it up with nothing.)
+							-- A window has fixed reaches, so it never jumps far and doesn't flicker when you slow down to drop it.
 							if box.window and not held then
 								local tried = seq.tried == box and other == Hand.tHost and side == Hand.tSide and ins == Hand.tIns
 								reach = (tried or (other == wasHost and side == wasSide)) and FEEL.windowOut or FEEL.windowIn
 							end
 							if d < reach and band == "apart" and not ins then
-								-- (Apart: no dock. It stands free there if no seat is in reach: Hand.aHost.)
+								-- "apart" doesn't dock, and is only used if no seat is in reach.
 								if not aD or d < aD then aD, aHost, aSide, aL, aB = d, other, side, dl, db end
 							elseif d < reach then
 								local tall = declared and declared.tall and UPRIGHT[side]
@@ -3604,39 +3459,34 @@ local function Snap(box, left, bottom, width, height)
 				end
 			end
 		end
-		-- Pulled well clear of the seat it was taken from, it is let go of that: brought back, it docks as any does.
+		-- Far enough away from its first seat, that one gets the normal reach again.
 		if fromD and fromD >= REJOIN then box.leftSeat = nil end
 		if fSide then
 			box.docking = Hand.Docking(box, fSide, fHost, fLevel, fOff)
-			-- (Pushed home past its skirt: it lands itself, and is kept so.)
 			box.docking.snug = fSnug or false
 			box.docking.ins = fIns or false
 			box.docking.kind = fKind or false
 			Hand.pushed = false
-			-- (Where it would stand, in words, for Edit Mode's tab on it: "under Objectives". Nothing else says it. Tried
-			-- there, what that turns to another side is said too: Hand.said. At a housed bar: "under Bar 1, joined".)
+			-- The text for its name tab in Edit Mode: "under Objectives". Hand.said also mentions pieces that move for it.
 			box.docking.words = fMate and Words.Label(declared) or fKind and Words.Band(fHost, fSide, box, fKind)
 				or Words.Seat(fHost, fSide, box)
 			if seq.tried == box and Hand.said and fHost == Hand.tHost and fSide == Hand.tSide and box.docking.ins == Hand.tIns then
 				box.docking.words = Hand.said
 			end
-			-- (Docked `tall` beside it, it will stand as tall as its host: the outline shows it so.)
+			-- The outline has the size it will get there: the host's height if it's `tall`, the host's width with fSpans.
 			local tall = declared and declared.tall and UPRIGHT[fSide]
-			-- (fSpans: it will stand as wide as its host there, and the outline is that wide.)
 			Mark(seat, fl, tall and fOb or fb, fSpans or dfw, tall and fOh or dfh)
-			-- The host's side it joins lights along its length. (The screen's edge is lit just inside the screen.)
+			-- The hosts for the screen's edges are off the screen, so their line is drawn just inside it.
 			if fHost.edge then
 				guides.Join(fSide, fOl, fSide == "TOP" and guides.JOIN - fOh or Hand.sh - guides.JOIN, fOw, fOh)
 			else
 				guides.Join(fSide, fOl, fOb, fOw, fOh)
 			end
-			-- (Level with a twin across the screen, the line they share is lit.)
 			local up = UPRIGHT[fSide]
 			Shows(true, false, not up and fLine or nil, up and fLine or nil, true)
 			return fl - ddx, fb - ddy
 		end
-		-- Held apart from a housed bar, with no seat in reach: it stands free there, the look's gap off the host's housing.
-		-- The outline and the tab say so ("under Bar 1, apart"); let go, it lands there undocked.
+		-- "apart": it snaps next to the bar's housing but isn't docked.
 		if aHost then
 			Hand.aHost, Hand.aSide = aHost, aSide
 			Hand.why = Words.Band(aHost, aSide, box, "apart")
@@ -3644,11 +3494,11 @@ local function Snap(box, left, bottom, width, height)
 			Shows(true, false)
 			return aL - ddx, aB - ddy
 		end
-		-- (Laid over a piece with no seat for it: why not, for Edit Mode's tab on it.)
+		-- Over a piece it can't dock to, its name tab says why.
 		Hand.why = Hand.Why(left + dx, bottom + dy, fw, fh)
 	end
 
-	-- The bars brought to chat or the meter: the window docks to them there.
+	-- Action bars next to chat or the damage meter (Hand.Pair).
 	if Hand.held and #Hand.pairs > 0 then
 		local other, l, b, hl, hb, hw, hh = Hand.Pair(left, bottom, wasMate)
 		if other then
@@ -3658,8 +3508,7 @@ local function Snap(box, left, bottom, width, height)
 			return l, b
 		end
 	end
-	-- A host brought to a piece made to dock to it, standing apart: the two join again, the piece on its made side, and
-	-- the host lands where that puts it (box.rejoin, docked as it is let go of).
+	-- A host next to a piece that's made for it but undocked (Mate).
 	local mate, md, ml, mb = Mate(box, left, bottom)
 	if mate and md < Hand.rejoinR then
 		box.rejoin, Hand.pair.mate = mate, false
@@ -3678,7 +3527,7 @@ local function Snap(box, left, bottom, width, height)
 		return hl, hb
 	end
 
-	-- (From here on it is the border that lines up: a bar's is its housing's.)
+	-- Lines go by the border, which for a bar is its housing's (Hand.Border).
 	local X, Y = Hand.X, Hand.Y
 	dx, dy, fw, fh = Hand.lx, Hand.ly, Hand.lw, Hand.lh
 	if not fw or math.abs(width - Hand.w) > 0.5 or math.abs(height - Hand.h) > 0.5 then dx, dy, fw, fh = 0, 0, width, height end
@@ -3692,20 +3541,18 @@ local function Snap(box, left, bottom, width, height)
 	X(sw - SEAM - fw, sw - SEAM)
 	Y(SEAM, SEAM)
 	Y(sh - SEAM - fh, sh - SEAM)
-	-- (With a skirt under or over it: the body's lines too, and the push that lands the piece itself.)
 	local low, high = Hand.lowB + Hand.padB, Hand.highT + Hand.padT
 	local skirted = low > 0 or high > 0
 	if skirted then Hand.Edges(left, dy, fh) end
 
-	-- Other pieces, except `still`, carried and led ones (they move with their host) and windows: edge on edge,
-	-- or beside one, touching or a seam apart (whichever is nearer).
+	-- Other pieces: edges level, touching, or a seam apart.
 	for i = 1, Hand.n do
 		local e = others[i]
 		if e.line and e.ll then
 			local ol, ob = e.ll, e.lb
 			local right, top = ol + e.lw, ob + e.lh
 			if skirted then
-				-- (Its skirt a seam off the other's top, or foot.)
+				-- Its skirt a seam away.
 				if low > 0 then Y(top + SEAM + low + dy, top) end
 				if high > 0 then Y(ob - SEAM - Hand.h - high + dy, ob) end
 			end
@@ -3721,7 +3568,7 @@ local function Snap(box, left, bottom, width, height)
 			Y(ob - fh, ob)
 			Y(top + SEAM, top)
 			Y(ob - SEAM - fh, ob)
-			-- (A twin pulls from farther: level with it, or as far out on the screen's other side.)
+			-- A twin has a longer reach: tops or bottoms level, or its mirror image across the screen.
 			if e.like then
 				local l, r = sw - right, sw - ol - fw
 				Y(ob, ob, Hand.Strong(ob == Hand.onY))
@@ -3732,8 +3579,7 @@ local function Snap(box, left, bottom, width, height)
 		end
 	end
 
-	-- The grid's lines (Grid.lua): the face's left, right or middle on one within reach. Only where nothing above
-	-- is in reach that way: lining up with what is there matters more.
+	-- The grid's lines, for the border's edges and middle. Only in a direction where nothing else is in reach.
 	local grid = Shy.Grid
 	if grid and grid.Snaps() then
 		local step, gx, gy = grid.Lines()
@@ -3752,17 +3598,13 @@ local function Snap(box, left, bottom, width, height)
 		end
 	end
 
-	-- Nothing in reach: it stays where it was let go. (A line in reach is lit: the piece lands on it. No second
-	-- outline says so.)
-	-- (What you see of it stays on the screen. With Shift, above, it goes where you take it.)
+	-- Without a line it stays where it is, but on the screen.
 	local l, b = Hand.xto or Hand.Inside(Hand.l, fw, sw), Hand.yto or Hand.Inside(Hand.b, fh, sh)
 	Shows(false, beckoned, Hand.xg, Hand.yg)
 	return l - dx, b - dy
 end
 
--- Whatever is docked to `host` is placed against it again: it moved, changed size, or was placed anew, so a
--- side may have run out of room or the tops may now take a window off the screen's foot.
--- They are seated in the order they opened, so each finds room past the ones before it.
+-- followPool: tables for Follow to reuse. following[host]: Follow is running for it.
 Hand.followPool = {}
 Hand.following = {}
 
@@ -3780,6 +3622,8 @@ function Hand.HasDocked(host)
 	return false
 end
 
+-- Places everything docked to `host` again, after it moved or changed size. They're anchored to it, but may need another
+-- side or edge now. Done in seating order, so that each finds its room past the ones before it.
 function Follow(host)
 	if Hand.following[host] then return end
 	local docked
@@ -3805,8 +3649,8 @@ function Follow(host)
 	Hand.followPool[#Hand.followPool + 1] = docked
 end
 
--- Stood with its bottom left corner at left, bottom (UIParent units). `corner`: anchored by that corner instead, where
--- it stands then: a frame that sizes itself round what it holds (a game frame's Layout) grows away from it.
+-- Places the box with its bottom left corner at left, bottom (UIParent units). `corner` is the point it is anchored by,
+-- without moving it. A frame that sizes itself to its content (a game frame's Layout) grows away from that corner.
 local function Place(box, left, bottom, corner)
 	if not left then return end
 	local s = Scaled(box)
@@ -3829,15 +3673,15 @@ local function Place(box, left, bottom, corner)
 	box.placed = true
 end
 
--- Whether a piece stands low on the screen: its middle under the screen's.
+-- Whether the middle of a piece is in the lower half of the screen.
 local function Low(box)
 	local _, bottom, _, height = Rect(Face(box))
 	return bottom ~= nil and bottom + height / 2 < UIParent:GetHeight() / 2
 end
 
--- "SHY_HUD_MOVED" is said only once a box stands otherwise than when it was last said: its rect, its scale or its
--- saved place. A box taken in hand ("SHY_HUD_MOVING") is said again as it is let go, whatever it did. Whatever
--- places boxes without a word (another layout, the screen laid out again) forgets what was said.
+-- Fires "SHY_HUD_MOVED" only when the box's rect, scale or saved place differs from the last time it fired.
+-- A box that was dragged ("SHY_HUD_MOVING") always fires again when it is dropped. Code that places boxes without
+-- this event (another layout, the screen laid out again) clears what was remembered.
 local Told = { by = setmetatable({}, { __mode = "k" }), NONE = {},
 	FIELDS = { "x", "y", "top", "foot", "ax", "ay", "dx", "dy", "dock", "dockTo", "snug", "off", "w", "h", "scale" } }
 function Told.Moved(box)
@@ -3876,40 +3720,43 @@ for _, event in ipairs({ "SHY_HUD_RELAID", "SHY_HUD_PLACES" }) do Shy:On(event, 
 
 local function Remember(box)
 	local saved = Keep(box)
-	-- An adopted frame keeps Blizzard's scale until it is given one.
+	-- An adopted frame keeps Blizzard's scale until you scale it here.
 	if not box.foreign or box.scaled then saved.scale = box:GetScale() end
 	if DockSide(box) then
-		-- Docked, its place is its host's side: back against it.
+		-- A docked piece has no saved position, so it goes back against its host.
 		HUD.Apply(box)
 	else
-		saved.x, saved.y, saved.over = box:GetLeft(), box:GetBottom(), box.over
-		-- A piece that folds stands by its top and grows down; let go of low on the screen, by its foot, growing up.
-		-- (A window that turns over its header stands by its foot while it does: UI.WindowFold.)
+		saved.x, saved.y, saved.over = box:GetLeft(), box:GetBottom(), Edge.Column(box)
+		-- A piece that folds is saved by its top and grows down. Dropped low on the screen, it is saved by its bottom
+		-- and grows up. A window that opens above its header is saved by its bottom while it does (UI.WindowFold).
 		local low
 		if box.foldTurns then low = HUD.TurnedUp(box) else low = (box.hang or box.folds) and Low(box) or false end
 		saved.foot = low or nil
 		saved.top = box.hang and not low and box:GetTop() or nil
 		Edge.Keep(box, saved)
-		-- Onto the edge it holds from here. (One that hangs, dragged by its bottom edge: by its top, with room under it.)
+		-- Anchors it to the edge it is now saved by. A `hang` box needs a full Apply, because its height depends on
+		-- the room under it.
 		if box.hang then HUD.Apply(box) else Edge.Seat(box, saved) end
-		-- (A `stack` piece that left its host: the pieces it stood over are seated again.)
+		-- A `stack` piece left its host, so the rest of that stack closes up.
 		if seq.First(box) then seq.Restack(box) end
 	end
 	Told.Moved(box)
 	if box == selected then Bar.Readout() end
 end
 
--- Docked on `side` of `host` (Snap's box.docking, the menu, HUD.Dock; nil: the one it has): no place of its own is
--- kept. Its made host on its made side is no entry at all. `chose`: put there by hand, a skirt keeps that side even
--- where it is the one it was made for: nothing turns it after but its host pushed home.
--- Its entry written for a seat on `side` of `host`, as Dock keeps it. Nothing is placed: Dock and a seat tried in hand
--- (Hand.Sit) write the same. kind: how it stands with a housed bar, as the hand picked it (Hand.Band; nil: kept).
+-- Saves that a box is docked on `side` of `host`. It only writes the entry and places nothing. Dock and a previewed
+-- seat (Hand.Sit) both use it. The box's free position is cleared. Its made host and made side are saved as nil.
+--   host    nil: the host it has now
+--   along, snug    saved as given
+--   chose   the player picked this side. A skirt then keeps it saved even if it is the made side, so only pushing
+--           its host home turns it over.
+--   kind    how it is placed next to a bar's housing (Hand.Band). nil keeps what was saved.
 function Hand.Write(box, side, host, along, snug, chose, kind)
 	local saved = Keep(box)
 	saved.x, saved.y, saved.top, saved.along = nil, nil, nil, along
-	saved.planned = nil   -- (a layout's own dock says so after writing it: Docks.Apply)
+	saved.planned = nil   -- Docks.Apply sets this again after it writes a layout's dock
 	if kind then saved.kind = kind end
-	-- (snug: pushed home past its skirt, it stands on its host itself.)
+	-- snug: it touches its host directly, with no skirt in between.
 	saved.snug, saved.off = snug or nil, nil
 	Edge.Drop(saved)
 	host = host or RawHost(box)
@@ -3917,34 +3764,35 @@ function Hand.Write(box, side, host, along, snug, chose, kind)
 	saved.dockTo = (host and host ~= MadeHost(box)) and host.id or nil
 	chose = chose and host ~= nil and not UPRIGHT[side] and Skirts(box)
 	saved.dock = (saved.dockTo or chose or side ~= (box.dock and box.dock.side or "LEFT")) and side or nil
-	-- (Put by hand between its host and what that stands on, pushed home: the host makes room for it again.)
+	-- Dropped between its host and the piece the host is docked to. The host was snug there, so it has to make room.
 	if chose and DockSide(host) and host.dockedOn == OTHER_SIDE[side] then
 		local kept = Saved(host)
 		if kept then kept.snug = nil end
 	end
 end
 
--- A seat tried while the piece is in hand. Held in reach of a seat a moment (Hand.HOLD), the piece is seated there
--- as Dock would seat it: its entry, its place in the order and in its stack. The layout that seats every piece seats
--- the rest round it, and they glide there (HUD.Glide), so what you see is what the drop gives. Only the piece itself
--- is not placed: it stays in hand, held at the seat by Snap. Pulled out of reach, its entry is put back and the rest
--- glide back. Brought to another seat and held, they glide on. Let go, it lands where it was tried, and nothing moves.
--- Hand.NONE stands for a field the entry didn't have.
-Hand.NONE = {}
-Hand.sides = setmetatable({}, { __mode = "k" })   -- the side each docked piece stood on before a seat was tried
-Hand.SIDE_RANK = { TOP = 0, BOTTOM = 100 }        -- stack places: the pieces over a host, then the ones under it
+-- Previewing a seat during a drag:
+-- Once the piece has been in reach of a seat for Hand.HOLD, its saved entry, order and place in the stack are written
+-- as if it had been dropped there. The other pieces are laid out with it and glide to their new places (HUD.Glide), so
+-- the preview is exactly what a drop gives. Only the dragged piece isn't placed: Snap keeps it at the seat.
+-- Out of reach, the old entry is written back and the others glide back. Dropping it keeps the entry, so nothing moves.
+Hand.NONE = {}   -- in Hand.back: the entry didn't have this field
+Hand.sides = setmetatable({}, { __mode = "k" })   -- the side each docked piece was on before the preview
+Hand.SIDE_RANK = { TOP = 0, BOTTOM = 100 }        -- order in a stack: first the pieces over a host, then those under it
 Hand.said = false
-Hand.wl, Hand.wb, Hand.ww, Hand.wh = 0, 0, 0, 0      -- where it stood as it was taken up
+Hand.wl, Hand.wb, Hand.ww, Hand.wh = 0, 0, 0, 0      -- the piece's rect when the drag began
 Hand.cancel = false
 
--- The seats before each piece of a stack: where the one in hand stands before row r, and how far that is. Returns the
--- nearest of those and the stack's end (d, db): how far, its bottom, and the piece it goes before (false: the end).
--- A seat before row r is reached at the seam ahead of r: the mouse within a quarter of the piece's height of that
--- seam, past the seam's own width. Over the middle half of a row there is none, so that row can take what is dropped
--- on it (a bar joining a bar goes by the mouse too).
--- The seat it was taken from is the one exception: brought back to where it stood, it opens again.
--- `here`: this side of this host held it a step ago, before `wasIns`; that seat keeps it against another as near.
--- rowsDb: the end seat's bottom as the side has it, the rows' base (db may be a band's: Hand.Band).
+-- Finds the nearest seat in a stack: before one of its rows, or at the stack's end.
+--   d, db         distance and bottom of the seat at the end
+--   left, dl      where the piece is and where the seat is; not used for a piece that `spans` its host
+--   here, wasIns  `here` is true if the last step picked this side of this host, before `wasIns`. That seat then wins
+--                 against one that is slightly nearer (STAY).
+--   rowsDb        the bottom the rows are counted from, if `db` is a band's (Hand.Band)
+-- Returns the distance, the bottom, and the piece it would go before (false: the end).
+-- The seat before a row counts when the mouse is within a quarter of the piece's height of the gap ahead of that row.
+-- The middle half of a row has no seat, so a bar can be dropped on that row to join it. The seat the piece came from
+-- is measured from the piece instead, so it opens again when the piece is back where it was.
 function Hand.Between(e, side, d, db, left, dl, bottom, height, spans, here, wasIns, rowsDb)
 	local host = e.box
 	rowsDb = rowsDb or db
@@ -3952,7 +3800,7 @@ function Hand.Between(e, side, d, db, left, dl, bottom, height, spans, here, was
 	local best, at, ins = d - ((here and not wasIns) and STAY or 0), db, false
 	local _, my = GetCursorPosition()
 	local rows, middle, band = Hand.rows, my / UIParent:GetEffectiveScale(), SEAM / 2 + height / 4
-	-- (Its own seat: before the nearest row that stood past it.)
+	-- The seat it came from is before the nearest row that was further out than it.
 	local own, ownAt = false, math.huge
 	if host == Hand.oHost and side == Hand.oSide then
 		for i = 1, Hand.nrows do
@@ -3962,11 +3810,10 @@ function Hand.Between(e, side, d, db, left, dl, bottom, height, spans, here, was
 	end
 	for i = 1, Hand.nrows do
 		local r = rows[i]
-		-- (Before the first row at the screen's edge there is no seam to hold: the mouse there is at the edge, and the
-		-- stack's end is the seat.)
+		-- The first row at a screen edge has no seat before it: a mouse at the edge means the stack's end.
 		if r.host == host and r.side == side and not (host.edge and r.at == 0 and r ~= own) then
 			local rb = side == "BOTTOM" and base - r.at or base + r.at
-			-- (Under a host the seam ahead is over the seat; over a host, under it.)
+			-- The gap is above the seat under a host, and below it over a host.
 			local seam = side == "BOTTOM" and rb + height + SEAM / 2 or rb - SEAM / 2
 			local rd = math.abs(middle - seam)
 			if r == own then rd = math.abs(bottom - rb) end
@@ -3980,7 +3827,8 @@ function Hand.Between(e, side, d, db, left, dl, bottom, height, spans, here, was
 	return best, at, ins
 end
 
--- Laid over a piece that has no seat for it: that piece's name and why, "Player: no bar docks there". False: none.
+-- The reason the piece under the dragged rect refuses it, with its name: "Player: no bar docks there". False if the
+-- rect covers no piece that refuses.
 function Hand.Why(l, b, w, h)
 	local others = Hand.others
 	for i = 1, Hand.n do
@@ -3999,8 +3847,8 @@ function Hand.Why(l, b, w, h)
 	return false
 end
 
--- Places in the stack of `host`, for its pieces that stand (Hand.rows) and the one in hand, which goes before `ins`
--- (false: at the end of `side`): seq.ranks.
+-- Fills seq.ranks with the order of `host`'s stack: its docked pieces (Hand.rows) and the dragged box, which goes
+-- before `ins` (false: at the end of `side`).
 function Hand.Rank(box, host, side, ins)
 	local rows, n = Hand.rows, Hand.nrows
 	local last = Hand.SIDE_RANK[side] or 0
@@ -4020,7 +3868,7 @@ function Hand.Rank(box, host, side, ins)
 	seq.ranks[box] = before and before - 0.5 or last + 0.5
 end
 
--- The places seq.ranks holds, kept in each piece's entry (saved.order) as whole numbers, and let go.
+-- Saves seq.ranks to each piece's entry (saved.order) as whole numbers, then empties it.
 function Hand.Order()
 	local ranks = seq.ranks
 	for piece, rank in pairs(ranks) do
@@ -4036,8 +3884,8 @@ function Hand.Order()
 	for piece in pairs(ranks) do ranks[piece] = nil end
 end
 
--- Seated in the seat it is tried in: its entry as Dock writes it, kept to put back. `ins == box`: the seat it was taken
--- from, its entry as it was. kind: as the hand picked it at a housed bar (Hand.Band; false: as the side has it).
+-- Previews a seat: keeps the old entry in Hand.back, then writes the new one like Dock does. `ins == box` means the
+-- seat it came from, which leaves the entry as it was. kind: see Hand.Write (false: as saved).
 function Hand.Sit(box, host, side, ins, kind)
 	local saved, back, none = Saved(box), Hand.back, Hand.NONE
 	back.had = saved ~= nil
@@ -4074,7 +3922,7 @@ function Hand.Sit(box, host, side, ins, kind)
 	end
 	seq.tried = box
 	if seq.First(box) then seq.Restack(box) else Follow(host) end
-	-- (A piece that turns to its host's other side for it is said in the seat's words: "under Map, Quests goes over it".)
+	-- If a piece had to turn to the host's other side, the name tab says so: "under Map, Quests goes over it".
 	Hand.said = false
 	for _, other in ipairs(boxes) do
 		local was = Hand.sides[other]
@@ -4085,7 +3933,8 @@ function Hand.Sit(box, host, side, ins, kind)
 	end
 end
 
--- Its entry as it was before it was tried; `quiet`: nothing is seated again (it lands next, and that seats it).
+-- Ends a preview by writing the old entry back. `quiet` doesn't lay the others out again, for a caller that places the
+-- box right after.
 function Hand.Unseat(box, quiet)
 	local host, back, none = Hand.tHost, Hand.back, Hand.NONE
 	if seq.tried ~= box then return end
@@ -4110,13 +3959,12 @@ function Hand.Unseat(box, quiet)
 	if seq.First(box) then seq.Restack(box) else Follow(host) end
 end
 
--- The seat wanted (Hand.w*) becomes the one tried: the one tried before is let go of first. None wanted: none tried.
--- Said on the bus: "SHY_HUD_PREVIEW" (box, host or nil, the host tried before or nil), inside the glide, so whatever
--- arranges round it (the console's column) glides with it.
+-- Moves the preview to the wanted seat (Hand.w*), or ends it if none is wanted. Fires "SHY_HUD_PREVIEW" (box, host or
+-- nil, the previous host or nil) inside the glide, so what is laid out around it (ShyDock's column) glides too.
 function Hand.Seat()
 	local box = dragging
 	if not box then return end
-	Hand.sat = false   -- (what rides on it is seated anew round a seat tried or left)
+	Hand.sat = false   -- the pieces docked to it have to be placed again
 	local was = seq.tried == box and Hand.tHost or nil
 	if was then Hand.Unseat(box) end
 	local host = Hand.wHost
@@ -4124,7 +3972,8 @@ function Hand.Seat()
 	Shy:Fire("SHY_HUD_PREVIEW", box, host or nil, was)
 end
 
--- A piece glides: the carry's notes of where it stands go with it, so the seats offered are where it will be.
+-- HUD.Glide calls this for each piece it moves. The rects the drag has stored for that piece move by the same
+-- distance, so seats are offered where the piece will end up.
 function Hand.Moved(box, dx, dy)
 	if not dragging then return end
 	local others = Hand.others
@@ -4145,18 +3994,17 @@ function Hand.Glide(fn, seconds)
 	return fn()
 end
 
--- A piece shown or hidden, or switched on or off: how long what moves for it glides. As long as a piece fades in,
--- or out (Visible.lua).
+-- Seconds the others glide when a piece is shown (or hidden, `out`): the same as its fade in Visible.lua.
 function Hand.Fade(out)
 	local V = Shy.Visible
 	if not V then return nil end
 	return out and V.OUT or V.IN
 end
--- What HUD.Update glides, for the piece in Hand.turning: no function made each time.
+-- Passed to Hand.Glide by HUD.Update, which sets Hand.turning first. Named functions, so it makes no closure per call.
 function Hand.Restack() seq.Restack(Hand.turning) end
 function Hand.Release() Released(Hand.turning) end
 
--- What the game guards, placed as a fight ends: each waited for it (HUD.Apply, HUD.Update).
+-- Places the protected pieces that HUD.Apply and HUD.Update put off in combat.
 function Hand.Flush()
 	for box in pairs(waiting) do
 		waiting[box] = nil
@@ -4165,7 +4013,7 @@ function Hand.Flush()
 	end
 end
 
--- The seat the piece in hand was taken from closes up: what stood past it takes its room.
+-- Closes the gap the dragged piece left in its old stack.
 function Hand.Close()
 	local box = dragging
 	if not box then return end
@@ -4175,12 +4023,12 @@ function Hand.Close()
 	elseif host then
 		Follow(host)
 	end
-	-- (Said as a seat let go of is: whatever arranges round it closes up inside the same glide.)
+	-- Same event as a preview that ended, so what is laid out around it closes up in the same glide.
 	Shy:Fire("SHY_HUD_PREVIEW", box, nil, host)
 end
 
--- After a preview changes the screen (Hand.Seat), re-read destination rects for pieces Glide skips (foreign Edit Mode
--- frames) or whose cover changes size (a deck whose column shrinks for the previewed bar).
+-- Reads some rects again after a preview: those of pieces HUD.Glide skips (the game's Edit Mode frames), and those of
+-- pieces whose cover changes size (a deck whose column shrinks for the previewed bar).
 function Hand.Refresh()
 	if not dragging then return end
 	local box, others = dragging, Hand.others
@@ -4202,7 +4050,7 @@ function Hand.Refresh()
 	end
 end
 
--- The wanted seat tried now (or none: the one tried let go of).
+-- Starts the preview of the wanted seat, or ends the current one if none is wanted.
 function Hand.Try()
 	if not dragging then return end
 	Hand.Glide(Hand.Seat)
@@ -4210,17 +4058,17 @@ function Hand.Try()
 	Hand.wHost, Hand.wSide, Hand.wIns, Hand.wKind = false, false, false, false
 end
 
--- After each step of a carry: which seat is in reach (Snap's), and whether it was held long enough to try it. A seat
--- is tried once the mouse has been in reach of it for Hand.HOLD without heading away: each MOTION.aim pixels the mouse
--- moves, it must have come no farther from the seat, else the wait starts over. A sweep across the screen tries
--- nothing. Out of reach of every seat, the one tried is let go of at once, before the piece moves off it.
+-- Runs after each step of a drag and decides when to preview the seat Snap found. The mouse must stay in reach of it
+-- for Hand.HOLD seconds without moving away: every MOTION.aim pixels it may not be further from the seat than before,
+-- or the wait starts over. So a sweep across the screen previews nothing. With no seat in reach, the preview ends at
+-- once, before the piece moves off it.
 function Hand.Intent(box)
 	local d = box.docking
 	local side, host, ins, kind = false, false, false, false
 	if d then
 		side, host, ins, kind = d[1], d[2], d.ins or false, d.kind or false
 	elseif box.stays and box.leftSeat then
-		-- (Back where it was taken from: its own seat, which opens again.)
+		-- Back where the drag began: `ins == box` is the seat it came from.
 		side, host, ins = box.leftSeat[1], Host(box) or false, box
 	end
 	if host == Hand.tHost and side == Hand.tSide and ins == Hand.tIns and kind == Hand.tKind then
@@ -4252,7 +4100,7 @@ function Hand.Intent(box)
 	end
 end
 
--- Each frame while a seat waits to be tried: the wait counted down (Hand.due, seconds left), nothing else.
+-- Per-frame driver while a seat waits for its preview. Hand.due is the seconds left.
 function Hand.Waited(elapsed)
 	if not (dragging and Hand.wHost) then return false end
 	Hand.due = Hand.due - elapsed
@@ -4265,7 +4113,7 @@ Hand.wait = Shy.Driver(CreateFrame("Frame"), "hud: a seat held a moment", Hand.W
 local function Dock(box, side, host, along, snug, chose, kind)
 	box.docking = nil
 	Hand.Write(box, side, host, along, snug, chose, kind)
-	-- Seated last among what is docked there: it finds room past what stands there already.
+	-- The highest `opened` is placed last on that side, past the pieces already there.
 	opened = opened + 1
 	seq.opened[box] = opened
 	Tidy(box)
@@ -4274,10 +4122,8 @@ local function Dock(box, side, host, along, snug, chose, kind)
 	if box == selected then Bar.Readout() end
 end
 
--- Let go of within reach of its home (Snap): the place the player gave it is dropped, so it stands at
--- its home again and whoever arranges the screen has it back.
--- (Home is its own place: a piece you docked somewhere comes off that too. Only a piece not made to dock has a home
--- to go to, so a dock it has is one you gave it.)
+-- Dropped near its home (Snap sets box.homing): forgets the saved position, so the piece is back at its home and the
+-- layout places it again. For a piece that isn't made to dock, it also forgets the dock the player gave it.
 local function GoHome(box)
 	box.homing = nil
 	local saved = Saved(box)
@@ -4294,12 +4140,11 @@ end
 
 local driver = CreateFrame("Frame")
 local pending   -- a box with the mouse down on it, not yet dragged
--- A piece that moves itself (box.carryFn): the one in hand, and where the press was (screen pixels).
+-- The drag of a box that moves itself (box.carryFn). x, y: where the press was, in screen pixels.
 local Own = { box = nil, x = 0, y = 0 }
 
--- The screen's lock (HUD.SetLocked) is the one lock: out of Edit Mode every piece stays where it stands and the
--- size it is. Edit Mode still arranges them. A window is no piece of the screen and nothing holds it, nor a box
--- made `free`.
+-- Whether the lock (HUD.SetLocked) applies now. It stops every piece from being moved or resized outside Edit Mode.
+-- Windows and boxes made `free` ignore it.
 local function Holding()
 	return core.db.locked == true and not unlocked
 end
@@ -4307,36 +4152,33 @@ local function Held(box)
 	return Holding() and not box.window and not box.free
 end
 
--- The look of a piece being arranged, shared with Edit Mode's own frames (ShySkin dresses them with it). Every
--- piece is treated the same: a line round its whole window in the accent's bright tone with a dark edge on both
--- sides, a dark fade over what it draws, and its name in its middle. An empty place has a card where the fade
--- would be. Under the mouse the fade lightens. Picked, the fade lifts off, it glows and shows where it is held: its
--- panel names it.
---   local o = Shy.HUD.Overlay(frame, { label = "Title" })   -- the line on `frame`, its name on a layer over it
+-- The outline of a piece in Edit Mode. ShySkin puts the same one on the game's Edit Mode frames. It has an accent line
+-- with a dark edge on both sides, black shade over the piece, and the name in the middle. A place with nothing to show
+-- has a card instead of the shade. The shade gets lighter under the mouse, and goes away when the piece is picked.
+--   local o = Shy.HUD.Overlay(frame, { label = "Title", box = box, late = true })
+--     label  the name; without it no name is shown. late: make the name's frame only when it first shows
 --   o:Look("idle" | "empty" | "hover" | "picked")   o:SetShown(on)   o:Say(words)   o:Fit(region)   o.label
 local Overlay = {}
 Overlay.__index = Overlay
--- Nothing here reads by luck of what is behind it. WIDE: the line, the accent lit at full strength. EDGE: the dark
--- edge on both its sides. OFF: how far it stands off a piece that shows itself. SHADE: the fade over what a piece
--- draws, black, by its state. FACE_A: an empty place's card, the look's face. GLOW: how far a picked piece's light
--- reaches. FADE: the seconds it all takes to come up. PICKED: the level a picked mover
--- stands at.
+-- WIDE: width of the line. EDGE, EDGE_A: width and opacity of the dark edges. OFF: gap between the line and a piece that
+-- draws something. FACE_A: opacity of the card. GLOW: reach of the glow when picked. FADE: seconds to fade in.
+-- PICKED: frame level of a picked mover. SHADE, FILL: opacity of the black shade and the accent wash by state.
 local LINE = { WIDE = 2, EDGE = 1, EDGE_A = 0.9, OFF = 3, FACE_A = 0.6, GLOW = 12, GLOW_SLICE = 20, GLOW_A = 0.45,
 	FADE = UI.MOTION.fade, PICKED = 9000, SHADE = { idle = 0.55, hover = 0.3, picked = 0 },
 	FILL = { idle = 0, empty = 0, hover = 0.12, picked = 0 } }
 local RAISE = 20                 -- frame levels a hovered or picked mover rises
 
--- The names of the pieces being arranged, on a layer over every outline. They are laid together (Plate.Lay,
--- further down): each in the middle of its piece, none cut, none touching another.
---   SIZE: a window title's. TALL: a name's line. FIT: the room a name keeps each side in its piece. GAP: what two
---   names keep apart. BACK: the chip a name stands on above or below its piece (how far it reaches past the words).
+-- The names shown in Edit Mode, on a layer above every outline. Plate.Lay places them all together: each in the middle
+-- of its piece, never cut and never touching another.
+--   SIZE: font size. TALL: height of a line. FIT: smallest margin on each side inside the piece. GAP: smallest gap
+--   between two names. BACK: padding and opacity of the chip behind a name that is above or below its piece.
 local Plate = { SIZE = UI.HEAD.window.text, TALL = 18, FIT = 2, GAP = 4, LEVEL = 300, all = {}, order = {}, items = {}, at = {},
 	dirty = false, BACK = { x = 8, y = 3, a = 0.92 }, WAYS = { "CENTER", "ABOVE", "BELOW" } }
 Plate.layer = CreateFrame("Frame", nil, UIParent)
 Plate.layer:SetAllPoints()
 Plate.layer:SetFrameStrata("HIGH")
 Plate.driver = CreateFrame("Frame")
--- (Out of Edit Mode no name is up: the names are put away as it closes, and laid again as it opens.)
+-- Asks for the names to be laid out on the next frame. Outside Edit Mode none show, so it only marks them.
 function Plate.Dirty()
 	Plate.dirty = true
 	if unlocked and Plate.run then Plate.run:Wake() end
@@ -4349,22 +4191,24 @@ function Plate.Shown(o, on)
 	end
 end
 
--- The picked piece stands over the rest in one frame of the look (Focus, further down). GROUND, BOX: the levels the
--- frame and a raised piece of ours take in STRATA, over every outline and every name. TOP: the last level of a strata.
--- MARGIN: how far past the piece's window the frame stands, the same on every side. (Its ground: UI.GROUND.focus, none.
--- Only its edge is drawn: what the piece holds shows as it is, the game's frames and the cards in a deck too.)
--- TAB: its name tab (how tall, the room each side of its words and between them, the levels it and its button
--- stand over the piece's outline, the size of the words beside the name, how tall its button is; band and corner:
--- how far a side handle takes the mouse either side of the border and how big a corner handle's square is, where
--- the handles don't say (HUD.GripReach); clear: what the tab keeps past those). TWICE: the seconds two clicks may be
--- apart to be one double click. TOUCH: two outlines that overlap by no more than this only touch.
+-- The frame around the picked piece, which is raised above the rest while it is picked.
+--   GROUND, BOX   frame levels in STRATA of the frame and of a raised piece, above every outline and name
+--   TOP           the highest frame level the game allows
+--   MARGIN        gap between the piece and the frame on every side. Only the frame's edge is drawn (UI.GROUND.focus is
+--                 empty), so the piece itself looks the same.
+--   TWICE         most seconds between two clicks of a double click
+--   TOUCH         outlines that overlap by this much or less count as only touching
+--   TAB           the name tab. tall, pad, gap: its height, side margins and gaps. rise, over: frame levels above the
+--                 outline for the tab and its button. more: font size next to the name. button: the button's height.
+--                 band, corner: how far side and corner handles catch the mouse, if HUD.GripReach doesn't say.
+--                 clear: gap between the tab and the handles.
 local Focus = { STRATA = "HIGH", GROUND = 400, BOX = 402, TOP = 9999, MARGIN = 6, TWICE = 0.35, TOUCH = 6,
 	n = 0, raised = {}, asides = 0, aside = {}, turn = 0, nest = { due = false, list = {} },
 	TAB = { tall = 26, pad = 9, gap = 10, rise = 20, over = 60, more = 11, button = 22, band = 6, corner = 20, clear = 2 },
 	ORDER = { "BACKGROUND", "LOW", "MEDIUM", "HIGH", "DIALOG", "FULLSCREEN", "FULLSCREEN_DIALOG", "TOOLTIP" } }
 
--- A frame's strata and level, set the way the game sets a held one's: let go, set, held again. Held, it keeps them
--- whatever its parent takes: a mover on its piece, the tab on the frame.
+-- Sets a frame's strata and level and fixes them, so they don't change with its parent's. A fixed value has to be
+-- unfixed before it can be set. nil leaves the strata or the level.
 function Focus.Stand(frame, strata, level)
 	frame:SetFixedFrameStrata(false)
 	frame:SetFixedFrameLevel(false)
@@ -4376,8 +4220,8 @@ end
 
 function HUD.Overlay(frame, opts)
 	opts = opts or {}
-	-- (Every field an outline keeps is named here, most of them empty: the table is made at its size once and does
-	-- not grow as its piece is first laid. A piece in a group adds the group's fields: Plate.Groups.)
+	-- All fields are listed, even the nil ones, so the table gets its full size at once and doesn't grow later.
+	-- Plate.Groups adds a few more for a piece in a group.
 	local o = setmetatable({ parts = {}, lines = {}, darks = {}, rim = {}, frame = frame, fill = nil, said = nil, box = nil,
 		state = nil, was = nil, off = nil, bare = nil, out = nil, round = nil, face = nil, shade = nil, hidden = nil,
 		aside = nil, over = nil, plate = nil, label = nil, tagFont = nil, tagged = nil, l = nil, b = nil, w = nil,
@@ -4392,9 +4236,8 @@ function HUD.Overlay(frame, opts)
 		o.lines[i] = Add(frame:CreateTexture(nil, "BORDER"))
 		o.rim[o.lines[i]] = true
 	end
-	-- (The line's dark edge and the card are made as the outline first shows: Dress.)
+	-- Dress makes the dark edges and the card when the outline first shows.
 	frame:HookScript("OnShow", function() o:Dress() end)
-	-- (Named: it has words. Plate.order: where it stands among the names, the first made first.)
 	if opts.label then
 		o.said, o.box = opts.label, opts.box
 		Plate.all[#Plate.all + 1] = o
@@ -4406,7 +4249,6 @@ function HUD.Overlay(frame, opts)
 			Plate.Dirty()
 		end)
 		frame:HookScript("OnSizeChanged", Plate.Dirty)
-		-- (`late`: a piece's outline is made with the piece, its name only once it is first up.)
 		if not opts.late then o:Named() end
 	end
 	o:Look("idle")
@@ -4414,8 +4256,8 @@ function HUD.Overlay(frame, opts)
 	return o
 end
 
--- The dark edge on both sides of the line, and the fade or the card (under the wash a hover or a pick lays). An
--- outline is made with its piece: these wait until it first shows.
+-- Makes the dark edges and the texture for the shade or card. Most outlines are made long before they first show, so
+-- this waits until then.
 function Overlay:Dress()
 	if self.face then return end
 	local frame, to = self.frame, self.over or self.frame
@@ -4434,7 +4276,7 @@ function Overlay:Dress()
 		self.rim[dark] = true
 		if self.bare then dark:Hide() end
 	end
-	-- (The line already stands where it is: only its dark edge is laid beside it.)
+	-- The line is already placed, so only the dark edges still need it.
 	if self.round == to and self.out then
 		Overlay.Ring(self.darks, to, self.out - LINE.EDGE, LINE.WIDE + 2 * LINE.EDGE)
 	else
@@ -4445,11 +4287,10 @@ function Overlay:Dress()
 	self:Shade()
 end
 
--- Its name: the title face in full ink, on the layer over every outline, laid clear of the other names (Plate.Lay).
--- It is never bare on the world: on its piece's fade or card, else on a dark chip of its own (`back`).
+-- Makes the frame for the name. Plate.Put gives it a size and a position, and makes the dark chip behind it (`back`)
+-- when the name can't be on its piece's shade or card.
 function Overlay:Named()
 	if self.plate or not Plate.order[self] then return end
-	-- Sized and positioned on first Plate.Put; plate.back is created lazily only when placed off-center.
 	local plate = CreateFrame("Frame", nil, Plate.layer)
 	plate:Hide()
 	plate.on = false
@@ -4461,10 +4302,10 @@ function Overlay:Named()
 	if self.state then self:Look(self.state, self.off) end
 end
 
--- Four strips `wide` round `to`, starting `near` off its edge.
+-- Lays the four textures in `e` as a border around `to`: `wide` thick, starting `near` outside its edge.
+-- Every call sets the same two anchor points on each texture, which replaces the old ones, so none need clearing.
 function Overlay.Ring(e, to, near, wide)
 	local far = near + wide
-	for i = 1, 4 do e[i]:ClearAllPoints() end
 	e[1]:SetPoint("TOPLEFT", to, "TOPLEFT", -far, far)
 	e[1]:SetPoint("TOPRIGHT", to, "TOPRIGHT", far, far)
 	e[1]:SetHeight(wide)
@@ -4479,7 +4320,7 @@ function Overlay.Ring(e, to, near, wide)
 	e[4]:SetWidth(wide)
 end
 
--- The line: standing `out` off what it is drawn round, a dark edge on both its sides.
+-- Lays the line and its dark edges, `out` outside the region it goes around.
 function Overlay:Edge(out)
 	local to = self.over or self.frame
 	if self.out == out and self.round == to then return end
@@ -4488,15 +4329,14 @@ function Overlay:Edge(out)
 	if self.darks[1] then Overlay.Ring(self.darks, to, out - LINE.EDGE, LINE.WIDE + 2 * LINE.EDGE) end
 end
 
--- Whether it is an empty place: nothing of the piece is drawn under it.
+-- Whether the piece draws nothing under the outline. Under the mouse or picked, the state before that counts.
 function Overlay:Empty()
 	local state = self.state
 	return state == "empty" or (state ~= "idle" and self.was == "empty")
 end
 
--- What lies over a piece, under its name. One way for every piece: a dark fade over what it draws, lighter under the
--- mouse, off while it is picked so you see what you are sizing. An empty place has the look's face there, a card,
--- so it reads as a thing that goes here. self.shade: "card", or the fade's strength.
+-- Paints the shade over a piece, or the card if it is empty. A picked piece has no shade, so you see what you are
+-- sizing. self.shade is what is painted now: "card" or the shade's opacity.
 function Overlay:Shade()
 	local face = self.face
 	if not face then return end
@@ -4512,13 +4352,14 @@ function Overlay:Shade()
 	Theme.Paint(face, 0, 0, 0, a)
 end
 
--- "idle": play is drawing it, or its example. "empty": it was asked for and has nothing to show. `off`: the piece
--- is switched off (a box's `switch`) or stands in for something that isn't there (`grey`): its line is grey.
--- Every state has the same line at full strength. They differ by what lies in it: the fade, a card, a wash, the light.
+-- state: "idle"    the piece or its example is drawn
+--        "empty"   the piece has nothing to show
+--        "hover", "picked"
+-- off: draw the line grey. For a piece that is switched off (box.switch) or has no use now (`grey`).
 function Overlay:Look(state, off)
 	local was = self.state
 	local changed = was ~= state or self.off ~= off
-	-- (The picked piece's frame is its line: Focus.)
+	-- A picked piece has Focus's frame instead of the line.
 	local bare = (state == "picked" and self.box ~= nil) or nil
 	if self.bare ~= bare then
 		self.bare = bare
@@ -4532,7 +4373,6 @@ function Overlay:Look(state, off)
 	end
 	if state == "idle" or state == "empty" then self.was = state end
 	self.state, self.off = state, off
-	-- (An empty place has nothing to keep clear of: its line is its edge.)
 	self:Edge(self:Empty() and 0 or LINE.OFF)
 	self:Shade()
 	Plate.Hold(self, state == "picked" and not self.hidden and self.box == nil)
@@ -4540,17 +4380,17 @@ function Overlay:Look(state, off)
 	if changed then Plate.Looked(self, was) end
 end
 
--- Its parts as they should show: none while it is put away or aside, and no line while its piece is the picked one.
+-- Shows or hides the textures. None show while it is hidden or aside, and the line is hidden while it is `bare`.
 function Overlay:Parts()
 	local on = not self.hidden and not self.aside
 	local bare, rim = self.bare, self.rim
 	for _, t in ipairs(self.parts) do t:SetShown(on and not (bare and rim[t])) end
-	-- (In a group its line is the group's: Plate.Paint.)
+	-- Pieces in a group share one line, drawn by Plate.Paint.
 	if self.grouped or self.segs or self.seam then Plate.Paint(self) end
 end
 
--- An outline's state changed. A pick and a let-go touch that piece's name alone: its place is kept while it is
--- picked (Plate.Lay), so nobody else's name moves. Anything else is laid again.
+-- Updates the names after an outline's state changed. Picking a piece or ending the pick only shows or hides that
+-- piece's name, since Plate.Lay keeps its place while it is picked. Any other change lays all names out again.
 function Plate.Looked(o, was)
 	local state = o.state
 	if not (o.laid and (state == "picked" or was == "picked")) then
@@ -4560,7 +4400,7 @@ function Plate.Looked(o, was)
 	Plate.Shown(o, o.way ~= nil and state ~= "picked" and not o.aside and not o.under)
 	local hand = o.box ~= nil and (o.box == dragging or o.box == Plate.sizing)
 	if Plate.chipOn == o and not hand then Plate.Chip(nil) end
-	-- (A name with no room waits for the mouse.)
+	-- A name that had no room (no `way`) shows on the chip under the mouse.
 	if state == "hover" and not o.way then Plate.Chip(o, o.said) end
 end
 
@@ -4575,8 +4415,7 @@ function Overlay:SetShown(on)
 	end
 end
 
--- Out of the way of a picked piece that lies under it: nothing of it is drawn, its name neither, until that one is
--- let go (Focus).
+-- Hides the outline and its name while the picked piece is underneath it. Focus sets and clears this.
 function Overlay:Aside(on)
 	on = on or nil
 	if self.aside == on then return end
@@ -4585,7 +4424,7 @@ function Overlay:Aside(on)
 	Plate.Shown(self, not on and not self.hidden and self.way ~= nil and self.state ~= "picked" and not self.under)
 end
 
--- Its name's words.
+-- Changes the name's text.
 function Overlay:Say(text)
 	if self.said == text then return end
 	self.said = text
@@ -4596,12 +4435,12 @@ function Overlay:Say(text)
 	Plate.Dirty()
 end
 
--- The outline round `region` instead of the frame it was made on (a piece whose panel is larger than
--- the frame Edit Mode highlights: ShyChat's window).
+-- Puts the outline around `region` instead of the frame it was made on. For a piece whose panel is bigger than the
+-- frame Edit Mode highlights, like ShyChat's window.
 function Overlay:Fit(region)
 	if self.over == region then return end
 	self.over = region
-	for _, t in ipairs({ self.fill, self.face }) do   -- (the card may not be made yet)
+	for _, t in ipairs({ self.fill, self.face }) do   -- `face` is nil until Dress has run
 		t:ClearAllPoints()
 		t:SetPoint("TOPLEFT", region, "TOPLEFT")
 		t:SetPoint("BOTTOMRIGHT", region, "BOTTOMRIGHT")
@@ -4611,8 +4450,8 @@ function Overlay:Fit(region)
 	if Plate.order[self] then Plate.Dirty() end
 end
 
--- A picked highlight's light: one, worn by an outline that is no piece's (the game's own highlight, dressed as
--- ours). A picked piece has its frame instead (Focus).
+-- The glow around a picked outline that has no box, like the game's Edit Mode highlights. There is one glow for all of
+-- them. A picked box has Focus's frame instead.
 function Plate.Hold(o, on)
 	local hold = Plate.hold
 	if not on then
@@ -4646,16 +4485,15 @@ function Plate.Hold(o, on)
 	hold:Show()
 end
 
--- Whose outline wears the light: its box, true for a game highlight. Nil: nobody's.
+-- What has the glow now: its box, true for an outline without a box, or nil.
 function HUD.Holds()
 	local o, hold = Plate.held, Plate.hold
 	if not (o and hold and hold:IsShown()) then return nil end
 	return o.box or true
 end
 
--- A piece's whole window as its line runs round it, for what stands on that line (its handles): the region, and
--- how far off it the line's middle stands. The picked piece: its frame, whose edge is the line (0 off it). Any
--- other while Edit Mode shows it: its outline, which lies over the whole window.
+-- Where a piece's border line is, for the handles that go on it. Returns a region and how far outside its edge the
+-- middle of the line is. For the picked piece that is Focus's frame, for others their outline in Edit Mode.
 function HUD.Extent(box)
 	local f = Focus.frame
 	if f and Focus.box == box and f:IsShown() then return f, 0 end
@@ -4664,26 +4502,25 @@ function HUD.Extent(box)
 	return Extent(box), 0
 end
 
--- The piece picked in Edit Mode while its outline is up, and whether it may be moved and sized (it isn't locked).
--- Said on the bus as it changes: "SHY_HUD_PICKED" (box, was).
+-- Returns the piece picked in Edit Mode, and whether it can be moved and sized (not locked). nil if its outline is
+-- hidden. The bus fires "SHY_HUD_PICKED" (box, previous box) when the pick changes.
 function HUD.Picked()
 	local m = unlocked and selected and selected.mover
 	if not (m and m:IsShown()) then return nil end
 	return selected, not Held(selected)
 end
 
--- A mover's look: picked or in hand, under the mouse, an empty place, or drawn by play.
+-- Updates a mover's outline, name and frame level. A dragged piece looks the same as a picked one.
 function Look(box)
 	local m = box.mover
 	if not m then return end
 	local held = box == selected or dragging == box
 	m.overlay.was = m.drawn and "idle" or "empty"
 	local state = held and "picked" or (m.over and "hover" or (m.drawn and "idle" or "empty"))
-	-- (Its name is made by the lay that follows, as for every piece: Plate.Lay. A look makes nothing.)
-	-- (What a tool says after its name: "as wide as Chat".)
+	-- box.says is a note from a tool, shown after the name: "as wide as Chat".
 	m.overlay:Say(box.says and (box.title .. "  \194\183  " .. box.says) or box.title)
-	-- Over its neighbours under the mouse, and over everything while it is the one picked: the next click there
-	-- finds it first (Mover's Next).
+	-- Under the mouse it is above its neighbors. Picked, it is above everything, so the next click there gets it
+	-- first (Mover's Next).
 	if m.baseLevel then
 		local level = held and math.max(LINE.PICKED, (m.top or 0) + 1) or (m.baseLevel + (m.over and RAISE or 0))
 		if m.level ~= level then
@@ -4691,8 +4528,7 @@ function Look(box)
 			Focus.Stand(m, nil, level)
 		end
 	end
-	-- Switched off, or standing in for something that isn't there (`grey`): a grey line. No sentence stands on a
-	-- piece: its panel says why (HUD.Hint).
+	-- A grey line for a piece that is switched off or `grey`. Its panel says why (HUD.Hint).
 	local switch = box.switch
 	if box.greyFn and box.greyFn() then
 		m.overlay:Look(state, true)
@@ -4704,8 +4540,8 @@ function Look(box)
 	if HUD.OnLook then HUD.OnLook(box) end
 end
 
--- Why a piece's line is grey, in a few words for its panel: its own word (`grey`), or what it would do switched on
--- (its switch's `hint`). Nil: it isn't.
+-- The short text for a piece's panel that says why its line is grey: the box's `grey` text, or the `hint` of a switch
+-- that is off. nil if it isn't grey.
 function HUD.Hint(box)
 	local grey = box.greyFn and box.greyFn()
 	if grey then return grey end
@@ -4717,12 +4553,10 @@ end
 local function Select(box)
 	local was = selected
 	selected = box
-	-- One thing picked at a time, the game's or ours: beside Edit Mode, its own lets go as ours is picked (a piece
-	-- of the game's picked lets go of ours: Editor.lua). Its call runs as the game's own out of a fight, and only
-	-- there is it made: in a fight nothing of ours is moved.
+	-- Only one thing is picked at a time. While the game's Edit Mode is open (`alongside`), picking a piece here clears
+	-- the game's selection. Editor.lua does it the other way round. Not in combat, where nothing here can be moved.
 	if box and was ~= box and alongside and not InCombatLockdown() then EditModeManagerFrame:ClearSelectedSystem() end
-	-- (A pick keeps a piece up: let go, it follows its group again. A found piece is found no more. The samples
-	-- follow the pick: the picked piece's, and those of the pieces it leads.)
+	-- A picked piece stays visible. When the pick ends, it follows its group's visibility again.
 	if was ~= box then
 		if was then
 			was.found = nil
@@ -4735,7 +4569,7 @@ local function Select(box)
 	if box then Look(box) end
 	Bar.Readout()
 	if was ~= box then
-		-- (A panel or a menu is one piece's: another picked, or none, it closes. A pick opens nothing.)
+		-- Closes the panel or menu of the piece picked before. A pick doesn't open one.
 		Focus.Shut(was)
 		Focus.Pick(box)
 		Measure.Lay()
@@ -4744,7 +4578,8 @@ local function Select(box)
 	end
 end
 
--- Docked to `box`, or to what is docked to it: it goes where `box` goes. Returns how many steps up `box` is, else nil.
+-- How many docks `other` is away from `box`: 1 if docked to it, 2 if docked to a piece that is, and so on. nil if it
+-- doesn't move with `box`.
 local function Rides(other, box)
 	local up, n = other, 0
 	while up and n < DEPTH do
@@ -4755,8 +4590,9 @@ local function Rides(other, box)
 	return nil
 end
 
--- What rides on the box in hand, nearest first: taken once as the drag starts (driver.riders).
--- Pooled lists and comparator avoid per-drag table and closure allocations.
+-- Riders(box, out) lists every piece that moves with `box`, the nearest docks first. A drag reads it once at the start
+-- (driver.riders). The lists and the sort function are reused, so it makes no garbage. Without `out`, the returned
+-- list is Hand.riderTmp, which the next call overwrites.
 Hand.riders, Hand.riderTmp, Hand.riderDeep = {}, {}, {}
 function Hand.RiderBefore(a, b)
 	local deep = Hand.riderDeep
@@ -4782,8 +4618,8 @@ local function Riders(box, out)
 	return list
 end
 
--- True while a piece the game guards rides on `box`, docked to it or to what is docked to it: in a fight it stays
--- where it is, whatever `box` does. `each(other)`: called for every such piece.
+-- Whether a protected piece moves with `box`. In combat that piece can't be placed, so it stays where it is when `box`
+-- moves. `each(other)`, if given, is called for every such piece.
 function HUD.GuardedOn(box, each)
 	local any = false
 	for i = 1, #boxes do
@@ -4797,11 +4633,11 @@ function HUD.GuardedOn(box, each)
 	return any
 end
 
--- Chat and the damage meter at the side of the action bars are one band with them. They stand beside the bars' housing
--- in many layouts, docked to nothing. So the bars carried (or stepped by a key) dock each one standing a seam off
--- their housing, and it goes along. The bars brought to one that stands apart dock it as they are let go of. The
--- window docks to the bars, never the bars to the window: the game holds its bars still in a fight, and what they
--- hung from with them.
+-- Moving chat and the damage meter together with the action bars:
+-- In many layouts these two windows are right beside the bars' housing without being docked. When the bars are dragged
+-- or nudged with a key, each window one SEAM away is docked to them first, so it moves along. If the bars are dropped
+-- next to a window that was further away, it is docked then. The window docks to the bars and never the other way
+-- round: the bars can't be moved in combat, and neither can what they are anchored to.
 Hand.WINDOWS = { "ChatFrame1", "DamageMeter" }
 Hand.gathered, Hand.pairs, Hand.bodies = {}, {}, {}
 Hand.bodyPool, Hand.pairPool = {}, {}
@@ -4824,8 +4660,9 @@ function Hand.AddBody(h, left, bottom)
 	list[n] = rec
 end
 
--- The housings that move with `box`, its own and those of the bars that ride on it: { root, l, b, w, h, x, y }, x and
--- y off its corner. Empty for anything but the first bar of a housing.
+-- Lists the housings that move with `box`: the one behind it and those of the bars docked to it. Each is
+-- { root, l, b, w, h, x, y }, x and y measured from the box's bottom left corner. Empty unless `box` is
+-- the first bar of a housing.
 function Hand.Bodies(box, riders)
 	local list = Hand.bodies
 	for i = #list, 1, -1 do list[i] = nil end
@@ -4845,8 +4682,9 @@ function Hand.TellWindow(fn, other, face)
 	end
 end
 
--- Each window that stands free and may dock to the bars: fn(window, l, b, w, h), by its border. Chat and the meter;
--- `all`: the ones of ours you have placed too (the quests). One in its home belongs to the layout.
+-- Calls fn(window, l, b, w, h) for each undocked window that may dock to the bars, with the rect of its border: chat
+-- and the damage meter. `all` adds Shy's windows, like the quests, but only those the player has moved. The others are
+-- placed by the layout.
 function Hand.EachWindow(fn, all)
 	for i = 1, #Hand.WINDOWS do
 		local frame = rawget(_G, Hand.WINDOWS[i])
@@ -4868,7 +4706,8 @@ function Hand.Beside(b, h, ob, oh)
 	return math.min(b + h, ob + oh) - math.max(b, ob) >= math.min(h, oh) / 2
 end
 
--- Docks the window to `root` where it stands: level with the nearer of the housing's top and foot.
+-- Docks a window to `root` without moving it. Its offset is saved from the top or bottom of the housing, whichever is
+-- nearer.
 function Hand.Hang(other, root, side, b, h, rb, rh)
 	local high = b + h / 2 > rb + rh / 2
 	Dock(other, side, root, { high and "TOP" or "BOTTOM", high and (b + h) - (rb + rh) or b - rb }, nil, true)
@@ -4890,7 +4729,8 @@ function Hand.GatherOne(other, l, b, w, h)
 	end
 end
 
--- The windows a seam off the housings of `box` dock to them. Returns whether any did.
+-- Docks the windows that are one SEAM away from the housings of `box`. Returns whether there were any. Hand.gathered
+-- keeps what they had before, for Hand.Scatter.
 function Hand.Gather(box)
 	local bodies = Hand.Bodies(box, Riders(box, Hand.riderTmp))
 	if #bodies == 0 then return false end
@@ -4898,10 +4738,10 @@ function Hand.Gather(box)
 	Hand.EachWindow(Hand.GatherOne)
 	return Hand.gatherAny
 end
-Hand.FLUSH = 1.5   -- (two borders this near a seam apart stand a seam apart: whole pixels round them)
+Hand.FLUSH = 1.5   -- how far a gap may differ from SEAM, because edges are rounded to whole pixels
 
--- The bars are let go of. Back where they were taken from, or home with a window that was home too: the window is as
--- it was, the layout's to place. `stays`: they were put back.
+-- After the bars are dropped: undoes Hand.Gather for a window if the bars are back where they were (`stays`), or if
+-- both the bars and the window are at home. The layout places it again then.
 function Hand.Scatter(box, stays)
 	local home = not HUD.IsPlaced(box) and not DockSide(box)
 	for other, was in pairs(Hand.gathered) do
@@ -4927,7 +4767,7 @@ function Hand.ApartOne(other, l, b, w, h)
 	list[n] = rec
 end
 
--- The windows apart from the bars as these are taken up, for Hand.Pair.
+-- Lists the windows the bars could be brought to in this drag, with their rects, for Hand.Pair.
 function Hand.Apart(box)
 	local list = Hand.pairs
 	for i = #list, 1, -1 do list[i] = nil end
@@ -4937,13 +4777,11 @@ function Hand.Apart(box)
 	Hand.apartBox = nil
 end
 
--- The box in hand moved: what lines up on it is told (SHY_HUD_DRAGGING), as it goes, not only once it is let go of.
--- What rides on it is seated again: each takes the best side it has room on there (DockSeat), and is told
--- (SHY_HUD_CARRIED) so it lays itself out for where it stands now. Only once the box has moved a unit since: a box
--- held still costs nothing.
--- (SeatRiders reads the box and the turn from Hand, so a step makes no closure. HUD.Glide takes it as it is.)
--- (Each hangs from the box or from one that does, so the engine carries it. Its side can only change by the screen's
--- edge: with room all round for the riders on either side, they were seated once and are only told. Hand.sat.)
+-- Places the pieces that move with the dragged box (driver.riders) and fires SHY_HUD_CARRIED for each, so it can lay
+-- itself out for its new spot. The riders are anchored to the box, so the engine already moves them. They only need
+-- placing when their side may change, which happens near a screen edge. Away from the edges it is done once
+-- (Hand.sat) and only the event fires. The box and the turn come in through Hand.seating and Hand.seatTurning, so the
+-- function can be passed to HUD.Glide without a closure.
 function Hand.SeatRiders()
 	local riders = driver.riders
 	if not riders then return end
@@ -4967,10 +4805,10 @@ function Hand.SeatRiders()
 	Hand.sat = roomy and all
 end
 
--- Whether the box in hand stands far enough from the screen's edges for what rides on it to fit on any side of it.
--- reachX, reachY: the furthest the riders reach past the box, read as it is taken.
+-- Whether the dragged box is far enough from the screen's edges for its riders to fit on every side. Hand.Reaches
+-- sets reachX and reachY when the drag starts: the furthest the riders stick out past the box.
 function Hand.Roomy(box)
-	-- (Its size as it stands now: one that grows in hand, the deck's column, reaches farther.)
+	-- The box's current size, because some grow during a drag (the deck's column).
 	local l, b, w, h = Hand.rideL, Hand.rideB, Hand.rideW, Hand.rideH
 	if not (l and w) then return false end
 	local x, y = Hand.reachX, Hand.reachY
@@ -4988,6 +4826,8 @@ function Hand.Reaches(box, riders)
 	end
 	Hand.reachX, Hand.reachY, Hand.sat = x, y, false
 end
+
+-- Runs on each step of a drag. Once the box has moved a unit or more, fires SHY_HUD_DRAGGING and places its riders.
 local function Ride(box, left, bottom, width, height)
 	if not left then left, bottom, width, height = Rect(box) end
 	if not left then return end
@@ -4995,8 +4835,8 @@ local function Ride(box, left, bottom, width, height)
 	driver.rodeX, driver.rodeY = left, bottom
 	Hand.rideL, Hand.rideB, Hand.rideW, Hand.rideH = left, bottom, width, height
 	Shy:Fire("SHY_HUD_DRAGGING", box)
-	-- (Pushed home past its skirt, or pulled back off it: the skirt turns over, gliding there, Hand.turning. One
-	-- still gliding is left to its glide meanwhile: the engine carries it along with the box.)
+	-- When the box is pushed home past its skirt, or pulled off again, the skirt turns to the other side and glides
+	-- there. A rider that is still gliding is skipped until it is done.
 	local turn = Hand.pushed or (box.docking and box.docking.snug and box.docking[1]) or false
 	local turning = turn ~= driver.turned
 	driver.turned = turn
@@ -5010,11 +4850,10 @@ local function Ride(box, left, bottom, width, height)
 	end
 	Hand.seating = nil
 end
--- Whether what rides on the piece in hand is turning over its side now: it may glide there (Glide.lua).
+-- Whether the dragged piece's riders are changing sides right now. Glide.lua lets them glide only then.
 function HUD.Turning() return Hand.turning == true end
 
--- Whether `box` rides the box in hand (docked to it, or to what is): the engine moves it along. What hangs on
--- `box` may hang on it for the drag, as on a box in hand.
+-- Whether `box` moves with the dragged box, docked to it directly or through other pieces.
 function HUD.Riding(box)
 	local riders = dragging and driver.riders
 	if not riders then return false end
@@ -5024,8 +4863,8 @@ function HUD.Riding(box)
 	return false
 end
 
--- How far what is docked under `box` (and under that) reaches below its foot, seams and all, in UIParent units: the
--- room a window leaves itself above it (the quests, the menu under them).
+-- The total height of the pieces docked under `box`, gaps included, in UIParent units. A window that grows down stops
+-- that far above the screen's bottom, like the quests with the menu under them.
 function HUD.Below(box)
 	local tall = 0
 	for _, other in ipairs(Riders(box, Hand.riderTmp)) do
@@ -5043,8 +4882,8 @@ function HUD.Below(box)
 	return tall
 end
 
--- A drag's mark (HUD.WasDragged) holds for the release that ended it, so that release clicks nothing. By the next
--- frame it is gone: a later click on the piece is a click, whatever it pressed.
+-- Clears the `wasDragged` mark (HUD.WasDragged) one frame after a drag. The mark keeps the mouse release that ended the
+-- drag from counting as a click.
 local function Unmark()
 	local box = driver.marked
 	driver.marked, driver.unmarking = nil, nil
@@ -5054,7 +4893,8 @@ local function Unmark()
 	end
 end
 
--- Shared drop settlement callback for StopDrag (avoids allocating a closure per drop).
+-- Places the dropped piece. StopDrag sets Hand.dropBox and Hand.dropTried and passes this to HUD.Glide, so no closure
+-- is made per drop.
 function Hand.SettleDrop()
 	local box, tried = Hand.dropBox, Hand.dropTried
 	local applied = false
@@ -5109,6 +4949,7 @@ function Hand.SettleDrop()
 	if tried and not tried.retired then Follow(tried) end
 end
 
+-- Ends the press or the drag, and drops the piece. Called through StopDrag only.
 function Hand.End()
 	carry.ui = nil
 	if driver.marked and not driver.unmarking then
@@ -5125,7 +4966,6 @@ function Hand.End()
 		return
 	end
 	if not dragging then
-		-- (Nothing in hand: nothing follows the mouse either, whatever was left running.)
 		driver:SetScript("OnUpdate", nil)
 		driver:UnregisterEvent("GLOBAL_MOUSE_UP")
 		return
@@ -5164,7 +5004,8 @@ function Hand.End()
 	if not cancel then Hand.Landed(box) end
 	if Shy.Layers then Shy.Layers.Land(box) end
 	Hand.dropBox, Hand.dropTried = box, tried
-	-- A plain free window drop with no docked children moves nothing else; skip Glide's full-screen snapshot.
+	-- A window with nothing docked moves nothing else when it is dropped, so it skips HUD.Glide, which reads the rects
+	-- of the whole screen.
 	local plainWindow = box.window and not box.stays and not box.docking and not box.homing and not box.rejoin
 		and not tried and not next(Hand.gathered) and not box.hang and not seq.First(box) and not DockSide(box)
 		and not Hand.HasDocked(box)
@@ -5186,8 +5027,8 @@ function Hand.End()
 	Hand.Fresh()
 end
 
--- A carry ends here, whatever goes wrong on the way. An error while the piece settles is told, and the piece is
--- let go all the same: nothing is left in hand, and nothing follows the mouse.
+-- Ends a drag even if Hand.End errors. The error goes to the error handler, and the drag's state is cleared here, so
+-- the piece doesn't keep following the mouse.
 function Hand.Told(err) geterrorhandler()(err) end
 local function StopDrag()
 	local box = dragging
@@ -5202,18 +5043,17 @@ local function StopDrag()
 end
 StopDrag = Shy.Clocked("hud: a piece let go", StopDrag)
 
--- A carry lasts while the left button is held. Its mouse-up can be lost (let go outside the game's window, behind
--- a loading screen), and the game's own word that a button went up with it. So whatever follows the mouse looks at
--- the button itself each frame: up, the carry ends. True when it ended.
+-- Ends the drag if the left button is up. Returns true if it did. Every drag handler asks this each frame, because both
+-- OnMouseUp and GLOBAL_MOUSE_UP can get lost (button released outside the game window or behind a loading screen).
 function Hand.LetGo()
 	if IsMouseButtonDown("LeftButton") then return false end
 	StopDrag()
 	return true
 end
 
--- A fight begins with a guarded piece in hand, or with one riding along: once the fight locks it, it could not be
--- let go of and would follow the mouse until a reload. It is let go now, where it is. (Asked of the pieces
--- themselves: the lockdown begins only after the event that says the fight began.)
+-- Drops the dragged piece when combat starts, if it or one of its riders is protected. Once combat locks it, it
+-- couldn't be dropped and would follow the mouse until a reload. It checks IsProtected and not InCombatLockdown,
+-- because the lockdown starts only after the event that says combat began.
 function Hand.Fight()
 	local box = dragging
 	if not box then return end
@@ -5224,6 +5064,8 @@ function Hand.Fight()
 	if guarded then StopDrag() end
 end
 
+-- The OnUpdate while one of Shy's boxes is dragged. The game moves the box (StartMoving) until Snap has a place for it.
+-- Then the box is `pinned`: the engine lets go and Place puts it there, until it is pulled away again.
 local Guides = Shy.Clocked("hud: guides for a box in hand", function(self, elapsed)
 	local box = dragging
 	if not box then
@@ -5237,16 +5079,15 @@ local Guides = Shy.Clocked("hud: guides for a box in hand", function(self, elaps
 	if x == self.cx and y == self.cy and shift == self.shift and not Hand.again then return end
 	self.cx, self.cy, self.shift, Hand.again = x, y, shift, false
 	if Shy.Grid and Shy.Grid.Cursor then Shy.Grid.Cursor(x, y) end
-	-- (Shift held: it may go off the screen. Asked only as Shift changes.)
+	-- With Shift held it may go off the screen.
 	local loose = IsShiftKeyDown()
 	if loose ~= self.loose then
 		self.loose = loose
 		Hand.Shift(box, loose)
 	end
-	-- (Held by us, it is where the mouse would have it; moved by the engine, where the engine put it, which may
-	-- keep it on the screen.)
 	if Hand.loose then Hand.Rides(box) end
 	Hand.at = nil
+	-- Pinned: where the mouse would have it. Otherwise the engine's rect, which may be held inside the screen.
 	local left, bottom, width, height
 	if self.pinned then
 		local ui = self.ui or UIParent:GetEffectiveScale()
@@ -5254,9 +5095,9 @@ local Guides = Shy.Clocked("hud: guides for a box in hand", function(self, elaps
 	else
 		left, bottom, width, height = Rect(box)
 	end
-	-- (On a seat or a line, moved mostly one way: the other way is held.)
+	-- Rail keeps it on a seat or line while the mouse moves mostly along it.
 	local l, b = Hand.Rail(box, x, y, Snap(box, left, bottom, width, height))
-	-- (A seat held a moment is tried, and one left is let go of, before the piece moves off it.)
+	-- Before the piece is placed, so a preview ends before the piece leaves that seat.
 	Hand.Intent(box)
 	local standL, standB = left, bottom
 	if l and (math.abs(l - left) > 0.01 or math.abs(b - bottom) > 0.01) then
@@ -5275,36 +5116,36 @@ local Guides = Shy.Clocked("hud: guides for a box in hand", function(self, elaps
 		box:StartMoving()
 		standL, standB = l, b
 	end
-	-- (Where it stands now, for whatever reads it in this step: worked out, not asked.)
+	-- Code that asks for its rect during this step gets this one, without asking the engine (Hand.at).
 	if standL and next(Hand.rides) then Hand.sl, Hand.sb, Hand.at = standL, standB, true end
 	local at = box.landKept or {}
 	box.landKept = at
 	at[1], at[2] = l, b
 	box.landAt = l and at or nil
-	HUD.DragTurn(box)   -- (a window turns over its header the moment the room under it runs out)
+	HUD.DragTurn(box)   -- opens a folding window above its header once there is no room below
 	Ride(box, standL, standB, width, height)
-	-- (What it would stand against, told as that changes: a piece laid out by it turns as you move it.)
+	-- Fires when what it would be against changes, for pieces whose layout depends on it.
 	local side, level = HUD.Against(box)
 	if side ~= box.leansOn or level ~= box.leansLevel then
 		box.leansOn, box.leansLevel = side, level
 		Shy:Fire("SHY_HUD_AGAINST", box, side, level)
 	end
 	if unlocked then Plate.Hand() end
-	-- (Only for this step: before the next, the engine may have moved it.)
+	-- Before the next step the engine may have moved it.
 	Hand.at = nil
 end)
 
--- Our own boxes are moved by the engine (StartMoving) while nothing is in reach (Guides): re-anchoring a frame
--- on every frame of a drag is said to draw its text a frame behind its art on this client. An adopted frame is
--- moved by re-anchoring, since it isn't set movable. Either starts from where the press began (cx, cy), so it
--- doesn't lag the cursor by the distance a press travels before it becomes a drag.
+-- Starts a drag. cx, cy: where the press began, in screen pixels. The piece starts from there, so it doesn't lag the
+-- mouse by the distance a press travels before it counts as a drag.
+-- The engine moves Shy's boxes (StartMoving, see Guides), because re-anchoring a frame every frame is said to draw its
+-- text one frame behind its art on this client. Adopted frames aren't movable, so they are re-anchored.
 local function StartDrag(box, cx, cy)
 	box = Lead(box)
-	-- (Asked before anything is said: a drag that can't begin tells nobody it did.)
 	if dragging or box.still or box.carried or Busy(box) or (Held(box) and not keeps) or not Rect(box) then return end
 	dragging = box
 	Hand.Fresh()
-	-- (Taken up on its way somewhere: its glide ends, and the mouse holds it by the point pressed, where it was drawn.)
+	-- If it was still gliding, the glide ends and jumps to its target. sx, sy is that jump, taken off the press point so
+	-- the mouse keeps holding the spot it pressed.
 	local sx, sy
 	if HUD.GlideStop then sx, sy = HUD.GlideStop(box) end
 	if sx then
@@ -5312,7 +5153,7 @@ local function StartDrag(box, cx, cy)
 		local ui = UIParent:GetEffectiveScale()
 		cx, cy = cx - sx * ui, cy - sy * ui
 	end
-	-- Where it was taken from: its seat beside a host, or its home.
+	-- Remembers where the drag began: { side, host } if it was docked.
 	if DockSide(box) and box.dockedOn then
 		local seatBuf = box.leftSeatBuf or {}
 		box.leftSeatBuf = seatBuf
@@ -5321,22 +5162,22 @@ local function StartDrag(box, cx, cy)
 	else
 		box.leftSeat = nil
 	end
-	box.wasSeated = box.leftSeat ~= nil   -- (pulled off, its name says it is free)
+	box.wasSeated = box.leftSeat ~= nil   -- once pulled off, the name tab says it is free
 	Hand.oHost = box.leftSeat and box.leftSeat[2] or false
 	Hand.oSide = box.leftSeat and box.leftSeat[1] or false
-	-- (Where it stood, as wide as it stood: brought back there, its seat opens again that size, Hand.Intent.)
+	-- Read before Lift may change its width: the size its old seat opens with (Hand.Intent).
 	Hand.wl, Hand.wb, Hand.ww, Hand.wh = Rect(box)
 	Hand.wHost, Hand.wSide, Hand.wIns, Hand.wKind, Hand.cancel = false, false, false, false, false
-	-- (A bar as wide as the piece it stood on: its own width again, before anything of it is measured. The seat it
-	-- left closes up, gliding, before the carry reads where the other pieces stand.)
+	-- Lift gives a piece that was as wide as its host its normal width back. This and closing the gap it left come first,
+	-- because the drag measures the pieces after them.
 	seq.Lift(box, cx)
 	if box.leftSeat then Hand.Glide(Hand.Close) end
-	-- (Escape puts it back where it was taken from: the keys are heard for the carry, out of a fight.)
+	-- Escape puts it back where it was. The key frame can't be shown in combat.
 	if not HUD.keys:IsShown() and not InCombatLockdown() then
 		Hand.keyed = true
 		HUD.keys:Show()
 	end
-	-- (Where it stood in its seat: let go within a seam of there, it stays as it was, seat and all.)
+	-- Dropped within a SEAM of leftAt, it stays docked as it was.
 	box.stays = nil
 	if box.leftSeat then
 		local at = box.leftAt or {}
@@ -5347,16 +5188,16 @@ local function StartDrag(box, cx, cy)
 	Hand.Gather(box)
 	driver.riders, driver.loose = Riders(box, Hand.riders), nil
 	Hand.Reaches(box, driver.riders)
-	-- (Where it is taken from, read before it moves: the first step may snap it already.)
+	-- Read before the first step, which may already snap it.
 	driver.rodeX, driver.rodeY = Rect(box)
 	HUD.Hush()
 	Shy:Fire("SHY_HUD_MOVING", box)
-	-- (Whoever heard that let go of it: nothing more is done for a carry that is over.)
+	-- A listener may have ended the drag.
 	if dragging ~= box then return end
 	Look(box)
 	Plate.Dirty()
-	-- What it leads hangs from it where it stands, so the engine moves them as one. (Before it moves: hung after,
-	-- each would ride off its head by what the mouse travelled since the press.)
+	-- Anchors the pieces it leads to it, so the engine moves them together. This has to happen before it moves, or they
+	-- would be off by what the mouse has moved since the press.
 	local bl, bb = Rect(box)
 	for _, other in ipairs(boxes) do
 		local ol, ob = Rect(other)
@@ -5365,14 +5206,14 @@ local function StartDrag(box, cx, cy)
 			HUD.Attach(other, box, "BOTTOMLEFT", "BOTTOMLEFT", (ol - bl) / s, (ob - bb) / s)
 		end
 	end
-	-- What it lines up with, where each stands now, and what moves with it: read once for the drag.
+	-- The rects of everything it can line up with or dock to, read once for the whole drag.
 	Hand.Take(box, true)
 	Hand.Apart(box)
-	driver.turned = Hand.pushed or false   -- (the skirt's side as it is taken up: Ride glides it when that changes)
-	-- (Over every other piece for the carry, with what hangs from it; under open windows.)
+	driver.turned = Hand.pushed or false   -- Ride turns its skirt over when this changes
+	-- Raises it and its riders above every other piece, but below open windows.
 	if Shy.Layers then Shy.Layers.Carry(box, driver.riders) end
 	if not box.foreign then Hand.Rides(box) end
-	-- (What rides on it stops gliding: the hand moves it now.)
+	-- Ends the glides of its riders, which now move with it.
 	if HUD.GlideTaken then HUD.GlideTaken() end
 	if box.foreign then
 		if not cx then cx, cy = GetCursorPosition() end
@@ -5385,7 +5226,7 @@ local function StartDrag(box, cx, cy)
 				Shy.Grid.Hide("drag")
 				Shy.Grid.See(box.foreign, false)
 			end
-			-- (Taken in hand was said: so is its end, where it stands.)
+			-- SHY_HUD_MOVING has fired already, so SHY_HUD_MOVED has to follow.
 			Look(box)
 			Told.Forget(box)
 			Told.Moved(box)
@@ -5396,7 +5237,6 @@ local function StartDrag(box, cx, cy)
 		off[1], off[2] = cx / ui - left, cy / ui - bottom
 		driver.cx, driver.cy, driver.shift, driver.atL, driver.atB = nil, nil, nil, nil, nil
 		driver:SetScript("OnUpdate", function(self, elapsed)
-			-- (No longer the piece in hand: this stops following.)
 			if dragging ~= box then
 				self:SetScript("OnUpdate", nil)
 				return
@@ -5426,8 +5266,8 @@ local function StartDrag(box, cx, cy)
 			if unlocked then Plate.Hand() end
 		end)
 	else
-		-- Docked, it hangs from its host: it stands on the screen by itself for the drag. And it starts from where the
-		-- press began (the engine would start from where the mouse is now): the point you took it by stays under the mouse.
+		-- A docked box is anchored to its host, so it is anchored to the screen for the drag. StartMoving starts from where
+		-- the mouse is now, so the box first moves by what the mouse travelled since the press.
 		local x, y = GetCursorPosition()
 		local ui = UIParent:GetEffectiveScale()
 		driver.ui = ui
@@ -5444,9 +5284,8 @@ local function StartDrag(box, cx, cy)
 		driver.cx, driver.cy, driver.shift, driver.pinned, driver.atL, driver.atB = nil, nil, nil, false, nil, nil
 		driver:SetScript("OnUpdate", Guides)
 	end
-	-- This client sometimes never delivers the mouse-up to a dragged frame.
+	-- In this client a dragged frame sometimes gets no OnMouseUp, so GLOBAL_MOUSE_UP ends the drag too.
 	driver:RegisterEvent("GLOBAL_MOUSE_UP")
-	-- (Last: the box is already moving.)
 	if Shy.Grid then
 		Shy.Grid.Show("drag")
 		Shy.Grid.See(box.foreign or box, true)
@@ -5455,15 +5294,15 @@ end
 StartDrag = Shy.Clocked("hud: a piece taken in hand", StartDrag)
 driver:SetScript("OnEvent", StopDrag)
 
--- A game window an addon moves itself (no piece of the screen) lines up as a dragged piece does. It
--- stands in for itself with a proxy, as an adopted frame does: nothing is written onto the window.
-local strays = {}   -- game window -> its stand-in
+local strays = {}   -- game window -> its proxy; strays.held: the one being dragged
 
+-- For a game window that an addon drags itself. Returns the left and bottom it should be placed at to line up like a
+-- dragged piece, or nil. Call it on every step, then HUD.Unguide when the drag ends. It lines up but never docks.
 function HUD.Guide(frame)
 	local box = strays[frame]
 	if not box then
-		-- (One forwarder a method, kept: this is asked on every frame of a drag.)
-		-- (It lines up only: a game window no piece holds docks to nothing.)
+		-- A proxy, so nothing is written to the game's window. Each method's forwarder is kept, because this runs every
+		-- frame of a drag.
 		box = setmetatable({ foreign = frame, home = {}, nodock = true }, { __index = function(proxy, key)
 			local value = frame[key]
 			if type(value) ~= "function" then return value end
@@ -5498,18 +5337,10 @@ function HUD.Unguide()
 	end
 end
 
--- A handle sizing an edge to a line (Grip.lua): the guide lit there, as for a move. nil puts one away.
--- The lines a resized box's moving edges snap to, as a dragged box's do: a seam in from the screen's edges, its middle,
--- and the other pieces' edges, on them or a seam off them. Taken once as the resize starts (nothing else moves while
--- it goes on): { x = { { at, guide, soft }, ... }, y = { ... } }, in UIParent units. soft: the screen's middle, no edge
--- of anything.
--- (Docked to `box`, or to what is docked to it: it moves as `box` is sized, so its edges are no lines to size by. Only
--- its sides stay, when it hangs level with an edge the drag keeps still (`holds`): the map's edges meet the quests'.)
-
--- In `box`'s column or row and level with an edge the drag keeps still (`holds`: the corner it keeps, HUD.Hold): its
--- sides along that edge stay put as `box` grows. Docked to it, or to what is, or at its home there (the quests and the
--- menu under the map, the deck: read off where each stands). Returns the axis they line up on ("x" under or over it),
--- else nil. A piece you placed free is a line as any piece is: not this.
+-- Whether `other` lines up with the edge of `box` that a resize keeps still, so its sides on that axis don't move and
+-- `box` can be sized to them. For example, the quests under the map. That is so for a piece docked to `box`, or one at
+-- its home beside it. holds: the corner that stays in place (HUD.Hold). Returns "x" for a piece above or below `box`,
+-- "y" for one beside it, else nil.
 local function Level(other, box, holds)
 	if not holds or other == box or other.still or other.carried or other.leader or other.window then return nil end
 	if other.dockedBy == box and other.dockedLevel and DockSide(other) then
@@ -5531,11 +5362,8 @@ local function Level(other, box, holds)
 	return nil
 end
 
--- `sized`: the box is sized where it stands, not moved. A seam off another piece's side is a line only where the two
--- stand side by side (level with it across, or over and under it up): over chat, the meter's side meets chat's on it
--- alone, not on a second line a seam past it.
--- Optional `out` scratch table pools snap-line records across drags (zero repeat allocation);
--- callers without `out` receive fresh un-aliased tables safe to retain across calls.
+-- HUD.EdgeLines' records. EdgeRecycle empties a list into the pool, EdgeAdd and EdgeMeet take a table from it or make
+-- a new one.
 function Hand.EdgeRecycle(pool, list)
 	local lines, meets = pool.lines, pool.meets
 	local ln, mn = pool.lineN, pool.meetN
@@ -5587,6 +5415,20 @@ function Hand.EdgeMeet(pool, side, ol, ob, ow, oh)
 	return m
 end
 
+-- The lines the edges of `box` snap to while it is resized: the screen's edges and middle, and the edges of the other
+-- pieces, both flush and one SEAM away. Read once when the resize starts. In UIParent units:
+--   { x = { line, ... }, y = { line, ... } }
+--   line = { at, guide, soft, strong, meets, side }
+--     at      where the edge goes
+--     guide   where the guide is drawn
+--     soft    true for the screen's middle, which is not an edge
+--     strong  true or a reach in units: a line HUD.EdgeSnap prefers
+--     meets   { side, l, b, w, h }: the other piece's border that the edge would touch
+--     side    the only edge of `box` this line is for
+-- holds   the corner that stays in place. Pieces docked to `box` move with it, so only those Level finds give lines.
+-- sized   the box is resized where it is. A line one SEAM away is then only given for pieces beside it (for x) or above
+--         and below it (for y).
+-- out     a table to reuse. It is returned and overwritten by the next call with it. Without it the tables are new.
 function HUD.EdgeLines(box, holds, sized, out)
 	local xs, ys
 	if out then
@@ -5678,16 +5520,17 @@ function HUD.EdgeLines(box, holds, sized, out)
 	end
 	return out or { x = xs, y = ys }
 end
--- The nearest of `lines` (EdgeLines' x or y) within a drag's reach of `v`: where the edge goes, and its guide. Nil
--- with none near. `firm`: real edges only, not the screen's middle.
--- The reach is the hand's, as a carry's is (Hand.Pace). A strong line (its fourth: the borders it can meet, a twin's)
--- reaches farther (Hand.Strong) and comes before any other in reach, as a seat comes before the lines; then a twin's
--- size (the fourth a number: its reach). `held`: where the edge landed a step ago. That line reaches farther and
--- counts nearer, so the edge doesn't flicker between two.
--- `left`: where the edge stood as it was taken. A line there holds it by a seam only, so a small change comes at once.
--- Brought back there, no line farther than a seam takes it: the piece gets the size it had.
--- `side`: which edge of the piece moves. A line for another one (its sixth) is none for it.
--- Returns the border it meets too (its fifth: the side, then the rect of the piece), to be lit.
+
+-- Finds the line an edge at `v` snaps to. lines: the x or y list of HUD.EdgeLines.
+--   firm    skip soft lines (the screen's middle)
+--   held    where the edge was a step ago. That line reaches further and wins against one that is slightly nearer, so
+--           the edge doesn't flicker between two.
+--   left    where the edge was when the resize began. A line there only reaches one SEAM, so a small change works at
+--           once. With the edge back there, lines further than a SEAM are ignored, so the piece gets its old size.
+--   side    which edge of the box moves
+-- Returns where the edge goes, its guide and the border it touches (`meets`), or nil if no line is in reach.
+-- The reach depends on the mouse speed, as in a drag (Hand.Pace). A line with `strong` = true reaches further
+-- (Hand.Strong) and wins over all others. Next come those with a number, then the rest.
 function HUD.EdgeSnap(lines, v, firm, held, left, side)
 	local best, rank, at, guide, meets = math.huge, 0, nil, nil, nil
 	local back = left ~= nil and math.abs(v - left) < 1
@@ -5707,13 +5550,14 @@ function HUD.EdgeSnap(lines, v, firm, held, left, side)
 	return at, guide, meets
 end
 
--- meets: the border a sized edge lands against, lit along its length as a seat's is.
+-- Shows the guide lines of a resize. x, y: the guides from HUD.EdgeSnap, nil hides one. meets: from HUD.EdgeSnap too,
+-- lights the border the edge touches.
 function HUD.ShowGuides(x, y, meets)
 	guides.At(x, y)
 	if meets then guides.Join(meets[1], meets[2], meets[3], meets[4], meets[5]) else guides.Join(nil) end
 end
 
--- Keeps the box's center in place.
+-- Scales a box around its center and saves it.
 local function SetScale(box, scale)
 	if Busy(box) or not Scalable(box) then return end
 	local left, bottom, width, height = Rect(box)
@@ -5735,8 +5579,7 @@ local function SetScale(box, scale)
 	Remember(box)
 end
 
--- Where the box would stand at that scale (SetScale: its center kept), as an outline, for a size being picked
--- that the box takes only once it is let go of; no scale puts the outline away.
+-- Shows an outline of the box as big as SetScale would make it, while a slider is dragged. No scale hides it.
 local function Outline(box, scale)
 	local left, bottom, width, height
 	if box and scale then left, bottom, width, height = Rect(box) end
@@ -5748,9 +5591,9 @@ local function Outline(box, scale)
 	Mark(seat, left + width * (1 - k) / 2, bottom + height * (1 - k) / 2, width * k, height * k)
 end
 
--- The bare scale: nothing moved and nothing kept (a corner drag sets it many times before it lets go). `quiet`: a
--- step of that drag, told nobody (whatever fits itself to whole pixels walks every region it has): the drag says
--- SHY_HUD_SCALED once, as it lets go.
+-- Only sets the scale, without moving or saving anything. For each step of a corner drag. `quiet` doesn't fire
+-- SHY_HUD_SCALED: its listeners fit every region to whole pixels, which is too much work per step. The drag fires it
+-- once at the end. Returns the scale after the limits.
 local function Rescale(box, scale, quiet)
 	scale = math.max(MIN_SCALE, math.min(MAX_SCALE, scale))
 	if box.foreign then
@@ -5766,7 +5609,7 @@ local function Rescale(box, scale, quiet)
 	return scale
 end
 
--- A width and height the player gave a game frame (HUD.Sized): back to the game's own.
+-- Forgets the width and height the player gave a game frame (HUD.Sized).
 local function ResetSize(box)
 	local saved = Saved(box)
 	if not saved or not saved.w or Busy(box) then return end
@@ -5776,22 +5619,21 @@ local function ResetSize(box)
 	Told.Moved(box)
 end
 
--- Back to the size it had before layout mode gave it one; the center stays.
+-- Back to its original size, around its center.
 local function ResetScale(box)
 	ResetSize(box)
 	local saved = Saved(box)
 	if not saved or not saved.scale then return end
-	-- (Back to the scale it starts at: ours at the one its addon gave it, as HUD.Apply wears it.)
+	-- givenScale is the scale the box's addon set, homeScale the one an adopted frame had.
 	SetScale(box, box.foreign and (box.homeScale or 1) or box.givenScale or 1)
 	saved.scale, box.scaled = nil, nil
 	Tidy(box)
 end
 
--- A step by the arrow keys. A piece stuck to another's side slides along that side and stays on it; stepped off
--- the side, it comes away.
+-- Moves a box by an arrow key. A docked piece slides along its host's side and stays docked. A step away from that side
+-- undocks it.
 local function Nudge(box, dx, dy)
 	if Busy(box) or Held(box) then return end
-	-- (A piece that moves itself takes the step as it takes a carry.)
 	if box.carryFn then
 		box.carryFn(box, dx, dy, "nudge")
 		Changed(box, "moved", true)
@@ -5823,9 +5665,11 @@ local function Nudge(box, dx, dy)
 	Changed(box, "moved", true)
 end
 
--- A piece you stuck to another, as numbers: the piece it holds to, the side of that piece it stands on, the edge it
--- is level with there ("TOP" or "BOTTOM" beside it, "LEFT" or "RIGHT" over or under it) and how far along the side it
--- stands off that edge, in units (up and to the right are more). nil: stuck to nothing, or seated by its host.
+-- Where a docked piece is on its host: host, side, level, offset. nil if it isn't docked, or if its host places it.
+--   side     the side of the host it is on
+--   level    the host's edge its offset is measured from: "TOP" or "BOTTOM" beside the host, "LEFT", "RIGHT" or "MIDDLE"
+--            above or below it
+--   offset   in UIParent units, positive is up or right
 function HUD.Stuck(box)
 	local side = DockSide(box)
 	local host = side and Host(box)
@@ -5837,9 +5681,8 @@ function HUD.Stuck(box)
 	return host, side, along and along[1] or box.dockedLevel, along and along[2] or 0
 end
 
--- That offset, typed: it slides along the side to there and stays stuck. `level`: the edge to measure from (as it
--- is where not said). One step to undo. False where it is stuck to nothing, in a fight for what a fight guards, or
--- locked.
+-- Slides a docked piece along its host's side to an offset (see HUD.Stuck). `level` can be left out to keep the current
+-- one. It is one step to undo. Returns false if the piece isn't docked, is locked, or can't be moved in combat.
 function HUD.StickAt(box, offset, level)
 	local host, side, now = HUD.Stuck(box)
 	if not host or type(offset) ~= "number" or offset ~= offset or Busy(box) or Held(box) then return false end
@@ -5852,7 +5695,7 @@ function HUD.StickAt(box, offset, level)
 	return true
 end
 
--- To the middle of the screen, across (true) or up and down.
+-- Centers a box on the screen, horizontally (`across`) or vertically.
 local function Center(box, across)
 	if Busy(box) then return end
 	local left, bottom, width, height = Rect(box)
@@ -5862,12 +5705,12 @@ local function Center(box, across)
 	Remember(box)
 end
 
--- Managing a box: its menu, and pressing it
+-- Pressing a box and its menu
 
-local SIZES = { 0.6, 0.8, 0.9, 1, 1.1, 1.25, 1.5 }
-
--- A piece that moves itself (box.carryFn): told each frame how far the mouse went from the press, UIParent units,
--- and where the press was; told once more as it is let go (done). Nothing of the screen's lines or seats is asked.
+-- The drag of a box that moves itself, without snapping. Each frame it calls box.carryFn(box, dx, dy, done, px, py):
+--   dx, dy   how far the mouse is from the press, in UIParent units
+--   done     true for the last call, when the button is released. An arrow key passes "nudge" (Nudge).
+--   px, py   where the press was, in UIParent units
 function Own.At()
 	local x, y = GetCursorPosition()
 	local ui = UIParent:GetEffectiveScale()
@@ -5898,7 +5741,7 @@ function Own.Start(box, x, y)
 	Shy:Fire("SHY_HUD_MOVING", box)
 end
 
--- A press on a box became a drag (UI.Pull decides, as for everything that is clicked and dragged): it is carried.
+-- UI.Pull calls this when the mouse has moved far enough from a press to count as a drag.
 Shy.UI.Pull.On(function(widget, fromX, fromY)
 	if not pending or pending.box ~= widget then return end
 	local box = widget
@@ -5920,20 +5763,17 @@ function HUD.IsHeld(box)
 	return Held(Lead(box))
 end
 
--- A piece taken in hand from code, the mouse already down and moving on something of its own (a tab pulled off its
--- row): it is in hand at once, by the spot under the mouse now, and keeps to the mouse. It lines up with the screen
--- and the other pieces only as it is let go. False when it can't be taken (another is in hand). The screen's lock
--- isn't asked: what takes it up asks HUD.Holding() itself (a chat tab may come out with the screen locked).
--- `byX`, `byY`: the spot of it to bring under the mouse and keep there, where that is not under it now (the screen's
--- pixels, as the cursor's): a tab pulled off its row was pressed there. Nothing is saved of it until it is let go.
--- `lines`: a function asked at each step of the carry. While it says true the piece lines up and takes seats in hand,
--- as one carried the ordinary way; while it says false it keeps to the mouse, and so it is let go (a chat window
--- over a row it may join).
+-- Starts dragging a piece from code while the mouse button is already down, like a chat tab pulled out of its row. The
+-- piece follows the mouse freely, and only lines up with other pieces when it is dropped. Nothing is saved before that.
+--   byX, byY   the spot of the piece to hold, in screen pixels. Left out, it is the spot under the mouse now.
+--   lines      a function called on each step. While it returns true the piece snaps and docks like in a normal drag.
+--              A chat window returns false while it is over a row of tabs it could join.
+-- Returns false if it can't start, for example because another piece is being dragged. It ignores the screen's lock, so
+-- the caller has to check HUD.Holding() if it matters.
 function HUD.TakeUp(box, byX, byY, lines)
 	if dragging or pending then return false end
-	-- (Where it stands can't be read: asked first, so nothing is told of a carry that never was.)
 	if not Rect(Lead(box)) then return false end
-	-- (A piece that moves itself may hand its drag to another: its own ends here.)
+	-- A box that moves itself may start this from its carryFn. Its drag ends here.
 	local by = Own.box
 	if by then
 		Own.box = nil
@@ -5946,9 +5786,9 @@ function HUD.TakeUp(box, byX, byY, lines)
 	driver.marked = box
 	if box.mover then box.mover.moved = true end
 	keeps = type(lines) == "function" and lines or true
-	StartDrag(box, x, y)   -- (it listens for the mouse let go itself, once the piece is in hand)
+	StartDrag(box, x, y)
 	if not dragging then
-		-- Not taken after all (where it stands can't be read): nothing is left waiting on the mouse.
+		-- StartDrag refused it, or a listener ended the drag.
 		keeps = false
 		StopDrag()
 	end
@@ -5956,39 +5796,21 @@ function HUD.TakeUp(box, byX, byY, lines)
 end
 
 local function Press(box)
-	-- (Pressed on its way somewhere: how far it is from its place is noted, so the point pressed is the one held.)
+	-- For a piece that is still gliding: notes how far it is from its target, for StartDrag.
 	if HUD.GlidePress then HUD.GlidePress(Lead(box)) end
 	local x, y = GetCursorPosition()
-	-- (One press at a time: its table is used again.)
 	local p = driver.press or {}
 	driver.press = p
 	p.box, p.x, p.y = box, x, y
 	pending = p
 	Shy.UI.Pull.Down(box)
 	driver:RegisterEvent("GLOBAL_MOUSE_UP")   -- see StartDrag
-	-- (The grid, if it isn't made yet, starts on its turns while the press may still become a carry.)
+	-- Starts making the grid now, so it is ready if this becomes a drag.
 	if Shy.Grid and Shy.Grid.Warm then Shy.Grid.Warm() end
 end
 
--- The box's menu: its title, the entries the frame's owner writes (`extra`) and the box's own (`more`), then two
--- tools for the whole screen. Tools are square buttons in the menu's foot strip, not rows (entry:SetTool), so no
--- piece's menu spends rows on them: the screen's lock (the one lock, as its padlock by the minimap), and Edit
--- Mode, ours, where the piece's place, size, centring and resets are. With Edit Mode open there is no tool for it.
--- A writer that starts with a title of its own (the row that was clicked) makes that the header, and the box's
--- title is written in the foot strip instead.
---
--- The rows every piece gets, written here once and in this order, under the rows its own writers gave:
---   its own settings         the checkboxes and choices its addon told the Settings room for this piece (an entry
---                            marked `piece = id`), each as a checkbox or a row with its value and a flyout of radios
---   When it shows            the rule it wears (Shy.Visible), as a row with its value and a flyout
---   Reset place and size     while the piece is not where and as it starts (HUD.IsChanged); asked twice
---   Turn it off              a piece with a switch (box.switch), out of Edit Mode; asked twice, taken back by a
---                            click on the notice it leaves (HUD.TurnOff)
--- and the tools: Settings (the Settings room at this piece's addon), the screen's lock, Edit Mode.
--- A row that does nothing for a piece is left out. One a writer already wrote under the same words is not
--- written twice. `toolsOnly`: the menu is a row's inside the piece, so only the Settings tool is written. Sliders and the game's own Edit Mode settings stay in Edit Mode's panel.
--- A piece switched off from its own menu. It is gone from the screen, so the way back is said where it can be
--- seen: a notice that stands for a while and turns it on again at a click, and a line in chat that stays.
+-- Turns a piece off from its menu. Because the piece is gone then, a notice (one click turns it back on) and a line in
+-- chat say how to get it back.
 function HUD.TurnOff(box)
 	local switch = box.switch
 	if not switch then return end
@@ -6008,8 +5830,16 @@ function HUD.TurnOff(box)
 	end
 	core:Print(box.title .. " is off. To turn it back on, open Edit Mode and find it by its name.")
 end
-HUD.OFF_HOLD = 30   -- seconds the notice of a piece switched off stands
+HUD.OFF_HOLD = 30   -- seconds that notice stays
 
+-- Adds the rows every piece's menu has, below the rows the caller already added:
+--   its settings             the checkboxes and choices its addon marked with `piece = id` in its settings list
+--   When it shows            its visibility rule (Shy.Visible)
+--   Reset place and size     only if you changed it (HUD.IsChanged); asks first
+--   Turn it off              only for a piece with a switch (box.switch), outside Edit Mode; asks first
+-- and the Settings button at the menu's bottom, which opens the settings of the piece's addon. A row whose text is
+-- already in the menu is skipped. Sliders and the game's Edit Mode settings are only in Edit Mode's panel.
+--   toolsOnly   only add the Settings button. For the menu of one row inside a piece.
 function HUD.PieceRows(root, box, toolsOnly)
 	local written = {}
 	for _, item in ipairs(root.list) do
@@ -6024,7 +5854,7 @@ function HUD.PieceRows(root, box, toolsOnly)
 		end
 	end
 	if toolsOnly then return Tools() end
-	-- A row that can't be used now is greyed and its hover says why.
+	-- Greys out a row that can't be used now, with the reason in its tooltip. Returns whether it can be used.
 	local function Able(entry, each)
 		local on, why = each.enabled()
 		if on ~= false then return true end
@@ -6032,8 +5862,8 @@ function HUD.PieceRows(root, box, toolsOnly)
 		if type(why) == "string" then entry:SetTooltip(why) end
 		return false
 	end
-	-- A choice: the row shows what is picked, and its flyout lists the choices. `only`: a value offered only
-	-- while it is the one picked. A choice that can't be changed now has no flyout, so its hover can say why.
+	-- Adds a row that shows the picked choice and opens a flyout with all of them. `only` is a value that is left out
+	-- unless it is the picked one. A greyed row gets no flyout, so its tooltip can show.
 	local function Choice(label, each, only)
 		local entry = root:CreateButton(label)
 		entry:SetValue(function()
@@ -6063,7 +5893,7 @@ function HUD.PieceRows(root, box, toolsOnly)
 			end
 		end
 	end
-	-- (Its own rule is ticked together in the Settings room: offered here only while it is the one in use.)
+	-- "own" is a custom rule, which can only be put together in the Settings window.
 	if shows and not written["When it shows"] then Choice("When it shows", shows, "own") end
 	local backgrounds = panel and panel.Backgrounds and panel.Backgrounds(box)
 	if backgrounds and not written[backgrounds.label] then Choice(backgrounds.label, backgrounds) end
@@ -6076,8 +5906,7 @@ function HUD.PieceRows(root, box, toolsOnly)
 			reset:SetDetail("not in a fight")
 		end
 	end
-	-- Its switch. A menu opens only on a piece that is on, so this is one way: it asks twice, and what it did can
-	-- be taken back at once (HUD.TurnOff). In Edit Mode the panel's On box is the switch, both ways.
+	-- Only off, because a piece has to be on to have a menu. In Edit Mode the panel has a switch for both.
 	local switch = box.switch
 	if switch and not unlocked and switch.get() == true then
 		local off = root:CreateButton("Turn it off", function() HUD.TurnOff(box) end)
@@ -6088,8 +5917,10 @@ function HUD.PieceRows(root, box, toolsOnly)
 	Tools()
 end
 
--- `row`: the row inside the piece that was clicked. The menu hangs from it (UI.ContextMenu's opts.row). Without
--- one (a click on the piece's background) it opens at the cursor.
+-- Opens a box's menu: its title, the rows from `extra` (given by the caller) and box.more, HUD.PieceRows, and the
+-- screen's two buttons. If `extra` starts with a title, that is the menu's header and the box's title goes last.
+--   row   the row inside the piece that was clicked. The menu opens next to it (UI.ContextMenu's opts.row). Without it
+--         the menu opens at the cursor.
 local function OpenMenu(box, owner, extra, row)
 	Select(unlocked and box or selected)
 	local opts = box.menuOpts
@@ -6106,8 +5937,8 @@ local function OpenMenu(box, owner, extra, row)
 			box.more(root)
 		end
 		if root:Count() > 0 then root:CreateDivider() end
-		-- A menu of a row inside the piece (hung from the row, or headed by a title of the row's own) is about
-		-- that row: the piece's rows are left to the piece's own menu, and only its tools are here.
+		-- With `row`, or a second title from `extra`, the menu is about a row inside the piece. The piece's rows
+		-- are left out then.
 		local titles = 0
 		for _, item in ipairs(root.list) do
 			if item.heading and not item.section then titles = titles + 1 end
@@ -6117,11 +5948,10 @@ local function OpenMenu(box, owner, extra, row)
 	end, opts)
 end
 
--- The two tools for the whole screen, the same in every menu that has them (a piece's, the family's own): the
--- screen's lock, ticked while it is locked, and Edit Mode. With Edit Mode open there is no tool for it.
--- `before`: runs before Edit Mode opens (a menu that first puts something of its own away, as the game menu's does).
+-- Adds the square buttons for the whole screen to the bottom of a menu: the lock, and Edit Mode unless it is open.
+-- `before` runs before Edit Mode opens, for a caller that has to close something first (the game menu).
 function HUD.ScreenTools(root, before)
-	root:CreateCheckbox("Lock the screen", function() return HUD.Locked() end, function() HUD.SetLocked(not HUD.Locked()) end)
+	root:CreateCheckbox("Lock the screen", HUD.Locked, function() Shy.Settings.Change("Core", "locked", not HUD.Locked()) end)
 		:SetTool("lock")
 	if unlocked then return end
 	root:CreateButton("Edit Mode", function()
@@ -6132,40 +5962,36 @@ end
 
 -- Boxes
 
+-- Whether a box's mover shows in Edit Mode now.
 function MoverShown(box)
 	if not unlocked or HUD.bare or box.ownDrag or box.still or box.carried or box.leader or box.retired or not Active(box) then return false end
 	if box.awayFn ~= nil and box.awayFn() == true then return false end
 	if Show.Off(box) then return false end
-	-- (Looking for a piece by name: the others' movers are out of the way, but the one you picked.)
+	-- The search by name hides the pieces that don't match, except the picked one.
 	if HUD.Sifted and box ~= selected and HUD.Sifted(box) then return false end
 	local frame = box.foreign
-	-- One of ours: its outline is up while the piece is traced (HUD.Update: play draws it, or it was asked for).
+	-- One of Shy's boxes: HUD.Update sets `traced`.
 	if not frame then return box.traced == true end
 	local seen = Visible(frame)
-	-- Edit Mode shows its own frames; a ghost it leaves out (its own setting for that frame off) keeps ours.
+	-- The game's Edit Mode shows its frames itself. A ghost it doesn't show keeps the mover from here.
 	if alongside and box.editMode and not (box.ghost == true and not seen) then return false end
 	if Rect(box) == nil then return false end
 	if seen then
-		-- Not over a frame faded out of sight (ShyDock's swing row stands in for the game's swing bars).
+		-- Not over a frame that is faded out, like the game's swing bars while ShyDock's swing row replaces them.
 		local alpha = frame:GetEffectiveAlpha()
 		return not issecretvalue(alpha) and alpha >= 0.05
 	end
-	-- Away just now: its place shows only when asked for (Show.Asked), and only if it has one to show (`ghost`:
-	-- true, or a function that is asked).
+	-- The frame is hidden now. Its empty place shows if hidden pieces were asked for (Show.Asked) and `ghost` allows it.
 	if not Show.Asked(box) then return false end
 	local ghost = box.ghost
 	if type(ghost) == "function" then return ghost(box) == true end
 	return ghost == true
 end
 
--- A mover lies over its box in layout mode, Shy's own over the game's where they overlap. An adopted
--- frame's is a child of UIParent laid over it, not a child of Blizzard's frame (bars lay out their
--- children), and stands in the frame's strata when that is higher.
 local STRATA = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
 
--- Pieces on top of each other: the one a click would pick is the one that lights, and a click on the one already
--- picked goes to the next one down under the mouse (the last gives way to the first). The wheel is the game's: it
--- zooms.
+-- When pieces overlap, a click on the picked one goes to the next one below it under the mouse. After the last one it
+-- starts at the top again. Under sorts from the top down, Next returns the next one, or nil if there is only one.
 local function Under(a, b)
 	local sa, sb = STRATA[a.mover:GetFrameStrata()] or 0, STRATA[b.mover:GetFrameStrata()] or 0
 	if sa ~= sb then return sa > sb end
@@ -6192,8 +6018,8 @@ local function Next(box)
 	end
 end
 
--- A click on the piece picked already goes to the piece under it, once the moment for a second click has passed
--- (two make a double click, which opens the piece's panel). Nil: it is called off.
+-- After a click on the picked piece, waits until it can't become a double click any more, then picks the piece below
+-- it. nil cancels the wait.
 function Focus.Wait(box)
 	local w = Focus.waiter
 	if not w then
@@ -6218,11 +6044,10 @@ function Focus.Wait(box)
 	w:SetShown(box ~= nil)
 end
 
--- What a right click opens for a piece is one thing, and one piece's: its panel, or a menu. This is its one owner.
--- Asked for (Settings on the name tab, a double click, a right click on the piece or a handle), the picked piece's
--- panel opens. It closes as another piece is picked or none, and when asked to (the panel's own close, Esc, a click
--- on the rail). A pick alone opens nothing. Said on the bus as it changes: "SHY_HUD_PANEL" (on, box).
---   Shy.HUD.OnShut()   the panel closes, its piece still picked (PiecePanel.lua)
+-- The picked piece's panel in Edit Mode. Only HUD.WantPanel opens it (Settings on the name tab, a double click, a right
+-- click). It closes with WantPanel(false) and whenever the pick changes, and so does an open menu. The bus fires
+-- "SHY_HUD_PANEL" (on, box).
+--   Shy.HUD.OnShut()   set by PiecePanel.lua: closes the panel while its piece stays picked
 function Focus.Shut(box)
 	UI.CloseMenu()
 	if not Focus.wanted then return end
@@ -6230,7 +6055,7 @@ function Focus.Shut(box)
 	if HUD.OnShut then
 		HUD.OnShut()
 	elseif HUD.OnSelect then
-		-- (Told of no pick, the panel closes; then of the pick again, which opens nothing.)
+		-- Without OnShut, telling it nothing is picked closes the panel. The second call restores the pick.
 		HUD.OnSelect(nil)
 		if selected == box then HUD.OnSelect(box) end
 	end
@@ -6244,29 +6069,32 @@ function HUD.WantPanel(on)
 	if HUD.OnOpen then HUD.OnOpen(selected) end
 	if not was then Shy:Fire("SHY_HUD_PANEL", true, selected) end
 end
--- The piece whose panel is asked for. Nil: none is.
+-- The piece whose panel is open, or nil.
 function HUD.PanelWanted()
 	return Focus.wanted and selected or nil
 end
 
+-- Makes a box's mover: the frame over it in Edit Mode that takes the mouse and has the outline. An adopted frame's
+-- mover is a child of UIParent, not of Blizzard's frame, because the game's bars lay out their children.
 local function Mover(box)
 	local m
 	if box.foreign then
 		m = CreateFrame("Frame", nil, UIParent)
 		m:SetAllPoints(box.foreign)
 		local strata = box.foreign:GetFrameStrata()
-		-- A ghost stands within another piece (its mover under ours otherwise): over it, so it can be taken out.
+		-- A ghost can be inside another piece, so its mover has to be above that piece's to be reached.
 		Focus.Stand(m, (STRATA[strata] or 0) > STRATA.HIGH and strata or "HIGH", box.ghost == true and 120 or 50)
 	else
 		m = CreateFrame("Frame", nil, box)
 		m:SetAllPoints()
-		-- (A layer of its own, whatever its piece's: a picked piece is raised under it. Focus.)
 		Focus.Stand(m, "HIGH", 100)
 	end
-	-- (ownStrata, ownBase: where it stands over its own piece alone, before Focus.Nest. 0: not stood yet. at: its
-	-- left, bottom, width, height and area as Focus.Nest last read them; atState 0: to be read, 1: read, 2: couldn't
-	-- be read. strata: the one Focus.Settle stood it in, false till then. Its seat in Nest's list is made now too:
-	-- a look makes nothing.)
+	-- Fields for Focus.Nest and Focus.Settle:
+	--   ownStrata, ownBase   its strata and level over its piece alone; 0 until set
+	--   atL .. atArea        its rect and area when Focus.Nest last read them
+	--   atState              0: has to be read, 1: read, 2: couldn't be read
+	--   strata               what Focus.Settle last set, or false
+	-- They and the slot in Nest's list are made here, so no table grows later.
 	m.least, m.moved, m.ownStrata, m.ownBase, m.strata = m:GetFrameLevel(), false, 0, 0, false
 	m.atL, m.atB, m.atW, m.atH, m.atArea, m.atState = 0, 0, 0, 0, 0, 0
 	local nest = Focus.nest.list
@@ -6277,12 +6105,12 @@ local function Mover(box)
 	m.overlay = HUD.Overlay(m, { label = box.title, box = box, late = true })
 	m:EnableMouse(true)
 	m:SetScript("OnMouseDown", function(self, button)
-		-- (Another button pressed while a piece is pressed or in hand: letting it go opens nothing.)
+		-- A right click during a press or drag of the left button must not open the panel.
 		self.pressedOver = button ~= "LeftButton" and (dragging ~= nil or pending ~= nil)
 		if button ~= "LeftButton" then return end
-		-- (A click another tool is waiting for: the piece to match.)
+		-- A tool may take the click, like the one that asks which piece to match.
 		if HUD.OnPress and HUD.OnPress(box) then return end
-		-- A click picks, a drag moves. `again`: the click before picked this one too. `twice`: and it was a moment ago.
+		-- again: this piece was already picked by the last click. twice: that click was at most TWICE seconds ago.
 		local twice = selected == box and Focus.clicked == box and GetTime() - (Focus.clickedAt or 0) <= Focus.TWICE
 		Focus.Wait(nil)
 		self.again, self.moved, self.pressed, self.twice = selected == box and Plate.clicked == box, false, true, twice
@@ -6294,13 +6122,11 @@ local function Mover(box)
 			StopDrag()
 			if not self.pressed then return end
 			self.pressed = nil
-			-- (A press that moved was a move of the picked piece: the pick stays.)
 			if self.moved then
 				Plate.clicked, Focus.clicked = nil, nil
 				return
 			end
-			-- The click ended where it began: the piece is picked, and nothing opens. Twice in a moment, its panel opens.
-			-- Once, on the one picked already, it goes to the piece under it (Focus.Wait).
+			-- A double click opens the panel. A single click on the picked piece goes to the one below it (Focus.Wait).
 			Plate.clicked = box
 			if self.twice then
 				Focus.clicked = nil
@@ -6332,8 +6158,8 @@ local function Mover(box)
 	return m
 end
 
--- A game frame away just now may be kept too small to take hold of (a row with nothing in it): its outline is no
--- smaller than GHOST_LEAST each way, about the frame's middle, until the frame is back.
+-- A hidden game frame can be too small to grab, like a row with nothing in it. Its mover is then at least GHOST_LEAST
+-- wide and high, centered on the frame.
 local GHOST_LEAST = 24
 local function GhostFit(box)
 	local m, frame = box.mover, box.foreign
@@ -6352,7 +6178,8 @@ local function GhostFit(box)
 	m:SetSize(wide, tall)
 end
 
--- A mover lies over its piece's whole window (Extent), wherever that is just now: a housing comes and goes.
+-- Anchors a mover to the region that is its piece's whole window now (Extent). That changes when a housing is shown or
+-- hidden. Returns whether it changed.
 local function Span(box)
 	local m = box.mover
 	if m.small then return false end
@@ -6366,18 +6193,16 @@ local function Span(box)
 end
 
 ---------------------------------------------------------------------------
--- The picked piece, over the rest
+-- The picked piece, above the rest
 ---------------------------------------------------------------------------
--- The picked piece stands over every other piece on a solid ground: the look's face at full strength behind its
--- whole window, so nothing under it shows while you work on it. Its fade is off; its line and handles are over it.
---   A piece of ours is raised as one: its box, so what it draws and its example come with it, and its window where
---   that is a frame of its own. Each goes back to the strata and level it had as the piece is let go, as another is
---   picked, as Edit Mode closes and as a fight starts.
---   A game frame is never restacked. The ground goes right under it where it stands. Another piece that crosses it
---   steps aside until it is let go: its outline and name go, and one of ours that would draw over it shows nothing.
--- Picking another touches those two pieces. One ground, used again.
+-- The picked piece is shown above every other piece, without shade, inside a frame with a name tab.
+--   A Shy piece is raised: its box, and its window if that is a separate frame. Each gets its old strata and level back
+--   when the pick changes, Edit Mode closes or combat starts.
+--   A game frame's strata and level are never changed. The frame around it goes right below it. Other pieces that
+--   overlap it lose their outline and name while it is picked, and a Shy piece that would be drawn above it is made
+--   invisible.
 
--- Whether `frame` hangs from `from`, however far down.
+-- Whether `frame` is `from` or one of its descendants.
 function Focus.Within(frame, from)
 	local n = 0
 	while frame and n < DEPTH do
@@ -6387,6 +6212,7 @@ function Focus.Within(frame, from)
 	return false
 end
 
+-- Raises a frame and keeps its old strata and level in Focus.raised. Focus.Put restores them.
 function Focus.Raise(frame, level)
 	local n = Focus.n + 1
 	Focus.n = n
@@ -6406,8 +6232,7 @@ function Focus.Put(e)
 	e.frame = nil
 end
 
--- Right under a game frame, where it stands. Under its housing too, where an addon draws one behind it: the piece
--- keeps its own panel on the ground.
+-- Returns the strata and level right below a game frame, and below its housing if it has one.
 function Focus.Under(frame)
 	local strata, level = frame:GetFrameStrata(), frame:GetFrameLevel()
 	local house = HUD.HousingOf(frame)
@@ -6422,7 +6247,7 @@ function Focus.Under(frame)
 	return strata, 0
 end
 
--- What crosses a picked game frame steps aside. `fs`, `fl`: the frame's strata and level.
+-- Hides the outlines of the pieces that overlap a picked game frame, and the Shy pieces drawn above it.
 function Focus.Cross(box)
 	local l, b, w, h = Rect(box.mover)
 	if not l then return end
@@ -6454,13 +6279,13 @@ function Focus.Cross(box)
 	end
 end
 
--- Everything back as it was.
+-- Undoes everything Raise and Cross did.
 function Focus.Back()
 	local fight = InCombatLockdown()
 	for i = Focus.n, 1, -1 do
 		local e = Focus.raised[i]
 		if fight and e.frame:IsProtected() then
-			-- (It can't be restacked in a fight: as the fight ends.)
+			-- A protected frame can't be changed in combat. Focus.late is done when combat ends.
 			Focus.late = Focus.late or {}
 			Focus.late[#Focus.late + 1] = { frame = e.frame, strata = e.strata, level = e.level }
 			e.frame = nil
@@ -6473,18 +6298,19 @@ function Focus.Back()
 		local e = Focus.aside[i]
 		local other = e.box
 		if other.mover then other.mover.overlay:Aside(false) end
-		-- (Only if the piece left it there: one that fades itself has its own back already.)
+		-- Not if the alpha changed since: a piece that fades itself has set it already.
 		if e.alpha and other:GetAlpha() == 0 then other:SetAlpha(e.alpha) end
 		e.box, e.alpha = nil, nil
 	end
 	Focus.asides = 0
 end
 
--- The highest frame among `...` and all that hangs from them, by strata then level. `skip`: the piece's outline,
--- left out with all under it. `grips`: its handles, which stand over the outline by their own rule. `game`: the walk
--- is in a game frame's tree, where a frame may be forbidden. (An addon can't parent a forbidden frame, so none hangs
--- from a frame of ours.)
-function Focus.Top(skip, grips, game, s, l, ...)
+-- Finds the highest frame among `...` and all their descendants. Returns its strata (as a number) and level.
+--   skip    the piece's mover, left out with its descendants
+--   grips   the piece's handles, left out too, because Grip.lua puts them above the outline
+--   ask     true if some frames may not be readable: checks each one (Shy.CanReach) and leaves those out
+--   s, l    the highest strata and level found so far
+function Focus.Top(skip, grips, ask, s, l, ...)
 	for i = 1, select("#", ...) do
 		local f = select(i, ...)
 		local own = f ~= skip and not f.shyOver
@@ -6496,16 +6322,16 @@ function Focus.Top(skip, grips, game, s, l, ...)
 				end
 			end
 		end
-		if own and not (game and f:IsForbidden()) then
+		if own and (not ask or Shy.CanReach(f)) then
 			local fs, fl = STRATA[f:GetFrameStrata()] or 0, f:GetFrameLevel()
 			if fs > s or (fs == s and fl > l) then s, l = fs, fl end
-			s, l = Focus.Top(skip, grips, game, s, l, f:GetChildren())
+			s, l = Focus.Top(skip, grips, ask, s, l, f:GetChildren())
 		end
 	end
 	return s, l
 end
 
--- Returns the strata and level an outline needs to stand over every bigger outline it overlaps.
+-- Returns the strata and level an outline needs to be above every bigger outline it overlaps.
 -- So the smaller of two pieces is the one under the mouse, even while the bigger one is lit (RAISE).
 function Focus.Nested(box, strata, base)
 	local m, ui = box.mover, carry.ui or UIParent:GetEffectiveScale()
@@ -6519,8 +6345,8 @@ function Focus.Nested(box, strata, base)
 	return strata, base
 end
 
--- An outline's place in UIParent units into its at fields (Rect's, in one ask). ui: the screen's scale. False when
--- it can't be read.
+-- Reads a mover's rect and area into its `at` fields, in UIParent units. ui: UIParent's effective scale. Returns false
+-- if it can't be read.
 function Focus.Read(m, ui)
 	local l, b, w, h = m:GetRect()
 	m.atState = 2
@@ -6531,8 +6357,8 @@ function Focus.Read(m, ui)
 	return true
 end
 
--- Outline m's strata and base, raised over outline o if o is bigger and they overlap by more than a touch. Both
--- read (Focus.Read).
+-- Returns the strata and base level for mover m, raised above mover o if o is bigger and they overlap by more than
+-- Focus.TOUCH. Both need a Focus.Read first.
 function Focus.Clear(m, o, strata, base)
 	local least, l, b = Focus.TOUCH, m.atL, m.atB
 	local ol, ob = o.atL, o.atB
@@ -6545,10 +6371,9 @@ function Focus.Clear(m, o, strata, base)
 	return strata, base
 end
 
--- Every shown outline over the bigger outlines it overlaps, from its own place (Focus.Over). Biggest first, so each
--- one it must clear is already stood. fresh: every outline's place read again; else only those stood since the
--- last read (Focus.Over: their pieces said they changed), the others' kept. (Its list has a seat for every outline,
--- made with it; the seats past those shown hold false.)
+-- Focus.Nest raises every shown outline above the bigger outlines it overlaps. It goes from the biggest to the
+-- smallest, so the ones to be above are already done. fresh: read all rects again, not only those Focus.Over marked as
+-- changed. The unused slots at the end of the list hold false, and Focus.Bigger sorts them last.
 function Focus.Bigger(x, y)
 	if not x then return false end
 	if not y then return true end
@@ -6568,7 +6393,7 @@ function Focus.Nest(fresh)
 				n = n + 1
 				list[n] = box
 			elseif box ~= picked then
-				-- (Its place can't be read: over its own piece, nested in nothing.)
+				-- Its rect can't be read, so it is only put above its piece.
 				Focus.Settle(box, m.ownStrata, m.ownBase)
 			end
 		end
@@ -6577,7 +6402,7 @@ function Focus.Nest(fresh)
 	table.sort(list, Focus.Bigger)
 	for i = 1, n do
 		local box = list[i]
-		-- (The picked piece keeps where it stands: Focus.Over.)
+		-- Focus.Over takes care of the picked piece.
 		if box ~= picked then
 			local m = box.mover
 			local strata, base = m.ownStrata, m.ownBase
@@ -6587,7 +6412,7 @@ function Focus.Nest(fresh)
 	end
 end
 
--- The outline at this strata (its index in ORDER) and base level. True where it was stood anew.
+-- Sets a mover's strata (an index of Focus.ORDER) and base level. Returns whether anything changed.
 function Focus.Settle(box, strata, base)
 	local m = box.mover
 	local name = Focus.ORDER[strata]
@@ -6599,27 +6424,29 @@ function Focus.Settle(box, strata, base)
 	return true
 end
 
--- A piece's outline over everything the piece draws: its box, its window and all that hangs from them, whatever
--- strata and level those have in play. The fade, the line and the press are the outline's, so no cell or button of
--- the piece shows over its fade or takes the mouse from it. True where the outline was stood anew. later: part of a
--- pass over many outlines, whose Focus.Nest stands it once they are all placed.
+-- Puts a piece's mover above everything the piece draws: its box, its window, its housing and all their descendants.
+-- Otherwise a cell or button of the piece would show above the shade or take the mouse. later: only note what it
+-- needs, because the caller runs Focus.Nest after a whole pass. Returns whether the mover changed.
 function Focus.Over(box, later)
 	local m = box.mover
 	if not m or InCombatLockdown() then return false end
 	local g = HUD.Grip and HUD.Grip(box)
 	local grips = g and g.all
-	local root, game = box.foreign or box, box.foreign ~= nil
-	local s, l = Focus.Top(m, grips, game, 0, 0, root)
+	local root = box.foreign or box
+	-- A game frame can have forbidden frames in it. Ours can't, but a piece of ours can have aura buttons, which can't be
+	-- read while auras are secret.
+	local ask = box.foreign ~= nil or C_Secrets.ShouldAurasBeSecret()
+	local s, l = Focus.Top(m, grips, ask, 0, 0, root)
 	local e = Extent(box)
-	if e ~= root and e.GetChildren and not Focus.Within(e, root) then s, l = Focus.Top(m, grips, game, s, l, e) end
+	if e ~= root and e.GetChildren and not Focus.Within(e, root) then s, l = Focus.Top(m, grips, ask, s, l, e) end
 	local house = box.foreign and HUD.HousingOf(box.foreign)
-	if house and house ~= e and house.GetChildren then s, l = Focus.Top(m, grips, false, s, l, house) end
-	-- (Raised for the pick, what it draws stands in the outline's strata: the outline goes over it there.)
+	if house and house ~= e and house.GetChildren then s, l = Focus.Top(m, grips, ask, s, l, house) end
+	-- The picked piece may be raised into the mover's strata. Look then puts the mover above m.top.
 	if Focus.n > 0 and Focus.box == box then
 		local top = s == (STRATA[m:GetFrameStrata()] or 0) and l or 0
 		if m.top == top then return false end
 		m.top = top
-		Look(box)   -- (its name is its tab's, stood by the pick: Focus.Pick)
+		Look(box)
 		return true
 	end
 	local strata, base = STRATA.HIGH, m.least
@@ -6632,14 +6459,13 @@ function Focus.Over(box, later)
 	return Focus.Settle(box, Focus.Nested(box, strata, base))
 end
 
--- The frame's ground: the look's window face, a little of the world showing through.
+-- UI.Panel options for the frame and the tab: the look's thin border with an accent edge. The tab's fill is always
+-- opaque, so its text can be read at any Background setting.
 function Focus.Face()
 	local c = UI.colors.hud
 	return c[1], c[2], c[3], UI.GROUND.focus
 end
--- (The look's thin border, its small make, with the focus colour on its edge; its face the ground.)
 Focus.DRESS = { mini = true, looks = true, brackets = false, line = false, fill = Focus.Face, border = UI.colors.hot }
--- (The tab's ground is the look's own, whole: its name reads at any Background.)
 function Focus.TabFace()
 	local c = UI.colors.hud
 	return c[1], c[2], c[3], 1
@@ -6647,7 +6473,7 @@ end
 Focus.TAB_DRESS = { mini = true, looks = true, brackets = false, line = false, fill = Focus.TabFace, border = UI.colors.hot }
 Focus.rect, Focus.tabRect = { 0, 0, 0, 0 }, { 0, 0, 0, 0 }
 
--- A press on the tab is a press on the piece.
+-- Passes a press on the tab to the piece's mover.
 function Focus.Pass(script)
 	return function(_, button)
 		local m = Focus.box and Focus.box.mover
@@ -6660,7 +6486,7 @@ function Focus.Build()
 	Focus.frame = f
 	f:Hide()
 	UI.Panel(f, Focus.DRESS)
-	-- (The look's face and what lies behind it go on a frame that never shows: only the edge is drawn.)
+	-- The look's face goes on a frame that never shows, so only the border is drawn.
 	f.away = CreateFrame("Frame", nil, f)
 	f.away:Hide()
 	if f.shyLook then UI.LookFace(f.shyLook, f.away, f.away) end
@@ -6686,7 +6512,7 @@ function Focus.Build()
 	return f
 end
 
--- The tab's words: the piece's name, and beside it where it stands or how big it is while it is moved or sized.
+-- Sets the tab's text: the piece's name, and next to it its place or size during a drag or resize (nil: nothing).
 function Focus.Say(name, more)
 	local tab = Focus.frame.tab
 	if tab.said == name and tab.also == more and tab.wide then return end
@@ -6695,7 +6521,7 @@ function Focus.Say(name, more)
 		tab.name:SetText(name or "")
 		local wide = tab.name:GetStringWidth()
 		if not wide or issecretvalue(wide) then wide = 40 end
-		-- (As wide as its words, so the button beside it stands where the tab says it does.)
+		-- A fixed width, so HUD.Tab's sum for the button's place is right.
 		tab.name:SetWidth(math.ceil(wide))
 		tab.named = T.pad + math.ceil(wide) + T.gap + tab.settings:GetWidth() + T.pad
 	end
@@ -6713,9 +6539,8 @@ function Focus.Say(name, more)
 	end
 end
 
--- The frame round the picked piece: its window and MARGIN more on every side, on whole pixels. It hangs from the
--- piece's outline, so the engine moves and sizes the two as one; only what changed is set here. The tab stands on
--- its top edge, outside: inside where there is no room above, and never off the screen.
+-- Lays the frame around the picked piece, MARGIN outside its window and on whole pixels, and places the tab. The frame
+-- is anchored to the mover, so the engine moves and sizes both. Only what changed is set.
 function Focus.Lay()
 	local box, f = Focus.box, Focus.frame
 	if not (box and f and f:IsShown()) then return end
@@ -6734,17 +6559,16 @@ function Focus.Lay()
 	end
 	local r = Focus.rect
 	r[1], r[2], r[3], r[4] = L, B, R - L, T - B
-	-- The tab shares no pixel with a handle: it stands off the border by more than a handle reaches, clear of the
-	-- corner's square both ways. With no room above, inside if it fits between the corners, else under the piece.
+	-- The tab keeps further from the border than the handles reach, so it never overlaps one.
 	local tab, TB = f.tab, Focus.TAB
 	local tall, wide = TB.tall, tab.wide or 0
 	local sw, sh
 	if Hand.held then sw, sh = Hand.sw, Hand.sh else sw, sh = UIParent:GetWidth(), UIParent:GetHeight() end
 	local band, corner = TB.band, TB.corner
 	if HUD.GripReach then band, corner = HUD.GripReach() end
-	-- (The handles' reach is in screen pixels.)
+	-- band and corner are in screen pixels.
 	local off = UI.Px(math.max(band, corner / 2) / per + TB.clear, per)
-	-- Above, else below, else beside its top corner, where it covers no other piece; else inside its own frame.
+	-- The first place on the screen where it covers no other piece: above, below, right or left. Otherwise inside.
 	local outX = UI.Px(math.max(0, math.min(L + off, sw - wide)) - L, per)
 	local where, dx = "inside", math.max(off, outX)
 	if T + off + tall <= sh and Plate.Free(L + outX, T + off, wide, tall, box) then
@@ -6774,9 +6598,9 @@ function Focus.Lay()
 	r[2] = (where == "inside" and T - off - tall) or (where == "below" and B - off - tall) or (where == "above" and T + off)
 		or T - tall
 end
-Focus.FINE = 1 / 64
+Focus.FINE = 1 / 64   -- the frame's offsets are rounded to this, so tiny differences don't set its points again
 
--- Whether the frame or its tab lies over that rect: a name there is hidden for the pick, never cut.
+-- Whether the frame or its tab overlaps a rect. A name there is hidden during the pick.
 function Focus.Covers(x, y, w, h)
 	local f = Focus.frame
 	if not (Focus.box and f and f:IsShown()) then return false end
@@ -6786,7 +6610,7 @@ function Focus.Covers(x, y, w, h)
 	return x < r[1] + r[3] and r[1] < x + w and y < r[2] + r[4] and r[2] < y + h
 end
 
--- The piece that stands over the rest now: `box`, or nobody. Only while its outline is up.
+-- Puts the frame around `box` and raises it. nil, or a box whose mover is hidden, only undoes the last one.
 function Focus.Pick(box)
 	local m = box and box.mover
 	if not (unlocked and m and m:IsShown()) then box, m = nil, nil end
@@ -6825,14 +6649,13 @@ function Focus.Pick(box)
 		f.level = level
 		f:SetFrameLevel(level)
 	end
-	-- (The outline over all the piece draws where it stands now; the tab over the outline, under the handles.)
+	-- From bottom to top: the piece, its mover, the tab, the handles, the tab's button.
 	Focus.Over(box)
 	local tab = f.tab
 	local ts, tl = m:GetFrameStrata(), m:GetFrameLevel() + Focus.TAB.rise
 	if tab.strata ~= ts or tab.level ~= tl then
 		tab.strata, tab.level = ts, tl
 		Focus.Stand(tab, ts, tl)
-		-- (Its button over the handles too: nothing takes a press meant for it.)
 		Focus.Stand(tab.settings, ts, m:GetFrameLevel() + Focus.TAB.over)
 	end
 	f:Show()
@@ -6841,21 +6664,20 @@ function Focus.Pick(box)
 	Plate.Under()
 end
 
--- A mover came or went: the picked piece's frame follows its outline (the screen shown bare, a piece put away).
+-- Runs when a mover shows or hides, so the frame shows and hides with the picked piece's mover.
 function Focus.Seen(box)
 	if box == selected or box == Focus.box then Focus.Pick(selected) end
 end
 
--- The piece that stands over the rest, its frame, how many frames were raised for it and how many pieces stepped
--- aside. Nil: nobody does.
+-- Returns the piece shown above the rest, the frame around it, how many frames were raised and how many overlapping
+-- pieces were hidden for it. nil if there is none.
 function HUD.Focused()
 	local f = Focus.frame
 	if not (Focus.box and f and f:IsShown()) then return nil end
 	return Focus.box, f, Focus.n, Focus.asides
 end
 
--- That frame's rect on the screen (left, bottom, width, height: whole pixels) and how far it stands past the
--- piece's window on every side.
+-- That frame's left, bottom, width and height on whole pixels, and its margin around the piece's window.
 function HUD.FocusRect()
 	if not HUD.Focused() then return nil end
 	Focus.Lay()
@@ -6863,9 +6685,12 @@ function HUD.FocusRect()
 	return r[1], r[2], r[3], r[4], Focus.MARGIN
 end
 
--- Its name tab as it stands: { words, more (what it says beside the name), where ("above", or with no room there
--- "inside" or "below"), inside (where == "inside"), left, bottom, width, tall, settings (its button), button (the
--- button's left, bottom, width and height), frame }. Nil: nothing is picked.
+-- The picked piece's name tab as a new table, or nil if nothing is picked:
+--   words, more                 the name, and the text next to it
+--   where                       "above", "below", "right", "left" or "inside" (the frame); inside: where == "inside"
+--   left, bottom, width, tall   its rect
+--   button                      the Settings button's rect { left, bottom, width, height }
+--   frame, settings             the tab's frame and the Settings button
 function HUD.Tab()
 	if not HUD.Focused() then return nil end
 	Focus.Lay()
@@ -6876,8 +6701,8 @@ function HUD.Tab()
 		button = { r[1] + tab.named - T.pad - wide, r[2] + (T.tall - T.button) / 2, wide, T.button } }
 end
 
--- The thin border the frame wears in the look worn: how thick it is on the left, top, right and bottom, in units,
--- and the colour on its edge. What stands on the border (the handles) matches these.
+-- The frame's border in the current look: its thickness on the left, top, right and bottom in units, and its color. The
+-- handles on the border use the same.
 Focus.rimOpts = { look = nil, mini = true }
 function HUD.Rim()
 	local f = Focus.frame
@@ -6890,20 +6715,19 @@ function HUD.Rim()
 	return l, t, r, b, UI.colors.hot
 end
 
--- While Edit Mode is open a piece is looked at again when something says it changed (the look, below). TURN: the
--- milliseconds a look takes at most, a piece with a deep tree of frames being a long walk. SLOW: the seconds between
--- two looks at what changes with no word said (watch.Slow).
+-- The watch updates a piece's mover while Edit Mode is open, when something reports a change (explained further down).
+--   TURN   most milliseconds of work per frame. A piece with many descendant frames takes long.
+--   SLOW   seconds between two checks of what can change without any event (watch.Slow)
 local watch = CreateFrame("Frame")
 watch:Hide()
 watch.TURN, watch.SLOW = 3, 1
 watch.due, watch.dueSet, watch.head, watch.tail = {}, {}, 1, 0
 
--- One piece's outline as it should stand now: it sets only what changed. Returns whether anything did, and whether
--- the outline was up and stays up.
+-- Updates one piece's mover. Returns whether anything changed, and whether the mover was shown before and still is.
 function Show.Mover(box)
 	local m = box.mover
 	if not m then return false, false end
-	-- (One that can stand empty: a target taken or lost while you arrange.)
+	-- A box with emptyFn can become empty at any time, like the target frame.
 	if box.emptyFn and not box.foreign then HUD.Update(box) end
 	local on = MoverShown(box)
 	local was = m:IsShown()
@@ -6912,13 +6736,12 @@ function Show.Mover(box)
 		if box.foreign and (box.ghost or m.small) then GhostFit(box) end
 		if Span(box) then
 			changed = true
-			-- (A housing or window it goes round says as it is put away or back.)
+			-- Watch the housing or window it is anchored to now, for when that is hidden or shown.
 			local to = m.round
 			if to ~= box and to ~= box.foreign then watch.Listen(to, box, false) end
 		end
 	end
 	if on and box.foreign then
-		-- (Whether the game is drawing it, or it is an empty place that was asked for.)
 		local drawn = Visible(box.foreign)
 		if m.drawn ~= drawn or not was then
 			m.drawn = drawn
@@ -6929,8 +6752,8 @@ function Show.Mover(box)
 		Look(box)
 	end
 	if on and not was then
-		Focus.Over(box, true)   -- (its caller nests the outlines: Focus.Nest)
-		watch.dueSet[box] = nil   -- (stood over its piece just now)
+		Focus.Over(box, true)   -- the caller runs Focus.Nest
+		watch.dueSet[box] = nil   -- Focus.Over has just done what the watch would do
 	end
 	if was ~= on then
 		changed = true
@@ -6939,7 +6762,7 @@ function Show.Mover(box)
 	return changed, on and was
 end
 
--- Every mover as it should stand now. The names are laid again only if something changed.
+-- Updates every mover. The names are only laid out again if something changed.
 local function ShowMovers()
 	local changed = false
 	for _, box in ipairs(boxes) do
@@ -6949,13 +6772,14 @@ local function ShowMovers()
 	if changed then Plate.Dirty() end
 end
 
--- The look. A piece is due as something says it changed: it is made (HUD.Create, HUD.Adopt), its box or the game's
--- frame shows, hides or is sized, it is moved, sized or scaled (bus), its sample comes or goes (Samples.Tell), a
--- layout is put on or the game lays its frames out again (every piece), or a target, focus, pet or group is taken
--- or lost (the pieces that can stand empty). A look stands each due piece's outline as it should be and over what
--- the piece draws, TURN ms of them, and lays the names if anything changed. It rests while nothing is due. Nothing
--- but the piece in hand moves while it is: what is due waits till it is let go.
--- (A pick stands its own piece: Focus.Pick.)
+-- Keeping the movers up to date while Edit Mode is open:
+-- watch.Due(box) queues a piece whose mover may be wrong now (nil: all pieces). That happens when
+--   the piece is made, or its frame is shown, hidden or resized
+--   it is moved, sized or scaled, or its example is shown or hidden (Samples.Tell)
+--   another layout is applied or the game lays its frames out again (all pieces)
+--   the target, focus, pet or group changes (pieces with emptyFn)
+-- watch.looker then updates the queued pieces, at most TURN ms per frame, and sleeps when the queue is empty. During a
+-- drag the queue waits.
 function watch.Due(box)
 	if not unlocked then return end
 	if box == nil then
@@ -6968,6 +6792,44 @@ function watch.Due(box)
 	watch.due[watch.tail] = box
 	watch.looker:Wake()
 end
+-- HUD.WhenPlaced. placed: piece id -> the functions to call. moved: ids placed since the last call. SetPoint is hooked
+-- because layouts place pieces with no bus event.
+watch.placed, watch.moved, watch.WAIT = {}, {}, 0.1
+watch.Tell = Shy.Clocked("hud: pieces placed", function()
+	local held = HUD.InHand()
+	-- A new table, because a listener may place a watched piece.
+	local moved = watch.moved
+	watch.moved, watch.telling = {}, true
+	for id in pairs(moved) do
+		if held or HUD.Sliding(HUD.Find(id)) then
+			watch.moved[id] = true
+		else
+			for _, fn in ipairs(watch.placed[id]) do fn(id) end
+		end
+	end
+	watch.telling = next(watch.moved) ~= nil
+	if watch.telling then C_Timer.After(watch.WAIT, watch.Tell) end
+end)
+function watch.Placed(box)
+	local id = box.id
+	hooksecurefunc(box, "SetPoint", function()
+		watch.moved[id] = true
+		if watch.telling then return end
+		watch.telling = true
+		C_Timer.After(0, watch.Tell)
+	end)
+end
+function HUD.WhenPlaced(id, fn)
+	local fns = watch.placed[id]
+	if fns then
+		fns[#fns + 1] = fn
+		return
+	end
+	watch.placed[id] = { fn }
+	local box = HUD.Find(id)
+	if box then watch.Placed(box) end
+end
+
 function watch.Forget()
 	wipe(watch.due)
 	wipe(watch.dueSet)
@@ -6993,17 +6855,17 @@ watch.looker = Shy.Driver(CreateFrame("Frame"), "hud: pieces looked at", functio
 		end
 		if debugprofilestop() - from >= watch.TURN then break end
 	end
-	Focus.Nest()   -- (only the places of those looked at read again)
+	Focus.Nest()   -- reads only the rects of the pieces updated here
 	if i > watch.tail then watch.head, watch.tail = 1, 0 else watch.head = i end
 	if changed then Plate.Dirty() end
 	return watch.tail > 0
 end)
 
--- What changes with no word said, looked at every SLOW seconds while Edit Mode is open: an owner's rule for its
--- piece (away, active, its ghost), a game frame faded out of sight, a housing come or gone, the strata and level of
--- what a piece draws (cells and buttons come and go), a piece seated or sized by its addon without a word. A piece
--- found otherwise than its outline is due; each outline is stood over its piece again in turn, TURN ms of them; and
--- the names are laid again if a piece stands otherwise than they were laid (Plate.Moved).
+-- Runs every SLOW seconds while Edit Mode is open and finds changes that have no event: what an addon's functions
+-- return for its piece (away, active, ghost), a game frame that faded out, a housing shown or hidden, new frames inside
+-- a piece with another strata or level, and a piece its addon moved or sized itself. It queues the pieces whose mover is
+-- wrong, puts the movers above their pieces again (taking turns, TURN ms each time), and lays the names out again if a
+-- piece moved (Plate.Moved).
 watch.Slow = Shy.Clocked("hud: pieces looked at slowly", function()
 	if not unlocked then
 		watch.slow = false
@@ -7027,14 +6889,13 @@ watch.Slow = Shy.Clocked("hud: pieces looked at slowly", function()
 		if box.mover and box.mover:IsShown() then Focus.Over(box, true) end
 		if debugprofilestop() - from >= watch.TURN then break end
 	end
-	-- (Every place read again: something may have moved with no word said.)
 	Focus.Nest(true)
 	Plate.Moved()
 end)
 
--- Watches show/hide/size changes while Edit Mode is open. Never attaches script handlers to
--- Blizzard or scriptless frames: the engine rejects Blizzard's SetShown(secret)/SetSize(secret)
--- calls in combat when addon script handlers exist on those frames.
+-- Queues `box` when `frame` is shown or hidden, and with `sized` also when its size changes. Blizzard's frames, adopted
+-- ones (`foreign`) and scriptless ones get hooks on their methods instead of scripts: in combat the engine refuses
+-- Blizzard's SetShown and SetSize calls with secret values on a frame that has an addon's script.
 watch.hooked = setmetatable({}, { __mode = "k" })
 function watch.Listen(frame, box, sized, foreign)
 	local over = watch.hooked[frame]
@@ -7074,7 +6935,7 @@ function watch.Hook(box)
 	if box.mover then watch.Listen(box.foreign or box, box, box.foreign ~= nil, box.foreign ~= nil) end
 end
 
--- A target, focus, pet or group taken or lost while you arrange: the pieces that can stand empty are due.
+-- Queues the pieces with emptyFn when the target, focus, pet or group changes.
 watch.unit = CreateFrame("Frame")
 watch.unit:SetScript("OnEvent", Shy.Clocked("hud: a unit came or went", function()
 	for _, box in ipairs(boxes) do
@@ -7096,7 +6957,6 @@ function watch.Units(on)
 	end
 end
 
--- A piece moved, sized or scaled: it is due. A layout put on, the game's frames laid out again: every piece.
 for _, event in ipairs({ "SHY_HUD_MOVED", "SHY_HUD_RESIZED", "SHY_HUD_SCALED" }) do
 	Shy:On(event, function(box) watch.Due(type(box) == "table" and box or nil) end)
 end
@@ -7104,9 +6964,8 @@ for _, event in ipairs({ "SHY_HUD_PLACES", "SHY_HUD_RELAID" }) do
 	Shy:On(event, function() watch.Due(nil) end)
 end
 
--- The lines come up over LINE.FADE seconds as Edit Mode opens, and a found piece flashes (HUD.OpenAt): a driver
--- that runs only for those.
-watch.FLASH = { ON = 0.18, TIMES = 2 }
+-- watch.run fades the outlines in over LINE.FADE seconds when Edit Mode opens, and flashes the piece HUD.OpenAt goes to.
+watch.FLASH = { ON = 0.18, TIMES = 2 }   -- seconds a flash is on (and off), and how many flashes
 function watch.Fade(k)
 	for _, box in ipairs(boxes) do
 		if box.mover then box.mover:SetAlpha(k) end
@@ -7114,7 +6973,7 @@ function watch.Fade(k)
 	Plate.layer:SetAlpha(k)
 	overlay:SetAlpha(k)
 end
-watch.runner = CreateFrame("Frame")   -- (its own frame: the watch hears the mouse)
+watch.runner = CreateFrame("Frame")
 watch.run = Shy.Driver(watch.runner, "hud: lines come up", function(elapsed)
 	if watch.fade then
 		watch.fade = watch.fade + elapsed
@@ -7127,7 +6986,7 @@ watch.run = Shy.Driver(watch.runner, "hud: lines come up", function(elapsed)
 		flash.at = flash.at + elapsed
 		local step = math.floor(flash.at / watch.FLASH.ON)
 		if HUD.InHand() then
-			watch.flash = nil   -- (the piece in hand has the outline now)
+			watch.flash = nil   -- the drag uses `seat` now, so it isn't hidden here
 		elseif step >= 2 * watch.FLASH.TIMES - 1 then
 			watch.flash = nil
 			guides.Lit(seat, false)
@@ -7140,14 +6999,15 @@ watch.run = Shy.Driver(watch.runner, "hud: lines come up", function(elapsed)
 	return watch.fade ~= nil or watch.flash ~= nil
 end)
 
--- Clicking the world lets go of the piece.
+-- A click on the world ends the pick.
 watch:SetScript("OnEvent", function(_, _, button)
 	if button ~= "LeftButton" or not selected or HUD.InHand() then return end
 	if GetMouseFoci()[1] == WorldFrame then Select(nil) end
 end)
 
--- How much of a window stays on the screen across and down (its top edge always does): the clamp's rect is its
--- own less the rest (a positive left and bottom, a negative right, as the engine reads insets).
+-- A window can be dragged partly off the screen, but REACH units of its width and height stay on it, and its top edge
+-- always does, so you can still grab its header. The clamp insets shrink the rect the engine keeps on the screen.
+-- Positive left and bottom and negative right insets shrink it.
 local REACH = 96
 local function Reach(box)
 	if Hand.slack[box] then return Hand.Slacken(box) end
@@ -7155,13 +7015,13 @@ local function Reach(box)
 	if issecretvalue(w) or issecretvalue(h) then return end
 	local across, down = math.max(0, w - REACH), math.max(0, h - REACH)
 	local top = 0
-	-- (A window that turns over its header is kept on by its header, at whichever end it stands: UI.WindowFold.)
+	-- A window that can open above its header has the header at either end, so it gives the insets (UI.WindowFold).
 	if box.headClamp then top, down = box.headClamp(h) end
 	box:SetClampRectInsets(across, -across, top, down)
 end
 
--- Homes that go with what they stand by (`follow`). Nothing tells when that moves (the game's layout, a panel
--- that grows), so they are looked at twice a second, by one ticker for them all.
+-- Boxes whose home depends on another frame (def.follow). There is no event when that frame moves, for example when the
+-- game lays its frames out or a panel grows, so one ticker asks for all homes every half second.
 local follow = { every = 0.5 }
 
 function follow.Near(a, b)
@@ -7181,16 +7041,16 @@ function HUD.Follow()
 	end
 end
 
--- A whole screen laid in this call (a layout switched): what waits a frame to follow it is told now, in order, so the
--- screen is drawn once in its new shape. The bars' news first, then the housings round them, then SHY_SETTLED.
+-- Call this after laying out the whole screen, for example when another layout is applied. It runs what would otherwise
+-- wait a frame, so the screen is drawn only once in its new shape: the bars, then the housings, then SHY_SETTLED.
 function HUD.Settled()
 	if Shy.Bars and Shy.Bars.Flush then Shy.Bars.Flush() end
 	if Shy.Housings and Shy.Housings.Measure then Shy.Housings.Measure() end
 	Shy:Fire("SHY_SETTLED")
 end
 
--- Whose piece it is: the addon whose file made it, through a kit of the core's or not (a window, a tray). Asked
--- from Create or Adopt alone: 1 is this, 2 is them, 3 their caller.
+-- The addon that makes a piece, even through one of ShyCore's kits like UI.Window. Only for HUD.Create and HUD.Adopt,
+-- because it starts at stack level 3, their caller.
 local function MadeBy()
 	for level = 3, 6 do
 		local addon = Shy.AddonOf(level)
@@ -7199,8 +7059,8 @@ local function MadeBy()
 	return "ShyCore"
 end
 
--- The top column's pieces (Top.lua): box -> the `top` it was made with. Kept here and written by Create alone, so
--- nothing a piece keeps on itself (a window's own `top`) can make it one.
+-- The pieces of the column at the top of the screen (Top.lua): box -> def.top. Not a field on the box, because some
+-- boxes use a `top` field for something else.
 local columned = setmetatable({}, { __mode = "k" })
 function HUD.TopOf(box)
 	return columned[box]
@@ -7219,19 +7079,19 @@ function HUD.Create(def)
 		box.defaultPoint = def.follow() or def.point
 		if not follow.ticker then
 			follow.ticker = C_Timer.NewTicker(follow.every, Shy.Clocked("hud: homes that follow", function() HUD.Follow() end))
-			-- (The map placed or reshaped: at once, not at the next look.)
+			-- The minimap does have an event, so its followers don't wait for the ticker.
 			Shy:On("SHY_MINIMAP_PLACED", HUD.Follow)
 		end
 	end
 	box.awayFn = def.away
 	box.secure, box.inCombat = def.secure, def.inCombat
 	box.hang, box.window = def.hang, def.window
-	-- Every window docks to another dragged beside it; `dock = false` keeps one free.
+	-- Every window can be docked, unless it is made with `dock = false`.
 	box.dock = def.window and (def.dock or (def.dock ~= false and {} or nil)) or def.dock or nil
 	box.host = def.host
 	box.stack = def.stack == true or nil
 	box.bars = def.bars == true or nil
-	-- (Docked to a bar's group it reads as a part of its own: Housings.Apart.)
+	-- Not joined to the housing of a bar it is docked to (Housings.Apart).
 	box.apart = def.apart == true or nil
 	box.over = def.over == true or nil
 	box.housed = def.housed == true or nil
@@ -7243,24 +7103,22 @@ function HUD.Create(def)
 	box.group, box.extent = def.group, def.extent
 	box.grip, box.free, box.grab, box.claimFn = def.grip, def.free, def.grab, def.claims
 	box.placeFn, box.carryFn = def.place, def.carry
-	columned[box], box.madePoint = def.top, def.point   -- madePoint: the place its own addon made it with
+	columned[box], box.madePoint = def.top, def.point   -- madePoint stays as made; defaultPoint can change
 	box.emptyFn = def.empty or (def.top and def.top.empty) or nil
 	box:SetSize(def.width, def.height)
 	box.madeWidth = def.width
 	box:SetFrameStrata("MEDIUM")
-	box:SetClampedToScreen(def.place == nil)   -- (one its owner places stands where it is put)
+	box:SetClampedToScreen(def.place == nil)   -- with def.place its addon decides where it goes
 	box:SetMovable(true)   -- for StartMoving (StartDrag)
 	if box.window then
-		-- A window comes over what else stands on its layer as it shows and when it is pressed, the game's bars
-		-- and menu with the rest: as the game's own windows do.
+		-- Like the game's windows, it comes to the front of its strata when it opens or is clicked.
 		box:SetToplevel(true)
 		windows[#windows + 1] = box
 		windows.stale = true
-		-- It may be carried partly off the screen (to lay it on what stands at the edge), never past its top edge
-		-- and never past REACH of it each other way: its header can always be taken hold of again.
 		Reach(box)
 		box:HookScript("OnSizeChanged", Reach)
-		-- Opened, a docked window is seated after what is docked beside it already; closed, the ones after it close up.
+		-- When a docked window opens it goes after the pieces already on that side. When it closes, the ones after it
+		-- move up.
 		box:HookScript("OnShow", function(self)
 			opened = opened + 1
 			seq.opened[self] = opened
@@ -7277,21 +7135,21 @@ function HUD.Create(def)
 	end
 	boxes[#boxes + 1] = box
 	box.addon = def.addon or MadeBy()
+	if watch.placed[box.id] then watch.Placed(box) end
 	HUD.Apply(box)
 	HUD.Update(box)
 	if def.shows and Shy.Visible then Shy.Visible.Piece(box, def.shows) end
 	if def.top and Shy.Top and Shy.Top.Created then Shy.Top.Created(box) end
 	if Shy.Chrome then Shy.Chrome.Apply(box) end
-	-- (Heard from while Edit Mode is open: it hooks every piece as it opens.)
+	-- Edit Mode hooks all pieces when it opens. One made after that is hooked here.
 	if unlocked then watch.Hook(box) end
 	watch.Due(box)
 	return box
 end
 
--- A window lies over the pieces of the screen. What a piece keeps above the game's frames on a layer of its
--- own (a drawer's pull, the catcher over what it has tucked away) gives way where one lies, or it would take
--- the window's clicks and draw across it.
--- A game window that is no piece of the screen (HUD.GripFrame's stand-in) is one too.
+-- Adds a box to the list of windows. HUD.Create does that already, so this is for other boxes, like the proxy
+-- HUD.GripFrame makes for a game window. A piece that puts something above the game's frames, like a drawer's handle,
+-- asks HUD.OverWindow or HUD.WindowOn and hides it where a window is, or it would take that window's clicks.
 function HUD.Window(box)
 	for _, each in ipairs(windows) do
 		if each == box then return end
@@ -7300,13 +7158,13 @@ function HUD.Window(box)
 	HUD.WindowsChanged()
 end
 
--- A window came or went (its own OnShow and OnHide say so): the windows on screen are read again when next asked for.
+-- Call this when a window was shown or hidden. Boxes from HUD.Create do it themselves.
 function HUD.WindowsChanged()
 	windows.stale = true
 end
 
--- The windows on screen now: looked up once and kept until one comes or goes, or a moment has passed (one that came
--- unsaid). What asks as the mouse moves asks these few, not every window there is.
+-- The windows that show now. The list is kept until HUD.WindowsChanged or for KEEP seconds, since some callers ask on
+-- every mouse move.
 local function Showing()
 	local seen, now = windows.seen, GetTime()
 	if windows.stale or now - windows.at > windows.KEEP then
@@ -7319,7 +7177,7 @@ local function Showing()
 	return seen
 end
 
--- The mouse is on a window that shows.
+-- Whether the mouse is over a window.
 function HUD.OverWindow()
 	local seen = Showing()
 	for i = 1, #seen do
@@ -7329,7 +7187,7 @@ function HUD.OverWindow()
 	return false
 end
 
--- A window that shows lies over some of that rectangle (UIParent units).
+-- Whether a window overlaps that rectangle, in UIParent units.
 function HUD.WindowOn(left, bottom, right, top)
 	local seen = Showing()
 	for i = 1, #seen do
@@ -7339,9 +7197,8 @@ function HUD.WindowOn(left, bottom, right, top)
 	return false
 end
 
--- One of our windows is open. Open is on the screen: a window hung from a game window (the mailbox's, a vendor's)
--- keeps its own shown flag while the game's is shut. The game's windows held by their corners are left out: chat
--- and the meter stand there all the time.
+-- Whether one of Shy's windows is open. It asks IsVisible, because a window parented to a game window (mail, vendor)
+-- stays shown when that one closes. Adopted game windows don't count, because chat and the damage meter always show.
 function HUD.AnyWindow()
 	for _, box in ipairs(windows) do
 		if not box.foreign and Visible(box) then return true end
@@ -7356,6 +7213,7 @@ function HUD.Folded(box, on)
 	Shy:Fire("SHY_HUD_FOLDED", box)
 end
 
+-- Whether a box that folds opens upwards: it is saved by its bottom, or its home is anchored by the bottom.
 function HUD.OpensUp(box)
 	if not box or box.leader then return false end
 	local saved = Saved(box)
@@ -7365,8 +7223,9 @@ function HUD.OpensUp(box)
 	return type(p) == "table" and type(p[1]) == "string" and p[1]:find("^BOTTOM") ~= nil
 end
 
--- A `hang` box keeps its top edge (its foot, let go of low); a position saved without either gets its top recorded
--- once.
+-- Sets a box's size and places it and everything docked to it again. A folded box (foldTo) keeps its folded height, and
+-- `height` is kept for when it opens. A `hang` box keeps its top edge, or its bottom if it was dropped low. An old saved
+-- position with neither gets its top saved here.
 function HUD.Resize(box, width, height)
 	if box.foldTo and math.abs(height - box.foldTo) > 0.01 then
 		box.foldOpen = height
@@ -7393,8 +7252,8 @@ function HUD.Resize(box, width, height)
 	end
 end
 
--- ShyCore's own adoption of a frame gives way to an addon's: the frame goes back to Blizzard's place
--- and size, so the new box reads Blizzard's anchors, and the old box is dropped.
+-- Drops the box ShyCore made for a game frame (`generic`), because an addon adopts the same frame now. The frame first
+-- goes back to Blizzard's place and size, so the new box reads Blizzard's anchors.
 local function Retire(box)
 	box.retired = true
 	for i, each in ipairs(boxes) do
@@ -7412,11 +7271,10 @@ end
 function HUD.Adopt(frame, def)
 	local held = owners[frame]
 	if held and held.generic then Retire(held) end
-	-- (A piece is named in plain words: a frame's global name is no name for it.)
+	-- The frame's global name is not a title a player should see.
 	local title = def.title
 	if (title == nil or title == frame:GetName()) and HUD.Frames and HUD.Frames.Title then title = HUD.Frames.Title(frame) end
-	-- A proxy: our fields live on this table and frame methods are forwarded, so nothing is written
-	-- onto Blizzard's frame.
+	-- A proxy that forwards methods to the frame, so Shy's fields are never written to Blizzard's frame.
 	local box = setmetatable({
 		id = def.id, title = title, foreign = frame, activeFn = def.active, home = {},
 		plain = def.plain, still = def.mover == false, editMode = def.editMode, generic = def.generic, ghost = def.ghost,
@@ -7427,8 +7285,7 @@ function HUD.Adopt(frame, def)
 	}, { __index = function(proxy, key)
 		local value = frame[key]
 		if type(value) ~= "function" then return value end
-		-- One forwarder a method, kept: it looks the method up as it is called, so a hook added later
-		-- still runs.
+		-- Looks the method up on each call, so a hook added later still runs.
 		local forward = function(_, ...) return frame[key](frame, ...) end
 		rawset(proxy, key, forward)
 		return forward
@@ -7440,7 +7297,8 @@ function HUD.Adopt(frame, def)
 		box.home[i].scale = frame:GetScale()
 	end
 
-	-- Moved or resized by the player in Edit Mode: from then on Edit Mode's.
+	-- Once the player moves or resizes the frame in the game's Edit Mode, the game places it and the saved place here is
+	-- dropped. Theirs: that is happening now. Taken: drops it.
 	local function Theirs()
 		return box.editMode and frame.isSelected == true and EditModeManagerFrame:IsEditModeActive()
 	end
@@ -7448,7 +7306,6 @@ function HUD.Adopt(frame, def)
 		local saved = Saved(box)
 		if saved then
 			saved.x, saved.y, saved.top = nil, nil, nil
-			-- (Docked by you, it comes off: Edit Mode's place is its own.)
 			if saved.dockTo then saved.dock, saved.dockTo, saved.along = nil, nil, nil end
 			Edge.Drop(saved)
 		end
@@ -7457,15 +7314,16 @@ function HUD.Adopt(frame, def)
 		if def.taken then def.taken(box) end
 	end
 
-	-- Record Blizzard's anchors as they are set, then re-apply ours.
+	-- Keeps the anchors Blizzard sets in box.home, then puts the frame back where Shy has it.
 	hooksecurefunc(frame, "ClearAllPoints", Shy.Clocked("hud: " .. tostring(def.id) .. " cleared by the game", function()
 		if not box.applying and not box.retired then wipe(box.home) end
 	end))
 	hooksecurefunc(frame, "SetPoint", Shy.Clocked("hud: " .. tostring(def.id) .. " moved by the game", function(_, point, ...)
 		if box.applying or box.retired then return end
-		box.laid = (box.laid or 0) + 1   -- how often the game has placed it (HUD.Laid)
+		box.laid = (box.laid or 0) + 1   -- for HUD.Laid
 		if Theirs() and Saved(box) and (Saved(box).x or Saved(box).dockTo) then Taken() end
-		-- While Blizzard re-sets anchors for a new scale it reads them back: ours, while it is placed.
+		-- For a new scale Blizzard reads the frame's anchors and sets them again. If Shy placed the frame, those are
+		-- Shy's anchors, so they aren't kept as its home.
 		if not (box.rescaling and box.placed) then
 			local entry = { point, ... }
 			entry.scale = frame:GetScale()
@@ -7481,7 +7339,7 @@ function HUD.Adopt(frame, def)
 		HUD.Apply(box)
 	end))
 	if box.scalable then
-		-- Edit Mode's SetScale is SetScaleBase, then each anchor set again for the new scale.
+		-- Edit Mode's SetScale calls SetScaleBase and then sets each anchor again for the new scale.
 		if type(frame.SetScaleBase) == "function" then
 			hooksecurefunc(frame, "SetScaleBase", function()
 				if not box.applying then box.rescaling = true end
@@ -7494,7 +7352,7 @@ function HUD.Adopt(frame, def)
 			box.homeScale = scale
 			local saved = Saved(box)
 			if Theirs() and saved and saved.scale then saved.scale, box.scaled = nil, nil end
-			-- A saved place is in the frame's own units: keep it where it was on screen at Blizzard's new size.
+			-- A saved place is in the frame's scaled units, so it is converted to keep the same spot on the screen.
 			if saved and saved.x and not saved.scale and was and was ~= scale then
 				saved.x, saved.y = saved.x * was / scale, saved.y * was / scale
 				if saved.top then saved.top = saved.top * was / scale end
@@ -7505,8 +7363,7 @@ function HUD.Adopt(frame, def)
 		end))
 	end
 	if def.editMode and type(frame.OnDragStart) == "function" then
-		-- Dragged in Edit Mode: its position is Edit Mode's from then on. Not every Edit Mode frame
-		-- has OnDragStart (the objective tracker doesn't), and hooking a missing method errors.
+		-- Not every Edit Mode frame has OnDragStart (the objective tracker doesn't), and hooking a missing method errors.
 		hooksecurefunc(frame, "OnDragStart", function()
 			if not box.retired then Taken() end
 		end)
@@ -7531,9 +7388,39 @@ function HUD.Adopted(frame)
 	return owners[frame]
 end
 
--- A Blizzard frame whose width and height the player may set (the chat, the damage meter): kept in
--- its box's entry as w and h and put back whenever Blizzard sizes it. Sized by the player in Edit
--- Mode, it is Edit Mode's again. Whichever box owns the frame then holds the size.
+-- Returns the frame of the piece or window that `frame` is or is inside of, or nil.
+function HUD.PieceOver(frame)
+	while frame and frame ~= UIParent do
+		if owners[frame] then return frame end
+		for _, list in ipairs({ boxes, windows }) do
+			for _, box in ipairs(list) do
+				if box == frame or box.foreign == frame then return frame end
+			end
+		end
+		frame = frame:GetParent()
+	end
+end
+
+-- The width and height the game's Edit Mode settings give the chat or the damage meter. nil for any other frame.
+function HUD.GameSize(frame)
+	if not (frame.system and frame.GetSettingValue) then return nil end
+	local set, wide, tall = nil, nil, nil
+	if frame.system == Enum.EditModeSystem.DamageMeter then
+		set = Enum.EditModeDamageMeterSetting
+		wide, tall = set.FrameWidth, set.FrameHeight
+	elseif frame.system == Enum.EditModeSystem.ChatFrame then
+		set = Enum.EditModeChatFrameDisplayOnlySetting
+		wide, tall = set.Width, set.Height
+	else
+		return nil
+	end
+	local w, h = frame:GetSettingValue(wide), frame:GetSettingValue(tall)
+	if type(w) == "number" and type(h) == "number" and w > 0 and h > 0 then return w, h end
+end
+
+-- Lets the player set the width and height of a Blizzard frame (chat, the damage meter). They are saved as w and h in
+-- the entry of the box that owns the frame, and set again whenever Blizzard sizes the frame. Resizing it in the game's
+-- Edit Mode clears them. sized[frame] keeps the size the game gave it.
 function HUD.Sized(frame)
 	if sized[frame] then return end
 	local own = {}
@@ -7549,25 +7436,28 @@ function HUD.Sized(frame)
 			Tidy(box)
 			saved = Saved(box)
 		end
-		-- Blizzard sets one of the two at a time and reads the other back: ours, while one is kept (yours, or the
-		-- size a home gives it). A lifted frame's height read back is short by the lift (HUD.Lift): never the game's own.
+		-- Blizzard changes one of the two and passes the frame's current value for the other. That one can be Shy's: the
+		-- saved size, the size its home gives it, a height shortened by HUD.Lift, or the height from HUD.Tall. Such a
+		-- value must not be kept as the game's size.
 		local given = box.givenSize
 		local keptW = saved and saved.w or (given and given[1])
 		local keptH = saved and saved.w and saved.h or (given and given[2])
 		local lift = box.lift or 0
 		local short = lift > 0 and math.abs(h - ((keptH or own.h) - lift)) <= 0.5
-		-- (So is the height its owner gives it, HUD.Tall.)
 		local stood = box.tallAs ~= nil and math.abs(h - (box.tallAs - lift)) <= 0.5
 		if not keptW or math.abs(w - keptW) > 0.5 then own.w = w end
 		if not short and not stood and (not keptH or math.abs(h - keptH) > 0.5) then own.h = h end
+		-- The game may also really choose the same size as Shy's. Its Edit Mode settings tell which it is.
+		local setW, setH = HUD.GameSize(frame)
+		if setW then own.w, own.h = setW, setH end
 		HUD.Apply(box)
 	end))
 	local box = owners[frame]
 	if box then HUD.Apply(box) end
 end
 
--- The width and height a sized frame keeps without its owner's height (HUD.Tall): yours, else its home's, else the
--- game's own. Its own units. nil for a frame that keeps none.
+-- The width and height of a HUD.Sized frame, not counting HUD.Tall: the player's, else its home's, else the game's. In
+-- the frame's units. nil for a frame without HUD.Sized.
 function HUD.KeptSize(box)
 	local own = box and box.foreign and sized[box.foreign]
 	if not own then return nil end
@@ -7577,13 +7467,12 @@ function HUD.KeptSize(box)
 	return own.w, own.h
 end
 
--- A height its owner gives an adopted, sized frame (the damage meter as tall as its bars), in its own units: it stands
--- so whatever height it keeps. nil gives the kept one back. Nothing is saved, and the same height asked again does
--- nothing. Asked in a fight, it waits for the fight's end.
--- You drag its height while it stands so: bus "SHY_HUD_TALL" (box, height) says the one dragged to, the owner's to
--- take. It is never kept (Grip.lua, KeepSize).
+-- HUD.Tall(box, height) gives a HUD.Sized frame another height without saving it, like the damage meter as high as its
+-- bars. In the frame's units. nil goes back to its normal height. In combat it waits until combat ends.
+-- If the player drags the height while this is set, Grip.lua doesn't save it. It fires "SHY_HUD_TALL" (box, height)
+-- instead, and the addon that called this decides what to do.
 do
-	local wants = {}   -- box -> the height asked in a fight (false: none)
+	local wants = {}   -- box -> the height asked for in combat (false: nil)
 	local events = CreateFrame("Frame")
 	events:SetScript("OnEvent", function(self, event)
 		self:UnregisterEvent(event)
@@ -7607,13 +7496,12 @@ do
 	end
 end
 
--- An adopted frame standing `units` shorter from its foot, its top where it was (0: as placed). For a
--- moment only, and gliding (the chat window giving its foot to the edit box while it is typed in):
--- nothing is saved, and wherever the frame is placed, by the player, a home or the game, keeps it.
--- Units are the frame's own, as its anchor offsets are.
--- `foot`: called once, to move what is drawn to the frame's foot (the chat's panel, whose foot drops as far as the
--- window lifts). It runs after the frame stands lifted and before what is docked to it is placed again, so nothing
--- measures the two out of step: a bar docked under the panel, with no room to spare, would turn over to its top.
+-- Raises the bottom edge of an adopted frame by `units` while its top stays, so it gets shorter for a while. 0 ends it.
+-- The chat window makes room for its edit box like this. Nothing is saved, and it stays in effect wherever the frame is
+-- placed. In the frame's units.
+--   foot   called once, for moving what is drawn below the frame's new bottom edge (the chat's panel). It runs after the
+--          frame is lifted and before the pieces docked to it are placed. In any other order they would measure a panel
+--          and a frame that don't match, and a bar docked under the panel could jump to its top.
 function HUD.Lift(box, units, foot)
 	local frame = box.foreign
 	units = math.max(0, math.floor((units or 0) + 0.5))
@@ -7621,8 +7509,8 @@ function HUD.Lift(box, units, foot)
 		if foot then foot() end
 		return
 	end
-	-- A lift starting on a frame standing where the game put it (nothing of ours placed it): its anchors read where it
-	-- stands now, so it lifts from there. What was kept of them may be older (a place the game set past the hooks).
+	-- If only the game places the frame, its anchors are read again when a lift starts. The game may have moved it without
+	-- the hooks noticing.
 	if units > 0 and (box.lift or 0) == 0 and not box.placed and not box.lifted and not box.sunk then
 		local now = {}
 		for i = 1, frame:GetNumPoints() do
@@ -7634,7 +7522,7 @@ function HUD.Lift(box, units, foot)
 			box.homeScale = frame:GetScale()
 		end
 	end
-	-- A frame whose size is the game's: the size it had before the lift, to give back.
+	-- Without HUD.Sized, the size from before the lift has to be kept to restore it.
 	if units > 0 and (box.lift or 0) == 0 and not sized[frame] then
 		local w, h = frame:GetSize()
 		if type(w) == "number" and type(h) == "number" and not issecretvalue(w) and not issecretvalue(h) then
@@ -7643,20 +7531,20 @@ function HUD.Lift(box, units, foot)
 	end
 	box.lift = units
 	if not foot then return HUD.Apply(box) end
-	-- (A frame that can't be moved now is placed once it can: HUD.Apply keeps it waiting.)
+	-- If it can't be moved now, HUD.Apply queues it.
 	if Busy(box) then
 		HUD.Apply(box)
 		return foot()
 	end
 	ApplyForeign(box)
 	foot()
-	-- (Docked, it is seated again by its panel, whose foot just moved.)
+	-- A docked frame is placed by its panel's edges, which `foot` has just moved.
 	if DockSide(box) and box ~= dragging then HUD.Apply(box) elseif Follow then Follow(box) end
 end
 
--- An adopted frame standing where the game put it (nothing of ours placed, gave, lifted or sank it): its home read again from
--- its anchors now, and stood there, as a lift begins. The game may have placed it since it was adopted, past the hooks
--- (chat as the game lays its windows out after login): without this the next Apply would put it back where it was.
+-- Reads the home of an adopted frame again from its current anchors, if only the game has placed it. The game can move
+-- a frame without the hooks noticing, like chat when the game lays its windows out after login. Without this, the next
+-- HUD.Apply would move it back.
 function HUD.Settle(box)
 	local frame = box and box.foreign
 	if not frame then return end
@@ -7674,8 +7562,25 @@ function HUD.Settle(box)
 	HUD.Apply(box)
 end
 
--- How far an adopted frame stands lifted from its foot now, in UIParent units (0: as placed). What measures
--- the frame to dock against it adds this back: the lift is a moment's, and the frame's place hasn't changed.
+-- Anchors an Edit Mode frame where the game would. The arguments after `frame` are SetPoint's. Use this instead of
+-- frame:SetPoint, which also writes fields the game's layout code reads later. Written by an addon they are tainted,
+-- and the game's protected calls are then blocked in combat. An adopted frame that Shy has placed stays there, and only its
+-- home changes. Not in combat for a protected frame.
+function HUD.AnchorGame(frame, point, to, toPoint, x, y)
+	local box = owners[frame]
+	if box then
+		box.home = { { point, to, toPoint, x, y, scale = box.homeScale } }
+		box.laid = (box.laid or 0) + 1
+	end
+	if not (box and (box.placed or DockSide(box))) then
+		frame:ClearAllPointsBase()
+		frame:SetPointBase(point, to, toPoint, x, y)
+	end
+	if box then HUD.Apply(box) end
+end
+
+-- How far HUD.Lift has raised a frame's bottom edge now, in UIParent units. Code that measures the frame to dock
+-- something to it takes this off again, because a lift is only temporary.
 function HUD.Lifted(frame)
 	local box = owners[frame]
 	if not box or (box.lift or 0) == 0 then return 0 end
@@ -7690,8 +7595,8 @@ local housings = setmetatable({}, { __mode = "k" })   -- game frame -> the regio
 local onScreen = setmetatable({}, { __mode = "k" })   -- game frame -> the region of it that stays on the screen
 local clampHooked = setmetatable({}, { __mode = "k" })
 
--- The frame's clamp is that region's rectangle, as insets from its own (in its units: a positive left and bottom,
--- a negative right and top, as the engine reads them).
+-- Clamps a frame to the screen by its region in onScreen instead of its whole rect. The insets are the distance from
+-- the frame's edges to the region's, in the frame's units.
 local function ClampTo(frame)
 	if Hand.slack[frame] then return Hand.Slacken(frame) end
 	local region = onScreen[frame]
@@ -7724,10 +7629,11 @@ function HUD.KeepOnScreen(frame, region)
 	if region or was then ClampTo(frame) end
 end
 
--- A piece is kept whole on the screen, a window by a strip of it (Reach), a game frame as the game keeps it. Carried
--- with Shift it may go off the screen, all but a strip to take it by again (KEEP), and it stays where you let it go
--- (saved.off) until it is carried without Shift. on: loose so; else held as before. A game frame's own hold is
--- noted the first time and put back.
+-- Dragging off the screen with Shift:
+-- Normally a whole piece stays on the screen, of a window only a part (Reach), and a game frame as the game clamps it.
+-- With Shift held, only KEEP units have to stay on it. The piece stays there after the drop (saved.off) until it is
+-- dragged without Shift.
+-- Hand.Slacken sets those loose clamp insets on a frame.
 function Hand.Slacken(frame)
 	local w, h = frame:GetWidth(), frame:GetHeight()
 	if issecretvalue(w) or issecretvalue(h) then return end
@@ -7735,14 +7641,14 @@ function Hand.Slacken(frame)
 	frame:SetClampRectInsets(across, -across, -down, down)
 end
 
--- What holds a piece on the screen besides its own frame: the frames inside it that the game clamps itself (the
--- damage meter's window, anchored to the meter's frame). Added to `list`, DEEP levels down.
+-- Adds the frames inside `frame` that are clamped to the screen themselves to `list`, `deep` levels down. The damage
+-- meter's window is one: it would hold the meter's frame back.
 Hand.DEEP = 2
 function Hand.Clamped(frame, list, deep)
 	local kids = { frame:GetChildren() }
 	for i = 1, #kids do
 		local kid = kids[i]
-		if not kid:IsForbidden() then
+		if Shy.CanReach(kid) then
 			local clamped = kid:IsClampedToScreen()
 			if not issecretvalue(clamped) and clamped == true and not (kid:IsProtected() and InCombatLockdown()) then
 				list[#list + 1] = kid
@@ -7753,8 +7659,9 @@ function Hand.Clamped(frame, list, deep)
 	return list
 end
 
--- box.slack: the frames let off the screen for it (none where nothing held it). Hand.slack[frame]: how the game
--- held that frame before, put back as it is held again (true: one of ours, held by our own rule).
+-- Loosens a piece's clamping (`on`) or restores it.
+--   box.slack           the frames that were loosened for it; empty if none was clamped
+--   Hand.slack[frame]   the insets that frame had before, or true for one of Shy's boxes
 function Hand.Loose(box, on)
 	on = on and true or false
 	if not on and not box.slack then return end
@@ -7794,19 +7701,19 @@ function Hand.Loose(box, on)
 		elseif box.window then
 			Reach(box)
 		else
-			f:SetClampRectInsets(0, 0, f == box and box.over or 0, 0)
+			f:SetClampRectInsets(0, 0, f == box and Edge.Column(box) or 0, 0)
 		end
 	end
 end
 
--- The piece in hand and what hangs from it, loose or held as Shift is (asked as Shift changes in a carry).
+-- Runs when Shift changes during a drag, for the piece and its riders.
 function Hand.Shift(box, on)
 	Hand.Loose(box, on)
 	for _, rider in ipairs(driver.riders or {}) do Hand.Loose(rider, on) end
 end
 
--- Let go: off the screen with Shift held, it stays there (saved.off, read by HUD.Apply). Anything else, and what
--- hung from it, is held on the screen again.
+-- After a drop. A piece dropped partly off the screen with Shift held gets saved.off, which HUD.Apply reads. All other
+-- pieces are clamped again.
 function Hand.Landed(box)
 	local off = false
 	if IsShiftKeyDown() and not box.docking and not box.stays and not box.homing then
@@ -7829,11 +7736,12 @@ function Hand.Landed(box)
 	end
 end
 
--- Pieces whose body turns over their header where there's no room under it: box -> { region, tall, up }.
+-- Pieces whose body opens above their header when there is no room below (HUD.Turns): box -> { region, tall, up }.
 local turning = setmetatable({}, { __mode = "k" })
-local TURN_STAY = 24   -- this much more room before it hangs down again: no flipping back and forth at the edge
+local TURN_STAY = 24   -- it turns back only with this much extra room, so it doesn't flicker at the limit
 
--- Which way it hangs now. `say`: tell the bus when that changed (a drag); else the owner is placing it and knows.
+-- Returns whether its body is above the header now. `say` fires SHY_HUD_TURNED if that changed, for a drag. Otherwise
+-- the caller is its addon, which places it itself.
 local function Turn(box, say)
 	local t = box and turning[box]
 	if not t then return false end
@@ -7841,7 +7749,7 @@ local function Turn(box, say)
 	if bottom then
 		local up
 		if box.standsUp then
-			-- (Its giver stands it over its header: there while the screen has room for it there.)
+			-- standsUp: its body is above the header whenever there is room.
 			up = bottom + height + t.tall() <= UIParent:GetHeight() - (t.up and 0 or TURN_STAY)
 		else
 			up = bottom - t.tall() < (t.up and TURN_STAY or 0)
@@ -7854,13 +7762,14 @@ local function Turn(box, say)
 	return t.up
 end
 
+-- region: the header. tall(): the height of the body in UIParent units. No region ends it.
 function HUD.Turns(box, region, tall)
 	local was = turning[box]
 	turning[box] = region and { region = region, tall = tall, up = was and was.up or false } or nil
 	if box.foreign then HUD.KeepOnScreen(box.foreign, region) end
 end
 
--- (Asked on every frame of a drag: the bus told the moment it turns.)
+-- Runs on every step of a drag.
 function HUD.DragTurn(box)
 	if turning[box] then Turn(box, true) end
 end
@@ -7869,8 +7778,8 @@ function HUD.TurnedUp(box)
 	return Turn(box, false)
 end
 
--- Whether a housing's region was laid another way since this was last asked: by other anchors, or as far off them
--- as it wasn't. (A piece docked to it hangs from the frame it stands on, by how far it was set in then: HUD.HangFrom.)
+-- Whether a housing's region got other anchor offsets since the last call. A piece docked to it is anchored to the frame
+-- behind it with those offsets added (HUD.HangFrom), so it has to be placed again.
 function Hand.Relaid(region)
 	local kept = Hand.laid[region]
 	if not kept then
@@ -7890,36 +7799,37 @@ function Hand.Relaid(region)
 	return changed
 end
 
+-- Sets the panel that is drawn around a game frame. Other pieces dock to its edges instead of the frame's while it
+-- shows. nil removes it. Call it again after laying the panel out differently.
 function HUD.SetHousing(frame, region)
 	local was = housings[frame]
 	housings[frame] = region
 	local relaid = region ~= nil and Hand.Relaid(region)
 	local box = HUD.Adopted(frame)
 	if not box then return end
-	watch.Due(box)   -- (its outline goes round the housing)
-	-- (The same housing told again, laid another way: what is docked to it is hung again where it stands now.)
+	watch.Due(box)   -- its outline goes around the housing
+	-- The same housing with another layout: place what is docked to it again.
 	if was == region and relaid and Follow then Follow(box) end
-	-- (What is docked to it hangs from its housing, and it docks by its housing itself: another one, and all are hung
-	-- again.)
+	-- Another housing: place the piece too, since it docks by its housing's edges.
 	if was == region or not Follow then return end
 	if DockSide(box) and box ~= dragging then HUD.Apply(box) else Follow(box) end
 end
 
--- The panel's region while it shows; nil otherwise.
+-- The panel's region, or nil while it is hidden.
 function HUD.HousingOf(frame)
 	local region = housings[frame]
 	if region and region:IsShown() then return region end
 	return nil
 end
 
--- Several game frames in one panel (the action bars in their housing): to every other piece they are that panel.
--- It docks to the panel's edges and lines up with them, a seam off its border, and follows it as it grows. Each
--- frame keeps its own outline and handles, and the frames meet each other as themselves.
---   region   the panel as it is drawn. Whoever tells it takes it back when the panel is drawn no more
---   frames   the game frames in it. The first speaks for the panel: the rest offer no seat of their own.
---            nil or none: the panel holds nothing, and its frames stand alone again
---   title    the panel's name in a seat's words ("under the action bars")
--- Told again whenever the frames in it change. The same panel and frames told twice does nothing.
+-- Makes several game frames in one panel a block, like the action bars in their housing. Other pieces dock to the
+-- panel's edges, line up with them and follow it when it grows. Between each other the frames still count as single
+-- pieces, and each keeps its outline and handles.
+--   region   the panel
+--   frames   the game frames in it. The first one is the lead: pieces dock to it, the others can't be docked to. nil or
+--            an empty list ends the block. The caller has to do that when the panel is hidden for good.
+--   title    the panel's name in the text for a seat ("under the action bars")
+-- Call it whenever the frames in the panel change. A call that changes nothing costs little.
 function HUD.SetBlock(region, frames, title)
 	local blocks, panels = Hand.blocks, Hand.panels
 	local n = frames and #frames or 0
@@ -7941,7 +7851,7 @@ function HUD.SetBlock(region, frames, title)
 	end
 	for i = 1, n do blocks[frames[i]], touched[frames[i]] = block, true end
 	panels[region] = block
-	-- What hangs from one of them hangs from the panel now, or from the frame again. (One in a fight waits: Apply.)
+	-- Places the pieces docked to these frames again, because they are anchored to the panel now, or no longer.
 	if dragging then return end
 	for _, box in ipairs(boxes) do
 		local by = box.dockedBy
@@ -7949,34 +7859,33 @@ function HUD.SetBlock(region, frames, title)
 	end
 end
 
--- What `other` is to `box`, whichever frame of a panel it is: the panel, else its face (a size matched to it).
+-- The region `box` should measure when it is sized to `other`: the panel if `other` is in a block, else its face.
 function HUD.FaceFor(other, box)
 	local block = Hand.Block(other, box)
 	return block and block.region or Face(other)
 end
 
--- Whether a docked piece hangs from what it is hung from now (ApplyDocked): the face of the piece it stands by, or the
--- housing that one stands in. False while it hangs from the other of the two: the housing came or went since.
+-- Whether a docked piece is anchored to the right region of its host: the host's face or its housing. False if the
+-- housing was shown or hidden after the piece was placed.
 function HUD.HungRight(box)
 	local by = box.dockedBy
 	if not by or box:GetNumPoints() ~= 1 then return true end
 	local _, to = box:GetPoint(1)
 	if issecretvalue(to) then return true end
-	-- (A face that is no frame is hung from as its frame: HUD.HangFrom.)
+	-- HangFrom returns the frame that is anchored to when a face is not a frame itself.
 	if to == HUD.HangFrom(box, HostFace(by, box)) then return true end
 	local plain = by.foreign and (HUD.HousingOf(by.foreign) or by.foreign) or Face(by)
 	return to ~= HUD.HangFrom(box, plain) and not (Shy.Housings and Shy.Housings.Is(to))
 end
 
--- The panel `frame` stands in with others: its region, and the frame that speaks for it. nil alone.
+-- Returns the region of the block a frame is in and the block's lead frame, or nil.
 function HUD.BlockOf(frame)
 	local block = Hand.blocks[frame]
 	if block then return block.region, block.lead end
 	return nil
 end
 
--- A press on a header is a drag only once the mouse moves (Press), as on anything else that carries a box: a click
--- there takes nothing in hand and says nothing moved.
+-- The mouse scripts of a header made with HUD.DragHandle. handle.shyDrags is its box.
 local Header = {}
 Header.Down = Shy.Clocked("hud: a header pressed", function(handle, button)
 	local box = handle.shyDrags
@@ -7991,17 +7900,17 @@ end)
 Header.Up = Shy.Clocked("hud: a header let go", function(_, button)
 	if button == "LeftButton" then StopDrag() end
 end)
--- A left press on what drags a box out of Edit Mode: a frame given to HUD.Manage, or the box's drag handle
--- (Grip.lua). UI.Pull decides when the press is a drag (Press). In Edit Mode the box's outline drags it, so
--- nothing is taken here. A box held by the screen's lock shows its padlock. Returns true if the press was taken.
+-- Handles a left press on something that drags a box outside Edit Mode: a frame given to HUD.Manage, or the box's drag
+-- handle (Grip.lua). It becomes a drag once the mouse moves (UI.Pull). In Edit Mode the mover does the dragging, so
+-- nothing happens here. A locked box shows its padlock (Grip.lua). Returns whether the press was taken.
 function Header.Take(box)
 	box.wasDragged = false
 	if box.still or box.carried then return false end
-	-- (A box that is part of another piece: that piece moves, and that piece is what the lock holds.)
+	-- For a box that is led by another piece, that piece is moved, so its lock counts.
 	local held = Lead(box)
 	if unlocked or not Active(box) or Busy(held) then return false end
 	if Held(held) then
-		if HUD.OnLocked then HUD.OnLocked(held) end   -- its corner shows the padlock (Grip.lua)
+		if HUD.OnLocked then HUD.OnLocked(held) end
 		return false
 	end
 	Press(box)
@@ -8009,22 +7918,20 @@ function Header.Take(box)
 end
 
 function HUD.DragHandle(box, handle)
-	-- A piece its own header drags is a window to you: moved at any time, so it has no mover while the screen is
-	-- arranged, and isn't brought up for it (MoverShown, HUD.Update).
+	-- You can move it by its header at any time, so Edit Mode shows no mover for it and doesn't open it (MoverShown,
+	-- HUD.Update).
 	box.ownDrag = true
 	if box.mover then box.mover:Hide() end
 	handle:EnableMouse(true)
 	handle.shyDrags = box
 	handle:SetScript("OnMouseDown", Header.Down)
 	handle:SetScript("OnMouseUp", Header.Up)
-	-- (The bar itself is no stop of the gamepad's navigation; what stands on it, the × and the tabs, still is.)
+	-- The gamepad cursor skips the header, but not the buttons and tabs on it.
 	Shy.UI.PadSkip(handle, true)
 end
 
--- A control that stands on a window's title bar (a button, the words that open a menu). Pressed and
--- let go it is clicked as ever; pressed and moved (UI.Pull) it drags the box like the bar under
--- it, and HUD.WasDragged(box) is then true in its click handler, which must do nothing. Like the bar it
--- drags at any time. Call it after the control's own scripts are set.
+-- Lets a button on a window's title bar also drag the window. A click still works. After a drag, HUD.WasDragged(box) is
+-- true in the control's click handler, which then has to do nothing. Call this after setting the control's scripts.
 function HUD.Carry(box, control)
 	local held = false
 	control:HookScript("OnMouseDown", function(_, button)
@@ -8038,8 +7945,8 @@ function HUD.Carry(box, control)
 		held = false
 		StopDrag()
 	end)
-	-- A dragged frame's mouse-up sometimes never comes (see StartDrag): the control is let go all the same,
-	-- so it doesn't stay looking pressed.
+	-- A dragged frame sometimes gets no OnMouseUp (see StartDrag). Its script is called here then, so the control doesn't
+	-- keep looking pressed.
 	Shy:On("SHY_HUD_MOVED", function(moved)
 		if moved ~= box or not held then return end
 		local up = control:GetScript("OnMouseUp")
@@ -8047,11 +7954,10 @@ function HUD.Carry(box, control)
 	end)
 end
 
--- An edit box on a window's title bar (a search box). While nobody types in it a cover lies over it: a
--- click on the cover puts the cursor in the box, a press that moves drags the box's window. While it is
--- typed in the cover is away and the mouse is the edit box's, to place the cursor and select text. `over`
--- is what the cover lies over when that is more than the edit box (the plate it is set in). Call it after
--- the edit box's own focus scripts are set. Returns the cover.
+-- The same for an edit box, like a search box on a title bar. A cover lies over it until it has focus: a click on the
+-- cover focuses the edit box, a drag moves the window. With focus the cover is hidden, so the mouse can select text.
+-- `over` is a bigger region for the cover, if the edit box is inside one. Call this after setting the edit box's focus
+-- scripts. Returns the cover.
 function HUD.CarryEdit(box, edit, over)
 	local cover = CreateFrame("Button", nil, edit)
 	cover:SetAllPoints(over or edit)
@@ -8066,15 +7972,11 @@ function HUD.CarryEdit(box, edit, over)
 	return cover
 end
 
--- `frame` defaults to the box. A press becomes a drag only as UI.Pull decides, so clicks still
--- reach the frame. Not for secure boxes: their buttons take the mouse. The menu's entries are also
--- offered by the box's mover in layout mode. `menu` false: the frame only drags the box (a frame with
--- a right-click of its own: a chat tab). `when`: a function; the frame does neither while it is false.
--- What a right-click on a part of a piece opens, kept for the gamepad: X opens the same menu (the footer reads
--- HUD.MenuOf). HUD.MenuOn(frame, open) names it for a part whose right-click an addon wires itself.
+-- The function that opens each frame's right-click menu. The gamepad's X button opens the same menu through HUD.MenuOf.
+-- An addon that handles a frame's right click itself has to register the function with HUD.MenuOn(frame, open).
 local menus = setmetatable({}, { __mode = "k" })
 function HUD.MenuOn(frame, open) menus[frame] = open end
--- The menu of the part `at` or the nearest part round it, up to `stop`, or nil.
+-- The function of `at` or its nearest parent that has one, up to and including `stop`, or nil.
 function HUD.MenuOf(at, stop)
 	local f = at
 	while f do
@@ -8085,6 +7987,13 @@ function HUD.MenuOf(at, stop)
 	end
 end
 
+-- Lets a frame of a box drag it and open its menu with a right click.
+--   frame   nil: the box
+--   menu    function(root): rows for the menu, above the usual ones. false: only drag, for a frame that already has a
+--           right click (a chat tab).
+--   when    a function. While it returns false, neither works.
+-- Clicks still reach the frame, because a press only becomes a drag once the mouse moves. Not for secure boxes, whose
+-- buttons take the mouse.
 function HUD.Manage(box, frame, menu, when)
 	frame = frame or box
 	if menu ~= false then box.menu = menu end
@@ -8096,8 +8005,8 @@ function HUD.Manage(box, frame, menu, when)
 	end
 	frame:EnableMouse(true)
 	frame:HookScript("OnMouseDown", function(_, button)
-		-- (Another button pressed while a box is pressed or in hand is not a new press. It is remembered, so letting
-		-- that button go opens no menu, also when the drag has ended by then.)
+		-- Another button during a press or drag isn't a new press. It is remembered, so releasing it opens no menu, even
+		-- if the drag has ended by then.
 		if button ~= "LeftButton" and (dragging or pending) then
 			box.pressedOver = button
 			return
@@ -8107,7 +8016,7 @@ function HUD.Manage(box, frame, menu, when)
 		Header.Take(box)
 	end)
 	frame:HookScript("OnMouseUp", function(_, button)
-		-- (Read before the drag ends.)
+		-- Has to be read before StopDrag.
 		local carried = dragging ~= nil or box.pressedOver == button
 		if box.pressedOver == button then box.pressedOver = nil end
 		StopDrag()
@@ -8117,8 +8026,7 @@ function HUD.Manage(box, frame, menu, when)
 	end)
 end
 
--- What a window holds: a right-click opens the box's menu, as its header's does, but a press never drags it. A
--- window moves by its header alone (its header's menu stays the box's).
+-- Like HUD.Manage, but without dragging. For a window's contents, since a window is only moved by its header.
 function HUD.Menu(box, frame, menu)
 	menus[frame] = function()
 		if unlocked or not Active(box) then return end
@@ -8132,12 +8040,12 @@ function HUD.Menu(box, frame, menu)
 	end)
 end
 
--- A row inside a piece, right-clicked: the box's menu hangs from the row, which is shown held down while it is
--- open. menu(root): the row's own entries, written first (a title of its own names the row).
+-- Opens a menu for one row inside a piece, next to the row, which looks pressed until it closes. menu(root) adds the
+-- row's entries. They can start with a title that names the row.
 function HUD.RowMenu(box, row, menu)
 	OpenMenu(box, row, menu, row)
 end
--- Opens the box's whole menu from a button of the piece (a header's cog): the same menu as its right-click.
+-- Opens the box's full menu from a button in the piece, like the cog in a header.
 function HUD.ButtonMenu(box, button)
 	OpenMenu(box, button)
 end
@@ -8146,14 +8054,16 @@ function HUD.WasDragged(box)
 	return box.wasDragged == true
 end
 
--- How far a column stands over the box that is its foot, in the box's units: told as it changes. Placed by you, its
--- top stays where it is as it grows and shrinks, and never leaves the screen. True when the box was placed again.
+-- Sets the height of the column above a box that is the column's bottom piece, in the box's units. Call it when that
+-- changes. If you placed the column yourself, its top stays where it is and on the screen while it grows or shrinks.
+-- Returns whether the box was placed again.
 function HUD.SetOver(box, over)
 	local saved = Saved(box)
 	local placed = saved ~= nil and saved.x ~= nil and dragging ~= box
-	-- (An entry from before says no height: the one it has now.)
+	-- Old entries have no height.
 	if placed and not saved.over then saved.over = over end
-	if box.over and math.abs(box.over - over) < 0.01 then return false end
+	local was = Edge.Column(box)
+	if was and math.abs(was - over) < 0.01 then return false end
 	box.over = over
 	if not Hand.slack[box] then box:SetClampRectInsets(0, 0, over, 0) end
 	if not placed then return false end
@@ -8161,9 +8071,10 @@ function HUD.SetOver(box, over)
 	return true
 end
 
--- The mover over another frame than the box: a deck whose base is only an anchor under its column.
+-- Uses another frame's rect for the box's mover and for everything that lines up with it. For a box that is only an
+-- anchor, like the one under the deck's column.
 function HUD.Cover(box, frame)
-	box.cover = frame   -- and its edges are the box's, for whatever lines up with it (Snap)
+	box.cover = frame
 	local m = box.mover
 	if not m then return end
 	m.round = frame
@@ -8172,16 +8083,16 @@ function HUD.Cover(box, frame)
 	m:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT")
 end
 
--- Keeps the box where it stands as a position the player set (IsPlaced): a docked box taken out of
--- its deck stays put while the deck goes on without it.
+-- Saves the box's current position as if the player had put it there. Used when a box is taken out of the deck, so it
+-- stays put when the deck moves.
 function HUD.Release(box)
 	if Busy(box) or not Rect(box) then return end
 	HUD.SetCarried(box, false)
 	Remember(box)
 end
 
--- A carried box is moved by another piece (docked in a deck): no mover of its own and nothing snaps
--- to it, but unlike a `still` box it keeps its own size and lock.
+-- Marks a box that another piece moves, like one in the deck. It gets no mover and nothing snaps to it. Unlike a
+-- `still` box it keeps its saved size.
 function HUD.SetCarried(box, on)
 	on = on and true or false
 	if box.carried == on then return end
@@ -8190,8 +8101,8 @@ function HUD.SetCarried(box, on)
 end
 
 function HUD.GoesWith(box, other) box.goesWith = other end
--- A led box is part of its leader. Nothing of its own is kept: its entry goes (a place, size or lock from
--- before). Its owner gives it its home and size (SetHome) as the leader moves and sizes.
+-- Makes a box part of another piece, its leader. Its saved entry is deleted. The addon that calls this has to call
+-- HUD.SetHome when the leader moves or changes size. No leader ends it.
 function HUD.Lead(box, leader)
 	if leader == box then leader = nil end
 	if box.leader == leader then return end
@@ -8213,7 +8124,8 @@ function HUD.IsDragging(box)
 	return dragging == box
 end
 
--- Syncs the drag grab offset after a dragged piece repositions itself (e.g. a shelf flipping around its handle).
+-- Has to be called when a piece repositions itself while it is dragged, like a shelf that flips around its handle.
+-- Otherwise it would jump to where the mouse grabbed it before.
 function HUD.Regrab(box)
 	if dragging ~= box then return end
 	local bl, bb = Rect(box)
@@ -8226,22 +8138,22 @@ function HUD.Regrab(box)
 	if driver.pinned then box:StopMovingOrSizing() end
 end
 
--- A piece is in hand: dragged, or sized by one of its handles (Grip.lua's HUD.Sizing). The mouse is that
--- piece's until it is let go: what comes up under the mouse (a drawer out of its pull) stays as it is.
-local hands = { n = 0 }   -- what else is carried by the mouse (HUD.Hand), by who said so
+-- Whether the mouse is dragging a piece, resizing one (HUD.Sizing in Grip.lua) or dragging something else
+-- (HUD.Hand). Tooltips, hovers and drawers don't open meanwhile.
+local hands = { n = 0 }   -- who called HUD.Hand(who, true), and how many
 function HUD.InHand()
-	-- (Whatever else is carried is carried with a button down: one never told let go of holds nothing back.)
+	-- IsMouseButtonDown covers a caller that never reported the end of its drag.
 	return dragging ~= nil or (hands.n > 0 and IsMouseButtonDown()) or (HUD.Sizing ~= nil and HUD.Sizing() == true)
 end
 
--- Nothing pops up while a piece is in hand: the game's tooltip and our hovers keep away till it's let go.
+-- Closes the open hover and the game's tooltip as a drag starts.
 function HUD.Hush()
 	if Shy.Hover then Shy.Hover.Close() end
 	GameTooltip:Hide()
 end
 
--- Something that is no piece is carried by the mouse (a tab of the chat's, a conversation), or is let go of: in hand
--- as a piece is, so nothing pops up and no handle offers itself until then. `who` names the one carrying.
+-- Reports a drag of something that isn't a piece, like a chat tab, so that HUD.InHand is true for it. Call it with
+-- false at the end. `who` is a name for the caller.
 function HUD.Hand(who, on)
 	on = on == true or nil
 	if hands[who] == on then return end
@@ -8253,8 +8165,8 @@ GameTooltip:HookScript("OnShow", function(self)
 	if HUD.InHand() then self:Hide() end
 end)
 
--- Temporarily anchors a box to another (so the engine drags them together); HUD.Apply undoes it.
--- x and y are in the box's own units. A game frame the fight locks stays where it is till the fight ends.
+-- Anchors a box to another for a while, so that the game moves both together. HUD.Apply undoes it. x and y are in the
+-- box's units. Does nothing for a frame that is protected in combat.
 function HUD.Attach(box, to, point, relativePoint, x, y)
 	if Busy(box) then return end
 	box.applying = true
@@ -8270,16 +8182,18 @@ function HUD.Each(fn)
 end
 
 function HUD.Find(id)
-	local edge = Edge.hosts[id]   -- (the screen's top or bottom, by its id)
+	local edge = Edge.hosts[id]   -- the screen's top or bottom edge as a host
 	if edge then return edge end
 	for _, box in ipairs(boxes) do
 		if box.id == id then return box end
 	end
 end
 
--- Which edge or middle of the screen a piece is nearest, each way, and how far its own edge or middle stands from
--- it: across ("LEFT", "RIGHT", "CENTER") and x, up ("BOTTOM", "TOP", "CENTER") and y, then its face's width and
--- height. Inward from an edge; from the middle, right and up.
+-- Where on the screen a piece is. Returns:
+--   across, x   "LEFT", "RIGHT" or "CENTER", the third of the screen its middle is in, and the distance to that edge
+--   up, y       "BOTTOM", "TOP" or "CENTER", and the distance to that edge
+--   w, h        the size of its face
+-- For "CENTER" the distance is from middle to middle, positive to the right and up. nil if it can't be measured.
 function HUD.Stands(box)
 	local l, b, w, h = Rect(Face(box))
 	if not l then return nil end
@@ -8292,10 +8206,9 @@ function HUD.Stands(box)
 	return across, x, up, y, w, h
 end
 
--- The empty room in the screen's middle: what no piece on screen (windows aside) stands in, a seam clear of
--- them. First the pieces across the middle (the top column, the bars) close it from above and below, then
--- the ones beside that band (the minimap's column, chat's, the meter's) from the sides. Returns its left,
--- bottom, right and top in UIParent units. `except`: a box to leave out (the window to be stood there).
+-- The empty area in the middle of the screen, SEAM away from all visible pieces except windows. Pieces that cross the
+-- vertical middle line limit it from above and below, then the others from the sides. Returns left, bottom, right and
+-- top in UIParent units. `except`: a box to ignore, like the window that is to be placed there.
 function HUD.Room(except)
 	local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
 	local cx, cy = sw / 2, sh / 2
@@ -8320,12 +8233,12 @@ function HUD.Room(except)
 	return left, bottom, right, top
 end
 
--- A window's own spot at the screen's bottom right, on no piece of the screen: CORNER.pad in from the corner, stepped
--- left past what stands down the right edge (the side bars, their racks) and up over what lies along the bottom (the
--- bars, chat, the meter), CORNER.gap clear of each. w, h: its size on the screen (UIParent units). `except`: the window
--- itself. Returns its left, bottom, right and top (UIParent units, whole), or nil with no such spot: the window anchors it
--- by whichever corner it hangs from.
--- (The game's own pieces count too, adopted or not: every action bar, and these.)
+-- Numbers for HUD.Corner:
+--   pad     distance from the corner of the screen
+--   gap     distance from other pieces
+--   tries   how many times it may step past a piece
+--   high    as a part of the screen's height, how far up it may step
+--   game    game frames to avoid, adopted or not. All action bars are avoided too.
 local CORNER = { pad = 12, gap = 8, tries = 12, high = 0.92,
 	game = { "MicroMenuContainer", "BagsBar", "MainStatusTrackingBarContainer",
 		"SecondaryStatusTrackingBarContainer", "ChatFrame1", "DamageMeter", "MinimapCluster", "ObjectiveTrackerFrame" } }
@@ -8363,6 +8276,9 @@ function HUD.Clear(left, bottom, right, top, except)
 	return true
 end
 
+-- Finds a free spot for a window at the bottom right of the screen. It steps up over pieces along the bottom, and left
+-- past pieces that are too high for that, like the side bars. w, h: the window's size in UIParent units. `except`: the
+-- window. Returns left, bottom, right and top as whole UIParent units, or nil if there is no spot.
 function HUD.Corner(except, w, h)
 	local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
 	local rects = CORNER.Rects(except)
@@ -8382,7 +8298,6 @@ function HUD.Corner(except, w, h)
 			right, bottom = math.floor(right + 0.5), math.floor(bottom + 0.5)
 			return right - w, bottom, right, bottom + h
 		end
-		-- (Up over it while there's room above it; a piece too tall for that, the side bars, it steps left of.)
 		if hit[4] + gap + h <= sh * CORNER.high then bottom = hit[4] + gap else right = hit[1] - gap end
 	end
 	return nil
@@ -8394,23 +8309,21 @@ function HUD.IsPlaced(box)
 	return saved ~= nil and saved.x ~= nil
 end
 
--- How far its home stands from where the player put it. What stands by a piece goes by its home, so moving the
--- piece moves only the piece. game: how far the game's own anchors stand from where it is now, whoever seated it
--- (an addon of ours that steps it in measures from there, so it can step back out).
+-- The distance (x, y) from where a piece is now to its home, 0, 0 if the player hasn't moved it. Pieces that are placed
+-- relative to another one's home add this, so they stay when the player moves that one.
+-- `game`: the distance to where the game's anchors put the frame, even if a Shy addon has given it a home. Returns nil
+-- if that can't be worked out, because the frame has several anchors or isn't anchored to UIParent.
 function HUD.HomeShift(box, game)
-	-- (Dragged, it is off its home already, kept or not: what goes by its home stays there all through the drag,
-	-- not only once you let go. Else it follows the drag, then jumps back. Sized at home, it stays at home: Grip.lua.)
+	-- During a drag the piece already counts as moved. Otherwise the others would follow it and jump back on the drop.
 	if not (box and (game or HUD.IsPlaced(box) or dragging == box)) then return 0, 0 end
 	local left, bottom, width, height = Rect(box)
-	-- (Asked for the game's anchors, nil where they can't be told: more than one, or not on the screen itself.)
 	if not left then if game then return nil end return 0, 0 end
 	local hl, hb = HomeAt(box, width, height, game)
 	if not hl then if game then return nil end return 0, 0 end
 	return hl - left, hb - bottom
 end
 
--- Has the player made the box their own: placed it, sized it, scaled it or docked it elsewhere (what Tidy
--- keeps an entry for, but a lock).
+-- Whether the player has moved, sized, scaled, docked or undocked the box.
 function HUD.IsChanged(box)
 	if box.leader then return false end
 	local saved = Saved(box)
@@ -8419,8 +8332,8 @@ function HUD.IsChanged(box)
 	return saved.scale ~= nil and math.abs(saved.scale - (box.foreign and (box.homeScale or 1) or 1)) > 0.001
 end
 
--- Where the player put a box, as a copy to keep somewhere else (nil: they didn't), and given back: for a
--- place that is the player's screen's rather than a profile's (the setup window, opened as profiles change).
+-- A copy of the position the player gave a box, or nil without one. HUD.SetSpot puts it back. For a window that has to
+-- stay in place while the profile changes, like setup.
 function HUD.Spot(box)
 	if box.leader then return nil end
 	local saved = Saved(box)
@@ -8434,13 +8347,13 @@ function HUD.SetSpot(box, spot)
 	local saved = Keep(box)
 	saved.x, saved.y, saved.scale, saved.top, saved.foot = spot.x, spot.y, spot.scale, spot.top, spot.foot
 	saved.ax, saved.ay, saved.dx, saved.dy, saved.over = spot.ax, spot.ay, spot.dx, spot.dy, spot.over
-	-- (A place of its own: one that docks stands free there.)
+	-- Undocks it, or its dock would win over the position.
 	if box.dock then saved.dock, saved.dockTo, saved.along = false, nil, nil elseif saved.dockTo then Loosen(box) end
 	HUD.Apply(box)
 end
 
--- Nothing is kept of where a game frame stands, and it stays where it is: the game's to place again (a whisper's
--- window given to someone else). False while it can't be moved (a fight).
+-- Forgets the saved position and dock of a game frame, but leaves it where it is. The game may place it again, like a
+-- whisper window that is reused for someone else. Returns false if it can't be moved now, in combat.
 function HUD.LetStand(box)
 	if not box.foreign or Busy(box) then return false end
 	local left, bottom = Rect(box)
@@ -8451,16 +8364,16 @@ function HUD.LetStand(box)
 		Edge.Drop(saved)
 	end
 	Tidy(box)
-	-- (Off its host's frame and on the screen by itself, then that is its home.)
+	-- Anchors it to the screen instead of its host. HUD.Settle then reads that as its home.
 	if left then Place(box, left, bottom) end
 	box.dockedOn, box.dockedBy, box.placed = nil, nil, nil
 	HUD.Settle(box)
 	return true
 end
 
--- A game frame stands as another did: its place or its dock, where along the side, off the screen or not. What was
--- docked to the other is docked to it now, and nothing is kept of the other's place (one chat window opened in
--- another's stead: lay it out as big first). False while either can't be moved (a fight).
+-- Gives a game frame the position or dock of another, for a chat window that replaces another one. Pieces docked to
+-- `other` are docked to `box` then, and the position saved for `other` is deleted. Give `box` the same size first.
+-- Returns false if one of them can't be moved now, in combat.
 function HUD.StandAs(box, other)
 	if box == other or not (box.foreign and other.foreign) or Busy(box) or Busy(other) then return false end
 	local left, bottom = Rect(other)
@@ -8475,7 +8388,6 @@ function HUD.StandAs(box, other)
 		saved.along = from.along and { from.along[1], from.along[2] } or nil
 	end
 	Tidy(box)
-	-- (What hung from the other hangs from this one.)
 	local riders
 	for _, each in ipairs(boxes) do
 		local kept = each ~= box and each ~= other and Saved(each)
@@ -8489,7 +8401,7 @@ function HUD.StandAs(box, other)
 	if Saved(box) then
 		HUD.Apply(box)
 	elseif left then
-		-- (The other stood where the game had it: so does this one, nothing kept.)
+		-- Nothing was saved for the other one, so nothing is saved for this one.
 		Place(box, left, bottom)
 		box.dockedOn, box.dockedBy, box.placed = nil, nil, nil
 		HUD.Settle(box)
@@ -8501,10 +8413,11 @@ function HUD.StandAs(box, other)
 	return true
 end
 
--- The home is the box's default position and what reset returns it to; a position the player set
--- wins. point: { boxPoint, screenPoint, x, y }. For an adopted frame, nil returns it to Blizzard's anchors.
--- scale: the size the home comes at (an adopted frame's, on Blizzard's own), until the player sizes it.
--- A box that follows (`follow`) stays where it is given; nil hands it back to its own.
+-- Sets a box's home: its position as long as the player hasn't moved it, and after a reset.
+--   point   { boxPoint, screenPoint, x, y }. nil: an adopted frame goes back to the game's anchors, a box with `follow`
+--           to what that function returns.
+--   scale   the scale at home until the player changes it. For an adopted frame it multiplies the game's scale.
+--   size    { width, height } at home, only for an adopted frame with HUD.Sized
 function HUD.SetHome(box, point, scale, size)
 	box.givenScale, box.goesWith = scale, nil
 	if box.foreign then
@@ -8518,30 +8431,30 @@ function HUD.SetHome(box, point, scale, size)
 		box.defaultPoint = point
 	end
 	HUD.Apply(box)
-	watch.Due(box)   -- (seated by an addon of ours, a game frame has no outline of its own)
+	watch.Due(box)   -- a game frame with a home given by an addon gets no outline
 end
 
--- A game frame an addon of ours seats (SetHome with a point): where it stands is that addon's to say, never the
--- game's layout.
+-- Whether a Shy addon has given a game frame its home, so the game's layout has no say in its position.
 function HUD.Seated(box)
 	return box.foreign ~= nil and box.given ~= nil
 end
 
--- What of a game piece ours decides, so the game's own settings for it change nothing: its place (an addon of ours
--- seats it) and its size (a handle of ours, or its addon, gives it one). Returns place, size.
+-- Whether Shy decides a game frame's position, and whether it decides its size. The game's settings for that have no
+-- effect then. Returns both.
 function HUD.Decides(box)
 	if not box.foreign then return false, false end
 	local how = HUD.SizeHow and HUD.SizeHow(box)
 	return HUD.Seated(box), box.ownSize == true or how == "flow" or how == "shape"
 end
 
--- How often the game has placed an adopted frame: the same before and after, the game left it where it was.
+-- A counter that goes up each time the game places an adopted frame. Compare it before and after a call to see whether
+-- the game moved the frame.
 function HUD.Laid(box)
 	return box.laid or 0
 end
 
--- The game laid its frames out again (a layout read anew): every one of its frames ours places or seats goes back
--- now, in the same frame, and whoever parks one of its own is told (bus "SHY_HUD_RELAID").
+-- Call this after the game has laid out its frames again, like when it loads an Edit Mode layout. Places all adopted
+-- frames again in the same frame, so nothing flickers, and fires "SHY_HUD_RELAID" for addons that place others.
 function HUD.Relaid()
 	for _, box in ipairs(boxes) do
 		if box.foreign and not Busy(box) then HUD.Apply(box) end
@@ -8549,17 +8462,16 @@ function HUD.Relaid()
 	Shy:Fire("SHY_HUD_RELAID")
 end
 
--- The point a piece's place holds it by, where that isn't its home's corner: said by whoever gives it its home (a
--- map stood on the floor is held by its foot, in the floor's middle by its foot's middle). Sized by a handle, it grows
--- away from that point and stays in its place (Grip.lua's HUD.Hold). Let go, its home moves to where it stands
--- (HUD.KeepHeld), so nothing jumps and its giver has nothing to chase. nil takes it back.
+-- Sets the point of a piece that stays in place when it is resized with a handle (HUD.Hold in Grip.lua), if that isn't
+-- the corner its home uses. A minimap at the bottom of the screen uses "BOTTOM", for example. Afterwards its home is
+-- moved to match (HUD.KeepHeld). For the addon that calls HUD.SetHome. nil removes it.
 function HUD.HeldBy(box, point)
 	box.heldBy = point
 end
 
--- A game frame with a home given (HUD.SetHome), held off it by a handle: its home moves by as far as it stands off
--- it, so it stays where it is. The frame's offset from what the eye sees (the map's panel) changes with its size, so
--- the old home would put it somewhere else. The giver reads the new home back from box.given.
+-- Moves the home of a game frame to where the frame is now, after it was resized with a handle. The old home would no
+-- longer fit, because the distance between the frame and its panel changes with the size. The addon that set the home
+-- can read the new one from box.given.
 function HUD.KeepHeld(box)
 	local p = box.foreign and box.given
 	if not p then return end
@@ -8567,29 +8479,30 @@ function HUD.KeepHeld(box)
 	if not left then return end
 	local hl, hb = HomeAt(box, width, height)
 	if not hl then return end
-	-- (Applied, a home is raised by the frame's lift too: ApplyForeign.)
+	-- ApplyForeign adds the lift to a home, so it is part of the difference.
 	hb = hb + Rise(p[1]) * (box.lift or 0) * Scaled(box)
 	local dx, dy = left - hl, bottom - hb
 	if math.abs(dx) < 0.01 and math.abs(dy) < 0.01 then return end
 	box.given = { p[1], p[2], p[3] + dx, p[4] + dy }
 end
 
--- A piece that turns (HUD.Turns) stood over its header by whoever gives it its place, whatever room is under it: a
--- map on the floor, its header the bar at its foot. It hangs under it again only with no room over it. nil or
--- false: by the room under it, as any other.
+-- For a piece with HUD.Turns: opens its body above the header even if there is room below, like a minimap at the bottom
+-- of the screen. It only opens below if there is no room above. false or nil: back to normal.
 function HUD.StandsUp(box, up)
 	up = up and true or nil
 	if box.standsUp == up then return end
 	box.standsUp = up
-	HUD.DragTurn(box)   -- (told on the bus if it turned)
+	HUD.DragTurn(box)
 end
 
--- The width a box's place gives it (a column's). `own`: no place gives it one any longer, and `width` is the
--- one it had before; a box that keeps a width of the player's wears that instead, so it is always told.
+-- Gives a box the width of the column it is in, by calling its `fit` function. `own`: it has left the column, and
+-- `width` is the width from before. The function is always called then, because the box may use a width the player set.
 function HUD.Fit(box, width, own)
 	if box.fitFn and (own or math.abs(box:GetWidth() - width) > 0.5) then box.fitFn(box, width, own) end
 end
 
+-- Marks a box as part of the deck, which places it, and calls its `docked` function. Not the same as HUD.Dock.
+-- `hold`: a function that moves the deck while the box is resized with a handle (Grip.lua).
 function HUD.SetDocked(box, on, hold)
 	on = on and true or false
 	box.dockedHold = on and hold or nil
@@ -8598,8 +8511,8 @@ function HUD.SetDocked(box, on, hold)
 	if box.dockedFn then box.dockedFn(box, on) end
 end
 
--- A `still` box is built into another piece and moves with it: no mover, nothing snaps to it, and
--- its saved position and scale are dropped.
+-- Marks a box that is built into another piece and moves with it. It has no mover, nothing snaps to it, and its saved
+-- position and scale are deleted.
 function HUD.SetStill(box, on)
 	on = on and true or false
 	if on then
@@ -8616,7 +8529,7 @@ function HUD.SetStill(box, on)
 	Shy:Fire("SHY_HUD_STILL", box)
 end
 
--- A box's scale as its owner's setting has it (a window's Scale): kept as its own, and drawn so now.
+-- Sets a box's scale from a setting of its addon, like a window's Scale. Replaces a scale the player gave it here.
 function HUD.SetScale(box, scale)
 	box.givenScale = scale
 	local saved = Saved(box)
@@ -8624,21 +8537,19 @@ function HUD.SetScale(box, scale)
 	HUD.Apply(box)
 end
 
--- Drops the saved position (back to its home); lock is kept, and scale unless `size`.
--- Every piece's saved place and size as they stand, whole, and put back exactly (a layout tried and let go of:
--- ShyDock's preview). HUD.Places() -> a copy; HUD.PutPlaces(copy) puts each piece's entry back and places it again (a window keeps where it stands).
--- (A copy says each place by x, y and top alone: the edge a piece holds is worked out where it is put back.)
+-- Returns a copy of the saved positions and sizes of all pieces, for HUD.PutPlaces. Used to try a layout and go back.
+-- The fields for the edge a piece keeps its distance to are left out, because they are worked out again on return.
 function HUD.Places()
 	local kept = Shy.CopyTable(core.db.hud or {})
 	for _, saved in pairs(kept) do
 		if type(saved) == "table" then
-			local over = saved.over   -- (y is the foot of a column this tall)
+			local over = saved.over   -- y only makes sense together with this height of the column
 			Edge.Drop(saved)
 			saved.over = over
 		end
 	end
-	-- (A stack's order goes with it. Bars docked by code have no order written, only when each was last shown, so
-	-- put back they would stack in the order they happen to show. Each is kept at its place in its stack now.)
+	-- Writes down the order of each stack. Bars docked by code have no saved order, only the time each was last shown, so
+	-- on return they would stack in the order they happen to show.
 	local stacked = {}
 	for _, box in ipairs(boxes) do
 		local side = box.id and seq.First(box) and DockSide(box) and (box.dockedOn or DockSide(box))
@@ -8659,8 +8570,8 @@ function HUD.Places()
 	end
 	return kept
 end
--- (A window stays where it stands now: what is put back is the screen's pieces, never a window you moved since, setup's
--- own among them.)
+-- Puts back what HUD.Places returned, for all pieces but windows. A window like setup may have been moved since and
+-- stays where it is.
 function HUD.PutPlaces(kept)
 	if type(kept) ~= "table" then return end
 	local hud = core.db.hud
@@ -8675,7 +8586,7 @@ function HUD.PutPlaces(kept)
 	for id, saved in pairs(windows) do
 		if saved then hud[id] = saved end
 	end
-	-- (The side a piece stood docked on is read again from its entry put back, never kept from the layout let go of.)
+	-- These describe the dock in the layout that is being left. HUD.Apply sets them again.
 	for _, box in ipairs(boxes) do
 		if not box.window and box.dockedOn then
 			box.dockedOn, box.dockedBy, box.dockedLevel = nil, nil, nil
@@ -8684,13 +8595,12 @@ function HUD.PutPlaces(kept)
 	for _, box in ipairs(boxes) do
 		if not box.window then HUD.Apply(box) end
 	end
-	-- (Another screen altogether: a step from before it would put pieces back into one that is gone.)
+	-- Older undo steps belong to the other layout.
 	if HUD.Undo then HUD.Undo.Restart() end
-	-- (What stands by those pieces looks again.)
 	Shy:Fire("SHY_HUD_PLACES")
 end
 
--- One piece's entry put back as HUD.Places gave it (nil: it had none), and the piece placed again.
+-- The same for one piece. `saved` is its entry from HUD.Places, or nil if it had none.
 function HUD.PutPlace(box, saved)
 	if not (box and box.id) or box.window then return end
 	core.db.hud[box.id] = type(saved) == "table" and Shy.CopyTable(saved) or nil
@@ -8698,19 +8608,21 @@ function HUD.PutPlace(box, saved)
 	HUD.Apply(box)
 end
 
+-- Deletes the saved position and dock, so the box goes back to its home. With `size` also its scale, width and height.
 function HUD.Forget(box, size)
 	local saved = Saved(box)
 	if not saved then return end
 	saved.x, saved.y, saved.top, saved.foot, saved.snug, saved.dock, saved.dockTo, saved.along, saved.order, saved.off =
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
+	saved.kind = nil
 	Edge.Drop(saved)
 	if size then saved.scale, saved.w, saved.h = nil, nil, nil end
 	HUD.Apply(box)
 	if Edge.links and Edge.links.byId[box.id] then Edge.SyncGroup(box) end
 end
 
--- A piece's own entry (ShyCoreDB.hud), made if `make`: one that places itself (`place`) keeps its numbers in it, so
--- they go with every layout, undo and reset as every piece's place does. nil without one.
+-- A piece's entry in ShyCoreDB.hud, or nil. `make` creates it. A piece with a `place` function saves its numbers there,
+-- so layouts, undo and reset include them.
 function HUD.Entry(box, make)
 	if not (box and box.id) then return nil end
 	local hud = core.db.hud
@@ -8719,7 +8631,7 @@ function HUD.Entry(box, make)
 	return type(saved) == "table" and saved or nil
 end
 
--- A width and height you gave a box let go of; its place kept. True when it had one.
+-- Deletes the width and height the player gave a box, but not its position. Returns whether there was one.
 function HUD.ForgetSize(box)
 	local saved = Saved(box)
 	if not (saved and (saved.w or saved.h)) then return false end
@@ -8728,10 +8640,12 @@ function HUD.ForgetSize(box)
 	return true
 end
 
--- Windows that are pages of one conversation share one top-left slot: dropping or resetting any member syncs the rest,
--- and existing saves reconcile once per account (`flag`, via core:Once).
+-- Windows that share one position (HUD.LinkTopLeft), like the windows an NPC can open. Moving or resetting one of them
+-- does the same to the others.
 Edge.links = { groups = {}, byId = {}, busy = false }
 
+-- Writes that position into the entry of window `id` in `hud`, the table of one layout. uiLeft and uiTop are in
+-- UIParent units; without them the position is deleted. defaultH: the window's height if it isn't known yet.
 function Edge.WriteLinked(hud, id, uiLeft, uiTop, defaultH)
 	if uiLeft == nil then
 		local saved = hud[id]
@@ -8758,11 +8672,14 @@ function Edge.WriteLinked(hud, id, uiLeft, uiTop, defaultH)
 	saved.top = uiTop / s2
 	saved.y = saved.top - th
 	saved.foot = nil
-	saved.dock = (not target or target.dock ~= nil) and false or nil
+	-- false means undocked. Without it, a piece that docks by default would dock again.
+	saved.dock = nil
+	if not target or target.dock ~= nil then saved.dock = false end
 	saved.dockTo, saved.along, saved.snug, saved.order, saved.off = nil, nil, nil, nil, nil
 	Edge.Drop(saved)
 end
 
+-- Copies the position of `box` to the other windows of its group, in all layouts.
 function Edge.SyncGroup(box)
 	local links = Edge.links
 	if links.busy or not (box and box.id) then return end
@@ -8813,6 +8730,7 @@ function Edge.SyncGroup(box)
 	links.busy = false
 end
 
+-- Gives all windows of a group the position of the first one that has one, in one layout's table.
 function Edge.MigrateHud(hud, group)
 	if type(hud) ~= "table" then return false end
 	local srcId, src
@@ -8857,6 +8775,10 @@ function Edge.MigrateGroup(group)
 	links.busy = false
 end
 
+-- Links windows so they share one top left corner.
+--   flag      name for core:Once, which lines up positions saved before the link once per account. nil: not done.
+--   ids       box ids. The windows may be made later.
+--   heights   id -> height in the window's units, used until the window exists
 function HUD.LinkTopLeft(flag, ids, heights)
 	if type(ids) ~= "table" or #ids < 2 then return end
 	if flag and core.keep then core.keep[flag] = true end
@@ -8880,8 +8802,8 @@ HUD.LinkTopLeft("npcTopLeftSync",
 	{ "shytalk.window", "shyskin.merchant", "shyskin.trainer", "shyskin.flights" },
 	{ ["shytalk.window"] = 600, ["shyskin.merchant"] = 600, ["shyskin.trainer"] = 560, ["shyskin.flights"] = 560 })
 
--- A `dock` window docked on `side` ("LEFT", "RIGHT"; true: the side it stood on last, else its made one), or
--- free where it stands now (false).
+-- Docks a box made with `dock` to its host. side: "LEFT", "RIGHT", or true for the side it was on last. false undocks it
+-- where it is.
 function HUD.Dock(box, side)
 	if not Host(box) or Busy(box) then return end
 	if side then
@@ -8896,8 +8818,8 @@ function HUD.Dock(box, side)
 	Remember(box)
 end
 
--- Docks a piece to `host` on `side` ("BOTTOM" when not given), as dropping it there does. No host: back to the host
--- and side it was made for. Returns false and the rule's name (HUD.Refused) when the two may not dock.
+-- Docks a piece to `host` on `side` (nil: "BOTTOM"), like dropping it there. No host: the host and side from its `dock`
+-- field. Returns true, or false and the reason, like HUD.Refused.
 function HUD.DockTo(box, host, side)
 	if Busy(box) then return false, "in a fight" end
 	if not host then
@@ -8910,22 +8832,22 @@ function HUD.DockTo(box, host, side)
 	return true
 end
 
--- The piece it is docked to now, nil while it stands free.
+-- The piece it is docked to now, or nil.
 function HUD.HostOf(box)
 	if not DockSide(box) then return nil end
 	return Host(box)
 end
 
--- The piece whose place it stands in while that one is switched off (Vacant), else nil.
+-- The piece whose place it takes while that one is turned off, or nil (Vacant).
 function HUD.Vacated(box) return Vacant(box) end
 
--- Whether a `stack` piece takes its room now: it shows, or only its "when it shows" rule hides it (seq.Stands).
+-- Whether a `stack` piece takes up room in its stack now: it shows, or only its "When it shows" rule hides it.
 function HUD.TakesRoom(box)
 	return seq.Stands(box)
 end
 
--- The saved entry of a piece that no longer exists (`from`, its id) goes to the piece that replaced it (`id`), where
--- that one has none of its own. Returns true when an entry was moved. Call it before the piece is made.
+-- Moves the saved entry of a piece that no longer exists (id `from`) to the piece that replaced it (`id`), unless that
+-- one already has an entry. Returns whether it was moved. Call it before HUD.Create.
 function HUD.Inherit(id, from)
 	local hud = core.db.hud
 	local was = hud[from]
@@ -8936,7 +8858,7 @@ function HUD.Inherit(id, from)
 	return true
 end
 
--- The height the `stack` pieces docked on `side` of `host` take, seams included, in UIParent units. 0: none.
+-- The height of all `stack` pieces docked on `side` of `host` with their gaps, in UIParent units. 0 if there are none.
 function HUD.Stacked(host, side)
 	local tall = 0
 	if not host then return tall end
@@ -8949,29 +8871,27 @@ function HUD.Stacked(host, side)
 	return tall
 end
 
--- The side a `dock` window stands on beside its host now (it takes the other where its own has no room),
--- nil while it stands free.
+-- The side of its host a docked box is on now, or nil. It can differ from the saved side if there was no room there.
 function HUD.Docked(box)
 	if not DockSide(box) then return nil end
 	return box.dockedOn
 end
 
--- The piece you docked `box` to by hand (another than the one it was made for), nil otherwise. Whoever arranges the
--- screen leaves such a piece where it hangs, as it does a piece you placed (HUD.IsPlaced).
+-- The host the player docked a box to, if it isn't the one from its `dock` field, else nil. Code that arranges the
+-- screen has to leave such a box alone, like one with HUD.IsPlaced.
 function HUD.DockedByHand(box)
 	local saved = Saved(box)
 	if not (saved and saved.dockTo and DockSide(box)) then return nil end
 	return Host(box)
 end
 
--- What a piece stands against, where it stands or, in your hand, where it would land: the side of it facing its host
--- (docked, or about to dock) and, over or under the host, the edge it lines up with ("LEFT" or "RIGHT"). Free, the
--- side of it touching another piece's edge or the screen's, a seam off at most and level with it somewhere along
--- ("LEFT" or "RIGHT", the nearer). nil where nothing is.
+-- Returns which side of a piece touches something. During a drag it answers for the spot where the piece would land.
+-- Docked: the side facing the host, and above or below a host also the edge both line up with ("LEFT" or "RIGHT").
+-- Undocked: "LEFT" or "RIGHT", if another piece or the edge of the screen is at most about SEAM away there. nil for
+-- nothing, and for a piece at its home.
 function HUD.Against(box)
 	if dragging == box and box.docking then return OTHER_SIDE[box.docking[1]], box.docking[3] end
 	if dragging ~= box and DockSide(box) and box.dockedOn then return OTHER_SIDE[box.dockedOn], box.dockedLevel end
-	-- (At its own home it rests against nothing it was put by.)
 	if dragging ~= box and not HUD.IsPlaced(box) then return nil end
 	local l, b, w, h = Rect(Face(box))
 	if not l then return nil end
@@ -8981,7 +8901,7 @@ function HUD.Against(box)
 	end
 	local Try = Hand.Nearer
 	local side, near = Try(nil, nil, "LEFT", math.abs(l))
-	-- (In hand, the others as they were taken: nothing else moves meanwhile.)
+	-- During a drag the other pieces were measured once, at its start.
 	if Hand.box == box and Hand.held then
 		side, near = Try(side, near, "RIGHT", math.abs(Hand.sw - (l + w)))
 		for i = 1, Hand.n do
@@ -9009,7 +8929,7 @@ function HUD.Against(box)
 	return side
 end
 
--- Of the side found so far and one more `d` away: the nearer, within a seam and a unit (HUD.Against).
+-- For HUD.Against: returns side `s` at distance `d` if it is nearer than the best one so far and within SEAM + 1.
 function Hand.Nearer(side, near, s, d)
 	if d <= SEAM + 1 and (not near or d < near) then return s, d end
 	return side, near
@@ -9017,13 +8937,12 @@ end
 
 function HUD.IsUnlocked() return unlocked end
 
--- The screen's lock, saved: on, nothing is dragged or sized out of layout mode (Held). Says so on the bus
--- ("SHY_HUD_LOCK", on).
+-- The lock for the whole screen. While it is on, pieces can only be moved and resized in Edit Mode (Held).
+-- HUD.SetLocked fires "SHY_HUD_LOCK" (on).
 function HUD.Locked() return core.db.locked == true end
 HUD.Holding = Holding
 
--- A lock a piece once kept of its own is let go as the saves load, in every layout and profile: the screen's is
--- the one lock now. An entry it leaves empty goes.
+-- Pieces used to have a lock each. This deletes those from the saved variables of all layouts and profiles.
 local function Unpin(set)
 	if type(set) ~= "table" then return end
 	for id, saved in pairs(set) do
@@ -9057,8 +8976,7 @@ function HUD.SetLocked(on)
 	Shy:Fire("SHY_HUD_LOCK", on)
 end
 
--- Whether locked pieces show padlock badges and corner lock handles out of Edit Mode (off by default so locked
--- pieces never intercept clicks). Opt-in via the minimap lock menu.
+-- Whether locked pieces show a padlock outside Edit Mode (Grip.lua). Off by default, because the padlocks take clicks.
 function HUD.LockHints() return core.db.lockHints == true end
 function HUD.SetLockHints(on)
 	on = on and true or false
@@ -9067,8 +8985,8 @@ function HUD.SetLockHints(on)
 	Shy:Fire("SHY_HUD_LOCK", HUD.Locked())
 end
 
--- A piece that stands over the game's windows (dialog strata and up) steps down to the movers' while
--- the screen is being arranged: Edit Mode's panel and the piece editor are dialogs and stay on top.
+-- Lowers a piece above strata HIGH to HIGH in Edit Mode, so that the Edit Mode panel and the piece's panel, which are
+-- dialogs, stay on top of it.
 local function StepDown(box, on)
 	if box.foreign or box.secure then return end
 	if on then
@@ -9083,26 +9001,24 @@ local function StepDown(box, on)
 	end
 end
 
--- Samples: while you arrange, a piece of ours with nothing to draw shows its example: itself as it really looks, in
--- its own place at its own size, with made-up content, under the same fade and name as every piece. One way for
--- every piece: `sample = function(on, box) end` on its def (Create, Adopt); HUD.Sample(box, fn) for a piece made
--- before its sample is known. A sample follows the piece being asked for (Show.Asked: its group is on, it was
--- found, it is picked): fn(true) as it is, fn(false) as it no longer is, as Edit Mode closes, as a fight starts
--- and while the screen is shown bare (HUD.Bare). A sample is never saved: fn writes no setting. A piece asks
--- HUD.Sampling(box) for whether to show made-up content, in its `shown` too: that is asked again after each fn.
--- (Asked with no box, the answer is for the piece being told or asked just then.) A piece with no sample asks the
--- same and stands as it does in a fight (a row held open, a strip of real buttons). HUD.Asked(box): whether a piece
--- is asked for at all.
--- HUD.Samples(): the ids of the pieces that have one, in the order told.
--- The rule: one piece, one sample, where it shows in play. Never a set of examples, never anything that stands
--- where no piece stands, never over another piece's sample. What has no place on the screen has no sample. A
--- sample busier than play is too much: the outline does.
+-- Examples ("samples" in code). A piece that has nothing to show in Edit Mode shows made-up content instead, in its real
+-- place and size. An addon provides it with `sample = function(on, box)` in the def for Create or Adopt, or later with
+-- HUD.Sample(box, fn).
+--   fn(true)    when the piece's group is shown, the piece was found by name or it is picked (Show.Asked)
+--   fn(false)   when that ends, when Edit Mode closes, combat starts or the screen is shown bare (HUD.Bare)
+-- fn must not save anything. The piece checks HUD.Sampling(box) to decide between real and made-up content. Its `shown`
+-- function can check it too, since it runs again after each fn. Without a box, HUD.Sampling answers for the piece whose
+-- function is running. A piece without `sample` can use HUD.Sampling as well, like a row that stays open in Edit Mode.
+-- Rules for examples: one for each piece, only where the piece is in play, never over another one, and not busier than
+-- the real thing. A piece that has no place on the screen gets none, the outline is enough.
+
+-- Whether a piece's example is showing now.
 function Samples.Sampled(box)
 	local entry = box.id and Samples.by[box.id]
 	return entry ~= nil and entry.on == true
 end
 
--- Whether a piece's sample is to stand now.
+-- Whether a piece's example should be showing now.
 function Samples.Wants(entry)
 	local box = entry.box
 	if not box or box.retired then return false end
@@ -9118,11 +9034,10 @@ function Samples.Tell(entry, on)
 	Samples.asking = was
 	if not ok then geterrorhandler()(err) end
 	if entry.box and entry.box.shownFn then HUD.Update(entry.box) end
-	-- (What it draws came or went: its piece is due, every piece where the sample is no one piece's.)
 	watch.Due(entry.box)
 end
 
--- One piece's sample, as the piece is asked for or let go.
+-- Turns one piece's example on or off when needed.
 function Samples.Follow(box)
 	local entry = box.id and Samples.by[box.id]
 	if not entry or box.retired then return end
@@ -9133,8 +9048,8 @@ function Samples.Follow(box)
 	end
 end
 
--- Whether pieces show made-up content at all just now. Settled before the pieces are asked whether they show: one
--- kept for a fight answers by it (HUD.Sampling in its `shown`).
+-- Updates and returns whether examples may show at all now. Has to run before the pieces' `shown` functions, because
+-- those can call HUD.Sampling.
 function Samples.Mode()
 	local mode = unlocked and not HUD.bare and not InCombatLockdown()
 	if Samples.on ~= mode then
@@ -9161,7 +9076,7 @@ function Samples.Look()
 	if changed then Shy:Fire("SHY_HUD_SAMPLES", mode) end
 end
 
--- (`later`: said as the piece is being made, so it stands a frame on, once its maker has the piece.)
+-- `later`: calls fn on the next frame. HUD.Create needs that, because its caller doesn't have the box yet.
 function HUD.Sample(box, fn, later)
 	local key = type(box) == "table" and box.id
 	if type(key) ~= "string" or type(fn) ~= "function" then return end
@@ -9179,8 +9094,8 @@ function HUD.Sample(box, fn, later)
 	end)
 end
 
--- Whether a piece shows made-up content now. No box: the piece being told or asked just then; out of any such
--- moment, whether any sample is up.
+-- Whether a piece should show made-up content now. No box: the piece whose `sample` or `shown` function is running, or
+-- outside of those, whether any example is showing.
 function HUD.Sampling(box)
 	box = box or Samples.asking
 	if not box then return Samples.on and Samples.up > 0 end
@@ -9191,8 +9106,8 @@ function HUD.Asked(box)
 	return Show.Asked(box)
 end
 
--- Whether a piece is part of the layout, visible right now or not. Placement code asks this, not IsVisible.
--- comes: also count a hidden game frame (one the game shows by itself, like the pet bar).
+-- Whether a piece is part of the layout, even if it is hidden right now. Code that places pieces uses this instead of
+-- IsVisible. `comes`: also true for a hidden game frame, for ones the game shows when needed, like the pet bar.
 function HUD.InLayout(box, comes)
 	if not box or box.window or box.retired or not Active(box) then return false end
 	if box.switch ~= nil and box.switch.get() ~= true then return false end
@@ -9213,18 +9128,17 @@ function HUD.Samples()
 end
 
 ---------------------------------------------------------------------------
--- Show: what comes up that play isn't drawing
+-- Show: which pieces Edit Mode shows
 ---------------------------------------------------------------------------
--- Edit Mode traces the screen as you play it. Every piece names its group in its def (`group`); a game frame's comes
--- from its Edit Mode system (Frames.lua). A piece of the screen ("screen": one you see as you play) is always up
--- there, as in a fight. One that waits for an occasion (a target, a party, loot, an alert) comes up only when asked
--- for: its group is switched on (the rail's Show), it was looked for by name, or it is the one picked. The switches
--- start with Target and focus, Cast bars, Party and Raid on, for everyone. They are ours, kept with the profile.
--- A piece switched off in its own settings (its `switch`) is no piece of the screen: not up, and not counted in
--- its group. Found by name or picked it is up all the same, grey, so it can be switched on.
---   HUD.Groups() -> { { id, label, count, on }, ... }   the groups in the rail's order, then Everything
---   HUD.SetGroup(id, on)
---   Bus "SHY_HUD_GROUPS" when a group changes.
+-- Each piece has a group, from `group` in its def or, for a game frame, from its Edit Mode system (Frames.lua).
+-- Pieces of the group "screen" are visible in normal play and always show in Edit Mode. The others only show in play
+-- at times, like the target, party or loot. In Edit Mode they show if their group is turned on under Show, if the player
+-- found them by name, or if they are picked. Show.START has the groups that are on at first. The player's choice is
+-- saved in core.db.hudUp, so it belongs to the profile.
+-- A piece that is turned off (its `switch`) doesn't show and isn't counted in its group. When found by name or picked it
+-- shows in grey, so the player can turn it on.
+--   HUD.Groups()           returns { { id, label, count, on }, ... } in the order of the panel, "everything" last
+--   HUD.SetGroup(id, on)   fires "SHY_HUD_GROUPS"
 Show.ORDER = { "target", "cast", "buffs", "party", "raid", "pet", "boss", "special", "alerts", "loot", "trackers" }
 Show.LABEL = { target = "Target and focus", cast = "Cast bars", buffs = "Buffs and debuffs", party = "Party", raid = "Raid",
 	pet = "Pet", boss = "Boss and arena", special = "Special bars", alerts = "Alerts and warnings", loot = "Loot",
@@ -9236,25 +9150,26 @@ function Show.Kept()
 	return core.db.hudUp or Show.START
 end
 
--- A piece of the screen: always up in Edit Mode. One that names no group is taken for one, so it can be reached.
+-- Whether a piece always shows in Edit Mode. One without a group does too, or the player couldn't reach it.
 function Show.Screen(box)
 	return box.group == nil or box.group == Show.ALWAYS
 end
 
 function Show.On(group)
-	-- (Opened for one piece: the groups wait until a switch is touched.)
+	-- Edit Mode was opened for one piece (HUD.Only).
 	if Show.only then return false end
 	local kept = Show.Kept()
 	return kept.everything == true or (group ~= nil and kept[group] == true)
 end
 
--- Switched off in its own settings, and neither picked nor found.
+-- Whether a piece is hidden because it is turned off. False while it is picked, dragged or found by name.
 function Show.Off(box)
 	local switch = box.switch
 	if not switch or switch.get() then return false end
 	return not (box == selected or box == dragging or box.found)
 end
 
+-- Whether Edit Mode should show a piece, even if normal play wouldn't now.
 function Show.Asked(box)
 	if not unlocked or HUD.bare then return false end
 	if box == selected or box == dragging or box.found then return true end
@@ -9262,8 +9177,8 @@ function Show.Asked(box)
 	return Show.Screen(box) or Show.On(box.group)
 end
 
--- A piece of ours whose own header is up names itself: it counts as drawn, whatever is in it. (Asked as the piece
--- is about to show: its header's own switch is read, and its housing's when that is another frame.)
+-- Whether a Shy box has a visible header. It counts as drawn then, even with nothing in it. This runs before the box
+-- shows, so the header's IsShown is checked and not IsVisible.
 function Show.Headed(box)
 	if box.foreign then return false end
 	local g = HUD.Grip and HUD.Grip(box)
@@ -9272,7 +9187,7 @@ function Show.Headed(box)
 	return strip ~= nil and not on.shyHeadless and strip:IsShown() and (on == box or on:IsShown())
 end
 
--- A piece asked for, or no longer: it and its sample follow.
+-- Shows or hides a piece and its example after Show.Asked may have changed for it.
 function Show.Follow(box)
 	if not unlocked then return end
 	Samples.Follow(box)
@@ -9283,7 +9198,8 @@ function Show.Follow(box)
 	end
 end
 
--- Whether a piece can come up at all: it has an outline of its own, and a game frame that is away has a place to show.
+-- Whether Edit Mode could show a piece at all, for the counts in HUD.Groups. A hidden game frame only counts if it has a
+-- place to show (`ghost`).
 function Show.Could(box)
 	if not box.mover or box.retired or box.still or box.carried or box.leader or box.ownDrag or not Active(box) then return false end
 	local switch = box.switch
@@ -9319,7 +9235,7 @@ function HUD.Groups()
 	return list
 end
 
--- How many groups are switched on, and whether Everything is: read with nothing made.
+-- Returns how many groups are turned on, and whether Everything is. Creates no tables, unlike HUD.Groups.
 function HUD.GroupsOn()
 	local kept, n = Show.Kept(), 0
 	for _, id in ipairs(Show.ORDER) do
@@ -9344,21 +9260,22 @@ function HUD.SetGroup(id, on)
 	Show.Changed()
 end
 
--- Whether Edit Mode was opened for one piece (HUD.OpenAt): the groups that are switched on wait, so that piece
--- comes up and nothing else, until a switch is touched or the mode is closed.
+-- Whether Edit Mode was opened for one piece (HUD.OpenAt). The groups stay hidden then, until the player changes one of
+-- them or closes Edit Mode.
 function HUD.Only()
 	return Show.only == true
 end
 
 ---------------------------------------------------------------------------
--- The names, laid together
+-- Plate: the names of the pieces in Edit Mode
 ---------------------------------------------------------------------------
--- Every piece that is up carries its name in its middle, centred both ways, on its fade or its card. Above it
--- (below, at the top of the screen) only when the piece is narrower or shorter than its name, on a dark chip. No
--- name is cut and none touches another: where two would, the smaller piece's goes above. One with no room at all
--- waits for the mouse, on the chip. The picked piece has no name: its panel names it. One in hand has the chip
--- above it, with where it stands or its size.
--- A name's place one way, on the screen: its left and bottom. Nil where that way has no room.
+-- The name is in the middle of its piece. If the piece is smaller than its name, the name goes above it on a dark
+-- plate, or below it at the top of the screen. Names are never cut and never touch. Where two would, the one of the
+-- smaller piece goes above. A name without any room only shows while the mouse is over the piece, on the chip. The
+-- picked piece has no name, because its panel has it. A dragged piece has the chip above it, with its position or size.
+
+-- The left and bottom of a name (wide x tall) for one way: "CENTER", "ABOVE" or "BELOW". nil if there is no room.
+-- sw, sh: the size of the screen. All in UIParent units.
 function Plate.At(o, way, wide, tall, sw, sh)
 	local x = math.max(0, math.min(o.l + o.w / 2 - wide / 2, sw - wide))
 	local off = Plate.GAP + (o.out or 0) + LINE.WIDE + LINE.EDGE
@@ -9376,7 +9293,7 @@ function Plate.At(o, way, wide, tall, sw, sh)
 	return math.floor(x + 0.5), math.floor(y + 0.5)
 end
 
--- Whether a name there would touch one laid so far (a gap apart counts as touching).
+-- Whether a name there would be closer than Plate.GAP to one of the first `n` names in Plate.at.
 function Plate.Touches(x, y, wide, tall, n)
 	local at, gap = Plate.at, Plate.GAP
 	for i = 1, n do
@@ -9389,7 +9306,7 @@ function Plate.Touches(x, y, wide, tall, n)
 	return false
 end
 
--- (It hangs from its piece, so it keeps its place while the piece is moved or sized.)
+-- Places a name or the chip (`p`). It is anchored to its piece, so it moves with it.
 function Plate.Put(p, o, way, x, y, wide, tall, level)
 	local to = o.over or o.frame
 	local strata = o.frame:GetFrameStrata()
@@ -9420,13 +9337,13 @@ function Plate.Put(p, o, way, x, y, wide, tall, level)
 	end
 end
 
--- The level a name stands at: over its piece's outline.
+-- The frame level of a name, above its piece's outline.
 function Plate.Level(o)
 	return math.max(Plate.LEVEL, (o.frame.baseLevel or 0) + RAISE + 1)
 end
 
--- A piece's outline was stood anew over what it draws: its name keeps its place and stands over it again. Nobody
--- else's name is laid.
+-- Raises a piece's name above its outline again after the outline got another strata or level. Other names aren't
+-- touched.
 function Plate.Restand(box)
 	local o = box.mover and box.mover.overlay
 	if not (o and o.plate and o.way) then return end
@@ -9434,23 +9351,22 @@ function Plate.Restand(box)
 	Plate.Put(p, o, o.way, p.x, p.y, p.wide, p.tall, Plate.Level(o))
 end
 
--- The biggest first: where two names would touch, the smaller piece's is the one that moves.
+-- Sorts the biggest pieces first, so that the name of the smaller one has to make room.
 function Plate.Before(a, b)
 	local aa, ba = a.w * a.h, b.w * b.h
 	if aa ~= ba then return aa > ba end
 	return Plate.order[a] < Plate.order[b]
 end
 
--- The chip: the name of the piece in hand with where it stands, and of the one under the mouse whose name had no
--- room. One chip, in the look, over every name.
--- The chip the piece in hand says its name on, made once, hidden until it is wanted.
+-- The chip is a small panel above all names. It shows the name and position of the dragged piece, or the name of the
+-- piece under the mouse if that had no room. There is only one.
 function Plate.MakeChip()
 	local chip = Plate.chip
 	if chip then return chip end
 	chip = CreateFrame("Frame", nil, Plate.layer)
 	Plate.chip = chip
 	chip:Hide()
-	-- (What it is told as it comes up stands from the start: Plate.Chip and Plate.Put.)
+	-- The values Plate.Chip and Plate.Put compare with. Created here, so the table doesn't grow during a drag.
 	chip.up, chip.fits, chip.words, chip.said, chip.px, chip.py = false, false, false, false, false, false
 	chip.strata, chip.level, chip.wide, chip.tall, chip.way, chip.to, chip.dx, chip.dy = false, false, false, false, false, false, false, false
 	UI.Panel(chip, { looks = true, brackets = false, line = false })
@@ -9463,6 +9379,7 @@ function Plate.MakeChip()
 	return chip
 end
 
+-- Shows the chip for overlay `o`, or hides it without one. more: a second line, or nil. above: never in the middle.
 function Plate.Chip(o, words, more, above)
 	local chip = Plate.chip
 	if not o then
@@ -9508,11 +9425,11 @@ function Plate.Chip(o, words, more, above)
 		chip:Show()
 	end
 end
--- (level: over the picked piece and its handles.)
+-- one, two: its height with one or two lines. level: above the picked piece and its handles.
 Plate.CHIP = { pad = 10, top = 5, one = 24, two = 40, level = 9600,
 	soon = 0.1 }   -- seconds after Edit Mode first opens that it is made
 
--- Where a piece stands, in plain words.
+-- A piece's position as text for the player. The last one is kept, because this runs on every step of a drag.
 function Plate.Where(box)
 	if box == dragging and box.docking and box.docking.words then return box.docking.words end
 	if box == dragging and Hand.why then return Hand.why end
@@ -9533,8 +9450,14 @@ function Plate.Where(box)
 end
 Plate.FREE = "Free, "
 
+-- Numbers for pieces that are docked together:
+--   tag       font size of a tag, the short name of a docked piece
+--   longest   a title of one word up to this length is used as the tag
+--   reach     pieces up to this far apart share one outline
+--   seam, inset, rest   width of the line between two of them, its distance from their corners, and its alpha
 Plate.GROUP = { tag = math.floor(Plate.SIZE * 0.75 + 0.5), longest = 8, reach = 32, seam = 2, inset = 8, rest = 0.55 }
 
+-- The tag of a piece: `tag` from its def, the number of an action bar, or a short title. "" if it has none.
 function Plate.Tag(box)
 	if box.tag ~= nil then return box.tag or "" end
 	local title = box.title or ""
@@ -9547,7 +9470,8 @@ function Plate.Tag(box)
 	return tag
 end
 
--- The piece a docked piece's group hangs from: up its docks, never past the piece in hand (taken out of its group).
+-- Follows the hosts of a docked piece up to the last one, the root of its group. Stops at a dragged piece, because that
+-- has left its group.
 function Plate.Root(box)
 	local root = box
 	for _ = 1, DEPTH do
@@ -9559,8 +9483,7 @@ function Plate.Root(box)
 	return root
 end
 
--- A piece's name in Edit Mode. A docked piece at rest wears its tag (o.tagged), "" where it has none; under the mouse
--- or picked, its whole name. Its host keeps its own.
+-- The name to show for a piece. A docked piece only shows its tag (o.tagged) until the mouse is over it or it is picked.
 function Plate.Named(o)
 	local box = o.box
 	o.tagged = nil
@@ -9570,7 +9493,7 @@ function Plate.Named(o)
 	return Plate.Tag(box)
 end
 
--- The textures a piece adds to its group's line: one strip a visible run of an edge, each with its dark edge.
+-- Strip number `i` of a piece's part of the group outline, created when needed: a line and its dark border.
 function Plate.Strip(o, i)
 	local segs = o.segs
 	if not segs then
@@ -9586,7 +9509,9 @@ function Plate.Strip(o, i)
 	return s
 end
 
--- The runs of [a, b] that no other piece of the group covers, across a line at `at` (`flat`: a line along x).
+-- Finds the parts of one edge that other pieces of the group cover, so the outline can leave them out. The edge goes
+-- from a to b at position `at`; `flat` means it is horizontal. Fills Plate.cut with pairs of start and end, sorted by
+-- start, and returns how many there are.
 Plate.cut = { n = 0 }
 function Plate.Runs(a, b, at, flat, own, group)
 	local n = 0
@@ -9601,7 +9526,7 @@ function Plate.Runs(a, b, at, flat, own, group)
 			end
 		end
 	end
-	-- (Sorted by start: a handful at most.)
+	-- Insertion sort, there are only a few.
 	for i = 2, n do
 		local s, e, j = spans[2 * i - 1], spans[2 * i], i - 1
 		while j >= 1 and spans[2 * j - 1] > s do
@@ -9614,8 +9539,8 @@ function Plate.Runs(a, b, at, flat, own, group)
 	return n
 end
 
--- One run of the group's line (x1, y1 to x2, y2 in UIParent units), in the piece's own units off its corner; its
--- dark edge a pixel wider all round.
+-- Places strip `i` of a piece's outline from x1, y1 to x2, y2 (UIParent units), with its dark border around it. It is
+-- anchored to `to`, whose scale relative to UIParent is `s`.
 function Plate.Run(o, i, x1, y1, x2, y2, s, to)
 	local seg = Plate.Strip(o, i)
 	local ox, oy, w, h = (x1 - o.l) / s, (y1 - o.b) / s, (x2 - x1) / s, (y2 - y1) / s
@@ -9630,9 +9555,9 @@ function Plate.Run(o, i, x1, y1, x2, y2, s, to)
 	seg.dark:SetSize((x2 - x1 + 2 * E) / s, (y2 - y1 + 2 * E) / s)
 end
 
--- Each group's one line, its tags' room and its seams, laid as Edit Mode opens and whenever a dock or a piece
--- changes: never in a step of a drag (the pieces of a group move as one).
-Plate.groups = { byRoot = {}, roots = {}, pool = {} }   -- (pool: the lists, kept from lay to lay)
+-- Draws one outline around each group of docked pieces, and the lines between them. Runs when Edit Mode opens and when a
+-- piece or a dock changes, but not on the steps of a drag, since a group moves as one.
+Plate.groups = { byRoot = {}, roots = {}, pool = {} }   -- pool: the lists, reused each time
 function Plate.Groups()
 	local byRoot, roots, pool, cut = Plate.groups.byRoot, Plate.groups.roots, Plate.groups.pool, Plate.cut
 	for i = #roots, 1, -1 do
@@ -9661,7 +9586,8 @@ function Plate.Groups()
 	for _, root in ipairs(roots) do
 		local list = byRoot[root]
 		local grouped = #list > 1
-		-- (Two pieces of a group further apart than a lone line's margin share one line half way between them.)
+		-- e: how far the outline is from the pieces. At least half the widest gap between two of them, so their parts of the
+		-- outline meet.
 		local e = LINE.OFF
 		if grouped then
 			for _, o in ipairs(list) do
@@ -9678,7 +9604,6 @@ function Plate.Groups()
 				end
 			end
 		end
-		-- (The group's bounds: a lone piece has none.)
 		local E = e + W
 		for _, o in ipairs(list) do
 			o.group = grouped and list or nil
@@ -9690,7 +9615,7 @@ function Plate.Groups()
 				local to = o.over or o.frame
 				local s = o.frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
 				if issecretvalue(s) or not s or s <= 0 then s = 1 end
-				-- Top and bottom along x, left and right along y: each less what another piece of the group covers.
+				-- Sides: 1 top, 2 bottom, 3 left, 4 right.
 				for side = 1, 4 do
 					local flat = side <= 2
 					local at = side == 1 and o.gt or side == 2 and o.gb or side == 3 and o.gl or o.gr
@@ -9717,14 +9642,14 @@ function Plate.Groups()
 			else
 				o.seamOn = nil
 			end
-			-- (A lone piece that was lone already keeps its paint. A lone piece keeps no runs: nil is none.)
+			-- A piece that was in no group before either doesn't need Paint.
 			local same = not grouped and not o.grouped
 			o.runs = runs > 0 and runs or nil
 			o.grouped = grouped or nil
 			if not same then Plate.Paint(o) end
 		end
 	end
-	-- Pieces in no group now: their own line again.
+	-- Pieces that have left their group get their normal outline back.
 	for _, o in ipairs(Plate.all) do
 		if not o.group and o.grouped then
 			o.grouped, o.runs, o.seamOn = nil, nil, nil
@@ -9733,7 +9658,7 @@ function Plate.Groups()
 	end
 end
 
--- The seam between a docked piece and its host: along what the two share, a little in from each end, in the gap.
+-- Places the line in the gap between a docked piece and its host. o.seamOn says whether there is one.
 function Plate.Seam(o, root, s, to)
 	local box = o.box
 	local host = box ~= root and Host(box)
@@ -9764,8 +9689,8 @@ function Plate.Seam(o, root, s, to)
 	o.seamOn = true
 end
 
--- Whether a name or a tab at x, y, w, h (UIParent units) lies clear of Edit Mode's rail and of every piece's outline
--- but `own`'s. Read from where the names were last laid.
+-- Whether a rect (UIParent units) overlaps neither the Edit Mode panel nor the outline of a piece other than `own`. Uses
+-- the positions from the last Plate.Lay.
 function Plate.Free(x, y, w, h, own)
 	local reach = LINE.OFF + LINE.WIDE + LINE.EDGE
 	if toolbar:IsShown() then
@@ -9783,7 +9708,8 @@ function Plate.Free(x, y, w, h, own)
 	return true
 end
 
--- A piece's line as its group has it: its own ring alone, or the group's runs (and its own ring under the mouse).
+-- Shows the right outline for a piece: a full one, or in a group its strips of the group outline. With the mouse over
+-- it, a piece in a group shows both.
 function Plate.Paint(o)
 	local on = not o.hidden and not o.aside and not o.bare
 	local grouped = o.grouped
@@ -9825,8 +9751,8 @@ function Plate.Paint(o)
 	end
 end
 
--- The piece in hand moved, or took a step of a handle's drag: its tab says where it stands or how big it is now
--- beside its name, its frame is on whole pixels again, and it is measured again. Nobody else's name is laid.
+-- Runs on each step of a drag or resize. Updates the position or size shown for that piece, on its tab if it is picked,
+-- else on the chip, and the distances around it. The other names stay as they are.
 function Plate.Hand(box)
 	box = box or dragging
 	local o = box and box.mover and box.mover.overlay
@@ -9852,7 +9778,7 @@ function Plate.Hand(box)
 	Measure.Lay()
 end
 
--- The names the picked piece's frame lies over are hidden for the pick, and back as it is let go.
+-- Hides the names that the frame of the picked piece covers, and shows the others again.
 function Plate.Under()
 	local at = Plate.at
 	for i = 1, #at do
@@ -9865,25 +9791,25 @@ function Plate.Under()
 	end
 end
 
--- A piece sized by one of its handles says its size on the chip over it, in plain words (Grip.lua); nil as it is
--- let go. False where the piece has no outline up: its size is said some other way.
+-- Shows a piece's size as `words` while it is resized with a handle (Grip.lua). nil ends it. Returns false if the piece
+-- has no visible outline, so the caller has to show the size itself.
 function HUD.SaySize(box, words)
 	local m = box and box.mover
 	if words and not (unlocked and m and m:IsShown() and m.overlay) then return false end
 	local was = Plate.sizing
 	Plate.sizing, Plate.sized = words and box or nil, words
-	-- (Its sample is up while it is sized.)
+	-- Its example may have to show or hide.
 	if was ~= Plate.sizing then
 		if was then Show.Follow(was) end
 		if Plate.sizing then Show.Follow(Plate.sizing) end
 		Plate.Dirty()
 	elseif Plate.sizing then
-		Plate.Hand(box)   -- (the same piece, a step on: its chip alone)
+		Plate.Hand(box)
 	end
 	return true
 end
 
--- Every name up, each in its piece's middle and clear of the others.
+-- Places all names.
 function Plate.Lay()
 	Plate.dirty = false
 	local items, n = Plate.items, 0
@@ -9899,12 +9825,10 @@ function Plate.Lay()
 		end
 		o.laid = up
 		local named = up and Plate.Named(o)
-		-- (A docked piece with no short name has none at rest: it is named under the mouse, and its name is made
-		-- only then.)
+		-- "" is a docked piece without a tag. Its label is only created once the mouse is over it.
 		if up and named ~= "" then
 			o:Named()
-			-- Compact dimmed badge style only for abbreviated tags (e.g. "2" for "Bar 2"); peer pieces showing
-			-- their full name (e.g. "Debuffs", "Notifications") match the standard label typography.
+			-- Small and dim only for a shortened name, like "2" for "Bar 2".
 			local compact = (o.tagged and named ~= o.said) and true or false
 			if o.tagFont ~= compact then
 				o.tagFont = compact
@@ -9920,7 +9844,6 @@ function Plate.Lay()
 			local wide = o.label:GetStringWidth()
 			if not wide or issecretvalue(wide) then wide = 40 end
 			wide = math.ceil(wide)
-			-- (In its piece: the words and a little room. Off it: the chip they stand on.)
 			o.fits = wide + 2 * Plate.FIT
 		else
 			o.way = nil
@@ -9929,8 +9852,7 @@ function Plate.Lay()
 	end
 	for i = #items, n + 1, -1 do items[i] = nil end
 	Plate.Groups()
-	-- The piece in hand says where it stands or its size beside its name, on its tab (one that is not the picked
-	-- piece: on the chip above it).
+	-- The position or size of the dragged piece goes on its tab if it is picked, else on the chip.
 	local tabbed = hand ~= nil and hand.box == Focus.box and Focus.frame ~= nil
 	if hand and not tabbed then
 		Plate.Chip(hand, hand.said, hand.box == Plate.sizing and Plate.sized or Plate.Where(hand.box), true)
@@ -9942,7 +9864,7 @@ function Plate.Lay()
 		Focus.Say(picked.overlay.said, tabbed and (hand.box == Plate.sizing and Plate.sized or Plate.Where(hand.box)) or nil)
 		Focus.Lay()
 	end
-	-- (While it is in hand nobody else's name is touched: they are laid once it is let go.)
+	-- The other names are placed after the drop.
 	if tabbed then
 		Measure.Lay()
 		return
@@ -9952,20 +9874,20 @@ function Plate.Lay()
 	local chip = Plate.chipOn and Plate.chip
 	for i = 1, n do
 		local o = items[i]
-		-- In its middle, unless the piece is narrower or shorter than its name.
+		-- Plate.WAYS[1] is "CENTER". Skipped if the piece is smaller than its name.
 		local first = (o.fits <= o.w and Plate.SIZE <= o.h) and 1 or 2
 		local way, x, y, wide, tall
 		for c = first, 3 do
 			local tw, tt = o.fits + 2 * (Plate.BACK.x - Plate.FIT), Plate.TALL + 2 * Plate.BACK.y
 			if c == 1 then tw, tt = o.fits, math.min(Plate.TALL, o.h) end
 			local tx, ty = Plate.At(o, Plate.WAYS[c], tw, tt, sw, sh)
-			-- (Off its piece only where it covers no other piece: never over another's outline.)
+			-- Above or below its piece, a name must not cover another piece's outline.
 			if tx and not Plate.Touches(tx, ty, tw, tt, laid) and (c == 1 or Plate.Free(tx, ty, tw, tt, o.box)) then
 				way, x, y, wide, tall = Plate.WAYS[c], tx, ty, tw, tt
 				break
 			end
 		end
-		-- (Not under the chip of the piece in hand.)
+		-- No name where the chip is.
 		if way and chip and x < chip.px + chip.wide and chip.px < x + wide and y < chip.py + chip.tall and chip.py < y + tall then
 			way = nil
 		end
@@ -9987,19 +9909,17 @@ function Plate.Lay()
 			end
 		end
 		o.way = way
-		-- (A picked piece keeps its name's place and shows none there: nobody's name moves as it is picked or let go.
-		-- A name the picked piece's frame lies over is hidden for the pick.)
+		-- The picked piece keeps the place for its name, so the other names don't move when the pick changes.
 		o.under = (way ~= nil and o.box ~= Focus.box and Focus.Covers(x, y, wide, tall)) or nil
 		Plate.Shown(o, way ~= nil and o.state ~= "picked" and not o.aside and not o.under)
 	end
 	for i = #at, laid + 1, -1 do at[i] = nil end
-	-- (A name with no room waits for the mouse.)
+	-- The piece under the mouse shows its name on the chip if there was no room for it.
 	if not hand and hot and not hot.way and hot.state == "hover" then Plate.Chip(hot, hot.said) end
 	Measure.Lay()
 end
--- Laid the frame after something says the screen changed, and rests till the next. While a piece is in hand they
--- are laid once, as it is taken (its chip or tab comes up), and then not till it is let go of: Plate.Hand keeps its
--- own words where they are meanwhile.
+-- Runs Plate.Lay on the frame after Plate.Dirty. During a drag it runs once at the start, for the chip or the tab, and
+-- again after the drop. Plate.Hand updates the dragged piece in between.
 Plate.run = Shy.Driver(Plate.driver, "hud: names laid", function()
 	if not unlocked then
 		Plate.inHand = false
@@ -10017,8 +9937,8 @@ Plate.run = Shy.Driver(Plate.driver, "hud: names laid", function()
 	return false
 end)
 
--- An addon may seat or size its piece without a word: while you arrange, each name's piece is looked at now and
--- then (Look, below), and the names are laid again only if one stands otherwise than it was laid.
+-- Places the names again if a piece has moved or changed size since. Runs now and then in Edit Mode, because an addon
+-- can move its piece without telling anyone.
 function Plate.Moved()
 	if Plate.dirty then return end
 	for _, o in ipairs(Plate.all) do
@@ -10035,11 +9955,10 @@ for _, event in ipairs({ "SHY_HUD_MOVED", "SHY_HUD_RESIZED", "SHY_HUD_SCALED", "
 	"SHY_HUD_BARE", "SHY_HUD_GROUPS" }) do
 	Shy:On(event, Plate.Dirty)
 end
--- (A step of a handle's drag moves that piece's chip and measures. The names are laid once it is let go.)
 Shy:On("SHY_HUD_SIZING", function(box) Plate.Hand(box) end)
 
--- A piece's name as it stands: whether it is up, where ("CENTER", "ABOVE" or "BELOW" its piece), its left, bottom
--- and width, its words' width, and whether it is on the chip.
+-- Where a piece's name is. Returns whether it shows, "CENTER", "ABOVE" or "BELOW", its left, bottom and width, the width
+-- of the text, and whether it is on the chip.
 function HUD.Plate(box)
 	Plate.Lay()
 	local o = box.mover and box.mover.overlay
@@ -10052,9 +9971,14 @@ function HUD.Plate(box)
 	return true, o.way, o.plate.x, o.plate.y, o.plate.wide, o.label:GetStringWidth(), false
 end
 
--- Every name up at rest, the game's own highlights among them: { words, left, bottom, width, tall, wide (its words'
--- width), where, midX, midY (its piece's middle), box, on (what it stands on: "fade", "card" or "chip"), ink (its
--- strength) }.
+-- A list of all names that show, except on the chip. The highlights of the game's Edit Mode have names too. Fields:
+--   words, left, bottom, width, tall
+--   wide         width of the text
+--   where        "CENTER", "ABOVE" or "BELOW"
+--   midX, midY   the middle of the piece
+--   box          nil for a highlight of the game
+--   on           what is behind it: "fade", "card" (the piece is empty) or "chip"
+--   ink          alpha of the text
 function HUD.Plates()
 	Plate.Lay()
 	local list = {}
@@ -10067,8 +9991,8 @@ function HUD.Plates()
 	return list
 end
 
--- What lies over a piece under its name: "card" for an empty place, else its fade's strength (0 while it is
--- picked). Nil: it isn't up. And the piece's window as its line runs round it: left, bottom, width, height.
+-- Returns what covers a piece in Edit Mode: "card" for an empty one, else the alpha of its shade, 0 while it is picked.
+-- Then the left, bottom, width and height of its mover. nil if the mover is hidden.
 function HUD.Shade(box)
 	local m = box.mover
 	local o = m and m.overlay
@@ -10076,7 +10000,7 @@ function HUD.Shade(box)
 	return o.shade, Rect(m)
 end
 
--- The chip as it stands: its words, the line under them, where and its rect. Nil: none up.
+-- What the chip shows and where, or nil while it is hidden.
 function HUD.Chip()
 	Plate.Lay()
 	local chip = Plate.chipOn and Plate.chip
@@ -10086,13 +10010,13 @@ function HUD.Chip()
 end
 
 ---------------------------------------------------------------------------
--- Measuring
+-- Measure: distances around the dragged or picked piece
 ---------------------------------------------------------------------------
--- The picked piece, and the one in hand, measured against the screen: a line to the nearest piece on each side it
--- lines up with and to the screen's edge it holds, each with its gap as a number; the screen's middle, faint, when
--- the piece is centred on it. (The line a piece in hand is about to land on is the guides': full strength.)
---   NEAR, EDGE, MID: the lines' strengths. LEAST: a gap smaller than this has no line. IN: how far in from the
---   screen's edge that gap's number stands.
+-- A line with a number goes to the nearest piece on each side and to the nearest edges of the screen. If the piece is
+-- centered on the screen, the middle line of the screen shows too.
+--   NEAR, EDGE, MID   alpha of those three kinds of lines
+--   LEAST             a smaller distance gets no line
+--   IN                how far from the edge of the screen the number is
 Measure.NEAR, Measure.EDGE, Measure.MID, Measure.LEAST, Measure.IN = 0.7, 0.4, 0.22, 1, 22
 Measure.PILL = { tall = 14, pad = 5, size = UI.TYPE.small }
 Measure.lines, Measure.pills, Measure.used, Measure.said = {}, {}, 0, 0
@@ -10102,7 +10026,7 @@ Measure.layer:SetFrameStrata("HIGH")
 Measure.layer:SetFrameLevel(Plate.LEVEL - 10)
 Measure.layer:Hide()
 
--- A line from (x, y), `long` across or up.
+-- Draws a line from (x, y) to the right, or upwards with `up`.
 function Measure.Line(x, y, long, up, alpha)
 	local i = Measure.used + 1
 	Measure.used = i
@@ -10129,7 +10053,7 @@ function Measure.Line(x, y, long, up, alpha)
 	end
 end
 
--- A gap's number, its middle at (x, y).
+-- Draws the number of a distance centered on (x, y). `side` is only for HUD.Measured.
 function Measure.Say(x, y, gap, side)
 	local i = Measure.said + 1
 	Measure.said = i
@@ -10165,7 +10089,7 @@ function Measure.Say(x, y, gap, side)
 	end
 end
 
--- Who is measured now: the piece in hand, else the picked one.
+-- Draws all lines and numbers for the dragged piece, else the picked one, or hides them.
 function Measure.Lay()
 	local box = unlocked and not HUD.bare and (dragging or selected) or nil
 	local l, b, w, h
@@ -10176,9 +10100,10 @@ function Measure.Lay()
 		local sw, sh = Hand.sw, Hand.sh
 		if not Hand.held then sw, sh = UIParent:GetWidth(), UIParent:GetHeight() end
 		local cx, cy = l + w / 2, b + h / 2
-		-- The nearest piece on each side, of those it lines up with: its gap, and the middle of what they share.
+		-- The nearest piece on the left, right, bottom and top that overlaps it the other way. g*: the distance. a*: where
+		-- the line goes, in the middle of the part both share.
 		local gl, gr, gb, gt, al, ar, ab, at
-		-- (In hand, the others as they were taken: nothing else moves meanwhile.)
+		-- During a drag the other pieces were measured once, at its start.
 		local hand = Hand.held and Hand.box == box
 		for i = 1, hand and Hand.n or #boxes do
 			local ol, ob, ow, oh
@@ -10223,8 +10148,7 @@ function Measure.Lay()
 			Measure.Line(at, t, gt, true, near)
 			Measure.Say(at, t + gt / 2, gt, "TOP")
 		end
-		-- The screen's edge it holds, each way.
-		-- (As HUD.Stands has it, from what is read already.)
+		-- The same rule as in HUD.Stands, without measuring again.
 		local across = cx < sw / 3 and "LEFT" or cx > sw * 2 / 3 and "RIGHT" or "CENTER"
 		local up = cy < sh / 3 and "BOTTOM" or cy > sh * 2 / 3 and "TOP" or "CENTER"
 		local edge, inn = Measure.EDGE, Measure.IN
@@ -10242,7 +10166,6 @@ function Measure.Lay()
 			Measure.Line(cx, t, sh - t, true, edge)
 			Measure.Say(cx, sh - math.min(inn, (sh - t) / 2), sh - t, "SCREEN_TOP")
 		end
-		-- Centred on the screen's middle: that line, faint.
 		if math.abs(cx - sw / 2) < 0.5 then
 			Measure.mid = true
 			Measure.Line(sw / 2, 0, sh, true, Measure.MID)
@@ -10273,8 +10196,11 @@ function Measure.Lay()
 	end
 end
 
--- What is measured now: { lines (how many), mid (the screen's middle line is up), gaps = { side = gap } }: side is
--- "LEFT", "RIGHT", "TOP", "BOTTOM" for the nearest piece there, "SCREEN_LEFT"... for the screen's edge.
+-- What Measure shows now:
+--   lines   how many lines
+--   mid     whether a middle line of the screen shows
+--   gaps    side -> distance. "LEFT", "RIGHT", "TOP" and "BOTTOM" are the nearest pieces, "SCREEN_LEFT" and so on the
+--           edges of the screen.
 function HUD.Measured()
 	Measure.Lay()
 	local gaps = {}
@@ -10282,41 +10208,39 @@ function HUD.Measured()
 	return { lines = Measure.used, mid = Measure.mid, gaps = gaps }
 end
 
--- Opens or closes the movers; `along` while Edit Mode is open (no grid or toolbar of our own).
+-- Opens or closes Shy's Edit Mode. `along`: the game's Edit Mode is open, so Shy only shows its movers, without its grid
+-- and panel.
 local function Unlock(on, along)
-	-- (Entries from before take their edge first: what opens is what Revert goes back to.)
+	-- Updates old saved entries first, because Revert goes back to what is saved when Edit Mode opens.
 	if on and not unlocked then Edge.Sweep() end
 	unlocked, alongside = on, on and along or false
 	if not on then Edge.Later() end
 	StopDrag()
-	-- (Closing is said before anything is put away: a piece that keeps secure buttons in its box for the mode takes
-	-- them out while the box still stands. A fight closes the mode from inside the event that starts it.)
+	-- Fired before anything is hidden, so that a piece with secure buttons in its box can take them out in time. In combat
+	-- the box couldn't be hidden with them, and Edit Mode also closes during PLAYER_REGEN_DISABLED.
 	if not on then
 		Shy:Fire("SHY_HUD_CLOSING")
 		Select(nil)
 		Focus.Wait(nil)
 		Focus.clicked = nil
 	end
-	-- Edit Mode draws its own grid: alongside it the screen is only dimmed.
 	overlay:SetShown(on)
 	toolbar:SetShown(on and not along)
 	watch:SetShown(on)
 	watch.flash = nil
-	-- (The lines come up softly: LINE.FADE.)
+	-- The outlines fade in over LINE.FADE seconds.
 	watch.fade = on and 0 or nil
 	watch.Fade(on and 0 or 1)
 	if on then watch.run:Wake() end
-	-- (The grid a pickup shows, made in the turns after it opens.)
+	-- The grid and the chip are created a little after opening, so that neither opening nor the first drag stutters.
 	if on and not along and Shy.Grid and Shy.Grid.Warm then Shy.Grid.Warm() end
-	-- (So is the chip a piece in hand wears, once: after the frame that lays every name.)
 	if on and not Plate.chip and not Plate.chipSoon then
 		Plate.chipSoon = true
 		C_Timer.After(Plate.CHIP.soon, function()
-			-- (Shut again already: made the next time it is open, or as a piece is taken up.)
 			Plate.chipSoon = nil
 			if not unlocked then return end
 			Plate.MakeChip()
-			-- (And what a carry notes of every other piece: one kept entry each.)
+			-- The tables a drag fills with the measurements of the other pieces.
 			for i = #Hand.others + 1, #boxes do Hand.others[i] = Hand.Entry() end
 		end)
 	end
@@ -10342,27 +10266,25 @@ local function Unlock(on, along)
 		HUD.Update(box)
 	end
 	if not on then Show.only = nil end
-	-- (The samples first, either way: whoever hears the mode change measures the screen as it now stands.)
+	-- Before SHY_HUD_LAYOUT, because its listeners measure the screen.
 	Samples.Look()
 	ShowMovers()
-	-- (Opened, the names are laid the next frame. Closed, every name and chip is put away now.)
+	-- When closing, Plate.Lay hides all names at once.
 	if on then Plate.Dirty() else Plate.Lay() end
 	HUD.keys:SetShown(on)
 	Shy:Fire("SHY_HUD_LAYOUT", on)
-	if on and not along then Bar.Look() end   -- after every box is out
+	if on and not along then Bar.Look() end   -- after all boxes show
 end
 
 function HUD.Switched(box)
 	Shy:Fire("SHY_SWITCH", box.id)
 end
 
--- A switch's setting changed, wherever it was changed (its panel, its addon's options): the piece's look follows.
--- `id` nil: every switched piece looks again.
+-- Fired when a piece was turned on or off, in its panel or in Settings. No id: all pieces with a switch.
 Shy:On("SHY_SWITCH", function(id)
 	for _, box in ipairs(boxes) do
 		if box.switch and (id == nil or box.id == id) then
 			Look(box)
-			-- (Switched on while you arrange: its example comes with it.)
 			Samples.Follow(box)
 			HUD.Update(box)
 		end
@@ -10374,20 +10296,20 @@ function HUD.SetUnlocked(on)
 		core:Print("you can't move your pieces in a fight.")
 		return
 	end
-	if on and EditModeManagerFrame:IsEditModeActive() then return end   -- open alongside it already
+	if on and EditModeManagerFrame:IsEditModeActive() then return end   -- the movers show already
 	on = on and true or false
-	if on == unlocked and not alongside then return end   -- (as it is already: nothing to say)
+	if on == unlocked and not alongside then return end
 	if on and SettingsPanel:IsShown() then SettingsPanel:Close(true) end
 	Unlock(on, false)
 end
 
--- Windows keep their saved positions.
+-- Deletes the saved positions and sizes of all pieces except windows.
 function HUD.ResetAll()
 	local kept = {}
 	for _, box in ipairs(boxes) do
 		if box.window then kept[box.id] = Saved(box) end
 	end
-	-- In place: the table is the active layout's (Editor.lua).
+	-- Emptied and not replaced, because the active layout uses this same table (Editor.lua).
 	wipe(core.db.hud)
 	for id, saved in pairs(kept) do core.db.hud[id] = saved end
 	for _, box in ipairs(boxes) do
@@ -10398,10 +10320,12 @@ function HUD.ResetAll()
 	Bar.Readout()
 end
 
-Bar.frame, Bar.bare = toolbar, true   -- (its buttons and rows: LayoutBar.lua)
-
--- The rail's own, each given by LayoutBar.lua: where it was dropped (Saved), its place (Place), what is on it
--- (Lay), and the picked piece read again (Readout: nothing to read until the rail is there).
+-- Bar is the panel of Edit Mode. LayoutBar.lua fills it and provides these functions:
+--   Bar.Saved()     the table its position is saved in
+--   Bar.Place()     places it
+--   Bar.Lay()       lays out what is on it
+--   Bar.Readout()   updates what it says about the picked piece
+Bar.frame, Bar.bare = toolbar, true
 function Bar.Readout() end
 
 function Bar.Look()
@@ -10423,10 +10347,10 @@ function Bar.Drop()
 	saved.top = toolbar:GetTop()
 	Bar.Place()
 end
--- This client sometimes never delivers the mouse-up to a dragged frame.
+-- GLOBAL_MOUSE_UP, because a dragged frame sometimes gets no OnMouseUp in this client.
 Bar.driver:SetScript("OnEvent", Bar.Drop)
 
--- Dragged by its own frame; a right-click returns it to where it stands by itself.
+-- Makes a frame drag the panel. A right click on it puts the panel back in its default place.
 function Bar.Grip(frame)
 	frame:EnableMouse(true)
 	frame:SetScript("OnMouseDown", function(_, button)
@@ -10448,56 +10372,54 @@ end
 Bar.Grip(toolbar)
 HUD.Bar = Bar
 
--- What a picked piece can be asked to do (PiecePanel.lua), and the boxes for a whole layout.
+-- Functions of this file for the other HUD files (PiecePanel.lua, Grip.lua, Editor.lua...). Other addons use HUD.*.
 HUD.Act = {
 	Scalable = Scalable, IsLocked = Held, SetScale = SetScale, ResetScale = ResetScale, Outline = Outline,
 	Center = Center, Nudge = Nudge, Select = Select, Look = Look,
 	Selected = function() return selected end,
-	-- A click on the piece picked already goes to the one under it once the moment for a second click has passed:
-	-- Waited passes that moment now, Once forgets the click before (the next is no double click).
+	-- A click on the picked piece picks the one below it, but only after the time for a double click has passed. Waited
+	-- ends that time now. Once forgets the last click, so the next one is no double click.
 	Waited = function()
 		local w = Focus.waiter
 		if w and w:IsShown() then w:GetScript("OnUpdate")(w, Focus.TWICE) end
 	end,
 	Once = function() Focus.clicked = nil end,
-	-- A press that may yet become a drag: the mouse hasn't gone far enough.
+	-- Whether a piece is pressed and the mouse hasn't moved far enough for a drag.
 	Pressed = function() return pending ~= nil end,
-	-- Each outline stood over its piece again now (it is done in turns while you arrange).
+	-- Puts all outlines above their pieces now. Normally that is spread over several frames.
 	Over = function()
 		for _, box in ipairs(boxes) do
 			if box.mover and box.mover:IsShown() then Focus.Over(box, true) end
 		end
 		Focus.Nest(true)
 	end,
-	-- The scale a piece starts at: a game frame's at its home, ours as its addon gave it.
+	-- The scale of a piece the player hasn't scaled.
 	Base = function(box) return box.foreign and (box.homeScale or 1) or box.givenScale or 1 end,
-	-- For whoever sizes a piece by hand (Grip.lua).
 	Rect = Rect, Place = Place, Remember = Remember, Keep = Keep, Reach = Reach, Busy = Busy, Active = Active, Face = Face,
 	Rescale = Rescale, ResetSize = ResetSize,
-	-- Where gliding pieces stand off their places (Glide.lua writes it, Rect reads it).
+	-- How far each gliding piece is from its real place. Glide.lua writes it, Rect takes it off.
 	Shifts = Hand.shift, Hand = Hand,
-	-- Where a piece stands, in the words its tab says: for one in hand, the seat it would take, or why none.
+	-- A piece's position as text. For a dragged piece the seat it would take, or why there is none.
 	Where = function(box) return Plate.Where(box) end,
-	-- A seat in reach waits to be tried: its clock runs each frame (Hand.Waited).
+	-- Whether a seat is about to be previewed, while the piece is held near it (Hand.Waited).
 	Waiting = function() return Hand.wait:Awake() end,
-	-- Docked beside its host: its place is the host's side (Grip.lua holds nothing still for it).
 	Docked = function(box) return DockSide(box) ~= nil end,
-	-- What a carry shows now: the seat's outline, and the host's side lit.
+	-- Whether the outline of a seat shows, and whether the side of its host is lit.
 	Shown = function() return seat.up == true, join.up == true end,
-	-- What a carry draws: the outline where the piece lands (left, bottom, width, height; nil: none), then the guide
-	-- lines' places across and up (nil: none).
+	-- The outline where the dragged piece would land (left, bottom, width, height), then the positions of the vertical
+	-- and the horizontal guide. nil for what isn't there.
 	Marks = function()
 		local x, y = guideV.up and guideV.at or nil, guideH.up and guideH.at or nil
 		if not seat.up then return nil, nil, nil, nil, x, y end
 		return seat.ml, seat.mb, seat.mw, seat.mh, x, y
 	end,
-	-- The edge of a docked box that faces its host ("TOP" for one hung under it), nil while it is free.
+	-- The edge of a docked box that faces its host, like "TOP" for a box below it. nil if it isn't docked.
 	Facing = function(box)
 		local side = DockSide(box) and (box.dockedOn or DockSide(box))
 		return side and OTHER_SIDE[side] or nil
 	end,
-	-- Taken off its host where it stands, a place of its own (a handle pulling the edge that faces the host).
-	-- A piece as wide as its host takes its own width back at once, its left edge kept.
+	-- Undocks a box without moving it, for a handle that pulls the edge facing the host. A box that was as wide as its
+	-- host goes back to its normal width and keeps its left edge.
 	Undock = function(box)
 		if not DockSide(box) then return end
 		local own = not box.foreign and HUD.DockWide(box) and HUD.OwnWidth and HUD.OwnWidth(box)
@@ -10507,9 +10429,9 @@ HUD.Act = {
 		if own then HUD.Resize(box, own, box:GetHeight()) end
 		if left then Place(box, left, bottom) end
 	end,
-	-- A docked box sized by a handle: it stands where `left`, `bottom` put it along its host's side (the edge the
-	-- handle doesn't move held still), off the edge it now keeps level, and grows away from the host as ever. `done`:
-	-- the handle let go, that edge and offset kept.
+	-- Places a docked box while a handle resizes it. left, bottom, width and height are the rect it should have.
+	--   byLeft, byTop   the handle moves the left or top edge, so the other edge stays still along the host's side
+	--   done            the handle was released: saves which edge it lines up with, and its offset
 	HoldDocked = function(box, left, bottom, width, height, byLeft, byTop, done)
 		local host, side = Host(box), box.dockedOn
 		local hl, hb, hw, hh
@@ -10542,7 +10464,8 @@ HUD.Act = {
 	ResetPosition = function(box)
 		local saved = Saved(box)
 		if saved then
-			saved.x, saved.y, saved.top, saved.dock, saved.dockTo, saved.along = nil, nil, nil, nil, nil, nil
+			saved.x, saved.y, saved.top, saved.foot, saved.off = nil, nil, nil, nil, nil
+			saved.dock, saved.dockTo, saved.along, saved.snug, saved.order = nil, nil, nil, nil, nil
 			Edge.Drop(saved)
 		end
 		Tidy(box)
@@ -10550,12 +10473,12 @@ HUD.Act = {
 		Look(box)
 		Told.Moved(box)
 	end,
-	-- "SHY_HUD_MOVED" for a box whose place was changed here, said only if it stands otherwise than last said.
+	-- Fires SHY_HUD_MOVED if the box has moved since the last time.
 	Moved = Told.Moved,
 	Menu = function(box, owner, row) OpenMenu(box, owner, box.menu, row) end,
-	-- A box's drag handle (Grip.lua) pressed with the left button, as a frame given to HUD.Manage is, and let go.
+	-- For the drag handle in Grip.lua: a left press on it, and its release.
 	Press = Header.Take, LetGo = StopDrag,
-	-- Every box placed again from core.db.hud (another layout's table, or one put back).
+	-- Places all boxes again after core.db.hud was replaced or changed as a whole.
 	ApplyAll = function()
 		Told.ForgetAll()
 		for _, box in ipairs(boxes) do
@@ -10565,12 +10488,12 @@ HUD.Act = {
 		if HUD.Undo then HUD.Undo.Restart() end
 		Bar.Readout()
 	end,
-	-- The movers looked at again (one came into or went out of what is being looked for), and whether a box's shows.
+	-- Movers updates which movers show. Showing says whether a box's mover does.
 	Movers = ShowMovers,
 	Showing = function(box) return box.mover ~= nil and MoverShown(box) end,
 }
 
--- A piece lit, with a few words on it: the one a click would take (Match.lua). nil: none.
+-- Lights up one piece with a few words on it, for picking another piece in Match.lua. nil turns it off.
 function HUD.Light(box, words)
 	watch.flash = nil
 	local left, bottom, width, height
@@ -10582,7 +10505,7 @@ function HUD.Light(box, words)
 	Mark(seat, left, bottom, width, height, words)
 end
 
--- A piece looked for: it comes up whatever its group, and stays up while it is picked. Returns whether it shows.
+-- Shows a piece in Edit Mode even if its group is off. Returns whether it shows now.
 function Show.Bring(box)
 	if not (box and box.mover and unlocked) then return false end
 	if MoverShown(box) then return true end
@@ -10595,14 +10518,12 @@ function Show.Bring(box)
 	return false
 end
 
--- Edit Mode opened on a piece: brought up whatever its group, picked with its panel beside it, and flashed twice so
--- the eye finds it. Opened by this call, nothing else comes up for it but the pieces of the screen: the groups
--- wait (HUD.Only). Open already, the piece joins what is up. A piece with no outline on the screen (a window, one carried by
--- another) is not picked: the mode opens alone.
+-- Opens Edit Mode for one piece (a box or its id): shows it, picks it and flashes it twice. If this call opens Edit
+-- Mode, the groups stay hidden (HUD.Only). Returns whether Edit Mode is open, and the box if it could be picked. A
+-- window can't be, nor a piece that another one moves.
 function HUD.OpenAt(box, words)
 	if type(box) == "string" then box = HUD.Find(box) end
 	if not unlocked then
-		-- (Before the pieces come up: the groups wait from the start.)
 		Show.only = (box ~= nil and box.mover ~= nil) or nil
 		HUD.SetUnlocked(true)
 	end
@@ -10624,6 +10545,7 @@ function HUD.OpenAt(box, words)
 	return true, box
 end
 
+-- The same for an addon: opens on its piece `id`, or without one, on its first piece that shows or can show.
 function HUD.OpenFor(addon, id)
 	if not unlocked then
 		Show.only = true
@@ -10636,7 +10558,6 @@ function HUD.OpenFor(addon, id)
 	local box = id and HUD.Find(id) or nil
 	if not Show.Bring(box) then
 		box = nil
-		-- Its first on the screen, else its first that can come up.
 		for _, other in ipairs(boxes) do
 			if not box and other.addon == addon and other.mover and MoverShown(other) then box = other end
 		end
@@ -10647,8 +10568,8 @@ function HUD.OpenFor(addon, id)
 	return HUD.OpenAt(box)
 end
 
--- Whether an addon has a piece that is arranged with the rest. False only where every piece it has made is a
--- window or dragged by its own header: its Position row would open on nothing.
+-- Whether an addon has a piece for Edit Mode, so that its Position row in Settings makes sense. False if all its pieces
+-- are windows or moved by their header. True if it hasn't made any yet.
 function HUD.Arranges(addon)
 	local any = false
 	for _, box in ipairs(boxes) do
@@ -10662,20 +10583,20 @@ end
 
 function HUD.HasSize(box) return HUD.Act.HasSize(box) end
 
--- "Layout mode" buttons open Edit Mode, which ShySkin dresses as Shy's layout editor, through one
--- secure button laid over them while the mouse is on them: Edit Mode opened from addon code would
--- run tainted. The secure button is a child of UIParent placed by absolute coordinates, never
--- anchored or parented to the button (that would make a settings page protected), and is hidden in
--- combat; then the button's own click opens Shy's layout mode.
--- Edit Mode written from addon code (a layout applied live in setup, set up, or given back) runs tainted until the
--- next reload: opened, it fails (it may not clear your target, nor read a secret value). Whoever writes it says so,
--- and until the reload every way in of ours stands aside: "Layout mode" opens Shy's layout mode, and "Edit Mode"
--- (ours and the game menu's) reloads instead, saying why.
---   Shy.HUD.WroteEditMode()     a layout was applied from addon code
---   Shy.HUD.EditModeWritten()   whether one was, since the last reload
---   Shy.HUD.EditModeUsable()    Edit Mode can be opened as it should, now
--- Whose Edit Mode every way in of ours opens: ours, once this character is set up and unless its setting says the
--- game's ("Edit Mode" in the settings). Ours keeps what you change until you save it (Editor.lua's visit).
+-- The game's Edit Mode and taint
+-- Opening the game's Edit Mode from addon code would taint it. So Shy's "Edit Mode" buttons put one secure button (the
+-- key) over themselves while the mouse is on them, and that runs /editmode. The key is a child of UIParent and placed by
+-- coordinates. Anchored or parented to the button it would make the button's window protected. In combat it is hidden,
+-- and the button's normal click runs instead.
+-- After addon code has applied a game layout, the game's Edit Mode is tainted until the next reload. When opened then it
+-- fails, because it may not clear the target or read secret values. So until that reload, Shy's buttons open Shy's Edit
+-- Mode or reload the UI, and so does the button in the game menu.
+--   Shy.HUD.WroteEditMode()     has to be called after applying a layout from addon code
+--   Shy.HUD.EditModeWritten()   whether that has happened since the last reload
+--   Shy.HUD.EditModeUsable()    whether the game's Edit Mode can be opened now
+
+-- Whether Shy's buttons open Shy's Edit Mode: once the character is set up, unless the player chose the game's in
+-- Settings.
 function HUD.Ours()
 	return not Shy.Bare() and core.db ~= nil and core.db.editMode ~= "game"
 end
@@ -10687,19 +10608,20 @@ function HUD.EditModeUsable()
 	return not HUD.EditModeWritten() and EditModeManagerFrame:CanEnterEditMode() == true
 end
 
--- Every layout of the game's that our code saves or switches to goes through these two. The game lays each of its
--- Edit Mode pieces out again inside the call (EDIT_MODE_LAYOUTS_UPDATED), so what it sets on them is set as ours.
--- The gamepad's bars keep their settings so (showHighlight, showButtonIcons): from then on, whenever a window or the
--- map or a chat line takes the pad or gives it back, the bars read them, and the game refuses their own interact
--- target as ours ("ShyCore is not allowed to call SetPreferredGamepadInteractTarget()"), until a reload. So in
--- gamepad mode each write asks for one. (Out of gamepad mode the bars aren't up. Going to gamepad mode reloads.)
--- So nothing writes a layout in gamepad mode that can do its job without: a piece you place there keeps its place
--- with ours (Theirs.lua), and the gamepad's own arrangements move only our pieces (PadScreen.lua).
---   Shy.HUD.SaveLayouts(info)       C_EditMode.SaveLayouts, from our code
---   Shy.HUD.SetActiveLayout(index)  C_EditMode.SetActiveLayout, from our code
---   Shy.HUD.Through(index)          the layout to go through on the way back to `index` (below)
---   Shy.HUD.PadHolds()              in gamepad mode: the game's pieces keep their places with ours, unwritten
-HUD.PAD_RELOAD = "That changed the game's own layout. On a gamepad, a reload keeps your buttons working."
+-- Saving and switching game layouts
+-- Shy code has to use these functions instead of C_EditMode. During those calls the game lays out its Edit Mode frames
+-- again (EDIT_MODE_LAYOUTS_UPDATED), so everything it sets on them is tainted. The gamepad action bars keep such fields
+-- (showHighlight, showButtonIcons) and read them whenever a window, the map or a chat line takes the gamepad or gives it
+-- back. The game then blocks them until a reload: "ShyCore is not allowed to call SetPreferredGamepadInteractTarget()".
+-- So in gamepad mode each write asks for a reload. Outside of gamepad mode those bars don't show, and switching to it
+-- reloads anyway.
+-- For the same reason nothing in gamepad mode should write a layout if it can be avoided. Theirs.lua saves the places of
+-- game frames with Shy's, and PadScreen.lua only moves Shy's pieces.
+--   Shy.HUD.SaveLayouts(info)       C_EditMode.SaveLayouts
+--   Shy.HUD.SetActiveLayout(index)  C_EditMode.SetActiveLayout
+--   Shy.HUD.Through(index)          another layout to switch to first, see below
+--   Shy.HUD.PadHolds()              whether it is gamepad mode, so places are saved by Shy and not in a game layout
+HUD.PAD_RELOAD = "That changed the game's layout. On a gamepad, a reload keeps your buttons working."
 function HUD.PadHolds()
 	local UI = Shy.UI
 	return UI ~= nil and UI.PadOn ~= nil and UI.PadOn() == true
@@ -10707,21 +10629,27 @@ end
 local function LaidByUs()
 	if HUD.PadHolds() and Shy.Reload then Shy.Reload(HUD.PAD_RELOAD, nil, "hud: pad layouts") end
 end
--- The game lays nothing out for a layout it is on already. Sent to another and straight back, it reads its layouts
--- again. The one gone through is one the game offers for the way you play now: its gamepad layout in gamepad mode,
--- its Modern or Classic with keys and mouse. (The game's own list never lets you onto a layout made for the other
--- way to play. On the gamepad's own layout there is no other of the game's to go through: Modern, as before.)
+-- The game does nothing when told to switch to the layout it is on. To make it lay out its frames again, switch to the
+-- one this returns and back. It is one of the game's presets for the current input: Gamepad in gamepad mode, else Modern
+-- or Classic. Only for the Gamepad layout itself there is no other one, so that goes through Modern.
 function HUD.Through(index)
 	local pad = Enum.EditModePresetLayouts and Enum.EditModePresetLayouts.Gamepad
 	if pad ~= nil and HUD.PadHolds() and index ~= pad + 1 then return pad + 1 end
 	return index == 1 and 2 or 1
 end
+-- Shy.Errors.laying is true during the call, see FromLayout in Errors.lua.
 function HUD.SaveLayouts(info)
+	local errors = Shy.Errors
+	if errors then errors.laying = true end
 	C_EditMode.SaveLayouts(info)
+	if errors then errors.laying = nil end
 	LaidByUs()
 end
 function HUD.SetActiveLayout(index)
+	local errors = Shy.Errors
+	if errors then errors.laying = true end
 	C_EditMode.SetActiveLayout(index)
+	if errors then errors.laying = nil end
 	LaidByUs()
 end
 
@@ -10734,7 +10662,7 @@ local function Key()
 	key:SetAttribute("type", "macro")
 	key:SetAttribute("macrotext", SLASH_EDITMODE1)
 	key:Hide()
-	-- Hover and press are the button's under it, for its look (a button of ours: key.forward); a reload says why.
+	-- Passes hover and press on to the button below, so it looks right. Only for Shy's buttons (key.forward).
 	local function Tell(script)
 		return function(self, ...)
 			local owner = self.forward and self.owner
@@ -10755,8 +10683,8 @@ local function Key()
 	key:HookScript("OnMouseDown", Tell("OnMouseDown"))
 	key:HookScript("OnMouseUp", Tell("OnMouseUp"))
 	key:SetScript("PreClick", function(self, _, down)
-		-- (A button's own work before its reload: once, on whichever half of the click comes first. It asks for no
-		-- reload panel meanwhile: this click is the reload. False from it and this click doesn't reload.)
+		-- key.before (HUD.ReloadKey) runs once, on the press or the release, whichever comes first. HoldReload keeps it from
+		-- opening the reload panel, because this click reloads. If it returns false, this click does nothing.
 		local before = self.before
 		if before then
 			self.before = nil
@@ -10773,31 +10701,31 @@ local function Key()
 	return key
 end
 
--- The key over `button` while the mouse is on it: Edit Mode, or a reload (`reload`). `forward`: the button is ours,
--- and its hover and press show through.
+-- Puts the key over `button`. reload: it reloads instead of opening the game's Edit Mode. forward: passes hover and
+-- press on, only for Shy's buttons.
 local function Lay(button, reload, forward)
 	local left, bottom, width, height = button:GetLeft(), button:GetBottom(), button:GetWidth(), button:GetHeight()
 	if not left then return end
 	local key, s = Key(), button:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	key.owner, key.reload, key.forward, key.before = button, reload, forward, nil
-	-- (Armed again: a reload called off by its button's work stays off only for that click.)
+	-- PreClick removes the type if `before` returned false.
 	key:SetAttribute("type", "macro")
 	key:SetAttribute("macrotext", reload and SLASH_RELOAD1 or SLASH_EDITMODE1)
 	key:ClearAllPoints()
 	key:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left * s, bottom * s)
 	key:SetSize(width * s, height * s)
-	key:Show()   -- (shown under the mouse: the game gives it the hover, and its tip)
+	key:Show()   -- it is under the mouse now, so it gets OnEnter
 end
 
--- reload: the button says Edit Mode, so while it can't open the click reloads. Else (Layout mode) its own click
--- opens Shy's layout mode then, as in a fight.
+-- Lets a Shy button open the game's Edit Mode. reload: while that is tainted, a click reloads. Otherwise the button's
+-- normal click runs then, which opens Shy's Edit Mode.
 function HUD.EditModeKey(button, reload)
 	local function Ready(self)
-		-- (Edit Mode is ours: the button's own click opens it.)
+		-- With Shy's Edit Mode the normal click is enough.
 		if InCombatLockdown() or HUD.Ours() then return end
 		if HUD.EditModeUsable() then
 			Lay(self, false, true)
-		elseif reload and HUD.EditModeWritten() then   -- (shut for the game's own reasons, a pet battle: nothing to reload for)
+		elseif reload and HUD.EditModeWritten() then   -- a reload doesn't help if the game itself keeps it closed
 			Lay(self, true, true)
 		end
 	end
@@ -10805,8 +10733,8 @@ function HUD.EditModeKey(button, reload)
 	HUD.PadKey(button, Ready)
 end
 
--- With a gamepad there is no mouse to lay the key under: A on the button lays it and presses it, through the
--- footer's secure button. Where no key is laid, A is the button's own click.
+-- The same for a gamepad, which has no OnEnter. A on the button runs ready(button) and clicks the key through the
+-- footer's secure button. If there is no key then, A is a normal click.
 function HUD.PadKey(button, ready)
 	Shy.UI.PadAction(button, "A", {
 		text = "Select",
@@ -10819,12 +10747,11 @@ function HUD.PadKey(button, ready)
 	})
 end
 
--- A button of ours whose click should reload, while when() says so. No addon code may reload, so the key over it
--- does, in one click, its hover and press showing through. before(): the button's own work, run as it is pressed;
--- false from it (it couldn't, and said why) and nothing reloads. The key is the screen's, never the button's
--- window's: a secure child would make the window protected, and it couldn't close in a fight.
--- Its own click stays for when the key isn't laid (in a fight). A click that turns it into a reload ("Turn all off"
--- becoming "Reload") lays the key at once: the mouse is on it already, and entering won't come again.
+-- Makes a click on a Shy button reload the UI. Addon code isn't allowed to reload, so the key does it.
+--   when()     whether a click should reload now
+--   before()   runs on the click, before the reload. false cancels the reload.
+-- The button's normal click still runs when there is no key, like in combat. If that click makes when() true, like "Turn
+-- all off" that becomes "Reload", the key is placed right away, since there will be no OnEnter.
 function HUD.ReloadKey(button, when, before)
 	local function Ready(self)
 		if InCombatLockdown() or not when() then return end
@@ -10838,27 +10765,26 @@ function HUD.ReloadKey(button, when, before)
 	HUD.PadKey(button, Ready)
 end
 
--- The game menu's Edit Mode button while Edit Mode can't open: the key over it reloads. Its own hover and press stay
--- its own (the game's; never run from here).
+-- For the Edit Mode button in the game menu: puts the reload key over it while the game's Edit Mode is tainted. Its
+-- scripts are the game's, so they are never called from here.
 function HUD.ReloadForEditMode(button)
 	button:HookScript("OnEnter", function(self)
-		-- (With our own Edit Mode the game's is never opened from here: nothing waits on a reload.)
 		if InCombatLockdown() or not HUD.EditModeWritten() or HUD.Ours() then return end
 		if self:GetText() ~= HUD_EDIT_MODE_MENU then return end
 		Lay(self, true, false)
 	end)
 end
 
--- An "Edit Mode" button for an options page or window. reload: it says Edit Mode (HUD.EditModeKey).
+-- Creates an "Edit Mode" button for a page or window. reload: see HUD.EditModeKey.
 function HUD.LayoutButton(parent, width, text, reload)
 	local b = UI.Button(parent, text or "Edit Mode", width, function() HUD.SetUnlocked(true) end)
 	HUD.EditModeKey(b, reload)
 	return b
 end
 
--- The keys, while the movers are out, beside Edit Mode too: arrow keys nudge the picked box (Shift: by half a grid
--- step), Esc leaves layout mode (Edit Mode's Esc is its own), and every other key passes through to the game. A tool
--- takes a key first by wrapping HUD.KeyDown(key) -> true when it is its own (undo, a match in hand).
+-- Keys in Edit Mode. The arrow keys move the picked box by 1, with Shift by half a grid step. Escape cancels a drag or
+-- closes Shy's Edit Mode, not the game's. Other keys go on to the game. Another file can handle keys first by wrapping
+-- HUD.KeyDown(key), which returns true for a key it has used.
 local NUDGE = { UP = { 0, 1 }, DOWN = { 0, -1 }, LEFT = { -1, 0 }, RIGHT = { 1, 0 } }
 local keys = CreateFrame("Frame", nil, UIParent)
 keys:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -10867,7 +10793,6 @@ keys:Hide()
 keys:SetScript("OnKeyDown", function(self, key)
 	local step = NUDGE[key]
 	if key == "ESCAPE" and dragging then
-		-- (A piece in hand: Escape puts it back where it was taken from, and what moved for it glides back.)
 		self:SetPropagateKeyboardInput(false)
 		Hand.cancel = true
 		StopDrag()
@@ -10886,9 +10811,8 @@ keys:SetScript("OnKeyDown", function(self, key)
 end)
 HUD.keys = keys
 
--- The screen as it will look, for as long as a key is held (HUD.BARE: Alt): the dim, the strip, the grid, the
--- outlines and the samples go, and all come back as it is let go. Never with a piece in hand. Beside the game's
--- Edit Mode only ours goes. Says so on the bus ("SHY_HUD_BARE", on); HUD.IsBare().
+-- Shows the screen as it will look in play while Alt is held: hides Shy's panel, grid, outlines and examples. Not
+-- during a drag. Fires "SHY_HUD_BARE" (on).
 HUD.BARE = { key = "ALT", LALT = true, RALT = true, says = "Hold Alt" }
 function HUD.Bare(on)
 	on = on and unlocked and not dragging and true or nil
@@ -10897,7 +10821,6 @@ function HUD.Bare(on)
 	local out = unlocked and not on
 	overlay:SetShown(out)
 	toolbar:SetShown(out and not alongside)
-	-- (What only arranging put up goes, and comes back.)
 	Samples.Mode()
 	for _, box in ipairs(boxes) do HUD.Update(box) end
 	Samples.Look()
@@ -10912,16 +10835,14 @@ end)
 
 function HUD.IsAlongside() return alongside end
 
--- The key that opens and closes layout mode: a binding of the game's, named here (the game's Key Bindings list it
--- under the family's name). Pressed in a fight, it says once that layout mode opens when the fight ends, and does;
--- pressed again there, it calls that off. Nothing opens by itself that you didn't ask for, and what opens changes
--- nothing until you do.
+-- The key binding that opens and closes Edit Mode. The names below put it in the game's Key Bindings list. In combat it
+-- makes Edit Mode open after combat, and a second press cancels that.
 HUD.TOGGLE = "CLICK ShyLayoutToggle:LeftButton"
 BINDING_HEADER_SHYUI = B.FAMILY
 _G["BINDING_NAME_" .. HUD.TOGGLE] = "Edit Mode"
 
 function HUD.Toggle()
-	if alongside then return end   -- Edit Mode has the screen, our pieces out beside it
+	if alongside then return end   -- the game's Edit Mode is open
 	if unlocked then
 		HUD.SetUnlocked(false)
 	elseif not InCombatLockdown() then
@@ -10936,20 +10857,19 @@ function HUD.Toggle()
 end
 CreateFrame("Button", "ShyLayoutToggle", UIParent):SetScript("OnClick", function() HUD.Toggle() end)
 
--- Edit Mode: Shy's boxes can be moved while it is open.
+-- Shy's movers also show while the game's Edit Mode is open.
 EventRegistry:RegisterCallback("EditMode.Enter", function()
 	if InCombatLockdown() then return end
-	if unlocked then Unlock(false) end   -- layout mode closes as Edit Mode takes over
+	if unlocked then Unlock(false) end
 	Unlock(true, true)
 end, HUD)
 EventRegistry:RegisterCallback("EditMode.Exit", function()
 	if alongside then Unlock(false) end
 end, HUD)
 
--- The world map at full screen has the screen to itself: the game lays black behind it, low, and
--- everything else on the screen would stand on that black beside the map, or over the map where it is
--- higher. So every box goes (a secure one once no fight holds it) and comes back with the map made
--- small or closed; whoever draws something that isn't a box follows SHY_HUD_COVERED.
+-- Hides all boxes while the world map is maximized. The game puts a black background behind the map, at a low strata, so
+-- boxes would show on top of it. Secure boxes are hidden after combat. Fires SHY_HUD_COVERED for addons that draw
+-- something that isn't a box.
 function HUD.IsCovered() return covered end
 
 local function Covered()
@@ -10969,7 +10889,8 @@ events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:RegisterEvent("UI_SCALE_CHANGED")
 events:RegisterEvent("DISPLAY_SIZE_CHANGED")
--- (The game's layouts as last read go stale here, as this file is the first of ours to hear it: Layouts.lua.)
+-- Layouts.lua keeps a copy of the game's layouts. It is cleared here because this frame gets the event before any other
+-- frame of Shy.
 events:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
 events:SetScript("OnEvent", function(_, event)
 	if event == "EDIT_MODE_LAYOUTS_UPDATED" then
@@ -10983,7 +10904,7 @@ events:SetScript("OnEvent", function(_, event)
 		Hand.Fight()
 		if unlocked then Unlock(false) end
 		if HUD.key then HUD.key:Hide() end
-		-- (The keys brought up for a carry go before the fight locks them.)
+		-- The key frame can also be shown for a drag outside Edit Mode, for Escape.
 		if Hand.keyed then
 			Hand.keyed = false
 			if not unlocked then keys:Hide() end
@@ -10993,9 +10914,8 @@ events:SetScript("OnEvent", function(_, event)
 			for _, e in ipairs(Focus.late) do Focus.Put(e) end
 			Focus.late = nil
 		end
-		-- (What waited for the fight's end glides to its place.)
 		if next(waiting) then Hand.Glide(Hand.Flush) end
-		-- (The key pressed in the fight, and not called off since.)
+		-- The Edit Mode key was pressed in combat (HUD.Toggle).
 		if HUD.wanted then
 			HUD.wanted = nil
 			if not UnitIsDeadOrGhost("player") then HUD.SetUnlocked(true) end

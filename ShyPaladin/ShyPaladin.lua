@@ -30,7 +30,7 @@ end
 function T:OnLogin()
 	if not ns.isPaladin then return end
 	ns.Twist.Start()
-	if ns.Seal then ns.Seal.Start() end   -- a newly added file only loads after the client restarts
+	if ns.Seal then ns.Seal.Start() end
 end
 
 if ns.isPaladin then

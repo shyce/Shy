@@ -38,7 +38,7 @@ local function Ready()
 	return ready ~= nil and GetTime() < ready
 end
 
--- Quiet here: in town, mounted, flying, dead, or at a window you came to use.
+-- Whether reminders stay hidden: you're in town, mounted, on a flight, dead, or using a window such as a merchant's.
 function R.Quiet()
 	if IsResting() or IsMounted() or UnitOnTaxi("player") then return true end
 	local dead = UnitIsDeadOrGhost("player")
@@ -147,7 +147,7 @@ local function Known(spells, last)
 	end
 end
 
--- Whether the rogue's own poison box is already reminding.
+-- Whether ShyRogue's poison box is already reminding.
 local function RoguesBox()
 	local rogue = Shy.addons.Rogue
 	return rogue ~= nil and rogue.Poisons ~= nil and rogue:Poisons() and true or false
@@ -167,7 +167,9 @@ local function Fits(sub)
 end
 
 -- What goes on a hand's weapon of type `sub`. Returns "spell" or "item", and which one.
--- Rogues get a poison, or before poisons a stone that fits. Nothing while the rogue's poison box is reminding.
+-- Rogues get a poison, or a stone that fits until they've learned the Poisons skill. Nothing while the rogue's poison
+-- box is reminding.
+local POISONS = 2842
 local function Onto(sub)
 	if class == "SHAMAN" then
 		local id = Known(U.imbues.spells, T.db.wore.imbue)
@@ -177,7 +179,7 @@ local function Onto(sub)
 	if class == "ROGUE" then
 		if RoguesBox() then return nil end
 		local poison = Best("poison", U.poisons)
-		if poison then return "item", poison end
+		if poison and C_SpellBook.IsSpellKnown(POISONS) then return "item", poison end
 	end
 	local item = Best("coat" .. sub, U.coats, Fits(sub))
 	if item then return "item", item end
@@ -213,8 +215,7 @@ local function WeaponEntry(key)
 	end
 	function e.Why()
 		local hand = e.hand and e.hand.say or "weapon"
-		local why = e.low and ("Running out on your %s"):format(hand) or ("Nothing on your %s"):format(hand)
-		return why, nil, e.kind == "item" and "Put it on" or "Cast it"
+		return e.low and ("Running out on your %s"):format(hand) or ("Nothing on your %s"):format(hand)
 	end
 	return e
 end
@@ -265,7 +266,7 @@ local function FoodEntry()
 	function e.Attrs() return e.item and Attrs("item", e.item) or nil end
 	function e.Shows() return C_Item.GetItemIconByID(e.item), ItemName(e.item) end
 	function e.Why()
-		return e.low and "Your food buff is running out" or "No food buff", "The best food in your bags that leaves one.", "Eat it"
+		return e.low and "Your food buff is running out" or "No food buff", "The best food in your bags that leaves one."
 	end
 	return e
 end
@@ -304,9 +305,9 @@ local function HunterPet()
 		return C_Spell.GetSpellTexture(id), B.Name(id) or ""
 	end
 	function e.Why()
-		if e.state == "unhappy" then return "Your pet is unhappy", "An unhappy pet hits for less.", "Feed it" end
-		if e.state == "dead" then return "Your pet is dead", nil, "Revive it" end
-		return "Your pet isn't with you", "If it died, hold Shift as you click to revive it.", "Call it"
+		if e.state == "unhappy" then return "Your pet is unhappy", "An unhappy pet hits for less." end
+		if e.state == "dead" then return "Your pet is dead" end
+		return "Your pet isn't with you", "If it died, hold Shift as you click to revive it."
 	end
 	return e
 end
@@ -333,7 +334,7 @@ local function WarlockPet()
 	end
 	function e.Attrs() return e.id and Attrs("spell", B.Name(e.id)) or nil end
 	function e.Shows() return C_Spell.GetSpellTexture(e.id), B.Name(e.id) or "" end
-	function e.Why() return "No demon with you", nil, "Summon it" end
+	function e.Why() return "No demon with you" end
 	return e
 end
 
@@ -345,7 +346,7 @@ function R.Has(key)
 	return false
 end
 
--- Polls what has no event of its own: an enchant running low, a flight starting. Only rereads when it differs.
+-- Polls what has no event: an enchant running low, a flight starting. Only rereads when it differs.
 local was
 local function Pulse()
 	if not T.db.missing then return end

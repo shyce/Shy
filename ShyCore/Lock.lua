@@ -1,17 +1,16 @@
--- The screen's lock: a padlock in the minimap's strip (on the round map, on its rim), shut while nothing on the
--- screen can be dragged or sized out of layout mode, open while pieces move by their headers and handles. A click
--- turns it. The core's menu has it too (Minimap.lua): beside Edit Mode, or among the minimap's tools while the
--- strip has no room for the button.
+-- The padlock button by the minimap. While locked, you can only move and resize pieces in Edit Mode. Minimap.lua's menu
+-- has the same switch.
 
 local Shy = Shy
 local UI, HUD = Shy.UI, Shy.HUD
 local GLYPH = Shy.Skin.GLYPH
 local core = Shy.core
 
-local FACE = 27       -- the round face on the rim (the minimap buttons' icon size)
+-- On a round minimap it's a button on the rim. On a square one it's in the strip, drawn with stripGlyph.
+local FACE = 27       -- the round button, the size of the other minimap buttons
 local SIGN = 15       -- the padlock on it
-local ANGLE = 160     -- its place on the rim at first, degrees
-local STEEL = Shy.Theme.MARK.steel   -- (our metal: a look's own where it has one)
+local ANGLE = 160     -- where on the rim it starts, in degrees
+local STEEL = Shy.Theme.MARK.steel
 
 local button, sign
 
@@ -24,9 +23,10 @@ local function Tip(owner)
 	UI.Tip(owner, locked and "Screen locked" or "Screen unlocked", nil, {
 		side = owner:TipSide(),
 		sections = { { rows = { { text = locked and "Nothing moves until you unlock it" or "Drag things by their headers and handles", quiet = true } } } },
-		hints = { { "left", locked and "Unlock" or "Lock" }, { "right", "Options" } },
 	})
 end
+
+local function Lock() Shy.Settings.Change("Core", "locked", not HUD.Locked()) end
 
 local function Show()
 	if not button then return end
@@ -39,8 +39,8 @@ local function Start()
 	button = Shy.MinimapButton({
 		name = "ShyLockButton",
 		stay = true,
-		rank = Shy.MINIMAP_RANK.lock,   -- (the first to give way in a strip short of room)
-		listed = true,   -- (the core menu writes its row: folded in, it is not listed twice)
+		rank = Shy.MINIMAP_RANK.lock,   -- the first to go when the strip is too short
+		listed = true,   -- the minimap menu has a row for it already
 		icon = function(parent)
 			local mark = Shy.Maps.Mark(parent, FACE)
 			mark:Set(nil, STEEL, false)
@@ -56,19 +56,21 @@ local function Start()
 		setAngle = function(v) core.db.lockAngle = v end,
 		onClick = function(self, mouseButton)
 			if mouseButton == "LeftButton" then
-				HUD.SetLocked(not HUD.Locked())
+				Lock()
 			elseif mouseButton == "RightButton" then
 				UI.ContextMenu(self, function(root)
 					root:CreateTitle("Screen lock")
-					root:CreateCheckbox("Lock the screen", HUD.Locked, function() HUD.SetLocked(not HUD.Locked()) end)
-					root:CreateCheckbox("Show lock icons", HUD.LockHints, function() HUD.SetLockHints(not HUD.LockHints()) end)
+					root:CreateCheckbox("Lock the screen", HUD.Locked, Lock)
+					root:CreateCheckbox("Show lock icons", HUD.LockHints, function()
+						Shy.Settings.Change("Core", "lockHints", not HUD.LockHints())
+					end)
 				end)
 			end
 		end,
 		onEnter = Tip,
 		onLeave = function(self) UI.TipHide(self) end,
 	})
-	-- (Where the family's own button is: shown and hidden with it.)
+	-- Shown and hidden along with the Shy button.
 	local function Stand()
 		button:Place()
 		button:SetShown(core.db.minimap)

@@ -1,20 +1,18 @@
--- Shy.Chooser: choosing a theme, one flow wherever it is asked (the setup window's Theme page, the /shy
--- window's Theme room). A theme is its parts: a look, a color (one, or a gradient), a font, the bars'
--- fill and the icons' frames, your health's color and the look's own options. A preset is all of them picked to
--- go together; a part changed after makes the theme your own. Every pick goes on at once, so the screen, the
--- window and everything drawn here show it as it is made.
+-- Shy.Chooser: the theme picker, used by setup's Theme page and the /shy window's Theme room. A theme is a look, a
+-- color or gradient, a font, the bar fill, the icon frames, the health color and the look's options. A preset sets
+-- them all. Changing a part after that makes the theme "own" (shown as Custom). Every pick applies at once.
 --
---   Chooser.Preview(parent, width, height)   the HUD in what is worn, standing in the looks' scene: a unit's plate,
---                                            a bar of buttons, two buttons and a chat window with its typing row
---   Chooser.Summary(parent, width)           the theme worn, in words: its preset (or your own) and every part
---   Chooser.Gallery(parent, width, opts)     the presets as cards, each in its own look, color, bars, frames and
---                                            font, your own mix first, in kinds that fold; found by words and by
---                                            look:, group: and color:; opts.perRow, opts.height (a scroll area)
---   Chooser.Part(key, parent, width, opts)   one part's controls, keys in Chooser.PARTS; opts.background: the
---                                            Background slider with the look's options
---   Chooser.PARTS                            { key, name } in the order they are asked
---   Chooser.Room(parent, width, room, opts)  the whole flow in one place: the presets and every part, a tab each
--- Every frame has :Refresh() and refreshes itself when any part changes while it shows, and as it comes up.
+--   Chooser.Gallery(parent, width, opts)     the presets as cards, in groups that fold, with a search
+--     opts.perRow   the fewest cards in a row
+--     opts.height   makes it a scroll area this tall
+--     opts.head     false: no row for the search, the caller places f.search and f.found
+--     opts.keep     a table that remembers the scroll position when the gallery is made again
+--     opts.cut      true: calls Shy.HubTurn between the steps, so the /shy window can spread the work over frames
+--   Chooser.Part(key, parent, width, opts)   the controls of one part (keys: Chooser.PARTS). opts.background adds the
+--                                            Background slider to "options"
+--   Chooser.PARTS                            { key, name } of each part, in tab order
+--   Chooser.Room(parent, width, room, opts)  the presets and every part, with tabs
+-- Each frame has :Refresh(). It runs when the frame shows, and on any theme change while it's visible.
 
 local Shy = Shy
 local UI, Theme = Shy.UI, Shy.Theme
@@ -25,18 +23,15 @@ local floor, max = math.floor, math.max
 local Chooser = {}
 Shy.Chooser = Chooser
 
-local CARD_SCENE, CARD_GAP = 64, 12 -- a preset card's scene, and between cards
-local CARD_WIDE = 190                -- the widest a preset card grows: past it, a row takes another
-local LOOK_SCENE = 56               -- a look card's scene in the Look part
-local COLUMN, COL_GAP = 260, 16     -- a part's controls: two columns (narrower on a page without the room for both)
+local CARD_SCENE, CARD_GAP = 64, 12 -- height of a preset card's picture, and the gap between cards
+local LOOK_SCENE = 56               -- the same height for the cards of the Look tab
+local COLUMN, COL_GAP = 260, 16     -- controls are in two columns, narrower when the page is
 local function Column(width) return math.min(COLUMN, floor((width - COL_GAP) / 2)) end
-local NARROW = 600                  -- a page under that wide: the presets three to a row
-local ROW_GAP = 14                  -- between rows of controls
+local ROW_GAP = 14
 local HUES = 36                     -- swatches along the hue slider
-local TRACK = UI.colors.track   -- a bar's empty track
 
--- Every part's change, as the core tells it. `told.stamp` moves on at each: what was drawn for a stamp holds
--- until it moves.
+-- Fired when a part of the theme changes. Each one raises `told.stamp`, so a frame can tell whether what it drew is
+-- still current.
 local EVENTS = { "SHY_THEME", "SHY_BAR", "SHY_SLOT_STYLE", "SHY_HEALTH", "SHY_FONT" }
 local told = { stamp = 0 }
 for _, event in ipairs(EVENTS) do
@@ -62,22 +57,7 @@ local function Named(list, key, field)
 	end
 end
 
-local function FontName(key)
-	return Theme.FONTS and Named(Theme.FONTS, key or (Theme.Font and Theme.Font())) or nil
-end
-
--- The color worn, in a few words.
-local function ColorWords()
-	if Theme.Gradient() then
-		local key = Theme.GradientPick()
-		return key ~= "own" and Named(Theme.GRADIENTS, key) or "A gradient of your own"
-	end
-	local pick = Theme.Pick()
-	if pick == "custom" then return "Your own color" end
-	return Named(Theme.Picks(), pick, "text") or "Your own color"
-end
-
--- A preset's color in a few words, as they follow its look's name: a gradient by its name, a color in lower case.
+-- A preset's color in words, for use after the look's name. A gradient named like its preset is just "a gradient".
 local function PresetColorWords(preset)
 	if preset.gradient then
 		local named = Named(Theme.GRADIENTS, preset.gradient)
@@ -87,7 +67,34 @@ local function PresetColorWords(preset)
 	return ((Named(Theme.Picks(), preset.accent, "text") or ""):gsub("^%u", string.lower))
 end
 
--- A preset's color as a ramp (one stop for one color), cached per preset.
+-- The name of a theme you've changed, and the tooltips of the first card:
+--   on     you're using your changed theme
+--   kept   you're using a preset, and the card has the theme you changed before it
+--   worn   you're using a preset and haven't changed one yet
+local CUSTOM = { name = "Custom", on = "The theme you're using, with your changes.", kept = "The theme you changed. Click to use it again.",
+	worn = "The theme you're using. Change a part of it and it's kept here as Custom." }
+
+-- The line under a preset's card. "your" is left out so the line fits.
+local function PresetWords(preset)
+	return UI.LOOK_NAMES[preset.look] .. ", " .. (PresetColorWords(preset):gsub("^your ", ""))
+end
+
+-- The same line for a Chooser.Snapshot.
+local function PartsWords(t)
+	local color
+	if t.pick == "gradient" then
+		local key = Theme.GradientKey(t.gradient)
+		color = key and key ~= "own" and Named(Theme.GRADIENTS, key) or "a gradient"
+	elseif t.pick == "class" then
+		color = "class color"
+	else
+		color = t.pick ~= "custom" and Named(Theme.Picks(), t.pick, "text") or "custom color"
+		color = color:gsub("^%u", string.lower)
+	end
+	return UI.LOOK_NAMES[t.look] .. ", " .. color
+end
+
+-- A preset's color as a ramp (a plain color is a ramp with one stop). Not cached until its color is known.
 local presetRamps, presetAccents = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
 
 local function PresetRamp(preset)
@@ -117,7 +124,7 @@ local function PresetRamp(preset)
 	return ramp
 end
 
--- A preset's own accent for a card drawn in it: its color, a ramp's middle, cached per preset.
+-- Returns a function that gives a preset's accent color: the middle of its ramp.
 local function PresetAccent(preset)
 	local cached = presetAccents[preset]
 	if cached then return cached end
@@ -128,7 +135,7 @@ local function PresetAccent(preset)
 	return fn
 end
 
--- A ramp shown as a swatch: the gradient editor's ramp, or one flat color where it isn't loaded or for solid presets.
+-- The strip of color on a card. solid: one flat color, which is also used without the gradient editor.
 local function SolidSetRamp(self, ramp)
 	local stop = ramp.stops[1]
 	self.tex:SetColorTexture(Theme.HueColor(stop.h, stop.s, stop.l))
@@ -144,211 +151,12 @@ local function Swatch(parent, width, height, solid)
 	return f
 end
 
--- The preview
-
--- A bar in a piece: its dark track, its fill the bars' design in use, tinted by `color` (a function).
-local function Bar(owner, y, h, value)
-	local track = owner:CreateTexture(nil, "ARTWORK")
-	track:SetPoint("TOPLEFT", 8, -y)
-	track:SetPoint("TOPRIGHT", -8, -y)
-	track:SetHeight(h)
-	track:SetColorTexture(TRACK[1], TRACK[2], TRACK[3], TRACK[4])
-	local bar = CreateFrame("StatusBar", nil, owner)
-	bar:SetPoint("TOPLEFT", track, "TOPLEFT", 1, -1)
-	bar:SetPoint("BOTTOMRIGHT", track, "BOTTOMRIGHT", -1, 1)
-	Skin.HatchBar(bar)
-	bar:SetMinMaxValues(0, 1)
-	bar:SetValue(value)
-	return bar
-end
-
--- A piece's words on its header's middle, named its title as a real piece's are (a look may set them off).
-local function Title(panel, text)
-	local fs = UI.TitleText(panel, text, UI.HEAD.piece.text)
-	UI.OnHead(fs, "LEFT", panel, "LEFT", UI.HEAD.piece.pad)
-	if panel.shyLook then UI.LookTitle(panel.shyLook, fs, true) end
-	return fs
-end
-
-local CHAT_LINES = {
-	{ "[Trade] ", "Selling Linen Cloth x20" },
-	{ "[Guild] ", "Anyone for Ragefire?" },
-	{ "Kaito: ", "lfg Wailing Caverns" },
-	{ "", "You receive loot: Copper Ore x3" },
-	{ "[Party] ", "Pulling after this drink" },
-}
-local CHAT_FOOT = 24   -- the chat window's typing row
-
-function Chooser.Preview(parent, width, height)
-	local f = CreateFrame("Frame", nil, parent)
-	f:SetSize(width, height)
-	UI.Skin(f)
-	-- The world: dusk sky to a hazy horizon, the ground falling dark, as the looks' cards have it.
-	local SC = UI.SCENE
-	local scene = CreateFrame("Frame", nil, f)
-	scene:SetPoint("TOPLEFT", 1, -1)
-	scene:SetPoint("BOTTOMRIGHT", -1, 1)
-	scene:SetClipsChildren(true)
-	local sky = scene:CreateTexture(nil, "BACKGROUND")
-	sky:SetColorTexture(1, 1, 1, 1)
-	Shy.Gradient(sky, "VERTICAL", SC.haze[1], SC.haze[2], SC.haze[3], 1, SC.sky[1], SC.sky[2], SC.sky[3], 1)
-	sky:SetPoint("TOPLEFT")
-	sky:SetPoint("TOPRIGHT")
-	sky:SetHeight(height * 0.5)
-	local ground = scene:CreateTexture(nil, "BACKGROUND")
-	ground:SetColorTexture(1, 1, 1, 1)
-	Shy.Gradient(ground, "VERTICAL", SC.deep[1], SC.deep[2], SC.deep[3], 1, SC.ground[1], SC.ground[2], SC.ground[3], 1)
-	ground:SetPoint("TOPLEFT", sky, "BOTTOMLEFT")
-	ground:SetPoint("BOTTOMRIGHT")
-	-- The card's hairline over the scene and everything in it.
-	local rim = CreateFrame("Frame", nil, f)
-	rim:SetAllPoints()
-	rim:SetFrameLevel(f:GetFrameLevel() + 30)
-	for _, edge in ipairs(f.shyEdges) do edge:SetParent(rim) end
-
-	local m = 14
-	local colW = floor((width - 3 * m) / 2)
-	local strip = UI.HEAD_STRIP
-
-	-- A unit's plate: your name on its header, health and power under.
-	local plate = CreateFrame("Frame", nil, scene)
-	plate:SetSize(colW, strip + 34)
-	plate:SetPoint("TOPLEFT", m, -m)
-	UI.Panel(plate, { title = strip, cap = true, facets = false, hud = true })
-	f.name = Title(plate, UnitName("player") or "")
-	local health = Bar(plate, strip + 6, 12, 0.78)
-	local power = Bar(plate, strip + 20, 7, 0.55)
-
-	-- A bar of buttons in the console's housing, sunk where the look sinks content.
-	local PAD, SLOTS, SLOT_GAP = 8, 6, 4
-	local each = floor((colW - 2 * PAD - (SLOTS - 1) * SLOT_GAP) / SLOTS)
-	local console = CreateFrame("Frame", nil, scene)
-	console:SetSize(colW, each + 2 * PAD)
-	console:SetPoint("TOPLEFT", plate, "BOTTOMLEFT", 0, -12)
-	UI.Panel(console, { cap = true, facets = false, hud = true })
-	if console.shyLook then UI.LookContent(console.shyLook, { PAD, PAD, PAD, PAD }) end
-	f.slots = {}
-	for i = 1, SLOTS do
-		local holder = CreateFrame("Frame", nil, console)
-		holder:SetSize(each, each)
-		holder:SetPoint("TOPLEFT", PAD + (i - 1) * (each + SLOT_GAP), -PAD)
-		local icon = holder:CreateTexture(nil, "ARTWORK")
-		icon:SetAllPoints()
-		local picture = GetActionTexture(i)
-		if picture then icon:SetTexture(picture) else icon:Hide() end
-		f.slots[i] = Slot.New(holder, { icon = picture and icon or nil, hover = false })
-	end
-
-	-- Two buttons in the look's make: the one that goes ahead, and the other.
-	local half = floor((colW - 8) / 2)
-	f.yes = UI.Button(scene, "Accept", half, function() end)
-	f.yes:SetPoint("TOPLEFT", console, "BOTTOMLEFT", 0, -14)
-	if f.yes.SetPrimary then f.yes:SetPrimary(true) end
-	f.no = UI.Button(scene, "Decline", half, function() end)
-	f.no:SetPoint("LEFT", f.yes, "RIGHT", 8, 0)
-
-	-- A chat window: its tab's name on the header, a few lines, and the typing row along its foot.
-	local chat = CreateFrame("Frame", nil, scene)
-	chat:SetPoint("TOPLEFT", plate, "TOPRIGHT", m, 0)
-	chat:SetPoint("BOTTOMRIGHT", -m, m)
-	UI.Panel(chat, { title = strip, cap = true, facets = false, hud = true })
-	Title(chat, "General")
-	if chat.shyLook then UI.LookZones(chat.shyLook, nil, CHAT_FOOT) end
-	local y = strip + 8
-	for _, line in ipairs(CHAT_LINES) do
-		local fs = UI.Words(chat, UI.TextFont(UI.TYPE.note), C.text, { wrap = false })
-		fs:SetPoint("TOPLEFT", 9, -y)
-		fs:SetPoint("RIGHT", chat, "RIGHT", -8, 0)
-		fs:SetText(line[1] == "" and line[2] or (UI.Wrap(C.dim, line[1]) .. line[2]))
-		y = y + 15
-	end
-	local seam = chat:CreateTexture(nil, "ARTWORK")
-	seam:SetHeight(1)
-	seam:SetPoint("BOTTOMLEFT", 4, CHAT_FOOT)
-	seam:SetPoint("BOTTOMRIGHT", -4, CHAT_FOOT)
-	Theme.Paint(seam, C.border, UI.RULE.line)
-	local typing = UI.Words(chat, UI.TextFont(UI.TYPE.note), C.text)
-	typing:SetPoint("BOTTOMLEFT", 9, (CHAT_FOOT - 11) / 2)
-	typing:SetText("Say: on my way|")
-	f.plate, f.console, f.chat = plate, console, chat
-
-	function f:Refresh()
-		-- The bars' colors: your health's and your accent (a gradient's, where the bar stands).
-		Theme.Tint(health:GetStatusBarTexture(), function() return Skin.HealthRGB() end)
-		Theme.Tint(power:GetStatusBarTexture(), Theme.Accent)
-	end
-	Follow(f)
-	f:Refresh()
-	return f
-end
-
--- The summary
-
-local SUMMARY_ROWS = { { "look", "Look" }, { "color", "Color" }, { "font", "Font" }, { "text", "Text" }, { "bar", "Bars" }, { "slot", "Icon frames" },
-	{ "health", "Your health" } }
-
-local function PartWords(key)
-	local look = Theme.Look()
-	if key == "look" then return UI.LOOK_NAMES[look] end
-	if key == "color" then return ColorWords() end
-	if key == "font" then return FontName() end
-	if key == "text" then return Named(Theme.TEXTS, Theme.TextEffect(), "name") end
-	if key == "bar" then return Skin.BarFor(look).name end
-	if key == "slot" then return Slot.StyleFor(look).name end
-	if key == "health" then return Named(Skin.HealthPicks(), Skin.HealthColor(), "text") or "Your own color" end
-end
-
-function Chooser.Summary(parent, width)
-	local f = CreateFrame("Frame", nil, parent)
-	-- (The brand's words in the theme's font, not a header's: a look's header lettering is for its own strip.)
-	f.title = UI.Text(f, "", UI.TYPE.heading, true, C.head)
-	UI.HeadInk(f.title, "lead")
-	f.title:SetPoint("TOPLEFT")
-	f.words = UI.Text(f, "", UI.TYPE.body, false, C.dim)
-	f.words:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -5)
-	f.words:SetWidth(width)
-	f.words:SetWordWrap(true)
-	f.rows = {}
-	local labelW = 96
-	for i, row in ipairs(SUMMARY_ROWS) do
-		local label = UI.Text(f, row[2], UI.TYPE.body, false, C.dim)
-		local value = UI.Text(f, "", UI.TYPE.body, false, C.text)
-		value:SetWidth(width - labelW)
-		value:SetWordWrap(false)
-		f.rows[i] = { key = row[1], label = label, value = value }
-	end
-	function f:Refresh()
-		local worn = Theme.PresetWorn()
-		local preset = worn ~= "own" and Named(Theme.PRESETS, worn, "desc") and worn
-		self.title:SetText(preset and Named(Theme.PRESETS, worn) or "Your own")
-		self.words:SetText(preset and Named(Theme.PRESETS, worn, "desc") or "Your own mix of a look, a color and a finish.")
-		local y = -(self.title:GetStringHeight() + 5 + self.words:GetStringHeight() + 12)
-		for _, row in ipairs(self.rows) do
-			local said = PartWords(row.key)
-			row.label:SetShown(said ~= nil)
-			row.value:SetShown(said ~= nil)
-			if said then
-				row.label:ClearAllPoints()
-				row.label:SetPoint("TOPLEFT", 0, y)
-				row.value:ClearAllPoints()
-				row.value:SetPoint("TOPLEFT", labelW, y)
-				row.value:SetText(said)
-				y = y - 18
-			end
-		end
-		self:SetSize(width, -y)
-	end
-	Follow(f)
-	f:Refresh()
-	return f
-end
-
 -- The presets
 
--- The mix you made, kept when a preset goes on over it, so your own card can put it back.
+-- The theme you changed (a Chooser.Snapshot), saved when you pick a preset so the Custom card can bring it back.
 local ownMix
 
--- What is worn now, every part: what a page plans, what the window puts back, your own mix.
+-- Every part of the current theme. Chooser.Wear puts it back on.
 function Chooser.Snapshot()
 	local _, hue, sat, light = Theme.Mode()
 	local look = Theme.Look()
@@ -357,11 +165,10 @@ function Chooser.Snapshot()
 	return { look = look, bar = Skin.Bar(), slot = Slot.Style(), ground = Slot.Ground(), pick = Theme.Pick(), hue = hue, sat = sat, light = light,
 		health = Skin.HealthColor(), healthHSL = { Skin.HealthHSL() }, strength = floor(Theme.Strength() * 100 + 0.5), wells = floor(Slot.WellArt() * 100 + 0.5),
 		gradient = Theme.Gradient(), font = Theme.Font and Theme.Font() or nil, options = options,
-		text = Theme.TextChosen() or false, textStrength = Theme.TextStrength(),   -- (text false: the look's own)
-		frames = Theme.StyleKey("frames") or false, plates = Theme.StyleKey("plates") or false }   -- (false: no unit style)
+		text = Theme.TextChosen() or false, textStrength = Theme.TextStrength(),   -- text false: the look's effect
+		frames = Theme.StyleKey("frames") or false, plates = Theme.StyleKey("plates") or false }   -- false: no unit style
 end
 
--- Two parts alike, tables by what they hold (a ramp's stops, a color's three numbers).
 local function Alike(a, b)
 	if type(a) ~= "table" or type(b) ~= "table" then return a == b end
 	for k, v in pairs(a) do
@@ -373,8 +180,7 @@ local function Alike(a, b)
 	return true
 end
 
--- Every part of `t` (Chooser.Snapshot's shape) put on, as one change (Theme.Batch): the screen is restyled once.
--- Only the parts that differ from what is worn go on: putting back a look nobody changed costs nothing.
+-- Applies a snapshot. Unchanged parts are skipped, so putting back the current theme costs nothing.
 local function Put(t)
 	local now = Chooser.Snapshot()
 	for key, value in pairs(t.options or {}) do
@@ -391,7 +197,6 @@ local function Put(t)
 	elseif t.health and t.health ~= now.health then
 		Skin.SetHealthColor(t.health)
 	end
-	-- The accent: a pick as it is, your own color, or a gradient.
 	if t.pick == "custom" then
 		if now.pick ~= "custom" or t.hue ~= now.hue or t.sat ~= now.sat or t.light ~= now.light then
 			Theme.Set("hue", t.hue, t.sat, t.light)
@@ -414,20 +219,20 @@ function Chooser.Wear(t)
 	Theme.Batch(Put, t)
 end
 
--- A preset put on; the mix worn before it is kept when it was your own.
+-- key: a preset's key, or "own" for the theme you changed.
 function Chooser.Pick(key)
 	if key == "own" then
-		if ownMix then Chooser.Wear(ownMix) end
+		-- ownMix can be older than what you've changed since, so don't put it over a theme that's already yours.
+		if ownMix and Theme.PresetWorn() ~= "own" then Chooser.Wear(ownMix) end
 		return
 	end
 	if Theme.PresetWorn() == "own" then ownMix = Chooser.Snapshot() end
 	Theme.SetPreset(key)
 end
 
--- A card: the preset's look in the scene, its bars, frames and color, its name in its own font.
-local cardOpts = { scene = CARD_SCENE, short = true }
+local cardOpts = { scene = CARD_SCENE, short = true }   -- reused for every preset card
 local function PresetCard(parent, width, preset)
-	-- (Its look's options as the preset has them, not the worn ones: a frame drawn as the preset draws it.)
+	-- The card shows the preset's look options, not the ones you use.
 	local parts = Theme.PresetParts(preset.key)
 	cardOpts.accent = PresetAccent(preset)
 	cardOpts.options = parts and parts.options or nil
@@ -436,9 +241,8 @@ local function PresetCard(parent, width, preset)
 	card.key = preset.key
 	card.name:SetText(preset.name)
 	if UI.TitleFace then UI.TitleFace(card.name, UI.TYPE.card, "", preset.font or Theme.FONT) end
-	-- (One short line under its name: "your" left out, so it never runs past the card.)
-	card.words:SetText(UI.LOOK_NAMES[preset.look] .. ", " .. (PresetColorWords(preset):gsub("^your ", "")))
-	card:SetBar(Skin.BarFile(preset.bar, preset.look))
+	card.words:SetText(PresetWords(preset))
+	card:SetBar(Skin.BarFile(preset.bar, preset.look, card))
 	card:SetSlots(preset.slot)
 	card.ramp = Swatch(card, width - 2, 3, preset.gradient == nil)
 	card.ramp:SetPoint("TOPLEFT", card.scene, "BOTTOMLEFT", 0, 0)
@@ -447,73 +251,32 @@ local function PresetCard(parent, width, preset)
 	return card
 end
 
--- The welcome's picture of your theme (the step's Picture): a card's scene, as the gallery draws it, in what you
--- wear, scaled to `height`. Picks go on as they are made, so what you wear is what the plan holds.
--- The housing's look reaches past its frame by about PICTURE_RIM at its foot; the cooldowns ride PICTURE_OVER over its top.
-local PICTURE_RIM, PICTURE_OVER = 6, 10
-function Chooser.Picture(parent, width, height)
-	local scale = height / CARD_SCENE
-	local card = UI.LookCard(parent, floor(width / scale + 0.5), nil, { scene = CARD_SCENE, short = true })
-	card:SetScale(scale)
-	card:EnableMouse(false)
-	card:SetPoint("TOPLEFT")
-	card.name:Hide()
-	card.words:Hide()
-	card.used:Hide()
-	-- The housing whole in its well: its foot (and the look's border under it, PICTURE_RIM) clear of the well's
-	-- foot, lifted as far as that takes and no further than the cooldowns over it allow. Measured as drawn, a frame
-	-- after it is laid out.
-	local lift = 0
-	local function Seat()
-		local pb, pt, wb, wt = card.piece:GetBottom(), card.piece:GetTop(), parent:GetBottom(), parent:GetTop()
-		if not (pb and pt and wb and wt) or issecretvalue(pb) or issecretvalue(wb) then return end
-		local ps, ws = card.piece:GetEffectiveScale(), parent:GetEffectiveScale()
-		local short = (wb * ws + PICTURE_RIM * ps) - pb * ps                  -- how far the foot is under where it should be
-		local room = wt * ws - (pt + PICTURE_OVER) * ps                       -- how far it can go up, the cooldowns still in
-		local up = math.max(0, math.min(short, room)) / card:GetEffectiveScale()
-		if math.abs(up) < 0.5 then return end
-		lift = lift + up
-		card:ClearAllPoints()
-		card:SetPoint("TOPLEFT", 0, lift)
-	end
-	function card:Refresh()
-		self.look = Theme.Look()
-		UI.SetLook(self.piece, nil)
-		self:SetBar(Skin.BarFile(Skin.Bar(), self.look))
-		self:SetSlots(Slot.Style())
-		C_Timer.After(0, Seat)
-	end
-	return card
-end
-
--- Your own card: the scene in what you wear (or wore before a preset), first in the gallery.
+-- The first card in the gallery. It shows the theme you changed, as Custom. If you haven't changed one, it shows the
+-- preset you're using.
 local function OwnCard(parent, width)
 	local card = UI.LookCard(parent, width, nil, { scene = CARD_SCENE, short = true, onClick = function() Chooser.Pick("own") end })
 	card.key = "own"
-	card.name:SetText("Your own")
+	card.name:SetText(CUSTOM.name)
 	card.ramp = Swatch(card, width - 2, 3)
 	card.ramp:SetPoint("TOPLEFT", card.scene, "BOTTOMLEFT", 0, 0)
-	UI.Help(card, "Your own", "Your own mix. It stays here when you pick a preset, so you can come back to it.")
+	UI.Help(card, function() return card.name:GetText() end, function() return card.says end)
 	return card
 end
 
--- opts.perRow: the fewest to a row. A wider room (the window maximized) takes more, each no wider than CARD_WIDE:
--- it shows more presets, never the same ones larger.
--- A card is a look's housing with its art: the ones in sight are made as the gallery first shows, CARD_TURN ms of
--- them in that frame and the rest in the frames after, then the row under them a few at a time (CARD_TURN ms a
--- frame, while it shows). Any card that scrolls into sight first is made as it does.
--- Every card is the same size, so where each stands is known before it is made. f.cards[i] makes the one asked for.
+-- Cards are slow to make, so they're made over several frames: the visible ones first, then the row below them. A card
+-- scrolled into view before that is made right away. Every card is the same size, so its place is known before it's
+-- made. CARD_TURN: ms per frame. CARD_LIMIT: cards per frame after the first.
 local CARD_TURN, CARD_LIMIT = 2, 2
--- The presets' kinds, in order, each by the looks it holds. Your own card and the house's lead.
+-- The groups in the gallery, by look. The first has your card and the presets marked `house`.
 local GROUPS = {
 	{ title = "Yours", house = true },
-	{ title = "Default", looks = { native = true, retail = true, heritage = true } },
+	{ title = "Default", looks = { forever = true, native = true, retail = true, vanilla = true, heritage = true } },
 	{ title = "Metal and leather", looks = { forged = true, riveted = true, stitched = true } },
 	{ title = "Scrap and fire", looks = { salvage = true, charred = true } },
 	{ title = "Glass and light", looks = { eclipse = true, clear = true, steel = true, terminal = true } },
 	{ title = "Comic books", looks = { comic = true } },
 	{ title = "Gardens", looks = { grove = true } },
-	{ title = "Space", looks = { galaxy = true } },
+	{ title = "Space", looks = { galaxy = true, road = true } },
 	{ title = "Holidays", looks = { yule = true, valentine = true, newyear = true } },
 	{ title = "More" },
 }
@@ -529,21 +292,20 @@ local GAL = UI.GALLERY
 function Chooser.Gallery(parent, width, opts)
 	opts = opts or {}
 	local usable = width - (opts.height and 14 or 0)
-	local perRow = max(opts.perRow or 3, floor((usable + CARD_GAP) / (CARD_WIDE + CARD_GAP)))
+	local perRow = max(opts.perRow or width < GAL.NARROW and GAL.PER_ROW_NARROW or GAL.PER_ROW,
+		floor((usable + CARD_GAP) / (GAL.CARD_WIDE + CARD_GAP)))
 	local each = floor((usable - (perRow - 1) * CARD_GAP) / perRow)
 	local step = each + CARD_GAP
 	local f = CreateFrame("Frame", nil, parent)
-	-- The search at the top right, the cards under it. (opts.head = false: no row of its own, f.search and f.found
-	-- the host's to place, as on its tabs' row.)
 	local top = opts.head == false and 0 or GAL.SEARCH + GAL.UNDER
-	-- (Each caption's caret hangs left of the cards, as every fold's does: the cards' frame starts that far left.)
+	-- The fold arrows are left of the cards, so the holder starts this much further left.
 	local LEAD = UI.FoldHang()
 	local area, holder
 	local tall, view = 0, opts.height and max(1, opts.height - top)
-	-- (settling: sized again or put back where you were, not scrolled by you: what comes into sight is made in turns)
+	-- settling: true while our code scrolls or resizes. Cards then come over several frames, not all at once.
 	local InSight, Appear, settling
 	if opts.height then
-		-- (How far it scrolls, from its own cards: known at once, so a place kept can be put back as it is made.)
+		-- The range comes from `tall`, which is right before the game has laid the frame out.
 		area = UI.ScrollArea(f, width + LEAD, view, { range = function() return max(0, tall - view) end,
 			onScroll = function()
 				if settling then
@@ -558,10 +320,10 @@ function Chooser.Gallery(parent, width, opts)
 		holder = CreateFrame("Frame", nil, f)
 		holder:SetPoint("TOPLEFT", -LEAD, -top)
 	end
-	-- (A preset of a look that isn't there can't be put on, so it isn't offered.) By place: false is your own.
+	-- The list of cards by index: false for your card, then the presets whose look is loaded and offered.
 	local offered = { false }
 	for _, preset in ipairs(Theme.PRESETS) do
-		if UI.LOOK_NAMES[preset.look] then offered[#offered + 1] = preset end
+		if UI.LOOK_NAMES[preset.look] and UI.LookSays("offered", preset.look) ~= false then offered[#offered + 1] = preset end
 	end
 	local groups = {}
 	for _, group in ipairs(GROUPS) do groups[#groups + 1] = { title = group.title, all = {}, now = {}, n = 0 } end
@@ -569,13 +331,12 @@ function Chooser.Gallery(parent, width, opts)
 		local group = groups[GroupOf(preset)]
 		group.all[#group.all + 1] = i
 	end
-	local made, painted = {}, nil   -- painted: the preset the made cards are lit for
-	local rows, where, wherePool, strips, count = {}, {}, {}, {}, 0   -- where[i]: { row, col } of a card listed
+	local made, painted = {}, nil   -- painted: the key of the lit card
+	local rows, where, wherePool, strips, count = {}, {}, {}, {}, 0   -- where[i]: { row, col } of card i, nil if not listed
 	made[1] = OwnCard(holder, each)
 	local high = made[1]:GetHeight()
 	if opts.cut and Shy.HubTurn then Shy.HubTurn() end
-	local folds   -- (made with the list, under; a card placed asks it whether its category just opened)
-	-- A card in its place: its row's top, under the row's captions.
+	local folds
 	local function Place(i, card)
 		local at = where[i]
 		card:ClearAllPoints()
@@ -596,7 +357,7 @@ function Chooser.Gallery(parent, width, opts)
 		if painted ~= nil then card:Paint(card.key == painted) end
 		return card
 	end
-	-- What it is found by: built as something is first typed.
+	-- The search index, built when you first type. The numbers are weights.
 	local index
 	local function Index()
 		if index then return index end
@@ -608,25 +369,24 @@ function Chooser.Gallery(parent, width, opts)
 					index:Add(i, { { preset.name or "", 8 }, { UI.LOOK_NAMES[preset.look] or "", 4 }, { PresetColorWords(preset), 4 },
 						{ group.title, 4 }, { preset.desc or "", 2 } })
 				else
-					index:Add(i, { { "Your own", 8 }, { "mix custom", 2 }, { group.title, 4 } })
+					index:Add(i, { { CUSTOM.name, 8 }, { "your own changed wearing", 2 }, { group.title, 4 } })
 				end
 			end
 		end
 		return index
 	end
-	-- What `look:`, `group:` and `color:` find: a preset's look (its name and key), its kind, its color's words.
+	-- For searches like look:comic.
 	local query = { names = { "look", "group", "color" }, tags = function(i)
 		local preset = offered[i]
 		if not preset then return nil end
 		return { look = (UI.LOOK_NAMES[preset.look] or "") .. " " .. preset.look, group = groups[GroupOf(preset)].title,
 			color = PresetColorWords(preset) }
 	end }
-	-- Everything, or what the words typed find: cards are moved, shown and hidden, never made again. A kind folded
-	-- is its caption alone, kept for the account.
+	-- The search result by card index, nil without a search. List lays out the rows and moves or hides the cards made.
 	local found
 	local Say = UI.GalleryNone(f, "No preset has all of that.", holder)
 	f.found = UI.Text(f, "", UI.TYPE.note, false, C.dim)
-	folds = UI.GalleryFolds("themes", f)
+	folds = UI.GalleryFolds("themes")
 	local function List(cut)
 		local n = 0
 		for _, group in ipairs(groups) do
@@ -639,7 +399,7 @@ function Chooser.Gallery(parent, width, opts)
 				end
 			end
 		end
-		count = UI.GalleryFlow(groups, perRow, rows, nil, folds, step)
+		count = UI.GalleryFlow(groups, perRow, rows, folds)
 		wipe(where)
 		local y = 0
 		for r = 1, count do
@@ -667,7 +427,7 @@ function Chooser.Gallery(parent, width, opts)
 			strip:SetSize(perRow * step - CARD_GAP, GAL.CAPTION)
 			strip:ClearAllPoints()
 			strip:SetPoint("TOPLEFT", LEAD, -y + row.h)
-			UI.GalleryCaptions(strip, row, step, nil, folds, high)
+			UI.GalleryCaptions(strip, row, step, folds, high)
 			strip:Show()
 			if cut and madeStrip and Shy.HubTurn then Shy.HubTurn() end
 		end
@@ -686,7 +446,7 @@ function Chooser.Gallery(parent, width, opts)
 		end
 		if InSight then InSight() end
 	end
-	-- The cards on the rows in sight, if only a sliver of one.
+	-- The first and last visible row, nil if none is.
 	local function Sight()
 		local from = area and area:At() or 0
 		local to = from + (area and view or tall)
@@ -700,6 +460,8 @@ function Chooser.Gallery(parent, width, opts)
 		end
 		return first, last
 	end
+	-- Makes the missing cards of these rows, until the time `stop` (debugprofilestop) or `limit` cards. Returns whether
+	-- all are made, and whether it made any.
 	local function MakeRows(first, last, stop, limit)
 		local madeAny, built = false, 0
 		for r = first or 1, last or 0 do
@@ -718,9 +480,8 @@ function Chooser.Gallery(parent, width, opts)
 	if opts.cut and Shy.HubTurn then Shy.HubTurn() end
 	List(opts.cut)
 	folds.onChange = function() List() end
-	-- As it first shows, the cards in sight not made yet: as many as CARD_TURN ms allow in that frame, the rest
-	-- by the driver in the frames after, in reading order. Every card's place is known first, so nothing moves.
-	-- Deduplicate per frame via madeAt so Gallery, Fit, and OnShow do not stack multiple batches in one frame.
+	-- Makes some of the visible cards now, and the driver makes the rest. madeAt is the time of the last batch, so calls
+	-- from several places in one frame make only one.
 	local driver, madeAt
 	function Appear()
 		if Shy.WhenSeen(f, f, Appear) then return end
@@ -734,6 +495,7 @@ function Chooser.Gallery(parent, width, opts)
 		MakeRows(first, last, debugprofilestop() + CARD_TURN)
 		if driver then driver:Wake() end
 	end
+	-- Makes all visible cards now, for when you scroll.
 	function InSight()
 		if Shy.WhenSeen(f, f, Appear) then return end
 		MakeRows(Sight())
@@ -741,8 +503,7 @@ function Chooser.Gallery(parent, width, opts)
 	end
 	if opts.cut and Shy.HubTurn then Shy.HubTurn() end
 	Appear()
-	-- Then the row under those in sight, in turns while it shows (from the frame after it shows, which is busy
-	-- enough): there before you scroll to it. The rest wait to be scrolled near.
+	-- Makes the rest of the visible cards, then the row below them. fresh: just shown, so that row waits a frame.
 	local fresh = false
 	f:HookScript("OnShow", function() fresh = true end)
 	driver = Shy.Driver(f, "theme: the presets' cards made", function()
@@ -760,14 +521,13 @@ function Chooser.Gallery(parent, width, opts)
 		end
 		return not MakeRows(first, math.min(count, last + 1), stop, CARD_LIMIT)
 	end)
-	-- Those in sight made in the /shy window's turns while it is open: the room comes up with them.
+	-- The /shy window can make the visible cards ahead of time, before you open the room.
 	if Shy.HubWarm then
 		Shy.HubWarm(function(deadline)
 			local first, last = Sight()
 			return (MakeRows(first, last, deadline))
 		end, false, "theme")
 	end
-	-- The search, at the top right; how many it finds beside it. (The same presets found again: nothing laid again.)
 	if opts.cut and Shy.HubTurn then Shy.HubTurn() end
 	local typed = ""
 	f.search = UI.SearchBox(f, math.min(GAL.SEARCH_MOST, width), { height = GAL.SEARCH,
@@ -790,8 +550,8 @@ function Chooser.Gallery(parent, width, opts)
 		end })
 	f.search:SetPoint("TOPRIGHT")
 	f.found:SetPoint("RIGHT", f.search, "LEFT", -8, 0)
-	-- (A row of its own on a narrow page: the field takes the whole of it, what it found at its end.)
-	if opts.head ~= false and width < NARROW then
+	-- On a narrow page the search fills its row, with the count inside it.
+	if opts.head ~= false and width < GAL.NARROW then
 		f.search:ClearAllPoints()
 		f.search:SetPoint("TOPLEFT")
 		f.search:SetWidth(usable)
@@ -800,8 +560,7 @@ function Chooser.Gallery(parent, width, opts)
 		f.found:SetPoint("RIGHT", f.search, "RIGHT", -GAL.SEARCH - 2, 0)
 	end
 	f.found:Hide()
-	-- (Read from outside, a card asked for is there: made then if it wasn't yet. f.count is how many: the game's
-	-- Lua counts no table by its __len, so walk it by number.)
+	-- f.cards[i] makes the card if needed. Loop to f.count: Lua 5.1 ignores __len on tables, so #f.cards is 0.
 	f.count = #offered
 	f.cards = setmetatable({}, { __index = function(_, i)
 		if type(i) == "number" then return Make(i) end
@@ -811,12 +570,12 @@ function Chooser.Gallery(parent, width, opts)
 		f.handlesScroll = true
 		f:SetSize(width, opts.height)
 	end
-	-- Where a card stands in the list (nil: not listed), and the row it heads.
+	-- How far down the list a card is, nil if it's not listed.
 	function f:At(i)
 		local at = where[i]
 		return at and at.row.y + UI.GalleryCardsAt(at.row) or nil
 	end
-	-- How many cards stand on the rows in sight (more: and on that many rows under them).
+	-- How many cards are in the visible rows, plus `more` rows below them.
 	function f:InSight(more)
 		local first, last = Sight()
 		local n = 0
@@ -834,9 +593,8 @@ function Chooser.Gallery(parent, width, opts)
 		Appear()
 	end
 	function f:Type(text) self.search:SetText(text) end
-	-- Where it stands is kept by the card at its top (opts.keep, a table its room hands every gallery it makes): the
-	-- window makes the room again for another width when a look's border changes its own, and you are still where
-	-- you were in the list.
+	-- A new look can change the window's width, and the window then makes the gallery again. opts.keep remembers the
+	-- first visible card, so the new gallery scrolls to it.
 	local keep = area and opts.keep
 	if keep then
 		local function Stand()
@@ -857,7 +615,7 @@ function Chooser.Gallery(parent, width, opts)
 		f:HookScript("OnShow", Stand)
 		Stand()
 	end
-	-- (Drawn again only when the theme moved on since: a room shown again, or read again as it shows, asks often.)
+	-- Refresh is called often, so it only draws after a theme change.
 	local drawn
 	function f:Refresh()
 		if drawn == told.stamp then return end
@@ -865,19 +623,26 @@ function Chooser.Gallery(parent, width, opts)
 		local worn = Theme.PresetWorn()
 		painted = worn
 		local own = made[1]
-		-- Your own card shows what you wear while it is yours, else the mix kept for you; none yet: dimmed.
+		-- The first card. While it shows the preset you're using, both that card and this one are lit.
 		local mix = worn == "own" and Chooser.Snapshot() or ownMix
 		own.look = mix and mix.look or Theme.Look()
-		own:SetAlpha(mix and 1 or 0.5)
-		if worn == "own" then
-			local said = ColorWords()
-			own.words:SetText(UI.LOOK_NAMES[own.look] .. ", " .. (Theme.Gradient() and said or said:gsub("^%u", string.lower)))
+		if mix then
+			own.name:SetText(CUSTOM.name)
+			own.words:SetText(PartsWords(mix))
+			own.says = worn == "own" and CUSTOM.on or CUSTOM.kept
 		else
-			own.words:SetText(mix and (UI.LOOK_NAMES[own.look] .. ", as you left it") or "Mix your own")
+			for _, preset in ipairs(Theme.PRESETS) do
+				if preset.key == worn then
+					own.name:SetText(preset.name)
+					own.words:SetText(PresetWords(preset))
+				end
+			end
+			own.says = CUSTOM.worn
 		end
-		-- Worn, it is the theme's housing; kept, the look you left (in the color on screen: a card has one accent).
-		UI.SetLook(own.piece, worn ~= "own" and own.look or nil)
-		own:SetBar(Skin.BarFile(mix and mix.bar or Skin.Bar(), own.look))
+		-- nil follows your current theme. A saved theme shows its look, but in your current accent color.
+		own:SetOptions(worn ~= "own" and mix and mix.options or nil)
+		own:SetScene(worn ~= "own" and own.look or nil)
+		own:SetBar(Skin.BarFile(mix and mix.bar or Skin.Bar(), own.look, own))
 		own:SetSlots(mix and mix.slot or Slot.Style())
 		if worn == "own" or not mix then
 			own.ramp:SetRamp(Theme.Stops())
@@ -885,7 +650,8 @@ function Chooser.Gallery(parent, width, opts)
 			own.ramp:SetRamp(mix.gradient or { stops = { { at = 0, h = mix.hue, s = mix.sat, l = mix.light } }, mids = {} })
 		end
 		for _, card in pairs(made) do
-			card:Paint(card.key == worn)
+			local first = card == own and (worn == "own" or not mix)
+			card:Paint(first or card.key == worn, first)
 		end
 	end
 	Follow(f)
@@ -903,7 +669,6 @@ Chooser.PARTS = {
 	{ key = "options", name = "Options" },
 }
 
--- Whether a part can be offered here (the font needs its picker).
 function Chooser.Offered(key)
 	if key == "font" then return UI.FontPicker ~= nil end
 	return true
@@ -911,15 +676,24 @@ end
 
 local Parts = {}
 
--- The looks as cards, each a housing of its make in the scene, in your color, font, bars and frames.
+-- A card for each look, in your color, bars and frames.
 function Parts.look(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
 	local perRow = max(1, floor((width + 12) / (176 + 12)))
 	local each = floor((width - (perRow - 1) * 12) / perRow)
 	local cards = {}
 	local tall = 0
-	for i, look in ipairs(Theme.LOOKS) do
-		local card = UI.LookCard(f, each, look, { scene = LOOK_SCENE, short = true, onClick = function(pick) Theme.SetLook(pick) end })
+	local looks = {}
+	for _, look in ipairs(Theme.LOOKS) do
+		if UI.LookSays("offered", look) ~= false then looks[#looks + 1] = look end
+	end
+	for i, look in ipairs(looks) do
+		local card = UI.LookCard(f, each, look, { scene = LOOK_SCENE, short = true, onClick = function(pick)
+			Theme.Batch(function()
+				if pick ~= Theme.Look() and UI.GameUntinted(pick) then Theme.SetLookOption(pick, "tint", true) end
+				Theme.SetLook(pick)
+			end)
+		end })
 		local column, row = (i - 1) % perRow, floor((i - 1) / perRow)
 		card:SetPoint("TOPLEFT", column * (each + 12), -row * (card:GetHeight() + 12))
 		cards[look] = card
@@ -938,12 +712,10 @@ function Parts.look(parent, width)
 	return f
 end
 
--- Your color: one, picked or made on the sliders, or a gradient made in the editor.
 function Parts.color(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
 	local COL = Column(width)
 	local ramped = UI.GradientEditor ~= nil
-	-- One color or a gradient: the choice that decides what stands under it.
 	local one = UI.Button(f, "One color", 130, function()
 		if Theme.Gradient() then Theme.SetGradientPick(nil) end
 	end)
@@ -955,8 +727,8 @@ function Parts.color(parent, width)
 	many:SetShown(ramped)
 	local top = -(24 + ROW_GAP)
 
-	-- One color: your class's, any class's, one of ours, or your own. A pick fills the sliders; moving one makes the
-	-- color your own, put on once the slider rests (`own` holds it meanwhile, so the sliders never jump back).
+	-- Moving a slider makes the color your own. It's applied when the slider stops. Until then `own` has the { h, s, l }
+	-- you're setting, so the sliders don't jump back.
 	local solid = CreateFrame("Frame", nil, f)
 	solid:SetPoint("TOPLEFT", 0, top)
 	local own
@@ -989,7 +761,7 @@ function Parts.color(parent, width)
 		{ width = COL, format = function(v) return v .. "\194\176" end, color = Making,
 			desc = "Your accent color's hue. " .. Theme.SAPPHIRE .. "\194\176 matches the logo." })
 	hue:SetPoint("TOPLEFT", COL + COL_GAP, 0)
-	-- Under the hue, every hue at the saturation and lightness in use.
+	-- The strip of hues under the Hue slider.
 	local strip = CreateFrame("Frame", nil, solid)
 	strip:SetSize(COL, 5)
 	strip:SetPoint("TOPLEFT", hue, "BOTTOMLEFT", 0, -2)
@@ -1023,7 +795,6 @@ function Parts.color(parent, width)
 		end
 	end
 
-	-- A gradient: the editor, put on once a drag rests.
 	local editor
 	if ramped then
 		editor = UI.GradientEditor(f, width, { get = Theme.Gradient, set = Theme.SetGradientSoon })
@@ -1048,7 +819,6 @@ function Parts.color(parent, width)
 	return f
 end
 
--- The font of every title, header, tab and button.
 function Parts.font(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
 	local COL = Column(width)
@@ -1058,8 +828,7 @@ function Parts.font(parent, width)
 	words:SetPoint("TOPLEFT", COL + COL_GAP, -4)
 	words:SetWidth(width - COL - COL_GAP)
 	words:SetWordWrap(true)
-	-- What the words wear to stand off their ground: the look's own, or one picked (hovering one shows it), and how
-	-- deep a shadow is.
+	-- The effect behind text (shadow, outline). Pointing at one in the list shows it on screen.
 	local effects = { { value = "look", text = "By look" } }
 	for _, t in ipairs(Theme.TEXTS) do effects[#effects + 1] = { value = t.key, text = t.name } end
 	local text = UI.Dropdown(f, "Text", effects, function() return Theme.TextChosen() or "look" end,
@@ -1072,7 +841,7 @@ function Parts.font(parent, width)
 		{ width = COL, format = function(v) return v .. "%" end, enabled = function() return Theme.TextEffect() == "shadow" end,
 			desc = "How deep the shadow under text is." })
 	deep:SetPoint("TOPLEFT", text, "TOPRIGHT", COL_GAP, 0)
-	-- The worn font at a few sizes, as headers and titles show it.
+	-- Samples of the font.
 	local big = UI.TitleText(f, "Shyce Cream", UI.TYPE.poster, C.head)
 	big:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -ROW_GAP - 6)
 	local mid = UI.TitleText(f, "General   Trade   Guild   Party", UI.HEAD.window.text, C.text)
@@ -1088,7 +857,6 @@ function Parts.font(parent, width)
 	return f
 end
 
--- The bars' fill and the icons' frames, each with a sample at true size, and your health's color.
 function Parts.finish(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
 	local COL = Column(width)
@@ -1106,16 +874,15 @@ function Parts.finish(parent, width)
 	slots:SetPoint("TOPLEFT", bars, "BOTTOMLEFT", 0, -ROW_GAP)
 	local tiles = UI.SlotSwatch(f)
 	tiles:SetPoint("LEFT", slots, "RIGHT", COL_GAP, -11)
-	-- The art behind every icon: the look's own, the plain one, the game's, or any look's material.
 	local grounds = { { value = "auto", text = "By look" }, { value = "plain", text = "Plain" } }
 	for _, key in ipairs(Slot.GROUND_ORDER) do grounds[#grounds + 1] = { value = key, text = Slot.GROUNDS[key].name } end
 	local backs = UI.Dropdown(f, "Icon backgrounds", grounds, Slot.Ground, Slot.SetGround,
-		{ width = COL, desc = "The art behind every icon. Forever is the game's own slot, in your metal. By look uses the one your look comes with." })
+		{ width = COL, desc = "The art behind every icon. Forever is the game's slot, colored to match your frames. By look uses the one your look comes with." })
 	backs:SetPoint("TOPLEFT", slots, "BOTTOMLEFT", 0, -ROW_GAP)
 	local wells = UI.Slider(f, "Icon wells", 0, 100, 5, function() return floor(Slot.WellArt() * 100 + 0.5) end, Slot.SetWellArt,
 		{ width = COL, format = function(v) return v .. "%" end, desc = "How solid the art behind empty icons is. Lower lets more show through." })
 	wells:SetPoint("TOPLEFT", backs, "BOTTOMLEFT", 0, -ROW_GAP)
-	-- Your health's color, made as the accent is: a pick fills the sliders; moving one makes it your own.
+	-- The health color. `own` works as it does in Parts.color.
 	local health = UI.Dropdown(f, "Your health", Skin.HealthPicks(), Skin.HealthColor, Skin.SetHealthColor,
 		{ width = COL, desc = "The color of your own health bars, on your frame and under your character." })
 	health:SetPoint("TOPLEFT", wells, "BOTTOMLEFT", 0, -ROW_GAP - 8)
@@ -1150,7 +917,7 @@ function Parts.finish(parent, width)
 	return f
 end
 
--- The look's own options (none for some looks), and with opts.background the Background strength.
+-- The current look's options, if it has any.
 function Parts.options(parent, width, opts)
 	local f = CreateFrame("Frame", nil, parent)
 	local COL = Column(width)
@@ -1163,7 +930,7 @@ function Parts.options(parent, width, opts)
 	if opts and opts.background then
 		strength = UI.Slider(f, "Background", Theme.LEAST, 100, 5, function() return floor(Theme.Strength() * 100 + 0.5) end, Theme.StrengthSoon,
 			{ width = COL, format = function(v) return v .. "%" end,
-				desc = "How solid the ground behind your windows, chat, tracker and HUD boxes is." })
+				desc = "How solid the background of your windows, chat, tracker and more is." })
 		through = UI.Text(f, "Lower shows more of the world. Headers, frames and words stay solid.", UI.TYPE.body, false, C.dim)
 		through:SetPoint("LEFT", strength, "RIGHT", COL_GAP, -9)
 		through:SetWidth(width - COL - COL_GAP)
@@ -1175,7 +942,7 @@ function Parts.options(parent, width, opts)
 			none:Hide()
 			y = options:GetHeight() + ROW_GAP + 8
 		else
-			none:SetText(UI.LOOK_NAMES[Theme.Look()] .. " has no options of its own.")
+			none:SetText(UI.LOOK_NAMES[Theme.Look()] .. " has no options.")
 			none:Show()
 			y = 18 + ROW_GAP
 		end
@@ -1203,14 +970,10 @@ function Chooser.Part(key, parent, width, opts)
 	return f
 end
 
--- The whole flow in one place (the /shy window's Theme room, the setup window's Theme page): the presets, then
--- each part, a tab each. The presets scroll in the room they are given (f:Fit(height) as it changes); a part
--- taller than it makes f taller. opts.perRow: presets to a row (4).
--- opts.keep: a table the presets' place in their list is kept in (Chooser.Gallery), the same one each time the room
--- is made.
+-- The presets and the parts, a tab each. room: the height to fill; call f:Fit(height) when it changes. The presets
+-- scroll in it, and a taller part makes f taller. opts: perRow, keep and cut go to the gallery.
 --   f.tabs, f.gallery, f.parts[key]
--- A part is made the first time its tab is opened, or it is asked for (f.parts[key]): the presets alone show
--- as the room comes up, and making all five parts with them was most of the room's 170 ms.
+-- A part is made when its tab first opens, or when f.parts[key] is read. Making all five at once is slow.
 
 local TABS_H = 30
 
@@ -1225,7 +988,7 @@ function Chooser.Room(parent, width, room, opts)
 			labels[#labels + 1] = part.name
 		end
 	end
-	-- The part of tab `index` (the presets are the first): made when first asked for.
+	-- The page of tab `index`, made if needed. Tab 1 is the presets.
 	local function Made(index)
 		local frame, part = frames[index], offered[index - 1]
 		if frame or not part then return frame end
@@ -1250,10 +1013,10 @@ function Chooser.Room(parent, width, room, opts)
 		if f.Refresh then f:Refresh() end
 	end, width, UI.ROOM_TABS)
 	tabs:SetPoint("TOPLEFT")
-	-- The search on the tabs' row, in what they leave of it, as Screens has it; with too little there, over the cards.
+	-- The search goes beside the tabs if it fits, else in a row above the cards.
 	if opts.cut and Shy.HubTurn then Shy.HubTurn() end
 	local beside = UI.GallerySearchBeside(tabs, width)
-	local gallery = Chooser.Gallery(f, width, { perRow = width < NARROW and 3 or opts.perRow or 4, height = room - body, keep = opts.keep,
+	local gallery = Chooser.Gallery(f, width, { perRow = opts.perRow, height = room - body, keep = opts.keep,
 		head = beside == nil, cut = opts.cut })
 	gallery:SetPoint("TOPLEFT", 0, -body)
 	frames[1] = gallery
@@ -1274,19 +1037,18 @@ function Chooser.Room(parent, width, room, opts)
 end
 
 if Shy.HubSection then
-	local stood = {}   -- where the presets stand in their list, whichever width the room is made for
+	local stood = {}   -- the gallery's opts.keep
 	Shy.HubSection("theme", function(page, top)
 		local room = Chooser.Room(page, page.width, page:GetHeight() - page.leadTall - 6, { keep = stood, cut = true })
 		Shy.HubPlace(page, room, top)
 		if Shy.HubSized then Shy.HubSized(room) end
-		-- The presets scroll in the room: the page takes the window's height, and gives it on.
 		function page:Fit(height) room:Fit(height - 6) end
 		page.theme = room
 		return room, function() room:Refresh() end
 	end)
-	-- (Made while the window is open, its presets a card a turn: it comes up at once.)
+	-- Makes the room ahead of time while the window is open, so it opens at once.
 	if Shy.HubAhead then Shy.HubAhead("theme") end
-	-- The preset worn (or that it is your own mix), and the look: asked again once the theme moved on (EVENTS).
+	-- The words on the window's Theme entry, cached until the theme changes.
 	local briefed = {}
 	Shy.HubBrief("theme", function()
 		if briefed.stamp == told.stamp then return briefed.words end
@@ -1296,80 +1058,38 @@ if Shy.HubSection then
 		local look = UI.LOOK_NAMES[Theme.Look()]
 		if briefed.made and briefed.preset == preset and briefed.look == look then return briefed.words end
 		briefed.made, briefed.preset, briefed.look = true, preset, look
-		-- (A preset named for its look says it once: "Native Silver", not "Native Silver, Native".)
+		-- "Native Silver", not "Native Silver, Native".
 		if preset and look and not preset:find(look, 1, true) then
 			briefed.words = preset .. ", " .. look
 		else
-			briefed.words = preset or (look and ("Your own, " .. look)) or nil
+			briefed.words = preset or (look and (CUSTOM.name .. ", " .. look)) or nil
 		end
 		return briefed.words
 	end, true)
 end
 
--- The setup window's step: the same room as its page, the presets and every part a tab each. Its picks are the
--- plan's `theme`, read from what is worn as they go on (every pick is put on at once), and what was worn is
--- put back when the window closes without Finish.
+-- Setup's Theme page: the same room. A pick applies at once, and plan.theme is a snapshot taken after each one. If you
+-- close setup without finishing, your old theme comes back.
 
 local S = Shy.Setup
 if not (S and S.Step) then return end
 
-local planned   -- the plan the window is showing
-local stood = setmetatable({}, { __mode = "k" })   -- by plan: where its presets stand in their list
+local planned   -- setup's current plan
+local stood = setmetatable({}, { __mode = "k" })   -- by plan: the gallery's opts.keep
 
 local function Capture()
-	if not (planned and planned.theme and S.IsOpen and S.IsOpen()) then return end
-	local was, wasWells = planned.theme.wasStrength, planned.theme.wasWells
-	planned.theme = Chooser.Snapshot()
-	planned.theme.wasStrength, planned.theme.wasWells = was, wasWells
+	if planned and planned.theme and S.IsOpen and S.IsOpen() then planned.theme = Chooser.Snapshot() end
 end
 for _, event in ipairs(EVENTS) do Shy:On(event, Capture) end
 
--- The page is the whole width: the screen behind the window shows every pick as it goes on.
--- The setup's page: the room, its presets first and every part on the tabs beside them.
 local function ThemePage(parent, width, plan, room)
 	planned = plan
 	stood[plan] = stood[plan] or {}
-	return Chooser.Room(parent, width, room or 494, { perRow = 5, keep = stood[plan] })
+	return Chooser.Room(parent, width, room or 494, { keep = stood[plan] })
 end
 
--- The plan's lines on the last page: the preset (or your own), the look, the color, and any part apart from them.
-local function Lines(plan)
-	local t = plan.theme
-	local lines = { { text = "The " .. UI.LOOK_NAMES[t.look] .. " look", sub = (UI.LOOK_WORDS[t.look]:gsub("%.$", ""):gsub("^%u", string.lower)) } }
-	local worn = Theme.PresetWorn({ look = t.look, accent = t.pick, bar = t.bar, slot = t.slot, ground = t.ground, health = t.health,
-		gradient = Theme.GradientKey(t.gradient), font = t.font, options = t.options,
-			frames = t.frames, plates = t.plates })
-	local desc = Named(Theme.PRESETS, worn, "desc")
-	if desc then table.insert(lines, 1, { text = "The " .. Named(Theme.PRESETS, worn) .. " preset", sub = (desc:gsub("%.$", ""):gsub("^%u", string.lower)) }) end
-	if t.pick == "custom" then
-		lines[#lines + 1] = { text = "In a color of your own",
-			sub = ("%d\194\176, %d%% saturated, %d%% light"):format(t.hue, floor(t.sat * 100 + 0.5), floor(t.light * 100 + 0.5)) }
-	elseif t.pick == "class" then
-		lines[#lines + 1] = { text = "In your class color", sub = UnitClass("player") }
-	elseif t.pick == "gradient" then
-		local key = Theme.GradientKey(t.gradient)
-		lines[#lines + 1] = { text = "In a gradient", sub = key and Named(Theme.GRADIENTS, key) or "of your own" }
-	else
-		local said = Named(Theme.Picks(), t.pick, "text")
-		if said then lines[#lines + 1] = { text = "In " .. said } end
-	end
-	if t.font and t.font ~= Theme.FONT and FontName(t.font) then lines[#lines + 1] = { text = "The " .. FontName(t.font) .. " font" } end
-	if t.bar ~= "auto" then
-		local said = Named(Skin.BARS, t.bar)
-		if said then lines[#lines + 1] = { text = said .. " bars", sub = "on every look" } end
-	end
-	if t.slot ~= "auto" then
-		local said = Named(Slot.STYLES, t.slot)
-		if said then lines[#lines + 1] = { text = said .. " icon frames", sub = "on every look" } end
-	end
-	if t.strength ~= t.wasStrength then lines[#lines + 1] = { text = "Background " .. t.strength .. "%", sub = "on everything on screen" } end
-	if t.wells and t.wells ~= t.wasWells then lines[#lines + 1] = { text = "Icon wells " .. t.wells .. "%", sub = "the art under every icon" } end
-	return lines
-end
-
--- Every look dresses the action bars (UI.Panel's `bars`; the game's own look in the game's bar frame), so a theme picked
--- here brings the bar frame with it: ShyDock's housing, a setting of its own that Settings turns off again.
--- (Its setting told: ShyDock on.)
+-- Picking a theme in setup also turns on ShyDock's frame behind the action bars (its "housing" setting), since every
+-- look has art for it. Framed: the setting exists, so ShyDock is on.
 local function Framed()
 	local settings = Shy.Settings
 	return settings ~= nil and settings.Entry ~= nil and settings.Entry("Dock", "housing") ~= nil
@@ -1388,8 +1108,7 @@ local function WearWithFrame(theme)
 end
 
 S.Step({
-	id = "theme", order = 15, title = "Theme", glyph = "star", guided = true,
-	why = function(plan) return plan.theme.pick == "class" and "in your class color" or nil end,
+	id = "theme", order = 15, title = "Theme", guided = true,
 	ask = "Pick a theme",
 	lead = "Pick a ready-made theme, or change the parts you want. You'll see it on your screen right away.",
 	brief = function(plan)
@@ -1398,49 +1117,24 @@ S.Step({
 			gradient = Theme.GradientKey(t.gradient), font = t.font, options = t.options,
 			frames = t.frames, plates = t.plates })
 		local preset, look = Named(Theme.PRESETS, worn), UI.LOOK_NAMES[t.look]
-		-- (A preset named for its look says it once: "Native Silver", not "Native Silver, Native".)
+		-- "Native Silver", not "Native Silver, Native".
 		if preset and look and not preset:find(look, 1, true) then return preset .. ", " .. look end
-		return preset or ("Your own, " .. look)
+		return preset or (CUSTOM.name .. ", " .. look)
 	end,
 	Plan = function(plan)
 		plan.theme = Chooser.Snapshot()
-		plan.theme.wasStrength, plan.theme.wasWells = plan.theme.strength, plan.theme.wells
 		planned = plan
 	end,
 	Build = ThemePage,
-	-- (Walked on to the game's windows while the restyle's addon is here: which windows are made new, each a tick. Next
-	-- goes there after the theme, in the guided walk too.)
+	-- With ShySkin on, Next goes to its page about the game's windows.
 	walks = function(plan) return plan ~= nil and plan.skin ~= nil end,
-	-- The tabs inside its page, in the room's order (the presets, then each part on offer): the welcome links each.
-	tabs = function()
-		local out = { { key = "presets", name = "Presets" } }
-		for _, part in ipairs(Chooser.PARTS) do
-			if Chooser.Offered(part.key) then out[#out + 1] = { key = part.key, name = part.name } end
-		end
-		return out
-	end,
-	OpenTab = function(room, key)
-		local i = 1
-		for _, part in ipairs(Chooser.PARTS) do
-			if Chooser.Offered(part.key) then
-				i = i + 1
-				if part.key == key then return room.tabs:Select(i) end
-			end
-		end
-		room.tabs:Select(1)
-	end,
-	Lines = Lines,
 	Run = function(plan)
 		local answers = plan.theme
 		if S.Act(plan) == "stay" then WearWithFrame(answers) else S.Wait("theme", answers) end
 		return false
 	end,
 	Later = WearWithFrame,
-	Wear = function(plan) WearWithFrame(plan.theme) end,
-	-- (The page up: the frame shows behind your bars in the theme it wears, as its picks do.)
 	Shown = function() BarFrame(true) end,
-	Picture = Chooser.Picture,
-	-- Live: what was worn before the window opened, the bar frame too, put back when it closes without Finish.
 	Worn = Worn,
 	PutBack = function(kept)
 		Chooser.Wear(kept)
@@ -1448,8 +1142,7 @@ S.Step({
 	end,
 })
 
--- The starter theme on a profile that has never had a look picked, for a character that hasn't started setup or is
--- just starting it: what's ours looks like part of the game until a theme is picked.
+-- Before setup, and when it starts, a profile that never picked a theme gets one that matches the game's look.
 local function Start()
 	if Shy.Bare and Shy.Bare() then Theme.Starter() end
 end

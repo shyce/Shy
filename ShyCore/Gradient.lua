@@ -1,20 +1,19 @@
--- Shy.UI.GradientRamp and Shy.UI.GradientEditor: the accent's ramp drawn, and made (Theme.lua, "The gradient").
+-- Draws the accent's gradient (a "ramp") and lets you edit it. Theme.lua, "The gradient", has the data and its math.
+-- A ramp is { stops, mids, spread, flow }. A midpoint is where the blend between two stops is half and half.
 --
---   local ramp = UI.GradientRamp(parent, width, height, opts)   -- a ramp on a dark backing in a hairline of the
---       border's color (opts.out: how far out the hairline stands, 1 or 2); ramp:SetRamp(g) shows a ramp (one of
---       Theme.Stops()' shape: a single stop is one color); ramp:SetRim(color) recolors its hairline
---   local editor = UI.GradientEditor(parent, width, opts)       -- opts.get() -> the ramp being worn or planned,
---       nil for one color; opts.set(g): the ramp made (nil: one color), called as it changes (the owner applies it:
---       Theme.SetGradientSoon, or a plan). editor:Refresh() reads opts.get() again; it is EDITOR_H tall.
+--   UI.GradientRamp(parent, width, height, opts) -> ramp
+--       opts.out           how far outside the frame its outline is, in units (1)
+--       ramp:SetRamp(g)    g: a ramp. One stop shows one color
+--       ramp:SetRim(color, alpha)   recolors the outline
+--   UI.GradientEditor(parent, width, opts) -> editor, UI.GRADIENT_EDITOR_H tall
+--       opts.get()         returns the current ramp, or nil for one color
+--       opts.set(g)        called with every change, drags included. The caller applies it (Theme.SetGradientSoon)
+--       editor:Refresh()   reads opts.get() again
+--       editor:Working()   returns the ramp being edited and the index of the picked stop
 --
--- The editor, top to bottom: the ramps offered as chips (one color first), the name of the one picked and its
--- sentence; the ramp in a sunk well, its stops under it as pins pointing up into it and the picked stop's two
--- midpoints as diamonds between them; a line on how to use it; then the picked stop's color on the slider's make
--- (hue, saturation, lightness: any color, white and black too), and where it stands, the spread, the flow, and
--- Reverse and Remove. A click on the ramp or under it adds a stop there in the color the ramp has there (and may
--- be dragged on at once); a pin dragged moves its stop, past its neighbours too; dragged well off the ramp it lifts
--- (dimmed) and is taken out when let go, never below two stops; a diamond dragged leans its midpoint. The editor
--- draws its own ramp at every step; what is on screen takes it once the drag rests (the owner's Soon).
+-- In the editor you pick a ready-made ramp from the chips, or edit the bar below them. Clicking the bar adds a stop.
+-- Dragging a pin moves its stop, and dragging it well off the bar removes it. The diamonds on both sides of the picked
+-- stop are its midpoints.
 
 local Shy = Shy
 local Theme, UI = Shy.Theme, Shy.UI
@@ -25,24 +24,23 @@ local floor, max, min = math.floor, math.max, math.min
 
 local MEDIA = Shy.MEDIA
 local PIN_ART, MID_ART, MID_DOT_ART = MEDIA .. "GradientPin", MEDIA .. "GradientMid", MEDIA .. "GradientMidDot"
--- The art's measures (units): the pin's picture, the square in it where the stop's color shows (left, top, right,
--- bottom), the diamond's picture.
+-- PIN_HOLE is the square in the pin's art where the stop's color shows: left, top, right, bottom.
 local PIN_W, PIN_H, PIN_HOLE, MID_W = 16, 21, { 3, 7, 13, 17 }, 11
 
--- The editor's measures (units).
-local CHIP_H, CHIP_GAP = 18, 6            -- the ramps offered, and between them
-local NAME_GAP, NAME_H = 8, 16            -- under the chips: the name picked
-local RAMP_GAP, RAMP_H = 10, 26           -- the ramp
-local LANE_H = 24                         -- the stops under it
-local HINT_GAP, HINT_H = 4, 12            -- the line on how to use it
-local COLS_GAP, ROW, COL_GAP = 18, 56, 40 -- the controls: two columns, a row each
-local PULL = 26                           -- how far off the ramp and its lane a stop is dragged to lift it
-local SETTLE = 0.6                        -- after a change here, how long the owner's ramp may still be the old one
+-- The editor's sizes, from top to bottom. LANE_H is the strip of pins under the ramp.
+local CHIP_H, CHIP_GAP = 18, 6
+local NAME_GAP, NAME_H = 8, 16
+local RAMP_GAP, RAMP_H = 10, 26
+local LANE_H = 24
+local HINT_GAP, HINT_H = 4, 12
+local COLS_GAP, ROW, COL_GAP = 18, 56, 40
+local PULL = 26                           -- how far off the ramp and lane a pin must be dragged to remove it
+local SETTLE = 0.6                        -- seconds opts.get() may still return the old ramp after a change here
 UI.GRADIENT_EDITOR_H = CHIP_H + NAME_GAP + NAME_H + RAMP_GAP + RAMP_H + LANE_H + HINT_GAP + HINT_H + COLS_GAP + 3 * ROW + 24
 
-local BACK = C.track   -- (behind the ramp: a bar's track)
+local BACK = C.track
 
--- Four hairlines round a frame, `out` units outside it.
+-- Returns four 1-unit lines around a frame, `out` units outside it.
 local function Rim(f, out, layer)
 	local lines = {}
 	for i = 1, 4 do
@@ -65,8 +63,7 @@ local function Rim(f, out, layer)
 	return lines
 end
 
--- The ramp: a texture for each straight piece between where it bends, each blended between its two ends (as
--- every flat stripe on screen is cut), each from where the one before it ends, so no seam opens between them.
+-- One texture for each straight part of the ramp. Each is anchored to the end of the one before, so no gap shows.
 function UI.GradientRamp(parent, width, height, opts)
 	opts = opts or {}
 	local f = CreateFrame("Frame", nil, parent)
@@ -107,13 +104,13 @@ function UI.GradientRamp(parent, width, height, opts)
 	return f
 end
 
--- One color as a ramp: the accent alone.
+-- Returns the accent color as a ramp with one stop.
 local function Solid()
 	local h, s, l = Theme.ToHSL(Theme.Accent())
 	return { stops = { { at = 0, h = h, s = s, l = l } }, mids = {} }
 end
 
--- A stop's color as a mark: lifted to show on graphite (a black stop's slider is a dark grey, not none).
+-- A stop's color, lightened if needed so it shows on the panel. A black stop's slider would be invisible.
 local function Shown(stop)
 	local r, g, b = Grad.Color(stop)
 	local p = C.panel
@@ -123,10 +120,11 @@ end
 function UI.GradientEditor(parent, width, opts)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width, UI.GRADIENT_EDITOR_H)
-	local g, picked = Grad.Clean(opts.get()), 1   -- the ramp being made (nil: one color), its picked stop
+	local g, picked = Grad.Clean(opts.get()), 1   -- the ramp being edited (nil: one color) and the picked stop's index
 	local touched = -SETTLE                        -- when it was last changed here
-	local drag                                     -- { kind = "stop" | "mid", seg, off }
-	local Follow                                   -- the drag's driver: run only while one is held
+	-- { kind = "stop", at, off } or { kind = "mid", seg }. off: dragged far enough to remove. seg: the midpoint's index.
+	local drag
+	local Follow                                   -- OnUpdate, set only during a drag
 	local Draw
 
 	local function Commit()
@@ -135,7 +133,7 @@ function UI.GradientEditor(parent, width, opts)
 	end
 	local function Picked() return g and g.stops[picked] end
 
-	-- The ramps offered: one color, then Theme.GRADIENTS. A click puts it on; the one worn is ringed in light.
+	-- The chips.
 	local offered = { { name = "One color", desc = "Your accent color alone, no gradient." } }
 	for _, item in ipairs(Theme.GRADIENTS) do offered[#offered + 1] = item end
 	local chipW = (width - (#offered - 1) * CHIP_GAP) / #offered
@@ -177,7 +175,7 @@ function UI.GradientEditor(parent, width, opts)
 	said:SetWordWrap(false)
 	y = y + NAME_H + RAMP_GAP
 
-	-- The ramp in its well, and the lane of stops under it. Under both, what catches a click to add a stop.
+	-- The ramp. `catch` covers it and the lane below, for clicks that add a stop.
 	local ramp = UI.GradientRamp(f, width, RAMP_H, { out = 2 })
 	ramp:SetPoint("TOPLEFT", 0, -y)
 	local catch = CreateFrame("Button", nil, f)
@@ -185,7 +183,7 @@ function UI.GradientEditor(parent, width, opts)
 	catch:SetPoint("BOTTOMRIGHT", ramp, "BOTTOMRIGHT", 0, -LANE_H)
 	catch:EnableMouse(true)
 
-	-- Where the cursor stands: its share of the ramp's width, and its height (the ramp's units).
+	-- Returns the cursor's place along the ramp (0 to 1 inside it) and its height in the ramp's units.
 	local function Cursor()
 		local scale = ramp:GetEffectiveScale()
 		local x, cy = GetCursorPosition()
@@ -194,7 +192,7 @@ function UI.GradientEditor(parent, width, opts)
 		return (x / scale - left) / (right - left), cy / scale
 	end
 
-	-- A stop added at the cursor (one color first becomes a ramp of it at both ends), picked and held.
+	-- Adds a stop and starts dragging it. A single color first becomes a ramp with that color at both ends.
 	catch:SetScript("OnMouseDown", function(_, button)
 		if button ~= "LeftButton" then return end
 		local at = max(0, min(1, (Cursor())))
@@ -212,8 +210,6 @@ function UI.GradientEditor(parent, width, opts)
 		Draw()
 	end)
 
-	-- The stops: a pin each (made as needed), its color in the square, its rim steel, lit when picked or under the
-	-- mouse, a soft light round the picked one.
 	local pins = {}
 	local function Pin(i)
 		if pins[i] then return pins[i] end
@@ -245,7 +241,7 @@ function UI.GradientEditor(parent, width, opts)
 		return pin
 	end
 
-	-- The picked stop's midpoints: a diamond in each segment beside it, its middle lit under the mouse or held.
+	-- The picked stop's midpoints, before it and after it.
 	local mids = {}
 	for k = 1, 2 do
 		local mid = CreateFrame("Button", nil, f)
@@ -269,7 +265,7 @@ function UI.GradientEditor(parent, width, opts)
 		mids[k] = mid
 	end
 
-	-- A drag, followed as the cursor moves and ended when the button is let go (wherever it is).
+	-- Follow polls the mouse button, because OnMouseUp could go to another frame.
 	local function EndDrag()
 		if drag and drag.kind == "stop" and drag.off and Grad.Remove(g, picked) then
 			picked = min(picked, #g.stops)
@@ -307,7 +303,7 @@ function UI.GradientEditor(parent, width, opts)
 	hint:SetPoint("TOPLEFT", 0, -y)
 	y = y + HINT_H + COLS_GAP
 
-	-- The picked stop's color and place, the spread, the flow; dimmed while there is no ramp.
+	-- The controls, dimmed while there is only one color.
 	local col = floor((width - COL_GAP) / 2)
 	local function Has() return g ~= nil end
 	local function Color() if g then return Shown(Picked()) end return Theme.Accent() end
@@ -324,7 +320,7 @@ function UI.GradientEditor(parent, width, opts)
 		Edit(function(v, stop) stop.h = v end),
 		{ width = col, color = Color, enabled = Has, format = function(v) return v .. "\194\176" end, desc = "The hue of the picked color." })
 	hue:SetPoint("TOPLEFT", 0, -y)
-	-- Under the hue, every hue at a strength and lightness that shows it (a grey or a black stop's too).
+	-- A strip of every hue under the slider.
 	local strip = CreateFrame("Frame", nil, f)
 	strip:SetSize(col, 5)
 	strip:SetPoint("TOPLEFT", hue, "BOTTOMLEFT", 0, -2)
@@ -378,7 +374,6 @@ function UI.GradientEditor(parent, width, opts)
 	remove:SetPoint("LEFT", reverse, "RIGHT", 10, 0)
 	UI.Help(remove, "Remove", "Remove the picked color from the gradient.")
 
-	-- Everything drawn again from the ramp being made.
 	function Draw()
 		if g then picked = max(1, min(picked, #g.stops)) end
 		local key = g and Theme.GradientKey(g) or nil
@@ -396,13 +391,12 @@ function UI.GradientEditor(parent, width, opts)
 		end
 		if key == "own" then
 			name:SetText("Your own")
-			said:SetText("A gradient you made. Pick a chip to start over from a ready-made one.")
+			said:SetText("The gradient you made. Pick one above to start over.")
 		else
 			name:SetText(shown.name)
 			said:SetText(shown.desc)
 		end
 		ramp:SetRamp(g or Solid())
-		-- The pins, each at its stop.
 		local count = g and #g.stops or 0
 		for i = 1, count do
 			local stop, pin = g.stops[i], Pin(i)
@@ -418,7 +412,6 @@ function UI.GradientEditor(parent, width, opts)
 			pin:Show()
 		end
 		for i = count + 1, #pins do pins[i]:Hide() end
-		-- The picked stop's midpoints: in the segment before it and the one after.
 		for k, mid in ipairs(mids) do
 			local seg = g and (k == 1 and picked - 1 or picked) or nil
 			if seg and seg >= 1 and seg < count then
@@ -437,7 +430,7 @@ function UI.GradientEditor(parent, width, opts)
 		end
 		hint:SetText(g and "Click the bar to add a color, or drag one off to remove it."
 			or "Pick a gradient above, or click the bar to make your own.")
-		-- The controls: the hue's strip at the picked stop's strength and lightness (held to show its hues).
+		-- The strip uses the picked stop's saturation and lightness, kept in a range where hues can be told apart.
 		local stop = Picked()
 		local s, l = stop and max(0.6, stop.s) or 0.6, stop and max(0.45, min(0.7, stop.l)) or 0.6
 		for i, t in ipairs(strip.cells) do t:SetColorTexture(Theme.FromHSL((i - 0.5) * 360 / HUES, s, l)) end
@@ -447,11 +440,11 @@ function UI.GradientEditor(parent, width, opts)
 		remove:SetUsable(g ~= nil and #g.stops > Grad.MIN, g and "A gradient needs at least two colors." or nil)
 	end
 
-	-- From the owner again, unless a change made here may not have reached it yet (or a drag is on).
+	-- Skips opts.get() during a drag and shortly after a change, when it could still return the old ramp.
 	function f:Refresh()
 		if not drag and GetTime() - touched > SETTLE then
 			local now = Grad.Clean(opts.get())
-			if Grad.Sign(now) ~= Grad.Sign(g) then picked = 1 end   -- the same ramp keeps its picked stop
+			if Grad.Sign(now) ~= Grad.Sign(g) then picked = 1 end
 			g = now
 		end
 		Draw()

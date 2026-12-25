@@ -1,16 +1,7 @@
 -- The character window (CharacterFrame and its six pages) and the gear set icon picker.
--- No frame of Blizzard's is moved. One thing is sized: the six side tabs become ns.SIDE_TAB's size (42 by
--- 38, the spellbook's); their size is kept and restored. A few of its regions are placed (a tab's icon, a
--- row's name, the ammo slot's arrow): kept and restored too.
--- List rows are pooled, so each is skinned from ScrollBoxListMixin.Event.OnInitializedFrame,
--- which the game calls behind a taint barrier.
--- ColoredProgressBarTemplate bars are not status bars: Blizzard widens a texture, so our hatched
--- fill is anchored to that texture's right end, in the color of the atlas Blizzard picked.
--- Blizzard's unnamed art is found by its atlas, so our own textures are never matched.
--- The first page's ground (the race's painting and its light) is drawn on the window's own frame,
--- between its fill and its edge, so the edge and brackets stay over it; it shows with that page only.
--- It stands over the look's face (UI.LOOK_FACE: the riveted plate's brushing and sheen, the stitched
--- grain, the well's dark): the face is the ground of what has no art, never laid over the painting.
+-- Blizzard's frames aren't moved, and only the side tabs are resized.
+-- "Ground" is the first page's background. It's drawn on CharacterFrame, so the window's edge stays on top of it.
+-- A "game look" keeps the game's art (own.game). What it changes in this window is in its DOLL table.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -22,35 +13,35 @@ local WIN = ns.WINDOW
 local CHECK = Shy.MEDIA .. "GlyphCheck"
 local ICON = UI.ICON_TRIM
 local FACE = UI.FACE_TRIM
-local DIM = UI.TAB_DIM                    -- alpha of a tab icon that isn't the open page
+local DIM = UI.TAB_DIM
 local WHITE = { 1, 1, 1 }
-local WELL_SLICE = 12                     -- Skin.WELL's slice margin, as kit:Tile uses
+local WELL_SLICE = 12                     -- the same slice margin kit:Tile uses for Skin.WELL
 
-local TAB = ns.SIDE_TAB   -- a side tab on the spine, as the spellbook's (40 pitch with Blizzard's 2 gap)
-local TAB_ICON = TAB.slot  -- its icon and slot
+local TAB = ns.SIDE_TAB
+local TAB_ICON = TAB.slot
 
 local GROUND = "Interface\\AddOns\\ShySkin\\Media\\Ground"
-local PANE = { x = 3, w = 395 }   -- the ground in the left pane: its top is the header's foot, its foot 3 over the window's
--- A race's painting is four of the client's files, 256 and 64 wide, 256 and 128 tall, of which 318 by 332 is painted.
+local PANE = { x = 3, w = 395 }   -- the ground's left edge and width in the left pane
+-- A race's painting is four files, 256 and 64 wide by 256 and 128 tall. Only 318 by 332 of it is painted.
 local ART = { w = 318, h = 332, trim = 3, cut = 256, right = 64, low = 128 }
--- One tint a painting: its painted area's mean brightness brought down to 0.33, so a snowfield stands no brighter
--- behind the gear than a forest at night.
+-- A tint for each painting that brings its average brightness down to 0.33.
 local HOME = { Human = 0.70, Orc = 1.00, Dwarf = 0.71, NightElf = 1.00, Scourge = 1.00, Tauren = 0.96, Gnome = 1.00, Troll = 0.94 }
 local HOME_TINT = 0.85
--- Round lights in the pane, drawn with the brand's glow: x, y, half width, half height, alpha.
-local BEHIND = { 197, 208, 315, 449, 0.10 }   -- behind the model, to lift it off the painting
-local SHADOW = { 197, 392, 246, 35, 0.50 }
-local POOL = { 197, 398, 352, 45, 0.20 }      -- the accent on the ground
--- The light drifting by the model's feet: two layers of the haze, each its tile's width, seconds a tile (minus: leftward), first tex coord, alpha.
+-- Round glows: x, y, half width, half height, alpha.
+local BEHIND = { 197, 208, 315, 449, 0.10 }   -- behind the model
+local SHADOW = { 197, 392, 246, 35, 0.50 }    -- under its feet
+local POOL = { 197, 398, 352, 45, 0.20 }      -- the accent color on the floor
+-- Two layers of drifting haze. Each: tile width, seconds to move one tile (negative goes the other way), first tex
+-- coord, alpha.
 local HAZE = { top = 242, h = 190, { 420, 90, 0, 0.17 }, { 640, -140, 0.3125, 0.12 } }
-local SHED = { h = 48, alpha = 0.085 }       -- the header line's light down the window
--- A few texels of the painting's sky (in its first file), stretched over the head of the stats: x from, to, y from,
--- texels down per unit; two straight fades, one long and one short, that add up to one easing out: height, alpha.
+local SHED = { h = 48, alpha = 0.085 }       -- the light under the header
+-- A few texels of the painting's sky, stretched over the top of the stats: left, right, top, texels down per unit.
+-- Then two linear fades that look like one eased fade together: height, alpha.
 local SKY = { 149, 169, 66, 3 / 130, { 190, 0.09 }, { 70, 0.07 } }
-local CREST = { layers = 2, inset = { -6, 100, -6, -6 } }   -- the class crest, seen through a soft mask: left, top, right, bottom
+local CREST = { layers = 2, inset = { -6, 100, -6, -6 } }   -- the class crest. inset is its mask's: left, top, right, bottom
 
 local BAR_H = 13
--- From ColoredProgressBarMixin.SetFillTextureByColorType: the color is in the art, so it is mapped here.
+-- Blizzard picks a bar's color by atlas (ColoredProgressBarMixin:SetFillTextureByColorType). These are their colors.
 local BAR_ART = {
 	["common-stat-bar-red"] = { 0.80, 0.22, 0.17 },
 	["common-stat-bar-green"] = { 0.25, 0.69, 0.29 },
@@ -64,19 +55,19 @@ local PAGES = { "ReputationFrame", "SkillsFrame", "TokenFrame", "StatisticsFrame
 local M   -- the module
 
 local weak = { __mode = "k" }
-local tiles = setmetatable({}, weak)    -- gear slot -> its slot
+local tiles = setmetatable({}, weak)    -- gear slot -> its tile (kit:Tile)
 local art = setmetatable({}, weak)      -- tab -> our textures on it
 local rows = setmetatable({}, weak)     -- list entry -> its "selected" and "at war" marks
 local bars = setmetatable({}, weak)     -- progress bar -> our fill
-local inks = setmetatable({}, weak)     -- an outfit's name -> the ink we gave it over the game's gold
-local folds = setmetatable({}, weak)    -- Blizzard's plus / minus texture -> our glyph
-local hooked = setmetatable({}, weak)   -- frames already hooked
-local drift = setmetatable({}, weak)    -- a haze layer -> where it starts, how much it shows, seconds a tile, how far it has gone
-local clock                             -- a frame of ours on the first page that scrolls the haze while the page shows
+local inks = setmetatable({}, weak)     -- a gear set's name -> the color we gave it
+local folds = setmetatable({}, weak)    -- Blizzard's plus or minus texture -> our glyph
+local hooked = setmetatable({}, weak)
+local drift = setmetatable({}, weak)    -- haze layer -> { from, span, seconds, gone }
+local clock                             -- scrolls the haze while the first page shows
 local sizes = {}                        -- side tab -> Blizzard's size
-local own = {}                          -- the header icon, the pane button's glyph, the spine
-local sky = {}                          -- the painting's light over the stats, as last painted
-local ground = {}                       -- the first page's ground, as last painted
+local own = {}                          -- face, caret (a kit:Key), spine, game (the game look's key), sideGame
+local sky = {}                          -- the first page's regions that show only while the stats pane is open
+local ground = {}                       -- its other regions
 
 local function Once(key)
 	if hooked[key] then return false end
@@ -86,24 +77,27 @@ end
 
 -- Helpers
 
--- Calls fn for each texture on the frame showing this atlas.
+-- Blizzard's unnamed textures can only be found by atlas. Ours never have one here.
 local function EachAtlas(frame, atlas, fn)
 	for _, region in ipairs({ frame:GetRegions() }) do
 		if region:IsObjectType("Texture") and region:GetAtlas() == atlas then fn(region) end
 	end
 end
 
+-- Finds one texture for each frame and remembers it, because kit:Art takes its atlas away.
+local found = setmetatable({}, weak)
 local function ByAtlas(frame, atlas)
-	local found
-	EachAtlas(frame, atlas, function(region) found = found or region end)
-	return found
+	if not found[frame] then
+		EachAtlas(frame, atlas, function(region) found[frame] = found[frame] or region end)
+	end
+	return found[frame]
 end
 
 local function HideAtlas(kit, frame, atlas)
 	EachAtlas(frame, atlas, function(region) kit:Hide(region) end)
 end
 
--- A font object brings its own color: the string's is recorded first, then reapplied (or `color`).
+-- Setting a font object also sets its color, so the text's color (or `color`) is set again after it.
 local function Font(kit, text, object, color)
 	if not text then return end
 	local r, g, b, a = text:GetTextColor()
@@ -128,7 +122,7 @@ local function Accent(alpha)
 	return { r, g, b, alpha }
 end
 
--- Our own texture covering the whole frame.
+-- A texture of ours that covers the whole frame.
 local function Sheet(kit, owner, key, layer, sublevel)
 	return ns.Own(kit, owner, key, function(o)
 		local t = o:CreateTexture(nil, layer, nil, sublevel or 0)
@@ -143,7 +137,7 @@ local function Wash(texture, color, alpha)
 	texture:SetGradient("HORIZONTAL", CreateColor(color[1], color[2], color[3], alpha), CreateColor(color[1], color[2], color[3], 0))
 end
 
--- A short line fading out on each side of a section's name.
+-- A short line on each side of a section's name.
 local function Flanks(kit, row)
 	local c = UI.colors.border
 	local clear, solid = CreateColor(c[1], c[2], c[3], 0), CreateColor(c[1], c[2], c[3], 1)
@@ -198,7 +192,7 @@ local function ProgressBar(kit, bar)
 		return t
 	end)
 	track:SetVertexColor(C.well[1], C.well[2], C.well[3])
-	-- Anchored to the right end of Blizzard's fill, which it sets a width on.
+	-- It isn't a StatusBar: Blizzard sets the width of `Fill`, so our fill ends where that does.
 	bars[bar] = ns.Own(kit, bar, "fill", function(o)
 		local t = o:CreateTexture(nil, "BORDER", nil, 1)
 		t:SetPoint("TOPLEFT", o, "LEFT", 0, BAR_H / 2)
@@ -222,13 +216,12 @@ local function GameTitle()
 	CharacterFrame.TitleContainer.TitleText:SetTextColor(info.titleColor:GetRGBA())
 end
 
--- A game look keeps the game's title color.
 local function InkTitle()
 	if own.game then return end
 	CharacterFrame.TitleContainer.TitleText:SetTextColor(C.text[1], C.text[2], C.text[3])
 end
 
--- What the game look worn says of this window (its frame's DOLL): nil in your theme, and in a look that says nothing.
+-- The game look's DOLL table. nil in one of our looks, and in a game look without one.
 local function Doll()
 	local F = own.game and UI.GameFrameOf and UI.GameFrameOf(own.game)
 	return F and F.DOLL or nil
@@ -242,13 +235,13 @@ end
 
 local function PaintWindow(kit)
 	local frame = CharacterFrame
-	-- (In the game's own look: your class's icon in the small ring, always there to draw.)
+	-- `picture` is for game looks: your class icon goes in the portrait ring.
 	local _, class = UnitClass("player")
 	local set = ns.Window(kit, frame, { portrait = "own", game = true, picture = "Interface\\Icons\\ClassIcon_" .. class })
 	own.game = set.native and set.gameLook or nil
 	if set.native then return GameTitle() end
 	local holder = frame.PortraitContainer
-	-- The face stands where the window's icon does: inside the look's border (set.iconX), placed again each paint.
+	-- Your portrait goes where other windows have their icon. iconX and iconY depend on the look.
 	local rim = ns.Own(kit, holder, "faceRim", function(o)
 		local t = o:CreateTexture(nil, "OVERLAY", nil, 0)
 		t:SetSize(WIN.icon + 2, WIN.icon + 2)
@@ -273,15 +266,15 @@ local function PaneHeight()
 	return CHARACTER_FRAME_HEIGHT - WIN.head - PANE.x
 end
 
--- Places a region of ours in the pane: x, y from its top left, w by h.
+-- x and y are from the ground's top left. LeftPaneHost starts 20 below the window's top.
 local function InPane(t, x, y, w, h)
 	t:ClearAllPoints()
-	t:SetPoint("TOPLEFT", CharacterFrame.LeftPaneHost, "TOPLEFT", PANE.x + x, -(WIN.head - 20) - y)   -- the pane starts 20 down
+	t:SetPoint("TOPLEFT", CharacterFrame.LeftPaneHost, "TOPLEFT", PANE.x + x, -(WIN.head - 20) - y)
 	t:SetSize(w, h)
 end
 
--- A texture of ours on the window's frame, over its fill and under its edge. The ground's sublevels are -1 and
--- up, over the look's face (BACKGROUND -5 to -2).
+-- A texture on CharacterFrame, under the window's edge. Use sublevel -1 or higher: the look's background art is
+-- on -5 to -2.
 local function Layer(kit, key, sublevel, blend)
 	return ns.Own(kit, CharacterFrame, key, function(o)
 		local t = o:CreateTexture(nil, "BACKGROUND", nil, sublevel)
@@ -290,7 +283,7 @@ local function Layer(kit, key, sublevel, blend)
 	end)
 end
 
--- The brand's glow stretched to 2 hw by 2 hh about x, y of the pane, cut by tex coords where the pane ends.
+-- Draws one of the round glows above, cropped to the pane.
 local function Round(t, spec, h)
 	local x, y, hw, hh, alpha = unpack(spec)
 	local left, right = math.max(0, x - hw), math.min(PANE.w, x + hw)
@@ -302,8 +295,8 @@ local function Round(t, spec, h)
 	return t
 end
 
--- A race's painting from (left, top) to (right, bottom) of its texels, a texture a file at `sublevel`. each(t, x0, y0,
--- x1, y1) places one, told the texels it shows.
+-- Draws part of a race's painting, one texture for each of its four files. All coordinates are texels.
+-- each(t, x0, y0, x1, y1) must place the texture that shows those texels.
 local function Cut(kit, key, sublevel, path, left, top, right, bottom, each)
 	for i = 1, 4 do
 		local wide, low = i % 2 == 0, i > 2
@@ -319,7 +312,7 @@ local function Cut(kit, key, sublevel, path, left, top, right, bottom, each)
 	end
 end
 
--- The race's painting cut to the pane's shape at one scale. Returns the path of its files.
+-- Your race's painting, cropped to fill the pane. Returns the path of its files, or nil without one.
 local function Painting(kit, h)
 	local _, race = UnitRace("player")
 	if issecretvalue(race) or race == nil then return end
@@ -335,7 +328,7 @@ local function Painting(kit, h)
 	return path
 end
 
--- Wisps of light that scroll sideways, under the burn so they fade where the painting does.
+-- Below the "burn" texture, so it fades out at the edges with the painting.
 local function Haze(kit)
 	local light = Theme.light
 	for i, spec in ipairs(HAZE) do
@@ -374,7 +367,7 @@ local function Ground(kit)
 	pool:SetVertexColor(r, g, b)
 	for _, t in ipairs({ burn, behind, shadow, pool }) do ground[#ground + 1] = t end
 	if not path then return end
-	-- The painting's light over the stats: the stretch of so few texels is the blur.
+	-- Light from the painting's sky over the stats. So few texels stretched this far look blurred.
 	for i = 5, #SKY do
 		local fall, alpha = SKY[i][1], SKY[i][2]
 		local t = Layer(kit, "sky" .. i, 2, "ADD")
@@ -388,7 +381,6 @@ local function Ground(kit)
 	end
 end
 
--- Moves each haze layer along by its share of a tile; the file repeats across, so a whole tile looks the same.
 local function Drift(_, elapsed)
 	for t, d in pairs(drift) do
 		if t:IsShown() then
@@ -399,25 +391,31 @@ local function Drift(_, elapsed)
 	end
 end
 
--- The first page as a game look says it (Doll). HERE: where this client's window stands its own pieces, in units
--- from a pane's top left (its CharacterFrame.xml and PaperDollFrame.xml): the strip your level stands on, the gear's
--- two columns and a slot's size, the weapons' top over the pane's foot, the small tabs' foot, the stats pane's width.
--- `room`: between two slots, down a column and across the weapons. `last`: the slots no other follows closely.
+-- The first page in a game look with a DOLL table: GAME's functions draw it.
+-- HERE has this client's layout, from CharacterFrame.xml and PaperDollFrame.xml:
+--   pane       how far the panes start below the window's top
+--   strip      the bottom of the strip behind your level
+--   slotLeft, slotRight   from the pane's sides to the gear columns
+--   weapons    from the pane's bottom to the top of the weapon slots
+--   tabsFoot   the bottom of the small tabs over the stats
+--   stats      the stats pane's width
+--   room       the gap between two slots
+--   last       the slots with no slot right after them
 local HERE = { pane = 20, strip = 36, slotLeft = 24, slotRight = 20, slot = 37, weapons = 67, tabsFoot = 47, stats = 233,
 	room = { down = 6, across = 6 },
 	last = { CharacterWristSlot = true, CharacterTrinket1Slot = true, CharacterRangedSlot = true, CharacterAmmoSlot = true } }
--- (A tab's plate stands under the game's picture, which this client keeps on the same layer.)
+-- The plate is on sublevel -1 because the tab's icon is on BACKGROUND too.
 local GAME = { CORNERS = { "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" },
 	TAB_PARTS = { { "plate", "BACKGROUND", -1 }, { "cover", "OVERLAY", 0 }, { "light", "HIGHLIGHT", 0 } } }
 
--- A region of ours from (x0, y0) to (x1, y1) of a pane's top left.
+-- Coordinates are from host's top left, and y goes down.
 function GAME.Place(t, host, x0, y0, x1, y1)
 	t:ClearAllPoints()
 	t:SetPoint("TOPLEFT", host, "TOPLEFT", x0, -y0)
 	t:SetPoint("BOTTOMRIGHT", host, "TOPLEFT", x1, -y1)
 end
 
--- An inset's nine regions on the window's frame. They join `list`: shown with the page, or with the stats.
+-- Makes an inset's nine textures and adds them to `list` (ground or sky).
 function GAME.Inset(kit, key, list)
 	local parts = {}
 	for i = 1, 9 do
@@ -427,7 +425,7 @@ function GAME.Inset(kit, key, list)
 	return parts
 end
 
--- The two insets: the left one ends inside the window's edge while the stats are shut, a step from them while open.
+-- With the stats pane closed, the left inset stops at the window's edge art.
 function GAME.Insets()
 	local lay = GAME.lay
 	if not lay then return end
@@ -438,8 +436,7 @@ function GAME.Insets()
 	UI.GameInsetLay(lay.right, frame.RightPaneHost, 0, HERE.tabsFoot - 1, HERE.stats - I.IN, tall - I.IN)
 end
 
--- The race's picture behind the model: the look's own cut of it, greyed, scaled whole to the border's width, under
--- black by race.
+-- Your race's painting behind the model, gray and darkened.
 function GAME.Picture(kit, model, host, x0, y0, x1, y1)
 	local _, race = UnitRace("player")
 	if issecretvalue(race) or race == nil then return end
@@ -456,7 +453,7 @@ function GAME.Picture(kit, model, host, x0, y0, x1, y1)
 	ground[#ground + 1] = dark
 end
 
--- The border round the model's picture, over the model: four corners and the edges between them.
+-- The border around that painting. It's on the model scene, so it draws over the model.
 function GAME.Border(kit, doll, host, x0, y0, x1, y1)
 	local B, scene = doll.MODEL.BORDER, CharacterModelScene
 	local function Piece(key)
@@ -494,12 +491,13 @@ function GAME.Border(kit, doll, host, x0, y0, x1, y1)
 	left:SetPoint("BOTTOMLEFT", at.BOTTOMLEFT, "TOPLEFT", -B.OUT, 0)
 	right:SetPoint("TOPRIGHT", at.TOPRIGHT, "BOTTOMRIGHT", B.OUT, 0)
 	right:SetPoint("BOTTOMRIGHT", at.BOTTOMRIGHT, "TOPRIGHT", B.OUT, 0)
+	at.Top, at.Bottom, at.Left, at.Right = top, bottom, left, right
+	for _, t in pairs(at) do UI.GameTint(t, 1, own.game) end
 end
 
--- The first page's ground: the two insets, and between the gear the race's picture in its border.
 function GAME.Ground(kit, doll, home)
 	local model, host = doll.MODEL, CharacterFrame.LeftPaneHost
-	-- (The window's own line stands this far in from its right edge: its frame's BG.)
+	-- BG.RIGHT is how far in from the right the window's edge art reaches.
 	local F = UI.GameFrameOf(own.game)
 	GAME.lay = { inset = doll.INSET, edge = F.BG and F.BG.RIGHT or doll.INSET.IN,
 		left = GAME.Inset(kit, "insetLeft", ground), right = GAME.Inset(kit, "insetRight", sky) }
@@ -512,7 +510,7 @@ function GAME.Ground(kit, doll, home)
 	GAME.Border(kit, doll, host, x0, y0, x1, y1)
 end
 
--- The class's picture under the stats, in the look's art: scaled whole to the inset's width, from its top left.
+-- Your class's picture behind the stats, as wide as the inset.
 function GAME.Class(kit, doll)
 	local _, class = UnitClass("player")
 	local piece = UI.GamePiece(doll.STATS.class:format(class:lower()), own.game)
@@ -527,7 +525,7 @@ function GAME.Class(kit, doll)
 	t:SetPoint("TOPLEFT", CharacterFrame.RightPaneHost, "TOPLEFT", I.CONTENT, -(HERE.tabsFoot - 1) - I.CONTENT)
 end
 
--- The ground shows with the first page, the sky only beside the stats.
+-- These are on CharacterFrame, so they have to be hidden by hand when another page opens.
 local function ShowGround()
 	local page = M.on and PaperDollFrame:IsShown()
 	if page and own.game then GAME.Insets() end
@@ -536,7 +534,7 @@ local function ShowGround()
 	for _, t in ipairs(sky) do t:SetShown(open) end
 end
 
--- The header line's light, falling down every page of the window.
+-- A faint light under the header, on every page.
 local function Shed(kit)
 	local t = ns.Own(kit, CharacterFrame, "shed", function(o)
 		local t = o:CreateTexture(nil, "BACKGROUND", nil, 2)
@@ -551,7 +549,7 @@ local function Shed(kit)
 	t:SetGradient("VERTICAL", CreateColor(r, g, b, 0), CreateColor(r, g, b, SHED.alpha))
 end
 
--- The class crest Blizzard keeps behind the stats, in the light of the accent, seen through a soft mask.
+-- Blizzard's class crest behind the stats, in the accent color with soft edges.
 local function Crest(kit)
 	local pane = CharacterStatsPaneScrollBox
 	local atlas = pane.ClassBackground:GetAtlas()
@@ -563,10 +561,10 @@ local function Crest(kit)
 	end)
 	local r, g, b = Theme.Ramp(1)
 	local first
-	for i = 1, CREST.layers do   -- one over the other, for strength
+	for i = 1, CREST.layers do   -- stacked, because one ADD layer is too faint
 		local t = ns.Own(kit, pane, "crest" .. i, function(o)
 			local t = o:CreateTexture(nil, "BACKGROUND", nil, i)
-			t:SetPoint("TOPLEFT", o, "TOPLEFT", 0, 5)   -- where Blizzard stands its own
+			t:SetPoint("TOPLEFT", o, "TOPLEFT", 0, 5)   -- same place as Blizzard's
 			t:SetBlendMode("ADD")
 			t:AddMaskTexture(mask)
 			return t
@@ -582,7 +580,6 @@ local function Crest(kit)
 	mask:SetPoint("BOTTOMRIGHT", first, "BOTTOMRIGHT", -inset[3], inset[4])
 end
 
--- The caret points right while the stats pane is collapsed.
 local function PointToggle()
 	if own.caret then own.caret:Turn(CharacterFrame:IsRightPaneCollapsed() and math.pi / 2 or -math.pi / 2) end
 end
@@ -594,13 +591,13 @@ local function PaintDoll(m, kit)
 	HideAtlas(kit, right, "UI-Character-Info-Stat-BG")
 	kit:Hide(right.StoneBg)
 	for _, child in ipairs({ right:GetChildren() }) do HideAtlas(kit, child, "common-framedivider") end
-	-- (A game look that says the page stands it in two insets: no line of ours between the panes.)
+	-- With a MODEL, insets separate the panes and no line is needed.
 	local doll = Doll()
 	local game = doll and doll.MODEL
 	if not game then
 		local divider = ns.Hairline(kit, right, "divider")
 		divider:ClearAllPoints()
-		divider:SetPoint("TOPLEFT", right, "TOPLEFT", 0, -(WIN.head - 20))   -- the pane starts 20 down
+		divider:SetPoint("TOPLEFT", right, "TOPLEFT", 0, -(WIN.head - 20))
 		divider:SetPoint("BOTTOMLEFT", right, "BOTTOMLEFT", 0, 2)
 		divider:SetWidth(1)
 	end
@@ -609,7 +606,7 @@ local function PaintDoll(m, kit)
 	kit:Hide(strip.TopBackgroundStrip)
 	kit:Hide(strip.TopBackgroundStripBottomEdge)
 
-	-- Blizzard's own race painting is greyed (PaperDollBgDesaturate) and stretched unevenly: ours stands in for it.
+	-- Blizzard's race painting is gray and stretched unevenly, so we hide it and draw another.
 	local scene = CharacterModelScene
 	for _, key in ipairs(RACE) do kit:Fade(scene[key], 0) end
 	kit:Hide(scene.BackgroundOverlay)
@@ -631,10 +628,11 @@ local function PaintDoll(m, kit)
 		end)
 		well:SetVertexColor(C.well[1], C.well[2], C.well[3])
 	end
-	-- (A game look that names the tile for them: the game's own button in that art, its picture in its own colors.)
+	-- A game look can give these buttons different art.
 	local controls = doll and doll.CONTROLS
 	local up = controls and UI.GamePiece(controls.up, own.game)
 	local down = controls and UI.GamePiece(controls.down, own.game)
+	local metal = UI.NativeMetal()
 	for _, key in ipairs(MODEL_BUTTONS) do
 		local button = scene.ControlFrame[key]
 		local normal, pushed = button:GetNormalTexture(), button:GetPushedTexture()
@@ -643,6 +641,10 @@ local function PaintDoll(m, kit)
 			kit:Fade(pushed, 1)
 			kit:Art(normal, up.file, { coords = up.coords })
 			kit:Art(pushed, down.file, { coords = down.coords })
+			if metal then
+				kit:Tint(normal, metal)
+				kit:Tint(pushed, metal)
+			end
 			kit:Tint(button.Icon, WHITE, true)
 		else
 			kit:Hide(normal)
@@ -652,7 +654,7 @@ local function PaintDoll(m, kit)
 		end
 	end
 
-	-- (The line under the title: in a game look that names a font for it, that font in its own color.)
+	-- LEVEL is the name of a font object.
 	local level = doll and doll.LEVEL and _G[doll.LEVEL]
 	local ink = level and { level:GetTextColor() } or C.text
 	Font(kit, CharacterLevelText, level or UI.TextFont(UI.TYPE.body), ink)
@@ -660,7 +662,7 @@ local function PaintDoll(m, kit)
 	ProgressBar(kit, PetPaperDollFrameExpBar)
 
 	local toggle = frame.RightPaneToggleButton
-	kit:Hide(toggle:GetNormalTexture())     -- Blizzard swaps the files but leaves the alpha
+	kit:Hide(toggle:GetNormalTexture())     -- stays hidden: Blizzard changes the file but not the alpha
 	kit:Hide(toggle:GetPushedTexture())
 	kit:Hide(toggle:GetHighlightTexture())
 	own.caret = kit:Key(toggle, { inset = { 4, 4, 4, 4 }, icon = Skin.GLYPH.caret })
@@ -669,8 +671,8 @@ end
 
 -- Gear
 
-local AMMO_ARROW = { air = 2 }   -- from each slot's edge to the arrow's art (which keeps a little room of its own round the arrow)
-local AMMO_COUNT = { least = 3, most = 4 }   -- the digits its count is fitted for: the game shows at most four
+local AMMO_ARROW = { air = 2 }   -- the gap between the arrow and the slot on each side
+local AMMO_COUNT = { least = 3, most = 4 }   -- how many digits the count is sized for. The game never shows over four
 
 local function Slots()
 	local list = {}
@@ -685,29 +687,26 @@ local function SlotEmpty(slot)
 	return not issecretvalue(picture) and picture == nil
 end
 
--- An empty slot's placeholder icon is dimmed and desaturated.
 local function ShowSlot(slot)
 	local tile = tiles[slot]
 	if not (tile and M.on) then return end
 	local empty = SlotEmpty(slot)
-	-- (On a game look's stone seat an empty slot keeps its picture as the game shows it.)
 	local doll = Doll()
 	local dim = empty and not (doll and doll.SEATS)
 	M.kit:Fade(slot.icon, dim and 0.35 or 1)
+	-- Leave a filled slot's icon alone: Blizzard grays it while the slot is locked.
 	if dim then
-		slot.icon:SetDesaturated(true)   -- Blizzard desaturates a filled slot itself while it is locked
+		slot.icon:SetDesaturated(true)
 	elseif empty then
 		slot.icon:SetDesaturated(false)
 	end
 	tile:Empty(empty)
-	-- The slot shows the quality; Blizzard's square IconBorder is hidden.
 	M.kit:Hide(slot.IconBorder)
 	tile:Quality(not empty and GetInventoryItemQuality("player", slot:GetID()) or nil)
 end
 
--- The ammo's count. The game sets it at a full slot's size, where three digits are as wide as this small slot and run
--- out of it. It takes the size the family's slots give a count at this width, smaller where its digits wouldn't fit
--- inside the frame (a quiver's worth runs to four), a pixel clear of the frame's inner face (Shy.Slot's rule).
+-- The ammo slot is smaller than the others, and Blizzard's count font is too big for it. This sizes the count to fit
+-- its digits inside the slot.
 local function AmmoDigits()
 	local said = CharacterAmmoSlot.Count:GetText()
 	if type(said) ~= "string" or issecretvalue(said) then return AMMO_COUNT.least end
@@ -725,14 +724,12 @@ local function AmmoCount(kit)
 	kit:Place(ammo.Count, nil, nil, { side, ammo, "BOTTOMRIGHT", x, y })
 end
 
--- (The game writes the count itself: fitted again only when it says more or fewer digits.)
 local function FollowAmmoCount()
 	if M and M.on and M.kit and AmmoDigits() ~= M.ammoDigits then AmmoCount(M.kit) end
 end
 
--- The stone seat a game look stands behind a gear slot: the left column's, the right's, or the foot's for a weapon,
--- at the slot's own size. Where this client leaves more room before the next slot than the look's seats meet over,
--- the seat is cut in three at its run: up to it, the run drawn out over the look's share of that room, and from it on.
+-- The stone frame ("seat") a game look puts behind a gear slot. The art is made for slots closer together than they are
+-- here, so it's drawn in three parts and the middle one is stretched: spec.run is the texel to stretch, and which way.
 function GAME.Seat(kit, slot, doll)
 	local S = doll.SEATS
 	local side = slot.IsLeftSide
@@ -743,7 +740,7 @@ function GAME.Seat(kit, slot, doll)
 	local down = not run or run[1] == "down"
 	local long = down and spec[2] or spec[1]
 	local more = run and not HERE.last[slot:GetName()] and (HERE.room[run[1]] - S.ROOM[run[1]]) * S.SHARE or 0
-	-- (Each cut: its first and last texel along the run's way, and how many units it covers.)
+	-- Each part: first texel, last texel, and its length on screen.
 	local cuts = more > 0 and { { 0, run[2], run[2] }, { run[2] + 0.5, run[2] + 0.5, more }, { run[2], long, long - run[2] } }
 		or { { 0, long, long } }
 	local off = 0
@@ -761,11 +758,12 @@ function GAME.Seat(kit, slot, doll)
 			t:SetSize(cut[3] * k, spec[2] * k)
 			t:SetPoint(spec[3], slot, spec[3], (spec[4] + off) * k, spec[5] * k)
 		end
+		UI.GameTint(t, 1, own.game)
 		off = off + cut[3]
 	end
 end
 
--- The caps at the two ends of the weapons' row of seats: before the first one's, after the last one's.
+-- The end caps on the row of weapon seats.
 function GAME.SeatEnds(kit, doll)
 	local S, row = doll.SEATS, PaperDollItemsFrame.WeaponSlots
 	if not S.ends then return end
@@ -777,17 +775,17 @@ function GAME.SeatEnds(kit, doll)
 		t:SetSize(spec[1], spec[2])
 		t:ClearAllPoints()
 		t:SetPoint(spec[3], slot, "TOPLEFT", S.foot[4] + (key == "last" and S.foot[1] or 0), S.foot[5])
+		UI.GameTint(t, 1, own.game)
 	end
 end
 
 local function PaintSlots(kit)
 	local doll = Doll()
-	-- (On a game look's seat a slot wears the tile that look says: its own frame, no ground of ours under the icon.)
 	local wear = doll and doll.SEATS and doll.SEATS.tile
 	for _, slot in ipairs(Slots()) do
 		if doll and doll.SEATS then GAME.Seat(kit, slot, doll) end
 		kit:Hide(slot.BorderFrame)          -- nil on the ammo slot
-		-- Getters, not keys: the ammo slot's XML defines its textures without the item button's keys.
+		-- The ammo slot has these textures but not the keys (NormalTexture...) other slots have, so use the getters.
 		kit:Hide(slot:GetNormalTexture())
 		kit:Hide(slot:GetHighlightTexture())
 		tiles[slot] = kit:Tile(slot, { icon = slot.icon, style = wear and wear.style or nil, well = not (wear and wear.well == false) })
@@ -801,10 +799,8 @@ local function PaintSlots(kit)
 	HideAtlas(kit, ammo, "UI-Character-Info-GearSlotSmall")
 	AmmoCount(kit)
 	if Once(ammo.Count) then hooksecurefunc(ammo.Count, "SetText", FollowAmmoCount) end
-	-- The arrow to the ammo slot. The game draws it to lie on its stone seats: longer than the room between the ranged
-	-- slot and the ammo slot, it would stand over both tiles and the ammo's count. It is fitted to that room instead
-	-- (as wide as the ammo slot's own anchor sets it from the ranged slot), AMMO_ARROW.air clear of each slot, on the
-	-- room's middle, its art's shape kept.
+	-- The arrow between the ranged and ammo slots is made for the stone frames and would overlap our tiles, so shrink it
+	-- to fit the gap. The ammo slot is anchored to the ranged slot, so its x offset is that gap.
 	local _, _, _, room = ammo:GetPoint(1)
 	local fits = type(room) == "number" and not issecretvalue(room) and room > 2 * AMMO_ARROW.air
 	for _, child in ipairs({ ammo:GetChildren() }) do
@@ -825,7 +821,8 @@ local function SideTabs()
 	return { PaperDollSidebarTab1, PaperDollSidebarTab2, PaperDollSidebarTab3, PaperDollSidebarTab4 }
 end
 
--- Where a piece of a game look's tab stands on this client's wider one: the look's tab on the button's foot, x0 in.
+-- The look's tab art is narrower than this client's tabs, so it's centered: x0 is where it starts.
+-- Returns the anchor for one piece of it, from the button's bottom left.
 function GAME.TabPoint(tab, T, spec, x0)
 	local point, x, y = spec[3], spec[4], spec[5]
 	if point == "BOTTOM" then return { point, tab, "BOTTOMLEFT", x0 + T.W / 2 + x, y } end
@@ -833,8 +830,7 @@ function GAME.TabPoint(tab, T, spec, x0)
 	return { point, tab, "BOTTOMLEFT", x0 + x, y }
 end
 
--- A game look's tabs: the open one's plate is cut lower in the art, the others show their cover and, under the mouse,
--- their light. The row's right ornament stands by the last tab that shows.
+-- Updates which tab is open, and moves the right ornament to the last tab that shows.
 function GAME.SyncTabs(T)
 	local last
 	for _, tab in ipairs(SideTabs()) do
@@ -854,7 +850,6 @@ function GAME.SyncTabs(T)
 	end
 end
 
--- The small tabs as a game look draws them: its plate, cover and light on each, the game's picture in its place.
 function GAME.Tabs(kit, doll)
 	local T, list = doll.TABS, SideTabs()
 	for _, tab in ipairs(list) do
@@ -872,9 +867,10 @@ function GAME.Tabs(kit, doll)
 			t:SetSize(spec[1], spec[2])
 			t:ClearAllPoints()
 			t:SetPoint(unpack(GAME.TabPoint(tab, T, spec, x0)))
+			UI.GameTint(t, 1, own.game)
 			a[part[1]] = t
 		end
-		-- (A tab the game gives no picture file shows a face: you, or your pet.)
+		-- A tab without an icon file shows a portrait: yours or your pet's.
 		local said = PAPERDOLL_SIDEBARS[tab:GetID()]
 		local icon = (said and said.icon == nil and T.face) or T.icon
 		kit:Place(tab.Icon, icon[1], icon[2], GAME.TabPoint(tab, T, icon, x0))
@@ -889,6 +885,7 @@ function GAME.Tabs(kit, doll)
 		t:SetTexture(doll.TABS_ART)
 		t:SetTexCoord(unpack(spec[3]))
 		t:SetSize(spec[1], spec[2])
+		UI.GameTint(t, 1, own.game)
 		ends[side] = t
 	end
 	ends.left:ClearAllPoints()
@@ -948,16 +945,18 @@ local function Pane(kit, pane)
 	ns.ScrollBar(kit, pane.ScrollBar)
 end
 
--- A reused row keeps its skin (Blizzard's initializers undo nothing here), so a row the kit
--- already has is skipped: the stats are rebuilt on every aura change.
+-- The stats are rebuilt on every aura change. Blizzard doesn't undo our changes to a row it reuses, so skip those.
+-- Only what this function sets counts: covers change the background's alpha too.
 local function StatRow(kit, row)
-	if kit:Has(row.Background) then return end
-	-- A game look with its own art for the stats keeps the game's header and rows, in that art.
+	if kit:Has(row.Background, "art") or (row.Title and kit:Has(row.Title, "text")) then return end
+	-- A game look can have art for these.
 	local doll = Doll()
 	local stats = doll and doll.STATS
 	local piece = stats and UI.GamePiece(row.Title and stats.head or stats.line, own.game)
 	if piece then
 		kit:Art(row.Background, piece.file, { coords = piece.coords })
+		local metal = UI.NativeMetal()
+		if metal then kit:Tint(row.Background, metal) end
 		if row.Title then return end
 		kit:Place(row.Background, piece.width, piece.height, { "CENTER", row, "CENTER", 0, 0 })
 		kit:Fade(row.Background, stats.faint)
@@ -969,7 +968,7 @@ local function StatRow(kit, row)
 		Flanks(kit, row)
 		return
 	end
-	-- Blizzard shows this on every other row; only its art changes.
+	-- Blizzard shows and hides this, so it's on every other row.
 	kit:Art(row.Background, Faded(UI.colors.row, 0.78), { fit = row, x = 3 })
 	Font(kit, row.Label, UI.TextFont(UI.TYPE.note), UI.colors.dim)
 	Figure(kit, row.Value, 11, C.text)
@@ -995,8 +994,8 @@ local function SetRow(kit, row)
 	kit:Crop(row.icon, unpack(ICON))
 	kit:Tint(row.DeleteButton.texture, C.glyph)
 	kit:Tint(row.EditButton.texture, C.glyph)
-	-- Blizzard colors the name gold, or red while set pieces are missing: the color is left alone. Gold takes our ink,
-	-- and so does our ink when painted again over itself (a new theme).
+	-- Blizzard makes the name gold, or red while pieces are missing. Keep the red, and replace gold with our text color.
+	-- After a theme change it still has our old color, so replace that too.
 	Font(kit, row.text, UI.TextFont(UI.TYPE.body))
 	local r, g, b = row.text:GetTextColor()
 	local gold, ink = NORMAL_FONT_COLOR, inks[row.text]
@@ -1013,7 +1012,7 @@ local function PaintSets(kit)
 	ns.Button(kit, pane.EquipSet, { 2, 3, 2, 3 })
 	ns.Button(kit, pane.SaveSet, { 2, 3, 2, 3 })
 	local new = pane.NewSet
-	kit:Hide(new.StateTexture)   -- its atlas is reset on every state change
+	kit:Hide(new.StateTexture)
 	kit:Key(new, { inset = { 2, 3, 2, 3 } })
 	kit:Art(ByAtlas(new, "UI-Character-Info-Icon-Add"), Skin.GLYPH.plus, { color = UI.colors.good })
 	for _, region in ipairs({ new:GetRegions() }) do
@@ -1041,9 +1040,8 @@ local function PaneRows(kit, pane)
 	end
 end
 
--- The pane's title in the window's text color; the reputation pane's standing in its bar's color.
 local function InkPane(pane)
-	-- Blizzard colors the title through SetVertexColor: reset to white so the text color below is the whole color.
+	-- Blizzard colors the title with SetVertexColor, which multiplies the text color. Reset it first.
 	pane.Title:SetVertexColor(1, 1, 1)
 	pane.Title:SetTextColor(C.text[1], C.text[2], C.text[3])
 	local fill = pane.StandingBar and bars[pane.StandingBar]
@@ -1057,7 +1055,7 @@ local function PaintPane(kit, pane)
 	Font(kit, pane.Description.ScrollBox.FontStringContainer.FontString, UI.TextFont(UI.TYPE.note))
 	ns.ScrollBar(kit, pane.DescriptionScrollBar)
 	kit:Hide(pane.Divider)
-	-- On the footer, which Blizzard shows and hides together with the divider.
+	-- Our line is on the footer because Blizzard shows and hides that with the divider.
 	local rule = ns.Hairline(kit, pane.Footer, "rule")
 	rule:ClearAllPoints()
 	rule:SetPoint("LEFT", pane.Divider, "CENTER", -98, 0)
@@ -1100,7 +1098,7 @@ local function ShowFold(source, atlas)
 	UI.Mipped(glyph, shut and Skin.GLYPH.plus or Skin.GLYPH.minus)
 end
 
--- Blizzard's collapse icon is faded; our plus or minus follows the atlas Blizzard sets on it.
+-- Replaces Blizzard's collapse icon with our plus or minus, picked by the atlas Blizzard sets on it.
 local function Fold(kit, owner, source, x)
 	kit:Hide(source)
 	local glyph = ns.Own(kit, owner, "fold", function(o)
@@ -1128,7 +1126,7 @@ local function Header(kit, row)
 	UI.Paint(Sheet(kit, row, "hot", "HIGHLIGHT"), C.hover, UI.HOVER.row)
 end
 
--- Runs after Blizzard sets an entry's highlight: shows our mark for selected or at war.
+-- Shows our mark on an entry that's selected or a faction you're at war with.
 local function SyncRow(row)
 	local marks = rows[row]
 	if not marks then return end
@@ -1161,7 +1159,7 @@ local function Entry(kit, row, content)
 		if Once(row) then hooksecurefunc(row, "RefreshBackgroundHighlightOpacity", SyncRow) end
 		SyncRow(row)
 	end
-	-- Blizzard greys a currency you have none of: its color stays.
+	-- Only currency rows have RefreshTextColor. Blizzard grays the ones you have none of, so they keep their color.
 	Font(kit, content.Name, UI.TextFont(UI.TYPE.body), (not row.RefreshTextColor) and C.text or nil)
 	Figure(kit, content.Value, 11)
 	Figure(kit, content.Count, 11)
@@ -1171,8 +1169,8 @@ local function Entry(kit, row, content)
 	kit:Crop(content.CurrencyIcon, unpack(ICON))
 end
 
--- Once per row. A header is initialized again between mouse down and up, while Blizzard has its
--- name nudged: re-placing the name then would leave it a unit off permanently.
+-- Dress each row once. Clicking a header initializes it again between mouse down and mouse up, while Blizzard has its
+-- name moved by a unit. Placing the name then would leave it a unit off.
 local function ListRow(kit, row)
 	if row.StateIcon then
 		if not kit:Has(row.StateIcon) then Header(kit, row) end
@@ -1214,7 +1212,7 @@ local function PaintPvP(kit)
 	rule:ClearAllPoints()
 	rule:SetPoint("TOP", info.CurrentRankField, "BOTTOM", 0, -8)
 	rule:SetSize(220, 1)
-	-- The rank medal and its progress arc stay; the gold halo and rings are hidden.
+	-- The rank medal and its progress arc stay. Only the gold rings around them go.
 	local medal = info.RankProgressBarDisplay
 	HideAtlas(kit, medal, "UI-Character-Info-Honor-Bar-BG-Glow")
 	kit:Hide(medal.Bar)
@@ -1236,7 +1234,7 @@ local function FitIcon(tab, i)
 	tab.Icon:SetTexCoord(unpack(i == 1 and FACE or ICON))   -- the first tab is your portrait
 end
 
--- Updates the open tab's highlight, the spine's length and the dividers.
+-- The "spine" is the strip behind the tabs. It ends at the last tab that shows.
 local function SyncTabs()
 	if not M.on or own.sideGame then return end
 	local last
@@ -1258,7 +1256,6 @@ local function SyncTabs()
 	if own.spine then own.spine:Fit(last) end
 end
 
--- The only Blizzard frames this module sizes.
 local function SizeTabs()
 	local function Size()
 		for _, tab in ipairs(Tabs()) do
@@ -1275,20 +1272,17 @@ local function SizeTabs()
 end
 
 local function PaintTabs(kit)
-	-- (A look with side tabs of its own laid them with the window: they keep the game's size and nothing here is drawn.)
+	-- If the look has side tab art, ns.Window already put it on.
 	own.sideGame = own.game ~= nil and ns.LookSideTabs(own.game)
 	SizeTabs()
 	if own.sideGame then return end
-	-- The spine behind the tabs (Widgets.lua), as the spellbook's.
 	own.spine = ns.Spine(kit, CharacterFrame, "spine")
 	local accent = { Theme.Accent() }
 	for i, tab in ipairs(Tabs()) do
 		kit:Hide(tab.Background)
-		kit:Hide(tab.SelectedTexture)    -- SyncTabs reads its shown state for the open tab
+		kit:Hide(tab.SelectedTexture)    -- only sets its alpha: SyncTabs still uses IsShown to find the open tab
 		kit:Hide(tab.HighlightTexture)
-		-- Blizzard pulses TabGlow for attention.
-		-- Where the slot stands (TAB.left in from the window's edge): the tile and the pulse are fitted to it,
-		-- so a press nudges only the picture.
+		-- The tile and Blizzard's pulsing TabGlow are fitted to this, so a click moves only the icon.
 		local seat = ns.Own(kit, tab, "seat", function(o)
 			local t = o:CreateTexture(nil, "BACKGROUND")
 			t:SetSize(TAB_ICON, TAB_ICON)
@@ -1303,7 +1297,7 @@ local function PaintTabs(kit)
 		kit:Tint(tab.Icon, WHITE, true)
 		FitIcon(tab, i)
 
-		-- A cell is the tab plus the 2 gap under it.
+		-- One unit past the tab on both ends, to fill the gap of 2 between tabs.
 		local wash = ns.Own(kit, tab, "wash", function(o)
 			local t = o:CreateTexture(nil, "BACKGROUND", nil, -7)
 			t:SetPoint("TOPLEFT", o, "TOPLEFT", 0, 1)
@@ -1337,7 +1331,7 @@ local function PaintTabs(kit)
 	SyncTabs()
 end
 
--- Every pooled list and the function that skins one of its rows.
+-- The scroll boxes, each with the function that dresses one of its rows.
 local function Lists()
 	local doll = PaperDollFrame
 	return {
@@ -1359,7 +1353,7 @@ local function HookTabs()
 			FitIcon(self, i)
 			SyncTabs()
 		end)
-		-- Blizzard nudges the icon on mouse down from its own anchor; ours stands on its seat, so nudge from there.
+		-- Blizzard moves the icon on a click, from the default anchor. Redo that from ours.
 		tab:HookScript("OnMouseDown", function(self, button)
 			if M.on and not own.sideGame and button == "LeftButton" then self.Icon:SetPoint("CENTER", self, "CENTER", TAB.x + 1, -1) end
 		end)
@@ -1379,23 +1373,19 @@ end
 
 -- Your numbers
 
--- A line of ours close under the level, one block with it: the three numbers your build watches. And by your gear,
--- under the weapons, what your repairs cost while anything you wear is worn down. The game's pane has them among its
--- rows, but its hit row is the highest of melee, ranged and spells: ours is the one your build fights with. Pointing
--- at either line says how far you are from never missing (read from the game's own words on its hit row), your mana
--- back, what you resist and your weakest piece. A number the game keeps back is left out.
--- Where they stand, down from the left pane's top: the level's strip ends at 36, its words on 20. The model's zoom and
--- turn buttons come up under the mouse from 40 to 72, across the middle. So the numbers end at 40 (`under` the
--- strip's foot), a line's pitch under the level, and nothing of ours stands where the buttons do. The weapons stand
--- 30 over the pane's foot: the repairs' line has its middle `foot` over it, in the room under them.
+-- Three stats under your level, picked for your build, and your repair cost under the weapons. Secret values are left
+-- out. Blizzard's hit row shows the highest of melee, ranged and spell hit. Ours is the one your build uses.
+-- The stats line has to end 4 below the level's strip: the model's buttons start there.
 local SHORT = {
+	-- under: how far the stats line ends below the strip. foot: the repair line's middle, from the pane's bottom.
+	-- over: frame levels above the model.
 	w = 262, line = 13, under = 4, foot = 16, size = 11, over = 20,
-	-- How a class's damage builds fight: by talent tab where a class has both, and a build that goes its own way.
+	-- How each class does damage. A table is by talent tab, and `build` has the builds that differ from their class.
 	how = { WARRIOR = "melee", ROGUE = "melee", PALADIN = "melee", HUNTER = "ranged", MAGE = "spell", WARLOCK = "spell",
 		PRIEST = "spell", SHAMAN = { "spell", "melee", "spell" }, DRUID = { "spell", "melee", "spell" } },
 	build = { HUNTER = { survival = "melee" } },
-	cap = { melee = 1, ranged = 1, spell = 2, dual = 3 },   -- where each stands among the game's numbers
-	resists = { 2, 6 },                                     -- fire to arcane: what gear resists
+	cap = { melee = 1, ranged = 1, spell = 2, dual = 3 },   -- index into the lists Caps returns
+	resists = { 2, 6 },                                     -- first and last spell school: fire to arcane
 }
 do
 	local function Plain(v)
@@ -1403,7 +1393,7 @@ do
 		return v
 	end
 
-	-- Numbers added up; nil when one is missing or kept back.
+	-- nil if any value is missing or secret.
 	local function Sum(...)
 		local total = 0
 		for i = 1, select("#", ...) do
@@ -1417,7 +1407,7 @@ do
 	local function Percent(v) return v and ("%.1f%%"):format(v) or nil end
 	local function Whole(v) return v and BreakUpLargeNumbers(math.floor(v + 0.5)) or nil end
 
-	-- How you fight: "melee", "ranged", "spell", "healer" or "tank"; your class; the build you play.
+	-- Returns "melee", "ranged", "spell", "healer" or "tank", then your class and your build.
 	local function How()
 		local _, class = UnitClass("player")
 		class = Plain(class)
@@ -1436,8 +1426,9 @@ do
 		return list
 	end
 
-	-- What it takes never to miss, as the game says it on its hit row: against raid bosses, then against your
-	-- level. Each is melee and ranged, spells, dual wielding. nil when its words can't be read that way.
+	-- The hit chance you need to never miss, read from the text of Blizzard's hit tooltip: no API has it.
+	-- `boss` is against raid bosses and `even` against your own level. Each lists melee and ranged, spells, dual wield.
+	-- nil if the text can't be read.
 	local function Caps(class)
 		local words = class and _G["CR_" .. class .. "_HIT_CAP_TOOLTIP"] or CR_DEFAULT_HIT_CAP_TOOLTIP
 		local level = Plain(UnitLevel("player"))
@@ -1467,7 +1458,7 @@ do
 		return most
 	end
 
-	-- Mana back every five seconds: in a fight, out of one. nil without mana.
+	-- Mana every 5 seconds, in combat and out of combat. nil without mana.
 	local function Mana()
 		local most = Plain(UnitPowerMax("player", Enum.PowerType.Mana))
 		if type(most) ~= "number" or most <= 0 then return nil end
@@ -1477,8 +1468,8 @@ do
 		return math.floor(fight * 5), math.floor(base * 5)
 	end
 
-	-- What you wear that is worn down: how many pieces, what mending them costs (nil when the game doesn't say),
-	-- and the weakest: its share left and its slot.
+	-- Returns how many pieces are damaged, the repair cost (nil if the game doesn't say), then the most damaged piece:
+	-- its durability from 0 to 1, and its slot.
 	local function Worn()
 		local pieces, cost, low, where = 0, 0, 1, nil
 		for slot = INVSLOT_FIRST_EQUIPPED, INVSLOT_LAST_EQUIPPED do
@@ -1495,7 +1486,7 @@ do
 		return pieces, cost > 0 and cost or nil, low, where
 	end
 
-	-- Everything the line and its hover say, read once.
+	-- Everything the lines and their tooltip show. `figures` are the three stats: { text, label, color }.
 	local function Read()
 		local how, class, build = How()
 		local s = { how = how, build = build, figures = {}, caps = Caps(class) }
@@ -1534,7 +1525,6 @@ do
 		return s
 	end
 
-	-- How far a hit chance is from never missing.
 	local function ToGo(hit, cap)
 		if not cap then return nil end
 		if hit >= cap then return "Never misses", UI.colors.good end
@@ -1562,12 +1552,12 @@ do
 			for _, part in ipairs({ { STAT_DODGE, s.dodge }, { STAT_PARRY, s.parry }, { STAT_BLOCK, s.block } }) do
 				if part[2] and part[2] > 0 then rows[#rows + 1] = { text = part[1], color = dim, right = Percent(part[2]), rightColor = text } end
 			end
-			if #rows > 0 then sections[#sections + 1] = { title = "Avoided", rows = rows } end
+			if #rows > 0 then sections[#sections + 1] = { title = "You avoid", rows = rows } end
 		end
 		if s.mana then
 			sections[#sections + 1] = { title = "Mana back every 5 sec", rows = {
-				{ text = "In a fight", color = dim, right = Whole(s.mana), rightColor = text },
-				{ text = "Out of one", color = dim, right = Whole(s.rest), rightColor = text },
+				{ text = "In combat", color = dim, right = Whole(s.mana), rightColor = text },
+				{ text = "Out of combat", color = dim, right = Whole(s.rest), rightColor = text },
 			} }
 		end
 		local resists = {}
@@ -1611,11 +1601,11 @@ do
 			repair = UI.Wrap(C.text, ("%d%%"):format(math.floor(s.low * 100))) .. " " .. UI.Wrap(dim, "left on your weakest piece")
 		end
 		box.repair:SetText(repair)
-		box.foot:SetShown(repair ~= "")   -- (nothing to point at while nothing is worn down)
+		box.foot:SetShown(repair ~= "")
 	end
 	local Later = Shy.Shop.Later(Fill)
 
-	-- Something it says may have changed: read again, once, while the first page shows.
+	-- Call this when a stat may have changed. Many calls at once make one update, and none while the page is hidden.
 	function SHORT.Stale()
 		if M and M.on and M.opt.short and SHORT.box and PaperDollFrame:IsVisible() then Later() end
 	end
@@ -1633,7 +1623,7 @@ do
 			f.foot:SetPoint("CENTER", CharacterFrame.LeftPaneHost, "BOTTOM", 0, SHORT.foot)
 			f.repair = UI.Words(f.foot, UI.TextFont(SHORT.size - 1), C.text, { justify = "CENTER", wrap = false })
 			f.repair:SetPoint("CENTER")
-			-- (They hear the mouse come and go only: a drag over them still turns the model.)
+			-- Motion only, so dragging over the text still turns the model.
 			for _, heard in ipairs({ f, f.foot }) do
 				heard:EnableMouseMotion(true)
 				heard:SetScript("OnEnter", Tip)
@@ -1653,17 +1643,17 @@ do
 		Shy:On("SHY_BUILD", SHORT.Stale)
 	end
 
-	-- The same three numbers on ShyPanel's info bars, with the same hover. Their words cut short to fit a bar.
+	-- The same three stats for ShyPanel's info bars. BAR has shorter labels that fit there.
 	if Shy.Panel then
 		local BAR = { ["spell damage"] = "damage", ["attack power"] = "power", ["mana per 5"] = "mana" }
 		local function Awake() return Shy.addons.Skin == ns.T and not ns.T.asleep end
 		Shy.Panel.Add({ id = "stats", group = "character", priority = 40, order = 66, bar = "right", at = "mid", side = "mid", mark = "power",
-			label = "Your numbers", desc = "The three numbers your build watches: hit, crit and damage for most.",
-			hint = "Character",
+			label = "Your numbers", desc = "Your build's three key stats, like hit, crit and damage.",
 			events = { "UNIT_STATS", "PLAYER_EQUIPMENT_CHANGED", "COMBAT_RATING_UPDATE", "UNIT_ATTACK_POWER",
 				"UNIT_RANGED_ATTACK_POWER", "SPELL_POWER_CHANGED", "PLAYER_LEVEL_UP", "PLAYER_DAMAGE_DONE_MODS" },
 			tip = function(owner) if Awake() then Tip(owner) end end,
-			-- The game's own character button: opened from our code, the window reads your health as ours and throws.
+			-- A click has to press Blizzard's character button. If our code opens the window, its code runs tainted and
+			-- errors when it reads your health.
 			secure = "character",
 			say = function()
 				if not Awake() then return nil end
@@ -1681,14 +1671,14 @@ end
 M = ns.Module({
 	id = "character",
 	title = "Character",
-	desc = "Your character window goes dark, with gear in quality-colored slots and tabs down its right edge.",
+	desc = "Your character window matches your theme, with gear in quality-colored slots.",
 	group = "window",
 	words = "paper doll gear stats reputation skills",
 	options = {
 		{ key = "home", label = "Your race's home", default = true,
 			desc = "A painting of your race's home hangs behind your character. With this off, the background is plain." },
 		{ key = "short", label = "Your numbers", default = true,
-			desc = "The three numbers your build watches stand under your level. What your repairs cost stands under your weapons." },
+			desc = "Your build's three key stats show under your level, and your repair cost under your weapons." },
 	},
 
 	Ready = function()
@@ -1711,7 +1701,7 @@ M = ns.Module({
 				ShowGround()
 			end
 		end)
-		clock = CreateFrame("Frame", nil, PaperDollFrame)   -- runs only while the first page shows
+		clock = CreateFrame("Frame", nil, PaperDollFrame)
 		clock:SetScript("OnUpdate", Drift)
 		PaperDollFrame:HookScript("OnShow", ShowGround)
 		PaperDollFrame:HookScript("OnHide", ShowGround)
@@ -1740,7 +1730,7 @@ M = ns.Module({
 		end
 	end,
 
-	-- Restores what the kit doesn't track. With the module still on, Paint follows.
+	-- Restores what the kit doesn't track. If the module stays on, Paint runs next and this isn't needed.
 	Clear = function(m)
 		if m.on then return end
 		SizeTabs()
@@ -1766,9 +1756,8 @@ M = ns.Module({
 			local dress = list[2]
 			list[1]:ForEachFrame(function(row) dress(kit, row) end)
 		end
-		PaintPanes(kit)   -- after the lists: the reputation pane reads its bar's color
+		PaintPanes(kit)
 		PaintTabs(kit)
-		-- (A game look may say no light of ours under the title bar, and stand the class's picture under the stats.)
 		local doll = Doll()
 		if not (doll and doll.LIGHT == false) then Shed(kit) end
 		if doll and doll.STATS and doll.STATS.class then GAME.Class(kit, doll) else Crest(kit) end

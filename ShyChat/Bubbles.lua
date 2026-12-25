@@ -1,10 +1,10 @@
--- Chat bubbles as an item card in the theme's hover housing, in the look's mini make and always solid. The speaker's
--- name heads the card's band and the words sit below. Every ink is worked out against the look's fill
+-- Restyles chat bubbles as small cards with the theme's hover housing (its mini version), always solid. The speaker's
+-- name is in the band at the top and the words are below. Every text color is worked out against the look's fill
 -- (Theme.Readable, Theme.Vivid). The hue is a player's class or an NPC's reaction.
 --
--- A bubble is Blizzard's: a holder from C_ChatBubbles.GetAllChatBubbles whose one child draws the nine slice, String
--- and Tail. One frame of ours on that child holds the housing and a copy of the words, so each bubble draws whole.
--- Blizzard's art is faded through a kit. Bubbles draw in world units, so ours is scaled to the interface.
+-- A bubble is a Blizzard frame: a holder from C_ChatBubbles.GetAllChatBubbles whose one child draws the nine slice,
+-- String and Tail. We add one frame to that child, with the housing and a copy of the words. Blizzard's art is faded
+-- through a kit. Bubbles draw in world units, so our frame is scaled to match the interface.
 -- There's no bubble event. After a message the bubbles are checked for a while and matched to it by their words.
 -- Secret words (chat lockdown) leave the game's bubble alone. Bubbles in instances are forbidden.
 
@@ -60,12 +60,12 @@ local NPC = { MONSTER_SAY = true, MONSTER_YELL = true, MONSTER_PARTY = true, MON
 -- Say and yell are heard by anyone near, so they are measured against the language you speak to them in.
 local NEAR = { SAY = true, YELL = true }
 -- Raised talk tints its housing in the chat window's color, a yell red and a raid warning orange. That colors the
--- look's own parts (UI.SetAccent), the edge and the tail. The name and band keep the speaker's hue. Read once into
+-- look's parts (UI.SetAccent), the edge and the tail. The name and band keep the speaker's hue. Read once into
 -- `loud`, again on a settings change.
 local LOUD = { YELL = "YELL", MONSTER_YELL = "YELL", RAID_WARNING = "RAID_WARNING" }
 local loud = {}
 
--- The word at the head's right, from the game's own strings: the verb of "%s yells: ", the label of "[Party] %s: ".
+-- The word at the head's right, from the game's strings: the verb of "%s yells: ", the label of "[Party] %s: ".
 local function Verb(template) return type(template) == "string" and template:match("%%s%s*(.-)%s*:") or nil end
 local function Label(template) return type(template) == "string" and template:match("%[(.-)%]") or nil end
 local TAGS = {
@@ -152,7 +152,7 @@ local function Language(kind, language)
 	return language
 end
 
--- Writes into `into`. A bubble reuses its own tables.
+-- Writes into `into`, since each bubble reuses its tables.
 local function Toward(color, to, by, into)
 	into[1] = color[1] + (to[1] - color[1]) * by
 	into[2] = color[2] + (to[2] - color[2]) * by
@@ -199,7 +199,7 @@ local function Heard(event, text, name, language, _, _, _, _, _, _, _, _, guid)
 	local kind = KINDS[event]
 	if not kind then return end
 	if issecretvalue(text) or type(text) ~= "string" then
-		-- Secret text means the game's own bubble. Check anyway, so one of ours the game reuses for it lets go.
+		-- A bubble with secret text keeps the game's look. Check anyway, since the game may reuse one we restyled.
 		lastHeard = GetTime()
 		B.Look()
 		return
@@ -227,7 +227,7 @@ local function Heard(event, text, name, language, _, _, _, _, _, _, _, _, guid)
 	B.Look()
 end
 
--- The look's own fill under the words. Every ink on a bubble is worked out against it.
+-- The look's fill under the words. Every text color on a bubble is worked out against it.
 local function Ground()
 	local panel = C.panel
 	local r, g, b = UI.LookFill(Theme.Look(), panel[1], panel[2], panel[3], 1)
@@ -250,7 +250,7 @@ end
 
 local function Build(child)
 	local p = { kit = Skin.NewKit(), child = child }
-	-- One frame on the child holds everything, so the bubble draws whole. As the child's own it shows, hides and fades
+	-- One frame holds everything, so overlapping bubbles don't mix. As a child of the bubble it shows, hides and fades
 	-- with it.
 	local box = CreateFrame("Frame", nil, child)
 	p.box = box
@@ -272,7 +272,7 @@ local function Build(child)
 	p.drop:SetHeight(BAND.fall)
 	Shy.Gradient(p.drop, "VERTICAL", 0, 0, 0, 0, 0, 0, 0, BAND.shadow)
 	p.head = { p.band, p.rise, p.fall, p.drop }
-	-- The tail in the look's own make (UI.LookTail). Its inside is the look's face cut to the tail's shape, its edge
+	-- The tail in the look's style (UI.LookTail). Its inside is the look's face cut to the tail's shape, its edge
 	-- layers run round it, and the notch cuts the housing's edge where it crosses. Textures are made as the look needs.
 	p.insideMask = box:CreateMaskTexture()
 	p.notch = box:CreateMaskTexture()
@@ -319,7 +319,7 @@ local function Build(child)
 		end,
 	}
 	p.ink, p.kind = WHITE, WHITE
-	-- Its own tables, refilled on each dress.
+	-- Refilled on each dress.
 	p.inked, p.edged, p.fit, p.tail, p.washed = {}, {}, {}, {}, {}
 	made[child] = p
 	return p
@@ -473,7 +473,7 @@ local function Ratio(child)
 	return mine / its
 end
 
--- Scales the box to the interface and stands it on the game's bubble's foot, tail tip on its tip.
+-- Scales the box to the interface and places it so its tail's tip is where the game bubble's tip is.
 local function Place(p, child)
 	local ratio = Ratio(child)
 	if p.ratio == ratio then return false end
@@ -569,7 +569,7 @@ local function Dress(child, words, message)
 	if message then message.dressed = true end
 end
 
--- Blizzard's art and words back, ours hidden.
+-- Hides our frame and brings Blizzard's art and words back.
 local function Undress(child)
 	local p = made[child]
 	if not p then return end
@@ -591,14 +591,14 @@ end
 
 local toldForbidden = false
 local up = {}   -- the dressed bubbles of a pass, to stack
--- What signals a bubble while no checks run. A frame of ours on each bubble seen shows when the game reuses it. Also
--- the world's frame count, once bubbles are known to be made there (`worldly`).
+-- Two things tell us of a new bubble while no checks run. Our frame on each known bubble fires OnShow when the game
+-- reuses it. And WorldFrame's child count goes up, once bubbles are known to be made there (`worldly`).
 local watched = setmetatable({}, { __mode = "k" })   -- bubble child -> our frame on it
 local worldly, children
 
 local function ByOrder(a, b) return a.order < b.order end
 
--- Each dressed bubble a level over the one before, all over the game's own.
+-- Puts each restyled bubble a level over the one before, and all of them over the game's bubbles.
 local function Restack()
 	restack = false
 	local base = 0
@@ -620,7 +620,7 @@ local function Watched(bubble, child)
 	local watch = CreateFrame("Frame", nil, child)
 	watch:SetScript("OnShow", Came)
 	watched[child] = watch
-	-- Where the game makes bubbles. Asked of the first one seen and kept for every one after.
+	-- Notes where the game makes bubbles, from the first one seen.
 	if worldly ~= false then
 		local parent = bubble:GetParent()
 		worldly = not issecretvalue(parent) and parent == WorldFrame
@@ -644,7 +644,7 @@ function B.Pass()
 				if not watched[child] then Watched(bubble, child) end
 				local text = child.String:GetText()
 				if issecretvalue(text) then
-					-- Secret words, so it's the game's own bubble.
+					-- Its words are secret, so it keeps the game's look.
 					if showing[child] ~= true then
 						Undress(child)
 						showing[child] = true
@@ -682,10 +682,10 @@ function B.Pass()
 		local frames = WorldFrame:GetNumChildren()
 		if issecretvalue(frames) then worldly = false else children = frames end
 	end
-	-- In instances the game keeps its bubbles. Said once, so nobody waits for a restyle that can't come.
+	-- Addons can't touch bubbles in instances. Tell the player once.
 	if forbidden > 0 and not toldForbidden then
 		toldForbidden = true
-		ns.T:Print("inside instances the game keeps its own chat bubbles. They can't be restyled there.")
+		ns.T:Print("chat bubbles can't be restyled in instances. You'll see the game's there.")
 	end
 	return count, forbidden
 end
@@ -701,8 +701,8 @@ local function Unshown(now)
 end
 
 -- Checks every LOOK seconds after a message or new words. It stops once each message has its bubble and QUIET passes
--- in a row changed nothing, and never past REST. A bubble that stays up needs no checks, since ours hangs on it.
--- A reused bubble shows (Watched) and a new one is a new world frame (B.Idle).
+-- in a row changed nothing, and never past REST. A bubble that stays up needs no checks.
+-- A reused bubble fires OnShow (Watched) and a new one is a new world frame (B.Idle).
 local QUIET = 3
 local function Look()
 	looks.stirred = false
@@ -727,8 +727,8 @@ end
 
 function B.Looking() return looker ~= nil and looker.driver:Awake() end
 
--- With checks stopped, has a bubble come with no message? A new one is a new world frame, so their count tells
--- cheaply. Until bubbles are known to be made there, a pass tells.
+-- Finds a bubble that came without a message while checks are stopped. A new bubble is a new world frame, so counting
+-- those is enough. Until bubbles are known to be made there, it runs a full pass.
 function B.Idle()
 	if not on or B.Looking() then return false end
 	if worldly then
@@ -741,7 +741,7 @@ function B.Idle()
 			children = count
 		end
 	end
-	-- Checked closely only for new words. A world frame that isn't a bubble, or one already up, asks nothing more.
+	-- Only new words start the close checks. Another kind of world frame, or a bubble already up, doesn't.
 	local heard = lastHeard
 	B.Pass()
 	if lastHeard ~= heard then B.Look() end

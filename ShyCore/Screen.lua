@@ -1,32 +1,28 @@
--- Shy.Screen: the screen and the size of everything on it.
+-- Shy.Screen: how large the interface is, and the size control in setup and the /shy window.
 --
--- The size is the game's own two settings, "Use UI Scale" (useUiScale) and its slider (uiScale, 0.65 to
--- 1.15), so the game's options and Shy's always agree. The game's number is no size the eye knows: at 1 the
--- screen is 768 units high whatever its pixels (a unit is 1.9 pixels at 1440p), and with Use UI Scale off
--- the game picks a unit to a pixel, never under 0.64 (1440p comes to 0.64: 2133 x 1200 units). Shy says
--- sizes against that: 100% is the game's own size for the screen, "normal", what the family is drawn at;
--- 90% is smaller, 120% larger. Under the game's floor there is nothing to go to, so on a large screen the
--- sizes start at 100%.
+-- This changes the game's "Use UI Scale" option and its slider (0.65 to 1.15), so the two always agree. The game's
+-- number means little by itself: at 1 the screen is 768 units high whatever its resolution. With the option off, the
+-- game picks a scale of one unit per pixel, but never under 0.64. We call that scale "normal" and show sizes as a
+-- percentage of it. On a large screen normal is already the smallest the game allows, so sizes start at 100%.
 --
---   Shy.Screen.Pixels()        the screen's width and height in pixels
---   Shy.Screen.Room(scale)     the screen's width and height in units, now or at the game's `scale`
---   Shy.Screen.Scale()         the game's scale now (UIParent's)
---   Shy.Screen.Normal()        the game's own scale for this screen (seen with Use UI Scale off, kept by screen)
---   Shy.Screen.Own()           the game's scale you set while Use UI Scale is on, else nil
---   Shy.Screen.Size(scale)     a scale as a size against normal, in whole percent (100: normal); now without one
---   Shy.Screen.ScaleOf(size)   the game's scale for a size; nil for 100 (the game's own)
---   Shy.Screen.Sizes()         the least and the most size the game's slider allows on this screen
---   Shy.Screen.Suggested()     the size suggested for this screen (Suggested, below)
---   Shy.Screen.Fits(size)      does every layout of the family fit whole at that size (now, without one)
---   Shy.Screen.Set(size)       puts a size on (100 or nil: the game's own); false and why ("combat", "refused")
---   Shy.Screen.GiveBack()      the size as it stood before any was put on here; Changed(): whether that differs
---   Shy.Screen.ROOM            the room every layout of the family fits in whole (see ROOM)
+-- "Scale" below is the game's number, and "size" is our percentage.
 --
--- Bus: SHY_SCREEN, once a change of the scale or of the screen has settled (a frame later, when every
--- frame has its new size). Whoever planned something for the old screen (ShyDock's console) hears it.
+--   Shy.Screen.Pixels()        width and height in pixels
+--   Shy.Screen.Room(scale)     width and height in units, now or at that scale
+--   Shy.Screen.Scale()         the scale now
+--   Shy.Screen.Normal()        the scale the game picks for this screen. Saved per resolution while Use UI Scale is off
+--   Shy.Screen.Own()           the scale set with Use UI Scale, or nil while it's off
+--   Shy.Screen.Size(scale)     the size of a scale, or of the current one
+--   Shy.Screen.ScaleOf(size)   the scale for a size. nil for 100, which means Use UI Scale off
+--   Shy.Screen.Sizes()         the smallest and largest size possible on this screen
+--   Shy.Screen.Suggested()     the size we suggest for this screen
+--   Shy.Screen.Fits(size)      whether every layout fits at that size, or now
+--   Shy.Screen.Set(size)       true, or false and "combat" or "refused". 100 or nil goes back to normal
+--   Shy.Screen.GiveBack()      restores the size from before our first change. Returns the same as Set
+--   Shy.Screen.Changed()       whether GiveBack would change anything
+--   Shy.Screen.ROOM            the smallest screen, in units, that every layout fits on
 --
--- Setup asks it first, as a strip over the profile's section (its step is `inside` the profile's), and the
--- /shy window's Screen room has the same strip.
+-- Bus: SHY_SCREEN, a frame after the scale or resolution changed, when all frames have their new size.
 
 local Shy = Shy
 local UI, Theme = Shy.UI, Shy.Theme
@@ -36,21 +32,21 @@ local floor, ceil, max, min, abs = math.floor, math.ceil, math.max, math.min, ma
 
 local Sc = {}
 Shy.Screen = Sc
-core.keep.screen = true   -- ShyCoreDB.screen: the game's own scale by screen, the account's
+-- ShyCoreDB.screen, for the whole account: [resolution] = normal scale, and `was` = Own() before our first change,
+-- or false if Use UI Scale was off.
+core.keep.screen = true
 
 -- The game's slider (Blizzard_SettingsDefinitions_Shared/Graphics.lua: .65 to 1.15 by .01).
 local MIN, MAX = 0.65, 1.15
--- The interface is 768 units high at scale 1; at any other scale it is 768 / scale (UIParent).
+-- UIParent is 768 / scale units high.
 local HIGH = 768
--- The game's own scale goes no lower than this (1440p's, under the slider's least).
+-- The lowest scale the game picks by itself. That's lower than the slider goes.
 local FLOOR = 0.64
--- Every layout and size of ShyDock's console fits whole from this room up (its corner layouts, Grand,
--- beside the plates); under it the wings give way and the small frames stand on their roofs.
 Sc.ROOM = { w = 1728, h = 1080 }
--- Never so small that a unit is under this much of a pixel: the text stays sharp and readable.
+-- The fewest pixels per unit we suggest. Text gets hard to read below that.
 local SHARP = 0.9
 
--- The game's scale on its slider's steps, as whole hundredths (0.7, not 0.70000000000000007).
+-- Rounds to the slider's steps, without 0.70000000000000007.
 local function Snap(scale) return floor(scale * 100 + 0.5) / 100 end
 local function Clamp(scale) return max(MIN, min(MAX, scale)) end
 
@@ -81,8 +77,6 @@ function Sc.Own()
 	return Clamp(Snap(tonumber(C_CVar.GetCVar("uiScale")) or 1))
 end
 
--- The game's own scale: as it stands while Use UI Scale is off (and kept for this screen), else as it stood
--- last time on this screen, else what the game picks (a unit to a pixel, never under its floor).
 local function Kept()
 	local db = rawget(_G, "ShyCoreDB")
 	if not db then return nil end
@@ -90,6 +84,7 @@ local function Kept()
 	return db.screen
 end
 
+-- With Use UI Scale on we can't see the scale the game would pick, so use the saved one or work it out.
 function Sc.Normal()
 	local kept = Kept()
 	if not C_CVar.GetCVarBool("useUiScale") then
@@ -115,10 +110,8 @@ function Sc.Sizes()
 	return min(100, ceil(MIN / normal * 100 - 0.001)), max(100, floor(MAX / normal * 100 + 0.001))
 end
 
--- The suggestion, as the game's scale: as large as the system's own text scaling asks (a unit to a pixel,
--- times it), no larger than lets every layout fit whole (ROOM), and never so small that a unit is under
--- SHARP of a pixel. As a size, on whole percents, rounded down (a little more room, never less); the
--- game's own when it comes to that, or when the game can't go that small.
+-- One unit per pixel times the system's text scaling, reduced until every layout fits (ROOM), but not below SHARP. It's
+-- rounded down, since a little too much room is better than too little.
 function Sc.Suggested()
 	local w, h = Sc.Pixels()
 	local crisp = HIGH / h
@@ -137,7 +130,7 @@ function Sc.Fits(size)
 	return w >= Sc.ROOM.w - 0.5 and h >= Sc.ROOM.h - 0.5
 end
 
--- SetCVar fails silently for a setting the game keeps from addons, so each is read back.
+-- SetCVar fails silently for a setting addons can't change, so read it back.
 local function Write(name, value)
 	C_CVar.SetCVar(name, value)
 	local now = C_CVar.GetCVar(name)
@@ -146,8 +139,7 @@ end
 
 function Sc.Set(size)
 	if InCombatLockdown() then return false, "combat" end
-	Sc.Normal()   -- the game's own, kept while it still stands (Use UI Scale off)
-	-- What stood before the first size put on here: a scale of yours, or the game's own (false).
+	Sc.Normal()   -- saves the normal scale, which can't be read once Use UI Scale is on
 	local kept = Kept()
 	if kept and kept.was == nil then kept.was = Sc.Own() or false end
 	local scale = Sc.ScaleOf(size)
@@ -162,17 +154,15 @@ function Sc.Set(size)
 	return true
 end
 
--- The size goes back to what stood before any was put on here. Not known (set before this was kept): the game's own.
+-- Older versions didn't save `was`. Go back to normal then.
 function Sc.GiveBack()
 	local kept = Kept()
 	local was = kept and kept.was
 	local ok, why = Sc.Set(was and Sc.Size(was) or 100)
-	-- (What stands now is what is kept from here on.)
 	if ok and kept then kept.was = Sc.Own() or false end
 	return ok, why
 end
 
--- Whether GiveBack would change the size.
 function Sc.Changed()
 	local kept, own = Kept(), Sc.Own()
 	local was = kept and kept.was
@@ -185,8 +175,7 @@ local WHY = {
 	refused = "The game won't let addons change this. Set it in the game's options, under Graphics.",
 }
 
--- The bus: one SHY_SCREEN a frame after the game's events (they come in twos, and frames take their
--- new sizes from them).
+-- The game often sends both events at once. One SHY_SCREEN covers them.
 local settling
 local events = CreateFrame("Frame")
 events:RegisterEvent("UI_SCALE_CHANGED")
@@ -200,26 +189,27 @@ events:SetScript("OnEvent", function()
 	end)
 end)
 
--- The strip, as setup and the /shy window have it. `state` holds the pick: { pick = "suggested" | "game" |
--- "own", size = percent } (setup's plan.scale; the /shy window's own, which follows the screen). `live`: each
--- pick goes on at once (setup puts the plan on as its page shows, and on each pick).
+-- The size control, shared by setup and the /shy window.
 --
 --   |  Size                 [=========o==========]  100%   [ Suggested ]  [ Normal ]  |
 --   |  2560 x 1440 screen                                                              |
 --      Everything has room at this size.
 --
--- One panel in the family's make, an accent edge down its left, the title in the brand's letters with the
--- screen under it; the slider (taken when it is let go) and its value, large; the two quick picks, the
--- picked one in the accent (a primary button). A line under the panel says what the size comes to.
+-- `state` is what's picked: plan.scale in setup, a separate table in the /shy window.
+--   pick     "suggested", "game" (normal) or "own"
+--   size     the size in percent, for "own"
+--   live     apply each pick right away
+--   follow   read the current size again on every refresh
+--   failed   why the last pick wasn't applied, shown under the control
 
--- What a state comes to: a size (100: the game's own).
+-- Returns the size a state stands for.
 local function Wanted(state)
 	if state.pick == "game" then return 100 end
 	if state.pick == "suggested" then return Sc.Suggested() end
 	return state.size
 end
 
--- The state the screen is in now.
+-- Fills a state from the current size.
 local function Read(state)
 	local own = Sc.Own()
 	state.size = own and Sc.Size(own) or 100
@@ -233,10 +223,13 @@ local function Read(state)
 	return state
 end
 
--- Puts the state on. nil, or why it couldn't (a sentence).
+-- Applies a state, or a size. Returns nil, or a sentence about why it failed. If the screen has that size already, combat
+-- isn't a failure.
 local function Wear(state)
-	local ok, why = Sc.Set(Wanted(state))
-	if ok then return nil end
+	local size = state
+	if type(state) == "table" then size = Wanted(state) end
+	local ok, why = Sc.Set(size)
+	if ok or Sc.ScaleOf(size) == Sc.Own() then return nil end
 	return WHY[why] or WHY.refused
 end
 
@@ -248,14 +241,14 @@ end
 local function Percent(size) return size .. "%" end
 
 local PANEL_H, EDGE, PAD = 58, 3, 16
-local NAME_W = 150                       -- the title and the screen under it
-local VALUE_W = 64                       -- the size, large
+local NAME_W = 150
+local VALUE_W = 64
 local PICK_H, PICK_GAP = 26, 8
 local NOTE_H = 20
 
 local function Strip(parent, width, state)
 	local f = CreateFrame("Frame", nil, parent)
-	-- Narrow: the quick picks on a row of their own under the slider.
+	-- When narrow, the two buttons go below the slider.
 	local wide = width >= 700
 	local panelH = wide and PANEL_H or PANEL_H + PICK_H + 10
 	f:SetSize(width, panelH + 6 + NOTE_H)
@@ -281,12 +274,12 @@ local function Strip(parent, width, state)
 	value:SetWidth(VALUE_W)
 
 	local picks = {}
-	local failed, held
+	local held
 	local Paint
 	local function Pick(pick, size)
 		state.pick = pick
 		if size then state.size = size end
-		failed = state.live and Wear(state) or nil
+		state.failed = state.live and Wear(state) or nil
 		Paint()
 	end
 	picks.game = UI.Button(panel, "Normal", 92, function() Pick("game") end)
@@ -296,7 +289,7 @@ local function Strip(parent, width, state)
 	local lo, hi = Sc.Sizes()
 	local pickW = 92 + PICK_GAP + 132
 	local slideW = wide and (width - PAD - EDGE - NAME_W - VALUE_W - 14 - pickW - 2 * PAD) or (width - PAD - EDGE - NAME_W - VALUE_W - 14 - PAD)
-	-- The value shows as the knob moves; the screen takes it when the knob is let go.
+	-- The size applies when you let go. Resizing during the drag would move the slider under the mouse.
 	local slider = UI.Slider(panel, "", lo, hi, 1, function()
 		return held or Wanted(state)
 	end, function(v)
@@ -335,8 +328,8 @@ local function Strip(parent, width, state)
 		picks.suggested:SetPrimary(state.pick == "suggested")
 		picks.game:SetPrimary(state.pick == "game")
 		slider:Refresh()
-		if failed then
-			note:SetText(failed)
+		if state.failed then
+			note:SetText(state.failed)
 			UI.Ink(note, C.alert)
 			return
 		end
@@ -356,28 +349,19 @@ local function Strip(parent, width, state)
 
 	function f:Refresh()
 		if state.follow then Read(state) end
+		if state.failed == WHY.combat and not InCombatLockdown() then state.failed = nil end
 		Paint()
 	end
-	f.slider, f.picks = slider, picks
+	f.slider, f.picks, f.note = slider, picks, note
 	return f
 end
 
--- Setup's step: a strip over the profile's section, the first thing set, so every preview after it (the
--- looks, the layout) is drawn at the size the screen will have and the console is planned on that screen.
-
-local function Lines(plan)
-	local s = plan.scale
-	local size = Wanted(s)
-	if size == 100 then return { { text = "Everything at normal size", sub = "what the game picks for your " .. Screen() .. " screen" } } end
-	return { { text = "Everything at " .. Percent(size), sub = s.pick == "suggested" and ("suggested for your " .. Screen() .. " screen")
-		or "a size you picked" } }
-end
+-- Setup's step, a tab of the profile page. It comes first so later previews are drawn at the size you'll have.
 
 Shy.Setup.Step({
-	id = "scale", order = 5, title = "Size", tab = "profile", atOpen = true, glyph = "size",
+	id = "scale", order = 5, title = "Size", tab = "profile", atOpen = true,
 	brief = function(plan) return Percent(Wanted(plan.scale)) end,
-	why = function(plan) return plan.scale.pick == "suggested" and ("fits your " .. Screen() .. " screen") or nil end,
-	-- The size stays as it is, yours or the game's own: the suggested one is a pick on its page.
+	-- Starts from the current size. The suggested one is never picked for you.
 	Plan = function(plan)
 		local own = Sc.Own()
 		local size = own and Sc.Size(own) or 100
@@ -386,22 +370,24 @@ Shy.Setup.Step({
 		s.pick = not own and "game" or size == Sc.Suggested() and "suggested" or "own"
 	end,
 	Build = function(parent, width, plan) return Strip(parent, width, plan.scale) end,
-	Lines = Lines,
-	-- Live: the plan is on the screen while its page shows, and kept by Finish.
-	Shown = function(plan) Wear(plan.scale) end,
+	-- The page is refreshed after this and shows the reason.
+	Shown = function(plan) plan.scale.failed = Wear(plan.scale) end,
 	Run = function(plan)
-		Wear(plan.scale)
+		local why = Wear(plan.scale)
+		if why then core:Print(why) end
 		return false
 	end,
-	-- The setting is the game's, the same for every character and profile: put back as it stood.
+	-- For closing setup without Finish.
 	Worn = function()
 		local own = Sc.Own()
 		return { size = own and Sc.Size(own) or 100 }
 	end,
-	PutBack = function(kept) Sc.Set(kept.size) end,
+	PutBack = function(kept)
+		local why = Wear(kept.size)
+		if why then core:Print(why) end
+	end,
 })
 
--- The /shy window's Screen room: the same strip first, each pick put on as it is made, following the screen as it is.
 Shy.HubSection("screen", function(page, top)
 	local section = Strip(page, page.width, Read({ live = true, follow = true }))
 	Shy.HubPlace(page, section, top)
@@ -409,7 +395,6 @@ Shy.HubSection("screen", function(page, top)
 	return section, function() section:Refresh() end
 end, 10, "Size")
 
--- (Asked again once the scale or the screen changed: SHY_SCREEN.)
 Shy.HubBrief("screen", function()
 	local own = Sc.Own()
 	return Percent(own and Sc.Size(own) or 100)

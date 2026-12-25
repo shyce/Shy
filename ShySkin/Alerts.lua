@@ -1,31 +1,24 @@
--- The game's alerts by the chat: a friend coming online or going, a friend's new message, a friend request
--- (BNToastFrame), and the notes of the same make (the time played alert, a realm transfer's countdown). Each
--- comes and goes, so it wears the theme's mini border on the hovers' fill, as a tooltip does. Its close is the
--- family's cross, with an edge under the mouse; the flare it comes up with is in your color; its words are in
--- the family's fonts and keep the colors the game gives them each time (a Battle.net name's own, the grey of
--- what is said about it). The picture is the game's.
---
--- Regions only: the game shows, sizes, places and fades each alert itself, and writes its words anew for each
--- one, which changes neither their font nor anything of ours.
+-- Restyles the game's alerts next to the chat, like a friend coming online (BNToastFrame): our border, close button and
+-- fonts. The game still shows, sizes and places them, and picks each line's color.
 
 local ADDON, ns = ...
 local UI = Shy.UI
 local C = UI.colors
 
 local CLEAR = { 0, 0, 0, 0 }
--- The frames (SocialToastTemplate), by name: each is dressed where this client has it.
+-- All made from the game's SocialToastTemplate.
 local ALERTS = { "BNToastFrame", "TimeAlertFrame", "ShardTransferImminentFrame" }
--- The template's backdrop (BackdropTemplate's pieces).
+-- The pieces of the game's BackdropTemplate.
 local BACKDROP = { "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner", "TopEdge", "BottomEdge", "LeftEdge", "RightEdge", "Center" }
--- An alert's lines: the first is a name, in the names' font; the rest are said about it.
+-- The line with a name, and the other lines.
 local NAME, SAID = "TopLine", { "MiddleLine", "BottomLine", "DoubleLine", "Text" }
-local TEXT, SMALL = UI.TYPE.body, UI.TYPE.note      -- the lines' size (the game's), and the size of the note that drops from a long message
-local CROSS = 8                 -- the close's glyph, in its 18 square
+local TEXT, SMALL = UI.TYPE.body, UI.TYPE.note      -- font sizes of the lines, and of the tooltip with a long message
+local CROSS = 8                 -- the close icon's size
 local HOUSING = { key = "alert", panel = true, hud = true, mini = true, brackets = false, fill = C.tip }
 
--- A font object brings its own color and sides, and the game colors a line anew for each alert: a string keeps the
--- color and sides it has now, when it is given our font and when the kit hands the game's back (Keep).
-local faced = setmetatable({}, { __mode = "k" })   -- the strings wearing our fonts
+-- Setting a font object also sets the text's color and alignment. The game picks those for each alert, so we put them
+-- back after setting our font (Face), and after the kit restores the game's (Keep).
+local faced = setmetatable({}, { __mode = "k" })   -- the strings that have our font
 
 local function Wearing(fontString)
 	return { fontString:GetJustifyH(), fontString:GetJustifyV(), fontString:GetTextColor() }
@@ -45,7 +38,7 @@ local function Face(kit, fontString, object)
 	faced[fontString] = true
 end
 
--- The kit is our own table, so wrapping its Restore taints nothing.
+-- Wraps kit.Restore. The kit is our table, not Blizzard's, so that doesn't taint anything.
 local function Keep(kit)
 	local restore = kit.Restore
 	kit.Restore = function(self)
@@ -65,7 +58,7 @@ local function Close(kit, button)
 	kit:Plate(button, { fill = CLEAR, border = CLEAR, hover = true, icon = UI.CLOSE_GLYPH, iconSize = CROSS })
 end
 
--- A piece of an alert's by its key, or nil: not every alert has every piece.
+-- Returns a piece of an alert, or nil. Not every alert has every piece.
 local function Part(alert, key)
 	local part = alert[key]
 	return type(part) == "table" and part or nil
@@ -80,7 +73,7 @@ local function PaintAlert(kit, alert)
 	Face(kit, Part(alert, NAME), UI.NameFont(TEXT))
 	for _, key in ipairs(SAID) do Face(kit, Part(alert, key), UI.TextFont(TEXT)) end
 
-	-- A friend's message too long for its line drops down in a note of its own while the mouse is on the alert.
+	-- The game shows a long message in this tooltip while the mouse is on the alert.
 	local note = Part(alert, "TooltipFrame")
 	if note then
 		kit:Hide(note.NineSlice)
@@ -106,7 +99,7 @@ ns.Module({
 	words = "toast friend online",
 
 	Ready = function() return BNToastFrame ~= nil end,
-	opens = function() return unpack(Alerts()) end,   -- (dressed as the first comes up)
+	opens = function() return unpack(Alerts()) end,
 
 	Hook = function(m) Keep(m.kit) end,
 

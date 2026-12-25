@@ -1,8 +1,6 @@
--- Bars that grow with the character (ns.char.grow): when the abilities known
--- outgrow the bars (Layout.StepFor), a card over the console offers the next
--- step. Each step is offered once (ns.char.asked); taking it sets the console
--- up with that step's bars, which needs a reload. Never in a fight, in Edit
--- Mode or layout mode, or while the setup window is open.
+-- For characters whose bars grow as they level (ns.char.grow): a card that offers more bars once you know more
+-- abilities than your bars have room for. The steps are L.STEPS in Layout.lua. ns.char.asked is the last step
+-- offered, so each is offered once. Adding bars rewrites the layout, which needs a reload.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -13,30 +11,30 @@ local G = {}
 ns.Grow = G
 
 local W, H = 360, 118
--- The card: how high over the screen's middle; the drawing's inset and its top; the words' size, their gap from the
--- drawing, how far up they stand by it and their room at the right; the note's size and its inset from the foot
--- corner; the buttons' widths, their inset from the corner and the gap between them.
+-- y: above the screen's center. inset, top: the drawing's offsets. gap, up, right: the text's gap from the drawing,
+-- its rise and its right margin. noteFoot: the note's bottom offset. add, later: button widths. edge: the buttons'
+-- margin from the corner.
 G.CARD = { y = 160, inset = 12, top = 32, text = UI.TYPE.body, gap = 14, up = 2, right = 10, note = UI.TYPE.small, noteFoot = 14,
 	add = 96, later = 76, edge = 8, between = 6 }
-G.WAIT = 10   -- seconds after logging in before it may be offered: the setup window has had its chance
-local WAIT = 1.5     -- after a spell is learned: the spellbook settles, and a level up's learning comes together
+G.WAIT = 10   -- seconds after login, so the setup window can open first
+local WAIT = 1.5     -- seconds after a spell is learned, since a level up fires several events
 local ROWS = { "a second row of bars", "a third row of bars" }
 
 local card, editing, pending
 
--- The step the abilities ask for, and the step the bars are at; nil when there's nothing to ask.
+-- Returns the step you need, the step you have and your ability count, or nil when there's nothing to offer.
 function G.Want()
 	if not (ns.char.grow and ns.Layout.IsActive()) then return nil end
 	local L = ns.Layout
 	local abilities = L.Abilities()
 	local need, now = L.StepFor(abilities), L.StepNow()
-	-- (keys laid out stand on all three rows and both flyouts' bars, however few abilities there are yet)
+	-- ShyKeys' layouts use every bar, however few abilities you know.
 	if Shy.Keys and Shy.Keys.Wanted and Shy.Keys.Wanted() then need = math.max(need, L.KEYED) end
 	if need <= now or need <= (ns.char.asked or 0) then return nil end
 	return need, now, abilities
 end
 
--- "You know 23 abilities. A third row of bars gives them room."
+-- Example: "You know 23 abilities. A third row of bars gives them room."
 function G.Words(need, now, abilities)
 	local L = ns.Layout
 	local want, have = L.STEPS[need], L.STEPS[now]
@@ -49,6 +47,7 @@ function G.Words(need, now, abilities)
 	return ("You know %d abilities. %s%sthem room."):format(abilities, room, many and " give " or " gives ")
 end
 
+-- Keeps the HUD from fading out while the card is up.
 local function Hold(on)
 	local I = Shy.Immersion
 	if I and I.Hold then I.Hold("shydock-grow", on) end
@@ -65,14 +64,12 @@ local function Build()
 	card = CreateFrame("Frame", "ShyDockGrow", UIParent)
 	card:SetSize(W, H)
 	card:SetPoint("CENTER", UIParent, "CENTER", 0, G.CARD.y)
-	card:SetFrameStrata("HIGH")
 	card:EnableMouse(true)   -- so clicks don't fall through to the world
 	card:Hide()
+	Shy.Layers.Window(card, "toast")
 	UI.Head(card, { title = "More room" })
-	-- What it says stands on its body: clear of the look's work round the edge, the card that much bigger (UI.Body).
 	local body = UI.Body(card)
-	UI.BodyFit(card, W, H)
-	-- What is on in the text color, what would come in the accent.
+	UI.BodyFit(card, W, H)   -- W and H are the body's size; the card grows by what the theme's border needs
 	card.drawing = ns.Preview.BarsDrawing(body)
 	card.drawing:SetPoint("TOPLEFT", G.CARD.inset, -G.CARD.top)
 	card.words = UI.Text(body, "", G.CARD.text)
@@ -92,13 +89,11 @@ local function Build()
 	card.add:SetPoint("BOTTOMRIGHT", -G.CARD.edge, G.CARD.edge)
 	UI.SetFill(card.add, C.fill)
 	card.later = UI.Button(body, "Not now", G.CARD.later, function()
-		-- Asked again only when a later step is needed.
 		ns.char.asked = math.max(ns.char.asked or 0, card.need or 0)
 		G.Hide()
 	end)
 	card.later:SetPoint("RIGHT", card.add, "LEFT", -G.CARD.between, 0)
-	-- (On a gamepad: the pad on Add bars. B puts the card away for now, as a × would.)
-	UI.PadCard(card, card.add, G.Hide)
+	UI.PadCard(card, card.add, G.Hide)   -- B only hides it, so it can be offered again
 end
 
 local function Busy()
@@ -110,7 +105,7 @@ function G.Check()
 	if Busy() then
 		if InCombatLockdown() then
 			G.Hide()
-			G.asked = true   -- looked at again once the fight is over
+			G.asked = true   -- check again after combat
 		end
 		return
 	end
@@ -131,7 +126,6 @@ function G.Check()
 	end
 end
 
--- Once things settle: learning several spells at a level up fires several events.
 function G.Soon()
 	if pending then return end
 	pending = true
@@ -147,11 +141,9 @@ function G.Start()
 	for _, event in ipairs({ "LEARNED_SPELL_IN_SKILL_LINE", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED" }) do
 		events:RegisterEvent(event)
 	end
-	-- (The spellbook from ShyCore: said only when it really changed.)
 	Shy:On("SHY_SPELLS", function() G.Soon() end)
 	events:RegisterEvent("PLAYER_REGEN_DISABLED")
-	-- After a fight the card is looked at again only if the fight put it away or something asked meanwhile.
-	local owed
+	local owed   -- combat hid the card
 	events:SetScript("OnEvent", function(_, event)
 		if event == "PLAYER_REGEN_DISABLED" then
 			owed = card ~= nil and card:IsShown()
@@ -174,7 +166,6 @@ function G.Start()
 	Shy:On("SHY_HUD_LAYOUT", function(on)
 		if on then G.Hide() else G.Soon() end
 	end)
-	-- A while after logging in, when the setup window has had its chance.
 	C_Timer.After(G.WAIT, G.Soon)
 end
 

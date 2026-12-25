@@ -1,68 +1,63 @@
--- Shy.Bars: the one list of the action bars, and the one owner of which of them are on.
+-- Shy.Bars: every action bar in one list, and the switches that turn them on.
 --
--- The family reads action bars here, never the game's bars by name. Until a bar addon of ours fills the list
--- (Provide), it is read off the game's own bars: their fields and read-only calls only. Nothing here calls a bar's
--- Lua or writes into a game frame's table.
+-- Other files read action bars here, not from the game's frames. The list holds the game's bars until a bar addon
+-- replaces it (Provide). Reading a game bar never calls its Lua or writes to its table: both would taint it.
 --
 -- A bar:
---   id        "bar1" (the main bar) to "bar8" in the game's numbering, then "stance", "pet", "possess"
+--   id        "bar1" (the main bar) to "bar8" as the game numbers them, then "stance", "pet", "possess"
 --   kind      "action", "stance", "pet" or "possess"
---   title     its name in a list ("Main bar", "Bar 2", "Stance bar")
---   name      its frame's global name
---   rule      the id of the "when it shows" rule it wears (Shy.Visible): "game.<name>" for a game bar. What is kept
---             for a bar elsewhere is keyed by its id, or by this
---   command   the binding command of its buttons without the number ("MULTIACTIONBAR1BUTTON"); nil for the possess bar
---   toggle    its place in the game's seven switches (bars 2 to 8); nil for the rest
---   frame     its frame; nil while the client has none
---   cells     its buttons in order, each { button, index, command, slot }; slot is the action slot it held when last
---             looked at (Shy.Bars.Slot reads it now). Kept as one table: a list taken from a bar stays its own.
---   bar:Shown()    whether it shows (IsShown); nil while unknown or secret
---   bar:Visible()  whether it is on the screen (IsVisible); nil while unknown or secret
---   bar:Grid()     across, lines, showable, right, up: rows across (else columns down), how many, the buttons it
---                  shows (nil: unknown), and whether it grows to the right and up
---   bar:Hides()    true when Edit Mode's own Bar Visible hides it at times
---   bar:Extras()   other buttons of it that take the mouse (the main bar's page arrows), a list
+--   title     name for a list ("Main bar", "Bar 2", "Stance bar")
+--   name      the frame's global name
+--   rule      id of the bar's "when it shows" rule in Shy.Visible: "game.<name>" for a game bar
+--   command   its buttons' binding command without the number ("MULTIACTIONBAR1BUTTON"); nil for the possess bar
+--   toggle    index in GetActionBarToggles (bars 2 to 8); nil for the rest
+--   frame     nil if the client has none
+--   cells     its buttons in order, each { button, index, command, slot }. `slot` is the action slot at the last
+--             look; Shy.Bars.Slot reads the current one. The table is refilled in place, so you can keep it.
+--   bar:Shown()    IsShown; nil if unknown or secret
+--   bar:Visible()  IsVisible; nil if unknown or secret
+--   bar:Grid()     across (rows, else columns), number of rows or columns, buttons shown (nil if unknown),
+--                  grows right, grows up
+--   bar:Hides()    true if Edit Mode's Bar Visible isn't set to Always
+--   bar:Extras()   a list of its other clickable buttons (the main bar's page arrows)
 --
 --   Shy.Bars.List()               every bar, in the order above
---   Shy.Bars.Get(id)              one bar
---   Shy.Bars.Each(kind, fn)       fn(bar) for every bar of a kind (nil: any) the client has a frame for
---   Shy.Bars.ByCommand(command)   bar, n, cell for a binding command ("MULTIACTIONBAR1BUTTON3"); nil for none
---   Shy.Bars.ButtonFor(slot)      button, bar, cell showing action slot `slot` now (one on the screen first)
---   Shy.Bars.Slot(cell)           the action slot a cell holds now
---   Shy.Bars.On(id)               whether a bar's switch is on; one asked for counts before the game says so. A bar
---                                 with no switch is always on.
---   Shy.Bars.Stands(id)           whether others make room for it: on, and not in gamepad mode, where the game shows no
---                                 keyboard bar. One hidden for a moment (a vehicle) still counts.
---   Shy.Bars.GameOn(id)           the same for the game's own switch, whoever fills the list
+--   Shy.Bars.Get(id)              one bar, or nil
+--   Shy.Bars.Each(kind, fn)       fn(bar) for every bar of that kind that has a frame; kind nil means all
+--   Shy.Bars.ByCommand(command)   bar, n, cell for a binding command ("MULTIACTIONBAR1BUTTON3"), or nil
+--   Shy.Bars.ButtonFor(slot)      button, bar, cell holding that action slot, a visible one if there is one; or nil
+--   Shy.Bars.Slot(cell)           the cell's current action slot
+--   Shy.Bars.On(id)               whether a bar is turned on. Counts a switch the server hasn't confirmed yet.
+--                                 Always true for a bar with no switch.
+--   Shy.Bars.Stands(id)           whether to leave room for it: turned on, and not in gamepad mode, which has no
+--                                 keyboard bars. True for a bar hidden for a moment, as in a vehicle.
+--   Shy.Bars.GameOn(id)           On for the game's bar, even while a bar addon provides the list
 --   Shy.Bars.Switches()           { bar2 = on, ..., bar8 = on }, a new table
---   Shy.Bars.FromSwitches(list)   the same from the game's seven switches in order ({ GetActionBarToggles() })
---   Shy.Bars.Want(set, opts)      switches bars: set = { bar2 = true, bar4 = false, ... }, the rest as they are.
---                                 opts.by: who asks (SHY_BARS says it); opts.done(ok): runs once the game shows them
---                                 (ok false: it never said so, and they were shown anyway). In a fight it waits for
---                                 the fight's end.  -> true, or false while it waits
---   Shy.Bars.Touch()              something changed: look again next frame
---   Shy.Bars.Flush()              a look due next frame taken now (SHY_BARS said in this call)
---   Shy.Bars.Provide(impl)        a bar addon fills the list: impl.List() -> bars, and optionally impl.Slot(cell),
---                                 impl.On(id), impl.Want(set, opts). Slot and On give nil for a bar or cell not
---                                 theirs (the game's stance bar): it is read as the game's then. nil: the game's
---                                 bars again
---   Shy.Bars.Provided()           the bar addon's impl while one fills the list, else nil
---   Shy.Bars.Game()               the game's own bars, whoever fills the list (read the same way)
---   Shy.Bars.Standing(fn)         a bar addon whose bars stand in for the game's, on or off (off, they stay up until
---                                 the reload brings the game's back): fn(id) -> the frame of its bar `id` while that
---                                 is up, else nil. nil lets go
---   Shy.Bars.StandIn(id)          that frame now; nil for none
+--   Shy.Bars.FromSwitches(list)   the same table made from { GetActionBarToggles() }
+--   Shy.Bars.Want(set, opts)      turns bars on or off: set = { bar2 = true, bar4 = false }. Bars left out don't
+--                                 change. opts.by: a name for who asks, passed on in SHY_BARS. opts.done(ok): called
+--                                 when the switch is through; ok is false if the server never confirmed it.
+--                                 Returns false if it has to wait for combat to end, else true.
+--   Shy.Bars.Touch()              checks for changes next frame
+--   Shy.Bars.Flush()              runs that check now, if one is due
+--   Shy.Bars.Provide(impl)        replaces the list: impl.List() returns the bars. Optional: impl.Slot(cell),
+--                                 impl.On(id), impl.Want(set, opts). Slot and On return nil for one of the game's
+--                                 bars, which is then read from the game. Provide(nil) goes back to the game's bars.
+--   Shy.Bars.Provided()           the current impl, or nil
+--   Shy.Bars.Game()               the game's bars, even while a bar addon provides the list
+--   Shy.Bars.Standing(fn)         set by a bar addon: fn(id) returns the frame now shown in place of that game bar, or
+--                                 nil. Separate from Provide: turned off, its bars stay up until the next reload.
+--   Shy.Bars.StandIn(id)          that frame, or nil
 --
--- Bus: "SHY_BARS" (what), once a frame at most, when the list changed. what.list: bars came or went; shown; grid;
--- slots: a page turned; switched: who switched bars, { [by] = true }. The table is reused: read it in the call.
+-- Fires "SHY_BARS" (what) at most once a frame when something changed: what.list (the list), what.shown, what.grid,
+-- what.slots (a page turned), what.switched ({ [by] = true }). The table is reused, so don't keep it.
 
 local Shy = Shy
 
 local Bars = {}
 Shy.Bars = Bars
 
--- wait: seconds between looks while the game's switches come back from the server; tries: looks before the bars
--- are shown anyway.
+-- The server confirms a switch: checked every `wait` seconds, up to `tries` times, then the bars are shown anyway.
 local K = { wait = 0.1, tries = 15, by = "shy" }
 local NONE = {}
 
@@ -83,7 +78,7 @@ local SWITCHES = 7
 local BY_ID = {}
 for _, def in ipairs(DEFS) do BY_ID[def.id] = def end
 
-local impl              -- a bar addon's list, while one fills it
+local impl              -- see Provide
 
 local function Known(v)
 	if v == nil or issecretvalue(v) then return nil end
@@ -123,7 +118,7 @@ function Bar:Hides()
 end
 function Bar:Extras() return self.extras end
 
--- A bar's frame as the client has it now, and its buttons. A frame that came or changed is looked at anew.
+-- Finds a bar's frame, and lists its buttons again if the frame is new.
 local function Resolve(bar)
 	local frame = rawget(_G, bar.name)
 	if frame == bar.frame then return end
@@ -133,7 +128,7 @@ local function Resolve(bar)
 	wipe(extras)
 	local buttons = type(frame) == "table" and frame.actionButtons
 	if type(buttons) == "table" then
-		-- (A stance, pet or possess button holds its own place: no action slot of the bars'.)
+		-- Stance, pet and possess buttons have no action slot. Their index is used instead (GameSlot).
 		local fixed = bar.kind ~= "action"
 		for i, button in ipairs(buttons) do
 			cells[i] = { button = button, index = i, command = bar.command and bar.command .. i, fixed = fixed }
@@ -224,11 +219,11 @@ function Bars.ButtonFor(slot)
 end
 
 ---------------------------------------------------------------------------
--- What changed: looked at once a frame at most
+-- Finding what changed
 ---------------------------------------------------------------------------
 
 local what, switched = {}, {}
-local seen = setmetatable({}, { __mode = "k" })   -- bar -> what it was when last looked at
+local seen = setmetatable({}, { __mode = "k" })   -- bar -> its state at the last look
 local due = false
 
 local Touch
@@ -237,7 +232,7 @@ local function Mark(key, quiet)
 	if not quiet then what[key] = true end
 end
 
--- Each bar as it stands, against the last look. quiet: only noted (the first look, as the file loads).
+-- Compares every bar with the last look. `quiet` records without reporting, for the first one.
 local function Look(quiet)
 	for _, bar in ipairs(Bars.List()) do
 		local was = seen[bar]
@@ -268,7 +263,7 @@ local function Look(quiet)
 	end
 end
 
--- (What a listener changes as it hears this is said next frame: it goes in the spare tables.)
+-- Swapped with `what` and `switched` before firing, so what a listener changes goes into the next SHY_BARS.
 local spare, spareBy = {}, {}
 local function Run()
 	due = false
@@ -289,7 +284,7 @@ function Touch()
 end
 Bars.Touch = Touch
 
--- (The timer still runs next frame and finds nothing left to say.)
+-- The timer still runs next frame and finds nothing to report.
 function Bars.Flush()
 	if due then RunClocked() end
 end
@@ -318,9 +313,9 @@ local function Read()
 	return read
 end
 
-local pending   -- switches sent, until the game has them: { on = the seven, tries, by = { [by] = true }, done = { fn } }
-local queued    -- asked for in a fight: { set, by, done }
-local owed = false   -- the bars wait for a fight's end to be shown
+local pending   -- sent, not confirmed yet: { on = all seven switches, tries, by = { [by] = true }, done = { fn } }
+local queued    -- asked for in combat: { set, by, done }
+local owed = false   -- call Show after combat
 local ticking = false
 local fight = CreateFrame("Frame")
 
@@ -337,19 +332,37 @@ local function Agree(on)
 	return true
 end
 
--- SetActionBarToggles alone shows no bar: the game shows them from its settings' callback. This goes once ShyBars
--- owns the bars.
-local function Show() MultiActionBar_Update() end
+-- False while the minimap's bottom edge is below the menu bar's top edge, which can happen for a moment while a layout
+-- changes. Blizzard scales the side bars to the height between the two (UpdateRightActionBarPositions), and SetScale
+-- errors at 0 or less. An edge is nil while its frame has no position.
+local function SideRoom()
+	local top = EditModeManagerFrame:GetRightActionBarTopLimit()
+	local foot = EditModeManagerFrame:GetRightActionBarBottomLimit()
+	if type(top) ~= "number" or type(foot) ~= "number" or issecretvalue(top) or issecretvalue(foot) then return true end
+	return top > foot
+end
+
+-- SetActionBarToggles doesn't show the bars. The game's settings page calls MultiActionBar_Update after it. In combat
+-- this waits for the end of the fight, and without room for the side bars it tries again every K.wait seconds, up to
+-- K.tries times.
+local waits = 0
+local function Show()
+	if InCombatLockdown() then
+		owed = true
+		fight:RegisterEvent("PLAYER_REGEN_ENABLED")
+	elseif waits < K.tries and not SideRoom() then
+		waits = waits + 1
+		C_Timer.After(K.wait, Show)
+	else
+		waits = 0
+		Call(MultiActionBar_Update)
+	end
+end
 
 local function Finish(ok)
 	local p = pending
 	pending = nil
-	if InCombatLockdown() then
-		owed = true
-		fight:RegisterEvent("PLAYER_REGEN_ENABLED")
-	else
-		Show()
-	end
+	Show()
 	for by in pairs(p.by) do switched[by] = true end
 	Touch()
 	for _, fn in ipairs(p.done) do Call(fn, ok) end
@@ -372,7 +385,7 @@ function Check()
 	end
 end
 
--- set: id -> on; by: a set of who asks; done: a list of fns.
+-- set: { [id] = on }, by: { [name] = true }, done: a list of functions.
 local function Send(set, by, done)
 	local base = pending and pending.on or Read()
 	local on, differ = {}, false
@@ -468,13 +481,11 @@ function Bars.FromSwitches(list)
 end
 
 ---------------------------------------------------------------------------
--- What tells us
+-- When to look
 ---------------------------------------------------------------------------
 
--- Pages turn, forms and pets come and go, a vehicle or a possess takes the main bar, Edit Mode lays the bars anew,
--- and a fight starts or ends (Edit Mode's Bar Visible). (Slot contents changing is no change of the list.)
--- No script of ours goes on a game bar: the game refuses to show or hide a protected frame in a fight while it
--- carries one.
+-- Events only, no scripts on the game's bars: the game can't show or hide a protected frame in combat while it has
+-- an addon's script. The combat events are for Edit Mode's Bar Visible. A slot's contents changing isn't a change.
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR",
 	"UPDATE_OVERRIDE_ACTIONBAR", "UPDATE_VEHICLE_ACTIONBAR", "UPDATE_POSSESS_BAR", "UPDATE_SHAPESHIFT_FORMS",
@@ -482,7 +493,7 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "ACTIONBAR_PAGE_CHANGED", "UPD
 	events:RegisterEvent(event)
 end
 events:SetScript("OnEvent", function() Touch() end)
--- (A switch flipped in the game's own settings shows its bar through this.)
+-- A bar turned on in the game's settings.
 hooksecurefunc("MultiActionBar_Update", function() Touch() end)
 
 Look(true)

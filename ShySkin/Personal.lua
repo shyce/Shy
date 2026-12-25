@@ -1,16 +1,16 @@
--- The personal resource display (PersonalResourceDisplayFrame): health and power bars on a panel.
--- Nothing is measured or moved, so Edit Mode's size, scale and fade settings keep working.
--- Blizzard sets the bars' colors and never swaps their art, so they are painted once.
+-- The game's personal resource display (PersonalResourceDisplayFrame), the health and power bars under your character.
+-- Don't move or size its frames, or Edit Mode's settings for it stop working. We only move the numbers on the bars.
+-- ShyDock's cockpit can hold the display. It draws the panel and frames there, so we don't.
 
 local ADDON, ns = ...
 
-local TRACK = "ui-hud-cooldownmanager-bar-bg"   -- atlas of Blizzard's track behind each bar
-local OUT = 2                                   -- frame outset, as CastingBarFrame.xml's Border
+local TRACK = "ui-hud-cooldownmanager-bar-bg"   -- atlas of Blizzard's texture behind each bar
+local OUT = 2                                   -- how far the frame reaches past the bar
 local PANEL = { -5, -5, -5, -5 }
 
-local tracks = setmetatable({}, { __mode = "k" })   -- bar -> Blizzard's track texture
+local tracks = setmetatable({}, { __mode = "k" })   -- bar -> Blizzard's texture behind it, or false
 
--- Blizzard's track is unnamed: found once by its atlas.
+-- That texture has no key, so we look for its atlas.
 local function Track(bar)
 	local track = tracks[bar]
 	if track ~= nil then return track or nil end
@@ -28,23 +28,18 @@ local function Track(bar)
 	return track or nil
 end
 
--- In ShyDock's cockpit the bars get no panel and no frame of their own: the cockpit's box is the panel,
--- and the display is one block there, framed as one by the cockpit with the gaps as its dividers.
 local function InCockpit()
 	return Shy.Console.CockpitHolds("display")
 end
 
--- A bar's numbers sized to the bar in the cockpit, where the bars stand at their planned heights (15 and
--- 10) a seam apart: at the font's own size they stood as tall as the power bar and read as touching
--- its edges. Never under NUMBER_LEAST. The size is a whole number of screen pixels at the bar's scale.
+-- The cockpit's bars are lower, so their numbers are sized to the bar: a share of its height, and a least size.
 local NUMBER_OF_BAR, NUMBER_LEAST = 0.7, 8
 
--- A line's box is as tall as its font, with the baseline at the font's ascent share of it (1011 of
--- 1011 + 353), and digits stand 716 over the baseline: centred on the bar by their box, the digits sat
--- this share of the size high, the power bar's against its top. Each number goes down by it, in whole pixels.
+-- How far above the middle of a line the font draws its digits, as a share of the font size. From the font's metrics:
+-- ascent 1011 of 1364, digit height 716 of 1000.
 local DIGIT_LIFT = 0.5 - (1011 / 1364 - 0.716 / 2)
 
--- Screen pixels to a unit of the bar.
+-- Returns the screen pixels in one unit of the bar, or nil.
 local function Pixels(bar)
 	local scale = bar:GetEffectiveScale()
 	local _, physical = GetPhysicalScreenSize()
@@ -59,11 +54,13 @@ local function NumberSize(bar, ppu)
 	return pixels / ppu
 end
 
--- The number at the side Blizzard put it, lowered so its digits stand on the bar's middle.
+-- Lowers a number so its digits are in the middle of the bar.
 local function Settle(kit, fontString, bar, ppu)
 	local point, _, relativePoint, x = fontString:GetPoint(1)
 	local _, size = fontString:GetFont()
 	if not point or issecretvalue(x) or not size then return end
+	-- Blizzard's XML names no relativePoint here. GetPoint then returns x in its place.
+	if type(relativePoint) == "number" then relativePoint, x = point, relativePoint end
 	local drop = math.floor(DIGIT_LIFT * size * ppu + 0.5) / ppu
 	kit:Place(fontString, nil, nil, { point, bar, relativePoint, x, -drop })
 end
@@ -71,7 +68,7 @@ end
 local function PaintBar(kit, bar, framed)
 	if not bar then return end
 	kit:Hide(Track(bar))
-	-- The track goes under everything Blizzard draws on the bar, heal predictions included.
+	-- Below everything Blizzard draws on the bar, like heal predictions.
 	local set = kit:Bar(bar)
 	set.track:SetDrawLayer("BACKGROUND", 1)
 	if framed then kit:Frame(bar, { x = -OUT, y = -OUT }) end
@@ -84,14 +81,18 @@ local function PaintBar(kit, bar, framed)
 	end
 end
 
--- Your health in the color picked (Shy.Skin.HealthRGB), exactly as your frame draws it when ShyFrames is on
--- (its HealthFill). The game colors the bar in UpdateHealthColor; after it, the fill texture (a region) is
--- tinted, the bar left alone.
+-- Colors your health like ShyFrames does (HealthFill), or in the plain color you picked if ShyFrames is off. Blizzard
+-- sets the default color in UpdateHealthColor, and only when the display is set up. So we keep that color to put it back.
+-- `fresh`: Blizzard has just set it.
 local hooked = false
-local function Tone()
-	local bar = PersonalResourceDisplayFrame.HealthBarsContainer.healthBar
-	local fill = bar:GetStatusBarTexture()
+local blizzard   -- { r, g, b, a } while the bar has our color
+local function HealthFill()
+	return PersonalResourceDisplayFrame.HealthBarsContainer.healthBar:GetStatusBarTexture()
+end
+local function Tone(fresh)
+	local fill = HealthFill()
 	if not fill then return end
+	if fresh or not blizzard then blizzard = { fill:GetVertexColor() } end
 	local frames = Shy.addons.Frames
 	if frames and frames.HealthFill then
 		local r, g, b = frames:HealthFill()
@@ -111,7 +112,6 @@ local m = ns.Module({
 	Ready = function()
 		return PersonalResourceDisplayFrame ~= nil
 	end,
-	-- (Each bar's height and scale size its numbers.)
 	sized = function()
 		local f = PersonalResourceDisplayFrame
 		return f.HealthBarsContainer.healthBar, f.PowerBar, f.AlternatePowerBar
@@ -127,14 +127,19 @@ local m = ns.Module({
 		if not hooked then
 			hooked = true
 			hooksecurefunc(f, "UpdateHealthColor", function()
-				if m.on then Tone() end
+				if m.on then Tone(true) end
 			end)
 		end
 		Tone()
 	end,
+
+	Clear = function()
+		local fill = blizzard and HealthFill()
+		if fill then fill:SetVertexColor(unpack(blizzard)) end
+		blizzard = nil
+	end,
 })
 
--- The pick changed, or the accent it may be.
 Shy:On("SHY_HEALTH", function()
 	if m.on then Tone() end
 end)
@@ -142,7 +147,7 @@ Shy:On("SHY_THEME", function()
 	if m.on and Shy.Skin.HealthColor() == "accent" then Tone() end
 end)
 
--- The cockpit moved or changed shape: the bars are dressed again only if it took the display in or let it go.
+-- This fires whenever the cockpit moves. Only repaint when it takes or lets go of the display.
 local held
 Shy:On("SHY_COCKPIT", function()
 	if not m.on then return end

@@ -1,35 +1,28 @@
--- The game menu (Esc) as a Shy window: its buttons as plates, and a Shy button on a row of its own above
--- them. The Shy button is split in two plates: its words open setup; its caret's plate, or a right click, drops the
--- Shy menu (ShyCore's Shy.WriteMenu, as the minimap button's: Settings at its top) from under the caret, the caret's
--- plate held lit while it hangs, and picking from it closes the game menu.
--- The menu is a vertical layout frame that makes its buttons again on every show (InitButtons). The plate
--- goes on its border, which the layout ignores, and grows up over the Shy row; the Shy button is ours, on
--- the border too, so the layout never measures it and Blizzard's code never reads it. The plate is the
--- menu's housing, so ShyTweaks' window mover drags it by its strip and scales it by its corners and sides.
+-- Restyles the game menu (Esc), and adds our button above the game's. Its text opens setup. The arrow at its right end
+-- (the "tail"), or a right-click, opens the same menu as our minimap button.
+--
+-- The game makes the menu's buttons again on every show (InitButtons), then stacks them by their heights. Our panel
+-- and button go on the menu's border frame, which that layout ignores.
 
 local ADDON, ns = ...
 local UI = Shy.UI
 local Skin = Shy.Skin
 
-local W, H = 200, 28            -- a menu button: Blizzard's are 36 tall (MainMenuFrameButtonTemplate), stood at H
-local BUTTON = { 2, 2, 2, 2 }   -- the plate in a button: rows of 24 with 4 between (the layout stacks them flush)
-local TEXT = 14                 -- the buttons' words
-local SECTION = 20              -- between sections, as MainMenuFrameMixin:AddSection
-local ROOM = 14                 -- the plate's margin round the rows, and the title line's above them
+local W, H = 200, 28            -- a menu button. Blizzard's are 36 tall, and we shrink them to H
+local BUTTON = { 2, 2, 2, 2 }   -- our button art's inset, which leaves a gap between the rows
+local TEXT = 14                 -- font size
+local SECTION = 20              -- gap between sections, same as MainMenuFrameMixin:AddSection
+local ROOM = 14                 -- the panel's margin around the rows
 
--- Blizzard's buttons stood at H, with the height each had, to give back when the skin lets go. The menu lays
--- its buttons out by their heights just after it makes them (InitButtons, then the layout on show).
-local tall = setmetatable({}, { __mode = "k" })
-local GLYPH = 16                -- the Shy glyph before its words
--- The Shy button is split: the words' plate, then a seam, then the caret's plate at its right end (the tail), each
--- lit and pressed alone. TAIL: the tail plate's width; SEAM: between the two; CARET: its glyph.
-local TAIL, SEAM, CARET = 36, 2, 10
+local tall = setmetatable({}, { __mode = "k" })   -- button -> the height Blizzard gave it
+local GLYPH = 16
+local TAIL, SEAM, CARET = 36, 2, 10   -- the tail's width, the gap before it, and the size of its arrow
 
--- The plate's inset on the menu: round the rows, and up over the Shy row and the title strip.
+-- The panel's inset on the menu. The top is negative, to make room for our button and the title.
 local function Inset(frame)
 	local left, right = frame.leftPadding or 28, frame.rightPadding or 28
 	local top, bottom = frame.topPadding or 48, frame.bottomPadding or 34
-	local shyTop = H - (top - SECTION)   -- the Shy button's top, above the menu's
+	local shyTop = H - (top - SECTION)   -- how far our button reaches above the menu's top
 	return {
 		left + BUTTON[1] - ROOM,
 		-(shyTop - BUTTON[2] + ROOM + UI.HEAD.window.line),
@@ -38,13 +31,12 @@ local function Inset(frame)
 	}
 end
 
--- (The core's one way out of the menu: Shy.GameMenu.)
 local function Leave() Shy.GameMenu.Leave() end
 local function Go()
 	if Shy.Setup then Shy.Setup.Start() else Shy.Hub.Open("settings") end
 end
 
--- The tail's plate as it is now: lit at rest and held lit while its menu hangs, its caret turned up then.
+-- While the tail's menu is open it stays lit and its arrow points up.
 local function TailLook(tail)
 	if not tail.kit or ns.GameArt() then return end
 	local open = tail.open == true
@@ -53,7 +45,6 @@ local function TailLook(tail)
 	if open then tail:LockHighlight() else tail:UnlockHighlight() end
 end
 
--- The menu drops from the tail, flush under it, its right edge on the tail's: the tab on its top edge under it.
 local function OpenList(tail)
 	UI.DropMenu(tail, function(root)
 		if Shy.WriteMenuTitle then Shy.WriteMenuTitle(root) end
@@ -69,13 +60,12 @@ end
 
 local function Build(owner)
 	local holder = CreateFrame("Frame", nil, owner)
-	holder:EnableMouse(true)   -- the plate above the menu: a click there doesn't fall through to the world
+	holder:EnableMouse(true)   -- this part is outside the menu, so clicks would go through to the world
 	local b = CreateFrame("Button", nil, holder)
 	holder.button = b
 	b:SetSize(W, H)
 	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	local text = b:CreateFontString(nil, "OVERLAY")
-	-- (The words in the middle of the button, in line with the menu's own; the glyph at the left end, the caret's mirror.)
 	text:SetPoint("CENTER")
 	b:SetFontString(text)
 	b:SetNormalFontObject(GameFontHighlight)
@@ -84,7 +74,6 @@ local function Build(owner)
 	UI.Mipped(b.glyph, Shy.MEDIA .. "ShyGlyph")
 	b.glyph:SetSize(GLYPH, GLYPH)
 	b.glyph:SetPoint("CENTER", b, "LEFT", BUTTON[1] + TAIL / 2, 0)
-	-- The tail: a button of its own over the plate's right end, so it lights and presses alone.
 	local tail = CreateFrame("Button", nil, b)
 	b.tail = tail
 	tail:SetPoint("TOPRIGHT", b, "TOPRIGHT", -BUTTON[3], -BUTTON[2])
@@ -93,7 +82,7 @@ local function Build(owner)
 	tail:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
 	b:SetScript("OnEnter", function(self)
-		UI.Tip(self, Shy.Brand.FAMILY, nil, { side = "RIGHT", hints = { { "left", "Set up" }, { "right", "Settings and more" } } })
+		UI.Tip(self, Shy.Brand.FAMILY, nil, { side = "RIGHT" })
 	end)
 	b:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	b:SetScript("OnClick", function(self, mouseButton)
@@ -120,7 +109,7 @@ end
 
 local function PaintShy(kit, frame, inset)
 	local holder = ns.Own(kit, frame.Border, "shy", Build)
-	-- Under the window mover's drag strip on the title (a child of the menu, a level up); the button above both.
+	-- Move.lua's drag area is one level above the menu. The holder goes below it, and the button above.
 	holder:SetFrameLevel(frame:GetFrameLevel())
 	holder.button:SetFrameLevel(frame:GetFrameLevel() + 2)
 	holder:ClearAllPoints()
@@ -129,7 +118,6 @@ local function PaintShy(kit, frame, inset)
 	local b = holder.button
 	b:ClearAllPoints()
 	b:SetPoint("BOTTOM", frame, "TOP", 0, -((frame.topPadding or 48) - SECTION))
-	-- The words' plate ends a seam before the tail's.
 	ns.Button(kit, b, { BUTTON[1], BUTTON[2], BUTTON[3] + TAIL + SEAM, BUTTON[4] }, TEXT)
 	b.glyph:SetVertexColor(Shy.Theme.Accent())
 	b.tail:SetFrameLevel(b:GetFrameLevel() + 1)
@@ -137,7 +125,6 @@ local function PaintShy(kit, frame, inset)
 	TailLook(b.tail)
 end
 
--- Blizzard's buttons, made again on every show.
 local function PaintButtons(kit)
 	for button in GameMenuFrame.buttonPool:EnumerateActive() do
 		if not tall[button] then tall[button] = button:GetHeight() end
@@ -149,15 +136,14 @@ end
 ns.Module({
 	id = "gamemenu",
 	title = "Game menu",
-	desc = "The Esc menu becomes a steel panel, with a button on top that opens setup.",
+	desc = "The Esc menu matches your theme, with a button on top that opens setup.",
 	group = "window",
-	keepsGameArt = true,   -- (under the game's own look the menu is the game's, its ShyUI button the core's in the game's make)
+	keepsGameArt = true,
 	words = "escape main",
 
 	Ready = function() return GameMenuFrame ~= nil end,
-	-- Dressed as it first opens: the game sets its buttons up as it shows (InitButtons), then lays it out.
 	opens = function() return GameMenuFrame end,
-	-- (The core's own button over the menu stands down while this is on.)
+	-- Hides ShyCore's button on the menu.
 	Switch = function(_, on) ns.Claim("gamemenu", on) end,
 
 	Hook = function(mod)
@@ -180,7 +166,7 @@ ns.Module({
 		kit:Hide(header.RightBG)
 		kit:Hide(header.CenterBG)
 		local set = kit:Head(border, { to = frame, inset = inset, text = header.Text, right = UI.HEAD.window.pad })
-		-- The panel is larger than the menu: the window mover drags it by the panel's strip and grips its corners.
+		-- Tells Move.lua to use our panel, which is bigger than the menu, for dragging and resizing.
 		Shy.HUD.SetHousing(frame, kit:Outline(set))
 		PaintShy(kit, frame, inset)
 		PaintButtons(kit)

@@ -1,24 +1,30 @@
--- The XP bar widget: used in the stats window, under the action bars and on the quest window.
--- Layers: rested XP, what the whole quest log would add, what the quests ready to hand in add, the fill,
--- bubble dividers, a spark on each gain. The two quest bands start at the fill's end: the ready one reaches
--- where handing in would put you, the log's goes on from there to where every quest done would.
--- It shows what the bar is on (S.Mode): XP, or the reputation you track (the fill alone, through the
--- standing). bar.source = "xp" or "rep" holds it to one (over the game's own bar of that kind).
+-- The bar widget, used everywhere our bars are. It shows XP or the tracked reputation: bar.source is "xp" or "rep", or
+-- nil to follow S.Mode().
+--
+-- Some looks have art for the XP bar (UI.PieceDress "xp"). It's called the dress here, and replaces our fill,
+-- rested band and bubble lines.
 
 local ADDON, ns = ...
 local T, S = ns.T, ns.Stats
 local B, UI, Theme = Shy.Brand, Shy.UI, Shy.Theme
 
 local BUBBLES = 20
-local BAND = { rested = 0.3, resting = 0.55, ready = 0.6, log = 0.55 }   -- how solid each band is (resting: the rested band while you rest)
+local STRETCH = { fewest = 5, least = 20 }   -- fewest bubbles to draw, and the narrowest one in units
+local BAND = { rested = 0.3, resting = 0.55, ready = 0.6, log = 0.55 }   -- opacity. resting: rested XP while you rest
 
-ns.bars = setmetatable({}, { __mode = "k" })   -- every bar made, for the goal to reach them all
+ns.bars = setmetatable({}, { __mode = "k" })
+
+-- How many bubbles to draw on a bar `w` wide: `most`, halved until each is at least `least` wide, but never under 5.
+local function Stretches(w, most, least)
+	while most > STRETCH.fewest and w / most < least do most = most / 2 end
+	return most
+end
 
 local function Rested() return B.Ramp(1) end
 local WHITE = { 1, 1, 1 }
 
--- The fill's color. Washed, the wash over the look's art wears it and the fill under it goes white: the two multiply
--- to the same color, and the art over the full part takes it too.
+-- With a wash (see bar:Wash), the wash gets the color and the fill stays white. The wash multiplies what's under it, so
+-- the fill still comes out in that color.
 local function Color(bar, color)
 	if bar.wash and bar.wash.on then
 		UI.Tint(bar.fill, WHITE)
@@ -28,12 +34,13 @@ local function Color(bar, color)
 	end
 end
 
--- A bar in the make a look dresses the game's own bars in (UI.PieceDress "xp"): its ground, what rest will add, the
--- fill by what it shows, the rested mark and its frame over them, each cut from the look's art. Ours stays under it,
--- unseen: it still eases the fill and lights a gain.
+-- The dress: bar.dress is the look's data (`D` below), bar.dressed the textures made for it (`d`).
+--   ground, fill, frame   three-part textures (UI.DressThree)
+--   coming, pip           where rested XP will take you, and the mark at its end
+--   ticks, caps           the bubble lines and the end pieces
 local Dressed = {}
 function Dressed.Build(bar)
-	local d = { ticks = {} }
+	local d = { ticks = {}, cut = {}, caps = {}, marks = 0 }
 	d.coming = bar:CreateTexture(nil, "BACKGROUND", nil, 0)
 	d.coming:SetPoint("TOPLEFT")
 	d.coming:SetPoint("BOTTOMLEFT")
@@ -41,6 +48,8 @@ function Dressed.Build(bar)
 	d.ground = UI.DressThree(bar, "BACKGROUND", 1)
 	d.fill = UI.DressThree(bar, "ARTWORK", 6)
 	d.fill.squeeze = true
+	-- The fill's colors mean something, so the theme never tints them.
+	d.fill.tint, d.ground.tint = false, UI.NATIVE_GROUND_LIT
 	d.frame = UI.DressThree(bar, "OVERLAY", 0)
 	d.pip = bar:CreateTexture(nil, "OVERLAY", nil, 4)
 	d.pip:Hide()
@@ -50,13 +59,16 @@ function Dressed.Show(d, on)
 	d.ground:SetShown(on)
 	d.fill:SetShown(on)
 	d.frame:SetShown(on)
-	for _, t in ipairs(d.ticks) do t:SetShown(on) end
+	-- The last look may have had more ticks, or caps when this one has none.
+	local marks, caps = d.marks or 0, d.capped == true
+	for i, t in ipairs(d.ticks) do t:SetShown(on and i <= marks) end
+	for _, t in ipairs(d.caps) do t:SetShown(on and caps) end
 	if not on then
 		d.coming:Hide()
 		d.pip:Hide()
 	end
 end
--- Sized by the bar's height: every measure of the dress is for a bar `tall` high.
+-- The dress's sizes are for a bar D.tall high, so everything is scaled by `k`.
 function Dressed.Lay(bar)
 	local D, d = bar.dress, bar.dressed
 	local w, tall = bar:GetWidth(), bar:GetHeight()
@@ -65,43 +77,75 @@ function Dressed.Lay(bar)
 	d.w, d.tall, d.of = w, tall, D
 	local k = tall / D.tall
 	local F = D.frame
-	d.k, d.rest = k, nil
+	d.k, d.restIn = k, nil   -- nil makes Dressed.Step lay out the rested part again
 	d.ground:Stand(bar, 0, 0, tall, k)
 	d.ground:SetWidth(w)
 	d.fill:Stand(bar, 0, 0, tall, k)
 	d.frame:Stand(bar, -F.left * k, -F.top * k, F.tall * k, k)
 	d.frame:SetWidth(w + (F.left + F.right) * k)
-	for i, t in ipairs(d.ticks) do
+	local marks = Stretches(w, F.ticks + 1, F.least * k) - 1
+	d.marks = marks
+	for i, t in ipairs(d.ticks) do t:SetShown(i <= marks) end
+	for i = 1, marks do
+		local t = d.ticks[i]
+		if not t then
+			t = bar:CreateTexture(nil, "OVERLAY", nil, 1)
+			d.ticks[i] = t
+		end
+		if d.cut[i] ~= D then
+			d.cut[i] = D
+			UI.DressCut(t, D, F.art, F.tick[1], F.tick[2])
+		end
 		t:ClearAllPoints()
 		t:SetSize((F.tick[2] - F.tick[1]) * k, F.tall * k)
-		t:SetPoint("TOP", bar, "TOPLEFT", w * i / (F.ticks + 1), F.top * k)
+		t:SetPoint("TOP", bar, "TOPLEFT", w * i / (marks + 1), F.top * k)
+	end
+	-- Four caps, a top and a bottom at each end: 1 and 2 on the left, 3 and 4 on the right.
+	local caps = F.caps
+	if caps then
+		for i, t in ipairs(d.caps) do
+			local right, foot = i > 2, i % 2 == 0
+			t:ClearAllPoints()
+			t:SetSize(caps.w * k, caps.h * k)
+			t:SetPoint("TOP", bar, right and "TOPRIGHT" or "TOPLEFT", (right and -caps.x or caps.x) * k,
+				(F.top + caps.y - (foot and caps.h or 0)) * k)
+		end
 	end
 	d.pip:SetSize(D.pip.w * k, D.pip.h * k)
 end
--- The fill's art for what the bar shows now: a reputation's by standing, experience's by whether you are rested.
+-- Returns the fill's art and its color (nil if the look has none): by standing for a reputation, by rested or not for
+-- XP. PvP rank and Legacy have no standing, so they use the highest one's.
 function Dressed.Art(bar)
 	local F = bar.dress.fill
-	if (bar.source or S.Mode()) == "rep" then return F.rep[bar.lastReaction] or F.rep[#F.rep] end
-	return GetRestState() == F.rest and F.rested or F.xp
+	local colors = F.colors
+	if (bar.source or S.Mode()) == "rep" then
+		local at = not ns.Rep.Kind() and F.rep[bar.lastReaction] and bar.lastReaction or #F.rep
+		return F.rep[at], colors and colors.rep[at]
+	end
+	local kind = GetRestState() == F.rest and "rested" or "xp"
+	return F[kind], colors and colors[kind]
 end
--- The fill as far as it has eased, in a bar `width` wide; what rest will add, and its mark, to where rest reaches.
+-- Runs on every OnUpdate of a dressed bar.
 function Dressed.Step(bar, width)
 	local D, d = bar.dress, bar.dressed
 	Dressed.Lay(bar)
-	local art = Dressed.Art(bar)
-	if d.art ~= art then
-		d.art = art
+	local art, color = Dressed.Art(bar)
+	if d.art ~= art or d.color ~= color then
+		d.art, d.color = art, color
 		d.fill:Wear(D, art, D.fill.capL, D.fill.capR)
+		d.fill:Color(color)
+		local c = color or WHITE
+		d.coming:SetVertexColor(c[1], c[2], c[3], D.coming.alpha or 1)
 	end
 	d.fill:SetWidth(bar.shown * width)
-	-- (Rest that reaches past the level shows no stretch, and the mark stays off the bar's very ends.)
+	-- Rested XP that goes past this level isn't drawn.
 	local rest, P = bar.restShare, D.pip
 	if rest == d.rest and width == d.restIn then return end
 	d.rest, d.restIn = rest, width
 	local coming = rest ~= nil and rest <= 1
 	d.coming:SetShown(coming)
 	if coming then
-		UI.DressCut(d.coming, D, D.coming.art, 0, rest * d.comingArt)
+		UI.DressCut(d.coming, D, D.coming.art, 0, rest * d.comingArt, false)
 		d.coming:SetWidth(rest * width)
 	end
 	local pip = rest ~= nil and rest >= P.least and rest <= P.most
@@ -111,6 +155,7 @@ function Dressed.Step(bar, width)
 		d.pip:SetPoint("CENTER", bar, "LEFT", rest * width, P.y * d.k)
 	end
 end
+-- `D` nil goes back to our default art.
 function Dressed.Wear(bar, D)
 	if bar.dress == D then
 		if D then Dressed.Lay(bar) end
@@ -118,7 +163,7 @@ function Dressed.Wear(bar, D)
 	end
 	bar.dress = D
 	local d = bar.dressed
-	-- (Hidden, not clear: a new color sets a texture's alpha again.)
+	-- Hidden rather than alpha 0, because setting a color resets the alpha.
 	bar.fill:SetShown(not D)
 	bar.gloss:SetShown(not D)
 	if not D then
@@ -131,20 +176,24 @@ function Dressed.Wear(bar, D)
 	end
 	local F = D.frame
 	d.ground:Wear(D, D.ground.art, D.ground.cap, D.ground.cap)
-	d.frame:Wear(D, F.art, F.capL, F.capR, F.run[1], F.run[2])
-	for i = 1, F.ticks do
-		local t = d.ticks[i] or bar:CreateTexture(nil, "OVERLAY", nil, 1)
-		d.ticks[i] = t
-		UI.DressCut(t, D, F.art, F.tick[1], F.tick[2])
+	d.ground:Color(D.ground.color)
+	d.frame:Wear(D, F.art, F.capL, F.capR, F.run[1], F.run[2], F.last)
+	d.marks, d.capped = 0, F.caps ~= nil   -- Dressed.Lay adds the ticks
+	if F.caps then
+		for i = 1, 4 do
+			local t = d.caps[i] or bar:CreateTexture(nil, "OVERLAY", nil, 2)
+			d.caps[i] = t
+			UI.DressArt(t, D, i % 2 == 0 and F.caps.foot or F.caps.art)
+		end
 	end
 	UI.DressArt(d.pip, D, D.pip.art)
-	d.comingArt = UI.DressArt(d.coming, D, D.coming.art) or 1
-	d.art, d.of, d.rest = nil, nil, nil
+	d.comingArt = UI.DressArt(d.coming, D, D.coming.art, false, false) or 1
+	d.art, d.color, d.of, d.restIn = nil, nil, nil, nil
 	Dressed.Show(d, true)
 	Dressed.Lay(bar)
 end
 
--- bare: no edge or ground of its own, the fill to its very edges (a frame round it draws them: Under.lua).
+-- `bare`: no border or background, because the parent draws them.
 function ns.CreateXPBar(parent, bare)
 	local bar = CreateFrame("Frame", nil, parent)
 	local inset = bare and 0 or 1
@@ -159,17 +208,17 @@ function ns.CreateXPBar(parent, bare)
 	end
 	bar.rested = Band(0)
 	UI.Paint(bar.rested, Rested, BAND.rested)
-	bar.log = Band(1)     -- colored in Update from logColor
+	bar.log = Band(1)     -- XP from the whole log
 	bar.log:Hide()
-	bar.quest = Band(2)   -- colored in Update from questColor
+	bar.quest = Band(2)   -- XP from quests ready to turn in
 	bar.quest:Hide()
 	bar.fill = Band(3)
-	Shy.Skin.Hatch(bar.fill)   -- the bars' fill of the theme's look, or the one picked, kept current by the kit
+	Shy.Skin.Hatch(bar.fill)
 	UI.Tint(bar.fill, Theme.Accent)
-	bar.tint = Theme.Accent   -- the fill's color: the accent for XP, a reputation's standing for it
+	bar.tint = Theme.Accent
 
-	-- Under a look's raised art (Under.lua): a wash over that art over the full part (UI.Wash). `over`: the art's
-	-- frame, nil for none. Gives the level the wash stands at, nil while it is away.
+	-- For looks with art on top of the bar, like snow or moss. The wash is a texture that tints that art where the bar is
+	-- full. `over`: the art's frame, or nil for none. Returns the wash's frame level, or nil if there's no wash.
 	function bar:Wash(over)
 		if not self.wash then
 			if not over then return nil end
@@ -198,7 +247,7 @@ function ns.CreateXPBar(parent, bare)
 	bar.text:SetPoint("CENTER", 0, 1)
 	bar.text:Hide()
 
-	-- The goal (ns.goal, xp:SetGoal: a guide's grind target): a tick where it stands on this level.
+	-- Marks how much XP to reach on this level (ns.goal, set with xp:SetGoal).
 	bar.goal = bar:CreateTexture(nil, "OVERLAY", nil, 3)
 	bar.goal:SetColorTexture(1, 1, 1, 0.9)
 	bar.goal:SetWidth(2)
@@ -206,25 +255,26 @@ function ns.CreateXPBar(parent, bare)
 	ns.bars[bar] = true
 
 	bar.bubbles = {}
-	-- Laid out again only when the bar's size or the bubbles setting has changed.
-	local laid = {}
+	local laid = {}   -- what the lines were last laid out for
 	local function LayoutBubbles()
 		local w, h, per = bar:GetWidth(), bar:GetHeight(), UI.Per(bar)
-		-- (Dressed, the dress's frame has the marks: none of ours.)
+		-- A dress draws other bubble lines.
 		local on = T.db.bubbles and not bar.dress
 		if laid.w == w and laid.h == h and laid.per == per and laid.on == on then return end
 		laid.w, laid.h, laid.per, laid.on = w, h, per, on
 		bar.spark:SetSize(math.max(10, h * 1.4), h * 2.2)
-		-- Each line one screen pixel wide on a whole pixel, so all nineteen look the same.
+		-- One screen pixel wide, on a whole pixel, so all the lines look the same.
 		local thin = per and 1 / per or 1
-		for i = 1, BUBBLES - 1 do
+		local count = Stretches(w, BUBBLES, STRETCH.least)
+		for i = count, #bar.bubbles do bar.bubbles[i]:Hide() end
+		for i = 1, count - 1 do
 			local line = bar.bubbles[i]
 			if not line then
 				line = bar:CreateTexture(nil, "OVERLAY", nil, 1)
 				line:SetColorTexture(0, 0, 0, UI.SEAM_DARK)
 				bar.bubbles[i] = line
 			end
-			local x = UI.Px(w * i / BUBBLES, per)
+			local x = UI.Px(w * i / count, per)
 			line:SetWidth(thin)
 			line:ClearAllPoints()
 			line:SetPoint("TOPLEFT", bar, "TOPLEFT", x, -inset)
@@ -232,15 +282,14 @@ function ns.CreateXPBar(parent, bare)
 			line:SetShown(on)
 		end
 	end
-	-- In a look's own make of the game's bar (UI.PieceDress "xp"), in place of ours. nil: ours again.
+	-- `D` comes from UI.Dressed("xp"). nil goes back to our default art.
 	function bar:Dress(D)
 		if self.dress == D and not D then return end
 		Dressed.Wear(self, D)
 		LayoutBubbles()
 		self:Wake()
 	end
-	-- The fill eases toward its targets on the bar's OnUpdate, which runs only while something moves
-	-- (the fill, a gain's spark, a level's surge of color): a bar at rest costs nothing a frame.
+	-- OnUpdate only runs while something is animating. Call Wake after changing anything that Step draws.
 	local Step
 	function bar:Wake()
 		self:SetScript("OnUpdate", Step)
@@ -251,7 +300,12 @@ function ns.CreateXPBar(parent, bare)
 		self:Wake()
 	end)
 
-	-- Sets targets; OnUpdate eases the fill toward them.
+	-- Reads the numbers and sets the targets. Step moves the bar to them.
+	--   target, restedTarget, questTarget, logTarget   where each band ends, 0 to 1
+	--   shown       where the fill is now
+	--   pulse       fades the spark after a gain
+	--   surge       seconds left of the color cycle after a new level or standing
+	--   goalShare, restShare   where the goal is and where rested XP reaches. restShare can be over 1. nil: none
 	function bar:Update()
 		if (self.source or S.Mode()) == "rep" then
 			local into, span, data = ns.Rep.Progress()
@@ -264,7 +318,6 @@ function ns.CreateXPBar(parent, bare)
 			self.target = into / span
 			self.restedTarget, self.questTarget, self.logTarget = self.target, self.target, self.target
 			self.goalShare, self.restShare = nil, nil
-			-- A standing gained: the fill starts again from empty, in a surge of color.
 			if self.lastReaction and self.lastFaction == data.factionID and data.reaction > self.lastReaction then
 				self.shown = 0
 				self.surge = 2.5
@@ -288,7 +341,6 @@ function ns.CreateXPBar(parent, bare)
 		local cur, max, level = S.Progress()
 		local rested = GetXPExhaustion() or 0
 		local ready, whole = (S.QuestXP()), (S.LogXP())
-		-- Resting (an inn, a city, the camp): the rested band lights up.
 		local resting = ns.Rest ~= nil and ns.Rest.Resting() or false
 		if self.resting ~= resting then
 			self.resting = resting
@@ -296,7 +348,6 @@ function ns.CreateXPBar(parent, bare)
 		end
 		self.target = cur / max
 		self.restedTarget = math.min(1, (cur + rested) / max)
-		-- (How far rest reaches, past the level too: nil with none.)
 		self.restShare = rested > 0 and (cur + rested) / max or nil
 		self.questTarget = math.min(1, (cur + ready) / max)
 		self.logTarget = math.min(1, (cur + whole) / max)
@@ -324,7 +375,6 @@ function ns.CreateXPBar(parent, bare)
 		end
 		self.shown = self.shown or self.target
 		self.shown = self.shown + (self.target - self.shown) * math.min(1, dt * 6)
-		-- Within a ten-thousandth of the way it is there (under a pixel on any bar).
 		if math.abs(self.target - self.shown) < 0.0001 then self.shown = self.target end
 		local width = self:GetWidth() - 2 * inset
 		if width <= 0 then
@@ -333,12 +383,12 @@ function ns.CreateXPBar(parent, bare)
 		end
 		self.fill:SetWidth(math.max(1, self.shown * width))
 		self.rested:SetWidth(math.max(1, self.restedTarget * width))
-		-- (Dressed, the bar shows what the dress's does: rest by its own stretch and mark, no bands of ours.)
+		-- A dress draws rested XP itself, and only shows the quest bands if it has `bands`.
 		local dressed = self.dress ~= nil
 		self.rested:SetShown(not dressed and self.restedTarget > self.target)
 		if dressed then Dressed.Step(self, width) end
-		-- The ready band lies over the log's, so the log's shows only past it: what is still to be done.
-		local bands = T.db.questOverlay and not dressed
+		-- The ready band covers the start of the log's.
+		local bands = T.db.questOverlay and (not dressed or self.dress.bands == true)
 		self.quest:SetWidth(math.max(1, self.questTarget * width))
 		self.quest:SetShown(bands and self.questTarget > self.target)
 		self.log:SetWidth(math.max(1, self.logTarget * width))
@@ -359,13 +409,13 @@ function ns.CreateXPBar(parent, bare)
 		if self.surge then
 			self.surge = self.surge - dt
 			if self.surge > 0 then
-				-- (Washed, the wash carries it: the fill under it stays white.)
+				-- With a wash, the wash cycles and the fill stays white (see Color).
 				local carrier = self.wash and self.wash.on and self.wash or self.fill
 				if carrier ~= self.fill then self.fill:SetVertexColor(1, 1, 1) end
 				carrier:SetVertexColor(B.Cycle(GetTime() * 1.6))
 			else
 				self.surge = nil
-				Color(self, self.tint)   -- re-bind to its color after the direct SetVertexColor
+				Color(self, self.tint)   -- SetVertexColor above overrode the tint
 			end
 		end
 		if self.shown == self.target and not self.pulse and not self.surge then self:SetScript("OnUpdate", nil) end
@@ -375,8 +425,9 @@ function ns.CreateXPBar(parent, bare)
 	return bar
 end
 
--- A bar's words in two parts, for its two ends: what it is, and how far along. "Level 23" | "64.2% · ~1h 12m to 24";
--- "Stormwind Honored" | "45.0% · 6,600 to Revered". (The standing in the bar's own ink: its color is the fill it lies on.)
+-- The text for the bar's left and right ends:
+--   "Level 23", "64.2% · ~1h 12m to 24"
+--   "Stormwind  Honored", "45.0% · 6,600 to Revered"
 function ns.BarParts(source)
 	local dot = "  \194\183  "
 	if source == "rep" then
@@ -396,7 +447,9 @@ function ns.BarParts(source)
 	return "Level " .. level, right
 end
 
--- "Level 23 · 64.2% · 7.2 bubbles to go · ~1h 12m"; "Stormwind · Honored 45.0% · 6,600 to Revered · ~2h"
+-- The same in one line:
+--   "Level 23 · 64.2% · 7.2 bubbles to go · ~1h 12m"
+--   "Stormwind · Honored 45.0% · 6,600 to Revered · ~2h"
 function ns.BarText(source)
 	if (source or S.Mode()) == "rep" then
 		local into, span, data = ns.Rep.Progress()

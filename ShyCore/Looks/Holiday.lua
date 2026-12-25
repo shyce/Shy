@@ -1,25 +1,25 @@
--- The holiday looks' engine: every housing dressed for a holiday, one of a few ways (the Decorations option). Each
--- look is a def (Looks/Yule.lua and its kin): its art, dressings, finishes, face and words. A side's run of art in
--- whole cells, a corner's growth with a great piece in it, a head's ribbon with a line and a bow, a face behind it all,
--- far lights out of focus and motes falling. The lights: two circuits fading in turn (the Twinkle option). The game
--- runs every movement itself (the kit's UI.LookBreath, LookTwinkle and LookDrift): no Lua a frame, and none on a
--- housing not shown.
+-- Shared code for the holiday looks (Yule, Valentine and NewYear.lua). Each calls UI.HolidayLook with a table of its
+-- art, styles and options.
+-- What a holiday look draws: a garland along each side ("run"), a decoration in each corner ("growth") with a large
+-- bauble on it, a background texture ("face") with blurred lights and falling flakes, and a ribbon behind the title
+-- with a decorated line under it. The string lights are two textures ("circuits") that fade in turn. All movement is
+-- game animations, so nothing runs per frame.
 local UI, Theme = Shy.UI, Shy.Theme
 local MEDIA = Shy.MEDIA
 local Blend = UI.LookBlend
 
--- A holiday look from its def (Looks/Yule.lua and its kin): one engine, each look its own art, dressings, finishes,
--- face and words. def.key names its option set and its regions; def.art starts its files' names.
+-- Registers a look. def.key: the look's key, which also starts its region names. def.art: starts its file names.
+-- The other fields are explained where they're used, and def.styles at STYLES.
 function UI.HolidayLook(def)
 local K, P = def.key, def.art
--- A region's name on a housing: the look's key and the part (yuleRaised).
+-- Field names on a housing: KEY.Rim is "yuleRim".
 local KEY = setmetatable({}, { __index = function(t, k)
 	local v = K .. k
 	t[k] = v
 	return v
 end })
 
--- A file of the look's by its name: each path made once (a dress asks for dozens).
+-- Returns an art file's path. Cached, as one dress needs dozens.
 local ART = {}
 local function Art(name)
 	local file = ART[name]
@@ -32,23 +32,29 @@ end
 local floor, min, max = math.floor, math.min, math.max
 
 local WHITE = { 1, 1, 1 }
--- How far the fill leans to its dressing's night; a head's ribbon: how deep your color is in it, and how far the strip
--- leans to that; your color's deep shade a night leans to.
+-- TONE: how far the fill blends to the style's night color. RIBBON: brightness of your color in the title's ribbon, and
+-- STRIP how far the strip blends to it. DEEP: brightness of your color when a night color blends toward it.
 local TONE, RIBBON, STRIP, DEEP = 0.84, 0.40, 0.72, 0.2
 
--- The measures (units). A corner is SHARE of the piece's shorter side (MOST at most; a dressing may have its own),
--- lush from LUSH_AT, a sprig under it, none under LEAST; Trim keeps every corner a sprig, TRIM at most. A dressing
--- whose corner is one size shows it on any piece FIXED_LEAST across or more. Its art (one file shown at any size) has
--- the plate's corner PLATE of it in from its outer edges, lush or sprig. A side laid in whole cells is squeezed or
--- stretched to FIT[1] to FIT[2] of its size at most (past that it is laid at its own size). Its bauble's art is SPEC of the corner (the
--- plate's corner TOP_AT of it in from a top one's outer edges, FOOT_AT from a foot one's outer side and top). A side's
--- run: a band OUT outside the edge and IN inside, RUN long (tiling). A head's line: LINE long, LINE_BAND tall; at its
--- middle, on a line BOW_LEAST wide, a bow on two sprigs (BOW) and a bauble (LINE_BAUBLE, the line's middle LINE_AT in
--- it). The face: a tile FACE a side. The far lights: a band GLOW_BAND tall, GLOW_TILE long. The string's two circuits
--- fade from 1 to LOW and back, each at its own pace (PACE, each side and corner PACE_STEP apart) so they come and go
--- in turn; a bauble's star shows for STAR[1] seconds, every STAR[2] to STAR[3]. Snow: a flake for each FLAKE_AREA
--- square units of a piece (FLAKES at most), each FLAKE across, falling FALL over FLAKE_TIME[1] to FLAKE_TIME[2]
--- seconds, from a place FLAKE_CLEAR clear of the edge.
+-- Sizes in units, times in seconds.
+--   SHARE, MOST          a corner's size: this share of the piece's shorter side, at most MOST
+--   LUSH_AT, LEAST       smaller corners use the "sprig" art below LUSH_AT, and are hidden below LEAST
+--   TRIM                 a corner's largest size with the Corners option on Small
+--   FIXED_LEAST          the smallest side that shows the corners of a style with `fixed`
+--   PLATE                where the piece's corner is in the corner art, as a share in from its outer edges
+--   SPEC                 the big bauble's size, as a share of the corner's
+--   TOP_AT, FOOT_AT      where the piece's corner is in the bauble art, as shares: top ones; bottom ones (x, y)
+--   FIT                  how far a side may be squeezed or stretched to show whole cells
+--   OUT, IN, RUN         a side's garland: how far outside and inside the edge it goes, and its tile's length
+--   LINE, LINE_BAND      the title line's tile length and height
+--   BOW, BOW_LEAST       the bow on that line (width, height), and the narrowest line that has one
+--   LINE_BAUBLE, LINE_AT the bauble under the bow (width, height), and where the line's middle is in its art
+--   FACE                 the face tile's side
+--   GLOW_BAND, _TILE     the blurred lights' height and tile length; GLOW_PACE their fade
+--   LOW, PACE            the lights' lowest alpha, and each circuit's fade time; PACE_STEP is added per side and corner
+--   STAR                 a glint shows on a bauble every STAR[2] to STAR[3]
+--   FLAKE_AREA, FLAKES   one flake per this many square units, at most FLAKES
+--   FLAKE, FALL          a flake's size and how far it falls, over FLAKE_TIME; it starts FLAKE_CLEAR in from the edge
 local M = {
 	PLATE = 30 / 96, MOST = 76, SHARE = 0.5, LUSH_AT = 48, LEAST = 18, TRIM = 34, FIXED_LEAST = 30, FIT = { 0.8, 1.25 },
 	SPEC = 0.5, TOP_AT = 17 / 48, FOOT_AT = { 20 / 48, 34 / 48 },
@@ -57,32 +63,28 @@ local M = {
 	FACE = 256, GLOW_BAND = 128, GLOW_TILE = 256, GLOW_PACE = 9,
 	LOW = 0.3, PACE = { 3.4, 4.7 }, PACE_STEP = 0.35, STAR = { 0.9, 3.5, 7.5 },
 	FLAKE_AREA = 6000, FLAKES = 10, FLAKE = 8, FALL = 30, FLAKE_TIME = { 7, 12 }, FLAKE_CLEAR = 14, FLAKE_ALPHA = 0.75,
-	-- GAP: the frame's inner face stands this far past where a dressing's sides reach in (its `reach`). CLEAR: how much
-	-- further in a window's content stands: none, the garland hangs over it (OVER).
+	-- GAP: from the garland's inner edge (the style's `reach`) to the content. CLEAR: extra inset for a window's content;
+	-- 0, as the garland is drawn over it.
 	GAP = 3.5, CLEAR = 0,
-	OVER = 20,                -- the garland's frame stands this many levels over the piece's: over what it holds (Build)
-	HEAD_IN = 4,              -- how far in from an edge a run's needles reach: a header's words clear that
-	-- A head's ribbon over its strip: its art TILE long (stretched to the head's height), its sheen and hems this
-	-- strong, and the shadow it casts on the piece under it (CAST tall, SHADE dark at the head's foot).
+	OVER = 20,                -- frame levels the garland's frame is above the window's
+	HEAD_IN = 4,              -- how far in the garland reaches at a header, which its words and buttons avoid
+	-- The title's ribbon: its tile's length, the alpha of its sheen and hem, and the shadow under it (CAST tall, SHADE
+	-- its alpha at the top).
 	HEAD = { TILE = 256, SHEEN = 0.55, HEM = 0.8, CAST = 9, SHADE = 0.42 },
-	-- The mini border (h.mini: a piece's simpler companion: a drawer, a card, a plaque, a meter): the garland at K of
-	-- its size, drawn calm for that size (fir and lights alone). A side's run OUT outside the edge and IN inside (RUN
-	-- long), running JOIN on past each corner so two sides cross there; a corner the sprig, MOST at most (none on a
-	-- piece with no room for it, LEAST); the finer rim (RIM its slice); no far lights, no snow; its frame's inner face
-	-- BORDER in. A circle's border (the look's `ring`): the calm run bent round it, a wreath.
-	-- SLIM: a bar's housing (h.slim) shorter than this wears the rim alone: twice IN, and a line of words between.
+	-- The simpler border on small pieces (h.mini): no blurred lights or flakes, and only sprigs in the corners. K: its
+	-- scale. MOST, LEAST, OUT, IN: as above. JOIN: how far sides run past a corner, so they cross. RIM: the rim's slice
+	-- margin. BORDER: the content's inset. SLIM: a bar's housing (h.slim) shorter than this has only the rim.
 	MINI = { K = 0.625, MOST = 25, LEAST = 16, OUT = 6.25, IN = 3.75, JOIN = 2.5, RIM = 6, BORDER = 4, SLIM = 15 },
 }
--- Warm white light. (The night its fill leans to is its dressing's: STYLES.)
+-- The lights' color for the "warm" choice.
 local WARM = def.warm or { 1, 0.80, 0.50 }
 local CORNERS = { "TL", "TR", "BL", "BR" }
 local SIDES = { "Top", "Foot", "Left", "Right" }
-local lines = setmetatable({}, { __mode = "k" })   -- owner -> the sets of its lines (below)
--- The regions' names, written once (a fit names every one of them). A side's run and a corner's growth are laid
--- bottom up: what is in your color, the piece's own colors over it, its highlights, the string's two circuits (and on
--- a corner a star). A bauble: its glass in your color, its own colors over it, its highlights.
+local lines = setmetatable({}, { __mode = "k" })   -- owner -> its title lines (Line)
+-- Region names, made once as every fit uses them. The parts are in drawing order. Key: tinted in your color. "": the
+-- untinted art. Light: highlights, additive. A, B: the two light circuits. Star: the glint.
 local PARTS = { run = { "Key", "", "Light", "A", "B" }, corner = { "Key", "", "Light", "A", "B", "Star" }, bauble = { "Key", "", "Light" } }
-local NAMES = { side = {}, corner = {}, bauble = {}, flake = {}, cap = def.cap and { TL = KEY.CapTL, TR = KEY.CapTR } or {} }   -- (cap: snow on a top corner's bauble)
+local NAMES = { side = {}, corner = {}, bauble = {}, flake = {}, cap = def.cap and { TL = KEY.CapTL, TR = KEY.CapTR } or {} }   -- cap: snow on a bauble
 for _, side in ipairs(SIDES) do
 	NAMES.side[side] = {}
 	for i, part in ipairs(PARTS.run) do NAMES.side[side][i] = KEY.Run .. part .. side end
@@ -94,7 +96,7 @@ for _, c in ipairs(CORNERS) do
 end
 for i = 1, M.FLAKES do NAMES.flake[i] = "flake" .. i end
 
--- The great piece's finishes: the option's value, its files' key.
+-- The big bauble's finishes: { key = option value, text = label, file = part of its file names }.
 local FINISHES = def.finishes
 local FINISH_FILE, FINISH_FILES = {}, {}
 for i, finish in ipairs(FINISHES) do
@@ -102,30 +104,34 @@ for i, finish in ipairs(FINISHES) do
 	FINISH_FILES[i] = finish.file
 end
 
+-- x here and below: a housing, a frame, or nil for the theme's setting.
 local function Option(x, key)
 	return UI.LookOption(x, key, K)
 end
 
--- The dressings (the Decorations option). files: its art's key. key, lit: it has parts in your color, and the
--- string's two circuits. corner: its corners have art of their own. bauble: which corners wear the great bauble (T,
--- B). join: how far its sides run on so their lines meet at a corner (units; K of it on a mini): the dressings whose
--- corners are no boughs to lie over the sides' ends. cells: how many cells its run has to its length, and its mini's
--- (a light, a bauble or a cane, or a pair, in each): a side shows whole ones, a little closer or wider as its length
--- has it, so none is ever cut at a corner. short: a side too short for one shows the middle of a cell, round its
--- light, where it is this share of a cell or more; shorter, round the clip between two (the string's). most: its own
--- corner size. fixed: its corner is one size (most), the
--- sprig, on any piece. line: what a head's line is (the string in swags, a strand of tinsel, a thin stick of candy),
--- tie and hang whether a bow is tied at its middle and a bauble hung from it, sprigs whether the bow lies on two
--- sprigs of fir. frost: its face is frost on glass (the others': fir in shadow). night: the color a piece's fill
--- leans to, never black: a winter night's blue behind snow and lights, a fir's green behind the tree, the candy's own
--- color deep; lean: how far that follows your color's deep shade. snowed: it has snowed on it (its great bauble wears
--- a cap of snow). hem: the color of the hems along its head's ribbon (white unless told: gold thread, frosted silk).
--- margin: how far its sides really stand out past a piece's edge, and its mini's (measured off the art, its lights
--- lit, the furthest of the four): what stands beside the piece keeps that clear (the look's `margin`). reach: how far
--- they reach in past the edge, the rim's shade too (measured the same way): the frame's inner face stands GAP past it
--- (the look's `border`): the padding buttons and words keep, as near the slim canes as a lush garland lets them.
--- flush: how far in its art lies solid along most of a side, the rim's line at least. Content that sits flush with
--- the frame (the minimap's map) meets it there, its edge under the art (the look's `flush`).
+-- The styles, one per choice of the Decorations option (key "style"). Pairs are { full size, mini }, in units.
+--   files     part of its art's file names
+--   key, lit  it has art tinted in your color, and the two light circuits
+--   corner    it has corner art
+--   bauble    the corners with a big bauble: { T = true, B = true } for top and bottom
+--   star      false: no glint on that bauble
+--   cells     cells per tile of its side art, as a pair. A side then shows whole cells, so a corner cuts no light
+--   short     for sides shorter than one cell: at this share of a cell or more they show its middle (the light),
+--             below it the gap between two
+--   join      how far the sides run past every corner. nil: 0
+--   close     how far they run past an open corner without art, so they meet there. For thin art, whose margin is mostly
+--             empty. nil: join, else UI.LookEnds picks it by the margin
+--   most      its largest corner, instead of M.MOST. fixed: every corner is that size, drawn as a sprig
+--   line      its title line, a key of def.lines. At its middle: tie, a bow in your color; sprigs, the greenery behind
+--             it; hang, a bauble under it
+--   hem       the color of the title ribbon's hem; white if nil
+--   face      its background, a key of def.faces; def.face if nil
+--   night     the color the fill blends to. lean: how far that follows your color
+--   snowed    its big baubles have snow on top
+--   show      it has the fireworks show
+--   margin    how far its art goes outside the edge, as a pair: neighbors keep that distance
+--   reach     how far its art goes inside the edge
+--   flush     how far in the art is solid. Content with no padding (the minimap) starts there
 local STYLES = def.styles
 local RINGS = { lit = { light = true, glow = 0.35 }, keyed = { key = true, light = true } }
 
@@ -133,13 +139,12 @@ local function Style(x)
 	return STYLES[Option(x, "style")] or STYLES[def.default]
 end
 
--- A color given as a table or as a function.
+-- c: a color table, or a function returning r, g, b.
 local function Rgb(c)
 	if type(c) == "function" then return c() end
 	return c[1], c[2], c[3]
 end
 
--- The night a piece's fill leans to: its dressing's, toward your color's deep shade as far as the dressing follows it.
 local function Night(h)
 	local style = Style(h)
 	local n, k = style.night, style.lean or 0
@@ -148,16 +153,15 @@ local function Night(h)
 	return Blend(n[1], n[2], n[3], r * DEEP, g * DEEP, b * DEEP, k)
 end
 
--- How far a dressing's sides run on past each corner (see STYLES). A mini with none of its own crosses its sides JOIN.
 local function Join(style, mini)
 	local j = style.join
 	if not j then return mini and M.MINI.JOIN or 0 end
 	return mini and j * M.MINI.K or j
 end
 
--- How much of its tile a side of whole cells shows, and how far past a cell's end it starts: the nearest whole count
--- of them, or its own length when that would squeeze or stretch them too far. A side shorter than a cell, with a
--- dressing that says (short), shows the middle of one round its light, or round the clip between two.
+-- Returns how much of the tile a side shows (1: all of it) and the offset to add to its start. It rounds to whole
+-- cells, unless that would squeeze or stretch them past M.FIT.
+-- long: the side in units. cell: a cell's length. cells: per tile. short: the style's.
 local function Whole(long, cell, cells, short)
 	local n = max(1, floor(long / cell + 0.5))
 	local fit = long / (n * cell)
@@ -167,22 +171,21 @@ local function Whole(long, cell, cells, short)
 	return long / (cell * cells), 0
 end
 
--- Whether a dressing has part k of a run (1 yours, 2 its own, 3 its highlights, 4 and 5 the two circuits). A mini
--- with lights has nothing in your color.
+-- Whether a style's side art has part k of PARTS.run. The mini art of a style with lights has no Key part.
 local function Has(style, k, mini)
 	if k == 1 then return style.key == true and not (mini and style.lit == true) end
 	if k >= 4 then return style.lit == true end
 	return true
 end
 
--- ... and of corner c (6: its star, which glints off its great bauble).
+-- The same for corner c ("TL") and PARTS.corner. The star (6) needs a big bauble to glint on.
 local function CornerHas(style, k, c)
 	if k == 6 then return style.star ~= false and style.bauble[c:sub(1, 1)] == true end
 	return style.corner == true and Has(style, k)
 end
 
--- The finish of a housing's (or a line's owner's) bauble in a corner: its files' key. Assorted: one finish of the
--- piece's own, the same every time (UI.LookPick); Mixed: one of each corner's own (the line's its top left's).
+-- Returns the file part of a big bauble's finish. "assorted" picks one per piece, "mixed" one per corner, always the
+-- same for a piece. corner nil: the title line's, which matches the top left corner.
 local function Finish(x, corner)
 	local pick = Option(x, def.pieceKey)
 	if pick == "assorted" then return UI.LookPick(x, FINISH_FILES, def.pieceKey) end
@@ -190,13 +193,13 @@ local function Finish(x, corner)
 	return FINISH_FILE[pick] or FINISHES[1].file
 end
 
--- How far the face's parts follow the Background, on a window as on a piece: the face is the ground.
+-- The face's share of alpha, from the Background setting.
 local function Through()
 	return UI.LookThrough(K)
 end
 
--- Your color lifted toward white: the light it gives off. One function a color and a lift, kept: the theme knows a
--- color by what it is worn in, and a new one each dress would be learned again each time.
+-- Returns a function for your color blended k of the way to white. Cached: Theme.Tint tracks each color function it's
+-- given, so a new one per dress would add up.
 local lifted = {}
 local function Lifted(accent, k)
 	local made = lifted[k]
@@ -215,8 +218,8 @@ local function Lifted(accent, k)
 	return f
 end
 
--- The face's tint, frost or fir, and the far lights' in each string's color: kept the same way. A face that follows
--- your color (follow: how far) leans its own tint toward your color, lifted.
+-- The tints of the faces and the blurred lights, cached the same way.
+-- def.faces: { file, tint, alpha, follow = how far the tint blends to your color }.
 local FACE_TINT, FOLLOW = {}, {}
 for name, face in pairs(def.faces) do
 	FACE_TINT[name] = function() return face.tint[1], face.tint[2], face.tint[3], face.alpha * Through() end
@@ -250,11 +253,10 @@ local function GlowTint(lit)
 	return f
 end
 
--- The string's lights on a housing (or a line's owner): the endings of its two circuits' files and the color they are
--- tinted. Classic: lit in their own colors. Warm white and your color: white ones, tinted.
--- The endings of a run's or a corner's files, part by part (see Has; 6 a corner's star), by the lights' files.
+-- File name endings, in the order of PARTS.corner. The m files are white lights, to be tinted.
 local ENDS = { A = { "Key", "", "Light", "A", "B", "Twinkle" }, Am = { "Key", "", "Light", "Am", "Bm", "Twinkle" } }
 
+-- Returns the two circuits' file endings and their tint.
 local function Lights(x)
 	local pick = Option(x, "lights")
 	if pick == "warm" then return "Am", "Bm", WARM end
@@ -262,10 +264,10 @@ local function Lights(x)
 	return "A", "B", WHITE
 end
 
--- ------------------------------------------------------------------ the movement (the kit's: UI.LookBreath and kin)
+-- ------------------------------------------------------------------ movement
 local Twinkle, Still = UI.LookTwinkle, UI.LookStill
 
--- A circuit (1 or 2) fading at its own pace, `step` paces on from the first piece's; steady with Twinkle off.
+-- Starts or stops a circuit's fade. circuit: 1 or 2. step: a number per side or corner, so they don't fade together.
 local function Fade(t, x, circuit, step)
 	t[KEY.Fades] = Option(x, "twinkle") ~= false
 	if not t[KEY.Fades] then
@@ -275,16 +277,15 @@ local function Fade(t, x, circuit, step)
 	UI.LookBreath(t, M.PACE[circuit] + (step or 0) * M.PACE_STEP, M.LOW)
 end
 
--- A region of the garland onto the frame over the piece (UI.Meet keeps it off while the piece is joined).
+-- Moves a region to the frame over the piece. UI.Meet waits with that while the piece is joined to another.
 local function Home(t, over)
 	if UI.Meet then UI.Meet.Home(t, over) else t:SetParent(over) end
 end
 
--- ------------------------------------------------------------------ built, dressed, fitted
+-- ------------------------------------------------------------------ build, dress, fit
 local function Build(h, kit)
 	local owner = kit.owner
-	-- The garland hangs over what the piece holds: its runs, corners and baubles go onto a frame over the piece's own
-	-- the first time it is worn (Over), the face and the rim staying under.
+	-- Raised: the regions that Over moves to a frame above the content.
 	h[KEY.Owner], h[KEY.Raised] = owner, {}
 	local function Tex(name, layer, sublevel, raised, added)
 		local t = kit.Reg(name, owner:CreateTexture(nil, layer, nil, sublevel))
@@ -292,18 +293,16 @@ local function Build(h, kit)
 		if added then t:SetBlendMode("ADD") end
 		return t
 	end
-	-- The face: far lights (added), fir in shadow over them.
 	Tex(KEY.Glow, "BACKGROUND", -5, false, true)
 	Tex(KEY.Face, "BACKGROUND", -4)
 	kit.Out(h[KEY.Face], -1)
-	-- The edge: its shade, then each side's run.
 	UI.LookWear(Tex(KEY.Rim, "BORDER", 0), MEDIA .. def.rim, nil, nil, 8)
 	kit.Out(h[KEY.Rim], 0)
 	for _, side in ipairs(SIDES) do
 		for i, name in ipairs(NAMES.side[side]) do Tex(name, "BORDER", i, true, i >= 3) end
 	end
-	-- Each corner: its growth, its great bauble over it, and the star over the bauble (it glints off its glass). Made
-	-- the first time a corner grows on the piece (a nameplate's never does), on the garland's frame if it has one.
+	-- Corners are made when first shown (UI.LookMade in Fit); many pieces are too small to ever have them. The star is
+	-- drawn over the bauble.
 	kit.Later(KEY.Corners, function()
 		local over = h[KEY.Over]
 		for _, c in ipairs(CORNERS) do
@@ -324,8 +323,7 @@ local function Build(h, kit)
 	end)
 end
 
--- A corner's files: its growth's in the housing's dressing (the lush corner or the sprig; left or right) and its
--- bauble's. Their names before each part's ending (Art takes the whole name).
+-- Returns the file names of a corner's growth and its bauble, without the part's ending.
 local function CornerFiles(h, c, lush)
 	local where = c:sub(1, 1) == "B" and "Foot" or "Top"
 	local side = c:sub(2, 2) == "R" and "R" or "L"
@@ -333,10 +331,8 @@ local function CornerFiles(h, c, lush)
 	return growth, P .. def.piece .. Finish(h, c) .. where .. side
 end
 
--- The frame the garland hangs on, over a window's own (M.OVER levels up) or over the frame a piece says is drawn over
--- it (the minimap's map): the core's (UI.LookOver), asked for the first time the housing wears the look. It takes no
--- mouse: what is under it is clicked through it. Any other piece on screen (a unit frame, a card, the bars' housing)
--- keeps its garland under what it holds, its portrait and its bars whole.
+-- Moves the garland to a frame above the content, for windows and pieces like the minimap. On any other piece
+-- UI.LookOver returns nil and the garland stays under the content, so it can't cover a portrait or a health bar.
 local function Over(h)
 	if h[KEY.Over] or not h[KEY.Owner] then return end
 	local over = UI.LookOver(h, M.OVER)
@@ -345,7 +341,7 @@ local function Over(h)
 	for _, t in ipairs(h[KEY.Raised]) do Home(t, over) end
 end
 
--- A set of regions tinted as its parts are (bottom up: yours, its own, its highlights, then the two circuits).
+-- names: region names in the order of PARTS.
 local function Paint(h, names, accent, lit)
 	Theme.Tint(h[names[1]], accent, 1)
 	Theme.Tint(h[names[2]], WHITE, 1)
@@ -356,8 +352,7 @@ local function Paint(h, names, accent, lit)
 	end
 end
 
--- Whether a piece wears the mini border round its sides: a mini, unless it is one shape with a piece that is none
--- (a strip docked under the chat): then it wears that piece's, so the two read as one (UI.Meet's grand).
+-- Whether a piece's sides use the mini art. A mini docked to a full-size piece (`grand`) uses the full art, to match.
 local function Small(h)
 	if h.mini ~= true then return false end
 	if UI.Meet then
@@ -367,7 +362,7 @@ local function Small(h)
 	return true
 end
 
--- The sides' runs and the rim, the mini's or the full ones (Small), in the piece's colors.
+-- Sets the art and tints of the sides and the rim. Returns whether they're the mini ones.
 local function WearSides(h, accent, a, b, lit)
 	local mini = Small(h)
 	UI.LookWear(h[KEY.Rim], Art(mini and def.rim .. "Mini" or def.rim), nil, nil, mini and M.MINI.RIM or 8)
@@ -388,7 +383,7 @@ local function WearSides(h, accent, a, b, lit)
 	return mini
 end
 
--- The corners in the piece's colors, its lights fading and its stars twinkling (once they are made: Fit).
+-- Sets the corners' tints and movement. Their art depends on size, so Fit sets it.
 local function DressCorners(h, accent, lit)
 	for i, c in ipairs(CORNERS) do
 		local names = NAMES.corner[c]
@@ -412,12 +407,11 @@ local function Dress(h)
 	local accent = UI.LookAccent(h)
 	local a, b, lit = Lights(h)
 	local mini = h.mini == true
-	-- The face: frost on glass, or fir in shadow behind the tree's boughs.
 	local face = Style(h).face or def.face
 	UI.LookWear(h[KEY.Face], Art(def.faces[face].file), "REPEAT", "REPEAT")
 	Theme.Tint(h[KEY.Face], FaceTint(face, accent))
 	h[KEY.Face]:Show()
-	-- The far lights: in the classic colors, or white ones in the string's color (in yours, with no string).
+	-- The blurred lights match the string lights; a look with no Lights option uses your color.
 	local far = not mini and Option(h, "glow") ~= false
 	if far then
 		local classic = a == "A" and Option(h, "lights") ~= nil
@@ -429,54 +423,15 @@ local function Dress(h)
 	h[KEY.Rim]:Show()
 	h[KEY.Small] = WearSides(h, accent, a, b, lit)
 	if h[KEY.Cornered] then DressCorners(h, accent, lit) end
-	-- The lines on this housing's own owner, as it wears its lights and its bauble now.
 	for _, set in ipairs(lines[h.owner] or {}) do set.lay() end
 end
 
--- A region hung from one corner of the plate: its `point` on the plate's `at`, x and y from there, on whole pixels.
+-- Anchors a region to the plate (g.to) at whole pixels.
 local function Hang(t, g, point, at, x, y)
 	t:SetPoint(point, g.to, at, UI.Px(x, g.per), UI.Px(y, g.per))
 end
 
--- The sides' runs laid along their edges, each a band OUT outside its edge and IN inside, running J on past each
--- corner: hung from the edge itself, so a piece of another size moves none of them.
-local function Bands(h, g, OUT, IN, J)
-	local i = g.inset
-	for _, name in ipairs(NAMES.side.Top) do
-		local t = h[name]
-		t:ClearAllPoints()
-		Hang(t, g, "TOPLEFT", "TOPLEFT", i[1] - J, -i[2] + OUT)
-		Hang(t, g, "BOTTOMRIGHT", "TOPRIGHT", -i[3] + J, -i[2] - IN)
-	end
-	for _, name in ipairs(NAMES.side.Foot) do
-		local t = h[name]
-		t:ClearAllPoints()
-		Hang(t, g, "TOPLEFT", "BOTTOMLEFT", i[1] - J, i[4] + IN)
-		Hang(t, g, "BOTTOMRIGHT", "BOTTOMRIGHT", -i[3] + J, i[4] - OUT)
-	end
-	for _, name in ipairs(NAMES.side.Left) do
-		local t = h[name]
-		t:ClearAllPoints()
-		Hang(t, g, "TOPLEFT", "TOPLEFT", i[1] - OUT, -i[2] + J)
-		Hang(t, g, "BOTTOMRIGHT", "BOTTOMLEFT", i[1] + IN, i[4] - J)
-	end
-	for _, name in ipairs(NAMES.side.Right) do
-		local t = h[name]
-		t:ClearAllPoints()
-		Hang(t, g, "TOPLEFT", "TOPRIGHT", -i[3] - IN, -i[2] + J)
-		Hang(t, g, "BOTTOMRIGHT", "BOTTOMRIGHT", -i[3] + OUT, i[4] - J)
-	end
-end
-
--- One side's runs: where along the tile they start, and how much of it they show.
-local function Run(h, side, at, across, long)
-	for _, name in ipairs(NAMES.side[side]) do
-		if across then h[name]:SetTexCoord(at, at + long, 0, 1) else h[name]:SetTexCoord(0, 1, at, at + long) end
-	end
-end
-
--- A corner's growth D a side, the plate's corner p in from its outer edges, and its bauble s a side where the art has
--- the plate's corner: each hung from its own corner of the plate.
+-- Places corner c. D: its size. p: how far its art goes past the plate's corner. s: its bauble's size.
 local function Corner(h, g, c, D, p, s)
 	local right, foot = c:sub(2, 2) == "R", c:sub(1, 1) == "B"
 	local i = g.inset
@@ -508,9 +463,8 @@ local function Corner(h, g, c, D, p, s)
 	end
 end
 
--- Whether anchors hung from the plate would land where they stand: the plate, its scale, its inset and up to three
--- measures of their own, kept in `was[key]`. Hung again only when one moved: a look worn again keeps its garland's
--- places (nothing of another look moves them).
+-- Whether nothing the anchors depend on changed since the last call: the plate, its scale and inset, and a, b, c.
+-- was[key] keeps the last values. Saves anchoring dozens of regions again.
 local function Same(was, key, g, a, b, c)
 	local k = was[key]
 	if not k then
@@ -524,18 +478,24 @@ local function Same(was, key, g, a, b, c)
 	return false
 end
 
--- ------------------------------------------------------------------ a show
--- A dressing with a show (its STYLES line's `show`, the def's `show`) sets fireworks off behind what a window holds.
--- Each one is a rocket climbing, a flash, then its burst. The burst grows from its middle, hangs, and falls as it
--- fades. Its hot heads go first, and a peony crackles at the end. The game runs each part on its own clock, all of a
--- firework's parts one length, so they keep together. Each time round it moves to a new place and may turn into
--- another kind (OnLoop): a little Lua every few seconds, none a frame.
--- The measures (units, seconds). A firework for each AREA square units of a window (MOST at most), none on a window
--- under LEAST wide or TALL high. A burst is K of the window's shorter side (SIZE[1] to SIZE[2]), CLEAR in from its
--- edges, its middle in the top HIGH of the window. Its rocket climbs RISE over CLIMB from below; the flash lasts
--- FLASH. The burst grows from FROM of its size over GROW, hangs HANG, then fades over FADE (a willow's: the second),
--- falling DROP of its size and growing to SPREAD. Its hot heads fade over HOT. The crackle comes CRACKLE into the fade.
--- A firework rests REST[1] to REST[2] between goes, the first WAIT after the one before.
+-- ------------------------------------------------------------------ the fireworks show
+-- Fireworks behind a window's content, for a style with `show`. def.show: { option = its switch's key,
+-- color = function(i, n, kind, h, Lifted): firework i's color on round n }.
+-- Each firework has five parts (SHOW_PARTS), each with one looping animation group. All groups of a firework are the
+-- same length, so they stay in step. On each loop it moves to a new place and may change kind (OnLoop).
+-- Sizes in units, times in seconds:
+--   AREA, MOST        one firework per this many square units, at most MOST
+--   LEAST, TALL       the smallest window (width, height) with a show
+--   K, SIZE           a burst's size: K of the window's shorter side, between SIZE[1] and SIZE[2]
+--   CLEAR, HIGH       its distance from the edges; its center is in the top HIGH of the window
+--   RISE, CLIMB       how far the rocket climbs (least, most), and for how long
+--   FLASH, FLASH_A    the flash's fade in and out, and its alpha
+--   FROM, GROW, HANG  the burst grows from FROM of its size over GROW, then stays for HANG
+--   FADE, DROP        its fade time and how far it falls, as a share of its size: { others, a willow }
+--   SPREAD            its scale at the end of the fade
+--   HOT               the bright center's fade time
+--   CRACKLE           when the crackle starts, as a share of the fade
+--   REST, WAIT        the pause between rounds (least, most), and the delay from one firework's start to the next's
 local SHOW_M = {
 	AREA = 20000, MOST = 4, LEAST = 150, TALL = 120, K = 0.55, SIZE = { 46, 120 }, CLEAR = 8, HIGH = 0.5,
 	RISE = { 24, 90 }, CLIMB = 0.85, FLASH = { 0.06, 0.4 }, FLASH_A = 0.8, FROM = 0.1, GROW = 0.7, HANG = 0.2,
@@ -547,8 +507,8 @@ local SHOW_KEYS = {}
 for _, part in ipairs(SHOW_PARTS) do SHOW_KEYS[part] = KEY["Show" .. part] end
 local HOT_WHITE, CLIMB_GOLD, CRACKLE_GOLD = { 1, 0.97, 0.9 }, { 1, 0.86, 0.6 }, { 1, 0.9, 0.62 }
 
--- A part's moves, one after another, run by the game. Each step: { seconds, alpha from, to, smoothing, scale from,
--- to, rise, its smoothing } (no scale: whole; no rise: none). Made once on a region and set again each call.
+-- Sets a looping animation that plays the steps in order. A step: { seconds, alpha from, alpha to, smoothing,
+-- scale from, scale to, units up, smoothing of that move }. The last five may be nil.
 local function Steps(t, steps)
 	t.shyFlat = true
 	local s = t.shyShow
@@ -579,11 +539,10 @@ local function Steps(t, steps)
 	end
 	t:SetAlpha(0)
 end
--- A pause, so each part's steps add up to the firework's length.
+-- An invisible step that pads a part to the firework's full length.
 local function Pause(long) return { long, 0, 0 } end
 
--- Where a firework goes off on round n: its middle, and how far its rocket climbs. The same for a window and a
--- round, a new place each round.
+-- Returns the burst's center (from the top left) and how far its rocket climbs. The same each time for round n.
 local function ShowPlace(f, n)
 	local u = (f.fx * 7.919 + n * 0.6180339) % 1
 	local v = (f.fy * 3.137 + n * 0.4142136) % 1
@@ -594,7 +553,7 @@ local function ShowPlace(f, n)
 	return x, y, rise
 end
 
--- One firework's round: placed, its kind and colors picked, its parts shown or put away.
+-- Places a firework for round f.n and picks its kind and color.
 local function ShowRound(f)
 	local n, parts = f.n, f.parts
 	local x, y, rise = ShowPlace(f, n)
@@ -622,7 +581,6 @@ local function ShowRound(f)
 	parts.Crackle:SetShown(kind == "Peony")
 end
 
--- A firework put away: its parts stopped and hidden, to go off again when next shown.
 local function ShowStop(f)
 	f.playing = false
 	for _, part in ipairs(SHOW_PARTS) do
@@ -673,7 +631,7 @@ local function Show(h, g, w, tall, mini, style)
 			parts[part]:ClearAllPoints()
 			parts[part]:SetPoint("CENTER", parts.Burst, "CENTER")
 		end
-		-- The firework's clock: the wait before it, the climb, the burst, then a rest. Every part runs that long.
+		-- cycle: the full length every part must add up to.
 		local fade = S_M.FADE[f.willow and 2 or 1]
 		local drop = -S * S_M.DROP[f.willow and 2 or 1]
 		local lead = wait + f.fy * 0.4
@@ -697,7 +655,7 @@ local function Show(h, g, w, tall, mini, style)
 			Steps(parts.Crackle, { Pause(boom + S_M.GROW + S_M.HANG + fade * S_M.CRACKLE), { 0.07, 0, 0.9 }, { 0.16, 0.9, 0.1 },
 				{ 0.07, 0.1, 0.8 }, { 0.3, 0.8, 0, "IN" }, Pause(rest + fade * (1 - S_M.CRACKLE) - 0.6) })
 			parts.Burst.shyShow.group:SetScript("OnLoop", function()
-				-- (Another look worn put its parts away: it stops here, not a round later.)
+				-- Hidden by a change of look.
 				if not f.parts.Burst:IsShown() then return ShowStop(f) end
 				f.n = f.n + 1
 				ShowRound(f)
@@ -725,11 +683,10 @@ end
 local function Fit(h, g)
 	local w, tall = g.w or 0, g.tall or 0
 	local mini = h.mini == true
-	-- The face, from a place of the piece's own.
+	-- UI.LookSeed: numbers fixed per piece, so neighbors don't show the same part of a tile.
 	local u, v = UI.LookSeed(h, "boughs")
 	h[KEY.Face]:SetTexCoord(u, u + w / M.FACE, v, v + tall / M.FACE)
-	-- The far lights: a band under the head, as tall as its art (a shorter piece shows the part nearest the top, none
-	-- with no room), from a place of the piece's own along its tile.
+	-- The blurred lights: a band under the header, cut off at the bottom on a short piece.
 	if not mini and Option(h, "glow") ~= false then
 		local along = UI.LookSeed(h, "glow")
 		local wide, head, foot = w - 2, g.head or 0, g.foot or 0
@@ -738,17 +695,16 @@ local function Fit(h, g)
 		h[KEY.Glow]:SetTexCoord(along, along + wide / M.GLOW_TILE, 0, k / M.GLOW_BAND)
 		h[KEY.Glow]:SetShown(k >= 1)
 	end
-	-- The runs along the sides: each from a place of its own along the tile. (A mini's sides run J on past each
-	-- corner, crossing there.) Hung once a dress; a fit lays only how much of the tile each shows.
+	-- The sides. `was` keeps what the last fit set, so a resize only changes how much of the tiles they show.
 	local style = Style(h)
 	local a, b = UI.LookSeed(h, "garland")
-	local dressed = h.dressed or 0   -- (0: fitted before its first dress, as a head's line laid while it is dressed can)
+	local dressed = h.dressed or 0   -- nil if fitted before the first dress
 	local was = h[KEY.Laid]
 	if not was then
 		was = {}
 		h[KEY.Laid] = was
 	end
-	-- (Docked to a piece that is no mini, or let go of it: its sides worn again, the full ones or the mini's.)
+	-- Docking to a full-size piece, or undocking, swaps the sides' art.
 	local small = Small(h)
 	if h[KEY.Small] ~= nil and small ~= h[KEY.Small] then
 		local la, lb, lit = Lights(h)
@@ -757,42 +713,8 @@ local function Fit(h, g)
 	end
 	local OUT, IN, RUN = M.OUT, M.IN, M.RUN
 	if small then OUT, IN = M.MINI.OUT, M.MINI.IN end
-	local J = Join(style, small)
-	if not Same(was, "bandsAt", g, OUT, IN, J) then
-		was.sides = nil
-		Bands(h, g, OUT, IN, J)
-	end
-	local across, down = w + 2 * J, tall + 2 * J
-	local cells = style.cells and style.cells[small and 2 or 1]
-	if cells then
-		-- Whole cells, from one of the piece's own: each side begins and ends between two of its lights (or baubles).
-		local cell = RUN / cells
-		local wide, wa = Whole(across, cell, cells, style.short)
-		local high, ha = Whole(down, cell, cells, style.short)
-		local ka, kb = floor(a * cells), floor(b * cells)
-		Run(h, "Top", ka / cells + wa, true, wide)
-		Run(h, "Foot", ((ka + 5) % cells) / cells + wa, true, wide)
-		Run(h, "Left", kb / cells + ha, false, high)
-		Run(h, "Right", ((kb + 9) % cells) / cells + ha, false, high)
-	else
-		Run(h, "Top", a, true, across / RUN)
-		Run(h, "Foot", (a + 0.37) % 1, true, across / RUN)
-		Run(h, "Left", b, false, down / RUN)
-		Run(h, "Right", (b + 0.53) % 1, false, down / RUN)
-	end
-	-- (A bar's housing too short for it wears the rim alone: a garland would lie over what it holds.)
-	local bare = h.slim == true and tall < M.MINI.SLIM
-	h.noCorners = bare or nil   -- (it carries no outline on: UI.Meet)
-	local shown = not bare and w >= 2 * IN and tall >= 2 * IN
-	-- (Shown again at each dress: another look worn in between put them away.)
-	if was.sides ~= shown or was.sidesFor ~= dressed then
-		was.sides, was.sidesFor = shown, dressed
-		for _, side in ipairs(SIDES) do
-			for k, name in ipairs(NAMES.side[side]) do h[name]:SetShown(shown and Has(style, k, small)) end
-		end
-	end
-	-- The corners: as big as the piece has room for; the sprig on a small piece (or always, trimmed).
-	-- (Standing against other pieces, as big as the whole shape's run there has room for: UI.Meet.)
+	-- The corners' size, which decides where the sides end. UI.Meet.Reach: on joined pieces, the size of the whole shape,
+	-- and whether it has a full-size piece.
 	local trim = Option(h, "growth") == "trim"
 	local most = style.most or M.MOST
 	local side, grand = min(w, tall), false
@@ -801,25 +723,59 @@ local function Fit(h, g)
 	local lush = not trim and D >= M.LUSH_AT
 	local grown = D >= M.LEAST
 	if mini and not grand then
-		-- The mini's corner: the sprig, smaller; none on a piece too small for it. (One shape with a piece that is no
-		-- mini, it wears that piece's corner.)
 		D, lush = floor(min(M.MINI.MOST, side * M.SHARE)), false
 		grown = D >= M.MINI.LEAST
 		if style.fixed then D, grown = M.MINI.MOST, side >= M.MINI.LEAST end
 	elseif style.fixed then
-		-- One size on any piece: as big as the same thing along a side.
 		D, lush, grown = most, false, side >= M.FIXED_LEAST
 	end
+	-- On a bar's housing this short a garland would cover the bar.
+	local bare = h.slim == true and tall < M.MINI.SLIM
+	h.noCorners = bare or nil   -- read by UI.Meet
 	if bare then grown = false end
-	-- (The corners made the first time one grows: dressed then, and laid below as after a dress.)
+	local J = Join(style, small)
+	local close = style.close or style.join
+	if close and small then close = close * M.MINI.K end
+	local ends = UI.LookEnds(h, grown, J, style.margin[small and 2 or 1], close)
+	local runs, Run = NAMES.side, UI.LookRun
+	if not Same(was, "bandsAt", g, OUT, ends.code) then
+		was.sides = nil
+		UI.LookBands(h, g, runs, OUT, IN, ends)
+	end
+	local across, down = w + 2 * J, tall + 2 * J
+	local cells = style.cells and style.cells[small and 2 or 1]
+	if cells then
+		-- Start each side on a cell's edge.
+		local cell = RUN / cells
+		local wide, wa = Whole(across, cell, cells, style.short)
+		local high, ha = Whole(down, cell, cells, style.short)
+		local ka, kb = floor(a * cells), floor(b * cells)
+		Run(h, runs, "Top", ends, ka / cells + wa, wide, across, J)
+		Run(h, runs, "Foot", ends, ((ka + 5) % cells) / cells + wa, wide, across, J)
+		Run(h, runs, "Left", ends, kb / cells + ha, high, down, J)
+		Run(h, runs, "Right", ends, ((kb + 9) % cells) / cells + ha, high, down, J)
+	else
+		Run(h, runs, "Top", ends, a, across / RUN, across, J)
+		Run(h, runs, "Foot", ends, (a + 0.37) % 1, across / RUN, across, J)
+		Run(h, runs, "Left", ends, b, down / RUN, down, J)
+		Run(h, runs, "Right", ends, (b + 0.53) % 1, down / RUN, down, J)
+	end
+	local shown = not bare and w >= 2 * IN and tall >= 2 * IN
+	-- Also after each dress: another look may have hidden them since.
+	if was.sides ~= shown or was.sidesFor ~= dressed then
+		was.sides, was.sidesFor = shown, dressed
+		for _, side in ipairs(SIDES) do
+			for k, name in ipairs(NAMES.side[side]) do h[name]:SetShown(shown and Has(style, k, small)) end
+		end
+	end
+	-- The corners.
+	-- UI.LookMade is true only on the call that makes them.
 	if grown and UI.LookMade(h, KEY.Corners) then
 		local _, _, lit = Lights(h)
 		DressCorners(h, UI.LookAccent(h), lit)
 		was.art, was.cornersAt, was.grown = nil, nil, nil
 	end
-	-- A corner's art is the piece's for a dress and its growth (lush or the sprig), its place for a dress and a size,
-	-- and whether it shows for a dress and whether it has grown: each set when it is another (a piece gliding wider
-	-- keeps all three). None while no corner has grown: they aren't made.
+	-- Art, position and visibility are each set only when they change, to keep a resize cheap.
 	if h[KEY.Cornered] then
 		if was.art ~= dressed or was.lush ~= lush then
 			was.art, was.lush = dressed, lush
@@ -845,8 +801,7 @@ local function Fit(h, g)
 			end
 		end
 	end
-	-- Snow falling over the face, as many flakes as the piece is big, each from a place of its own. A flake is dressed
-	-- once a dress and set falling once: a fit only puts it where the piece's size has it now.
+	-- Falling flakes. def.mote: { option = its switch's key, file, tint = function(i, h) or nil for white }.
 	local pool = UI.LookPool(h, KEY.Flake, "BACKGROUND", -3, true)
 	local count = 0
 	if not mini and Option(h, def.mote.option) ~= false and w > 2 * M.FLAKE_CLEAR and tall > 2 * M.FLAKE_CLEAR + M.FALL then
@@ -863,7 +818,6 @@ local function Fit(h, g)
 		local size = M.FLAKE * (0.6 + 0.4 * fx)
 		local mx = M.FLAKE_CLEAR + fx * (w - 2 * M.FLAKE_CLEAR)
 		local my = M.FLAKE_CLEAR + fy * (tall - 2 * M.FLAKE_CLEAR - M.FALL)
-		-- (Where it stood already, at its size: left there.)
 		local x, y = g.inset[1] + mx, -g.inset[2] - my
 		if t[KEY.To] ~= g.to or t[KEY.X] ~= x or t[KEY.Y] ~= y or t[KEY.Size] ~= size then
 			t[KEY.To], t[KEY.X], t[KEY.Y], t[KEY.Size] = g.to, x, y, size
@@ -886,17 +840,12 @@ local function Fit(h, g)
 	Show(h, g, w, tall, mini, style)
 end
 
--- ------------------------------------------------------------------ a head's line
--- In the piece's dressing (its STYLES line): the string hung along it in swags, a small light every few units; a
--- strand of gold tinsel; or a thin stick of candy. From a place of the piece's own; on a line wide enough a bow at
--- its middle (on two sprigs of fir where the dressing has fir) and the piece's bauble hung under it, where the
--- dressing has them; the line itself put away. Laid again when the line changes width and when the piece is dressed.
--- The head over it is a satin ribbon, not a painted band: over the strip (your color's deep shade) its folds and
--- creases, the sheen along it, a hem sewn along its top in the dressing's own thread, and under the line the shadow
--- the ribbon casts on the piece. They lie under the head's words (shyUnder).
+-- ------------------------------------------------------------------ the title's line and ribbon
+-- def.lines: { file, band = it has a part in your color, gloss = highlights, lit = the light circuits }.
 local LINES = def.lines
--- A line's parts by what its length moves: the runs along it, the head's ribbon, what hangs from its bow.
+-- runs: tiled along the line. head: tiled along the ribbon. hung: the bauble under the bow.
 local LINE_PARTS = { runs = { "band", "cord", "gloss", "a", "b" }, head = { "satin", "sheen", "hem" }, hung = { "key", "bauble", "light" } }
+-- strip: the header's strip texture, or nil for a line with no header, which gets no ribbon.
 local function Line(owner, line, strip)
 	local set = { owner = owner, line = line }
 	if strip then
@@ -933,8 +882,7 @@ local function Line(owner, line, strip)
 		t:SetPoint("TOPLEFT", line, "CENTER", -M.LINE_AT[1], M.LINE_AT[2])
 	end
 	set.u = UI.LookSeed({ owner = owner }, "line")
-	-- Dressed (its lights, its bauble, their colors) when its piece is, and laid by its width; `sized`: only laid, and
-	-- only at another width (its owner's size script runs at every step of a glide).
+	-- sized true: the owner changed size, so only the texcoords and the bow need updating.
 	function set.lay(sized)
 		if sized ~= true then
 			local accent = UI.LookAccent(owner)
@@ -952,7 +900,7 @@ local function Line(owner, line, strip)
 				UI.LookWear(set.a, Art(cord .. a), "REPEAT", "CLAMP")
 				UI.LookWear(set.b, Art(cord .. b), "REPEAT", "CLAMP")
 			end
-			-- (By alpha: the line shows all its parts whenever it is shown, UI.LookLine.)
+			-- Alpha, not Hide: UI.LookLine shows and hides all of a line's parts together.
 			set.band:SetAlpha(L.band and 1 or 0)
 			set.gloss:SetAlpha(L.gloss and 1 or 0)
 			set.a:SetAlpha(L.lit and 1 or 0)
@@ -980,7 +928,7 @@ local function Line(owner, line, strip)
 				Theme.Tint(set.sheen, Lifted(accent, 0.6), M.HEAD.SHEEN)
 				Theme.Tint(set.hem, style.hem or WHITE, M.HEAD.HEM)
 			end
-			-- (Only a string of lights twinkles: a fade's alpha would show a circuit the dressing has none of.)
+			-- A fade sets alpha, which would show the circuits of a line without lights.
 			if L.lit then
 				Fade(set.a, owner, 1, 9)
 				Fade(set.b, owner, 2, 9)
@@ -1020,9 +968,7 @@ local function Line(owner, line, strip)
 end
 
 -- ------------------------------------------------------------------ buttons
--- A button: its dressing's own edge (fir with berries in your color, a cord of bulbs, a gilt collar, a cane striped
--- in your color, a satin ribbon with a gilt thread), its face glass in your color's deep shade as a bauble's is, fir
--- in shadow over it, and your color's light inside the edge, brighter under the mouse.
+-- def.keys(Lifted): a button edge per style, as UI.KEY_MAKES' `art`.
 local KEYS = def.keys(Lifted)
 UI.KEY_MAKES[K] = { edge = { MEDIA .. def.keyEdge, 6 }, rim = "white",
 	art = function(f) return KEYS[Option(f, "style")] or KEYS[def.default] end,
@@ -1033,13 +979,12 @@ UI.KEY_MAKES[K] = { edge = { MEDIA .. def.keyEdge, 6 }, rim = "white",
 	grain = 0.4, face = function() return MEDIA .. def.keyFace end,
 	hover = { color = Lifted(Theme.Accent, 0.5), lift = 0.12, light = 0 } }
 
--- ------------------------------------------------------------------ the kind
--- (CORNER: what stands at each corner, left off one that stands against another piece.)
+-- ------------------------------------------------------------------ registration
+-- CORNER and SIDE let UI.Meet hide the art where two joined pieces touch.
 local EDGE, CORNER = { KEY.Rim }, {}
 for _, side in ipairs(SIDES) do
 	for _, name in ipairs(NAMES.side[side]) do EDGE[#EDGE + 1] = name end
 end
--- (SIDE: a side's run, left off where the piece beside it wears the one between them.)
 local SIDE = { T = NAMES.side.Top, B = NAMES.side.Foot, L = NAMES.side.Left, R = NAMES.side.Right }
 for _, c in ipairs(CORNERS) do
 	local at = {}
@@ -1072,32 +1017,28 @@ UI.LookKind(K, {
 		r, g, b = Tone(r, g, b, TONE, h)
 		return r, g, b, a
 	end,
-	-- A head: a satin ribbon in your color's deep shade across the piece, a sheen on it; its words stand on that.
 	strip = function(r, g, b, a, h)
 		r, g, b = Tone(r, g, b, TONE, h)
 		local ar, ag, ab = Rgb(UI.LookAccent(h))
 		r, g, b = Blend(r, g, b, ar * RIBBON, ag * RIBBON, ab * RIBBON, STRIP)
-		return r, g, b, a, false   -- (no plain gloss: the ribbon over it has its own sheen, Line)
+		return r, g, b, a, false   -- false: no gloss, as the ribbon has a sheen
 	end,
-	toneFill = function(r, g, b) return Tone(r, g, b, 0.55) end,   -- (a control's: the theme's dressing's night)
+	toneFill = function(r, g, b) return Tone(r, g, b, 0.55) end,
 	shade = 0.8,
 	inset = 1,
 	border = function(h) return h and h.mini and M.MINI.BORDER or Style(h).reach + M.GAP end,
 	reach = function(h) return not (h and h.mini) and Style(h).reach or nil end,
 	flush = function(h) return not (h and h.mini) and Style(h).flush or nil end,
-	-- A piece on screen (a unit frame, a card) keeps its garland under what it holds (Over): its bars and rows clear
-	-- the needles alone, HEAD_IN in. A window, a mini or a look asked by name keeps the border.
+	-- Unit frames and cards draw their content over the garland (Over), so it needs less room. nil: use `border`.
 	inside = function(h)
 		local owner = h and h.owner
 		if not owner or h.mini or owner.shyWindow then return nil end
 		return M.HEAD_IN
 	end,
-	-- (Round a header its words and controls clear the garland's needles, HEAD_IN in: its clear gap is content's.)
 	headIn = function(h) return h and h.mini and M.MINI.BORDER or M.HEAD_IN end,
-	-- (The garland hangs past the piece's edge too: what stands against a piece from outside keeps clear of it.)
 	out = function(h) return h and h.mini and M.MINI.OUT or M.OUT end,
-	-- The mini border as files, for whoever lays it with no housing (a nameplate: nothing on it may be measured). Its
-	-- <file>Key there is the string's lights, lit in your color.
+	-- The mini border's files and sizes, for nameplates: their size is secret, so they can't have a housing. Each side
+	-- file also has a <file>Key, the lights, to tint in your color.
 	miniArt = function()
 		local style = Style()
 		local files = MEDIA .. P .. style.files .. "Mini"
@@ -1105,23 +1046,20 @@ UI.LookKind(K, {
 			run = M.RUN, join = Join(style, true),
 			sides = { Top = files .. "Top", Foot = files .. "Foot", Left = files .. "Left", Right = files .. "Right" } }
 	end,
-	-- A circle's border (UI.LookRingFiles): the dressing's calm run bent round it (the garland a wreath), its lights
-	-- in your color.
 	ring = function()
 		local style = Style()
 		return UI.LookRingFiles(MEDIA .. P .. style.files .. "Ring", style.lit and RINGS.lit or RINGS.keyed)
 	end,
-	-- What stands beside a piece keeps clear of the dressing's sides. (A bar's housing asks for none: it stands where
-	-- its bars put it.)
+	-- A bar's housing has none: its bars decide where it is.
 	margin = function(mini, x)
 		if x and x.slim == true then return 0 end
 		return Style(x).margin[mini and 2 or 1]
 	end,
 	content = M.CLEAR,
-	text = "shadow",   -- words are set off from the frost or the fir behind them while no text effect is picked
+	lineUnder = 3,
+	text = "shadow",  -- the text effect unless you picked one; words are hard to read on the face without it
 	face = { KEY.Glow, KEY.Face, KEY.Flake, KEY.ShowClimb, KEY.ShowFlash, KEY.ShowBurst, KEY.ShowHot, KEY.ShowCrackle },
-	-- A chat bubble's tail (UI.LookTail): the mini rim, and with the garland its snowy fir along the foot carried on
-	-- round it, over the dressing's own ground.
+	-- The holiday looks share Yule's tail art. def.tail(style): its layers.
 	tail = function(h)
 		local style = Style(h)
 		local face = def.faces[style.face or def.face]

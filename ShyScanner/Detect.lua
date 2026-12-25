@@ -7,8 +7,8 @@ local T, D = ns.T, ns.Data
 local Detect = {}
 ns.Detect = Detect
 
-local cooldowns = {}       -- npcID -> { at = GetTime(), guid = guid }
-local activePlates = {}    -- unitToken ("nameplate3") -> { id = npcID, name = name, rare = bool, quest = bool }
+local cooldowns = {}       -- npcID -> { at, guid } of its last alert
+local activePlates = {}    -- unitToken ("nameplate3") -> { id, name, quest, marker } of a rare or quest creature
 Detect.plates = activePlates
 
 local EVENTS = {
@@ -52,6 +52,12 @@ local function DefaultMarker(c)
 	return 8                                                        -- Skull for rares
 end
 
+-- Alerts you to creature `c` unless it's muted, turned off or alerted a moment ago. Returns whether it did.
+-- opts: { unit, guid, source, map, x, y, sender, remote, force }
+--   source   a key of SOURCE_WORDS in Head.lua
+--   map, x, y   where it is. Without them, your own position
+--   remote   a group member sent it, so it isn't sent on
+--   force    alerts even if it's muted, turned off or on cooldown
 function Detect.Trigger(c, opts)
 	opts = opts or {}
 	if not c or T.asleep then return false end
@@ -61,12 +67,15 @@ function Detect.Trigger(c, opts)
 	local prev = cooldowns[c.id]
 	local wait = (T.db and T.db.cooldown) or 120
 	if not opts.force and prev then
+		-- Another GUID means another spawn of the same creature, so that one alerts right away.
 		local sameGuid = opts.guid and prev.guid and opts.guid == prev.guid
 		if (now - prev.at) < wait and (sameGuid or not opts.guid or not prev.guid) then
 			return false
 		end
 	end
-	cooldowns[c.id] = { at = now, guid = opts.guid }
+	-- A sample only shows in the head. It isn't saved, sent to your group or passed to other addons.
+	local sample = opts.source == "test"
+	if not sample then cooldowns[c.id] = { at = now, guid = opts.guid } end
 
 	local map, hx, hy = Shy.HereOn()
 	local sx = opts.x or hx
@@ -100,13 +109,13 @@ function Detect.Trigger(c, opts)
 		wall = time and time() or 0,
 	}
 
-	ns.RecordSighting(entry)
-	if not entry.remote then
-		ns.BroadcastSighting(entry)
+	if not sample then
+		ns.RecordSighting(entry)
+		if not entry.remote then ns.BroadcastSighting(entry) end
 	end
 	if ns.HeadAlert then ns.HeadAlert(entry) end
 	if ns.ArmDirty then ns.ArmDirty() end
-	Shy:Fire("SHY_SCANNER_SEEN", entry)
+	if not sample then Shy:Fire("SHY_SCANNER_SEEN", entry) end
 	return true
 end
 
@@ -124,11 +133,8 @@ local function InspectUnit(unit, source)
 	local c = ns.watchedById[id] or D.Creature(id)
 	if isDead then
 		if c and T.db and T.db.seen and T.db.seen[id] then
+			T:Seen(id).dead = true
 			T.db.seen[id].dead = true
-			if T.char then
-				T.char.killed = T.char.killed or {}
-				T.char.killed[id] = time and time() or 0
-			end
 		end
 		return
 	end
@@ -138,8 +144,8 @@ local function InspectUnit(unit, source)
 	end
 end
 
--- One record per nameplate token, reused. Plates that are neither rare nor quest stay out of activePlates,
--- so players and town creatures never rebuild the sweep macro.
+-- One record per nameplate token, reused. Only rares and quest creatures go into activePlates, so players and other
+-- creatures don't rebuild the sweep macro.
 local plateRecords = {}
 
 local function PlateAdded(unit)
@@ -163,7 +169,7 @@ local function PlateAdded(unit)
 				rec = {}
 				plateRecords[unit] = rec
 			end
-			rec.id, rec.name, rec.rare, rec.quest = id, name, rare ~= nil, quest
+			rec.id, rec.name, rec.quest = id, name, quest
 			rec.marker = wanted or (watched and DefaultMarker(watched)) or (rare and D.HostileToPlayer(rare) and 8) or nil
 			activePlates[unit] = rec
 			listed = true
@@ -303,7 +309,3 @@ ns.OnWake(function()
 	Register(true)
 	Detect.ScanVisiblePlates()
 end)
-
-function Detect.ResetCooldowns()
-	wipe(cooldowns)
-end

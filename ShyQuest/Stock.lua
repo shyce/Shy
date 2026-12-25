@@ -1,40 +1,18 @@
--- A vendor with none left of what a quest needs. Some things are sold a few at a time (a Bronze Tube: a
--- supplier keeps one or two, and other players buy them), and a quest waits on one.
---   The window: a row with none left, or no row at all (a list may grey what it has run out of, or drop it),
---     is the vendor having none, kept for the account for OUT_FOR; a row in stock ends that. Never for good:
---     a wrong "for a while" costs one more visit, a wrong "never" would be silent. A filtered list says
---     nothing of gear, which is all a filter hides.
---   The route: someone who is out is no place to buy it (GoalPlaces asks Stock.Out).
---   The choices: the card leads with what to do instead. A click on the row opens them (they are on its
---     right-click menu too), and its hover says what each comes to:
---       Auction house     the nearest auctioneer leads, with what ShyAuction's book says it goes for; its
---                         window opens on the item. Not offered to someone who doesn't use the auction
---                         house (the guide's setting), nor with no auctioneer on this continent.
---       Come back later   nothing more is said; the vendor is a place for it again after OUT_FOR. Following a
---                         guide, the quest's steps are set aside meanwhile (the rest of each step goes on) and
---                         the step that buys it is open again when you next pass the vendor after that.
---       Skip              the quest is set aside (R.Skip), and following a guide its steps with it.
---     Kept for the character (ns.char.stock: item -> { npc, at, quest, how, aside }), so a choice lasts
---     through a reload; whatever was chosen, having the item ends it. aside: the quest's steps of the guide
---     stand aside with it (Aside.lua keeps which).
+-- What to do about quest items that are out of stock, or that you buy at the auction house.
 --
--- Bought at auction. Something players sell that is slow to fight for is bought at the auction house (Route.lua,
--- R.Bought): its quest's stop stands at the nearest auctioneer, one stop like any other. This file has the
--- auctioneers, what the price book says, and what you say of it, kept in the same records:
---   Farm it instead   on the stop's menu: where it drops leads again (how = "farm"), until you have it or pick
---                     "Buy it at the auction house" there.
---   Skip              the quest is set aside, as above.
---   None for sale     the auction house open and ShyAuction's search finding none (none = when): the card asks, as
---                     for a vendor who is out. Farm it, check again later (it is farmed meanwhile, and bought
---                     again after OUT_FOR), or skip.
---   Short of gold     what you can spare, once the class trainer has what it is owed, doesn't cover what is left:
---                     where it drops leads, and the card says so, grey.
---   Stock.Auctioneers(), .AuctionHere(), .Beside(view), .At(tasks)   the auctioneers you can use, whether one
---                     stands on this continent, whether a guide's step was written at one, where a step is done
---                     when all it asks is bought
---   Stock.Said(item), .Cost(item), .Words(item)   what you said ("farm" | "none"), copper each, the stop's words
---   Stock.Buys(stop)  what a stop has you buy at auction: { { item, quest, count } }
---   Stock.StopMenu(root, stop)   the choices, on a stop's menu (Card.lua)
+-- Some vendors carry only one or two of an item. When one has none left, or nobody sells it at auction, the "stock"
+-- errand asks what to do instead: use the auction house, farm it, wait, or skip the quest.
+--
+-- Route.lua (R.Bought) decides which quest items to buy at auction instead of farming. This file finds the
+-- auctioneers and remembers what you chose.
+--
+-- Each choice is saved per character in ns.char.stock[item], until you have the item:
+--   quest   the quest that needs it. nil when a guide step wants it for no quest
+--   how     "auction", "later", "skip" or "farm". nil: not answered yet
+--   npc     the vendor who ran out
+--   none    time() when the auction house had none
+--   at      time() the record was made
+--   aside   true while Aside.lua hides the quest's guide steps
 
 local ADDON, ns = ...
 local T = ns.T
@@ -44,26 +22,26 @@ local UI = Shy.UI
 local Stock = {}
 ns.Stock = Stock
 
-T.defaults.sold = {}         -- [npc] = { [item] = time() their window last had none of it }
-T.keep.sold = true           -- read from the game: per account, not per profile
+T.defaults.sold = {}         -- [npc] = { [item] = time() the vendor was last out of it }
+T.keep.sold = true           -- shared by the account, not part of a profile
 
-Stock.OUT_FOR = 15 * 60      -- seconds a vendor who is out of something is left alone, as one out of potions is
-Stock.version = 0            -- counts what you said changing (Route.lua weighs what is bought again)
-local NEAR = 300             -- yards: this near the vendor again, what was put off for later is back
-local BESIDE = 80            -- yards: a guide's step this near an auctioneer was written to buy there
+Stock.OUT_FOR = 15 * 60      -- seconds before a vendor or the auction house is tried again
+Stock.version = 0            -- goes up with every choice or stock change, so Route.lua decides again
+local NEAR = 300             -- yards: "Come back later" ends when you're this close to the vendor again
+local BESIDE = 80            -- yards: a guide step this close to an auctioneer is meant for buying there
 local NONE = {}
 
 local function ItemName(id)
 	return C_Item.GetItemNameByID(id) or D.Name("items", id) or "it"
 end
 
--- Is this vendor no place for the item: their window had none of it not long ago.
+-- Whether this vendor was out of the item less than OUT_FOR ago.
 function Stock.Out(npc, item)
 	local seen = T.db and T.db.sold[npc]
 	local at = seen and seen[item]
 	return at ~= nil and time() - at < Stock.OUT_FOR
 end
--- When a vendor out of it is a place for it again (time()), or nil while not out.
+-- The time() to try this vendor again, or nil if they aren't out of it.
 function Stock.OutUntil(npc, item)
 	local seen = T.db and T.db.sold[npc]
 	local at = seen and seen[item]
@@ -74,7 +52,7 @@ end
 local function Records()
 	if not ns.char then return nil end
 	ns.char.stock = type(ns.char.stock) == "table" and ns.char.stock or {}
-	-- (Saved before Aside.lua kept the step: by the guide's name and the step's number.)
+	-- Older records name a guide and a step number. Hand those to Aside.lua.
 	for _, record in pairs(ns.char.stock) do
 		if record.guide then
 			local same = G.current and G.current.name == record.guide
@@ -99,15 +77,16 @@ local function Auctioneer()
 	end
 	return best
 end
+Stock.Auctioneer = Auctioneer
 
 local function UsesAuctions()
 	return not (T.db.guide and T.db.guide.selfFound)
 end
-Stock.Auctioneer, Stock.UsesAuctions = Auctioneer, UsesAuctions
+Stock.UsesAuctions = UsesAuctions
 
--- The auctioneers you can use (kept for your side), with where each stands in the world. here: only those on this
--- continent.
-local houses = { side = false }
+-- The auctioneers your faction can use, and where they are: { continent, north, west }. With `here`, only the ones on
+-- your continent.
+local houses = { side = false }   -- kept until your faction changes
 function Stock.Auctioneers(here)
 	local side = L.Side()
 	if houses.side ~= side then
@@ -133,12 +112,12 @@ function Stock.Auctioneers(here)
 	return houses.list, houses.spots
 end
 
--- Whether one of them stands on this continent.
+-- Whether your continent has an auctioneer you can use.
 function Stock.AuctionHere()
 	return Stock.Auctioneers(true)[1] ~= nil
 end
 
--- Whether a guide's step stands by one: it was written to buy there.
+-- Whether a guide step (its view) is next to an auctioneer.
 function Stock.Beside(view)
 	if not (view and view.north and view.continent) then return false end
 	local _, spots = Stock.Auctioneers()
@@ -148,8 +127,8 @@ function Stock.Beside(view)
 	return false
 end
 
--- What you said of buying an item: "farm" (fight for it after all), "none" (nobody sold one, and you said later:
--- for a while), or nil.
+-- Why an item shouldn't be bought at auction: "farm" if you chose to farm it, "none" if nobody was selling it and
+-- you chose to check later. nil otherwise.
 function Stock.Said(item)
 	local record = ns.char and type(ns.char.stock) == "table" and ns.char.stock[item]
 	if not record then return nil end
@@ -158,14 +137,12 @@ function Stock.Said(item)
 	return nil
 end
 
--- Whether a record waits on a vendor, or holds the quest's steps of the guide aside (Aside.lua): one that only
--- says how an item is had does neither.
+-- Whether a record may have guide steps set aside in Aside.lua.
 local function Waits(record)
 	return record.npc ~= nil or record.aside ~= nil or record.how == "skip"
 end
 
--- Ends what was noted for an item. back: its quest is wanted after all (a wait that is up, a skip taken back),
--- so the guide's step that buys it is open again.
+-- Removes an item's record. `back`: you want the quest again, so its guide steps open again.
 local function End(item, back)
 	local records = Records()
 	local record = records and records[item]
@@ -177,7 +154,7 @@ local function End(item, back)
 	ns.Refresh()
 end
 
--- What was chosen for an item: "auction", "later", "skip" or "farm".
+-- Saves your choice for an item: "auction", "later", "skip" or "farm".
 local function Choose(item, how)
 	local records = Records()
 	local record = records and records[item]
@@ -186,20 +163,19 @@ local function Choose(item, how)
 	record.how = how
 	record.aside = nil
 	Stock.version = Stock.version + 1
-	-- (Nobody selling one: it is farmed meanwhile, and nothing waits.)
+	-- When the auction house had none, "later" sends you to farm it, so the guide's steps stay.
 	if (how == "later" and not record.none) or how == "skip" then
-		-- (Following a guide, the quest's steps stand aside with it.)
 		record.aside = ns.Aside.Set(record.quest, "stock") or nil
 	end
 	if how == "skip" then
 		R.Skip({ actions = { { id = record.quest } } })
-		-- (Off the guide, setting the quest aside is all there is to it.)
+		-- The record is only needed to bring guide steps back.
 		if not record.aside then records[item] = nil end
 	end
 	ns.Refresh()
 end
 
--- The same for something bought at auction, which has no record until you say something of it.
+-- The same for an item you'd buy at auction, which has no record yet.
 local function Decline(item, quest, how)
 	local records = Records()
 	if not records then return end
@@ -207,32 +183,31 @@ local function Decline(item, quest, how)
 	Choose(item, how)
 end
 
--- Lets go of what is over: the item had or no longer wanted, a wait that is up, a skip taken back.
+-- Removes the records that are over.
 local function Tidy()
 	local records = Records()
 	if not records then return end
 	ns.Aside.Tidy()
-	local over = {}
+	local over = {}              -- [item] = End's `back`
 	for item, record in pairs(records) do
 		if record.how == "skip" then
-			-- (Taken back: picked onto the route again, or included from its mark. Or the quest is gone.)
+			-- Over when the quest is gone, or you put it back on the route.
 			if not L.Has(record.quest) then
 				over[item] = false
 			elseif not R.Aside(record.quest) then
 				over[item] = true
 			end
 		elseif not T:Wanted(item) and (record.how ~= "farm" or record.quest or C_Item.GetItemCount(item) > 0) then
-			-- (Said of something a guide's step has you get for no quest: until you have one.)
+			-- T:Wanted only knows about quests. An item a guide step wants for no quest counts as wanted until you have
+			-- one, if you chose to farm it.
 			over[item] = false
 		elseif record.how == "farm" then
-			-- (Yours until you have it, or say to buy it after all.)
+			-- Stays until you have the item, or choose to buy it.
 		elseif record.none then
-			-- Nobody was selling one: asked again when the auction house is next looked at, after a while. Nothing
-			-- to ask of someone who no longer uses it.
 			if time() - record.none >= Stock.OUT_FOR or not UsesAuctions() then over[item] = false end
 		elseif record.how == "later" and record.aside then
-			-- Following a guide: back when you next pass the vendor, once they may have some again; let go with
-			-- the guide it was put off in.
+			-- The guide steps come back when you next pass the vendor after OUT_FOR. The record is dropped if you
+			-- switch guides.
 			local npc = D.Npc(record.npc)
 			local _, _, _, yards = W.Nearest(npc and npc.places or {})
 			local _, here = ns.Aside.Of(record.quest)
@@ -248,7 +223,7 @@ local function Tidy()
 	for item, back in pairs(over) do End(item, back) end
 end
 
--- The record the card speaks of: the one asked about first, else a trip to the auction house.
+-- The record to show: the oldest you haven't answered, or else the oldest auction house trip.
 local function Pending()
 	local records = Records()
 	if not records then return nil end
@@ -266,7 +241,8 @@ local function QuestTitle(quest)
 	return entry and entry.title or D.Name("quests", quest) or "your quest"
 end
 
--- The choices for an item, in the order offered: { key, menu (the menu's words), act (the hover's), click }.
+-- The choices for an item: { { key, menu, act, click }, ... }. menu: the text on the menu. act: the text in the
+-- hover. With `among` ([key] = true), only those.
 local function Choices(item, record, among)
 	local list = {}
 	local function Add(key, menu, act, how)
@@ -275,7 +251,7 @@ local function Choices(item, record, among)
 		end
 	end
 	if record.none then
-		-- (Nobody at the auction house is selling one. Nothing drops what only players have.)
+		-- Crafted items don't drop anywhere.
 		if not R.Crafted(item) then Add("farm", "Farm it instead", "Farm it", "farm") end
 		Add("later", "Check again later", "Check again later", "later")
 	else
@@ -292,7 +268,7 @@ local function Menu(choices)
 	end
 end
 
--- What the price book says one goes for, in copper, or nil (ShyAuction's, where it is on and has seen one).
+-- The auction price of one, in copper. nil without ShyAuction, or if it hasn't seen one.
 function Stock.Cost(item)
 	local auction = Shy.addons.Auction
 	local price = auction and auction.Price and auction:Price(item)
@@ -300,20 +276,18 @@ function Stock.Cost(item)
 	return copper and copper > 0 and copper or nil
 end
 
--- ... as words, or nil.
 local function Price(item)
 	local copper = Stock.Cost(item)
 	return copper and ("About %s each"):format(UI.Money(copper, false, 11)) or nil
 end
 
--- What a stop at the auction house says of an item: that you buy it there, and what it goes for.
+-- The line for an item you buy at auction, with its price if it's known.
 function Stock.Words(item)
 	local price = item and Price(item)
 	return price and ("Buy at auction, " .. (price:gsub("^%u", string.lower))) or "Buy at auction"
 end
 
--- The same for a card's line, by the quest's objective it counts (the log's goal) or the item: nil unless it is
--- bought at auction.
+-- The same line for a quest objective (a goal from the log) or an item. nil if you don't buy it at auction.
 function Stock.Under(goal, item)
 	for _, token in ipairs(goal and goal.tokens or NONE) do
 		if (token.kind == "i" or token.kind == "s") and R.Bought(token.id) then return Stock.Words(token.id) end
@@ -321,20 +295,20 @@ function Stock.Under(goal, item)
 	return item and R.Bought(item) and Stock.Words(item) or nil
 end
 
--- How long fighting for what is left of an item would take, as words ("About 40 min"), or nil.
+-- How long it would take to farm the rest of an item, like "About 40 min". nil if under half a minute.
 local function Farming(item)
 	local minutes = math.floor(R.Farming(item, T:Wanted(item) or 1) / 60 + 0.5)
 	return minutes >= 1 and ("About %d min"):format(minutes) or nil
 end
 
--- The choice itself, leading the card: nowhere to walk to.
+-- The row that asks what to do. It has no place on the map.
 local function Asking(item, record)
 	local name, who = ItemName(item), record.npc and D.Name("npcs", record.npc) or "The vendor"
 	local choices = Choices(item, record)
 	local words = #choices == 3 and "Auction house, come back later, or skip" or "Come back later, or skip"
 	local at = #choices == 3 and Auctioneer() or nil
 	local glyphs = { auction = "coin", farm = "loot", later = "clock" }
-	-- (Nobody at the auction house is selling one.)
+	-- The auction house has none, instead of a vendor.
 	local none = record.none ~= nil
 	if none then words = R.Crafted(item) and "Check again later, or skip" or "Farm it, check again later, or skip" end
 	return {
@@ -362,16 +336,15 @@ local function Asking(item, record)
 		tip = function(tip)
 			tip:AddLine(none and ("Nobody is selling %s right now."):format(name) or ("%s has no %s left."):format(who, name), 1, 1, 1, true)
 		end,
-		-- (A click on the row opens the choices from the row. With no row, a key pressed: where the pointer is.)
+		-- `row` is nil when this runs from a key binding.
 		click = function(row)
 			if row then UI.ContextMenu(row, Menu(choices), { row = row }) else UI.ContextMenu(UIParent, Menu(choices)) end
 		end,
-		hint = "Choose",
 		menu = Menu(choices),
 	}
 end
 
--- The trip to the auction house, or nil where there is none to go to.
+-- The row for a trip to the auction house, or nil if you can't use one here.
 local function Trip(item, record)
 	local at = Auctioneer()
 	if not at or not UsesAuctions() then return nil end
@@ -386,7 +359,7 @@ local function Trip(item, record)
 		caption = ("FOR %s  \194\183  BUY AT AUCTION"):format(quest:upper()),
 		map = at.map, x = at.x, y = at.y, thing = at.npc, who = at.npc.name,
 		mark = "buy",
-		yours = true,                -- (You chose it: it leads.)
+		yours = true,                -- you chose it, so it leads
 		hover = function()
 			return { { title = "To buy", rows = { { icon = C_Item.GetItemIconByID(item), glyph = "coin", text = name, right = Price(item),
 				rightColor = UI.colors.dim } } } }
@@ -405,7 +378,7 @@ local function Errand()
 	if record.how == "auction" then
 		local trip = Trip(item, record)
 		if trip then return trip end
-		-- (No auctioneer to go to after all: asked again.)
+		-- There's no auctioneer here after all, so ask again.
 		record.how = nil
 	end
 	return Asking(item, record)
@@ -415,9 +388,10 @@ R.AddErrand("stock", Errand)
 
 -- Bought at auction
 
--- Each item of a stop's open work players sell, once, as fn(item, quest), until fn returns something: that is
--- returned. A quest's own stop: everything its quest still asks. A guide's step: what its open lines count.
--- (One walk at a time, with nothing made for it: the card's note asks at every tell.)
+-- Each(stop, fn) calls fn(item, quest) for every item the stop still needs that players can sell. It stops at the
+-- first result that isn't nil and returns it. A quest's stop needs all its open objectives, a guide's only the ones
+-- its step lists.
+-- The state is shared because the card calls this often, so don't call Each from inside fn.
 local each = { seen = {}, fn = nil, found = nil }
 local function EachAdd(token, quest)
 	local item = (token.kind == "i" or token.kind == "s") and token.id
@@ -456,12 +430,11 @@ local function Each(stop, fn)
 	return found
 end
 
--- What of a stop's open work players sell, and how each stands: { item, quest, bought, why, short, count } (R.Bought's
--- answer). A quest's own stop: everything its quest still asks. A guide's step: what its open lines count.
+-- The items from Each with R.Bought's answer: { { item, quest, bought, why, short, owed, count }, ... }.
 local function Wares(stop)
 	local out = {}
 	Each(stop, function(item, quest)
-		-- (Bought: the second answer is how many. Else: why not; short of gold, by how much and what the trainer is owed.)
+		-- `more` is how many to buy, or the reason not to.
 		local bought, more, short, owed = R.Bought(item, quest)
 		out[#out + 1] = { item = item, quest = quest, bought = bought, why = not bought and more or nil, short = short, owed = owed,
 			count = bought and more or nil }
@@ -469,7 +442,7 @@ local function Wares(stop)
 	return out
 end
 
--- What a stop has you buy at auction: { { item, quest, count } }, in the quest's order.
+-- What to buy at auction for a stop: { { item, quest, count }, ... }.
 function Stock.Buys(stop)
 	local out = {}
 	for _, ware in ipairs(Wares(stop)) do
@@ -478,12 +451,12 @@ function Stock.Buys(stop)
 	return out
 end
 
--- The choices on a stop's menu (Card.lua): farm what it has you buy, or skip its quest; buy what you said to farm.
+-- Adds a stop's choices to its right-click menu: farm instead of buying, skip the quest, or buy after all.
 function Stock.StopMenu(root, stop)
 	local buying, farming, quests, seen = {}, {}, {}, {}
 	for _, ware in ipairs(Wares(stop)) do
 		if ware.bought then
-			-- (Nothing drops what only players have: there's nothing to farm.)
+			-- Crafted items can't be farmed.
 			if not R.Crafted(ware.item) then buying[#buying + 1] = ware end
 			if ware.quest and not seen[ware.quest] then
 				seen[ware.quest] = true
@@ -512,7 +485,7 @@ function Stock.StopMenu(root, stop)
 	end
 end
 
--- The item an objective in your log counts. A dungeon run writes its steps from the quest data, naming none.
+-- The item an objective in your log counts, for steps that don't name it (a dungeon run's).
 local function Counted(quest, index)
 	local goal = quest and L.Has(quest) and L.Goals(quest)[index or 1]
 	for _, token in ipairs(goal and L.Asked(goal) or NONE) do
@@ -520,11 +493,10 @@ local function Counted(quest, index)
 	end
 end
 
--- Where a step of the guide is done when all it asks is bought at auction (Guide.lua, G.Places: tasks of
--- { quest, objective, counts = the item } or { item }): the nearest auctioneer, as { continent, north, west }.
--- nil for any other step.
+-- The nearest auctioneer, { continent, north, west }, if a guide step only asks for items you buy at auction.
+-- nil for any other step. `tasks` comes from G.Places in Guide.lua: { quest, objective, counts = item } or { item }.
 function Stock.At(tasks)
-	-- (people: it also takes or hands in a quest there.)
+	-- `people` means the step also has quests to accept or turn in there.
 	if not tasks[1] or tasks.people then return nil end
 	for _, task in ipairs(tasks) do
 		local item = task.counts or task.item or Counted(task.quest, task.objective)
@@ -536,8 +508,8 @@ function Stock.At(tasks)
 	return north and { continent = continent, north = north, west = west } or nil
 end
 
--- The card's note under a stop: you'd buy it, but your gold to spare doesn't cover it. By how much where the
--- price book knows what it goes for; "after training" where the trainer is owed some of your gold.
+-- The card's note when you'd buy an item but can't afford it. "After training" means some of your gold is set aside
+-- for new spells.
 local function Short(item, quest)
 	local bought, why, short, owed = R.Bought(item, quest)
 	if bought or why ~= "short" then return nil end
@@ -552,15 +524,15 @@ table.insert(ns.cardNotes, function(stop)
 	return Each(stop, Short)
 end)
 
--- A spell learned, or one come due: what the trainer is owed moved, and with it what you can spare. (Heard after
--- Train.lua has: it reckons again first.)
+-- New spells change how much gold is set aside for the trainer. This file loads after Train.lua, so its amount is
+-- already up to date here.
 Shy:On("SHY_SPELLS", function()
 	if ns.char and R.Owing then R.Owing() end
 end)
 
--- The auction house was asked what is listed of something you buy there for a quest (ShyAuction's search, or a
--- whole scan): none, and the card asks what to do instead; some after all, and that is over.
-local paid = {}              -- item -> when you bought some there: on its way to your mailbox, so none listed is no news
+-- [item] = time() you last bought it at auction. It's in your mailbox then, so finding none for sale doesn't matter.
+local paid = {}
+-- Runs when ShyAuction has looked up a quest item. Asks what to do if nobody's selling it.
 local function Listed(item)
 	local auction = Shy.addons.Auction
 	local records = Records()
@@ -571,7 +543,7 @@ local function Listed(item)
 	local price = auction:Price(item)
 	if price and (price.quantity or 0) > 0 then
 		if record and record.none and record.how ~= "farm" and record.how ~= "skip" then return End(item) end
-		-- (What it goes for is known now: the stop quotes it.)
+		-- The stop shows the new price.
 		return ns.Refresh()
 	end
 	if record and record.none then
@@ -593,7 +565,8 @@ local function Listed(item)
 	end
 end
 
--- A vendor's window: what it shows of the things quests in the log are waiting on from them.
+-- Vendor windows
+
 local function Talker()
 	local guid = UnitGUID("npc")
 	if guid == nil or issecretvalue(guid) then return nil end
@@ -602,8 +575,9 @@ local function Talker()
 end
 
 local EMPTY = {}
-local wanted, left = {}, {}
+local wanted, left = {}, {}      -- by item: whether a quest needs it, and how many the vendor has (-1: unlimited)
 
+-- Notes which quest items the open vendor has or is out of. A sold out item may have a row with 0 left, or no row.
 local function Read()
 	local npc = Talker()
 	if not npc or not ns.char then return end
@@ -636,7 +610,6 @@ local function Read()
 			local have = left[item]
 			local seen = T.db.sold[npc]
 			if have ~= nil and have ~= 0 then
-				-- In stock: bought here after all.
 				if seen and seen[item] ~= nil then
 					seen[item] = nil
 					if next(seen) == nil then T.db.sold[npc] = nil end
@@ -647,13 +620,13 @@ local function Read()
 					changed = true
 				end
 			elseif count > 0 and not (have == nil and filtered and C_Item.IsEquippableItem(item)) then
-				-- None left, or no row for it. (Not gear missing from a filtered list: the filter hid it.)
+				-- Gear with no row may only be hidden by the window's filter.
 				local was = Stock.Out(npc, item)
 				seen = seen or {}
 				T.db.sold[npc] = seen
 				seen[item] = time()
 				local record = records[item]
-				-- (What was only said of buying it at auction gives way to the vendor being out.)
+				-- A record without a vendor is about buying it at auction. The vendor being out replaces it.
 				if not record or record.how == "later" or (record.npc == nil and record.how ~= "skip") then
 					if record then End(item) end
 					records[item] = { npc = npc, at = time(), quest = tie.id }
@@ -670,7 +643,7 @@ local function Read()
 	end
 end
 
--- When the soonest of the vendors you found out of something is a place for it again (math.huge: none is out).
+-- The next time() a vendor who ran out can be tried again. math.huge if there's none.
 function Stock.Expires()
 	local soonest, now = math.huge, time()
 	for _, items in pairs(T.db and T.db.sold or EMPTY) do
@@ -687,8 +660,7 @@ events:RegisterEvent("MERCHANT_SHOW")
 events:RegisterEvent("MERCHANT_UPDATE")
 events:SetScript("OnEvent", Shy.Clocked("quest: vendor stock", Read))
 
--- At the auction house, its window opens on what the trip is for (ShyAuction's, where it is on), else on the
--- first thing the route has you buy there. What it then finds listed is heard too (Listed).
+-- When ShyAuction's window opens, search for the item you came to buy.
 Shy:On("SHY_AUCTION", function(why, item)
 	local records = Records()
 	local auction = Shy.addons.Auction

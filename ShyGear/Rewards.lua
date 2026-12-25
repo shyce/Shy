@@ -100,7 +100,7 @@ local function Show()
 			coins[button] = coin
 		end
 		if coin then coin:Set(sells) end
-		-- At turn-in with nothing chosen, select it through Blizzard's own click handler.
+		-- At turn-in with nothing chosen, select it through Blizzard's click handler.
 		if chosen and mode == "select" and not info.questLog and info.chooseItems and info.itemChoice == 0 then
 			QuestInfoItem_OnClick(button)
 		end

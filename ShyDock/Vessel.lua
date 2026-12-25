@@ -1,5 +1,5 @@
--- The cooldown manager's choices: its size and the tracked bars' side, their names and words, for the
--- picker (Picker.lua) and the editor's panel (Pieces.lua). It has one layout (Layout.lua's L.Seated).
+-- The choices for our cooldown manager (the "vessel" in this addon's code): sizes, the tracked bars' side and what
+-- shows. Used by the picker (Picker.lua), the Edit Mode panel (Pieces.lua) and Settings (Options.lua).
 
 local ADDON, ns = ...
 
@@ -21,30 +21,28 @@ V.WORDS = {
 	right = "Tracked bars hang off the right side.",
 }
 
--- What shows under your character: each row of the game's cooldown manager, the swing timer and the personal
--- resource display, as the Settings rows of the same keys switch them (Options.lua). Off, a piece is gone and the
--- rest stay. To have one stand on its own, take the cooldown manager apart.
--- The plate's own pieces are switched one by one while our cooldown manager is in use (`plated`).
+-- The picker's checkboxes. Each key is also a Settings row (Options.lua). Health and power has no `enabled` because
+-- the game shows it without our cooldown manager too.
 local function Plated()
 	if ns.Layout.Plated() then return true end
 	return false, "Use our cooldown manager to switch these."
 end
 V.SWITCHES = {
 	{ key = "cooldowns", label = "Cooldowns", desc = "Your main cooldowns, in the row under your character.", enabled = Plated },
-	{ key = "utility", label = "Utility", desc = "Your smaller cooldowns, in the row of tiles.", enabled = Plated },
+	{ key = "utility", label = "Utility", desc = "Your smaller cooldowns, in the bottom row.", enabled = Plated },
 	{ key = "trackedBuffs", label = "Tracked buffs", desc = "Buffs you track, as icons.", enabled = Plated },
 	{ key = "trackedBars", label = "Tracked bars", desc = "Buffs you track, as bars with their time left.", enabled = Plated },
 	{ key = "swing", label = "Swing timer", desc = "A bar for each weapon while you swing.", enabled = Plated },
 	{ key = "display", label = "Health and power", desc = "Your health and power in the cooldown manager too." },
 }
--- The picks as the settings have them now.
+-- Returns the current settings as { key = true or false }.
 function V.Switched()
 	local T, out = ns.T, {}
 	for _, def in ipairs(V.SWITCHES) do out[def.key] = T.db[def.key] and true or false end
 	return out
 end
 
--- The size chip a scale stands for, or nil between them.
+-- Returns the named size for a scale. nil when it's between two, which the Edit Mode slider allows.
 function V.SizeOf(scale)
 	for key, each in pairs(V.SCALES) do
 		if math.abs(each - scale) < 0.001 then return key end

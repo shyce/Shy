@@ -1,30 +1,28 @@
--- Edit Mode's Layout window: your layouts, when each comes up, and their codes.
+-- Shy.Layouts.Picker: the Layout window of our Edit Mode. The first button of the bar at the top (LayoutBar.lua, called
+-- the rail here) opens it. The button again, Esc or a click anywhere else closes it.
 --
--- The rail's first button names the layout you're on. It opens one window under the rail, in the look. Nothing of
--- it is on the screen until then. The button again, Esc or a click anywhere else closes it.
+-- On the left are the layouts of Layouts.lua. Clicking one switches to it with Shy.Layouts.Wear. Its arrow, or a
+-- right-click, opens a menu to rename, share or delete it. New and "Paste a code" are below.
 --
--- Left, your layouts: this character's, every character's, the game's own. A click wears one at once, and it waits
--- for Save like a move (Shy.Layouts.Wear). A row says when it comes up by itself. Its caret opens what can be done
--- with that one: rename it, copy its code, delete it. One of the game's is offered only what works on it. Under
--- the list: New, which makes a layout of the one you're on, and Paste a code.
+-- On the right are tabs. Those that other addons add come first, then:
+--   Comes up   the layout to use in a party, a dungeon, a raid or a battleground (Shy.Moments)
+--   Share      a layout's code to copy, and a field to paste one
 --
--- Right, tabs. Another addon's come first, in the order told (the console's), then ours:
---   Comes up   which layout a party, a dungeon, a raid or a battleground brings (Shy.Moments)
---   Share      a layout's code to copy and a friend's to paste. What a code would do is said before it is taken
+-- A pasted layout code becomes a new layout with a name you choose. A Shy setup code opens the setup window (Share).
 --
--- A code pasted may be the game's own text or one of ours. The game's becomes a new layout under a name you give.
--- Ours is a whole setup: it opens the window a setup is shared through, which says what it holds.
---
---   Shy.Layouts.Tab(key, label, make)   a tab of yours. make(parent) -> a frame, made once, with f:Lay(width, height),
---                                       f:Needs(width) -> the height it asks for, f:Least() -> its least width;
---                                       f:Refresh() if it has one, as its tab is shown
+--   Shy.Layouts.Tab(key, label, make)   adds a tab. make(parent) -> frame, called once. The frame can have
+--                                         f:Lay(width, height)     lays it out
+--                                         f:Needs(width) -> the height it wants
+--                                         f:Least() -> its minimum width
+--                                         f:Refresh()              called when the tab is shown
 --   Shy.Layouts.Picker.Open()   .Close()   .Toggle()   .Shown()   .Refresh()
---   .Show(key)                the tab shown: a key told to Tab, "moments" or "share"
---   .Go(item)                 as a click on a layout's row;   .Menu(item) -> what its caret offers
---   .Do(what [, key])         "new", "rename", "delete", "copy": for that layout (none: the one you're on)
---   .Paste(text)              as text put in Share's paste field
---   .Take()                   the form in front carried out;   .Leave()   put away
---   .State() -> window, form  for whoever looks
+--   .Show(key)                shows a tab: "moments", "share" or a key passed to Tab
+--   .Go(item)                 clicks a layout. item: a row of Shy.Layouts.List
+--   .Menu(item) -> items      the menu of a layout, for UI.Menu
+--   .Do(what [, key])         "new", "rename", "delete" or "copy", for the active layout if key is left out
+--   .Paste(text)              pastes text into the Share tab's field
+--   .Take()   .Leave()        confirms or cancels the open form
+--   .State() -> window, form
 
 local Shy = Shy
 local HUD, UI, Theme = Shy.HUD, Shy.UI, Shy.Theme
@@ -35,13 +33,16 @@ local max, min, ceil = math.max, math.min, math.ceil
 local P = {}
 Lay.Picker = P
 
--- WIDE: the window's body. SIDE, SIDE_LEAST: the list's column. TABS: what the tabs keep while the column can give
--- way. MAIN: the least the tabs are laid out in.
--- PAD: round the list and round the tabs. IN: a row's reach past its words. ROW, TWO: a layout's row, and one with
--- its note under its name. HEAD: a group's name. TALL: a field or a button. STRIP: the tabs. FLOOR: the least it is
--- tall. OFF: under the rail. EDGE: kept off the screen's edge. WORDS: what a button is wider than its words.
--- MORE, CARET: a row's caret and the room it takes. LINE: a row of a tab. PART: between two parts of a tab.
--- LEVEL: over the rail. LEAST: as short as it gets on a screen with no room.
+-- Sizes in UI units.
+-- WIDE: the window's width. SIDE, SIDE_LEAST: the list's width, and its minimum. TABS: the tabs get at least this much
+-- until the list is at its minimum. MAIN: the tabs' minimum width. PAD: padding around the list and the tabs. IN: the
+-- space beside a row. GAP: between things.
+-- Heights: ROW: a layout. TWO: a layout with its note below. HEAD: a group's heading. TALL: a field or a button.
+-- STRIP: the tab buttons. LINE: a row in a tab. PART: the space between parts of a tab. FLOOR: the window's minimum.
+-- LEAST: its minimum on a screen that's too small for FLOOR.
+-- OFF: the distance from the rail. EDGE: from the screen's edge. WORDS: how much wider a button is than its text.
+-- MORE, CARET: the width of a row's arrow button, and of the arrow. NAME, SMALL, TAB: font sizes.
+-- LEVEL: how many frame levels above the rail.
 local K = { WIDE = 880, SIDE = 290, SIDE_LEAST = 220, TABS = 560, MAIN = 248, PAD = 12, IN = 4, ROW = 22, TWO = 36, HEAD = 20, GAP = 6,
 	TALL = 24, STRIP = 28, FLOOR = 300, LEAST = 160, OFF = 4, EDGE = 8, WORDS = 22, MORE = 22, CARET = 10, LINE = 28,
 	PART = 14, NAME = UI.TYPE.body, SMALL = UI.TYPE.note, TAB = UI.TYPE.label, LEVEL = 30 }
@@ -50,32 +51,35 @@ local KINDS = { "character", "account" }
 local KIND_WORDS = { "This character", "Every character" }
 local WORDS = {
 	used = "in use",
-	preset = "The game's own can't be changed. New makes one of yours from it.",
+	preset = "This one comes with the game, so it can't be changed. New makes you a copy you can.",
 	copy = "Press Ctrl+C. It pastes into anyone's Edit Mode.",
 	code = "It pastes into anyone's Edit Mode.",
 	unsaved = "What you just changed isn't in it until you press Done.",
 	paste = "Paste a code here (Ctrl+V)",
-	add = "A layout for the game's Edit Mode. Name it and you go to it.",
+	add = "That's an Edit Mode layout. Name it to switch to it.",
 	setup = "That's a whole setup. The sharing window has it.",
-	whole = "Your look, layout and settings travel as a setup code.",
-	moments = "A layout can come up by itself. When the moment passes, you're back on the one you were on.",
+	whole = "A setup code holds your look, layout and settings.",
+	moments = "A layout can come up by itself. Afterwards you're back on the one you had.",
 	leave = "Leave it",
 	order = "If two fit: battleground, raid, dungeon, party.",
 	paused = "Switching is off until you log in.",
 }
 
 local win
-local told = {}       -- the tabs other addons told, in order: { key, label, make, frame }
-local form            -- the form in front: nil, "new", "rename", "delete" (under the list), "add" (on Share)
-local typed, kind = "", 2
-local target          -- the key of the layout the form is about
-local pasted          -- a layout read from a pasted code, waiting for its name
-local shown           -- the tab shown, by its key
-local share = {}      -- Share's page: key (whose code stands there; nil: the one you're on), code, pressed, said, alert
+local told = {}       -- tabs from other addons, in order: { key, label, make, frame }. frame is false if make failed
+local form            -- the open form: "new", "rename" or "delete" under the list, "add" on the Share tab, or nil
+local typed, kind = "", 2   -- the name in the form, and the index in KINDS
+local target          -- the key of the layout the form is for
+local pasted          -- the layout from a pasted code, until you've named it
+local shown           -- the key of the tab that's shown
+-- The Share tab. key: the layout whose code it shows, nil for the active one. code: that code. pressed: you used
+-- "Copy code". said, alert: the text under the paste field, and whether it's an error.
+local share = {}
 
 local function Moments() return Shy.Moments end
 local function Rail() return HUD.Bar end
 
+-- Set the message under the list (Say) or on the Share tab (Tell). It shows at the next refresh. alert: it's an error.
 local function Say(text, alert)
 	if not win then return end
 	win.said, win.alert = text, text ~= nil and alert or nil
@@ -86,10 +90,10 @@ local function Tell(text, alert)
 end
 
 ---------------------------------------------------------------------------
--- The pieces it is made of
+-- Widgets
 ---------------------------------------------------------------------------
 
--- A button as wide as its words, or as `least`.
+-- Sets a button's text and makes it wide enough for it. least: a minimum width.
 local function Fit(b, text, least)
 	b.text:SetWidth(0)
 	b.text:SetText(text)
@@ -111,7 +115,7 @@ local function Field(parent, get, set, opts)
 	return field
 end
 
--- Words that take as many lines as they need.
+-- Text that wraps.
 local function Line(parent, size, color)
 	local text = UI.Text(parent, "", size or K.SMALL, false, color or C.dim)
 	text:SetJustifyH("LEFT")
@@ -123,7 +127,7 @@ local function Heading(parent, words)
 	return UI.Text(parent, words or "", K.SMALL, true, C.dim)
 end
 
--- A widget stood at (x, y) from its parent's top left, `width` wide where one is given. Hidden: put away.
+-- Places a widget at (x, y) from its parent's top left. width: optional. on: false hides it instead.
 local function Put(widget, parent, x, y, width, on)
 	widget:SetShown(on ~= false)
 	if on == false then return end
@@ -136,7 +140,7 @@ local function Tall(text)
 	return text:GetStringHeight() or K.SMALL
 end
 
--- A name field with what stands in it selected, the keyboard in it.
+-- Focuses a text field with its text selected.
 local function Edit(field, text)
 	field.box:SetText(text or "")
 	field.box:SetFocus()
@@ -163,7 +167,6 @@ local function Row(i)
 	row.name:SetWordWrap(false)
 	row.note = UI.Text(row, "", K.SMALL, false, C.dim)
 	row.note:SetWordWrap(false)
-	-- What can be done with this one: its caret, or a right click anywhere on it.
 	local more = CreateFrame("Button", nil, row)
 	more:SetSize(K.MORE, K.ROW)
 	more:SetPoint("TOPRIGHT")
@@ -205,7 +208,7 @@ local function Note(item)
 	return m and m.Says and m.Says(item.key) or ""
 end
 
--- The rows, top down. Returns how far down they end.
+-- Lays out the rows. Returns the y where they end.
 local function List(items, wide)
 	local y, rows, heads, last = -K.PAD, 0, 0, nil
 	local inner = wide - 2 * K.IN
@@ -230,7 +233,7 @@ local function List(items, wide)
 		local left = UI.ROW_INSET + 2
 		local name, note = row.name:GetStringWidth() or 0, row.note:GetStringWidth() or 0
 		local room = inner - left - K.MORE
-		-- Its note beside its name, or under it where the two don't fit one line.
+		-- The note goes below the name if they don't fit on one line.
 		local two = note > 0 and name + K.GAP + note > room
 		row.name:ClearAllPoints()
 		row.note:ClearAllPoints()
@@ -256,13 +259,12 @@ local function List(items, wide)
 	return y
 end
 
--- What stands under the list, by the form in front. Returns how far down it ends.
+-- Lays out what's below the list: the buttons or the open form, and the message. Returns the y where it ends.
 local function Foot(y, wide, active)
 	local side, inner = win.side, wide - 2 * K.PAD
 	local under = form == "new" or form == "rename" or form == "delete"
 	local function Down(tall) y = y - tall - K.GAP end
 
-	-- The one you're on, when it is one of the game's.
 	local preset = not under and active ~= nil and active.kind == "preset"
 	Put(win.about, side, K.PAD, y, inner, preset)
 	if preset then
@@ -270,7 +272,7 @@ local function Foot(y, wide, active)
 		Down(Tall(win.about))
 	end
 
-	-- The two share the column. One whose words need more than half takes it from the other.
+	-- Each button gets half the width, or more if its text needs it.
 	local paste = max((inner - K.GAP) / 2, win.paste.least)
 	local new = max(win.new.least, inner - K.GAP - paste)
 	Put(win.new, side, K.PAD, y, new, not under)
@@ -290,7 +292,7 @@ local function Foot(y, wide, active)
 	Put(win.ask, side, K.PAD, y, inner, form == "delete")
 	if form == "delete" then
 		local row = Lay.Find(target)
-		win.ask:SetText(("Delete %s? It can't be brought back."):format(row and row.name or "it"))
+		win.ask:SetText(("Delete %s? You can't undo it."):format(row and row.name or "it"))
 		Down(Tall(win.ask))
 	end
 	if under then
@@ -312,7 +314,7 @@ local function Foot(y, wide, active)
 end
 
 ---------------------------------------------------------------------------
--- Comes up
+-- The Comes up tab
 ---------------------------------------------------------------------------
 
 local function MomentsPage(parent)
@@ -321,12 +323,11 @@ local function MomentsPage(parent)
 	f.lead = Line(f, K.NAME, C.text)
 	f.lead:SetText(WORDS.moments)
 	f.rows = {}
-	-- The layout a moment brings now, if it is still there.
+	-- The layout chosen for a moment, if it still exists.
 	local function Held(moment)
 		local key = m.Holder(moment)
 		return key and Lay.Find(key) or nil
 	end
-	-- A moment's choices: Leave it, then every layout it could bring.
 	local function Choices(moment)
 		local held = Held(moment)
 		local items = { { text = WORDS.leave, on = held == nil, click = function() m.Give(moment, nil) end } }
@@ -337,14 +338,13 @@ local function MomentsPage(parent)
 		end
 		return items
 	end
-	-- (The smaller moment first: a party, then a dungeon, a raid, a battleground.)
+	-- m.LIST has the most important moment first. Here the party comes first.
 	local label = 0
 	for i = #m.LIST, 1, -1 do
 		local moment = m.LIST[i]
 		local row = { key = moment.key }
 		row.name = UI.Text(f, moment.text, K.NAME, false, C.text)
 		row.items = function() return Choices(moment.key) end
-		-- (As wide as the layout's name: a name is never cut.)
 		row.pick = UI.MenuButton(f, { plate = true, height = K.TALL, menu = { fit = true }, items = row.items })
 		label = max(label, row.name:GetStringWidth() or 0)
 		f.rows[#f.rows + 1] = row
@@ -364,7 +364,6 @@ local function MomentsPage(parent)
 		self.lead:SetWidth(width)
 		Put(self.lead, self, 0, 0)
 		local y = -(Tall(self.lead) + K.PART)
-		-- Each choice after the longest moment's name.
 		local x = ceil(label) + K.PART
 		for _, row in ipairs(self.rows) do
 			local held = Held(row.key)
@@ -391,10 +390,10 @@ local function MomentsPage(parent)
 end
 
 ---------------------------------------------------------------------------
--- Share
+-- The Share tab
 ---------------------------------------------------------------------------
 
--- The layout whose code stands on the page: the one a row's menu asked for while it is there, else the one you're on.
+-- The layout whose code the tab shows. If the one you asked for is gone, it's the active one.
 local function Shared()
 	local row = share.key and Lay.Find(share.key) or nil
 	if not row then share.key = nil end
@@ -405,7 +404,7 @@ local function SharePage(parent)
 	local f = CreateFrame("Frame", nil, parent)
 	f.of = Heading(f)
 	f.code = Field(f, function() return share.code or "" end, function() end, { maxLetters = Lay.LIMIT.text + 8 })
-	-- (Typing would take what is selected away: it is put back, selected.)
+	-- The field is only for copying, so typing in it changes nothing.
 	f.code.box:HookScript("OnTextChanged", function(self, user)
 		if not (user and share.code) then return end
 		self:SetText(share.code)
@@ -437,7 +436,7 @@ local function SharePage(parent)
 	end)
 
 	function f:Least() return K.MAIN end
-	-- (The most it is tall: a code read and waiting for its name, a line said under it.)
+	-- The height with the "add" form open and a message above it, so the window doesn't resize when they show.
 	function f:Needs()
 		return K.HEAD + K.TALL + K.GAP + K.SMALL + K.PART + K.HEAD + K.TALL + K.GAP + 2 * (K.NAME + 4) + K.GAP + K.TALL
 			+ K.PART + K.TALL
@@ -461,7 +460,7 @@ local function SharePage(parent)
 		local said = share.said
 		Put(self.says, self, 0, y, width, said ~= nil)
 		if said then Down(Tall(self.says)) end
-		-- A code read: its name, whose it is, and the two buttons, on one line where there is room.
+		-- The "add" form is on one line if the name field gets at least 140 there.
 		local adding = form == "add"
 		if adding then
 			Fit(self.go, "Add")
@@ -479,7 +478,6 @@ local function SharePage(parent)
 			Down(K.TALL)
 		end
 
-		-- Your whole setup, at the foot.
 		local door = Shy.Share ~= nil and Shy.Share.Window ~= nil
 		self.setup:SetShown(door)
 		self.whole:SetShown(door)
@@ -523,7 +521,7 @@ function Lay.Tab(key, label, make)
 	if win then P.Refresh() end
 end
 
--- The tabs as they stand: the ones told first, then ours. A frame is made the first time its tab is listed.
+-- All tabs in order. Makes the frames of other addons' tabs the first time.
 local function Pages()
 	local pages = {}
 	for _, tab in ipairs(told) do
@@ -539,6 +537,7 @@ local function Pages()
 	return pages
 end
 
+-- Shows the frame of the current tab.
 local function Turn()
 	for _, page in ipairs(win.pages) do
 		local on = page.key == shown
@@ -547,7 +546,7 @@ local function Turn()
 	end
 end
 
--- The strip of tabs for these pages at this width: made again only when either changes.
+-- Makes the tab buttons, again only when the tabs or the width change.
 local function Strip(pages, width)
 	local id = { width }
 	for i, page in ipairs(pages) do id[i + 1] = page.key .. "=" .. page.label end
@@ -578,11 +577,10 @@ local function Build()
 	win = CreateFrame("Frame", nil, bar)
 	win:SetFrameLevel(bar:GetFrameLevel() + K.LEVEL)
 	win:SetToplevel(true)
-	win:EnableMouse(true)   -- a click between two rows doesn't fall through
+	win:EnableMouse(true)   -- so clicks between the rows don't go to what's behind
 	win:SetClampedToScreen(true)
 	win:Hide()
-	-- (The dress of the mode's small windows, the panel's and the question's: the look's frame, no title band and no
-	-- round mark. Its tabs are its head.)
+	-- Looks like the other small Edit Mode windows. It has no title, because the tabs are at the top.
 	UI.Panel(win, { hud = true, brackets = false, line = false, is = "tool" })
 	local body = UI.Body(win)
 	win.body = body
@@ -622,7 +620,7 @@ local function Build()
 	win.own[#win.own + 1] = { key = "share", label = "Share", frame = win.sharePage }
 	for _, page in ipairs(win.own) do page.frame:Hide() end
 
-	-- A click anywhere but on it, the rail or a list of its own closes it.
+	-- A click outside closes it, except on the rail or while a menu is open.
 	win:SetScript("OnShow", function(self) self:RegisterEvent("GLOBAL_MOUSE_DOWN") end)
 	win:SetScript("OnHide", function(self) self:UnregisterEvent("GLOBAL_MOUSE_DOWN") end)
 	win:SetScript("OnEvent", function(self)
@@ -631,7 +629,7 @@ local function Build()
 	end)
 end
 
--- Under the rail's middle, or over it where the screen ends under it. `tall`: the window's whole height.
+-- Places the window below the rail, or above it if there's no room below. tall: the window's height.
 local function Stand(tall)
 	local bar = Rail().frame
 	local bottom = bar:GetBottom()
@@ -644,7 +642,8 @@ local function Stand(tall)
 	end
 end
 
--- How tall its body may be: the room under the rail, or over it where that is more.
+-- The most height the window's content can have, below or above the rail, whichever is more. clear: the height of the
+-- window's borders. nil if the rail's position isn't known.
 local function Room(clear)
 	local bar = Rail().frame
 	local bottom, top = bar:GetBottom(), bar:GetTop()
@@ -665,7 +664,7 @@ local function LayOut()
 	end
 	if not found then shown = pages[1].key end
 
-	-- Across: the list's column, a rule, the tabs. On a narrow screen the column gives way first, then the tabs.
+	-- Widths. On a narrow screen the list gets narrower first, then the tabs.
 	local least = K.MAIN
 	for _, page in ipairs(pages) do
 		if page.frame.Least then least = max(least, page.frame:Least() or 0) end
@@ -675,7 +674,7 @@ local function LayOut()
 	local main = max(least, wide - side - 1 - 2 * K.PAD)
 	wide = side + 1 + 2 * K.PAD + main
 
-	-- Down: as tall as the list and the tallest tab ask, within the screen.
+	-- The height fits the list and the tallest tab, up to the room on screen.
 	local y = List(items, side)
 	y = Foot(y - K.GAP, side, active)
 	local tall = max(K.FLOOR, -y + K.PAD - K.GAP)
@@ -699,7 +698,7 @@ local function LayOut()
 	end
 	if win.strip.selected ~= at then win.strip:Select(at) end
 	local under = tall - 2 * K.PAD - K.STRIP - K.PAD
-	-- (A tab is laid out for a size once. What it shows is read again as it is shown: Turn.)
+	-- A tab is laid out again only when its size changes. Turn updates what it shows.
 	local size = main .. " " .. under
 	for _, page in ipairs(pages) do
 		local frame = page.frame
@@ -765,7 +764,7 @@ function P.Show(key)
 end
 
 ---------------------------------------------------------------------------
--- What you do
+-- Actions
 ---------------------------------------------------------------------------
 
 function P.Go(item)
@@ -781,7 +780,7 @@ function P.Menu(item)
 	local items = { { heading = item.name } }
 	if own then items[#items + 1] = { text = "Rename", click = function() P.Do("rename", item.key) end } end
 	items[#items + 1] = { text = "Copy code", click = function() P.Do("copy", item.key) end }
-	-- (Marked, not asked twice here: the window asks before it deletes.)
+	-- Delete opens a form that asks first.
 	if own then items[#items + 1] = { text = "Delete", danger = true, color = C.bad, click = function() P.Do("delete", item.key) end } end
 	return items
 end
@@ -790,7 +789,7 @@ function P.Do(what, key)
 	if not P.Shown() then return end
 	local row = key and Lay.Find(key) or Lay.Active()
 	if not row then return end
-	-- A code is only read: it is there whatever waits.
+	-- Copying changes nothing, so it also works in combat or with unsaved changes.
 	if what == "copy" then
 		local code, why = Lay.Export(row.index)
 		P.Leave()
@@ -831,7 +830,7 @@ function P.Paste(text)
 	page.paste.box:SetText("")
 	page.paste.box:ClearFocus()
 	if form == "add" then form, pasted = nil, nil end
-	-- One of ours: the window a setup is shared through says what it holds.
+	-- A Shy setup code. The setup window shows what's in it.
 	local window = Shy.Share and Shy.Share.Window
 	if window and text:find("^shyui%d") then
 		window.Open("code", text)
@@ -878,7 +877,7 @@ function P.Take()
 		tell(why, true)
 		return P.Refresh()
 	end
-	-- Where you are, where it changed.
+	-- Says which layout you're on now, if it changed.
 	local now = Lay.Active()
 	if now and was ~= "rename" and not (on and on.key == now.key) then
 		done = (done and done .. " " or "") .. ("You're on %s."):format(now.name)
@@ -917,7 +916,7 @@ Shy:On("SHY_HUD_LAYOUT", function(on)
 	if rail and rail.layout and rail.layout.Refresh and rail.layout:IsShown() then rail.layout:Refresh() end
 end)
 
--- Esc closes the window while it is up, and nothing else.
+-- Esc closes only this window while it's open, not Edit Mode.
 local Keys = HUD.KeyDown
 function HUD.KeyDown(key)
 	if key == "ESCAPE" and P.Shown() then

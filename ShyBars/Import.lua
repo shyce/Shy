@@ -1,30 +1,26 @@
--- The first time our bars come on, each takes over the game's bar of its number as it stands on the screen: its
--- place, button size, spacing, rows and columns, which way it fills, how many buttons, whether it shows, and
--- whether its empty buttons do. The
--- buttons themselves are measured, so ours land on the game's at any UI scale and any Edit Mode icon size. A
--- "when it shows" rule the game's bar wore with us goes over to ours. All of it is read: the game's layout, its
--- bars and its switches are left as they are.
+-- Copies the game's bars the first time ours turn on: position, size, spacing, rows, button count, whether each is on
+-- and when it shows. Nothing of the game's is changed.
 --
--- A bar parked by Edit Mode isn't measured. Applying a layout, Edit Mode puts a bottom or side bar in its default
--- place at the screen's top left corner first, then moves the shown ones into place (EditModeSystemMixin:
--- ApplySystemAnchor, UpdateBottomActionBarPositions). A bar it doesn't move stays parked there, so its buttons
--- there say nothing of where the layout has it. Nor do those of a bar that is on but hidden, by another bar addon or
--- before the game first shows it: the game lays out only bars that show. Such a bar keeps the size and place it was
--- last measured with this session. Never measured, ours keeps its own, and the bars are taken again once the game's
--- can be read (T.db.unread, "hidden").
--- What is taken while setup isn't finished is taken again if setup is closed and started anew (T.db.unread, "setup").
+-- Positions come from measuring the buttons on screen, so they're right at any UI scale. Three cases can't be measured:
+--   unlaid   Edit Mode hasn't applied its layout yet. That's so at login, when a new profile makes us copy again
+--   parked   Edit Mode puts a bar at the top left corner of the screen before placing it, and leaves a bar that's off
+--            there
+--   hidden   a bar that should show but doesn't, for example because of another addon. The game never laid it out.
+-- Those use the last measurement from this session. If there's none, our bar keeps its default position and
+-- T.db.unread is set to "hidden", so everything is copied again later.
 --
---   Import.Read(id) -> what the game's bar is now, as our settings say it (nil: the game has no such bar), whether it
---                      shows only in a fight, and whether its place couldn't be read
---   Import.Note(id) its size and place noted while it stands laid out (Retire, before it puts the bar away)
---   Import.Run()    every bar takes the game's, once (T.db.imported)
---   Import.Again()  bars that couldn't be read are taken now, if they can be (once the loading screen is down)
---   Import.Mend()   as you log in: bars that are on, taken at one exact spot, were read off parked bars, and are taken
---                   again. So are those of a setup never finished
---   T:Import()      every bar takes the game's again, as the layout in use lays it now (a layout of the game's put
---                   on). Out of a fight; in one, as it ends. True when it ran now
---   T:Snapshot()    the bars' settings and their "when it shows" rules, a copy to put back (a layout tried)
---   T:Restore(s)    the bars exactly as a snapshot had them: settings, rules and homes, live (queued in a fight)
+-- T.db.unread is "setup" if setup wasn't finished yet. If it still isn't at the next login, the bars are copied again.
+--
+--   Import.Read(id)   returns the settings for one bar (nil if the game doesn't have it), whether it only shows in
+--                     combat, and whether its position couldn't be read
+--   Import.Note(id)   remembers a bar's measurements before it's hidden
+--   Import.Run(again) copies every bar. again: ours were in use already, so bars you have buttons on stay on
+--   Import.again      true when Mend found bars to copy again: what T:Apply passes to Run
+--   Import.Again()    copies them again if one couldn't be read before and now all can
+--   Import.Mend()     at login, decides whether to copy them again
+--   T:Import()        copies them again. Returns true if it ran now, not after combat.
+--   T:Snapshot()      returns a copy of all bar settings, rules and positions
+--   T:Restore(snap)   puts a snapshot back, now or after combat
 
 local ADDON, ns = ...
 local T = ns.T
@@ -33,9 +29,9 @@ local floor, ceil, max, min, abs = math.floor, math.ceil, math.max, math.min, ma
 local Import = {}
 ns.Import = Import
 
--- exact: sizes kept to a hundredth of a unit, so a measured float doesn't carry noise into the settings.
 local K = { exact = 100 }
 
+-- Rounds to a hundredth, so float noise doesn't end up in the settings.
 local function Exact(v) return floor(v * K.exact + 0.5) / K.exact end
 
 local function Number(v)
@@ -43,7 +39,7 @@ local function Number(v)
 	return v
 end
 
--- The game's Edit Mode settings of a bar, by setting, while the core has it as a piece.
+-- Returns a game bar's Edit Mode settings by Enum.EditModeActionBarSetting. Empty if Shy.HUD hasn't adopted the frame.
 local function Settings(frame)
 	local HUD = Shy.HUD
 	local theirs = HUD.Theirs
@@ -57,8 +53,8 @@ local function Settings(frame)
 	return out
 end
 
--- Each of the first n buttons as it stands: { left, bottom, right, top }, in UIParent units. Nil when one can't be
--- read (no place yet, or secret).
+-- Returns { left, bottom, right, top } for the first n buttons, in UIParent units. Nil if one has no position yet or
+-- it's secret.
 local function Rects(cells, n)
 	local out = {}
 	for i = 1, n do
@@ -72,24 +68,22 @@ local function Rects(cells, n)
 	return out
 end
 
--- The gap between two buttons a line apart or a place apart, whichever way they stand.
+-- The gap between two neighboring buttons, side by side or stacked.
 local function Gap(a, b, size)
 	local step = max(abs(b[1] - a[1]), abs(b[2] - a[2]))
 	return max(0, step - size)
 end
 
--- How the game fills a bar (ActionBar.lua, UpdateGridLayout): along a row (across) or down a column, then the next
--- line. Ours say it as one word: the way along a line, then the way lines go.
+-- Returns our name for a fill direction (Bar.GROW), such as "rightdown" for rows and "downright" for columns.
 local function Grow(across, right, up)
 	local x, y = right and "right" or "left", up and "up" or "down"
 	if across then return x .. y end
 	return y .. x
 end
 
--- Each game bar's size, spacing and place as last measured this session, by id.
+-- The last measurement of each bar this session, by id.
 local seen = {}
 
--- Parked: its one point the screen's top left corner, as Edit Mode sets it before laying the bar out.
 local function Parked(frame)
 	if frame:GetNumPoints() ~= 1 then return false end
 	local point, to, relative, x, y = frame:GetPoint(1)
@@ -97,15 +91,20 @@ local function Parked(frame)
 	return point == "TOPLEFT" and relative == "TOPLEFT" and (to == nil or to == UIParent) and x == 0 and y == 0
 end
 
--- Hidden: a bar that should show doesn't, so the game hasn't laid it out. (One put away by us is still shown in our
--- hidden frame, and the game lays it out there.)
+-- A frame with an Edit Mode `system` gets `systemInfo` when Edit Mode first applies its layout, some time after login.
+-- Before that, its buttons are in the order and place of the template.
+local function Unlaid(frame)
+	return frame.system ~= nil and frame.systemInfo == nil
+end
+
+-- A bar we hid ourselves still counts as shown, since the game keeps laying it out inside our hidden frame.
 local function Hidden(frame)
 	local shown
 	if ns.Retire.Held(frame) then shown = frame:IsShown() else shown = frame:IsVisible() end
 	return not issecretvalue(shown) and shown ~= true
 end
 
--- (The size, spacing and place of the first n buttons, measured. Nil when one can't be read.)
+-- Returns the size, spacing and position of the first n buttons, or nil if one can't be read.
 local function Measure(game, n)
 	local rects = Rects(game.cells, n)
 	if not rects then return nil end
@@ -132,10 +131,10 @@ function Import.Read(id)
 	local across, lines, showable, right, up = game:Grid()
 	local n = max(1, min(NUM_ACTIONBAR_BUTTONS, Number(showable) or Number(kept[A.NumIcons]) or NUM_ACTIONBAR_BUTTONS))
 	lines = max(1, Number(lines) or 1)
-	-- (The game's lines are rows across, columns down a side bar. Ours count columns either way.)
+	-- `lines` is rows, or columns on a side bar. Our setting is always columns.
 	local stride = ceil(n / lines)
 	local columns = across and stride or ceil(n / stride)
-	-- (Edit Mode's Bar Visible: its setting while the core has the bar as a piece, else the word the bar keeps.)
+	-- Edit Mode's "Bar Visible". frame.visibility is the same setting as a word.
 	local shows = Number(kept[A.VisibleSetting]) or SHOW[frame.visibility]
 	local read = {
 		on = Shy.Bars.GameOn(id) ~= false and shows ~= SHOW.Hidden,
@@ -145,12 +144,11 @@ function Import.Read(id)
 		stagger = 0,
 		grow = Grow(across, right, up),
 	}
-	-- (Edit Mode's Always Show Buttons, where the core can read it.)
 	local all = Number(kept[A.AlwaysShowButtons])
 	if all then read.empty = all == 0 and "hide" or "show" end
-	-- (Always on the screen: not off, nor only in or out of a fight.)
+	-- Only a bar that should always show tells us something is wrong when it's hidden.
 	local always = read.on and (shows == nil or shows == SHOW.Always)
-	local measured = not Parked(frame) and not (always and Hidden(frame)) and Measure(game, n)
+	local measured = not Unlaid(frame) and not Parked(frame) and not (always and Hidden(frame)) and Measure(game, n)
 	if measured then seen[id] = measured end
 	local place = measured or seen[id]
 	if place then
@@ -160,11 +158,12 @@ function Import.Read(id)
 	return read, shows == SHOW.InCombat, always and not place
 end
 
+-- Read saves the measurement in `seen`.
 function Import.Note(id)
 	Import.Read(id)
 end
 
--- A rule the game's bar wore with us is the player's: it goes over. Else Edit Mode's "in combat" says it.
+-- Copies the "when it shows" rule you set on the game's bar. Without one, `fight` sets ours to show only in combat.
 local function Rule(id, fight)
 	local V = Shy.Visible
 	if not V then return end
@@ -179,32 +178,89 @@ local function Rule(id, fight)
 	if fight then V.SetChoice("shybars." .. id, "fight") end
 end
 
--- Whether this character's setup was finished.
+-- Whether this character finished setup.
 local function Finished()
 	local setup = Shy.Setup
 	return not (setup and setup.Done) or setup.Done() == true
 end
 
-function Import.Run()
-	local db, hidden = T.db, false
+-- Whether any of a bar's buttons has something on it.
+local function Filled(id)
+	for i = 1, NUM_ACTIONBAR_BUTTONS do
+		local has = C_ActionBar.HasAction(ns.Slots.Slot(id, i))
+		if not issecretvalue(has) and has then return true end
+	end
+	return false
+end
+
+-- Places a bar the game has turned off, which can't be measured. It gets the main bar's button size and spacing. Bars 2
+-- and 3 go above the rows over the main bar, 4 and 5 are columns at the right edge. Bars 6 to 8 stay where they are.
+-- lost: id -> true for the bars that still have to be placed.
+local ROWS, COLUMNS = { "bar2", "bar3" }, { bar4 = "bar5", bar5 = "bar4" }
+local function Place(id, lost)
+	local bars = T.db.bars
+	local set, main = bars[id], bars.bar1
+	local size, spacing, at = main.size, main.spacing, main.point
+	if COLUMNS[id] then
+		local other = COLUMNS[id]
+		local p = bars[other].on and not lost[other] and bars[other].point
+		set.columns, set.grow = 1, "rightdown"
+		-- Left of the other column if that one has its place already.
+		set.point = p and { p[1], p[2], p[3] - spacing - size, p[4] } or { "RIGHT", "RIGHT", -ns.K.side, 0 }
+	elseif id == "bar2" or id == "bar3" then
+		local function Tall(bar)
+			local lines = ceil(bar.buttons / bar.columns)
+			return lines * bar.size + (lines - 1) * bar.spacing
+		end
+		local top = at[4] + Tall(main)
+		for _, other in ipairs(ROWS) do
+			local bar = bars[other]
+			local p = bar.point
+			if other ~= id and bar.on and not lost[other] and p[1] == at[1] and abs(p[3] - at[3]) < size then
+				top = max(top, p[4] + Tall(bar))
+			end
+		end
+		set.columns, set.grow = main.columns, main.grow
+		set.point = { at[1], at[2], at[3], top + spacing }
+	else
+		return
+	end
+	set.size, set.spacing, set.buttons = size, spacing, NUM_ACTIONBAR_BUTTONS
+	local bar = ns.Bar.Get(id)
+	if bar then Shy.HUD.SetHome(bar.box, set.point) end
+end
+
+-- again: our bars were in use already, so the ones that are on and have buttons on them stay on. The game's switches
+-- don't follow ours, and can still have those bars off.
+function Import.Run(again)
+	local db, hidden, lost = T.db, false, {}
 	for _, id in ipairs(ns.IDS) do
 		local read, fight, unread = Import.Read(id)
 		hidden = hidden or unread == true
 		if read then
 			local set = db.bars[id]
+			local stays = again and not read.on and set.on == true and Filled(id)
 			for key, value in pairs(read) do set[key] = value end
+			if stays then
+				set.on = true
+				lost[id] = read.point == nil or nil
+			end
 			Rule(id, fight)
-			-- (A bar made before: its home is the game's place now.)
 			local bar = ns.Bar.Get(id)
 			if bar and read.point then Shy.HUD.SetHome(bar.box, set.point) end
 		end
 	end
-	db.imported = true
+	for _, id in ipairs(ns.IDS) do
+		if lost[id] then
+			Place(id, lost)
+			lost[id] = nil   -- the next one can be placed against it
+		end
+	end
+	db.imported, Import.again = true, nil
 	db.unread = (hidden and "hidden") or (not Finished() and "setup") or false
 end
 
--- Taken again only once every bar can be read: till then what you have stays. Not while a layout of ours is in use,
--- which places the bars itself.
+-- Not while one of our layouts is in use, since that places the bars.
 function Import.Again()
 	if not (T:IsOn() and T.db.unread == "hidden") then return end
 	local console = Shy.Console
@@ -216,13 +272,13 @@ function Import.Again()
 	T:Import()
 end
 
--- (The game showed a bar, or another addon let one go: what couldn't be read may be read now.)
+-- A bar may be readable now.
 Shy:On("SHY_BARS", function()
 	if T.db and T.db.unread == "hidden" then Import.Again() end
 end)
 
--- Two bars taken at one spot can't both be the game's: that reading came off bars Edit Mode had parked, before
--- parked ones were skipped. They are taken from the game again.
+-- Clears T.db.imported if setup was never finished, or if two bars share the exact same spot. Older versions measured
+-- parked bars, which all sit in one corner.
 function Import.Mend()
 	local db = T.db
 	if not db.imported then return end
@@ -240,7 +296,7 @@ function Import.Mend()
 		if type(p) == "table" then
 			local key = table.concat({ tostring(p[1]), tostring(p[2]), tostring(p[3]), tostring(p[4]) }, " ")
 			if at[key] then
-				db.imported = false
+				db.imported, Import.again = false, true
 				return
 			end
 			at[key] = true
@@ -248,7 +304,6 @@ function Import.Mend()
 	end
 end
 
--- (The settings room and the bars told once a whole set changed.)
 local function Told()
 	T:Apply()
 	if ns.RefreshOptions then ns.RefreshOptions() end
@@ -257,11 +312,12 @@ end
 function T:Import()
 	if not self:IsOn() then return false end
 	return ns.Safe(Import, function()
-		Import.Run()
+		Import.Run(true)
 		Told()
 	end)
 end
 
+-- Returns a copy of each bar's "when it shows" rule, false for none.
 local function Rules()
 	local V, out = Shy.Visible, {}
 	for _, id in ipairs(ns.IDS) do
@@ -274,7 +330,7 @@ end
 function T:Snapshot()
 	local db = self.db
 	if not db then return nil end
-	-- (Each made bar's home as its piece has it, the scale a layout gave it too.)
+	-- Default positions, with the scale a layout gave them.
 	local homes = {}
 	for _, id in ipairs(ns.IDS) do
 		local bar = ns.Bar.Get(id)
@@ -289,7 +345,7 @@ function T:Restore(snap)
 	return ns.Safe(Import, function()
 		local db = self.db
 		db.on, db.imported, db.unread = snap.on, snap.imported, snap.unread or false
-		-- (Each bar's table kept, its keys as they were: whatever holds it sees the same table.)
+		-- Refill each table instead of replacing it, in case something still holds a reference.
 		for id, was in pairs(snap.bars) do
 			local set = db.bars[id]
 			if set then

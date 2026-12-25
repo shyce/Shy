@@ -1,5 +1,11 @@
--- Reads rare creature records from Data/Creatures.lua on demand. Parsed creatures are cached in Shy.Memory.Cache,
--- so zones you never visit cost no tables.
+-- Reads rare creatures from Data/Creatures.lua when they're needed, so zones you never visit cost no tables.
+--
+-- The data is a list of strings sorted by creature ID, with one creature per line:
+--   id^name^min level^max level^rank^side^display^drops^places^paths
+--   side     factions it's friendly to: "A", "H" or both
+--   drops    item:quality:chance, separated by commas. chance is a percent and can be missing. An "s" after it means
+--            the item starts a quest
+--   places, paths   map:XXXXYYYYXXXXYYYY..., in ten-thousandths of the map, separated by semicolons
 
 local _, ns = ...
 
@@ -130,7 +136,7 @@ function D.Creature(id)
 	return c
 end
 
--- Returns false for a creature friendly to your faction, like a rare town NPC.
+-- False for a creature that's friendly to your faction, like a rare NPC in a town.
 function D.HostileToPlayer(c)
 	if not c or not c.side then return true end
 	local faction = UnitFactionGroup and UnitFactionGroup("player")

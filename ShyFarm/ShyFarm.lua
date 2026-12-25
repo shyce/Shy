@@ -1,64 +1,62 @@
--- Farming sessions: what you grind or fish, what it is worth and how fast it comes. Session.lua counts what
--- reaches your bags, Prices.lua says what each thing is worth, Auction.lua reads the auction house when you ask,
--- Card.lua is the piece on the screen.
+-- Farming sessions: counts what you grind or fish, what it's worth and how fast it comes.
 --
--- Public (Shy.addons.Farm):
---   T:Session()             the session, or nil: { state ("ready" | "running" | "paused"), kind, seconds, value, coin,
---                           kills, corpses, catches, want (the item counted), goal, mob (the creature farmed) }
---   T:Farm(item, goal)      farm an item: a session is set up for it if none goes on (ready: it asks to start as you
---                           reach where it drops), and the best camp to farm it is your active waypoint (ShyQuest);
---                           goal: how many you want, or nil
---   T:FarmMob(npc, [item], [goal])   farm a creature: all it drops counts, at your prices; item: the one of them
---                           counted on its own (to `goal`). Its best camp is your active waypoint
---   T:FarmAnything()        record everything: nothing in particular farmed, all you loot counts, the clock going now
---   T:Loots(npc)            whether the loot tables know a creature (it has something to loot)
---   T:FarmsFor([item])      the farms last weighed for `item` (nil: for gold), or nil; and whether a weighing is going
---   T:Favorites()           your favorites with their stats: { { item, goal, name, stats } }, by name
---   T:IsFavorite(item) / T:Favorite(item, on)   one kept or let go (nil: turned)
---   T:StatRows(item)        a favorite's stats as a hover's rows
---   T:Graph(parent, w, h)   a graph of its sessions (graph:Show(item)); a click turns it between items and gold
---   T:Stop()                ends the session going on
---   T:Worth(item)           what one is worth as you value it: copper, and where that comes from ("auction",
---                           "vendor", "own"), or nil
---   T:Drops(item)           what you have looted of it yourself, from which creatures: { { creature, name, drops,
---                           corpses } }, most corpses first
---   T:FarmMenu(root, item)  its rows in a menu of another addon's (the finder's item menu)
---   T:ItemLines(item, add)  its lines in a hover of another addon's: add(left, right) for each
---   T:RankFarms([item])     weighs every farm you could farm again, over a few frames (only those that drop `item`)
---   T:Farmable(item)        whether creatures are a way to get an item: one drops it at least once in ten kills
---   T:Farms()               the farms, best first by gold an hour, and how the weighing stands ("working" | "done" |
---                           "missing"): Farms.lua has a farm's fields
---   T:Pace()                seconds a kill takes you: your sessions' own, else a usual fight's; and whether it is yours
---   T:KillWorth(npc)        copper a kill of a creature brings on average, and what brings most of it ({ item, per,
---                           copper } each); nil for a creature the data doesn't know
--- Bus: SHY_FARM (why) whenever the session, a price or the farms change ("farms").
+-- Session.lua counts loot and kills. Prices.lua values items, Worth.lua values kills. Farms.lua ranks where to farm.
+-- Auction.lua reads prices at the auction house. Card.lua draws the farm window, Box.lua runs it.
+--
+-- Money is in copper. `item` and `npc` are IDs.
+--
+-- For other addons (Shy.addons.Farm):
+--   T:Session()              nil without one, or { state = "ready" | "running" | "paused", kind = "grind" | "fishing",
+--                            seconds, value, coin, kills, corpses, catches, want (the item counted), goal, mob }
+--   T:Farm(item, [goal])     farms an item, and leads you to the best place for it (needs ShyQuest). goal: how many
+--                            you want. Without a session, makes a "ready" one
+--   T:FarmMob(npc, [item], [goal])   the same for a creature. item: the one drop to count
+--   T:FarmAnything()         counts all loot, with nothing picked, and starts the clock
+--   T:Stop()                 saves the session and starts an empty one
+--   T:Worth(item)            copper for one, and its source ("auction" | "vendor" | "own"); nil if unknown
+--   T:KillWorth(npc, [most]) average copper a kill, and its best drops ({ item, per, copper } each, 5 by default);
+--                            nil for an unknown creature
+--   T:Loots(npc)             whether the loot data has the creature
+--   T:Drops(item)            your own loot of it: { { creature, name, drops, corpses } }, most corpses first
+--   T:Farmable(item)         whether some creature drops it at least once in ten kills
+--   T:RankFarms([item])      ranks farms for an item, or for gold. Takes several frames, then fires SHY_FARM "farms"
+--   T:Farms()                the last ranking (see Farms.lua), its state ("working" | "done" | "missing") and item
+--   T:FarmsFor([item])       the last ranking for that item, or for gold; nil if none. Also whether one is running
+--   T:Pace()                 seconds a kill takes, and whether that comes from your sessions or is a default
+--   T:Favorites()            { { item, goal, name, stats } }, by name
+--   T:IsFavorite(item)   T:Favorite(item, [on])   without `on`, toggles
+--   T:StatRows(item)         a favorite's stats, as tooltip rows
+--   T:Graph(parent, w, h)    a graph of an item's sessions. Fill it with graph:Show(item)
+--   T:FarmMenu(root, item)   adds farming entries to a menu
+--   T:ItemLines(item, add)   calls add(left, right) for each tooltip line
+-- Bus: SHY_FARM (why) when the session, a price, a favorite or the ranking changes.
 
 local ADDON, ns = ...
 
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Farm",
 	category = "items",
-	rest = { on = false, fishing = false },   -- off with no reload: nothing on screen, no session started
+	rest = { on = false, fishing = false },   -- while the addon is turned off
 	icon = "Interface\\AddOns\\ShyFarm\\Media\\ShyFarm",
 	smallIcon = "Interface\\AddOns\\ShyFarm\\Media\\ShyFarmSmall",
 	savedVariables = "ShyFarmDB",
-	-- What a code of your setup carries. `mine` stays yours.
+	-- Which settings a setup code carries. `mine` ones don't go in it.
 	share = { settings = "auction autoCheck fishing graph idle on sound tell value", mine = "rows", items = { graph = { "items", "gold" } } },
 	defaults = {
-		on = true,            -- the piece on screen while a session goes on
-		fishing = true,       -- fishing starts a session by itself
-		value = "auction",    -- "auction": an auction price when you have one, else the vendor's | "vendor": the vendor's
-		auction = true,       -- read prices at the auction house (only when you open it)
-		autoCheck = false,    -- check what wants a price as soon as the auction house opens
-		tell = true,          -- say in chat what a lookup at the auction house found
-		idle = 5,             -- minutes with nothing done before the clock stops (0: never)
-		rows = 6,             -- loot rows it is planned at
-		sound = true,         -- a sound when you have what you wanted
-		prices = {},          -- [item] = { ah, at, none, own, use }: the account's price book
-		seen = {},            -- [creature] = { name, n (corpses looted), i = { [item] = count } }: your own drops
-		fishSpells = {},      -- [spell] = true: the spells whose loot was a catch (learned as you fish)
-		favorites = {},       -- [item] = { goal, added }: what you farm again and again (the finder lists them)
-		graph = "items",      -- what a favorite's graph shows: "items" an hour, or "gold" an hour
+		on = true,            -- show the window. Sessions count either way
+		fishing = true,       -- fishing starts a session
+		value = "auction",    -- "auction": auction or vendor price, whichever is higher | "vendor": always vendor
+		auction = true,       -- save prices seen at the auction house
+		autoCheck = false,    -- look up missing prices when the auction house opens
+		tell = true,          -- print each looked-up price in chat
+		idle = 5,             -- minutes of nothing before the clock stops (0: never)
+		rows = 6,             -- the window grows to this many loot rows, then scrolls
+		sound = true,
+		prices = {},          -- [item] = { ah, at, none, own, use }: see Prices.lua
+		seen = {},            -- [creature] = { name, n = corpses looted, i = { [item] = count } }: your own drops
+		fishSpells = {},      -- [spell] = true: fishing casts, learned from their loot
+		favorites = {},       -- [item] = { goal, added }
+		graph = "items",      -- what graphs show an hour: "items" | "gold"
 	},
 	keep = { prices = true, seen = true, fishSpells = true, favorites = true },
 })
@@ -70,10 +68,11 @@ ns.appliers = appliers
 function ns.Apply()
 	for _, fn in ipairs(appliers) do fn() end
 	if ns.RefreshOptions then ns.RefreshOptions() end
-	Shy:Fire("SHY_SWITCH", "shyfarm")   -- its piece's switch in layout mode follows its setting
+	Shy:Fire("SHY_SWITCH", "shyfarm")   -- updates the window's on/off switch in Edit Mode
 end
 
--- Coalesces notifications per frame using two alternating scratch arrays.
+-- Changes are collected and sent once a frame. There are two lists because a listener can call ns.Changed while Say
+-- is going through the first.
 local whys, whysAlt = {}, {}
 local function Say()
 	local said = whys
@@ -83,10 +82,12 @@ local function Say()
 		said[i] = nil
 	end
 	for _, fn in ipairs(appliers) do fn() end
-	if ns.RefreshOptions then ns.RefreshOptions() end   -- (the settings say how the session stands)
+	if ns.RefreshOptions then ns.RefreshOptions() end   -- the settings show the session's state
 end
+
+-- Reports a change: updates cached worths now, then the window, the settings and SHY_FARM next frame.
+-- item: for "price", the one that changed. Without it, every price is checked.
 function ns.Changed(why, item)
-	-- (A price changed, one thing's or any: what holds it is reckoned again where its value moved.)
 	local worth = ns.Worth
 	if why == "price" and worth and worth.Priced then
 		if item then worth.Priced(item) else worth.Recheck() end
@@ -98,7 +99,7 @@ function ns.Changed(why, item)
 	if #whys == 1 then C_Timer.After(0, Say) end
 end
 
--- Public
+-- For other addons (described at the top)
 
 function T:Session()
 	local S = ns.Session
@@ -109,7 +110,6 @@ function T:Session()
 		mob = s.mob and s.mob.npc }
 end
 
--- (It leads there too: the best camp to farm it is your active waypoint.)
 function T:Farm(item, goal)
 	ns.Session.Target(nil, item, goal)
 	if item and ns.Card and ns.Card.Lead then ns.Card.Lead() end
@@ -121,7 +121,6 @@ function T:FarmMob(npc, item, goal)
 	if ns.Card and ns.Card.Lead then ns.Card.Lead() end
 end
 
--- Record everything: nothing in particular farmed, all you loot counts, the clock going now.
 function T:FarmAnything()
 	ns.Session.Target(nil, nil)
 	ns.Session.Clock()
@@ -157,14 +156,12 @@ function T:Farmable(item) return item ~= nil and ns.Farms.Farmable(item) end
 function T:Farms() return ns.Farms.List() end
 function T:Pace() return ns.Farms.Pace() end
 
--- (most: how many of what brings most, 5 unless told.)
 function T:KillWorth(npc, most)
 	local copper = ns.Worth.Worth(npc)
 	if not copper then return nil end
 	return copper, ns.Worth.Best(npc, most or 5)
 end
 
--- The finder's item menu: farm it, to a count or not.
 function T:FarmMenu(root, item)
 	if not item then return end
 	root:CreateDivider()
@@ -176,7 +173,6 @@ function T:FarmMenu(root, item)
 	end
 end
 
--- An item's lines in another addon's hover: its worth, and what you have looted of it yourself.
 function T:ItemLines(item, add)
 	local copper, from = ns.Prices.Value(item)
 	if copper and copper > 0 then add("Worth", ns.Prices.Text(copper) .. "  " .. ns.Prices.FROM[from]) end
@@ -203,12 +199,12 @@ function T:OpenWindow()
 	ns.Card.Reveal()
 end
 
--- Start: a session if none goes on, else the one there counting from now (set up, paused or waiting at rest).
+-- Starts a session, or the clock of the one there is.
 function ns.Start()
 	if ns.Session.Current() then ns.Session.Clock() else ns.Session.Begin() end
 end
 
--- An item from words: a link, an ID, or a name in your bags or the session.
+-- Returns the item ID from a link, an ID, or the name of something looted this session.
 local function ItemFrom(text)
 	text = strtrim(text or "")
 	local id = tonumber(text:match("item:(%d+)") or text:match("^#?(%d+)$") or "")
@@ -224,7 +220,7 @@ T:Command("reset", "save your session and start fresh", Reset)
 T:Command("stop", nil, Reset)
 T:Command("end", nil, Reset)
 T:Command("show", "show the farm window", function() ns.Card.Reveal() end)
-T:Command("pause", "pause your session, or go on", function() ns.Session.Pause() end)
+T:Command("pause", "pause or resume your session", function() ns.Session.Pause() end)
 T:Command("farm", "farm an item: its link, ID or name", function(rest)
 	local item = ItemFrom(rest)
 	if item then T:Farm(item) else T:Print("which item? Shift-click it, or give its ID.") end
@@ -232,7 +228,7 @@ end)
 T:Command("find", "find something to farm", function()
 	if not (ns.Card.Find and ns.Card.Find()) then T:Print("you need ShyQuest turned on for that.") end
 end)
--- (A link has spaces in it: the item is the link whole, or else the first word, and the price is the rest.)
+-- Links can have spaces, so try a whole link first, then one word. The price is the rest.
 T:Command("price", "set your own price for an item, like 1g 20s", function(rest)
 	local link, amount = rest:match("^(|c.-|r)%s*(.*)$")
 	if not link then link, amount = rest:match("^(%S+)%s*(.*)$") end
@@ -241,6 +237,6 @@ T:Command("price", "set your own price for an item, like 1g 20s", function(rest)
 		ns.Prices.SetOwn(item, copper)
 		T:Print(("your price for %s is %s."):format(C_Item.GetItemNameByID(item) or "it", ns.Prices.Text(copper)))
 	else
-		T:Print("give the item and a price, like: /shy farm price 2672 1g 20s")
+		T:Print("type an item and a price, like /shy farm price 2672 1g 20s")
 	end
 end)

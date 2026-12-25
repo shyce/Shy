@@ -1,34 +1,26 @@
--- Places shared as routes (Shy.Way.Share), on the map.
+-- Routes other players suggest to you and places your group pings, as pins on the map. Also the map bar's pin button,
+-- and "Share where I am with" in the map's menu.
 --
--- The pin button on the map's bar: a click and your next click on the map drops your pin. Your pin's right click
--- sends it to your group or a friend as a route they can accept, links it in any chat, or takes it away; the map's
--- menu sends where you stand.
---
--- A route someone suggested stands on the map while it waits for your answer: a pin in their class's
--- color with their name under it and a ring beating out of it. Its hover says who, where and how far; a
--- click accepts it, a right click declines. Something a group member pinged stands the same way for a few
--- seconds, under its raid mark and name; a click has it lead you there.
---
--- Only the pin button without ShyWay (or with it off): sharing, offers and pings are ShyWay's, asked as they're
--- used, so they come and go with it.
+-- All sharing is done by ShyWay (Shy.Way.Share). Without it Shy.Way is a stand-in with `missing = true`, and only the
+-- pin button works. ShyWay can be switched on or off mid-session, so don't keep a reference to Shy.Way.Share.
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
 local UI = Shy.UI
 
 local K = {
-	PIN = 16,               -- an offered pin, in units on screen
+	PIN = 16,
 	GLOW = 40,
-	BEAT = 1.4,             -- seconds a ring takes out of an offered pin
-	REACH = 2.8,            -- how many times the pin's size the ring grows to
+	BEAT = 1.4,             -- seconds between pulses of the ring
+	REACH = 2.8,            -- the ring's largest size, times the pin's
 	MARK = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_",
 }
 
 local pins = {}
 local used = 0
-local button                -- the bar's share button, once made
+local button                -- the bar's pin button
 
--- Where an offer lies on the map shown, as shares of it; nil off it.
+-- Where an offer or ping is on `map`, in map shares (0 to 1). nil if it's off the map.
 local function OnShown(offer, map)
 	if offer.map == map then return offer.x, offer.y end
 	local continent, position = C_Map.GetWorldPosFromMapPos(offer.map, CreateVector2D(offer.x, offer.y))
@@ -47,7 +39,7 @@ local function Tip(pin)
 	local ping = pin.ping
 	if ping then
 		Shy.Hover.Show(pin, { title = ping.title, sub = ping.from .. " pinged it", titleColor = Shy.Way.Share.Color(ping.class),
-			sections = { { rows = { { glyph = "go", text = ping.where } } } }, hints = { { "left", "Lead me there" } } })
+			sections = { { rows = { { glyph = "go", text = ping.where } } } } })
 		return
 	end
 	local offer = pin.offer
@@ -60,8 +52,7 @@ local function Tip(pin)
 	elseif yards then
 		rows[#rows + 1] = { glyph = "clock", text = ("%d yd away"):format(math.floor(yards + 0.5)) }
 	end
-	Shy.Hover.Show(pin, { title = offer.from, titleColor = color, sub = "Suggests a route", sections = { { rows = rows } },
-		hints = { { "left", "Accept" }, { "right", "Decline" } } })
+	Shy.Hover.Show(pin, { title = offer.from, titleColor = color, sub = "Suggests a route", sections = { { rows = rows } } })
 end
 
 local function Click(pin, mouse)
@@ -96,7 +87,7 @@ local function Pin(i)
 	return pin
 end
 
--- A pin for an offer (the sender's name under it) or a ping (what was pointed out, under its raid mark).
+-- `record` is an offer, or a ping when `ping` is true.
 local function Put(record, ping, map)
 	local x, y = OnShown(record, map)
 	if not x then return end
@@ -140,7 +131,7 @@ local function Restand()
 	end
 end
 
--- The ring out of each waiting pin.
+-- Pulses the rings. Returning true asks for another frame.
 local function Beat()
 	if used == 0 then return end
 	local f = (GetTime() % K.BEAT) / K.BEAT
@@ -169,7 +160,7 @@ Shy:On("SHY_WAY_SHARE", function(what)
 		View.Wake()
 	end
 end)
--- (ShyWay turned off or on: its offers and pings go or come.)
+-- "way": ShyWay was switched on or off.
 Shy:On("SHY_TERRAIN", function(why)
 	if why == "way" and View.IsOpen() then
 		Draw()
@@ -177,15 +168,13 @@ Shy:On("SHY_TERRAIN", function(why)
 	end
 end)
 
--- The bar's pin button: a click and the next click on the map drops your pin (another click first: not now). It
--- is lit while it waits for that click. What your pin can do (share it, link it, take it away) is its own right
--- click on the map (Units.lua, ns.PinMenu); sharing where you stand is in the map's menu.
-
+-- After a click on the pin button, your next click on the map drops your pin. The button is lit until then, and
+-- clicking it again cancels. The pin's menu is ns.PinMenu (Units.lua).
 local function Lit()
 	return ns.Nav ~= nil and ns.Nav.Pinning ~= nil and ns.Nav.Pinning() == true
 end
 
--- Sharing where you stand, in the map's menu.
+-- Adds "Share where I am with" to the map's menu.
 local function Here(root)
 	if Shy.Way.missing then return end
 	local Share = Shy.Way.Share
@@ -199,7 +188,6 @@ end
 if T.BarButton then
 	T:BarButton("share", {
 		art = Shy.Skin.GLYPH.pin, size = 14, order = 1,
-		-- (No hover: a pin is plain to anyone.)
 		lit = Lit,
 		click = function(self)
 			if not (ns.Nav and ns.Nav.PinNext) then return end

@@ -1,4 +1,4 @@
--- Reverse index: for a creature, object or item, the quests in the log it matters to, as ties:
+-- Reverse index: which quests a creature, object or item matters to. Each match is a "tie":
 --
 --   { id, title, level, kind, goal, index, item, chance, done }
 --
@@ -16,10 +16,9 @@
 --   chance drop chance in percent, when known
 --   done   the objective is finished
 --
--- Creatures are keyed by ID (from the GUID). An object under the mouse exposes only its name,
--- so objects are keyed by lower-case name. Rebuilt per log scan (L.stamp); pickups are computed
--- on request and cached per L.version. What a creature or an item is told is kept until either changes.
--- The lists are the index's own: read them, don't keep them past the next change of the log.
+-- An object under the mouse gives only its name, so objects are keyed by lower-case name.
+-- Rebuilt after a log scan (L.stamp). Pickups are found on request and cached until L.version changes.
+-- Ties are pooled and reused by the next build: don't hold on to a returned list.
 
 local ADDON, ns = ...
 local D, L = ns.Data, ns.Log
@@ -28,14 +27,13 @@ local I = {}
 ns.Index = I
 
 local npcs, objects, items = {}, {}, {}
-local stamp           -- L.stamp when the lists were built
-local learned         -- D.dropsVersion then
-local offers = { n = {}, i = {}, d = {}, o = {} }   -- pickups by kind and key: an NPC's, an item's, a drop's, an object's
-local offered         -- L.version when those were found
-local told = { n = {}, i = {} }   -- what I.Npc and I.Item said, by ID (false: nothing)
+local stamp           -- L.stamp at the last build
+local learned         -- D.dropsVersion at the last build
+local offers = { n = {}, i = {}, d = {}, o = {} }   -- pickups from an NPC, an item, a creature's drop, an object
+local offered         -- L.version the pickups are for
+local told = { n = {}, i = {} }   -- cached answers of I.Npc and I.Item, by ID (false: no ties)
 local NONE = {}
--- Ties and lists made at earlier builds, used again at the next: a build makes nothing new once the log has
--- been read as long before.
+-- Pools of ties and lists, reused so a rebuild makes no garbage. `used` and `listed` count the ones in use.
 local pool, lists = {}, {}
 local used, listed = 0, 0
 
@@ -67,7 +65,7 @@ local function Tie(entry, kind, goal, index, item, chance)
 	return tie
 end
 
--- What was told is said again only while nothing it was read from has changed.
+-- Drops the cached pickups and answers once L.version has changed.
 local function Fresh()
 	if offered ~= L.version then
 		offered = L.version
@@ -156,7 +154,7 @@ local function Build()
 	end
 end
 
--- The available quests among `ids`, as ties, kept in `kept[key]`. inHand: they start from an item (L.CanStart).
+-- The available quests among `ids`, as ties, cached in `kept[key]`. inHand: see L.CanStart.
 local function Pickups(kept, key, ids, inHand)
 	Fresh()
 	local list = kept[key]
@@ -173,10 +171,8 @@ local function Pickups(kept, key, ids, inHand)
 	return list
 end
 
-
--- Ties and pickups as one list, turn-ins first.
 local ORDER = { turnin = 1, kill = 2, use = 2, drop = 3, holds = 3, collect = 3, needs = 4, sells = 5, pickup = 6 }
--- (Stable: of one kind, ties before pickups and each in its order.)
+-- Inserts `list` into the sorted `out`. A stable sort by hand, because table.sort isn't stable.
 local function AddJoined(out, at, list)
 	if not list then return at end
 	for i = 1, #list do
@@ -202,8 +198,8 @@ local function Joined(ties, pickups, more)
 	return out
 end
 
--- Quests starting from an item a creature drops or sells (D.Carrying): pickups with item, from and chance set, each
--- of the item's sources that is this creature in turn. nil for a creature that carries none.
+-- Quests that start from an item this creature drops or sells: pickups with item, chance and from ("n" drops it,
+-- "v" sells it) set. nil when it has none.
 local function Carried(id)
 	local carrying = D.Carrying(id)
 	if not carrying then return nil end
@@ -240,7 +236,6 @@ function I.Npc(id)
 	return said
 end
 
--- An object's ties, by its displayed name.
 function I.Object(name)
 	Build()
 	Fresh()
@@ -248,7 +243,7 @@ function I.Object(name)
 	local map = ns.World.map
 	local here = (map or 0) .. ":" .. key
 	if not offers.o[here] then
-		-- A name can match several objects: every one that starts a quest on this map counts.
+		-- Several objects can share the name: count every one that starts a quest on this map.
 		local ids = {}
 		for _, quest in ipairs(map and L.StartsOn(map) or NONE) do
 			for _, token in ipairs(quest.starts) do
@@ -272,27 +267,25 @@ function I.Item(id)
 	return said
 end
 
--- I.Quests(id, known): every quest the data ties a quest item to (counts it, needs it, gives
--- it to carry, or starts from it), with its state for this character:
+-- I.Quests(id, known): every quest that counts, needs, hands you or starts from a quest item:
 --
---   { id, title, level, state, starts = true for the quest it starts, behind = true for one that is over
---     for you (done, dropped or outgrown) }
+--   { id, title, level, state, starts = true for a quest the item starts, behind = true when it's over for you
+--     (done, dropped or outgrown) }
 --
 --   state  held      in the log               ready    in the log and finished
 --          failed    in the log and failed
---          done      turned in              dropped  abandoned (L.Left)
---          open      none of those: not accepted yet, and worth doing
---          outgrown  not accepted, and it pays too little by now to be worth doing (L.Outgrown;
---                    never with low-level quests asked for)
---          far       not accepted, and more than REACH levels above the character (its own level, or
---                    the level it is given from)
+--          done      turned in (never for a repeatable quest)
+--          dropped   abandoned
+--          open      not accepted yet, and worth doing
+--          outgrown  not accepted, and its XP is too low now (L.Outgrown). Not used while the player tracks
+--                    low-level quests
+--          far       not accepted, and more than REACH levels above you
 --
--- Second result: true when every such quest is done, dropped or outgrown, so the item is a
--- leftover. A repeatable quest is never done. Only for items of class Questitem or that start a
--- quest, or when the caller already knows it is a quest item (`known`). Quests this character
--- can't do (faction, class, never offered, excluded by a done quest) are left out.
+-- Second result: true when every quest is behind, so the item is a leftover. Returns nil for an item that is
+-- neither of class Questitem nor starts a quest, unless `known` says it's a quest item. Quests this character
+-- can never do are left out.
 local BEHIND = { done = true, dropped = true, outgrown = true }
-local REACH = 10   -- levels: a quest that far up is no reason to carry its item about yet
+local REACH = 10   -- levels
 
 local function Standing(id)
 	local entry, quest = L.entries[id], D.Quest(id)
@@ -323,7 +316,7 @@ function I.Quests(id, known)
 	if not item or not (item.asks or item.begins) then return nil end
 	if not known and not item.begins and select(6, C_Item.GetItemInfoInstant(id)) ~= Enum.ItemClass.Questitem then return nil end
 	local out, seen, behind = {}, {}, true
-	-- The quests it starts go first; they are usually in asks too.
+	-- Pass 1: the quests it starts. They're usually in `asks` too, so `seen` keeps them from being added twice.
 	for pass = 1, 2 do
 		local list = item.asks
 		if pass == 1 then list = item.begins end
@@ -343,8 +336,8 @@ function I.Quests(id, known)
 	return out, behind
 end
 
--- The mark for a creature: "turnin", "goal" (an unfinished objective), "pickup", false when
--- its objectives are all finished, nil when no quest involves it.
+-- The mark for a creature: "turnin", "goal" (an unfinished objective) or "pickup". false when nothing is left to do
+-- with it, nil when no quest involves it.
 function I.Mark(id)
 	local ties = I.Npc(id)
 	if not ties then return nil end
@@ -361,18 +354,18 @@ function I.Mark(id)
 	return mark
 end
 
--- Shared spawns: spots the server fills with one creature of a set or another (D.Npc's shares). Killing
--- one that nothing asks for makes room there for one that is asked for.
+-- Shared spawns (D.Npc's shares): spots where the server spawns one of several creatures. Killing one that no quest
+-- wants can make the one you need appear.
 
--- The tie of an open objective that counts or loots this creature, or nil.
+-- The tie of an unfinished objective that needs this creature killed or looted, or nil.
 local function Open(id)
 	for _, tie in ipairs(I.Npc(id) or NONE) do
 		if not tie.done and (tie.kind == "kill" or tie.kind == "drop") then return tie end
 	end
 end
 
--- For a creature nothing open asks for: one it takes turns with that an open objective wants, and that
--- objective's tie. nil otherwise.
+-- For a creature no open objective needs: one that shares its spots and is needed, and that objective's tie.
+-- nil otherwise.
 function I.Blocks(id)
 	local npc = D.Npc(id)
 	if not (npc and npc.shares) or Open(id) then return nil end
@@ -383,7 +376,7 @@ function I.Blocks(id)
 	end
 end
 
--- For a creature: those it takes turns with that nothing open asks for, or nil.
+-- The creatures that share its spots and that no open objective needs, or nil.
 function I.Rivals(id)
 	local npc = D.Npc(id)
 	if not (npc and npc.shares) then return nil end
@@ -398,9 +391,9 @@ function I.Rivals(id)
 	return out
 end
 
--- Creatures by kind, as a line says them: "Stranglethorn Tigresses", "Skullsplitter Axe Throwers and Mystics"
--- (words the first one has are said once), "Blackrock Scouts, Sentries and others".
-local KINDS = 2              -- kinds named before "and others"
+-- Joins plural names, dropping the leading words shared with the first: "Skullsplitter Axe Throwers and Mystics",
+-- "Blackrock Scouts, Sentries and others".
+local KINDS = 2              -- names listed before "and others"
 function I.Kinds(npcs)
 	local first = npcs[1] and npcs[1].name or ""
 	local words = {}
@@ -409,7 +402,6 @@ function I.Kinds(npcs)
 	for i = 1, math.min(#npcs, KINDS) do
 		local name = npcs[i].name
 		if i > 1 then
-			-- (Not the whole name: a kind always keeps its last word.)
 			local n = 1
 			for word in name:gmatch("%S+") do
 				if word ~= words[n] then break end
@@ -425,7 +417,7 @@ function I.Kinds(npcs)
 	return table.concat(out, " and ")
 end
 
--- The name of an item this vendor sells that a quest in the log still needs, or nil (Plates.lua).
+-- The name of an item this vendor sells that a quest in the log still needs, or nil.
 function I.Sells(id)
 	Build()
 	for _, tie in ipairs(npcs[id] or NONE) do
@@ -434,9 +426,8 @@ function I.Sells(id)
 	return nil
 end
 
--- Public, via Shy.addons.Quest: for the first unfinished objective that needs the item,
--- returns missing, quest title, have, need. nil when no quest in the log still needs it.
--- An uncounted item (kind "needs") reports 1 missing while none is in the bags.
+-- Public, via Shy.addons.Quest. Returns missing, quest title, have, need for the first unfinished objective that
+-- needs the item, or nil. An item the quest needs but doesn't count reports 1 missing.
 function ns.T:Wanted(itemID)
 	if type(itemID) ~= "number" then return nil end
 	Build()

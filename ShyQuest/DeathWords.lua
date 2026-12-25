@@ -1,6 +1,5 @@
--- Lines for the row that leads a ghost back to its body (Death.lua): { words, whose }. Old sayings
--- on dying and on getting up again, and the addon's own jabs with nobody's name on them.
--- New lines go at the end: a character remembers its last line by its place in the list.
+-- Quotes shown when you die (Death.lua): { words, author }. The author is "" for our jokes.
+-- Add new ones at the end: the last one shown is saved by index.
 
 local ADDON, ns = ...
 

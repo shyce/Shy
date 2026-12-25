@@ -1,5 +1,70 @@
 # Changelog
 
+## 6.2.6 (24 Dec 2026)
+
+### Fixed
+- **ShyCore:** Small fixes and tidying behind the scenes
+
+## 6.2.5 (24 Dec 2026)
+
+### Added
+- **Fox:** The fox is real
+- **Live Data:** Live data updates added the UI
+- **Patron Page:** Patron page updated with sync and bot discord bot code fixed
+- **Pipeline:** Shy has it's own pipeline and doesn't eat up Github compute and my wallet anymore
+- **ShyBuffs:** Cure buttons for your party. They light up when you can cure someone
+- **ShyBuffs:** A button for everyone in your party that lights up when you can cure them. One click does it
+- **ShyCore:** A headbang lettering for names on the thanks page. It's the one Rina's name wears
+- **Tags:** Tags and feedback synced from discord for problems and suggestions
+
+### Changed
+- **Engine:** Engine updated with better integrations
+- **Game:** A second client installed on your PC no longer shows up as something to do in the data check
+
+### Fixed
+- **Broken HUD:** HUD and gamepad support were broken since adding auto-docking windows
+- **Crash:** Crash from duplicate keys fixed in commit search
+- **Deprecation:** Fixed the use of old blizzard functions and the tests that were hiding the issue
+- **Gamepad Taint:** Taint came back when swapping to tavern
+- **Gamepad Taint:** Gamepad was being tained from us using our own windows to dock and undock chat instead of the games. We now use the game's windows and style those instead
+- **Gradient:** Gradients were not being applied properly screen wide
+- **Housings:** Pet border/background docking were making the UI layout shift
+- **Lettering:** Lettering did not preview properly
+- **Panels:** Panels under circlular maps fixed aesthetically
+- **Planing:** Guides and plans python script updated to work with new UI
+- **ShyCore:** The credits page listed the dungeon routes under the wrong license. It says GPL 3 now
+- **Tag Filter:** Tag filter fixed to show emojis
+- **Threat:** Threat on nameplates didn't come through as well for classic and modern
+- **Tricks:** Pet trick updates
+
+## 6.2.4 (22 Dec 2026)
+
+### Fixed
+- **Positioning:** Positioning fixed for micro menu and other bug fixes
+
+## 6.2.3 (22 Dec 2026)
+
+### Fixed
+- **Masks:** Masking for tests wasn't working on linux for GH
+
+## 6.2.2 (22 Dec 2026)
+
+### Fixed
+- **Castbar:** Castbar was erroring in game from secret
+
+## 6.2.1 (22 Dec 2026)
+
+### Fixed
+- **Docking:** XP dock fixed
+- **Panel:** Panel was overlapping armor stand and other issues resolved
+
+## 6.2.0 (22 Dec 2026)
+
+### Fixed
+- **Cast Times:** Cast time widths updated
+- **Nameplates:** Nameplates and rainbow road re-design
+- **UI:** The user interface got a massive upgrade to visual fidelity and new user experience
+
 ## 6.1.10 (22 Dec 2026)
 
 ### Added

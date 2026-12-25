@@ -8,7 +8,7 @@
 --   P.Name(item, key)          the item's name, quality and icon (asked from the game when missing), and whether the
 --                              game knew them (row.known after row:Item)
 --   P.Gear(item, key, target)  ShyGear's verdict, mark ("upgrade" | "later") and addon, or nil
---   P.GearLink(link, target)   ShyGear's verdict on one listing's own link (random-suffix rolls differ)
+--   P.GearLink(link, target)   ShyGear's verdict on one listing's item link (random-suffix rolls differ)
 --   P.JudgeRungs(ladder, target)  each listing's verdict and text. Returns true when the listings differ
 --   P.Well(parent, opts)       a dark sunken well, so lists stay readable on busy looks
 --   P.Owned(item)              how many you already have in bags and bank ("14 in bags", "6 in bags · 20 in bank")
@@ -216,7 +216,7 @@ function P.Versus(unit, market)
 	return ("%d%% over"):format(math.floor(off * 100 + 0.5)), C.bad
 end
 
--- Monotonic cubic Hermite interpolation (Fritsch-Carlson): a smooth curve through (xs, ys) that stays in range.
+-- Monotone cubic interpolation (Fritsch-Carlson): a smooth curve through (xs, ys) that never overshoots them.
 local splineD, splineM = {}, {}
 local function PrepareSpline(xs, ys, n)
 	for i = 1, n - 1 do
@@ -1144,7 +1144,7 @@ local function RowClick(self, button)
 	if self.id and IsModifiedClick then
 		local link = (self.key and C_AuctionHouse and C_AuctionHouse.GetItemKeySampleLink and C_AuctionHouse.GetItemKeySampleLink(self.key))
 			or select(2, C_Item.GetItemInfo(self.id))
-		if link and IsModifiedClick("CHATLINK") and ChatEdit_InsertLink and ChatEdit_InsertLink(link) then return end
+		if link and IsModifiedClick("CHATLINK") and ChatFrameUtil.InsertLink(link) then return end
 		if link and IsModifiedClick("DRESSUP") and DressUpItemLink and DressUpItemLink(link) then return end
 	end
 	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
@@ -1232,7 +1232,7 @@ function P.List(scroll, opts)
 			local at = scroll:At() or 0
 			local first = math.max(1, math.floor(at / tall) + 1)
 			local count = math.ceil(view / tall) + 1
-			-- An entry keeps its own row while it is in view (slot = its place in the cycle), so scrolling never
+			-- An entry keeps the same row while it is in view (slot = its place in the cycle), so scrolling never
 			-- hands a row to another entry under the pad's cursor.
 			for k = 1, math.max(count, #list.rows) do
 				local i = first + (k - first) % count
@@ -1255,8 +1255,8 @@ function P.List(scroll, opts)
 							row:Show()
 						end
 					end
-					-- (A row already showing this entry from this Lay stays as it is: a held pad button scrolls a
-					-- row a step, and only the row that came into view is filled.)
+					-- A row that already shows this entry from this Lay isn't filled again. A held pad button
+					-- scrolls one row at a time, so only the row that came into view is.
 					if stale then
 						row.laid = list.laid
 						fill(row, i)
@@ -1325,7 +1325,7 @@ function P.List(scroll, opts)
 			self.rows[k] = row
 		end
 	end
-	-- view: the list area's height. The page knows it. The area's own height may not be set yet while it's laid out.
+	-- view: the list area's height, passed by the page because area:GetHeight() may not be set yet during layout.
 	function list:Lay(n, fill, view)
 		self.n, self.fill, self.view = n, fill, view
 		self.laid = (self.laid or 0) + 1
@@ -1334,7 +1334,7 @@ function P.List(scroll, opts)
 		filling, again = false, false
 		Fill()
 	end
-	-- (Filled as it moves: the gamepad's step nudges the area and looks for the row that came into view at once.)
+	-- Filled at once, since the gamepad scrolls the area and looks for the new row in the same frame.
 	scroll:HookScript("OnVerticalScroll", Fill)
 	scroll:HookScript("OnSizeChanged", Fill)
 	return list

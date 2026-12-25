@@ -1,5 +1,5 @@
--- The seal in place, and its color on ShyDock's swing bar. This is ShyPaladin's swing bar module, and Twist.lua's
--- light rides it.
+-- The seal in place, and its color on ShyDock's swing bar. This is ShyPaladin's one swing bar module. It passes the
+-- bar on to Twist.lua, which adds the light.
 -- In combat an addon can't read auras at all, so the game shows the color. The bar holds an aura container with one
 -- group per kind of seal. Each group's one frame is a hatch in that seal's color over the fill. The game hides it
 -- when the seal goes, so a cancelled seal loses its color at once, even in combat.
@@ -16,8 +16,8 @@ ns.Seal = S
 
 local SEAL_TIME = 30          -- seconds, the same for every rank
 
--- Fixed for every player and every theme. Clear of the bar's own white, red and gold, and of the steel and mana
--- blue a stone or oil gives it.
+-- Fixed for every player and every theme. Different from the bar's white, red and gold, and from the steel and mana
+-- blue it has with a stone or oil.
 S.COLORS = {
 	righteousness = { 1.00, 0.95, 0.35 },
 	command       = { 1.00, 0.58, 0.22 },
@@ -53,7 +53,7 @@ end
 -- The frame itself is a point in the container's layout. Its hatch covers the whole fill.
 local function Maker(group)
 	return function(button)
-		-- The game's own button. It takes no script of ours, and no call while auras are secret.
+		-- The game's button. Don't set scripts on it, and don't call it while auras are secret.
 		Shy.Scriptless(button)
 		local tex = button:CreateTexture(nil, "ARTWORK")
 		Skin.Hatch(tex)
@@ -191,7 +191,7 @@ local function Follow(now)
 	end
 end
 
--- The container is the seal's. The light and the flash are Twist.lua's.
+-- For ShyDock's swing bar. The fields are explained in ShyDock's Swing.lua.
 local module = {}
 
 function module.Attach(bar)
@@ -223,6 +223,11 @@ end
 function S.Start()
 	events = CreateFrame("Frame")
 	events:SetScript("OnEvent", OnEvent)
+end
+
+-- Joins the swing bar after login, or as soon as ShyDock is turned on.
+T:With("ShyDock", nil, function()
+	if not ns.isPaladin then return end
 	swing = Shy.Console.AddSwingModule(module)
 	Ready()
-end
+end)

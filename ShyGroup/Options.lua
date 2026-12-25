@@ -1,5 +1,4 @@
--- Settings: what you say (your phrasebook), the whispers you keep, the chat posts you read, what is on
--- screen and the Group Finder.
+-- The addon's settings. Most of this file is the message editor at the top of the page (Phrasebook).
 
 local ADDON, ns = ...
 local T, D, W = ns.T, ns.Data, ns.W
@@ -7,16 +6,16 @@ local UI = Shy.UI
 local C = UI.colors
 
 ns.RefreshOptions = Shy.Settings.Refresh
--- A change made in the window, a menu or the chat channels shows here too.
 ns.OnChange(Shy.Settings.Refresh)
 
--- The phrasebook: everything you say, in one place. Left, a list: the whispers you start, then your quick replies.
--- Right, the one picked: each way of saying it in a box of its own, and for a reply what a click does once it is said.
---   LIST: the list's width; GAP: to the pane; ROW: a list row; CAPTION: a caption over a group of them; MARK: a
---   row's mark, its middle; TEXT: where a row's words start; TITLE, WHEN: the pane's two top lines; THEN: the line
---   that says what a reply does; BOX: between two boxes; X: the button that takes a wording out; WAYS: the most
---   wordings; LINES: a box's most lines; ADD, FOOT: the pane's last two lines; MOST: the most replies; PANE: the
---   tallest the pane gets; SEGMENT: the width of "then".
+-- The message editor. The list on the left has the whispers you start and your quick replies. The pane on the right
+-- edits the one you picked, with a text box for each wording.
+--
+-- Widths:   LIST, GAP (list to pane), X (the remove button), SEGMENT (the "Then" buttons), WORDS (the Words button)
+-- Heights:  ROW, CAPTION (a list heading), TITLE, WHEN (the pane's top two lines), THEN, ADD (the bottom buttons'
+--           line), BUTTON, PANE (the tallest the pane gets)
+-- In rows:  MARK (middle of the icon), GLYPH (its size), TEXT (where the text starts)
+-- BOX is the space between text boxes. Limits: WAYS wordings, LINES per box, MOST replies.
 local BOOK = { LIST = 260, GAP = 18, ROW = 22, CAPTION = 22, MARK = 11, GLYPH = 12, TEXT = 24, TITLE = 20, WHEN = 30, THEN = 32,
 	BOX = 6, X = 18, WAYS = 4, LINES = 3, ADD = 30, FOOT = 26, MOST = 12, PANE = 360, SEGMENT = 250, WORDS = 84, BUTTON = 22 }
 
@@ -28,34 +27,34 @@ local MESSAGES = {
 	{ value = "join", text = "Asking a group for a spot", when = "Whispered by Ask to join." },
 	{ value = "post", text = "Your chat post", when = "What Post sends to chat. You can write it on the Run tab too.", single = true },
 }
--- What a reply does once it is said, in the order the pane offers them.
+-- What a reply does after it's sent: saved values, then their buttons in the same order.
 local ACTS = { "send", "invite", "pass", "clear" }
 local THEN = { "Nothing", "Invite", "Move on", "Clear" }
 local SAID = {
-	send = "Said in one click, in a conversation.",
-	invite = "Said, then they get a group invite.",
-	pass = "Said, then they're off your lists. The conversation stays.",
-	clear = "Said, then the conversation is cleared.",
+	send = "Sends it and nothing else.",
+	invite = "Sends it, then invites them.",
+	pass = "Sends it and takes them off your lists. The chat stays.",
+	clear = "Sends it, then clears the conversation.",
 }
 
--- What you were typing is kept before the line it was typed for changes.
+-- Ends typing. Call before changing what the text boxes are for.
 local function Settle()
 	local typing = GetCurrentKeyBoardFocus()
 	if typing then typing:ClearFocus() end
 end
 
--- The room the page keeps for it: the list's rows, or the pane at its tallest.
 local function BookHeight()
 	local list = BOOK.CAPTION * 2 + (#MESSAGES + #T.db.replies + 1) * BOOK.ROW + BOOK.ADD
 	return math.max(list, BOOK.PANE)
 end
 
+-- Builds the editor. Making it all at once is slow, so it calls `step` between parts, which can wait for the next frame.
 local function Phrasebook(parent, width, step)
 	local f = CreateFrame("Frame", nil, parent)
 	local wide = width
-	-- The one on the pane: a message (at.key) or a reply (at.reply, its place in the list).
+	-- What's being edited: `key` for a message, or `reply` for a quick reply (its index).
 	local at = { key = MESSAGES[1].value }
-	-- Its wordings as the boxes hold them, one being typed (still empty) included.
+	-- The text of each box. Can include an empty one the player just added.
 	local ways = {}
 
 	local function Message()
@@ -69,6 +68,7 @@ local function Phrasebook(parent, width, step)
 		if reply then return reply.text end
 		return at.key and T.db.templates[at.key] or ""
 	end
+	-- The boxes joined into one message, without the empty ones.
 	local function Kept()
 		local kept = {}
 		for _, way in ipairs(ways) do
@@ -139,7 +139,7 @@ local function Phrasebook(parent, width, step)
 		Pick(nil, 1)
 		ns.Changed()
 	end)
-	W.Tip(reset, "Reset replies", "Puts the replies you started with back in place of yours.")
+	W.Tip(reset, "Reset replies", "Swaps your replies for the ones you started with.")
 	if step then step() end
 
 	-- The pane
@@ -156,7 +156,6 @@ local function Phrasebook(parent, width, step)
 	when:SetPoint("TOPLEFT", 0, -BOOK.TITLE)
 	when:SetJustifyH("LEFT")
 	when:SetJustifyV("TOP")
-	-- A reply: what a click does once it is said.
 	local thenLabel = UI.Text(pane, "Then", UI.TYPE.note, false, C.dim)
 	local act = UI.Segmented(pane, THEN, function()
 		local reply = Reply()
@@ -170,19 +169,16 @@ local function Phrasebook(parent, width, step)
 		reply.act = ACTS[i]
 		ns.RepliesEdited()
 		ns.Changed()
-		-- (Its mark in the list and the line that says what it does follow.)
 		f:Refresh()
 	end, { width = BOOK.SEGMENT })
 	if step then step() end
 
-	-- Its wordings, a box each, and the button that takes one out (while there is another).
 	local boxes, lay = {}, nil
-	local lastBox = 1
+	local lastBox = 1   -- the last one typed in. The Words menu writes there
 	for i = 1, BOOK.WAYS do
 		local box = W.TextBox(pane, 200, { min = 1, max = BOOK.LINES }, function() return ways[i] or "" end, function(text)
 			ways[i] = text
 			Save()
-			-- (Its row in the list reads the new words, and the buttons under the boxes follow.)
 			f:Refresh()
 		end)
 		box.box:HookScript("OnEditFocusGained", function() lastBox = i end)
@@ -192,7 +188,7 @@ local function Phrasebook(parent, width, step)
 			table.remove(ways, i)
 			Save()
 			f:Refresh()
-		end, { glyph = 8, tip = { "Take it out", "One way of saying it fewer." } })
+		end, { glyph = 8, tip = { "Remove this wording" } })
 		box.out:SetPoint("TOPLEFT", box, "TOPRIGHT", 4, -2)
 		boxes[i] = box
 		if step then step() end
@@ -204,7 +200,7 @@ local function Phrasebook(parent, width, step)
 		boxes[#ways].box:SetFocus()
 	end)
 	another:SetHeight(BOOK.BUTTON)
-	W.Tip(another, "Another way to say it", "Each box says the same thing in other words. People get different ones, so two whispers in a row don't read alike.")
+	W.Tip(another, "Another way to say it", "Adds a box for the same message in other words. People get different ones.")
 	local words = W.MenuButton(pane, "Words", BOOK.WORDS, function(root)
 		local to = boxes[math.min(lastBox, #ways)]
 		local index = math.min(lastBox, #ways)
@@ -212,7 +208,7 @@ local function Phrasebook(parent, width, step)
 			ways[index] = text
 			Save()
 		end)(root)
-	end, "Each word in braces and what it says right now. Click one to put it in.")
+	end, "What each word in braces says right now. Click one to add it.")
 	words:SetHeight(BOOK.BUTTON)
 	if step then step() end
 	local restore = W.Button(pane, "Reset", 58, function()
@@ -235,7 +231,7 @@ local function Phrasebook(parent, width, step)
 	end)
 	if step then step() end
 
-	-- The pane top down: its boxes are as tall as their words, and what follows stands under them.
+	-- Places everything in the pane. Runs again when a text box grows.
 	lay = function()
 		local room = math.max(120, wide - BOOK.LIST - BOOK.GAP)
 		local reply = Reply()
@@ -261,8 +257,6 @@ local function Phrasebook(parent, width, step)
 		end
 		local message = Message()
 		local more = #ways < BOOK.WAYS and not (message and message.single) and strtrim(ways[#ways] or "") ~= ""
-		-- Under the boxes: another way at the left, and at the right what undoes (a message back to how it ships,
-		-- a reply out of the list). Words stands on the title's line, over the boxes' right end.
 		local right = room - BOOK.X - 4
 		another:SetShown(more)
 		another:ClearAllPoints()
@@ -293,13 +287,13 @@ local function Phrasebook(parent, width, step)
 	end
 
 	function f:Refresh()
-		-- (A reply taken out elsewhere, or the list reset: the pane keeps to one that is there.)
+		-- The reply may be gone, after a reset.
 		if at.reply and not T.db.replies[at.reply] then at.key, at.reply = MESSAGES[1].value, nil end
-		-- What is stored changed under the pane (written on the Run tab, reset): the boxes take it.
+		-- The saved text changed somewhere else, like the Run tab.
 		if Kept() ~= Stored() and not GetCurrentKeyBoardFocus() then Load() end
 		if #ways == 0 then Load() end
 
-		-- The list: its captions, a row a message, a row a reply (its first wording), and one to add another.
+		-- The list
 		local y, used = 0, 0
 		local function Put(row)
 			row:ClearAllPoints()
@@ -367,6 +361,7 @@ local function Phrasebook(parent, width, step)
 		lay()
 	end
 
+	-- For tests.
 	f.rows, f.boxes, f.act, f.another, f.reset, f.remove, f.restore, f.words = rows, boxes, act, another, reset, remove, restore, words
 	f.Pick = Pick
 	Load()
@@ -374,15 +369,18 @@ local function Phrasebook(parent, width, step)
 	return f
 end
 
--- The channels you are in: which you read posts from, and which your own post goes to.
+-- Channel settings: which you read, and which you post in
+
 local function Reads(name) return not T.db.skipChannels[name] end
 local function Posts(name) return ns.Run.PostsIn(name) end
 
+-- Greys out both rows while you're in no channel.
 local function Joined()
 	if #ns.Run.Channels() > 0 then return true end
 	return false, "Join a chat channel first."
 end
 
+-- Returns a function for a row's `says`: "None", one channel's name, "2 of 5" or "All".
 local function ChannelSays(on)
 	return function()
 		local list, count, last = ns.Run.Channels(), 0, nil
@@ -412,10 +410,11 @@ local function ChannelMenu(title, on, toggle)
 	end
 end
 
--- Other names for a dungeon: the one picked here is the one the names are typed for.
+-- Extra names for a dungeon. One row picks it, and the next edits its names.
 local picked
 local dungeons = {}
 
+-- Starts on your run's.
 local function Picked()
 	if not (picked and D.byKey[picked]) then
 		local run = ns.Run.Get()
@@ -432,6 +431,12 @@ local function Dungeons()
 	return dungeons
 end
 
+-- Greys out the Group Finder rows while the game doesn't let you use it.
+local function Listable()
+	if ns.Listing.Available() then return true end
+	return false, "You can't use the Group Finder right now."
+end
+
 T:Settings({
 	apply = function() ns.Changed() end,
 	reset = function()
@@ -441,9 +446,9 @@ T:Settings({
 	end,
 
 	{ section = "What you say" },
-	{ build = Phrasebook, height = BookHeight,
+	{ id = "messages", build = Phrasebook, height = BookHeight,
 		words = "messages templates wording whisper ask post invite braces words replies quick one click answer line pass clear varied" },
-	{ note = "Each box says the same thing another way. People get different ones, so two whispers in a row don't read alike. Words in braces fill in as you send." },
+	{ note = "Each box is another way to say the same thing, so your whispers don't all read alike. Words in braces fill in as you send." },
 
 	{ section = "Whispers" },
 	{ key = "collect", label = "Keep whispers", words = "replies tab save",
@@ -458,31 +463,35 @@ T:Settings({
 		desc = "A post drops off your list if nobody reposts it in this time." },
 	{ key = "myLanguage", label = "Posts you can read", words = "language foreign",
 		desc = "Hides posts in a language other than your game's. English always shows." },
-	{ label = "Channels you read", button = "Pick", words = "lfg lookingforgroup trade general world",
+	{ id = "readChannels", label = "Channels you read", button = "Pick", words = "lfg lookingforgroup trade general world",
 		enabled = Joined, says = ChannelSays(Reads),
 		run = ChannelMenu("Channels you read", Reads, function(name, on)
 			T.db.skipChannels[name] = not on or nil
 			ns.Board.Prune()
 		end),
 		desc = "Posts in these channels show up on Browse and as people to ask." },
-	{ label = "Channels you post in", button = "Pick", words = "lfg lookingforgroup trade general world",
+	{ id = "postChannels", label = "Channels you post in", button = "Pick", words = "lfg lookingforgroup trade general world",
 		enabled = Joined, says = ChannelSays(Posts),
 		run = ChannelMenu("Channels you post in", Posts, function(name, on)
 			T.db.postChannels[name] = on
 			ns.Changed()
 		end),
 		desc = "Post sends your chat post to each of these." },
-	{ label = "Other names for", items = Dungeons, default = Picked, get = Picked,
+	{ id = "namesFor", label = "Other names for", items = Dungeons, default = Picked, get = Picked,
 		set = function(key)
 			Settle()
 			picked = key
 		end,
 		words = "extra dungeon names abbreviation short",
 		desc = "Pick a dungeon, then type what players call it in chat." },
-	{ label = "Its other names", sub = true, text = true, maxLetters = 120, placeholder = "names, with commas", default = "",
-		words = "extra dungeon names abbreviation short",
+	{ id = "extraWords", label = "Its other names", sub = true, text = true, maxLetters = 120, placeholder = "names, with commas",
+		default = "", words = "extra dungeon names abbreviation short",
 		get = function() return T.db.extraWords[Picked()] or "" end,
-		set = function(text) T.db.extraWords[Picked()] = strtrim(text) ~= "" and text or nil end,
+		set = function(text)
+			-- After setup, changes are set again in any order. This one could land on the wrong dungeon, so skip it.
+			if Shy.Settings.ByCode() and not Shy.Settings.Hand() then return end
+			T.db.extraWords[Picked()] = strtrim(text) ~= "" and text or nil
+		end,
 		apply = function() T:Apply() end,
 		desc = "Put a comma between them. The common ones are built in." },
 
@@ -492,15 +501,16 @@ T:Settings({
 	{ key = "minimap", label = "Minimap button", desc = "Opens and closes the window, and counts your unread replies." },
 
 	{ section = "Group Finder" },
-	{ key = "takeover", label = "Replace the Group Finder", words = "lfg eye keybind",
+	{ key = "takeover", label = "Replace the Group Finder", words = "lfg eye keybind", enabled = Listable,
 		desc = "The Group Finder's key, menu button and minimap eye open your group window instead." },
-	-- (Your listing's choices. One that's up is sent again by Update on the Run tab: the game takes it from a click there.)
-	{ key = "playstyle", label = "Listing style", words = "playstyle learning relaxed competitive carry",
+	-- These don't change a listing that's already up. The Run tab shows an Update button for that.
+	{ key = "playstyle", label = "Listing style", words = "playstyle learning relaxed competitive carry", enabled = Listable,
 		items = function() return ns.Listing.STYLES end,
-		desc = "The style your next listing shows. The game keeps a listing's style while it's up." },
-	{ key = "friendly", label = "New players welcome", words = "newcomer new player friendly",
+		desc = "The style for your next listing. You can't change it once you're listed." },
+	{ key = "friendly", label = "New players welcome", words = "newcomer new player friendly", enabled = Listable,
 		desc = "Your listing tells new players they're welcome." },
-	{ key = "voice", label = "Voice chat", words = "voice discord talk", items = function() return ns.Listing.Voices() end,
+	{ key = "voice", label = "Voice chat", words = "voice discord talk", enabled = Listable,
+		items = function() return ns.Listing.Voices() end,
 		desc = "Your listing says which voice chat your group uses." },
-	{ note = "The game's own Group Finder is still a click away, in your listing's menu." },
+	{ note = "You can still open the default Group Finder from your listing's menu." },
 })

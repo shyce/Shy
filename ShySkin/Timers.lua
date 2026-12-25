@@ -1,11 +1,7 @@
--- The game's mirror timers (breath under water, fatigue too far out, feign death) as the column's own bars,
--- first in the drawer under the head at the top's middle: nothing up there is more urgent. Each is a cell of
--- the column's tray (Shy.Top.Make.Cell), a quest objective's make: its sign on its tab, the cell itself the
--- meter, its weave draining as it runs out, its name and the time left, every one the same length so the
--- drain reads at a glance. The game's bars still run; their pieces are faded.
+-- Bars for the game's mirror timers: breath under water, fatigue, feign death. They show in the tray under the notices
+-- at the top of the screen (Shy.Top.Tray). The game's bars keep running, but they're hidden.
 --
---   ns.Timers.Sample(parent)   -- the piece as a picture (layout mode, the screen's preview)
---   ns.Timers.Live()           -- what is up: { { timer, label, share, left, paused }, ... } in the order shown
+-- When our big alert already warns about a timer (Shy.Alarm.Covers), its bar fades out.
 
 local ADDON, ns = ...
 local UI, Theme, HUD = Shy.UI, Shy.Theme, Shy.HUD
@@ -15,11 +11,11 @@ local MEDIA = Shy.MEDIA
 local Tm = {}
 ns.Timers = Tm
 
-local WIDTH = 230               -- the narrowest its cells stand
-local CLOCK = 30                -- room kept at a cell's right for the time left, whatever it counts
+local WIDTH = 230               -- the bars' smallest width
+local CLOCK = 30                -- space for the time left
 local CELL = Shy.Top.Make.CELL
 local ROW, RULE = CELL.ROW, CELL.RULE
--- Each timer's place, color and sign: a picture of ours (`file`, 24 texels) or one of the hover's glyphs.
+-- The icon is `file`, or `glyph`: the name of a tooltip icon.
 local KINDS = {
 	BREATH = { order = 1, color = Theme.SIGN.breath, file = MEDIA .. "GlyphBreath" },
 	EXHAUSTION = { order = 2, color = { 1.00, 0.70, 0.30 }, glyph = "clock" },
@@ -27,12 +23,12 @@ local KINDS = {
 	DEATH = { order = 4, color = { 0.80, 0.82, 0.88 }, glyph = "home" },
 }
 local OTHER = { order = 5, color = { 0.80, 0.82, 0.88 }, glyph = "clock" }
-local SAMPLE = { { "BREATH", "Breath", 0.62, 37 }, { "EXHAUSTION", "Fatigue", 0.24, 14 } }
+local SAMPLE = { { "BREATH", "Breath", 0.62, 37 }, { "EXHAUSTION", "Fatigue", 0.24, 14 } }   -- examples for Edit Mode
 
 local box, tray
-local active = {}       -- timer -> { label, max, paused, spell }
-local rows = {}         -- the bars, made as needed
-local live = {}         -- the timers shown, in order
+local active = {}       -- timer -> { label, max, paused }
+local rows = {}         -- the bars. rows[i] shows live[i].
+local live = {}         -- the timers that have a bar, in order
 local failed
 
 local function Plain(v)
@@ -45,16 +41,15 @@ local function Clock(seconds)
 	return ("%d:%02d"):format(math.floor(seconds / 60), seconds % 60)
 end
 
--- A bar: a cell whose meter drains in the timer's color. Returns the width its words need.
+-- Sets up a bar for a timer. Returns the width its text needs.
 local function Dress(r, timer, label)
 	local kind = KINDS[timer] or OTHER
-	r.drawn = nil   -- (dressed anew: drawn whole the next time)
+	r.drawn = nil   -- makes Draw set everything again
 	return r:Set({ sign = kind.glyph, file = kind.file, color = kind.color, name = label or "", right = r.clock or "",
 		room = CLOCK, fill = kind.color }) or WIDTH
 end
 
--- A bar as it stands now. It is drawn at every frame: its meter is told when it has moved a STEPS share of the
--- bar (under a pixel), its clock when the second changes, its pause when it changes.
+-- Runs every frame, so it only sets what changed. The bar moves in STEPS steps, each less than a pixel.
 local STEPS = 4096
 local function Draw(r, share, left, paused)
 	r.share = math.max(0, math.min(1, share))
@@ -81,6 +76,7 @@ local function Draw(r, share, left, paused)
 	end
 end
 
+-- Creates two example bars, for Edit Mode and pictures of the screen.
 function Tm.Sample(parent)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(WIDTH, #SAMPLE * ROW + (#SAMPLE - 1) * RULE)
@@ -96,13 +92,11 @@ function Tm.Sample(parent)
 	return Shy.Top.Make.Still(f, WIDTH, cells)
 end
 
--- The bars on screen
-
 local function Slot(i) return (i - 1) * (ROW + RULE) end
 
--- The bars stood in the tray: each the tray's width, one right on the next. Every one wears the hairline along its
--- top but the first of a tray standing by itself, which stands under its own border.
-local need = WIDTH      -- the width the bars' words need
+-- Lays the bars out in the tray. Each has a line along its top, except the first one in a tray that isn't attached to
+-- the notices.
+local need = WIDTH      -- the width the bars' text needs
 local function Lay()
 	local n = #live
 	local width, left, top = tray:Fit(need, n > 0 and Slot(n) + ROW or 0)
@@ -121,11 +115,9 @@ local function Lay()
 	end
 end
 
--- The timers up, in their order, a bar each; the box hugs them, and the column closes up under it.
--- One the alert takes up (Shy.Alarm.Covers: it says it now, in the head or under your character) goes as the
--- head becomes the alert: it fades where it stands, FOLD seconds, and the rest close up.
+-- Rebuilds `live` and its bars. A bar the alert has taken over fades out where it is, in FOLD seconds.
 local FOLD = 0.2
-local folding = {}      -- a bar the alert took -> { at }
+local folding = {}      -- a bar that's fading out -> { at }
 local function Arrange()
 	local was = {}
 	for i, timer in ipairs(live) do was[timer] = i end
@@ -134,10 +126,10 @@ local function Arrange()
 		if not Shy.Alarm.Covers(timer) then live[#live + 1] = timer end
 	end
 	table.sort(live, function(a, b) return (KINDS[a] or OTHER).order < (KINDS[b] or OTHER).order end)
-	-- Arranging with nothing running: one bar, so the drawer stands there as it does in play.
+	-- An example bar in Edit Mode.
 	local sample = #live == 0 and HUD.Sampling(box)
 	if sample then live[1] = SAMPLE[1][1] end
-	-- (A bar the alert took is taken out of the rows while it fades, and back among them once it has.)
+	-- A fading bar isn't in `rows`. Fold puts it back.
 	for timer, i in pairs(was) do
 		if Shy.Alarm.Covers(timer) and active[timer] then
 			folding[rows[i]] = { at = GetTime() }
@@ -164,7 +156,7 @@ local function Arrange()
 	Shy.Top.Apply()
 end
 
--- The bars the alert took: fading, then put back among the rows, unseen.
+-- One frame of the fade out. A bar that's done goes back into `rows` to be used again.
 local function Fold()
 	local now = GetTime()
 	for r, f in pairs(folding) do
@@ -175,7 +167,7 @@ local function Fold()
 			r:Hide()
 			rows[#rows + 1] = r
 			HUD.Update(box)
-			Shy.Top.Apply()   -- (the last of them gone: the piece takes no room now)
+			Shy.Top.Apply()   -- the tray may be empty now
 		end
 	end
 end
@@ -199,17 +191,17 @@ local function Safe(fn, ...)
 	end
 end
 
-local function Start(timer, value, max, paused, label, spell)
+local function Start(timer, value, max, paused, label)
 	timer = Plain(timer)
 	if not timer or timer == "UNKNOWN" then return end
-	active[timer] = { label = Plain(label), max = Plain(max), paused = Plain(paused) == 1 or Plain(paused) == true, spell = Plain(spell) }
+	active[timer] = { label = Plain(label), max = Plain(max), paused = Plain(paused) == 1 or Plain(paused) == true }
 	if Tm.on then Arrange() end
 end
 
 local function Event(_, event, ...)
 	if event == "MIRROR_TIMER_START" then
-		local timer, value, max, _, paused, label, spell = ...
-		Start(timer, value, max, paused, label, spell)
+		local timer, value, max, _, paused, label = ...
+		Start(timer, value, max, paused, label)
 	elseif event == "MIRROR_TIMER_STOP" then
 		local timer = Plain((...))
 		if timer and active[timer] then
@@ -223,18 +215,18 @@ local function Event(_, event, ...)
 	else
 		wipe(active)
 		for i = 1, 3 do
-			local timer, value, max, _, paused, label, spell = GetMirrorTimerInfo(i)
-			Start(timer, value, max, paused, label, spell)
+			local timer, value, max, _, paused, label = GetMirrorTimerInfo(i)
+			Start(timer, value, max, paused, label)
 		end
 		if Tm.on then Arrange() end
 	end
 end
 
+-- For tests.
 function Tm.Live()
 	local list = {}
 	for i, timer in ipairs(live) do
 		local r, a = rows[i], active[timer]
-		-- (A sample, in layout mode: its words as drawn.)
 		list[#list + 1] = { timer = timer, label = a and a.label or r.name:GetText(), share = r.share, left = r.right:GetText(),
 			paused = a and a.paused, row = r, sample = a == nil or nil }
 	end
@@ -250,18 +242,17 @@ local function Build()
 		point = { "TOP", "TOP", 0, -34 },
 		shown = function() return Tm.on == true and (#live > 0 or next(folding) ~= nil) end,
 		away = function() return Tm.on ~= true end,
-		-- (Arranging the screen: a bar to place it by, gone with the outlines.)
+		-- Called when Edit Mode opens or closes.
 		sample = function()
 			if Tm.on and box then Safe(Arrange) end
 		end,
-		-- First in the drawer under the head: nothing at the top is more urgent.
+		-- The lowest order in the tray, so it's always first: nothing there is more urgent.
 		top = { order = 7, sample = Tm.Sample, passing = true, wrap = true,
-			-- (A bar still fading keeps its room: it goes where it stands, in the drawer.)
 			empty = function() return #live == 0 and next(folding) == nil end },
 	})
 	box:EnableMouse(false)
 	box:SetScript("OnUpdate", Shy.Clocked("timers: the bars, a frame", function() Safe(Tick) end))
-	-- The column lays the bars again as its width, who hangs in the drawer or the look changes.
+	-- Shy.Top calls `lay` when the tray's width or place changes, or the look.
 	tray = Shy.Top.Tray(box, { least = WIDTH, lay = function()
 		if Tm.on then Safe(Lay) end
 	end })
@@ -271,11 +262,9 @@ local function Build()
 	end
 	Shy.Entered(events)
 	events:SetScript("OnEvent", Shy.Clocked("timers: a timer started or stopped", function(...) Safe(Event, ...) end))
-	-- (A sign's light and a tab's wash are the theme's to color.)
 	Shy:On("SHY_THEME", function()
 		if Tm.on and #live > 0 then Safe(Arrange) end
 	end)
-	-- The alert took a timer up, or let it go.
 	Shy:On("SHY_ALARM", function()
 		if Tm.on then Safe(Arrange) end
 	end)

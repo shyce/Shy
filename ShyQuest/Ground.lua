@@ -1,39 +1,21 @@
--- Quest ground: where what a quest asks for is found, on the world map and the minimap.
+-- The lit quest areas on the world map and the minimap: where to find what a quest needs.
 --
--- One thing is lit at a time: what the leading stop needs now, or a hovered or clicked pin's quests.
--- Nothing is drawn for the other quests beyond their marks.
+-- One stop is lit at a time: the pin you hover or clicked, or else what the leading stop needs now. Pins.lua picks it.
 --
--- What there is to do has a color of its own (KIND): kill, loot, gather, talk, go. The ground of a kind
--- is a region: one outline round everything within reach of a spawn, spawns near one another sharing
--- it. It is filled flat and faint in the color (thin rows of plain lines across it, each cut where the
--- outline is), its edge is one
--- textured line (Media\Edge: a hairline in the color on a deep case of it, a soft shadow falling
--- outward) and on that edge a second, wider one (Media\Glow: empty on its outward half, on its inward
--- half a hug of the color fading in). Two kinds on one spot overlap, and the overlap is where both
--- are done. A thing with
--- only a few spawns far apart is found by its exact places: a painted pointer (Shy.Art) at each, at any
--- zoom; a camp or a crowd is its ground alone. An object (a pine cone, a chest, a totem) stands where
--- it is: a pointer at each of its places, however many, and never ground. What a search found at its
--- exact places is those pointers and nothing else: no ground round someone who stands in one spot. Nor round an objective
--- found only at exact places (three valves, a wardrobe, a creature with a name): its pointers, and
--- neither a ground of its own nor the game's area for the quest.
--- A dot or a pointer under the mouse says who or what stands there (Ground.SpawnAt); the map has no key
--- of its own for it (the card, the hovers and the quest log say what is done to what).
--- It is for a zone's own map, or a view about as close: on a continent's map with the zone a small part of
--- the window none of it is drawn, too small there to read and in the way of the zones (Pins.lua's Near).
--- A clicked ground keeps its light, and a gleam runs along its edge.
--- Where the game itself has an area for a quest (the server sends polygons for many quests), a
--- QuestPOIFrame of ours draws that instead of the spawn outline, with the same edge and glow baked
--- into a strip per kind (Media\Blob<Kind>), since such a frame tints nothing. Of an area in pieces,
--- only those holding spawns of what is still to do are kept: a camp whose work is done goes from the
--- maps and from the route.
--- The minimap draws the same ground in lighter weights, clipped at its rim, turned with the map; where
--- a ground runs on past the rim, its outline carries on along the rim, so what shows of it is closed.
--- Nothing is added to the map as light, so no amount of ground can white it out.
+-- Words used here:
+--   kind      what you do there (ns.KIND: kill, loot, gather...). It sets the color.
+--   ground    an outline around the spawns of one kind, with a faint fill. For enemies, which roam.
+--   pointer   an icon at an exact place: an object, a person, an enemy with few spawns
+--   dot       one spawn on a ground
+--   area      the game's polygon for a quest. It becomes the ground when the data has no spawns (made.Blobs).
+--   set       everything to draw for one stop on one map (made.Make)
+--   under     underground, as in a cave. Drawn dashed, and gray until you're down there (Ink).
+--   rim       where a ground goes past the minimap's edge, its outline continues along that edge
+--   plate     the frame the minimap's ground is drawn on. Walking only slides it.
 --
--- What it costs: an outline is traced once and kept by what it is of, a large one as a job spread over
--- frames, as is asking the game for an area (Work that waits); the minimap's lines are laid again only
--- when something moved. The task manager says what each piece of work took.
+-- Tracing a large outline and asking the game for an area take too long for one frame, so they run as jobs, and the
+-- maps are drawn again when one is done. The route is rebuilt often, so outlines and sets are cached by what they were
+-- made from. The minimap's code runs every frame while you move: set only what changed there, and make no tables.
 
 local ADDON, ns = ...
 local D, W, L, R = ns.Data, ns.World, ns.Log, ns.Route
@@ -43,134 +25,122 @@ local C = UI.colors
 local Ground = {}
 ns.Ground = Ground
 
-local UNITS = 10000
--- A ground's shape: how far it reaches from its spawns, and how finely it is drawn.
+local UNITS = 10000    -- map units across a map. Places in the data are in these.
 local SHAPE = {
-	radius = 40,  -- yards: how far from a spawn its ground reaches (its wander, and room to pull it)
-	floor = 13,  -- and on the world map at least this much on screen
-	step = 1.3,  -- the reach grows from SHAPE.radius in steps of this, so a zoom seldom redraws
-	reach = 1.5,  -- the grid is told how near a spawn is out to this many radii
-	fine = 3,  -- grid cells to a radius
-	hole = 14,  -- a gap inside a region smaller than this many square radii is closed
-	slack = 0.03,  -- an outline's kept points are within this of it, in radii
-	most = 1500,  -- spawns taken for the world map
-	few = 12,  -- a thing with no more spawns than this, nearly every one a place of its own, is
-	-- found by its exact places
+	radius = 40,  -- yards from a spawn to the outline: how far it roams, and room to pull it
+	floor = 13,  -- but at least this many screen pixels on the world map
+	step = 1.3,  -- the radius grows in steps of this factor, so a zoom seldom needs a new outline
+	reach = 1.5,  -- radii from a spawn that the grid covers
+	fine = 3,  -- grid cells per radius
+	hole = 14,  -- a gap smaller than this is filled, in square radii
+	slack = 0.03,  -- how far the simplified outline may be off, in radii
+	most = 1500,  -- spawns per set
+	few = 12,  -- up to this many spawns, nearly all far apart, get pointers and no ground
 }
-SHAPE.level = 1 - 1 / SHAPE.reach  -- its value one radius from the nearest spawn: where the outline runs
-SHAPE.lows = {}                    -- (Gather's: which of a list's spawns stand under the ground)
-SHAPE.mine = { n = 0, x = {}, y = {}, north = {}, west = {} }   -- (Gather's: a list's spawns on the map)
--- How grounds, pointers and dots are drawn on the world map and the minimap.
+SHAPE.level = 1 - 1 / SHAPE.reach  -- the grid's value one radius from a spawn, where the outline is (Ground.Loops)
+-- Scratch tables for Gather: one list's spawns on the map, and which of them are underground.
+SHAPE.lows = {}
+SHAPE.mine = { n = 0, x = {}, y = {}, north = {}, west = {} }
+-- Sizes are screen pixels on the world map, and minimap units on the minimap.
 local DRAW = {
 	miniMost = 70,  -- pointers on the minimap
-	miniDots = 160,  -- spawns shown as dots on the minimap while the player stands on their ground
-	miniDot = 16,  -- a spawn's picture cell on the minimap (Spawns: 32 texel cells, its picture ten units of it)
-	dotLight = 0.45,
-	dotDeep = 0.32,  -- a spawn's face: this far toward white; its case: this much of the color
-	miniFar = 80,  -- yards past the minimap's corner still chosen, for the steps until the next choice
-	miniNear = 25,  -- yards: a pointer this near the player fades, so the arrow stays clear
+	miniDots = 160,  -- dots on the minimap. They only show while you stand on the ground.
+	miniDot = 16,  -- size of a cell of Spawns.blp. The dot itself is about ten of it.
+	dotLight = 0.45,  -- a dot's face: this far from its color to white
+	dotDeep = 0.32,  -- its dark rim: this much of its color
+	miniFar = 80,  -- yards past the minimap's corner that are still chosen, since you walk on before the next choice
+	miniNear = 25,  -- yards from you where a pointer starts to fade, to keep your arrow clear
 	miniNearAlpha = 0,
-	-- A pointer's painted picture (Shy.Art): sized to match a quest objective mark on each map, centered on its place.
+	-- A pointer is as big as a quest objective's mark on the same map.
 	spot = Shy.Art.Side(Shy.Maps.MARKER.map.quest),
 	miniSpot = Shy.Art.Side(Shy.Maps.MARKER.mini.quest),
 	mapDot = 14,
-	mapDots = 400,  -- a spawn's picture cell on the world map, and the most shown
-	-- The edge line's thickness in screen pixels (the hairline runs along its middle, the shadow on the
-	-- outward half) and the glow line's (centred on the edge too, its outward half empty); the media builder
-	-- draws the strips for these. The minimap's are the same strips thinner.
+	mapDots = 400,  -- dots on the world map
+	-- Thickness of the outline and its glow. Both textures are centered on the outline: Edge has its shadow on the outer
+	-- half, Glow is empty there.
 	edge = 8,
 	glow = 28,
 	miniEdge = 6,
 	miniGlow = 16,
-	widthSlack = 0.03,  -- a zoom tells the outlines their width again once it is this share off (under a pixel)
-	-- The fill: rows about DRAW.fillRow screen pixels high, each from the outline to the outline, so its steps
-	-- are hidden under the edge. Its lines are plain and whole; the frame they are on is faint.
+	widthSlack = 0.03,  -- widths and icons are only resized once a zoom puts them off by this share
+	-- The fill is rows of plain lines. They're opaque, and this is the alpha of the frame they're on.
 	fillAlpha = 0.16,
 	miniFillAlpha = 0.14,
 	fillRow = 3,
-	miniFillRow = 6,  -- (the minimap's rows: a third fewer to lay than at 4, and as smooth at its size)
-	fillMost = 600,  -- rows at most down one ground, however far the map is zoomed in
-	-- Ground under the ground (a camp in a cave): seen through the hill, its edge dashed (screen pixels on and
-	-- off; the minimap's in its own units), its fill and glow this much of the ground's on top.
+	miniFillRow = 6,
+	fillMost = 600,  -- rows per ground, however far you zoom in
+	-- Underground: the length of the dashes and gaps, and how strong the fill and glow are.
 	dash = 7, dashGap = 5, miniDash = 5, miniDashGap = 4,
-	dashMost = 240,  -- dashes round one outline at most: a longer one has longer dashes, never more of them
+	dashMost = 240,  -- dashes per outline. A longer outline gets longer dashes.
 	underFill = 0.5, underGlow = 0.4,
-	underGrey = { 0.6, 0.61, 0.64 },  -- what's under the ground wears this while you aren't down there (Ink)
-	breath = 2.4,
-	breathLow = 0.78,  -- the glow's slow pulse: seconds, lowest alpha
+	underGrey = { 0.6, 0.61, 0.64 },
+	breath = 2.4,  -- seconds for the glow to fade from full to breathLow
+	breathLow = 0.78,
+	-- The light that runs along a clicked ground's outline. Speed is per second.
 	gleamLength = 90,
-	gleamSpeed = 190,  -- a clicked ground's gleam: screen pixels long, screen pixels a second
-	gleamWide = 2.6,  -- its line's thickness in screen pixels
-	apart = 100,  -- map units: an object's spawns spanning this much count as spread out
-	names = 2,  -- names in a row of the key
+	gleamSpeed = 190,
+	gleamWide = 2.6,
+	apart = 100,  -- map units: a quest giver object whose spawns span more than this could be at any of them
+	names = 2,  -- names in a hover's row before "+3"
 }
--- Spawns: a cell a kind across (the case on its top row, the face under it), 8 by 2.
+-- Each kind's column in Spawns.blp: 8 columns, the dark rim in the top row and the face below it.
 local SPAWN_CELL = { kill = 0, loot = 1, gather = 2, talk = 3, go = 4, find = 5, escort = 6, body = 7, farm = 1 }
 local SOLID = "Interface\\Buttons\\WHITE8X8"
 local MEDIA = ns.MEDIA
 local EDGE_ART, GLOW_ART, DASH = MEDIA .. "Edge", MEDIA .. "Glow", MEDIA .. "Dash"
 local Art = Shy.Art
 local DOT_ART = ns.MEDIA .. "Spawns"
-local STRIPE = { 0.25, 0.5 } -- the solid stretch of the dash's picture
--- The game's own areas (QuestPOIFrame): the frame draws only the game's own pictures (a file of ours, TGA or
--- BLP, is its solid green), so it is asked where its area is instead:
--- UpdateMouseOverTooltip(x, y) says whether a point of the map lies in it, and a grid of such points
--- (BLOB.sample across the map's width, as many down as its height is to its width) becomes the area's own
--- ground, drawn with the same lines as a spawn's. Only where that gives nothing does the frame itself
--- draw, with the game's white border and no fill.
+local STRIPE = { 0.25, 0.5 } -- the solid part of Dash.blp, left to right
+-- The game's areas. A QuestPOIFrame can only draw Blizzard's textures (ours come out solid green) and can't be tinted.
+-- So it's asked for the shape instead: UpdateMouseOverTooltip(x, y) returns whether a point is inside. The points of a
+-- grid that are inside become a ground like any other. If there are none, the frame itself is shown, with the game's
+-- white border and no fill.
 local BLOB = {
-	sample = 160,
+	sample = 160,  -- grid points across the map. There are two thirds as many down.
 	fill = 0,
 	border = 255,
 	scalar = 1.0,
 	spline = 12,
-	reach = 1.15,  -- a sample's ground reaches this many cells, so the outline hugs the samples
-	near = 2,  -- cells: a spawn this near a piece of the game's area is of that piece
+	reach = 1.15,  -- grid cells from a point to the outline
+	near = 2,  -- a spawn up to this many cells away belongs to a piece of the area (Live)
 }
 local BLIZZARD_BORDER_WHITE = "Interface\\WorldMap\\UI-QuestBlob-Outside-white"
 local BLIZZARD_FILL = "Interface\\WorldMap\\UI-QuestBlob-Inside"
 
--- The game lays a line's picture along it from start to end with the picture's top on the LEFT of the
--- way. The loops run with the ground on their left with y down, which is on their right on the screen,
--- so a line laid from a piece's start to its end has the strip's top outward: the edge's shadow and the
--- glow's full end, as they should be.
+-- A line's texture has its top on the left of the direction it's drawn in. Outlines run so that this is the outside.
 
--- The kinds and their colors are the marks' (Marks.lua): an objective's mark, its ground and the
--- pointers on that ground are one color.
+-- Marks, grounds and pointers of a kind share its color (Marks.lua).
 local KIND = ns.KIND
 Ground.KIND = KIND
+-- Drawing order. The last is on top.
 local ORDER = { "kill", "loot", "gather", "talk", "buy", "go", "escort", "farm", "find" }
--- How a place serves a quest (Route.lua's GoalPlaces, and "start", "go", "find" here) to its kind,
--- and the word for it where the kind's own doesn't say it.
+-- Lists of places come with a `what`: { how, name, id, quest, objective, pinned, needs, object }. `how` is what you do
+-- there, from GoalPlaces in Route.lua, or "start", "find" or "farm" from this file. HOW gives its kind.
 local HOW = ns.HOW
-local UNDER = 1        -- the level under the ground (Shy.Way.UNDER), as Data/Levels.lua writes it
+local UNDER = 1        -- W.SpawnLevel's and Shy.Way.Level's value for underground
+-- For hovers, where the kind's word doesn't fit.
 local WORD = { use = "Use", sells = "Buy", auction = "Buy at", start = "Quest" }
 local FOUND = { how = "find" }
--- What is done to an object (a pine cone, a chest, a totem): it stands where it is, so it is found at
--- its places, a pointer at each, never ground. Ground is for what wanders round where it stands.
+-- True for an object. It doesn't roam, so it gets pointers and never a ground.
 local STILL = { use = true, holds = true }
 local function Still(what)
 	return what ~= nil and (STILL[what.how] or what.object) == true
 end
--- Ground is only for a crowd of enemies, to show how far a pull reaches. Everything else (a vendor, a
--- person to talk to, a thing to gather, a lone enemy) is a pointer at its place. (A search's crowd is one
--- too: what it looked for is mostly creatures.)
+-- Only these get a ground. A search ("find") mostly looks for creatures.
 local ENEMY = { kill = true, drops = true, find = true, farm = true }
 
--- Work that waits
+-- Jobs
 
--- Two things take longer than a frame has to spare: tracing the outline of a large ground, and asking
--- the game where a quest's area is. They run as jobs, a few milliseconds a frame, and the maps are
--- drawn again when one is done. A job calls Breathe() as it goes, which hands the rest of the frame
--- back once the jobs' share of it is spent.
-local SHARE = 2              -- milliseconds of a frame the jobs may take
-local jobs = {}              -- oldest first: { run (a coroutine), name, took, fail }
-local working = false        -- a job is running now
+-- For tracing a large outline and asking the game for an area. A job is a coroutine that calls Breathe() often, which
+-- yields once the jobs have used their share of the frame.
+local SHARE = 2              -- milliseconds a frame for all jobs
+local jobs = {}              -- oldest first: { run (the coroutine), name, took, fail }
+local working = false        -- a job is running right now
 local sliceFrom = 0          -- when this frame's share began
-local stepping = false       -- the next step is on its way
-local failed, failedTold     -- the last job's error, for the timing report; said once in chat
+local stepping = false       -- Step will run in the next frame
+local failed, failedTold     -- the last job's error, and whether chat has mentioned one
 
--- The world map's lit ground is laid the same way, in turns of its own (laying: Ground.Map).
+-- Drawing the world map's ground is split over frames too, but not as a job (Ground.Map). TURN is milliseconds a frame.
 local laying = { TURN = 3 }
 local function Breathe()
 	if working then
@@ -187,8 +157,7 @@ local function StepSoon()
 	C_Timer.After(0, Step)
 end
 
--- One frame's share: the oldest job runs until it is done, has had the share, or asks for the next
--- frame (it yields "frame").
+-- Runs jobs for one frame's share. A job that yields "frame" ends the share early, because it has to wait for the game.
 function Step()
 	stepping = false
 	sliceFrom = debugprofilestop()
@@ -215,7 +184,6 @@ function Step()
 	if jobs[1] then StepSoon() end
 	if finished and ns.ApplyPins then ns.ApplyPins() end
 	if broke then
-		-- The game shows no errors here: said once in chat, and handed to the error bag.
 		failed = broke
 		if not failedTold then
 			failedTold = true
@@ -225,19 +193,19 @@ function Step()
 	end
 end
 
--- Run fn as a job. fail: called if it errors, to leave things as they were.
+-- Runs fn as a job. `fail` runs if it errors, to undo what the caller set up.
 local function Later(name, fn, fail)
 	jobs[#jobs + 1] = { run = coroutine.create(fn), name = name, took = 0, fail = fail }
 	StepSoon()
 end
 
--- Outlines are kept by what they are of (a key the caller makes): the route is rebuilt far more often
--- than the ground changes. A ground of more than SOON points is traced as a job when the caller can
--- `wait`: nil comes back until it is done.
+-- Returns the outline around the n points, cached by `key`. With `wait`, more than SOON points are traced as a job, and
+-- it returns nil until that's done.
 local SOON = 150
 local MOST_TRACED = 60
-local traced, tracedCount = {}, 0   -- by key: the loops (Ground.Loops), or false while they are being traced
-local tracedAt = { clock = 0, done = 0 }      -- by key: when it was last asked for
+local traced, tracedCount = {}, 0   -- by key: Ground.Loops' result, or false while a job is on it
+-- By key: when it was last asked for, as a count of calls (clock). done: goes up when a job finishes one.
+local tracedAt = { clock = 0, done = 0 }
 local function Traced(key, xs, ys, n, radius, wait)
 	local loops = traced[key]
 	tracedAt.clock = tracedAt.clock + 1
@@ -247,8 +215,7 @@ local function Traced(key, xs, ys, n, radius, wait)
 	end
 	if loops == false and wait then return nil end
 	if loops == nil then
-		-- Full: the one asked for longest ago goes (never one being traced). All of them at once, a route
-		-- with more than MOST_TRACED to draw traced every one again, over and over, standing still.
+		-- Full: drop only the one unused the longest. Dropping all would trace everything again and again on a big route.
 		if tracedCount >= MOST_TRACED then
 			local oldest, stamp
 			for k, at in pairs(tracedAt) do
@@ -262,11 +229,10 @@ local function Traced(key, xs, ys, n, radius, wait)
 		tracedAt[key] = tracedAt.clock
 		if wait and n > SOON then
 			tracedCount = tracedCount + 1
-			-- The caller's lists are its own to use again: the job has copies.
+			-- The caller reuses its lists, so the job needs copies.
 			local px, py = {}, {}
 			for i = 1, n do px[i], py[i] = xs[i], ys[i] end
 			traced[key] = false
-			-- (Broken off, it is asked for again: left as being traced, that ground was never drawn at that zoom.)
 			Later("outline, as a job", function()
 				traced[key] = Ground.Loops(px, py, n, radius)
 				tracedAt.done = tracedAt.done + 1
@@ -277,19 +243,18 @@ local function Traced(key, xs, ys, n, radius, wait)
 			return nil
 		end
 	end
-	-- (Counted once traced: a laying of the lit ground let go halfway leaves none behind.)
 	local from = debugprofilestop()
 	loops = Ground.Loops(xs, ys, n, radius)
 	Shy.Clock("outline, at once"):Lap(debugprofilestop() - from)
+	-- Counted only now, because Ground.Map can abandon its coroutine in the middle of Loops.
 	if traced[key] == nil then tracedCount = tracedCount + 1 end
 	traced[key] = loops
-	tracedAt.done = tracedAt.done + 1
 	return loops
 end
 
 -- What a stop is about
 
--- { map, x, y } points to a list of { map, points = { x, y, x, y, ... } }.
+-- Turns { map, x, y } points into the data's format: a list of { map, points = { x, y, x, y, ... } }.
 local function AsPlaces(points)
 	local places, by = {}, {}
 	for _, point in ipairs(points) do
@@ -305,16 +270,13 @@ local function AsPlaces(points)
 	return places
 end
 
--- The place lists a stop's quests cover ({ map, dungeon, points } records), the names of what is
--- there, and what each list is ({ how, name, quest, objective }, by the list's index). A zone stop gives
--- its quest givers.
---   live: only what is needed now (a guide step's objectives and kill targets, an objective pin), for a
---   stop lit unasked. Not quests a step only accepts or turns in, and no NPCs to talk to.
---   What it returns is its own, filled again at its next call: keep what you need of it before then (Prepare).
--- (Its helpers read and fill OF, so a call makes nothing of its own. Each what it makes is kept by what it is of.)
+-- Ground.Of(stop, live) collects what to light for a stop. Returns the lists of places, the names of what's there, and
+-- a `what` for each list. The next call reuses all three tables.
+--   live   only what's left to do, for a stop you didn't pick yourself: no quests to accept or turn in.
+-- OF holds its helpers and the tables they fill. kills and starts cache the `what` tables made here.
 local OF = { lists = {}, names = {}, whats = {}, seen = {}, named = {}, asked = {}, NONE = {}, more = {}, called = {},
 	groundNames = {}, kills = setmetatable({}, { __mode = "k" }), starts = setmetatable({}, { __mode = "k" }) }
--- what: one { how, name } for all of `more`, or one for each of them by index.
+-- Adds the lists in `more` and the names in `called`. what: one for all of them, or a table with one for each list.
 function OF.Take(more, called, what)
 	local lists, whats, seen = OF.lists, OF.whats, OF.seen
 	for i, places in ipairs(more or OF.NONE) do
@@ -332,19 +294,18 @@ function OF.Take(more, called, what)
 		end
 	end
 end
--- One list of places, under one name.
 function OF.One(places, name, what)
 	OF.more[1], OF.called[1] = places, name
 	OF.Take(OF.more, OF.called, what)
 end
--- (Kept by number: a quest's id and its objective.)
+-- objective: nil for the whole quest.
 function OF.Quest(id, objective)
 	local key = id * 100 + (objective or 0)
 	if OF.asked[key] then return end
 	OF.asked[key] = true
 	OF.Take(R.Ground(id, objective))
 end
--- Whether a quest starts only from an item that the player hasn't looted or accepted yet.
+-- True if a quest you haven't taken only starts from items, and you have none of them.
 function OF.AwaitsStarterItem(id)
 	if not id or L.Has(id) or L.Done(id) then return false end
 	local quest = D.Quest(id)
@@ -357,7 +318,7 @@ function OF.AwaitsStarterItem(id)
 	end
 	return hasItem
 end
--- Take R.GroundOf's lists while also recording each source's name so "Where to look:" is never blank.
+-- Adds the places of one goal token. R.GroundOf returns no names, so they're taken from its sources.
 function OF.TakeGroundOf(token)
 	local lists, called, from = R.GroundOf(token)
 	if (not called or not called[1]) and from then
@@ -374,9 +335,8 @@ function OF.TakeGroundOf(token)
 	end
 	OF.Take(lists, called, from)
 end
--- A quest started by an object with spread-out spawns: it is at one of them, so all are shown, live
--- or not. An NPC or a fixed object has its pin only. One started by an item: wherever the item is
--- had (who drops it, what holds it, who sells it), only while the quest isn't started and the item isn't carried.
+-- Adds where to start a quest you haven't taken, when its pin alone doesn't show it: an item you don't have (what drops
+-- or sells it), or an object that could be at any of several far apart spawns.
 function OF.Starter(id)
 	if not id or L.Has(id) or L.Done(id) then return end
 	local quest = D.Quest(id)
@@ -404,12 +364,12 @@ function OF.Starter(id)
 		end
 	end
 end
+-- Adds what a guide step needs (its view from G.View).
 function OF.View(view, live)
 	if not view then return end
 	for _, line in ipairs(view.lines) do
-		-- A "complete" line shows its one objective; accept and turnin lines the whole quest. Lit unasked,
-		-- a step's objectives and items show though the step says to do another first ("then"): its pin
-		-- stands for all of them, as its hover lists them.
+		-- With `live`, objectives and items show even if another line has to be done first (not line.can). The step's one
+		-- pin is for all of them.
 		local objective = line.command == "complete" or line.command == "collect"
 		if line.id and not line.done and (not live or line.can or objective) then
 			if line.command == "complete" then
@@ -418,8 +378,6 @@ function OF.View(view, live)
 				if not live and not OF.AwaitsStarterItem(line.id) then OF.Quest(line.id) end
 				OF.Starter(line.id)
 			elseif line.command == "collect" then
-				-- (Lit unasked or hovered alike: a step that gathers an item before an objective that needs
-				-- it lit only the objective's ground under the mouse, the forge without the diggers.)
 				OF.TakeGroundOf({ kind = "i", id = line.id })
 			elseif not live and line.command == "turnin" then
 				OF.Quest(line.id)
@@ -449,20 +407,18 @@ function OF.View(view, live)
 		end
 	end
 end
--- An objective pin shows that objective, any other the whole quest; a merged pin, each member's.
--- Whether a stop lights its own objective alone: an objective's mark ("goal766:2"), or a stop of the route the arrow
--- was pointed at past the lead. (Every stop of the route has a key: the key alone doesn't say.)
+-- True if a stop should light only one objective, not all of its quest's: it's one objective's pin (key
+-- "goal766:2"), or you pointed the arrow at a stop other than the leading one.
 function OF.Alone(each)
 	local key = each.key
 	if key and key:find("^goal%d+:") then return true end
 	local target = ns.Arrow and ns.Arrow.Target and ns.Arrow.Target()
 	return target ~= nil and not target.lead and target.about == each
 end
+-- Adds what one stop needs. A merged pin has several (stop.members).
 function OF.Member(each, live)
 	for _, action in ipairs(each.actions or OF.NONE) do
-		-- (Standing on its ground, the route's own stop for a quest of several lights all of them, each
-		-- spawn in its objective's shade: the camp is where they are told apart. An objective's mark, or
-		-- one pointed at, lights its own alone.)
+		-- While you're in its area (each.among), a quest with several objectives lights them all, each in a different shade.
 		local several = each.among and action.kind == "goal" and ns.Objectives(action.id) ~= nil and not OF.Alone(each)
 		local skipObjectives = action.kind == "pickup" and (OF.AwaitsStarterItem(action.id) or L.Has(action.id) or L.Done(action.id))
 		if (not live or action.kind == "goal") and not skipObjectives then
@@ -472,11 +428,10 @@ function OF.Member(each, live)
 	end
 end
 function Ground.Of(stop, live)
-	-- From a search: places already known.
+	-- A search result or ShyFarm's farm has its places in stop.places.
 	if not stop.ground and stop.places then stop.ground = { AsPlaces(stop.places) } end
 	if stop.ground then
 		local whats = {}
-		-- (Where you farm is its own kind, in its own color: ShyFarm's farm stop.)
 		local how = stop.farm and "farm" or "find"
 		for i = 1, #stop.ground do whats[i] = { how = how, name = stop.who } end
 		return stop.ground, { stop.who }, whats
@@ -485,6 +440,7 @@ function Ground.Of(stop, live)
 	wipe(OF.seen)
 	wipe(OF.named)
 	wipe(OF.asked)
+	-- A zone's pin shows its quest givers.
 	if stop.kind == "zone" then
 		if live then return lists, names, whats end
 		for _, quest in ipairs(stop.zone.quests) do
@@ -518,8 +474,8 @@ function Ground.Of(stop, live)
 	return lists, names, whats
 end
 
--- The stop to light unasked: `stop` if it has spawns to look for, else the next of the first AHEAD
--- stops that has (a turn-in on the way doesn't dim the objectives still being worked on).
+-- Ground.Working returns the stop to light when you haven't picked one: `stop` if it has places to show, or the first
+-- of the next AHEAD that does, so a turn-in on the way doesn't hide the area you're working in. If none does, `stop`.
 local AHEAD = 4
 function OF.Looks(each)
 	for _, places in ipairs((Ground.Of(each, true))) do
@@ -541,8 +497,9 @@ end
 
 -- Map to world
 
--- A zone map is an affine piece of the world: three corners are asked of the game once, and each
--- spawn's world position is then computed.
+-- Three corners of a zone's map in the world are enough to work out any point, without asking the game for each spawn.
+-- Returns nil if the game can't place the map. frames has a frame by map, plus n (how many) and missed (failed tries),
+-- which Prepare uses.
 local frames = {}
 local function Frame(map)
 	local frame = frames[map]
@@ -550,7 +507,6 @@ local function Frame(map)
 		local c, n0, w0 = W.ToWorld(map, 0, 0)
 		local cx, nx, wx = W.ToWorld(map, UNITS, 0)
 		local cy, ny, wy = W.ToWorld(map, 0, UNITS)
-		-- (Counted: a set made while a map it needed couldn't be placed is made again once a map is, Prepare.)
 		if not c or cx ~= c or cy ~= c then
 			frames.missed = (frames.missed or 0) + 1
 			return nil
@@ -568,28 +524,27 @@ local function Frame(map)
 	return frame
 end
 
--- The world position of a point of a map (map units).
+-- Map units to world yards: north, west.
 local function ToWorld(frame, x, y)
 	return frame.n0 + frame.nx * x + frame.ny * y, frame.w0 + frame.wx * x + frame.wy * y
 end
 
 -- Outlines
 
--- The ground is everything within a radius of a spawn: a circle round each, and where circles meet
--- one outline round them all. Nothing is added up: a thick camp reaches no farther past its spawns
--- than a lone one. Each grid node holds how near its nearest spawn is (1 on it, SHAPE.level a radius off,
--- 0 at SHAPE.reach radii and past), so the outline is traced where that is SHAPE.level.
+-- The outline around everything within a radius of any spawn, by marching squares. A grid node's value says how near
+-- its nearest spawn is: 1 on it, SHAPE.level one radius away, 0 from SHAPE.reach radii on. The outline is where it's
+-- SHAPE.level.
 
--- A square of the grid cut by the outline: the edges it enters and leaves by (1 top, 2 right,
--- 3 bottom, 4 left), by which corners are inside (top left 1, top right 2, bottom right 4, bottom
--- left 8), what is inside on the left of the way. Two opposite corners: SADDLE, apart or joined.
+-- The edges where the outline enters and leaves a grid square (1 top, 2 right, 3 bottom, 4 left), with the ground on
+-- its left when y points down. The index is the sum of the corners inside: top left 1, top right 2, bottom right 4,
+-- bottom left 8. SADDLE is for two opposite corners, which count as separate or joined.
 local SEGMENTS = {
 	{ 4, 1 }, { 1, 2 }, { 4, 2 }, { 2, 3 }, false, { 1, 3 }, { 4, 3 }, { 3, 4 }, { 3, 1 }, false, { 3, 2 }, { 2, 4 }, { 2, 1 }, { 1, 4 },
 }
 local SADDLE = { [5] = { { 4, 1, 2, 3 }, { 4, 3, 2, 1 } }, [10] = { { 1, 2, 3, 4 }, { 1, 4, 3, 2 } } }
 
--- Where the outline crosses edge `edge` of the square at column i, row j: the edge's key (the squares
--- either side of it agree on it), and the point, in cells. a, b, c, d: the square's corners, as above.
+-- Where the outline crosses an edge of the square at column i, row j. Returns a key for the edge, the same for both
+-- squares that share it, and the point in cells. a to d: the corners' values, in SEGMENTS' order.
 local function Crossing(edge, i, j, cols, a, b, c, d)
 	local node = j * cols + i
 	if edge == 1 then return node * 2, i + (SHAPE.level - a) / (b - a), j end
@@ -598,8 +553,8 @@ local function Crossing(edge, i, j, cols, a, b, c, d)
 	return node * 2 + 1, i, j + (SHAPE.level - a) / (d - a)
 end
 
--- A closed line of `count` points (x, y, x, y, ...) without those within `slack` of the line between
--- the points kept either side of them. Returns the kept points, with .n.
+-- Simplifies a closed line of `count` points (x, y, x, y, ...): drops those within `slack` of a straight line between
+-- the ones it keeps. Returns a new list, with .n points.
 local function Thin(loop, count, slack)
 	local out, n = { loop[1], loop[2] }, 1
 	local held, h = {}, 0
@@ -630,9 +585,8 @@ local function Thin(loop, count, slack)
 	return out
 end
 
--- The outlines' pieces by the band of the ground they cross (bands a cell high, from .top down to
--- .bottom): loops.bands[band] = { ax, ay, bx, by, ... }. A row across the ground then looks only at the
--- pieces near it (Cross).
+-- Sorts the outlines' pieces into bands one cell high, from .top to .bottom, so Cross only checks those near a row:
+-- loops.bands[band] = { ax, ay, bx, by, ... }.
 local function Band(loops)
 	local cell, top, bottom = loops.cell, math.huge, -math.huge
 	for _, loop in ipairs(loops) do
@@ -664,8 +618,8 @@ local function Band(loops)
 	loops.top, loops.bottom, loops.bands = top, bottom, bands
 end
 
--- Where the row at `y` crosses a traced ground's outlines, into `out` from left to right; returns how
--- many. The ground lies between the first and the second, the third and the fourth, and so on.
+-- Fills `out` with every x where the row at `y` crosses the outlines, left to right, and returns how many. The ground
+-- is between the first and second, the third and fourth, and so on.
 local function Cross(loops, y, out)
 	local list = loops.bands and loops.bands[math.floor((y - loops.top) / loops.cell)]
 	if not list then return 0 end
@@ -685,11 +639,10 @@ local function Cross(loops, y, out)
 	end
 	return n
 end
-local cuts = {}              -- a row's crossings, used again for each row
+local cuts = {}              -- Cross's `out`. Don't call Breathe while reading it.
 
--- A tracing's working lists (the grid and the pieces of outline), used again from one to the next: each zoom of
--- the map traces its ground anew. One traced as a job may wait between frames while another runs: each takes
--- lists of its own from the spare ones and gives them back once done.
+-- Scratch lists for Ground.Loops, reused because every zoom traces again. Traces can overlap, since one that's a job
+-- pauses between frames, so each takes a set of lists and gives it back.
 local tracing = { spare = {}, LISTS = { "grid", "first", "last", "onward", "px", "py", "loop" } }
 function tracing.Take()
 	local lists = table.remove(tracing.spare)
@@ -708,10 +661,9 @@ if Shy.Memory then
 		function() return #tracing.spare end)
 end
 
--- The outlines round everything within `radius` of the n points (xs, ys), in the points' unit: a list
--- of closed lines, each x, y, x, y, ... with .n points, the ground on the left of the way (y down),
--- .hole for the edge of a gap inside it, .depth for how far in its middle is. The list also carries
--- what a row across the ground is cut by (Band; .cell: a SHAPE.fine share of the radius).
+-- Returns the outlines around everything within `radius` of the n points: a list of closed lines { x, y, x, y, ... },
+-- each with .n points and .hole if it's around a gap. With y pointing down, the ground is on a line's left. The list
+-- itself has .cell and what Band adds.
 function Ground.Loops(xs, ys, n, radius)
 	local loops = { cell = radius / SHAPE.fine }
 	if n == 0 then return loops end
@@ -723,13 +675,14 @@ function Ground.Loops(xs, ys, n, radius)
 		if x < left then left = x elseif x > right then right = x end
 		if y < top then top = y elseif y > bottom then bottom = y end
 	end
-	-- A grid over the points with room round it for the reach, so every outline closes.
+	-- The grid has room around the points, so every outline closes.
 	local far = reach / cell
 	local room = math.ceil(far) + 1
 	local ox, oy = left - room * cell, top - room * cell
 	local cols = math.ceil((right - left) / cell) + room * 2 + 1
 	local rows = math.ceil((bottom - top) / cell) + room * 2 + 1
-	local grid, first, last = lists.grid, lists.first, lists.last   -- how near the nearest point is at each node; each row's first and last node with any
+	-- first and last: the columns in each row where the grid has values.
+	local grid, first, last = lists.grid, lists.first, lists.last
 	local share = 1 / reach
 	for p = 1, n do
 		local gx, gy = (xs[p] - ox) / cell, (ys[p] - oy) / cell
@@ -745,10 +698,9 @@ function Ground.Loops(xs, ys, n, radius)
 			if not first[j] or i0 < first[j] then first[j] = i0 end
 			if not last[j] or i1 > last[j] then last[j] = i1 end
 		end
-		-- A large ground is traced as a job: the frame gets its turn.
 		if p % 16 == 0 then Breathe() end
 	end
-	-- Each cut square's piece of outline, from the edge it enters by to the one it leaves by.
+	-- Each square's piece of outline: onward[key of the edge it enters] = key of the edge it leaves.
 	local onward, px, py = lists.onward, lists.px, lists.py
 	for j = 0, rows - 2 do
 		local from, to = first[j], last[j]
@@ -769,10 +721,9 @@ function Ground.Loops(xs, ys, n, radius)
 			end
 		end
 	end
-	-- Followed round, each piece to the next.
+	-- Follow the pieces until they close.
 	for start in pairs(onward) do
 		if onward[start] then
-			-- (Thin copies what it keeps: the loop's own list is used again for the next.)
 			local loop, count, key = lists.loop, 0, start
 			repeat
 				local after = onward[key]
@@ -788,12 +739,12 @@ function Ground.Loops(xs, ys, n, radius)
 				area = area + ax * by - bx * ay
 				edge = edge + math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
 			end
-			-- With the ground on the left and y down, an outer line turns one way and a gap's the other.
+			-- An outer line and a gap's line run in opposite directions, so their areas have opposite signs.
 			local hole = area > 0
 			if count >= 3 and edge > 0 and (not hole or area / 2 > SHAPE.hole * radius * radius) then
 				local kept = Thin(loop, count, SHAPE.slack * radius)
 				if kept.n >= 3 then
-					kept.hole, kept.depth = hole, math.abs(area) / 2 / edge
+					kept.hole = hole
 					loops[#loops + 1] = kept
 				end
 			end
@@ -806,11 +757,14 @@ end
 
 -- What is on a map
 
--- Collect the spawns of `lists` on `map`, as fractions of it, into set.groups[kind] (.n, .x, .y) and,
--- for a thing with only a few far apart, its exact places into set.spots. At most `room` spawns,
--- thinned evenly. Spawns kept on other maps follow the map's own, where they fall on it: a zone seen
--- from its continent, or a camp the data files under the zone next door (Forever's new zones stand
--- on ground the old ones still list). Returns the count taken.
+-- Sorts the spawns of `lists` on `map` into the set, as fractions of the map:
+--   set.groups[kind]   those that make up a ground, with the underground ones in .under
+--   set.dots           the same spawns, one dot each
+--   set.spots          those that get a pointer
+--   set.rows           what hovers list, one row for each objective
+-- Takes up to `room` spawns, thinned evenly, and returns how many it took. The first pass takes this map's spawns,
+-- the second those listed on other maps that also fall on this one: a continent shows its zones' spawns, and some of
+-- Forever's new zones have spawns listed under an old neighbor.
 local function Gather(set, lists, whats, map, room)
 	local own, far = 0, 0
 	for _, places in ipairs(lists) do
@@ -832,15 +786,13 @@ local function Gather(set, lists, whats, map, room)
 				local what = whats[index] or FOUND
 				local kind = HOW[what.how] or "find"
 				local here = false
-				-- This list's spawns on the map. (One for every list, written again: what it holds is copied out.)
 				local mine = SHAPE.mine
 				mine.n = 0
 				for _, place in ipairs(places) do
 					if not place.dungeon and (place.map == map) == (pass == 1) then
 						local points = place.points
 						local from = pass == 2 and Frame(place.map)
-						-- (Another continent's spawns have yards of their own: carried onto this map they
-						-- would land anywhere, the sea among it.)
+						-- Coordinates are per continent, so spawns from another would land in the wrong place.
 						if from and frame and from.continent ~= frame.continent then from = nil end
 						for i = 1, (pass == 1 or from) and #points or 0, 2 do
 							turn = turn + 1
@@ -852,7 +804,6 @@ local function Gather(set, lists, whats, map, room)
 								else
 									local px, py = points[i], points[i + 1]
 									north, west = ToWorld(from, px, py)
-									-- (Worked out where the game has borne the map out, not asked spawn by spawn: Shy.Maps.ToMap.)
 									x, y = ns.WorldOnMap(map, from.continent, north, west, true)
 									if x and (x < 0.02 or x > 0.98 or y < 0.02 or y > 0.98) then x = nil end
 								end
@@ -867,36 +818,29 @@ local function Gather(set, lists, whats, map, room)
 					end
 				end
 				if here then
-					-- A few spawns nearly every one a place of its own at the yard radius: pointers.
+					-- spread: only a few spawns, nearly all far enough apart to have an outline each.
 					local places_ = 0
 					if mine.n <= SHAPE.few and mine.north[1] then
 						places_ = mine.n <= 2 and mine.n or #Ground.Loops(mine.north, mine.west, mine.n, SHAPE.radius)
 					end
 					local spread = what.pinned or mine.n <= 2 or (mine.n <= SHAPE.few and places_ >= mine.n - 1)
-					-- A row of the key for this list's objective (or, where the list came without one, its
-					-- quest and kind), naming what is there.
 					local key = (what.quest or "") .. ":" .. (what.objective or kind)
 					local row = set.rowsBy[key]
 					if not row then
-						-- (An objective of a quest of several wears its letter and its shade: Marks.lua.)
+						-- Only an objective of a quest with several has a letter and a shade (ns.Objective).
 						local one = what.quest and what.objective and ns.Objective(what.quest, what.objective)
-						row = { kind = kind, how = what.how, names = {}, places = 0, lists = 0, spread = 0, quest = what.quest,
-							objective = what.objective, letter = one, shade = one and one.shade }
+						row = { kind = kind, how = what.how, names = {}, quest = what.quest, objective = what.objective, letter = one,
+							shade = one and one.shade }
 						set.rowsBy[key] = row
 						set.rows[#set.rows + 1] = row
 					end
-					-- A pointer only where the exact place is the answer: an object, what a search found, an
-					-- objective found only at such (what.pinned: Route.lua). A rare among a camp is its ground, as
-					-- the camp is: the stop's one mark says where to go.
 					local point = Still(what) or not ENEMY[what.how] or spread
-					-- (Which of them stand under the ground, looked up once for the pointers, the dots and the ground.)
 					local lows = SHAPE.lows
 					for i = 1, mine.n do
 						lows[i] = frame ~= nil and mine.north[i] ~= nil and W.SpawnLevel(frame.continent, mine.north[i], mine.west[i]) == UNDER
 						if lows[i] then set.anyUnder = true end
 					end
 					if point then
-						-- (Each pointer knows its row: what it says under the mouse.)
 						for i = 1, mine.n do
 							local n = spots.n + 1
 							spots.n = n
@@ -904,7 +848,6 @@ local function Gather(set, lists, whats, map, room)
 							spots.row[n], spots.what[n], spots.under[n] = row, what, lows[i]
 						end
 					else
-						-- A camp's or a crowd's spawns, each a dot while the player stands on its ground (PlaceMini).
 						local dots = set.dots
 						for i = 1, dots and mine.n or 0 do
 							if mine.north[i] then
@@ -916,13 +859,10 @@ local function Gather(set, lists, whats, map, room)
 							end
 						end
 					end
-					-- Its spawns join their kind's ground. Not what has pointers: that is its pointers alone.
-					-- What stands under the ground (a camp in a cave) is a ground of its own, group.under: it's drawn
-					-- dashed and faint, seen through the hill over it.
 					if not point then
 						local group = groups[kind]
 						if not group then
-							group = { n = 0, x = {}, y = {}, pointed = 0 }
+							group = { n = 0, x = {}, y = {} }
 							groups[kind] = group
 						end
 						for i = 1, mine.n do
@@ -939,11 +879,6 @@ local function Gather(set, lists, whats, map, room)
 						row.names[what.name] = true
 						row.names[#row.names + 1] = what.name
 					end
-					row.lists = row.lists + 1
-					if spread then
-						row.spread = row.spread + 1
-						row.places = row.places + math.max(places_, 1)
-					end
 				end
 			end
 		end
@@ -951,8 +886,7 @@ local function Gather(set, lists, whats, map, room)
 	return taken
 end
 
--- Whether the game itself has an area for a quest (the server sends polygons for many quests, Forever's
--- own among them).
+-- True if the game has an area for the quest. The server sends one for many quests, Forever's new ones too.
 local function HasBlob(id)
 	local counted = rawget(_G, "GetQuestPOIBlobCount")
 	if not counted or not id then return false end
@@ -960,32 +894,33 @@ local function HasBlob(id)
 	return ok and type(count) == "number" and count > 0
 end
 
--- The game's area for a quest on a map, as the points of a grid that lie in it (fractions of the map;
--- .n of them), sampled once out of a QuestPOIFrame of ours; false when the frame gives nothing.
--- Asking is a job (thousands of questions of the game): the area is known a few frames after it is
--- first wanted. A miss is asked again after MISS.wait seconds, then after twice as long each time, up
--- to MISS.most: the server may send an area late, and one for another map never comes. On a cold login
--- it comes late: the log has the quest at once, the area's shape follows with QUEST_POI_UPDATE (a
--- /reload finds it already there). So that event forgets every miss, and the maps asking again at the
--- rebuild it brings find it; and the first MISS.timed misses are asked again when their wait is out,
--- by a timer of their own, for an area the game could not draw yet when the event was heard.
--- An area found is asked again too: on a cold login the server sends a quest's areas a piece at a time,
--- and what was found after the first piece is only part of it. The event makes every area found due
--- again (kept and drawn meanwhile), and an answer the same as before is asked again MISS.timed times
--- more, after MISS.wait seconds and then twice as long each time, for pieces the game draws late.
-local sampled = {}           -- by map, by quest: the points (.due, .again: being asked again, .checks), { miss, wait, misses },
-                             -- or { asking = true, ... } meanwhile
+-- Reading the game's areas (see BLOB). Each takes thousands of calls, so it runs as a job, and Ground.Sampled returns
+-- the cached points.
+--
+-- After a fresh login the quest is in the log at once, but its area arrives later and in pieces, with QUEST_POI_UPDATE.
+-- A /reload has it right away. So areas are read again:
+--   on that event, all of them. A found one stays on the map meanwhile.
+--   if nothing was found, when it's next needed after `wait` seconds. The wait doubles each time, up to `most`. For the
+--   first MISS.timed misses a timer asks, because the game can draw an area some time after the event.
+--   if it came out the same, MISS.timed more times, for pieces that are still missing.
+--
+-- sampled[map][quest] is one of these:
+--   { n, x, y }             the points found. due: read it again. again: a job is doing that. checks: how often it came
+--                           out the same.
+--   { miss, wait, misses }  nothing found. miss: when. misses: how often. due: as above.
+--   { asking = true, ... }  a job is reading it for the first time, or again after a miss (then with the miss's fields)
+local sampled = {}
 local sampler
 local MISS = {
 	wait = 2,
 	most = 60,
 	timed = 3,
 }
-local heard = 0              -- QUEST_POI_UPDATEs heard: an answer asked for before the latest is no miss
+local heard = 0              -- counts QUEST_POI_UPDATE, to notice one that came while an area was being read
 local function Sampler()
 	if sampler == nil then
-		-- A frame of its own in the shape of a zone's map, on the screen (off it, the game's hit test
-		-- knows only the sliver that is on), under everything and invisible: it is asked, never seen.
+		-- Shaped like a zone's map and invisible. It has to be on screen: the game's hit test only works for the part
+		-- that is.
 		local ok, frame = pcall(CreateFrame, "QuestPOIFrame", nil, UIParent)
 		sampler = ok and frame or false
 		if sampler then
@@ -1003,8 +938,8 @@ local function Sampler()
 	return sampler
 end
 
--- The job: the quest's area is drawn in the frame, and from the next frame on (the game builds it
--- then) the grid's points are asked a row at a time. Returns the points inside.
+-- Runs in a job. Returns the grid's points that are in the area. The game only builds the area in the frame after
+-- DrawBlob, so it waits for that first.
 local function Ask(id, map)
 	local frame = sampler
 	local points = { n = 0, x = {}, y = {} }
@@ -1034,7 +969,6 @@ local function Ask(id, map)
 	return points
 end
 
--- Whether two answers are the same points.
 local function Same(a, b)
 	if a.n ~= b.n then return false end
 	for i = 1, a.n do
@@ -1043,8 +977,8 @@ local function Same(a, b)
 	return true
 end
 
--- An area found and asked again that came out as before (or as nothing, which leaves it as it was):
--- asked once more after a while, MISS.timed times at most since the game last said it had new areas.
+-- For an area that came out the same when it was read again, or as nothing, which also keeps the old one. Sets a timer
+-- to read it once more. since: `heard` when the reading began.
 local function Settled(onMap, id, found, since)
 	found.again = nil
 	found.due = heard ~= since or nil
@@ -1058,7 +992,8 @@ local function Settled(onMap, id, found, since)
 	end)
 end
 
--- Second result: true while the game is being asked for the first time (nothing is known yet).
+-- Returns the points of the game's area for a quest, as fractions of the map, or false if none are known. Starts a job
+-- if it's time to read them. The second result is true while they're being read for the first time.
 function Ground.Sampled(id, map)
 	local onMap = sampled[map]
 	if not onMap then
@@ -1067,17 +1002,13 @@ function Ground.Sampled(id, map)
 	end
 	local found = onMap[id]
 	if found then
-		-- (Found, and being asked again or not due to be: drawn as it is.)
 		if found.n and (found.again or not found.due) then return found end
 		if found.asking then return false, found.miss == nil end
 		if not found.n and not found.due and GetTime() - found.miss < found.wait then return false end
 	end
 	local hit = found and found.n and found or false
 	local frame = Sampler()
-	-- No frame to ask: nothing is kept, so it is asked again when there is one.
 	if not frame or type(frame.UpdateMouseOverTooltip) ~= "function" then return hit end
-	-- Not asked yet, or a miss due to be asked again (which stays a miss meanwhile), or an area found
-	-- that is due to be asked again (which is drawn meanwhile).
 	local was = found
 	local since = heard
 	if hit then
@@ -1092,17 +1023,16 @@ function Ground.Sampled(id, map)
 		elseif points.n > 0 then
 			points.checks = hit and hit.checks or nil
 			onMap[id] = points
-			-- (More of it came while this was asked: asked again.)
+			-- If the event came during the reading, more pieces may be there now.
 			points.due = heard ~= since or nil
-			-- The route stands its stop on this ground (Ground.Known): it is worked out again.
+			-- The route uses the area too (Ground.Known).
 			ns.Refresh()
 		else
 			local miss = { miss = GetTime(), wait = was and math.min(MISS.most, was.wait * 2) or MISS.wait,
 				misses = (was and was.misses or 0) + 1 }
-			-- The game said it had new areas while this was asked: what it said wasn't in the answer.
 			miss.due = heard ~= since
 			onMap[id] = miss
-			-- (The maps are drawn again as the job ends, which asks again at once if it is due.)
+			-- If it's due there's no need for a timer: the maps are drawn when a job ends, and that reads it again.
 			if not miss.due and miss.misses <= MISS.timed then
 				C_Timer.After(miss.wait + 0.05, function()
 					if onMap[id] == miss and ns.ApplyPins then ns.ApplyPins() end
@@ -1119,9 +1049,8 @@ function Ground.Sampled(id, map)
 	return hit, was == nil
 end
 
--- The game has new quest areas (QUEST_POI_UPDATE): every miss is due to be asked again, and every area
--- found (more of it may have come). ShyQuest rebuilds the route on the same event, and the maps it
--- draws again ask.
+-- On QUEST_POI_UPDATE: marks every area to be read again. ShyQuest.lua rebuilds the route on the same event, and
+-- drawing the maps then reads them.
 function Ground.AreasSent()
 	heard = heard + 1
 	for _, onMap in pairs(sampled) do
@@ -1140,10 +1069,9 @@ do
 	listen:SetScript("OnEvent", function() Ground.AreasSent() end)
 end
 
--- What of the game's area for a quest is still worked: its pieces (samples touching, side or corner)
--- that hold a spawn of an objective not yet done. The game's area is the whole quest's, so a camp of
--- objectives finished would stay lit and keep the player "on the work" there. Where the data knows
--- no spawn in any piece (Forever's own quests), all of it. Kept on the answer by the log's progress.
+-- The game's area is for the whole quest, finished objectives included. This returns only the separate pieces with a
+-- spawn of something left to do, or all of it if the data has no spawn in any piece. found: the points from
+-- Ground.Sampled. Results are cached on it, by which objectives are done.
 local function Live(id, map, found)
 	local progress = {}
 	for i, goal in ipairs(L.Has(id) and L.Goals(id) or {}) do progress[i] = goal.finished and "1" or "0" end
@@ -1214,10 +1142,8 @@ local function Live(id, map, found)
 	return kept
 end
 
--- The game's area for a quest on a map as a thing's spawns are kept ({ { map, points } }; .radius: how
--- far one of its points reaches, in yards), where it has been asked for and found: the pieces still
--- worked (Live). It never asks: the route reads this on every rebuild (Route.lua, "Areas"). A very
--- large area is every few points of it.
+-- For the route: the game's area for a quest in the format of the data's spawns, { { map, points } }, or nil if it
+-- hasn't been read. .radius is how many yards each point covers. An area with more than KNOWN_MOST points is thinned.
 local KNOWN_MOST = 2000
 function Ground.Known(id, map)
 	local found = sampled[map] and sampled[map][id]
@@ -1240,19 +1166,21 @@ function Ground.Known(id, map)
 	return found.places
 end
 
--- Everything Ground.Map needs of one request: the groups, the pointers (.spots), the key's rows, the
--- quests the game draws itself (.blobs, with their kinds, or false for one drawn as sampled ground;
--- the samples in .areas by kind) and what tells one set's ground from another's (.sig).
--- A set is made from what Ground.Of gives for the stop and from what the game says of the quests' own
--- areas: it is kept by a print of those (made), so the maps lay a ground that hasn't changed without
--- gathering and tracing it again, however often the route is built. The game is asked of each area just as
--- the set's making would ask it (Ground.Sampled), so an area due again is asked again all the same.
--- Ground.Forget lets go of the sets not asked for since the one before.
--- made.sets: each print kept, item by item, with its set ({ n, set, the items }). A print is found by its items
--- themselves: told apart at the first that differs, nothing is written out to look one up.
+-- Sets. Prepare returns everything to draw for one stop on one map. The fields made.Make adds to what Gather fills:
+--   .areas[kind]   the points of the game's areas
+--   .blobs         quests whose area is used. blobs[id] is false if its points are, or the kind if the game's frame
+--                  has to draw it.
+--   .names         what's there
+--   .sig           a text that's the same for two sets with the same grounds
+--
+-- Sets are cached. One is found again by comparing everything it was made from (its "items": the map, the lists, their
+-- whats, areas), so a rebuilt route with the same stop costs nothing. made.sets has { n, set, frames, the n items }.
+-- Ground.Forget drops those that weren't used since the last time.
 local made = { sets = {}, used = {}, MOST = 48 }
--- (What a print is made of, item by item. made.SEP stands between one list's items and the next's.)
-made.states, made.items, made.SEP = {}, {}, {}
+made.states, made.items, made.SEP = {}, {}, {}   -- SEP goes between two lists' items
+-- For each list, whether the game's area is used (.has) and what Ground.Sampled returned (.found, .asking). Only for
+-- enemies the data has no spawns of. Not for a pinned objective, which has exact places, or one that needs an item you
+-- don't have yet (what.needs), because the area shows where to use it, not where to get it.
 function made.Blobs(lists, whats, map)
 	local states = made.states
 	for i, places in ipairs(lists) do
@@ -1273,11 +1201,11 @@ function made.Blobs(lists, whats, map)
 	end
 	return states
 end
--- The print's items into made.items; returns how many.
+-- Fills made.items and returns how many there are.
 function made.Items(lists, names, whats, states, map, live, own)
 	local items = made.items
-	items[1], items[2], items[3], items[4], items[5] = map, live and true or false, own and true or false, false, #lists
-	local n = 5
+	items[1], items[2], items[3], items[4] = map, live and true or false, own and true or false, #lists
+	local n = 4
 	for i, places in ipairs(lists) do
 		n = n + 1
 		items[n] = places
@@ -1306,8 +1234,8 @@ function made.Items(lists, names, whats, states, map, live, own)
 	end
 	return n
 end
--- The print kept that is the one in made.items, if any. (A set made while a map it needed couldn't be placed
--- holds only while no map has been placed since: placing one elsewhere leaves the others' sets as they are.)
+-- Returns the cached entry with the items now in made.items, or nil. slot.frames is only set if a map couldn't be
+-- placed while making it. It's good until another map has been placed, since that one may work now too.
 function made.Find(n)
 	local items = made.items
 	for _, slot in ipairs(made.sets) do
@@ -1324,6 +1252,7 @@ function made.Find(n)
 	end
 end
 
+-- live: see Ground.Of. own: for the minimap, which can't show the game's frame.
 local function Prepare(stop, live, map, own)
 	if not stop then return made.Make(nil, map, own) end
 	local lists, names, whats = Ground.Of(stop, live)
@@ -1331,7 +1260,7 @@ local function Prepare(stop, live, map, own)
 	local n = made.Items(lists, names, whats, states, map, live, own)
 	local slot = made.Find(n)
 	if not slot then
-		-- (Its names are its own: Ground.Of fills its list again.)
+		-- A copy, because Ground.Of reuses its table.
 		local own_ = {}
 		for i, name in ipairs(names) do own_[i] = name end
 		local missed = frames.missed
@@ -1351,24 +1280,13 @@ local function Prepare(stop, live, map, own)
 end
 
 function made.Make(stop, map, own, lists, names, whats, states)
-	local set = { own = 0, hidden = 0, names = {}, groups = {}, areas = {}, rows = {}, rowsBy = {}, blobs = {},
+	local set = { own = 0, names = {}, groups = {}, areas = {}, rows = {}, rowsBy = {}, blobs = {},
 		spots = { n = 0, x = {}, y = {}, kind = {}, north = {}, west = {}, row = {}, what = {}, under = {} },
 		dots = { n = 0, x = {}, y = {}, north = {}, west = {}, kind = {}, shade = {}, what = {}, under = {} } }
 	if stop then
 		set.names = names
-		-- (Spawns kept on other maps are carried onto this one, on both maps: Gather.)
-		-- A quest the game has an area for is drawn by that area, sampled out of the game's frame: its
-		-- spawn ground is left out, its pointers and its row of the key kept. (With `own`, the minimap's,
-		-- the spawn ground stands in where the area can't be sampled.) While the game is still being asked,
-		-- the quest has no ground yet: the maps are drawn again when the answer is in.
-		-- An objective found only at exact places (what.pinned) has those and no area: an area round three
-		-- valves says they are in it, and not where.
-		-- Nor while the quest waits for an item it can't be done without (what.needs): the game's area is
-		-- where the objective is done, and the route stands the player on where the item is had. Nor for
-		-- a thing the data has spawns of: those are the ground, and the game's area is a rough shape round
-		-- them, often far wider than where anything stands (Route.lua's Spawned).
 		local kept, keptWhats = {}, {}
-		local inArea = {}            -- a quest's area is taken once for each kind of thing it asks for
+		local inArea = {}            -- areas already added, by quest and kind
 		for i, places in ipairs(lists) do
 			local what = whats[i] or FOUND
 			local id = what.quest
@@ -1377,7 +1295,7 @@ function made.Make(stop, map, own, lists, names, whats, states)
 				local kind = HOW[what.how] or ns.QuestKind(id) or "go"
 				if not asking and set.blobs[id] == nil then
 					set.blobs[#set.blobs + 1] = id
-					set.blobs[id] = not found and kind   -- false: drawn as ground, not by the frame
+					set.blobs[id] = not found and kind
 				end
 				if found and not inArea[id .. kind] then
 					inArea[id .. kind] = true
@@ -1392,19 +1310,12 @@ function made.Make(stop, map, own, lists, names, whats, states)
 						area.x[area.n], area.y[area.n] = found.x[k], found.y[k]
 					end
 				end
-				-- Its spawns still gather for the key, the pointers and the dots, into groups that are thrown away.
-				local shadow = { groups = {}, spots = set.spots, dots = set.dots, rows = set.rows, rowsBy = set.rowsBy }
-				local before = set.spots.n
-				local took = Gather(shadow, { places }, { what }, map, SHAPE.most)
-				set.anyUnder = set.anyUnder or shadow.anyUnder
-				set.own = set.own + took
-				set.hidden = set.hidden + took - (set.spots.n - before)
 			else
 				kept[#kept + 1] = places
 				keptWhats[#kept] = what
 			end
 		end
-		set.own = set.own + Gather(set, kept, keptWhats, map, SHAPE.most - set.own)
+		set.own = Gather(set, kept, keptWhats, map, SHAPE.most)
 	end
 	local sig = {}
 	for _, kind in ipairs(ORDER) do
@@ -1430,7 +1341,7 @@ function made.Make(stop, map, own, lists, names, whats, states)
 			sig[#sig + 1] = area.sig
 		end
 	end
-	-- A quest with an area and nothing in the spawn data still gets its row.
+	-- Gather made no rows for a quest that only has an area. Name its open objectives instead.
 	for _, id in ipairs(set.blobs) do
 		local kind = set.blobs[id] or (set.areas and ns.QuestKind(id)) or "go"
 		if not set.rowsBy[id .. ":area"] then
@@ -1445,7 +1356,7 @@ function made.Make(stop, map, own, lists, names, whats, states)
 					if text and text ~= "" and not goal.finished then names[#names + 1] = text end
 				end
 				if #names == 0 then names[1] = L.entries[id] and L.entries[id].title or D.Name("quests", id) or "" end
-				local row = { kind = kind, how = kind, names = names, places = 0, lists = 1, spread = 0, quest = id }
+				local row = { kind = kind, how = kind, names = names, quest = id }
 				set.rowsBy[id .. ":area"] = row
 				set.rows[#set.rows + 1] = row
 			end
@@ -1461,12 +1372,10 @@ function made.Make(stop, map, own, lists, names, whats, states)
 	return set
 end
 
--- The outlines of a set's ground on a map `width` by `height`, by kind, kept by what they are of: the
--- route is rebuilt far more often than the ground changes. An area's outline is the same at every
--- zoom, so it is kept apart from the spawns', which grow with `radius`.
---   wait: a large ground may be traced as a job (Traced). What comes back then has only what is traced
---   so far, and isn't kept: the maps are drawn again when the rest is done.
-local shaped, shapes = {}, 0
+-- Shapes returns a set's outlines on a map `width` by `height`: by kind, a list of closed lines, and in .fills the
+-- lists they came from (Ground.Loops' results, which Fill needs). radius: how far a ground goes from its spawns. The
+-- second result is false if some are still being traced by a job. Then those are missing and nothing is cached.
+local shaped, shapes = {}, 0    -- the cache, and how many are in it
 local shapeXs, shapeYs = {}, {}
 local function AddShape(made, kind, loops, under)
 	if not loops then return false end
@@ -1533,18 +1442,18 @@ end
 
 -- Pointers
 
--- A frame holding one map's ground: a record per pointer in the frame itself (.used of them in use, .on
--- while shown; .point its picture), the count of the lit spawns that have no pointer (.quiet: a camp
--- or a crowd is its ground alone), and its lines (SetupMap, SetupMini).
+-- A sheet is the frame for one map's ground. Its pointers are sheet[1] to sheet[sheet.used], and those after that are
+-- spare. SetupMap and SetupMini add the pools of lines (.fill, .edge, .glow, .gleam) and .dots. The minimap's also has
+-- .mask, which everything on it needs, because clipping alone would leave it square.
 local function Sheet(parent, frameLevel)
 	local sheet = CreateFrame("Frame", nil, parent)
 	sheet:SetAllPoints()
 	sheet:SetFrameLevel(frameLevel)
-	sheet.used, sheet.kind, sheet.quiet = 0, 1, 0
+	sheet.used, sheet.kind = 0, 1
 	return sheet
 end
 
--- The sheet's next pointer: .point its picture, .on while it is part of the ground shown.
+-- Returns the sheet's next pointer: .point is its icon, .base the glow behind it.
 local function Light(sheet)
 	sheet.used = sheet.used + 1
 	local light = sheet[sheet.used]
@@ -1554,6 +1463,10 @@ local function Light(sheet)
 		light.point:SetTexelSnappingBias(0)
 		light.base:SetSnapToPixelGrid(false)
 		light.base:SetTexelSnappingBias(0)
+		if sheet.mask then
+			light.point:AddMaskTexture(sheet.mask)
+			light.base:AddMaskTexture(sheet.mask)
+		end
 		light.base:Hide()
 		sheet[sheet.used] = light
 	end
@@ -1561,7 +1474,7 @@ local function Light(sheet)
 	return light
 end
 
--- Put out a sheet's pointers beyond `used`.
+-- Hides the spare pointers.
 local function Douse(sheet)
 	for i = sheet.used + 1, #sheet do
 		local light = sheet[i]
@@ -1573,8 +1486,7 @@ local function Douse(sheet)
 	end
 end
 
--- A pointer's painted picture by kind (Shy.Art): its icon alone in its own colors, centered on the place,
--- with its soft glow under it tinted to the kind's or objective's color.
+-- A kind's icon and glow. Only the glow is tinted.
 local pointers = {}
 function Ground.Pointer(kind)
 	local key = kind or "go"
@@ -1582,14 +1494,14 @@ function Ground.Pointer(kind)
 	if not look then
 		local art = Art.File(key) or Art.File("go")
 		local glow = Art.Glow(key) or Art.Glow("go")
-		look = { art = art, glow = glow, lift = false }
+		look = { art = art, glow = glow }
 		pointers[key] = look
 	end
 	return look
 end
 for _, kind in ipairs(ORDER) do Ground.Pointer(kind) end
 
--- Show a place's painted pointer with its soft glow tinted to its kind's color (or objective shade), centered on the place.
+-- Shows a pointer (from Light) centered at x, y from `anchor` of `parent`. shade: the glow's color, nil for the kind's.
 local function Spot(light, parent, anchor, x, y, kind, size, alpha, shade)
 	local point, base = light.point, light.base
 	local look = Ground.Pointer(kind)
@@ -1603,7 +1515,7 @@ local function Spot(light, parent, anchor, x, y, kind, size, alpha, shade)
 		end
 		light.shown = nil
 	end
-	-- (Laid every frame the player moves on the minimap: only what changed is set.)
+	-- A turning minimap places these every frame, so set only what changed.
 	local color = shade or (KIND[kind] or KIND.go).color
 	if light.color ~= color or light.alpha ~= alpha then
 		light.color, light.alpha = color, alpha
@@ -1628,10 +1540,8 @@ local function Spot(light, parent, anchor, x, y, kind, size, alpha, shade)
 	end
 end
 
--- The next of a sheet's dots (`dots`: { used, sheet }) at x, y from the minimap's middle. Its ground's
--- fill is its own hue, so hue can't tell it from the fill: value does, as on the ground's edge (a lit
--- hairline on a deep case). A light tint of the kind's color in a case of its deep shade, a little larger.
--- shade: the color of the objective it is for, in a quest of several (Marks.lua), in place of the kind's.
+-- Shows the next of a sheet's dots: a light face in a dark rim, because the ground under it has the same hue. shade: as
+-- for Spot. Without parent, anchor and size it's on the minimap.
 local function Dot(dots, x, y, kind, alpha, parent, anchor, size, shade)
 	size = size or DRAW.miniDot
 	dots.used = dots.used + 1
@@ -1640,6 +1550,10 @@ local function Dot(dots, x, y, kind, alpha, parent, anchor, size, shade)
 		dot = { rim = dots.sheet:CreateTexture(nil, "ARTWORK", nil, -2), face = dots.sheet:CreateTexture(nil, "ARTWORK", nil, -1) }
 		UI.Mipped(dot.rim, DOT_ART)
 		UI.Mipped(dot.face, DOT_ART)
+		if dots.sheet.mask then
+			dot.rim:AddMaskTexture(dots.sheet.mask)
+			dot.face:AddMaskTexture(dots.sheet.mask)
+		end
 		dots[dots.used] = dot
 	end
 	shade = shade or nil
@@ -1652,7 +1566,6 @@ local function Dot(dots, x, y, kind, alpha, parent, anchor, size, shade)
 		dot.face:SetVertexColor(r + (1 - r) * DRAW.dotLight, g + (1 - g) * DRAW.dotLight, b + (1 - b) * DRAW.dotLight)
 		dot.rim:SetVertexColor(r * DRAW.dotDeep, g * DRAW.dotDeep, b * DRAW.dotDeep)
 	end
-	-- (Laid every frame the player moves on the minimap: only what changed is set.)
 	if dot.alpha ~= alpha then
 		dot.alpha = alpha
 		dot.face:SetAlpha(alpha)
@@ -1676,7 +1589,6 @@ local function Dot(dots, x, y, kind, alpha, parent, anchor, size, shade)
 	end
 end
 
--- Put out the dots beyond `used`.
 local function DouseDots(dots)
 	for i = dots.used + 1, #dots do
 		local dot = dots[i]
@@ -1688,24 +1600,19 @@ local function DouseDots(dots)
 	end
 end
 
--- A point is on a pointer within PIN_REACH of its middle (centered on its place).
-local PIN_REACH = 0.40
-local function Lift(kind)
-	local look = Ground.Pointer(kind)
-	return look.lift and (look.tip - look.head) or 0
-end
+local PIN_REACH = 0.40    -- how near its middle the mouse is on a pointer, as a share of its size
 
--- The pointers or dots a map shows now, for what is under the mouse: .n of them at .x, .y (their places,
--- in the units the mouse is asked in), each of .kind for the key's .row, with its list's .what, its .shade
--- and its place in the world (.north, .west); their picture .size across.
+-- The pointers or dots a map shows, to find the one under the mouse. x and y are in the units the mouse is given in:
+-- the layer's on the world map, shares of the range on the minimap. size: how wide each is, in the same units. at: its
+-- number in the list Put took it from.
 local function Shown()
-	return { n = 0, x = {}, y = {}, kind = {}, row = {}, what = {}, shade = {}, north = {}, west = {}, size = 0 }
+	return { n = 0, at = {}, x = {}, y = {}, kind = {}, row = {}, what = {}, shade = {}, north = {}, west = {}, size = 0 }
 end
 
--- Add the picture of `from`'s spawn i, drawn at x, y, to `shown`.
+-- Adds spawn i of `from`, which is drawn at x, y. from: a set's spots or dots, or the minimap's choice of them.
 local function Put(shown, x, y, from, i)
 	local n = shown.n + 1
-	shown.n = n
+	shown.n, shown.at[n] = n, i
 	local row = from.row and from.row[i] or false
 	shown.x[n], shown.y[n], shown.kind[n], shown.row[n] = x, y, from.kind[i], row
 	shown.what[n] = from.what and from.what[i] or false
@@ -1713,24 +1620,30 @@ local function Put(shown, x, y, from, i)
 	shown.north[n], shown.west[n] = from.north[i], from.west[i]
 end
 
--- The key's rows of the pointers of `kind` a point is on, the nearest first; nil when it is on none.
---   up: which way is up in y (1 or -1).
+-- Returns the rows of the pointers of `kind` at a point, the nearest one's first, or nil. The next call for the same
+-- kind reuses the table.
 local pointedRows = {}
-local function Pointed(shown, kind, x, y, up)
-	local reach, lift = (shown.size * PIN_REACH) ^ 2, shown.size * Lift(kind) * up
+local function Pointed(shown, kind, x, y)
+	local reach = (shown.size * PIN_REACH) ^ 2
 	local rows, nearest
 	for i = 1, shown.n do
 		local row = shown.row[i]
 		if row and shown.kind[i] == kind then
-			local far = (x - shown.x[i]) ^ 2 + (y - shown.y[i] - lift) ^ 2
+			local far = (x - shown.x[i]) ^ 2 + (y - shown.y[i]) ^ 2
 			if far <= reach then
 				if not rows then
 					rows = pointedRows[kind]
 					if rows then wipe(rows) else rows = {}; pointedRows[kind] = rows end
 				end
-				local known = false
-				for k = 1, #rows do known = known or rows[k] == row end
-				if not known then table.insert(rows, (nearest and far < nearest) and 1 or #rows + 1, row) end
+				local known
+				for k = 1, #rows do
+					if rows[k] == row then known = k end
+				end
+				if not known then
+					table.insert(rows, (nearest and far < nearest) and 1 or #rows + 1, row)
+				elseif far < nearest then
+					table.insert(rows, 1, table.remove(rows, known))
+				end
 				nearest = math.min(nearest or far, far)
 			end
 		end
@@ -1738,29 +1651,24 @@ local function Pointed(shown, kind, x, y, up)
 	return rows
 end
 
--- A point is on a dot within DOT_REACH of the middle of its picture's cell: on the picture itself, so
--- the ground between the dots of a camp still has its own hover.
-local DOT_REACH = 0.35
--- How a list serves a quest (GoalPlaces' how) to what its id is of: an NPC or an object.
+local DOT_REACH = 0.35    -- the same for a dot. Small enough that the ground between dots keeps its hover.
+-- What `what.id` is, by its `how`: "n" a creature or person, "o" an object.
 local THING = { kill = "n", drops = "n", gives = "n", sells = "n", auction = "n", use = "o", holds = "o" }
 
--- The spawn a point is on, of the pointers (`spots`, whose pins stand PIN_LIFT over their places; `up`
--- the way up in y) and the dots a map shows: the nearest whose picture it is on, as { thing, of (its
--- kind: "n" or "o"), kind, shade, north, west, continent, whats }, whats being every list drawn of that
--- thing (one for each objective it is for), in the quest's order. nil when it is on none, or on a place
--- that is no one thing's (a place to go to).
+-- SpawnIn returns the nearest pointer or dot at a point as { thing, of, kind, shade, north, west, continent, whats },
+-- or nil. thing: from D.Thing. of: "n" or "o", as in THING. whats: one for each objective it's for, in quest order.
+-- A place that isn't anyone's, like one to go to, doesn't count.
 local spawnSeen = {}
 local function SortWhats(a, b)
 	if (a.quest or 0) ~= (b.quest or 0) then return (a.quest or 0) < (b.quest or 0) end
 	return (a.objective or 0) < (b.objective or 0)
 end
-local function CheckShown(shown, pin, x, y, up, best, from, far)
-	local reach = (shown.size * (pin and PIN_REACH or DOT_REACH)) ^ 2
+local function CheckShown(shown, share, x, y, best, from, far)
+	local reach = (shown.size * share) ^ 2
 	for i = 1, shown.n do
 		local what = shown.what[i]
 		if what and what.id and THING[what.how] then
-			local lift = pin and shown.size * Lift(shown.kind[i]) * up or 0
-			local d = (x - shown.x[i]) ^ 2 + (y - shown.y[i] - lift) ^ 2
+			local d = (x - shown.x[i]) ^ 2 + (y - shown.y[i]) ^ 2
 			if d <= reach and (not far or d < far) then best, from, far = i, shown, d end
 		end
 	end
@@ -1775,9 +1683,9 @@ local function CollectWhats(shown, whatId, of, whats)
 		end
 	end
 end
-local function SpawnIn(spots, dots, x, y, up, continent)
-	local best, from, far = CheckShown(spots, true, x, y, up, nil, nil, nil)
-	best, from, far = CheckShown(dots, false, x, y, up, best, from, far)
+local function SpawnIn(spots, dots, x, y, continent)
+	local best, from, far = CheckShown(spots, PIN_REACH, x, y)
+	best, from, far = CheckShown(dots, DOT_REACH, x, y, best, from, far)
 	if not best then return nil end
 	local what = from.what[best]
 	local of = THING[what.how]
@@ -1794,41 +1702,39 @@ end
 
 -- Lines
 
--- Lines of one sort on a frame, created on demand, each with the strip `art` across it. The first
--- .used are in use, the first .shown showing.
--- clip: the minimap. A Line is not cut by the frame that clips its parent, so a long edge runs on
--- across the game. Those strokes are textures, which the frame does clip.
-local function Lines(owner, layer, sub, art, clip)
-	return { used = 0, shown = 0, owner = owner, layer = layer, sub = sub, art = art, clip = clip }
+-- A pool of lines on one frame, each with the texture `art`. .used: in use. .shown: visible, which can be more until
+-- Finish hides the rest.
+--   clip   for the minimap. The game doesn't clip a Line to its frame, so these are textures shaped like lines.
+--   mask   cuts them to the minimap's shape
+local function Lines(owner, layer, sub, art, clip, mask)
+	return { used = 0, shown = 0, owner = owner, layer = layer, sub = sub, art = art, clip = clip, mask = mask }
 end
 
--- The next line of a pool, from a to b (the owner's top left, y down when `down`), `thick` across, in
--- `color` (a table that stays the same one) at `alpha`. A strip's outward side follows the way the line
--- runs. A line is told its width and color, and to show, only when they change: the
--- minimap's lines are laid again every frame the player moves.
+-- Draws the pool's next line from a to b, measured from `point` of `anchor`. down: y points down. color: compared as a
+-- table, so pass the same one for the same color. Only what changed is set, because a turning minimap draws its lines
+-- every frame.
 local function Stroke(pool, anchor, point, down, ax, ay, bx, by, thick, color, alpha)
 	local used = pool.used + 1
 	pool.used = used
 	local line = pool[used]
 	if not line then
 		line = pool.clip and pool.owner:CreateTexture(nil, pool.layer, nil, pool.sub) or pool.owner:CreateLine(nil, pool.layer, nil, pool.sub)
-		-- (Off the pixel grid: on the sliding plate a snapped one steps a pixel at a time.)
+		-- Snapped to pixels, it would jitter as the minimap's plate slides.
 		line:SetSnapToPixelGrid(false)
 		line:SetTexelSnappingBias(0)
 		line:SetTexture(pool.art)
 		if pool.art == DASH then line:SetTexCoord(STRIPE[1], STRIPE[2], 0, 1) end
-		-- A plain line is laid over the map, never in place of it.
 		if pool.art == SOLID then line:SetBlendMode("BLEND") end
+		if pool.mask then line:AddMaskTexture(pool.mask) end
 		pool[used] = line
 	end
 	local sign = down and -1 or 1
 	ay, by = ay * sign, by * sign
-	-- Laid again for the same place: the picture is already there. A turn or a new drawing is what moves it.
 	if line.ax ~= ax or line.ay ~= ay or line.bx ~= bx or line.by ~= by or line.anchor ~= anchor or line.wide ~= thick then
 		line.ax, line.ay, line.bx, line.by, line.anchor, line.wide = ax, ay, bx, by, anchor, thick
 		if pool.clip then
-			-- A strip: the picture's top along the left of the way, its rect the whole of it, so the
-			-- clipping frame cuts it and no corner falls outside its own rect.
+			-- The texture's rect is the box around the line, with its corners moved in to the line's. The game clips by
+			-- the rect, so no corner may be outside it.
 			local dx, dy = bx - ax, by - ay
 			local length = math.sqrt(dx * dx + dy * dy)
 			local nx, ny = 0, 1
@@ -1842,8 +1748,8 @@ local function Stroke(pool, anchor, point, down, ax, ay, bx, by, thick, color, a
 			if top - bottom < 1 then bottom, top = (bottom + top) / 2 - 0.5, (bottom + top) / 2 + 0.5 end
 			line:SetSize(right - left, top - bottom)
 			line:SetPoint("CENTER", anchor, point, (left + right) / 2, (bottom + top) / 2)
-			-- (A strip square to the screen, as every row is on a minimap that doesn't turn, has its corners
-			-- on its rect's: no offsets, and none told again to a picture that already has none.)
+			-- square: the line is upright or level, so its corners need no offsets. True for every row of the fill on a
+			-- minimap that doesn't turn.
 			local ulx, uly, llx, lly = lx - left, ly - top, rx - left, ry - bottom
 			local urx, ury, lrx, lry = ex - right, ey - top, fx - right, fy - bottom
 			local square = math.abs(ulx) + math.abs(uly) + math.abs(llx) + math.abs(lly) + math.abs(urx) + math.abs(ury)
@@ -1867,7 +1773,7 @@ local function Stroke(pool, anchor, point, down, ax, ay, bx, by, thick, color, a
 	if line.tint ~= color or line.tintAlpha ~= alpha then
 		line.tint, line.tintAlpha = color, alpha
 		line:SetVertexColor(color[1], color[2], color[3], alpha)
-		line.gleamed = nil   -- (its alpha is another: Gleam gives it its own again)
+		line.gleamed = nil   -- this replaced the alpha Gleam had set
 	end
 	if used > pool.shown then
 		pool.shown = used
@@ -1895,9 +1801,9 @@ local function Finish(...)
 	end
 end
 
--- A dashed piece of outline, a to b: `on` long dashes `off` apart, `phase` along the pattern at a (so the
--- dashes run on round the corners). Returns the phase at b. The dashes are counted before any is laid: dash k
--- begins at k periods from the pattern's start, so no rounding can hold the walk in place.
+-- Draws a dashed line from a to b. on, off: the length of a dash and of a gap. phase: where in the pattern it starts.
+-- Returns the phase at b, for the next piece, so the dashes continue around corners. It counts the dashes first: adding
+-- up lengths until b is reached could loop forever when rounding leaves a step of 0.
 local function Dashes(pool, anchor, point, down, ax, ay, bx, by, thick, color, on, off, phase)
 	local length = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
 	local period = on + off
@@ -1914,29 +1820,27 @@ local function Dashes(pool, anchor, point, down, ax, ay, bx, by, thick, color, o
 end
 Ground.Dashes = Dashes
 
--- Whether you're down on the level under the ground, and sure of it (Shy.Way.Level): what is down there wears
--- its colors then, and grey otherwise.
+-- True if you're underground, and that isn't just a guess.
 local function Below()
 	local look, how = Shy.Way.Level()
 	return look == UNDER and how ~= "guess"
 end
 Ground.Below = Below
 
--- While you're down there, a ground that has a part under the ground shows that part alone: what's on the surface
--- over you is somewhere else. bury: whether that's so now (below, and the set has ground down there).
+-- True if something on the surface shouldn't be drawn. bury: you're underground, and the set has spawns there. Then
+-- only those show.
 local function Buried(under, bury)
 	return bury and not under
 end
 
--- The color a ground, a pointer or a dot of `kind` is drawn in: grey for what's under the ground while you
--- aren't down there (below: Below()'s); else shade (an objective's own), else its kind's.
+-- Returns the color to draw with. under: it's underground. shade: the objective's color, or nil. below: from Below().
 local function Ink(kind, under, shade, below)
 	if under and not below then return DRAW.underGrey end
 	return shade or KIND[kind].color
 end
 
--- How much longer an outline's dashes and gaps are drawn so it has DRAW.dashMost dashes at the most: 1 for most.
--- xs, ys: its points (n of them), each times `by`.
+-- Returns the factor that makes an outline's dashes long enough to need no more than DRAW.dashMost of them. by: the
+-- scale of its points. period: the length of a dash and a gap.
 local function DashStretch(xs, ys, n, by, period)
 	local around = 0
 	for i = 1, n do
@@ -1946,8 +1850,8 @@ local function DashStretch(xs, ys, n, by, period)
 	return math.max(1, around * by / (period * DRAW.dashMost))
 end
 
--- A region's outline from the sheet's pools: the glow (its strip empty outward) and the edge, both
--- centred on each piece, and the gleam's lines when `gleam`.
+-- Draws one outline on the world map: its glow, edge and with `gleam` the lines Gleam lights. unit: one screen pixel.
+-- Each gleam line has .run, how far along the outline its middle is, and .total, the outline's length.
 local WHITE = { 1, 1, 1 }
 local function Region(sheet, anchor, point, down, loop, color, edge, glow, unit, gleam)
 	local n = loop.n
@@ -1975,7 +1879,7 @@ local function Region(sheet, anchor, point, down, loop, color, edge, glow, unit,
 		end
 		if gleam then
 			local line = Stroke(sheet.gleam, anchor, point, down, ax, ay, bx, by, DRAW.gleamWide * unit, WHITE, 0)
-			line:SetAlpha(0)   -- dark until the gleam reaches it (Gleam)
+			line:SetAlpha(0)
 			line.gleamed = 0
 			line.run, line.total = run + math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2) / 2, false
 			run = run + math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
@@ -1986,8 +1890,7 @@ local function Region(sheet, anchor, point, down, loop, color, edge, glow, unit,
 	end
 end
 
--- A region's fill: plain lines in the color, a row `pitch` high after another down the ground, each
--- from where the outline is crossed to where it is crossed again. The frame they are on makes them faint.
+-- Fills a ground with rows of lines, `pitch` high.
 local function Fill(sheet, anchor, point, down, loops, color, pitch)
 	if not loops.bands then return end
 	pitch = math.max(pitch, (loops.bottom - loops.top) / DRAW.fillMost)
@@ -2001,9 +1904,8 @@ local function Fill(sheet, anchor, point, down, loops, color, pitch)
 	end
 end
 
--- The gleam along a clicked ground's edges: each gleam line's alpha by where the light is now, set only on the
--- lines it has changed on (in the screen's own steps of alpha): the light is on a few of an outline's pieces at
--- a time, and the rest stay dark.
+-- Moves the light along a clicked ground's outline, by setting each gleam line's alpha. Runs every frame. Alpha is
+-- rounded to steps the screen can show, so most lines don't need setting.
 local function Gleam(sheet, now, unit)
 	local pool = sheet.gleam
 	if not pool then return end
@@ -2028,20 +1930,18 @@ end
 
 local mapLayer
 local mapSheet
-local prepared = {}          -- gathered sets for the shown map, by request key (Ground.Forget)
-local drawn = {}             -- what the map shows now: .set, .shapes, .canvas, .kept
-local mapShown = Shown()     -- its pointers, in the layer's units from its top left, y down
-local mapDots = Shown()      -- and its dots
-local blobs = {}             -- QuestPOIFrames of ours on the map layer, one per lit quest the game has an area for
+local prepared = {}          -- sets by request (stop, live and map), until Ground.Forget
+local drawn = {}             -- what the map shows now, and everything it was drawn for (LayMap)
+local mapShown = Shown()     -- its pointers. From the layer's top left, y down.
+local mapDots = Shown()
+local blobs = {}             -- QuestPOIFrames, for areas whose shape couldn't be read
 
--- How high a row of the fill is at a zoom, in the layer's units: DRAW.fillRow on screen or a little less,
--- taken in steps so the fill is laid again only now and then as the map zooms.
+-- Returns a row's height for the fill, in the layer's units. It changes in steps, so most zooms don't redraw the fill.
 local function Grain(canvas)
 	return SHAPE.step ^ math.floor(math.log(DRAW.fillRow / canvas) / math.log(SHAPE.step))
 end
 
--- Draw the regions. unit: one screen pixel, in the layer's units. grain: Grain's for the zoom.
--- shade: one objective's ground of a quest of several, pointed at: drawn in its shade (Marks.lua).
+-- Draws all grounds. made: from Shapes. unit: one screen pixel, in the layer's units. grain: a row's height.
 local function Regions(made, unit, kept, grain, shade, below, bury)
 	Begin(mapSheet.fill, mapSheet.edge, mapSheet.glow, mapSheet.gleam)
 	for _, kind in ipairs(ORDER) do
@@ -2060,8 +1960,7 @@ local function Regions(made, unit, kept, grain, shade, below, bury)
 	Finish(mapSheet.fill, mapSheet.edge, mapSheet.glow, mapSheet.gleam)
 end
 
--- The same regions at another zoom: the lines keep their width on screen (the fill's rows are the
--- map's own units and zoom with it, until the zoom wants another grain).
+-- Rescale keeps the outlines as wide on screen after a zoom. The fill's rows zoom with the map.
 local function RescalePool(pool, thick)
 	for i = 1, pool.used do
 		pool[i].thick = thick
@@ -2074,12 +1973,12 @@ local function Rescale(unit)
 	RescalePool(mapSheet.gleam, DRAW.gleamWide * unit)
 end
 
--- The game's own areas for the lit quests: a QuestPOIFrame per quest, drawn with the kind's strip.
+-- Shows the game's frame for each area whose shape couldn't be read, and hides the rest.
 local function Blobs(set, map)
 	local used = 0
 	for _, id in ipairs(set.blobs) do
 		if not set.blobs[id] then
-			-- Drawn as ground from its samples.
+			-- Regions draws it.
 		else
 		used = used + 1
 		local frame = blobs[used]
@@ -2111,8 +2010,8 @@ local function Blobs(set, map)
 	end
 end
 
--- How far a spawn's ground reaches on the shown map, in the layer's units: SHAPE.radius yards, or SHAPE.floor on
--- screen where that is more, taken in steps so the outlines are worked out again only now and then.
+-- Returns how far a ground goes from its spawns, in the layer's units: SHAPE.radius yards, or more when zoomed out
+-- (SHAPE.floor). It changes in steps, so most zooms don't need new outlines.
 local function Reach(map, width, canvas)
 	local frame = Frame(map)
 	local base = frame and SHAPE.radius / frame.yards * width or width / 250
@@ -2120,14 +2019,17 @@ local function Reach(map, width, canvas)
 	return base * SHAPE.step ^ steps
 end
 
--- Show the ground on the world map for `stop` (may be nil). live: as Ground.Of. map, width, height,
--- canvas: the shown map, the layer's size, the canvas scale. kept: the stop was clicked, so its light
--- is kept and the gleam runs. (rest is no longer used: nothing is drawn for the other quests.)
--- shade: the stop is one objective of a quest of several, pointed at: its ground is drawn in its shade.
--- Returns how many of the stop's own spawns are on the map, and the names of what is there.
--- (What it shows is laid in turns of laying.TURN milliseconds, the first at once: most grounds are laid whole in it.
--- A large one comes in over the next frames. Asked again for the same while that runs, it goes on.)
-function Ground.Map(stop, live, rest, map, width, height, canvas, kept, shade)
+-- Lights a stop on the world map, or nothing if it's nil. Returns how many of its spawns are on the map, and the names
+-- of what's there.
+--   live            see Ground.Of
+--   width, height   the layer's size
+--   canvas          the canvas scale
+--   kept            you clicked it, so the gleam runs
+--   shade           draw it in this color instead, for one objective of a quest with several
+-- Drawing takes turns of laying.TURN ms, one a frame. The first runs right away and is enough for most. The coroutine
+-- laying.co runs laying.Body. busy: it hasn't finished. Calling this again with the same arguments lets it go on, and
+-- with others starts a new one.
+function Ground.Map(stop, live, map, width, height, canvas, kept, shade)
 	if not mapLayer then return 0, OF.NONE end
 	local a = laying
 	local request = a.request
@@ -2143,10 +2045,10 @@ function Ground.Map(stop, live, rest, map, width, height, canvas, kept, shade)
 		prepared[request] = set
 	end
 	kept, shade = kept and true or false, shade or false
-	-- Skip relayout when the current drawn ground already matches every input.
+	-- Nothing to do if the map already shows this, unless a job has finished an outline that was missing.
 	if not a.busy and (drawn.whole or drawn.tracedDone == tracedAt.done) and drawn.set == set and drawn.map == map
 		and drawn.width == width and drawn.height == height and drawn.canvas == canvas and drawn.kept == kept
-		and drawn.shade == shade and drawn.below == Below() then
+		and drawn.shade == shade and drawn.below == Below() and drawn.stepGen == (ns.MapStepGen and ns.MapStepGen() or 0) then
 		return set.own, set.names
 	end
 	if not (a.busy and a.set == set and a.map == map and a.width == width and a.height == height and a.canvas == canvas
@@ -2159,7 +2061,6 @@ function Ground.Map(stop, live, rest, map, width, height, canvas, kept, shade)
 	if a.busy then laying.Soon() end
 	return set.own, set.names
 end
--- The rest in the next frames, as the jobs are (Step).
 function laying.Step()
 	laying.stepping = false
 	if laying.Turn() then laying.Soon() end
@@ -2169,7 +2070,7 @@ function laying.Soon()
 	laying.stepping = true
 	C_Timer.After(0, laying.Step)
 end
-laying.DONE = {}
+laying.DONE = {}    -- yielded when a drawing is finished. Breathe yields nothing.
 function laying.Body(...)
 	local set, map, width, height, canvas, kept, shade = ...
 	while true do
@@ -2177,7 +2078,7 @@ function laying.Body(...)
 		set, map, width, height, canvas, kept, shade = coroutine.yield(laying.DONE)
 	end
 end
--- One turn of the laying: true while some is left.
+-- Returns true if there's more to draw.
 function laying.Turn()
 	local a = laying
 	if not a.busy then return false end
@@ -2189,14 +2090,18 @@ function laying.Turn()
 		a.co, a.busy = nil, false
 		geterrorhandler()(said)
 	elseif said == laying.DONE then
-		a.busy = false
+		-- Once more if a missing outline was finished meanwhile. Nothing else would draw it.
+		a.busy = not drawn.whole and drawn.tracedDone ~= tracedAt.done
 	end
 	return a.busy
 end
+-- Draws what changed since the last time. It can be abandoned at any Breathe, so a field of `drawn` is cleared before
+-- the part it's for is redrawn, and set when that's done.
 function Ground.LayMap(set, map, width, height, canvas, kept, shade)
 	local radius = Reach(map, width, canvas)
+	local done = tracedAt.done    -- read before Shapes, so laying.Turn sees an outline that's finished while this draws
 	local made, whole = Shapes(set, width, height, radius, true)
-	-- A zoom that asks for a ground still being traced keeps what is drawn of the same ground till then.
+	-- After a zoom, keep the old outlines until a job has traced the new ones.
 	if not whole and drawn.shapes and drawn.sig == set.sig and drawn.width == width then made = drawn.shapes end
 	local unit = 1 / canvas
 	local grain = Grain(canvas)
@@ -2204,51 +2109,35 @@ function Ground.LayMap(set, map, width, height, canvas, kept, shade)
 	local bury = below and set.anyUnder == true
 	drawn.bury = bury
 	if drawn.shapes ~= made or drawn.kept ~= kept or drawn.grain ~= grain or drawn.shade ~= shade or drawn.below ~= below then
-		-- (Let go halfway, what it laid is no one's: laid whole again next time.)
 		drawn.shade, drawn.below, drawn.shapes = shade, below, false
 		Regions(made, unit, kept, grain, shade or nil, below, bury)
 		drawn.unit = unit
 	elseif drawn.canvas ~= canvas and math.abs(unit / drawn.unit - 1) > DRAW.widthSlack then
-		-- (A zoom moves every frame: the outlines are told their width again only once it is off by more
-		-- than a hair on screen.)
 		Rescale(unit)
 		drawn.unit = unit
 	end
-	-- (A zoom only sizes the pointers and dots, which stand where they stood on the canvas: they are laid
-	-- again only once their size on screen is off by more than a hair, as the outlines' widths are.)
+	-- Pointers and dots. They're also placed again when the numbered pins move, because those cover pointers.
 	local stepGen = ns.MapStepGen and ns.MapStepGen() or 0
 	if drawn.set ~= set or drawn.width ~= width or not drawn.dotUnit or math.abs(unit / drawn.dotUnit - 1) > DRAW.widthSlack
 		or drawn.dotsBelow ~= below or drawn.stepGen ~= stepGen then
 		drawn.dotUnit = nil
-		-- A pointer for each of a few far apart; the other spawns are lit as their ground, and counted.
-		-- A spot directly under a numbered route step marker is replaced by that marker rather than drawn twice.
 		local spots = set.spots
 		local covers = ns.MapStepCovers
 		mapSheet.used = 0
 		mapShown.n, mapShown.size = 0, DRAW.spot * unit
-		local covered = 0
 		for i = 1, spots.n do
 			if not Buried(spots.under[i], bury) then
 				local x, y = spots.x[i] * width, spots.y[i] * height
 				local kind = spots.kind[i]
-				if kind ~= "find" and covers and covers(map, x, y) then
-					covered = covered + 1
-				else
+				if kind == "find" or not (covers and covers(map, x, y)) then
 					Spot(Light(mapSheet), mapLayer, "TOPLEFT", x, -y, kind, DRAW.spot * unit, 1,
 						Ink(kind, spots.under[i], spots.row[i] and spots.row[i].shade, below))
 					Put(mapShown, x, y, spots, i)
 				end
 			end
 		end
-		local quiet = set.hidden + covered
-		for _, kind in ipairs(ORDER) do
-			local group = set.groups[kind]
-			if group then quiet = quiet + group.n - group.pointed + (group.under and group.under.n or 0) end
-		end
-		mapSheet.quiet = quiet
 		Douse(mapSheet)
-		-- Every spawn of what is lit, as the minimap's picture of its kind at one size on screen at any
-		-- zoom; a crowd of more than DRAW.mapDots is thinned evenly.
+		-- More dots than DRAW.mapDots are thinned evenly.
 		local dots, sheet = set.dots, mapSheet.dots
 		sheet.used = 0
 		mapDots.n, mapDots.size = 0, DRAW.mapDot * unit
@@ -2269,13 +2158,12 @@ function Ground.LayMap(set, map, width, height, canvas, kept, shade)
 	end
 	local frame = Frame(map)
 	drawn.continent = frame and frame.continent
-	-- (A clicked ground gleams: the ground's frame runs while it does.)
 	if kept and not drawn.kept and mapSheet.driver then mapSheet.driver:Wake() end
-	drawn.set, drawn.sig, drawn.shapes, drawn.whole, drawn.tracedDone, drawn.canvas, drawn.width, drawn.height, drawn.map, drawn.kept = set, set.sig, made, whole, tracedAt.done, canvas, width, height, map, kept
-	drawn.grain = grain
+	drawn.set, drawn.sig, drawn.shapes, drawn.whole, drawn.tracedDone = set, set.sig, made, whole, done
+	drawn.canvas, drawn.width, drawn.height, drawn.map, drawn.kept, drawn.grain = canvas, width, height, map, kept, grain
 end
 
--- Whether a point lies on a traced ground (Ground.Loops' result): inside its outlines.
+-- True if a point is inside the outlines. loops: a result of Ground.Loops.
 local function Covers(loops, x, y)
 	local n = Cross(loops, y, cuts)
 	for i = 1, n - 1, 2 do
@@ -2284,12 +2172,12 @@ local function Covers(loops, x, y)
 	return false
 end
 
--- Every kind of ground a point is on, the one drawn on top first: { { kind, rows }, ... }, each with the
--- key's rows of its kind ({ kind, word, text, quest, objective }); nil when it is on none. Where grounds
--- lie over one another (kills in the middle of a wide patch of loot) all of them are there. A pointer
--- with no ground round it is a hit as well, with its own rows alone.
---   on(kind): true where the point is on that kind's ground; the rows of that kind's pointers it is on
---   where it is on those alone (Pointed); else nil.
+-- What's under the mouse, for Ground.Under and Ground.UnderMini. Kinds returns { { kind, rows }, ... } for every kind
+-- at that point, the one drawn on top first, or nil. The next call reuses the tables. .under is true if only something
+-- underground is there.
+--   on(kind)   true if the point is on that kind's ground, which gives all of the kind's rows. The rows themselves if
+--              it's only on its pointers. Otherwise nil.
+-- underCtx has the arguments for `on`, so a hover doesn't make a closure.
 local underCtx = { hits = {}, pool = {}, rows = {} }
 local function Kinds(rows, on)
 	local hits, pool, rowPool = underCtx.hits, underCtx.pool, underCtx.rows
@@ -2321,7 +2209,6 @@ local function Kinds(rows, on)
 	return hits
 end
 
--- Shared context for Ground.Under and Ground.UnderMini to avoid per-call closures on mouse hover.
 local function UnderMapKind(kind)
 	local on = false
 	local fills = underCtx.made.fills[kind]
@@ -2335,9 +2222,10 @@ local function UnderMapKind(kind)
 		end
 	end
 	if on then return true end
-	return Pointed(mapShown, kind, underCtx.x, underCtx.y, -1)
+	return Pointed(mapShown, kind, underCtx.x, underCtx.y)
 end
 
+-- x, y: from the world map layer's top left, in its units, y down.
 function Ground.Under(x, y)
 	local made, set = drawn.shapes, drawn.set
 	if not (made and set) then return nil end
@@ -2348,13 +2236,13 @@ function Ground.Under(x, y)
 	return hits
 end
 
--- The spawn under a point of the world map (SpawnIn), x, y as for Ground.Under.
+-- The spawn there (SpawnIn), or nil. x, y: as for Ground.Under.
 function Ground.SpawnAt(x, y)
 	if not drawn.set then return nil end
-	return SpawnIn(mapShown, mapDots, x, y, -1, drawn.continent)
+	return SpawnIn(mapShown, mapDots, x, y, drawn.continent)
 end
 
--- Call when the shown map, the route or the log changes.
+-- Call when the route or the quest log changes.
 function Ground.Forget()
 	wipe(prepared)
 	local sets, used, kept = made.sets, made.used, 0
@@ -2369,9 +2257,7 @@ function Ground.Forget()
 	wipe(used)
 end
 
--- What is there
-
--- The names of what a stop needs now on `map` (the words of its hover's "Where").
+-- The names of what a stop needs now on `map`, for its hover. The request is the same text Ground.Map makes.
 function Ground.Names(stop, map)
 	local request = (stop.key or tostring(stop)) .. "|live|" .. map .. (OF.Alone(stop) and "|alone" or "")
 	local set = prepared[request]
@@ -2382,8 +2268,8 @@ function Ground.Names(stop, map)
 	return set.names
 end
 
--- The world map's ground out of sight (the map closed, or turned to another map with the ground still to
--- lay there): its frames come back one a frame from the next (SetupMap).
+-- Hides the world map's ground, when the map closes or shows another zone that isn't drawn yet. SetupMap's driver
+-- shows it again.
 function Ground.Away()
 	if not mapSheet then return end
 	mapSheet:Hide()
@@ -2393,8 +2279,8 @@ function Ground.Away()
 	if mapSheet.driver then mapSheet.driver:Wake() end
 end
 
--- layer: the pins' frame over the world map's canvas. The glow lies under the edge, on a frame of its own
--- that breathes; the gleam over both.
+-- layer: the frame for the pins, over the world map's canvas. The fill (tint) and the glow (wash) are in separate
+-- frames: the fill's has a low alpha, and the glow's pulses.
 function Ground.SetupMap(layer)
 	mapLayer = layer
 	local level = math.max(2, layer:GetFrameLevel() - 1)
@@ -2402,7 +2288,6 @@ function Ground.SetupMap(layer)
 	mapSheet.dots = { used = 0, sheet = mapSheet }
 	mapSheet.edge = Lines(mapSheet, "BORDER", 1, EDGE_ART)
 	mapSheet.gleam = Lines(mapSheet, "BORDER", 2, DASH)
-	-- The fill's frame is what is faint: its lines are whole, so no line of them can come out solid.
 	local tint = CreateFrame("Frame", nil, layer)
 	tint:SetAllPoints()
 	tint:SetFrameLevel(math.max(0, level - 2))
@@ -2420,10 +2305,8 @@ function Ground.SetupMap(layer)
 	fade:SetDuration(DRAW.breath)
 	fade:SetSmoothing("IN_OUT")
 	breath:Play()
-	-- The ground is hundreds of lines for the game to show as the map opens: its three frames go out of
-	-- sight with the map and come back one a frame after it (mapSheet.coming: the next), each timed, so
-	-- the opening's frame shows the pins alone. On a frame of the ground's own: the layer's frame script is
-	-- the pins' to set.
+	-- Showing hundreds of lines in the frame the map opens would stutter. So the three frames are hidden with the map and
+	-- shown again one a frame. mapSheet.coming is the next one.
 	local coming = {
 		Shy.Clocked("ground: its edges into sight", function() mapSheet:Show() end),
 		Shy.Clocked("ground: its fill into sight", function() tint:Show() end),
@@ -2432,7 +2315,7 @@ function Ground.SetupMap(layer)
 	mapSheet.tint, mapSheet.wash = tint, wash
 	local driver = CreateFrame("Frame", nil, layer)
 	driver:SetScript("OnHide", Ground.Away)
-	-- (It rests once the frames are in and no gleam runs: Ground.Away and a clicked ground wake it.)
+	-- Runs while frames are still to be shown or a gleam runs. Ground.Away and LayMap wake it.
 	mapSheet.driver = Shy.Driver(driver, "frame: ground layer", function()
 		local next = mapSheet.coming
 		if next then
@@ -2447,26 +2330,22 @@ end
 -- Minimap
 
 local miniSheet
--- .fresh: chosen again since it was last placed (PlaceMini). .grown: the marks' size against the map's scale.
+-- What the minimap shows, from Ground.ChooseMini. The pointers are in mini.north, .west and so on, dots in mini.dots.
+--   loops, fills   the outlines, and { loops, kind, under } for each ground
+--   fresh          it has changed since PlaceMini last drew it
+--   grown          the factor that keeps pointers and dots the same size on a scaled minimap
+--   why            why it's empty, for Ground.Report
 local mini = { n = 0, north = {}, west = {}, kind = {}, row = {}, what = {}, under = {}, loops = {}, fills = {}, fresh = true, grown = 1,
 	dots = { n = 0, north = {}, west = {}, kind = {}, shade = {}, what = {}, under = {} } }
-local miniShown = Shown()    -- the pointers placed on it, from its middle as shares of its range, y up
-local miniDots = Shown()     -- and the dots
+local miniShown = Shown()    -- the pointers on it. Shares of its range from the middle, y up.
+local miniDots = Shown()
 local miniContinent
-local miniKept = false
+local miniKept = false       -- the stop was clicked, so the gleam runs
 
--- The player is already on the lit ground: the minimap is showing where the work is, so nothing
--- should draw a line toward a point of it (Ground.Standing()). Just outside it, within NEAR yards, is
--- `beside` (Ground.Standing(true): on it, or beside it): a turn-in beside the area is no reason to choose
--- every stop again while the work is underfoot, but the line to what leads is drawn there as anywhere off
--- the ground. World yards, the same ones the fills were traced in.
--- (Defined after the minimap's ground it reads: above it, `mini` named a global.)
--- The minimap asks at every frame, and each answer walks every outline of the lit ground, up to nine times
--- over: both answers for where the player stood at the last pulse are kept while they stand there and the
--- ground chosen is the same (mini.chosen), KEPT seconds at most (an outline still being traced comes in under it).
+-- chosen counts the choices. stood caches mini.Stands for the place you're at, for up to KEPT seconds, because it
+-- checks every outline up to nine times. NEAR: yards that count as beside a ground.
 mini.chosen, mini.stood = 0, { KEPT = 0.5, NEAR = 40 }
--- The minimap's fills and loops as they show now: all of them, or while you're down there with ground of the set
--- under the ground, only those (Buried). Kept for the choice and the state they were made for.
+-- mini.Shown returns the fills and loops to draw now, and `bury` (see Buried).
 mini.kept = { fills = {}, loops = {} }
 function mini.Shown()
 	local kept, bury = mini.kept, Below() and mini.anyUnder == true
@@ -2484,7 +2363,7 @@ function mini.Shown()
 	return kept.fills, kept.loops, bury
 end
 
--- Whether the player is on it, and whether on it or beside it.
+-- Returns whether you're on the minimap's ground, and whether you're on it or beside it.
 function mini.Stands()
 	local north, west, beside, near = W.north, W.west, false, mini.stood.NEAR
 	local shown = mini.Shown()
@@ -2493,7 +2372,7 @@ function mini.Stands()
 		if Covers(loops, north, west) then return true, true end
 		if loops.top and west >= loops.top - near and west <= loops.bottom + near then beside = true end
 	end
-	-- Beside the work, not in it: just outside one of its areas. Far from every area, it is neither.
+	-- So far that's only by its north and south ends. Check eight points around you too.
 	if not beside then return false, false end
 	for step = 0, 7 do
 		local turn = step * math.pi / 4
@@ -2504,6 +2383,7 @@ function mini.Stands()
 	end
 	return false, false
 end
+-- True if you're on the ground the minimap shows. beside: also if you're just outside it.
 function Ground.Standing(beside)
 	if not (W.north and W.continent == miniContinent) then return false end
 	local stood, now = mini.stood, GetTime()
@@ -2515,20 +2395,11 @@ function Ground.Standing(beside)
 	return stood.on
 end
 
--- Choose the minimap's ground: the lit stop's regions in world yards, and the pointers of a few within
--- a little over the minimap's range. Called again on each route rebuild, so the outlines are kept by
--- what they are of (Traced): a rebuild that leaves the ground as it was traces nothing. (rest is no
--- longer used.)
---   asked: the stop is a hovered or clicked pin's, so all its quests count, not only what is live.
---   kept: the stop was clicked.
---   here: the player stands on the stop's ground: the spawns round them are dots, so they see where
---   the creatures and things are instead of being led to one spot of it.
--- What the minimap was last given to lay: a choice the same in all it draws isn't laid again (a route built
--- again for nothing new on the minimap, as a fight beginning with an errand on it).
+-- laid is a copy of the last choice. A new route often leads to the same one, and then nothing is drawn again.
 local laid = { continent = false, kept = false, loops = {}, fills = {}, n = 0, north = {}, west = {}, kind = {}, shade = {},
 	dots = { n = 0, north = {}, west = {}, kind = {}, shade = {} } }
 laid.POINTER, laid.DOT = { "north", "west", "kind" }, { "north", "west", "kind", "shade" }
--- `into` made the same as `from` in its first n of each field; whether it was already.
+-- Copies the first n of each field, and returns true if they were already the same.
 function laid.Keep(into, from, n, fields)
 	local same = into.n == n
 	for _, field in ipairs(fields) do
@@ -2543,11 +2414,11 @@ function laid.Keep(into, from, n, fields)
 	into.n = n
 	return same
 end
--- Whether the choice just made draws anything other than the one last laid (and it is kept as that).
+-- Copies the new choice and returns true if it looks different.
 function laid.Changed()
 	local same = laid.continent == miniContinent and laid.kept == miniKept
 	laid.continent, laid.kept = miniContinent, miniKept
-	-- (The traced loops are kept by what they are of: the same ground is the same tables.)
+	-- Outlines are cached, so the same ground has the same tables.
 	local loops, fills = laid.loops, laid.fills
 	if #loops ~= #mini.loops or #fills ~= #mini.fills * 2 then same = false end
 	for i, loop in ipairs(mini.loops) do
@@ -2560,7 +2431,6 @@ function laid.Changed()
 		end
 	end
 	for i = #fills, #mini.fills * 2 + 1, -1 do fills[i] = nil end
-	-- A pointer is drawn in its row's shade.
 	for i = 1, mini.n do
 		local shade = mini.row[i] and mini.row[i].shade or false
 		if laid.shade[i] ~= shade then same, laid.shade[i] = false, shade end
@@ -2570,17 +2440,39 @@ function laid.Changed()
 	return not same
 end
 
+-- PlaceMini doesn't draw a choice that looks the same, but another stop can be at the same places. This gives the marks
+-- already there the new stop's rows, for hovers.
+function laid.Relabel()
+	local shown, dots = miniShown, miniDots
+	for i = 1, shown.n do
+		local at = shown.at[i]
+		shown.row[i], shown.what[i] = mini.row[at] or false, mini.what[at] or false
+	end
+	for i = 1, dots.n do dots.what[i] = mini.dots.what[dots.at[i]] or false end
+end
+
+-- Chooses what the minimap lights. PlaceMini draws it.
+--   stop    the stop, or nil for none
+--   reach   the minimap's range in yards
+--   asked   you hover or clicked its pin, so all its quests count, not only what's left to do (Ground.Of's `live`)
+--   kept    you clicked it
+--   here    you're in its area. Then the spawns around you are dots, and only objects keep their pointer.
 function Ground.ChooseMini(...)
 	local waiting = mini.fresh
 	laid.Choose(...)
 	mini.fresh = laid.Changed() or waiting
+	if not mini.fresh then laid.Relabel() end
 end
 
--- A group's loops on the minimap, in yards, kept by what they are of (Traced); nil while being traced.
+-- Returns a group's outlines in world yards, or nil (false) while a job traces them.
 function laid.Loops(map, frame, kind, group, radius, under)
 	local name = ("%s|mini|%s"):format(group.sig or kind, map)
 	local loops = traced[name]
-	if loops == nil then
+	if loops then
+		-- Traced would do this, but it needs the points.
+		tracedAt.clock = tracedAt.clock + 1
+		tracedAt[name] = tracedAt.clock
+	elseif loops == nil then
 		local xs, ys = {}, {}
 		for i = 1, group.n do xs[i], ys[i] = ToWorld(frame, group.x[i] * UNITS, group.y[i] * UNITS) end
 		loops = Traced(name, xs, ys, group.n, radius, true)
@@ -2592,9 +2484,7 @@ function laid.Loops(map, frame, kind, group, radius, under)
 	return loops
 end
 
--- What the minimap would light for `stop` worked out now, as its next choice will ask for it: the set and
--- its loops, kept by what they are of, so a route that comes to light it finds them made (a guess that
--- doesn't come is let go of as anything not asked for is).
+-- Prepares the minimap's ground for a stop that may lead next, so that choosing it later is quick.
 function Ground.Warm(stop)
 	local frame = W.Known() and W.map and Frame(W.map)
 	if not (stop and miniSheet and frame and frame.continent == W.continent) then return end
@@ -2607,11 +2497,9 @@ function Ground.Warm(stop)
 	end
 end
 
--- What a choice uses again each time: the pointers found and their entries, the fills' entries.
-mini.found, mini.spare, mini.fillPool = {}, {}, {}
+mini.found, mini.spare, mini.fillPool = {}, {}, {}    -- tables that laid.Choose reuses
 function mini.Nearer(a, b) return a[1] < b[1] end
--- The regions, in yards: the loops of a kind's spawns at `radius`, or of the game's areas hugging their samples. One
--- still being traced is left out until it is done.
+-- Adds one group's ground, unless a job is still tracing it.
 function mini.Take(map, frame, kind, group, radius, under)
 	local loops = laid.Loops(map, frame, kind, group, radius, under)
 	if not loops then return end
@@ -2625,15 +2513,15 @@ function mini.Take(map, frame, kind, group, radius, under)
 	fill.loops, fill.kind, fill.under = loops, kind, under
 	mini.fills[n] = fill
 end
-function laid.Choose(stop, rest, reach, asked, kept, here)
+-- The work of Ground.ChooseMini.
+function laid.Choose(stop, reach, asked, kept, here)
 	mini.n, mini.dots.n = 0, 0
 	mini.rows = nil
 	wipe(mini.loops)
 	wipe(mini.fills)
-	mini.chosen = mini.chosen + 1   -- (another choice: what Standing kept was of the last one's fills)
+	mini.chosen = mini.chosen + 1
 	miniContinent = W.continent
 	miniKept = kept and true or false
-	-- Why it has nothing, for the report.
 	mini.why = not miniSheet and "not set up" or not W.Known() and "your position isn't known yet"
 		or not (reach and reach > 0) and "the minimap's range isn't known yet" or not stop and "nothing is lit"
 		or not W.map and "no map for where you are" or nil
@@ -2645,10 +2533,8 @@ function laid.Choose(stop, rest, reach, asked, kept, here)
 	end
 	local map = W.map
 	local set = Prepare(stop, not asked, map, true)
-	mini.rows = set.rows         -- what each kind of this ground is for (Ground.UnderMini)
+	mini.rows = set.rows
 	mini.anyUnder = set.anyUnder
-	-- The regions, in yards: the loops of each kind's spawns at the yard radius, and of the game's
-	-- areas hugging their samples. One still being traced is left out until it is done.
 	local Take = mini.Take
 	for _, kind in ipairs(ORDER) do
 		local group = set.groups[kind]
@@ -2656,7 +2542,7 @@ function laid.Choose(stop, rest, reach, asked, kept, here)
 		if group and group.under then Take(map, frame, kind, group.under, SHAPE.radius, true) end
 		if set.areas[kind] then Take(map, frame, kind, set.areas[kind], frame.yards / BLOB.sample * BLOB.reach) end
 	end
-	-- The pointers: the nearest of a few. (Their entries used again: mini.spare.)
+	-- The nearest pointers. 1.45 reaches the corners of a square minimap.
 	local near = (reach * 1.45 + DRAW.miniFar) ^ 2
 	local found, spare = wipe(mini.found), mini.spare
 	local spots = set.spots
@@ -2681,8 +2567,7 @@ function laid.Choose(stop, rest, reach, asked, kept, here)
 		mini.what[i], mini.under[i] = found[i][6], found[i][7]
 	end
 	mini.n = n
-	-- The dots: the nearest of every spawn on the ground stood on, the few that have pointers elsewhere
-	-- among them: here one mark is one spawn, all alike. An object keeps its pointer: it has no ground.
+	-- In the area, everything except objects becomes a dot, what had a pointer too.
 	if not here then return end
 	local still = 0
 	for i = 1, n do
@@ -2715,8 +2600,10 @@ function laid.Choose(stop, rest, reach, asked, kept, here)
 	end
 end
 
--- The part of the segment from a to b inside the minimap's edge, by its shape; points are fractions
--- of its range. nil when none of it is inside.
+-- The rim. From here to LayRims, points are shares of the minimap's range from its middle, y up. Its edge counts as
+-- MINI_EDGE_AT of the range. A place on the edge is a "share" of the way around it, 0 to 1, clockwise from the top.
+
+-- Returns the ends of the part of a line that's inside the edge, or nil.
 local MINI_EDGE_AT = 0.98
 local function Within(ax, ay, bx, by, square)
 	local dx, dy = bx - ax, by - ay
@@ -2745,22 +2632,19 @@ local function Within(ax, ay, bx, by, square)
 	return ax + dx * from, ay + dy * from, ax + dx * to, ay + dy * to
 end
 
--- The rim: where a lit ground runs on past the minimap's edge, its outline carries on along the edge,
--- so what shows of it is closed. Each arc runs along the very edge the outline is cut at, from one
--- crossing of the outline to the next, in the outline's own strokes. Where two grounds both run past
--- one stretch, the smaller one's arc keeps the edge (it meets its own outline) and the larger one's
--- steps out RIM.step to stand beside it, easing out over RIM.ramp around the smaller one's crossings;
--- at its own crossings it is on the edge again.
+-- Where an outline crosses the edge, an arc along the edge leads to the next crossing, so the ground looks closed.
+-- Where two grounds have arcs at the same place, the smaller one's is on the edge and the larger one's a step outside.
+-- Lengths are in the minimap's units.
 local RIM = {
-	step = 3.5,  -- units: a ground's arc stands this far outside the arc of a smaller one
-	ramp = 10,  -- units along the edge: the step out is eased over this
-	join = 0.6,  -- units: an arc reaches this far past each crossing, under the outline's line end
-	arc = 1 / 60,  -- a round edge is laid in pieces of this share of it
-	most = 3,  -- grounds with an arc at most
+	step = 3.5,  -- how far outside
+	ramp = 10,  -- length of the slope from the edge to the step
+	join = 0.6,  -- an arc goes this far past each crossing, to overlap the outline
+	arc = 1 / 60,  -- length of the straight pieces a round edge is drawn with, as a share
+	most = 3,  -- grounds with arcs
 }
-local rimLines = {}          -- the arcs as last laid, for the report and tests: { kind, level, ax, ay, bx, by }
+local rimLines = {}          -- the lines LayRims drew last: { kind, level, ax, ay, bx, by }. For tests.
 
--- The net size of a traced ground (its outer lines less its gaps), kept on it.
+-- A ground's area without its gaps, cached.
 local function Size(loops)
 	if loops.size then return loops.size end
 	local sum = 0
@@ -2775,13 +2659,12 @@ local function Size(loops)
 	return loops.size
 end
 
--- Inside the edge the lines are cut at; x, y in shares of the range.
 local function Inner(x, y, square)
 	if square then return math.max(math.abs(x), math.abs(y)) < MINI_EDGE_AT end
 	return x * x + y * y < MINI_EDGE_AT * MINI_EDGE_AT
 end
 
--- The share of the edge, clockwise from the top's middle, at a point on it.
+-- The share of a point on the edge.
 local function EdgeShare(x, y, square)
 	if not square then return (math.atan2(x, y) / (2 * math.pi)) % 1 end
 	x, y = x / MINI_EDGE_AT, y / MINI_EDGE_AT
@@ -2793,7 +2676,7 @@ local function EdgeShare(x, y, square)
 	return (6 + y) / 8
 end
 
--- The point of the edge at share s, `out` shares of the range outside it.
+-- The point at share s, moved outward by `out` of the range.
 local function EdgeAt(s, out, square)
 	s = s % 1
 	local reach = MINI_EDGE_AT + out
@@ -2817,18 +2700,18 @@ local function EdgeAt(s, out, square)
 	return x * reach, y * reach
 end
 
--- The arcs of the minimap's edge for `fills` ({ { kind, loops }, ... } in world yards), the player at
--- (north, west), the minimap showing `reach` yards to its edge, turned by (sin, cos), round or square:
--- { { kind, color, arcs = { a, b, ... }, size }, ... }, the smallest ground first, each arc clockwise from
--- a to b in shares of the edge (b may pass 1; 0, 1 is the whole edge). The crossings are where the
--- outline's own pieces are cut (Within), so an arc begins exactly where the outline's line ends.
--- into: tables to lay them in, used again at every call (RIM.Store; the minimap's own turns every frame you
--- turn). Without, they are new.
+-- Ground.Rims works out the arcs. Returns { { kind, color, size, arcs = { from, to, from, to... } }, ... }, one for
+-- each kind, the smallest ground first. from and to are shares. `to` can be over 1, and 0 to 1 is the whole edge.
+--   fills         { { kind, loops, under }, ... } in world yards
+--   north, west   where you are
+--   reach         yards from the middle to the edge
+--   sin, cos      of the minimap's turn
+--   into          tables to reuse, from RIM.Store, or nil for new ones
 function RIM.Store()
 	return { kinds = {}, order = {}, bands = {}, made = {}, laid = {} }
 end
 function RIM.Smaller(a, b) return a.size < b.size end
--- Whether share s of the edge lies on `kind`'s ground (as Rims has it).
+-- True if the edge at share s is on the kind's ground.
 function RIM.On(kind, s, north, west, reach, sin, cos, square)
 	local x, y = EdgeAt(s, 0, square)
 	local east, up = x * cos - y * sin, x * sin + y * cos
@@ -2838,7 +2721,7 @@ function RIM.On(kind, s, north, west, reach, sin, cos, square)
 	end
 	return false
 end
--- A world place as shares of the minimap's range from its middle, turned with it.
+-- Turns the world place north_, west_ into a point on the minimap. You're at north, west.
 function RIM.At(north_, west_, north, west, reach, sin, cos)
 	local east, up = -(west_ - west) / reach, (north_ - north) / reach
 	return east * cos + up * sin, -east * sin + up * cos
@@ -2854,10 +2737,11 @@ function Ground.Rims(fills, north, west, reach, sin, cos, square, into)
 			made[fill.kind] = kind
 			wipe(kind.lists)
 			wipe(kind.crossed)
-			kind.size = 0
+			kind.size, kind.under = 0, true
 			kinds[fill.kind] = kind
 			order[#order + 1] = kind
 		end
+		kind.under = kind.under and fill.under or false
 		kind.lists[#kind.lists + 1] = fill.loops
 		kind.size = kind.size + Size(fill.loops)
 		for _, loop in ipairs(fill.loops) do
@@ -2890,7 +2774,7 @@ function Ground.Rims(fills, north, west, reach, sin, cos, square, into)
 		local arcs = wipe(band.arcs)
 		local crossed = kind.crossed
 		if #crossed == 0 then
-			-- The whole view is inside the ground. The edge is the outline's, all the way round.
+			-- Nothing crosses the edge, so it's all on the ground or not at all.
 			if On(kind, 0, north, west, reach, sin, cos, square) then arcs[1], arcs[2] = 0, 1 end
 		else
 			table.sort(crossed)
@@ -2902,7 +2786,9 @@ function Ground.Rims(fills, north, west, reach, sin, cos, square, into)
 			end
 		end
 		if #arcs > 0 then
-			band.kind, band.color, band.size = kind.kind, KIND[kind.kind].color, kind.size
+			-- The color of its outline. Gray only if all of the kind's ground here is underground.
+			band.kind, band.size = kind.kind, kind.size
+			band.color = Ink(kind.kind, kind.under, nil, kind.under and Below())
 			bands[#bands + 1] = band
 		end
 	end
@@ -2911,8 +2797,7 @@ function Ground.Rims(fills, north, west, reach, sin, cos, square, into)
 	return bands
 end
 
--- How far into the arcs of `band` share s lies, 0 outside to 1 inside, eased over RIM.ramp (in shares)
--- about each end.
+-- Returns 1 if s is in one of the band's arcs, 0 if not, and in between near an arc's end. ramp: RIM.ramp as a share.
 local function Into(band, s, ramp)
 	local arcs, most = band.arcs, 0
 	for i = 1, #arcs - 1, 2 do
@@ -2927,15 +2812,14 @@ local function Into(band, s, ramp)
 	return most
 end
 
--- Lay the bands' arcs (Ground.Rims) on the minimap with the outline's strokes, `radius` units to its edge.
--- (The lines' records and the pieces' shares are used again: RIM.spare, RIM.points.)
+-- Draws the arcs. bands: from Ground.Rims. radius: units from the minimap's middle to its edge.
 RIM.spare, RIM.points = {}, {}
 function Ground.LayRims(bands, radius, square)
 	local spare = RIM.spare
 	for i = #rimLines, 1, -1 do
 		spare[#spare + 1], rimLines[i] = rimLines[i], nil
 	end
-	-- Tests lay arcs before the minimap exists: they only read RimLines, and draw nothing.
+	-- Works without a minimap too, for tests.
 	local edge = miniSheet and miniSheet.rimEdge or nil
 	local glow = miniSheet and miniSheet.rimGlow or nil
 	local length = (square and 8 or 2 * math.pi) * MINI_EDGE_AT * radius
@@ -2949,7 +2833,8 @@ function Ground.LayRims(bands, radius, square)
 			if b - a < 1 then a, b = a - join, b + join end
 			wipe(points)
 			points[1], points[2] = a, b
-			-- Pieces: the round edge every RIM.arc, the square's corners, and finely where a step eases out.
+			-- Where to start a new straight piece: along a round edge, at a square's corners, and closer together where the
+			-- arc moves outward.
 			if square then
 				for c = math.floor(a * 4 - 0.5), math.ceil(b * 4) do
 					local corner = (c + 0.5) / 4
@@ -2975,13 +2860,13 @@ function Ground.LayRims(bands, radius, square)
 			for k = 1, #points do
 				local s = points[k]
 				if k == 1 or s - points[k - 1] > 1e-7 then
-					-- How far out at s: a step for each smaller ground whose arc is there.
+					-- One step outward for each smaller ground with an arc here.
 					local out = 0
 					for j = 1, level - 1 do out = out + Into(bands[j], s, ramp) end
 					local x, y = EdgeAt(s, out * step, square)
 					x, y = x * radius, y * radius
 					if px then
-						-- Clockwise, so a strip's outward side lies outside the edge, as the outline's does.
+						-- Clockwise, so the texture's outer side is outside, as on the outline.
 						if glow then Stroke(glow, Minimap, "CENTER", false, px, py, x, y, DRAW.miniGlow, color, 1) end
 						if edge then Stroke(edge, Minimap, "CENTER", false, px, py, x, y, DRAW.miniEdge, color, 1) end
 						local line = spare[#spare] or {}
@@ -2996,31 +2881,31 @@ function Ground.LayRims(bands, radius, square)
 	end
 end
 
--- The arcs as last laid: { { kind, level, ax, ay, bx, by }, ... } in units from the minimap's middle.
+-- For tests.
 function Ground.RimLines()
 	return rimLines
 end
 
--- Place the chosen ground, every frame: the player at (north, west) on `continent`, the minimap showing
--- `reach` yards over `radius` units, rotated by (sin, cos), round or `square`. A pointer fades out at
--- the rim and near the player.
--- The lines are drawn once on a plate, in the world. A step moves the plate. They are drawn again when
--- the ground, the zoom or the facing changes. The plate is clipped to the minimap.
-local mx, my = {}, {}
--- plate, clip: the frame the ground is drawn on, and the minimap-sized frame that clips it.
--- shot: the player, zoom and facing the lines were drawn for. keep: yards of fill drawn around them.
+-- Drawing the minimap. The ground is drawn on a plate, for a "shot": where you were, the zoom, the turn and so on.
+-- While you walk only the plate moves (Slide). It's drawn again for a new choice, zoom or turn, or after a long walk.
+local mx, my = {}, {}    -- the points of the outline being drawn
+--   plate, clip   the frame that slides, and the one the size of the minimap that clips it
+--   shot          what it was drawn for. gen: goes up with each new one. ok: it can be used. held: see Ground.Carry.
+--   cover         yards you can walk before it's drawn again. That much more than the minimap's range is drawn.
+--   keep          yards. Ground.Carry stops using a shot when you're half of this from where it was made.
 local placed = { shot = {}, keep = 500, cover = 250 }
--- The fill as triangles: an outline of n points is n - 2 of them, laid once for the whole outline,
--- where rows were one for every few pixels of its height. Only for an area with no hole in it (rows fill
--- by crossings, so a hole is left out for nothing; triangles would cover it) and of no more than
--- TRI_MOST points a loop. Each loop's triangles are worked out once and kept on it (false: rows).
+-- A fill can be triangles, if that takes fewer textures than rows. An outline of n points needs n - 2. Not for a ground
+-- with a gap, which triangles would cover, nor for an outline of more than TRI_MOST points.
 placed.TRI_MOST = 120
+-- True if p is in the triangle a, b, c.
 function placed.TriInside(px, py, ax, ay, bx, by, cx, cy)
 	local d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by)
 	local d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy)
 	local d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay)
 	return not (((d1 < 0) or (d2 < 0) or (d3 < 0)) and ((d1 > 0) or (d2 > 0) or (d3 > 0)))
 end
+-- Cuts an outline into triangles by clipping ears. Returns the numbers of their corner points, three for each, or
+-- false if it can't. Cached in loop.tris.
 function placed.Tris(loop)
 	if loop.tris ~= nil then return loop.tris end
 	local n = loop.n or 0
@@ -3060,13 +2945,13 @@ function placed.Tris(loop)
 				end
 			end
 		end
-		if not cut then return false end   -- (not a simple outline: rows)
+		if not cut then return false end   -- the outline crosses itself
 	end
 	if #left == 3 then out[#out + 1], out[#out + 2], out[#out + 3] = left[1], left[2], left[3] end
 	loop.tris = out
 	return out
 end
--- Whether an area's loops hold a hole: one loop's first point inside another loop.
+-- True if one of the outlines is inside another. Cached.
 function placed.Holed(loops)
 	if loops.holed ~= nil then return loops.holed end
 	local holed = false
@@ -3087,8 +2972,7 @@ function placed.Holed(loops)
 	loops.holed = holed
 	return holed
 end
--- One fill triangle (a, b, c) from the pool: a texture of the box round it, its corners moved onto the
--- three points (the fourth onto the third). The pool's row cache is told it holds no row now.
+-- Draws a triangle with the pool's next texture: the box around it, with two of its corners moved to c.
 function placed.Tri(pool, anchor, ax, ay, bx, by, cx, cy, color, alpha)
 	alpha = alpha or 1
 	local used = pool.used + 1
@@ -3100,6 +2984,7 @@ function placed.Tri(pool, anchor, ax, ay, bx, by, cx, cy, color, alpha)
 		t:SetTexelSnappingBias(0)
 		t:SetTexture(pool.art)
 		if pool.art == SOLID then t:SetBlendMode("BLEND") end
+		if pool.mask then t:AddMaskTexture(pool.mask) end
 		pool[used] = t
 	end
 	local left, right = math.min(ax, bx, cx), math.max(ax, bx, cx)
@@ -3112,6 +2997,7 @@ function placed.Tri(pool, anchor, ax, ay, bx, by, cx, cy, color, alpha)
 	t:SetVertexOffset(LOWER_LEFT_VERTEX, bx - left, by - bottom)
 	t:SetVertexOffset(UPPER_RIGHT_VERTEX, cx - right, cy - top)
 	t:SetVertexOffset(LOWER_RIGHT_VERTEX, cx - right, cy - bottom)
+	-- Stroke uses the same pool. This makes it place the texture anew.
 	t.ax, t.square = nil, false
 	if t.tint ~= color or t.tintAlpha ~= alpha then
 		t.tint, t.tintAlpha = color, alpha
@@ -3122,7 +3008,7 @@ function placed.Tri(pool, anchor, ax, ay, bx, by, cx, cy, color, alpha)
 		t:Show()
 	end
 end
--- An area's triangles, loop by loop, or false where it is to be filled by rows.
+-- True if all of a ground can be filled with triangles.
 function placed.AreaTris(loops)
 	if placed.Holed(loops) then return false end
 	for _, loop in ipairs(loops) do
@@ -3137,6 +3023,8 @@ function placed.TriCount(loops)
 	loops.triCount = count
 	return count
 end
+-- Pointers and dots move with the plate. Where they are now only matters for what's under the mouse, so Slide only
+-- notes how far they moved (placed.dx, dy, unslid) and placed.Hit applies it before a hover.
 function placed.Slid(shown, dx, dy)
 	local base = shown.base
 	if base then
@@ -3145,17 +3033,17 @@ function placed.Slid(shown, dx, dy)
 		end
 	end
 end
--- The pointers and dots where the plate's last slide left them, for what is under the mouse (Slide).
 function placed.Hit()
 	if not placed.unslid then return end
 	placed.unslid = nil
 	placed.Slid(miniShown, placed.dx, placed.dy)
 	placed.Slid(miniDots, placed.dx, placed.dy)
 end
+-- Moves the plate for where you are now.
 local function Slide(north, west)
 	local shot = placed.shot
 	local reach, radius, sin, cos = shot.reach, shot.radius, shot.sin, shot.cos
-	-- (Standing still, with the same shot and the same pieces on it: where it was put, it still is.)
+	-- Stop if nothing changed since the last slide (placed.slid).
 	local s = placed.slid
 	if s and s.north == north and s.west == west and s.sn == shot.north and s.sw == shot.west and s.sin == sin and s.cos == cos
 		and s.reach == reach and s.radius == radius and s.shown == miniShown.base and s.dots == miniDots.base
@@ -3171,20 +3059,16 @@ local function Slide(north, west)
 	local dx = ((west - shot.west) * cos + (shot.north - north) * sin) / reach
 	local dy = (-(west - shot.west) * sin + (shot.north - north) * cos) / reach
 	placed.plate:SetPoint("CENTER", placed.clip, "CENTER", dx * radius, dy * radius)
-	-- (Where each pointer and dot now stands is read only for what is under the mouse: worked out when that is
-	-- asked, placed.Hit, not for every one of them at every step of a walk.)
 	placed.dx, placed.dy, placed.unslid = dx, dy, true
-	-- The rim arcs are of the minimap's edge, not of the ground. A step hides the frame they are on.
-	-- Left up, they stay on the chrome and follow the player while the ground slides away.
-	-- (placed.rimUp: whether it was last shown, kept here: asking the frame is a call at every step.)
+	-- The arcs are fixed to the minimap's edge and wouldn't meet the outline anymore, so hide them. rimUp: they're shown.
 	if placed.rimUp and dx * dx + dy * dy > 1e-4 then
 		placed.rimUp = false
 		placed.rimFrame:Hide()
 	end
 end
--- Let the minimap's plate ride the ground's (Pins.lua). While the quest ground is up, that shot is the one that
--- moves. While it is not, a shot is held here so the plate has one of its own. Returns the shot and the plate, or
--- nothing when this view cannot ride (no plate yet, or the ground's shot is for another zoom or facing).
+-- Pins.lua slides the pins' plate with this one, so pins and ground move together. v: the minimap, from Shy.Maps.Mini.
+-- Slides the plate there and returns the shot and the plate, or nil if the ground was drawn for another zoom or turn.
+-- With no ground on the minimap it makes a shot anyway, just for the pins (shot.held).
 function Ground.Carry(v)
 	local plate, shot = placed.plate, placed.shot
 	if not (plate and v and v.north and v.reach and v.reach > 0 and v.radius and v.radius > 0) then return nil end
@@ -3210,17 +3094,20 @@ function Ground.Carry(v)
 	placed.north, placed.west = v.north, v.west
 	return shot, plate
 end
--- The minimap's fill, laid a few pieces a frame (placed.job, made by PlaceMini): each area's triangles
--- where they are fewer than its rows (all at once: they are few), else its rows, MINI_JOB a frame. The
--- pool was emptied as the job began, so the area comes in over a frame or three; a new drawing begins a
--- new job.
-placed.MINI_JOB = 120
--- Where the pointers and dots stood as drawn, before any slide.
+placed.MINI_JOB = 120    -- fill pieces a frame
+-- Saves where the pointers and dots were drawn, before any slide.
 function placed.KeepBase(shown)
 	local base = shown.base or { x = {}, y = {} }
 	shown.base = base
 	for i = 1, shown.n do base.x[i], base.y[i] = shown.x[i], shown.y[i] end
 end
+-- Draws the minimap's fill, a few pieces each frame. placed.job, from PlaceMini, has what to fill and how far it got:
+--   fills, fi       the grounds, and the current one's number
+--   row, to         the next row of that ground and its last, or nil if it hasn't begun
+--   pitch           yards between rows. A row runs north to south, at one `west`.
+--   cover, n0, n1   how far from you it fills, in yards, and the northings that makes
+--   hold            the plate
+-- One ground's triangles are all drawn at once, since there are few.
 function placed.RunJob()
 	local j = placed.job
 	if not j then return end
@@ -3237,8 +3124,6 @@ function placed.RunJob()
 		elseif not j.row then
 			local from = math.max(math.floor((west - cover) / pitch), math.floor(loops.top / pitch))
 			local to = math.min(math.floor((west + cover) / pitch), math.floor(loops.bottom / pitch))
-			-- (Triangles where they are fewer than the rows this view needs: a fine outline over a small
-			-- area is more triangles than rows.)
 			if placed.AreaTris(loops) and placed.TriCount(loops) < to - from + 1 then
 				for _, loop in ipairs(loops) do
 					local tris = loop.tris
@@ -3281,11 +3166,17 @@ function placed.RunJob()
 	end
 	placed.job = nil
 end
--- Whether the minimap's ground is at rest: nothing chosen anew, no fill still being laid, no gleam running.
--- Placed again for the view it was last placed for, it would set nothing.
+-- True if PlaceMini has nothing to do while you stand still: no new choice, no unfinished fill, no gleam.
 function Ground.MiniRests()
 	return not mini.fresh and not placed.job and not miniKept
 end
+-- Draws the minimap's ground or slides it. Pins.lua calls it when the minimap may look different, up to every frame.
+-- No arguments: hide it.
+--   north, west   where you are, in world yards
+--   reach         yards from the minimap's middle to its edge
+--   radius        the same in the minimap's units
+--   sin, cos      of the minimap's turn
+--   square        whether it's square
 function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, square)
 	if not miniSheet then return end
 	local on = continent == miniContinent and reach ~= nil and reach > 0 and (mini.n > 0 or mini.dots.n > 0 or #mini.loops > 0)
@@ -3306,7 +3197,6 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 		return
 	end
 	if not mini.fresh and placed.on == on and not on then return end
-	-- A new choice of ground: the rim's arcs are of that ground, so the kept ones are dropped.
 	if mini.fresh then placed.rimKey, placed.rimBands = nil, nil end
 	mini.fresh = false
 	placed.on, placed.north, placed.west, placed.reach, placed.radius = on, north, west, reach, radius
@@ -3324,27 +3214,20 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 	miniSheet.used, miniSheet.dots.used = 0, 0
 	miniShown.n, miniShown.size = 0, on and radius > 0 and DRAW.miniSpot * mini.grown / radius or 0
 	miniDots.n, miniDots.size = 0, on and radius > 0 and DRAW.miniDot * mini.grown / radius or 0
-	-- (The fill: what it was is put away now; the new one is laid over the next frames, below.)
 	Begin(miniSheet.fill)
 	Finish(miniSheet.fill)
 	placed.job = nil
 	Begin(miniSheet.edge, miniSheet.glow, miniSheet.gleam, miniSheet.rimEdge, miniSheet.rimGlow)
 	if on then
+		Shy.Maps.RimMask(miniSheet.mask, radius, square, true)
 		local per = radius / reach
-		-- To the minimap's units: east and up of the player as fractions of its range, turned with it.
 		local At = RIM.At
-		-- The fill: the rows of the ground (a row runs north to south at one `west`, DRAW.miniFillRow high
-		-- on screen), each from outline to outline. Drawn for the view plus a short walk past it: the
-		-- plate carries that, and it is drawn again once the walk is used up. A whole zone's worth of
-		-- rows is what made a turn hitch.
 		local pitch = DRAW.miniFillRow / per
 		local cover = reach + placed.cover
 		local hold = placed.plate
 		local n0, n1 = north - cover, north + cover
-		-- The fill is laid over the next frames, MINI_JOB pieces a frame (placed.RunJob): one frame
-		-- laying every row of a new area was the hitch as the lead changed. The outline is laid now.
+		-- Only the fill is spread over frames. Drawing all of it at once would stutter when a new stop leads.
 		local shownFills, shownLoops, bury = mini.Shown()
-		-- (The job's table and its list are used again: a turning minimap is drawn anew every frame it turns.)
 		local job = placed.jobKept or { fills = {} }
 		placed.jobKept = job
 		local fills = wipe(job.fills)
@@ -3361,6 +3244,7 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 			for i = 1, n do mx[i], my[i] = At(loop[i * 2 - 1], loop[i * 2], north, west, reach, sin, cos) end
 			local run, phase = 0, 0
 			local stretch = loop.under and DashStretch(mx, my, n, radius, DRAW.miniDash + DRAW.miniDashGap) or 1
+			-- Skip pieces whose nearest point to you (cn, cw) is further than `cover`.
 			for i = 1, n do
 				local k = i % n + 1
 				local nA, wA, nB, wB = loop[i * 2 - 1], loop[i * 2], loop[k * 2 - 1], loop[k * 2]
@@ -3372,7 +3256,7 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 				if (cn - north) ^ 2 + (cw - west) ^ 2 <= reach2 then
 					local ax, ay, bx, by_ = mx[i], my[i], mx[k], my[k]
 					local length = math.sqrt((bx - ax) ^ 2 + (by_ - ay) ^ 2)
-					-- (No glow under the edge on the minimap: a stroke fewer for each piece of every outline.)
+					-- No glow on the minimap, to save a texture for each piece.
 					if loop.under then
 						phase = Dashes(miniSheet.edge, placed.plate, "CENTER", false, ax * radius, ay * radius, bx * radius, by_ * radius,
 							DRAW.miniEdge, color, DRAW.miniDash * stretch, DRAW.miniDashGap * stretch, phase)
@@ -3382,7 +3266,7 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 					if miniKept then
 						local line = Stroke(miniSheet.gleam, placed.plate, "CENTER", false, ax * radius, ay * radius, bx * radius, by_ * radius,
 							DRAW.gleamWide * 0.8, WHITE, 0)
-						line.run = (run + length / 2) * radius
+						line.run, line.total = (run + length / 2) * radius, false
 					end
 					run = run + length
 				end
@@ -3395,6 +3279,7 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 		end
 		if rim and #shownFills > 0 and miniSheet.rimEdge then
 			local started = debugprofilestop()
+			-- The arcs are only worked out again if one of these has changed, rounded.
 			local qn = math.floor(north * 4 + 0.5)
 			local qw = math.floor(west * 4 + 0.5)
 			local qr = math.floor(reach * 2 + 0.5)
@@ -3417,7 +3302,7 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 			placed.rimUp = false
 			placed.rimFrame:Hide()
 		end
-		-- The dots, under the pointers, fading out at the rim as they do.
+		-- Dots and pointers fade out over the last 8% before the edge.
 		local dots = mini.dots
 		for i = 1, dots.n do
 			local x, y = At(dots.north[i], dots.west[i], north, west, reach, sin, cos)
@@ -3452,7 +3337,7 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 		end
 		placed.KeepBase(miniShown)
 		placed.KeepBase(miniDots)
-		-- (Drawn again: the next slide is made, whatever it was made for before.)
+		-- Makes the next Slide run.
 		if placed.slid then placed.slid.n = nil end
 		placed.unslid = nil
 	elseif placed.rimFrame then
@@ -3464,12 +3349,11 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 	DouseDots(miniSheet.dots)
 end
 
+-- True if something is chosen for the minimap.
 function Ground.OnMini()
 	return mini.n > 0 or mini.dots.n > 0 or #mini.loops > 0
 end
 
--- What the minimap's ground at a point of the minimap is for (Kinds, as Ground.Under). x, y: from the
--- minimap's middle as shares of its range, y up, as the ground was last placed there (PlaceMini).
 local function UnderMiniKind(kind)
 	local on = false
 	local north, west = underCtx.north, underCtx.west
@@ -3480,9 +3364,10 @@ local function UnderMiniKind(kind)
 		end
 	end
 	if on then return true end
-	return Pointed(miniShown, kind, underCtx.x, underCtx.y, 1)
+	return Pointed(miniShown, kind, underCtx.x, underCtx.y)
 end
 
+-- Ground.Under for the minimap. x, y: shares of its range from the middle, y up.
 function Ground.UnderMini(x, y)
 	if not placed.on or not mini.rows then return nil end
 	placed.Hit()
@@ -3496,15 +3381,12 @@ function Ground.UnderMini(x, y)
 	return hits
 end
 
--- The spawn under a point of the minimap (SpawnIn), x, y as for Ground.UnderMini.
 function Ground.SpawnAtMini(x, y)
 	if not placed.on then return nil end
 	placed.Hit()
-	return SpawnIn(miniShown, miniDots, x, y, 1, miniContinent)
+	return SpawnIn(miniShown, miniDots, x, y, miniContinent)
 end
 
--- The ground is drawn once, in world yards, on placed.plate. Walking moves the plate; the minimap clips it.
--- It is drawn again when the ground, the zoom or the facing changes, not when the player steps.
 function Ground.SetupMini()
 	local level = Minimap:GetFrameLevel() + 1
 	local clip = CreateFrame("Frame", nil, Minimap)
@@ -3517,37 +3399,38 @@ function Ground.SetupMini()
 	plate:SetSize(1, 1)
 	plate:SetPoint("CENTER")
 	plate:SetFrameLevel(level)
-	-- The fill's frame is what is faint, as on the world map.
 	local tint = CreateFrame("Frame", nil, clip)
 	tint:SetAllPoints()
 	tint:SetFrameLevel(level)
 	tint:SetAlpha(DRAW.miniFillAlpha)
-	-- A map made larger is scaled up (the skin's handles): its dots and pointers keep their size all the same.
 	mini.grown = 1 / Minimap:GetScale()
 	Shy:On("SHY_MINIMAP_PLACED", function()
 		local grown = 1 / Minimap:GetScale()
 		if grown ~= mini.grown then mini.grown, mini.fresh = grown, true end
 	end)
+	-- clip only cuts to a square. PlaceMini fits this to the minimap's shape.
+	local mask = clip:CreateMaskTexture()
+	mask:SetPoint("CENTER", clip, "CENTER", 0, 0)
 	miniSheet = Sheet(clip, level)
-	miniSheet.fill = Lines(tint, "BACKGROUND", -1, SOLID, true)
-	miniSheet.glow = Lines(miniSheet, "BACKGROUND", 0, GLOW_ART, true)
-	miniSheet.edge = Lines(miniSheet, "BORDER", 1, EDGE_ART, true)
-	miniSheet.gleam = Lines(miniSheet, "BORDER", 2, DASH, true)
-	-- The rim is its own frame on the minimap, not on the sliding plate. Hiding the frame takes every
-	-- arc with it the moment the player steps (Slide).
+	miniSheet.mask = mask
+	miniSheet.fill = Lines(tint, "BACKGROUND", -1, SOLID, true, mask)
+	miniSheet.glow = Lines(miniSheet, "BACKGROUND", 0, GLOW_ART, true, mask)
+	miniSheet.edge = Lines(miniSheet, "BORDER", 1, EDGE_ART, true, mask)
+	miniSheet.gleam = Lines(miniSheet, "BORDER", 2, DASH, true, mask)
+	-- The arcs don't slide with the plate, so they have a frame that Slide can hide.
 	local rim = CreateFrame("Frame", nil, clip)
 	placed.rimFrame = rim
 	placed.rimUp = rim:IsShown()
 	rim:SetAllPoints()
 	rim:SetFrameLevel(level)
 	rim:Hide()
-	miniSheet.rimGlow = Lines(rim, "BACKGROUND", 0, GLOW_ART, true)
-	miniSheet.rimEdge = Lines(rim, "BORDER", 1, EDGE_ART, true)
+	miniSheet.rimGlow = Lines(rim, "BACKGROUND", 0, GLOW_ART, true, mask)
+	miniSheet.rimEdge = Lines(rim, "BORDER", 1, EDGE_ART, true, mask)
 	miniSheet.dots = { used = 0, sheet = miniSheet }
 end
 
--- What the game itself knows of the log's quest areas, as text: the game's own area data per quest,
--- its area pin on the world map, and whether a frame of ours can draw such an area.
+-- Ground.Report is a text for bug reports, from "/shy quest areas": what the game knows about the areas of quests in
+-- your log, and what the minimap shows.
 local function Try(fn, ...)
 	local ok, a, b, c = pcall(fn, ...)
 	if ok then return a, b, c end
@@ -3619,14 +3502,14 @@ function Ground.Report()
 	return table.concat(out, "\n")
 end
 
--- The task manager: what emptying each of the ground's caches frees (each fills again as it is used) and
--- how big each is; the jobs waiting and the last that failed, as counters.
+-- For the task manager, which can empty these caches.
 if Shy.Memory and Shy.Counters then
 Shy.Memory.Cache("Quest ground: outlines traced", function()
 	if jobs[1] then return end
+	local done = tracedAt.done
 	wipe(traced)
 	wipe(tracedAt)
-	tracedAt.clock, tracedCount = 0, 0
+	tracedAt.clock, tracedAt.done, tracedCount = 0, done, 0
 end, function() return tracedCount end)
 Shy.Memory.Cache("Quest ground: shapes", function()
 	wipe(shaped)

@@ -1,22 +1,29 @@
--- Move and size the game's windows (every UIPanelWindows entry, and the world map): dragged by the title bar, each
--- corner and side sizing it with the core's grip, lining up as the family's pieces do. On while the game wears our
--- look (Windows and bars: ShyUI), in any look, the game's own too; its own switch in Settings (moveWindows).
--- The panel manager anchors a window again each time it opens: a post-hook on SetPoint puts the saved spot back.
--- Switched off, a window you moved goes back to the game's size and spot, and its title bar drags nothing.
+-- Lets you move the game's windows by the title bar and resize them by the edges. Covers everything in UIPanelWindows,
+-- plus the world map. Works while the restyle is on (T.db.on) and `moveWindows` is.
+--
+-- The game places a window again every time it opens, so a hook on SetPoint puts your position back.
+-- frame.shyApplying is true while we move a frame ourselves, so that hook skips it.
+--
+-- Some of our windows replace one of the game's (UI.WindowIn). The game's stays open but empty, with ours as its child.
+-- While ours is shown, the game's can't be moved or resized, and its saved position and scale aren't applied: a child
+-- gets its parent's scale, and our window's handles can't change that.
 
 local ADDON, ns = ...
 local T = ns.T
+local abs, max, min = math.abs, math.max, math.min
 
 local MOVE = {
 	extra = { "WorldMapFrame" },
-	strip = 24,   -- the drag strip's height on a window with no TitleContainer
-	clear = 30,   -- room left for the close button in its corner
+	strip = 24,   -- height of the drag area on a window with no TitleContainer
+	clear = 30,   -- space left for the close button
+	edge = 6,     -- least gap to the screen's edge, in UIParent units: borders are drawn a little outside the frame
 }
-local hooked, handles, gripped = {}, {}, {}
+local hooked, handles, gripped = {}, {}, {}   -- by frame. handles: the drag areas. gripped: the grips from HUD.GripFrame
+local scaled = {}   -- frame -> true while it has a scale set here
 local on = false
-local later = {}   -- what waits for the fight to end, by key
+local later = {}   -- key -> function to run after combat
 
--- Run fn now, or once the fight ends (a protected window can't move in one).
+-- Runs fn now, or after combat. The newest fn wins for each key.
 local function Later(key, fn)
 	if InCombatLockdown() then later[key] = fn else fn() end
 end
@@ -32,32 +39,105 @@ end)
 local function Saved(frame) return T.db.frames[frame:GetName()] end
 local function Locked(frame) return InCombatLockdown() and frame:IsProtected() end
 
+-- Our window that replaces this one, or nil if there is none or it's turned off.
+local function Ours(frame)
+	local box = Shy.UI.WindowInside(frame)
+	return box and box:IsShown() and box or nil
+end
+
+-- Where a point sits on a rectangle, as a share of its width and height from the bottom left.
+local SHARE = {
+	BOTTOMLEFT = { 0, 0 }, BOTTOM = { 0.5, 0 }, BOTTOMRIGHT = { 1, 0 },
+	LEFT = { 0, 0.5 }, CENTER = { 0.5, 0.5 }, RIGHT = { 1, 0.5 },
+	TOPLEFT = { 0, 1 }, TOP = { 0.5, 1 }, TOPRIGHT = { 1, 1 },
+}
+
+-- One axis of a window on a screen of another size: the free space around it is split the way it was.
+-- `was` is the screen's size when the window was saved, or nil if that isn't known. The window stays on the screen,
+-- `edge` from its sides. `over`: how much more it needs at the right or the top.
+local function Along(at, size, was, now, edge, over)
+	if was and was > size then at = at / (was - size) * (now - size) end
+	return max(edge, min(at, now - size - edge - over))
+end
+
+-- Returns the window's left and top from the screen's bottom left, in the frame's units, or nil if they can't be
+-- worked out. The same window can be taller than when you placed it (our version of it, another tab), so its title bar
+-- is what stays where you put it. saved.tall is its height then, saved.at its scale. Older places have neither.
+local function Spot(frame, saved)
+	local w, h = UIParent:GetSize()
+	local scale = frame:GetScale()
+	local wide, tall = frame:GetWidth() * scale, frame:GetHeight() * scale
+	local own, rel = SHARE[saved.point], SHARE[saved.relPoint]
+	if wide <= 0 or tall <= 0 or not own or not rel then return nil end
+	local fromW, fromH, at = saved.w or w, saved.h or h, saved.scale or saved.at or scale
+	local was = saved.tall or tall
+	local left = rel[1] * fromW + saved.x * at - own[1] * wide
+	local bottom = rel[2] * fromH + saved.y * at + (1 - own[2]) * was - tall
+	local same = saved.w and abs(saved.w - w) < 1 and abs(saved.h - h) < 1
+	-- The frame can fit exactly while its border and its title bar, which reach past it, don't. Leave room for those too.
+	local edge, rise = max(MOVE.edge, Shy.UI.LookOut(Shy.Theme.Look())), ns.HeadRise(frame) * scale
+	left = Along(left, wide, not same and saved.w or nil, w, edge, 0)
+	bottom = Along(bottom, tall, not same and saved.h or nil, h, edge, rise)
+	-- Too tall for the screen: the title bar stays in reach.
+	if tall > h - 2 * edge - rise then bottom = h - edge - rise - tall end
+	return left / scale, (bottom + tall) / scale
+end
+
 local function Apply(frame)
-	local saved = Saved(frame)
-	if not on or not saved or frame.shyApplying then return end
+	if frame.shyApplying then return end
+	local saved, box = Saved(frame), Ours(frame)
+	if box then
+		if not scaled[frame] then return end
+	elseif not on or not saved then
+		return
+	end
 	if frame == WorldMapFrame and WorldMapFrame:IsMaximized() then return end
 	if Locked(frame) then
 		Later(frame, function() Apply(frame) end)
 		return
 	end
 	frame.shyApplying = true
-	if saved.scale then frame:SetScale(saved.scale) end
+	if box then
+		scaled[frame] = nil
+		frame:SetScale(1)
+		frame.shyApplying = false
+		Shy.HUD.Apply(box)   -- its anchor offsets depend on its effective scale
+		return
+	end
+	if saved.scale then
+		scaled[frame] = true
+		frame:SetScale(saved.scale)
+	end
 	if saved.point then
+		local x, top = Spot(frame, saved)
 		frame:ClearAllPoints()
-		frame:SetPoint(saved.point, UIParent, saved.relPoint, saved.x, saved.y)
+		if x then
+			-- By its top, so a window that grows in combat, when we can't move it, grows down.
+			frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, top)
+		else
+			frame:SetPoint(saved.point, UIParent, saved.relPoint, saved.x, saved.y)
+		end
 	end
 	frame.shyApplying = false
+end
+
+-- Its title bar now reaches further above the frame, or less far (ns.HeadRise). A hidden window is placed as it opens.
+function ns.WindowGrew(frame)
+	if frame:IsShown() and not frame.shyMoving then Apply(frame) end
 end
 
 local function Remember(frame)
 	local saved = T.db.frames[frame:GetName()] or {}
 	local point, _, relPoint, x, y = frame:GetPoint(1)
 	saved.point, saved.relPoint, saved.x, saved.y = point, relPoint, x, y
+	saved.w, saved.h = UIParent:GetSize()   -- the screen it was placed on
+	saved.at = frame:GetScale()
+	saved.tall = frame:GetHeight() * saved.at
 	T.db.frames[frame:GetName()] = saved
 	Shy.Settings.Refresh()
 end
 
--- While a window moves, the guides show what it lines up with; let go of, it snaps there.
+-- Shows the snap lines while you drag.
 local guideDriver = CreateFrame("Frame")
 
 local function OnDragStart(frame)
@@ -84,43 +164,41 @@ local function OnDragStop(frame)
 		frame.shyApplying = false
 	end
 	frame:SetClampedToScreen(frame.shyWasClamped)
-	-- The position is saved here, not in the client's layout cache.
+	-- Keeps the client from saving the position too.
 	frame:SetUserPlaced(false)
 	Remember(frame)
+	Apply(frame)   -- dropped against the screen's edge: moves in until its border shows
 end
 
--- Every corner and side of an open window sizes it (the core's grip), what lies opposite staying put. Made as a window
--- first shows: most are never opened.
+-- Adds the resize handles, the first time a window shows.
 local function Grip(frame)
 	if gripped[frame] or not on or not Shy.HUD.GripFrame then return end
-	-- A window that shapes itself (the dressed spellbook flows: more spells, not larger ones) keeps its own handles. It
-	-- is asked again each time it shows: its owner may take hold of it later, or let go.
+	-- Some restyled windows, like the spellbook, already have handles. That can change, so check on every show.
 	if Shy.HUD.ShapesItself and Shy.HUD.ShapesItself(frame) then return end
-	gripped[frame] = true
-	Shy.HUD.GripFrame(frame, {
+	gripped[frame] = Shy.HUD.GripFrame(frame, {
 		title = function()
 			local text = frame.TitleContainer and frame.TitleContainer.TitleText and frame.TitleContainer.TitleText:GetText()
-			-- A dialog's header (DialogHeaderTemplate: the game menu's).
+			-- DialogHeaderTemplate, which the game menu uses.
 			if not text and frame.Header and frame.Header.Text then text = frame.Header.Text:GetText() end
 			if type(text) == "string" and not issecretvalue(text) and text ~= "" then return text end
 			return "Window"
 		end,
-		-- Its panel where one is drawn for it larger than the frame.
 		over = function() return Shy.HUD.HousingOf(frame) or frame end,
 		shown = function()
-			return on and T.db.moveCorners ~= false and not (frame == WorldMapFrame and WorldMapFrame:IsMaximized())
+			return on and T.db.moveCorners ~= false and not Ours(frame)
+				and not (frame == WorldMapFrame and WorldMapFrame:IsMaximized())
 		end,
 		held = function(_, holding) frame.shyApplying = holding end,
 		kept = function()
 			Remember(frame)
 			T.db.frames[frame:GetName()].scale = frame:GetScale()
+			scaled[frame] = true
 		end,
 	})
 end
 
--- Over the title bar only: with the whole window registered, scroll bar thumbs and sliders start a window drag. A
--- window with a panel drawn for it larger than itself (Shy.HUD.SetHousing: the game menu's) is dragged by that panel's
--- title strip, placed again as it shows.
+-- Only the title bar drags. If the whole window did, so would its scroll bars and sliders.
+-- "Housing" is a panel of ours that's bigger than the window, like the game menu's (Shy.HUD.SetHousing).
 local function PlaceHandle(frame)
 	local handle = handles[frame]
 	if not handle then return end
@@ -143,9 +221,14 @@ local function PlaceHandle(frame)
 	end
 end
 
+-- Turns the drag area on or off.
+local function Arm(frame)
+	handles[frame]:EnableMouse(on and not Ours(frame))
+end
+
 local function Hook(frame)
 	if hooked[frame] or not frame.GetName or not frame:GetName() then return end
-	-- A load-on-demand window can load in a fight; a protected one waits.
+	-- Its Blizzard addon may have loaded during combat.
 	if Locked(frame) then
 		Later("hook:" .. frame:GetName(), function() Hook(frame) end)
 		return
@@ -156,13 +239,18 @@ local function Hook(frame)
 	handles[frame] = handle
 	PlaceHandle(frame)
 	frame:HookScript("OnShow", PlaceHandle)
-	handle:EnableMouse(on)
+	Arm(frame)
+	frame:HookScript("OnShow", Arm)   -- our window may have been turned on or off while this one was closed
 	handle:RegisterForDrag("LeftButton")
 	handle:SetScript("OnDragStart", function() OnDragStart(frame) end)
 	handle:SetScript("OnDragStop", function() OnDragStop(frame) end)
 	frame:HookScript("OnHide", OnDragStop)
 	frame:HookScript("OnShow", Apply)
 	frame:HookScript("OnShow", Grip)
+	-- Another tab, or our version of the window, can be a different height.
+	frame:HookScript("OnSizeChanged", function()
+		if frame:IsShown() and not frame.shyMoving then Apply(frame) end
+	end)
 	hooksecurefunc(frame, "SetPoint", Apply)
 	Apply(frame)
 	if frame:IsShown() then Grip(frame) end
@@ -178,8 +266,8 @@ local function HookAll()
 	end
 end
 
--- A window back as the game has it: its own size at once, and an open one at the default spot (the panel manager
--- places it properly on its next open). In a fight a protected one waits for the end of it.
+-- Puts a window back to the game's size and position. If it's open it goes to the default spot for now, and the game
+-- places it properly the next time.
 local function Home(frame)
 	if Locked(frame) then
 		Later("home:" .. frame:GetName(), function()
@@ -188,6 +276,7 @@ local function Home(frame)
 		return
 	end
 	frame.shyApplying = true
+	scaled[frame] = nil
 	frame:SetScale(1)
 	if frame:IsShown() then
 		frame:ClearAllPoints()
@@ -196,7 +285,6 @@ local function Home(frame)
 	frame.shyApplying = false
 end
 
--- For Settings (Options.lua): every window you moved back where the game opens it, at its own size; and which those are.
 function ns.ResetWindows()
 	for name in pairs(T.db.frames) do
 		T.db.frames[name] = nil
@@ -205,7 +293,7 @@ function ns.ResetWindows()
 	end
 	Shy.Settings.Refresh()
 end
-function T:ResetWindows() ns.ResetWindows() end   -- (for ShyTweaks' /resetwindows)
+function T:ResetWindows() ns.ResetWindows() end   -- for ShyTweaks' /resetwindows
 function ns.MovedWindows()
 	local list = {}
 	for name in pairs(T.db.frames) do list[#list + 1] = name end
@@ -213,11 +301,9 @@ function ns.MovedWindows()
 	return list
 end
 
--- Whether windows move now: the game wears our look (its Windows and bars: ShyUI), the part is awake, and you left the
--- switch on.
 local function Wanted() return not T.asleep and T.db.on == true and T.db.moveWindows ~= false end
 
--- On or off as that says: the handles take the mouse or let it be, and the windows go to their spots or back home.
+-- Turns moving on or off to match the settings.
 function ns.Move()
 	local want = Wanted()
 	if want == on then return end
@@ -228,8 +314,8 @@ function ns.Move()
 	end
 	on = want
 	if on then HookAll() end
-	for frame, handle in pairs(handles) do
-		handle:EnableMouse(on)
+	for frame in pairs(handles) do
+		Arm(frame)
 		if on then
 			Apply(frame)
 			if frame:IsShown() then Grip(frame) end
@@ -239,7 +325,7 @@ function ns.Move()
 	end
 end
 
--- The places ShyTweaks kept, once (moving windows was a tweak of its own before it came here).
+-- One-time import of the positions ShyTweaks saved, from when this was one of its features.
 local function Adopt()
 	if T.db.framesAdopted then return end
 	T.db.framesAdopted = true
@@ -251,27 +337,66 @@ local function Adopt()
 	if type(old.features) == "table" and old.features.moveWindows == false then T.db.moveWindows = false end
 end
 
+-- Positions from before the screen was saved with them: they count as placed on the screen you log in with.
+local function Stamp()
+	local w, h = UIParent:GetSize()
+	for _, saved in pairs(T.db.frames) do
+		if saved.point and not saved.w then saved.w, saved.h = w, h end
+	end
+end
+
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("ADDON_LOADED")
--- This client sometimes never delivers the mouse-up to a dragged window.
+-- OnDragStop doesn't always fire in this client.
 events:RegisterEvent("GLOBAL_MOUSE_UP")
+events:RegisterEvent("PLAYER_REGEN_DISABLED")
 Shy.Entered(events)
 events:SetScript("OnEvent", function(_, event)
 	if event == "GLOBAL_MOUSE_UP" then
 		for frame in pairs(hooked) do
 			if frame.shyMoving then OnDragStop(frame) end
 		end
+	elseif event == "PLAYER_REGEN_DISABLED" then
+		-- A protected window can't be dropped in combat, so drop it now, before combat locks it.
+		for frame in pairs(hooked) do
+			if frame.shyMoving and frame:IsProtected() then OnDragStop(frame) end
+		end
 	elseif event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
 		Adopt()
+		if event == "PLAYER_ENTERING_WORLD" then Stamp() end
 		ns.Move()
 	elseif on then
-		HookAll()   -- (a part of the game loaded later: its windows too)
+		HookAll()   -- a Blizzard addon may have brought new windows
 	end
 end)
 Shy:On("SHY_SETTING", function(addon, key)
 	if addon == T and (key == "on" or key == "moveWindows") then ns.Move() end
+end)
+-- One of our windows was put inside a game window. Its OnShow and OnHide also run when it's turned on or off in Settings
+-- while the game's window is open.
+local watched = setmetatable({}, { __mode = "k" })   -- our windows that have the hooks
+Shy:On("SHY_WINDOW_IN", function(box, frame)
+	local function Switched()
+		if not hooked[frame] then return end
+		Arm(frame)
+		Apply(frame)
+		if gripped[frame] then gripped[frame]:Follow() end
+	end
+	if not watched[box] then
+		watched[box] = true
+		box:HookScript("OnShow", Switched)
+		box:HookScript("OnHide", Switched)
+	end
+	Switched()
+end)
+-- The screen changed size: open windows move at once, the others when they open.
+Shy:On("SHY_SCREEN", function()
+	if not on then return end
+	for frame in pairs(hooked) do
+		if frame:IsShown() then Apply(frame) end
+	end
 end)
 Shy:On("SHY_SLEPT", function(a) if a == T then ns.Move() end end)
 Shy:On("SHY_JOINED", function() ns.Move() end)

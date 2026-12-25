@@ -1,6 +1,5 @@
--- The inspect window, dressed as your own character window is: the theme's frame, its pages as slots down the
--- right edge, the other player's gear in slots rimmed in each item's quality.
--- Regions only, but for the side tabs' size (ns.SideTabs). What each page shows stays where the game lays it.
+-- The inspect window, restyled to match the character window (Character.lua).
+-- Nothing is moved. Only the side tabs change size (ns.SideTabs).
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -11,7 +10,7 @@ local GUILD_STONE = "InspectGuildFrameBG"
 
 local M
 local weak = { __mode = "k" }
-local tiles = setmetatable({}, weak)   -- gear slot -> its slot
+local tiles = setmetatable({}, weak)   -- the game's slot button -> our Shy.Slot on it
 
 local function Global(name)
 	local found = rawget(_G, name)
@@ -20,7 +19,7 @@ end
 
 local function Frame() return Global("InspectFrame") end
 
--- A slot after the game has drawn it. An emptied slot is told no quality by the game: it is cleared here.
+-- Runs after the game updates a slot. The game never clears the quality of an empty one, so this does.
 local function Show(slot)
 	local tile = tiles[slot]
 	if not tile then return end
@@ -42,7 +41,7 @@ local function Slots(kit)
 	end
 end
 
--- The model's gold border away, a hairline round it; the race's backdrop stays the game's.
+-- Swaps the model's gold border for a thin one. The race backdrop stays.
 local function Model(kit)
 	local model = Global("InspectModelFrame")
 	if not model then return end
@@ -61,7 +60,7 @@ end
 M = ns.Module({
 	id = "inspect",
 	title = "Inspect",
-	desc = "Inspecting someone looks like your own character window: dark, with their gear in quality-colored slots.",
+	desc = "Inspecting someone looks like your own character window, with their gear in quality-colored slots.",
 	group = "window",
 	words = "inspect player gear other character",
 	Ready = function() return Frame() ~= nil end,

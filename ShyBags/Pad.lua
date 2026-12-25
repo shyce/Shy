@@ -1,13 +1,13 @@
--- Your bags on a gamepad, in the game's gamepad mode. Each window (bags, bank) is a core window. The game's own
--- navigation moves over its slots, which are the game's own item buttons. The core's footer says what each key does:
---   A   the navigation's own press: the slot's left click (Move, Place, Stack, Swap, Apply, Repair).
+-- Your bags on a gamepad, in the game's gamepad mode. Each window (bags, bank) is a core window. The game's
+-- navigation moves over its slots, which are the game's item buttons. The core's footer says what each key does:
+--   A   the navigation's press: the slot's left click (Move, Place, Stack, Swap, Apply, Repair).
 --   X   the slot's right-click, pressed securely (UI.PadAction's secure button) so click-only actions work.
 --       With an item held: Put away. Typing a search: Clear.
 --   Y   More: the item's menu and the bags'. On an empty slot: Manage Bag.
 --   LB/RB  the character before and after the one shown.
 --   View   the search box. Pressed again, it searches as Enter does.
 --   B   puts back a held item, or leaves the search box. Else Close.
--- The bag column has its own keys. None of it binds in combat. A and B, the navigation's own keys, still work there.
+-- The bag column has separate keys. None of these bind in combat. A and B, the navigation's keys, still work there.
 --   Pad.Init(win, opts)   a window: opts.grid() returns the grid it shows, opts.bank marks the bank's
 --   Pad.Column(band)      the bag column
 --   Pad.Back()            B, which a window's close checks first. True when it put an item back or left the box
@@ -23,7 +23,7 @@ local Pad = {}
 ns.Pad = Pad
 
 local KEYS = Enum.BagIndex.Keyring
-local FEED_PET = 6991   -- the hunter's Feed Pet (the spell the game's own gamepad bags feed with)
+local FEED_PET = 6991   -- the hunter's Feed Pet (the spell the game's gamepad bags feed with)
 local WORDS = {
 	attach = "Attach", swap = "Swap", away = "Put away", characters = "Characters",
 	find = "Find everywhere", unfind = "Clear search", kept = "Kept searches", bags = "Bags", bank = "Bank",
@@ -108,7 +108,7 @@ function Pad.Does(tile)
 	if C_Item.IsEquippableItem(info.itemID) then return CONTEXT_ACTION_LABEL_EQUIP end
 end
 
--- False where A does nothing, so no A in the footer. Nil off our slots, for the footer's own Select.
+-- False where A does nothing, so no A in the footer. Nil off our slots, for the footer's default Select.
 function Pad.Press(tile)
 	if not (tile and Tile.Grid(tile)) then return nil end
 	local bag, slot = Tile.At(tile)

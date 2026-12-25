@@ -1,29 +1,21 @@
--- The mailbox: a window of our own in place of the game's (MailFrame). The game's window stays the panel the game
--- opens and closes (the mailbox you click, Escape, walking away), emptied and taking no mouse: every piece of it goes to
--- the attic (Shop.lua). Ours is a child of it, so it opens and closes with it. It flows: dragged by a corner or a side
--- it is laid again at that size, never scaled; wide enough, the list and the open letter stand side by side.
+-- The mailbox window: your inbox, an open letter and a new letter, with Take all. It's a child of the game's MailFrame,
+-- which stays open but empty. The game's pieces are moved to a hidden frame, the attic (Shop.PutAway).
 --
--- Under the header, a band: the page's picture, its title (Inbox, a letter's subject, a new letter), pills of what
--- waits (unread, gold, items, mail still on the server, your bags' room) and the switch between your inbox and a new
--- letter. The body stands on the window's own plain color:
---   the inbox: a row for each letter, who sent it and what about, what it holds (gold, items, cash on delivery) and
---   how long it stays (in red its last day); unread ones carry your color at their edge. A click opens it, Shift-click
---   takes what it holds.
---   a letter: its words on a page inked to read in every theme, or on its own stationery laid to cover the page; an
---   auction's account of the sale; what it holds as slots to click.
---   a new letter: to whom, the subject, the words on a page, what you attach and the gold you send or ask for. The To
---   field offers names as you type: the ones this character sends to most, then every character of yours on this
---   server and side (from ShyBags), then your friends, guild and group as the game knows them.
--- The foot is a hover's foot: one filled button, the page's answer (Take all, Pay, Reply, Send) at its right end, the
--- others quiet words beside it, and what is under way at its left.
+-- Names used here:
+--   page         "inbox" or "send"
+--   letter       the open letter's index in the inbox. It changes meaning when the game removes a letter.
+--   draft        the letter you're writing
+--   split        the window is wide enough to show the list and the open letter side by side
+--   band, foot   the window's top and bottom strips
+--   answer       the main button at the foot's right end: Take all, Pay, Send
+--   taking       Take all is running. The game's Open All can't be used, because its button is in the attic.
+--   pin          the quest mark on an item a quest needs
 --
--- Taking all is ours (the game's own runs on a button that is in the attic), paced as the game paces it; it stops when
--- your bags are full and offers to make room. Cash on delivery and deleting what a letter holds ask twice.
+-- Take all skips letters from Game Masters and C.O.D. mail, and stops when your bags are full.
 
 local ADDON, ns = ...
 local UI = Shy.UI
 
--- Money as the game writes it (thousands apart), its coins set level with the digits.
 local function Coins(copper)
 	return UI.MoneyFit(GetMoneyString(copper, true))
 end
@@ -35,19 +27,20 @@ local HEAD = UI.HEAD.window
 
 local L = {
 	w = 430, h = 560, least = { 340, 420 },
-	split = 720, list = 340, gap = 10,    -- side by side from this width: the list's width, between the two
+	-- split: from this width the list and the letter are side by side. list: the list's width then. gap: between them.
+	split = 720, list = 340, gap = 10,
+	-- button: the foot's side margins. between: gap between its buttons. quiet: a plain button's side padding.
 	pad = 12, band = 62, icon = 40, foot = 38, button = 12, between = 8, quiet = 10,
 	pill = 18, pillGap = 6, segW = 112, segH = 22,
-	row = 42, rowGap = 2, rowSlot = Slot.SIZES.compact, rowPin = 12,   -- (a row's pin: the quest's, on its picture's corner)
-	inset = 14, feather = 22, text = UI.TYPE.label, page = 120,   -- a page's inset, its feather, its words' size and least height
+	row = 42, rowGap = 2, rowSlot = Slot.SIZES.compact, rowPin = 12,
+	inset = 14, feather = 22, text = UI.TYPE.label, page = 120,   -- the paper: margin, soft edge, font size, least height
 	field = 24, fieldGap = 8,
-	most = 6, kept = 24,                   -- names you send to: offered first, kept for each character
-	offered = 6,                           -- the game's names (friends, guild, group) offered at most
-	slot = Slot.SIZES.medium, slotGap = 6, held = Slot.SIZES.bag, -- a slot you fill, one a letter holds
-	coinLeft = 4, coinRight = 16, caret = 3, -- a coin box's insets (its coin sits in the right one) and room for the cursor
-	pace = 0.15,                           -- between two takes (the game's own pace)
-	late = 1, soon = 3,                    -- days: red under one, amber under three
-	tip = 3,                               -- a row's tooltip only for one item
+	most = 6, kept = 24,                   -- names you've sent to: how many are suggested, and saved per character
+	offered = 6,                           -- most names suggested from your friends, guild and group
+	slot = Slot.SIZES.medium, slotGap = 6, held = Slot.SIZES.bag,   -- slot size in a new letter, and in an open one
+	coinLeft = 4, coinRight = 16, caret = 3,   -- a coin box's text insets, and extra width for the cursor
+	pace = 0.15,                           -- seconds between two takes, the same as the game's Open All
+	soon = 3,                              -- a letter's days left are amber below this, and red on the last day
 }
 L.head0 = HEAD.line + UI.LINE
 L.ICON = Shop.ICON
@@ -67,23 +60,27 @@ local WORDS = {
 	cut = "Auction house cut", got = "You got", paid = "You paid", pending = "Gold on its way", attached = "Attached",
 	often = "You send to", yours = "Your characters", known = "Friends and guild", times = "%d sent",
 	poor = "Not enough gold for this and the postage",
-	-- The game's names, by why it knows them (Enum.AutoCompletePriority's).
+	-- By key of Enum.AutoCompletePriority.
 	why = { Friend = "Friend", Guild = "Guild", InGroup = "Group", Interacted = "Whispered" },
 }
 local TONE = { good = C.good, bad = C.bad, alert = C.alert, hot = C.hot }
 
 local M              -- the module
-local own = { rows = {}, pills = {}, slots = {}, sends = {} }
-local page = "inbox" -- "inbox" or "send"
-local letter         -- the open letter's index, or nil
-local mail = {}      -- the inbox read: one record a letter
-local sum = {}       -- what it holds in all
+local own = { rows = {}, pills = {}, slots = {}, sends = {} }   -- our frames. slots: in an open letter. sends: in a new one
+local page = "inbox"
+local letter
+local mail = {}      -- the inbox, one table a letter (Read)
+local sum = {}       -- its totals: unread, money, items, more (letters still on the server), take (letters to take from)
+-- cod: the gold is asked for, not sent. reply: the letter you're answering. busy: it's being sent. sent: to this name.
+-- named: the subject we filled in from the first item.
 local draft = { to = "", subject = "", body = "", cod = false }
-local taking         -- take all under way: { index, slot, failed, wait, count, done }
-local stopped        -- why take all stopped short ("full")
-local mouse          -- the game's window took the mouse before we emptied it
-local plain          -- the game's own stationery (its file), so a letter on it reads on our page
-local pad = {}       -- the gamepad's ways in the window (below)
+-- { index, slot, failed, wait, shown }. failed: item id -> true. wait: seconds to the next take, or nil until the inbox
+-- updates. shown: letters in the inbox at the last start.
+local taking
+local stopped        -- "full" if Take all stopped because your bags are full
+local mouse          -- { mouse, wheel }: whether the game's window took them, to restore
+local plain          -- file ID of the game's default stationery, or false. A letter on it uses our paper.
+local pad = {}       -- gamepad functions
 local Refresh, Stale
 
 local function Frame() return MailFrame end
@@ -101,8 +98,7 @@ local function Plain(value)
 	return value
 end
 
--- What a quest wants of an item (ShyQuest, where it is on): "now", "later" or "over", worn as the quest's pin on
--- what a letter holds and on the letter's own row, so the mailbox says which letters to take.
+-- ShyQuest's answer for an item ("now", "later" or "over") -> the pin for it (Slot.Pin).
 local PIN = { now = "quest", later = "ahead", over = "over" }
 local function Stands(id)
 	local quest = Shy.addons.Quest
@@ -110,7 +106,7 @@ local function Stands(id)
 	return quest:ItemStanding(id)
 end
 
--- The pin for a letter's row: something in it is needed now, else needed later, else none.
+-- Returns the pin for letter i: something in it is needed now, or later, or nil.
 local function Holds(i)
 	local quest = Shy.addons.Quest
 	if not (quest and quest.ItemStanding) then return nil end
@@ -123,8 +119,6 @@ local function Holds(i)
 	end
 	return found
 end
-
--- Reading the inbox
 
 local function Read()
 	wipe(mail)
@@ -154,13 +148,13 @@ local function Room()
 	return C_Container.CalculateTotalNumberOfFreeBagSlots()
 end
 
--- How long a letter stays, in the game's words, and how urgent.
+-- Returns the time left as text, and its color.
 local function Left(days)
 	if days >= 1 then return DAYS_ABBR:format(math.floor(days)), days < L.soon and C.alert or C.dim end
 	return SecondsToTime(math.floor(days * 86400)), C.bad
 end
 
--- The game's stationery is our page; any other is the letter's own paper.
+-- Returns the file ID of a letter's stationery, or nil if it's the default.
 local function Paper(file)
 	if not file or file == "" then return nil end
 	own.probe:SetTexture(file)
@@ -172,8 +166,6 @@ local function Paper(file)
 	if not id or id == plain then return nil end
 	return id
 end
-
--- Take all: as the game's Open All goes, a take at a time, never on a letter from a Game Master or one asking for gold.
 
 local function Stop()
 	if not taking then return end
@@ -192,7 +184,7 @@ local function Skip(i, slot)
 	return not HasInboxItem(i, slot)
 end
 
--- The next take: { index, slot } or nil when none is left.
+-- Moves taking.index and taking.slot to the next thing to take. Returns false if nothing is left.
 local function Next()
 	while taking.index <= GetInboxNumItems() do
 		local i = taking.index
@@ -225,7 +217,6 @@ local function Step()
 		taking.index = i + 1
 		return Step()
 	end
-	taking.done = taking.done + 1
 	taking.wait = L.pace
 end
 
@@ -245,16 +236,14 @@ local function TakeAll()
 	if taking then return Stop() end
 	stopped = nil
 	letter = nil
-	taking = { index = 1, slot = ATTACHMENTS_MAX_RECEIVE, failed = {}, count = sum.take, done = 0, shown = GetInboxNumItems() }
+	taking = { index = 1, slot = ATTACHMENTS_MAX_RECEIVE, failed = {}, shown = GetInboxNumItems() }
 	C_Mail.SetOpeningAll(true)
 	own.driver:SetScript("OnUpdate", Drive)
 	Step()
 	Stale()
 end
 
--- A letter
-
--- Leaving a letter as the game leaves it: one whose words you took as an item and that holds nothing more is deleted.
+-- Closes the letter. Like the game, it deletes one that's empty and whose text you took as an item (m.made).
 local function Leave()
 	local i = letter
 	letter = nil
@@ -306,7 +295,7 @@ local function Reply()
 	pad.Aim()
 end
 
--- Takes what the open letter holds: everything, or paying first for one asking for gold.
+-- Takes everything from the open letter. For C.O.D. mail, taking the first item pays for it.
 local function Take()
 	local m = letter and mail[letter]
 	if not m then return end
@@ -325,8 +314,6 @@ local function Report()
 	if info then ReportFrame:InitiateReport(info, mail[letter] and mail[letter].from) end
 end
 
--- Sending
-
 local function Copper()
 	local g = tonumber(own.coins[1]:GetText()) or 0
 	local s = tonumber(own.coins[2]:GetText()) or 0
@@ -341,7 +328,7 @@ local function Attached()
 	return false
 end
 
--- A subject, or something sent (the subject then comes from it: Subject).
+-- Without a subject, an item or gold is enough: Subject makes one from it.
 local function CanSend()
 	if strtrim(draft.to) == "" or draft.busy then return false end
 	return strtrim(draft.subject) ~= "" or Attached() or Copper() > 0
@@ -364,14 +351,13 @@ local function Fresh()
 	own.bodyBox:SetText("")
 end
 
--- Whom a letter can go to
-
+-- Your characters on this server and faction, from ShyBags: { name, full, class, level }
 local function Alts()
 	local bags = Shy.addons.Bags
 	return (bags and bags.Alts) and bags:Alts() or {}
 end
 
--- One of yours by what was written: its name alone, as it is called, or its address.
+-- Returns your character with this name, with or without its surname, or nil.
 local function Alt(to)
 	to = strtrim(to):lower()
 	if to == "" then return nil end
@@ -380,14 +366,13 @@ local function Alt(to)
 	end
 end
 
--- Who a letter goes to: the game wants a name and its surname, so one of yours written by name alone gets its surname;
--- anyone else as written.
+-- The game needs the surname too, so we add it for your own characters.
 local function Address(to)
 	local alt = Alt(to)
 	return alt and alt.full or strtrim(to)
 end
 
--- The names this character sends to: [lowered] = { to, n, at }. Kept for the account, under the character.
+-- Returns the names this character has sent to: lower case name -> { to, n, at }. n: how many times. at: the last time.
 local function Sent()
 	local guid = UnitGUID("player")
 	if not guid or issecretvalue(guid) then return nil end
@@ -396,7 +381,7 @@ local function Sent()
 	return all[guid]
 end
 
--- The ones sent to most, then the latest. Only the L.kept best are kept.
+-- Returns them as a list, the most used first.
 local function Often()
 	local list = {}
 	for _, entry in pairs(Sent() or {}) do list[#list + 1] = entry end
@@ -419,7 +404,7 @@ local function Remember(to)
 	for i = L.kept + 1, #list do sent[list[i].to:lower()] = nil end
 end
 
--- Whether a name answers what is typed: from its start, or from the start of its surname or realm.
+-- Whether the name, its surname or its realm starts with what you typed. typed must be lower case.
 local function Answers(name, typed)
 	if typed == "" then return true end
 	name = name:lower()
@@ -432,8 +417,7 @@ local function Colored(class)
 	return color and { color.r, color.g, color.b } or nil
 end
 
--- The To field's list for what is typed: whom this character sends to most, every character of yours on this server,
--- then the game's names (friends, guild, group, whom you whispered). Each name once.
+-- Returns the To field's suggestions: who you send to most, then your characters, then names the game knows.
 local function Offer(typed)
 	typed = strtrim(typed or ""):lower()
 	local items, seen = {}, {}
@@ -471,7 +455,7 @@ local function Offer(typed)
 	end
 	Heading(WORDS.yours, start)
 
-	-- The game's, only for something typed (it offers nothing for an empty name).
+	-- The game returns nothing for an empty name.
 	local known = AUTOCOMPLETE_LIST and AUTOCOMPLETE_LIST.MAIL
 	if typed ~= "" and known and C_AutoComplete then
 		start = #items
@@ -494,7 +478,6 @@ local function Offer(typed)
 	return items
 end
 
--- What a letter costs you: the gold you send with it and the postage.
 local function Cost()
 	return (draft.cod and 0 or Copper()) + GetSendMailPrice()
 end
@@ -518,9 +501,6 @@ local function Send()
 	Stale()
 end
 
--- Building
-
-
 local function Pill(i)
 	local pill = own.pills[i]
 	if pill then return pill end
@@ -538,7 +518,7 @@ local function Pill(i)
 	return pill
 end
 
--- A button of the foot: words alone while quiet, the one filled button the page's answer.
+-- twice: ask for a second click before it does anything.
 local function FootButton(word, onClick, twice)
 	local b = UI.Button(own.foot, word, 96, onClick)
 	if twice then UI.Twice(b, onClick) end
@@ -547,7 +527,6 @@ local function FootButton(word, onClick, twice)
 	return b
 end
 
--- A slot to click: an icon in the family's frame, a count, the game's tooltip.
 local function SlotButton(parent, size)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(size, size)
@@ -651,8 +630,7 @@ local function BuildSend(box)
 	own.sendArea = area
 	local sheet = area.content
 
-	-- To: the names you might mean, as you type.
-	-- (On a gamepad the name taken, the pad on: the subject when it is still wanted, else Send.)
+	-- After you pick a name: on to the subject, or where pad.First says on a gamepad.
 	local function Next()
 		if UI.PadOn() then
 			own.to.box:ClearFocus()
@@ -671,7 +649,6 @@ local function BuildSend(box)
 	own.to:SetPoint("RIGHT", sheet, "RIGHT", -L.inset, 0)
 	own.subject = Field(sheet, "subject", WORDS.subject, 64, function() own.bodyBox:SetFocus() end)
 
-	-- The words, on a page.
 	local paper = UI.PaperPage(sheet, { feather = L.feather })
 	paper:SetFrameLevel(sheet:GetFrameLevel() + 1)
 	own.sendPage = paper
@@ -705,15 +682,13 @@ local function BuildSend(box)
 	paper:SetScript("OnMouseDown", function() body:SetFocus() end)
 	own.bodyBox = body
 
-	-- What you attach.
 	own.attachHint = Text(sheet, UI.TextFont(UI.TYPE.note), C.dim)
 	own.attachHint:SetText(WORDS.attach)
 	own.attachHint:SetWordWrap(true)
 	for i = 1, ATTACHMENTS_MAX_SEND do
 		local b = SlotButton(sheet, L.slot)
-		-- It draws the slot. The game's own button stands on it and takes the click, the drop and the hover (Theirs).
-		-- Should that one ever not be over it, the slot does the same by itself: it is never dead.
-		-- On a gamepad it is the stop itself: A takes an item off (back to your bags), or attaches the one held.
+		-- The game's button normally covers this one and takes the mouse (see Theirs). Keep these handlers anyway, so
+		-- the slot still works without it, as on a gamepad.
 		b.index = i
 		b:SetScript("OnClick", function(self, button)
 			local off = button == "RightButton" or (UI.PadOn() and HasSendMailItem(self.index) and not CursorHasItem())
@@ -729,7 +704,6 @@ local function BuildSend(box)
 		own.sends[i] = b
 	end
 
-	-- The gold: sent with it, or asked for on delivery.
 	own.mode = UI.Segmented(sheet, { WORDS.gold, WORDS.ask }, function() return draft.cod and 2 or 1 end, function(i)
 		draft.cod = i == 2 and Attached()
 		own.mode:Refresh()
@@ -758,7 +732,7 @@ local function BuildSend(box)
 		c:SetScript("OnEditFocusLost", function(self) UI.SetBorder(self, C.border) end)
 		own.coins[i] = c
 	end
-	-- Measures a box's widest amount in its own font, so every digit it takes shows.
+	-- Measures how wide a full coin box is in its font.
 	own.coinProbe = sheet:CreateFontString(nil, "ARTWORK")
 	own.coinProbe:Hide()
 end
@@ -779,7 +753,7 @@ local function BuildLetter(box)
 	own.words:SetWordWrap(true)
 	own.words:SetSpacing(2)
 	own.words:SetPoint("TOPLEFT", L.inset, -L.inset)
-	-- An auction's account: label and amount a line.
+	-- The lines of an auction's invoice.
 	own.account = {}
 	for i = 1, 5 do
 		local line = {}
@@ -790,7 +764,7 @@ local function BuildLetter(box)
 	end
 	own.attached = Text(sheet, UI.NameFont(UI.TYPE.note), C.dim)
 	own.attached:SetText(WORDS.attached)
-	-- What it holds: its gold, a copy of its words, its items.
+	-- One slot for each item, one for the gold and one for a copy of the text.
 	for i = 1, ATTACHMENTS_MAX_RECEIVE + 2 do
 		local b = SlotButton(sheet, L.held)
 		b:SetScript("OnClick", function(self)
@@ -835,12 +809,11 @@ local function Build()
 		id = "shyskin.mail", portrait = "Interface\\Icons\\INV_Letter_02", is = "mail", title = WORDS.title, width = L.w, height = L.h,
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return M ~= nil and M.on == true end,
-		-- The ×: the game's own close, pressed securely, so the mailbox closes as the game closes it (the gamepad's B
-		-- too). Closed from our code instead, the game's closing would run as ours.
+		-- The close button securely presses the game's. Closing the window from our code would taint the game's.
 		head = { size = "window", title = WORDS.title, close = { press = f.CloseButton, name = "ShySkinMailClose" } },
 		grip = { flow = function() if Stale then Stale() end end, min = { L.least[1], L.least[2] } },
 	})
-	ns.Worn("mail", box)   -- (in your theme, or the game's own look: its Standard switch)
+	ns.Worn("mail", box)   -- lets the player switch this window between their theme and the game's look
 	own.box = box
 	UI.WindowIn(box, f)
 	own.close = box.head.close
@@ -849,11 +822,8 @@ local function Build()
 	own.probe:SetSize(1, 1)
 	own.probe:SetAlpha(0)
 
-	-- The band and the foot stand on the window's body, inside the look's frame and its work round the edge
-	-- (UI.PlaceBand, UI.PlaceFoot); the ground between them with them.
-	UI.Body(box)
+	UI.Body(box)   -- created before the band and foot, which are anchored to it
 
-	-- The band: your color's wash from the left, a groove along its foot.
 	local band = CreateFrame("Frame", nil, box)
 	UI.PlaceBand(band, box, L.head0)
 	band:SetHeight(L.band)
@@ -885,7 +855,6 @@ local function Build()
 	own.title:SetPoint("TOPLEFT", own.left, -12)
 	own.title:SetPoint("RIGHT", own.switch, "LEFT", -10, 0)
 
-	-- The foot: a hover's foot, its floor under a groove and a lip of light.
 	local foot = CreateFrame("Frame", nil, box)
 	UI.PlaceFoot(foot, box)
 	foot:SetHeight(L.foot)
@@ -909,17 +878,16 @@ local function Build()
 		send = FootButton(WORDS.send, Send),
 	}
 
-	-- The reading ground: the look keeps the frame, the band and the foot; the rest stands on the window's plain color.
+	-- A plain background between the band and the foot, so text is readable in every look.
 	local ground = CreateFrame("Frame", nil, box)
 	ground:SetPoint("TOPLEFT", band, "BOTTOMLEFT")
 	ground:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT")
 	ground:SetFrameLevel(box:GetFrameLevel() + 1)
 	ground.fill = ground:CreateTexture(nil, "BACKGROUND")
 	ground.fill:SetAllPoints()
-	UI.Paint(ground.fill, UI.GroundColor)   -- (the theme's ground, as every window's)
+	UI.Paint(ground.fill, UI.GroundColor)
 	own.ground = ground
 
-	-- The inbox.
 	local list = UI.ScrollArea(box, L.list, L.h, { smooth = true, shades = C.hud })
 	list:SetFrameLevel(box:GetFrameLevel() + 3)
 	own.listArea = list
@@ -935,13 +903,12 @@ local function Build()
 	pad.Keys(box)
 end
 
--- Drawing
-
--- The band's width: the body less the look's frame each side, as the band and the foot stand.
+-- The width of the band and the foot.
 local function Across()
 	return UI.BodyAcross(own.box)
 end
 
+-- list: { text, tone (a key of TONE) or color } each. Ones that don't fit are left out.
 local function Pills(list)
 	local x, y = own.left, -36
 	local room = Across() - L.pad
@@ -1045,7 +1012,6 @@ local function DrawList(width)
 	list:Update()
 end
 
--- The open letter: its words on its page, an auction's account, what it holds.
 local function DrawLetter(width)
 	local area = own.letterArea
 	local sheet = area.content
@@ -1055,7 +1021,7 @@ local function DrawLetter(width)
 	local column = width - 2 * L.inset
 	local body, s1, s2, _, isInvoice = GetInboxText(letter)
 	body = Plain(body) or ""
-	-- A letter without words gets no page: what it holds moves up.
+	-- A letter without text gets no paper.
 	local said = body:find("%S") ~= nil
 	own.paper:SetShown(said)
 	local y = L.inset
@@ -1071,7 +1037,7 @@ local function DrawLetter(width)
 		y = y + tall + 12
 	end
 
-	-- An auction's account.
+	-- An auction's invoice: { label, copper } each line.
 	local lines = {}
 	if isInvoice then
 		local kind, item, player, bid, buyout, deposit, cut, _, _, _, count = GetInboxInvoiceInfo(letter)
@@ -1104,7 +1070,7 @@ local function DrawLetter(width)
 	end
 	if #lines > 0 then y = y + 8 end
 
-	-- What it holds.
+	-- The gold, a copy of the text and the items.
 	local _, _, _, isTakeable = GetInboxText(letter)
 	local held = {}
 	if m.money > 0 then held[#held + 1] = { kind = "money", icon = C_CurrencyInfo.GetCoinIcon(m.money), money = m.money } end
@@ -1147,7 +1113,7 @@ local function DrawLetter(width)
 	area:Update()
 end
 
--- The new letter, laid down the sheet at its width: the words' page fills what the window has to spare.
+-- Returns the height it needs. height: the room there is. The paper takes what the rest leaves.
 local function DrawSend(width, height)
 	local area = own.sendArea
 	local sheet = area.content
@@ -1163,10 +1129,10 @@ local function DrawSend(width, height)
 	own.subject:SetPoint("RIGHT", sheet, "RIGHT", -L.inset, 0)
 	y = y + L.field + L.fieldGap
 
-	-- The attachments and the gold under the page, measured first so the page takes the rest.
+	-- Measure the attachments and the gold first, to know what is left for the paper.
 	local per = math.max(1, math.floor((column + L.slotGap) / (L.slot + L.slotGap)))
 	local rows = math.ceil(ATTACHMENTS_MAX_SEND / per)
-	per = math.ceil(ATTACHMENTS_MAX_SEND / rows)   -- (the rows even: six and six, never eleven and one)
+	per = math.ceil(ATTACHMENTS_MAX_SEND / rows)   -- even rows: 6 and 6, not 11 and 1
 	own.attachHint:SetText(UI.PadOn() and WORDS.attachPad or WORDS.attach)
 	own.attachHint:SetWidth(column)
 	local below = L.fieldGap + rows * (L.slot + L.slotGap) + math.ceil(own.attachHint:GetStringHeight()) + 8 + L.field + L.inset
@@ -1192,7 +1158,7 @@ local function DrawSend(width, height)
 		b.slot:Quality(has and quality or nil)
 		b:ClearAllPoints()
 		b:SetPoint("TOPLEFT", sheet, "TOPLEFT", L.inset + ((i - 1) % per) * (L.slot + L.slotGap), -(y + math.floor((i - 1) / per) * (L.slot + L.slotGap)))
-		-- A subject from the first item, as the game gives one.
+		-- Like the game, fill in the subject from the first item.
 		if has and name and i == 1 and (draft.subject == "" or draft.subject == draft.named) then
 			draft.subject = (count and count > 1) and (name .. " (" .. count .. ")") or name
 			draft.named = draft.subject
@@ -1204,7 +1170,7 @@ local function DrawSend(width, height)
 	own.attachHint:SetPoint("TOPLEFT", sheet, "TOPLEFT", L.inset, -y)
 	y = y + math.ceil(own.attachHint:GetStringHeight()) + 8
 
-	-- The gold: asking for it on delivery only with something attached.
+	-- C.O.D. needs an attachment.
 	if draft.cod and not Attached() then draft.cod = false end
 	own.mode:Refresh()
 	own.mode:SetAlpha(Attached() and 1 or 0.5)
@@ -1227,10 +1193,9 @@ local function DrawSend(width, height)
 	return y
 end
 
--- The foot: the page's answer filled at the right end, the rest quiet words, what is under way at the left.
 local function DrawFoot()
 	local B = own.b
-	local list = {}   -- right to left: the answer first
+	local list = {}   -- the buttons from right to left, the answer first
 	local status = ""
 	local m = letter and mail[letter]
 	if page == "send" then
@@ -1258,7 +1223,6 @@ local function DrawFoot()
 		if not own.split then list[#list + 1] = B.back end
 	end
 	if page ~= "send" and (not m or own.split) then
-		-- The inbox's answer: take all; while it runs, stop; bags full, make room.
 		local b = B.take
 		if taking then
 			b:SetLabel(WORDS.stop)
@@ -1274,9 +1238,9 @@ local function DrawFoot()
 		if m then table.insert(list, 2, b) else table.insert(list, 1, b) end
 	end
 	own.status:SetText(status)
-	own.answer = list[1]   -- (the gamepad's X)
+	own.answer = list[1]
 
-	-- Laid from the right: the first filled, the rest quiet; short of room each takes its words' width.
+	-- Every button gets its `full` width if they all fit, otherwise its `least`.
 	local gap = L.between
 	local room = Across() - 2 * L.button - (status ~= "" and (own.status:GetUnboundedStringWidth() + 12) or 0)
 	local need = 0
@@ -1299,8 +1263,7 @@ local function DrawFoot()
 		b:Show()
 		right = right - b:GetWidth() - gap
 	end
-	-- Only what leaves is hidden: a button hidden and shown again under the mouse loses the press, and the window
-	-- is drawn again often (your bags, your gold, the mail), so a click could go nowhere.
+	-- Never hide a button that stays. This runs often, and a button hidden and shown again during a click loses the click.
 	local staying = {}
 	for _, b in ipairs(list) do staying[b] = true end
 	for _, b in pairs(B) do
@@ -1309,9 +1272,9 @@ local function DrawFoot()
 	own.status:SetPoint("RIGHT", own.foot, "RIGHT", right, 0)
 end
 
--- What you attach is picked up and let go by the game's own slots, each unseen on one of ours. On a gamepad ours are
--- the stops, the game's put back in its page: its slot's press would only pick the item up onto a cursor you can't
--- see where to put down; ours takes it off.
+-- Puts the game's attachment slots, invisible, over ours, so the game's code picks items up and drops them (see
+-- Shop.Theirs for why). Not on a gamepad: there the game's slot would pick the item up onto the cursor, and ours puts it
+-- back in your bags.
 local function Theirs()
 	local padded = UI.PadOn()
 	for i, b in ipairs(own.sends) do
@@ -1319,17 +1282,15 @@ local function Theirs()
 	end
 end
 
--- The body: the list, the letter or the new letter, side by side where the window is wide enough.
 local function Draw()
 	Read()
 	if letter and not mail[letter] then letter = nil end
 	local box = own.box
-	local wide, tall = UI.BodySize(box)   -- (what it holds stands on its body: UI.Body)
+	local wide, tall = UI.BodySize(box)
 	if issecretvalue(wide) or not wide or wide <= 0 then wide = L.w end
 	if issecretvalue(tall) or not tall or tall <= 0 then tall = L.h end
 	own.split = page == "inbox" and wide >= L.split
-	-- (The room between the band and the foot, the foot inside the look's frame, less the 2 each side the areas stand
-	-- clear of them.)
+	-- The height between the band and the foot, with a gap of 2 at each.
 	local _, _, under = UI.BodyFlush(box)
 	local bodyH = tall - L.head0 - L.band - (L.foot + under) - 2 * 2
 	local send = page == "send"
@@ -1361,8 +1322,7 @@ local function Draw()
 	own.sendArea:SetPoint("TOPLEFT", own.band, "BOTTOMLEFT", 0, -2)
 	own.sendArea:SetPoint("BOTTOMRIGHT", own.foot, "TOPRIGHT", -4, 2)
 
-	-- The game's send page is up while ours is: an item right-clicked in your bags is attached.
-	SetSendMailShowing(send)
+	SetSendMailShowing(send)   -- a right click on an item in your bags then attaches it
 	Theirs()
 	DrawBand()
 	if showList then DrawList(listW - 18) end
@@ -1370,7 +1330,7 @@ local function Draw()
 		local letterW = own.split and (across - listW - L.gap - 4) or (across - 4)
 		DrawLetter(letterW - 14)
 	end
-	-- The new letter as wide as its room; narrower by its bar's room only when it is too tall to fit.
+	-- If it's too tall, draw it again narrower, to make room for the scroll bar.
 	if send and DrawSend(across - 4, bodyH) > bodyH + 0.5 then DrawSend(across - 4 - 14, bodyH) end
 	DrawFoot()
 end
@@ -1383,7 +1343,7 @@ end
 
 Stale = Shop.Later(function() Refresh() end)
 
--- The game's window, emptied: every piece of it in the attic, its art hidden, no mouse.
+-- Empties the game's window: its frames go to the attic, its art is hidden and it takes no mouse.
 local function Empty(kit)
 	local f = Frame()
 	local attic = Shop.AtticOf(f)
@@ -1400,20 +1360,15 @@ end
 
 -- Gamepad
 --
--- The pad starts on the letter worth opening first (unread, then one holding something), or the inbox's answer; on a
--- new letter, on To while it has no name (A opens the names to pick; one picked, the pad goes on), then on Send once
--- it can go (else the subject). A letter opened: on to its answer (Take, Pay), B back to its row (or, where the
--- letter stands in the list's place, to Back). Every key does what the window's own buttons do:
---   A   on a slot of the new letter: Remove what it holds (back to your bags), or Attach the item held
---   X   the page's answer: Take all (Stop, Make room), Take or Pay on a letter, Send
---   Y   on a letter: Reply, else Delete (Return); on a new letter: Bags, ShyBags' window, where X attaches an item
---       (the game's send page is up for it: SetSendMailShowing, and ShyBags asks T:Writing). B there comes back.
---   LB, RB   the inbox and a new letter
--- A letter sent: a clean one, the pad on To.
+--   A   presses what you're on. On a new letter's slot, it removes the item or attaches the one you hold.
+--   X   presses the answer
+--   Y   on a letter: Reply, or Delete. On a new letter: opens ShyBags' window, where X attaches an item.
+--   LB, RB   switch between the inbox and a new letter
 
 local function Shown(b) return b ~= nil and b:IsVisible() and b or nil end
 
--- Where the pad starts on the page shown, or comes back to the letter `i` was.
+-- Returns where the gamepad starts on this page. i: the letter you just left, to go back to its row. In the inbox it's
+-- the first unread letter, or the first with something in it.
 function pad.First(i)
 	if page == "send" then
 		if strtrim(draft.to) == "" then return Shown(own.to and own.to.box) end
@@ -1431,13 +1386,13 @@ function pad.First(i)
 	return Shown(own.rows[held or 1]) or Shown(own.answer)
 end
 
--- The pad onto what stands now, after what it was on went (a letter left, the page switched).
+-- Moves the gamepad there, after what it was on is gone.
 function pad.Aim(i)
 	if not UI.PadOn() then return end
 	UI.PadAim(Frame(), function() return pad.First(i) end)
 end
 
--- A letter opened: on to its answer; B comes back to its row, or to Back where the list went.
+-- After you open a letter, moves on to its answer. B goes back to its row, or to the Back button if the list is hidden.
 function pad.Opened(i)
 	local to = Shown(own.answer) or Shown(own.slots[1])
 	local back = own.split and Shown(own.rows[i]) or Shown(own.b.back)
@@ -1453,7 +1408,7 @@ local function Switch(to)
 	pad.Aim()
 end
 
--- Y on a letter: Reply, else Delete (or Return), whichever isn't X already.
+-- Returns the button for Y on a letter: the first of these that X doesn't press already.
 local function Second()
 	if page == "send" or not letter then return nil end
 	local B = own.b
@@ -1465,13 +1420,13 @@ end
 local function Words(b) return b and b.text and b.text:GetText() or nil end
 local function Press(b) if b and b:IsVisible() and not b.dimmed and b:IsEnabled() then b:Click() end end
 
--- Y on a new letter: your bags, ShyBags' window (ours, never the game's bags opened from here).
+-- Returns ShyBags for Y on a new letter. Never open the game's bags from here: that would taint them.
 local function Bags()
 	local bags = Shy.addons.Bags
 	return page == "send" and bags and bags.OpenWindow and bags or nil
 end
 
--- A on a slot of the new letter: take its item off, attach the one held; nothing said where it does nothing.
+-- Returns the name for A on a new letter's slot, false if A does nothing there, or nil if `at` isn't one of them.
 local function Attachment(at)
 	if not (at and rawget(at, "index") and own.sends[at.index] == at) then return nil end
 	if CursorHasItem() then return WORDS.put end
@@ -1479,7 +1434,6 @@ local function Attachment(at)
 end
 
 function pad.Keys(box)
-	-- (Where the pad lands as the game comes back to the mailbox with it on nothing of ours: the bags closed.)
 	UI.PadFirst(box, function() return pad.First() end)
 	Shop.Pad(box, {
 		A = { text = function(at)
@@ -1502,8 +1456,6 @@ function pad.Keys(box)
 	})
 end
 
--- The module
-
 local EVENTS = { "MAIL_INBOX_UPDATE", "MAIL_SEND_INFO_UPDATE", "MAIL_SEND_SUCCESS", "MAIL_FAILED", "MAIL_SUCCESS", "CLOSE_INBOX_ITEM",
 	"MAIL_CLOSED", "MAIL_OPEN_ALL_CANCELED", "BAG_UPDATE_DELAYED", "PLAYER_MONEY" }
 
@@ -1514,20 +1466,19 @@ local function Hook()
 		page, letter, stopped = "inbox", nil, nil
 		if own.box then Shy.HUD.Update(own.box) end
 		Refresh()
-		-- (The game puts its own cursor in its inbox, away under ours: the pad starts on ours.)
-		pad.Aim()
+		pad.Aim()   -- the game puts the gamepad cursor in Blizzard's inbox, which is hidden
 	end)
 	f:HookScript("OnHide", function()
 		Stop()
 		Leave()
 		if own.bodyBox then own.bodyBox:ClearFocus() end
 	end)
-	-- The game puts the focus in its own (hidden) name box after a letter goes: ours keeps it.
+	-- After a letter is sent, the game puts the keyboard focus in Blizzard's name box, which is hidden.
 	hooksecurefunc("SendMailFrame_Reset", function()
 		if not M.on then return end
 		SendMailNameEditBox:ClearFocus()
 	end)
-	-- The game's tabs say whether its send page is up (an item right-clicked in your bags is attached): ours does.
+	-- The game's tabs set this for their page. Set it for ours again.
 	hooksecurefunc("MailFrameTab_OnClick", function()
 		if M.on and Frame():IsShown() then SetSendMailShowing(page == "send") end
 	end)
@@ -1536,7 +1487,7 @@ local function Hook()
 	watch:SetScript("OnEvent", function(_, event, arg)
 		if not M.on then return end
 		if event == "MAIL_INBOX_UPDATE" then
-			-- Letters went: take all starts over from the top, as the game's does.
+			-- The number of letters changed, so their indexes did too. Start again from the top.
 			if taking and taking.shown ~= GetInboxNumItems() then
 				taking.index, taking.slot, taking.shown = 1, ATTACHMENTS_MAX_RECEIVE, GetInboxNumItems()
 			end
@@ -1575,7 +1526,7 @@ local function Paint(m, kit)
 end
 
 local function Clear(m)
-	if m.on then return end   -- a repaint: the layout stays
+	if m.on then return end   -- only repainting, so keep the layout
 	Stop()
 	letter = nil
 	local f = Frame()
@@ -1589,7 +1540,7 @@ local function Clear(m)
 	if own.box then Shy.HUD.Update(own.box) end
 end
 
--- For ShyBags, through Shy.addons.Skin: a letter is being written in ours (the game's send page, put away, isn't shown).
+-- For ShyBags: whether a new letter is open here. The game's send page is always hidden, so ShyBags can't check that.
 function ns.T:Writing()
 	local f = Frame()
 	return M ~= nil and M.on == true and page == "send" and f ~= nil and f:IsShown() == true
@@ -1598,7 +1549,7 @@ end
 M = ns.Module({
 	id = "mail",
 	title = "Mailbox",
-	desc = "Your mailbox becomes a window you can resize, with take all and a To field that knows who you send to.",
+	desc = "Your mailbox becomes a window you can resize, with Take all and names suggested as you write.",
 	group = "rebuilt",
 	words = "inbox letters send",
 	Ready = function() return MailFrame ~= nil and Shop ~= nil end,
@@ -1606,5 +1557,5 @@ M = ns.Module({
 	Hook = Hook,
 	Paint = Paint,
 	Clear = Clear,
-	own = own,   -- exposed for inspection
+	own = own,   -- for tests
 })

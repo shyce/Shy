@@ -38,7 +38,7 @@ local OWN = { lands = 0.9, wasted = 0.85 }
 local STOP = { half = 0.5, width = 12, line = 3, glow = 0.6 }
 local SOLID = "Interface\\Buttons\\WHITE8X8"
 
--- In a look that uses the game's letters (UI.LookLetters), names take the game's face at its smaller size.
+-- With the game's letters (L.Letters), names take the game's face at its smaller size.
 local GAME_NAME = 0.78   -- the game's name size to ours
 -- Extra points on names and numbers from the settings. P.Reboost works them out on a change, not per string.
 local OUTLINE_FLAGS = { outline = "OUTLINE", shadow = "", thick = "THICKOUTLINE" }
@@ -74,13 +74,13 @@ end
 local function Font(kind, size, exact, cap)
 	if kind == "name" or kind == "band" then
 		size = size + P.NameBoost()
-		local letters = UI.LookLetters()
+		local letters, flags = L.Letters(), L.NAMES.flags
 		if letters then
 			if not exact then size = math.floor(size * GAME_NAME + 0.5) end
-			return UI.NameFont(size, "OUTLINE", { roman = letters.file, russian = Shy.FONT_ROUNDED }, "plateGame")
+			return UI.NameFont(size, flags, { roman = letters.file, russian = Shy.FONT_ROUNDED }, "plateGame")
 		end
-		if kind == "band" then return UI.NameFont(size, "OUTLINE") end
-		return UI.NameFont(size, "OUTLINE", { roman = L.NAME_FONT, russian = Shy.FONT_ROUNDED }, "plate")
+		if kind == "band" then return UI.NameFont(size, flags) end
+		return UI.NameFont(size, flags, { roman = L.NAME_FONT, russian = Shy.FONT_ROUNDED }, "plate")
 	end
 	local numSize = math.max(6, size + P.NumberBoost())
 	if cap and numSize > cap then numSize = cap end
@@ -89,6 +89,22 @@ end
 
 -- The face a name wears in its band, at an exact size (Portrait.lua's level words).
 function P.BandFont(size) return Font("band", size, true) end
+
+-- Gives a name or level its font. Where the style takes its names from one of the game's font objects (L.NAMES), it gets
+-- that object's shadow too. Our font objects have none.
+function P.Letter(fs, font)
+	fs:SetFontObject(font)
+	local object = L.NAMES.object and _G[L.NAMES.object]
+	if object then
+		fs.shyShade = true
+		fs:SetShadowOffset(object:GetShadowOffset())
+		fs:SetShadowColor(object:GetShadowColor())
+	elseif fs.shyShade then
+		fs.shyShade = nil
+		fs:SetShadowOffset(UI.WORLD_SHADOW, -UI.WORLD_SHADOW)
+		fs:SetShadowColor(0, 0, 0, 1)
+	end
+end
 
 local function NewText(parent, def, cap)
 	local fs = UI.Words(parent, Font(def.font, def.size, nil, cap), nil, { world = true, justify = "CENTER" })
@@ -102,7 +118,7 @@ local Ink = { LEAST = 6, EDGE = { OUTLINE = 1, THICKOUTLINE = 2 } }
 
 function Ink.File(kind)
 	if kind == "name" or kind == "band" then
-		local letters = UI.LookLetters()
+		local letters = L.Letters()
 		if letters and letters.file then return letters.file end
 		return kind == "band" and Shy.FONT_ROUNDED or L.NAME_FONT
 	end
@@ -216,6 +232,12 @@ local function Hue(bar, r, g, b)
 	bar.shyR, bar.shyG, bar.shyB = r, g, b
 	bar:SetStatusBarColor(r, g, b)
 	if bar.owned then bar.own:SetVertexColor(r, g, b) end
+end
+
+-- A bar in game art isn't tinted. A style may give its fill one color instead (Plate:FillOwn).
+local function Plain(bar)
+	local tint = bar.owned and bar.tint
+	if tint then Hue(bar, tint[1], tint[2], tint[3]) else Hue(bar, 1, 1, 1) end
 end
 
 local powerFills = {}
@@ -375,7 +397,7 @@ function P.Create(owner, kind, defer)
 	self.overlay = overlay
 
 	self.texts = {}
-	-- The health's words get their own frame so one alpha hides them all at full health (HurtOnly).
+	-- The health texts are on a separate frame so one alpha hides them all at full health (HurtOnly).
 	local said = CreateFrame("Frame", nil, overlay)
 	said:SetAllPoints()
 	said:SetFrameLevel(level + LEVELS.texts)
@@ -601,7 +623,7 @@ function Plate:LayCombo(combo)
 	local _, frame = UI.LookInside(MINI)
 	frame = math.min(frame, L.EDGE)
 	local inset, top = math.max(def.inset, l, r), math.max(def.top, t)
-	-- Clear of the gap under the riser's frame: t less the frame's own width.
+	-- Clear of the gap under the riser's frame: t less the frame's width.
 	local height = math.min(def.height, def.rise - top - (t - frame))
 	if combo.laidSpan == span and combo.laidInset == inset and combo.laidTop == top and combo.laidHeight == height then return end
 	combo.laidSpan, combo.laidInset, combo.laidTop, combo.laidHeight = span, inset, top, height
@@ -613,7 +635,7 @@ function Plate:LayCombo(combo)
 end
 
 -- The bars' inset: where the look's frame ends (at most L.EDGE, so a mini look's wider border leaves no gap), plus
--- L.GAP in whole screen pixels on every side. Falls back to the layout's own when pixels can't be read.
+-- L.GAP in whole screen pixels on every side. Falls back to the layout's inset when pixels can't be read.
 local PIXEL_PAD = {}
 local BAR_IDS = { "health", "power" }   -- the bars the game's art has windows for
 function Plate:Pad(layout)
@@ -639,7 +661,7 @@ function Plate:Present()
 end
 
 -- A group cell's power line follows T.db.cell.power: all, none, or "auto" for healers only. Healers come from the
--- group role, else a healing class. Forty lines of rage and energy tell a raid nothing.
+-- group role, else a healing class. Only `cell` layouts (the raid) limit it on "auto".
 local HEALS = { PRIEST = true, DRUID = true, SHAMAN = true, PALADIN = true }
 function Plate:Earned()
 	if not self.bars.power then return false end
@@ -658,13 +680,13 @@ function Plate:Earned()
 	return not Secret(class) and HEALS[class] == true
 end
 
--- How a part is worn (T.db.border, T.db.fill): "game", "theme" or "none". "game" only where the game has art.
--- Returns what is worn and the game frame's art name, or nil.
+-- Returns which art a frame uses for `part` ("border" or "fill", the settings in T.db): "game", "theme" or "none".
+-- Always "theme" if the game has no art for this kind of frame. Also returns the name of the game's art, or nil.
 function P.Worn(kind, part)
 	local name = L.GAME_FRAMES[kind]
 	-- Only frames shaped like the game's get the choice: a kind with art, in a layout with the art's rows.
 	if not (name and L.GAME_ROWS[L.Of(kind).key]) then return "theme", nil end
-	return UI.StylePart("frames", part, ns.T.db[part]), name   -- on "look": the unit frame style's say, then the look's
+	return UI.StylePart("frames", part, ns.T.db[part]), name   -- "look" is the unit frame style's choice, else the look's
 end
 function Plate:Worn(part)
 	return P.Worn(self.kind, part)
@@ -737,8 +759,9 @@ end
 function Plate:Arrange()
 	self.stale = nil
 	local layout, owner, bars, texts = L.Of(self.kind), self.owner, self.bars, self.texts
-	local letters = UI.LookLetters()
-	local lettered = letters and letters.file or false
+	local letters = L.Letters()
+	-- The names' font and outline in one key.
+	local lettered = (letters and letters.file or "") .. L.NAMES.flags
 	local boost, nBoost, nFlags = P.NameBoost(), P.NumberBoost(), P.NumberFlags()
 	local numCap = layout.cell and (layout.texts.name.size + 1) or nil
 	-- A resized raid cell changes fonts through its layout's `stamp`.
@@ -750,7 +773,8 @@ function Plate:Arrange()
 		-- A bar's numbers get their font where they're hung, sized to the bar's room (Plate:Lettered).
 		for id, def in pairs(layout.texts) do
 			if id ~= "health" and id ~= "power" and texts[id] then
-				texts[id]:SetFontObject(Font(def.font, def.size, nil, id ~= "name" and numCap or nil))
+				local font = Font(def.font, def.size, nil, id ~= "name" and numCap or nil)
+				if id == "name" then P.Letter(texts[id], font) else texts[id]:SetFontObject(font) end
 			end
 		end
 		if texts.name then texts.name.shyBand = nil end
@@ -775,7 +799,7 @@ function Plate:Arrange()
 	if ns.Portrait then on, give, mirrored, inset, ring = ns.Portrait.Room(self) end
 	local rects = L.Bars(layout, self.width, self:Present(), trim, give, mirrored, inset, ring, self.pad, self.rects)
 	self.rects = rects
-	-- A look's own frame snaps bars to whole pixels. The game's art places them where its art has them.
+	-- With a look's frame the bars snap to whole pixels. With the game's art they go where the art has room for them.
 	-- Pixels per unit are read here and cached for Plate:Flow, which calls no game API.
 	local border, game = self:Worn("border")
 	self.per = UI.Per(owner)
@@ -856,12 +880,13 @@ function Plate:Lettered(id, rect)
 	local want = math.max(Ink.LEAST, layout.texts[id].size + P.NumberBoost())
 	local cap = layout.cell and (layout.texts.name.size + 1) or nil
 	if cap and want > cap then want = cap end
-	local file, flags = Ink.File("value"), P.NumberFlags()
+	local says = L.NUMBERS
+	local file, flags = says.file or Ink.File("value"), P.NumberFlags()
 	-- Scale from the pixels per unit read at layout, so no game call here.
 	local per = self.per
 	local scale = per and per * PixelUtil.GetPixelToUIUnitFactor()
 	local show = rect.show
-	local room = rect[4] - (show and show[2] + show[4] or 0)
+	local room = (rect[4] - (show and show[2] + show[4] or 0)) * (layout.short and 1 or says.room)
 	local lead, trail, under, tall = Ink.Of(file, want, flags, scale)
 	local size, fits = Ink.Fit(want, tall, flags, room, per)
 	-- Too low for the outline at any size: a thin one stays, since pale figures don't read on a bright bar. It reaches a
@@ -869,8 +894,9 @@ function Plate:Lettered(id, rect)
 	if not fits and flags ~= "" then flags = "OUTLINE" end
 	if size ~= want or not fits then lead, trail, under, tall = Ink.Of(file, size, flags, scale) end
 	local health = id == "health"
+	if health then self.healthPoints, self.healthUnder = size, under end   -- for the DoT check mark beside it (Dots.lua)
 	local kept = health and "healthFont" or "powerFont"
-	local font = UI.NameFont(size, flags)
+	local font = says.file and UI.NameFont(size, flags, { roman = says.file, russian = says.file }, says.file) or UI.NameFont(size, flags)
 	if self[kept] ~= font then
 		self[kept] = font
 		local segs, split = self.healthSegs, self.healthSplit
@@ -909,11 +935,12 @@ end
 function Plate:Fitted()
 end
 
--- Resolves T.db.barAlign ("right", "center", "left", "outer", "inner", "split") into the primary side and whether a
--- secondary split string sits at the opposite end. Group cells with names on the bar stay right-aligned.
+-- Resolves T.db.barAlign ("look", "right", "center", "left", "outer", "inner", "split") into the primary side and
+-- whether a secondary split string sits at the opposite end. Group cells with names on the bar stay right-aligned.
 local function ResolveAlign(layout, mirrored)
 	if layout.short then return "right", false end
 	local pick = ns.T.db.barAlign or "right"
+	if pick == "look" then pick = L.NUMBERS.align end
 	if pick == "split" then return mirrored and "left" or "right", true end
 	if pick == "outer" then return mirrored and "left" or "right", false end
 	if pick == "inner" then return mirrored and "right" or "left", false end
@@ -1036,7 +1063,9 @@ function Plate:HangWords(mirrored)
 	local side, split = ResolveAlign(layout, frameMirrored)
 	self.healthSide, self.powerSide, self.splitOn = side, side, split
 
-	AnchorSegs(segs, bars.health, side, self:Seated("health", mirrored))
+	local left, right, rise = self:Seated("health", mirrored)
+	self.healthRight, self.healthRise = right, rise   -- for the DoT check mark at the bar's right end (Dots.lua)
+	AnchorSegs(segs, bars.health, side, left, right, rise)
 	if split then
 		self:EnsureSplit("health", mirrored)
 	elseif self.healthSplit then
@@ -1141,7 +1170,7 @@ function P.Turn(t, flip)
 	if flip then t:SetTexCoord(1, 0, 0, 1) else t:SetTexCoord(0, 1, 0, 1) end
 end
 
--- The game's art sits at the frame's own level, under the bars and the portrait picture.
+-- The game's art is at the frame's level, under the bars and the portrait picture.
 function Plate:DressGame(border, game)
 	self.house:SetAlpha(border == "theme" and 1 or 0)
 	local framed = border == "game"
@@ -1161,11 +1190,7 @@ function Plate:DressGame(border, game)
 			P.Turn(t, art.flip)
 			L.SetAtlas(t, atlas, art.flip)
 			t:SetSize(width * k, height * k)
-			-- Greyed and tinted your color, as every look wears Forever's art (UI.ForeverMetal).
-			-- Art a unit frame style says is `plain` keeps its own colors.
-			local metal = not art.plain and UI.ForeverMetal and UI.ForeverMetal() or nil
-			t:SetDesaturated(metal ~= nil)
-			if metal then t:SetVertexColor(metal[1], metal[2], metal[3]) else t:SetVertexColor(1, 1, 1) end
+			if UI.ForeverTint then UI.ForeverTint(t) end
 			-- Snapped as the game snaps its art. Round art (yours, your target's) is unsnapped, as its file sets it.
 			if art.round then
 				t:SetSnapToPixelGrid(false)
@@ -1221,6 +1246,20 @@ function Plate:DressGame(border, game)
 	elseif self.gameBand then
 		self.gameBand:Hide()
 	end
+	-- The dark behind the name and the bars, where the style's frame has it.
+	local ground = def and def.ground
+	if ground then
+		local _, k = self:GameScale()
+		if not self.gameGround then self.gameGround = self.gameHolder:CreateTexture(nil, "BACKGROUND", nil, -1) end
+		local t = self.gameGround
+		t:SetColorTexture(0, 0, 0, ground[5] or 0.5)
+		t:SetSize(ground[3] * k, ground[4] * k)
+		t:ClearAllPoints()
+		self:At(t, "TOPLEFT", (ground[1] - def.at[1]) * k, -(ground[2] - def.at[2]) * k)
+		t:Show()
+	elseif self.gameGround then
+		self.gameGround:Hide()
+	end
 	-- Art over the portrait's foot, where the style's frame has it.
 	local corner = def and def.corner
 	local cornerW, cornerH
@@ -1231,6 +1270,7 @@ function Plate:DressGame(border, game)
 		local t = self.gameCorner
 		P.Turn(t, def.flip)
 		L.SetAtlas(t, corner[1], def.flip)
+		if UI.ForeverTint then UI.ForeverTint(t) end
 		t:SetSize(cornerW * k, cornerH * k)
 		t:ClearAllPoints()
 		self:At(t, corner.right and "TOPRIGHT" or "TOPLEFT", (corner[2] - def.at[1]) * k, -(corner[3] - def.at[2]) * k)
@@ -1238,7 +1278,7 @@ function Plate:DressGame(border, game)
 	elseif self.gameCorner then
 		self.gameCorner:Hide()
 	end
-	-- Each bar is clipped to its window by the game's own mask. Unmasked, its rect covers the art's lines.
+	-- Each bar is clipped to its window by the game's mask. Without it, the bar would cover the art's lines.
 	local art, k = nil, 1
 	if framed then art, k = self:GameScale() end
 	self.gameDef, self.gameK = art, k   -- Portrait.Framed reads them
@@ -1253,11 +1293,61 @@ function Plate:DressGame(border, game)
 	if ns.Portrait then ns.Portrait.Framed(self) end
 	if ns.Glow then ns.Glow.Dress(self, framed, art, k) end
 	self:DressFill()
+	self.ranked = false   -- the frame's art was set again above
+	self:UpdateRank()
+end
+
+-- The dragon around an elite's, rare's or boss's portrait, where a unit frame style has them (`ranks` in L.GAME_ART).
+function Plate:UpdateRank()
+	local def = self.gameFramed and self.gameDef or nil
+	local ranks = def and def.ranks
+	local unit = self.unit
+	local at = ranks and unit and UnitExists(unit) and ranks[UI.UnitRank(unit) or false] or nil
+	if self.ranked == at then return end
+	local was = self.ranked
+	self.ranked = at
+	local t = self.gameRank
+	if ranks then
+		local k = self.gameK
+		-- The frame's default art, or the rank's.
+		if (at and at.frame) or (was and was.frame) then
+			local atlas = L.GAME_FRAME:format(at and at.frame or L.Atlas(L.GAME_FRAMES[self.kind]))
+			local width, height = L.AtlasSize(atlas)
+			if width then
+				L.SetAtlas(self.gameArt, atlas)
+				self.gameArt:SetSize(width * k, height * k)
+			end
+		end
+		local width, height
+		if at then width, height = L.AtlasSize(at.atlas) end
+		if width then
+			if not t then
+				t = self.gameHolder:CreateTexture(nil, "ARTWORK", nil, 2)
+				self.gameRank = t
+			end
+			L.SetAtlas(t, at.atlas)
+			t:SetSize(width * k, height * k)
+			t:ClearAllPoints()
+			self:At(t, "TOPRIGHT", (def.frame[1] + at.right - def.at[1]) * k, (at.top + def.at[2]) * k)
+			t:Show()
+			return
+		end
+	end
+	if t then t:Hide() end
+end
+
+-- Turns pixel snapping off for a texture or a mask, or back on as it was made.
+local function Loose(t, on)
+	if (t.shyBias ~= nil) == (on == true) then return end
+	local bias = 0
+	if on then t.shyBias = t:GetTexelSnappingBias() else bias, t.shyBias = t.shyBias, nil end
+	t:SetSnapToPixelGrid(not on)
+	t:SetTexelSnappingBias(bias)
 end
 
 -- Clips a bar with the game's mask, or removes it (`at` nil). `k`: our units per game unit.
 -- On mirrored art the mask isn't mirrored, because a mirrored mask cut the whole bar away in game. A rectangle
--- window gets our own rectangle at the mirrored spot. Else the game's mask sits as far in from the right end.
+-- window gets a plain rectangle at the mirrored spot. Else the game's mask is as far in from the right end.
 function Plate:MaskBar(bar, at, k, flip)
 	local def = at and at.mask
 	local width, height, file
@@ -1269,9 +1359,10 @@ function Plate:MaskBar(bar, at, k, flip)
 			bar.gameMask = mask
 		end
 		local w, window = def.w or width, def.window
+		Loose(mask, def.loose == true)
 		mask:ClearAllPoints()
 		if flip and window then
-			-- Mirrored rectangle window: use our own rectangle. The game's file there cut the health bar short in game.
+			-- Mirrored rectangle window: use a plain rectangle. The game's file there cut the health bar short in game.
 			Shy.Load.Unmask(mask)
 			mask:SetTexture(SOLID, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 			mask:SetTexCoord(0, 1, 0, 1)
@@ -1279,7 +1370,7 @@ function Plate:MaskBar(bar, at, k, flip)
 			mask:SetPoint("TOPLEFT", bar, "TOPLEFT", (at[2] - def[2] - window[2]) * k, (def[3] - window[3]) * k)
 		else
 			-- As the game makes masks: CLAMPTOBLACKADDITIVE with the file, then the atlas.
-			-- A style's own file goes on in L.SetAtlas, once it is loaded.
+			-- L.SetAtlas sets a style's file, once it is loaded.
 			if not L.OwnArt(def[1]) then mask:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE") end
 			L.SetAtlas(mask, def[1], false, "CLAMPTOBLACKADDITIVE")
 			mask:SetSize(w * k, (def.h or height) * k)
@@ -1311,9 +1402,9 @@ function P.Over(bar, ...)
 	end
 end
 
--- A fill from a unit frame style's own art. A status bar takes no rect of a file, so the bar's own fill is unseen and
--- only carries the value. A frame clipped to that fill holds the art, laid over the whole bar. The value never
--- reaches Lua, so a secret one fills it too.
+-- Uses a unit frame style's art as a bar's fill. A status bar can't show part of a file, so the bar's real fill is
+-- made transparent, and the art is drawn over the whole bar inside a frame clipped to that fill. This works with secret
+-- values, since Lua never reads them. The 8th value of the art's entry is an optional tint.
 function Plate:FillOwn(bar, atlas, flip)
 	local own = bar.own
 	if not own then
@@ -1333,12 +1424,14 @@ function Plate:FillOwn(bar, atlas, flip)
 	own.clip:ClearAllPoints()
 	own.clip:SetAllPoints(bar.fill)
 	L.SetAtlas(own, atlas, flip)
-	own:SetVertexColor(1, 1, 1)
+	local tint = Theme.StyleArt("frames", atlas)[8]
+	bar.tint = tint
+	if tint then own:SetVertexColor(tint[1], tint[2], tint[3]) else own:SetVertexColor(1, 1, 1) end
 	own.clip:Show()
 	bar.owned = true
 end
 
--- The bar's own fill is seen again.
+-- Undoes Plate:FillOwn.
 function P.Disown(bar)
 	if not bar.owned then return end
 	bar.owned = false
@@ -1346,8 +1439,8 @@ function P.Disown(bar)
 	bar:GetStatusBarTexture():SetAlpha(1)
 end
 
--- A style's own fill goes on once its file is loaded. Until then the bar wears the game's fill of that name
--- (`bar.late`), and is filled again when the file is in.
+-- Sets a bar's fill. If a style's fill isn't loaded yet, the bar gets the game's fill and `bar.late` is set, and
+-- Plate:Refill sets the right one later.
 function Plate:FillWith(bar, atlas)
 	if bar.atlas == atlas then return end
 	local own = Theme.StyleArt("frames", atlas)
@@ -1372,9 +1465,11 @@ function Plate:FillWith(bar, atlas)
 	bar:SetStatusBarTexture(atlas)
 	bar.fill = bar:GetStatusBarTexture()
 	bar.fill:SetHorizTile(false)
+	local art = self.gameDef
+	Loose(bar.fill, art ~= nil and art.round == true)   -- the client does it on your frame and your target's
 end
 
--- A fill's file came in. The bars that waited for it are filled again.
+-- Runs when a fill's file has loaded. Sets the fill again on the bars that waited for it.
 function Plate:Refill()
 	local waited = false
 	for _, id in ipairs(BAR_IDS) do
@@ -1406,6 +1501,7 @@ function Plate:DressFill()
 			else
 				Skin.HatchBar(bar)
 				bar.fill = bar:GetStatusBarTexture()
+				Loose(bar.fill, false)
 				if id == "power" and not self.layout.powerLine then UI.Tint(bar.fill, Theme.Accent) end
 			end
 		end
@@ -1420,7 +1516,7 @@ end
 local ON_COMBO = { raidTarget = L.COMBO.rise }   -- lifts the raid mark onto the combo riser
 local MARK_BITS = { raidTarget = 1, leader = 2, masterLooter = 4, readyCheck = 8, voice = 16 }
 -- Angles on a round portrait's ring (Portrait.Spot), mirroring the level circle at its foot.
-local ON_RING = { leader = 135, masterLooter = 103 }
+local ON_RING = { leader = 135, raidTarget = 90, masterLooter = 45 }
 local NO_RING = {}
 -- A location's point and its share across and down the frame. Ring marks go by the top left, as the ring does.
 local CORNER = {
@@ -1447,27 +1543,27 @@ function Plate:ArrangeMarks()
 		if mark:IsShown() then present[id] = mark.aspect or 1 end
 	end
 	local spots = L.Marks(self.layout, self.width, present, nil, combo and ON_COMBO or nil)
-	-- On a round portrait the crown and looter mark sit on its ring, as the game's older frames held them.
+	-- On a round portrait these marks sit on its ring, as in the game's frames. The combo riser still lifts the raid mark.
 	local spot = ns.Portrait and ns.Portrait.Spot
 	for id, degrees in pairs(spot and ON_RING or NO_RING) do
 		local at = spots[id]
 		local x, y = nil, nil
 		if at then x, y = spot(self, degrees, true) end
-		if x then at[1], at[2], at.ring = x, y, true end
+		if x then at[1], at[2], at.ring = x, y - (combo and ON_COMBO[id] or 0), true end
 	end
-	-- The frame's art may keep a mark in a place of its own (`marks` in L.GAME_ART: left, top, width, height).
+	-- On a frame in the game's art, marks go by that art (L.MarkIn).
 	local art, k
 	if self.useOrigin then art, k = self:GameScale() end
-	local kept = art and art.marks or NO_RING
 	-- Each anchors to its nearest corner, so it keeps its place as the frame is sized.
 	local width, height = self.width, self.layout.height
 	for _, def in ipairs(self.layout.marks) do
 		local at, mark = spots[def.id], m[def.id]
-		local own = kept[def.id]
-		if at and mark and own then
+		local left, top, w, h
+		if art and at and mark then left, top, w, h = L.MarkIn(art, def.id) end
+		if left then
 			mark:ClearAllPoints()
-			self:At(mark, "TOPLEFT", (own[1] - art.at[1]) * k, -(own[2] - art.at[2]) * k)
-			mark:SetSize(own[3] * k, own[4] * k)
+			self:At(mark, "TOPLEFT", (left - art.at[1]) * k, -(top - art.at[2]) * k)
+			mark:SetSize(w * k, h * k)
 		elseif at and mark then
 			local corner = at.ring and CORNER.ring or CORNER[def.location]
 			mark:ClearAllPoints()
@@ -1479,7 +1575,7 @@ end
 
 -- UNIT_AURA is registered only where the class line can show a form (Plate:WatchAuras).
 -- Power events are registered only on plates that have a power bar (POWER_EVENTS), using UNIT_POWER_UPDATE like
--- Blizzard's own unit frames; UNIT_POWER_FREQUENT is registered only on the target for player combo points.
+-- Blizzard's unit frames. UNIT_POWER_FREQUENT is registered only on the target, for your combo points.
 local UNIT_EVENTS = {
 	"UNIT_HEALTH", "UNIT_MAXHEALTH",
 	"UNIT_NAME_UPDATE", "UNIT_LEVEL", "UNIT_CLASSIFICATION_CHANGED", "UNIT_FACTION", "UNIT_CONNECTION",
@@ -1491,8 +1587,9 @@ local SIGNAL_EVENTS = { "UNIT_THREAT_SITUATION_UPDATE", "UNIT_IN_RANGE_UPDATE" }
 local CELL_EVENTS = { "PLAYER_FLAGS_CHANGED" }
 local WORLD_EVENTS = {
 	"PLAYER_ENTERING_WORLD", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED", "UNIT_PET", "GROUP_ROSTER_UPDATE",
-	"PARTY_LEADER_CHANGED", "PARTY_LOOT_METHOD_CHANGED", "RAID_TARGET_UPDATE", "PLAYER_LEVEL_UP", "PLAYER_ROLES_ASSIGNED",
-	"READY_CHECK", "READY_CHECK_CONFIRM", "READY_CHECK_FINISHED", "VOICE_CHAT_CHANNEL_MEMBER_SPEAKING_STATE_CHANGED",
+	"PARTY_LEADER_CHANGED", "PARTY_LOOT_METHOD_CHANGED", "RAID_TARGET_UPDATE", "PLAYER_LEVEL_CHANGED",
+	"PLAYER_ROLES_ASSIGNED", "READY_CHECK", "READY_CHECK_CONFIRM", "READY_CHECK_FINISHED",
+	"VOICE_CHAT_CHANNEL_MEMBER_SPEAKING_STATE_CHANGED",
 }
 -- After these the unit may be someone else, so per-unit memory is cleared.
 local NEW_UNIT = {
@@ -1675,8 +1772,9 @@ function Plate:OnEvent(event, arg1, arg2, arg3)
 		end
 	elseif event == "RAID_TARGET_UPDATE" then
 		self:UpdateMarks()
-	elseif event == "PLAYER_LEVEL_UP" then
-		self:UpdateClass()   -- your level sets every level's color in the class line
+	elseif event == "PLAYER_LEVEL_CHANGED" then
+		-- Level colors depend on your level. During PLAYER_LEVEL_UP the client still returns the old one.
+		self:UpdateClass()
 	elseif HANDLERS[event] then
 		self[HANDLERS[event]](self)
 		if event == "UNIT_CLASSIFICATION_CHANGED" then self:UpdateEdge() end
@@ -1790,8 +1888,8 @@ function Plate:UpdatePvP()
 	end
 	local _, k = self:GameScale()
 	local unit, own = self.unit, def.pvp
-	-- The art's own badges (`pvp`: `ffa`, `Horde` and `Alliance` by atlas, its `scale`, and its `point` at x, y).
-	-- They are picked here, which takes plain answers. With secret ones the game picks, from its own.
+	-- The art's badges (`pvp`: `ffa`, `Horde` and `Alliance` by atlas, its `scale`, and its `point` at x, y).
+	-- Picking one here needs values that aren't secret. With secret ones the game picks one of Blizzard's badges.
 	local picked = false
 	if own then
 		local ffa, faction, flagged = UnitIsPVPFreeForAll(unit), UnitFactionGroup(unit), UnitIsPVP(unit)
@@ -1932,7 +2030,7 @@ end
 function Plate:WriteHealthWords()
 	local unit = self.unit
 	local db = ns.T.db
-	local powerPreview = self.layout.short == true and self.hoveredBar == "power" and db.powerHover ~= "off"
+	local powerPreview = self.layout.short == true and self.hoveredBar == "power" and db.powerHover ~= "off" and not self.spent
 	if powerPreview ~= (self.powerInHealth == true) then
 		self.powerInHealth = powerPreview
 		if self.healthSegs.told then self.healthSegs.told.hp = nil end
@@ -1956,6 +2054,12 @@ end
 function Plate:WritePowerWords()
 	local unit = self.unit
 	local db = ns.T.db
+	if self.spent then
+		local texts = self.texts
+		if texts.power then Texts.ClearPower(self.powerSegs or texts.power, self.splitOn and self.powerSplit or nil) end
+		if texts.druid then Texts.ClearPower(texts.druid) end
+		return
+	end
 	if self.rects and self.rects.power and not self.layout.powerLine and self.texts.power then
 		local hovered = self:PowerHovered() and db.powerHover ~= "off"
 		local opts = POWER_OPTS
@@ -1982,7 +2086,7 @@ function Plate:RefreshTexts()
 	local unit, s = self.unit, self.sample
 	if s and not (unit and UnitExists(unit)) then
 		local db = ns.T.db
-		if self.layout.short and self.hoveredBar == "power" and db.powerHover ~= "off" then
+		if self.layout.short and self.hoveredBar == "power" and db.powerHover ~= "off" and not s.dead then
 			Texts.WriteSamplePower(self.healthSegs, s, db.powerHover)
 			if self.saidHidden ~= false then
 				self.said:SetAlpha(1)
@@ -2010,6 +2114,12 @@ end
 function Plate:UpdateHealth()
 	local unit = self.unit
 	local hp, max = UnitHealth(unit), UnitHealthMax(unit)
+	-- spent: dead or a ghost. The power bars are empty and have no number then. No power event comes with a death.
+	local spent = UI.UnitDead(unit, true)
+	if spent ~= (self.spent == true) then
+		self.spent = spent
+		self:UpdatePower()
+	end
 	-- Never glide from the previous unit. `shown` is cleared with the plate's memory.
 	Tell(self.bars.health, hp, max, self.layout.smooth and self.memory.shown == true)
 	self.memory.shown = true
@@ -2025,13 +2135,13 @@ end
 function Plate:UpdatePower()
 	local unit, bar = self.unit, self.bars.power
 	if bar and self.rects.power then
-		Tell(bar, UnitPower(unit), UnitPowerMax(unit))
+		if self.spent then Tell(bar, 0, 1) else Tell(bar, UnitPower(unit), UnitPowerMax(unit)) end
 		if self.gameFill then
 			-- The game's fill for the power kind. A secret kind uses mana's.
 			local _, token = UnitPowerType(unit)
 			if Secret(token) or not token then token = "MANA" end
 			self:FillWith(bar, PowerFill(L.Atlas(self.gameFill), token))
-			Hue(bar, 1, 1, 1)
+			Plain(bar)
 		elseif self.layout.powerLine then
 			local kind = UnitPowerType(unit)
 			if Secret(kind) then kind = nil end
@@ -2039,10 +2149,14 @@ function Plate:UpdatePower()
 		end
 	end
 	if self.rects.druid then
-		Tell(self.bars.druid, UnitPower("player", Enum.PowerType.Mana), UnitPowerMax("player", Enum.PowerType.Mana))
+		if self.spent then
+			Tell(self.bars.druid, 0, 1)
+		else
+			Tell(self.bars.druid, UnitPower("player", Enum.PowerType.Mana), UnitPowerMax("player", Enum.PowerType.Mana))
+		end
 	end
 	self:WritePowerWords()
-	if self.layout.short and self.hoveredBar == "power" then self:WriteHealthWords() end
+	if self.layout.short and self.hoveredBar == "power" and not self.spent then self:WriteHealthWords() end
 end
 
 function Plate:UpdateForm()
@@ -2114,13 +2228,14 @@ end
 
 -- Edge color: the rank's (gold elite or boss, silver rare), or ember with a moving light when they have aggro.
 function Plate:UpdateEdge()
+	self:UpdateRank()
 	local kind = UnitClassification(self.unit)
 	local color = Theme.CLASSIFICATION[kind == "worldboss" and "elite" or kind] or Skin.colors.metal
 	if self.alarm then
 		local hunted = self:Hunted()
 		if hunted then color = EMBER end
 		-- A raid's tank has aggro all fight. The edge still shows it, but the light is kept for those who shouldn't.
-		-- Art with a light of its own for aggro shows it there (Glow.lua).
+		-- Art with a `flash` shows aggro with that instead (Glow.lua).
 		local lit = self.gameFramed and self.gameDef.flash ~= nil
 		self:Alarm((hunted and not lit and not (self.layout.cell and self.tank)) and true or false)
 	end
@@ -2764,8 +2879,9 @@ function Plate:BuildRole()
 	self.role = glyph
 end
 
--- Where the frame's art keeps the role icon (`role` in L.GAME_ART: left, top, size), or nil: it leads the name.
--- There the icon wears its own colors and the crown is a mark of its own. A change sets the icon again.
+-- Some art has a place for the role icon (`role` in L.GAME_ART). Returns that { left, top, size }, the art and its
+-- scale, or nil when the icon goes before the name. In the art's place, the icon isn't tinted and the leader's crown
+-- is a separate mark, so a change sets the icon again.
 function Plate:RoleSpot()
 	local art, k
 	if self.useOrigin then art, k = self:GameScale() end
@@ -2815,12 +2931,15 @@ function Plate:ArrangeName()
 		local per, file = self.per, Ink.File("band")
 		local scale = per and per * PixelUtil.GetPixelToUIUnitFactor()
 		local want = math.max(Ink.LEAST, math.floor(band.font + 0.5) + boost)
-		local inkLead, trail, under, tall = Ink.Of(file, want, "OUTLINE", scale, true)
-		local size = Ink.Fit(want, tall, "OUTLINE", band.h, per)
-		if size ~= want then inkLead, trail, under, tall = Ink.Of(file, size, "OUTLINE", scale, true) end
+		local flags = L.NAMES.flags
+		local inkLead, trail, under, tall = Ink.Of(file, want, flags, scale, true)
+		local size = Ink.Fit(want, tall, flags, band.h, per)
+		if size ~= want then inkLead, trail, under, tall = Ink.Of(file, size, flags, scale, true) end
 		if name.shyBand ~= size or name.shyBandLettered ~= self.lettered then
 			name.shyBand, name.shyBandLettered = size, self.lettered
-			name:SetFontObject(Font("band", size - boost, true))
+			P.Letter(name, Font("band", size - boost, true))
+			name.shyInk = nil   -- setting the font object also set its color
+			if self.unit then Texts.InkName(name, self.unit, true) end
 		end
 		-- Capitals centred on the band in whole pixels. Shifted across because a string's box keeps more room after its
 		-- letters than before.
@@ -2828,7 +2947,7 @@ function Plate:ArrangeName()
 		local y = under - Ink.Snap(band.y + band.h / 2, from, tall, per)
 		local inset, across = band.inset or L.TEXT_INSET, (trail - inkLead) / 2
 		local justify = band.justify or "CENTER"
-		-- Set to a side, the letters start at the band's edge: no shift for the room a string keeps round them.
+		-- The shift is only for centered names.
 		if justify ~= "CENTER" then across = 0 end
 		self:At(name, "LEFT", band.x + inset + across, y)
 		self:At(name, "RIGHT", band.x + band.w - inset + across, y)
@@ -2842,7 +2961,7 @@ function Plate:ArrangeName()
 	if name.shyBand then
 		name.shyBand = nil
 		local def = self.layout.texts.name
-		name:SetFontObject(Font(def.font, def.size))
+		P.Letter(name, Font(def.font, def.size))
 	end
 	if lead and lead:IsShown() and not outside then
 		Pin(name, "LEFT", lead, "RIGHT", 3, 0)
@@ -2882,7 +3001,7 @@ function Plate:UpdateRole()
 			if Secret(assists) then assists = false end
 		end
 	end
-	-- In the art's own place the icon keeps its colors, and the crown is a mark (Plate:UpdateMarks).
+	-- In the art's place the icon isn't tinted, and the crown is a mark (Plate:UpdateMarks).
 	local plain = self.roleSpot ~= nil
 	if plain then leads, assists = false, false end
 	-- Skips an icon and tint already set, since the raid roster updates every cell often.
@@ -2939,7 +3058,7 @@ function Plate:Hunted()
 end
 
 -- The test party: an empty seat shows sample member `s` (Frames.lua's F.SAMPLES; nil ends it), drawn with the
--- plate's own pieces. A held seat shows its member. Only our own regions change, so it's safe in combat.
+-- plate's regions. A seat with a real member shows that member. Only our regions change, so it's safe in combat.
 function Plate:Sample(s)
 	self.sample = s
 	if not s or (self.unit and UnitExists(self.unit)) then return end
@@ -2955,10 +3074,10 @@ function Plate:Sample(s)
 		bars.health.trough:SetVertexColor(mr, mg, mb, MISSING_ALPHA)
 	end
 	if bars.power and self.rects.power then
-		Tell(bars.power, s.power or 0, s.powerMax or 1)
+		Tell(bars.power, not s.dead and s.power or 0, s.powerMax or 1)
 		if self.gameFill then
 			self:FillWith(bars.power, PowerFill(L.Atlas(self.gameFill), SAMPLE.power[s.powerType or 0] or "MANA"))
-			Hue(bars.power, 1, 1, 1)
+			Plain(bars.power)
 		else
 			Hue(bars.power, Theme.Power(s.powerType or 0))
 		end
@@ -2991,7 +3110,7 @@ function Plate:Sample(s)
 	self.tank = cell and s.role == "TANK" or nil
 	local short, mode = self:Says()
 	Texts.WriteSample(self.texts.name, self.healthSegs, s, self.layout.nameLimit, short, mode, cell)
-	if self.layout.short and self.hoveredBar == "power" and ns.T.db.powerHover ~= "off" then
+	if self.layout.short and self.hoveredBar == "power" and ns.T.db.powerHover ~= "off" and not s.dead then
 		Texts.WriteSamplePower(self.healthSegs, s, ns.T.db.powerHover)
 	end
 	-- Hurt-only health text, as in Plate:HurtOnly. Hovering reveals it.
@@ -3025,7 +3144,7 @@ function Plate:Sample(s)
 		m.raidTarget.on = true
 		m.raidTarget:Show()
 	end
-	-- In art with a crown of its own, the sample who leads wears it.
+	-- In art with a separate crown mark, show it on the sample group leader.
 	local crowned = self.roleSpot ~= nil and s.leads and m.leader and self.wants.leader
 	if crowned then
 		self:Crown()
@@ -3037,7 +3156,7 @@ function Plate:Sample(s)
 		self:ArrangeMarks()
 	end
 	local hunted = s.threat == true
-	-- Art with a light of its own for aggro shows it there.
+	-- Art with a `flash` shows aggro with that instead.
 	local lit = self.gameFramed and self.gameDef.flash ~= nil
 	if lit and ns.Glow then ns.Glow.Sample(self, hunted and SAMPLE.threat or 0) end
 	if self.alarm then self:Alarm(hunted and not self.tank and not lit) end
@@ -3095,7 +3214,7 @@ end
 
 local SLIVER = { UNIT_HEALTH = true, UNIT_MAXHEALTH = true, UNIT_PET = true, GROUP_ROSTER_UPDATE = true }
 
--- The pet's frame where the party wears game art that has one (L.PetFrame), else nil: a bar at the cell's end.
+-- L.PetFrame's values if the party uses game art with a pet frame. nil if pets are a bar at the end of the cell.
 function P.PetFrame()
 	if P.Worn("party", "border") ~= "game" then return nil end
 	return L.PetFrame()
@@ -3106,7 +3225,7 @@ function P.PetFoot()
 	return L.PetFoot()
 end
 
--- The bar's fill: the art's own once its file is loaded, a plain color until then and with no art.
+-- Sets the bar's fill: the art's fill if there is one and its file is loaded, else a plain color.
 function Sliver:Fill()
 	local bar, def = self.bar, self.dressed
 	local atlas = def and def.health.fill
@@ -3129,13 +3248,14 @@ function Sliver:Fill()
 	end
 end
 
--- The pet's picture in the art's ring.
+-- Updates the pet's portrait. Only the game's art has one.
 function Sliver:Picture()
 	local pic, unit = self.pic, self.unit
 	if pic and self.dressed and unit and UnitExists(unit) then SetPortraitTexture(pic, unit, true) end
 end
 
--- Draws the pet as the art has it (`def`, at `k` of ours a game unit), or as a bar at the cell's end.
+-- Sets the pet up as a small frame with the game's art, or as a bar at the end of the cell if `def` is nil.
+-- `def` is the art's `pet` table, `k` our units per game unit (both from L.PetFrame).
 function Sliver:Dress(def, k)
 	local owner, bar = self.owner, self.bar
 	self.dressed, self.dressedK = def, k
@@ -3170,6 +3290,7 @@ function Sliver:Dress(def, k)
 	art:SetShown(width ~= nil)
 	if width then
 		L.SetAtlas(art, a[1])
+		if UI.ForeverTint then UI.ForeverTint(art) end
 		art:SetSize(width * a[4] * k, height * a[4] * k)
 		art:ClearAllPoints()
 		art:SetPoint("TOPLEFT", owner, "TOPLEFT", a[2] * k, -a[3] * k)

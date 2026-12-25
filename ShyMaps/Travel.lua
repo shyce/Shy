@@ -1,9 +1,17 @@
--- Getting about: where boats, zeppelins, airboats and the tram are boarded, each the family's mark with
--- where it goes and how long it takes (ShyWay's rides, Shy.Way.Rides), side by side where two would overlap,
--- the way it sails lit while pointed at (as far as the map shows it: one to another world ends where its boat
--- sails out of sight, with the name of where it goes), its card clear of that way; the routes between the flight
--- points you know, faint under them (the lines the flights fly, Shy.Way.data.flightWays); and on a zone, where
--- spirit healers stand (Data/Travel.lua), the nearest lit while you are dead (by the ground where it is known).
+-- Docks (boats, zeppelins, airships, the tram), flight routes and spirit healers on the map.
+--
+-- Docks and flight routes come from ShyWay. Without it Shy.Way is a stand-in with empty data, so there are none. It can
+-- be switched on or off mid-session (SHY_TERRAIN with "way"). Spirit healers come from Data/Travel.lua.
+--
+-- Words used here:
+--   board    a dock: one stop and one kind of ride. Two kinds at one stop are two boards
+--   ride     from ShyWay: one trip from a stop to another. Its `line` is the way it goes, as a list of stretches
+--   stretch  { world, north, west, north, west, ... }. A line has a new one after each loading screen, which can be on
+--            another continent (`world` is its instance ID)
+--   way      a line with its color, ready to draw (Travel.Ways)
+--   shape    a line turned into pieces in art pixels for one map (Travel.Shape)
+--   lit      the ways drawn while the mouse is on a dock or flight point (Travel.Light)
+-- "Art pixels" are pixels of the map's art. Divide by the scale (s) to turn screen units into them.
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
@@ -13,49 +21,48 @@ local Maps = Shy.Maps
 local Travel = {}
 ns.Travel = Travel
 
-local MARK = ns.MarkSide("flight")   -- a dock's picture: its side, units on screen
-local GAP = 0.1             -- docks' marks that would overlap stand side by side this far apart, in marks
-local PASSES = 8            -- times the docks are looked over for any still overlapping
-local SPIRIT = ns.MarkSide("spirit")   -- a spirit healer's picture: its side, units on screen
--- A spirit healer: the family's winged figure (Shy.Maps.SPIRIT), never a gravestone (the game shows your body as one).
--- The nearest while you're dead grows and glows: its light's color, size (of the picture) and alpha, and the growth.
+local MARK = ns.MarkSide("flight")   -- size of a dock's icon
+local GAP = 0.1             -- space between marks moved apart, as a share of their size
+local PASSES = 8            -- how often Apart tries again if some still overlap
+local SPIRIT = ns.MarkSide("spirit")   -- size of a spirit healer's icon
+-- The nearest healer while you're dead. size: the glow's size, times the icon's. grow: how much larger the icon gets.
 local SPIRIT_LIGHT = { color = Shy.Theme.SIGN.spirit, size = 2.4, alpha = 0.6, grow = 1.3 }
 local ROUTE_THICK, ROUTE_ALPHA = 1.4, 0.42
-local BEND = 1.2            -- art pixels a route's drawn line may stray from the flown one
--- The change in zoom (a share) after which the routes are laid again at their width: while the zoom is
--- under way only a large one (laying every line again in the middle of a zoom costs it frames), and once
--- it has come to rest the smallest.
+local BEND = 1.2            -- how far a simplified line may be off, in art pixels
+-- Lines are redrawn when the zoom has changed by this share since the last time. During a zoom that's rare, because
+-- redrawing them all is slow.
 local RELAY_MOVING, RELAY_REST = 0.45, 0.02
-local LOOK = 1              -- seconds between looks at whether you are dead, and which healer is nearest
+local LOOK = 1              -- seconds between checks of whether you're dead and which healer is nearest
 local TRAVEL = Shy.Theme.TRAVEL.flight   -- the flight routes' color
--- Where a line jumps (a loading screen), the hop drawn from where it leaves to where it comes in: an arc risen this
--- share of its length at its middle, in this many pieces (across, over, apart: Bend).
+-- The arc drawn across a loading screen (a "hop"). rise: its height as a share of its length. pieces: how many
+-- segments. The rest is explained at Bend.
 local ARC = { rise = 0.08, pieces = 18, across = 0.3, over = 0.72, apart = 1.2 }
--- A way drawn (DrawWay), in units on screen. A stretch sailed is `wide`, its points no nearer than `least`. A hop
--- (no one sees that stretch sailed) is dashes `hop` wide, `dash` long, `gap` apart, at `faint`; `lead` of them
--- fade in before a stretch that sails in from out of sight. Arrows along it the way it runs are `arrow` long,
--- every `every`, their wings `spread` of their length out each side and `wing` wide.
--- In art pixels: a way off the map's edge is cut `inset` in from it; the way it heads at its end is read over
--- its last `heading`.
+-- How ways are drawn, in screen units:
+--   wide     width of a line                    least    points closer together than this are skipped
+--   hop      width of a hop's dashes            dash, gap, faint    their length, spacing and alpha
+--   lead     dashes that fade in before a line that starts out of sight
+--   arrow    length of an arrow                 every    distance between arrows
+--   spread   width of its wings, as a share of its length    wing    their thickness
+-- And in art pixels:
+--   inset    lines are cut this far inside the map's edge
+--   heading  how much of a line's end is used to work out its direction
 local WAY = { wide = 4.2, least = 3, hop = 2.2, dash = 8, gap = 7, faint = 0.9, lead = 3, arrow = 11, every = 120,
 	spread = 0.55, wing = 2.6, inset = 6, heading = 8 }
 Travel.WAY = WAY
 
--- What is boarded at a dock, and how each is called and drawn: ShyWay's (Shy.Way.RIDES).
 local BOARDED = { boat = true, zeppelin = true, airboat = true, tram = true }
--- (Read from ShyWay as it stands: it can come in after this file, and its stand-in in ShyCore knows none.)
+-- Name and color of each kind of ride. Read when used, because ShyWay can load after this file.
 local KINDS = setmetatable({}, { __index = function(_, kind) return Shy.Way.RIDES[kind] end })
 Travel.KINDS = KINDS
 
 -- Docks
 
-local boards                -- { kind, continent, north, west, to = { { town, continent, north, west } } }
+local boards                -- from Travel.Boards
 local docks, usedDocks = {}, 0
-local places = {}           -- where the docks shown stand: x, y, x, y, ... in shares of the art (Apart)
+local places = {}           -- x, y, x, y, ... of the docks shown, for Apart
 
--- Marks `size` across (in the units of x * w) that would overlap are moved apart along the line between
--- them, about the middle they share, until they stand side by side; marks clear of all others stay where
--- they are. list: { x, y, x, y, ... } in shares of a w by h art, moved in place.
+-- Moves overlapping marks apart, in place. list: { x, y, x, y, ... } in map shares. w, h: the art's size. size: a
+-- mark's size in art pixels.
 local function Apart(list, w, h, size)
 	local need, n = size * (1 + GAP), #list / 2
 	for _ = 1, PASSES do
@@ -65,8 +72,7 @@ local function Apart(list, w, h, size)
 				local dx, dy = (list[2 * j - 1] - list[2 * i - 1]) * w, (list[2 * j] - list[2 * i]) * h
 				local d = math.sqrt(dx * dx + dy * dy)
 				if d < need * 0.999 then
-					-- (Two on one spot stand side by side across it.)
-					if d < 1e-6 then dx, dy, d = 1, 0, 1 end
+					if d < 1e-6 then dx, dy, d = 1, 0, 1 end   -- on the same spot: move them sideways
 					local push = (need - d) / 2 / d
 					list[2 * i - 1], list[2 * i] = list[2 * i - 1] - dx * push / w, list[2 * i] - dy * push / h
 					list[2 * j - 1], list[2 * j] = list[2 * j - 1] + dx * push / w, list[2 * j] + dy * push / h
@@ -79,8 +85,8 @@ local function Apart(list, w, h, size)
 end
 Travel.Apart = Apart
 
--- Where your side boards something (ShyWay's rides: Shy.Way.Rides): one per stop and kind, with
--- everywhere it goes.
+-- Your faction's docks:
+-- { kind, stop, continent, north, west, to = { { town, stop, continent, north, west, ride }, ... } }
 function Travel.Boards()
 	if boards then return boards end
 	local mine = UnitFactionGroup("player") == "Horde" and "H" or "A"
@@ -102,7 +108,7 @@ function Travel.Boards()
 	return list
 end
 
--- The map a place is shown on when it is gone to: the zone it is in.
+-- The zone map of a world position, or nil if it has none.
 local mapAtVec
 local function MapAt(continent, north, west)
 	local v = mapAtVec
@@ -124,20 +130,20 @@ local function MapAt(continent, north, west)
 end
 Travel.MapAt = MapAt
 
--- A way lit while what it leads from is pointed at (a dock's rides, a flight point's flight): each of its lines on
--- the map in its color (Travel.DrawWay), and where one sails on out of sight, the name of where it goes.
--- Travel.Light(owner, color, lines [, colors, names]), each line as a ride's is ({ { world, north, west, north,
--- west, ... }, ... }); colors, names: each line's own, where it has one. Travel.Unlight(owner).
-local lit                   -- { pen, owner, color, lines, colors, names, at = the zoom it was laid at, used = its names,
-                            --   open = the world goes on past the map's edges, and the ways with it }
-local tags = {}             -- the names standing where a way sails on
--- A name: its font, how far it stands from the way's end, its height, the units kept clear round it, the units
--- between the looks along a way (Looks), and what a mark or another name under it counts as, in looks.
+-- The lit ways
+--
+-- Travel.Light(owner, color, lines [, colors, names]) draws lines until Travel.Unlight(owner). owner: the frame under
+-- the mouse. colors, names: one for each line. A line that leaves the map gets its name written at the end (a "tag").
+local lit                   -- { pen, owner, color, lines, colors, names, at, used, open }. at: the zoom it was drawn at.
+                            -- used: how many tags. open: lines can go past the map's edges
+local tags = {}
+-- gap: from the end of the line. pad: space kept clear around it. step: distance between the points in `looks`. mark: a
+-- mark or tag underneath counts as this many of those points.
 local TAG = { font = UI.TYPE.note, gap = 5, tall = 13, pad = 3, step = 6, mark = 8 }
-local looks = { n = 0 }     -- points along the ways lit, a few units apart: x, y, x, y, ... in art pixels (stale: to be read again)
-local ends = { n = 0 }      -- the ways lit that sail on: piece, name, color, ...
+local looks = { n = 0 }     -- points along the lit lines, in art pixels: x, y, x, y, ... For finding free spots.
+local ends = { n = 0 }      -- lines that need a tag: piece, name, color, piece, name, color, ...
 
--- The points along the lit ways, for what stands clear of them (their names, the dock's card): read once a laying.
+-- Fills `looks`, once after each LayLit.
 local function Looks(map, w, h, s)
 	if not looks.stale then return end
 	looks.stale = false
@@ -159,8 +165,8 @@ local function Looks(map, w, h, s)
 	looks.n = n
 end
 
--- How much lies under a box (art pixels): the looks along the lit ways in it, the docks' marks and the names
--- already standing (the first `named` of them).
+-- How much a box would cover: lines, docks and the first `named` tags. Everything is in art pixels. unit: art pixels
+-- per screen unit.
 local function Under(left, top, right, bottom, w, h, unit, named)
 	local hits = 0
 	for i = 1, looks.n - 1, 2 do
@@ -183,9 +189,8 @@ local function Under(left, top, right, bottom, w, h, unit, named)
 	return hits
 end
 
--- The name of where a way goes, at the end of the piece it sails out of sight on: past its arrow the way it heads,
--- or to either side of its end, whichever is on the map (where the world ends at its edges) and covers the least
--- of the ways, the marks and the other names (past the arrow where none covers any).
+-- Places a tag at the end of a piece. It tries past the end first, then both sides of it, and takes the one that covers
+-- the least. Returns false if none fits on the map.
 local function PutTag(i, piece, text, color, w, h, s)
 	local tag = tags[i]
 	if not tag then
@@ -200,12 +205,11 @@ local function PutTag(i, piece, text, color, w, h, s)
 	name:SetText(text)
 	UI.Ink(name, color)
 	local wide, tall, off = name:GetStringWidth(), TAG.tall, WAY.arrow / 2 + TAG.gap
-	-- (A unit of the name, in art pixels.)
-	local unit = View.Grow() / s
+	local unit = View.Grow() / s   -- art pixels per screen unit
 	local across = math.abs(dx) >= math.abs(dy)
 	local best, least
 	for choice = 1, 3 do
-		-- (Its words about the way's end, in its units, y down: left and top.)
+		-- The text's top left from the end of the line, in screen units, with y down.
 		local left, top
 		if across then
 			if choice == 1 then
@@ -220,7 +224,7 @@ local function PutTag(i, piece, text, color, w, h, s)
 		end
 		local l, t = x + left * unit, y + top * unit
 		local r, b = l + wide * unit, t + tall * unit
-		-- (To the side of an end at the map's edge: slid along it onto the map. Past it: not at all.)
+		-- Beside the end, it can be moved back onto the map.
 		if choice > 1 and not lit.open then
 			local sx = math.max(0, WAY.inset - l) - math.max(0, r - (w - WAY.inset))
 			local sy = math.max(0, WAY.inset - t) - math.max(0, b - (h - WAY.inset))
@@ -243,6 +247,7 @@ local function PutTag(i, piece, text, color, w, h, s)
 	return true
 end
 
+-- Draws the lit lines and their tags, or clears them without an owner.
 local function LayLit()
 	if not (lit and lit.pen) then return end
 	local map, s = View.Map(), View.Scale()
@@ -281,8 +286,7 @@ function Travel.Unlight(owner)
 	LayLit()
 end
 
--- The zoom has changed: the names stay their size where they stand, and the way is laid again at its width once
--- it is far enough off (as the routes are: RELAY).
+-- Draws the lit lines again if the zoom has changed enough.
 local function RelayLit()
 	if not (lit and lit.owner and lit.at) then return end
 	if math.abs(View.Scale() / lit.at - 1) > (View.Busy() and RELAY_MOVING or RELAY_REST) then LayLit() end
@@ -292,16 +296,15 @@ local function Clock(seconds)
 	return ("%d:%02d"):format(math.floor(seconds / 60), math.floor(seconds % 60))
 end
 
--- How long a stop takes from its dock, said: "about 3:04", or nil where it isn't known.
+-- "3:04", or "about 3:04" if it's an estimate. nil if it isn't known. to: from Travel.Order.
 function Travel.Time(to)
 	local seconds = to.seconds
 	return seconds and seconds > 0 and ((to.sure and "" or "about ") .. Clock(seconds)) or nil
 end
 
--- Where a dock's boats go, soonest first, each with its time from the dock (the wait in it), the stops its
--- boat calls at on the way (Shy.Way.Via), and its color (Shy.Theme.TRAVEL_STOPS, by that order): the hover's
--- rows and the round drawn on a click (Loop.lua) wear the same. { { town, stop, ride, seconds, sure, via, color,
--- n } }, kept on the board: the same list while its times are the same.
+-- Travel.Order(board) returns where a dock's rides go, soonest first:
+-- { { town, stop, ride, seconds, sure, via, color, n }, ... }. seconds: with the wait. sure: false for an estimate. via:
+-- the stops on the way. n: the place in the order. It's cached on the board and sorted again when the times change.
 local STOPS = Shy.Theme.TRAVEL_STOPS
 local function Sooner(a, b)
 	local sa, sb = a.seconds or math.huge, b.seconds or math.huge
@@ -326,16 +329,13 @@ function Travel.Order(board)
 	if same then return order end
 	table.sort(order, Sooner)
 	for n, each in ipairs(order) do each.n, each.color = n, STOPS[(n - 1) % #STOPS + 1] end
-	-- (What is drawn and said of it follows its order.)
-	board.ways, board.said = nil, nil
+	board.ways, board.said = nil, nil   -- cached by Travel.Ways and Said, and out of date now
 	return order
 end
 
--- The ways a dock's boats sail, for drawing: for each boat that leaves it, every leg of its round from the dock. A leg
--- wears the color of the stop it comes to (Travel.Order) on the boat you take there; the rest of the round, the way
--- back to the dock with it (home), is drawn faint, and only for a boat of three stops or more: one that goes back and
--- forth comes back the way it went. A leg between two stops another boat already sails is drawn once. A ride with no
--- boat known is one way. { { line, color, home, from, to } }, kept on the board while its order is the same.
+-- The lines to draw for a dock: { { line, color, home, from, to }, ... }, cached on the board. Each leg of a boat's
+-- round has the color of the stop it goes to. home: a leg you wouldn't take, like the way back to the dock. A boat with
+-- only two stops comes back the way it went, so its way back is left out.
 local HOME = STOPS.home
 function Travel.Ways(board)
 	local order = Travel.Order(board)
@@ -368,7 +368,7 @@ function Travel.Ways(board)
 			found[#found + 1] = { line = ride.line, color = to.color, from = ride.from, to = ride.to }
 		end
 	end
-	-- (The colored first: a leg two boats sail is drawn in the color of the one you take.)
+	-- Each leg once. The colored ones go first, so they win over another boat's way home.
 	for pass = 1, 2 do
 		for _, way in ipairs(found) do
 			if (pass == 1) ~= (way.home == true) then
@@ -384,8 +384,7 @@ function Travel.Ways(board)
 	return out
 end
 
--- What a dock's hover says and lights, kept on the board while its order is the same: its card, and each way out
--- to where it goes (not the way back) with that stop's color and name. { content, lines, colors, names }
+-- A dock's tooltip and the lines to light: { content, lines, colors, names }, cached on the board.
 local function Said(board)
 	local order = Travel.Order(board)
 	local said = board.said
@@ -394,7 +393,6 @@ local function Said(board)
 	local rows = {}
 	for _, to in ipairs(order) do
 		rows[#rows + 1] = { glyph = "go", tint = to.color, text = to.town, name = true, right = Travel.Time(to) }
-		-- (A boat that calls somewhere first: you stay aboard there.)
 		if #to.via > 0 then
 			local names = {}
 			for _, stop in ipairs(to.via) do names[#names + 1] = stop.name end
@@ -403,8 +401,7 @@ local function Said(board)
 	end
 	local town = board.stop and board.stop.name
 	said = { lines = {}, colors = {}, names = {},
-		content = { title = town or kind.word, strip = town and kind.word or nil, sections = { { rows = rows } },
-			hints = { { "left", "Show the whole trip" } } } }
+		content = { title = town or kind.word, strip = town and kind.word or nil, sections = { { rows = rows } } } }
 	for _, way in ipairs(Travel.Ways(board)) do
 		if not way.home then
 			local n = #said.lines + 1
@@ -415,15 +412,14 @@ local function Said(board)
 	return said
 end
 
--- A dock's card stands off a corner of its mark, clear of it both ways: the corner where it covers the least of
--- the ways lit and their names (up and to the right where none is covered), and stays on the screen.
--- { the card's point, the mark's, right or left of it, under or over it }; gap: from the mark; pad: kept clear
--- round the card; what counts against a corner: a look along a way 1, a look along a name `name`, another dock's
--- mark `mark`, being off the screen `off`.
+-- The four corners of a dock's mark where its tooltip can go: { the tooltip's point, the mark's point, x and y
+-- direction }. We take the one that covers the least. Each point of `looks` counts 1, a point on a tag `name`, another
+-- dock `mark`, and being off the screen `off`. gap: from the mark. pad: space kept clear around the tooltip.
 local CORNER = { gap = 6, pad = 8, name = 3, mark = 4, off = 1e6,
 	{ "BOTTOMLEFT", "TOPRIGHT", 1, -1 }, { "BOTTOMRIGHT", "TOPLEFT", -1, -1 },
 	{ "TOPLEFT", "BOTTOMRIGHT", 1, 1 }, { "TOPRIGHT", "BOTTOMLEFT", -1, 1 } }
-local corners = {}          -- each corner's card in the port's units ({ left, top, right, bottom }), what it covers, how it is shown
+-- For each corner: { left, top, right, bottom } of the tooltip there, `hits` it covers, and `opts` for Shy.Hover.Show.
+local corners = {}
 for c, corner in ipairs(CORNER) do
 	corners[c] = { 0, 0, 0, 0, hits = 0,
 		opts = { keep = false, at = { corner[1], false, corner[2], corner[3] * CORNER.gap, -corner[4] * CORNER.gap } } }
@@ -436,7 +432,8 @@ local function Hit(px, py, counts)
 	end
 end
 
--- The corner of `pin` a card `wide` by `tall` (the screen's units) goes off: its place in CORNER.
+-- The best corner for a tooltip of this size, as an index into CORNER. wide, tall: in UIParent's units. All the rest is
+-- in the view's units, from its top left with y down.
 local function Corner(pin, wide, tall)
 	local port, s, map = View.Port(), View.Scale(), View.Map()
 	local w, h = View.Size()
@@ -445,7 +442,7 @@ local function Corner(pin, wide, tall)
 	local px, py = View.ToPort(pin.x, pin.y)
 	local half, grow = MARK * View.Grow() / 2, View.Grow()
 	local gap, cw, ch, pad = CORNER.gap / k, wide / k, tall / k, CORNER.pad / k
-	-- (The screen in the port's units, from the port's top left.)
+	-- The screen's edges.
 	local left, top = port:GetLeft(), port:GetTop()
 	local right, bottom = left and UIParent:GetWidth() / k - left, top
 	for c, corner in ipairs(CORNER) do
@@ -464,7 +461,6 @@ local function Corner(pin, wide, tall)
 		local tx, ty = ox + tag.x * w * s, oy + tag.y * h * s
 		for p = 0, 4 do Hit(tx + (box[1] + (box[3] - box[1]) * p / 4) * grow, ty + (box[2] + box[4]) / 2 * grow, CORNER.name) end
 	end
-	-- (The other docks' marks too: a card over one hides where else you could board.)
 	for i = 1, usedDocks do
 		if docks[i] ~= pin then Hit(ox + docks[i].x * w * s, oy + docks[i].y * h * s, CORNER.mark) end
 	end
@@ -479,6 +475,7 @@ local function DockTip(pin)
 	local board = pin.board
 	local said = Said(board)
 	Travel.Light(pin, KINDS[board.kind].color, said.lines, said.colors, said.names)
+	-- Show it once to learn its size.
 	corners[1].opts.at[2] = pin
 	local card = Shy.Hover.Show(pin, said.content, corners[1].opts)
 	local best = card and Corner(pin, card:GetWidth(), card:GetHeight()) or 1
@@ -489,7 +486,7 @@ local function DockTip(pin)
 	pin.corner = best
 end
 
--- A click shows where its boats go, whole (Loop.lua); without that, the town a dock of one way goes to.
+-- Shows the whole trip (Loop.lua), or, if there's nothing to draw, the map it goes to.
 local function DockClick(pin, button)
 	if button ~= "LeftButton" then return end
 	Shy.Hover.Hide(pin)
@@ -511,7 +508,7 @@ local function Dock(i)
 	return pin
 end
 
--- The docks shown, each where it is or, where marks would overlap at this zoom, moved aside.
+-- Places the docks shown. ax, ay: a dock's real place.
 local function StandDocks()
 	if usedDocks == 0 then return end
 	if usedDocks == 1 then
@@ -526,8 +523,8 @@ local function StandDocks()
 	for i = 1, usedDocks do View.Stand(docks[i], places[2 * i - 1], places[2 * i]) end
 end
 
--- Where ShyQuest's numbered pins stand: one on a dock wears what it is for as its badge, so the dock's own picture
--- is not drawn under it.
+-- A dock is left out if one of ShyQuest's route pins is on it, because that pin already shows the ride's icon.
+-- `quested` is a number that changes when those pins move.
 local quested
 local function Placed()
 	local quest = Shy.addons.Quest
@@ -546,16 +543,14 @@ local function Docks(map)
 			usedDocks = usedDocks + 1
 			local pin = Dock(usedDocks)
 			pin.board = board
-			pin.goes = nil
+			pin.goes = nil   -- the map a click opens if there's no trip to show
 			if #board.to == 1 then
 				local to = board.to[1]
-				-- (Asked of the game once a ride: a new place each time.)
 				if to.there == nil then to.there = MapAt(to.continent, to.north, to.west) or false end
 				local there = to.there or nil
 				if there ~= map then pin.goes = there end
 			end
 			pin.ax, pin.ay = x, y
-			-- (Its ride's own picture: a boat, a zeppelin, a tram, a portal.)
 			if pin.ride ~= board.kind then
 				pin.ride = board.kind
 				Shy.Art.Set(pin.icon, board.kind)
@@ -568,10 +563,10 @@ end
 -- Flight routes
 
 local clip, sheet, pen
-local routesFor = {}        -- map -> { { x, y, x, y, ... } }: the routes known there, in art pixels, thinned
-local laid, laidAt          -- the routes laid, and at what zoom
+local routesFor = {}        -- map -> Travel.Routes' result
+local laid, laidAt          -- the routes drawn, and at what zoom
 
--- Points that stray no more than `bend` from the line through the ones kept (Douglas-Peucker).
+-- Removes points from a line (Douglas-Peucker). bend: how far the result may be off.
 local function Thin(flat, bend)
 	local n = #flat / 2
 	if n <= 2 then return flat end
@@ -601,30 +596,20 @@ local function Thin(flat, bend)
 end
 Travel.Thin = Thin
 
--- A way's shape
+-- A line's shape
 --
--- A ride's line on the map shown, as it is drawn: Travel.Shape(line, map, w, h) (w by h: the map's art) ->
--- { n, [i] = piece, length, out, x1, y1, x2, y2 }, in art pixels, which no zoom changes: made once a line and map,
--- and kept while that map is shown.
---   piece   { flat = { x, y, ... }, along = { 0, ... } (pixels along it to each point), length, dx, dy (the way it
---           heads at its end), hop, inn, out }
---   out     the piece the way sails out of sight on, if it does; x1 ... y2: the box round all of it
--- Only what the map shows is drawn. A map of one world shows that world's stretches and no other's: a line to
--- another world ends where its boat sails out of sight (out), and one from another begins where it sails in (inn),
--- never a line across to where the other world would lie. The world's map shows them all. A stretch that runs off
--- the map's edge is cut there (out, inn), unless the world goes on past the edge (open: the terrain look, a trip
--- looked at whole); a way that then ends off the map, where no mark stands, is named there too (out, with off).
--- Where the line jumps (a loading screen) between two stretches both in sight, a hop joins them, so the way reads
--- whole: an arc, bowed to the left of the way it goes (there and back between two docks are two arcs, apart).
---
--- A hop that would run back across the continent its boat has just sailed away from (a dock on the far coast:
--- Auberdine's boats leave to the west and land in the east) goes over that continent's near end instead, north
--- or south, whichever its dock is nearer: over the sea, as far as that can be told from where the world's map
--- lays the continent (View.Region; the map knows no coast). ARC.across: the share of the hop inside the
--- continent's piece of the map from which it goes round; ARC.over: how far toward that piece's edge it has
--- risen where it leaves the piece; ARC.apart: the way back that much higher, so the two don't lie on each other.
+-- Travel.Shape(line, map, w, h [, open]) -> { n, [1..n] = piece, length, out, x1, y1, x2, y2 }, in art pixels. w, h: the
+-- art's size. out: the piece that needs a tag. x1 to y2: the box around it all.
+--   piece  { flat = { x, y, ... }, along, length, dx, dy, hop, inn, out, cut, off }
+--     along   the distance along the piece to each point
+--     dx, dy  its direction at the end
+--     hop     it's the arc across a loading screen
+--     inn     it starts out of sight: on another continent, or off the map's edge (`cut` too)
+--     out     it goes on out of sight. With `off` it does end here, but past the map's edge
+-- Only the world map can show more than one continent. On other maps, stretches on another continent are left out.
+-- Lines are cut at the map's edge unless `open`.
 
--- The share of the way from (ax, ay) to (bx, by) inside a box, and where along it (0 to 1) it leaves the box.
+-- How much of the line from a to b is inside a box, as a share, and where along it (0 to 1) it crosses the box's edge.
 local function Inside(ax, ay, bx, by, x1, x2, y1, y2)
 	local t0, t1 = 0, 1
 	local dx, dy = bx - ax, by - ay
@@ -644,8 +629,12 @@ local function Inside(ax, ay, bx, by, x1, x2, y1, y2)
 	return t1 - t0, t0 > 0 and t0 or t1
 end
 
--- The point a hop bends toward (its curve's middle point of three): to its left, or over a continent's end.
--- from, to: the worlds it leaves and comes to, where the map lays each (the world's map).
+-- The control point of a hop's curve, which decides how it bends. from, to: the continents, only on the world map.
+--
+-- Normally it bends to the left, so the ways there and back don't overlap. But some would cross a whole continent:
+-- Auberdine's boats leave to the west and arrive in the east. Those go around the continent's north or south end,
+-- whichever is closer to the dock. ARC.across: how much of the hop must be over the continent for that. ARC.over: how
+-- far out toward its end the curve goes. ARC.apart: how much farther on the way back.
 local function Bend(map, ax, ay, bx, by, from, to, w, h)
 	local mx, my = (ax + bx) / 2 + (by - ay) * ARC.rise * 2, (ay + by) / 2 - (bx - ax) * ARC.rise * 2
 	if not from or from == to then return mx, my end
@@ -656,20 +645,19 @@ local function Bend(map, ax, ay, bx, by, from, to, w, h)
 			x1, x2, y1, y2 = x1 * w, x2 * w, y1 * h, y2 * h
 			local share, leaves = Inside(ax, ay, bx, by, x1, x2, y1, y2)
 			if share > most and leaves > 0.1 and leaves < 0.9 then
-				-- (Its dock's end of the hop: the end in this piece.)
-				local y = pass == 1 and ay or by
+				local y = pass == 1 and ay or by   -- the end of the hop on this continent
 				most, at, edge, near = share, leaves, y < (y1 + y2) / 2 and y1 or y2, y
 			end
 		end
 	end
 	if not at then return mx, my end
-	-- (As far toward the piece's edge as ARC.over where the hop leaves the piece: the middle point that takes
-	-- the curve through there.)
+	-- `through` is the height the curve should have at `at`. Solve the quadratic curve for its control point.
 	local through = near + (edge - near) * ARC.over * (bx < ax and ARC.apart or 1)
 	local u = 1 - at
 	return (ax + bx) / 2, (through - u * u * ay - at * at * by) / (2 * u * at)
 end
 
+-- The points of a quadratic curve from a to b with the control point m.
 local function Arc(ax, ay, bx, by, mx, my)
 	local out = {}
 	for i = 0, ARC.pieces do
@@ -681,7 +669,7 @@ local function Arc(ax, ay, bx, by, mx, my)
 	return out
 end
 
--- Where the way from (ix, iy) on the art to (ox, oy) off it leaves it, WAY.inset in from its edge.
+-- Where the line from a point on the art (ix, iy) to one off it (ox, oy) has to be cut.
 local function Leaves(ix, iy, ox, oy, w, h)
 	local t, dx, dy, inset = 1, ox - ix, oy - iy, WAY.inset
 	if dx > 0 then t = math.min(t, (w - inset - ix) / dx) elseif dx < 0 then t = math.min(t, (inset - ix) / dx) end
@@ -690,8 +678,8 @@ local function Leaves(ix, iy, ox, oy, w, h)
 	return ix + dx * t, iy + dy * t
 end
 
--- The part of a line on the art: from where it first comes onto it to where it last leaves. The line (the same
--- one where none of it is off), whether its start was cut, and its end; nil where none of it is on the art.
+-- Cuts a line to the art, from the first point on it to the last. Returns the line, whether its start was cut, and
+-- whether its end was. nil if none of it is on the art.
 local function OnArt(flat, w, h)
 	local n, inset = #flat / 2, WAY.inset
 	local first, last
@@ -710,12 +698,13 @@ local function OnArt(flat, w, h)
 	return out, first > 1, last < n
 end
 
--- Every world lies on the world's map.
+-- Whether it's the world map, with all continents on it.
 local function Whole(map)
 	local info = Shy.MapInfo(map)
 	return info ~= nil and info.mapType <= Enum.UIMapType.World
 end
 
+-- Adds a piece to a shape and returns it.
 local function Add(shape, flat, hop)
 	local along, length = { 0 }, 0
 	for i = 3, #flat - 1, 2 do
@@ -727,7 +716,7 @@ local function Add(shape, flat, hop)
 		shape.y1, shape.y2 = math.min(shape.y1, flat[i + 1]), math.max(shape.y2, flat[i + 1])
 	end
 	local piece = { flat = flat, along = along, length = length, hop = hop, dx = 0, dy = 0 }
-	-- (The way it heads at its end: over its last pixels, not its last point's twitch.)
+	-- The direction at the end, measured over WAY.heading pixels. The last two points alone can be very close.
 	for i = #flat - 3, 1, -2 do
 		local dx, dy = flat[#flat - 1] - flat[i], flat[#flat] - flat[i + 1]
 		local d = math.sqrt(dx * dx + dy * dy)
@@ -743,7 +732,7 @@ end
 local function Shape(line, map, w, h, open)
 	local shape = { n = 0, length = 0, x1 = math.huge, x2 = -math.huge, y1 = math.huge, y2 = -math.huge }
 	local whole, own = Whole(map), View.World(map)
-	local last, on          -- the piece drawn last; whether the way could go on from it in sight (its end not cut)
+	local last, on          -- the last piece added, and whether the next can connect to it (its end wasn't cut)
 	for k, stretch in ipairs(line or {}) do
 		local flat, cutStart, cutEnd
 		local n0, w0, n1, w1
@@ -767,18 +756,17 @@ local function Shape(line, map, w, h, open)
 				Add(shape, Arc(ax, ay, flat[1], flat[2], mx, my), true)
 			end
 			local piece = Add(shape, flat, false)
-			-- (In from out of sight: off the map's edge, or from a world this map doesn't show.)
 			piece.inn = not hopped and (cutStart or k > 1)
 			piece.cut = cutStart
 			if cutEnd then piece.out, shape.out = true, piece end
 			last, on = piece, not cutEnd
 		else
-			-- (On out of sight, from the piece before.)
+			-- This stretch isn't on the map, so the line goes out of sight after the piece before.
 			if last and on then last.out, shape.out = true, last end
 			on = false
 		end
 	end
-	-- (All of it in sight, to an end off the map: no mark stands there to say where it is.)
+	-- An open line can end past the map's edge, where there's no mark, so it needs a tag as well.
 	if last and on and not shape.out then
 		local flat = last.flat
 		local x, y = flat[#flat - 1], flat[#flat]
@@ -787,7 +775,7 @@ local function Shape(line, map, w, h, open)
 	return shape
 end
 
--- line -> its shape on the map `shaped`: cut at the map's edges, and open.
+-- Caches line -> shape for one map (`shaped`).
 local shapes = { cut = setmetatable({}, { __mode = "k" }), open = setmetatable({}, { __mode = "k" }) }
 local shaped
 function Travel.Shape(line, map, w, h, open)
@@ -817,17 +805,14 @@ if Shy.Memory then
 	end)
 end
 
--- Drawing a way
+-- Drawing a line
 --
--- Travel.DrawWay(pen, line, map, w, h, color, wide, open) -> its shape. With `pen` (laid in art pixels, Maps.Begin
--- at 1 / the scale): each stretch sailed in a journey's case (Maps.JOURNEY), `wide` across (WAY.wide); a hop as
--- fine dashes; arrows along it the way it runs, every WAY.every units, the first half that in; an arrow at the end
--- it sails out of sight on; a few dashes fading in before a stretch that sails in from out of sight. open: the
--- world goes on past the map's edges, and the way with it (Travel.Shape). faint: all of it at this alpha (1).
+-- Travel.DrawWay(pen, line, map, w, h, color [, wide, open, faint]) -> its shape. Call it between Maps.Begin(pen, 1 / s)
+-- and Maps.Finish(pen). wide: the line's width (WAY.wide). open: see Travel.Shape. faint: alpha (1).
 local JOURNEY = Maps.JOURNEY
 
--- The point `far` pixels along a piece, and the way it heads there. from: the stretch to look from (a point
--- further along than the last asked is found from where that one was). x, y, dx, dy, stretch.
+-- The point `far` pixels along a piece and its direction there: x, y, dx, dy, i. Pass i back as `from` when the next
+-- point is farther along, to start searching there.
 local function Along(piece, far, from)
 	local flat, along = piece.flat, piece.along
 	local i, last = from or 1, #along - 1
@@ -840,7 +825,7 @@ local function Along(piece, far, from)
 	return ax + (bx - ax) * f, ay + (by - ay) * f, dx, dy, i
 end
 
--- An arrow at (x, y) pointing along (dx, dy), `size` art pixels long.
+-- An arrow pointing along dx, dy.
 local function Head(pen, x, y, dx, dy, size, color, alpha)
 	local bx, by = x - dx * size / 2, y - dy * size / 2
 	local nx, ny = -dy * size * WAY.spread, dx * size * WAY.spread
@@ -849,8 +834,7 @@ local function Head(pen, x, y, dx, dy, size, color, alpha)
 	Maps.Segment(pen, tx, ty, bx - nx, by - ny, WAY.wing, alpha, color, nil, JOURNEY)
 end
 
--- A stretch sailed: one stroke between each two of its points (the ones under WAY.least units apart joined: a
--- stroke that short is not drawn).
+-- A solid line. Points closer than WAY.least are joined, because segments that short aren't drawn.
 local function Stroke(pen, piece, s, color, wide, alpha)
 	local flat = piece.flat
 	local least = (WAY.least / s) ^ 2
@@ -864,7 +848,7 @@ local function Stroke(pen, piece, s, color, wide, alpha)
 	end
 end
 
--- A hop: dashes along it, WAY.dash long and WAY.gap apart, the first and the last at its ends.
+-- A dashed line, with a dash at each end.
 local function Dashes(pen, piece, s, color, alpha)
 	local dash, gap = WAY.dash / s, WAY.gap / s
 	local count = math.max(1, math.floor((piece.length + gap) / (dash + gap)))
@@ -878,7 +862,7 @@ local function Dashes(pen, piece, s, color, alpha)
 	end
 end
 
--- Before a stretch that sails in from out of sight: dashes back along the way it comes, fainter the further.
+-- Dashes that fade in before a line that starts out of sight.
 local function Lead(pen, piece, s, color, alpha)
 	local flat = piece.flat
 	local dx, dy = flat[3] - flat[1], flat[4] - flat[2]
@@ -903,7 +887,6 @@ function Travel.DrawWay(pen, line, map, w, h, color, wide, open, faint)
 		if piece.hop then
 			Dashes(pen, piece, s, color, faint)
 		else
-			-- (One cut at the map's edge comes in from past it: nothing to lead it in.)
 			if piece.inn and not piece.cut then Lead(pen, piece, s, color, faint) end
 			Stroke(pen, piece, s, color, wide or WAY.wide, faint)
 		end
@@ -916,8 +899,7 @@ function Travel.DrawWay(pen, line, map, w, h, color, wide, open, faint)
 			Head(pen, flat[#flat - 1], flat[#flat], piece.dx, piece.dy, size, color, faint)
 		end
 	end
-	-- Arrows, by the way's length on screen: none on a way too short for one, none on its last few units (where
-	-- it ends at a mark, or in the arrow it sails out on).
+	-- Arrows along the line, measured in screen units. None near its end, where there's a mark or an arrow already.
 	local total = shape.length * s
 	if total >= WAY.arrow * 3 then
 		local at, gone = math.min(WAY.every / 2, total / 2), 0
@@ -935,7 +917,8 @@ function Travel.DrawWay(pen, line, map, w, h, color, wide, open, faint)
 	end
 	return shape
 end
--- The flight points you know on the map's continent (the map itself where it lies on none).
+
+-- The flight points you know on a map's continent: { [nodeID] = true }.
 local function Known(map)
 	local top, id = map, map
 	while id and id > 0 do
@@ -954,7 +937,7 @@ local function Known(map)
 	return known
 end
 
--- w, h: the map's art size.
+-- The flight routes between points you know, as lines in art pixels. w, h: the art's size.
 function Travel.Routes(map, w, h)
 	local found = routesFor[map]
 	if found then return found end
@@ -966,7 +949,7 @@ function Travel.Routes(map, w, h)
 		for from, list in pairs(ways) do
 			if known[from] then
 				for to, way in pairs(list) do
-					-- Each pair once: a route flown both ways is one line.
+					-- A route listed in both directions is drawn once.
 					local once = from < to or not (ways[to] and ways[to][from])
 					if known[to] and once and way[1] == world then
 						local flat, inside = {}, false
@@ -985,6 +968,7 @@ function Travel.Routes(map, w, h)
 	return found
 end
 
+-- Draws the flight routes for the current zoom.
 local function Lay()
 	local s = View.Scale()
 	Maps.Begin(pen, 1 / s)
@@ -1000,10 +984,12 @@ end
 -- Spirit healers
 
 local spirits, usedSpirits = {}, 0
-local nearest               -- the healer lit while you are dead: its place in ns.travel.spirits (its continent's)
+-- ns.travel.spirits is a flat list: continent, north, west, continent, north, west, ... A healer's index is where its
+-- three values start.
+local nearest               -- the index of the healer nearest to you while you're dead
 local dead = false
-local goals = {}            -- continent -> { flat = { north, west, ... }, at = { index, ... } } (kept: Terrain asks it)
-local lookIn = 0
+local goals = {}            -- continent -> { flat = { north, west, ... }, at = { index, ... } }
+local lookIn = 0            -- seconds until the next Look
 
 local function Goals(continent)
 	local found = goals[continent]
@@ -1020,19 +1006,18 @@ local function Goals(continent)
 	return found
 end
 
--- Where you are in the world.
 local function Here()
 	return Shy.Here(true)
 end
 
--- The healer nearest you: by the ground where the ground is known, else as the crow flies.
+-- The index of the nearest healer: the quickest to walk to if ShyWay can tell, else the closest in a straight line.
 function Travel.Nearest()
 	local continent, north, west = Here()
 	if not continent then return nil end
 	local found = Goals(continent)
 	if #found.at == 0 then return nil end
 	if Shy.Way.Has(continent) then
-		-- (Still "working", or no way known: as the crow flies, below.)
+		-- nil while ShyWay is still working it out.
 		local seconds, goal = Shy.Way.Ask(continent, north, west, found.flat)
 		if seconds and goal then return found.at[goal] end
 	end
@@ -1064,7 +1049,7 @@ local function Spirit(i)
 	return pin
 end
 
--- (Set only when it changes: the map is laid again often.)
+-- Marks a healer as the nearest.
 local function Light(pin, on)
 	if pin.lit == on then return end
 	pin.lit = on
@@ -1104,7 +1089,7 @@ local function Refresh()
 	end
 	for i = usedDocks + 1, #docks do docks[i]:Hide() end
 	for i = usedSpirits + 1, #spirits do spirits[i]:Hide() end
-	-- (The terrain look's world goes on past the map's edges, and the lines with it; a drawn map's end at them.)
+	-- The terrain look has ground past the map's edges, so lines can go on there too.
 	if lit then
 		local open = map ~= nil and ns.Terrain ~= nil and ns.Terrain.Covers(map) == true
 		if lit.open ~= open then
@@ -1134,19 +1119,19 @@ local function Restand()
 	Relay()
 end
 
--- The pen a lit way is laid with, and the names standing where it sails on out of sight.
+-- Returns the pen the lit lines are drawn with, and the tags shown.
 function Travel.Lit()
 	local names = {}
 	for i = 1, lit and lit.used or 0 do names[i] = tags[i] end
 	return lit and lit.pen, names
 end
 
--- What stands on the view now: { docks = { pin }, spirits = { pin }, routes = { flat } }.
+-- What's shown now: { docks = { pin }, spirits = { pin }, routes = { line } }.
 function Travel.Shown()
 	return { docks = { unpack(docks, 1, usedDocks) }, spirits = { unpack(spirits, 1, usedSpirits) }, routes = laid or {} }
 end
 
--- While you are dead, which healer is nearest; lit as it changes.
+-- Checks whether you're dead and which healer is nearest. now: update the marks even if nothing changed.
 local function Look(now)
 	local was, lit = dead, nearest
 	dead = UnitIsDeadOrGhost("player") == true
@@ -1168,7 +1153,7 @@ local function Build()
 	lit = { pen = Maps.Pen(sheet, "TOPLEFT", sheet, true, true) }
 end
 
--- (Kept while the map is closed: laid again only for another map, or once something of theirs changed.)
+-- keep, Kept: reopening the same map doesn't lay it all again while Kept returns true.
 local layer = ns.Layer({
 	id = "travel",
 	Use = function(on)
@@ -1182,7 +1167,6 @@ local layer = ns.Layer({
 		Look()
 		Refresh()
 	end,
-	-- (Whether you are dead, and the healer nearest, in the first frame.)
 	Open = function() lookIn = 0 end,
 	Close = function()
 		if lit and lit.owner then
@@ -1197,7 +1181,6 @@ local layer = ns.Layer({
 			lookIn = LOOK
 			Look()
 		end
-		-- (The zoom at rest: the routes and a lit way at their width again.)
 		if not View.Busy() then
 			Relay()
 			RelayLit()
@@ -1205,7 +1188,7 @@ local layer = ns.Layer({
 	end,
 })
 
--- Dead or alive again: the healers are lit or put out at once. (The one nearest changes only as you move.)
+-- Look at once when you die or come back to life. The view's Tick may be asleep while you stand still.
 do
 	local life = CreateFrame("Frame")
 	life:RegisterEvent("PLAYER_DEAD")
@@ -1230,7 +1213,7 @@ events:SetScript("OnEvent", function()
 end)
 
 Shy:On("SHY_TERRAIN", function(why)
-	-- (ShyWay turned off or on: its docks and flights go or come.)
+	-- "way": ShyWay was switched on or off. The other reasons can only change which healer is nearest.
 	if why == "way" then
 		boards = nil
 		wipe(routesFor)
@@ -1239,12 +1222,12 @@ Shy:On("SHY_TERRAIN", function(why)
 	if dead and View.IsOpen() then Look(true) end
 end)
 
--- ShyQuest drew your route again: laid again only where its numbered pins moved, while the map is up.
+-- ShyQuest drew your route again.
 Shy:On("SHY_QUEST_PLACES", function()
 	if View.IsOpen() and T.db.travel and quested ~= Placed() and View.Again(layer) then Refresh() end
 end)
 
--- What your side boards is worked out a while after you log in, out of a fight, not on the map's first opening.
+-- Finds the docks ahead of time, so opening the map for the first time is faster.
 Shy:On("SHY_LOGIN", function()
 	C_Timer.After(5, function()
 		if not InCombatLockdown() then Travel.Boards() end

@@ -1,17 +1,28 @@
--- The layout editor around Shy.HUD: Shy's pieces kept per Edit Mode layout, and Edit Mode's Save, Revert and
--- "exit without saving" carrying them. Edit Mode itself is dressed as the editor by ShySkin. The picked piece's
--- panel is PiecePanel.lua.
+-- Shy.HUD.Editor: keeps the positions of our pieces separately for each Edit Mode layout, and makes Save, Revert and
+-- "exit without saving" work on them too.
 --
--- Positions live in ShyCoreDB.hud, which is the active Edit Mode layout's table in
--- ShyCoreDB.layouts (by layout: "preset:2", "account:Name", "character:Name-Realm:Name"). A layout
--- seen for the first time starts as the screen stood: places saved before layouts were kept apart become the
--- set of the layout you are on. Windows keep their places in every layout. A layout renamed takes its set
--- along, one deleted loses it, and a preset's changes go to the layout the game makes of it (a preset can't
--- be saved).
+-- ShyCoreDB.layouts holds a table of positions for each layout, by key: "preset:2", "account:Name" or
+-- "character:Name Surname-Realm:Name". ShyCoreDB.hud is the active layout's table. A new layout starts from the
+-- positions on screen. Windows have the same position in every layout. Renaming a layout keeps its table, deleting it
+-- deletes the table.
 --
--- A visit (HUD.Editor.Begin to End): what you change is pending until Save, and Revert puts every layout you
--- changed back as it was last saved. Bus: "SHY_HUD_PENDING" (pending); "SHY_HUD_SET" (key, true) as a layout
--- with no places of ours yet gets its set while you arrange.
+-- A "visit" is the time Edit Mode is open, ours or the game's. What you change in it is pending until Save. Revert puts
+-- every layout you changed back as it was last saved.
+--
+--   E.KeyOf(layout) -> key     the key of one of the game's saved layouts. nil while the realm's name isn't known yet
+--   E.Follow()                 switches to the active layout's positions. Does nothing if they're already in use
+--   E.Begin()   E.End()        starts and ends a visit. Changes that are pending at the end stay
+--   E.Save() -> n, why         saves what's pending. In our Edit Mode that includes the game's frames: n and why are
+--                              what HUD.Theirs.Write returns
+--   E.Revert()
+--   E.Pending() -> bool        whether something is pending
+--   E.Waiting() -> n           how many changes are pending
+--   E.Light()                  call it when Pending may have changed
+--   E.Own() -> bool            whether the visit is in our Edit Mode, not the game's
+--   E.Hold(on, info)           ignore layout changes for a moment (see below)
+--   E.Passing() -> info        the layouts passed to E.Hold, or nil
+-- Bus: "SHY_HUD_PENDING" (pending) when that changes. "SHY_HUD_SET" (key, true) when a layout without a table gets one
+-- during a visit.
 
 local HUD = Shy.HUD
 local core = Shy.core
@@ -20,25 +31,36 @@ local Act = HUD.Act
 local E = {}
 HUD.Editor = E
 
-local current          -- the layout ShyCoreDB.hud belongs to
-local editing = false  -- Edit Mode is open
-local snaps = {}       -- layout -> its table as last saved, while Edit Mode is open
-local UNKNOWN = ""     -- the snap's key while the game's layout isn't known yet (no realm name, no layouts)
+local current          -- the key of the layout ShyCoreDB.hud belongs to
+local editing = false  -- a visit is on
+local snaps = {}       -- during a visit: [layout key] = its table as last saved
+local UNKNOWN = ""     -- the key in snaps while the active layout isn't known yet
 
--- Shy's pieces per Edit Mode layout
-
+-- This character's name for its keys, surname included: first names aren't unique. Also returns the first name, which is
+-- all older saves used, or nil for a character without a surname.
+local function Owner()
+	local name, surname = UnitName("player")
+	if not surname or surname == "" then return name, nil end
+	return name .. Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR .. surname, name
+end
 local function KeyOf(layout)
 	if layout.layoutType == Enum.EditModeLayoutType.Character then
-		-- (Not before the realm's name is known: a key without it would be a second layout of this character's.)
 		local realm = Shy.Realm(true)
 		if not realm then return nil end
-		return "character:" .. UnitName("player") .. "-" .. realm .. ":" .. layout.layoutName
+		return "character:" .. Owner() .. "-" .. realm .. ":" .. layout.layoutName
 	end
 	return "account:" .. layout.layoutName
 end
-E.KeyOf = KeyOf   -- the one name a layout's set is kept under, for whoever keeps something by layout
+-- The key an older save has for one of this character's layouts, or nil if it's the same.
+local function Short(key)
+	local name, first = Owner()
+	local mine = "character:" .. name .. "-"
+	if not first or key:sub(1, #mine) ~= mine then return nil end
+	return "character:" .. first .. "-" .. key:sub(#mine + 1)
+end
+E.KeyOf = KeyOf
 
--- The game's layouts as Shy.Layouts last read them (a whole copy at each asking otherwise).
+-- C_EditMode.GetLayouts copies everything on each call, so this uses the copy Shy.Layouts keeps.
 local function Store()
 	local layouts = Shy.Layouts
 	if layouts and layouts.Store then return layouts.Store() end
@@ -56,12 +78,12 @@ local function LayoutKey()
 	return KeyOf(layout)
 end
 
--- This character's layouts kept with the realm left off (a session's first moment, before the game said it): each
--- moved under its whole key. Where both are kept, the whole key's stands.
+-- Older versions could save a layout of this character without the realm in its key. Moves those tables to the full
+-- key, or drops them if that has one already.
 local function Fold()
 	local realm = Shy.Realm(true)
 	if not realm then return end
-	local layouts, name = core.db.layouts, UnitName("player")
+	local layouts, name = core.db.layouts, (Owner())
 	local stray = "character:" .. name .. "-:"
 	local found = {}
 	for key in pairs(layouts) do
@@ -76,17 +98,18 @@ local function Fold()
 	end
 end
 
+-- Remembers a layout's table as last saved, the first time you're on it in a visit.
 local function Snap(key, data)
 	key = key or UNKNOWN
 	if editing and not snaps[key] then snaps[key] = Shy.CopyTable(data) end
 end
 
 local PRESET = "preset:"
-local carry            -- a preset whose changes wait for the layout made of it (Saved)
-local known            -- your own layouts as the game last listed them: their keys, in its order
-local keeps = {}       -- a keeper's id -> what it kept as last saved (HUD.Undo.Keeper), while Edit Mode is open
+local carry            -- the key of a preset you saved, until the game has made a new layout of it (Saved)
+local known            -- the keys of your saved layouts, in the game's order
+local keeps = {}       -- during a visit: [keeper id] = its state as last saved (HUD.Undo.Keeper)
 
--- A layout's table put back as `kept` has it, in place. Windows stay where they are: they aren't arranged here.
+-- Makes a layout's table equal to `kept`, except for windows. Keeps the table itself, since it can be ShyCoreDB.hud.
 local function PutSet(target, kept)
 	for id in pairs(target) do
 		local box = HUD.Find(id)
@@ -98,24 +121,38 @@ local function PutSet(target, kept)
 	end
 end
 
--- The game keys a layout by its place in the list, which shifts. Its name and kind are what last: a layout renamed
--- takes its set along, one deleted loses it. Told apart by the list before and after: one name gone and one new at
--- the same place is a rename, a name gone with the list shorter is a delete.
+-- Finds out which layouts you renamed or deleted, and moves or deletes their tables. The game only tells us the list
+-- changed. If one name is different and the list is as long as before, that layout was renamed.
 local function Lives()
 	local info = Store()
 	if not (info and info.layouts) then return end
 	local now, has = {}, {}
 	for i, layout in ipairs(info.layouts) do
 		local key = KeyOf(layout)
-		if not key then return end   -- (the realm isn't known yet: nothing is told apart)
+		if not key then return end
 		now[i], has[key] = key, true
 	end
 	local was = known
-	known = now
-	if not was then return end
+	known = now[1] and now or nil   -- an empty list may only mean the layouts aren't loaded yet
+	local layouts = core.db.layouts
+	if not was then
+		-- Older saves had only the first name in the key, so characters with the same first name shared a table. Each
+		-- takes a copy. This is done once at login, so that a layout you make later with the same name doesn't get it.
+		local moments = core.db.moments or {}
+		for _, key in ipairs(now) do
+			local short = Short(key)
+			if short then
+				if layouts[key] == nil and layouts[short] then layouts[key] = Shy.CopyTable(layouts[short]) end
+				-- Moments.lua saves layouts by key too.
+				for moment, kept in pairs(moments) do
+					if kept == short then moments[moment] = key end
+				end
+			end
+		end
+		return
+	end
 	local had = {}
 	for _, key in ipairs(was) do had[key] = true end
-	local layouts = core.db.layouts
 	if #now == #was then
 		local at
 		for i = 1, #now do
@@ -143,7 +180,14 @@ local function Lives()
 	end
 end
 
--- (Asked by the layout's news and by whoever switched it: the second asking finds nothing to do.)
+-- Whether a layout's key belongs to another character.
+local function Another(key)
+	if type(key) ~= "string" or key:sub(1, 10) ~= "character:" then return false end
+	local name, first = Owner()
+	local function Of(who) return who ~= nil and key:sub(11, 11 + #who) == who .. "-" end
+	return not (Of(name) or Of(first))
+end
+
 function E.Follow()
 	if not core.db.layouts then return end
 	Lives()
@@ -156,18 +200,20 @@ function E.Follow()
 	local now = layouts[key]
 	local fresh = now == nil
 	if fresh then
-		now = Shy.CopyTable(was)
+		-- On a profile several characters share, the last places may be another character's. Those aren't yours to
+		-- start from, unless you copied that profile (Shy.Profiles.CopyFrom).
+		now = (core.db.copied or not Another(current)) and Shy.CopyTable(was) or {}
 		layouts[key] = now
 	end
 	HUD.Each(function(box)
 		if box.window then now[box.id] = was[box.id] end
 	end)
-	-- A preset saved: the game made this layout of it and put the preset back. The new one keeps what you changed.
+	-- This is the layout the game made when you saved a preset. It has your changes, so the preset loses them.
 	if carry and carry == current and fresh and snaps[carry] then
 		PutSet(was, snaps[carry])
 		snaps[carry] = nil
 	end
-	carry = nil
+	carry, core.db.copied = nil, nil
 	current = key
 	core.db.layoutKey = key
 	Snap(key, now)
@@ -176,12 +222,10 @@ function E.Follow()
 		Act.ApplyAll()
 	end
 	Fold()
-	-- (A layout with no places of ours yet, a pasted one too: they start where the pieces stood.)
 	if fresh and editing then Shy:Fire("SHY_HUD_SET", key, true) end
 	if E.Light then E.Light() end
 end
 
--- Puts back every layout changed since Edit Mode last saved, as Edit Mode does with its own.
 local function TableOf(key)
 	if key == (current or UNKNOWN) then return core.db.hud end
 	return core.db.layouts and core.db.layouts[key] or nil
@@ -200,6 +244,7 @@ local function Keep()
 	end
 end
 
+-- Puts back layouts and keepers. from, kept: tables like `snaps` and `keeps`.
 local function Back(from, kept)
 	for key, data in pairs(from) do
 		local target = TableOf(key)
@@ -212,7 +257,7 @@ local function Back(from, kept)
 			keeper.put(value)
 		end
 	end
-	-- (The piece you were on stays picked if it still stands: its panel reads it again, beside where it is now.)
+	-- The picked piece stays picked if it's still shown. Its panel moves with it.
 	local picked = Act.Selected()
 	Act.ApplyAll()
 	if picked and not Act.Showing(picked) then
@@ -223,7 +268,7 @@ local function Back(from, kept)
 end
 
 function E.Revert()
-	-- (One step for the layout you're on, which Undo takes back. Another layout put back is not in it.)
+	-- Undo can take this back, but only for the active layout.
 	local undo = HUD.Undo
 	if undo and undo.Whole then
 		undo.Whole(undo.WORDS.reverted, function() Back(snaps, keeps) end)
@@ -234,7 +279,7 @@ function E.Revert()
 	if E.Light then E.Light() end
 end
 
--- An entry with nothing in it is no entry.
+-- A piece's saved entry. An empty one counts as none.
 local function Entry(saved)
 	if type(saved) ~= "table" or next(saved) == nil then return nil end
 	return saved
@@ -266,8 +311,6 @@ local function Differs(kept, now)
 	return false
 end
 
--- Whether something of ours stands otherwise than Edit Mode last saved it: a move, a size, a stick or a match made
--- in this visit, on any layout you were on. Like the game's own, it waits for Save.
 function E.Pending()
 	if not editing then return false end
 	for key, kept in pairs(snaps) do
@@ -280,7 +323,6 @@ function E.Pending()
 	return false
 end
 
--- Said on the bus when that changes: "SHY_HUD_PENDING" (pending). Nothing of the game's is told or lit from here.
 function E.Light()
 	if not editing then return end
 	local ours = E.Pending()
@@ -302,7 +344,7 @@ end
 Shy:On("SHY_HUD_MOVED", LightSoon)
 Shy:On("SHY_HUD_UNDO", LightSoon)
 
--- What stands now is what Revert goes back to.
+-- From now on, Revert goes back to how things are now.
 local function Kept()
 	carry = nil
 	wipe(snaps)
@@ -313,8 +355,8 @@ end
 
 -- The game's Edit Mode saved.
 local function Saved()
-	-- A preset can't be saved. The game makes a new layout of it and puts the preset back: ours wait for that one
-	-- (Follow), and until it comes they are still unsaved.
+	-- A preset can't be changed, so the game makes a new layout and switches to it. Follow moves your changes there.
+	-- Until then they're still pending.
 	if current and current:sub(1, #PRESET) == PRESET and snaps[current] and Differs(snaps[current], core.db.hud) then
 		carry = current
 		for key in pairs(snaps) do
@@ -325,14 +367,6 @@ local function Saved()
 	Kept()
 end
 
--- A visit: what stands as it begins is what Revert goes back to, until a Save. Edit Mode's own open, close and Save
--- drive it (below); anything else that arranges the screen may, the same way.
---   E.Begin()   E.End()        a visit opens (nothing pending), and closes (what is pending stays as it stands)
---   E.Save()                   what is pending is kept: Revert goes back to here from now on
---   E.Revert()                 every layout changed in the visit, as it was last saved
---   E.Pending() -> bool        Bus: "SHY_HUD_PENDING" (pending)
---   E.Own() -> bool            the visit is our own Edit Mode's, not one beside the game's
---   E.Hold(on)                 a layout is only passed through until it is let go: our sets stay
 function E.Begin()
 	editing = true
 	wipe(snaps)
@@ -353,15 +387,9 @@ function E.End()
 	if was then Shy:Fire("SHY_HUD_PENDING", false) end
 end
 
--- Our own Edit Mode is a visit too: it opens as the movers come out with the game's Edit Mode shut, and closes with
--- them. A fight closes it without asking: what you changed is kept, and said.
-local own = false
+local own = false   -- the visit is in our Edit Mode
 
--- Save. In a visit of our own, the game's pieces you placed go into the game's layout first (Theirs.lua), and a
--- preset keeps what you changed as its own set of ours: no layout is made of it from here. Beside the game's Edit
--- Mode, ours are kept the same way and the game's pieces are its own to save: its Save tells us by itself (Saved,
--- which on a preset waits for the layout the game makes of it). Returns how many of the game's pieces were written,
--- and why none ("preset").
+-- On a preset, our positions are saved for the preset itself. Only the game's Save makes a new layout (Saved).
 function E.Save()
 	local wrote, why = 0, nil
 	if own and HUD.Theirs then wrote, why = HUD.Theirs.Write() end
@@ -369,12 +397,10 @@ function E.Save()
 	return wrote, why
 end
 
--- Theirs.lua goes to another layout and straight back, so the game lays its own pieces out. That layout is only
--- passed through, and nothing of ours follows it: E.Hold(true, info) before the call that leaves, E.Hold(false)
--- before the call that comes back. The game says each change inside the call that makes it (measured), so the
--- news of leaving falls within the hold and the news of coming back after it, heard by everyone as ever.
--- E.Passing(): while held, the layouts as they will stand (`info`, the active one yours), else nil. Whoever follows
--- the game's layouts asks it first. (A hold nobody ended is over after a second: a hop is one call.)
+-- Theirs.lua switches to another layout and straight back, to make the game place its frames again. Our code must ignore
+-- the layout in between. So it calls E.Hold(true, info) before the first switch and E.Hold(false) before the second.
+-- The game fires EDIT_MODE_LAYOUTS_UPDATED inside each call. Handlers check E.Passing() and do nothing for the first.
+-- info: the layouts as they'll be afterwards, like C_EditMode.GetLayouts. A hold ends by itself after a second.
 local passing
 function E.Hold(on, info)
 	passing = on and { info = info or true, at = GetTime() } or nil
@@ -391,17 +417,17 @@ Shy:On("SHY_HUD_LAYOUT", function(on)
 		E.Begin()
 	elseif own then
 		own = false
+		-- Combat closes Edit Mode without asking about unsaved changes.
 		local kept = InCombatLockdown() and E.Pending()
 		E.End()
-		if kept then core:Print("Edit Mode closed for the fight. What you changed is kept.") end
+		if kept then core:Print("Edit Mode closed for the fight. Your changes are kept.") end
 	end
 end)
 function E.Own() return own end
 
--- How many changes wait for Save: each piece that stands otherwise than it was last saved, on any layout you were
--- on; each of the game's with a place of ours still to write into its layout; each keeper that holds otherwise than
--- it did.
-local counted = {}   -- (the pieces of the layout you are on counted already, while Waiting counts)
+-- Counts the changed pieces on every layout of this visit, the game's frames with a position to save, and the changed
+-- keepers.
+local counted = {}   -- pieces of the active layout that are already counted, so a game frame isn't counted twice
 function E.Waiting()
 	if not editing then return 0 end
 	local n = 0
@@ -433,12 +459,13 @@ function E.Waiting()
 	return n
 end
 
--- The saved variables are read back as separate tables: the active layout's is ShyCoreDB.hud again.
 local function Start()
 	core.db.layouts = core.db.layouts or {}
 	current = core.db.layoutKey
+	-- Saving and loading made two tables of what was one.
 	if current then core.db.layouts[current] = core.db.hud end
-	-- (The game's layouts read afresh: nothing kept from before the login stands.)
+	-- What was read before the login may be out of date.
+	known = nil
 	local layouts = Shy.Layouts
 	if layouts and layouts.Stale then layouts.Stale() end
 	E.Follow()
@@ -447,7 +474,7 @@ end
 Shy:On("SHY_LOGIN", Start)
 local events = CreateFrame("Frame")
 events:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
-events:RegisterEvent("PLAYER_ENTERING_WORLD")   -- (the realm's name may come only now: LayoutKey)
+events:RegisterEvent("PLAYER_ENTERING_WORLD")   -- the realm's name may not be known before
 events:SetScript("OnEvent", function()
 	if not core.db.layouts or E.Passing() then return end
 	E.Follow()
@@ -456,8 +483,8 @@ end)
 EventRegistry:RegisterCallback("EditMode.Enter", E.Begin, E)
 EventRegistry:RegisterCallback("EditMode.Exit", E.End, E)
 EventRegistry:RegisterCallback("EditMode.SavedLayouts", Saved, E)
--- Edit Mode's own Revert, and leaving or switching layouts without saving.
 EditModeManagerFrame.RevertAllChangesButton:HookScript("OnClick", E.Revert)
+-- Closing Edit Mode or switching layouts without saving.
 EditModeUnsavedChangesDialog.ProceedButton:HookScript("OnClick", E.Revert)
--- A frame of the game's picked in Edit Mode: Shy's piece lets go.
+-- Selecting a game frame deselects our piece.
 hooksecurefunc(EditModeManagerFrame, "SelectSystem", function() Act.Select(nil) end)

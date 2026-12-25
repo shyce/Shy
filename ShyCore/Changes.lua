@@ -1,43 +1,51 @@
--- Shy.Changes: the one card for what the family offers to change. Any addon adds a job: something it can change for
--- you (newer settings, a layout's new places, the gamepad screen). The card shows every job that waits, a box a row.
--- Its one button takes the ticked rows of every job. The card does the rest: one reload after all of them when one
--- needs it, and a notice for each job that says it's done and puts it back. "Keep mine" answers every job on it.
--- × asks again at the next login, or once a job offers something new. Never in a fight, in Edit Mode, while setup is
--- open, while another window that came up by itself is up, or before you've set up.
--- It is the one window you get as you log in: what came on for you, what waits for an answer (addons doing Shy's jobs
--- among it), then what's new in the release (Shy.Changes.Story). With nothing to answer, its one button closes it.
+-- Shy.Changes: the change card, the only window shown at login. It lists what changed for you, what you're asked to
+-- decide, and the release notes (Shy.Changes.Story).
+--
+-- Addons add "jobs" to it, like newer settings or an updated layout. Every job has rows with a checkbox. "Update"
+-- applies the ticked rows of all jobs, then reloads once if one needs it. A notice for each job can undo it. "Keep
+-- mine" applies none, and you're not asked for these again. The close button asks again at the next login, or when a
+-- job has something new. With nothing to decide, there's only a "Got it" button.
+--
+-- The card doesn't show in combat, in Edit Mode, before setup is finished, while setup is open, or while another window
+-- from Shy.Queue is open.
 --
 --   Shy.Changes.Add(job)   job = {
---       id, order,                 the card lists and runs jobs low to high
---       title = "Layout update",   the card's title while it is the only job (a string or a function)
---       yes, keep,                 its buttons' words while it is the only job (default "Update", "Keep mine")
---       words = function(rows) end,   optional: a line over its rows
---       rows = function() end,     -> what it offers now, or nil: nothing waits. Each row:
---           { id, label = the box's words, words = a line under the box, on = false: its box starts off,
---             icon = a mark before its words (as Theme.Icon takes it),
---             main = true: the job's own row. Alone on the card it has no box: the button is its choice, and
---             says = its line (in a box, the line under it where it has no words), needs = another row's id (shown
---             and taken only with that one ticked),
---             reload = true: a reload finishes it (the card's button reloads in the same press) }
---       apply = function(chosen, rows) end,   -> ok, why. chosen: row id -> true. Runs before any reload
---       switches = true,           its apply ends in the game's own reload (the gamepad screen): it runs first,
---                                  straight off the click, and no reload of ours follows it
---       skip = function(rows) end, Keep mine, or none of its rows ticked: not asked for these again
---       tells = true,              it tells what is done already: a ticked row stays as it is. It asks nothing, so
---                                  apply runs whichever button closes the card, and skip as × does
---       report = function(ok, why) end,   optional: says why it couldn't
---       told = function() end,     -> true when its done notice is due (after its reload too)
---       notice = { title, says, back, gone },   the notice's title and line, its one row that puts it back, and
---                                  what runs as it goes. title, says and back: a string, or a function giving one
---       undo = function() end,     -> true once it's put back (the notice goes)
+--       id, order,                 jobs are listed and applied from low to high
+--       title = "Layout update",   the card's title if it's the only job. A string or a function
+--       yes, keep,                 the buttons' text if it's the only job. Default: "Update", "Keep mine"
+--       words = function(rows) end,   optional. Returns a line to show above the rows
+--       rows = function() end,     returns the rows to offer now, or nil for none:
+--           { id, label,           label: the text next to the checkbox
+--             words,               a line below it
+--             on = false,          starts unticked
+--             icon,                a picture before the text, for Theme.Icon
+--             main = true,         the job's only decision. If the job is alone on the card, this row has no checkbox,
+--                                  because the buttons decide it
+--             says,                for a main row: the text to show instead of the checkbox, or below it if it has no
+--                                  `words`
+--             needs = id,          only shown and applied if that row is ticked
+--             reload = true }      needs a reload
+--       apply = function(chosen, rows) end,   returns ok, why. chosen: { [row id] = true }. Runs before the reload
+--       switches = true,           apply makes the game reload by itself (the gamepad screen). It runs before the other
+--                                  jobs, and there's no second reload
+--       skip = function(rows) end, called for "Keep mine", or "Update" with none of its rows ticked
+--       tells = true,              it only reports changes that were already made. Unticking a row undoes it. apply
+--                                  runs for both buttons, and skip for the close button
+--       report = function(ok, why) end,   optional. Gets what apply returned
+--       told = function() end,     returns true if its notice should show (also after the reload)
+--       notice = { title, says, back, gone },   back: the text of the row that undoes it. gone: called when the notice
+--                                  goes away. title, says and back: a string or a function
+--       undo = function() end,     returns true if it worked, and the notice then goes away
 --   }
---   Shy.Changes.Check()     the card up or down, as things stand. An addon calls it as what it offers turns
---   Shy.Changes.Hide()      the card's ×
---   Shy.Changes.Waiting()   what the card would show: { { job, rows, sign }, ... }
---   Shy.Changes.Job(id)     the job added with that id, or nil
---   Shy.Changes.Tell()      each job's due notice
---   Shy.Changes.Story       what's new, under the jobs (News.lua): { title, due() -> what to tell or nil,
---                           draw(card, due, y, width, pad) -> the y under it, clear(card), done(due) once it's read }
+--   Shy.Changes.Check()     shows, updates or hides the card. Call it when what a job offers has changed
+--   Shy.Changes.Hide()      closes the card, as its close button does
+--   Shy.Changes.Waiting()   what the card would show: { { job, rows, sign }, ... }. sign: the row ids as one string
+--   Shy.Changes.Job(id)     a job, or nil
+--   Shy.Changes.Tell()      shows the notices that are due
+--   Shy.Changes.Story       the release notes (News.lua): { title,
+--                               due(),                          returns what to show, or nil
+--                               draw(card, due, y, width, pad), returns the y below it
+--                               clear(card), done(due) }        done: called when the card closes
 
 local UI = Shy.UI
 local C = UI.colors
@@ -45,10 +53,11 @@ local C = UI.colors
 local CH = {}
 Shy.Changes = CH
 
--- The card's width, insets, gaps and buttons; seconds after login before it asks for its turn (the docks and bars
--- settled), its key and place among the windows that come up by themselves (Shy.Queue). WIDE: its width with the
--- release's notes on it. BESIDE: between a line's words and what stands after them on it. NOTES: the tallest the
--- release's notes stand before they scroll.
+-- W, WIDE: the card's width without and with release notes. NOTES: the notes' largest height before they scroll.
+-- IN, TOP, FOOT, EDGE, NOTE: margins. BOX: a checkbox. YES, KEEP: the buttons' widths. GAP: between rows. PART: between
+-- jobs. UNDER: between a checkbox and the line below it. BESIDE: between two texts on one line.
+-- AFTER: seconds after login before it asks to open. queue, turn: its id and order in Shy.Queue. y: how far above the
+-- screen's center. order, hold: for its notices (Shy.Notices).
 local LOOK = { W = 360, WIDE = 460, IN = 12, TOP = 32, FOOT = 44, BOX = 16, GAP = 6, UNDER = 2, PART = 10, BESIDE = 10, YES = 96, KEEP = 86,
 	EDGE = 8, NOTE = 14, AFTER = 9, queue = "changes", turn = 40, y = 160, order = 70, hold = 60, NOTES = 130 }
 CH.LOOK = LOOK
@@ -59,10 +68,10 @@ local HOLD = "shy-changes"
 CH.NOTICE = "shy-changes."
 
 local jobs = {}
-local shown = {}       -- the jobs on the card now: { { job, rows, sign }, ... }
-local ticks = {}       -- "job:row" -> ticked or not, while the card is up
-local dismissed = {}   -- job id -> its rows as they were at ×: not shown again until they change
-local story            -- what's new, as the card tells it now (CH.Story.due), or nil
+local shown = {}       -- the jobs on the card: { { job, rows, sign }, ... }
+local ticks = {}       -- ["job:row"] = true or false, for checkboxes the player clicked
+local dismissed = {}   -- [job id] = its sign when the card was closed. Not shown again until the sign changes
+local story            -- the release notes on the card (what CH.Story.due returned), or nil
 local card, editing, ready, started
 
 local function Call(fn, ...)
@@ -111,10 +120,10 @@ end
 
 local function Key(w, row) return w.job.id .. ":" .. tostring(row.id) end
 
--- One job and nothing else on the card.
+-- Whether the card shows only one job.
 local function Alone() return #shown == 1 and story == nil end
 
--- Whether the card asks anything.
+-- Whether there's anything to decide.
 local function Asks()
 	for _, w in ipairs(shown) do
 		if not w.job.tells then return true end
@@ -122,7 +131,7 @@ local function Asks()
 	return false
 end
 
--- Whether a row is ticked now. Alone on the card, a job's main row is its button.
+-- With only one job on the card its main row has no checkbox, so it always counts as ticked.
 local function Ticked(w, row)
 	if row.main and Alone() then return true end
 	local t = ticks[Key(w, row)]
@@ -130,7 +139,7 @@ local function Ticked(w, row)
 	return t
 end
 
--- What a job takes: row id -> true (a row that needs another only with it), and whether it takes anything.
+-- Returns { [row id] = true } for a job's ticked rows, and whether there are any.
 local function Chosen(w)
 	local chosen = {}
 	for _, row in ipairs(w.rows) do
@@ -142,7 +151,7 @@ local function Chosen(w)
 	return chosen, next(chosen) ~= nil
 end
 
--- What the button ends in: "switch" (the game's own reload), "reload" (ours) or nil.
+-- What the button leads to: "switch" (a job with `switches`, so the game reloads by itself), "reload" or nil.
 local function Ends()
 	local ends
 	for _, w in ipairs(shown) do
@@ -162,7 +171,7 @@ local function Away()
 	end
 end
 
--- What's new was on the card as it closed: read.
+-- Marks the release notes as read, if they were on the card.
 local function Read()
 	if story and CH.Story then Call(CH.Story.done, story) end
 	story = nil
@@ -172,6 +181,7 @@ function CH.Hide()
 	local list = shown
 	for _, w in ipairs(list) do dismissed[w.job.id] = w.sign end
 	shown = {}
+	wipe(ticks)
 	Read()
 	Away()
 	for _, w in ipairs(list) do
@@ -201,10 +211,8 @@ function CH.Tell()
 	end
 end
 
--- The button: every job's ticked rows taken. A job with nothing ticked counts as Keep mine. Then the one reload, or
--- the notices where nothing reloads. The job that switches the screen goes first: the game takes its setting only
--- straight off your click, and blocked it in game after the other jobs' work. Its reload comes once the click is
--- done, so the other jobs still run before it.
+-- The "Update" button. A job with `switches` must be applied first: the game only allows it directly after the click,
+-- and blocks it once other jobs have run. The game reloads after the click is over, so the others still get applied.
 local function Go()
 	if InCombatLockdown() then return false end
 	local list, ends, picks = shown, Ends(), {}
@@ -213,7 +221,7 @@ local function Go()
 		for i, w in ipairs(list) do
 			if w.job.switches and picks[i][2] then Call(w.job.apply, picks[i][1], w.rows) end
 		end
-		-- (The game's reload is the one: nothing asks for ours meanwhile.)
+		-- The game is about to reload, so the other jobs don't need to ask for one.
 		Shy.HoldReload(true)
 	end
 	shown = {}
@@ -253,7 +261,7 @@ local function Keep()
 	end
 end
 
--- The card's words and boxes, from pools kept for the next time.
+-- Returns text i of a pool ("heads", "says" or "notes"), making it if needed. Lay reuses them.
 local function Text(kind, i, size, color)
 	local pool = card[kind]
 	local text = pool[i]
@@ -266,7 +274,7 @@ local function Text(kind, i, size, color)
 	return text
 end
 
--- Its text at y, inset from the left; the y under it.
+-- Places a wrapped text at y. Returns the y below it.
 local function Place(text, words, y, inset)
 	text:SetText(words)
 	text:ClearAllPoints()
@@ -276,7 +284,7 @@ local function Place(text, words, y, inset)
 	return y + math.ceil(text:GetStringHeight())
 end
 
--- Its text on one line, after what stands there, x in from the left. `middle`: how far down the line's middle is.
+-- Places a text behind another one on the same line, x from the left. middle: the y of the line's middle.
 local function After(text, words, middle, x)
 	text:SetText(words)
 	text:SetWidth(0)
@@ -284,7 +292,7 @@ local function After(text, words, middle, x)
 	text:SetPoint("LEFT", card.body, "TOPLEFT", LOOK.IN + x, -middle)
 	text:Show()
 end
--- Whether words fit there on one line.
+-- Whether a text fits on one line, starting at x.
 local function Fits(words, size, x)
 	local gauge = card.gauge
 	gauge:SetFontObject(UI.TextFont(size))
@@ -309,7 +317,7 @@ local function Box(i)
 	return box
 end
 
--- A box's mark and words; how far in its words start.
+-- Sets a checkbox's icon and text. Returns where the text starts, from the checkbox's left.
 local function Label(box, row)
 	local at = LOOK.BOX + LOOK.GAP
 	box.icon:SetShown(row.icon ~= nil)
@@ -324,7 +332,8 @@ local function Label(box, row)
 	return at
 end
 
--- How far in a job's rows have what they say, each on its box's line; nil where one is too long for it.
+-- The x where a job's second texts (row.words) line up, on the same line as the checkboxes. nil if one doesn't fit
+-- there, and then they go below.
 local function Column(w)
 	local x = 0
 	for _, row in ipairs(w.rows) do
@@ -353,12 +362,12 @@ Lay = function()
 			if row.main then main = row end
 		end
 		if i > 1 then y = y + LOOK.PART - LOOK.GAP end
-		-- (Several on the card: a job of many rows under its title. A job's main row says what it is.)
+		-- With several jobs, each gets a title, unless its main row already says what it is.
 		local words = job.words and Call(job.words, w.rows)
 		if not alone and not main then
 			local head, top = Text("heads", Next("heads"), UI.TYPE.label, C.head), y
 			y = Place(head, Said(job.title) or "", y, 0) + LOOK.GAP
-			-- (What its rows ask, after the title where it fits.)
+			-- Put its line behind the title if it fits.
 			local x = math.ceil(head:GetStringWidth()) + LOOK.BESIDE
 			if words and Fits(words, UI.TYPE.note, x) then
 				After(Text("notes", Next("notes"), UI.TYPE.note, C.dim), words, top + (y - LOOK.GAP - top) / 2, x)
@@ -371,7 +380,6 @@ Lay = function()
 			if row.needs == nil or on[row.needs] then
 				local inset, words = row.needs ~= nil and (LOOK.BOX + LOOK.GAP) or 0, row.words
 				if row.main and alone then
-					-- (Its line asks; what it brings along stays under it.)
 					y = Place(Text("says", Next("says"), UI.TYPE.body, C.text), row.says or row.label or "", y, 0) + LOOK.GAP
 				else
 					local box = Box(Next("boxes"))
@@ -386,10 +394,9 @@ Lay = function()
 						After(Text("notes", Next("notes"), UI.TYPE.note, C.dim), words, y + tall / 2, column)
 						words = nil
 					end
-					-- (Rows of one line stand closer.)
+					-- Rows with one line go closer together.
 					y = y + tall + (column and LOOK.UNDER - LOOK.GAP / 2 or LOOK.UNDER)
 					inset = inset + at
-					-- (A main row in a box: its question as the line under it, where it has no other.)
 					if row.main and not words then words = row.says end
 				end
 				if words then
@@ -426,30 +433,30 @@ end
 local function Build()
 	local f = CreateFrame("Frame", "ShyChanges", UIParent)
 	f:SetPoint("CENTER", UIParent, "CENTER", 0, LOOK.y)
-	f:SetFrameStrata("HIGH")
 	f:EnableMouse(true)   -- so clicks don't fall through to the world
 	f:Hide()
+	Shy.Layers.Window(f, "toast")
 	f.head = UI.Head(f, { title = SAY.title, close = CH.Hide })
 	local body = UI.Body(f)
 	f.body, f.heads, f.says, f.notes, f.boxes = body, {}, {}, {}, {}
 	f.notesTall = LOOK.NOTES
-	f.gauge = UI.Text(body, "", UI.TYPE.body)   -- never shown: words are measured in it
+	f.gauge = UI.Text(body, "", UI.TYPE.body)   -- hidden, only for measuring text
 	f.gauge:Hide()
 	f.yes = UI.Button(body, SAY.yes, LOOK.YES, function() Go() end)
 	f.yes:SetPoint("BOTTOMRIGHT", -LOOK.EDGE, LOOK.EDGE)
 	UI.SetFill(f.yes, C.fill)
-	-- (A ticked row a reload finishes: the click reloads too, every job done first.)
+	-- Makes the same click reload if f.ends is "reload". Go runs first.
 	Shy.HUD.ReloadKey(f.yes, function() return f.ends == "reload" end, Go)
 	f.keep = UI.Button(body, SAY.keep, LOOK.KEEP, Keep)
 	f.keep:SetPoint("RIGHT", f.yes, "LEFT", -LOOK.GAP, 0)
 	f.note = UI.Text(body, "", UI.TYPE.small, false, C.dim)
 	f.note:SetPoint("BOTTOMLEFT", LOOK.IN, LOOK.NOTE)
-	-- (On a gamepad: the pad on the button, B as the ×.)
+	-- With a gamepad: start on the button, and B closes the card.
 	UI.PadCard(f, f.yes, CH.Hide)
 	card = f
 end
 
--- Another of the windows that come up by themselves is up (setup's send-off, a code taken in): the card waits for it.
+-- Whether another window from Shy.Queue is open, like setup's send-off.
 local function Queued()
 	local up = Shy.Queue and Shy.Queue.Up()
 	return up ~= nil and up ~= LOOK.queue
@@ -472,11 +479,12 @@ function CH.Check()
 	story = CH.Story and Call(CH.Story.due) or nil
 	if #list == 0 and not story then
 		shown = {}
+		wipe(ticks)
 		Away()
 		return
 	end
+	-- Keep `ticks`: a fight or Edit Mode may only have hidden the card for a moment.
 	local fresh = not (card and card:IsShown())
-	if fresh then wipe(ticks) end
 	shown = list
 	if not card then Build() end
 	Lay()
@@ -498,7 +506,7 @@ function CH.Add(job)
 	if ready then CH.Check() end
 end
 
--- The first ask, in its turn (Shy.Queue). Nothing comes up before it.
+-- Called by Shy.Queue when it's the card's turn after login. CH.Check does nothing before that.
 local function Open()
 	ready = true
 	CH.Tell()
@@ -507,7 +515,6 @@ local function Open()
 end
 
 local function Start()
-	-- (Each login asks once things settle, for what × put away too.)
 	wipe(dismissed)
 	C_Timer.After(LOOK.AFTER, function()
 		Shy.Queue.Ask(LOOK.queue, LOOK.turn, Open, function() return card ~= nil and card:IsShown() end)
@@ -536,7 +543,7 @@ local function Start()
 	Shy:On("SHY_HUD_LAYOUT", function(on)
 		if on then Away() else CH.Check() end
 	end)
-	-- (The layout you're on changed: what waits is that layout's.)
+	-- You switched to another layout, and the layout job depends on which one you use.
 	Shy:On("SHY_LAYOUTS", function(what)
 		if what == "active" and card and card:IsShown() then CH.Check() end
 	end)

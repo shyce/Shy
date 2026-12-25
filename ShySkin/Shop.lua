@@ -1,13 +1,10 @@
--- The shop's parts are ShyCore's (Shy.Shop, Shop.lua there: the attic, the desk, buttons, steppers and the rest); a
--- failed draw says so here in ShySkin's voice.
---
--- Gamepad: the keys of a window of ours standing in a game window (a desk, the mailbox, the professions). The core
--- lays its footer under a window it was handed itself; one standing in the game's is said as under a host
--- (UI.PadHost), so what A, X, Y and the shoulders do there shows too. B says Close, or Back where a step ends.
---   Shop.Pad(box, keys)              keys: { A = action, X = action, ... } as UI.PadAction takes them, on the window
---   Shop.Step(box, panel, to, back)  UI.PadStep from `back` on to `to`; B says Back while the pad is there
---   Shop.Tabs(strip, after) -> LB, RB   the shoulders for a UI.Tabs strip in such a window (strip: or function() ->
---                                    one); after(): once a tab is opened (the pad put on what the page shows)
+-- ShyCore's shared window parts (Shy.Shop), with errors printed as ShySkin, plus gamepad keys for our windows that sit
+-- inside one of Blizzard's. ShyCore doesn't show its key hints under those unless UI.PadHost is called on them.
+--   Shop.Pad(box, keys)                 keys = { A = action, ... }, with actions as in UI.PadAction. B is optional.
+--   Shop.Step(box, panel, to, back)     moves the pad to `to`. B then returns to `back` instead of closing. `panel` is
+--                                       Blizzard's window.
+--   Shop.Tabs(strip, after) -> LB, RB   actions that switch tabs. `strip` can be a function that returns it. `after` runs
+--                                       once a tab opens.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -19,7 +16,7 @@ function Shop.Try(module, draw)
 	return Shy.Shop.Try(module, draw, function(text) ns.T:Print(text) end)
 end
 
-local steps = setmetatable({}, { __mode = "k" })   -- window -> { to, back }: the step the pad is on
+local steps = setmetatable({}, { __mode = "k" })   -- window -> { to, back }, the last Shop.Step
 
 function Shop.Pad(box, keys)
 	local step = steps[box] or {}
@@ -41,7 +38,7 @@ function Shop.Step(box, panel, to, back)
 	UI.PadStep(panel, to, back)
 end
 
--- The open tab's neighbour that way that can be opened, or nil.
+-- Returns the next tab that can be opened, or nil. `dir` is -1 or 1.
 local function Neighbour(strip, dir)
 	if type(strip) == "function" then strip = strip() end
 	local i = strip and strip:IsVisible() and strip.selected

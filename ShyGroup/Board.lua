@@ -1,5 +1,7 @@
--- LFM and LFG posts seen in chat channels: one per player, replaced by a
--- repost, expired after `expire` minutes. Secret chat lines are skipped.
+-- Looking-for-group posts read from chat channels. Each player has one, and a newer post replaces it. Posts are dropped
+-- after `expire` minutes. Secret messages can't be read, so they're skipped.
+--
+-- Search.lua makes Group Finder listings in the same shape, with `finder` set, so the functions here take both.
 
 local ADDON, ns = ...
 local T, D = ns.T, ns.Data
@@ -14,9 +16,8 @@ function Bd.Get(name)
 	return byName[name]
 end
 
--- The zone a post came from: a channel of the game's own (zoneChannelID) named for the zone you're in, as General
--- and LocalDefense are ("2. General - Elwynn Forest"). Its name is that zone's when the post comes, and it stays the
--- post's when you move on. Trade's place is no zone ("City"), and LookingForGroup names none.
+-- Returns the zone a post came from, or nil. Only channels named after your zone tell us, like
+-- "2. General - Elwynn Forest". Trade says "City" and LookingForGroup says nothing.
 local function ZoneOf(channelName, zoneChannelID)
 	local Zone = Shy.Zone
 	if not Zone or issecretvalue(zoneChannelID) or issecretvalue(channelName) then return nil end
@@ -66,7 +67,7 @@ local function OnChannel(text, sender, channel, guid, channelName, zoneChannelID
 	PruneLater()
 end
 
--- Posts go when nobody reposts them in time, or when you stop reading their channel.
+-- Drops old posts, and posts from channels you've stopped reading.
 local function Prune()
 	local cutoff = time() - T.db.expire * 60
 	local skip = T.db.skipChannels
@@ -83,8 +84,8 @@ local function Prune()
 end
 Bd.Prune = Prune
 
--- Looked over every 15 seconds while the board holds a post; empty, nothing waits.
-local PRUNE = 15
+-- Prune runs on a timer, but only while there are posts.
+local PRUNE = 15   -- seconds
 local pruning = false
 local Due
 Due = Shy.Clocked("group: old posts let go", function()
@@ -102,17 +103,16 @@ function PruneLater()
 end
 Bd.Pruning = function() return pruning end
 
--- Foreign posts are stored but hidden, so the option applies live.
+-- Foreign posts are kept and hidden here, so changing the setting works on posts you already have.
 function Bd.Readable(post)
 	return not post.foreign or not T.db.myLanguage
 end
 
--- Whether one dungeon, raid or zone is for this level (or anyone from `level` to `top`), as the game decides.
 function Bd.ForLevel(d, level, top)
 	return D.Fits(d, level, top)
 end
 
--- A post that names nothing always fits.
+-- True if any place it names suits these levels, or if it names none.
 function Bd.FitsLevel(post, level, top)
 	if #post.keys == 0 then return true end
 	for _, key in ipairs(post.keys) do
@@ -122,19 +122,20 @@ function Bd.FitsLevel(post, level, top)
 	return false
 end
 
--- Whether someone's own level is in a range: one not known always is.
+-- True if the level is unknown.
 function Bd.InRange(level, low, high)
 	return level == nil or (level >= low and level <= high)
 end
 
--- A chat group that named no roles may need any; a Group Finder group
--- (post.have set) lists its open roles exactly.
+-- Returns whether a group wants this role, or a player offers it. With no roles in the post, a player counts for any
+-- their class can play, and a chat group counts for any.
 function Bd.HasRole(post, role)
 	if next(post.roles) then return post.roles[role] or false end
 	if post.kind == "lfg" then return D.CanFill(post.class, role) end
-	return post.have == nil
+	return post.have == nil   -- a Group Finder group with no open roles is full
 end
 
+-- Returns whether a post names this place.
 function Bd.About(post, key)
 	for _, k in ipairs(post.keys) do
 		if k == key then return true end
@@ -142,7 +143,7 @@ function Bd.About(post, key)
 	return false
 end
 
--- "Deadmines", "Scarlet Library +2": the game's short name where it has one.
+-- Returns "Deadmines", or "Deadmines +2" if the post names two more. nil if it names none.
 function Bd.DungeonText(post)
 	local first = post.keys[1] and D.byKey[post.keys[1]]
 	if not first then return nil end

@@ -1,27 +1,30 @@
--- Who search for the run's level range, and Group Finder search results (every
--- listing of one category: the Browse tab and the start screen show them, solo
--- ones are candidates). Both searches need a hardware event: call only from a
--- click or key. The server returns at most 50 Who results and drops searches
--- sent too close together. Blizzard's Who list opens on any WHO_LIST_UPDATE, so
--- it is unregistered while our own search is pending.
+-- Finds people with Who searches (S.who), and groups and players with Group Finder searches (S.finder).
+--
+-- The game only allows either one from a click or key. The server returns up to 50 Who results, and ignores a search
+-- sent too soon after the last. Blizzard's Who window opens whenever results arrive, so we stop it listening while ours
+-- are on the way.
 
 local ADDON, ns = ...
 local T, D = ns.T, ns.Data
 local S = {}
 ns.Search = S
 
-local WHO_WAIT = 5        -- seconds between Who searches
-local WHO_TIMEOUT = 6     -- no answer by then: the server dropped it
-local WHO_KEEP = 600      -- seconds a Who result stays listed
-local FINDER_TIMEOUT = 8  -- no Group Finder answer by then: re-enable the buttons
-local LOOK_WAIT = 5       -- seconds between Group Finder searches
-local LOOK_FRESH = 60     -- a search of the same category within this many seconds is skipped unless asked for
+-- All in seconds.
+local WHO_WAIT = 5        -- between Who searches
+local WHO_TIMEOUT = 6     -- with no answer by then, the server ignored it
+local WHO_KEEP = 600      -- how long a Who result stays in the list
+local FINDER_TIMEOUT = 8
+local LOOK_WAIT = 5       -- between Group Finder searches
+local LOOK_FRESH = 60     -- don't search the same category again this soon, unless you press Refresh
 
--- state: idle | searching | done | silent. zone: the zone the search under way or done was narrowed to, else nil.
--- wide: the next search on a zone's run looks everywhere (the one before looked in the zone).
+-- state   idle, searching, done or silent (no answer)
+-- zone    the zone the last search was limited to
+-- wide    for a run in a zone: the next search looks everywhere instead of only there
 S.who = { state = "idle", list = {}, found = 0, total = 0, zone = nil, wide = false }
--- state: idle | searching | done | failed; kind: the category searched; when: time() the results came; owed: a
--- category picked with the gamepad's own press, which couldn't search (Refresh does)
+-- state   idle, searching, done or failed
+-- kind    the category searched, nil if it was narrower than one
+-- when    time() of the results
+-- owed    a category picked in a way that can't search. The player has to press Refresh
 S.finder = { state = "idle", all = {}, kind = nil, when = nil, owed = nil }
 
 -- Who
@@ -29,14 +32,13 @@ S.finder = { state = "idle", all = {}, kind = nil, when = nil, owed = nil }
 local whoSent, whoPending = -WHO_WAIT, false
 local finderSent = -LOOK_WAIT
 
--- What the game said, unless it keeps it back or says nothing ("" for no place).
+-- Returns nil for a secret or empty value.
 local function Open(value)
 	if value == nil or issecretvalue(value) or value == "" then return nil end
 	return value
 end
 
--- Where each name was last seen this session (Who, a listing's leader or member): a whisper's place comes from
--- here. Kept for the session only, and started again past WHERE_MOST names.
+-- The area each player was last seen in, from Who results and listings. It isn't saved, and starts over when it's full.
 local where, whereKept = {}, 0
 local WHERE_MOST = 500
 local function Saw(name, area)
@@ -52,10 +54,9 @@ local function Saw(name, area)
 end
 S.Saw = Saw
 
--- Your friends and guildmates online, by name -> their zone: read whole once after the game says the list changed,
--- and only when a place is asked for. A row looks up one name; nothing is walked per row.
+-- The zones of friends and guildmates who are online. It's only read again when S.Where needs it after a change.
 local roster = { places = {}, stale = true }
--- (In the game, not on the phone: a guildmate's zone means something then.)
+-- Leaves out the mobile app, where a zone means nothing.
 local ONLINE = { "Online", "Away", "Busy" }
 
 local function Keep(name, area)
@@ -83,7 +84,7 @@ local function ReadRoster()
 	end
 end
 
--- Where someone is: a friend's or guildmate's zone as the game keeps it, else where they were last seen this session.
+-- Returns the area someone is in, or was last seen in. nil if we don't know.
 function S.Where(name)
 	if not name then return nil end
 	if roster.stale then ReadRoster() end
@@ -91,13 +92,16 @@ function S.Where(name)
 end
 
 local function BlizzardWhoList()
-	return LFGWhoListFrame   -- exists once the Group Finder has loaded
+	return LFGWhoListFrame   -- nil until Blizzard's Group Finder has loaded
 end
 
--- Who replies carry nothing that says which search they answer, so ours waits while anyone else's is out, and lets go
--- the moment another is sent under it: a reply read is always to ours. foreign: when someone else's went out.
+-- Who results don't say which search they're for, and the player or another addon can search too. So we never search
+-- while one of theirs is waiting, and give up on ours if they send one.
+--   sending   true while we call SendWho, so the hook knows it's ours
+--   foreign   GetTime() of theirs, until its results come
 local who = { sending = false, foreign = nil }
 
+-- Gives Who results back to Blizzard's window. SetWhoToUi(false) sends them to chat.
 local function ReleaseWho()
 	whoPending = false
 	local theirs = BlizzardWhoList()
@@ -105,7 +109,7 @@ local function ReleaseWho()
 	C_FriendList.SetWhoToUi(theirs ~= nil and theirs:IsShown())
 end
 
--- Any Who sent: the server's wait counts from it. Another's sent under ours: ours is let go unread.
+-- Runs after every SendWho, ours or not.
 local function Sent()
 	whoSent = GetTime()
 	if who.sending then return end
@@ -119,10 +123,10 @@ end
 
 local function OnWho()
 	if not whoPending then
-		who.foreign = nil   -- (their answer: ours may go)
+		who.foreign = nil
 		return
 	end
-	-- Results accumulate across searches (tanks, then healers...).
+	-- Add to the list instead of replacing it, so you can search for tanks and then healers.
 	local who = S.who
 	local byName = {}
 	for _, c in ipairs(who.list) do byName[c.name] = c end
@@ -153,7 +157,7 @@ local function OnWho()
 	ns.Changed()
 end
 
--- Seconds before a Who can go: the server's wait since the last anyone sent, or another's still out.
+-- Seconds until we can send a Who. S.WhoWait rounds it up.
 function S.WhoLeft()
 	local left = WHO_WAIT - (GetTime() - whoSent)
 	if who.foreign then
@@ -167,8 +171,7 @@ function S.WhoWait()
 	return math.ceil(S.WhoLeft())
 end
 
--- The zone a run is out in (a Quests & Zones run: a quest or a zone's group), with its world map; nil for a dungeon,
--- a raid or a run of your own.
+-- Returns the Data entry and map ID of a run's zone, or nil if the run isn't for a zone or a quest in one.
 function S.RunZone(run)
 	local d = run and D.byKey[run.key]
 	if not (d and d.kind == "zone") then return nil end
@@ -176,16 +179,16 @@ function S.RunZone(run)
 	if map then return d, map end
 end
 
--- Whether a place is the run's zone: one of the people there is who the run wants first.
--- (A zone goes by its map's name and its area's: Shy.Zone knows both.)
+-- Returns whether an area name is the run's zone. Compares maps too, because one zone can have two names.
 function S.InRunZone(run, area)
 	local d, map = S.RunZone(run)
 	if not d or area == nil or issecretvalue(area) then return false end
 	return area == d.name or Shy.Zone.Named(area) == map
 end
 
--- role: search only classes that can fill it; and with classes picked on the run, only those.
--- zone: the run's zone ({ d, map }) to search only there; nil for everywhere.
+-- Searches the run's level range.
+--   role   only classes that can play it
+--   zone   { d, map } from S.RunZone, to only search there
 local function SendWho(run, role, zone)
 	if whoPending or S.WhoWait() > 0 then return end
 	local skip = {}
@@ -196,8 +199,7 @@ local function SendWho(run, role, zone)
 	local theirs = BlizzardWhoList()
 	if theirs then theirs:UnregisterEvent("WHO_LIST_UPDATE") end
 	C_FriendList.SetWhoToUi(true)
-	-- classIDs are classes to exclude; empty uiMapIDs means every zone. (Who answers for the whole realm: a zone's
-	-- search finds the people there you can't see too.)
+	-- `classIDs` are the classes to leave out. Empty `uiMapIDs` means every zone.
 	who.sending = true
 	C_FriendList.SendWho(run.min .. "-" .. run.max, Enum.SocialWhoOrigin.Social,
 		{ classIDs = skip, raceIDs = {}, uiMapIDs = zone and { zone.map } or {} })
@@ -205,6 +207,7 @@ local function SendWho(run, role, zone)
 	whoSent, whoPending = GetTime(), true
 	S.who.state, S.who.role, S.who.zone = "searching", role, zone and zone.d.name or nil
 	C_Timer.After(WHO_TIMEOUT, function()
+		-- The time check is for when a newer search is waiting by now.
 		if whoPending and GetTime() - whoSent >= WHO_TIMEOUT - 0.1 then
 			S.who.state = "silent"
 			ReleaseWho()
@@ -227,18 +230,17 @@ local function Searching()
 	end)
 end
 
--- The run's own activities: narrower than a category, so the next look asks again.
+-- Searches for the run's place only. That leaves `kind` nil, so the next S.Look won't count these results as fresh.
 local function SendFinder(run)
 	local d = D.byKey[run.key]
 	local info = d and C_LFGList.GetActivityInfoTable(d.ids[1])
 	if not info or S.finder.state == "searching" or GetTime() - finderSent < LOOK_WAIT then return end
-	-- Same call as Blizzard's Browse tab, narrowed to this dungeon.
 	C_LFGList.Search(info.categoryID, 0, 0, nil, false, nil, d.ids)
 	S.finder.kind = nil
 	Searching()
 end
 
--- The category to look at: what the player picked, else the run's, else the first the game offers.
+-- Returns the category to search: the one the player picked, else the run's, else dungeons.
 function S.Kind()
 	local kind = ns.char.kind
 	if kind and D.category[kind] then return kind end
@@ -249,23 +251,17 @@ function S.Kind()
 	return D.kinds[1] and D.kinds[1].kind or "dungeon"
 end
 
--- Seconds before the Group Finder can be asked again.
+-- Seconds until we can search the Group Finder again.
 function S.LookLeft()
 	return math.max(0, LOOK_WAIT - (GetTime() - finderSent))
 end
 
-function S.LookWait()
-	return math.ceil(S.LookLeft())
-end
-
--- Asks the Group Finder for every listing of one category. Skipped while a
--- search is out, too soon after the last, or (unless forced) while the same
--- category's results are fresh. Returns true when a search went out.
+-- Searches the Group Finder for everything in a category. Returns true if it did. `force` searches even if the results
+-- are fresh.
 function S.Look(kind, force)
 	if not ns.Listing.Available() then return false end
-	-- A press the gamepad's navigation makes itself (a menu's row) is no click or key of the player's: the game would
-	-- refuse the search (and say an addon was blocked). The listings stay as they are, and Refresh asks. A mouse click,
-	-- or A on a button of ours, is the player's own.
+	-- Picking a menu row with the gamepad doesn't count as a click. The game would block the search and show an addon
+	-- error, so leave it for the Refresh button.
 	if Shy.UI.PadNavPress and Shy.UI.PadNavPress() then
 		S.finder.owed = kind
 		ns.Changed()
@@ -283,13 +279,13 @@ function S.Look(kind, force)
 	return true
 end
 
--- What a click or key that opens or changes the window should look at.
+-- For clicks and keys that open the window or change tabs.
 function S.Auto()
 	return S.Look(S.Kind(), false)
 end
 
--- One listing in the shape of a chat post (see Board). Secret listings and
--- anything that isn't a dungeon, raid, zone or custom listing return nil.
+-- Returns a listing in the same shape as a chat post in Board.lua, or nil if it's secret, yours, or for something we
+-- don't know.
 local function Read(resultID)
 	local info = C_LFGList.GetSearchResultInfo(resultID)
 	if not info or issecretvalue(info) or issecretvalue(info.leaderName) or issecretvalue(info.numMembers) then return nil end
@@ -309,14 +305,14 @@ local function Read(resultID)
 	local leader = C_LFGList.GetSearchResultLeaderInfo(resultID)
 	if issecretvalue(leader) then leader = nil end
 	local roles = {}
-	local have, open   -- a group's spots by role: filled, and still open
+	local have, open   -- by role: spots filled and spots open. Groups only
 	if solo then
 		local offered = leader and leader.lfgRoles
 		if offered then roles.tank, roles.healer, roles.dps = offered.tank or nil, offered.healer or nil, offered.dps or nil end
 	else
 		local counts = C_LFGList.GetSearchResultMemberCounts(resultID)
 		if counts and not issecretvalue(counts) then
-			-- No role set counts as DPS, as in Blizzard's list.
+			-- Members without a role count as DPS.
 			have = { tank = counts.TANK or 0, healer = counts.HEALER or 0, dps = (counts.DAMAGER or 0) + (counts.NOROLE or 0) }
 			open = { tank = counts.TANK_REMAINING or 0, healer = counts.HEALER_REMAINING or 0, dps = counts.DAMAGER_REMAINING or 0 }
 			roles.tank = open.tank > 0 or nil
@@ -324,8 +320,7 @@ local function Read(resultID)
 			roles.dps = open.dps > 0 or nil
 		end
 	end
-	-- Bosses already killed; 0 is a fresh run.
-	local downs
+	local downs   -- how many bosses are dead
 	if not solo then
 		local defeated = C_LFGList.GetSearchResultEncounterInfo(resultID)
 		downs = defeated and not issecretvalue(defeated) and #defeated or 0
@@ -362,7 +357,7 @@ end
 
 local FROM_GAME = { TANK = "tank", HEALER = "healer", DAMAGER = "dps" }
 
--- Members of a listed group, read on demand. Only for groups of up to ten.
+-- Returns a listed group's members. Empty for groups over 10.
 function S.Members(post)
 	local out = {}
 	if not post.id or post.count > 10 then return out end
@@ -378,14 +373,14 @@ function S.Members(post)
 	return out
 end
 
+-- Returns the names of the bosses a listed group has killed.
 function S.Defeated(post)
 	local list = post.id and C_LFGList.GetSearchResultEncounterInfo(post.id)
 	if not list or issecretvalue(list) then return {} end
 	return list
 end
 
--- Results are shared with Blizzard's window, so this also runs after a search
--- made there, and after the automatic one when your group is listed.
+-- Also runs for searches we didn't send: ones made in Blizzard's window, and the one it does when you get listed.
 local function OnFinder(failed)
 	local finder = S.finder
 	wipe(finder.all)
@@ -400,7 +395,7 @@ local function OnFinder(failed)
 	ns.Changed()
 end
 
--- A listing changed or was removed: re-read the results, debounced.
+-- Listings can change many at a time, so wait and read them once.
 local finderQueued = false
 
 local function OnFinderChange()
@@ -412,8 +407,7 @@ local function OnFinderChange()
 	end)
 end
 
--- Everything known, readable or not: chat posts, then listings by people who
--- didn't also post. Someone who both posted and listed shows once, as the post.
+-- Returns every chat post and listing, foreign ones too. Someone with both only gets their chat post.
 function S.Everything()
 	local all = {}
 	for _, post in ipairs(ns.Board.posts) do all[#all + 1] = post end
@@ -423,7 +417,7 @@ function S.Everything()
 	return all
 end
 
--- Readable posts and listings about one dungeon, groups first, newest first.
+-- Returns the posts and listings for one place: groups first, then the newest.
 function S.For(key)
 	local out = {}
 	for _, post in ipairs(S.Everything()) do
@@ -437,7 +431,7 @@ function S.For(key)
 	return out
 end
 
--- key -> { groups, players } for everything readable.
+-- Returns how many posts and listings each place has: key -> { groups, players }.
 function S.Counts()
 	local counts = {}
 	for _, post in ipairs(S.Everything()) do
@@ -455,7 +449,7 @@ function S.Counts()
 	return counts
 end
 
--- Solo players listed for the run.
+-- Returns the solo players in the Group Finder who want this run.
 function S.Listed()
 	local out = {}
 	local run = ns.Run.Get()
@@ -473,13 +467,11 @@ function S.Listed()
 	return out
 end
 
--- From the Find people button.
+-- For the Find people button. Runs a Who and a Group Finder search. For a run in a zone, the Who switches between the
+-- zone and everywhere each time.
 function S.Find(role)
 	local run = ns.Run.Get()
 	if not run then return end
-	-- (A /who and a search need the player's own click or key. Find people is a button of ours: a mouse click, or A
-	-- on it with the gamepad, is one. So is Y on the run.)
-	-- A run out in a zone looks there first, then everywhere, then there again: who is near comes first.
 	local d, map = S.RunZone(run)
 	local zone = d and not S.who.wide and { d = d, map = map } or nil
 	if S.WhoWait() == 0 and not whoPending then
@@ -490,18 +482,18 @@ function S.Find(role)
 	ns.Changed()
 end
 
--- Where the next Find people looks: the run's zone's name, or nil for everywhere.
+-- Returns the zone the next Who will be limited to, or nil for everywhere.
 function S.NextZone()
 	local d = S.RunZone(ns.Run.Get())
 	return d and not S.who.wide and d.name or nil
 end
 
--- From a Refresh button: the category in view, again.
+-- For the Refresh buttons.
 function S.Browse()
 	S.Look(S.Kind(), true)
 end
 
--- Clears Who results on a run change. Group Finder results are kept.
+-- Clears the Who results. Call when the run changes.
 function S.Clear()
 	wipe(S.who.list)
 	S.who.state, S.who.found, S.who.total, S.who.zone, S.who.wide = "idle", 0, 0, nil, false
@@ -515,7 +507,6 @@ function S.Init()
 	events:RegisterEvent("LFG_LIST_SEARCH_RESULT_UPDATED")
 	events:RegisterEvent("FRIENDLIST_UPDATE")
 	events:RegisterEvent("GUILD_ROSTER_UPDATE")
-	-- (After the game's own call: every Who, from the chat line, the Who list or a link.)
 	hooksecurefunc(C_FriendList, "SendWho", Sent)
 	events:SetScript("OnEvent", function(_, event)
 		if event == "FRIENDLIST_UPDATE" or event == "GUILD_ROSTER_UPDATE" then

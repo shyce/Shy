@@ -1,12 +1,13 @@
--- Shy.Way while ShyWay is off: the same questions, and "not known" for every answer.
+-- Shy.Way while ShyWay isn't installed or is turned off: the same functions, all answering "unknown".
 --
--- ShyWay puts its own table here when it loads, and this one back while it's turned off with no reload. An addon that asks the way, times a trip or draws one
--- asks Shy.Way and never needs to know which of the two it holds: nil is "not known", as ShyWay's own
--- answers are where the ground isn't known, so whoever asks falls back on the straight line. Lists are
--- empty, nothing is kept, and SHY_TERRAIN, SHY_FLIGHT and SHY_RIDE are never sent.
+-- ShyWay replaces this table when it loads, and puts it back while it's turned off. Callers use Shy.Way without
+-- checking which one it is. nil means unknown, and ShyWay's table returns it too where it has no ground data, so
+-- callers fall back to a straight line. Here lists are empty and setters do nothing.
+-- SHY_TERRAIN, SHY_FLIGHT and SHY_RIDE never fire without ShyWay loaded. If it's loaded but turned off, SHY_FLIGHT
+-- and SHY_RIDE still do.
 --
--- Shy.Way.missing is true here and nil in ShyWay's: for what only makes sense with ShyWay there (one of
--- its settings, or handing it something kept before it kept it, which would be lost here).
+-- Shy.Way.missing is true here and nil in ShyWay's table. Check it for things that only make sense with ShyWay, like
+-- its settings, and before handing over data to save, which this table would drop.
 
 local function Nothing(...) return nil end
 local function Ignored(...) end
@@ -21,7 +22,6 @@ Shy.Way = {
 	-- On foot
 	Has = function(...) return false end,
 	Grounds = function(...) return false end,
-	-- (Nothing is worked out here, so nothing is held back.)
 	Held = function(...) return false end,
 	Ask = Nothing,
 	AskWay = Nothing,
@@ -36,7 +36,7 @@ Shy.Way = {
 	Paths = Nothing,
 	SetPaths = Ignored,
 	PATHS = {},
-	-- (A runner's pace: who rides is ShyWay's to notice.)
+	-- Always running speed: only ShyWay learns your mounted speed.
 	Pace = function(...) return 7, false end,
 	Paced = function(seconds) return seconds end,
 	SetPace = Ignored,
@@ -103,7 +103,7 @@ Shy.Way = {
 		Adopt = Ignored,
 	},
 
-	-- Places shared as suggested routes: none come, none go.
+	-- Suggested routes, sent to and from other players
 	Share = {
 		On = function(...) return false end,
 		SetOn = Ignored,

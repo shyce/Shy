@@ -1,10 +1,8 @@
--- A class's teleport as part of the route: a druid's Teleport: Moonglade, a mage's to the cities. A row when one
--- gets you to what leads sooner than going there does, and sooner than the hearthstone would (Hearth.lua). A click
--- on the row casts it (Spec.KeyOver). It sets you down where Data/Teleports.lua says, and the way on is from there.
---   What it saves: the journey from here to what leads, less the one from where it lands and its cast. Both are
---     ShyWay's. They are worked out for one lead at a time and kept until you have walked REDO yards, been carried
---     off (R.forgotten) or learned a spell. A landing no nearer to what leads than you are is never asked.
--- Nothing is cast for you.
+-- Adds a step for a druid's or mage's teleport when it's the quickest way to your next stop, hearthstone included.
+-- Clicking the row casts it (Spec.KeyOver). Data/Teleports.lua says where each one lands.
+--
+-- Time saved = journey from here - journey from the landing spot - cast time, all from ShyWay. The answer is cached
+-- until the next stop changes, you walk REDO yards, R.Forget runs (a loading screen, for one) or your spells change.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -13,22 +11,22 @@ local W, R = ns.World, ns.Route
 local Teleport = {}
 ns.Teleport = Teleport
 
-T.defaults.teleport = { on = true }     -- a class's teleport as a row on the card
+T.defaults.teleport = { on = true }
 
-local SAVES = 90             -- seconds a teleport has to save
-local REDO = 400             -- yards walked before what it saves is worked out again
-local LOOSE = 5              -- seconds an answer made of journeys still being worked out is kept
+local SAVES = 90             -- fewest seconds it must save
+local REDO = 400             -- yards walked before the answer is recomputed
+local LOOSE = 5              -- seconds to cache an answer while ShyWay is still working on a journey
 
 local list                   -- this class's teleports: { spell, world, north, west, uses, place, cast }
-local kept                   -- the last answer: { gen, continent, north, west, hereNorth, hereWest, at, best, loose }
-local gen = 0                -- bumps when the spells you know change
-local put                    -- "Not now": what it was put off for
+local kept                   -- the cached answer (Best)
+local gen = 0                -- goes up when your spells change
+local put                    -- the stop you clicked "Not now" for
 
 local function Busy()
 	return InCombatLockdown() or UnitOnTaxi("player") or UnitIsDeadOrGhost("player")
 end
 
--- This class's teleports, from the data (none for most classes: the row is never asked for then).
+-- `uses` is the item a cast consumes, 0 for none.
 local function List()
 	if list then return list end
 	list = {}
@@ -44,8 +42,10 @@ local function List()
 	return list
 end
 
--- Seconds of a journey, and whether it is known (not still being worked out, nor the walk reckoned instead).
--- Last, whether it stopped on its own time: asked again at the next fitting (R.Paused), not kept for LOOSE.
+-- Returns
+--   seconds   nil if there's no journey yet
+--   known     true if it's final, not an estimate
+--   paused    true if ShyWay ran out of time this turn. R.Paused gets it asked again, so don't cache the answer.
 local function Seconds(from, to)
 	local journey, state, paused = Shy.Way.Journey(from, to)
 	paused = state == "working" and paused == true
@@ -54,7 +54,8 @@ local function Seconds(from, to)
 	return journey.seconds, state == nil, paused
 end
 
--- The teleport that saves the most on the way to `lead`: { tele, saved, known }, or nil.
+-- Returns the teleport that saves the most time on the way to `lead` ({ tele, saved }, or nil), then `loose` (some
+-- journey isn't final) and `paused` (see Seconds).
 local function Work(lead)
 	local here = Shy.Way.Place(W.continent, W.north, W.west)
 	local to = Shy.Way.Place(lead.continent, lead.north, lead.west)
@@ -63,7 +64,7 @@ local function Work(lead)
 	local away = W.continent == lead.continent and W.Between(W.north, W.west, lead.north, lead.west) or nil
 	local best, loose = nil, not walkKnown
 	for _, tele in ipairs(List()) do
-		-- (A landing on another world than what leads, or no nearer to it than you are, saves nothing: not asked.)
+		-- Skip one that lands on another continent or no closer than you are, without asking for a journey.
 		if tele.world == lead.continent and C_SpellBook.IsSpellKnown(tele.spell)
 			and (not away or W.Between(tele.north, tele.west, lead.north, lead.west) < away) then
 			tele.place = tele.place or Shy.Way.Place(tele.world, tele.north, tele.west)
@@ -83,7 +84,7 @@ local function Work(lead)
 	return best, loose, paused
 end
 
--- The answer for `lead`, kept while it still holds.
+-- Work, cached.
 local function Best(lead)
 	local k = kept
 	if k and k.gen == gen and k.forgotten == R.forgotten and k.continent == lead.continent and k.north == lead.north
@@ -98,7 +99,7 @@ local function Best(lead)
 	return best
 end
 
--- Using it, as a route errand with nowhere to go (R.AddErrand), or nil. (Teleport.Use: the same, for a test's lead.)
+-- The errand for R.AddErrand (see there for the fields), or nil. It has no place to walk to.
 local function Use(lead)
 	if #List() == 0 or not T.db.teleport.on or not ns.char or not W.Known() then return nil end
 	if not (lead and lead.north and lead.continent) or lead.kind == "errand" then return nil end
@@ -106,14 +107,11 @@ local function Use(lead)
 	if not best or best.saved < SAVES then return nil end
 	local tele, what = best.tele, lead.who or "what comes next"
 	if put == what or (tele.uses > 0 and C_Item.GetItemCount(tele.uses) == 0) then return nil end
-	-- (Offered only where it beats the stone: the hearthstone's row is the short way otherwise.)
-	local hearth = ns.Hearth
-	if hearth and hearth.Plan then
-		local plan, saved = hearth.Plan(lead)
-		if plan == "use" and saved >= best.saved then return nil end
-	end
+	-- If the hearthstone saves as much, Hearth.lua offers that instead.
+	local plan, saved = ns.Hearth.Plan(lead)
+	if plan == "use" and saved >= best.saved then return nil end
 	local name = C_Spell.GetSpellName(tele.spell) or "Teleport"
-	local Minutes = hearth and hearth.Minutes or function(s) return ("%d min"):format(math.floor(s / 60 + 0.5)) end
+	local Minutes = ns.Hearth.Minutes
 	local uses = tele.uses > 0 and ("Uses a %s"):format(C_Item.GetItemNameByID(tele.uses) or "rune") or nil
 	return {
 		title = name,
@@ -122,10 +120,9 @@ local function Use(lead)
 		mark = "go",
 		deed = { picture = "portal", text = ("Cast it  \194\183  %s sooner"):format(Minutes(best.saved)) },
 		first = not Busy() or nil,
-		route = true,            -- (Part of the way: it leads while it's the quicker one.)
-		away = true,             -- (Whatever else goes first is done before it.)
+		route = true,            -- can lead
+		away = true,             -- goes after the other errands that lead, since you leave the area
 		lands = { name = name, continent = tele.world, north = tele.north, west = tele.west },
-		hint = "Cast " .. name,
 		over = function(row) ns.Spec.KeyOver(row, nil, "teleport", false, tele.spell) end,
 		click = function()
 			if InCombatLockdown() then T:Print("can't teleport from the card in combat.") end
@@ -142,14 +139,12 @@ local function Use(lead)
 	}
 end
 
--- A spell learned or lost: worked out again at the next fitting.
 Shy:On("SHY_SPELLS", function() gen = gen + 1 end)
 
--- Whether your class has a teleport (its switch is in the errands' settings: Safety.lua).
--- (The time it saves comes from ShyWay's journeys: none without it.)
+-- Whether the setting applies: your class has a teleport, and ShyWay is on to time journeys.
 function Teleport.Has()
 	return not Shy.Way.missing and #List() > 0
 end
 
-Teleport.Use = Use
-if R and R.AddErrand then R.AddErrand("teleport", Use, "Using your teleport") end
+Teleport.Use = Use           -- for tests
+R.AddErrand("teleport", Use, "Using your teleport")

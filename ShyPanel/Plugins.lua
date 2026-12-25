@@ -1,16 +1,10 @@
--- ShyPanel's base plugins. Status readouts: friends and guild online, gold, zone, frame rate, latency, clock. Things
--- that need action: low durability, full bags, mail, PvP, unspent talents. Each reads the family's shared source
--- (Shy.Facts, Shy.Money, Shy.Build) where one exists. Another addon can extend a base plugin by registering the
--- same id with Shy.Panel.Add: ShyBags adds the click that opens gold, bags and mail, ShyQuest adds "Lead me to a
--- mailbox". Each plugin's tooltip shows the detail the bar has no room for: who is online, which items are damaged
--- and their repair cost, addon memory use, raid reset times.
+-- The basic plugins. ShyCore's Panel.lua explains every field.
 --
--- Friends and guild: names are class-colored and levels are colored by difficulty relative to the player. A click
--- opens the list of who is online. In that list a click whispers the person and a right click invites them. Guild
--- members are sorted by rank.
+-- Adding a plugin with an id that already exists extends it. Other addons do that: ShyBags changes what clicking
+-- gold, bags and mail does, and ShyQuest adds "Lead me to a mailbox". This file does it too, at the bottom.
 --
--- Class plugins (`fits`): ammo and pet for hunters, soul shards for warlocks. Other classes never see them in a
--- menu or setting, and their code reads nothing for other classes.
+-- `fact` names a reading in Shy.Facts, and the plugin updates when it changes. Without one, it updates on its
+-- `events`, or every second while `pulse` is true.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -19,65 +13,53 @@ local C = UI.colors
 local Facts, Panel, Theme = Shy.Facts, Shy.Panel, Shy.Theme
 
 local K = {
-	text = 9,                -- font size of the coin icons in the gold text (the bar's text size)
-	worn = 40, broken = 20,  -- durability in percent: shown at or below `worn`, red at or below `broken`
-	slow = 20,               -- frame rate below this is shown in the alert color
-	lag = 200, lost = 400,   -- latency in ms: alert color from `lag`, red from `lost`
-	names = 14,              -- names a tooltip lists before it shows a count of the rest
-	dishonored = 4,          -- the highest PvP rank index below the first honored rank (PvPRanks)
-	ammoLow = 600, ammoOut = 200,   -- ammo count: alert color at or below `ammoLow`, red at or below `ammoOut`
-	shard = 6265, shardBag = 4,     -- the soul shard's item id, and the bag family of a soul shard bag
-	shardsLow = 2,           -- soul shards: alert color at or below this, red at zero
-	stone = 6948,            -- the hearthstone's item id
-	hour = 3600,             -- seconds: the hearthstone's longest wait, the room its words keep
-	loudStep = 5,            -- step of the volume sliders in the right-click menu, in percent
-	addons = 8,              -- addons the frame rate tooltip lists, by memory use
-	raids = 60,              -- minimum seconds between two requests for raid lockouts
-	ahead = 3,               -- upcoming talents of the build that the talents tooltip lists
+	text = 9,                -- size of the coin icons, the same as the bar's text
+	worn = 40, broken = 20,  -- durability percent: shown at 40, red at 20
+	slow = 20,               -- frame rate that turns gold
+	lag = 200, lost = 400,   -- latency in ms: gold, red
+	names = 14,              -- most names in a tooltip
+	dishonored = 4,          -- PvP ranks 1 to 4 are the dishonored ones, so rank 5 is "Rank 1"
+	ammoLow = 600, ammoOut = 200,   -- ammo count: gold, red
+	shard = 6265, shardBag = 4,     -- item id, and the bag family of a soul shard bag
+	shardsLow = 2,           -- soul shards: gold at 2, red at none
+	stone = 6948,            -- hearthstone item id
+	hour = 3600,             -- hearthstone cooldown in seconds
+	loudStep = 5,            -- volume slider step, in percent
+	addons = 8,              -- addons listed in the frame rate tooltip
+	raids = 60,              -- seconds between requests for raid lockouts
+	ahead = 3,               -- upcoming talents listed in the talents tooltip
 }
-ns.PLUGIN = K
 
+-- Secret values become nil, so the rest of the code can compare and format safely.
 local function Plain(value)
 	if issecretvalue(value) then return nil end
 	return value
 end
 
--- A window of the game's own, opened from our code: after a fight, never in one. Only a window whose scripts read
--- nothing secret is opened this way; the rest press the game's own button (a plugin's secure).
+-- The click for something only `secure` can open. It runs in combat, when the game's button can't be clicked.
+-- Returns true in combat.
+local function Waits()
+	if not InCombatLockdown() then return false end
+	T:Print(ns.Bars.FIGHT)
+	return true
+end
+
+-- Returns a click function that opens a game window, outside combat only. Opening one this way taints it, so a
+-- window that reads secret values needs `secure` instead, which clicks the game's button.
 local function Game(open)
 	return function()
-		if InCombatLockdown() then
-			T:Print("that opens once the fight is over.")
-			return
-		end
-		open()
+		if not Waits() then open() end
 	end
 end
 
--- The fallback click of a plugin whose window only the game's own button may open. It runs when that button can't
--- be pressed (in combat) and prints that the window opens after combat.
-local function Waits()
-	if InCombatLockdown() then T:Print("that opens once the fight is over.") end
-end
-
--- What a hover says the clicks do: the left one (a part may tell it), and the right while there's more to pick.
-local function Hints(id, left)
-	local plugin = Panel.Get(id)
-	local hint = Panel.Call(plugin, "hint") or left
-	local hints = {}
-	if type(hint) == "string" then hints[#hints + 1] = { "left", hint } end
-	if #Panel.Actions(plugin) > 0 then hints[#hints + 1] = { "right", "More" } end
-	return #hints > 0 and hints or nil
-end
-
--- Rows a part adds under a base plugin's hover.
+-- Appends the tooltip rows another addon added through `more`.
 local function More(id, rows)
 	local extra = Panel.Call(Panel.Get(id), "more")
 	for _, row in ipairs(type(extra) == "table" and extra or {}) do rows[#rows + 1] = row end
 	return rows
 end
 
--- Formats a duration with its two largest units: "2d 4h", "5h 12m", "24m", "40s". whole: never shows seconds ("0m").
+-- Formats seconds as "2d 4h", "5h 12m", "24m" or "40s". `whole` shows "0m" instead of seconds.
 local function Span(seconds, whole)
 	seconds = math.max(0, math.floor(seconds))
 	if seconds >= 86400 then return ("%dd %dh"):format(math.floor(seconds / 86400), math.floor(seconds % 86400 / 3600)) end
@@ -86,14 +68,13 @@ local function Span(seconds, whole)
 	return ("%ds"):format(seconds)
 end
 
--- Formats a gold gain or loss as a tooltip row ("+1g 20s" in green, "-40s" in red). nil when there is no change.
+-- A tooltip row for gold gained or lost. nil when it's zero.
 local function Made(label, copper)
 	if copper == 0 then return nil end
 	return { text = label, color = C.dim, right = (copper > 0 and "+" or "-") .. UI.Money(math.abs(copper)),
 		rightColor = copper > 0 and C.good or C.bad }
 end
 
--- Whether the player is of a class. A class plugin checks this before it reads anything.
 local function Class(file)
 	return function() return Plain((UnitClassBase("player"))) == file end
 end
@@ -103,6 +84,7 @@ local Hunter, Warlock = Class("HUNTER"), Class("WARLOCK")
 -- People
 ---------------------------------------------------------------------------
 
+-- Cached so a class always gives the same table. false: the class has no color.
 local classColors = {}
 local function ClassColor(file)
 	if not file then return C.text end
@@ -114,14 +96,14 @@ local function ClassColor(file)
 	return kept or C.text
 end
 
--- How a level stands to yours: the game's own colors, grey far under to red far over.
+-- Colors a level by how it compares with yours, grey to red.
 local function LevelColor(level)
 	if type(level) ~= "number" or level <= 0 then return C.dim end
 	local c = GetCreatureDifficultyColor(level)
 	return c and { c.r, c.g, c.b } or C.text
 end
 
--- "60  Bailey" (the level in its color, the name in the row's), away said quietly after it.
+-- Returns "60  Bailey  away". `who` is a row from Facts.FriendsOnline or Facts.GuildOnline.
 local function Named(who)
 	local level = type(who.level) == "number" and who.level > 0 and (UI.Wrap(LevelColor(who.level), tostring(who.level)) .. "  ") or ""
 	return level .. who.name .. (who.away and ("  " .. UI.Wrap(C.dim, "away")) or "")
@@ -131,7 +113,7 @@ local function Row(who)
 	return { text = Named(who), color = ClassColor(who.file), right = who.area or "", rightColor = C.dim, wrap = false }
 end
 
--- A guild's people under their ranks, the highest first.
+-- Groups guild members by rank. Returns the rank names, highest first, and rank name -> { order, people }.
 local function Ranked(list)
 	local ranks, byRank = {}, {}
 	for _, who in ipairs(list) do
@@ -147,6 +129,7 @@ local function Ranked(list)
 	return ranks, byRank
 end
 
+-- Tooltip listing who's online. `ranked` groups them by guild rank.
 local function People(owner, title, list, note, ranked)
 	local sections, shown = {}, 0
 	local function Section(name, people)
@@ -167,15 +150,17 @@ local function People(owner, title, list, note, ranked)
 	if #list > shown then
 		sections[#sections + 1] = { rows = { { text = ("and %d more"):format(#list - shown), quiet = true } } }
 	end
-	UI.Tip(owner, title, nil, { side = "TOP", note = note, sections = #sections > 0 and sections or nil,
-		hints = #list > 0 and { { "left", "Whisper someone" } } or nil })
+	UI.Tip(owner, title, nil, { side = "TOP", note = note, sections = #sections > 0 and sections or nil })
 end
 
--- Who is online as a menu: a click whispers, a right click invites. Then the game's own window.
 local function Whisper(who) Shy.UI.Whisper(who.tell) end
 local function Invite(who) C_PartyInfo.InviteUnit(who.tell) end
 
--- secure: the game's button for its window, when it has one (Shy.GameClick): the row presses it.
+-- Menu rows for who's online: click to whisper, right-click to invite. The last row opens the game's window.
+--   empty    text when nobody is online
+--   window   the last row's text
+--   open     what the last row does, or in combat when it has `secure`
+--   secure   the game button it clicks (Shy.GameClick)
 local function Listed(list, ranked, empty, window, open, secure)
 	local items = {}
 	local function Add(who)
@@ -231,12 +216,11 @@ Panel.Add({ id = "guild", base = true, group = "people", order = 20, bar = "left
 ---------------------------------------------------------------------------
 
 Panel.Add({ id = "gold", base = true, group = "goods", order = 30, bar = "left", at = "right", side = "left", fact = "gold", mark = "gold",
-	label = "Gold", desc = "The gold you carry. Hover it for what you've made since you logged in.", hint = "Open your bags",
+	label = "Gold", desc = "The gold you carry. Hover it for what you've made since you logged in.",
 	tip = function(owner)
 		local _, _, had = Facts.Session()
 		local rows = More("gold", { Made("This session", Shy.Money() - had) })
-		UI.Tip(owner, "Gold", nil, { side = "TOP", note = UI.Money(Shy.Money()), sections = #rows > 0 and { { rows = rows } } or nil,
-			hints = Hints("gold") })
+		UI.Tip(owner, "Gold", nil, { side = "TOP", note = UI.Money(Shy.Money()), sections = #rows > 0 and { { rows = rows } } or nil })
 	end,
 	click = function() if not InCombatLockdown() then ToggleAllBags() end end,
 	say = function() return UI.Money(Shy.Money(), true, K.text), C.text end })
@@ -246,7 +230,7 @@ local function WornColor(percent)
 end
 
 Panel.Add({ id = "durability", base = true, group = "character", order = 40, bar = "left", at = "mid", side = "mid", glyph = "repair", fact = "durability",
-	label = "Durability", desc = "Your most worn piece, once it's under 40%. It turns red under 20%.",
+	label = "Durability", desc = "Your most worn piece, once it's down to 40%. It turns red at 20%.",
 	tip = function(owner)
 		local rows, bill = {}, 0
 		for _, piece in ipairs(Facts.Worn()) do
@@ -260,8 +244,7 @@ Panel.Add({ id = "durability", base = true, group = "character", order = 40, bar
 		if bill > 0 then
 			sections[#sections + 1] = { rows = { { text = "Repair bill", color = C.dim, right = UI.Money(bill), rightColor = C.text } } }
 		end
-		UI.Tip(owner, "Durability", nil, { side = "TOP", sections = #sections > 0 and sections or nil,
-			hints = Hints("durability", "Character") })
+		UI.Tip(owner, "Durability", nil, { side = "TOP", sections = #sections > 0 and sections or nil })
 	end,
 	secure = "character",
 	say = function()
@@ -269,8 +252,7 @@ Panel.Add({ id = "durability", base = true, group = "character", order = 40, bar
 		if low and low <= K.worn then return low .. "%", WornColor(low) end
 	end })
 
--- Bags that hold one kind of item (a quiver, an ammo pouch, a soul shard bag). Their free slots can't take loot, so
--- the tooltip lists them separately.
+-- Tooltip rows for quivers, ammo pouches and soul shard bags. Loot can't go in them, so Facts.BagRoom leaves them out.
 local function OwnKind()
 	local rows = {}
 	for bag = Enum.BagIndex.Bag_1, Enum.BagIndex.Bag_4 do
@@ -293,8 +275,7 @@ Panel.Add({ id = "bags", base = true, group = "goods", order = 50, bar = "left",
 		if not free then return end
 		local apart = OwnKind()
 		UI.Tip(owner, "Bag space", nil, { side = "TOP", note = ("%d of %d free"):format(free, total or free),
-			sections = #apart > 0 and { { title = "Not counted", rows = apart } } or nil,
-			hints = Hints("bags", "Open your bags") })
+			sections = #apart > 0 and { { title = "Not counted", rows = apart } } or nil })
 	end,
 	click = function() if not InCombatLockdown() then ToggleAllBags() end end,
 	say = function()
@@ -304,9 +285,8 @@ Panel.Add({ id = "bags", base = true, group = "goods", order = 50, bar = "left",
 		return tostring(free), free <= Facts.TIGHT and C.alert or C.dim
 	end })
 
--- A sealed letter while new mail waits, an open one while none does.
 Panel.Add({ id = "mail", base = true, group = "goods", order = 60, bar = "left", at = "right", side = "mid", fact = "mail",
-	label = "Mail", desc = "A sealed letter while new mail waits, an open one when none does. Hover it to see who wrote.",
+	label = "Mail", desc = "A sealed letter means new mail, an open one means none. Hover it to see who wrote.",
 	glyph = function() return Facts.Mail() and "mail" or "letter" end,
 	events = { "MAIL_INBOX_UPDATE" },
 	tip = function(owner)
@@ -316,7 +296,7 @@ Panel.Add({ id = "mail", base = true, group = "goods", order = 60, bar = "left",
 		local rows = More("mail", {})
 		if #rows > 0 then sections[#sections + 1] = { title = "In your mailbox", rows = rows } end
 		UI.Tip(owner, "Mail", nil, { side = "TOP", note = Facts.Mail() and "New mail" or "No new mail",
-			sections = #sections > 0 and sections or nil, hints = Hints("mail") })
+			sections = #sections > 0 and sections or nil })
 	end,
 	say = function() return "", Facts.Mail() and C.alert or C.dim end })
 
@@ -324,8 +304,7 @@ Panel.Add({ id = "mail", base = true, group = "goods", order = 60, bar = "left",
 -- A hunter's ammo and pet, a warlock's soul shards
 ---------------------------------------------------------------------------
 
--- The count and name of the ammo in the ammo slot. 0: the slot is empty. nil: no equipped weapon uses ammo (the
--- game's own rule for showing the slot), or the game returns no count.
+-- Returns the ammo count and item id. 0 if the slot is empty, nil if your weapon doesn't use ammo.
 local function Ammo()
 	if Plain(UnitUsesAmmo("player")) ~= true then return nil end
 	local id = GetInventoryItemID("player", INVSLOT_AMMO)
@@ -351,9 +330,9 @@ Panel.Add({ id = "ammo", base = true, group = "goods", order = 52, bar = "left",
 		if type(name) == "string" then
 			rows[1] = { text = name, color = C.text, right = BreakUpLargeNumbers(n), rightColor = AmmoColor(n), wrap = false }
 		end
-		-- (The item's name is not loaded yet: show the count alone until it is.)
+		-- The game may not have loaded the item's name yet. Then only the count shows.
 		UI.Tip(owner, "Ammo", nil, { side = "TOP", note = n == 0 and "Your ammo slot is empty" or #rows == 0 and BreakUpLargeNumbers(n) or nil,
-			sections = #rows > 0 and { { rows = rows } } or nil, hints = Hints("ammo") })
+			sections = #rows > 0 and { { rows = rows } } or nil })
 	end,
 	say = function()
 		if not Hunter() then return nil end
@@ -363,12 +342,11 @@ Panel.Add({ id = "ammo", base = true, group = "goods", order = 52, bar = "left",
 		return tostring(n), AmmoColor(n)
 	end })
 
-local MOOD = { "Unhappy", "Content", "Happy" }
+local MOOD = { "Unhappy", "Content", "Happy" }   -- by the mood Facts.Pet returns
 local function MoodColor(mood)
 	return mood == 1 and C.bad or mood == 2 and C.alert or C.good
 end
 
--- Shown only while the pet needs feeding. A happy pet shows nothing.
 Panel.Add({ id = "pet", base = true, group = "character", order = 42, bar = "left", at = "mid", side = "mid", glyph = "stable", fact = "pet", fits = Hunter,
 	label = "Pet mood", desc = "Says when your pet isn't happy. Hover it for the damage it does and what it eats.",
 	tip = function(owner)
@@ -391,7 +369,7 @@ Panel.Add({ id = "pet", base = true, group = "character", order = 42, bar = "lef
 			rows[#rows + 1] = { text = loyalty > 0 and "Gaining loyalty" or "Losing loyalty", color = loyalty > 0 and C.good or C.bad }
 		end
 		local name = Plain(UnitName("pet"))
-		UI.Tip(owner, type(name) == "string" and name or "Your pet", nil, { side = "TOP", sections = { { rows = rows } }, hints = Hints("pet") })
+		UI.Tip(owner, type(name) == "string" and name or "Your pet", nil, { side = "TOP", sections = { { rows = rows } } })
 	end,
 	say = function()
 		if not Hunter() then return nil end
@@ -404,7 +382,7 @@ local function Shards()
 	return type(n) == "number" and n or nil
 end
 
--- Free slots in soul shard bags. nil: none is equipped.
+-- Returns the free slots in your soul shard bags, or nil if you have none.
 local function ShardRoom()
 	local room
 	for bag = Enum.BagIndex.Bag_1, Enum.BagIndex.Bag_4 do
@@ -425,8 +403,7 @@ Panel.Add({ id = "shards", base = true, group = "goods", order = 53, bar = "left
 		local room = ShardRoom()
 		UI.Tip(owner, "Soul shards", nil, { side = "TOP", note = n == 1 and "1 shard" or (n .. " shards"),
 			sections = room and { { rows = { { text = "Room in your shard bag", color = C.dim, right = tostring(room),
-				rightColor = room == 0 and C.alert or C.text } } } } or nil,
-			hints = Hints("shards") })
+				rightColor = room == 0 and C.alert or C.text } } } } or nil })
 	end,
 	say = function()
 		if not Warlock() then return nil end
@@ -439,7 +416,7 @@ Panel.Add({ id = "shards", base = true, group = "goods", order = 53, bar = "left
 -- Talents to spend
 ---------------------------------------------------------------------------
 
--- The player's talents from Shy.Build. nil until the game has loaded them.
+-- nil until the game has loaded your talents.
 local function Talents()
 	return Shy.Build and Shy.Build.Now() or nil
 end
@@ -460,15 +437,14 @@ Panel.Add({ id = "talents", base = true, group = "character", order = 44, bar = 
 				right = talent.tab, rightColor = C.dim, wrap = false }
 		end
 		UI.Tip(owner, "Talents", nil, { side = "TOP", note = n == 1 and "1 point to spend" or (n .. " points to spend"),
-			sections = #rows > 0 and { { title = "Next for " .. now.name, rows = rows } } or nil,
-			hints = Hints("talents", "Open your talents") })
+			sections = #rows > 0 and { { title = "Next for " .. now.name, rows = rows } } or nil })
 	end,
 	say = function()
 		local now = Talents()
 		local n = now and now.unspent or 0
 		if n > 0 then return n == 1 and "1 talent" or (n .. " talents"), C.alert end
 	end })
--- (Talents can't be read before the spellbook has loaded. Refresh when it has.)
+-- Talents can't be read until the spellbook has loaded.
 Shy:On("SHY_SPELLS", function() Panel.Changed("talents") end)
 
 ---------------------------------------------------------------------------
@@ -487,7 +463,7 @@ local function Queues()
 	return out
 end
 
--- Flagged, and for how long more (nil: as long as you stay where you are).
+-- Returns whether you're flagged, and the seconds left. nil when no timer is running.
 local function Flagged()
 	if Plain(UnitIsPVP("player")) ~= true then return false end
 	if Plain(IsPVPTimerRunning()) ~= true then return true, nil end
@@ -507,7 +483,7 @@ end
 
 Panel.Add({ id = "pvp", base = true, group = "character", order = 65, bar = "left", at = "mid", side = "mid", glyph = "kill",
 	pulse = function() return select(2, Flagged()) ~= nil end,
-	label = "PvP", desc = "While you're flagged, how long for. A battleground queue, and today's honorable kills.",
+	label = "PvP", desc = "How long you're flagged, your battleground queue, and today's honorable kills.",
 	events = { "PLAYER_FLAGS_CHANGED", "UNIT_FACTION", "UPDATE_BATTLEFIELD_STATUS", "PLAYER_PVP_KILLS_CHANGED",
 		"ZONE_CHANGED_NEW_AREA" },
 	tip = function(owner)
@@ -527,11 +503,11 @@ Panel.Add({ id = "pvp", base = true, group = "character", order = 65, bar = "lef
 		ever, best = Plain(ever), Plain(best)
 		if today then kills[#kills + 1] = { text = "Today", color = C.dim, right = BreakUpLargeNumbers(today), rightColor = C.text } end
 		if yesterday then kills[#kills + 1] = { text = "Yesterday", color = C.dim, right = BreakUpLargeNumbers(yesterday), rightColor = C.text } end
-		if ever then kills[#kills + 1] = { text = "In all", color = C.dim, right = BreakUpLargeNumbers(ever), rightColor = C.text } end
+		if ever then kills[#kills + 1] = { text = "Total", color = C.dim, right = BreakUpLargeNumbers(ever), rightColor = C.text } end
 		if #kills > 0 then sections[#sections + 1] = { title = "Honorable kills", rows = kills } end
 		local rank = RankName(best)
 		if rank then sections[#sections + 1] = { rows = { { text = "Highest rank", color = C.dim, right = rank, rightColor = C.text } } } end
-		UI.Tip(owner, "PvP", nil, { side = "TOP", sections = sections, hints = Hints("pvp") })
+		UI.Tip(owner, "PvP", nil, { side = "TOP", sections = sections })
 	end,
 	say = function()
 		local queued
@@ -550,7 +526,7 @@ Panel.Add({ id = "pvp", base = true, group = "character", order = 65, bar = "lef
 -- Zone, hearthstone, coordinates
 ---------------------------------------------------------------------------
 
--- A zone's color by who holds it: friendly, hostile, contested, or a sanctuary.
+-- By what C_PvP.GetZonePVPInfo returns.
 local REACTION = Theme.REACTION
 local ZONE = {
 	friendly = { REACTION.friendly, "Friendly" }, hostile = { REACTION.hostile, "Hostile" },
@@ -564,6 +540,7 @@ local function Zone()
 	return zone, sub ~= "" and sub or nil, ZONE[kind]
 end
 
+-- Returns your coordinates as text. nil where the game doesn't give a position.
 local function Spot()
 	local map = Plain(C_Map.GetBestMapForUnit("player"))
 	local at = map and C_Map.GetPlayerMapPosition(map, "player")
@@ -574,13 +551,12 @@ local function Spot()
 	return ("%.1f, %.1f"):format(x * 100, y * 100)
 end
 
--- The map opens by the minimap's zone button; where that can't be pressed, never in a fight.
+-- Used when `secure` can't click the minimap's zone button.
 local ShowMap = Game(function() ToggleWorldMap() end)
 
 Panel.Add({ id = "zone", base = true, group = "world", order = 100, bar = "right", at = "left", side = "right", glyph = "zone", on = false, repeats = "zone",
-	label = "Zone", desc = "Where you are, in the color of who holds it: friendly, hostile or contested.",
+	label = "Zone", desc = "Where you are, colored by how hard it is for you, or by who holds it.",
 	events = { "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA" },
-	hint = "Open your map",
 	tip = function(owner)
 		local zone, sub, kind = Zone()
 		local rows = {}
@@ -588,14 +564,14 @@ Panel.Add({ id = "zone", base = true, group = "world", order = 100, bar = "right
 		local spot = Spot()
 		if spot then rows[#rows + 1] = { text = "Coordinates", color = C.dim, right = spot, rightColor = C.text } end
 		UI.Tip(owner, sub or zone or "Zone", nil, { side = "TOP", note = sub and zone or nil,
-			sections = #rows > 0 and { { rows = rows } } or nil, hints = Hints("zone") })
+			sections = #rows > 0 and { { rows = rows } } or nil })
 	end,
 	secure = "map", click = ShowMap,
 	say = function()
 		local zone, sub, kind = Zone()
 		local name = sub or zone
 		if not name or name == "" then return nil end
-		-- (In the game's color for the zone's levels against yours: the middle of its range. Else who holds it.)
+		-- Colored by the middle of the zone's level range. A zone with no levels is colored by who holds it.
 		local map = Plain(C_Map.GetBestMapForUnit("player"))
 		local low, high
 		if type(map) == "number" then low, high = C_Map.GetMapLevels(map) end
@@ -604,7 +580,7 @@ Panel.Add({ id = "zone", base = true, group = "world", order = 100, bar = "right
 		return name, Panel.Tone("level", level) or kind and kind[1] or C.text
 	end })
 
--- The hearthstone's bind location. nil: no hearthstone in the bags.
+-- Returns where your hearthstone is set, or nil if you aren't carrying one.
 local function Home()
 	local stones = Plain(C_Item.GetItemCount(K.stone))
 	if type(stones) ~= "number" or stones == 0 then return nil end
@@ -612,7 +588,7 @@ local function Home()
 	return type(home) == "string" and home ~= "" and home or nil
 end
 
--- Seconds until the hearthstone is off cooldown. nil: it is ready.
+-- Returns the seconds left on the hearthstone's cooldown, or nil when it's ready.
 local function Cooling()
 	local start, duration = C_Container.GetItemCooldown(K.stone)
 	start, duration = Plain(start), Plain(duration)
@@ -621,23 +597,21 @@ local function Cooling()
 	return left > 0 and left or nil
 end
 
--- The hearthstone is used through the game's secure button: addon code may not use an item.
+-- Secure button attributes. Addon code can't use an item itself.
 local STONE = { type = "item", item = "item:" .. K.stone }
--- Whether the hearthstone was on cooldown at the last refresh. The countdown only runs while the plugin is on a bar.
-local cooling = false
+local cooling = false   -- whether `say` last showed a countdown
 
 Panel.Add({ id = "hearth", base = true, group = "world", order = 105, bar = "right", at = "left", side = "right", glyph = "inn", on = false,
 	label = "Hearthstone", desc = "Where your hearthstone is set, and how long until it's ready. Click it to go home.",
 	events = { "HEARTHSTONE_BOUND", "BAG_UPDATE_COOLDOWN", "BAG_UPDATE_DELAYED" },
 	pulse = function()
-		-- (Off cooldown: refresh once more, now without the time.)
+		-- It just became ready. One more update removes the time.
 		if cooling and not Cooling() then
 			cooling = false
 			Panel.Changed("hearth")
 		end
 		return cooling
 	end,
-	hint = "Use your hearthstone",
 	secure = function() return Home() and STONE or nil end,
 	click = function()
 		if InCombatLockdown() then T:Print("your hearthstone works from here once the fight is over.") end
@@ -648,8 +622,7 @@ Panel.Add({ id = "hearth", base = true, group = "world", order = 105, bar = "rig
 		local left = Cooling()
 		UI.Tip(owner, "Hearthstone", nil, { side = "TOP", note = home,
 			sections = { { rows = { { text = "Ready", color = C.dim, right = left and ("in " .. Span(left)) or "Now",
-				rightColor = left and C.text or C.good } } } },
-			hints = Hints("hearth") })
+				rightColor = left and C.text or C.good } } } } })
 	end,
 	say = function()
 		local home = Home()
@@ -662,7 +635,7 @@ Panel.Add({ id = "hearth", base = true, group = "world", order = 105, bar = "rig
 
 Panel.Add({ id = "coords", base = true, group = "world", order = 110, bar = "right", at = "left", side = "right", pulse = true, on = false, mark = "pin",
 	repeats = "coords",
-	label = "Coordinates", desc = "Where you stand on the zone's map.", hint = "Open your map",
+	label = "Coordinates", desc = "Where you stand on the zone's map.",
 	secure = "map", click = ShowMap,
 	say = function()
 		local spot = Spot()
@@ -670,7 +643,7 @@ Panel.Add({ id = "coords", base = true, group = "world", order = 110, bar = "rig
 	end })
 
 ---------------------------------------------------------------------------
--- Refreshed every second: frame rate, latency, volume, session, clock
+-- Frame rate, latency, volume, session, clock
 ---------------------------------------------------------------------------
 
 local function LagColor(ms)
@@ -682,8 +655,7 @@ local function Size(kb)
 	return ("%d KB"):format(math.floor(kb + 0.5))
 end
 
--- The addons with the highest memory use, largest first, and their total. This makes the game recount memory, which
--- is costly, so it runs only when the tooltip opens.
+-- Returns every addon's memory use, largest first, and the total. Slow, so only call it when a tooltip opens.
 local function Memory()
 	UpdateAddOnMemoryUsage()
 	local list, total = {}, 0
@@ -704,7 +676,6 @@ end
 
 Panel.Add({ id = "fps", base = true, group = "system", order = 70, bar = "right", at = "left", side = "right", fact = "fps", pulse = true, mark = "gauge",
 	label = "Frame rate", desc = "Your frames a second, gold under 20. Hover it for your latency and what your addons use.",
-	hint = "Task manager",
 	click = function() Shy.Monitor() end,
 	tip = function(owner)
 		local rows = {}
@@ -727,7 +698,7 @@ Panel.Add({ id = "fps", base = true, group = "system", order = 70, bar = "right"
 				rightColor = C.text }
 			sections[#sections + 1] = { title = "Memory", rows = used }
 		end
-		UI.Tip(owner, "System", nil, { side = "TOP", sections = #sections > 0 and sections or nil, hints = Hints("fps") })
+		UI.Tip(owner, "System", nil, { side = "TOP", sections = #sections > 0 and sections or nil })
 	end,
 	say = function()
 		local n = Facts.Fps()
@@ -746,11 +717,10 @@ Panel.Add({ id = "latency", base = true, group = "system", order = 80, bar = "ri
 	end,
 	say = function()
 		local ms = Facts.Latency()
-		-- (Good while it's quick, as the game's own signal is. Slow and lost are warnings, in every color mode.)
 		if ms then return ms .. " ms", ms >= K.lost and C.bad or ms >= K.lag and C.alert or Panel.Tone("good") end
 	end })
 
--- The game's sound settings: the switch for all sound, the master volume, and the four channel volumes.
+-- CVars for the game's sound settings.
 local SOUND = { on = "Sound_EnableAllSound", master = "Sound_MasterVolume",
 	mix = { { "Music", "Sound_MusicVolume" }, { "Effects", "Sound_SFXVolume" }, { "Ambience", "Sound_AmbienceVolume" },
 		{ "Dialog", "Sound_DialogVolume" } } }
@@ -759,19 +729,18 @@ local function Muted()
 	return C_CVar.GetCVar(SOUND.on) == "0"
 end
 
--- A volume setting in percent. nil: the game has no setting by that name.
+-- Returns a volume CVar as a percentage, or nil if it doesn't exist.
 local function Loud(setting)
 	local share = tonumber(C_CVar.GetCVar(setting))
 	return share and math.floor(share * 100 + 0.5) or nil
 end
 
--- (The text is read back from the game, so a setting the game refuses to change keeps showing its real value.)
 local function Sound(setting, value)
 	C_CVar.SetCVar(setting, value)
 	Panel.Changed("volume")
 end
 
--- A slider row for one volume setting, in percent. Moving the master volume while muted turns the sound back on.
+-- A slider for one volume CVar. Moving the master volume while muted also unmutes.
 local function Level(text, setting, order)
 	return { key = setting, text = text, order = order, slider = {
 		min = 0, max = 100, step = K.loudStep,
@@ -786,14 +755,12 @@ end
 local volumes = { Level("Master", SOUND.master, 1) }
 for i, mix in ipairs(SOUND.mix) do volumes[#volumes + 1] = Level(mix[1], mix[2], i + 1) end
 
--- (Muted is its own picture, the speaker struck through: the state reads by shape in any color and under the mouse.
--- The picture follows what it last said, so a list that shows it while it's off asks the game nothing.)
+-- Saved by `say` and `short`, so `glyph` doesn't have to read the CVar.
 local said = { muted = false }
 Panel.Add({ id = "volume", base = true, group = "system", order = 85, bar = "right", at = "left", side = "right", on = false,
 	glyph = function() return said.muted and "muted" or "sound" end,
 	label = "Volume", desc = "The game's master volume. Click it to mute, right-click it for the sliders.",
 	events = { "CVAR_UPDATE" },
-	hint = function() return Muted() and "Unmute" or "Mute" end,
 	click = function() Sound(SOUND.on, Muted() and "1" or "0") end,
 	actions = volumes,
 	tip = function(owner)
@@ -804,23 +771,22 @@ Panel.Add({ id = "volume", base = true, group = "system", order = 85, bar = "rig
 		end
 		local master = Loud(SOUND.master)
 		UI.Tip(owner, "Volume", nil, { side = "TOP", note = Muted() and "Muted" or master and (master .. "%") or nil,
-			sections = #rows > 0 and { { rows = rows } } or nil, hints = Hints("volume") })
+			sections = #rows > 0 and { { rows = rows } } or nil })
 	end,
 	say = function()
 		said.muted = Muted()
 		if said.muted then return "Muted", C.alert end
 		local master = Loud(SOUND.master)
-		-- (The louder, the brighter.)
 		if master then return master .. "%", Panel.Tone("scale", master / 100) or C.dim end
 	end })
 
--- A time (as time() gives it) formatted as the local clock shows it, in the game's 12 or 24 hour setting.
+-- Formats a time() value using the game's 12 or 24 hour setting.
 local function TimeOf(at)
 	local t = date("*t", at)
 	return GameTime_GetFormattedTime(t.hour, t.min, true)
 end
 
--- (It shows minutes, so it is refreshed with the clock, when the minute changes.)
+-- It only shows minutes, so the clock's fact updates it often enough.
 Panel.Add({ id = "session", base = true, group = "system", order = 88, bar = "right", at = "right", side = "right", glyph = "hourglass", fact = "clock",
 	pulse = true, on = false,
 	label = "Session", desc = "How long you've played since you logged in. Hover it for the gold you've made.",
@@ -829,13 +795,12 @@ Panel.Add({ id = "session", base = true, group = "system", order = 88, bar = "ri
 		local made = Shy.Money() - had
 		local rows = { { text = "Logged in", color = C.dim, right = TimeOf(at), rightColor = C.text } }
 		rows[#rows + 1] = Made(made > 0 and "Gold made" or "Gold spent", made)
-		UI.Tip(owner, "This session", nil, { side = "TOP", note = Span(seconds, true), sections = { { rows = rows } },
-			hints = Hints("session") })
+		UI.Tip(owner, "This session", nil, { side = "TOP", note = Span(seconds, true), sections = { { rows = rows } } })
 	end,
 	say = function() return Span((Facts.Session()), true), C.dim end })
 
--- Raid lockouts must be requested from the server. Request them when the clock's tooltip opens, at most once a
--- minute, and rebuild the tooltip when the answer arrives if it is still open.
+-- Raid lockouts have to be requested from the server. The clock's tooltip asks for them as it opens, and is redrawn
+-- when the answer arrives.
 local raids = CreateFrame("Frame")
 raids:SetScript("OnEvent", Shy.Clocked("panel: your raid saves", function(self)
 	self:UnregisterEvent("UPDATE_INSTANCE_INFO")
@@ -852,7 +817,7 @@ local function AskRaids(owner)
 	RequestRaidInfo()
 end
 
--- The raid lockouts, soonest reset first.
+-- Returns your raid lockouts, soonest reset first.
 local function Saved()
 	local list = {}
 	for i = 1, Plain(GetNumSavedInstances()) or 0 do
@@ -871,8 +836,8 @@ end
 
 Panel.Add({ id = "clock", base = true, group = "system", order = 90, bar = "right", at = "right", side = "right", fact = "clock", pulse = true, mark = "clock",
 	repeats = "clock",
-	label = "Clock", desc = "The time, as the game's own clock is set. Hover it for both clocks, the daily reset and your raid saves.",
-	-- The minimap clock's own button; until its part loads, the toggle (the window reads only the time and settings).
+	label = "Clock", desc = "The time, set like the game's clock. Hover it for realm time, the daily reset and your raid lockouts.",
+	-- The minimap's clock button. Its addon can load late, and `click` works until then.
 	secure = "clock",
 	click = Game(function() ToggleTimeManager() end),
 	actions = {
@@ -895,15 +860,13 @@ Panel.Add({ id = "clock", base = true, group = "system", order = 90, bar = "righ
 			saved[i] = { text = raid.name .. (raid.difficulty and ("  " .. UI.Wrap(C.dim, raid.difficulty)) or ""), color = C.text,
 				right = Span(raid.reset), rightColor = C.dim, wrap = false }
 		end
-		if #saved > 0 then sections[2] = { title = "Saved until it resets", rows = saved } end
+		if #saved > 0 then sections[2] = { title = "Raid lockouts", rows = saved } end
 		UI.Tip(owner, "Clock", nil, { side = "TOP", note = CALENDAR_WEEKDAY_NAMES[today.wday] .. ", " .. CALENDAR_FULLDATE_MONTH_NAMES[today.month]
-			.. " " .. today.day, sections = sections, hints = Hints("clock", "Alarm and settings") })
+			.. " " .. today.day, sections = sections })
 	end,
 	say = function() return Facts.Clock(), C.text end })
 
--- Each base plugin's priority (Shy.Panel's `priority`). A bar that picks what it shows takes the highest first; on a
--- bar of yours too narrow for all of them the lowest is hidden first. Things that need action soon (gold, ammo,
--- durability) rank above status readouts.
+-- On a narrow bar, the lowest priority is hidden first.
 for id, priority in pairs({
 	gold = 90, clock = 90, ammo = 85, shards = 85, durability = 80, bags = 70, friends = 70, mail = 65, pet = 65,
 	guild = 60, talents = 60, fps = 55, latency = 55, zone = 40, coords = 35, pvp = 30, hearth = 30, volume = 20,
@@ -912,22 +875,19 @@ for id, priority in pairs({
 	Panel.Add({ id = id, base = true, priority = priority })
 end
 
--- The room every bar keeps for each (Shy.Panel's `sample`): about the most each says on a level 60 character, or
--- each thing it can say. Gold and the clock are measured as they are.
+-- The widest text each one normally shows. A bar keeps that much room for it, so the others don't move when it changes.
 for id, sample in pairs({
 	friends = "12", guild = "40", durability = "38%", bags = "Full", ammo = "1200", pet = "Unhappy", shards = "12",
 	talents = "12 talents", pvp = "PvP 4:59", fps = "120 fps", latency = "120 ms", volume = { "100%", "Muted" },
 }) do
 	Panel.Add({ id = id, base = true, sample = sample })
 end
--- (Your inn, and the longest the hearthstone's wait reads.)
 Panel.Add({ id = "hearth", base = true, sample = function()
 	local home = Home()
 	return home and (home .. "  " .. Span(K.hour)) or nil
 end })
 
--- In brief (Shy.Panel's `short`): the volume as its picture, in the alert color while muted; the hearthstone as its
--- wait alone (its picture while it's ready).
+-- Shorter versions for a narrow bar. "" shows just the icon.
 Panel.Add({ id = "volume", base = true, short = function()
 	said.muted = Muted()
 	if said.muted then return "", C.alert end
@@ -939,7 +899,7 @@ Panel.Add({ id = "hearth", base = true, short = function()
 	if left then return Span(left), C.dim end
 	return "", C.text
 end })
--- In brief: gold in whole gold, talents as a number.
+-- Whole gold only, unless you have less than one.
 Panel.Add({ id = "gold", base = true, short = function()
 	local money = Shy.Money()
 	if money >= COPPER_PER_GOLD then money = money - money % COPPER_PER_GOLD end

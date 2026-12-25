@@ -2,6 +2,29 @@
 -- What each release changed, newest first: its version, its date and its groups (Added, Changed, Fixed),
 -- each line the addon it is about and what you'll notice. Read by What's new.
 Shy.CHANGES = {
+	{ version = "6.2.6", date = "2026-12-24", groups = {
+		{ title = "Fixed", { "ShyCore", "Small fixes and tidying behind the scenes" } },
+	} },
+	{ version = "6.2.5", date = "2026-12-24", groups = {
+		{ title = "Added", { "Fox", "The fox is real" }, { "Live Data", "Live data updates added the UI" }, { "Patron Page", "Patron page updated with sync and bot discord bot code fixed" }, { "Pipeline", "Shy has it's own pipeline and doesn't eat up Github compute and my wallet anymore" }, { "ShyBuffs", "Cure buttons for your party. They light up when you can cure someone" }, { "ShyBuffs", "A button for everyone in your party that lights up when you can cure them. One click does it" }, { "ShyCore", "A headbang lettering for names on the thanks page. It's the one Rina's name wears" }, { "Tags", "Tags and feedback synced from discord for problems and suggestions" } },
+		{ title = "Changed", { "Engine", "Engine updated with better integrations" }, { "Game", "A second client installed on your PC no longer shows up as something to do in the data check" } },
+		{ title = "Fixed", { "Broken HUD", "HUD and gamepad support were broken since adding auto-docking windows" }, { "Crash", "Crash from duplicate keys fixed in commit search" }, { "Deprecation", "Fixed the use of old blizzard functions and the tests that were hiding the issue" }, { "Gamepad Taint", "Taint came back when swapping to tavern" }, { "Gamepad Taint", "Gamepad was being tained from us using our own windows to dock and undock chat instead of the games. We now use the game's windows and style those instead" }, { "Gradient", "Gradients were not being applied properly screen wide" }, { "Housings", "Pet border/background docking were making the UI layout shift" }, { "Lettering", "Lettering did not preview properly" }, { "Panels", "Panels under circlular maps fixed aesthetically" }, { "Planing", "Guides and plans python script updated to work with new UI" }, { "ShyCore", "The credits page listed the dungeon routes under the wrong license. It says GPL 3 now" }, { "Tag Filter", "Tag filter fixed to show emojis" }, { "Threat", "Threat on nameplates didn't come through as well for classic and modern" }, { "Tricks", "Pet trick updates" } },
+	} },
+	{ version = "6.2.4", date = "2026-12-22", groups = {
+		{ title = "Fixed", { "Positioning", "Positioning fixed for micro menu and other bug fixes" } },
+	} },
+	{ version = "6.2.3", date = "2026-12-22", groups = {
+		{ title = "Fixed", { "Masks", "Masking for tests wasn't working on linux for GH" } },
+	} },
+	{ version = "6.2.2", date = "2026-12-22", groups = {
+		{ title = "Fixed", { "Castbar", "Castbar was erroring in game from secret" } },
+	} },
+	{ version = "6.2.1", date = "2026-12-22", groups = {
+		{ title = "Fixed", { "Docking", "XP dock fixed" }, { "Panel", "Panel was overlapping armor stand and other issues resolved" } },
+	} },
+	{ version = "6.2.0", date = "2026-12-22", groups = {
+		{ title = "Fixed", { "Cast Times", "Cast time widths updated" }, { "Nameplates", "Nameplates and rainbow road re-design" }, { "UI", "The user interface got a massive upgrade to visual fidelity and new user experience" } },
+	} },
 	{ version = "6.1.10", date = "2026-12-22", groups = {
 		{ title = "Added", { "Retail", "Retail theme added" } },
 		{ title = "Changed", { "ShyCrates", "A crate's tooltip says any listed bundle fills it. The shopping list's unpriced items read No price, like the rest" }, { "ShyDots", "The DoT setting tells you what it shows. You'll see what's left to deal and a check once it'll kill" }, { "ShyGear", "Gear you can't use says so in its tooltip. The stat weights notes are easier to follow too" }, { "ShyHits", "The nameplate and party heal settings say plainly where your numbers show" }, { "ShyHots", "The HoT setting calls overheal by name. It's the part that wraps back over the health bar" }, { "ShyMonitor", "The task manager's notes and tips read plainly. A word /shy monitor doesn't know gets a clearer answer" }, { "ShyPaladin", "Your level 1 tip is clearer about when to strike. Four other paladin lines got shorter sentences" }, { "ShyRecap", "The sample death's chat line says a click shows every blow. The raw death data calls hidden values secret" }, { "ShyScanner", "Mark while grouped says it covers raids too. Party sharing tells you your friends need these addons" }, { "ShyThreat", "The meter's Edit Mode panel has one settings button. More settings opens the meter's page and checks on unsaved moves first" }, { "ShyThreat", "The meter's Read as menu names your role the way Settings does. By your role, The tank or Not the tank" }, { "ShyThreat", "The pull warning says it lights orange, which it always did. Rows at first is called Starting rows" }, { "ShyTweaks", "A few settings notes read plainer. The cooldown fill offers Power color, and an empty loot search says Nothing matches" }, { "ShyWarrior", "The rage slider says when the light starts. A handful of level tips come in shorter bites" } },
@@ -22,28 +45,5 @@ Shy.CHANGES = {
 	{ version = "6.1.6", date = "2026-12-20", groups = {
 		{ title = "Added", { "ShyQuest", "The arrow tells you where to jump down a ledge or climb up a rock. The map line marks each jump too" } },
 		{ title = "Fixed", { "ShyAuction", "Turning its window on in a fight could throw an error sizing it. It keeps its size until the fight ends" }, { "ShyCore", "Opening the flight master in a fight threw a ShyCore error. A window with a secure close now waits for the fight's end to show, hide or move" }, { "ShyWay", "A quest bag on a rock you can't climb had you flying to Ironforge from the Wetlands. You run to the rock's foot now" }, { "ShyWay", "A quest item on a ledge just under you sent the route on a long loop round the hills. It stops at the edge above it now" }, { "Taint", "Windows with a secure close: no errors opening them in a fight" }, { "Tooltips", "Tooltips content was rendering stale" } },
-	} },
-	{ version = "6.1.5", date = "2026-12-19", groups = {
-		{ title = "Fixed", { "Edit mode", "Makes all windows use standard docking, opacity settings, and make buffs and debuffs have origin settings" } },
-	} },
-	{ version = "6.1.4", date = "2026-12-19", groups = {
-		{ title = "Fixed", { "Taint", "Remove our dropdowns from blizzard frames" } },
-	} },
-	{ version = "6.1.3", date = "2026-12-19", groups = {
-		{ title = "Fixed", { "Auction House", "Auction house pages performance pass" }, { "Pipeline", "Pipeline CPU cut" }, { "Sell", "Sell tab performance pass" } },
-	} },
-	{ version = "6.1.2", date = "2026-12-19", groups = {
-		{ title = "Fixed", { "Bags", "Bags regression fixed" }, { "Performance", "Farms, Maps, Core, Bags, Auction, Skin and Tips pass" } },
-	} },
-	{ version = "6.1.1", date = "2026-12-19", groups = {
-		{ title = "Fixed", { "Map Performance", "Maps, pins, guidance and HUD performance improvements" }, { "Performance", "More adjustments to Maps, Core, Quest and Skin" } },
-	} },
-	{ version = "6.1.0", date = "2026-12-19", groups = {
-		{ title = "Added", { "Ledger", "Item and gold tracking is in as well as the last round of performance improvements" }, { "ShyBags", "Pin your auctions, bag wings, or loot record to keep them open after your bags close" } },
-		{ title = "Changed", { "ShyBags", "Opening a mailbox or auction house snaps your bags back to you and locks the character rail" }, { "ShyBags", "The saved bank you open from your bags stays with them. Close the bags and it's waiting when you're back" }, { "ShyCore", "A window docks where you hold it beside another, from close by, with no jump" }, { "ShyCore", "A window docks where you hold it beside another, from close by, with no jump" }, { "ShyCore", "Docking and sizing windows feel steadier" }, { "ShyCore", "Docking and sizing windows by hand are checked the way a player drags them" }, { "ShyCore", "A docked window keeps against its host as you size it, and window edges are easier to grab" }, { "ShyCore", "A window brought slowly beside another docks from as far as a quick one does, and its outline stays as you slow down" }, { "ShySkin", "The spellbook and talents sit tidier on a gamepad. You can reach the guide from any talent tree now" } },
-		{ title = "Fixed", { "Font", "Small font sizes in bags made it heard to read digits" }, { "Performance", "Performance pass on worst 6 addons" }, { "Performance", "Nameplate performance for edges and cache fixed" }, { "Pins", "Pins are now hidden in flights" }, { "ShyAuction", "Auction lists could leave a stale first row stuck at the top. Only the current rows show now" }, { "ShyBags", "Bag windows can't be sized so small that their words overlap" }, { "ShyBags", "What you open from the bags' rail now closes with your bags. It's back when you open them again" }, { "ShyBags", "What you open from the bags closes and comes back with them" }, { "ShyBags", "The bag windows can't be sized so small that their words run over each other" }, { "ShyCore", "A window held beside another now docks wherever along its side you hold it, so either one docks to the other" }, { "ShyCore", "Closing a Shy window with Esc could block the game menu after. It stays out of the game's way now" }, { "ShyCore", "The changes card could stay half-built if something failed while opening it. It finishes building before saving itself now" }, { "ShyCore", "On a gamepad, closing the bags after the mailbox or the auction house threw a ShyCore error. The pad lets go of a window before it closes" }, { "ShyCore", "Windows dock to each other whichever one you carry" }, { "ShyCore", "A window docks to one that was once docked to it and pulled off" }, { "ShyCore", "Dimmed buttons in Shy windows could break gamepad navigation and key bindings. They step aside cleanly now" }, { "ShyCore", "Closing windows on a gamepad could block your interact button after. Shy steps back so the game handles B cleanly" }, { "ShyCore", "A window docks to one that was once docked to it and pulled off" }, { "ShyCrates", "The crates window can't be sized so small that its words run over each other" }, { "ShyQuest", "The update notice flagged guides as unchecked for this game build. It matches now" }, { "ShySkin", "A unit's menu could throw an error drawing the check beside the chosen row. It doesn't anymore" }, { "ShyTweaks", "The loot record can't be sized so small that its words run over each other" }, { "ShyTweaks", "The loot record stayed up after your bags closed. Opened from the bags, it goes and comes back with them" }, { "Tests", "Failing tests and code related to performance enhancements fixed" }, { "Tests", "Tests were failing on old settings" }, { "Version", "Version upgrade from new data for routing changes on Horde" } },
-	} },
-	{ version = "6.0.0", date = "2026-12-17", groups = {
-		{ title = "Changed", { "Defaults", "ShyPanel and ShyTip defaults as well as ShyGround required" } },
 	} },
 }

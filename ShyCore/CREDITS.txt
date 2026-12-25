@@ -7,7 +7,7 @@ Foundation. It comes with no warranty. The license is LICENSE.txt in every
 ShyUI addon's folder.
 
 World of Warcraft, its art, its names and its game data belong to Blizzard
-Entertainment. ShyUI is not made or endorsed by Blizzard. The game's own art
+Entertainment. ShyUI is not made or endorsed by Blizzard. The game's art
 that ShyUI shows is read from your game, or drawn from it, and is shown only
 inside the game.
 
@@ -48,8 +48,9 @@ Rough boss places and routes of the newest dungeons
     ForeverDungeonRoutes, by Checkov23
     https://github.com/Checkov23/ForeverDungeonRoutes
     Its author's own rough routes, placed by hand from guides and videos.
-    MIT License, Copyright (c) 2026 Checkov23: its license is beside the
-    data (ShyMaps\Data\DungeonRoutes-LICENSE.txt).
+    GNU General Public License, version 3 or later, Copyright (c) 2026
+    Checkov23: its license is beside the data
+    (ShyMaps\Data\DungeonRoutes-LICENSE.txt).
 
 The painted land between the zones on the drawn map
 (ShyMaps)
@@ -63,7 +64,9 @@ Fonts (ShyCore\Media)
     Nunito, Nunito Sans, Noto, Lilita One, Bangers, Saira Stencil One,
     Staatliches, New Rocker and Rye, from Google Fonts
     (https://github.com/google/fonts). SIL Open Font License 1.1, each
-    license beside its font (OFL-*.txt, OFL.txt).
+    license beside its font (OFL-*.txt, OFL.txt). The names on the Thanks
+    page (ThanksNames*.ttf) are cut from more of them, each listed in
+    OFL-ThanksNames.txt.
 
     BigNoodle Titling Oblique (ShyFrames\Media), by James Arboghast,
     Sentinel Type, 2003. Free to use and to pass on unchanged; its notice

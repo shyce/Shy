@@ -1,8 +1,9 @@
--- Unit reads for a plate. A plate reads through a "reader": this table.
+-- Everything a plate asks the game about a unit. A plate uses this table as its `reader`. Sample plates have another
+-- one with the same functions (Test.lua).
 --
--- Secret values (per UnitDocumentation.lua): health, name, class, threat, raid mark, casts and UnitIsUnit
--- can be secret; level, classification, attackability, reaction, tapped and UnitIsPlayer cannot.
--- Readers return a secret untouched with a flag; the plate passes it to a setter or leaves the piece out.
+-- The game can return a unit's health, name, class, threat, raid mark, casts and UnitIsUnit as secret values. You can
+-- pass those to a setter but not compare or test them. Where that can happen, the function also returns `isSecret`.
+-- Level, classification, reaction, UnitCanAttack, UnitIsPlayer and tapped are never secret.
 
 local ADDON, ns = ...
 local L = ns.Layout
@@ -11,6 +12,7 @@ local C = L.COLORS
 local U = {}
 ns.Units = U
 
+-- True if any of the values is secret.
 function ns.Secret(...)
 	for i = 1, select("#", ...) do
 		if issecretvalue((select(i, ...))) then return true end
@@ -19,17 +21,19 @@ function ns.Secret(...)
 end
 local Secret = ns.Secret
 
--- Curves: let the game evaluate a secret value for us
+-- Curves
+--
+-- The game can run a secret value through a curve and give back an opacity, so we never have to read the value.
 
 local curves
 function ns.Curves()
 	if curves then return curves end
-	-- 1 while any health is missing, 0 at full (ShyCore's, shared with the hover plate).
+	-- 0 at full health, 1 when any is missing.
 	curves = { hurt = Shy.UI.HurtCurve() }
 	return curves
 end
 
--- 0 below the i-th of `count` points, 1 from it on.
+-- For the i-th of `count` combo points: 1 if you have it, 0 if not.
 local comboCurves = {}
 function ns.ComboCurve(i, count)
 	if not comboCurves[i] then
@@ -51,9 +55,8 @@ function U.Exists(unit)
 	return UnitExists(unit)
 end
 
--- On this client UnitName returns first name and surname. Returns `name, isSecret`, and for a player with a surname
--- the surname too and `true` (both: a plain flag to test, the surname may be secret). The plate formats the two
--- together and never joins them: a joined name would be a new string for every player who comes (Plate:UpdateName).
+-- Returns `name, isSecret`, and for a player with a surname also `surname, true`. Test that last flag, not the surname,
+-- which can be secret. Don't join the two names: that makes a new string for every player you pass.
 function U.Name(unit)
 	local name, surname = UnitName(unit)
 	if Secret(name, surname) then
@@ -71,8 +74,7 @@ function U.IsPlayer(unit)
 	return UnitIsPlayer(unit) and true or false
 end
 
--- A player's guild: `name, yours, isSecret`; no name for none. A secret name is not handed on (whether there is
--- one at all can't be told): the plate keeps the last it read (Plate:Guild).
+-- Returns `name, isYourGuild, isSecret`. The name is nil for no guild, and also when it's secret.
 function U.Guild(unit)
 	local guild = GetGuildInfo(unit)
 	if Secret(guild) then return nil, false, true end
@@ -81,7 +83,7 @@ function U.Guild(unit)
 	return guild, not Secret(yours) and yours == true, false
 end
 
--- The unit's GUID, or nil while the game keeps it secret.
+-- nil if it's secret.
 function U.Guid(unit)
 	local guid = UnitGUID(unit)
 	if guid == nil or Secret(guid) then return nil end
@@ -92,8 +94,7 @@ function U.CanAttack(unit)
 	return UnitCanAttack("player", unit) and true or false
 end
 
--- A player who can attack you now: an enemy in a contested zone on a PvP server, one flagged as you are, a duel. One
--- the game keeps secret is taken as one who can.
+-- A player who can attack you right now. If the game won't say, assume they can.
 function U.Threatens(unit)
 	if not U.IsPlayer(unit) then return false end
 	local can = UnitCanAttack(unit, "player")
@@ -101,22 +102,22 @@ function U.Threatens(unit)
 	return can and true or false
 end
 
--- An NPC that is neither friend nor foe and that you can't fight, as a goblin port's guards.
+-- A neutral NPC you can't attack, like a guard in a goblin town.
 function U.Bystander(unit)
 	return not UnitPlayerControlled(unit) and U.Stance(unit) == "neutral" and not U.CanAttack(unit)
 end
 
--- "hostile", "neutral" or "friendly".
--- A player or pet of the other faction: no friend, even while you can't attack them (no PvP flag on either of you).
+-- From the other faction.
 local function Foreign(unit)
 	local theirs, mine = UnitFactionGroup(unit), UnitFactionGroup("player")
 	if Secret(theirs) or Secret(mine) or not theirs or not mine then return false end
 	return theirs ~= mine
 end
 
+-- Returns "hostile", "neutral" or "friendly".
 function U.Stance(unit)
 	if UnitIsPlayer(unit) or UnitPlayerControlled(unit) then
-		-- Red while they can fight you (flagged); the other faction unflagged is yellow, as the game has it.
+		-- Players of the other faction are neutral until you can attack them, as on the game's nameplates.
 		if UnitCanAttack("player", unit) then return "hostile" end
 		if Foreign(unit) then return "neutral" end
 		return "friendly"
@@ -127,7 +128,7 @@ function U.Stance(unit)
 	return "hostile"
 end
 
--- The crest of a player's PvP flag (Shy.UI.PvPCrest), or nil.
+-- The crest for a player flagged for PvP, or nil.
 function U.Crest(unit)
 	return Shy.UI.PvPCrest(unit)
 end
@@ -136,7 +137,7 @@ function U.Tapped(unit)
 	return not UnitPlayerControlled(unit) and UnitIsTapDenied(unit) and true or false
 end
 
--- 0 for a hidden level (a boss, or far above the player).
+-- 0 if the level is hidden (bosses and units far above you).
 function U.Level(unit)
 	local level = UnitEffectiveLevel(unit)
 	if not level or level <= 0 then return 0 end
@@ -145,23 +146,24 @@ end
 
 function U.LevelColor(level)
 	local color = GetCreatureDifficultyColor(level)
+	-- The client's grey for mobs that give no experience is 0.5, too dark for small digits over the world.
+	if color.r == color.g and color.g == color.b then return math.max(color.r, 0.7), math.max(color.g, 0.7), math.max(color.b, 0.7) end
 	return color.r, color.g, color.b
 end
 
--- "boss", "rareelite", "elite", "rare" or nil (Shy.UI.UnitRank: a boss the game says is one, whatever its class).
+-- Returns "boss", "rareelite", "elite", "rare" or nil.
 function U.Rank(unit)
 	return Shy.UI.UnitRank(unit)
 end
 
--- A mob of little account, as the game's own nameplates tell one: someone's pet, totem or guardian, or a weak mob.
+-- A pet, totem, guardian or weak mob. The game's nameplates use the same test.
 function U.Minor(unit)
 	if U.Minion(unit) then return true end
 	local class = UnitClassification(unit)
 	return not Secret(class) and class == "minus"
 end
 
--- The class, and so the color, can be secret: pass the result straight to a color setter. A plain class's is the
--- theme's, asked of the game once a class.
+-- Returns `r, g, b`. They can be secret, so pass them straight to a color setter.
 function U.ClassColor(unit)
 	local _, class = UnitClass(unit)
 	if Secret(class) then
@@ -176,7 +178,7 @@ function U.Fighting(unit)
 	return UnitAffectingCombat(unit) and true or false
 end
 
--- UnitIsUnit can be secret: returns `value, isSecret`.
+-- Returns `value, isSecret`.
 local function Same(unit, other)
 	local same = UnitIsUnit(unit, other)
 	if Secret(same) then return same, true end
@@ -189,7 +191,7 @@ function U.IsMouseover(unit) return Same(unit, "mouseover") end
 
 -- Health
 
--- Health and max may be secret, so the bar gets both raw. `smooth`: interpolation, or nil for immediate.
+-- `smooth` is an Enum.StatusBarInterpolation. nil sets the bar at once.
 function U.FillHealth(bar, unit, smooth)
 	local max = UnitHealthMax(unit)
 	if not Secret(max) and max == 0 then
@@ -201,7 +203,7 @@ function U.FillHealth(bar, unit, smooth)
 	end
 end
 
--- Health percent evaluated through `curve`; nil gives 0 to 100.
+-- Health run through `curve`. Without one you get the percent, 0 to 100. Can be secret.
 function U.HealthThrough(unit, curve)
 	return UnitHealthPercent(unit, true, curve or CurveConstants.ScaleTo100)
 end
@@ -210,73 +212,41 @@ function U.HealthValue(unit)
 	return AbbreviateNumbers(UnitHealth(unit))
 end
 
--- Your finisher: the health share it opens at (nil: you know none), and whether the unit is under it, as 1 or 0
--- for SetAlpha. The game may keep that answer: it is handed over, never read.
+-- The health your finisher works at, from 0 to 1. nil if you don't have one.
 function U.Finisher()
 	return (Shy.Finisher.Share())
 end
 
+-- 1 if the unit's health is under `share`, else 0. Can be secret, so only use it for SetAlpha.
 function U.Finish(unit, share)
 	return Shy.Finisher.Lit(unit, share)
 end
 
--- Threat, in a group only: Shy.Threat's answer (`margin, fighting, tanking, flip`; ShyCore/Core.lua).
+-- Returns `margin, fighting, tanking, flip`. See Shy.Threat in ShyCore. No margin outside a group.
 function U.Threat(unit, mode)
 	return Shy.Threat(unit, mode)
 end
 
--- What your damage over time still has to deal (ShyDots): each spell's share, oldest first, as
--- { school, coming }, and the total; nil when nothing is coming.
+-- The damage your DoTs have left to do, from ShyDots. Returns a list of { school, coming }, oldest first, and the
+-- total. nil if there's none.
 function U.Breakdown(unit)
 	local dots = Shy.addons.Dots
 	if not dots or not dots:IsOn() then return nil end
 	return dots:BreakdownOn(unit)
 end
 
--- The segments and the check's meter get the unit's health raw: it can be secret (Doom.lua). Each segment
--- is one spell's share over the most health, the last also what more than them have; the meter the whole
--- over the health left. Returns how many segments are in use.
-function U.FillDoom(doom, unit, list, total)
-	local max, hp = UnitHealthMax(unit), UnitHealth(unit)
-	local dead = not Secret(max) and max == 0
-	local segs = doom.segs
-	local used = math.min(#list, #segs)
-	for i = 1, used do
-		local coming = list[i].coming
-		if i == used then
-			for j = used + 1, #list do coming = coming + list[j].coming end
-		end
-		local seg = segs[i]
-		if dead then
-			seg:SetMinMaxValues(0, 1)
-			seg:SetValue(0)
-		else
-			seg:SetMinMaxValues(0, max)
-			seg:SetValue(coming)
-		end
-	end
-	if dead then
-		doom.meter:SetMinMaxValues(0, 1)
-		doom.meter:SetValue(0)
-	else
-		doom.meter:SetMinMaxValues(0, hp)
-		doom.meter:SetValue(total)
-	end
-	return used
-end
-
 -- Marks
 
--- `index, isThere`; the index may be secret.
+-- Returns `index, hasMark`. The index can be secret, so test hasMark.
 function U.RaidMark(unit)
 	local index = GetRaidTargetIndex(unit)
 	if Secret(index) then return index, true end
 	return index, index ~= nil
 end
 
--- The line the game writes under a unit's name: the second tooltip line unless that is its level. `text, isSecret`.
+-- Returns `text, isSecret` for the line under a unit's name in its tooltip. That's the second line, unless it's the
+-- level. Slow, because the game builds a whole tooltip for it. Cache the result.
 local LEVEL_LINE = TOOLTIP_UNIT_LEVEL:match("^(.-)%%s") or ""
--- (The game builds a whole tooltip to answer: its own clock, so the monitor says what it costs a crowd.)
 local Under = Shy.Clocked("plates: the line under a name, read off its tooltip", function(unit)
 	local data = C_TooltipInfo.GetUnit(unit)
 	local line = data and data.lines and data.lines[2]
@@ -286,8 +256,9 @@ local Under = Shy.Clocked("plates: the line under a name, read off its tooltip",
 	return nil, false
 end)
 
--- An NPC's title. Cached per name: bounded at TITLES entries and cleared on memory cleanup.
+-- The most titles, and the most owner lines, to keep.
 local TITLES = 1000
+-- By NPC name. false means it has no title.
 local titles, held = {}, 0
 
 function U.Title(unit, name)
@@ -307,7 +278,7 @@ function U.Title(unit, name)
 	return title or nil
 end
 
--- Whether U.Title answers an NPC's name without building a tooltip.
+-- True if U.Title won't have to build a tooltip.
 function U.TitleKnown(name)
 	return Secret(name) or name == "" or titles[name] ~= nil
 end
@@ -321,8 +292,7 @@ end
 
 -- Minions
 
--- A player's pet, totem or guardian (a minion, as the game's own nameplates tell one): "mine" for yours, "theirs"
--- for anyone else's, nil for any other unit. Whether it is yours can be secret: it is then taken for another's.
+-- For a pet, totem or guardian: "mine" or "theirs". nil for anything else. It's "theirs" if the game hides whose it is.
 function U.Minion(unit)
 	local minion = UnitIsMinion(unit)
 	if Secret(minion) or not minion then return nil end
@@ -331,9 +301,8 @@ function U.Minion(unit)
 	return "theirs"
 end
 
--- Minion owner line ("<Player>'s Pet"): returns `line, isSecret`. Cached by non-secret GUID
--- (including `false` when no owner line is present, cleared on UNIT_NAME_UPDATE via U.ForgetOwner)
--- to avoid repeated C_TooltipInfo.GetUnit allocations in busy cities.
+-- Returns `line, isSecret` for a minion's owner line ("<Player>'s Pet"). Cached by GUID, with false for no line. A GUID
+-- that's secret isn't cached.
 local owners, owned = {}, 0
 function U.Owner(unit)
 	local guid = UnitGUID(unit)
@@ -352,7 +321,7 @@ function U.Owner(unit)
 	return line, false
 end
 
--- Clears a cached minion owner entry when the unit's name updates (the owner line may arrive late).
+-- Call this when the unit's name updates. The owner line can arrive late.
 function U.ForgetOwner(guid)
 	if guid and not Secret(guid) and owners[guid] ~= nil then
 		owners[guid] = nil
@@ -360,7 +329,7 @@ function U.ForgetOwner(guid)
 	end
 end
 
--- Whether U.Owner answers without building a tooltip.
+-- True if U.Owner won't have to build a tooltip.
 function U.OwnerKnown(unit)
 	local guid = UnitGUID(unit)
 	return guid ~= nil and not Secret(guid) and owners[guid] ~= nil
@@ -373,60 +342,59 @@ if Shy.Memory then
 	end, function() return owned end)
 end
 
--- True while the game draws a minion's nameplate smaller itself (its "simplified nameplates" setting, which its
--- own frame tells the nameplate): what stands on it is then smaller already.
+-- True if the game's Simplify Nameplates is on for minions. Their nameplates, and everything on them, are smaller then.
 function U.Simplified()
 	return C_CVar.GetCVarBitfield("nameplateSimplifiedTypes", Enum.NamePlateSimplifiedType.Minion) == true
 end
 
--- Combo points on the target: `points, source`. The count can be secret.
+-- Combo points
 
+-- Returns `points, source` for your target. The points can be secret. `source` is "player", or "vehicle" in one.
 function U.Combo()
 	local source = UnitHasVehicleUI("player") and "vehicle" or "player"
 	return GetComboPoints(source, "target"), source
 end
 
--- True while the player uses energy (rogue, cat form) and can attack the unit.
+-- True if you use energy (rogue or cat form) and can attack the unit.
 function U.BuildsCombo(unit)
 	return UnitPowerType("player") == Enum.PowerType.Energy and UnitCanAttack("player", unit) and true or false
 end
 
+-- Opacity for the i-th combo point, 1 if you have it. Can be secret.
 function U.ComboLit(source, i, count)
 	return UnitPowerPercent(source, Enum.PowerType.ComboPoints, false, ns.ComboCurve(i, count))
 end
 
--- Health bar color: `r, g, b`, possibly secret (class color, or a threat the game keeps to a boolean), so for
--- a color setter only. A fourth result is the threat margin behind a plain threat color (Plate.lua glides
--- between margins and lights the bar when a tank's hold becomes secure).
+-- Health bar color
 
+-- Returns `r, g, b, margin, tanking, flip`. The last three are what Shy.Threat gave, if the color came from threat. The
+-- color and `tanking` can be secret, so pass them straight to a setter.
 function U.Color(unit, db, reader)
 	reader = reader or U
 	if reader.Tapped(unit) then return C.tapped[1], C.tapped[2], C.tapped[3] end
 	local stance = reader.Stance(unit)
 	local margin, fighting, tanking, inverted = nil, false, nil, false
-	-- Threat colors are for enemies only, as in the game. Your pet's threat shows on its unit frame.
 	if stance ~= "friendly" then
 		margin, fighting, tanking, inverted = reader.Threat(unit, db.threat)
 	end
 	if margin == "theirs" then return C.theirs[1], C.theirs[2], C.theirs[3] end
 	if margin then
-		local r, g, b = L.ThreatColor(margin)
+		local r, g, b = L.ThreatColor(margin, not inverted)
 		return r, g, b, margin
 	end
+	-- No margin, only whether you're tanking. That can be secret, so the game picks the color.
 	if Secret(tanking) or tanking ~= nil then
-		local yes, no = C.held, C.lost
-		if inverted then yes, no = no, yes end
+		local yes, no = C.tanked, C.lost
+		if inverted then yes, no = C.lost, C.held end
 		local Pick = C_CurveUtil.EvaluateColorValueFromBoolean
-		return Pick(tanking, yes[1], no[1]), Pick(tanking, yes[2], no[2]), Pick(tanking, yes[3], no[3])
+		return Pick(tanking, yes[1], no[1]), Pick(tanking, yes[2], no[2]), Pick(tanking, yes[3], no[3]), nil, tanking, inverted
 	end
-	-- (A friend's bar in their class color; an enemy player's is red, their class in their name: red is always a foe.
-	-- Unless enemies' bars are in class color too: the game's Nameplate Class Color, Enemy Players.)
 	local colored = (stance == "friendly" and db.classColors) or (stance ~= "friendly" and db.enemyColors)
 	if colored and reader.IsPlayer(unit) then
 		local r, g, b = reader.ClassColor(unit)
 		if Secret(r) or r then return r, g, b end
 	end
-	-- A neutral creature in combat with you counts as hostile.
+	-- A neutral mob fighting you is red.
 	if stance == "neutral" and fighting then stance = "hostile" end
 	local c = C[stance]
 	return c[1], c[2], c[3]

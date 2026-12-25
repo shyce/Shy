@@ -1,13 +1,6 @@
--- What you read: books, letters, plaques and gravestones (ItemTextFrame). The window is the family's, titled with
--- what is read, as the game names it. The page is the game's own and stays so: every text keeps the paper or the
--- stone it is written on (parchment, a great book's spread, stone, marble, silver, bronze) and the ink the game
--- writes on that in, so a letter reads as a letter and a plaque as a plaque. The pages turn by two keys of the
--- family's make where the game's arrows were, their words and the page's number in the family's fonts; the bar
--- that fills while a text is made out wears the bars' fill.
--- In a look that keeps the game's own windows it is the game's whole, in the look's frame.
---
--- Regions only: the game sizes the window to the text (a great book is larger), lays the page out and shows and
--- hides the keys itself.
+-- The window for books, letters, plaques and gravestones (ItemTextFrame).
+-- The page keeps the game's paper or stone, and its text color. Only the window around it is restyled.
+-- Nothing is moved: the game resizes the window to fit the text.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -15,13 +8,13 @@ local Skin = Shy.Skin
 local C = Skin.colors
 
 local CLEAR = { 0, 0, 0, 0 }
-local KEY = { 5, 5, 5, 5 }       -- a turning key's plate in its 32 square
+local KEY = { 5, 5, 5, 5 }       -- insets of the plate inside a 32 px page button
 local CARET = 10
-local WORDS, NUMBER = 11, 12     -- the keys' words; the page's number
--- The page: what the text is written on. Everything else of the game's on the window is its stone and its book.
+local WORDS, NUMBER = 11, 12     -- text sizes: the page buttons and the page number
+-- Textures behind the text. These stay.
 local PAGE = { "ItemTextFramePageBg", "ItemTextMaterialTopLeft", "ItemTextMaterialTopRight", "ItemTextMaterialBotLeft", "ItemTextMaterialBotRight" }
 
--- The game's textures on the window but the page's, listed on first sight: before any of ours is drawn there.
+-- Returns the window's other textures. Cached, because later calls would find ours too.
 local stone
 local function Stone(frame)
 	if stone then return stone end
@@ -36,9 +29,9 @@ local function Stone(frame)
 	return stone
 end
 
--- A font object brings its own color and side: the string keeps its side, and takes the color given.
+-- Sets the font and color. A font object also changes the color and alignment, so both are set again after it.
 local function Face(kit, fontString, object, color)
-	kit:Text(fontString, color)   -- first, so the kit keeps the game's color
+	kit:Text(fontString, color)   -- first, so the kit saves the game's color
 	local side = fontString:GetJustifyH()
 	kit:Justify(fontString, side)
 	kit:FontObject(fontString, object)
@@ -46,7 +39,7 @@ local function Face(kit, fontString, object, color)
 	kit:Text(fontString, color)
 end
 
--- A key that turns the page: the game's arrow away, the family's key with a caret, the game's word beside it.
+-- Restyles a page button. `turn` rotates its caret, in radians.
 local function Turn(kit, button, turn)
 	kit:Hide(button:GetNormalTexture())
 	kit:Hide(button:GetPushedTexture())
@@ -58,13 +51,13 @@ local function Turn(kit, button, turn)
 	end
 end
 
-local barColor   -- the game's color for the bar
+local barColor   -- the game's color, to restore
 
 local function Paint(m, kit)
 	local frame = ItemTextFrame
 	local stone = Stone(frame)
 	local set = ns.Window(kit, frame, { portrait = false, game = true })
-	-- (In a look that keeps the game's windows it is the game's whole: the book in its ring, the page in its inset.)
+	-- This look keeps the game's art, so only undo the bar color.
 	m.native = set.native == true
 	if m.native then
 		if barColor then ItemTextStatusBar:SetStatusBarColor(barColor[1], barColor[2], barColor[3], barColor[4]) end
@@ -79,7 +72,7 @@ local function Paint(m, kit)
 	Turn(kit, ItemTextNextPageButton, math.pi / 2)
 	Face(kit, ItemTextCurrentPage, UI.TextFont(NUMBER), UI.colors.dim)
 
-	-- The bar that fills while a text is made out: its border away, the bars' fill in a thin frame.
+	-- Shown while the game translates a text.
 	local bar = ItemTextStatusBar
 	local track = kit:Bar(bar).track
 	local fill = bar:GetStatusBarTexture()

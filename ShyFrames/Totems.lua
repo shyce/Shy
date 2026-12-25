@@ -1,10 +1,11 @@
--- What stands in your totem slots: a hunter's hawks, a shaman's totems. The game draws them on its player frame, which
--- ours stands in for (Blizzard.lua). While the game's shows, this stays away.
--- Each is a small round in the game's totem ring: its picture, the time as a sweep over it, its life round it.
--- Hawks tuck against your pet's portrait. With no pet out, they stand side by side under your frame, as totems do.
--- GetTotemInfo gives the picture and the time, never health. A hawk's health is read from its nameplate. The answers
--- can be secret in a fight, so they go straight to the setters. Without a nameplate the picture fills the ring.
--- The rounds are plain frames beside the secure button, so they come and go in a fight.
+-- Shows a hunter's hawks and a shaman's totems. The game draws both on its player frame, which our player frame
+-- replaces (Blizzard.lua). While the game's player frame is in use, this file shows nothing.
+-- Each hawk or totem is a "round": its icon in the game's totem ring, with a cooldown sweep for the time left and a
+-- hawk's health around the icon.
+-- Hawks are placed against your pet's portrait. With no pet out, they go side by side under your frame, as totems do.
+-- GetTotemInfo returns the icon and the time, but not health. A hawk's health is read from its nameplate. Without one,
+-- the icon fills the ring. All of these can be secret in combat, so they are passed straight to setters.
+-- The rounds aren't secure, so they can be shown and hidden in combat.
 
 local ADDON, ns = ...
 local T, L, F = ns.T, ns.Layout, ns.Frames
@@ -20,9 +21,12 @@ local LEVEL = 12          -- over the pet's frame
 local LOST = 0.2          -- how much of its color the ring's lost part keeps
 local BLACK = { 0.02, 0.02, 0.03 }
 
--- What each class has in its slots: the setting, the frame whose look and Edit Mode piece it shares, and the slots in
--- the order drawn.
--- `samples` are { spell, life } for Edit Mode.
+-- By class:
+--   key      the setting
+--   frame    the unit frame whose look and Edit Mode piece the rounds use
+--   slots    totem slots, in the order drawn
+--   life     true shows health
+--   samples  { spell, health } for Edit Mode
 local KINDS = {
 	HUNTER = { key = "hawks", frame = "pet", slots = { 2, 3 }, life = true, samples = { { 1293241, 1 }, { 1293241, 0.6 } } },
 	SHAMAN = { key = "totems", frame = "player", slots = { 2, 1, 3, 4 }, samples = { { 8071 }, { 3599 }, { 5394 }, { 8512 } } },
@@ -36,7 +40,7 @@ local watching = false
 
 local function Secret(v) return issecretvalue(v) end
 
--- Ours only while our player frame stands in for the game's.
+-- Whether to show the rounds: the setting is on and our player frame replaces the game's.
 local function On()
 	return T.db[kind.key] ~= false and T.db.units.player == true and ns.Blizzard.IsDown("player")
 end
@@ -90,7 +94,7 @@ local function Make(slot)
 	m.ground = Disc(body, "ARTWORK", 1)
 	m.ground:SetVertexColor(BLACK[1], BLACK[2], BLACK[3])
 	m.lost = Disc(body, "ARTWORK", 2)
-	-- The life: a bar that fills upward, cut to the ring by a mask.
+	-- Health: a bar that fills upward, masked to a ring.
 	local life = CreateFrame("StatusBar", nil, body)
 	life:SetOrientation("VERTICAL")
 	life:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
@@ -120,7 +124,7 @@ local function Make(slot)
 	sweep:SetReverse(true)
 	sweep:SetSwipeTexture(CIRCLE, unpack(Theme.SWIPE))
 	m.sweep = sweep
-	-- The game's own ring, over the picture's edge.
+	-- The game's totem ring, over the picture's edge.
 	m.over = CreateFrame("Frame", nil, body)
 	m.over:SetAllPoints()
 	m.metal = m.over:CreateTexture(nil, "ARTWORK")
@@ -130,7 +134,7 @@ local function Make(slot)
 	return m
 end
 
--- Dresses a round `ring` across in the game's ring, its metal in your theme's color.
+-- Sizes a round's textures for a ring `ring` wide, and tints the game's ring art with the theme's metal color.
 local function Wear(m, ring)
 	local S, level = L.TOTEMS, m:GetFrameLevel()
 	local k = ring / S.span
@@ -139,11 +143,9 @@ local function Wear(m, ring)
 	m.face:SetFrameLevel(level + 3)
 	m.sweep:SetFrameLevel(level + 4)
 	m.over:SetFrameLevel(level + 5)
-	local tint = UI.ForeverMetal and UI.ForeverMetal()
 	L.SetAtlas(m.metal, S.atlas)
 	m.metal:SetSize(S.art * k, S.art * k)
-	m.metal:SetDesaturated(tint ~= nil)
-	if tint then m.metal:SetVertexColor(tint[1], tint[2], tint[3]) else m.metal:SetVertexColor(1, 1, 1) end
+	if UI.ForeverTint then UI.ForeverTint(m.metal) end
 	m.whole = S.icon * k
 	m.ground:SetSize(m.whole, m.whole)
 	local across = (S.span - 2 * (S.rim + S.line)) * k
@@ -154,7 +156,7 @@ local function Wear(m, ring)
 	m.small = across - 2 * S.line * k
 end
 
--- Colors the life: r, g, b. nil: it isn't known, and the picture fills the ring as in the game.
+-- Sets the health ring's color. With r = nil (health unknown) the ring is hidden and the icon fills its space.
 local function Ink(m, r, g, b)
 	local known = r ~= nil
 	m.life:SetShown(known)
@@ -169,18 +171,19 @@ local function Ink(m, r, g, b)
 end
 
 ---------------------------------------------------------------------------
--- Where they stand
+-- Placing the rounds
 ---------------------------------------------------------------------------
 
--- How far past a frame's portrait two rounds `off` to either side of its middle stand: along its ring where it is
--- round, else on the frame's edge. `R` is half the frame's height, `r` a round's reach.
+-- Distance from the frame's edge out to a round's center, for a round `off` away from the frame's middle. With a round
+-- portrait the round touches the portrait's ring, otherwise the frame's edge.
+-- `R` is half the frame's height, `r` how far the round reaches from its center.
 local function Past(frame, R, r, off)
 	if ns.Portrait.Mode(frame) == "none" or not ns.Portrait.Ringed() then return r end
 	return math.sqrt((R + r) * (R + r) - off * off) - R
 end
 
--- Your hawks stand as a pair on one side of your pet's frame (Place.lua picks it). On its top, they go on your focus's
--- instead while you have one, since it stands there.
+-- The place of hawk `i` with your pet out. Both hawks go on one side of its frame, picked by Place.HawkSide. If that
+-- side is the top and you have a focus, they go on top of the focus frame instead, because it's right above the pet's.
 local function Hawk(i, count, S)
 	local pet = F.byKey.pet.button
 	local width, height = L.Size("pet")
@@ -198,8 +201,9 @@ local function Hawk(i, count, S)
 	return F.byKey.focus.button, width - height / 2 + off, -Past("focus", height / 2, r, off)
 end
 
--- With no pet's frame up, they stand side by side in its place, against your frame, as the game's do. Every layout keeps
--- that place free. They start at the end where its portrait would be, or at your frame's end where it lies left of it.
+-- The place of round `i` without a pet frame: side by side where the pet frame would be, which every layout keeps free,
+-- and against your frame. The row starts at the pet portrait's end. If the pet's place is left of your frame, it ends
+-- at your frame instead.
 local function Row(i, count, S)
 	local width, height = L.Size("pet")
 	local ring = S.row.ring
@@ -216,13 +220,13 @@ local function Row(i, count, S)
 	return F.byKey.pet.button, x, y, ring
 end
 
--- Whether your pet's frame is up for the hawks to stand by, its Edit Mode example included.
+-- Whether your pet's frame is showing, including its Edit Mode example.
 local function Petted()
 	return T.db.units.pet == true and (UnitExists("pet") or HUD.Sampling(ns.Place.boxes.pet) == true)
 end
 
--- Where round `i` of `count` stands ("hawks" or "totems"): a frame's button, the round's middle from its top left, y
--- down, and its width, in your pet's frame's units.
+-- The place of round `i` of `count`. `key` is "hawks" or "totems". Returns the frame's button to anchor to, x and y of
+-- the round's center from that button's top left (y down), and the round's width. In the pet frame's units.
 function M.Spot(key, i, count)
 	local S = L.TOTEMS
 	if key ~= "hawks" or not Petted() then return Row(i, count, S) end
@@ -230,7 +234,7 @@ function M.Spot(key, i, count)
 	return host, x, y, S.ring
 end
 
--- Seats and dresses every round for its frame's place, size, shape and look.
+-- Places, sizes and colors every round. Call after a change to the frames' place, size or look.
 local petted
 function M.Fit()
 	if not holder then return end
@@ -250,7 +254,7 @@ function M.Fit()
 end
 
 ---------------------------------------------------------------------------
--- What is out
+-- Reading the totem slots
 ---------------------------------------------------------------------------
 
 local function Come(m)
@@ -284,15 +288,15 @@ function M.Life(m)
 	m.life:SetValue(UnitHealth(m.unit))
 end
 
--- The life's color, as your pet's health bar: the game's green in the game's bars, else by standing. A hawk stands as
--- you do, and your own standing is never secret.
+-- The health ring's color, the same as your pet's health bar: green with the game's fill, else by reaction. Hawks have
+-- your own reaction, which is never secret.
 local function Living()
 	local U, plate = ns.Units, F.Built(owner)
 	if plate and plate:Worn("fill") == "game" then return U.Tone(unpack(U.FRIENDLY)) end
 	return U.Tone(U.HostileColor("player"))
 end
 
--- An example's ring.
+-- Fills and colors an Edit Mode example's health ring.
 local function Example(m)
 	local life = m.sample[2]
 	if not life then return Ink(m) end
@@ -315,7 +319,7 @@ function M.Draw(m)
 	Come(m)
 end
 
--- The time left, by the game's own duration: its numbers may be secret.
+-- Shows the time left. Uses a duration object, because the start and end times can be secret.
 local function Wind(m)
 	local ok, left = pcall(GetTotemDuration, m.slot)
 	if ok and not Secret(left) and left then m.sweep:SetCooldownFromDurationObject(left) else m.sweep:Clear() end
@@ -326,15 +330,15 @@ function M.Unseat(m)
 	m:UnregisterAllEvents()
 end
 
--- A dead hawk is forgotten: its slot holds another now, or nothing.
+-- Clears a dead hawk from its round, once the slot is empty or has a new hawk.
 local function Fresh(m)
 	if not m.dead then return end
 	m.dead = nil
 	M.Unseat(m)
 end
 
--- Reads one slot (`news`: the game just said it changed). In a fight the game may not say whether it holds anything.
--- The engine then sets the round's alpha.
+-- Reads one slot. `news` is true if the game just reported a change to it. In combat, whether the slot is filled can be
+-- secret. Then the round stays shown and SetAlphaFromBoolean hides it if the slot is empty.
 local function Read(m, news)
 	local have, _, start, _, icon = GetTotemInfo(m.slot)
 	if Secret(have) then
@@ -343,7 +347,7 @@ local function Read(m, news)
 		m:SetAlphaFromBoolean(have, 1, 0)
 	else
 		if have and not Secret(start) then
-			-- The one that died may still be in its slot. Another start is another hawk.
+			-- A dead hawk can stay in its slot for a while. A different start time means it's a new hawk.
 			if m.start and m.start ~= start then Fresh(m) end
 			m.start = start
 		end
@@ -363,7 +367,7 @@ end
 -- The hawks' nameplates
 ---------------------------------------------------------------------------
 
--- One of your own hawks. Where the game won't say, no.
+-- Whether a nameplate unit is one of your own hawks. False if the answer is secret.
 local function IsHawk(unit)
 	if UnitIsMinion(unit) ~= true then return false end
 	local id = UnitCreatureID(unit)
@@ -372,7 +376,7 @@ local function IsHawk(unit)
 	return not Secret(mine) and mine == true
 end
 
--- Gives each hawk with a nameplate its round: the one it had, else the latest called with none.
+-- Assigns each hawk that has a nameplate to a round: the one it had before, else the newest round without a hawk.
 local function Seat()
 	for unit, guid in pairs(hawks) do
 		local seat
@@ -446,7 +450,7 @@ end
 -- All of them
 ---------------------------------------------------------------------------
 
--- The examples for Edit Mode, while its piece asks and nothing is out.
+-- Shows or hides the Edit Mode examples. They only show while no hawk or totem is out.
 local function Sample(on)
 	for i, m in ipairs(rounds) do
 		if on then
@@ -512,7 +516,7 @@ local function Listen(on)
 	end
 end
 
--- Follows every setting it hangs on.
+-- Call after a change to the hawks, totems or player frame settings.
 function M.Apply()
 	if not holder then return end
 	Listen(On())

@@ -246,12 +246,6 @@ function M.StartChurn(seconds)
 	C_Timer.After(c.seconds, EndChurn)
 	return true
 end
-function M.StopChurn()
-	if M.churn.running then
-		collectgarbage("restart")
-		M.churn.running = false
-	end
-end
 function M.ChurnLeft(now)
 	local c = M.churn
 	if not c.running then return nil end

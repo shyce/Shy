@@ -1,84 +1,60 @@
--- Shy.Immersion: how quests reach the player and how much of the screen stays in the way. Questing by
--- guide or by zone, quest givers by hand or instant turn-in and the waypoint arrow (ShyQuest's), quest
--- text, the HUD fading when idle with a few pieces keeping watch, and the game's camera and map
--- switches. One builder serves the setup step and the /shy window's Play room.
+-- Shy.Immersion: the questing choices, fading the HUD when idle, and hiding it behind a quest dialog.
+-- The questing style, instant turn-in and the waypoint arrow belong to ShyQuest; this file reads and sets them.
+-- The same choices show in setup, in the /shy window's Play room and in Settings.
 --
---   Shy.Immersion.QuestText() / SetQuestText(mode)         "instant" | "normal" | "immersive"
---   Shy.Immersion.TextSize() / SetTextSize(size)           quest text's size, 0.8 to 1.5 of the game's (1)
---   Shy.Immersion.QuestFontHeight(name, size)              a quest font of the game's at that size
---   Shy.Immersion.ReadAloud() / SetReadAloud(on)           recorded voices in the immersive dialog; nil
---                                                          without the voice addon joined (Voice.lua)
---   Shy.Immersion.Greetings() / SetGreetings(on)           NPCs greet you and read a quest's page aloud at every
---                                                          talk, not only the first; nil where the voice addon
---                                                          can't be asked
---   Shy.Immersion.Questing() / SetQuesting(style)          "guide" | "zone"; nil without ShyQuest
+--   Shy.Immersion.QuestText() / SetQuestText(mode)         "instant" | "normal" | "immersive". Set returns false
+--                                                          when the game refused
+--   Shy.Immersion.TextSize() / SetTextSize(size)           quest text size, 0.8 to 1.5; 1 is the game's
+--   Shy.Immersion.QuestFontHeight(name, size)              the height of a game quest font at that size, or nil
+--   Shy.Immersion.ReadAloud() / SetReadAloud(on)           recorded voices; nil unless the voice addon is joined
+--                                                          (Voice.lua)
+--   Shy.Immersion.Greetings() / SetGreetings(on)           NPCs greet you and read quests every time, not once; nil
+--                                                          when the voice addon's setting can't be read
+--   Shy.Immersion.Questing() / SetQuesting(style)          "quests" | "zone" | "guide"; nil without ShyQuest
+--   Shy.Immersion.Fitting()                                the same, but "zone" when no guide fits the character
+--   Shy.Immersion.Following(p)                             updates a setup plan's questing style to Fitting()
 --   Shy.Immersion.InstantTurnIn() / SetInstantTurnIn(on)   nil without ShyQuest
---   Shy.Immersion.WaypointArrow() / SetWaypointArrow(on)   nil without ShyQuest; the character's own
+--   Shy.Immersion.WaypointArrow() / SetWaypointArrow(on)   nil without ShyQuest; saved per character
 --   Shy.Immersion.Fade() / SetFade(on)                     fade the HUD when idle
---   Shy.Immersion.Hold(key, on)        keep the HUD up while on (something on screen wants to be seen)
---   Shy.Immersion.Quiet(key, on, frame, still)  fade the HUD while on, idle or not; never in a fight. frame:
---                                      the piece asking (a dialog): the cursor on it is in the dialog. still:
---                                      nothing comes back under the cursor while it is on
---   Shy.Immersion.Faded()              the HUD is faded or on its way
---   Shy.Immersion.Solid(frame)         a window or tooltip a dialog just showed: solid while quiet
---   Shy.Immersion.Watch(key, frame, how)  frame keeps watch with the piece `key` while the HUD is faded:
---                                      "chat", "group", "minimap", "map", or a key of the addon's own.
---                                      how: nil for content, "housing" for a panel under it, false to
---                                      take it out again
---   Shy.Immersion.News(key, seconds)   the piece has news: it lights up for a while (12 seconds)
---   Shy.Immersion.Depth()              0 while you play, 1 while you are away (eased between)
---   Shy.Immersion.AwayLine()           the away board's line (time away, what came in), or nil
---   Shy.Immersion.board                the board (Away.lua): Set(depth, now, since, came), Drop()
---   Shy.Immersion.Section(parent, width, plan, at)   the choices: picks into plan.immersion, or live without a
---                                      plan. at: made in turns in a room of the /shy window (UI.InTurns)
---   Shy.Immersion.GAME                 the game's camera and map switches, as Setup.GAME entries
+--   Shy.Immersion.Hold(key, on)        keeps the HUD from fading while on
+--   Shy.Immersion.Quiet(key, on, frame, still)   hides the HUD behind a dialog while on, except in combat. frame: the
+--                                      dialog. still: pieces don't come back under the cursor
+--   Shy.Immersion.Faded()              whether the HUD is faded or fading
+--   Shy.Immersion.Solid(frame)         while Quiet is on, shows a window or tooltip at full alpha at once
+--   Shy.Immersion.Watch(key, frame, how)   keeps a frame readable while the HUD is faded. key: "chat", "group",
+--                                      "minimap", "map" or a new one. how: nil for content, "housing" for a
+--                                      background that fades with the HUD, false to remove the frame
+--   Shy.Immersion.News(key, seconds)   shows that key's frames at full alpha for a while (12 seconds)
+--   Shy.Immersion.Depth()              how far the away screen is up, 0 to 1
+--   Shy.Immersion.AwayLine()           the time away and what came in, as text; nil when you're not away
+--   Shy.Immersion.board                the away screen (Away.lua): Set(depth, now, since, came), Drop()
+--   Shy.Immersion.Section(parent, width, plan, at, part)   builds the choices. They go into plan.immersion, or apply
+--                                      live when plan is nil. at: see UI.InTurns. part: see the function
+--   Shy.Immersion.GAME                 the game's camera and map options, as Setup.GAME entries
 --
--- Bus: SHY_IMMERSION (what, value) when a choice changes: "questText", "textSize", "voice", "greetings", "questing", "turnIn",
---      "arrow", "fade", "game".
---      SHY_IMMERSION_FADE (faded) as the HUD starts to fade, and once it is all the way back.
---      SHY_IMMERSION_QUIET (level) while a dialog keeps the screen quiet: how much of the nameplates to show.
---      SHY_IMMERSION_NEWS (key) when a piece of the watch lights up.
+-- Bus: SHY_IMMERSION (what, value) when a choice changes: "questText", "textSize", "voice", "greetings", "questing",
+--      "turnIn", "arrow", "fade", "game".
+--      SHY_IMMERSION_FADE (faded) when the HUD starts to fade, and when it's all the way back.
+--      SHY_IMMERSION_QUIET (level) how much of the nameplates to show behind a dialog, 0 to 1.
+--      SHY_IMMERSION_NEWS (key) when News lights a piece while the HUD is faded.
 --
--- Quest text: instant and normal are the game's Instant Quest Text setting (kept and given back through
--- Setup.Take / Setup.Return). Immersive leaves that setting off and is stored per profile
--- (ShyCoreDB.immersion.immersive) for the quest dialog (Shy.Talk, Talk.lua) to act on; it hears of a
--- change through SHY_IMMERSION, and without it the game's own window shows the text as normal. A dialog
--- that wants the screen to itself calls Quiet while it is up, and stands on UIParent only with
--- SetIgnoreParentAlpha(true).
+-- Quest text: "instant" and "normal" are the game's Instant Quest Text setting. "immersive" is ours, saved in the
+-- profile (immersion.immersive), and Talk.lua shows it.
 --
--- What fades is UIParent's alpha. Nameplates and chat bubbles belong to the world, not to UIParent, and
--- stay. Alpha is not protected, so the HUD can come back in a fight.
+-- Fading sets UIParent's alpha. That isn't protected, so the HUD can come back in combat. Nameplates and chat bubbles
+-- aren't under UIParent and stay.
 --
--- The watch: while the HUD is faded, chat, the group, the minimap and the open map stay readable. Only
--- their content keeps watch: a piece's housing (the panel UI.Panel drew, listed in its frame's
--- shyHousing, what its owner added there, and a frame joined as "housing") fades away with the HUD, so
--- words, bars and the map stand on the world alone. Each piece is lifted off UIParent's alpha
--- (SetIgnoreParentAlpha) and given its own, dimmed while you play. News lights a piece to full for a
--- while: someone talking lights chat, the group changing or a member fighting lights the group, a new
--- area the minimap, and an addon's own news comes through News. The game writes the map's alpha every
--- frame (its own fade while moving), so the map is lifted and never dimmed. The game never writes the
--- alpha of its chat frames, minimap cluster or party frame, so theirs is ours while kept; chat tabs (the
--- game animates them) go with the HUD. Anything of an addon's joins through Watch.
+-- The watch: chat, group, minimap and the open map stay readable while the HUD is faded. Their frames get
+-- SetIgnoreParentAlpha(true) and an alpha from here. Backgrounds ("housing", a frame's shyHousing list) still fade.
+-- The game sets the map's alpha every frame, so the map is never dimmed. It also animates the chat tabs, so those
+-- fade with the HUD.
 --
--- Away: once nothing has been heard from you for a minute after the fade (the cursor, the character
--- moving, anything that keeps the HUD up), the watch goes down too and the away board comes up
--- (Away.lua): the world darkens, your character stands on a lit floor, chat stands large beside it,
--- and the board says how long you have been away, what came in meanwhile (whispers, group and guild
--- lines, the group changing) and how things stand. The housing never comes back while away.
--- A piece with news while you are away is lit once you are back, for a while. The board falls in half
--- a second, the HUD coming back under it as quickly as ever. A fight, a quiet dialog or the fade
--- switched off hands everything back as it was.
+-- Away: a minute after the fade without any input, the watched pieces fade too and the away screen comes up. Combat, a
+-- dialog or switching the fade off ends it.
 --
--- While a dialog keeps the screen quiet, it comes back by where the cursor rests, not all at once: one of
--- Shy's own boxes (Shy.HUD) under the cursor comes back alone; anything else of the game's (action bars,
--- chat, minimap) comes back together, as UIParent, Shy's boxes staying quiet unless the cursor is on them;
--- resting on the world brings back the nameplates (ShyPlates' own plates follow SHY_IMMERSION_QUIET).
--- Something comes back once the cursor has rested on it a moment, and stays while the cursor is on it,
--- while it moves about outside the dialog and for a while after, and a moment after it is back on the
--- dialog: time to drag a window or move a bag. A still quiet (the quest dialog's) brings nothing back that
--- way. Windows (the game's panels, bags, anything Esc closes, Shy's windows) and tooltips (the game's and
--- Shy's hovers) stay solid meanwhile: they are set to ignore UIParent's alpha while quiet, nothing else,
--- and put back after. A fight ends it all at once.
+-- Quiet: pieces come back while the cursor rests on them (Look), unless `still` is set. Each of our HUD boxes comes
+-- back alone. The game's frames come back together, since they share UIParent's alpha. Resting on the world brings
+-- back the nameplates. Windows and tooltips always stay solid (Lifts). Combat ends it at once.
 
 local Shy = Shy
 local UI, S = Shy.UI, Shy.Setup
@@ -95,7 +71,7 @@ local function Db()
 	return db.immersion
 end
 
--- ShyQuest, once loaded and new enough to answer.
+-- ShyQuest, or nil when it isn't loaded or is too old for these calls.
 local function Quest()
 	local quest = Shy.addons.Quest
 	if quest and quest.db and quest.SetQuestStyle and quest.SetInstantTurnIn and quest.HasGuide then return quest end
@@ -114,7 +90,7 @@ function I.QuestText()
 	return S.Is(INSTANT) and "instant" or "normal"
 end
 
--- The game's setting for it; false when the game kept it as it was.
+-- Sets the game's option. False when the game refused.
 local function WriteText(mode)
 	local want = mode == "instant"
 	if S.Is(INSTANT) == want then return true end
@@ -134,19 +110,17 @@ function I.SetQuestText(mode)
 	return ok
 end
 
--- Quest text size: the game's quest fonts (quest, gossip and book pages) and the immersive stage's words.
--- A font object of the game's is given a height, never a file, so every alphabet keeps its own; one never
--- changed is never written.
+-- Quest text size: the game's fonts for quests, gossip and books, and our dialog's text. Only the height is set, never
+-- the font file, so every alphabet keeps the right font. At size 1 the fonts are left alone.
 
 I.SIZE_MIN, I.SIZE_MAX, I.SIZE_STEP = 0.8, 1.5, 0.05
 local QUEST_FONTS = { "QuestFont", "QuestFontLeft", "QuestTitleFont", "QuestTitleFontBlackShadow", "QuestFontNormalSmall" }
-local fontHeight = {}   -- font object's name -> the height the game gave it, once this has changed it
+local fontHeight = {}   -- font name -> the game's height, for the fonts we changed
 
 function I.TextSize()
 	return Db().textSize or 1
 end
 
--- The height a quest font has at a size: the game's own, scaled, on a whole unit.
 function I.QuestFontHeight(name, size)
 	local font = _G[name]
 	if not font then return nil end
@@ -176,8 +150,7 @@ end
 
 Shy:On("SHY_LOGIN", SizeFonts)
 
--- Voices: the people in the immersive dialog speaking in recorded voices (Shy.Voice). The voice addon's own
--- switches, so there is one setting, wherever it is changed; nil without it, or while it is kept on its own.
+-- Voices and greetings are saved by the voice addon, not here, so its options and ours always agree.
 
 function I.ReadAloud()
 	return Shy.Voice.On()
@@ -190,8 +163,6 @@ function I.SetReadAloud(on)
 	Tell("voice", on)
 end
 
--- Greetings: an NPC's opening words read at every talk, not only the first (the voice addon's own setting); a
--- quest's page goes by it too (Voice.lua).
 function I.Greetings()
 	return Shy.Voice.Greetings()
 end
@@ -205,7 +176,6 @@ end
 
 -- ShyQuest's settings
 
--- How you quest, by its word: your quests alone, the zone's route, or a guide.
 local STYLES = { quests = "Simple", zone = "Zone", guide = "Guide" }
 
 function I.Questing()
@@ -220,8 +190,7 @@ function I.SetQuesting(style)
 	Tell("questing", style)
 end
 
--- The way you quest as setup's Play page shows it: the one on your screen, with zones where no guide fits this
--- character.
+-- The questing style setup shows. ShyQuest can be set to a guide while none fits this character.
 function I.Fitting()
 	local quest = Quest()
 	if not quest then return nil end
@@ -229,8 +198,8 @@ function I.Fitting()
 	return (style == "guide" and not quest:HasGuide()) and "zone" or style
 end
 
--- A setup plan's way of questing, kept to the one on your screen: a pick on setup's Play page goes on at once, and
--- so does the quest row's on Home. (Without ShyQuest here to say: as planned.)
+-- Setup applies a questing pick at once, so the plan has to follow what's live. p: plan.immersion. Without ShyQuest
+-- it stays as planned.
 function I.Following(p)
 	local now = I.Fitting()
 	if now and p.questing ~= nil then p.questing = now end
@@ -251,7 +220,7 @@ function I.SetInstantTurnIn(on)
 	Tell("turnIn", on)
 end
 
--- ShyQuest with a waypoint arrow to ask about.
+-- ShyQuest, or nil when it has no waypoint arrow.
 local function Arrow()
 	local quest = Quest()
 	if quest and quest.WaypointArrow and quest.SetWaypointArrow then return quest end
@@ -271,7 +240,7 @@ function I.SetWaypointArrow(on)
 	Tell("arrow", on)
 end
 
--- The game's own switches (Options > Controls, and the map's fade while moving)
+-- Camera and map options
 
 I.GAME = {
 	{ key = "slopes", title = "Camera follows slopes", say = "Tilts as you climb and descend",
@@ -282,7 +251,7 @@ I.GAME = {
 		want = { mapFade = "1" } },
 }
 
--- The ones this client has and lets an addon set.
+-- The entries of GAME that this client has and lets an addon set.
 local function Switches()
 	local out = {}
 	for _, def in ipairs(I.GAME) do
@@ -297,43 +266,41 @@ local function SetSwitch(def, on)
 	return S.Is(def) == on
 end
 
--- The HUD fading when idle
+-- Fading the HUD when idle
 --
--- Anything happening keeps the HUD up: a fight, a target, a cast, typing, a window or pop-up, the cursor
--- carrying something or resting on the interface (not the world, nor a nameplate in it), layout mode,
--- being dead. Health and power coming back after a fight fire UNIT_HEALTH / UNIT_POWER_UPDATE (the
--- numbers themselves are secret), and stop once they are full. Using things counts too: an instant
--- spell or an item, looting, a quest taken or handed in, the game refusing something, a modifier key.
--- The cursor moving brings it back; it doesn't move while the camera turns, and the character moving
--- doesn't bring it back either: that is the point of the fade. It does count as you being there.
+-- Busy() and the EVENTS list keep the HUD up. Health and power are secret numbers, so regenerating is seen by its
+-- events, which stop once you're full. Moving the character or turning the camera doesn't bring the HUD back, but
+-- moving does count as being there, so the away screen stays down.
 
-local IDLE = 30       -- seconds of nothing before it fades
-local OUT = 1.5       -- seconds to fade away
+local IDLE = 30       -- idle seconds before the fade
+local OUT = 1.5       -- seconds to fade out
 local BACK = 0.15     -- seconds to come back
-local CHECK = 0.1     -- seconds between looks at the screen
+local CHECK = 0.1     -- seconds between calls to Busy
 local MOVE = 4        -- cursor travel that counts as moving it, in screen pixels
 local PANELS = { "left", "center", "right", "doublewide", "fullscreen" }
-local WINDOWS = { "SettingsPanel" }   -- the map keeps watch instead
+local WINDOWS = { "SettingsPanel" }   -- not the map: it's watched instead
 
 -- The watch
-local REST = 0.45     -- how much of a piece shows while you play
-local NEWS = 12       -- seconds a piece stays lit for news
+local REST = 0.45     -- a watched piece's alpha while nothing happens in it
+local NEWS = 12       -- seconds News keeps a piece lit
 local LIT_IN = 0.3    -- seconds a piece takes to light up
-local LIT_OUT = 2.5   -- and to settle again
-local AWAY = 60       -- seconds of nothing after the fade before you are away
-local AWAY_IN = 3.5   -- seconds the board takes to come up
-local AWAY_OUT = 0.5  -- and to fall once you are back
+local LIT_OUT = 2.5   -- seconds it takes to dim again
+local AWAY = 60       -- idle seconds after the fade before you're away
+local AWAY_IN = 3.5   -- seconds the away screen takes to come up
+local AWAY_OUT = 0.5  -- seconds it takes to go
 
 local driver = CreateFrame("Frame")
 driver:Hide()
 local listen = CreateFrame("Frame")
 local news = CreateFrame("Frame")
 local alpha, faded = 1, false
-local last, since, cx, cy = 0, 0, nil, nil   -- last: when something last wanted the HUD up
-local active = 0                              -- when you were last heard from: last, or the character moving
-local casting, broken = false, false
-local calm = { on = false, planned = false, at = 0, EVERY = 0.5 }   -- nothing to do but wait for stillness (Update): looked at EVERY seconds
-local holds, quiets, stills = {}, {}, {}
+local last, since, cx, cy = 0, 0, nil, nil   -- last: when something last kept the HUD up. since: seconds since a CHECK
+local active = 0                              -- as last, but moving the character counts too
+local casting, broken = false, false          -- broken: Update raised an error, so the fade is off for the session
+-- calm: the HUD is up and there's nothing to do but wait for you to go idle. Then Update runs from a timer every
+-- calm.EVERY seconds instead of every frame.
+local calm = { on = false, planned = false, at = 0, EVERY = 0.5 }
+local holds, quiets, stills = {}, {}, {}      -- by the key given to Hold and Quiet
 
 local function Set(a)
 	if a == alpha then return end
@@ -360,14 +327,13 @@ local function Shown(frame)
 	return not issecretvalue(shown) and shown == true
 end
 
--- On screen: shown, and so is everything it stands on.
 local function Visible(frame)
 	if type(frame) ~= "table" or not frame.IsVisible then return false end
 	local visible = frame:IsVisible()
 	return not issecretvalue(visible) and visible == true
 end
 
--- The game's windows, and ours (Shy.HUD.AnyWindow says when one of ours is open).
+-- Whether any window is open, the game's or ours.
 local function Windows()
 	for _, key in ipairs(PANELS) do
 		if GetUIPanel(key) then return true end
@@ -384,8 +350,7 @@ local function Windows()
 	return Shy.HUD.AnyWindow() or StaticPopup_IsAnyDialogShown() or IsAnyBagOpen()
 end
 
--- The cursor resting on a piece of the interface: you are reading it. The world and what stands in it
--- (a nameplate is forbidden: nothing can be asked of it) is not.
+-- Whether the cursor is on the interface, not the world or a nameplate. Nameplates are forbidden frames.
 local function OnInterface()
 	local foci = GetMouseFoci()
 	local frame = foci and foci[1]
@@ -408,29 +373,31 @@ local function Busy()
 		or UnitIsDeadOrGhost("player") or Shy.HUD.IsUnlocked() or S.IsOpen() or Windows() or Resting()
 end
 
--- The quiet screen, piece by piece (see the header)
+-- Quiet: the screen behind a dialog
 
 local SOFT_IN = 0.3   -- seconds a piece takes to come back while a dialog is up
-local SOFT_OUT = 0.9  -- and to go quiet again
+local SOFT_OUT = 0.9  -- seconds it takes to go again
 local DWELL = 0.3     -- seconds the cursor rests on a piece before it comes back
-local GRACE = 6       -- seconds a piece stays after the cursor last moved outside the dialog
+local GRACE = 6       -- seconds a piece stays after the cursor last moved outside the dialog, so you can move a bag
 local HANDBACK = 1.5  -- seconds a piece stays once the cursor is back on the dialog
 local TIPS = { "GameTooltip", "ShoppingTooltip1", "ShoppingTooltip2", "ItemRefTooltip", "ItemRefShoppingTooltip1",
 	"ItemRefShoppingTooltip2" }
 local BAGS = { "ContainerFrameCombinedBags", "ContainerFrame1", "ContainerFrame2", "ContainerFrame3", "ContainerFrame4",
 	"ContainerFrame5", "ContainerFrame6", "ContainerFrame7" }
 
-local areas = {}      -- a Shy box -> { was = ignored its parent's alpha, base = its own alpha, level = 0 to 1 }
-local hooked = {}     -- frames whose own SetAlpha is followed
-local lifted = {}     -- a window or tooltip -> whether it ignored its parent's alpha before
-local seen, shown = {}, {}   -- a piece ("screen", "world" or a box) -> since when the cursor rests on it; shown
-local plates = 1      -- how much of the nameplates shows (SHY_IMMERSION_QUIET)
-local moved, back = 0, nil   -- when the cursor last moved outside the dialog; when it came back onto it
-local writing = false
-local Shade                  -- the watch's housing shader, below
+-- In these tables `was` is the frame's IsIgnoringParentAlpha() from before, and `base` the alpha its owner wants.
+local areas = {}      -- one of our HUD boxes -> { was, base, level = 0 to 1 }
+local hooked = {}     -- frames whose SetAlpha is hooked
+local lifted = {}     -- a window or tooltip -> its `was`
+-- Keyed by a box, "screen" (every game frame) or "world" (nameplates).
+local seen, shown = {}, {}   -- when the cursor came to rest on it; whether it's back
+local plates = 1      -- how much of the nameplates shows
+local moved, back = 0, nil   -- when the cursor last moved outside the dialog; when it came back to it
+local writing = false        -- true while this file sets an alpha, so the SetAlpha hook ignores it
+local Shade                  -- defined below
 
--- The watch's pieces: the frames keeping watch with each, how much of it shows now, and whether it is lit.
--- A lift piece is lifted off UIParent's alpha and never dimmed (the game writes the map's own).
+-- One key of the watch. level: how much of it shows. lit: until when News lights it, or true for news while away.
+-- lift: never dimmed.
 local function Piece(lift)
 	return { frames = {}, level = 1, lift = lift }
 end
@@ -441,14 +408,13 @@ local BUILT_IN = {
 	minimap = function(fn) fn(rawget(_G, "MinimapCluster")) end,
 	map = function(fn) fn(rawget(_G, "WorldMapFrame")) end,
 }
-local kept = {}       -- a frame keeping watch -> { key, frame, base = its own alpha, was = ignored its parent's alpha,
-                      --   housing = a panel rather than content, house = its housing regions, own = their own alphas }
-local shade = 1               -- how much of the housing shows: 1 with the HUD, else 0
-local away, awayAt = 0, nil   -- how far the away board is up; when you went away
-local tally = {}              -- what came in while away: word -> count
--- The board itself is Away.lua's (I.board), told how far up it is at every frame.
+-- A watched frame -> { key, frame, base, was, housing = the whole frame is a background, house = its background
+-- regions, own = each region's alpha, homes = the child frames that have any, walked = the count they were found at }
+local kept = {}
+local shade = 1               -- how much of the backgrounds shows
+local away, awayAt = 0, nil   -- how far the away screen is up, 0 to 1; when you went away
+local tally = {}              -- what came in while away: a word of WORDS -> count
 
--- What came in while away, as words: "2 whispers", "5 group lines" ...
 local TALLY = {
 	CHAT_MSG_WHISPER = "whisper", CHAT_MSG_BN_WHISPER = "whisper",
 	CHAT_MSG_PARTY = "group", CHAT_MSG_PARTY_LEADER = "group", CHAT_MSG_RAID = "group", CHAT_MSG_RAID_LEADER = "group",
@@ -467,7 +433,6 @@ local function Since(seconds)
 	return math.floor(minutes / 60) .. " h " .. (minutes % 60) .. " min"
 end
 
--- What came in, as words, in the order of WORDS.
 local function Came()
 	local out = {}
 	for _, def in ipairs(WORDS) do
@@ -499,15 +464,13 @@ local function Paint(box, area)
 	writing = false
 end
 
--- A kept frame's alpha: its own, times how much of its piece shows.
 local function Dim(frame, entry)
 	writing = true
 	frame:SetAlpha(entry.base * pieces[entry.key].level)
 	writing = false
 end
 
--- An owner setting its frame's alpha while it is quiet or keeping watch: kept as the frame's own, and
--- the quiet or the watch laid over it.
+-- After any SetAlpha on a frame we dim: when its owner set it, that's the new base, and ours goes on top again.
 local function Followed(frame, a)
 	if writing or issecretvalue(a) then return end
 	local area, entry = areas[frame], kept[frame]
@@ -533,7 +496,7 @@ local function Owner(box)
 	return false
 end
 
--- Shy's own boxes, each its own piece; windows are lifted instead.
+-- Takes over the alpha of our HUD boxes. Windows stay solid instead (Lifts).
 local function Gather()
 	Shy.HUD.Each(function(box)
 		if areas[box] or box.foreign or box.window or not Shown(box) or Owner(box) then return end
@@ -555,14 +518,14 @@ local function Let(box)
 	writing = false
 end
 
--- Windows and the game's tooltips stay solid; never a protected frame.
+-- Shows a frame at full alpha while UIParent is faded. Protected frames are left alone.
 local function Lift(frame)
 	if lifted[frame] ~= nil or not Shown(frame) or frame:IsProtected() then return end
 	lifted[frame] = frame:IsIgnoringParentAlpha() == true
 	frame:SetIgnoreParentAlpha(true)
 end
 
--- The game's tooltips and Shy's hovers (ShyTip shows the game's in a hover and hides the tooltip itself).
+-- The game's tooltips, and ours (Shy.Hover).
 local function Tips()
 	for _, name in ipairs(TIPS) do Lift(_G[name]) end
 	if Shy.Hover and Shy.Hover.Each then Shy.Hover.Each(Lift) end
@@ -577,7 +540,7 @@ local function Lifts()
 	for _, name in ipairs(BAGS) do Lift(_G[name]) end
 	for _, name in ipairs(UISpecialFrames) do Lift(_G[name]) end
 	for _, frame in ipairs(UI.EscFrames) do Lift(frame) end
-	-- The game's questions (dropping an item, abandoning a quest) are answered over the dialog, so they stay seen.
+	-- The game's yes/no questions, such as deleting an item.
 	StaticPopup_ForEachShownDialog(Lift)
 	Shy.HUD.Each(function(box)
 		if box.window and not box.foreign then Lift(box) end
@@ -603,18 +566,16 @@ end
 
 -- The watch
 
--- A frame the game hides for a roleset (ShyFrames stands the party frame down that way) isn't on screen.
+-- The game can hide a frame by roleset while IsShown still says true. ShyFrames hides the party frame that way.
 local function Filtered(frame)
 	return type(frame.IsRolesetFiltered) == "function" and frame:IsRolesetFiltered() == true
 end
 
--- A piece's housing: every region in a frame's shyHousing, the frame's own and its children's, each
--- with its own alpha to go back to. A region's own alpha (entry.own) is what it had when first seen.
--- The tree is walked once, and again only when some frame was given housing it didn't have (Skin.Homes): a
--- kept minimap or map holds hundreds of pins, too many to walk ten times a second. The frames found with
--- housing (entry.homes) are read again at every look, since a piece can be repainted or drawn more while kept.
+-- Finding a watched frame's backgrounds, in the frame and its children. The map holds hundreds of pins, so the children
+-- are only searched again after a frame gains a background (Skin.Homes counts them). The frames found are read again at
+-- every check, since their backgrounds can be redrawn.
 local skinned = {}
-local DEEP = 4   -- how far down a kept frame's children are looked through
+local DEEP = 4   -- levels of children to search
 local function Take(entry, list)
 	for _, region in ipairs(list) do
 		if entry.own[region] == nil then
@@ -624,7 +585,7 @@ local function Take(entry, list)
 		if entry.own[region] then entry.house[#entry.house + 1] = region end
 	end
 end
--- A frame's own housing into the entry's; whether it has any.
+-- Adds the frame's backgrounds to the entry. True when it has any.
 local function Home(frame, entry)
 	local home = false
 	if type(frame.shyHousing) == "table" then
@@ -662,7 +623,6 @@ local function Housing(frame, entry)
 	Shy.Clock("immersion: a kept frame's tree walked"):Lap(debugprofilestop() - from)
 end
 
--- The housing of a kept frame, and a frame that is housing itself, at how much of the housing shows.
 function Shade(entry)
 	for _, region in ipairs(entry.house) do region:SetAlpha(entry.own[region] * shade) end
 	if entry.housing then
@@ -672,7 +632,6 @@ function Shade(entry)
 	end
 end
 
--- A kept frame as the watch wants it now: its content at its piece's level, its housing at the shade.
 local function Apply(entry)
 	if entry.housing then
 		Shade(entry)
@@ -690,7 +649,6 @@ local function Keep(key, frame, housing)
 		house = {}, own = {}, homes = {} }
 	if not housing then Housing(frame, entry) end
 	kept[frame] = entry
-	-- Its own alpha written meanwhile (by its owner, or the game) is folded in as the new base.
 	Follow(frame)
 	frame:SetIgnoreParentAlpha(true)
 	Apply(entry)
@@ -708,7 +666,7 @@ local function Hand(frame)
 	end
 end
 
--- Everything keeping watch handed back as it was; the pieces rest.
+-- Ends the watch and gives every frame back.
 local function Stand()
 	for frame in pairs(kept) do Hand(frame) end
 	for _, piece in pairs(pieces) do piece.level, piece.lit = 1, nil end
@@ -717,13 +675,12 @@ local function Stand()
 	if I.board then I.board.Drop() end
 end
 
--- Every piece's frames that are on screen keep watch; one hidden meanwhile is handed back.
+-- Watches every frame that's on screen, and gives back the ones that were hidden.
 local keepers = {}
 local function Muster()
 	for key, piece in pairs(pieces) do
 		local builtIn = BUILT_IN[key]
 		if builtIn then
-			-- One keeper a piece, made once.
 			local keep = keepers[key]
 			if not keep then
 				keep = function(frame) Keep(key, frame) end
@@ -737,17 +694,14 @@ local function Muster()
 		if not Shown(frame) then
 			Hand(frame)
 		else
-			-- Repainted or drawn more meanwhile: its housing is gathered again, and all of it set as the
-			-- watch wants it now, whatever was written to it since.
 			if not entry.housing then Housing(frame, entry) end
 			Apply(entry)
 		end
 	end
 end
 
--- Where a piece is wanted: full while lit, else at rest, and down with the HUD as far as the away board
--- is up (the board has the chat). A piece lit while you were away (lit = true) is lit once you are
--- heard from, for a while.
+-- The alpha a watched piece should have: 1 while lit, else REST, and 0 once the away screen is up. News from while you
+-- were away lights the piece when you're back.
 local function Level(piece, now)
 	local lit = false
 	if piece.lit == true then
@@ -759,13 +713,11 @@ local function Level(piece, now)
 	return (lit and 1 or REST) * (1 - away)
 end
 
--- The board, by how far away you are.
 local function Board(now)
 	if I.board then I.board.Set(away, now, Since(now - active), Came()) end
 end
 
--- Each frame while the watch is up. The HUD wanted back brings every piece to full as quickly, and once
--- the HUD is all the way back everything is handed back.
+-- Runs every frame during the watch. want: 1 when the HUD should come back.
 local function Keeping(dt, now, want)
 	local to = (awayAt and want < 1) and 1 or 0
 	local was = away
@@ -788,18 +740,16 @@ local function Keeping(dt, now, want)
 			end
 		end
 	end
-	-- The housing goes with the HUD, at the HUD's pace, and comes back with it alone.
 	local house = want
 	local shaded = shade
 	if house > shade then shade = min(house, shade + dt / BACK) elseif house < shade then shade = max(house, shade - dt / OUT) end
 	if shade ~= shaded then
 		for _, entry in pairs(kept) do Shade(entry) end
 	end
-	-- Handed back once the HUD is all the way back and the board has fallen.
 	if want == 1 and alpha == 1 and away == 0 then Stand() end
 end
 
--- Everything back at once: a fight, an error, the dialog gone in layout mode.
+-- Gives everything back at once, without easing.
 local function Release()
 	for box in pairs(areas) do Let(box) end
 	Unlift()
@@ -816,7 +766,7 @@ local function InDialog()
 	return false
 end
 
--- What the cursor is on: "world", "screen" (the game's own pieces), a Shy box, or nothing to bring back.
+-- What the cursor is on, as a key of `seen`. nil on a window, which is solid already.
 local function Under()
 	local foci = GetMouseFoci()
 	local focus = foci and foci[1]
@@ -831,7 +781,7 @@ local function Under()
 	return focus and "screen" or "world"
 end
 
--- Looks at the cursor: which pieces are wanted now, and which stay.
+-- Picks which pieces show, by where the cursor rests. They stay while you drag something.
 local function Look(now)
 	local inside = InDialog()
 	local want = {}
@@ -839,7 +789,7 @@ local function Look(now)
 		back = back or now
 	else
 		back = nil
-		-- A forbidden frame can't be asked anything: on this client that is a nameplate in the world.
+		-- Under raises an error on a nameplate, a forbidden frame. That counts as the world.
 		local ok, piece = pcall(Under)
 		if not ok then piece = "world" end
 		if piece then want[piece] = true end
@@ -861,14 +811,12 @@ local function Look(now)
 	end
 end
 
--- Softly while the dialog is up; the dialog gone, everything is back as quickly as the screen.
 local function Ease(level, to, dt, quiet)
 	if to > level then return min(to, level + dt / (quiet and SOFT_IN or BACK)) end
 	if to < level then return max(to, level - dt / SOFT_OUT) end
 	return level
 end
 
--- Each frame while quiet, or while coming back from it.
 local function Pieces(dt, quiet)
 	for box, area in pairs(areas) do
 		local to = (quiet and not shown[box]) and 0 or 1
@@ -883,6 +831,7 @@ local function Pieces(dt, quiet)
 	if not quiet and alpha == 1 then Unlift() end
 end
 
+-- The HUD's target alpha.
 local function Want()
 	if InCombatLockdown() then return 1 end
 	if next(quiets) and not Shy.HUD.IsUnlocked() then return shown.screen and 1 or 0 end
@@ -893,8 +842,7 @@ end
 local function Update(self, dt)
 	local wasCalm = calm.on
 	local now = GetTime()
-	-- (The family's one look at the cursor this frame: faded, this runs every frame.)
-	local x, y = Shy.Hover.Cursor()
+	local x, y = Shy.Hover.Cursor()   -- read once per frame for all of our addons
 	if cx and abs(x - cx) + abs(y - cy) > MOVE then
 		last, active = now, now
 		if not InDialog() then moved = now end
@@ -906,7 +854,7 @@ local function Update(self, dt)
 		since = 0
 		if Busy() then last, active = now, now end
 		if IsPlayerMoving() then active = now end
-		-- A flight is travel, not being away: no away board, and the minimap stays lit to watch.
+		-- On a flight the away screen stays down and the minimap stays lit.
 		if UnitOnTaxi("player") then
 			active = now
 			pieces.minimap.lit = now + NEWS
@@ -922,7 +870,6 @@ local function Update(self, dt)
 			end
 		elseif not next(quiets) and Enabled() and now - last >= IDLE then
 			Muster()
-			-- Away: nothing heard from you for a minute after the fade.
 			if now - active - IDLE >= AWAY then awayAt = awayAt or now else awayAt = nil end
 		end
 	end
@@ -937,16 +884,14 @@ local function Update(self, dt)
 	end
 	Pieces(dt, quiet)
 	if next(kept) then
-		-- A dialog taking the screen has it whole: the watch stands down.
+		-- A dialog ends the watch.
 		if quiet or next(quiets) then Stand() else Keeping(dt, now, want) end
 	end
 	if alpha == 1 and not Active() and not next(areas) and not next(kept) and plates == 1 then self:Hide() end
-	-- Calm: the HUD whole and wanted so, nothing quiet, lifted or keeping watch. All there is to do is wait for
-	-- you to go still, and that is looked at CALM seconds apart, not at every frame.
 	calm.on = alpha == 1 and want == 1 and not quiet and not next(quiets) and not next(areas) and not next(kept) and plates == 1
 end
 
--- An error must never leave the screen faded: the HUD comes back and stays for the session.
+-- An error must never leave the screen faded, so the HUD comes back and stays up for the session.
 calm.Frame = Shy.Clocked("immersion: frame", function(self, dt)
 	local ok, err = pcall(Update, self, dt)
 	if ok then return end
@@ -1010,15 +955,13 @@ local ENDS = { UNIT_SPELLCAST_STOP = true, UNIT_SPELLCAST_CHANNEL_STOP = true, U
 listen:SetScript("OnEvent", function(_, event)
 	Poke()
 	if CASTS[event] then casting = true elseif ENDS[event] then casting = false end
-	-- A fight brings everything back at once.
 	if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_ENTER_COMBAT" then
 		Set(1)
 		Release()
 	end
 end)
 
--- What is news for a piece: people talking (channels and the game's own lines aren't), the group
--- changing or a member's health moving, a new area. A whisper is lit longer.
+-- Events that light a watched piece. Public channels and system messages don't. LONGER: seconds, instead of NEWS.
 local NEWS_OF = {
 	CHAT_MSG_SAY = "chat", CHAT_MSG_YELL = "chat", CHAT_MSG_EMOTE = "chat", CHAT_MSG_PARTY = "chat",
 	CHAT_MSG_PARTY_LEADER = "chat", CHAT_MSG_RAID = "chat", CHAT_MSG_RAID_LEADER = "chat", CHAT_MSG_RAID_WARNING = "chat",
@@ -1029,9 +972,9 @@ local NEWS_OF = {
 }
 local LONGER = { CHAT_MSG_WHISPER = 20, CHAT_MSG_BN_WHISPER = 20 }
 
-news:SetScript("OnEvent", function(_, event, unit)
-	if event == "UNIT_HEALTH" then
-		if type(unit) == "string" and not issecretvalue(unit) and unit:sub(1, 5) == "party" then I.News("group") end
+news:SetScript("OnEvent", function(_, event)
+	if event == "UNIT_HEALTH" then   -- registered for your party members only
+		I.News("group")
 		return
 	end
 	local word = TALLY[event]
@@ -1039,16 +982,16 @@ news:SetScript("OnEvent", function(_, event, unit)
 	I.News(NEWS_OF[event], LONGER[event])
 end)
 
--- Starts or stops the driver and its events after any change.
+-- Starts or stops the driver and its events. Called after any change.
 local function Wake()
-	calm.Fast()   -- (looked at on the next frame, whatever it waited for)
+	calm.Fast()
 	if Active() then
 		if not listen.on then
 			listen.on = true
 			for _, event in ipairs(EVENTS) do listen:RegisterEvent(event) end
 			for _, event in ipairs(PLAYER) do listen:RegisterUnitEvent(event, "player") end
 			for event in pairs(NEWS_OF) do news:RegisterEvent(event) end
-			news:RegisterEvent("UNIT_HEALTH")
+			news:RegisterUnitEvent("UNIT_HEALTH", "party1", "party2", "party3", "party4")
 		end
 		Poke()
 		driver:Show()
@@ -1059,7 +1002,7 @@ local function Wake()
 			news:UnregisterAllEvents()
 			casting = false
 		end
-		-- Switched off mid-fade: it comes back as quickly as for a fight, then the driver stops itself.
+		-- Still running until the HUD is back; Update hides it then.
 		driver:SetShown(alpha < 1 or next(areas) ~= nil or next(lifted) ~= nil or next(kept) ~= nil or plates < 1)
 	end
 end
@@ -1095,15 +1038,13 @@ function I.Faded()
 	return faded
 end
 
--- A window or tooltip just shown by a dialog: solid at once rather than at the next look, and with a
--- tooltip whatever hover or comparison came up with it.
+-- Without this a new window stays faded until the next check. Also covers the tooltips that came up with it.
 function I.Solid(frame)
 	if not Quieting() then return end
 	Lift(frame)
 	Tips()
 end
 
--- A question of the game's asked while a dialog quiets the screen: solid as it comes, not at the next look.
 hooksecurefunc("StaticPopup_Show", function()
 	if Quieting() then StaticPopup_ForEachShownDialog(Lift) end
 end)
@@ -1135,7 +1076,7 @@ end
 function I.Depth()
 	return away
 end
--- Nothing comes up by itself while you're away (the send-off, What's new): a window would bring you back.
+-- An open window counts as activity, so nothing may open by itself while you're away.
 Shy.Queue.Hold(function() return away > 0 end)
 
 function I.AwayLine()
@@ -1145,8 +1086,7 @@ end
 Shy:On("SHY_HUD_LAYOUT", Poke)
 Shy:On("SHY_LOGIN", Wake)
 
--- /shy watch: what keeps watch right now, piece by piece, for when something on screen looks wrong.
--- (For finding faults: what keeps watch while the HUD is faded. Not listed.)
+-- /shy watch, for debugging: prints every watched frame. Not listed in the help.
 Shy.Command("watch", nil, function()
 	local count = 0
 	for _ in pairs(kept) do count = count + 1 end
@@ -1160,8 +1100,7 @@ Shy.Command("watch", nil, function()
 	end
 end)
 
--- /shy away: the away board now, as if you had been still a minute and a half. Anything you do brings the HUD back
--- as ever. (For looking at the board. Not listed.)
+-- /shy away, for debugging: brings up the away screen now. Not listed in the help.
 Shy.Command("away", nil, function()
 	if not Enabled() then
 		core:Print("away: turn on Fade HUD when idle first.")
@@ -1176,22 +1115,20 @@ Shy.Command("away", nil, function()
 	core:Print("away: keep the mouse still. Clear your target and close your windows.")
 end)
 
--- The choices, for the setup window and the /shy window
+-- The choices, shown in setup and in the /shy window
 
 local QUESTING = {
 	{ value = "quests", glyph = "note", name = "Simple", say = "Your quests by zone, in a simple tracker." },
 	{ value = "zone", glyph = "go", name = "Zone", say = "The quests where you are, in the order to do them." },
 	{ value = "guide", glyph = "book", name = "Guide", say = "A leveling guide picks your next step." },
 }
--- What happens at a quest giver is one choice: quests read, and then how their text comes, or taken in a
--- click. Instant turn-in and a kind of quest text are never picked together. Instant text leads: it is the
--- one a first setup recommends (Plan). Instant turn-in comes last: it takes and hands in for you, yours to ask for.
--- Each `say` fits two lines of a tile a quarter of the setup page wide: a third line runs out of its foot.
+-- One choice over two settings, quest text and instant turn-in. `say` must fit two lines of a tile a quarter of the
+-- setup page wide.
 local GIVERS = {
 	{ value = "instant", glyph = "fly", name = "Instant text", say = "Quest text shows all at once." },
 	{ value = "normal", glyph = "note", name = "Normal text", say = "Quest text fades in as you read." },
 	{ value = "immersive", glyph = "talk", name = "Immersive", say = "Talking heads tell the story." },
-	{ value = "turnIn", glyph = "use", name = "Instant turn-in", say = "Talk to take and hand in quests." },
+	{ value = "turnIn", glyph = "use", name = "Instant turn-in", say = "Talk to take and turn in quests." },
 }
 local TEXTS = {
 	{ value = "instant", glyph = "fly", name = "Instant", say = "Quest text shows all at once." },
@@ -1199,25 +1136,23 @@ local TEXTS = {
 	{ value = "immersive", glyph = "talk", name = "Immersive", say = "Talking heads tell the story." },
 }
 local NO_GUIDE = "The guides end at level 60."
-local TILE_MIN = 170   -- a tile narrower than this has no room for its words: the row breaks in two
+local TILE_MIN = 170   -- narrower tiles have no room for their text, so the row breaks in two
 local ARROW = { title = "Waypoint arrow", say = "Points the way to your next step and says how far it is.",
-	desc = "At the top of the screen an arrow points the way to your next step and says how far it is." }
-local ARROW_WIDEST, ARROW_WIDEST_NARROW = 180, 120   -- the room its picture's plate gives the words, on a wide card and a narrow one
+	desc = "An arrow at the top of the screen points the way to your next step." }
+local ARROW_WIDEST, ARROW_WIDEST_NARROW = 180, 120   -- text width in the arrow's picture, on wide and narrow cards
 local FADE = { title = "Fade HUD when idle", say = "Chat, group and minimap stay readable",
-	desc = "Out of combat your UI fades after 30 seconds idle. Chat, your group, the minimap and the map stay dimly readable and light up when something happens. A minute later an away screen shows your character, big chat and what you missed. Anything you do brings it all back." }
+	desc = "After 30 seconds idle your UI fades, all but chat, group and minimap. A minute later an away screen comes up." }
 
 local VOICE = { title = "Voices", say = "People speak their lines aloud.",
-	desc = "In the immersive dialog, people speak their lines in recorded voices and the pages turn as they go." }
+	desc = "Quest givers speak their lines in recorded voices, and the pages turn as they go." }
 local GREETING = { title = "Greetings every time", say = "Not only the first time you meet.",
-	desc = "People greet you and read their quests aloud every time you talk to them, not only the first time." }
+	desc = "People greet you and read their quests aloud every time you talk to them." }
 
 local TILE_H, TEXT_H, GAP, SUB, BREAK, ROW, BAND = 58, 58, 8, 17, 10, 38, 66
-local WELL, WELL_PAD = 6, 10   -- the arrow's well: in from its card's edges, and round the arrow in it
+local WELL, WELL_PAD = 6, 10   -- the dark well behind a sample: inset from the card, and padding inside
 local WELL_SHADE = { 0, 0, 0 }
 
--- The waypoint arrow's card: its picture in a well at the left (the arrow as it stands on screen, quiet
--- while off), its name and what it does beside that, its switch at the right end. A click anywhere on it
--- turns it.
+-- The waypoint arrow's card: a picture of the arrow, what it does, and a checkbox. The whole card is the button.
 local function ArrowCard(parent, width, quest, Get, Set)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(width, BAND)
@@ -1235,7 +1170,7 @@ local function ArrowCard(parent, width, quest, Get, Set)
 		b.well:SetPoint("TOPLEFT", WELL + 2, -WELL)
 		b.well:SetPoint("BOTTOMLEFT", WELL + 2, WELL)
 		b.well:SetWidth(b.sample:GetWidth() + 2 * WELL_PAD)
-		UI.Paint(b.well, WELL_SHADE, 0.32)   -- a shade, so it is a well on the card lit or not
+		UI.Paint(b.well, WELL_SHADE, 0.32)
 		b.rule = b:CreateTexture(nil, "ARTWORK")
 		b.rule:SetPoint("TOPLEFT", b.well, "TOPRIGHT")
 		b.rule:SetPoint("BOTTOMLEFT", b.well, "BOTTOMRIGHT")
@@ -1245,16 +1180,14 @@ local function ArrowCard(parent, width, quest, Get, Set)
 		x = WELL + 2 + b.sample:GetWidth() + 2 * WELL_PAD + 14
 	end
 
-	-- A tick, as every setting has: the card takes the click, the box only shows it.
 	b.switch = UI.Checkbox(b, "", Get, Set)
 	b.switch:EnableMouse(false)
 	b.switch:SetPoint("RIGHT", -14, 0)
-	-- The name stands just over the card's middle and the sentence under it, so one line or two sit centred.
 	b.name = UI.Text(b, ARROW.title, UI.TYPE.label)
 	b.name:SetPoint("BOTTOMLEFT", b, "LEFT", x, 1)
 	b.say = UI.Text(b, ARROW.say, UI.TYPE.note, false, C.dim)
 	b.say:SetPoint("TOPLEFT", b, "LEFT", x, -3)
-	b.say:SetWidth(width - x - 52)   -- its words end before the tick
+	b.say:SetWidth(width - x - 52)   -- stops before the checkbox
 	b.say:SetJustifyV("TOP")
 	b.say:SetMaxLines(2)
 
@@ -1275,13 +1208,12 @@ local function ArrowCard(parent, width, quest, Get, Set)
 	return b
 end
 
--- Quest text size: a line of quest text in a well at the size picked, the slider at the right end.
 local SIZE = { title = "Quest text size", sample = "Bring me eight wolf pelts, and I will see you rewarded.",
 	desc = "The size of quest and gossip text, in the game's windows and the immersive dialog." }
 local SIZE_H, SIZE_SLIDER = 52, 190
 local sampleFont
 
--- The game's quest font at the size picked; it must have a font before any text is set in it.
+-- The font has to be set before any text uses it.
 local function SampleFont(size)
 	if not sampleFont then sampleFont = CreateFont("ShyQuestTextSample") end
 	sampleFont:CopyFontObject(QuestFont)
@@ -1316,12 +1248,12 @@ local function SizeCard(parent, width, Get, Set)
 	function b:Refresh()
 		self.slider:Refresh()
 		SampleFont(Get())
-		UI.Ink(self.sample, C.text)   -- the game's quest text is ink on parchment: here it stands on graphite
+		UI.Ink(self.sample, C.text)   -- copying the quest font brings its dark color, unreadable on our dark card
 	end
 	return b
 end
 
--- Many CVars can't be set in combat; a refusal would be recorded as the game keeping it.
+-- Many CVars can't be set in combat. Setup would then record the option as refused by the game.
 local function CanWrite()
 	if not InCombatLockdown() then return true end
 	core:Print("you can't change game settings in combat.")
@@ -1332,12 +1264,11 @@ local function Refused(title)
 	core:Print("\"" .. title .. "\" can only be changed in the game's Options window.")
 end
 
--- part: "quests" (how you quest, quest givers, the text's size, voices) or "screen" (the arrow and the screen's
--- switches) alone, under a head of the room's that names it; nil: all of it, each part under its own caption.
+-- part: "quests" (questing, quest givers, text size, voices) or "screen" (the arrow, the fade, the camera and map
+-- options), without a caption above. nil: both, each under its caption.
 function I.Section(parent, width, plan, at, part)
 	local f = CreateFrame("Frame", nil, parent)
 	local quests, screen = part ~= "screen", part ~= "quests"
-	-- (A part alone: the room's head names it, so it has no caption of its own over it.)
 	local LEAD = part and 0 or SUB
 	local quest, arrow = Quest(), Arrow()
 	local function Pick() return plan.immersion end
@@ -1351,7 +1282,7 @@ function I.Section(parent, width, plan, at, part)
 		get.arrow = function() return Pick().arrow end
 		get.fade = function() return Pick().fade end
 		get.size = function() return Pick().size or I.TextSize() end
-		-- (Voices and greetings as they stand until picked: the voice addon may be joined after the plan was made.)
+		-- nil until picked: the voice addon can be joined after the plan was made.
 		get.voice = function()
 			if Pick().voice == nil then return I.ReadAloud() end
 			return Pick().voice
@@ -1367,8 +1298,8 @@ function I.Section(parent, width, plan, at, part)
 				Touch(key)
 			end
 		end
-		-- (How you quest goes on your screen as you pick it, as a theme does: the quest window is there to look at.
-		-- Closing without the foot's button puts back the way that stood: the step's Worn and PutBack.)
+		-- The questing style applies at once, so you see it on screen. Closing setup without finishing puts the old
+		-- one back (Worn and PutBack below).
 		set.questing = function(v)
 			Pick().questing = v
 			Touch("questing")
@@ -1398,12 +1329,11 @@ function I.Section(parent, width, plan, at, part)
 		caption:SetPoint("TOPLEFT", 0, -y)
 		return SUB
 	end
-	-- A part's first caption: none when the part stands alone.
 	local function Lead(text, y)
 		if part then return 0 end
 		return Caption(text, y)
 	end
-	-- A choice as tiles: across in one row while each has room for its words, else in two rows.
+	-- Tiles per row: all of them, or half when they'd be too narrow.
 	local function Per(count)
 		return (width - (count - 1) * GAP) / count >= TILE_MIN and count or math.ceil(count / 2)
 	end
@@ -1422,7 +1352,7 @@ function I.Section(parent, width, plan, at, part)
 			end, height)
 			Shy.Hover.Glyph(tile.glyph, entry.glyph)
 			tile.say:SetText(entry.say)
-			tile.say:SetMaxLines(2)   -- what a tile this tall has room for under its name
+			tile.say:SetMaxLines(2)
 			tile:SetPoint("TOPLEFT", ((i - 1) % per) * (each + GAP), -y - math.floor((i - 1) / per) * (height + GAP))
 			tile.value = entry.value
 			tiles[i] = tile
@@ -1430,9 +1360,7 @@ function I.Section(parent, width, plan, at, part)
 		return tiles
 	end
 
-	-- At a quest giver: quests taken in a click, or read, and then how the text comes. One choice over the
-	-- two settings, so they can't be set against each other. What instant turn-in still stops for (a
-	-- choice of rewards) comes at once.
+	-- A pick from GIVERS. Instant turn-in still stops at a choice of rewards, so it sets instant text too.
 	local function Meet(value)
 		if value == "turnIn" then
 			set.turnIn(true)
@@ -1446,9 +1374,8 @@ function I.Section(parent, width, plan, at, part)
 		return turnIn and "turnIn" or text
 	end
 
-	-- Top down, a piece at a time (UI.InTurns): how you quest, then what happens at a quest giver. Without
-	-- ShyQuest there is no turn-in to choose, and the quest text is asked alone. Each piece, once made, is
-	-- painted with the rest (paints, in order); one made after the section's first reading paints itself.
+	-- The section is built top down in pieces, a few per frame (UI.InTurns). f:Refresh runs every paint made so far. A
+	-- piece made after the first Refresh (f.readAt) paints itself.
 	local pieces, paints = {}, {}
 	local function Piece(h, make, paint)
 		pieces[#pieces + 1] = { h = h, make = function(y, later)
@@ -1458,8 +1385,7 @@ function I.Section(parent, width, plan, at, part)
 			return tall
 		end }
 	end
-	-- In the setup window the tile the game has now is marked "in use". (No `now`: a pick that is on your screen
-	-- already, so nothing else is in use to mark.)
+	-- now: the value in use, which setup marks. nil for a choice that applies at once.
 	local function Painted(tiles, picked, now)
 		for _, tile in ipairs(tiles) do tile:Paint(picked == tile.value, plan ~= nil and now ~= nil and now == tile.value) end
 	end
@@ -1489,11 +1415,7 @@ function I.Section(parent, width, plan, at, part)
 			return LEAD + TilesTall(TEXTS, TEXT_H)
 		end, function() Painted(texts, get.text(), I.QuestText()) end)
 	end
-	-- How large the quest text reads, under how it comes. Voices under it, only with the voice addon installed;
-	-- greetings every time beside them, two to a row as the screen's switches are, where that addon's setting can
-	-- be reached.
 	local voiced = I.ReadAloud() ~= nil
-	-- (Under how you quest, the screen's caption; the quests alone end on their last row.)
 	local TAIL = part == "quests" and 0 or BREAK
 	if quests then
 		local under = GAP + SIZE_H + (voiced and 6 or TAIL)
@@ -1530,8 +1452,6 @@ function I.Section(parent, width, plan, at, part)
 		end)
 	end
 
-	-- The waypoint arrow: one card across. The arrow itself, as ShyQuest draws it on screen, leads in a
-	-- well at the left; what it is fills the middle; its switch ends the card. The whole card is the switch.
 	if screen then
 		local high = LEAD + (arrow and BAND + 6 or 0)
 		Piece(high, function(y)
@@ -1546,7 +1466,7 @@ function I.Section(parent, width, plan, at, part)
 			return high
 		end, function() if f.arrow then f.arrow:Refresh() end end)
 
-		-- The switches two to a line, each line as tall as its taller row (a row whose words take two lines is taller).
+		-- Two switches to a line. A row is taller when its text takes two lines.
 		local half = (width - GAP) / 2
 		local items = {}
 		items[#items + 1] = { item = FADE, get = get.fade, set = set.fade }
@@ -1555,7 +1475,7 @@ function I.Section(parent, width, plan, at, part)
 		end
 		for i = 1, #items, 2 do
 			local line = {}
-			local after = i + 1 < #items and 6 or 0   -- (none under the last line)
+			local after = i + 1 < #items and 6 or 0
 			Piece(ROW + after, function(y)
 				for k = i, math.min(i + 1, #items) do
 					if k > i and Shy.HubTurn then Shy.HubTurn() end
@@ -1586,19 +1506,13 @@ end
 
 local function Plan(plan)
 	local quest = Quest()
-	-- A character's first setup recommends the arrow; after that, as it has it. The fade is yours to switch on.
+	-- A character's first setup recommends instant text and the arrow. Everything else starts as it's set now.
 	local first = not S.Done()
 	local p = { text = I.QuestText(), size = I.TextSize(), fade = I.Fade(), game = {}, touched = {} }
-	-- It recommends quest text all at once too, over the game's fade: you still read and answer every quest yourself.
-	-- (Immersive, or quests taken in a click, are yours already: they stand.)
 	if first and p.text == "normal" then p.text = "instant" end
-	-- Voices as the voice addon has them, while it is joined: they are its own switches, never turned on for you.
 	if I.ReadAloud() ~= nil then p.voice = I.ReadAloud() end
-	-- Greetings as the voice addon has them, never recommended: a greeting heard before stays quiet, and a page
-	-- with no recording says so on the stage, which is what a silent page was.
 	if I.Greetings() ~= nil then p.greetings = I.Greetings() end
 	if quest then
-		-- As it stands: your quests unless leveling help was turned on; a guide only where one fits this character.
 		p.questing = I.Fitting()
 		p.turnIn = quest:InstantTurnIn()
 	end
@@ -1609,34 +1523,13 @@ end
 
 local WORD = { instant = "instant", normal = "normal", immersive = "immersive" }
 
-local function Lines(plan)
-	local p = plan.immersion
-	local head = {}
-	I.Following(p)
-	if p.questing then head[1] = p.questing == "quests" and "your quests listed" or (p.questing .. " questing") end
-	head[#head + 1] = p.turnIn and "instant turn-in" or (WORD[p.text] .. " quest text")
-	if p.size and abs(p.size - 1) >= 0.001 then head[#head + 1] = ("quest text at %d%%"):format(math.floor(p.size * 100 + 0.5)) end
-	local text = table.concat(head, ", "):gsub("^%l", string.upper)
-	local sub = {}
-	if p.voice ~= nil then sub[#sub + 1] = p.voice and "voices on" or "no voices" end
-	if p.greetings then sub[#sub + 1] = "greetings every time" end
-	if p.arrow then sub[#sub + 1] = "a waypoint arrow on screen" end
-	sub[#sub + 1] = p.fade and "the HUD fades when idle" or "the HUD stays up"
-	for _, def in ipairs(Switches()) do
-		if p.game[def.key] then sub[#sub + 1] = (def.title:gsub("^%u", string.lower)) end
-	end
-	return { { text = text, sub = table.concat(sub, "; ") } }
-end
-
--- Profile settings: questing, turn-in, the immersive choice, the text's size and the fade.
--- Each through its row in the Settings room, as a click there would (how you quest and turn-in: ShyQuest's).
+-- Applies the choices that belong to the profile. The "Quest" ones are skipped while ShyQuest is off.
 local function Apply(answers)
 	local Settings = Shy.Settings
-	-- (How you quest and turn in are ShyQuest's: picked while it was on, they wait while it's off.)
 	local quests = Shy.addons.Quest ~= nil
 	Settings.Batch(function()
 		if quests and answers.questing ~= nil then
-			-- (Your quests in our tracker; Zone and Guide in the quest window: the one choice, its window too.)
+			-- Simple uses our quest tracker. Zone and Guide use the quest window.
 			Settings.Change("Quest", "card.shown", answers.questing ~= "quests")
 			if answers.questing == "quests" then Settings.Change("Quest", "look.on", true) end
 			Settings.Change("Quest", "levelling", answers.questing ~= "quests")
@@ -1651,8 +1544,8 @@ end
 
 local function Run(plan)
 	local p, act = plan.immersion, S.Act(plan)
-	-- The game's settings aren't a profile's: they are set now. (Quest text's game half: its row writes the
-	-- profile's half too, which waits for the profile picked.)
+	-- These don't belong to a profile, so they're set now: the game's options, the arrow (per character) and the voices.
+	-- WriteText sets only the game's part of quest text. "immersive" is the profile's and waits for Apply.
 	WriteText(p.text)
 	local Settings = Shy.Settings
 	Settings.Batch(function()
@@ -1660,13 +1553,11 @@ local function Run(plan)
 			local want = p.game[def.key]
 			if want ~= nil then Settings.Change("Core", "game." .. def.key, want and true or false) end
 		end
-		-- Nor is the waypoint arrow: it is the character's own, whatever profile it plays on.
 		if p.arrow ~= nil then Settings.Change("Core", "arrow", p.arrow and true or false) end
-		-- Nor are the voices and greetings: they are the voice addon's own settings.
 		if p.voice ~= nil then Settings.Change("Core", "voice", p.voice and true or false) end
 		if p.greetings ~= nil then Settings.Change("Core", "greetings", p.greetings and true or false) end
 	end)
-	-- Joining a profile keeps its settings except what was changed here.
+	-- "use" joins another profile, which keeps its settings except the ones you changed here.
 	I.Following(p)
 	local answers = {}
 	for _, key in ipairs({ "questing", "turnIn", "text", "size", "fade" }) do
@@ -1677,9 +1568,9 @@ local function Run(plan)
 end
 
 S.Step({
-	id = "immersion", order = 22, title = "Play", glyph = "book", guided = true,
+	id = "immersion", order = 22, title = "Play", guided = true,
 	ask = "How do you want to quest?",
-	lead = "Pick how you take and hand in quests, and how much of the UI you see while you play.",
+	lead = "Pick how you take and turn in quests, and how much of the UI you see while you play.",
 	brief = function(plan)
 		local p = plan.immersion
 		local text = p.turnIn and "instant turn-in" or (WORD[p.text] .. " text")
@@ -1688,22 +1579,20 @@ S.Step({
 	end,
 	Plan = Plan,
 	Build = function(parent, width, plan) return I.Section(parent, width, plan) end,
-	Lines = Lines,
 	Run = Run,
 	Later = Apply,
-	-- (How you quest is picked on your screen: the way that stood as the window opened goes back when it closes
-	-- without the foot's button, and to the profile you leave when the walk ends on another.)
+	-- The questing style applies as you pick it. When setup closes without finishing, or ends on another profile, the
+	-- old one is put back.
 	Worn = function() return I.Questing() end,
 	PutBack = function(kept)
 		if I.Questing() ~= kept then I.SetQuesting(kept) end
 	end,
 })
 
--- The /shy window's Play room: the same choices first, each applied as it is made.
+-- The /shy window's Play room
 
--- What it shows changes with a choice here, in Settings or in ShyQuest, a game option, ShyQuest coming or going, a setup taken or
--- put back, a level (a guide to follow), the theme or the font: read again as it next shows, and only then. The voice
--- addon's own switches say nothing when changed there: they are looked at as it shows.
+-- read.stamp goes up when something the room shows has changed, and the room refreshes the next time it's shown. The
+-- voice addon doesn't tell us when its switches change, so those are compared instead (Part).
 local read = { stamp = 1 }
 do
 	local function Stale() read.stamp = read.stamp + 1 end
@@ -1717,13 +1606,12 @@ do
 	events:SetScript("OnEvent", Stale)
 end
 
--- How you quest, in words: the rail's and the Questing head's.
+-- One-line summaries for the folded headers.
 local function Says()
 	local text = I.InstantTurnIn() and "instant turn-in" or (WORD[I.QuestText()] .. " text")
 	if Quest() then return (STYLES[I.Questing()] or STYLES.quests) .. ", " .. text end
 	return (text:gsub("^%l", string.upper))
 end
--- How many of the screen's switches are on, of how many.
 local function Switched()
 	local on, all = 0, 0
 	local function Count(value)
@@ -1736,8 +1624,7 @@ local function Switched()
 	return ("%d of %d on"):format(on, all)
 end
 
--- Two parts, each under the core's fold and open the first time: how you quest, then the screen and camera. Folded,
--- a head says what stands under it.
+-- One foldable section of the room. part: as for I.Section. Say() returns its summary.
 local function Part(part, text, order, Say)
 	Shy.HubSection("play", function(page, top)
 		local head, holder = Shy.HubFold(page, top, text, { open = true })
@@ -1758,12 +1645,10 @@ local function Part(part, text, order, Say)
 end
 Part("quests", "Questing", 10, Says)
 Part("screen", "Screen and camera", 15, Switched)
--- (The room made while the window is open, a section a turn and each a piece a turn: it comes up at once.)
+-- Builds the room ahead of time while the window is open, so it opens at once.
 if Shy.HubAhead then Shy.HubAhead("play") end
 
 Shy.HubBrief("play", Says, true)
--- (Asked again on what its words read: a choice here, ShyQuest's settings, the game's quest text, ShyQuest coming or
--- going, a setup taken or put back.)
 do
 	local function Stale() Shy.HubBriefStale("play") end
 	for _, word in ipairs({ "SHY_IMMERSION", "SHY_ADDON_LOADED", "SHY_SLEPT", "SHY_JOINED", "SHY_SHARE" }) do Shy:On(word, Stale) end
@@ -1775,8 +1660,8 @@ do
 	end)
 end
 
--- The same choices in the Settings room, where setup changes them (Run, Apply). How you quest and instant
--- turn-in are ShyQuest's own rows. Each setter applies itself.
+-- The Settings rows. Setup writes through them too (Run, Apply). The questing style and instant turn-in are rows in
+-- ShyQuest's list. The setters apply themselves, so apply is None.
 do
 	local function None() end
 	local list = {
@@ -1800,12 +1685,11 @@ do
 			get = function() return I.WaypointArrow() == true end, set = I.SetWaypointArrow,
 			apply = None, desc = ARROW.desc },
 		{ id = "fade", label = FADE.title, default = false, words = "immersive hide ui away idle",
-			get = I.Fade, set = I.SetFade, apply = None,
-			desc = "Out of combat your UI fades after 30 seconds idle. Chat, your group and the minimap stay readable." },
+			get = I.Fade, set = I.SetFade, apply = None, desc = FADE.desc },
 		{ id = "voiceJoined", label = "Voice addon built in", default = false, words = "voice over spoken quest text recorded addon captions",
 			shown = function() return Shy.Voice.Here() end,
 			get = function() return Shy.Voice.Joined() end, set = function(v) Shy.Voice.SetJoined(v) end,
-			apply = None, desc = "Your voice addon plays in our quest window, with its keys there and its captions in Edit Mode. Off, it works on its own." },
+			apply = None, desc = "Your voice addon plays in the quest window, and you place its captions in Edit Mode. With this off, it runs separately." },
 		{ id = "voice", label = VOICE.title, sub = true, default = true, words = "voice over spoken quest text recorded",
 			shown = function() return I.ReadAloud() ~= nil end,
 			get = function() return I.ReadAloud() == true end, set = I.SetReadAloud,
@@ -1814,6 +1698,14 @@ do
 			shown = function() return I.Greetings() ~= nil end,
 			get = function() return I.Greetings() == true end, set = I.SetGreetings,
 			apply = None, desc = GREETING.desc },
+		{ id = "voiceCaptions", label = "Voice captions", sub = true, default = true, words = "voice subtitles words spoken",
+			shown = function() return Shy.Voice.Has() end,
+			get = function() return Shy.Voice.Captions() end, set = function(v) Shy.Voice.SetCaptions(v) end,
+			apply = None, desc = "Spoken lines show as text on screen, unless the quest window already shows them." },
+		{ id = "voiceBackground", label = "Keep talking in background", sub = true, default = true, words = "voice sound alt tab",
+			shown = function() return Shy.Voice.Has() and Shy.Voice.KeepInBackground() ~= nil end,
+			get = function() return Shy.Voice.KeepInBackground() == true end, set = function(v) Shy.Voice.SetKeepInBackground(v) end,
+			apply = None, desc = "Voices play on when you switch to another window." },
 	}
 	for _, def in ipairs(I.GAME) do
 		list[#list + 1] = { id = "game." .. def.key, label = def.title, default = false, words = "camera map game option",
@@ -1825,6 +1717,6 @@ do
 			apply = None, desc = def.desc }
 	end
 	core:Settings(list)
-	-- (Picked in the Play room too: the list reads again.)
+	-- The Play room changes these without Settings.Change.
 	Shy:On("SHY_IMMERSION", function() Shy.Settings.Refresh() end)
 end

@@ -1,51 +1,29 @@
--- A button of ours: a secure action button standing in a Shy.Slot, fed by the one hub (Events.lua).
+-- One action button: its look, clicks, drags and flyouts. Events.lua says when to redraw it.
 --
---   Button.New(bar, index) -> button   on bar.frame, named "ShyBars<bar.key>Button<index>"; out of a fight only
---   Button.SetSlot(button, slot)       the action slot it holds (waits for a fight's end)
---   Button.Size(button, size)          square, `size` across (waits for a fight's end)
---   Button.Apply(button, opts)         what it wears, live: keys, macros, counts, numbers (cooldown numbers),
---                                      range ("icon", "key", "off"), empty ("show", "hide"), lock, pickup
---                                      ("shift", "ctrl", "alt" or false: what lets you drag one off a locked bar),
---                                      gloss, frames ("auto", "slim", "full"), active ("gold", "light"), afford
---                                      ("fill", "bar", "off") and affordColor ("theme", "power"), fit (the heal
---                                      fit), casts (the cast fill), tips ("always", "calm": out of a fight, "never")
---   Button.Relock(button, lock, pickup)  only the lock and pickup key (the game's Lock Action Bars and its key)
---   Button.Pushed(spell, slot)         the game put a spell on a slot: its buttons wear the new mark
---   Button.Cast(what, spell)           your cast as the game tells it: "start", "channel", "stop", "channelStop", "cut"
---   Button.Row(button, row)            its bar has no bar art (bar.row, Bar.Art): the game's add-row art where the
---                                      slot wears the game's
---   Button.KEY_CLICK                   the mouse button a key's override click names (Keys.lua). A key acts as it
---                                      goes down while the game's "cast on key down" is on, else as it comes up.
---                                      The mouse acts as it comes up, always
+-- Clicks and drags run through secure snippets (CLICK, DRAG, DROP) on one shared frame, `header`. The same frame holds
+-- the flyout: a row of our buttons, one per spell you know. The game's flyout isn't used.
 --
--- What it shows, each on a channel of its own, as the kit draws a button's states (Skin.BUTTON):
---   the picture         tinted as the game tints it: grey while you can't use it, blue while you lack the power;
---                       red multiplied in while out of range ("icon")
---   out of range        that red, a red light round the slot ("icon"), and the key in the game's red ("icon", "key");
---                       a dot for a button with no key
---   short of power      the picture fills as your power comes in, dark where you're short ("fill"), or a slim bar
---                       under it ("bar"); else the game's blue
---   pressed             the slot's light
---   on                  queued, casting or on repeat: the kit's gold ("gold"), or your light with the game's red
---                       blink while you auto-attack or auto-shoot ("light")
---   worn                the game's green frame round an item you wear
---   a proc              the theme's light round it, bursting as it starts, while the game lights its spell
---   cooldowns           the sweep, its charge's edge and a loss of control's red sweep; its numbers
---   a heal              a strip up its edge: what of it would land on whoever you'd heal (fit)
---   your cast           the picture fills as it goes, a channel drains; red as it's cut off (casts)
---   a new spell         the theme's light round it until you point at it or use it
---   the spellbook       the theme's light while the spellbook or talents point at its spell
---   the slot            its frame slim or full (frames), its gloss
--- Values the game keeps secret are handed to setters, never compared.
+-- Many values here can be secret in combat: usable, range, counts, power, textures. Those can only be passed to a
+-- setter, or to one made for them such as SetVertexColorFromBoolean. Check issecretvalue before comparing or testing
+-- anything new.
 --
--- Its click, drag and flyout run in restricted code (one header, ShyBarsFlyout): a flyout opens a row of our own
--- buttons, one for each spell of it you know, tinted and timed as the bars' own while it's open. The game's own flyout
--- is never asked.
--- In the game's Quick Keybind mode it binds its command as the game's own buttons do.
+-- `p` is P[button]: the button's textures and frames, plus what it last drew. `st` is its state in Events.lua.
 --
--- Drawn by the hub through: Draw(button), Part(button, part), Range(button, inRange, checksRange),
--- Usable(button, usable, noMana), Glow(button, on), Blink(button, lit), Holds(button, spell), Ranged(button),
--- Power(), Release(button), KeyDown(), Flyouts().
+--   Button.New(bar, index, size)         makes a button. Out of combat only.
+--   Button.SetSlot(button, slot)         sets its action slot, now or after combat
+--   Button.Size(button, size, deferReword)   resizes it, now or after combat. Returns true if it did.
+--                                        deferReword: the caller will call Skin.Reword.
+--   Button.Apply(button, opts)           applies the settings in OPTS
+--   Button.Relock(button, lock, pickup)  only the lock, and the key that lets you drag off a locked bar
+--   Button.Row(button, row)              see Bar.Row
+--   Button.Pushed(spell, slot)           marks a slot the game put a new spell on
+--   Button.Cast(what, spell)             your cast or channel started or ended. See the function.
+--   Button.Parts(button)                 returns `p`. Read only.
+--   Button.KEY_CLICK                     the mouse button name used for key presses (Keys.lua), to tell them from
+--                                        real clicks
+--
+-- Only Events.lua uses the rest: Draw, Part, Range, Usable, Glow, Blink, Holds, Ranged, Power, Shorts, Release,
+-- KeyDown and Flyouts.
 
 local ADDON, ns = ...
 local UI, Skin, Slot, Theme = Shy.UI, Shy.Skin, Shy.Slot, Shy.Theme
@@ -57,26 +35,24 @@ ns.Button = Button
 
 local BT = Skin.BUTTON
 local K = {
-	procArt = "UI-HUD-ActionBar-Proc-Loop-Flipbook",       -- (ActionButtonSpellAlerts.xml)
+	procArt = "UI-HUD-ActionBar-Proc-Loop-Flipbook",
 	procStartArt = "UI-HUD-ActionBar-Proc-Start-Flipbook",
 	procBook = { rows = 6, columns = 5, frames = 30, seconds = 1, start = 0.7 },
-	flyoutMost = 12,                  -- the most spells a flyout opens
+	flyoutMost = 12,                  -- most spells in a flyout
 	flyoutGap = 2,
-	caret = 0.24,                     -- a flyout's caret over the button's size
-	words = 3,                        -- the words' layer over the button's
-	countdownLeast = 0,               -- cooldown numbers from any length (milliseconds)
-	dot = "\226\128\162",             -- with no key, out of range (U+2022: in the number face)
-	-- The heal fit: a strip this wide up the button's right edge, in from its frame, clear of the words. track: the
-	-- red under it; shade, shadeWidth: the dark behind it, so it reads on any picture. poll: seconds between looks for
-	-- the friend under your mouse going.
+	caret = 0.24,                     -- flyout arrow size, as a share of the button
+	words = 3,                        -- frame levels the text sits above the button
+	countdownLeast = 0,               -- shortest cooldown that shows numbers, in milliseconds
+	dot = "\226\128\162",             -- U+2022. Shows range on a button with no key.
+	-- The heal strip on the right edge. track and shade are alphas. poll: seconds between mouseover checks.
 	fit = { width = 3, inset = 2, track = 0.9, shade = 0.85, shadeWidth = 14, poll = 0.1, art = "Interface\\Buttons\\WHITE8X8" },
 	smooth = Enum.StatusBarInterpolation.ExponentialEaseOut,
-	bindIdle = 0.5,                   -- the game's Quick Keybind light on a button not under the mouse (QuickKeybind.lua)
-	cut = 0.4,                        -- seconds a cast cut off stays red, fading
-	rowPoll = 0.2,                    -- seconds between looks at the open flyout row's range and power
+	bindIdle = 0.5,                   -- highlight alpha in Quick Keybind mode, when the mouse isn't on it
+	cut = 0.4,                        -- seconds an interrupted cast flashes red
+	rowPoll = 0.2,                    -- seconds between range and power checks on an open flyout
 }
--- The picture's tints, as color objects the game can pick between when a value is secret: plain, lacking the power,
--- can't use; each again out of range.
+-- Icon tints, each with an out of range version ("plainFar"). Color objects, because SetVertexColorFromBoolean needs
+-- them.
 local INK = {}
 do
 	local far = BT.far
@@ -85,7 +61,7 @@ do
 		INK[name .. "Far"] = CreateColor(c[1] * far[1], c[2] * far[2], c[3] * far[3], 1)
 	end
 end
--- Which way a flyout opens: the caret's turn (it points down unturned) and its edge.
+-- The flyout arrow for each direction. The art points down.
 local WAYS = {
 	UP = { turn = pi, point = "TOP" },
 	DOWN = { turn = 0, point = "BOTTOM" },
@@ -96,18 +72,18 @@ local OPTS = { "keys", "macros", "counts", "numbers", "range", "empty", "lock", 
 	"afford", "affordColor", "fit", "casts", "tips" }
 
 local kit = Skin.NewKit()
-local P = {}          -- button -> its parts and what it was last given
-local header          -- the restricted code's frame and the flyout's row
-local flyouts = {}    -- flyout id -> the spells it opens, as the header holds them
+local P = {}
+local header
+local flyouts = {}    -- flyout id -> its spells
 local flyoutButtons = {}
-local short = {}      -- buttons whose picture fills with your power now
-local fit = { strips = {}, shown = 0 }   -- button -> its strip; how many show; the unit drawn; a draw waiting
+local short = {}      -- buttons waiting for enough power
+local fit = { strips = {}, shown = 0 }   -- the heal strips by button, and how many are showing
 local NONE = {}
 
 local function Events() return ns.Events end
 
 
--- Plain: the alpha at once (and kept). Secret: the game picks.
+-- Sets alpha to `yes` or `no` by a value that may be secret. shyAlpha is the last alpha set, or nil if a secret chose it.
 local function Bool(region, value, yes, no)
 	if issecretvalue(value) then
 		region.shyAlpha = nil
@@ -126,14 +102,13 @@ local function Alpha(region, alpha)
 	region:SetAlpha(alpha)
 end
 
--- (Shown or not, set only when it changes.)
 local function Shown(region, on)
 	if region.shyOn == on then return end
 	region.shyOn = on
 	region:SetShown(on)
 end
 
--- The out-of-range ring as the button's range stands. (Nothing heard yet, or a spell with no range: no red.)
+-- Shows the red ring when out of range. p.checks is false for a spell with no range, and nil until the first update.
 local function RingAlpha(p)
 	local inRange, checks = p.inRange, p.checks
 	local show = p.o.range == "icon" and p.has and inRange ~= nil and checks ~= nil
@@ -141,22 +116,21 @@ local function RingAlpha(p)
 	if show then Bool(p.ring, inRange, 0, 1) else Alpha(p.ring, 0) end
 end
 
+-- Returns nil for a secret value.
 local function Plain(v)
 	if issecretvalue(v) then return nil end
 	return v
 end
 
 ---------------------------------------------------------------------------
--- Restricted code
+-- Secure snippets
 ---------------------------------------------------------------------------
 
--- A key's click (Button.KEY_CLICK) leaves the game's own setting to say down or up; the mouse acts on the way up.
--- On a bar that casts on you with a right-click (shy-self, Paging.lua), a right-click on anything but a harmful spell
--- or item becomes the "self" button, whose unit is you (*unit-self).
--- A flyout opens our own row and nothing else happens, unless the mouse carries something: then the click places
--- it, as on any button. While the row is open, Escape closes it, and so does a click on another button of ours.
--- While the game's Quick Keybind mode is up (its frame, "quickbind"), a click casts nothing. One carrying something
--- still places it.
+-- Runs before a click. Returning false cancels it, and a string changes which mouse button it counts as.
+--   Keys follow the game's "cast on key down" option (useOnKeyDown nil). The mouse always acts on release.
+--   In Quick Keybind mode nothing casts, but you can still drop what you're dragging.
+--   A flyout opens its row, unless you're dragging something onto it. Escape or another button closes it.
+--   With right-click self-cast on ("shy-self"), a right-click becomes "self", unless the action is harmful.
 local CLICK = [[
 	local key = button == "Keybind"
 	if key then
@@ -225,7 +199,7 @@ local CLICK = [[
 	end
 ]]
 
--- On a locked bar only the pickup key lets a button go; an empty one gives nothing.
+-- Picks up the action. On a locked bar you have to hold the pickup key.
 local DRAG = [[
 	if self:GetAttribute("shy-lock") then
 		local need = self:GetAttribute("shy-pickup")
@@ -238,14 +212,15 @@ local DRAG = [[
 	return false
 ]]
 
--- Something dropped on it takes the slot; what was there comes onto the cursor.
+-- Puts what you're dragging in the slot. You pick up what was there.
 local DROP = [[
 	local action = self:GetAttribute("action")
 	if kind and action then return "action", action end
 	return false
 ]]
 
--- A spell picked from the row closes it. SHUT: Escape (its override, set as the row opens) or a click elsewhere.
+-- Closing the flyout. PICKED returns a message, which makes CLOSE run after a click on one of its spells. SHUT runs on
+-- Escape.
 local PICKED = [[ return nil, true ]]
 local CLOSE = [[
 	owner:Hide()
@@ -255,7 +230,7 @@ local CLOSE = [[
 local SHUT = CLOSE .. [[ return false ]]
 
 ---------------------------------------------------------------------------
--- The flyout's row
+-- The flyout
 ---------------------------------------------------------------------------
 
 local function FlyoutTip(self)
@@ -265,19 +240,18 @@ local function FlyoutTip(self)
 	GameTooltip:SetSpellByID(spell)
 	GameTooltip:Show()
 end
-local tipped   -- the button of ours the game's tooltip stands over
+local tipped   -- the bar button the tooltip is for
 local function TipOff()
 	tipped = nil
 	GameTooltip:Hide()
 end
 
--- A row spell's cooldown, and its tint as the bars' own: grey while you can't cast it, blue while you lack the power,
--- red out of range of your target. What the game keeps secret it picks between itself.
 local function RowCooldown(p, spell)
 	local cooldown = C_Spell.GetSpellCooldownDuration(spell)
 	if cooldown then p.cooldown:SetCooldownFromDurationObject(cooldown) else p.cooldown:Clear() end
 end
 
+-- Same colors as Tint, but by spell instead of action slot.
 local function RowTint(p, spell)
 	local usable, noMana = C_Spell.IsSpellUsable(spell)
 	if issecretvalue(usable) then return p.icon:SetVertexColorFromBoolean(usable, INK.plain, INK.unusable) end
@@ -292,6 +266,7 @@ local function RowTint(p, spell)
 	p.icon:SetVertexColor(color.r, color.g, color.b)
 end
 
+-- CLICK sets the "spell" attribute as it opens the flyout.
 local FlyoutSpell = Shy.Clocked("ShyBars: a flyout's spell", function(self, name, value)
 	if name ~= "spell" then return end
 	local p = P[self]
@@ -305,8 +280,7 @@ local FlyoutSpell = Shy.Clocked("ShyBars: a flyout's spell", function(self, name
 	RowTint(p, value)
 end)
 
--- While the row is open its spells follow the game: cooldowns as the game says they change, range and power on a
--- slow beat. Nothing runs while it's shut.
+-- Keeps an open flyout up to date: cooldowns by event, range and power on a timer (K.rowPoll).
 local row = {}
 local function RowEach(fn)
 	for _, b in ipairs(flyoutButtons) do
@@ -315,7 +289,7 @@ local function RowEach(fn)
 	end
 end
 
--- (Out of a fight: made as the first flyout asks for them.)
+-- Returns flyout button i, making it if needed. Out of combat only.
 local function FlyoutButton(i)
 	local b = flyoutButtons[i]
 	if b then return b end
@@ -345,7 +319,7 @@ local function FlyoutButton(i)
 	return b
 end
 
--- The spells a flyout opens, as you know them: one a spell, its best rank.
+-- Adds the spells you know in a flyout to `out`, only the highest rank of each.
 local function Spells(id, out)
 	local info = C_Flyout.GetFlyoutInfo(id)
 	if not (info and info.isKnown) then return out end
@@ -367,6 +341,7 @@ local function Spells(id, out)
 	return out
 end
 
+-- Copies a flyout's spells to the header's attributes, where CLICK can read them. Out of combat only.
 local function Record(id)
 	local list = Spells(id, {})
 	local was = flyouts[id]
@@ -377,22 +352,24 @@ local function Record(id)
 	for i = 1, max(most, #list) do header:SetAttribute("flyout-" .. id .. "-" .. i, list[i]) end
 end
 
--- Every flyout on a button, read again (spells learned, a flyout changed).
+-- Reads every known flyout again.
 function Button.Flyouts()
 	ns.Safe("shybars.flyouts", function()
 		for id in pairs(flyouts) do Record(id) end
 	end)
 end
 
+-- Called when a button shows a flyout. The first time, reads its spells.
 local function Flyout(id)
 	if flyouts[id] then return end
 	flyouts[id] = {}
+	-- Reads all of them, since this replaces any other call waiting under the same key.
 	ns.Safe("shybars.flyouts", function()
 		for known in pairs(flyouts) do Record(known) end
 	end)
 end
 
--- The game's "cast on key down", as the restricted code reads it.
+-- Copies the game's "cast on key down" option to the header, since snippets can't read CVars.
 function Button.KeyDown()
 	ns.Safe("shybars.keydown", function()
 		header:SetAttribute("keydown", GetCVarBool("ActionButtonUseKeyDown") and true or false)
@@ -406,7 +383,7 @@ header:SetAttribute("most", 0)
 Button.KeyDown()
 Button.header = header
 
--- (Shown with the row. Its beat stops while it's hidden and wakes as it shows.)
+-- A child of the header, so the event and timer only run while the flyout is open.
 row.frame = CreateFrame("Frame", nil, header)
 row.frame:SetScript("OnEvent", Shy.Clocked("ShyBars: the flyout's row", function() RowEach(RowCooldown) end))
 row.frame:HookScript("OnShow", function(self) self:RegisterEvent("SPELL_UPDATE_COOLDOWN") end)
@@ -416,14 +393,14 @@ row.driver = Shy.Driver(row.frame, "ShyBars: the flyout's row", function()
 	return true
 end, nil, K.rowPoll)
 
--- (Escape's override clicks this while the row is open.)
+-- Escape clicks this while the flyout is open.
 local shut = CreateFrame("Button", "ShyBarsFlyoutClose", header, "SecureActionButtonTemplate")
 shut:RegisterForClicks("AnyDown")
 SecureHandlerWrapScript(shut, "OnClick", header, SHUT)
 Button.shut = shut
 
--- What the restricted code can't ask: whether the mouse carries something, and a click away from the row. The
--- header takes neither in a fight. As one starts, nothing is carried, so a flyout opens its row as ever.
+-- Snippets can't tell if you're dragging something ("carrying"), or if you clicked away from the flyout. Neither can be
+-- handled in combat, so "carrying" is cleared as it starts. Otherwise flyouts wouldn't open.
 local function Over()
 	local on = header:GetParent()
 	if on and on ~= UIParent and on:IsMouseOver() then return true end
@@ -448,10 +425,9 @@ watch:SetScript("OnEvent", Shy.Clocked("ShyBars: the flyout's row", function(_, 
 end))
 
 ---------------------------------------------------------------------------
--- Making one
+-- Tooltips, clicks and highlights
 ---------------------------------------------------------------------------
 
--- (Tooltips: always, out of a fight ("calm"), or never.)
 local function Tip(self)
 	local p = P[self]
 	local action = self:GetAttribute("action")
@@ -468,7 +444,7 @@ local function Tip(self)
 	GameTooltip:Show()
 end
 
--- (In Quick Keybind mode a mouse button other than left or right binds, as on the game's bars.)
+-- Shows the button pressed while its key is down. In Quick Keybind mode, binds mouse buttons other than left and right.
 local Pressed = Shy.Clocked("ShyBars: a key on a button", function(self, mouse, down)
 	if mouse == Button.KEY_CLICK then
 		self:SetButtonState(down and "PUSHED" or "NORMAL")
@@ -477,8 +453,8 @@ local Pressed = Shy.Clocked("ShyBars: a key on a button", function(self, mouse, 
 	end
 end)
 
--- (A click turns a check button's own checked state: read it again.)
-local Unmark   -- (a new spell's mark, below)
+local Unmark
+-- Clicking a CheckButton toggles its checked state, so set it again.
 local Clicked = Shy.Clocked("ShyBars: a button clicked", function(self)
 	local p = P[self]
 	if not p then return end
@@ -487,15 +463,14 @@ local Clicked = Shy.Clocked("ShyBars: a button clicked", function(self)
 	Button.Part(self, "state")
 end)
 
--- (A page turned: the family's list of bars hears its slots the next frame, once for every button turned.)
+-- The page changed, so the button has a new slot.
 local Moved = Shy.Clocked("ShyBars: a button's slot", function(self, name)
 	if name ~= "action" then return end
 	Events().Moved(self)
 	Shy.Bars.Touch()
 end)
 
--- piece: the slot's light it follows ("pushed", "checked", "flash": ours a glow, the game's own where the slot wears
--- the game's button art).
+-- Makes a highlight. piece: the Slot.Follow art, which follows the theme ("pushed", "checked", "flash", "glow").
 local function Light(button, layer, sublevel, color, piece)
 	local t = button:CreateTexture(nil, layer, nil, sublevel)
 	Slot.Follow(t, piece, button)
@@ -504,13 +479,16 @@ local function Light(button, layer, sublevel, color, piece)
 	return t
 end
 
--- A light's color with the alpha its state gave it: in the game a texture's color carries its alpha.
+-- Recolors a highlight. SetVertexColor also sets the alpha, so pass the current one to keep it.
 local function Hue(region, color)
 	region:SetVertexColor(color[1], color[2], color[3], region.shyAlpha or 1)
 end
 
 local WHITE = { 1, 1, 1 }
+-- Highlights made when first needed: Quick Keybind mode, a new spell, and the spellbook pointing at this spell.
 local LIT = { "bind", "new", "hint" }
+
+-- The green border on an item you're wearing.
 local function EnsureEquipped(button, p)
 	if p.equipped then return p.equipped end
 	local eq = button:CreateTexture(nil, "ARTWORK", nil, 6)
@@ -522,10 +500,56 @@ local function EnsureEquipped(button, p)
 	return eq
 end
 
--- The game's button art: its lights are its own art (the checked one added, as the game has it), and the icon wears
--- its mask.
+-- Returns the look's `buttonFace` (UI\Looks.lua) for a slot with the game's art, else nil.
+local function FaceOf(slot)
+	return slot:GameArt() and UI.LookSays("buttonFace") or nil
+end
+
+-- Whether the look draws its buttons without the gloss, whatever the setting.
+function Button.Glossless()
+	local face = Slot.GameBar(Theme.Look()) and UI.LookSays("buttonFace") or nil
+	return face ~= nil and face.gloss == false
+end
+
+local function Glossy(p)
+	return p.o.gloss and not (p.face and p.face.gloss == false) and true or false
+end
+
+-- Places a cooldown on the icon. key: its inset's name in the look's `sweep`.
+local function Seat(p, cooldown, key)
+	local sweep = p.face and p.face.sweep
+	local inset = sweep and sweep[key] * p.size / BT.size or 0
+	cooldown:ClearAllPoints()
+	cooldown:SetPoint("TOPLEFT", p.icon, "TOPLEFT", inset, -inset)
+	cooldown:SetPoint("BOTTOMRIGHT", p.icon, "BOTTOMRIGHT", -inset, inset)
+end
+
+-- Applies the look's `buttonFace`: the icon's crop, the gloss, the pushed art's layer and the cooldowns. p.face is the
+-- one in use, or nil.
+-- resized: the insets need the new size.
+local function Face(p, resized)
+	local face = FaceOf(p.slot)
+	if p.face == face and not resized then return end
+	p.face = face
+	local crop = face and face.crop or BT.crop
+	p.icon:SetTexCoord(crop, 1 - crop, crop, 1 - crop)
+	Shown(p.gloss, Glossy(p))
+	if face and face.pushedLayer then
+		p.pushed:SetDrawLayer(face.pushedLayer)
+	else
+		p.pushed:SetDrawLayer("ARTWORK", 5)
+	end
+	Slot.Swipe(p.cooldown, face and face.sweep)
+	Seat(p, p.cooldown, "inset")
+	if p.lost then Seat(p, p.lost, "inset") end
+	if p.charge then Seat(p, p.charge, "charge") end
+end
+
+-- Switches the button between our art and the game's, which masks the icon and adds the checked highlight. Returns true
+-- if the theme uses the game's.
 local function GameLights(p)
 	local game = p.slot:GameArt() ~= nil
+	Face(p)
 	if p.gameLit == game then return game end
 	p.gameLit = game
 	p.checked:SetBlendMode(game and "ADD" or "BLEND")
@@ -542,15 +566,16 @@ local function GameLights(p)
 	return game
 end
 
+-- Recolors everything for the current theme.
 local function Paint(button)
 	local p = P[button]
 	local lit, on, bad = C.lit, C.on, UI.colors.bad
 	local game = GameLights(p)
+	-- The game's art is already colored, so white leaves it as it is.
 	if game then lit, on, bad = WHITE, WHITE, WHITE end
 	Hue(p.pushed, lit)
 	Hue(p.checked, on)
 	if p.flash then Hue(p.flash, bad) end
-	-- (Lights made as they are first needed: the Quick Keybind one, a new spell's, the spellbook's.)
 	for _, key in ipairs(LIT) do
 		local light = p[key]
 		if light then
@@ -562,7 +587,7 @@ local function Paint(button)
 	if p.cast then p.cast.shyDressed = nil end
 	if p.ring then
 		Hue(p.ring, bad)
-		if p.ring.shyAlpha == nil then RingAlpha(p) end   -- (told by a secret: told again)
+		if p.ring.shyAlpha == nil then RingAlpha(p) end   -- Hue lost the alpha a secret value chose
 	end
 	if p.proc then
 		kit:Tint(p.proc.art, Theme.light)
@@ -571,13 +596,12 @@ local function Paint(button)
 	if p.afford then p.afford.dressed = nil end
 end
 
--- How far the slot's frame covers the picture now, slim or full, in the button's units.
+-- How much of the icon the frame covers on each side.
 local function Rim(p)
 	return (p.slim and BT.slim or BT.rim) * p.size / BT.size
 end
 
--- Slim frames: picked, or "auto": slim but where the bars stand in the console, whose ground the full frames were
--- drawn for.
+-- Whether to use slim frames. "auto" uses full ones only with one of our layouts.
 local function Slim(o)
 	if o.frames == "slim" then return true end
 	if o.frames == "full" then return false end
@@ -585,10 +609,10 @@ local function Slim(o)
 end
 
 ---------------------------------------------------------------------------
--- New spells, the spellbook's pointer, your casts
+-- New spells, spellbook highlights and casts
 ---------------------------------------------------------------------------
 
--- A light made the first time it's needed (key: "new", "hint"), then shown or hidden.
+-- Shows or hides the "new" or "hint" highlight, making it the first time.
 local function Sign(button, p, key, on, piece)
 	local light = p[key]
 	if not light then
@@ -602,9 +626,9 @@ local function Sign(button, p, key, on, piece)
 	Shown(light, on)
 end
 
--- A spell the game puts on a bar marks its slot, as the game's own buttons mark theirs: the theme's light round it
--- until you point at it or use it. A slot that comes to hold something else drops it.
-local marked = {}   -- slot -> the spell put there
+-- Slots the game put a new spell on (slot -> spell). They stay highlighted until you point at or use the button, or the
+-- slot gets something else.
+local marked = {}
 
 local function New(button, p, action)
 	local spell = action ~= nil and marked[action]
@@ -614,14 +638,13 @@ local function New(button, p, action)
 	Sign(button, p, "new", spell and p.has or false, "glow")
 end
 
--- The game says it put a spell on a slot (on a flyout there too).
 function Button.Pushed(spell, slot)
 	if spell == nil or slot == nil or issecretvalue(spell) or issecretvalue(slot) or slot <= 0 then return end
 	marked[slot] = spell
 end
 
--- The game flies a new spell's picture to its own main bar, hidden while ours are up. It lands on our button
--- instead, and doesn't show where no button of ours holds the slot. (The game still sets the slot as it lands.)
+-- The game animates a new spell's icon flying to its main bar, which is hidden. Move it to our button, or make it
+-- invisible if no visible button has the slot. Don't stop it: the game fills the slot when it lands.
 hooksecurefunc(IconIntroTracker, "PushSpellToActionBar", Shy.Clocked("ShyBars: a new spell's flight", function(tracker, _, slot)
 	local up = ns.Up()
 	local button = up and Shy.Bars.ButtonFor(slot)
@@ -638,7 +661,7 @@ hooksecurefunc(IconIntroTracker, "PushSpellToActionBar", Shy.Clocked("ShyBars: a
 	end
 end))
 
--- Pointed at or used: the mark goes, from every slot holding that spell.
+-- Clears the new spell highlight from every slot with the same spell.
 function Unmark(button)
 	local action = Events().S[button] and Events().S[button].action
 	local spell = action ~= nil and marked[action]
@@ -653,7 +676,7 @@ function Unmark(button)
 	end
 end
 
--- The spellbook or talents point at a spell: its buttons light, as the game's own do.
+-- Highlights the button when you point at its spell in the spellbook or talents.
 local function Hint(button, p, action)
 	Sign(button, p, "hint", p.has and action ~= nil and GetOnBarHighlightMark(action) ~= nil, "checked")
 end
@@ -666,11 +689,10 @@ hooksecurefunc("ActionBarController_UpdateAllSpellHighlights", Shy.Clocked("ShyB
 	end
 end))
 
--- The button you cast from fills as the cast goes, a channel draining, as the game's own show it; cut off, it flashes
--- red. Only a shown button holding the spell (an item's own spell, as the game matches it). The cooldown's sweep
--- waits under it while it fills.
+-- The cast fill: the button fills as you cast, or drains as you channel. The cooldown sweep is hidden meanwhile.
 local casting = {}   -- button -> true while it fills
 
+-- Returns the spell a button casts. For an item, the spell it uses.
 local function CastOf(p, action)
 	if not p.has or action == nil then return nil end
 	if p.kind == "spell" or (p.kind == "macro" and p.sub == "spell") then return p.id end
@@ -708,6 +730,7 @@ end
 
 local CutDone = function(self) self:GetParent():Hide() end
 
+-- The red flash when a cast is interrupted.
 local function Cut(button, p)
 	local cut = p.cut
 	if not cut then
@@ -727,15 +750,12 @@ local function Cut(button, p)
 	cut.fade:Play()
 end
 
--- A button drawn again: one whose slot or switch changed lets its fill go.
+-- Stops the fill if the button's action or the setting changed.
 local function Casting(button, p, action)
 	if casting[button] and (not p.o.casts or CastOf(p, action) ~= p.castSpell) then Unfill(button, p) end
 end
 
--- Your cast as the game tells it (Events.lua): what starts fills, what ends lets go.
---   "start", "channel"   a cast or channel began
---   "stop"               a cast ended (done or stopped); "channelStop" a channel ended
---   "cut"                interrupted: either ends, and the buttons flash
+-- what: "start" or "channel" when one begins, "stop" or "channelStop" when it ends, "cut" when either is interrupted.
 function Button.Cast(what, spell)
 	if spell == nil or issecretvalue(spell) then return end
 	if what == "start" or what == "channel" then
@@ -763,14 +783,12 @@ function Button.Cast(what, spell)
 end
 
 ---------------------------------------------------------------------------
--- The game's Quick Keybind mode
+-- Quick Keybind mode
 ---------------------------------------------------------------------------
 
--- While it's up, every button of ours lights faintly and the one under the mouse fully, as the game's own do. The
--- one under the mouse takes the next key, mouse button or wheel turn for its command (Bar.lua gives it one). Empty
--- slots show (Events.Binding). A click casts nothing (CLICK).
+-- The game's mode for binding keys by pointing at buttons. The key, mouse button or wheel turn you press is bound to
+-- button.command.
 
--- (Made the first time the mode comes up. The game's mouseover art where the slot wears the game's.)
 local function BindLight(button, lit)
 	local p = P[button]
 	if not p.bind then
@@ -781,7 +799,7 @@ local function BindLight(button, lit)
 	p.bind:Show()
 end
 
--- (The game's frame asks the button under the mouse for this as a key is bound.)
+-- The game's frame calls this after binding a key, as button.QuickKeybindButtonSetTooltip.
 local function BindTip(self, anchorToGameTooltip)
 	QuickKeybindButtonTemplateMixin.QuickKeybindButtonSetTooltip(self, anchorToGameTooltip)
 end
@@ -790,7 +808,6 @@ local function Wheel(_, delta)
 	if KeybindFrames_InQuickKeybindMode() then QuickKeybindFrame:OnMouseWheel(delta) end
 end
 
--- The action's own tooltip stands at the game's corner while the mode is up, clear of the key's.
 local function Enter(self)
 	local p = P[self]
 	if p and p.new then Unmark(self) end
@@ -812,7 +829,7 @@ local function Leave(self)
 	TipOff()
 end
 
--- (The wheel is taken only while the mode is up: elsewhere it zooms.)
+-- The mouse wheel is only used while the mode is on, so it zooms the rest of the time.
 local function Binding(on)
 	local all = Events().All()
 	for button in pairs(all) do
@@ -835,6 +852,10 @@ ns.Safe("shybars.quickbind", function()
 	if QuickKeybindFrame then header:SetFrameRef("quickbind", QuickKeybindFrame) end
 end)
 
+---------------------------------------------------------------------------
+-- Making a button
+---------------------------------------------------------------------------
+
 function Button.New(bar, index, size)
 	if InCombatLockdown() then error("ShyBars: a button can't be made in a fight", 2) end
 	local button = CreateFrame("CheckButton", "ShyBars" .. bar.key .. "Button" .. index, bar.frame, "SecureActionButtonTemplate")
@@ -849,35 +870,29 @@ function Button.New(bar, index, size)
 	button:RegisterForClicks("AnyUp", "AnyDown")
 	button:RegisterForDrag("LeftButton", "RightButton")
 
-	local slim = Slim(ns.T.db or NONE)
-	local p = { size = size, slim = slim, framed = size, o = {}, button = button }
+	local db = ns.T.db or NONE
+	local slim = Slim(db)
+	local p = { size = size, slim = slim, framed = size, o = { gloss = db.gloss }, button = button }
 	P[button] = p
 	p.icon = button:CreateTexture(nil, "BACKGROUND")
 	p.icon:SetAllPoints(button)
-	p.icon:SetTexCoord(BT.crop, 1 - BT.crop, BT.crop, 1 - BT.crop)
-	-- Build the slot at its bar's actual size and frame style so Lay/Apply does not rebuild it.
+	-- Already at the final size and style, so applying the settings doesn't redo it.
 	p.slot = Slot.New(button, { size = size, slim = slim or nil, button = true, row = bar.row or nil })
+	p.slot:Icon(p.icon)
 	p.row = bar.row or nil
-	-- Soft highlight across the top of the picture, inside the frame (anchored once at initial Rim).
 	p.gloss = button:CreateTexture(nil, "ARTWORK", nil, 0)
 	UI.Mipped(p.gloss, UI.GLOSS)
 	local rim = Rim(p)
 	p.gloss:SetPoint("TOPLEFT", button, "TOPLEFT", rim, -rim)
 	p.gloss:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -rim, rim)
 	p.gloss:SetAlpha(BT.gloss)
-	local glossy = (ns.T.db or NONE).gloss == true
-	p.gloss:SetShown(glossy)
-	p.gloss.shyOn = glossy
 
-	-- (The recharge's and loss of control's sweeps are made when first needed: Sweep.)
 	p.cooldown = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
-	p.cooldown:SetAllPoints(p.icon)
 	p.cooldown:SetUsingParentLevel(true)
 	p.cooldown:SetDrawEdge(false)
-	Slot.Swipe(p.cooldown)
 	p.cooldown:SetMinimumCountdownDuration(K.countdownLeast)
 
-	-- (The words stand over the cooldowns: the kit's labels go on TextOverlayContainer.)
+	-- Text goes on a separate frame above the cooldowns. The labels from Skin.lua look for it by this name.
 	local words = CreateFrame("Frame", nil, button)
 	words:SetAllPoints(button)
 	words:SetFrameLevel(button:GetFrameLevel() + K.words)
@@ -892,6 +907,7 @@ function Button.New(bar, index, size)
 	if game then lit, on, bad = WHITE, WHITE, WHITE end
 	p.pushed = Light(button, "ARTWORK", 5, lit, "pushed")
 	button:SetPushedTexture(p.pushed)
+	Face(p, true)
 	p.checked = Light(button, "ARTWORK", 5, on, "checked")
 	if game then p.checked:SetBlendMode("ADD") end
 	button:SetCheckedTexture(p.checked)
@@ -901,7 +917,7 @@ function Button.New(bar, index, size)
 		p.icon:AddMaskTexture(p.mask)
 		EnsureEquipped(button, p)
 	end
-	-- Out of range: red ring around the slot. Rare textures (flash, equipped, mask) are created on first need.
+	-- The out of range ring.
 	p.ring = button:CreateTexture(nil, "OVERLAY", nil, 1)
 	Slot.Follow(p.ring, "glow", button)
 	p.ring:SetVertexColor(bad[1], bad[2], bad[3], 0)
@@ -924,19 +940,19 @@ function Button.New(bar, index, size)
 end
 
 ---------------------------------------------------------------------------
--- Told by its bar
+-- Size, slot and settings
 ---------------------------------------------------------------------------
 
 function Button.SetSlot(button, slot)
 	ns.Safe(button, function()
 		if button:GetAttribute("action") ~= slot then button:SetAttribute("action", slot) end
-		-- OnAttributeChanged calls Events().Moved; only call it directly if the attribute was unchanged or did not fire.
+		-- Setting the attribute already calls Moved, so this is only for when it didn't change.
 		local st = Events().S[button]
 		if not st or st.action ~= slot then Events().Moved(button) end
 	end)
 end
 
--- The cooldown's numbers in the theme's text color, once its words are made (with its first cooldown).
+-- Colors the cooldown numbers. The game makes the text with the first cooldown, so before that there's nothing to do.
 local function CountdownInk(p)
 	if p.inked then return end
 	local text = p.cooldown:GetCountdownFontString()
@@ -946,6 +962,7 @@ local function CountdownInk(p)
 	text:SetTextColor(c[1], c[2], c[3])
 end
 
+-- Sets the cooldown numbers' font for the button's size.
 local function Countdown(p)
 	local font = UI.NumberFont(Skin.WordSize(Skin.WORDS.numbers, p.button), "OUTLINE")
 	local name = type(font) == "table" and font.GetName and font:GetName()
@@ -957,9 +974,9 @@ local function Countdown(p)
 	CountdownInk(p)
 end
 
-local Fit   -- (the heal fit, below)
+local Fit
 
--- The slot's frame slim or full, and what stands inside it laid to match: the gloss, the heal fit's strip.
+-- Applies the slim or full frame, and fits the gloss and heal strip inside it.
 local function Frames(button, p)
 	local slim = Slim(p.o)
 	local laid = p.slim ~= slim or p.framed ~= p.size
@@ -972,7 +989,8 @@ local function Frames(button, p)
 		p.gloss:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -rim, rim)
 		if fit.strips[button] then Fit.Seat(fit.strips[button], button, p) end
 	end
-	Shown(p.gloss, p.o.gloss and true or false)
+	if laid then Face(p, true) end
+	Shown(p.gloss, Glossy(p))
 end
 
 function Button.Size(button, size, deferReword)
@@ -1000,7 +1018,6 @@ function Button.Size(button, size, deferReword)
 	return resized
 end
 
--- Whether its bar has no bar art (Bar.Art): the slot wears the game's add-row art then, where it wears the game's.
 function Button.Row(button, row)
 	local p = P[button]
 	row = row and true or nil
@@ -1039,14 +1056,13 @@ function Button.Apply(button, opts)
 	Events().Refresh(button)
 end
 
--- The console came or went: frames on "auto" follow it.
+-- The layout changed, which "auto" frames depend on.
 Shy:On("SHY_CONSOLE", Shy.Clocked("ShyBars: the console", function()
 	for button, p in pairs(P) do
 		if p.applied and p.o.frames == "auto" and p.slim ~= Slim(p.o) then Frames(button, p) end
 	end
 end))
 
--- Only its lock and pickup key, as the game's own settings turn (Apply sets the rest).
 function Button.Relock(button, lock, pickup)
 	local p = P[button]
 	if not (p and p.applied) or (p.o.lock == lock and p.o.pickup == pickup) then return end
@@ -1054,11 +1070,11 @@ function Button.Relock(button, lock, pickup)
 	ns.Safe(p.o, function() Lock(button, p.o) end)
 end
 
--- What a button is made of and was last given (icon, gloss, ring, cooldown, charge, lost, count, key, name, pushed,
--- checked, flash, equipped, mask, proc, caret, armed, afford; has, kind, id, cost, power, charged, slim): read it,
--- don't change it. charge, lost, flash, equipped, mask, proc, caret, armed and afford are nil until first needed.
+-- Many parts are nil until first needed: charge, lost, flash, equipped, mask, proc, caret, armed, afford, cast, cut,
+-- bind, new and hint.
 function Button.Parts(button) return P[button] end
 
+-- Whether the settings need this button's range.
 function Button.Ranged(button)
 	local p = P[button]
 	return p ~= nil and p.o.range ~= "off" and p.o.range ~= nil
@@ -1081,8 +1097,7 @@ local function Action(button)
 	return st and st.action
 end
 
--- The key its command is bound to, read again only as the binds or the button change (Draw, the "keys" part): a
--- range change draws the key from what is kept.
+-- Reads the button's key bind. Kept apart from Keys, which also runs on every range change.
 local function Caption(button, p)
 	local key = p.o.keys and button.command and (GetBindingKey(button.command)) or nil
 	if key ~= p.bound or p.caption == nil then
@@ -1091,7 +1106,7 @@ local function Caption(button, p)
 	end
 end
 
--- The key, at its top right, in the game's red out of range; a dot with no key while range is checked.
+-- Draws the key text, red out of range. A button with no key shows a dot if its action has a range.
 local function Keys(button, p)
 	local o = p.o
 	local caption = p.caption or nil
@@ -1102,7 +1117,7 @@ local function Keys(button, p)
 	if not text and o.keys and ranged and checks == true then text = K.dot end
 	local label = kit:KeyLabel(button, text)
 	p.key = label
-	-- (Set only as it turns, or as its font is set again, which brings the font's own color: the theme clears it.)
+	-- Changing the font size resets the color, so set it again then too.
 	if p.keyFar ~= far or p.keySize ~= label.shySize then
 		p.keyFar, p.keySize = far, label.shySize
 		if far then
@@ -1115,6 +1130,7 @@ local function Keys(button, p)
 	Alpha(label, p.has and 1 or BT.keyEmpty)
 end
 
+-- The macro name.
 local function Name(button, p, action)
 	local text
 	if p.o.macros and p.has then
@@ -1125,15 +1141,14 @@ local function Name(button, p, action)
 	p.name = kit:NameLabel(button, text, p.count, p.said)
 end
 
--- (What the count says is kept, so the name needn't read it back. Something that can't show a count tells the name
--- "", whatever the game's secret says: its name keeps the whole foot.)
+-- Draws the count. p.said is what NameLabel uses to leave room for it: "" if the action can never have a count, since a
+-- secret one would look like it needs room.
 local function CountText(p, action)
 	local said = ""
 	if p.o.counts and p.has then
 		said = C_ActionBar.GetActionDisplayCount(action)
 		if not issecretvalue(said) and said == nil then said = "" end
 	end
-	-- (Set only as it changes; a secret is handed on every time.)
 	if issecretvalue(said) then
 		p.countSaid = nil
 		p.count:SetText(said)
@@ -1144,14 +1159,13 @@ local function CountText(p, action)
 	if p.has and Skin.Counted(action) then p.said = said else p.said = "" end
 end
 
--- The count shares the foot with the name, so the name makes room for it (Kit:NameLabel).
+-- The count sits next to the macro name, so the name has to be laid out again.
 local function Count(button, p, action)
 	CountText(p, action)
 	kit:NameLabel(button, p.nameText, p.count, p.said)
 end
 
--- Does the spell gather charges? Only such a spell has a recharge to show. The game answers nil for the rest,
--- so nothing is made for them.
+-- Whether the spell has charges. GetSpellCharges returns nil if it doesn't.
 local function Charged(spell)
 	if spell == nil then return false end
 	local info = C_Spell.GetSpellCharges(spell)
@@ -1159,13 +1173,13 @@ local function Charged(spell)
 	return info ~= nil
 end
 
--- The recharge's sweep ("charge") or loss of control's ("lost"), made the first time a button needs it. Most never do.
--- (Not protected: made in a fight too, as a proc's light is.)
+-- Returns the cooldown frame for recharging ("charge") or loss of control ("lost"), making it the first time. It isn't
+-- protected, so this is fine in combat.
 local function Sweep(p, key)
 	local cd = p[key]
 	if cd then return cd end
 	cd = CreateFrame("Cooldown", nil, p.button, "CooldownFrameTemplate")
-	cd:SetAllPoints(p.icon)
+	Seat(p, cd, key == "charge" and "charge" or "inset")
 	cd:SetUsingParentLevel(true)
 	if key == "charge" then
 		cd:SetDrawSwipe(false)
@@ -1179,7 +1193,7 @@ local function Sweep(p, key)
 	return cd
 end
 
--- Under a loss of control now? Only then does a button with no sweep for it need one.
+-- Whether you're stunned, silenced or similar.
 local function Locked()
 	local n = C_LossOfControl.GetActiveLossOfControlDataCount()
 	return issecretvalue(n) or n > 0
@@ -1189,10 +1203,8 @@ local function Set(cd, d)
 	if d then cd:SetCooldownFromDurationObject(d) else cd:Clear() end
 end
 
--- The sweeps. Each duration the game gives is a new object, so read only what can have changed.
---   only nil          all three (a button drawn whole)
---   only "cooldown"   the cooldown, and the recharge of a spell with charges
---   only "lost"       loss of control
+-- only: "cooldown" for the cooldown and recharge, "lost" for loss of control, nil for all. Each duration read creates a
+-- new object, so don't read more than needed.
 local function Cooldowns(button, p, action, only)
 	if not p.has then
 		p.cooldown:Clear()
@@ -1215,6 +1227,8 @@ local function Cooldowns(button, p, action, only)
 	if tipped == button then Tip(button) end
 end
 
+-- Shows whether the action is queued, casting or repeating. "gold" uses a gold frame. "light" uses the checked highlight,
+-- and blinks red for auto-attack and auto-shot.
 local function State(button, p, action)
 	local on, blink = false, false
 	if p.has then
@@ -1228,7 +1242,6 @@ local function State(button, p, action)
 		p.checkedOn = on
 		if button:GetChecked() ~= on then button:SetChecked(on) end
 	end
-	-- (In gold the gold says it alone: your light and the red blink put away.)
 	local gold = p.o.active ~= "light"
 	Alpha(p.checked, gold and 0 or 1)
 	if gold then blink = false end
@@ -1257,20 +1270,20 @@ local function Equipped(button, p, action)
 	end
 end
 
--- An empty button shows while it may take something: always ("show"), or while the game shows every slot.
+-- Hides an empty button if the setting says so, except while you're dragging something. Uses alpha, which works in combat.
 local function Empty(button, p)
 	local shown = p.has or p.o.empty ~= "hide" or Events().Grid()
 	Alpha(button, shown and 1 or 0)
 end
 
--- The picture's tint, as the game's own buttons have it, with out of range's red multiplied in ("icon"). A picture
--- filling with your power ("fill") is clear. What the game keeps secret it picks between itself.
 local function Ink(p, color)
 	if p.ink == color then return end
 	p.ink = color
 	p.icon:SetVertexColor(color.r, color.g, color.b)
 end
 
+-- Colors the icon: grey if unusable, blue without enough power, plus red out of range. An icon that's filling with power
+-- isn't blue. p.ink is the last color set, or nil if a secret value chose it.
 local function Tint(p)
 	if not p.has then return Ink(p, INK.plain) end
 	local usable, noMana = p.usable, p.noMana
@@ -1296,9 +1309,8 @@ local function Tint(p)
 	Ink(p, INK[(ranged and inRange == false) and base .. "Far" or base])
 end
 
--- Short of power: the picture fills as it comes in ("fill"), or a bar under it ("bar"). Only for a spell whose cost
--- is known and more than you have: one the game says you lack the power for, though you have it, keeps the game's
--- blue (its cost is something else).
+-- Shows how close you are to affording a spell. If the game says you can't afford it but you have enough of p.power, the
+-- cost is something else, so the icon stays blue.
 local function Afford(button, p)
 	local filling = false
 	local style = p.o.afford
@@ -1324,6 +1336,7 @@ local function Afford(button, p)
 	short[button] = filling or nil
 end
 
+-- Without `usable` and `noMana`, asks the game.
 function Button.Usable(button, usable, noMana)
 	local p = P[button]
 	if not p then return end
@@ -1342,7 +1355,7 @@ function Button.Range(button, inRange, checksRange)
 	if p.o.range ~= "off" then Keys(button, p) end
 end
 
--- Your power changed: every picture filling with it follows, smoothly.
+-- Your power changed. Updates every button that's filling.
 function Button.Power()
 	for button in pairs(short) do
 		local p = P[button]
@@ -1352,7 +1365,7 @@ end
 
 function Button.Shorts() return next(short) ~= nil end
 
--- The game lights a spell: the theme's light round the button, bursting as it starts, then looping.
+-- The glow around a button when a spell procs: a burst, then a loop. Both are flipbooks with the same grid.
 local function Book(group, art, seconds)
 	local book = group:CreateAnimation("FlipBook")
 	book:SetDuration(seconds)
@@ -1422,12 +1435,12 @@ function Button.Glow(button, on)
 	end
 end
 
--- The auto-attack blink, as the game's: lit, then dark.
 function Button.Blink(button, lit)
 	local p = P[button]
 	if p and p.flash then Alpha(p.flash, lit and 1 or 0) end
 end
 
+-- Whether the button casts a spell, directly, through a macro or in its flyout.
 function Button.Holds(button, spell)
 	local p = P[button]
 	if not (p and p.has) then return false end
@@ -1438,6 +1451,7 @@ function Button.Holds(button, spell)
 	return false
 end
 
+-- Sets the proc glow when the button is redrawn. Later changes come from Events.lua.
 local function Lit(button, p)
 	local on = false
 	if p.has and p.id ~= nil then
@@ -1452,6 +1466,7 @@ local function Lit(button, p)
 	Button.Glow(button, on)
 end
 
+-- The small arrow on a flyout button.
 local function Caret(button, p)
 	local flyout = p.kind == "flyout" and p.id ~= nil
 	if not flyout then
@@ -1476,7 +1491,6 @@ local function Caret(button, p)
 	caret:Show()
 end
 
--- The picture, set only as it changes; a secret is handed on every time.
 local function Picture(p, action)
 	local texture = C_ActionBar.GetActionTexture(action)
 	if issecretvalue(texture) then
@@ -1489,8 +1503,9 @@ local function Picture(p, action)
 	p.icon:SetTexture(texture)
 end
 
+-- What Events.Part can redraw.
 local PARTS = {
-	-- (A form taken: the game sets only the picture again, as an attack's turns with the form.)
+	-- For a stance or form change, which can change an icon like Attack's.
 	icon = function(_, p, action) if p.has and action ~= nil then Picture(p, action) end end,
 	cooldown = function(button, p, action) Cooldowns(button, p, action, "cooldown") end,
 	lost = function(button, p, action) Cooldowns(button, p, action, "lost") end,
@@ -1511,6 +1526,7 @@ function Button.Part(button, part)
 	PARTS[part](button, p, Action(button))
 end
 
+-- Redraws everything on the button.
 function Button.Draw(button)
 	local p = P[button]
 	if not p then return end
@@ -1546,7 +1562,7 @@ function Button.Draw(button)
 		p.ui = action
 		C_ActionBar.RegisterActionUIButton(button, action, p.cooldown)
 	end
-	-- (A slot new to it: its range is heard again.)
+	-- The range it has is for the old slot.
 	if p.drawn ~= action then
 		p.drawn = action
 		p.inRange, p.checks = nil, nil
@@ -1554,7 +1570,7 @@ function Button.Draw(button)
 	Empty(button, p)
 	Caption(button, p)
 	Keys(button, p)
-	CountText(p, action)   -- (before the name, which makes room for it)
+	CountText(p, action)   -- before Name, which makes room for it
 	Name(button, p, action)
 	Cooldowns(button, p, action)
 	State(button, p, action)
@@ -1569,7 +1585,7 @@ function Button.Draw(button)
 	Casting(button, p, action)
 end
 
--- A theme swap recolors what shows now; a button out of sight defers repainting until it shows.
+-- Hidden buttons are recolored when they next show. The TextOverlayContainer check skips flyout buttons.
 Shy:On("SHY_THEME", Shy.Clocked("ShyBars: the theme", function()
 	local S = Events().S
 	for button, p in pairs(P) do
@@ -1595,18 +1611,19 @@ Shy:On("SHY_THEME", Shy.Clocked("ShyBars: the theme", function()
 end))
 
 ---------------------------------------------------------------------------
--- The heal fit
+-- The heal strip
 ---------------------------------------------------------------------------
 
--- A heal's button carries a strip up its right edge, inside the frame, clear of the words on it. Filled from the
--- foot, mint is what of it would land on the friend you'd cast it on (the one under your mouse, else your target,
--- else you), soft red what would be wasted. The heal's size is the family's (Shy.Heals). What is missing is the
--- game's, heals on their way counted, and goes to the strip unread, so it works in a fight. It shows only while
--- they're hurt. Nothing runs while no strip shows.
+-- Heals have a thin bar on the right edge. The green part is how much would land on whoever you'd heal, the red part how
+-- much would be wasted. It only shows if they're hurt.
+--
+-- The bar's maximum is the size of the heal (Shy.Heals) and its value the health they're missing. The missing health can
+-- be secret, so it goes straight to the bar.
 Fit = {}
 local fitEvents = CreateFrame("Frame")
 local FIT_EVENTS = { "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_HEAL_PREDICTION", "UPDATE_MOUSEOVER_UNIT", "PLAYER_TARGET_CHANGED" }
 
+-- Whether you can heal a unit. False if that's secret.
 local function Helpable(unit)
 	local there = UnitExists(unit)
 	if there == nil or issecretvalue(there) or not there then return false end
@@ -1615,7 +1632,7 @@ local function Helpable(unit)
 	return help and not dead
 end
 
--- Whom a heal key lands on: as the keys' own macros choose.
+-- Returns who a heal would go to. Same order as the macros ShyKeys makes.
 local function Whom()
 	if Helpable("mouseover") then return "mouseover" end
 	if Helpable("target") then return "target" end
@@ -1646,8 +1663,7 @@ function Fit.Draw()
 end
 Fit.Draw = Shy.Clocked("ShyBars: the heal fit", Fit.Draw)
 
--- While it shows the friend under your mouse, a look now and then for them going: the game says when one comes
--- under it, not when one goes.
+-- UPDATE_MOUSEOVER_UNIT doesn't fire when the mouse leaves a unit, so check for that on a timer.
 Fit.Poll = Shy.Clocked("ShyBars: the heal fit", function()
 	fit.polling = false
 	if fit.unit ~= "mouseover" or fit.shown == 0 then return end
@@ -1656,7 +1672,7 @@ Fit.Poll = Shy.Clocked("ShyBars: the heal fit", function()
 	C_Timer.After(K.fit.poll, Fit.Poll)
 end)
 
--- Drawn once on the next frame, however many changes come before it.
+-- Redraws the strips once on the next frame.
 function Fit.Mark()
 	if fit.shown == 0 or fit.waiting then return end
 	fit.waiting = true
@@ -1664,13 +1680,13 @@ function Fit.Mark()
 end
 
 fitEvents:SetScript("OnEvent", Shy.Clocked("ShyBars: the heal fit", function(_, _, unit)
-	-- (A change to someone else's health, while it's you or your target that is shown, changes nothing.)
+	-- Skip other units. A mouseover unit can fire under another name, so that can't be skipped.
 	local drawn = fit.unit
 	if unit ~= nil and not issecretvalue(unit) and (drawn == "player" or drawn == "target") and unit ~= drawn then return end
 	Fit.Mark()
 end))
 
--- Inside the frame, slim or full.
+-- Places the strip inside the button's frame.
 function Fit.Seat(strip, button, p)
 	local rim, inset = Rim(p), K.fit.inset * p.size / BT.size
 	strip:ClearAllPoints()
@@ -1684,7 +1700,7 @@ function Fit.New(button, p)
 	Fit.Seat(strip, button, p)
 	strip:SetWidth(F.width)
 	strip:SetOrientation("VERTICAL")
-	strip:SetFrameLevel(button:GetFrameLevel() + K.words - 1)   -- (over the cooldown's sweep, under the words)
+	strip:SetFrameLevel(button:GetFrameLevel() + K.words - 1)   -- above the cooldown, below the text
 	strip:SetStatusBarTexture(F.art)
 	local good, bad = UI.colors.good, UI.colors.bad
 	strip:SetStatusBarColor(good[1], good[2], good[3], 1)
@@ -1692,14 +1708,13 @@ function Fit.New(button, p)
 	track:SetAllPoints()
 	track:SetTexture(F.art)
 	track:SetVertexColor(bad[1], bad[2], bad[3], F.track)
-	-- A shade behind it, deepest at the edge and gone toward the middle, so it reads on any picture.
+	-- The shade and the dark line beside the strip keep it readable on bright icons.
 	local shade = strip:CreateTexture(nil, "BACKGROUND", nil, -8)
 	shade:SetColorTexture(1, 1, 1, 1)
 	Shy.Gradient(shade, "HORIZONTAL", 0, 0, 0, 0, 0, 0, 0, F.shade)
 	shade:SetPoint("TOPRIGHT", strip, "TOPRIGHT", 0, 0)
 	shade:SetPoint("BOTTOMRIGHT", strip, "BOTTOMRIGHT", 0, 0)
 	shade:SetWidth(F.shadeWidth)
-	-- A dark hairline beside it, so it stands off the picture.
 	local seam = strip:CreateTexture(nil, "BORDER")
 	seam:SetColorTexture(0, 0, 0, UI.SEAM_DARK)
 	seam:SetPoint("TOPRIGHT", strip, "TOPLEFT", 0, 0)
@@ -1710,7 +1725,7 @@ function Fit.New(button, p)
 	return strip
 end
 
--- What one cast of the button's spell heals, while it's on; nil for anything that is no heal on one friend.
+-- Returns how much the button's spell heals, or nil if it's off or not a single-target heal.
 local function HealOn(p, action)
 	if not (p.o.fit and p.has and action ~= nil and Shy.Heals.Present()) then return nil end
 	local spell = C_ActionBar.GetSpell(action)
@@ -1718,6 +1733,7 @@ local function HealOn(p, action)
 	return Shy.Heals.Size(spell)
 end
 
+-- Health events are only registered while a strip is in use.
 local function Listen(on)
 	if fit.listening == on then return end
 	fit.listening = on
@@ -1726,7 +1742,7 @@ local function Listen(on)
 	end
 end
 
--- A button's strip as its slot and the switch say.
+-- Adds or removes a button's strip for its current action.
 function Fit.Button(button, p, action)
 	local size = HealOn(p, action)
 	local strip = fit.strips[button]
@@ -1745,7 +1761,7 @@ function Fit.Button(button, p, action)
 	Fit.Mark()
 end
 
--- (Your heals' sizes changed, or what knows them came or went: every button's strip is set again.)
+-- Heal sizes changed, or an addon was turned on or off, which may be the one that provides them.
 local function Again() Events().Part("fit") end
 Shy:On("SHY_HEAL_SIZES", Shy.Clocked("ShyBars: the heal fit", Again))
 Shy:On("SHY_SLEPT", Shy.Clocked("ShyBars: the heal fit", Again))

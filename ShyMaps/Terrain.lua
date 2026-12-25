@@ -1,25 +1,28 @@
--- The terrain look: the world itself under a zone's or a continent's map, from overhead. Close in, our
--- own picture of each block (Media/Terrain/sharp_*, Data/Sharp.lua: 512 pixels a block, 2048 in the capitals);
--- further out, coarser pictures of our own stitched from the same (Media/Terrain, Data/Lod.lua: 128 pixels a
--- block, then 64, then 16), always laid under the close ones so nothing is ever missing; past the world's edge,
--- its sea's color. Only what the view can see is laid, from pools. The world is one piece: Steps.lua turns the
--- map as the view moves on.
+-- The terrain look: overhead images of the world instead of the drawn map.
 --
--- Out past the continents, the world's map lays each one's ground where it lays the continent, side by
--- side on the one sea, with nothing standing on it (View.SetBare): the look never changes on the way out.
+-- The world is a 64 x 64 grid of blocks. Up close, there is one sharp image per block (Data/Sharp.lua). Coarser tiles
+-- that cover several blocks (Data/Lod.lua, levels 0 to 2) are always under them, so nothing is blank while the sharp
+-- ones load. Only what's in view is placed, and only a few new images per frame.
 --
---   Terrain.Covers(map)              the terrain look draws this map
---   Terrain.Joined(map)              the world's map, its continents' ground side by side: { { world,
---                                    continent } ... }, or nil
---   Terrain.Draws(map)               either: the map's own art isn't drawn
---   Terrain.New(canvas, level) -> p  Terrain.Lay(p, map, left, right, top, bottom, w, h, scale, world, most)
---                                    (shares of the map; w, h its art's size; scale: port units an art pixel;
---                                    world: the one whose ground is laid, the map's own if nil)
---   Terrain.Painter(world) -> p      the view's painter of that world's ground (the map shown's if nil)
---   Terrain.Sea(map) -> { r, g, b }  the sea round its world
---   Terrain.ZoneAt(map, x, y)        the zone at x, y of `map` (past its edges too) -> info
---   Terrain.Nearby()                 the zones the view shows, nearest its middle first
---   Terrain.Refresh()                lays the view's ground again as it is
+-- The world map (Azeroth) shows both continents' terrain side by side.
+--
+-- In this file:
+--   world            instance ID of a continent (0 Eastern Kingdoms, 1 Kalimdor)
+--   painter          draws one world's images. The view has one per world.
+--   x, y, left ...   positions on a map's art, 0 to 1. They can go past the edges.
+--   screen units     units of the frame that shows the map (View.Port)
+--
+--   Terrain.Covers(map)              true if the terrain look draws this zone or continent
+--   Terrain.Joined(map)              for the world map, a list of { world, continent }. Else nil.
+--   Terrain.Draws(map)               true if either applies, so the map's art isn't drawn
+--   Terrain.New(canvas, level) -> p  makes a painter
+--   Terrain.Lay(p, map, left, right, top, bottom, w, h, scale, world, most)
+--                                    draws the part of the map in view. See the function.
+--   Terrain.Painter(world) -> p      the view's painter for a world, or for the map shown
+--   Terrain.Sea(map) -> { r, g, b }  sea color
+--   Terrain.ZoneAt(map, x, y)        map info of the zone at a position, or nil
+--   Terrain.Nearby()                 map info of the zones in view, closest to the middle first
+--   Terrain.Refresh()                draws the view again
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
@@ -27,21 +30,19 @@ local T, View = ns.T, ns.View
 local Terrain = {}
 ns.Terrain = Terrain
 
-local BLOCK = 1600 / 3      -- yards a side of one block (one minimap picture)
-local MARGIN = 1            -- blocks (or tiles) laid past what shows
-local MOST = 400            -- no more close pictures than this at once
-local NEW = 24              -- ... nor more new ones than this a frame
-local SEAM = 0.6            -- canvas units each picture overlaps the next, so no hairline shows between
--- Each picture carries every smaller size (BLP2, TRILINEAR), so none shimmers as the map moves; under CLOSE the
--- stitched tiles take over so a wide view never lays hundreds of separate block files.
-local CLOSE = 160           -- port units a block from which each block's own picture (Data/Sharp.lua) is laid
-local MID = 64              -- ... from which our level 0 (128 pixels a block) is
-local FAR = 16              -- ... from which our level 1 (64 pixels a block) is, under that level 2 (16)
-local FADE = 0.3            -- seconds a world's ground takes to come in or go, stepping onto or off the world's map
-local REACH = 9             -- a world's share of the world's map runs this far past its art (shares)
+local BLOCK = 1600 / 3      -- yards per side of a block
+local MARGIN = 1            -- extra blocks (or tiles) placed past the edges of the view
+local MOST = 400            -- no sharp images if the view covers more blocks than this
+local NEW = 24              -- most new images per frame
+local SEAM = 0.6            -- how much images overlap, so no thin lines show between them
+-- Zoom levels, as the size of a block in screen units.
+local CLOSE = 160           -- from here, sharp images
+local MID = 64              -- from here, tile level 0 (128 pixels per block)
+local FAR = 16              -- from here, level 1 (64 pixels per block). Below it, level 2 (16).
+local FADE = 0.3            -- seconds for the other continent to fade in or out on the world map
+local REACH = 9             -- how far a world's clip area extends past the world map's edges
 local LOD = "Interface\\AddOns\\ShyMaps\\Media\\Terrain\\"
--- New pictures laid a frame (the view's lays, which pass `most`): the nearest first. Once SHARE milliseconds
--- are spent the rest wait for the next frame (FEW always go). Each loads a file.
+-- Every new image loads a file. After SHARE milliseconds the rest wait for the next frame, but at least FEW go in.
 local TURN = { SHARE = 2, FEW = 1, dist = nil, vec = nil, sharpPaths = {}, farPaths = {}, pathCount = 0 }
 function TURN.Nearer(a, b) return TURN.dist[a] < TURN.dist[b] end
 local function ForgetPaths()
@@ -51,8 +52,9 @@ local function ForgetPaths()
 end
 if Shy.Memory then Shy.Memory.Cache("terrain: tile paths", ForgetPaths, function() return TURN.pathCount end) end
 
-local covers = {}           -- map -> true / false, for the look it was asked under
-local joined = {}           -- map -> its continents side by side / false
+-- Results of Covers and Joined by map ID. Fresh clears them when the look (T.db.style) changes.
+local covers = {}
+local joined = {}
 local coversLook
 
 local function Fresh()
@@ -77,9 +79,8 @@ function Terrain.Covers(id)
 	return known
 end
 
--- Each world's share of the world's map: its side of a line through the sea between it and each other
--- world, across the way the two lie apart. (The coarse pictures are the sea's color past the ground, and
--- would lie over the next continent's coast.)
+-- Sets each world's clip area on the world map (left, right, top, bottom), meeting halfway between the continents.
+-- Without it, the sea in one continent's tiles would cover the other's coast.
 local function Split(list, id)
 	for _, entry in ipairs(list) do
 		local x1, x2, y1, y2 = View.Region(id, entry.world)
@@ -90,7 +91,7 @@ local function Split(list, id)
 		for _, b in ipairs(list) do
 			if a ~= b then
 				local A, B, clip = a.box, b.box, a.clip
-				local right, left = B[1] - A[2], A[1] - B[2]      -- b to the right of a, to its left
+				local right, left = B[1] - A[2], A[1] - B[2]      -- gap if b is right of a, or left of it
 				local below, above = B[3] - A[4], A[3] - B[4]
 				if math.max(right, left) >= math.max(below, above) then
 					if right >= left then clip[2] = math.min(clip[2], (A[2] + B[1]) / 2) else clip[1] = math.max(clip[1], (B[2] + A[1]) / 2) end
@@ -140,6 +141,15 @@ function Terrain.Sea(id)
 	return lod and lod.sea or nil
 end
 
+-- A painter's tables:
+--   laid                       sharp images in use, by block
+--   far                        tiles in use, by level * 4096 + tile
+--   spare                      unused textures
+--   wantClose, wantFar         the round (p.round) each image was last needed in
+--   missing, farMissing        images to add this time, closest to the middle first
+--   far2, farDist              their squared distances from the middle
+--   laidFor                    what the last Lay was for, to skip an unchanged one
+--   short                      true while images are still waiting to be placed
 function Terrain.New(canvas, level)
 	local frame = CreateFrame("Frame", nil, canvas)
 	frame:SetAllPoints()
@@ -216,8 +226,8 @@ local function Take(p, sub)
 	return t
 end
 
--- A picture `span` blocks across stood on the painter's canvas, its top left the block x, y of its own grid.
--- (kx, ky: art pixels a yard; n0, w0: the art's top left, yards.)
+-- Places a texture `span` blocks wide. x and y count in spans from the grid's top left. kx and ky are canvas units per
+-- yard. n0 and w0 are the world position of the art's top left corner.
 local function Stand(p, t, x, y, span, kx, ky, n0, w0)
 	local px = (w0 - (32 - x * span) * BLOCK) * kx - SEAM / 2
 	local py = -((n0 - (32 - y * span) * BLOCK) * ky - SEAM / 2)
@@ -236,15 +246,20 @@ local function Stand(p, t, x, y, span, kx, ky, n0, w0)
 	end
 end
 
--- The pictures `span` blocks across under the yards westL..westR, northT..northB: x from, to; y from, to.
+-- Returns the first and last x, then the first and last y, of the images `span` blocks wide that cover an area in
+-- yards.
 local function Range(span, westL, westR, northT, northB)
 	local size = span * BLOCK
 	return math.max(0, math.floor((32 * BLOCK - westL) / size) - MARGIN), math.min(64 / span - 1, math.floor((32 * BLOCK - westR) / size) + MARGIN),
 		math.max(0, math.floor((32 * BLOCK - northT) / size) - MARGIN), math.min(64 / span - 1, math.floor((32 * BLOCK - northB) / size) + MARGIN)
 end
 
--- Lays the pictures under the shares left..right, top..bottom of `id`'s art on the painter's canvas (the
--- canvas being that art's size, w by h), close ones only while a block takes CLOSE port units or more.
+-- Draws the part of map `id` between left, right, top and bottom.
+--   w, h     size of the canvas, which is the size of the map's art
+--   scale    screen units per canvas unit, or nil to always use sharp images
+--   world    the world to draw, or nil for the one the map is in
+--   most     most new images this time. nil means place everything now, with no time limit.
+-- Returns false if there's no terrain for the map. p.short is true if images are still waiting.
 function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 	local n0, w0, n1, w1
 	if world then
@@ -258,8 +273,8 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 		return false
 	end
 	local from = debugprofilestop()
-	local kx, ky = w / (w0 - w1), h / (n0 - n1)    -- art pixels a yard
-	-- A new map of the same world: the pictures laid stay, standing where they lie on it.
+	local kx, ky = w / (w0 - w1), h / (n0 - n1)    -- canvas units per yard
+	-- A new map of the same world keeps its images and just moves them.
 	if p.map ~= id then
 		if p.world ~= world then
 			Terrain.Clear(p)
@@ -271,19 +286,18 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 	end
 	local westL, westR = w0 - left * (w0 - w1), w0 - right * (w0 - w1)
 	local northT, northB = n0 - top * (n0 - n1), n0 - bottom * (n0 - n1)
-	local each = scale and BLOCK * kx * scale or CLOSE    -- port units a block
-	-- (The capitals' rooms over the ground, Indoors.lua: they follow where you are as well as the view.)
+	local each = scale and BLOCK * kx * scale or CLOSE    -- size of a block in screen units
+	-- Building interiors (Indoors.lua). These depend on where you are too, so they come before the early return below.
 	local roomsShort = false
 	if ns.Rooms then
 		roomsShort = ns.Rooms.Lay(p, id, world, kx, ky, n0, w0, westL, westR, northT, northB, each / BLOCK, most and from or nil, TURN.SHARE) == true
 	end
 
-	-- Ours, under the rest: level 0, 1 or 2 by the zoom, always.
+	-- The tile level for this zoom.
 	local lod = ns.lod and ns.lod[world]
 	local level = lod and ((each >= MID and lod[0] and 0) or (each >= FAR and lod[1] and 1) or (lod[2] and 2 or 1))
 
-	-- A pan or a zoom that brings no other picture into the room (the canvas moves, the pictures with it):
-	-- nothing to lay. What is laid goes by the level, the ranges of blocks and whether close ones are in.
+	-- Images move with the canvas, so if the view still covers the same blocks and tiles, there's nothing to do.
 	local fx1, fx2, fy1, fy2 = 0, -1, 0, -1
 	if level and lod[level] then fx1, fx2, fy1, fy2 = Range(lod[level][2], westL, westR, northT, northB) end
 	local close = each >= CLOSE
@@ -295,10 +309,9 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 		and was[5] == cx1 and was[6] == cx2 and was[7] == cy1 and was[8] == cy2 then
 		return true
 	end
-	-- Ours too come in at most `most` a frame, those nearest the middle first: a zoom onto another level
-	-- brings a whole sheet of them. Until the level is all in, the one it takes over from stays under it, so
-	-- nothing goes missing meanwhile; then that one goes.
-	-- (What this lay wants, marked with its round: the painter's own sets, kept from lay to lay.)
+	-- Tiles. When the level changes, the old level's tiles stay until all the new ones are in.
+	--
+	-- Images needed this time are marked with the round number, so the tables never have to be cleared.
 	local round = (p.round or 0) + 1
 	p.round = round
 	local wantFar, farShort = p.wantFar, false
@@ -350,8 +363,7 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 		end
 	end
 
-	-- Each block's own picture, close in: at most `most` new ones (the view lays NEW a frame), those nearest
-	-- the middle first (the coarse ones are under the rest meanwhile); p.short says some are still to come.
+	-- Sharp images.
 	local want = p.wantClose
 	p.short = false
 	if close then
@@ -402,7 +414,6 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 			Free(p, t)
 		end
 	end
-	-- (Ours or rooms still to come: laid on, a frame at a time, as the close ones are.)
 	if farShort or roomsShort then p.short = true end
 	local laid = p.laidFor
 	laid.valid, laid.level, laid.close, laid.most = true, level, close, most
@@ -410,12 +421,11 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 	return true
 end
 
--- The zone that holds a point of `id` (shares, past its edges too).
 function Terrain.ZoneAt(id, x, y)
 	local world, n0, w0, n1, w1 = View.World(id)
 	if not world then return nil end
 	local nx, wy = n0 + y * (n1 - n0), w0 + x * (w1 - w0)
-	local v = TURN.vec
+	local v = TURN.vec   -- one vector, reused
 	if not v then
 		v = CreateVector2D(nx, wy)
 		TURN.vec = v
@@ -433,7 +443,7 @@ function Terrain.ZoneAt(id, x, y)
 	return nil
 end
 
--- Zones whose ground the view shows, the one under its middle first, then by how near their middle is.
+-- Samples a 5 x 5 grid of points across the view. The map shown always comes first.
 function Terrain.Nearby()
 	local id = View.Map()
 	if not View.World(id) then return {} end
@@ -456,13 +466,13 @@ function Terrain.Nearby()
 	return list
 end
 
--- The view's painters, one a world: the map shown's own, and on the world's map one for each continent's
--- world. Stepping onto the world's map the other worlds come in, and stepping off it they go, over FADE;
--- while more than one shows, each is held to its share of the world's map.
+-- The view's painters, one per world. When you zoom out to the world map, the other continent fades in over FADE
+-- seconds, and it fades out again when you zoom in. While both show, each is clipped to one side of the map (Split).
 
-local painters = {}         -- world -> painter
-local split                 -- the world's map whose shares hold them
+local painters = {}
+local split                 -- map ID of the world map the clip areas are for
 
+-- p.box holds the painter's frame, for fading and clipping. p.home is its world.
 local function Painter(world)
 	local p = painters[world]
 	if p then return p end
@@ -480,7 +490,6 @@ local function Painter(world)
 	return p
 end
 
--- The painter of `world`'s ground, the map shown's world if nil.
 function Terrain.Painter(world)
 	world = world or View.World(View.Map())
 	return world and painters[world] or nil
@@ -493,10 +502,11 @@ local function Gone(p)
 	p.box:Hide()
 end
 
--- Holds a painter to its share of the world's map, carried onto the map shown; or lets it run free.
--- (Asked at every pan step: what was set is kept on the painter, and only a change is set again.)
+-- Clips a painter to its side of the world map, or removes the clipping if it's the only one showing (`many` false).
+-- Runs on every pan step, so it only touches the frame when something changed.
 local function Hold(p, id, many)
 	local box = p.box
+	-- The painter's world on the world map (a) and on the map shown (b): north, west, south, east.
 	local a1, a2, a3, a4, b1, b2, b3, b4
 	if many and p.clip and split then
 		a1, a2, a3, a4 = View.Corners(split, p.home)
@@ -526,7 +536,7 @@ local function Hold(p, id, many)
 	box:SetClipsChildren(true)
 end
 
--- The one world a map that is no world's map stands in (Lay reads it at once: one list, filled again each time).
+-- Lay's list when there's only one world, reused.
 local ALONE = { {} }
 
 local function Lay()
@@ -538,7 +548,7 @@ local function Lay()
 	end
 	if not list then
 		for _, p in pairs(painters) do Gone(p) end
-		-- (The drawn look on a zone: blank paper where no map's art lies, Art.lua.)
+		-- The drawn look uses a plain paper color past the art (Art.lua).
 		View.Ground(ns.Art and ns.Art.Paper and ns.Art.Paper() or nil)
 		return
 	end
@@ -549,7 +559,7 @@ local function Lay()
 		p.want = 1
 		if entry.clip then p.clip, split = entry.clip, id end
 	end
-	-- (Come to by a step, the ground eases in or out; shown at once, it is as it is now.)
+	-- Only fade if the map changed while zooming or panning (View.Rebase). Otherwise show it right away.
 	local stepped = View.rebased
 	local many = 0
 	for _, p in pairs(painters) do
@@ -575,7 +585,7 @@ local function Lay()
 	end
 end
 
--- Lays the view's ground again as it is (the rooms shown changed: you went in or out).
+-- Indoors.lua calls this when you enter or leave a building.
 function Terrain.Refresh()
 	if View.IsOpen() then Lay() end
 end
@@ -596,7 +606,7 @@ local function Tick(dt)
 			end
 		end
 	end
-	-- (One fewer shows: the rest may run free again. Pictures still to come: the next of them.)
+	-- `gone`: the other painter may not need clipping now. `short`: more images to place.
 	if (gone or short) and View.Map() then Lay() end
 	return fading or short
 end

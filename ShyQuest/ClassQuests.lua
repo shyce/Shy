@@ -1,22 +1,12 @@
--- Your class's own quests as a row of their own: the ones that teach a spell, a stance, a form. They matter more
--- than their XP, so they never fall away with the guide's place, nor for paying little.
---   Which: every quest for your class you can take now (L.Missing: every rule but paying little), and not a pet's
---     (Pets.lua has those), a dungeon's or a raid's. One in the log is the route's own, like any quest. Not a gray
---     one while low-level quests aren't tracked, nor one its giver was seen not to list: L.Missing's rules.
---   Where and when: by the road ahead, not by where you stand. The road is you, then the guide's next places
---     (G.Places; with no guide, you alone). Taking a quest is two stops, who gives it and who takes it back, and
---     each is fitted where on the road it adds the least walk (Fit), a little more for each place it waits past
---     (LATER: a spell sooner is worth a few yards). Of a quest's versions, one from each town, the one that adds
---     least is the one: Divine Grace is handed in to Laurena in Stormwind, so hers costs one stop, and
---     Josetta's in Goldshire two, unless the road goes by Josetta and not by Laurena.
---   The row: the class quest that fits the road best, what it teaches, who gives it. Its hover lists the rest.
---   When it leads: when the road's best place for it is now, on the way to the guide's next place, and the pickup
---     adds no more than WORTH yards (more for a spell; the hand-in, once it's in your log, is the route's). Best done now but dearer, it waits among the errands. Best
---     done later, on the road's next SOON places, the row says where you'll pick it up. Otherwise none: Find has its quest.
---     Of those best done now, what teaches a spell comes first.
---     (All by straight lines: every giver of every quest is weighed, and the ground's searches are the route's.)
---   The guide: its own steps to take a class quest count as done while this is on (Guide.lua). The row is where
---     you take them, so you're never sent two ways to one quest.
+-- Class quests as a row on the card. Many teach a spell, so they are offered even when they give little XP.
+--   Included: quests for your class that you can take now (L.Missing). Not pet quests (Pets.lua), dungeon or raid
+--     quests, or ones already in the log.
+--   The road: where the player stands, then the guide's next places. Each pickup and turn-in is placed on it where
+--     it adds the least walking (Fit). A quest can have a version per town; the one that adds least is used.
+--   The row leads when the best place for the pickup is now and it adds at most WORTH yards. It is listed up to
+--     LISTED yards, or when the best place is one of the next SOON.
+--   Distances are straight lines. Every giver of every quest is compared, which is too much for real paths.
+--   While this is on, Guide.lua counts guide steps that pick up these quests as done.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -27,21 +17,19 @@ local C = UI.colors
 local Class = {}
 ns.ClassQuests = Class
 
-T.defaults.classQuests = { on = true }   -- your class's quests as a row on the card
+T.defaults.classQuests = { on = true }
 
--- Yards of walk added that a class quest is worth now (it leads), and at most for a row while it's best done now.
--- One that teaches a spell is worth more: a few minutes for a spell (Stormwind's cathedral off the road from the
--- trade district to Lakeshire adds some 1,100).
+-- Yards the pickup may add to the road. Up to WORTH it leads, up to LISTED it has a row. spell: it teaches one.
 local WORTH = { spell = 1500, plain = 900 }
 local LISTED = { spell = 2500, plain = 1500 }
-local LATER = 40             -- yards a place it waits past is worth: the spell sooner
-local ROAD = 12              -- the guide's next places the road is made of
-local SOON = 6               -- of those, a quest best taken by one of the first SOON has a row saying so
+local LATER = 40             -- yards added for each place on the road before the pickup, so sooner is better
+local ROAD = 12              -- how many of the guide's next places the road has
+local SOON = 6               -- a pickup within this many places gets a row saying "later"
 local MOST_SHOWN = 5         -- quests listed in the hover
 
 local stale, open = true, nil
 
--- Your class's bit in a quest's `classes`.
+-- The player's bit in a quest's `classes` mask.
 local function Bit()
 	local id = select(3, UnitClass("player"))
 	return id and 2 ^ (id - 1) or nil
@@ -51,12 +39,12 @@ local function ForMe(quest, bit)
 	return quest.classes ~= nil and bit ~= nil and math.floor(quest.classes / bit) % 2 == 1
 end
 
--- A quest's class field, read from its record's text without reading the rest.
+-- The classes mask from a quest's packed record, without unpacking the rest.
 local function ClassField(text)
 	return tonumber(text:match("^[^%^]*%^[^%^]*%^[^%^]*%^[^%^]*%^[^%^]*%^(%d*)")) or 0
 end
 
--- Every quest of your class, read once.
+-- The IDs of every quest for the player's class. Reads all quests, so it runs once.
 local mine, mineFor = nil, nil
 local function Mine()
 	local bit = Bit()
@@ -71,7 +59,7 @@ local function Mine()
 	return mine
 end
 
--- Whether a quest can be taken now: every rule met, or only paying little against it.
+-- Whether a quest can be taken now. "outgrown" (too little XP) doesn't count against it.
 local function Takeable(quest)
 	if L.CanStart(quest) then return true end
 	local missing = L.Missing(quest)
@@ -82,23 +70,22 @@ local function Takeable(quest)
 	return true
 end
 
--- Whether it is a class quest this row takes: yours, not a pet's, a dungeon's or a raid's.
+-- Whether this file handles the quest.
 function Class.Ours(id)
 	local quest = D.Quest(id)
 	if not quest or not ForMe(quest, Bit()) then return false end
-	if quest.flags:find("[dg]") then return false end
+	if quest.flags:find("[dg]") then return false end     -- dungeon or raid
 	if ns.Pets and ns.Pets.Quest and ns.Pets.Quest(id) then return false end
 	return true
 end
 
--- Whether the guide hands its step for this quest to the row (Guide.lua).
+-- Whether Guide.lua should leave picking this quest up to the row. Not while the player has turned the row off.
 function Class.Takes(id)
-	return T.db.classQuests.on == true and ns.char ~= nil and ns.Levelling() and Class.Ours(id)
+	return T.db.classQuests.on == true and ns.char ~= nil and not R.Hushed("classquest") and ns.Levelling() and Class.Ours(id)
 end
 
--- The class quests that could be open: yours, not done, and of a level you've reached. Most levels have none, and
--- then nothing else is asked (Class.Open). Made again when your level changes or a quest is taken, handed in or
--- dropped (the events below).
+-- IDs of class quests that aren't done and whose level is reached. Often empty, which skips all the work below.
+-- Cached by level. The events at the end of the file clear it.
 local candidates, candidatesFor
 local function Candidates()
 	local level = L.Level()
@@ -113,7 +100,7 @@ local function Candidates()
 	return candidates
 end
 
--- What a quest teaches: the spell's name and icon, or nil.
+-- The spell a quest teaches: { id, name, icon }, or nil.
 local function Teaches(id)
 	local offer = D.Offer(id)
 	local spell = offer and offer.spell
@@ -122,7 +109,7 @@ local function Teaches(id)
 	return { id = spell, name = name, icon = C_Spell.GetSpellTexture(spell) }
 end
 
--- An NPC's places on your continent: { map, x, y, north, west } each.
+-- An NPC's places on the player's continent: { map, x, y, north, west } each.
 local function Spots(npc)
 	local out = {}
 	for _, place in ipairs(npc and npc.places or {}) do
@@ -138,9 +125,9 @@ local function Spots(npc)
 	return out
 end
 
--- The road ahead: where you stand, then the guide's next places on this continent, in order. A place you fly or
--- hearth on from is `carried`: what is fitted after it is walked to and back.
--- With over (a build in turns): nil until the guide's places are laid (G.Places).
+-- The player's position, then the guide's next places on this continent, in order. carried: the player flies or
+-- hearths on from there, so anything after it is a walk there and back.
+-- over() says whether this frame's time is spent. With it, returns nil until G.Places has finished.
 local function Road(over)
 	local road = { { north = W.north, west = W.west } }
 	local G = ns.Guide
@@ -156,8 +143,7 @@ local function Road(over)
 	return road
 end
 
--- Which road it is: the guide's steps it is made of, and those you're carried on from. (Where you stand is
--- weighed apart: Class.Open's walk of MOVED yards.)
+-- Identifies a road by the guide steps on it. The player's position is checked separately (MOVED).
 local function RoadKey(road)
 	local parts = { tostring(W.continent) }
 	for i = 2, #road do
@@ -170,8 +156,7 @@ local function Apart(a, b)
 	return W.Between(a.north, a.west, b.north, b.west)
 end
 
--- What fitting one spot after road place i adds: there and on to the next, less the way it saves; from the last,
--- there; from a place you're carried on from, there and back.
+-- Yards added by visiting `spot` between road places i and i + 1.
 local function After(road, i, spot)
 	local here, nextOne = road[i], road[i + 1]
 	if not nextOne then return Apart(here, spot) end
@@ -179,7 +164,7 @@ local function After(road, i, spot)
 	return Apart(here, spot) + Apart(spot, nextOne) - Apart(here, nextOne)
 end
 
--- Two spots fitted after one place, in order.
+-- The same for two spots, one after the other.
 local function Both(road, i, first, second)
 	local here, nextOne = road[i], road[i + 1]
 	local between = Apart(first, second)
@@ -188,8 +173,8 @@ local function Both(road, i, first, second)
 	return Apart(here, first) + between + Apart(second, nextOne) - Apart(here, nextOne)
 end
 
--- The least a pickup and its hand-in (nil: handed in where it's taken) add to the road, a place's wait counted
--- (LATER): yards, and after which road place the pickup goes (1: now, before the guide's next place).
+-- The cheapest way to add a pickup and its turn-in to the road. take nil: turned in to the giver, or taker unknown.
+-- Returns the yards added (LATER included) and the road place the pickup comes after (1 = now).
 local function Fit(road, give, take)
 	local best, at
 	for i = 1, #road do
@@ -210,7 +195,7 @@ local function Fit(road, give, take)
 	return best, at
 end
 
--- Who takes a quest back: its NPCs' spots (none: no word in the data, and only the pickup is weighed).
+-- Where a quest can be turned in, as Spots gives them plus `npc`. Empty when the data has no NPC for it.
 local function Takers(quest)
 	local out = {}
 	for _, token in ipairs(quest.ends) do
@@ -223,11 +208,10 @@ local function Takers(quest)
 	return out
 end
 
--- The class quests you can take now, each at the giver that fits the road best, the best first:
--- { quest, npc, map, x, y, cost (yards added), at (after which road place: 1 now), teaches }.
--- In a build in turns (over: whether the turn is spent) a quest at a time, going on where it left off while it is
--- the same road (key): nil until done.
-local working                -- { key, at, open }: what is done so far
+-- The class quests that can be taken now, best first, each at its best giver:
+--   { quest, npc, map, x, y, cost, at (both from Fit), pick (yards the pickup alone adds), teaches }
+-- With over(), returns nil when the frame's time is spent. The next call with the same key goes on from there.
+local working                -- { key, at, open }: progress so far
 local function Work(road, key, over)
 	if not ns.char or not W.Known() or not W.north then
 		stale, open, working = false, {}, nil
@@ -245,7 +229,7 @@ local function Work(road, key, over)
 				local npc = token.kind == "n" and D.Npc(token.id)
 				if npc and L.Friendly(npc) then
 					for _, spot in ipairs(Spots(npc)) do
-						-- (Handed in to whoever takes it nearest this giver; to the giver, nothing more.)
+						-- The turn-in nearest this giver, or none if the giver takes it back.
 						local take
 						for _, taker in ipairs(takers) do
 							if taker.npc ~= token.id and (not take or Apart(spot, taker) < Apart(spot, take)) then take = taker end
@@ -256,8 +240,6 @@ local function Work(road, key, over)
 						end
 						local cost, at = Fit(road, spot, not same and take or nil)
 						if cost and (not best or cost < best.cost) then
-							-- (`pick`: what the pickup alone adds where it goes. Once it's in your log, the hand-in is
-							-- the route's to fit, as any quest's.)
 							best = { quest = quest, npc = npc, map = spot.map, x = spot.x, y = spot.y, cost = cost, at = at,
 								pick = After(road, at, spot) }
 						end
@@ -266,11 +248,11 @@ local function Work(road, key, over)
 			end
 			if best then working.open[#working.open + 1] = best end
 		end
-		-- (Most are no more than a look: the clock is asked every few.)
+		-- Most quests are quick, so check the time only every 6.
 		if over and working.at < #list and working.at % 6 == 0 and over() then return nil end
 	end
 	stale, open, working = false, working.open, nil
-	-- Of a quest's versions (one from each town), the one that adds least alone.
+	-- Keep only the cheapest version of each quest.
 	local kept, shut = {}, {}
 	table.sort(open, function(a, b)
 		if a.cost ~= b.cost then return a.cost < b.cost end
@@ -283,8 +265,7 @@ local function Work(road, key, over)
 			for _, other in ipairs(entry.quest.exclusive or {}) do shut[other] = true end
 		end
 	end
-	-- Then what is best done now first; of those, what teaches a spell (a robe at 24 is no reason to go), then the
-	-- cheapest.
+	-- Best done now first, then those that teach a spell, then the cheapest.
 	table.sort(kept, function(a, b)
 		if (a.at == 1) ~= (b.at == 1) then return a.at == 1 end
 		if (a.teaches ~= nil) ~= (b.teaches ~= nil) then return a.teaches ~= nil end
@@ -295,22 +276,18 @@ local function Work(road, key, over)
 	return open
 end
 
--- The class quests open now, as Work has them. Worked out again when the road ahead is another (RoadKey), when
--- what's on offer changes (a giver's list read, low-level quests tracked or not, a quest's item in the bags:
--- L.version), when your level is read anew (what's gray moves; the game has the new level a frame after it says
--- so), and after a walk of MOVED yards: the road begins where you stand. (Not at every route build: a kill and its
--- loot build the route, and the road is the same.)
+-- Work's result is kept until the road, the quests on offer (L.version) or the level change, or the player moves
+-- MOVED yards. Every kill rebuilds the route, so it can't be redone each time.
+-- L.Level() and not the level-up event: UnitLevel is still the old level when that fires.
 local MOVED = 200
 local workedAt, workedRoad, workedOffers, workedLevel
--- Whether the quests open are to be worked out again, for the road ahead (key).
 local function Due(key)
 	if not stale and workedAt and W.north and W.Between(workedAt[1], workedAt[2], W.north, W.west) > MOVED then stale = true end
 	if key ~= workedRoad then stale = true end
 	if L.version ~= workedOffers or L.Level() ~= workedLevel then stale = true end
 	return stale
 end
--- They are worked out: a quest at a time while over() says the turn isn't spent (nil: all of them now). False until
--- then.
+-- Runs Work and remembers what it was for. False if over() stopped it before the end.
 local function Opened(road, key, over)
 	if not Work(road, ("%s:%s:%d"):format(key, tostring(L.version), L.Level()), over) then return false end
 	workedAt, workedRoad = W.north and { W.north, W.west } or nil, key
@@ -328,7 +305,7 @@ function Class.Open()
 	return open or {}
 end
 
--- Whether the row has a quest, this version or another town's: the map's pickups leave it to the row.
+-- Whether the row has this quest or another town's version of it. The route then adds no pickup for it.
 function Class.Covers(id)
 	if not Class.Takes(id) then return false end
 	for _, entry in ipairs(Class.Open()) do
@@ -344,8 +321,8 @@ local function Busy()
 	return InCombatLockdown() or UnitOnTaxi("player") or UnitIsDeadOrGhost("player")
 end
 
--- Whether the route has a stop to take it already (a class quest right here is picked up in passing).
--- route: the stops of the build that asks. The last route's may still hold a pickup this one left to the row.
+-- Whether the route already has a stop to pick the quest up. Pass the stops of the route being built: R.stops is
+-- the last one, which may have a pickup the new one left out.
 local function Taken(id, route)
 	for _, stop in ipairs(route or R.stops or {}) do
 		for _, action in ipairs(stop.actions or {}) do
@@ -355,7 +332,7 @@ local function Taken(id, route)
 	return false
 end
 
--- A quest's line: its name, and what it teaches when that is another name.
+-- Many of these quests are named after the spell, so don't say the name twice.
 local function Line(entry)
 	local teaches = entry.teaches
 	if teaches and teaches.name ~= entry.quest.name then return ("%s: learn %s"):format(entry.quest.name, teaches.name) end
@@ -363,33 +340,28 @@ local function Line(entry)
 	return entry.quest.name
 end
 
--- The class quest as a route errand (R.AddErrand), or nil.
+-- The errand (R.AddErrand), or nil.
 local function Find(lead, route)
 	if not T.db.classQuests.on or Busy() then return nil end
 	local list = Class.Open()
 	local entry = list[1]
-	-- (The row is a giver's: of what they have for you, what teaches a spell is named first.)
+	-- If this giver also has a quest that teaches a spell, name that one.
 	for i = 2, #list do
 		if entry and not entry.teaches and list[i].npc == entry.npc and list[i].teaches then entry = list[i] end
 	end
-	-- (Picked up from the route already: in the log, or a stop of its own when the row doesn't cover it.)
 	if not entry or Taken(entry.quest.id, route) then return nil end
 	local quest, npc = entry.quest, entry.npc
-	-- Best done now: a row while it adds no more than LISTED, leading while it adds no more than WORTH. Best done
-	-- on the road's next SOON places: a row saying where. Otherwise none: Find has its quest.
-	-- (By what the pickup adds: the hand-in, once it's in your log, is the route's.)
+	-- Only the pickup's yards count here. Once the quest is in the log, the route places the turn-in.
 	local now, kind = entry.at == 1, entry.teaches and "spell" or "plain"
 	if now and entry.pick > LISTED[kind] then return nil end
 	if not now and (entry.at > SOON + 1 or entry.pick > WORTH[kind]) then return nil end
 	local leads = now and entry.pick <= WORTH[kind]
 	local teaches = entry.teaches
-	-- What else this giver has for your class.
 	local also = 0
 	for _, each in ipairs(list) do
 		if each ~= entry and each.npc == npc then also = also + 1 end
 	end
 	local more = also > 0 and ("And %d more here"):format(also) or nil
-	-- (Best taken later: where, so the row is no call to go now.)
 	local later = not now and ("Later, on your way through %s"):format(W.MapName(entry.map) or "town") or nil
 	local rows = function()
 		local out = { { text = npc.title and ("%s, %s"):format(npc.name, npc.title) or npc.name, color = C.dim } }
@@ -408,9 +380,9 @@ local function Find(lead, route)
 		rows = rows,
 		caption = ("LEVEL %d  \194\183  YOUR CLASS"):format(UnitLevel("player")),
 		map = entry.map, x = entry.x, y = entry.y, thing = npc, who = npc.name,
-		mark = "pickup",       -- (A quest to pick up: a quest giver's gold mark, on the card, the maps and the plate.)
+		mark = "pickup",
 		first = leads or nil,
-		route = leads or nil,  -- (Best done now, and hardly off the road: part of the way. Its hand-in is the route's.)
+		route = leads or nil,
 		hover = function()
 			local out = {}
 			for i = 1, math.min(MOST_SHOWN, #list) do
@@ -437,7 +409,7 @@ events:SetScript("OnEvent", function()
 	stale, candidatesFor = true, nil
 	if ns.char then ns.RefreshErrands() end
 end)
--- A spell learned: one quest's lesson may be known now.
+-- A quest isn't offered once its spell is known.
 Shy:On("SHY_SPELLS", function()
 	stale = true
 	if ns.char then ns.RefreshErrands() end
@@ -446,13 +418,12 @@ ns.OnApply(function() stale = true end)
 
 ns.CardSwitch("quests", function(root)
 	root:CreateCheckbox("Class quests", function() return T.db.classQuests.on end, function()
-		T.db.classQuests.on = not T.db.classQuests.on
-		ns.Apply()
+		Shy.Settings.Change("Quest", "classQuests.on", not T.db.classQuests.on)
 	end)
 end)
 
 R.AddErrand("classquest", Find, "Class quests", { bags = false })
--- A build in turns works them out before its errands. True once they are.
+-- Runs before the errands when a route build is spread over frames. True when there is nothing left to work out.
 R.AddWarm(function(over)
 	if not T.db.classQuests.on or Busy() or R.Hushed("classquest") or not ns.Levelling() or #Candidates() == 0 then return true end
 	local road = Road(over)

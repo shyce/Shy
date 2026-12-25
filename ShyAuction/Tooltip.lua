@@ -19,8 +19,8 @@ if Shy.Memory then
 	end, function() return saying end)
 end
 
--- Cached until your bags or bank change, since the section asks on every hover. (The bank's own slots say so with
--- an event of their own.)
+-- Cached until your bags or bank change, since the section asks on every hover. The bank's slots have a separate
+-- event.
 local stacks = {}    -- bag * 1000 + slot -> stack count, or false
 local bags = CreateFrame("Frame")
 bags:RegisterEvent("BAG_UPDATE")

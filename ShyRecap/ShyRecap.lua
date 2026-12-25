@@ -4,7 +4,7 @@
 -- API, as Shy.addons.Recap:
 --   :IsOn()                   true while deaths are recorded
 --   :Latest()                 the newest death record or nil (fields in Death.lua)
---   :ShareText(death, spot)   the chat line for a death. `spot` ("45, 62") defaults to the record's own.
+--   :ShareText(death, spot)   the chat line for a death. `spot` ("45, 62") defaults to where the death was.
 --   :Open()                   shows the last death's line. Returns false when there is none.
 --   :Test()                   shows a sample death
 
@@ -43,7 +43,7 @@ end
 function ns.Apply()
 	for _, fn in ipairs(appliers) do fn() end
 	if ns.RefreshOptions then ns.RefreshOptions() end
-	Shy:Fire("SHY_SWITCH", "shyrecap")   -- the piece's switch in layout mode follows the setting
+	Shy:Fire("SHY_SWITCH", "shyrecap")   -- so its Edit Mode switch follows the setting
 end
 
 -- "just now", "12 min ago", "1 h 20 min ago", "7 h ago", "3 days ago"
@@ -179,7 +179,7 @@ local function Named(a)
 	return line ~= "" and (a.name .. " (" .. line .. ")") or a.name
 end
 
--- `spot` ("45, 62") defaults to the record's own. Players come first, each with who they are. The rest are counted.
+-- `spot` ("45, 62") defaults to where the death was. Players come first, each with who they are. The rest are counted.
 function ns.ShareText(death, spot)
 	if not spot and death.x and death.y then spot = ("%.0f, %.0f"):format(death.x * 100, death.y * 100) end
 	local killer = ns.Killer(death)
@@ -233,7 +233,7 @@ function ns.Keep(death)
 	while #deaths > ns.KEEP do table.remove(deaths) end
 end
 
--- Same killer: a player by GUID, a creature by name (every spawn has its own GUID).
+-- Same killer: a player by GUID, a creature by name (every spawn has a different GUID).
 local function KillerKey(death)
 	local killer = ns.Killer(death)
 	if not killer then return nil end

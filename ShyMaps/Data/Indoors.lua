@@ -1,6 +1,6 @@
 -- Generated file. Do not edit by hand.
 local _, ns = ...
--- [world] = { { north, west, x's north, x's west, y's north, y's west (a yard of the building's own),
+-- [world] = { { north, west, x's north, x's west, y's north, y's west (per yard of the building's x and y),
 --   kind (0 a building, 1 a city you are inside of, 2 a cave),
 --   { x low, y low, x high, y high, floor low, floor high, under, bx, by, width, height, file, ... } ... } }
 ns.indoors = {

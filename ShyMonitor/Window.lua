@@ -1,5 +1,5 @@
--- The window: the family's main head, crumbs under it, one view at a time in the body. A driver on its own frame
--- refreshes it, so a hidden window runs nothing. With rooms (Rooms.lua) a rail sits at its left.
+-- The window: a title bar, crumbs under it, and one view at a time in the body. A driver on its frame refreshes it, so
+-- a hidden window runs nothing. With rooms (Rooms.lua) it has a rail on its left.
 --
 --   W.View(name, def)       a view: { title = fn(key) -> text, build = fn(body), lay = fn(w, h),
 --                           show = fn(key), refresh = fn(fast), copy = fn() -> title, text, reset = fn(),
@@ -55,7 +55,7 @@ function W.Views() return views end
 local function Rooms() return ns.Rooms and ns.Rooms.any end
 local function RailWidth() return (rail and rail:IsShown()) and W.RAIL or 0 end
 
--- A bar chart scaled to the ring's largest value. Bare in a gauge, or on its own plate with a title at its top
+-- A bar chart scaled to the ring's largest value. Bare in a gauge, or on a plate with a title at its top
 -- left and a note at its right. It redraws only when the ring has a new sample, each bar to the half unit.
 -- Marks draw as a thin vertical line with text at its top.
 --   local s = ns.Spark(parent, bars, color[, title]);  s:Lay(w, h);  s:Draw(ring[, every])
@@ -315,7 +315,7 @@ local function MeasureItems()
 		local E = Shy.Errors
 		items[#items + 1] = { divider = true }
 		items[#items + 1] = { text = "Show the game's error window", on = function() return E.Popup() == true end, keep = true,
-			click = function() E.SetPopup(not E.Popup()) end }
+			click = function() Shy.Settings.Change("Core", "errorWindow", not E.Popup()) end }
 	end
 	return items
 end
@@ -452,7 +452,7 @@ local function Trail(view, key)
 	local home, homeKey = room and room.view or "addons", room and room.viewKey
 	trail[1] = { view = home, key = homeKey }
 	if view == home and key ~= nil and key ~= homeKey then
-		-- An item picked on the room's own page goes on the crumbs after the room.
+		-- An item picked on the room's home page goes on the crumbs after the room.
 		trail[2] = { view = view, key = key }
 	elseif view ~= home then
 		if def.under then

@@ -1,8 +1,8 @@
--- The hidden, bindable sweep button (ShyScannerScan). Out of combat its macro marks unmarked quest mobs and rares
--- on visible nameplates, and targets the watched spawns in your pocket by exact name.
--- Arm.MarkLines(limit) hands the same mark lines to other target buttons.
--- It never uses /cleartarget, and every /tm has an [@unit,exists,nodead] conditional. So pressing it with nothing
--- around keeps your target and shows no errors.
+-- The sweep button (ShyScannerScan): a hidden secure button you can bind a key to. Its macro marks unmarked quest mobs
+-- and rares with a nameplate, then targets the creatures in your pocket by exact name.
+--
+-- The macro never uses /cleartarget, and every /tm has an [exists,nodead] condition. So with nothing around you keep
+-- your target and get no errors. It can't change in combat, so changes wait until combat ends.
 
 local _, ns = ...
 local T, Grid, Detect = ns.T, ns.Grid, ns.Detect
@@ -45,7 +45,8 @@ local function IsUnmarkedPlate(unit)
 	return idx == nil
 end
 
--- Returns `/tm [@nameplateN,exists,nodead] ~M` lines for unmarked quest mobs and rares, within `limit` bytes.
+-- Macro lines that mark unmarked quest mobs and rares with a nameplate, at most `limit` bytes (default 140), or nil.
+-- "~8" does nothing if the mob has any marker, and "!8" if it has that one. reserveMarker is a marker not to use.
 function Arm.MarkLines(limit, reserveMarker)
 	if not CanAutoMark() then return nil end
 	local budget = limit or 140
@@ -54,7 +55,8 @@ function Arm.MarkLines(limit, reserveMarker)
 	if reserveMarker then used[reserveMarker] = true end
 	local fallbackIdx = 1
 	for unit, info in pairs(Detect.plates) do
-		if (info.quest or (info.rare and T.db.rares)) and IsUnmarkedPlate(unit) then
+		-- info.marker is nil for a rare that's friendly to you.
+		if (info.quest or (info.marker and T.db.rares and not T:Muted(info.id))) and IsUnmarkedPlate(unit) then
 			local m = ns.WantedMarker(info.id, info.name) or info.marker
 			if not m or used[m] then
 				while fallbackIdx <= #QUEST_MARKERS and used[QUEST_MARKERS[fallbackIdx]] do
@@ -104,7 +106,7 @@ local function BuildMacro()
 		end
 	end
 
-	-- Mark [@target] only if you had no live target. A target you're already fighting never gets the wrong mark.
+	-- Only without a live target, or the mark could land on the mob you're already fighting.
 	if marking and noTarget and markFound and #pocket > 0 then
 		TryAdd(("/tm [@target,exists,nodead] !%d"):format(markFound))
 	end
@@ -140,15 +142,9 @@ function Arm.Refresh()
 end
 
 ns.ArmDirty = Arm.Refresh
-ns.PocketUpdated = Arm.Refresh
-ns.PocketDistanceUpdated = function() end
 
 function Arm.Button()
 	return scanBtn
-end
-
-function Arm.Macro()
-	return lastMacro
 end
 
 local events = CreateFrame("Frame")

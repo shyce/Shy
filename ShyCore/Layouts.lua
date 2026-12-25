@@ -1,38 +1,40 @@
--- The game's Edit Mode layouts, through its own store.
+-- Shy.Layouts: lists, switches, adds, renames, deletes, imports and exports the game's Edit Mode layouts.
 --
--- A layout is the game's: where its pieces stand, kept by the game for this character or for the account, beside
--- the ones it ships, which can't be changed. Ours follow it: each layout has its own set of our pieces
--- (Editor.lua). Everything here goes through the store's functions. The game's Edit Mode itself is never touched.
+-- A layout holds the positions of the game's frames, for one character or the account. Presets are the layouts that
+-- come with the game and can't be changed. Editor.lua keeps the positions of our pieces for each layout. Everything here
+-- goes through C_EditMode, never through the game's Edit Mode frames.
 --
--- The game takes what is written and lays nothing out by it. It reads its layouts again as it is sent to one. So
--- every write ends in one call that sends it to the layout meant, the one it is on too, and never through another:
--- a layout passed through is laid out and seen.
+-- Saving layouts doesn't move any frame: the game only applies them when a layout is set active. So every write ends by
+-- setting the wanted layout active, even if it already is. It never goes through another one, which would be visible.
 --
--- Nothing is written in a fight, with the game's Edit Mode open, or with changes still unsaved. The limits are
--- the game's and so are the words: five layouts of each kind, a name no other layout has.
+-- Nothing is written in combat, while the game's Edit Mode is open, or while there are unsaved changes. The game allows
+-- five layouts of each kind, and each name only once.
 --
--- A layout that comes as text (the game's own, to share) is read by the game and then rebuilt here field by
--- field: only pieces the game has, hung on frames it knows, at places on the screen. What the game added since is
--- filled in from its own layout. Anything else is refused whole.
---
---   Shy.Layouts.List() -> { row, ... }     this character's, the account's, the game's: the game's own order
+-- The functions return ok, or nil/false and why, a text for the player.
+--   Shy.Layouts.List() -> { row, ... }     this character's layouts, the account's, then the presets
 --        row = { index, name, kind = "character" | "account" | "preset", key, active, usable }
+--        key: see Editor.lua. usable: false for a layout made for the other input, gamepad or mouse and keyboard
 --   Shy.Layouts.Active() -> row            Shy.Layouts.Find(key) -> row
---   Shy.Layouts.Switch(index [, who]) -> ok, why
---   Shy.Layouts.Wear(index) -> ok, why     a layout you picked while arranging: worn at once, and it waits for Save
---   Shy.Layouts.New(name, kind [, from]) -> ok, why    a copy of a layout (the one you're on), and you're on it
+--   Shy.Layouts.Switch(index [, who]) -> ok, why       who: passed on with "active" below. "hand" if left out
+--   Shy.Layouts.Wear(index) -> ok, why                 Switch, but in our Edit Mode it's pending until Save
+--   Shy.Layouts.New(name, kind [, from]) -> ok, why, key       copies a layout and switches to the copy
+--        from: the index of the layout to copy, the active one if left out
 --   Shy.Layouts.Rename(index, name) -> ok, why
---   Shy.Layouts.Delete(index [, land]) -> ok, why      land: the key of the layout to be on after
---   Shy.Layouts.Export(index) -> text, why             the game's own text for a layout
---   Shy.Layouts.Read(text) -> layout, why              that text read and checked
---   Shy.Layouts.Import(text, name, kind) -> ok, why
---   Shy.Layouts.Check(layout) -> layout                rebuilt as the game would take it; nil when it can't be
---   Shy.Layouts.NameOk(name) -> ok, why    Shy.Layouts.Room(kind) -> ok, why    Shy.Layouts.NameFree(base) -> name
---   Shy.Layouts.Able() -> ok, why          whether anything may be written now
---   Shy.Layouts.Theirs() -> bool           the game's Edit Mode is open
+--   Shy.Layouts.Delete(index [, land]) -> ok, why      land: the key of the layout to switch to
+--   Shy.Layouts.Export(index) -> text, why             the game's code for sharing a layout
+--   Shy.Layouts.Read(text) -> layout, why              reads and checks such a code
+--   Shy.Layouts.Import(text, name, kind [, who]) -> ok, why, key     text: a code, or a layout from Read
+--   Shy.Layouts.Check(layout) -> layout                a cleaned copy, or nil if the layout isn't valid
+--   Shy.Layouts.NameOk(name) -> ok, why    Shy.Layouts.Room(kind) -> ok, why
+--   Shy.Layouts.NameFree(base) -> name     base, with a number added if the name is taken
+--   Shy.Layouts.Able() -> ok, why          whether layouts can be changed now
+--   Shy.Layouts.Theirs() -> bool           whether the game's Edit Mode is open
+--   Shy.Layouts.Store() -> info            C_EditMode.GetLayouts, cached: don't change it. nil until it's loaded
+--   Shy.Layouts.Stale()                    drops that cache
 --
--- Bus: "SHY_LAYOUTS" (what, a, b), once the game's list has settled. "renamed" (old key, new key); "deleted" (key);
--- "active" (key, who): you are on another layout, and who asked when it was asked here; "list": anything else.
+-- Bus: "SHY_LAYOUTS" (what, a, b), after a change. what: "renamed" (old key, new key), "deleted" (key), "active"
+-- (key, who) for another active layout, or "list" for anything else.
+-- "SHY_LAYOUT_PICK" (key, before) twice when Wear switches in our Edit Mode: true before it, false after it.
 
 local Shy = Shy
 local HUD = Shy.HUD
@@ -41,8 +43,7 @@ local core = Shy.core
 local L = {}
 Shy.Layouts = L
 
--- text: the game's own field takes this many letters. name: its name field's. The rest: more than any layout of the
--- game's holds, and a screen's width many times over.
+-- text and name are how many letters the game's text boxes take. The rest is well above what a real layout has.
 local LIMIT = { text = 3000, name = 30, systems = 200, settings = 80, offset = 20000, value = 1000000, frame = 64 }
 L.LIMIT = LIMIT
 local POINTS = { TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true, RIGHT = true,
@@ -50,28 +51,30 @@ local POINTS = { TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTE
 local SAY = {
 	fight = "Not in a fight.",
 	open = "Close the game's Edit Mode first.",
-	early = "The game's layouts aren't in yet.",
+	early = "Layouts aren't loaded yet.",
 	gone = "That layout is gone.",
 	preset = "That one is the game's. Make a new layout from it.",
 	style = "That layout is for another way to play.",
 	bad = "That isn't a layout code.",
 	long = "That name is too long.",
-	cant = "The game couldn't write that layout out.",
+	cant = "The game couldn't make a code for it.",
 }
 L.SAY = SAY
 
 ---------------------------------------------------------------------------
--- The store, read
+-- Reading layouts
 ---------------------------------------------------------------------------
 
--- The game hands out a whole copy of its store at every asking: it is read once and kept until the game says it
--- changed, or one of ours writes. What is kept is only read. A write asks for a fresh copy of its own (`fresh`).
+-- C_EditMode.GetLayouts copies everything on each call, so its result is cached until the layouts change. The cache is
+-- never written to: use Store(true) for a copy you can change.
+-- info: the cached layouts. row: the active layout's row, made from info for layout index `at` and input `style`.
 local kept = { info = nil, row = nil, at = nil, style = nil }
 local function Stale()
 	kept.info, kept.row = nil, nil
 end
 L.Stale = Stale
 
+-- -> the layouts, the number of presets. info.layouts has no presets, but layout indexes count them first.
 local function Store(fresh)
 	local info = not fresh and kept.info or nil
 	if not info then
@@ -81,10 +84,9 @@ local function Store(fresh)
 	end
 	return info, Enum.EditModePresetLayoutsMeta.NumValues
 end
--- The store as last read, for whoever only reads it (Editor.lua). nil before the game has it.
 function L.Store() return (Store()) end
 
--- Each write tells the cache. (The game says so too, inside the call, but not always.)
+-- The game doesn't always fire EDIT_MODE_LAYOUTS_UPDATED for a write, so these clear the cache themselves.
 local function Go(index)
 	Shy.HUD.SetActiveLayout(index)
 	Stale()
@@ -103,19 +105,8 @@ local function KindOf(layoutType)
 	return nil
 end
 
--- A layout's key, as our sets are kept by it (Editor.lua): its kind and name, which last. Its place in the list shifts.
-local function KeyOf(layout)
-	local editor = HUD.Editor
-	if editor and editor.KeyOf then return editor.KeyOf(layout) end
-	if layout.layoutType == Enum.EditModeLayoutType.Character then
-		local realm = Shy.Realm(true)
-		if not realm then return nil end
-		return "character:" .. UnitName("player") .. "-" .. realm .. ":" .. layout.layoutName
-	end
-	return "account:" .. layout.layoutName
-end
+local KeyOf = HUD.Editor.KeyOf
 
--- Cached copy of Blizzard's preset layouts (shared by Presets, LayoutAt, and Shape).
 local presetLayouts
 local function PresetLayouts()
 	if not presetLayouts then presetLayouts = EditModePresetLayoutManager:GetCopyOfPresetLayouts() end
@@ -132,7 +123,7 @@ local function Presets()
 	return presets
 end
 
--- The game offers a layout made for the way you play now: one with nothing said is for mouse and keys.
+-- Whether a layout is for the input you use now. No style means mouse and keyboard.
 local function Fits(style)
 	local now = InputUtil.GetCurrentInterfaceStyle()
 	if style == nil then return now == Enum.InputDeviceInterfaceType.Mkb end
@@ -178,8 +169,7 @@ function L.List()
 	return rows
 end
 
--- (The row is kept with the store, made again when the store, the layout or the way you play changes. A row handed
--- out is never written to: whoever holds it keeps what it said.)
+-- A change makes a new row, so callers can keep the one they got.
 function L.Active()
 	local info, count = Store()
 	if not info then return nil end
@@ -198,7 +188,7 @@ function L.Find(key)
 	return nil
 end
 
--- A layout whole, a copy: one of yours from the store, or one of the game's.
+-- The layout's table as the game has it, from a cache: copy it before changing it.
 local function LayoutAt(info, count, index)
 	if index > count then return info.layouts[index - count] end
 	for _, preset in ipairs(PresetLayouts()) do
@@ -208,25 +198,27 @@ local function LayoutAt(info, count, index)
 end
 
 ---------------------------------------------------------------------------
--- What changed, said once it has settled
+-- Finding out what changed
 ---------------------------------------------------------------------------
 
-local known      -- your layouts' keys as last seen, in the game's order
-local on         -- the key of the layout you were last seen on
-local by         -- who asked for the change being settled, when it was asked here
-local heard = 0  -- how often the game said its layouts changed
+local known      -- the keys of your layouts when Seen last ran, in the game's order
+local on         -- the key of the active layout then
+local by         -- `who` of the switch we're making
+local heard = 0  -- how many times EDIT_MODE_LAYOUTS_UPDATED fired
 local theirs = false
--- The layouts you picked this visit (L.Wear). Each pick is a count, and the count is what Save and Revert keep.
--- n: the count now. kept: the count as last saved. top: the highest given. stood: the layout each count is on.
+-- The layouts you picked with L.Wear since our Edit Mode opened. Each has a number, which Undo.Keeper saves and reverts.
+-- n: the current number. kept: the one last saved. top: the highest so far. stood: [number] = layout key.
+-- asked: set while Unsaved runs, so that a pick doesn't count as unsaved.
 local worn = { n = 0, kept = 0, top = 0, stood = {} }
 
+-- Compares the layouts with the last time and fires SHY_LAYOUTS.
 local function Seen()
 	local info, count = Store()
 	if not info then return end
 	local now, has = {}, {}
 	for i, layout in ipairs(info.layouts) do
 		local key = KeyOf(layout)
-		if not key then return end   -- (the realm isn't known yet)
+		if not key then return end   -- the realm's name isn't known yet
 		now[i], has[key] = key, true
 	end
 	local row = RowAt(info, count, info.activeLayout)
@@ -237,7 +229,7 @@ local function Seen()
 	if not was then return end
 	local said = false
 	if #now == #was then
-		-- One name gone and one new at the same place: renamed.
+		-- If exactly one name is different, that layout was renamed.
 		local at, many
 		for i = 1, #now do
 			if now[i] ~= was[i] then
@@ -268,7 +260,8 @@ local function Seen()
 	end
 end
 
--- The game's news comes in the middle of a write, and a layout may only be passed through: looked at a frame later.
+-- EDIT_MODE_LAYOUTS_UPDATED fires in the middle of a write, maybe for a layout that is only active for a moment. So Seen
+-- runs a frame later.
 local due = false
 local Later = Shy.Clocked("Layouts", function()
 	due = false
@@ -277,7 +270,7 @@ end)
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
-events:RegisterEvent("PLAYER_ENTERING_WORLD")   -- (the realm's name may come only now)
+events:RegisterEvent("PLAYER_ENTERING_WORLD")   -- the realm's name may not be known before
 events:SetScript("OnEvent", function(_, event)
 	Stale()
 	if event == "EDIT_MODE_LAYOUTS_UPDATED" then heard = heard + 1 end
@@ -289,7 +282,7 @@ end)
 EventRegistry:RegisterCallback("EditMode.Enter", function()
 	Stale()
 	theirs = true
-	worn.kept = worn.n   -- (a visit begins: what stands is what is kept)
+	worn.kept = worn.n
 end, L)
 EventRegistry:RegisterCallback("EditMode.Exit", function()
 	Stale()
@@ -298,10 +291,10 @@ end, L)
 function L.Theirs() return theirs end
 
 ---------------------------------------------------------------------------
--- The game's rules
+-- What the game allows
 ---------------------------------------------------------------------------
 
--- Whether anything waits for Save but a layout you picked: the pick is left out of the asking.
+-- Whether anything except a picked layout is unsaved.
 local function Unsaved()
 	local editor = HUD.Editor
 	if not (editor and editor.Pending) then return false end
@@ -326,8 +319,6 @@ local function Names(info)
 	return taken
 end
 
--- A name as the game takes one: something, no longer than its field holds, in letters it allows, and no layout's
--- already (the game's own layouts' names too).
 function L.NameOk(name)
 	local info = Store()
 	if not info then return false, SAY.early end
@@ -349,7 +340,7 @@ function L.Room(kind)
 	return true
 end
 
--- Cut to so many letters, never through one.
+-- Cuts UTF-8 text to a number of letters. Bytes 128 to 191 continue a letter.
 local function Cut(text, letters)
 	while strlenutf8(text) > letters do
 		local last = #text
@@ -359,7 +350,6 @@ local function Cut(text, letters)
 	return strtrim(text)
 end
 
--- A name no layout has: the one asked for, or it with a number after.
 function L.NameFree(base)
 	local info = Store()
 	base = Cut(strtrim(type(base) == "string" and base or ""), LIMIT.name)
@@ -375,11 +365,14 @@ function L.NameFree(base)
 end
 
 ---------------------------------------------------------------------------
--- A layout that came as text, checked
+-- Checking a layout from a code
+--
+-- A code can come from anyone, so the layout is rebuilt field by field from values that make sense. Frames the code
+-- doesn't have yet are filled in from a preset.
 ---------------------------------------------------------------------------
 
--- What the game's own layouts hold: every piece with its settings, the frames they hang on, and a whole list of
--- pieces for each way to play.
+-- What the presets have. systems: [system][systemIndex][setting] = true. frames: [name] = true for the frames they're
+-- anchored to. base: the list of systems for a gamepad ("gamepad") and for mouse and keyboard ("plain").
 local shape
 local function Shape()
 	if shape then return shape end
@@ -404,7 +397,7 @@ local function Num(v, most)
 	return type(v) == "number" and v == v and v >= -most and v <= most
 end
 
--- A frame a piece may hang on: the screen, one the game's own layouts name, or a piece of Edit Mode's.
+-- Whether a frame can be anchored to this name: a frame the presets use, or any Edit Mode frame.
 local function Hangs(name, s)
 	if type(name) ~= "string" or #name > LIMIT.frame or not name:find("^[%a_][%w_]*$") then return false end
 	if s.frames[name] then return true end
@@ -422,7 +415,7 @@ end
 
 local function Slot(system, index) return system .. ":" .. (index or 0) end
 
--- Pieces hung on each other round in a ring could never be placed.
+-- Whether frames are anchored to each other in a circle, which SetPoint would refuse.
 local function Ringed(systems)
 	local at, state = {}, {}
 	for _, entry in ipairs(systems) do at[Slot(entry.system, entry.systemIndex)] = entry end
@@ -457,7 +450,7 @@ function L.Check(layout)
 		if type(entry) ~= "table" or not Num(entry.system, 100000) then return nil end
 		if entry.systemIndex ~= nil and not Num(entry.systemIndex, 100000) then return nil end
 		local settings = s.systems[entry.system] and s.systems[entry.system][entry.systemIndex or 0]
-		-- (A piece the game no longer has is left out, as the game leaves it out.)
+		-- Frames this version of the game doesn't have are skipped.
 		if settings then
 			local slot = Slot(entry.system, entry.systemIndex)
 			if seen[slot] then return nil end
@@ -482,7 +475,6 @@ function L.Check(layout)
 			clean[#clean + 1] = seen[slot]
 		end
 	end
-	-- What the game has and the layout doesn't, from the game's own.
 	for _, entry in ipairs(gamepad and s.base.gamepad or s.base.plain) do
 		local mine = seen[Slot(entry.system, entry.systemIndex)]
 		if not mine then
@@ -533,21 +525,21 @@ local function IndexOf(info, count, key)
 	return nil
 end
 
--- After a write: the game has read it and stands on the layout meant (`key`; nil: wherever it went), ours follow,
--- and it is said. told: how often the game had spoken before the write. The game reads its layouts as it is sent
--- to one, the one it is on too: one call, to the layout meant and no other. A layout passed through on the way
--- would be laid out and seen. Silence after that is told to the error bag: the game still lists what it had.
+-- Call it after every write. Makes the layout `key` active and updates everything that depends on it. Without a key the
+-- game chooses. told: what `heard` was before the write. If the event hasn't fired since, the game still has its old
+-- layouts, and setting one active makes it read them again.
 local function Land(key, told, who)
 	local info, count = Store()
-	local index = IndexOf(info, count, key)	if not index then
+	local index = IndexOf(info, count, key)
+	if not index then
 		index = info.activeLayout
 		if not RowAt(info, count, index) then index = C_EditMode.GetEditModeDefaultLayout() + 1 end
 	end
 	if heard == told or info.activeLayout ~= index then Go(index) end
-	if heard == told then geterrorhandler()("Edit Mode layouts: the game took a change and said nothing. It lists them as they were until you change layout.") end
+	if heard == told then geterrorhandler()("Edit Mode layouts: no event after a change. The game shows the old list until you change layout.") end
 	local editor = HUD.Editor
 	if editor and editor.Follow and core.db and core.db.layouts then editor.Follow() end
-	-- (The game laid its frames out by the layout: what ours places or seats goes back in the same frame.)
+	-- The game has moved its frames. This puts back the ones we place, before anything is drawn.
 	if HUD.Relaid then HUD.Relaid() end
 	by = who
 	Seen()
@@ -569,12 +561,11 @@ function L.Switch(index, who)
 end
 
 ---------------------------------------------------------------------------
--- A layout picked while arranging
+-- Picking a layout in our Edit Mode
 ---------------------------------------------------------------------------
 
--- In our own Edit Mode a layout you pick waits like a move. The game goes to it at once, so you see it. Save keeps
--- it, and Revert takes you back to the one you were on as last saved. With anything else unsaved it is refused, as
--- the game refuses it. Anywhere else it is a switch and nothing waits.
+-- The switch happens at once, but it's pending: Save keeps it, and Revert goes back to the layout you were on. It fails
+-- if anything else is unsaved, like in the game's Edit Mode.
 function L.Wear(index)
 	local editor, undo = HUD.Editor, HUD.Undo
 	if not (editor and editor.Own and editor.Own() and undo) then return L.Switch(index) end
@@ -587,20 +578,23 @@ function L.Wear(index)
 	if row.active then return true end
 	local was = RowAt(info, count, info.activeLayout)
 	if was and was.key then worn.stood[worn.n] = was.key end
-	-- A layout you stood on already is that count again: back on the one last saved, nothing waits.
+	-- A layout you were on before gets its old number, so nothing is pending when you're back on the saved one. After a
+	-- delete two numbers can have the same layout. Then the saved one counts.
 	local n
 	for at, key in pairs(worn.stood) do
-		if key == row.key then n = at end
+		if key == row.key and (n == nil or at == worn.kept) then n = at end
 	end
 	if not n then
 		worn.top = worn.top + 1
 		n = worn.top
 	end
 	worn.n = n
+	Shy:Fire("SHY_LAYOUT_PICK", row.key, true)
 	local told = heard
 	Go(index)
 	Land(row.key, told, "hand")
-	-- (Another layout's screen: a step from before would put pieces back into one that is no longer there.)
+	Shy:Fire("SHY_LAYOUT_PICK", row.key, false)
+	-- The undo steps so far are for the other layout's positions.
 	undo.Restart()
 	editor.Light()
 	return true
@@ -619,7 +613,7 @@ if HUD.Undo then
 			local key = worn.stood[n]
 			local info, count = Store()
 			local index = info and IndexOf(info, count, key) or nil
-			-- (Gone since, or no time for it: you stay, and this is where that count stands now.)
+			-- If the layout was deleted or can't be switched to now, you stay where you are.
 			if not index or index == info.activeLayout or InCombatLockdown() or theirs then return end
 			local told = heard
 			Go(index)
@@ -629,20 +623,20 @@ end
 Shy:On("SHY_HUD_PENDING", function(pending)
 	if not pending then worn.kept = worn.n end
 end)
--- A visit begins and ends with nothing picked.
+-- Our Edit Mode opened or closed.
 Shy:On("SHY_HUD_LAYOUT", function()
 	worn.n, worn.kept, worn.top = 0, 0, 0
 	wipe(worn.stood)
 end)
 
--- A layout into the store under a name, and you on it. source: the layout's table. from: the key of the layout whose
--- set of our pieces it starts with (nil: the screen as it stands).
+-- Adds a layout and switches to it. source: the layout's table, which is changed.
+-- from: the key of the layout to copy our pieces' positions from. nil uses the positions on screen.
 local function Make(name, kind, source, from, imported, who)
 	local info, count = Store(true)
 	local layoutType = TypeOf(kind)
 	source.layoutName, source.layoutType, source.layoutIndex = name, layoutType, nil
 	if source.interfaceStyle == Enum.InputDeviceInterfaceType.Mkb then source.interfaceStyle = nil end
-	-- After the last of its kind; a character's first one after the account's; else the first of yours.
+	-- The game keeps the account's layouts first, then the character's. The new one goes last of its kind.
 	local at
 	for i, layout in ipairs(info.layouts) do
 		if layout.layoutType == layoutType then at = i end
@@ -687,7 +681,6 @@ function L.New(name, kind, from)
 	return true, nil, Make(name, kind, Shy.CopyTable(source), row.key)
 end
 
--- text: the game's own text, or a layout already read (Shy.Layouts.Read). who: as Switch's.
 function L.Import(text, name, kind, who)
 	name = type(name) == "string" and strtrim(name) or name
 	local ok, why = MayMake(name, kind)
@@ -711,6 +704,7 @@ function L.Rename(index, name)
 	local row = RowAt(info, count, index)
 	if not row then return false, SAY.gone end
 	if row.kind == "preset" then return false, SAY.preset end
+	if name == row.name then return true end
 	ok, why = L.NameOk(name)
 	if not ok then return false, why end
 	local on = RowAt(info, count, info.activeLayout)

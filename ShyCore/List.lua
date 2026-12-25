@@ -1,83 +1,78 @@
--- Two pieces of the kit for finding one thing among many: a long list that only makes what is in sight, and
--- the field you type what you are looking for into.
+-- Long lists, search boxes, found-word marks and card galleries.
 --
--- UI.List: rows of any height, hundreds of them. Only the rows in sight are placed, and a row is made the first
--- time it comes into sight, a few a frame. Scrolling moves the rows in sight and nothing else.
+-- UI.List: a virtual list with rows of any height. Only rows in view are placed. Rows are made as they come into
+-- view, at most LIST.ROWS a frame.
 --   local list = UI.List(parent, width, height, opts)
---       opts.draw(item, may) -> frame, made   the item's row, a child of list.view. Not made yet and `may` is
---                                       false: nil, and it is asked for again next frame. made: true when this
---                                       call made it (a few are made a frame, the rest the frames after)
+--       opts.draw(item, may, stop) -> frame, made   the item's row, a child of list.view. nil when it isn't made yet
+--                                       and `may` is false; it's asked for again next frame. made: this call created
+--                                       it. stop: the debugprofilestop() time by which to be done
+--       opts.release(frame)             a row left the view and can be reused (optional)
 --       opts.over(item)                 the row under the mouse changed (nil: none)
---       opts.onPlace(offset)            the rows in sight were placed: how far down the list stands
---       opts.bar                        room kept clear for the scroll bar (LIST.BAR); less lets a row's own
---                                       mark stand past its right edge
---       opts.lead                       room shown left of the rows, for a fold's caret hung there (0)
---   list:SetItems(items, fresh)   items[i] = { h = its height, x = from the left (0), ... }, top down. The tables are
---                                 the caller's; the list writes item.y. fresh: rows coming into sight fade in
---                                 item.blank: room with no row (a gap between groups)
+--       opts.onPlace(offset)            rows were placed. offset: how far the list is scrolled
+--       opts.bar                        room kept for the scroll bar (LIST.BAR). Less lets rows draw past their
+--                                       right edge
+--       opts.lead                       visible room left of the rows, for a fold's caret (0)
+--   list:SetItems(items, fresh, defer)   items[i] = { h = height, x = left offset (0), blank = a gap with no row }, top
+--                                 down. The caller owns the tables; the list writes item.y. fresh: new rows fade in.
+--                                 defer: make no new rows this frame
 --   list:Resize(width, height)
---   list:Go(y, now)               that far down the list brought to the top, gliding unless `now`
---   list:At()                     how far down it stands;  list:ItemAt(y) -> item, index
---   list:Again()                  the rows in sight placed again (an item's row changed)
---   list.view, list.scroll, list.tall
+--   list:Go(y, now)               scrolls y to the top. now: without the glide
+--   list:At()                     the scroll offset;  list:ItemAt(y) -> item, index
+--   list:Again()                  places the visible rows again, after an item's row changed
+--   list.view, list.scroll, list.tall (all rows' height)
 --
--- UI.SearchBox: a lens, what you type, a cross to empty it. A line of your color grows under it while it has
--- the keys. Esc empties it first and lets go of the keys second.
+-- UI.SearchBox: an edit box with a lens, a hint and a clear button. Esc clears the text first, then drops focus.
 --   local box = UI.SearchBox(parent, width, opts)
---       opts.placeholder   the quiet words while it is empty. A list: the first that fits the box, else the last
---       opts.onChange(text)  once your keys rest (opts.settle seconds, 0.2; 0: at every key). At once: Enter, the
---                          box emptied, the focus lost, the box put away, a click anywhere. Never the same text twice.
---       opts.onEnter(text)      opts.height (28)
---       opts.onFocus()     as it takes the keys: before the first letter (what it searches read ahead)
---   box:SetText(text)   box:GetText()   box:Focus()   box:FitHint() (its width set again)   box.edit
---   (The waiting is UI.Settle's, in UI\Inputs.lua: UI.Input's live fields wait the same.)
+--       opts.placeholder   the hint while empty. A list: the first that fits the box, else the last
+--       opts.onChange(text)  after opts.settle seconds without a key (0.2; 0: every key). Immediately on Enter, clear,
+--                          focus lost, hide or a click elsewhere. Never twice with the same text
+--       opts.onEnter(text)      opts.height (28)      opts.maxLetters (60)
+--       opts.onFocus()     on focus, before the first letter: a chance to build the search data
+--   box:SetText(text)   box:GetText()   box:Focus()   box:FitHint() (after a width change)   box.edit
 --
--- UI.Marks: found words in a line of text, each on a badge: a plate of your color under the whole word, the word
--- in the ink that reads on it. For a line that doesn't wrap. While it carries badges the line has no shadow: one
--- shadow serves a font string's every word, and under a badge's ink it would muddy the word.
+-- UI.Marks: puts a badge in the accent color behind each found word of a font string. The font string's shadow is
+-- off while it has badges, because a shadow applies to the whole text and blurs the words on them.
 --   local marks = UI.Marks(fontString)
---   marks:Set(text, ranges)   text: plain. ranges: from, to byte pairs, a word each (none: the text alone)
+--   marks:Set(text, ranges, starts)   text: without color codes. ranges: from, to byte pairs, one per word (nil: plain
+--                                 text). starts: see MarksProto:Set
 --
--- A gallery: cards in categories, a search at the top right. Screens and the theme's presets are laid out by these,
--- so the two never drift apart. Each category starts a row of its own, its caption and a hairline over its cards;
--- one with more cards than a row holds goes on in the next.
---   UI.GALLERY                      its measures: the search's height and width, the gaps, a caption's
---   UI.GalleryFlow(groups, n, out, all, folds, step) -> rows   groups[i] = { title = , all = every id, now = the
---                                   ids listed, n = how many }, poured into rows of `n` cards, into `out` (its tables
---                                   used again): row = { n = cards, ids = , cols = , hn = captions, folded = captions
---                                   only, heads = { { title, col, span, count, folded } } }. all: every card, else the
---                                   ones listed. folds (UI.GalleryFolds) and step (a card and its gap): a folded
---                                   category is its caption alone, on a line of folded captions as wide as each other
---   UI.GalleryRowTall(row, tall, next) -> a row's height: its captions, its cards `tall`, the gap to the next
---   UI.GalleryCaptions(strip, row, step, room, folds, high)   a row's captions laid on its frame (strip.heads); step:
---                                   a card and its gap. room(head, wide) -> how wide a caption may run (optional).
---                                   folds: each caption a button with a caret before its title that folds it. Each
---                                   is the core's fold head (UI.FoldHead), as a room's sections and Home's groups:
---                                   its caret hangs UI.FoldHang() left of the cards (keep that room), and with
---                                   `high` (a card's height) an open one's spine runs down its cards
---   UI.GalleryFolds(key, parent, onChange) -> folds   the categories folded in a gallery, kept for the account under
---                                   `key` (ShyCoreDB.galleryFolds[key][title]). onChange(): a fold changed, in this
---                                   gallery or another of the same key: lay it again
+-- Galleries: cards in categories, with a search box. Each category starts a new row under its caption.
+--   UI.GALLERY                      sizes and gaps
+--   UI.GalleryFlow(groups, n, out, folds) -> rows   splits the categories into rows of `n` cards. rows: how many.
+--                                   groups[i] = { title = , now = the listed ids, n = #now }. folds: from
+--                                   UI.GalleryFolds. Fills `out`, reusing its tables: out[i] = { n = cards, ids = ,
+--                                   cols = , hn = captions, folded = caption only, group = title,
+--                                   heads = { { title, col, span, count, folded } } }
+--   UI.GalleryRowTall(row, tall, next) -> a row's height with cards `tall` high, plus the gap to the row `next`
+--   UI.GalleryCardsAt(row) -> how far below the row's top its cards start
+--   UI.GalleryCaptions(strip, row, step, folds, high)   lays out a row's captions on its frame (strip.heads).
+--                                   step: a card's width plus its gap. folds: captions get a caret and fold on click
+--                                   (optional). The caret hangs UI.FoldHang() left of the cards; leave room for it.
+--                                   high: a card's height, for the line down the left of an open category (optional)
+--   UI.GalleryFolds(key) -> folds   which categories are folded, saved per account in
+--                                   ShyCoreDB.galleryFolds[key][title]. Set folds.onChange to lay out again when a fold
+--                                   changes in any gallery with this key
 --     folds:Folded(title)   folds:Toggle(title)
---     folds:Aside(on)       something is typed: every category open, the carets dim and no click
---   UI.GalleryFade(folds, row, frame)   a card or row of cards laid in `row` fades in if its category was just
---                                   opened (row.group: the category a row of cards shows)
---   UI.GalleryQuery(index, typed, q) -> found, changed   what was typed, as Shy.Search.Parse reads it, over a
---                                   Shy.Search index: plain words (any order) through the index, a|b either one,
---                                   -word none of it, field:value a tag that begins so (a number field takes ranges:
---                                   bars:2+, bars:1-2, bars:<3), -field:value none of those. q: the gallery's own,
---                                   kept between calls: q.names = { field, ... }, q.tags(id) -> { [field] = "words" }
---                                   or nil (no tags: no filter keeps it). found: { [id] = true }, nil when nothing
---                                   filters. changed: false when it finds what the last call did
---   UI.GalleryNone(f, words, under) -> say(count)   what it says when nothing is found, and a Clear under it that
---                                   empties f.search: say(count) shows them while count is 0
+--     folds:Aside(on)       while searching: every category is open, carets are dim and don't click
+--   UI.GalleryFade(folds, row, frame)   fades `frame` in when the row's category was just opened
+--   UI.GalleryCard, UI.GalleryCardWords, ...   the cards; listed above UI.GalleryCard
+--   UI.GalleryQuery(index, typed, q) -> found, changed   runs a typed query on a Shy.Search index. Words match in any
+--                                   order. a|b: either. -word: without it. field:value: a tag starting with value;
+--                                   numbers take ranges (bars:2+, bars:1-2, bars:<3). -field:value: without it.
+--                                   q: this gallery's state, kept between calls. q.names = { field, ... }. q.tags(id) ->
+--                                   { [field] = "words" }, or nil: then no field filter matches it.
+--                                   found: { [id] = true }, nil when nothing filters. changed: false when the result
+--                                   is the same as last time
+--   UI.GalleryNone(f, words, under) -> say(count)   an empty message and a Clear button that empties f.search.
+--                                   say(count) shows them while count is 0
+--   UI.GallerySearchBeside, UI.GallerySearchOnTabs   put the search box on a tab row; see there
 local Shy = Shy
 local UI, Theme = Shy.UI, Shy.Theme
 local C = UI.colors
 local floor, max, min = math.floor, math.max, math.min
 
--- BAR: room kept for the scroll bar. ROWS, BUDGET: the most new rows made in one frame, and the most ms spent
--- making them. FADE: a fresh row coming in.
+-- BAR: room for the scroll bar. ROWS, BUDGET: the most new rows made in one frame, and the most ms spent on them.
+-- FADE: a new row's fade in, in seconds.
 local LIST = { BAR = 14, ROWS = 2, BUDGET = 1.5, FADE = Shy.UI.MOTION.fade }
 
 function LIST.PadGo(self, y) self:Go(y, true) end
@@ -99,8 +94,8 @@ function UI.List(parent, width, height, opts)
 		return lo
 	end
 
-	-- Rows still to be made, the frame after: a key and the frame's own turn come in the same frame, and
-	-- would make two frames' worth of rows in one.
+	-- OnUpdate while rows are missing. Skipped if the list was already placed this frame, so one frame never makes
+	-- two frames' worth of rows.
 	local Again = Shy.Clocked("list: rows still to be made", function()
 		if list.placed ~= GetTime() then list:Place() end
 	end)
@@ -116,7 +111,7 @@ function UI.List(parent, width, height, opts)
 		local round, count, waiting, new, spent = self.round, 0, false, 0, defer == true
 		local first = Index(offset)
 		local release, wasN = opts.release, #was
-		-- Release rows leaving the viewport before drawing new ones so pooled rows can be reused immediately.
+		-- Release rows that left the view before drawing, so draw() can reuse them right away.
 		if release and wasN > 0 then
 			local keep = self.keep
 			wipe(keep)
@@ -175,13 +170,13 @@ function UI.List(parent, width, height, opts)
 			end
 			was[i] = nil
 		end
-		-- (Rows still to be made come in over the next frames; fresh ones fade until all are in.)
+		-- Rows made over the next frames still fade in.
 		if not waiting then self.fresh = nil end
 		if self.waiting ~= waiting then
 			self.waiting = waiting
 			view:SetScript("OnUpdate", waiting and Again or nil)
 		end
-		if self.Look then self:Look() end   -- (the rows moved under a still mouse)
+		if self.Look then self:Look() end   -- rows can move under a still mouse
 		if opts.onPlace then opts.onPlace(offset) end
 	end
 
@@ -197,7 +192,7 @@ function UI.List(parent, width, height, opts)
 		end
 		self.tall, self.fresh = y, fresh
 		scroll.content:SetHeight(max(1, y))
-		-- (The game tells the new range a frame late: what is in sight must not wait for it.)
+		-- The client updates the scroll range a frame late, so clamp it here.
 		local far = max(0, y - self.height)
 		if scroll:At() > far then scroll:SetVerticalScroll(far) end
 		self:Place(min(self.at, far), defer)
@@ -233,8 +228,7 @@ function UI.List(parent, width, height, opts)
 		return self.items[i], i
 	end
 
-	-- (How far it scrolls is the list's own count: the game's comes a frame late, and a jump made in that frame
-	-- would be held to the old one.)
+	-- The range is computed here: the client's is a frame late, and would clamp a jump made in that frame.
 	scroll = UI.ScrollArea(parent, width, height, { smooth = true, onScroll = function(_, offset) list:Place(offset) end,
 		range = function() return max(0, list.tall - list.height) end })
 	view = CreateFrame("Frame", nil, parent)
@@ -243,12 +237,12 @@ function UI.List(parent, width, height, opts)
 	view:SetClipsChildren(true)
 	view:SetFrameLevel(scroll:GetFrameLevel() + 2)
 	list.scroll, list.view = scroll, view
-	-- (The gamepad steps through it by the core, UI.PadArea: its rows stand on the view.)
+	-- Gamepad navigation. UI.PadArea calls PadGo and Was.
 	list.PadGo, list.Was = LIST.PadGo, LIST.Was
 	UI.PadArea(view, list)
 
-	-- The row under the mouse: a row's own controls take the mouse from it, so the row can't be told its coming
-	-- and going. Looked for as the mouse moves (LIST.Moved) and as the rows are placed.
+	-- Finds the row under the mouse by position. A row's OnEnter and OnLeave won't do, because its buttons take the
+	-- mouse from it. Runs when the mouse moves (LIST.Moved) and when rows are placed.
 	if opts.over then
 		local last
 		function list:Look()
@@ -260,7 +254,7 @@ function UI.List(parent, width, height, opts)
 					item = self:ItemAt(top - y / scale + self.at)
 				end
 			end
-			-- (A menu open over the list: the row it belongs to stays the one.)
+			-- While a menu is open, its row stays lit.
 			if item ~= last and not UI.MenuOwner() then
 				last = item
 				opts.over(item)
@@ -277,7 +271,7 @@ function UI.List(parent, width, height, opts)
 	return list
 end
 
--- Watch cursor motion only while at least one list with hover tracking is visible.
+-- Lists with opts.over. Cursor moves only do work while one of them is visible.
 LIST.watched = setmetatable({}, { __mode = "k" })
 LIST.Moved = Shy.Clocked("list: the row under the mouse", function()
 	for list in pairs(LIST.watched) do
@@ -300,7 +294,7 @@ function LIST.Watch(list)
 	LIST.watched[list] = true
 end
 
--- GROW: seconds the line under the box takes to grow or go.
+-- LENS, CROSS: glyph sizes. IN: the text's inset, left and right. GROW: seconds the focus line takes to grow.
 local SEARCH = { H = 28, LENS = 12, IN = 30, CROSS = 8, GROW = 0.18 }
 
 function UI.SearchBox(parent, width, opts)
@@ -327,7 +321,7 @@ function UI.SearchBox(parent, width, opts)
 	hint:SetJustifyH("LEFT")
 	hint:SetWordWrap(false)
 	f.hint = hint
-	-- (A list of hints: the longest that is never cut.)
+	-- Hints are listed longest first.
 	function f:FitHint()
 		if not hints then return end
 		local room = self:GetWidth() - 2 * SEARCH.IN
@@ -350,7 +344,7 @@ function UI.SearchBox(parent, width, opts)
 	cross:SetScript("OnLeave", function(self) UI.FieldGlyphLit(self.glyph, false) end)
 	cross:Hide()
 
-	-- The line: grows from the left as the box takes the keys, goes as it lets them go.
+	-- The focus line: grows from the left on focus, shrinks back when focus is lost.
 	local line = f:CreateTexture(nil, "OVERLAY")
 	line:SetHeight(1)
 	line:SetPoint("BOTTOMLEFT", 1, 1)
@@ -373,7 +367,7 @@ function UI.SearchBox(parent, width, opts)
 		f:SetScript("OnUpdate", Grow)
 	end
 
-	-- (A key shows at once: the hint and the cross. What it finds waits for the keys to rest.)
+	-- The hint and cross update on every key. onChange waits for a pause (UI.Settle).
 	local Typed, Now, Waits = UI.Settle(edit, function(text)
 		if opts.onChange then opts.onChange(text) end
 	end, opts.settle)
@@ -415,11 +409,10 @@ function UI.SearchBox(parent, width, opts)
 		Emptied()
 		edit:SetFocus()
 	end)
-	-- (Put away with a text waiting: told, never lost.)
+	-- Hidden while onChange is still waiting: call it now.
 	f:SetScript("OnHide", function()
 		if Waits() then Now() end
 	end)
-	-- (A click anywhere on the field is a click into it.)
 	f:EnableMouse(true)
 	f:SetScript("OnMouseDown", function() edit:SetFocus() end)
 
@@ -434,11 +427,11 @@ function UI.SearchBox(parent, width, opts)
 	return f
 end
 
--- PAD: how far a badge reaches past its word, each side. TALL: its height over the font's size.
+-- PAD: how far a badge reaches past its word on each side. TALL: added to the font size for the badge's height.
 local MARK = { PAD = 3, TALL = 5 }
 
--- The badge's colors: your color as a face words read on, and the ink for it. Worked out once for a theme
--- (finding an ink that reads is many steps), not for every word.
+-- The badge's r, g, b, and the color code for text on it. Cached until the theme changes: finding a readable text
+-- color is slow. MARK.lit is the color code for a found word without a badge.
 local function Badge()
 	if not MARK.open then
 		local r, g, b = Theme.FaceFor(Theme.Accent())
@@ -464,7 +457,7 @@ end
 
 local function MarksShadow(self, off)
 	local fs = self.fs
-	-- (Words that wear the theme's text effect are held plain by it: it letters them again as they change.)
+	-- Text with a theme text effect: the theme turns the effect off and on, since it restyles the text on every change.
 	if Theme.HoldPlain(fs, off) then return end
 	if off and not self.kept then
 		local x, y = fs:GetShadowOffset()
@@ -481,8 +474,8 @@ local function MarksShadow(self, off)
 end
 
 local MarksProto = {}
--- starts: for words on several lines, where each line after the first begins in `text` (its line ends are
--- in it). false: the lines aren't known, so the found words are lit in your color and stand on no badge.
+-- starts: for text with line breaks, the byte where each line after the first begins. false: the line breaks aren't
+-- known, so found words get the accent color and no badge.
 function MarksProto:Set(text, ranges, starts)
 	local fs, plates = self.fs, self.plates
 	local n = ranges and floor(#ranges / 2) or 0
@@ -493,7 +486,6 @@ function MarksProto:Set(text, ranges, starts)
 		Badge()
 		fs:SetText(Shy.Search.Mark(text, ranges, MARK.lit, "|r"))
 	else
-		-- The plate is your color as a face words read on; the word wears the ink for it.
 		local r, g, b, open = Badge()
 		fs:SetText(Shy.Search.Mark(text, ranges, open, "|r"))
 		local file, size, flags = fs:GetFont()
@@ -506,7 +498,7 @@ function MarksProto:Set(text, ranges, starts)
 		if tall <= 0 then tall = size + 2 end
 		for i = 1, n do
 			local from, to = ranges[i * 2 - 1], ranges[i * 2]
-			-- (Where a word stands is the width of what comes before it on its line.)
+			-- The word's x is the width of its line up to the word's end, less the word.
 			local line = 0
 			while lines > 1 and starts[line + 1] and starts[line + 1] <= from do line = line + 1 end
 			measure:SetText(text:sub(from, to))
@@ -520,8 +512,9 @@ function MarksProto:Set(text, ranges, starts)
 				plate:SetTexelSnappingBias(0)
 				plates[i] = plate
 			end
-			-- (A word past where one line is cut has no badge: it isn't there to stand on.)
-			if lines == 1 and room > 0 and at + word > room + 1 then
+			-- Where a single line is cut off, the badge ends too. A word wholly past that gets none.
+			if lines == 1 and room > 0 and at + word > room + 1 then word = room - at end
+			if word < 1 then
 				plate:Hide()
 			else
 				plate:SetColorTexture(r, g, b, 1)
@@ -558,52 +551,71 @@ end
 
 -- Galleries
 
--- (A caption is the core's fold head: its caret, words and air are UI.FOLD_HEAD's, and Fold.lua sets CAPTION, its
--- line, and CAPTION_UNDER, from it to the cards, to the fold head's.) FOLD_GAP: under a folded caption (none: the
--- next stands right below, as folded heads do everywhere). ASIDE: the carets while a search sets folding aside.
+-- SEARCH: the search box's height. SEARCH_MOST, SEARCH_LEAST: its widths. SEARCH_FEWEST: its smallest width on a tab
+-- row. SEARCH_PAD: added to the hint's height there. UNDER: below the search box. GAP: between cards. CAPTION: a
+-- caption's height. CAPTION_UNDER: from it to the cards. Fold.lua sets both from UI.FOLD_HEAD. STRIP: above a new
+-- category. FOLD_GAP: below a folded caption. ASIDE: the carets' alpha while searching. NONE: above the empty message.
+-- CLEAR, CLEAR_H: its Clear button's width and height.
 UI.GALLERY = { SEARCH = 26, SEARCH_MOST = 240, SEARCH_LEAST = 150, UNDER = 12, GAP = 12, CAPTION = 30, CAPTION_UNDER = 2,
-	STRIP = 18, CLEAR = 64, CLEAR_H = 20, NONE = 28, TAB_GAP = 4, SEARCH_FEWEST = 90, SEARCH_PAD = 12,
+	STRIP = 18, CLEAR = 64, CLEAR_H = 20, NONE = 28, SEARCH_FEWEST = 90, SEARCH_PAD = 12,
 	FOLD_GAP = 0, ASIDE = 0.35,
-	-- A card: EDGE round its picture, WORDS under it (NAME_AT: its name from the picture, LINE: from the name to the
-	-- line under it, IN: its words from its sides), its badge BADGE_IN from the picture's corner, BADGE levels up.
-	-- GLOW: the glow round a picked card, how far out and how strong. SHAPE: a picture of the screen, height by width.
-	EDGE = 1, WORDS = 44, NAME_AT = 8, LINE = 3, IN = 10, BADGE = 50, BADGE_IN = 6, GLOW = 3, GLOW_A = 0.6, SHAPE = 9 / 16,
-	-- A picture of the screen in blocks: `field` round its `ground`, plain pieces in `ink`. strong: how strong each
-	-- kind of block is drawn (bars in the accent, you in health's green, your target in red, your group in mana's blue,
-	-- the rest in `ink`).
-	PICTURE = { field = { 0.03, 0.035, 0.045, 1 }, ground = { 0.105, 0.12, 0.155 }, ink = { 0.62, 0.67, 0.76 },
-		strong = { bars = 0.95, you = 0.9, target = 0.9, group = 0.8, focus = 0.5, meter = 0.4, window = 0.22 } } }
+	-- Cards. EDGE: the border around the picture. WORDS: the text area's height below it. NAME_AT: from the picture to
+	-- the name. LINE: from the name to the line below. IN: the text's side inset. BADGE, BADGE_IN: as in UI.CARD.
+	-- SHAPE: a screen picture's height divided by its width. PER_ROW: the fewest cards in a row, PER_ROW_NARROW on a
+	-- page narrower than NARROW. CARD_WIDE: a row gets another card once each would be wider than this.
+	PER_ROW = 3, PER_ROW_NARROW = 2, NARROW = 600, CARD_WIDE = 250,
+	EDGE = 1, WORDS = UI.CARD.WORDS, NAME_AT = 8, LINE = 3, IN = 10, BADGE = UI.CARD.BADGE, BADGE_IN = UI.CARD.BADGE_IN, SHAPE = 9 / 16,
+	-- Behind a screen picture (UI.MiniScreen). field: the color around it. ground: its background.
+	PICTURE = { field = { 0.03, 0.035, 0.045, 1 }, ground = { 0.105, 0.12, 0.155 } } }
 local GALLERY = UI.GALLERY
 
--- A gallery's card, the theme's cards' make (UI.LookCard): its picture edge to edge under its hairline, a glow round
--- it when picked, its name and one line under, and a badge on the picture's top right corner. Every page of cards
--- to pick from is made of these, so they look and answer alike.
---   local card = UI.GalleryCard(parent)       the button. Give it card.picture (a frame of the card's), then:
---   UI.GalleryCardWords(card)                 its hairline over the picture, card.name, card.short, card.used (the badge)
---   UI.GalleryCardSize(card, wide, tall, extra, sized)   `wide` across with a picture `tall` (extra: more room under
---                                             it, for words on two lines; sized: the picture sizes itself)
---   UI.GalleryCardLit(card, lit, hot)         picked or not; hot: the mouse on it
---   UI.GalleryCardUsed(card, words, color)    its badge saying `words` (nil: none)
+-- Gallery cards: a picture with a name and one line of text below, and a badge in the picture's top right corner.
+--   local card = UI.GalleryCard(parent)       a button. Set card.picture (a child frame) before UI.GalleryCardWords
+--   UI.GalleryCardWords(card)                 adds card.name, card.short and card.used (the badge)
+--   UI.GalleryCardSize(card, wide, tall, extra, sized)   tall: the picture's height. extra: more room below it, for
+--                                             two lines of text. sized: the picture sizes itself
+--   UI.GalleryCardLit(card, lit, hot)         lit: picked. hot: under the mouse
+--   UI.GalleryCardEdge(card, lit)             only its border and the line under the picture
+--   UI.GalleryCardUsed(card, words, color)    the badge's text (nil: no badge)
+--   UI.GalleryRaise(card, frame, level)       keeps a frame of yours above the picture, by default as high as the badge
+--   UI.GalleryCardTo(card, parent)            moves a card to another parent
 function UI.GalleryCard(parent)
-	local Skin = Shy.Skin
 	local card = CreateFrame("Button", nil, parent)
-	UI.Skin(card)
-	card.glow = card:CreateTexture(nil, "BORDER", nil, -1)
-	card.glow:SetTexture(Skin.GLOW)
-	card.glow:SetTextureSliceMargins(Skin.GLOW_SLICE, Skin.GLOW_SLICE, Skin.GLOW_SLICE, Skin.GLOW_SLICE)
-	card.glow:SetPoint("TOPLEFT", -GALLERY.GLOW, GALLERY.GLOW)
-	card.glow:SetPoint("BOTTOMRIGHT", GALLERY.GLOW, -GALLERY.GLOW)
-	UI.Tint(card.glow, C.hot, GALLERY.GLOW_A)
-	card.glow:Hide()
+	UI.Skin(card, C.row)
+	UI.CardGlow(card)
 	return card
 end
+
+-- Keeps `frame` above the card's picture. Changing a frame's parent resets the levels of everything in it, so move a
+-- card with UI.GalleryCardTo.
+function UI.GalleryRaise(card, frame, level)
+	card.raised = card.raised or {}
+	card.raised[frame] = level or GALLERY.BADGE
+	frame:SetFrameLevel(card:GetFrameLevel() + card.raised[frame])
+end
+function UI.GalleryCardTo(card, parent)
+	card:SetParent(parent)
+	local base = card:GetFrameLevel()
+	for frame, level in pairs(card.raised or {}) do frame:SetFrameLevel(base + level) end
+end
+
 function UI.GalleryCardWords(card)
-	card.picture:SetPoint("TOP", 0, -GALLERY.EDGE)
-	-- (The card's hairline over its picture, which runs to it.)
+	-- Anchored at both sides, so it reaches the border on each.
+	card.picture:SetPoint("TOPLEFT", GALLERY.EDGE, -GALLERY.EDGE)
+	card.picture:SetPoint("TOPRIGHT", -GALLERY.EDGE, -GALLERY.EDGE)
+	-- Moves the card's border above its picture.
 	local rim = CreateFrame("Frame", nil, card)
 	rim:SetAllPoints()
-	rim:SetFrameLevel(card:GetFrameLevel() + GALLERY.BADGE - 1)
+	UI.GalleryRaise(card, rim, GALLERY.BADGE - 1)
 	for _, edge in ipairs(card.shyEdges or {}) do edge:SetParent(rim) end
+	-- The line between the picture and the words. UI.GalleryCardLit colors it.
+	local rule = rim:CreateTexture(nil, "ARTWORK")
+	rule:SetPoint("TOPLEFT", card.picture, "BOTTOMLEFT")
+	rule:SetPoint("TOPRIGHT", card.picture, "BOTTOMRIGHT")
+	rule:SetHeight(GALLERY.EDGE)
+	rule:SetSnapToPixelGrid(false)
+	rule:SetTexelSnappingBias(0)
+	card.rule = rule
 	card.name = UI.Text(card, "", UI.TYPE.card, true)
 	card.name:SetJustifyH("LEFT")
 	card.name:SetWordWrap(false)
@@ -611,9 +623,8 @@ function UI.GalleryCardWords(card)
 	card.short:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -GALLERY.LINE)
 	card.short:SetJustifyH("LEFT")
 	card.short:SetWordWrap(false)
-	card.used = UI.Badge(card)
-	card.used:SetPoint("TOPRIGHT", card.picture, "TOPRIGHT", -GALLERY.BADGE_IN, -GALLERY.BADGE_IN)
-	card.used:SetFrameLevel(card:GetFrameLevel() + GALLERY.BADGE)
+	card.used = UI.CardBadge(card, card.picture)
+	UI.GalleryRaise(card, card.used)
 	card.used:Hide()
 end
 function UI.GalleryCardSize(card, wide, tall, extra, sized)
@@ -622,11 +633,14 @@ function UI.GalleryCardSize(card, wide, tall, extra, sized)
 	card.name:SetPoint("TOPLEFT", GALLERY.IN, -(GALLERY.EDGE + tall + GALLERY.NAME_AT))
 	card.short:SetWidth(wide - 2 * GALLERY.IN)
 end
+function UI.GalleryCardEdge(card, lit)
+	UI.SetBorder(card, lit and C.hot or C.border)
+	UI.Paint(card.rule, lit and C.hot or C.border)
+end
 function UI.GalleryCardLit(card, lit, hot)
-	UI.SetBorder(card, (lit or hot) and C.hot or C.border)
-	UI.SetFill(card, lit and C.row or C.bg)
+	UI.GalleryCardEdge(card, lit or hot)
 	UI.Ink(card.name, lit and C.head or C.text)
-	card.glow:SetShown(lit)
+	UI.CardShine(card, lit)
 end
 function UI.GalleryCardUsed(card, words, color)
 	card.used:SetShown(words ~= nil)
@@ -637,7 +651,7 @@ local function NextRow(out, count, folded)
 	count = count + 1
 	local row = out[count]
 	if not row then
-		row = { ids = {}, cols = {}, heads = {}, x = 0 }
+		row = { ids = {}, cols = {}, heads = {} }
 		out[count] = row
 	end
 	row.i, row.n, row.hn, row.folded, row.group = count, 0, 0, folded, nil
@@ -654,22 +668,16 @@ local function AddHead(row, group, col, span, k, folded)
 	head.title, head.col, head.span, head.count, head.folded = group.title, col, span, k, folded
 end
 
-local function Many(group, all) return all and #group.all or group.n end
-
-function UI.GalleryFlow(groups, n, out, all, folds, step)
+function UI.GalleryFlow(groups, n, out, folds)
 	local count, col, row = 0, n, nil
 	for _, group in ipairs(groups) do
-		local ids = all and group.all or group.now
-		local k = Many(group, all)
+		local ids, k = group.now, group.n
 		if k > 0 and folds and folds:Folded(group.title) then
-			-- A folded one: its caption alone across the whole row, the next folded one right under it, as every
-			-- fold stands (a room's sections, Home's groups).
+			-- Folded: a row with only the caption.
 			row, count = NextRow(out, count, true)
 			AddHead(row, group, 0, n, k, true)
 			col = n
 		elseif k > 0 then
-			-- From a row's start, never beside another. One with more cards than a row holds goes on under itself,
-			-- its caption said once.
 			col = n
 			local i = 1
 			while i <= k do
@@ -680,7 +688,7 @@ function UI.GalleryFlow(groups, n, out, all, folds, step)
 				end
 				local take = min(k - i + 1, n - col)
 				if i == 1 then
-					-- (Its head runs the whole row, however few its cards, as every fold's head does.)
+					-- The caption spans the whole row, however few cards there are.
 					AddHead(row, group, col, n, k, false)
 					row.heads[row.hn].rows = math.ceil(k / n)
 				end
@@ -695,21 +703,18 @@ function UI.GalleryFlow(groups, n, out, all, folds, step)
 	return count
 end
 
--- (A row a category goes on in stands close under it: no caption, a card's gap over it. A line of folded captions
--- has no cards.)
+-- The gap below is GAP when the next row continues the category, STRIP when a new one starts.
 function UI.GalleryRowTall(row, tall, next)
 	if row.folded then return GALLERY.CAPTION + (next and GALLERY.FOLD_GAP or 0) end
 	local gap = next and (next.hn > 0 and GALLERY.STRIP or GALLERY.GAP) or 0
 	return (row.hn > 0 and GALLERY.CAPTION + GALLERY.CAPTION_UNDER or 0) + tall + gap
 end
 
--- How far under a row's top its cards stand.
 function UI.GalleryCardsAt(row)
 	return row.hn > 0 and GALLERY.CAPTION + GALLERY.CAPTION_UNDER or 0
 end
 
--- A caption: the core's fold head (UI.FoldHead), its caret at the left edge: its title, the count while folded, a
--- hairline to its end. Without folds, no caret and no click.
+-- A UI.FoldHead. Its mouse is off until UI.GalleryCaptions is given folds.
 local function Caption(strip)
 	local head = UI.FoldHead(strip, 1, "", function(self)
 		if not self.folds or self.folds.aside then return end
@@ -721,7 +726,7 @@ local function Caption(strip)
 	return head
 end
 
-function UI.GalleryCaptions(strip, row, step, room, folds, high)
+function UI.GalleryCaptions(strip, row, step, folds, high)
 	strip.heads = strip.heads or {}
 	for i = 1, row.hn do
 		local say = row.heads[i]
@@ -732,9 +737,7 @@ function UI.GalleryCaptions(strip, row, step, room, folds, high)
 		end
 		head.title, head.folds = say.title, folds
 		local wide = say.span * step - GALLERY.GAP
-		if room then wide = max(1, room(say, wide)) end
 		local K = UI.FOLD_HEAD
-		-- (With folds the caret hangs left of the cards, as every fold's does: the gallery keeps that room.)
 		local lead = folds and UI.FoldHang() or 0
 		head.caret:SetShown(folds ~= nil)
 		if folds then head.caret:SetAlpha(folds.aside and GALLERY.ASIDE or 1) end
@@ -757,7 +760,7 @@ function UI.GalleryCaptions(strip, row, step, room, folds, high)
 		head:Rule()
 		head:ClearAllPoints()
 		head:SetPoint("TOPLEFT", say.col * step - lead, 0)
-		-- (Open, the spine runs down the left of its cards, every row of them.)
+		-- The spine is the line down the left of an open category's cards.
 		local rows = folds and high and not folded and say.rows or 0
 		head:Spine(rows > 0 and GALLERY.CAPTION_UNDER + rows * high + (rows - 1) * GALLERY.GAP or 0)
 		head:Show()
@@ -767,14 +770,14 @@ end
 
 -- Folds
 
--- Every gallery's folds, by key: a fold changed in one is laid in each of its key.
+-- All folds objects, weak. A toggle updates every gallery with the same key.
 local folding = setmetatable({}, { __mode = "k" })
 
--- The account's folded titles for a key (made when `make`), or nil.
+-- The saved { [title] = true } for a key, or nil. make: create it.
 local function FoldsKept(key, make)
 	local db = ShyCoreDB
 	if type(db) ~= "table" then return nil end
-	-- (Every category stands open unless you shut it; the ones shut before this default are opened once.)
+	-- Clears folds once per account: older saves hold folds the player didn't make.
 	if db.galleryOpened ~= 1 then
 		db.galleryOpened, db.galleryFolds = 1, nil
 	end
@@ -809,7 +812,7 @@ function Folds:Toggle(title)
 	kept[title] = not kept[title] or nil
 	local opened = not kept[title] and title or nil
 	if next(kept) == nil then ShyCoreDB.galleryFolds[self.key] = nil end
-	-- (While it is laid again, folds.opened names a category just opened: its cards come in gently, UI.GalleryFade.)
+	-- `opened` is only set during onChange. UI.GalleryFade reads it.
 	for other in pairs(folding) do
 		if other.key == self.key and other.onChange then
 			other.opened = opened
@@ -823,23 +826,22 @@ function Folds:Aside(on)
 	self.aside = on and true or false
 end
 
--- A card (or a row of them) laid in `row`: faded in when its category was just clicked open, as every fold's opening is.
 function UI.GalleryFade(folds, row, frame)
 	if folds and folds.opened and row and row.group == folds.opened then UI.FadeIn(frame, UI.FOLD_HEAD.fade) end
 end
 
-function UI.GalleryFolds(key, parent, onChange)
-	local folds = setmetatable({ key = key, onChange = onChange, aside = false }, Folds)
+function UI.GalleryFolds(key)
+	local folds = setmetatable({ key = key, aside = false }, Folds)
 	folding[folds] = true
 	return folds
 end
 
 -- Queries
 
--- MEMO: values read into filters kept before they are let go.
+-- MEMO: how many parsed filters are cached before the cache is cleared.
 local QUERY = { MEMO = 64, LOW = -math.huge, HIGH = math.huge }
 
--- Each card's tags, by field, as lists of lower-case words: read once, as something is first typed.
+-- tagged[field][id] = a card's tags as a list of lowercase words. Built once, on the first field filter.
 local function Tagged(q, index)
 	if q.tagged then return q.tagged end
 	local tagged = {}
@@ -865,7 +867,7 @@ local function Tagged(q, index)
 	return tagged
 end
 
--- A field's value as typed (a|b), read into what each choice takes: a range of numbers, or words that each begin a tag.
+-- Parses a field's typed value (a|b) into choices: { low, high } for a number range, or { words }.
 local function Filter(q, value)
 	local memo = q.memo
 	local filter = memo[value]
@@ -889,7 +891,7 @@ local function Filter(q, value)
 	return filter
 end
 
--- Whether a card's tags in a field (words) take one of the filter's choices.
+-- True when a card's tags match any choice. Every word of a word choice must start one of the tags.
 local function Takes(words, filter)
 	for c = 1, #filter do
 		local choice = filter[c]
@@ -920,7 +922,7 @@ local function Takes(words, filter)
 	return false
 end
 
--- What the index finds for `words`: put in `set` (mode "fill"), or taken out of it ("drop").
+-- Searches the index and adds the ids to `set` (mode "fill") or removes them ("drop").
 local function Through(q, index, words, set, mode)
 	local ids, n = index:Find(words)
 	q.asked = words
@@ -960,7 +962,7 @@ function UI.GalleryQuery(index, typed, q)
 	if not any then
 		local changed = q.had == true
 		q.had = false
-		-- (Nothing lit: the index's last words may have been ones left out.)
+		-- Card names highlight the index's last search, so clear it.
 		if q.asked and q.asked ~= "" then
 			index:Find("")
 			q.asked = ""
@@ -970,7 +972,7 @@ function UI.GalleryQuery(index, typed, q)
 	local cur = q.cur or {}
 	q.cur = cur
 	wipe(cur)
-	-- Plain words: what the index finds for all of them. None: every card.
+	-- Start with the plain words' matches, or with every card.
 	if nw > 0 then
 		Through(q, index, table.concat(words, " ", 1, nw), cur, "fill")
 	else
@@ -997,7 +999,7 @@ function UI.GalleryQuery(index, typed, q)
 		elseif term.neg then
 			for a = 1, #term.alts do Through(q, index, term.alts[a], cur, "drop") end
 		elseif term.alts[2] then
-			-- Either one: what any of them finds.
+			-- a|b: keep ids that match any of them.
 			wipe(scratch)
 			for a = 1, #term.alts do Through(q, index, term.alts[a], scratch, "fill") end
 			for id in pairs(cur) do
@@ -1005,7 +1007,7 @@ function UI.GalleryQuery(index, typed, q)
 			end
 		end
 	end
-	-- (The index's last words are the ones a card's name lights: every word looked for, none left out.)
+	-- Card names highlight the index's last search, so end with every wanted word and no excluded ones.
 	local shown = nl > 0 and table.concat(lit, " ", 1, nl) or ""
 	if q.asked ~= shown then
 		index:Find(shown)
@@ -1013,7 +1015,7 @@ function UI.GalleryQuery(index, typed, q)
 	end
 	for i = nw + 1, #words do words[i] = nil end
 	for i = nl + 1, #lit do lit[i] = nil end
-	-- The same cards as last time: said so, the last answer kept.
+	-- Same ids as last time: return the last table.
 	local count = 0
 	for _ in pairs(cur) do count = count + 1 end
 	local last = q.found
@@ -1037,7 +1039,6 @@ function UI.GalleryNone(f, words, under)
 	f.none:Hide()
 	return function(count)
 		f.none:SetShown(count == 0)
-		-- (The way back from nothing found: made the first time it is.)
 		if count == 0 and not f.clear then
 			f.clear = UI.Button(f, "Clear", GALLERY.CLEAR, function() f.search:SetText("") end)
 			f.clear:SetHeight(GALLERY.CLEAR_H)
@@ -1047,17 +1048,14 @@ function UI.GalleryNone(f, words, under)
 	end
 end
 
--- How wide a search the tabs leave room for at their right end, or nil when too little.
+-- The width left for a search box to the right of `tabs`, or nil when it's too little.
 function UI.GallerySearchBeside(tabs, width)
 	local left = width - tabs:GetWidth() - GALLERY.GAP
 	return left >= GALLERY.SEARCH_LEAST and math.min(GALLERY.SEARCH_MOST, left) or nil
 end
 
--- A gallery's search on its tabs' row, at the right end: its top at theirs, the room left under it above their line.
--- `width`: the row's. `top`: how far up the tabs' top is from `host`'s. The search and `count` show while the gallery
--- does. As the font changes the tabs are measured again and the search takes what they leave, never over them.
 local onTabs = setmetatable({}, { __mode = "k" })
--- Sized from the font: as tall as its words need, never taller than the tabs. Whole units wide, so its sides show.
+-- Fits a search box into the room its tabs leave. Whole units, so its 1px sides stay visible.
 local function Beside(search)
 	local at = onTabs[search]
 	at.tabs:Measure()
@@ -1067,6 +1065,9 @@ local function Beside(search)
 	search:SetHeight(math.floor(math.min(at.tabs:GetHeight() - 2, math.max(GALLERY.SEARCH, tall)) + 0.5))
 	if search.FitHint then search:FitHint() end
 end
+-- Puts gallery.search at the right end of its tab row. It shows and hides with the gallery and refits when the font
+-- changes. width: the tab row's. top: the y offset from host's top (0). count: a font string that shows and hides with
+-- it (optional).
 function UI.GallerySearchOnTabs(gallery, host, tabs, width, top, count)
 	local search = gallery.search
 	if not next(onTabs) then

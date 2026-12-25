@@ -1,18 +1,13 @@
--- The finder window, in two panes.
--- Left, what to find:
---   a zone's quests, by how they stand with you (Why.lua), under what is worth doing anywhere (Must.lua):
---     MUST DO, a row a goal with its steps, and LATER, a line a goal by the level it opens at
---   your friends online, as ShyMaps knows them
---   with ShyFarm, what to farm: the best farms for you and your favorites
---   the nearest of each town service: innkeeper, flight master, trainers, vendors, spirit healers ...
---     Each service has the game's own picture and a star that keeps it on the map.
--- Right, what was found, under a search box that looks everything up by name (a number is a quest's
--- ID), and quests by their words too: rewards, givers, places, what the giver says (Seek.lua). A search
--- that asks more (reward:bag, level:20-30, is:available, -not, a|b, "a phrase") lists quests alone. A
--- quest found by its words says what was found in its row, and its hover what it gives and the giver's
--- words. On the farm side it only searches what you could farm.
--- Click shows a result on the world map (ns.ShowOnMap). Right-click points the arrow at it. On the
--- farm side a click farms it. /shy quest find [name].
+-- The finder window (/shy quest find [name]).
+-- The left pane picks what to list ("categories"): a zone's quests under the goals worth doing anywhere (Must.lua),
+-- your friends (from ShyMaps), farms (from ShyFarm), or the nearest of a town service. A service's star keeps it on
+-- the map.
+-- The right pane is the list, headed by your route's stops (Plan.lua). The search box finds places, creatures,
+-- objects and items by name, and quests by any of their text (Seek.lua). A number is a quest ID. On the farm
+-- categories it only finds what you could farm.
+-- A click opens the details window (Detail.lua), or starts farming on the farm categories. A right-click opens a menu.
+--
+-- This file is close to Lua's limit of 200 locals: new helpers go in `scratch`, new state in `said`.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -23,26 +18,26 @@ local C = UI.colors
 local F = {}
 ns.Find = F
 
-local WIDTH, HEIGHT, PAD = 660, 620, 14   -- (tall enough for every row of the left pane: it never scrolls as made)
-local HEADER = UI.HEAD.window.line + UI.LINE   -- the header, down to its line's foot
+local WIDTH, HEIGHT, PAD = 660, 620, 14   -- tall enough that the left pane doesn't scroll
+local HEADER = UI.HEAD.window.line + UI.LINE   -- the window header, with its line
 local ROW, SHOWN = 36, 40    -- row height; most rows listed for a search or a service
-local HEAD, ZONE = 24, 30    -- a heading's height in the list, and the zone's
-local SIDE = 196             -- the left pane: what to find
-local SIDE_ROW, SIDE_HEAD = 24, 22   -- a category's row, and a section's heading over its rows
-local TILE = 20              -- a category's picture
-local GLYPH_IN = 3           -- a glyph's room inside its tile's frame, a side
-local STAR = 14              -- the star that keeps a service on the map
-local SEARCH = 30            -- the search box's row, over the list
+local HEAD, ZONE = 24, 30    -- heights of a heading and of the zone picker, in the list
+local SIDE = 196             -- the left pane's width
+local SIDE_ROW, SIDE_HEAD = 24, 22   -- heights of a category row and of a section heading
+local TILE = 20              -- a category's icon
+local GLYPH_IN = 3           -- space between a glyph and its tile's edge
+local STAR = 14              -- a service's star
+local SEARCH = 30            -- height of the search box's row
 local MARK = 18              -- a row's mark
-local RAIL = 17              -- the middle of the marks, from a row's left: a fold's caret stands there too
+local RAIL = 17              -- center of the marks and carets, from a row's left
 local NAMES = 34             -- where names begin, from a row's left
 local EACH = 14              -- most results per kind when searching
-local SPREAD = 4             -- a service that stands in more places than this is a row per place (spirit healers)
-local STOP = 34              -- a stop of your route's row height
--- An item's picture in a result's row; a favorite's row (ShyFarm), its picture and its graph; a creature's sign.
+local SPREAD = 4             -- a service creature in more places than this gets a row per place (spirit healers)
+local STOP = 34              -- height of a route stop's row
+-- ICON: an item in a result's row. SIGN: a glyph there. The rest: a favorite farm's row, its icon and its graph.
 local FAV = { ICON = 22, ROW = 64, BIG = 36, GRAPH_W = 132, GRAPH_H = 42, SIGN = 16 }
 local KINDS = { "quests", "npcs", "objects", "items" }
--- Each service's glyph (Shy.Hover's sheet): a bed for the inn, a wing for flights, a book for your trainer ...
+-- Each service's Shy.Hover glyph.
 local SIGNS = {
 	inn = "inn", flight = "fly", repair = "repair", mail = "mail", bank = "bank", auction = "auction", stable = "stable",
 	trainer = "book", food = "food", reagents = "reagents", poisons = "poisons", ammo = "ammo", bags = "bag",
@@ -50,8 +45,8 @@ local SIGNS = {
 }
 local WORD = { quests = "Quest", npcs = "Creature", objects = "Object", items = "Item" }
 
--- Places, found by name before anything else: every zone and city and the continents (the map opens on one), every
--- dungeon and raid at its way in, and every flight point by its name. Read once, the first time a search asks.
+-- Searchable places: continents, zones, cities, dungeon and raid entrances, flight points. Read once.
+-- whole: a whole map, which is opened rather than pinned.
 local places
 local function Places()
 	if places then return places end
@@ -84,31 +79,29 @@ local function Places()
 	end
 	return places
 end
--- (ShyWay turned off or on: its flight points go or come.)
+-- "way": ShyWay was switched on or off, and the flight points come from it.
 Shy:On("SHY_TERRAIN", function(why) if why == "way" then places = nil end end)
 
 local box, input, scroll, empty, zoneButton
-local side, rule             -- the left pane, and the hairline between the panes
-local wide = WIDTH - SIDE - PAD   -- the list's share of the window's width (its rows are wide - PAD * 2 across): it flows (Lay)
+local side, rule             -- the left pane, and the line between the panes
+local wide = WIDTH - SIDE - PAD   -- width of the right pane (its rows are wide - PAD * 2). Lay changes it
 local cats = {}              -- the left pane's rows, in order
-local chosen = "quests"      -- the row lit: a category's key, or nil while a search is typed
-local rows, heads = {}, {}   -- the list's rows, and its headings
-local results = {}           -- what the list holds: results, and { head } / { fold } / { zone } entries
+local chosen = "quests"      -- the highlighted category's key, or nil during a search
+local rows, heads = {}, {}   -- pools of the list's rows and headings
+local results = {}           -- the list: results, and { head } / { fold } / { zone } entries
 local open, heading = false, nil
 local query = ""             -- the search box's text
-local town                   -- the service listed, as its chip asked: { key }
-local browsed, picked        -- the zone listed when nothing is asked; picked: by the player, not followed
-local shownSig               -- what the zone list said when the rows were made (ListSig)
-local folded = { missed = true, done = true }   -- headings folded shut
--- Your route (Plan.lua) heads the list: its heading, then its stops. While you search it folds to the heading
--- alone; adding a stop, or a click on its heading, opens it.
+local town                   -- the service being listed: { key }
+local browsed, picked        -- the zone listed while not searching. picked: chosen by you, so don't follow your zone
+local shownSig               -- ListSig when the zone's rows were made
+local folded = { missed = true, done = true }   -- collapsed headings
+-- Your route's heading and stops, above the list. routeShut: only the heading shows (set while you search).
 local routeHead, stopRows, routeShut = nil, {}, false
--- What the list was last said from, so a pulse of your route that changed none of it does nothing: the log, your
--- level and zone (what the rows say), where you stood (their distances), the rows and stops laid.
-local said = { rows = 0, stops = 0 }
+-- What the rows were last drawn from (log, level, zone, position, row counts), so a route update that changes none
+-- of it does nothing.
+local said = { rows = 0, stops = 0, goals = 0 }
 
--- Words and ink set only where they differ from what the region was last given. (Every writer of a region kept
--- this way goes through these.)
+-- These skip the widget call when nothing changed. Always set such a region through them, or the kept value is wrong.
 local function Say(region, text)
 	if region.shySaid ~= text then
 		region.shySaid = text
@@ -122,9 +115,21 @@ local function InkOnce(region, color)
 	end
 end
 
+-- Reused buffers, and helpers that would otherwise each cost a file-level local.
+local scratch = { ids = {}, named = {}, worded = {}, starts = {}, has = {}, words = {} }
+
 -- Locations
 
--- A record's places as points: { { map, x, y }, ... }. Places inside a dungeon are skipped.
+-- The creature or object behind an item's source. nil for the other faction's vendors, and for a creature the game
+-- showed doesn't drop the item.
+function F.Source(source, item)
+	if source.kind == "n" and D.Dropless(source.id, item) then return nil end
+	local thing = D.Thing(source.kind, source.id)
+	if thing and source.kind == "v" and not L.Friendly(thing) then return nil end
+	return thing
+end
+
+-- Adds a record's outdoor places to `out` as { map, x, y } points.
 local function Points(places, out)
 	for _, place in ipairs(places or {}) do
 		if not place.dungeon then
@@ -149,13 +154,13 @@ local function ItemPoints(id)
 	local out = {}
 	local item = D.Item(id)
 	for _, source in ipairs(item and item.sources or {}) do
-		local thing = D.Thing(source.kind, source.id)
-		if thing and (source.kind ~= "v" or L.Friendly(thing)) then Points(thing.places, out) end
+		local thing = F.Source(source, id)
+		if thing then Points(thing.places, out) end
 	end
 	return out
 end
 
--- A quest's remaining objectives if it is in the log, else its turn-in or quest giver.
+-- The open objectives of a quest in your log, or its turn-in when finished. Otherwise its giver.
 local function QuestPoints(id)
 	if L.Has(id) and not L.entries[id].complete then return (R.Where(id)) end
 	local quest = D.Quest(id)
@@ -169,7 +174,7 @@ local function QuestPoints(id)
 	return out
 end
 
--- The nearest point and its distance (nil when none can be measured).
+-- Returns the nearest point and its yards. yards is nil when none can be measured (another continent).
 local function Nearest(points)
 	local best, least
 	for _, point in ipairs(points) do
@@ -181,18 +186,6 @@ end
 
 -- Results
 
--- A quest's state for this character, and its mark, when Why.lua isn't loaded (a new file waits for a
--- client restart).
-local function Standing(id)
-	local entry = L.entries[id]
-	if entry then return entry.complete and "ready to turn in" or "in your log", entry.complete and "turnin" or "goal" end
-	if L.Done(id) then return "done" end
-	local quest = D.Quest(id)
-	if quest and L.CanStart(quest) then return "available", "pickup" end
-	return "not available yet"
-end
-
--- "2 of 3 done", or "ready to turn in", for a quest in the log.
 local function Progress(id)
 	local entry = L.entries[id]
 	if not entry or entry.complete then return "ready to turn in" end
@@ -204,17 +197,11 @@ local function Progress(id)
 	return all > 0 and ("%d of %d done"):format(done, all) or "in your log"
 end
 
--- A quest's detail line and mark. In a zone's list (result.browse) every row is a quest under a heading that
--- says how it stands, so the line says what that heading doesn't: who gives it, how far along it is, what
--- it waits on. A search says how it stands.
+-- Returns a quest row's second line, and sets the result's state, mark and quiet. In a zone's list (result.browse)
+-- the heading already gives the state, so the line has the giver, the progress or what's missing instead.
 local function QuestDetail(result, quest)
 	local Why = ns.Why
 	local level = quest.level > 0 and (" " .. quest.level) or ""
-	if not Why then
-		local standing, mark = Standing(quest.id)
-		result.mark = mark
-		return ("%s%s, %s"):format(WORD.quests, level, standing)
-	end
 	local line, state = Why.Line(quest)
 	result.state, result.mark = state, Why.MarkOf(quest, state)
 	result.quiet = state == "done" or state == "missed" or state == "skip"
@@ -231,8 +218,7 @@ local function QuestDetail(result, quest)
 	return (quest.level > 0 and ("Level " .. quest.level) or "Any level") .. (words and (", " .. words) or "")
 end
 
--- The glyph a result wears where it has no mark or picture of its own: a service's, a place's, a creature's
--- (one to talk to, or one to fight), an object's. nil: none (a quest, an item, a friend).
+-- The glyph for a result without a mark or icon. nil for a quest, an item or a friend.
 local function Sign(result)
 	if result.sign then return result.sign end
 	local kind = result.kind
@@ -244,17 +230,15 @@ local function Sign(result)
 	end
 end
 
--- A zone's levels as the game gives them: ", levels 30-45". None where it gives none (a city).
+-- ", levels 30-45", or "" where the game gives none (a city).
 local function ZoneLevels(map)
 	local low, high = C_Map.GetMapLevels(map)
 	if type(low) ~= "number" or type(high) ~= "number" or high <= 0 then return "" end
 	return low == high and (", level " .. low) or (", levels " .. low .. "-" .. high)
 end
 
--- Reusable buffers and helpers kept in one table to stay within Lua 5.1 local limits.
-local scratch = { ids = {}, named = {}, worded = {}, starts = {}, has = {}, words = {} }
-
--- Finds the nearest non-dungeon spawn in `list` without allocating point tables.
+-- The nearest outdoor place in `list`, without making a table per point. Takes and returns the best so far (map, x,
+-- y, yards) and the number of points seen, so calls can be chained over several lists.
 function scratch.NearestInPlaces(list, bm, bx, by, least, count)
 	if not list then return bm, bx, by, least, count end
 	count = count or 0
@@ -275,7 +259,7 @@ function scratch.NearestInPlaces(list, bm, bx, by, least, count)
 	return bm, bx, by, least, count
 end
 
--- Computes result.nearest and result.yards directly from records without building a full points list.
+-- Returns the result's nearest point, its yards, and how many places it has.
 function scratch.Locate(result)
 	if result.points then
 		local nearest, yards = Nearest(result.points)
@@ -309,9 +293,8 @@ function scratch.Locate(result)
 		local sources = item and item.sources
 		if sources then
 			for i = 1, #sources do
-				local source = sources[i]
-				local thing = D.Thing(source.kind, source.id)
-				if thing and (source.kind ~= "v" or L.Friendly(thing)) then
+				local thing = F.Source(sources[i], id)
+				if thing then
 					bm, bx, by, least, count = scratch.NearestInPlaces(thing.places, bm, bx, by, least, count)
 				end
 			end
@@ -336,7 +319,7 @@ function scratch.Locate(result)
 	return nearest, least, count
 end
 
--- Materializes result.points lazily when a result is shown on the map.
+-- Every point of a result, for the map. Made on the first call and kept in result.points.
 function scratch.Points(result)
 	if result.points then return result.points end
 	local kind, id = result.kind, result.ids[1]
@@ -379,8 +362,9 @@ function scratch.SortFriends(a, b)
 	return a.name < b.name
 end
 
--- A result is { kind, name, ids, detail, points, exact, mark }; detail and nearest are filled in when it is
--- first listed. Full points lists are built lazily when shown on the map unless supplied up front (split, places).
+-- A result is { kind, name, ids } until its row is first shown. Made then fills in the rest: detail (the second line),
+-- mark, nearest and yards, and exact (few enough places to pin each). Finish adds `why`, the text a search matched.
+-- Set result.finished to nil to have it made again.
 local Made
 local function Finish(result)
 	if not result.finished then Made(result) end
@@ -400,9 +384,11 @@ function Made(result)
 		local quest = D.Quest(id)
 		result.detail = QuestDetail(result, quest)
 	elseif kind == "items" then
-		local item = D.Item(id)
-		local first = item.sources[1]
-		local from = first and D.Thing(first.kind, first.id)
+		local first, from
+		for _, source in ipairs(D.Item(id).sources) do
+			first, from = source, F.Source(source, id)
+			if from then break end
+		end
 		local how = first and (first.kind == "v" and "sold by " or first.kind == "o" and "in " or "from ") or ""
 		result.detail = WORD[kind] .. (from and (", " .. how .. from.name .. (first.chance and (" " .. first.chance .. "%") or "")) or "")
 	else
@@ -414,7 +400,6 @@ function Made(result)
 				wn = wn + 1
 				words[wn] = thing.title
 			end
-			-- (A town service says its zone instead, below: its own level tells you nothing.)
 			local level = D.LevelText(thing)
 			if level and not result.split and not result.town then
 				wn = wn + 1
@@ -428,19 +413,17 @@ function Made(result)
 		result.exact = result.split or count <= 4
 	end
 	result.nearest, result.yards = nearest, yards
-	-- A town service names its zone and the zone's levels, so the nearest one in a zone above you is plain.
+	-- A service shows its zone's levels, so you can tell when the nearest one is in a zone too high for you.
 	local zone = result.town and nearest and W.MapName(nearest.map)
 	if zone then
 		result.detail = result.detail .. ", " .. zone .. ZoneLevels(nearest.map)
 	elseif nearest and not yards then
 		result.detail = result.detail .. ", " .. (W.MapName(nearest.map) or "far away")
 	end
-	-- (A quest found by its words: what was found of it, lit, after the rest. Said by Finish.)
 	result.base, result.told = result.detail, nil
 end
 
--- A search's results, kept while nothing they say could change (the log, your level and zone as they were): typed
--- again, a thing's row is the one made before, its places and words not made again. by[kind][id]; KEPT at most.
+-- Search results by kind and ID, reused by the next search until the log, your level or your zone changes.
 local kept = { by = {}, n = 0, KEPT = 1024 }
 local function Forget()
 	for _, each in pairs(kept.by) do wipe(each) end
@@ -449,18 +432,20 @@ end
 if Shy.Memory then Shy.Memory.Cache("quest finder: results kept", Forget, function() return kept.n end) end
 local function Fresh()
 	local level = L.Level()
-	if kept.version ~= L.version or kept.stamp ~= L.stamp or kept.level ~= level or kept.map ~= W.map then
+	if kept.version ~= L.version or kept.stamp ~= L.stamp or kept.level ~= level or kept.map ~= W.map
+		or kept.drops ~= D.dropsVersion then
 		Forget()
 		kept.version, kept.stamp, kept.level, kept.map = L.version, L.stamp, level, W.map
+		kept.drops = D.dropsVersion
 	end
 end
--- The result kept for a thing, as no search found it yet: nil, none.
+-- The kept result without its last search's match, or nil.
 local function Kept(kind, id)
 	local each = kept.by[kind]
 	local result = each and each[id]
 	if not result then return nil end
 	result.found, result.why = nil, nil
-	-- (You moved since: recompute nearest/yards without rebuilding detail when base is already known.)
+	-- You moved since. Usually only the distance changes. A line that also names the zone is made again.
 	if result.finished and (result.north ~= W.north or result.west ~= W.west) then
 		if result.base and not result.town then
 			result.north, result.west = W.north, W.west
@@ -486,7 +471,7 @@ local function Keep(result, id, bucket)
 	return result
 end
 
--- A quest the words found (Seek.lua): what was found of it, unless that is its name.
+-- The result for a quest Seek.lua found, with the text that matched (none when it was the name).
 local function Found(id, field)
 	local Seek = ns.Seek
 	if field == nil then field = Seek.Field(id) end
@@ -495,9 +480,9 @@ local function Found(id, field)
 	return result
 end
 
--- One kind's names holding `text` (D.NameHit), as results added to `into` until it holds EACH. begins: true, only
--- names that begin with it; false, only those with it further in; nil, either. Creatures and objects of one name
--- are one result; quests and items one an ID, each as `ok(id)` lets it.
+-- Adds results whose name matches to `into`, up to EACH. begins: false skips names that begin with the text, which an
+-- earlier call with "\n" in front of the needle found. Creatures and objects that share a name are one result, quests
+-- and items one per ID that passes `ok(id)`.
 local function Named(kind, needle, into, begins, ok)
 	local merge = kind == "npcs" or kind == "objects"
 	local from, idBuf = 1, scratch.ids
@@ -527,14 +512,10 @@ local function Named(kind, needle, into, begins, ok)
 	end
 end
 
--- Everything whose name contains `text`: prefix matches first, up to EACH per kind,
--- creatures and objects of one name merged. A number is a quest's ID ("#" before it or not).
--- Quests are found by their words too (Seek.lua). Those with every word in their name stand with the other names;
--- the rest, found in their rewards, their objectives or their giver's words, come last, under QUEST TEXT. A search
--- that asks for more than words (reward:bag, level:20-30, -not, a|b, "a phrase") lists quests alone, the best
--- SHOWN under a heading that says how many there are.
--- quick: the words of every quest aren't waited for while they are being read (Seek.Ready). The names are listed
--- now, and the second result says the rest is to come. found, n: the quests' search already made (Seek.Go's).
+-- The search box's results: everything with `text` in its name, up to EACH per kind, names that begin with it first.
+-- Quests whose other text matches (Seek.lua) come last, under QUEST TEXT. A search with filters lists only quests.
+--   quick: don't wait for Seek's index. While it's being built, returns the names alone, and true as second result.
+--   found, count: the results of a Seek search that's already done.
 local function Unseen(id) return not ns.Seek.Listed(id) and ns.Seek.Yours(id) end
 local function Yours(id) return not ns.Seek or ns.Seek.Yours(id) end
 function F.Search(text, quick, found, count)
@@ -559,10 +540,9 @@ function F.Search(text, quick, found, count)
 		for i = 1, math.min(n, SHOWN) do list[#list + 1] = Found(ids[i]) end
 		return list
 	end
-	-- (Tabs and line breaks stand between the names: a name holds none.)
+	-- Tabs and line breaks separate the names in the data.
 	if #text < 2 or text:find("[\t\n]") then return list end
-	-- Quests by their words: by name, and by the rest.
-	-- (Every one is counted. Only the first EACH of each are made rows, and they stand first in the order found.)
+	-- Seek's quests: those with every word in the name, and the rest. All are counted, EACH of both get a row.
 	local named, worded = scratch.named, scratch.worded
 	wipe(named)
 	wipe(worded)
@@ -580,9 +560,8 @@ function F.Search(text, quick, found, count)
 			if #into < EACH then into[#into + 1] = Found(ids[i], field) end
 		end
 	end
-	-- (Room is kept for the quest text's rows and their heading.)
+	-- Leave room for the QUEST TEXT rows and their heading.
 	local cap = SHOWN - (#worded > 0 and #worded + 1 or 0)
-	-- (Places first: "Westfall" is the zone before anyone named for it.)
 	local starts, has = scratch.starts, scratch.has
 	wipe(starts)
 	wipe(has)
@@ -605,8 +584,7 @@ function F.Search(text, quick, found, count)
 		wipe(has)
 		local firstList = starts
 		if kind == "quests" then
-			-- (Quests found by their name lead; then any with the text inside a word of it. One the words left out
-			-- isn't yours: another side's, or never offered.)
+			-- Seek matches from the start of a word. This adds quests with the text inside a word of their name.
 			firstList = named
 			Named(kind, text, has, nil, searched and Unseen or Yours)
 		else
@@ -623,9 +601,8 @@ function F.Search(text, quick, found, count)
 	return list, waits
 end
 
--- The finder's search for another addon, each result placed: your route's stops first, then places, quests,
--- creatures, objects and items, as F.Search finds them. { group, kind, name, detail, map, x, y (shares of the map),
--- yards } each; one with no place on any map is left out. Asked, it searches once; unasked it costs nothing.
+-- For other addons: your route's stops that match, then F.Search's results, as { group, kind, name, detail, map, x, y,
+-- yards, id }. x and y are 0 to 1. Results with no place on a map are left out.
 local GROUP = { stops = "Your stops", places = "Places", quests = "Quests", npcs = "Creatures", objects = "Objects",
 	items = "Items" }
 function F.Places(text)
@@ -652,17 +629,16 @@ function F.Places(text)
 	return out
 end
 
--- Where an item comes from, nearest first (no place known last): { kind = "npc" | "object" | "vendor", id, name,
--- chance, level, map, x, y (shares of the map), yards } each; nil for an item the data doesn't know.
+-- Where an item comes from, nearest first: { kind = "npc" | "object" | "vendor", id, name, chance, level, map, x, y,
+-- yards } each. x and y are 0 to 1. No map when its place isn't known. nil for an unknown item.
 local SOURCE_KIND = { n = "npc", o = "object", v = "vendor" }
 function F.Sources(id)
 	local item = D.Item(id)
 	if not item then return nil end
 	local out = {}
 	for _, source in ipairs(item.sources) do
-		local thing = SOURCE_KIND[source.kind] and not (source.kind == "n" and D.Dropless(source.id, id))
-			and D.Thing(source.kind, source.id)
-		if thing and (source.kind ~= "v" or L.Friendly(thing)) then
+		local thing = SOURCE_KIND[source.kind] and F.Source(source, id)
+		if thing then
 			local bm, bx, by, yards = scratch.NearestInPlaces(thing.places)
 			out[#out + 1] = { kind = SOURCE_KIND[source.kind], id = source.id, name = thing.name, chance = source.chance,
 				level = source.kind == "n" and D.LevelText(thing) or nil, map = bm,
@@ -673,8 +649,8 @@ function F.Sources(id)
 	return out
 end
 
--- The nearest town service of a kind the finder lists (D.Town's: "auction", "repair", "inn" ...): { name, map, x, y
--- (shares of the map), yards }, or nil with none on this continent.
+-- The nearest service of a kind D.Town knows ("auction", "repair", "inn"): { name, map, x, y, yards }, or nil.
+-- yards is nil when it's on another continent.
 function F.Nearest(kind)
 	local first = F.Town(kind)[1]
 	local at = first and first.nearest
@@ -682,8 +658,8 @@ function F.Nearest(kind)
 	return { name = first.name, map = at.map, x = at.x / 10000, y = at.y / 10000, yards = first.yards }
 end
 
--- Town services of `kind` (D.Town), the trainers titled `title`, or the trainers of `profession`: friendly
--- ones, nearest first. Someone who stands in many places (a spirit healer) is a row for each place.
+-- Friendly services of `kind`, trainers with `title`, or trainers of `profession`, nearest first. `word` replaces
+-- "Creature" in their rows. One with more than SPREAD places gets a row for each.
 function F.Town(kind, title, word, profession)
 	local list = {}
 	local sign = profession and SIGNS.profession or kind and SIGNS[kind] or SIGNS.trainer
@@ -711,10 +687,8 @@ function F.Town(kind, title, word, profession)
 	return list
 end
 
--- A zone's quests as the list shows them: first what is worth doing wherever it is (Must.lua), the next step of
--- each under MUST DO and those still levels away folded under MUST DO LATER; then the zone's own row, and a
--- heading over each group of its quests that has any. In your log and available now are always open; not yet,
--- missed and done fold.
+-- The zone list: Must.lua's goals under MUST DO and LATER, the zone picker, then the zone's quests in these groups:
+-- { Why.Zone key, heading, can be collapsed }.
 local GROUPS = {
 	{ "log", "IN YOUR LOG" }, { "available", "AVAILABLE NOW" }, { "yet", "NOT YET" },
 	{ "missed", "MISSED", true }, { "done", "DONE", true },
@@ -748,13 +722,13 @@ local function MustDo(list)
 	scratch.AddMust(list, later, "mustLater", "LATER", "later", true)
 end
 
--- What the list says, so a change to it is seen: the zone's quests and the must-do goals.
+-- The zone list as a string: the same string means the same list.
 local function ListSig(map)
 	return (ns.Why and ns.Why.Zone(map).sig or "") .. "/" .. (ns.Must and ns.Must.Sig() or "")
 end
 
 function F.Zone(map)
-	-- (No map, as in the tram between cities: nothing to list, not even the zone's row.)
+	-- There's no map on the tram between cities.
 	if not map then return {} end
 	Fresh()
 	local list = {}
@@ -780,9 +754,8 @@ function F.Zone(map)
 	return list
 end
 
--- Your friends online, as ShyMaps knows them (Shy.addons.Maps:Friends()): those on the map first, the
--- nearest first; one the friends list alone places stands at the middle of their zone. Nothing without
--- ShyMaps.
+-- Friends online, from ShyMaps. Those with an exact position (`placed`) come first. The others only have a zone, and
+-- ShyMaps puts them at its center.
 function F.Friends()
 	local list = {}
 	local maps = Shy.addons.Maps
@@ -801,8 +774,7 @@ end
 
 -- Clicks and hover
 
--- A result's spawn lists for the map to shade (Ground.lua). nil for a quest giver, for one place of many, or
--- when D.Ground isn't loaded: the map then uses the result's points.
+-- The spawn lists the map shades. nil means it should use the result's points.
 local function Ground(result)
 	local kind, lists = result.kind, {}
 	if not D.Ground or result.split or kind == "places" then return nil end
@@ -813,8 +785,8 @@ local function Ground(result)
 	elseif kind == "items" then
 		local item = D.Item(result.ids[1])
 		for _, source in ipairs(item and item.sources or {}) do
-			local thing = D.Thing(source.kind, source.id)
-			if thing and (source.kind ~= "v" or L.Friendly(thing)) then lists[#lists + 1] = D.Ground(thing) end
+			local thing = F.Source(source, item.id)
+			if thing then lists[#lists + 1] = D.Ground(thing) end
 		end
 	else
 		for _, id in ipairs(result.ids) do
@@ -827,7 +799,6 @@ end
 
 local function Show(result)
 	Finish(result)
-	-- A zone or a continent: the map opens on it, whole.
 	if result.kind == "places" and result.place.whole then
 		local map = result.place.points[1].map
 		local maps = Shy.addons.Maps
@@ -843,7 +814,7 @@ local function Show(result)
 	ns.ShowOnMap(result.name, points, result.exact, Ground(result))
 end
 
--- A result as a stop of your route (Plan.lua): its nearest place, what it is.
+-- A result as a route stop for ns.Plan.Add, at its nearest place. nil, with a chat line, when it has none.
 local function Place(result)
 	Finish(result)
 	local nearest = result.nearest
@@ -854,8 +825,7 @@ local function Place(result)
 	return { map = nearest.map, x = nearest.x, y = nearest.y, title = result.name, where = result.detail, mark = result.mark, from = "find" }
 end
 
--- Puts a result on your route: on top, where you go next (Plan.lua's stack), or before its `at`th stop.
--- The route opens to show it.
+-- Puts a result on your route, as the next stop or before stop number `at`.
 local function Add(result, at)
 	local place = Place(result)
 	if not place then return end
@@ -863,9 +833,7 @@ local function Add(result, at)
 	ns.Plan.Add(place, at)
 end
 
--- A result's menu, in the words of every other ShyQuest menu (ns.SAY): being taken there is the main action (it
--- goes on top of your route), then adding it before one of your route's stops, showing it on the map, and sending
--- the place to someone.
+-- A result's right-click menu. ns.SAY has the labels all ShyQuest menus share.
 local function Route(owner, result)
 	Shy.UI.DropMenu(owner, function(root)
 		local SAY = ns.SAY
@@ -883,18 +851,12 @@ local function Route(owner, result)
 		end
 		root:CreateButton(SAY.map, function() Show(result) end):SetIcon(UI.MenuGlyph("point"))
 		if ns.ShareMenu then ns.ShareMenu(root, function() return Place(result) end) end
-		-- (An item can be farmed: ShyFarm's rows.)
 		local farm = Shy.addons.Farm
 		if result.kind == "items" and farm and farm.FarmMenu then farm:FarmMenu(root, result.ids[1]) end
-	end, { row = owner })   -- (owner: the whole result row, so the menu opens from it)
+	end, { row = owner })
 end
 
--- A result row's mouse hints: a click opens what it is in the window beside this one, a right click opens its menu.
-local HINTS = { { "left", "More about it" }, { "right", ns.SAY.options } }
-local function Hints() return HINTS end
-
--- A click on a row: what it is, in the window beside this one (Detail.lua), with the ways on from there: onto your
--- route, onto the map, and for a chain of quests, your guide stepping aside for it.
+-- Opens the details window for a row. ACT is what its map and route buttons call.
 local ACT = { show = Show, go = Add }
 local function Open(result, goal)
 	Finish(result)
@@ -906,7 +868,7 @@ local function Is(result, goal)
 	return ns.Detail ~= nil and ns.Detail.Is(result, goal)
 end
 
--- A quest its words found: what it gives, and its giver's words, opened where they were found.
+-- For a quest from a text search: adds its rewards and description to the hover, scrolled to the first match.
 local function Told(content, id)
 	local offer, itemRow, sections = D.Offer(id), ns.Offer and ns.Offer.ItemRow, content.sections
 	if offer and itemRow then
@@ -932,47 +894,31 @@ end
 local function Tip(row)
 	local result = row.result
 	local id = result.ids[1]
-	if result.kind == "quests" and not L.Has(id) and ns.Why then
-		local content = ns.Why.Content(id, Hints())
-		if content then
-			if result.found and ns.Seek then Told(content, id) end
-			Shy.Hover.Show(row, content)
-			return
-		end
+	if result.kind == "quests" and not L.Has(id) then
+		local content = ns.Why.Content(id)
+		if result.found then Told(content, id) end
+		Shy.Hover.Show(row, content)
+		return
 	end
 	local lines = Tips.Lines()
 	if result.kind == "quests" then
-		local quest = D.Quest(id)
-		if L.Has(id) then
-			Tips.Quest(lines, id, true)
-		else
-			Tips.Offer(lines, quest)
-			for _, token in ipairs(quest.starts) do
-				local thing = token.kind == "i" and D.Item(token.id) or D.Thing(token.kind, token.id)
-				if thing then Tips.Line(lines, "Starts with |cffffffff" .. thing.name .. "|r", C.alert) end
-			end
-			for _, before in ipairs(quest.preSingle or quest.preGroup or {}) do
-				if not L.Done(before) then
-					Tips.Line(lines, "First: " .. (D.Name("quests", before) or "another quest"), C.dim)
-				end
-			end
-			Tips.Line(lines, ("You: %s"):format((Standing(id))), C.dim)
-		end
+		Tips.Quest(lines, id, true)
 	else
 		Tips.Double(lines, result.name, W.Yards(result.yards), C.text, C.hot)
 		Tips.Line(lines, result.detail, C.dim)
 		if result.kind == "friends" then
-			-- (Why they aren't on the map, where their copy's own word, or its silence when asked, says it.)
+			-- `says`: why ShyMaps has no exact position for them.
 			if not result.placed and result.says then Tips.Line(lines, result.says, C.dim, true) end
 		elseif result.kind == "items" then
-			for i, source in ipairs(D.Item(id).sources) do
-				local thing = i <= 6 and D.Thing(source.kind, source.id)
+			local left = 6
+			for _, source in ipairs(D.Item(id).sources) do
+				local thing = left > 0 and F.Source(source, id)
 				if thing then
+					left = left - 1
 					local how = source.kind == "v" and "Sold by " or source.kind == "o" and "In " or ""
 					Tips.Double(lines, how .. thing.name, source.chance and (source.chance .. "%") or "", C.text, C.hot, true)
 				end
 			end
-			-- What it is worth to you and what you have looted of it yourself (ShyFarm).
 			local farm = Shy.addons.Farm
 			if farm and farm.ItemLines then
 				farm:ItemLines(id, function(left, right) Tips.Double(lines, left, right, C.dim, C.alert, true) end)
@@ -985,16 +931,16 @@ local function Tip(row)
 		end
 		if #result.ids > 1 then Tips.Line(lines, ("%d with that name"):format(#result.ids), C.dim) end
 	end
-	Tips.Open(row, lines, { hints = Hints() })
+	Tips.Open(row, lines)
 end
 
 -- The window
 
 local Fill
-local Light   -- the left pane's chosen row lit and its counts said (set below)
-local Lit     -- ... the row lit alone, its counts as they were
+local Light   -- refreshes the left pane: highlight, stars and counts
+local Lit     -- the same without the counts
 
--- A row's edge, set only where it changes. (Every writer of a result row's edge goes through this.)
+-- Always set a result row's border through this, or row.edge goes stale.
 local function Edge(row, color)
 	if row.edge ~= color then
 		row.edge = color
@@ -1002,25 +948,21 @@ local function Edge(row, color)
 	end
 end
 
-local FarmTip, FarmMenu, Pick   -- something to farm: its hover, its menu, and farming it (the farm side, below)
+local FarmTip, FarmMenu, Pick   -- set further down, with the farm categories
 
--- Farms an item (ShyFarm): the session is set up for it (it asks to start where it drops), to `goal` if given, and
--- the best camp to farm it (R.FarmSpot) is your active waypoint. (A favorite farmed again goes as any pick does: to
--- the picker, when the window was opened as one.)
+-- goal: how many to farm, or nil.
 local function FarmIt(result, goal)
 	return Pick({ farm = { kind = "item", id = result.ids[1] } }, nil, goal)
 end
 
--- Your favorites (ShyFarm's): a row each, taller than a result, with the item's picture, how your farming of it
--- went, and a graph of your sessions at the right (a click on it shows the other figure). A click farms it again,
--- to the goal you last farmed it to.
+-- Favorites (from ShyFarm) use taller rows with a graph of your sessions. A click farms the item again,
+-- to the same goal as last time.
 local favRows = {}
 
 local function FavTip(row)
 	local farm, entry = Shy.addons.Farm, row.entry
 	if not (farm and entry) then return end
 	UI.Tip(row, entry.name, nil, { sections = { { title = "Your farming", rows = farm:StatRows(entry.item) } },
-		hints = { { "left", entry.goal and ("Farm " .. entry.goal .. " again") or "Farm it again" }, { "right", ns.SAY.options } },
 		at = UI.Beside(box, row) })
 end
 
@@ -1113,7 +1055,6 @@ local function PaintFav(row, entry)
 	row.graph:Show(entry.item)
 end
 
--- Your favorites as the list shows them, with the nearest place each drops.
 function F.Favorites()
 	local farm = Shy.addons.Farm
 	local list = {}
@@ -1127,7 +1068,7 @@ function F.Favorites()
 	return list
 end
 
--- Hoisted result-row handlers; hover-only action buttons are created lazily on first OnEnter.
+-- Handlers shared by all result rows. A row's buttons are only made the first time it's hovered.
 function scratch.AddClick(self) Add(self:GetParent().result) end
 function scratch.AddEnter(self)
 	UI.Tint(self.glyph, C.text)
@@ -1239,15 +1180,12 @@ function scratch.RowLeave(self)
 	if self.sub then self.sub:SetShown(self.result ~= nil and self.result.farm ~= nil) end
 	Tips.Close(self)
 end
--- On the gamepad: what A (the left button) and X (the right) do on a row.
+-- Gamepad footer words for A (left click) and X (right click). false: the button does nothing here.
 function scratch.RowA(_, row)
 	if not row.result then return false end
 	return row.result.farm and "Pick" or "Open"
 end
-function scratch.RowX(_, row)
-	if not row.result then return false end
-	return row.result.farm and "Menu" or "Route"
-end
+function scratch.RowX(_, row) return row.result ~= nil and "Menu" end
 function scratch.RowMouseUp(self, button)
 	if self.result and self.result.farm then
 		if button == "RightButton" then FarmMenu(self, self.result) else Pick(self.result) end
@@ -1256,7 +1194,8 @@ function scratch.RowMouseUp(self, button)
 	if button == "RightButton" then Route(self, self.result) else Open(self.result) end
 end
 
--- Reusable item-slot frames pooled across rows so quest-heavy zones never create per-row slots.
+-- What a row shows at its left is one of: a quest mark, an item slot, a glyph ("sign") or a friend's dot. All but the
+-- mark are made when first needed. Item slots are shared by all rows.
 scratch.slotPool = {}
 scratch.slotOpts = { size = FAV.ICON, hover = false }
 function scratch.NewSlot()
@@ -1317,6 +1256,7 @@ function scratch.EnsureSub(row)
 	row.sub:SetJustifyH("RIGHT")
 	row.sub:Hide()
 end
+-- Hides the old kind when it changes. The caller shows the new one.
 function scratch.SetPic(row, kind)
 	local was = row.picKind
 	if was == kind then return end
@@ -1341,7 +1281,7 @@ local function Row(i)
 	row.edge = C.rowEdge
 	row.mark = ns.CreateMark(row, MARK)
 	row.mark:SetPoint("CENTER", row, "LEFT", RAIL, 0)
-	-- (A list's mark is its emblem alone: the ring is the map's.)
+	-- Flat: without the ring that marks have on the map.
 	row.mark:SetFlat(true)
 	row.picKind = "mark"
 	row.name = UI.Text(row, "", UI.TYPE.label, false, C.text)
@@ -1397,8 +1337,6 @@ function scratch.HeadMouseUp(self, button)
 	Fill()
 end
 
--- A heading in the list: what the rows under it are, and how many. One that folds has the caret on the
--- marks' rail and opens or shuts on a click.
 local function Head(i)
 	local head = heads[i]
 	if head then return head end
@@ -1431,9 +1369,9 @@ local function PaintHead(head, entry)
 	head:EnableMouse(entry.fold == true)
 end
 
-local PaintFarm   -- something to farm's row (below)
+local PaintFarm   -- set further down, with the farm categories
 
--- A row's right: how far, or its number on your route where it is a stop of it already.
+-- The distance, or "Stop 2" when it's already on your route.
 local function Far(row, result)
 	local nearest = result.nearest
 	local routed = nearest and ns.Plan.Has(nearest.map, nearest.x, nearest.y)
@@ -1444,9 +1382,9 @@ end
 local function PaintRow(row, result)
 	if result.farm and PaintFarm then return PaintFarm(row, result) end
 	Finish(result)
-	-- (The same thing said as it was, at the same width: only its lit edge and how far, which change by themselves.)
+	-- Nothing changed: refresh only the border and the distance. An item whose icon wasn't loaded yet
+	-- (row.pictured is nil) is drawn again.
 	local width = row:GetWidth()
-	-- (An item's picture the game hadn't yet is asked for again.)
 	if row.result == result and row.sized == width and row.painted == result.detail and row.paintedMark == result.mark
 		and row.paintedQuiet == result.quiet and (result.kind ~= "items" or row.pictured) then
 		Edge(row, Is(result) and C.hot or C.rowEdge)
@@ -1458,14 +1396,12 @@ local function PaintRow(row, result)
 		row.subShown = false
 		row.sub:Hide()
 	end
-	-- (Widths as a quest's row has them, said again only after something else sized them: the window, a farm's row.)
 	if row.sized ~= width then
 		row.sized = width
 		row.name:SetWidth(width - 106)
 		row.detail:SetWidth(width - 56)
 	end
 	row.result = result
-	-- (The one the window beside this shows stays lit.)
 	Edge(row, Is(result) and C.hot or C.rowEdge)
 	Say(row.name, result.name)
 	InkOnce(row.name, result.quiet and C.dim or C.text)
@@ -1498,7 +1434,6 @@ local function PaintRow(row, result)
 	row.iconTex = nil
 	local sign = not result.mark and Sign(result)
 	if sign then
-		-- (Anything not a quest or an item wears the family's glyph for what it is, in an empty slot.)
 		local wasSign = row.picKind == "sign"
 		scratch.SetPic(row, "sign")
 		scratch.EnsureSign(row)
@@ -1519,7 +1454,7 @@ local function PaintRow(row, result)
 		scratch.SetPic(row, "mark")
 		local id = result.kind == "quests" and result.ids[1]
 		local sub = id and result.mark == "goal" and ns.QuestKind(id) or nil
-		-- A quest in the log wears what it asks for next, as on the map.
+		-- For a quest in your log, `sub` is the kind of its next objective, as on the map.
 		if row.markKind ~= result.mark or row.markSub ~= sub then
 			row.markKind, row.markSub = result.mark, sub
 			row.mark:Set(result.mark, nil, nil, sub)
@@ -1532,7 +1467,7 @@ local function PaintRow(row, result)
 	elseif result.kind == "quests" then
 		local wasMark = row.picKind == "mark"
 		scratch.SetPic(row, "mark")
-		-- One you can't take now still reads as a quest: its mark in pewter.
+		-- A quest you can't take now gets a gray mark.
 		if row.markKind ~= "pickup" or row.markSub ~= nil then
 			row.markKind, row.markSub = "pickup", nil
 			row.mark:Set("pickup")
@@ -1549,24 +1484,20 @@ end
 
 -- Must do
 
--- A goal worth doing anywhere (Must.lua) as a row of its own, borderless: a gold bar at its left and a wash of gold
--- fading across set it apart from the quests under it. Its glyph and name in gold; at the right the track of its
--- steps, linked (done in mint, the one now in gold and larger, those to come faint; past GOAL.TRACK_MOST, a bar and
--- "3 of 16"); then the quest to do next and how far it is; under that where you take it, or how far along it is.
--- A later goal is one line: the level it opens at in the marks' column, its glyph, its name, its steps.
--- The mouse, a click and a right click are a quest row's: its hover (with what the goal is for), the map, your route.
+-- Must.lua's goals. Current ones get a tall gold row with the next quest and a track of the steps. Later ones get one
+-- line, starting with the level they open at.
 local GOAL = {
-	ROW = 58, GAP = 4,                    -- a goal's row, and the room under it
-	SIGN = 18, SMALL = 13,                -- the goal's glyph; a later one's
-	BAR = 2, WASH = 0.11, LIT = 0.2,      -- the gold bar; the wash's gold at its left, and under the mouse
-	PIP = 6, NOW = 9, STEP = 13, LINK = 1, MOST = 10,   -- the track: a step, the one now, apart, their link, most shown
-	TRACK_W = 64, TRACK_H = 3,            -- past MOST: the bar
-	NEXT = 32,                            -- the quest's words, in from the names' edge (past "Next")
-	LATER = 22,                           -- a later goal's line
+	ROW = 58, GAP = 4,                    -- row height, and the space below it
+	SIGN = 18, SMALL = 13,                -- the glyph, here and in a later goal's line
+	BAR = 2, WASH = 0.11, LIT = 0.2,      -- the bar at the left; the background's opacity, normal and highlighted
+	PIP = 6, NOW = 9, STEP = 13, LINK = 1, MOST = 10,   -- the track: dot, current dot, spacing, line, most dots
+	TRACK_W = 64, TRACK_H = 3,            -- the bar shown instead when there are more than MOST steps
+	NEXT = 32,                            -- the quest's name, from NAMES (it follows the word "Next")
+	LATER = 22,                           -- height of a later goal's line
 }
 local goalRows, laterRows = {}, {}
 
--- Where you take a goal's next quest, or how far along it is: "Burned-Out Remains, Westfall", "needs level 14".
+-- Who gives a goal's next quest, what it still needs, or your progress on it.
 local function Where(goal)
 	local quest = D.Quest(goal.id)
 	if not quest then return "" end
@@ -1587,10 +1518,10 @@ local function Wash(row, lit)
 	Shy.Gradient(row.wash, "HORIZONTAL", gold[1], gold[2], gold[3], lit and GOAL.LIT or GOAL.WASH, gold[1], gold[2], gold[3], 0)
 end
 
--- Its hover: the quest's, headed by what the goal is and how far along it you are, with why it matters.
+-- The next quest's hover, titled with the goal. words: the note for a goal with only one step.
 local function GoalTip(row, words)
 	local goal, id = row.goal, row.goal.id
-	local content = not L.Has(id) and ns.Why and ns.Why.Content(id, Hints())
+	local content = not L.Has(id) and ns.Why and ns.Why.Content(id)
 	if not content then return Tip(row) end
 	content.strip = goal.words
 	content.note = goal.steps > 1 and ("Step %d of %d"):format(goal.step, goal.steps) or words
@@ -1604,10 +1535,10 @@ end
 local function Pointed(row)
 	row:EnableMouse(true)
 	row:SetScript("OnMouseUp", scratch.PointedMouseUp)
-	UI.PadMouse(row, "Open", "Route")
+	UI.PadMouse(row, "Open", "Menu")
 end
 
--- A goal whose chain your guide has stepped aside for (Chain.lua).
+-- Whether you're following the goal's chain (Chain.lua).
 local function Followed(goal)
 	return ns.Chain ~= nil and ns.Chain.Doing() == goal.words
 end
@@ -1682,7 +1613,6 @@ local function GoalRow(i)
 	return row
 end
 
--- The steps as linked dots at the row's top right, or past GOAL.MOST a bar and "3 of 16". Nothing for one step.
 local function Track(row, step, steps)
 	for _, each in ipairs(row.pips) do each:Hide() end
 	for _, each in ipairs(row.links) do each:Hide() end
@@ -1737,14 +1667,10 @@ local function PaintGoal(row, entry)
 	row.title:SetText(goal.words)
 	row.quest:SetText(result.name)
 	UI.Ink(row.quest, goal.state == "yet" and C.dim or C.text)
-	-- (The chain you follow now says so, and stays lit.)
 	local followed, where = Followed(goal), Where(goal)
 	row.where:SetText(followed and ("Following now  \194\183  " .. where) or where)
 	UI.Ink(row.where, followed and C.alert or C.dim)
-	local nearest = result.nearest
-	local routed = nearest and ns.Plan.Has(nearest.map, nearest.x, nearest.y)
-	row.far:SetText(routed and ("Stop " .. routed) or W.Yards(result.yards))
-	UI.Ink(row.far, routed and C.good or C.hot)
+	Far(row, result)
 	Track(row, goal.step, goal.steps)
 	Wash(row, followed or Is(result, goal))
 end
@@ -1768,7 +1694,6 @@ local function LaterRow(i)
 	row.lit:SetColorTexture(1, 1, 1, 1)
 	UI.Tint(row.lit, C.alert, 0.08)
 	row.lit:Hide()
-	-- (The level it opens at stands in the marks' column: when, where the goals above show what.)
 	row.level = UI.Text(row, "", UI.TYPE.body, false, C.hot)
 	Shy.Theme.Centre(row.level, row, RAIL, 0, "LEFT")
 	row.sign = row:CreateTexture(nil, "ARTWORK")
@@ -1801,15 +1726,13 @@ end
 
 -- Your route
 
--- Minutes in a few letters: "4 min", "<1 min"; nothing where no way is known.
 local function Minutes(seconds)
 	if not seconds then return "" end
 	if seconds < 60 then return "<1 min" end
 	return ("%d min"):format(math.floor(seconds / 60 + 0.5))
 end
 
--- The route's heading: its name, how many stops and how long, the newest-first switch and Clear. A
--- click on it (not on a button) folds the stops away or opens them.
+-- The route's heading. Clicking it collapses or opens the stops.
 local function RouteHead()
 	if routeHead then return routeHead end
 	local head = CreateFrame("Frame", nil, scroll.content)
@@ -1848,19 +1771,16 @@ local function RouteHead()
 	return head
 end
 
--- What a stop's hover says: where it is, how long to get there and the rides on the way.
 local function StopTip(row)
 	local stop, leg = row.stop, row.leg
 	local lines = Tips.Lines()
 	Tips.Double(lines, stop.title, Minutes(leg and leg.seconds), C.text, C.hot)
 	Tips.Line(lines, stop.where, C.dim)
 	for _, ride in ipairs(leg and leg.rides or {}) do Tips.Line(lines, ride, C.text) end
-	Tips.Open(row, lines, { hints = { { "left", ns.SAY.map .. ", or drag to reorder" }, { "right", ns.SAY.options } } })
+	Tips.Open(row, lines)
 end
 
--- The menu of one stop of your route, in the route planner: moving it in the order (the same words as the taken
--- guide steps' menu, ns.SAY), taking it off, sending the place to someone. Clearing the whole route is last, in the
--- warning color, and asks for a second click: nothing brings a cleared route back.
+-- A stop's right-click menu. Clearing the route asks for a second click because it can't be undone.
 local function StopMenu(row)
 	local i = row.index
 	Shy.UI.DropMenu(row, function(root)
@@ -1909,7 +1829,7 @@ end
 function scratch.StopDown(_, row)
 	return row.index and row.index < #ns.Plan.List() and "Down" or nil
 end
--- (The pad goes with the stop: the row that shows it once the route is laid again.)
+-- Moves the gamepad cursor with the stop, to the row it's in now.
 function scratch.StopMove(row, by)
 	local to = row.index + by
 	ns.Plan.Move(row.index, to)
@@ -1929,8 +1849,7 @@ function scratch.StopMouseUp(self, button)
 	end
 end
 
--- A stop of the route: its number on the route's mark, its name, where it is and the rides to it, the
--- minutes from the stop before. Dragged up or down it moves there.
+-- One stop of the route. Dragging the row moves the stop.
 local function StopRow(i)
 	local row = stopRows[i]
 	if row then return row end
@@ -1939,7 +1858,6 @@ local function StopRow(i)
 	UI.Skin(row, C.row, C.rowEdge)
 	row.mark = ns.CreateMark(row, MARK)
 	row.mark:SetPoint("CENTER", row, "LEFT", RAIL, 0)
-	-- (A list's mark is its emblem alone: the ring is the map's.)
 	row.mark:SetFlat(true)
 	row.picKind = "mark"
 	row.name = UI.Text(row, "", UI.TYPE.label, false, C.text)
@@ -1961,7 +1879,7 @@ local function StopRow(i)
 	row:SetScript("OnDragStart", scratch.StopDragStart)
 	row:SetScript("OnDragStop", scratch.StopDragStop)
 	row:SetScript("OnMouseUp", scratch.StopMouseUp)
-	-- On the gamepad: A shows it on the map, X its menu, and the shoulders move it up or down the route (a drag's job).
+	-- A gamepad can't drag, so LB and RB move the stop up and down.
 	UI.PadMouse(row, "Show", "Menu")
 	UI.PadAction(row, "LB", { pair = "Move", text = scratch.StopUp, run = scratch.StopMoveUp })
 	UI.PadAction(row, "RB", { pair = "Move", text = scratch.StopDown, run = scratch.StopMoveDown })
@@ -1969,15 +1887,14 @@ local function StopRow(i)
 	return row
 end
 
--- A stop's words that hang on where you stand: where it is and the rides there ("Orgrimmar  ·  Fly to
--- Orgrimmar"), and the minutes to it.
+-- leg: from Plan.Legs, the way from the stop before (from you, for the first).
 local function StopTimes(row, stop, leg)
 	local rides = leg and #leg.rides > 0 and ("  \194\183  " .. table.concat(leg.rides, ", ")) or ""
 	Say(row.detail, stop.where .. rides)
 	Say(row.far, Minutes(leg and leg.seconds))
 end
 
--- Your route's times said again from where you stand now, the stops left where they are laid.
+-- Updates the route's times without laying out the rows again.
 local function RouteTimes()
 	local stops = ns.Plan.List()
 	if said.stops == 0 or #stops ~= said.stops then return end
@@ -1987,7 +1904,7 @@ local function RouteTimes()
 	for i, stop in ipairs(stops) do StopTimes(stopRows[i], stop, legs[i]) end
 end
 
--- Lays your route at the list's head from `y`; returns where the list goes on.
+-- Lays out the route's heading and stops from `y` down. Returns the y below them.
 local function LayRoute(y)
 	if routeHead then routeHead:Hide() end
 	for _, row in ipairs(stopRows) do row:Hide() end
@@ -2019,9 +1936,12 @@ local function LayRoute(y)
 	return y + 8
 end
 
--- Paints rows from `results`. When `from` is given, paints the visible viewport first and yields off-screen rows
--- to the next frame past `PAINT_MS` (or `COLD_ROWS` new frames / `RESUME_MS` on continuation turns). Returns true once all entries are laid.
+-- Draws `results`. Returns true when every entry is drawn.
+--   from: a debugprofilestop() time. Fill then draws the first VIEWPORT entries and stops once PAINT_MS has passed
+--   since `from`, returning false. It keeps its place in said.fill.
+--   resume: go on from there. Such a turn stops after RESUME_MS, or after making COLD_ROWS new row frames.
 scratch.PAINT_MS, scratch.RESUME_MS, scratch.VIEWPORT, scratch.COLD_ROWS = 2.0, 1.2, 15, 4
+local farmSide = false     -- a farm category is showing (see below)
 function Fill(from, resume)
 	if not box then return true end
 	local at, y, used, headsUsed, favUsed, goalsUsed, laterUsed, routed, created
@@ -2088,7 +2008,7 @@ function Fill(from, resume)
 			if not rows[used] then created = created + 1 end
 			local row = Row(used)
 			PaintRow(row, entry)
-			-- (Only Fill places, shows and hides these rows: what it last did to each stands.)
+			-- Only Fill places and shows these rows, so row.at and said.rows can be trusted.
 			if row.at ~= y then
 				row.at = y
 				row:ClearAllPoints()
@@ -2114,7 +2034,7 @@ function Fill(from, resume)
 					scroll:Update()
 					empty:Hide()
 				end
-				said.rows = used
+				said.rows, said.goals = used, goalsUsed
 				local st = said.fillState
 				if not st then
 					st = {}
@@ -2132,14 +2052,13 @@ function Fill(from, resume)
 		if r.picKind == "slot" then scratch.SetPic(r, nil) end
 		r:Hide()
 	end
-	said.rows = used
+	said.rows, said.goals = used, goalsUsed
 	for i = headsUsed + 1, #heads do heads[i]:Hide() end
 	for i = favUsed + 1, #favRows do favRows[i]:Hide() end
 	for i = goalsUsed + 1, #goalRows do goalRows[i]:Hide() end
 	for i = laterUsed + 1, #laterRows do laterRows[i]:Hide() end
 	scroll.content:SetHeight(math.max(1, y))
 	scroll:Update()
-	-- (With your route at the list's head, a list of nothing says nothing under it.)
 	if used > 0 or headsUsed > 0 or favUsed > 0 or goalsUsed > 0 or laterUsed > 0 or routed then
 		empty:Hide()
 	else
@@ -2153,15 +2072,14 @@ function Fill(from, resume)
 	return true
 end
 
--- The farm side (ShyFarm): picked under Farm on the left, the list is the best farms for you or your favorites, and
--- the search box looks only for what you could farm (Farmable.lua): creatures, then items, each with what it is
--- worth. A click farms it: an item, wherever it is best had; a creature, all it drops (its menu: one of them).
--- Opened by T:FindFarm as a picker, a pick goes to whoever asked and the window closes.
-local farmSide = false
-local picker               -- T:FindFarm's opts while the window is open for them
+-- The farm side: the two categories under Farm (needs ShyFarm). They list the best farms or your favorites, and the
+-- search box only finds what you could farm (Farmable.lua). A click starts farming, or, when T:FindFarm opened the
+-- window as a picker, passes the pick on and closes it. result.farm is { kind = "creature" | "item" | "any", id,
+-- best, rank }, or an entry of Farmable.Search. best: ShyFarm's ranking entry.
+local picker              -- T:FindFarm's opts, or nil
 local SEP = "  \194\183  "
 
--- How often a kill gives something: "1 in 8", "35%", "1.4 a kill".
+-- per: how many drop per kill, on average.
 local function Per(per)
 	if per >= 1 then return ("%.1f a kill"):format(per) end
 	if per >= 0.1 then return ("%d%%"):format(math.floor(per * 100 + 0.5)) end
@@ -2176,7 +2094,7 @@ local function Capital(text)
 	return text and (text:gsub("^%l", string.upper)) or nil
 end
 
--- What is farmed now (ShyFarm's session): the creature, and the item counted.
+-- What ShyFarm's running session farms: the creature's ID and the item's ID.
 local function Farming()
 	local farm = Shy.addons.Farm
 	local s = farm and farm.Session and farm:Session()
@@ -2212,8 +2130,8 @@ local function FarmDetail(result)
 	return "From " .. f.from .. (f.chance and (SEP .. f.chance .. "%") or "")
 end
 
--- Where it stands: the camp a best farm was weighed at; a creature's spawns; the spawns of the creatures you could
--- farm an item from and the nodes that hold it.
+-- Finish for a farm result. Its places: the camp of a best farm, a creature's spawns, or for an item those of the
+-- creatures and nodes you could farm it from.
 local function FarmFinish(result)
 	if result.finished then return result end
 	result.finished = true
@@ -2241,8 +2159,7 @@ local function FarmFinish(result)
 	return result
 end
 
--- The row's right: what it is worth (one, a kill, an hour there) over what that is of and how far; "farming now"
--- for what you farm.
+-- The row's right side: what it's worth, and under that per what and how far.
 local function FarmRight(row, result)
 	scratch.EnsureSub(row)
 	local f, farm = result.farm, Shy.addons.Farm
@@ -2277,7 +2194,7 @@ local function FarmRight(row, result)
 	InkOnce(row.sub, now and C.good or C.dim)
 	row.sub:Show()
 	row.subShown = true
-	-- (The name and the line under it give way to the figures at the right.)
+	-- Leave room for the numbers. row.sized = nil makes PaintRow set the default widths again.
 	local width = row:GetWidth() - NAMES
 	row.sized = nil
 	row.name:SetWidth(math.max(40, width - row.far:GetStringWidth() - 20))
@@ -2287,6 +2204,7 @@ end
 PaintFarm = function(row, result)
 	FarmFinish(result)
 	row.result = result
+	Edge(row, Is(result) and C.hot or C.rowEdge)
 	local f = result.farm
 	Say(row.name, result.name)
 	Say(row.detail, result.detail)
@@ -2309,8 +2227,7 @@ PaintFarm = function(row, result)
 		scratch.EnsureSign(row)
 		local glyph = f.kind == "any" and "bag" or "kill"
 		row.signName, row.signQuiet = glyph, nil
-		-- (Record everything wears the bag's sign, a creature the kill's. The best of the best farms in gold, as the
-		-- auction house's farm page lights it.)
+		-- "Record everything" and the best farm are gold.
 		Shy.Hover.Glyph(row.sign, glyph, FAV.SIGN)
 		UI.Tint(row.sign, (f.rank == 1 or f.kind == "any") and C.alert or C.text, (f.rank == 1 or f.kind == "any") and 1 or 0.85)
 		if not wasSign then row.sign:Show() end
@@ -2319,7 +2236,7 @@ PaintFarm = function(row, result)
 	FarmRight(row, result)
 end
 
--- Farms it (or tells the picker): a creature, all it drops or `item` of it; an item, `goal` of it.
+-- Starts farming a result, or passes it to the picker. item: only this drop of a creature. goal: how many.
 Pick = function(result, item, goal)
 	local f, farm = result.farm, Shy.addons.Farm
 	local opts = picker
@@ -2345,7 +2262,7 @@ FarmTip = function(row)
 	if f.kind == "any" then
 		Tips.Line(lines, result.name, C.text)
 		Tips.Line(lines, "The clock starts now. Everything you loot counts, wherever you go.", C.dim, true)
-		Tips.Open(row, lines, { hints = { { "left", "Start recording" } } })
+		Tips.Open(row, lines)
 		return
 	end
 	Tips.Double(lines, result.name, W.Yards(result.yards), C.text, C.hot)
@@ -2378,7 +2295,7 @@ FarmTip = function(row)
 			farm:ItemLines(f.id, function(left, right) Tips.Double(lines, left, right, C.dim, C.alert, true) end)
 		end
 	end
-	Tips.Open(row, lines, { hints = { { "left", picker and picker.pick and "Pick this" or "Farm it" }, { "right", ns.SAY.options } } })
+	Tips.Open(row, lines)
 end
 
 FarmMenu = function(row, result)
@@ -2414,21 +2331,21 @@ FarmMenu = function(row, result)
 	end, { row = row })
 end
 
--- The quests' words are searched in turns (Seek.Start, Seek.Go), a little a frame. The rows of the last answer stay
--- until the new one is whole, and it lands whole: the rows and order of a search made at once. A quick one lands in
--- the frame it was typed in; one that took more of its frame than LAND, in the next (listing it is a frame's work of
--- its own). The box tells what you typed once your keys rest (UI.Settle); a newer text meanwhile drops the search
--- under way for its own. Past a fifth of a second the list says it is still searching.
+-- Searching quests runs over several frames (Seek.Start, Seek.Go). The old rows stay until the new results are
+-- complete. One frame does up to three things: search, make the results into a list (F.Search), and draw it (Show).
+-- When a step took too long, the next one waits for the next frame. Typing more cancels the running search.
 local TURNS = {
-	TURN = 1,      -- ms of a frame's search
-	LAND = 0.2,    -- ... past this much of it, what was found is made rows in the next frame
-	SHOW = 0.8,    -- ... and past this much of the frame, they are shown in the next
-	SAY = 0.2,     -- seconds before the list says it is still searching
+	TURN = 1,      -- ms of searching a frame
+	LAND = 0.2,    -- ms of searching after which the list is made in the next frame
+	SHOW = 0.8,    -- ms after which it's drawn in the next frame
+	SAY = 0.2,     -- seconds before the list says it's searching
 }
-local searching = {}   -- typed: the search under way; since; said: the list says so; ids, n: its answer, to list
+-- typed: the running search, or nil. since: when it started. said: the list shows SEARCHING. ids, n: Seek's answer,
+-- not yet a list. list: the finished list, not yet drawn.
+local searching = {}
 local searchDriver
 
--- A search under way is dropped: the list is going to show something else, or none.
+-- Cancels the running search and any unfinished Fill.
 local function Halt()
 	said.fill = nil
 	said.query = nil
@@ -2437,10 +2354,9 @@ local function Halt()
 	if ns.Seek then ns.Seek.Stop() end
 end
 
--- The best farms for you (ShyFarm's, weighed over a few frames the first time): a creature each, best first.
--- Second: "working" while they are weighed (ShyFarm says them once, settled). Once shown the list keeps its order
--- while it stays on screen, its rows said again in place; picked again, it is weighed again and its order taken anew.
-local BEST = {}   -- order: { [npc] = place } as first shown
+-- The best farms for you, from ShyFarm, and "working" while it's still ranking them (it takes a few frames).
+-- The order is kept while the list is open, so rows don't jump when the ranking is updated.
+local BEST = {}   -- order: { [npc] = place }, or nil to take the next ranking's order
 function scratch.SortBestFarms(a, b)
 	local x, y = BEST.order[a.npc] or math.huge, BEST.order[b.npc] or math.huge
 	if x ~= y then return x < y end
@@ -2472,7 +2388,6 @@ function F.BestFarms()
 	return out, working and "working" or nil
 end
 
--- What you could farm by name, creatures first, each kind under its heading.
 function F.FarmSearch(text)
 	local out, under = {}, {}
 	for _, each in ipairs(ns.Farmable and ns.Farmable.Search(text) or {}) do
@@ -2489,7 +2404,7 @@ end
 
 local NO_FAVORITES = "No favorites yet. Find something you farm and click its star."
 
--- The list the farm side shows with nothing typed: your favorites, or the best farms.
+-- Sets `results` and `heading` for the farm side without a search.
 local function FarmList()
 	if chosen == "favorites" then
 		results = F.Favorites()
@@ -2499,8 +2414,7 @@ local function FarmList()
 	local state, farms
 	farms, state = F.BestFarms()
 	heading = state == "working" and "Finding the best farms for you..." or "Nothing to farm at your level yet."
-	-- Record everything first (nothing in particular, all your loot counts), unless another window is picking one;
-	-- the best farms under their heading, which says so while they are found.
+	-- "Record everything" can't be picked for another window.
 	local farm = Shy.addons.Farm
 	if (picker and picker.pick) or not (farm and farm.FarmAnything) then
 		results = farms
@@ -2512,13 +2426,12 @@ local function FarmList()
 	for _, each in ipairs(farms) do results[#results + 1] = each end
 end
 
--- A list just made, its counts said: what it was made from, kept (said).
+-- Notes what the list was just made from.
 local function Stated()
 	said.version, said.stamp, said.level, said.map = L.version, L.stamp, L.Level(), W.map
 end
 
--- Picks a Farm row on the left: its list, the search box looking only for what you could farm. (The best farms
--- picked again: weighed again, their order taken anew.)
+-- Shows a farm category: "best" or "favorites". Picking "best" again ranks the farms again.
 local function FarmSide(key)
 	if key == "best" then
 		local farm = Shy.addons.Farm
@@ -2538,11 +2451,32 @@ local function FarmSide(key)
 	Fill()
 end
 
--- Nothing asked: the zone's quests, the one you are in unless another was picked.
+-- Updates every distance in the list after you moved.
+function scratch.Moved()
+	said.north, said.west = W.north, W.west
+	RouteTimes()
+	for i = 1, said.rows do
+		local row = rows[i]
+		local result = row.result
+		if result then
+			result.nearest, result.yards = scratch.Locate(result)
+			if result.farm then FarmRight(row, result) else Far(row, result) end
+		end
+	end
+	for i = 1, said.goals do
+		local row = goalRows[i]
+		local result = row.result
+		result.nearest, result.yards = scratch.Locate(result)
+		Far(row, result)
+	end
+end
+
 function scratch.FillTimed()
 	if not Fill(debugprofilestop()) and searchDriver then searchDriver:Wake() end
 end
 
+-- Lists the quests of the zone you picked, or of the one you're in. When the list is already showing and nothing
+-- changed, only updates the distances.
 local function Browse()
 	local target = (picked and browsed) or W.map
 	local foldMask = scratch.FoldMask()
@@ -2551,18 +2485,8 @@ local function Browse()
 		and said.browseMap == target and said.browseSig == ListSig(target)
 		and said.browseFold == foldMask and said.browsePlan == planCount
 		and said.version == L.version and said.stamp == L.stamp and said.level == L.Level() and said.map == W.map then
-		if W.north ~= said.north or W.west ~= said.west then
-			said.north, said.west = W.north, W.west
-			RouteTimes()
-			for i = 1, said.rows do
-				local row = rows[i]
-				local result = row.result
-				if result then
-					result.nearest, result.yards = scratch.Locate(result)
-					Far(row, result)
-				end
-			end
-		end
+		browsed = target
+		if W.north ~= said.north or W.west ~= said.west then scratch.Moved() end
 		return
 	end
 	Halt()
@@ -2580,7 +2504,7 @@ end
 
 local SEARCHING_ROW = { head = "SEARCHING QUESTS...", count = "" }
 
--- True when F.Search would search the quests' words for `typed` (their words ready).
+-- Whether F.Search would run a Seek search for `typed`, and its index is ready.
 local function Seeks(typed)
 	local Seek = ns.Seek
 	if not (Seek and Seek.Ready()) then return false end
@@ -2589,13 +2513,13 @@ local function Seeks(typed)
 	return Seek.Asks(typed) or (#text >= 2 and not text:find("[\t\n]"))
 end
 
--- What the list says of what was found: nothing, or that nothing was.
+-- The text shown when a search's list is empty.
 local function Heading(waits)
 	return waits and "Searching quests..."
 		or (#strtrim(query) >= 2 or tonumber(strtrim(query):match("^#?(%d+)$") or "")) and "No matches." or nil
 end
 
--- What was found, on the screen whole (off-screen rows finish on the next turn past PAINT_MS).
+-- Draws a search's finished list. From here on this name hides the Show(result) above.
 local function Show(list, from)
 	said.query = searching.typed
 	Stated()
@@ -2606,8 +2530,8 @@ local function Show(list, from)
 	return Fill(from or debugprofilestop())
 end
 
--- What was found, made rows: shown now if the frame (begun at `from`) has room left for it, else in the next.
--- True once shown whole.
+-- Makes Seek's answer into a list and draws it, or keeps the list for the next frame when this one (begun at `from`)
+-- has run too long. Returns true when it's completely drawn.
 local function Land(ids, n, from)
 	local list = F.Search(query, true, ids, n)
 	if debugprofilestop() - from <= TURNS.SHOW then
@@ -2618,7 +2542,7 @@ local function Land(ids, n, from)
 end
 
 local Look
--- A frame of the search under way; false once there is none.
+-- searchDriver's turn: one step of an unfinished Fill or search. Returns false when there's nothing left to do.
 local function SearchTurn()
 	if said.fill then
 		if not Fill(debugprofilestop(), true) then return true end
@@ -2630,7 +2554,7 @@ local function SearchTurn()
 	if searching.ids then return not Land(searching.ids, searching.n, debugprofilestop()) end
 	local Seek = ns.Seek
 	if not Seek.Ready() then
-		-- (The words were let go of: searched for again once they are in.)
+		-- The index was dropped. Look searches again when it's back.
 		searching.typed = nil
 		Look(query)
 		return false
@@ -2642,7 +2566,7 @@ local function SearchTurn()
 		if debugprofilestop() - from <= TURNS.LAND then return not Land(ids, n, from) end
 		return true
 	end
-	if n == nil then Seek.Start(typed) end   -- (dropped by a search made at once meanwhile: begun again)
+	if n == nil then Seek.Start(typed) end   -- another Seek.Find canceled it
 	if not searching.said and GetTime() - searching.since >= TURNS.SAY then
 		searching.said = true
 		if #results > 0 then
@@ -2656,6 +2580,7 @@ local function SearchTurn()
 end
 
 local Relook
+-- Lists what `text` finds. "" goes back to the zone's quests.
 function Look(text)
 	if farmSide then
 		Halt()
@@ -2667,12 +2592,11 @@ function Look(text)
 			results = F.FarmSearch(typed)
 			heading = #typed >= 2 and "Nothing to farm by that name." or nil
 		end
-		-- (Typing changes no count: the pane's counts stand as they were.)
 		Lit()
 		Fill()
 		return
 	end
-	-- (A search begun folds your route to its heading: the results get the room.)
+	-- Starting a search collapses the route, to make room for the results.
 	if strtrim(query) == "" and not town then routeShut = true end
 	query = text or ""
 	if strtrim(query) == "" then
@@ -2703,7 +2627,7 @@ function Look(text)
 		said.query = typed
 		Stated()
 	end
-	-- (The quests' words come a little a frame: this search is made again once they are in.)
+	-- The index isn't ready: search again when it is.
 	if waits then ns.Seek.Warm(Relook) end
 	heading = Heading(waits)
 	Lit()
@@ -2714,7 +2638,7 @@ function Relook()
 	if open and not farmSide and not town and strtrim(query) ~= "" then Look(query) end
 end
 
--- Lists a service (or, "friends", your friends online).
+-- Lists a service, or your friends for the key "friends". nothing: the text for an empty list. The rest are F.Town's.
 local function Nearby(key, kind, title, word, nothing, profession)
 	Halt()
 	said.browseMap = nil
@@ -2743,7 +2667,7 @@ local function ClassTrainer()
 end
 F.ClassTrainer = ClassTrainer
 
--- The professions' menu, and every trainer's, from the left pane's last two rows.
+-- Their keys begin with "p:" and "t:", which Lit looks for.
 local function ProfessionMenu(root)
 	root:CreateTitle("Profession trainers")
 	root:CreateButton("Any profession", function() Nearby("profession", "profession", nil, nil, NONE) end)
@@ -2759,9 +2683,9 @@ local function TrainerMenu(root)
 	end
 end
 
--- What to find, down the left pane: { key, label, word (what a result is called) | title (the trainers
--- so titled) | menu, help, sign }. A service's key is its D.Town kind and its sign the family's glyph for it
--- (SIGNS, Shy.Hover's); the ones Pins.lua can keep on the map (ns.SERVICES) get the star.
+-- The left pane. A service's key is its D.Town kind, except for trainers, which are found by `title`.
+--   word: what a result is called in its row. menu: opens this instead of a list. nothing: the text for an empty list.
+--   when: the section only shows while this is true.
 local SECTIONS = {
 	{ head = "FIND", rows = {
 		{ key = "quests", label = "Quests", mark = "pickup", help = "Quests in your zone, or any zone you pick at the top of the list.",
@@ -2778,7 +2702,7 @@ local SECTIONS = {
 				return list and #list or 0
 			end },
 		{ key = "favorites", label = "Favorites", glyph = Shy.MEDIA .. "GlyphStar",
-			help = "The things you farm most, with how each one went and a graph of your sessions. Click one to farm it again.",
+			help = "Items you've starred, with how each one went and a graph of your sessions. Click one to farm it again.",
 			count = function() local farm = Shy.addons.Farm; return farm and farm.Favorites and #farm:Favorites() or 0 end },
 	} },
 	{ head = "NEARBY", rows = {
@@ -2804,14 +2728,14 @@ local SECTIONS = {
 	} },
 }
 
--- Menu names of the services that can stay on the map (Pins.lua draws them).
+-- Plural names of the services that can stay on the map.
 local KEPT = { inn = "Innkeepers", flight = "Flight masters", repair = "Repair vendors", mail = "Mailboxes", bank = "Bankers",
 	auction = "Auctioneers", stable = "Stable masters", trainer = "Trainers for your class", profession = "Profession trainers",
 	battle = "Battlemasters", spirit = "Spirit healers", stone = "Meeting stones", food = "Food and drink", reagents = "Reagent vendors",
 	poisons = "Poison vendors", ammo = "Ammunition vendors", trade = "Trade goods" }
-ns.KEPT = KEPT   -- the map's own menu lists them too (LogRows.lua)
+ns.KEPT = KEPT   -- for the map's menu (LogRows.lua)
 
--- Whether Pins.lua can keep a service on the map (ns.SERVICES).
+-- Whether the map can show a service all the time (Pins.lua).
 local function CanKeep(key)
 	for _, kind in ipairs(ns.SERVICES or {}) do
 		if kind == key then return true end
@@ -2819,8 +2743,7 @@ local function CanKeep(key)
 	return false
 end
 
--- The zone picker's menu: where you are, then every zone with quests by continent, each with how many you
--- could take there now.
+-- The zone picker's menu. The numbers are the quests you could take there now.
 local function ZoneMenu(root)
 	local Why = ns.Why
 	if not Why then return end
@@ -2847,9 +2770,7 @@ end
 
 -- The left pane
 
--- A row of what to find: its picture in a tile, its name, and at the right its count, its caret (a
--- menu) or the star that keeps the service on the map. Lit as a pressed row while it is what the list
--- shows, in the family's own look (UI.Press).
+-- A row of the left pane, from a SECTIONS spec.
 local function Category(spec, y)
 	local row = CreateFrame("Button", nil, side.content)
 	row:SetSize(SIDE - 14, SIDE_ROW)
@@ -2864,8 +2785,6 @@ local function Category(spec, y)
 		row.mark:SetFlat(true)
 		row.mark:Set(spec.mark)
 	else
-		-- (Every other row wears a glyph of the family's, in your color, in an empty slot: inside its frame, drawn
-		-- for the size it stands at.)
 		tile.icon = tile:CreateTexture(nil, "ARTWORK")
 		tile.icon:SetSize(TILE - GLYPH_IN * 2, TILE - GLYPH_IN * 2)
 		tile.icon:SetPoint("CENTER")
@@ -2929,7 +2848,7 @@ local function Category(spec, y)
 		elseif spec.key == "favorites" or spec.key == "best" then
 			FarmSide(spec.key)
 		else
-			Nearby(spec.key, spec.title and nil or spec.key, spec.title and spec.title() or nil, spec.word, spec.nothing or NONE)
+			Nearby(spec.key, spec.key, spec.title and spec.title() or nil, spec.word, spec.nothing or NONE)
 		end
 	end)
 	if spec.help then UI.Help(row, spec.label, spec.help, { side = "CURSOR" }) end
@@ -2937,8 +2856,7 @@ local function Category(spec, y)
 	return row
 end
 
--- Each section made the first time it stands, and laid again whenever asked: a section another addon answers
--- for stands only while it's on (ShyFarm's favorites), so the pane follows it turned off or on.
+-- Lays out the left pane. Called again when a section should appear or go (ShyFarm switched on or off).
 local function BuildSide()
 	local y = 4
 	for _, section in ipairs(SECTIONS) do
@@ -2968,9 +2886,7 @@ local function BuildSide()
 	side:Update()
 end
 
--- The chosen row lit (the professions' and trainers' rows for any of theirs), every star as kept or not,
--- and the counts.
--- (Each set only where it changed: typing a search lights nothing again.)
+-- star.kept is what was last drawn, not the setting. nil forces a redraw.
 Lit = function()
 	for _, row in ipairs(cats) do
 		local key = row.key
@@ -3001,14 +2917,14 @@ Light = function()
 	end
 end
 
--- For tests and other addons: the left pane's row for a category.
+-- The left pane's row for a category's key.
 function F.Category(key)
 	for _, row in ipairs(cats) do
 		if row.key == key then return row end
 	end
 end
 
--- The window flows: wider, the list is (the left pane keeps its width); taller, both panes are.
+-- Lays out the window for its body's new size. Only the right pane gets wider.
 local function Lay(_, width, height)
 	wide = width - SIDE - PAD
 	local listW = width - PAD * 3 - SIDE
@@ -3052,18 +2968,17 @@ local function Create()
 		close = function() F.Toggle(false) end,
 		head = { size = "window", icon = T.mark, title = "Find" },
 	})
-	-- On the gamepad the pad starts on the first thing found, else as the window reads.
+	-- The gamepad cursor starts on the first result.
 	UI.PadFirst(box, function()
 		for _, row in ipairs(rows) do
 			if row:IsVisible() and row.result then return row end
 		end
 	end)
-	-- Open or shut, however it happened (its lens, Esc, its ×, a command): the quest card's lens stays lit with it.
+	-- The quest card highlights its finder button while the window is open.
 	box:HookScript("OnShow", function()
 		Shy:Fire("SHYQUEST_FINDER", true)
 	end)
 	box:HookScript("OnHide", function()
-		-- (Shut, it was a picker for nobody any more, and a search under way is for nobody either.)
 		picker = nil
 		Halt()
 		Shy:Fire("SHYQUEST_FINDER", false)
@@ -3071,10 +2986,9 @@ local function Create()
 
 	local listW = WIDTH - PAD * 3 - SIDE
 	local listX = PAD + SIDE + PAD
-	-- Everything under the header stands on the body: clear of the look's work round the edge (UI.Body).
 	local body = UI.Body(box)
 
-	-- The left pane: what to find, with a hairline between it and the list.
+	-- The left pane
 	side = UI.ScrollArea(body, SIDE, HEIGHT - HEADER - PAD - 8)
 	side:SetPoint("TOPLEFT", PAD, -HEADER - 8)
 	rule = box:CreateTexture(nil, "ARTWORK")
@@ -3083,18 +2997,17 @@ local function Create()
 	UI.Paint(rule, C.border)
 	BuildSide()
 
-	-- The right pane: the search box over the list.
+	-- The right pane
 	input = UI.Input(body, nil, function() return query end, function(text) Look(text) end,
 		{ width = listW, live = true, maxLetters = 80,
-		placeholder = function() return farmSide and "Search for an item or creature to farm" or "Quest, reward, creature, item or friend" end })
+		placeholder = function() return farmSide and "Search for an item or creature to farm" or "Quest, reward, creature, item or place" end })
 	input:SetPoint("TOPLEFT", listX, -HEADER - 10)
-	-- What can be typed to find quests, which the box can't show.
 	input.box:HookScript("OnEnter", function(self)
 		if farmSide or not ns.Seek then return end
 		UI.Tip(self, "Find quests by their words", nil, { sections = { { rows = ns.Seek.HELP } } })
 	end)
 	input.box:HookScript("OnLeave", function(self) UI.TipHide(self) end)
-	-- (Every quest's words are made a little a frame from the moment you go to type: a list browsed needs none.)
+	-- Seek's index is only needed for searching, so building it starts here.
 	input.box:HookScript("OnEditFocusGained", function()
 		if not farmSide and ns.Seek then ns.Seek.Warm() end
 	end)
@@ -3102,7 +3015,7 @@ local function Create()
 	scroll = UI.ScrollArea(body, listW, HEIGHT - HEADER - 10 - SEARCH - 10 - PAD)
 	scroll:SetPoint("TOPLEFT", listX, -HEADER - 10 - SEARCH - 10)
 	for i = 1, 8 do scratch.slotPool[i] = scratch.NewSlot() end
-	-- The zone the list is of, in the list's head: its caret picks another.
+	-- The zone picker. Fill places it in the list.
 	zoneButton = UI.MenuButton(scroll.content, { write = ZoneMenu, width = listW - 14, height = ZONE - 6,
 		font = UI.NameFont(UI.TYPE.label), caretY = 1, inset = NAMES, menu = { fit = true } })
 	zoneButton:Hide()
@@ -3113,14 +3026,14 @@ local function Create()
 	Lay(box, WIDTH, HEIGHT)
 	searchDriver = Shy.Driver(box, "frame: quest finder search", SearchTurn)
 
-	-- Your farming changed (ShyFarm): the farm side's list again (the best farms as they are weighed, the favorites
-	-- with their stats, what you farm now), and the counts.
-	-- What the window beside this one shows, or the chain you follow, changed: the rows are lit anew.
+	-- Redraws the rows, so the one shown in the details window is highlighted.
 	F.Picked = function()
 		said.browseMap = nil
 		if open then Fill() end
 	end
 	Shy:On("SHY_QUEST_CHAIN", F.Picked)
+	-- The stars, when a service was switched on or off from the map's menu.
+	Shy:On("SHY_TOWN_SERVICES", function() Lit() end)
 
 	Shy:On("SHY_FARM", function()
 		if not open then return end
@@ -3131,50 +3044,45 @@ local function Create()
 		Light()
 	end)
 
-	-- Your route changed (here, on the card, on the map): it is laid again.
 	ns.Plan.Watch(function()
 		said.browseMap = nil
 		if open then Fill() end
 	end)
-	-- Told of your route, a build or a pulse between: what the list says hangs on the log, your level and your zone,
-	-- its distances and your route's times on where you stand. A telling that moved none of those does nothing.
+	-- This runs several times a second, so it only touches rows when the log, your level, your zone or your position
+	-- changed.
 	ns.OnRoute(function()
 		if not open then return end
 		if said.version ~= L.version or said.stamp ~= L.stamp or said.level ~= L.Level() or said.map ~= W.map then
 			Stated()
 			Light()
-			-- The zone's list again when how its quests stand has changed, or you walked into another zone.
-			if query == "" and not town and ns.Why then
+			local browsing = query == "" and not town
+			if browsing and ns.Why then
 				local map = picked and browsed or W.map
 				if map ~= browsed or (map and ListSig(map) ~= shownSig) then
 					Browse()
 					return
 				end
-				-- How far along a quest in the log is isn't in the list's sig: those rows are said again.
-				for i = 1, said.rows do
-					local row = rows[i]
-					local result = row.result
-					if result and result.state == "log" then
-						result.finished = nil
-						PaintRow(row, result)
-					end
+			end
+			-- ListSig doesn't include quest progress, so refresh the quests in your log. A search has no such string:
+			-- refresh all of its quests.
+			for i = 1, said.rows do
+				local row = rows[i]
+				local result = row.result
+				if result and result.kind == "quests" and (not browsing or result.state == "log") then
+					result.finished = nil
+					PaintRow(row, result)
+				end
+			end
+			for i = 1, said.goals do
+				local row = goalRows[i]
+				if row.goal.state == "log" then
+					row.result.finished = nil
+					PaintGoal(row, row)
 				end
 			end
 		end
-		if W.north == said.north and W.west == said.west then return end
-		said.north, said.west = W.north, W.west
-		-- (Your route's times are from where you stand: they are said again as you go.)
-		RouteTimes()
-		for i = 1, said.rows do
-			local row = rows[i]
-			local result = row.result
-			if result then
-				result.nearest, result.yards = scratch.Locate(result)
-				if result.farm then FarmRight(row, result) else Far(row, result) end
-			end
-		end
+		if W.north ~= said.north or W.west ~= said.west then scratch.Moved() end
 	end)
-	-- Your friends online counted again as they come and go.
 	local friends = CreateFrame("Frame")
 	for _, event in ipairs({ "FRIENDLIST_UPDATE", "BN_FRIEND_ACCOUNT_ONLINE", "BN_FRIEND_ACCOUNT_OFFLINE" }) do
 		friends:RegisterEvent(event)
@@ -3184,12 +3092,12 @@ local function Create()
 	end)
 end
 
--- The window's frame, once made.
+-- nil until first opened.
 function F.Window()
 	return box
 end
 
--- Opens the window on a zone's quests: `map`'s, or (nil) the one you are in, followed as you go.
+-- Opens the window on a map's quests. With no map it shows your zone's and follows you.
 function F.Browse(map)
 	if not box then Create() end
 	browsed, picked = map, map ~= nil
@@ -3199,8 +3107,8 @@ function F.Browse(map)
 	input:Refresh()
 end
 
--- Opens the window on what you could farm (T:FindFarm): the best farms (opts.list "favorites": your favorites), the
--- search box ready for a name. opts.pick(kind, id) is told what was picked, in place of farming it.
+-- T:FindFarm: opens the window on the farm side. opts.list = "favorites" shows those, else the best farms.
+-- opts.pick(kind, id) gets the pick instead of farming it. opts.close: close the window after a pick anyway.
 function F.Farm(opts)
 	if not box then Create() end
 	open = true
@@ -3210,8 +3118,7 @@ function F.Farm(opts)
 	input.box:SetFocus()
 end
 
--- Opens or closes the window; with `text`, opens with that search. With nothing asked it lists the zone's
--- quests; `map` lists that zone's.
+-- show: nil toggles. text: search for this. map: list this zone's quests.
 function F.Toggle(show, text, map)
 	local wasOpen = open
 	if not box then Create() end
@@ -3221,7 +3128,7 @@ function F.Toggle(show, text, map)
 	if open then
 		if map then browsed, picked = map, true end
 		if text and text ~= "" then
-			-- (A search asked for is of everything, whatever side the window was left on.)
+			-- Search everything, even if the window was left on the farm side.
 			farmSide, picker = false, nil
 			Look(text)
 			if not wasOpen then Light() end
@@ -3236,7 +3143,7 @@ function F.Toggle(show, text, map)
 	end
 end
 
--- ShyFarm turned off or on: its section comes or goes, and a list of its own goes back to the zone's quests.
+-- ShyFarm was switched on or off.
 local function Farmed(a)
 	if a and a.suffix ~= "Farm" then return end
 	if not side then return end

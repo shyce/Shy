@@ -1,18 +1,29 @@
--- A session: from when you start farming to when you stop. It is ready (set up, say from the finder, the clock not
--- started: you may not be there yet), running, or paused (by hand, or as you left where you farm). A reload keeps
--- everything and goes on recording. Only a running session counts. What counts is what reaches your bags (a loot
--- slot the game clears), the coin you loot, the creatures you kill (the game's experience line) and the corpses you
--- loot (one each, however often looted: skinning one is no second kill), the fish you catch and the ones that get
--- away. Its clock runs while you do something and stops by itself after a while of nothing (T.db.idle), so a break
--- costs your gold an hour nothing. Looting anything while paused (or what you farm while it is set up, not started)
--- asks you to start or go on (ns.Card.Nudge), so nothing goes uncounted unawares. What it farms: anything (all you loot counts, at your prices), a creature (s.mob: all it drops, where it
--- stands), an item (s.want: counted on its own, wherever it is best had), or one item of a creature (both).
+-- A farming session: counts loot, coin, kills and catches, and runs the clock.
 --
---   ns.char.session = { state = "ready" | "running" | "paused", why ("hand" | "reload"), began, banked, since, last,
---                       map, items = { [item] = n }, coin, kills, corpses, catches, casts, escaped,
---                       mobs = { [creature] = { name, corpses, items = { [item] = n } } }, want = { item, goal, done },
---                       mob = { npc, name }, asked }
---   ns.char.history = { { began, seconds, value, coin, kills, corpses, catches, map, want, mob, items }, ... } newest first
+-- States:
+--   ready     you picked something to farm but haven't started. Nothing counts
+--   running   everything counts. The clock can still be stopped: until your first loot, kill or cast, and after
+--             T.db.idle minutes without one. The next one starts it
+--   paused    by you, or because you left where you farm. Nothing counts
+-- Looting while it isn't running asks you to start (Card.Nudge).
+--
+-- You can farm nothing in particular, a creature (s.mob), an item (s.want), or one item from one creature (both).
+-- All loot counts either way.
+--
+--   ns.char.session = {
+--     state, why        why it's paused: "hand" | "left"
+--     began, last       when it started, and when you last did something (time())
+--     banked, since     seconds counted before the clock last started, and when that was (nil: stopped)
+--     map               where it started (map ID)
+--     items, coin       { [item] = count }, copper looted
+--     kills, corpses    kills that gave experience, and corpses looted
+--     catches, casts, escaped
+--     mobs              { [creature] = { name, corpses, items } }
+--     want              { item, goal, done = you've reached the goal }
+--     mob               { npc, name }
+--     ask               you've been asked to start and haven't answered
+--   }
+--   ns.char.history     past sessions, newest first (S.Stop has the fields)
 
 local ADDON, ns = ...
 local T = ns.T
@@ -22,11 +33,11 @@ local S = {}
 ns.Session = S
 
 local K = {
-	HISTORY = 20,     -- sessions kept
-	CORPSES = 400,    -- corpses remembered as looted (a skinned one is no second kill)
-	CAST = 40,        -- seconds a cast may stand before the catch it brought
-	TICK = 5,         -- seconds between looks at the clock while a session goes on
-	FEW = 3,          -- corpses before odds are said
+	HISTORY = 20,     -- past sessions kept
+	CORPSES = 400,    -- looted corpses remembered (see `counted`)
+	CAST = 40,        -- seconds a catch can come after its cast
+	TICK = 5,         -- seconds between idle checks
+	FEW = 3,          -- corpses needed to show odds
 }
 
 -- Time
@@ -41,22 +52,23 @@ function S.Seconds(s)
 	return s.banked + (s.since and math.max(0, Now() - s.since) or 0)
 end
 
+-- Whether loot counts. The clock may be stopped: S.Running tells that.
 local function Counting(s) return s ~= nil and s.state == "running" end
 S.Counting = Counting
 
--- Something done: the clock runs again if it had stopped by itself.
+-- Call when you did something: notes the time, and starts the clock if it was stopped.
 local function Touch(s)
 	s.last = Now()
 	if not s.since and s.state == "running" then s.since = s.last end
 end
 
--- The clock's run so far banked, and stopped (at `at`, now unless told).
+-- Stops the clock, as of `at` (now if nil).
 local function Bank(s, at)
 	if s.since then s.banked = s.banked + math.max(0, (at or Now()) - s.since) end
 	s.since = nil
 end
 
--- Nothing done for a while: the clock stops at the last thing done.
+-- Stops the clock if you've been idle too long, as of the last thing you did. Returns whether it did.
 local function Idle(s)
 	local idle = (T.db.idle or 0) * 60
 	if not s.since or idle <= 0 then return false end
@@ -65,7 +77,7 @@ local function Idle(s)
 	return true
 end
 
--- Whether its clock runs now (running, not stopped by a rest).
+-- Whether the clock is running.
 function S.Running(s)
 	s = s or S.Current()
 	return s ~= nil and s.since ~= nil
@@ -76,28 +88,26 @@ function S.State(s)
 	return s and s.state or nil
 end
 
--- What it is: fishing once you have caught more than you looted from corpses.
 function S.Kind(s)
 	s = s or S.Current()
 	if s and s.catches > 0 and s.catches >= s.corpses then return "fishing" end
 	return "grind"
 end
 
--- Kills: the experience lines, or the corpses looted where those are more (grey creatures give none).
+-- Grey creatures give no experience, so corpses can outnumber counted kills.
 function S.Kills(s)
 	return math.max(s.kills, s.corpses)
 end
 
--- Whether anything has counted yet: loot, coin, a kill, a catch, or the clock run a minute. One that hasn't is no
--- session to pause or speak of: it waits quietly for the first thing you do.
-local LEAST = 60
+-- Whether anything has counted yet. Until then the window offers Start, and closing it saves nothing.
+local LEAST = 60   -- seconds on the clock that count as used
 function S.Used(s)
 	s = s or S.Current()
 	if not s then return false end
 	return next(s.items) ~= nil or s.coin > 0 or s.kills > 0 or s.corpses > 0 or s.catches > 0 or S.Seconds(s) >= LEAST
 end
 
--- A creature's name: the quest data's, else the one your own loot noted.
+-- From ShyQuest's data, or from when you looted one.
 local function CreatureName(npc)
 	local quest = Shy.addons.Quest
 	local who = quest and quest.Npc and quest:Npc(npc)
@@ -107,8 +117,8 @@ local function CreatureName(npc)
 end
 S.CreatureName = CreatureName
 
--- What the session farms: { kind = "any" | "mob" | "item", key (what ShyQuest knows the farm by: an item's ID, or
--- "n" and a creature's), item, npc, name, icon }.
+-- Returns what you farm: { kind = "any" | "mob" | "item", key, item, npc, name, icon }.
+-- key: ShyQuest's name for the farm. An item's ID, or "n" and a creature's (its FarmKey).
 function S.Farmed(s)
 	s = s or S.Current()
 	local mob, want = s and s.mob, s and s.want
@@ -125,7 +135,7 @@ end
 
 -- Worth
 
--- Everything looted, at today's prices, and the coin: copper.
+-- Coin and loot at current prices, in copper.
 function S.Value(s)
 	s = s or S.Current()
 	if not s then return 0 end
@@ -136,13 +146,14 @@ function S.Value(s)
 	return total
 end
 
+-- nil in the first minute.
 function S.PerHour(s)
 	local seconds = S.Seconds(s)
 	if seconds < 60 then return nil end
 	return S.Value(s) * 3600 / seconds
 end
 
--- "1 in 3", or "60%" for what comes more often than every other time; nil with too few to say.
+-- Returns "60%" from half up, "1 in 3" below that, or nil with too few tries.
 function S.Odds(drops, tries)
 	if not tries or tries < K.FEW or not drops or drops <= 0 then return nil end
 	local chance = drops / tries
@@ -150,8 +161,11 @@ function S.Odds(drops, tries)
 	return ("1 in %d"):format(math.floor(1 / chance + 0.5))
 end
 
--- The item farmed: how many this session, the creatures that gave it and how often (corpses of those that ever
--- dropped it for you, or your catches when fishing), how fast it comes, how many you hold and want.
+-- Returns how the item you farm is going, or nil without one: { item, goal,
+--   got, have    looted this session, and in your bags
+--   left, eta    how many to go to the goal, and the seconds that should take
+--   rate, odds   how many an hour, and how often it drops (S.Odds) }
+-- Odds only count creatures that have dropped it for you, now or before. With none, your catches.
 function S.Wanted(s)
 	s = s or S.Current()
 	local want = s and s.want
@@ -175,7 +189,7 @@ function S.Wanted(s)
 		odds = S.Odds(drops, tries), eta = (left and left > 0 and rate and rate > 0) and left * 3600 / rate or nil }
 end
 
--- What you have looted of an item yourself, by creature, most corpses first.
+-- Returns the creatures you've looted an item from, in any session, most corpses first.
 function S.Drops(item)
 	local out = {}
 	for creature, mob in pairs(T.db.seen) do
@@ -189,7 +203,7 @@ function S.Drops(item)
 	return out
 end
 
--- An item looted this session by its name (the slash command's farm), or nil.
+-- Finds an item looted this session by its name.
 function S.Named(text)
 	text = text:lower()
 	local s = S.Current()
@@ -208,9 +222,9 @@ local function New(state)
 		escaped = 0, mobs = {} }
 end
 
-local counted = {}   -- corpse GUIDs looted lately, in order (bounded by K.CORPSES): each is one corpse, once
+local counted = {}   -- GUIDs of looted corpses, oldest first, so skinning one doesn't count it twice
 
--- Starts now: a new session running, or the one set up (ready or paused) running.
+-- Starts a session, or the one there is.
 function S.Begin()
 	local s = S.Current()
 	if s then
@@ -222,7 +236,7 @@ function S.Begin()
 	return ns.char.session
 end
 
--- Running again (or for the first time): its clock goes on from here.
+-- Starts a ready or paused session.
 function S.Go()
 	local s = S.Current()
 	if not s or s.state == "running" then return end
@@ -233,9 +247,8 @@ function S.Go()
 	ns.Changed(first and "start" or "go")
 end
 
--- Farm an item: a session set up for it if none goes on (ready: its clock starts when you do, or as you reach where
--- it drops), else the one going on wants it; goal: how many you want to hold. The creature farmed, if any, stays
--- (S.Target says both).
+-- Picks the item to farm (nil: none), and keeps the creature. Without a session, makes a ready one.
+-- goal: how many you want in your bags.
 function S.Want(item, goal)
 	local s = S.Current()
 	if not s then
@@ -243,7 +256,7 @@ function S.Want(item, goal)
 		ns.char.session = s
 	end
 	s.want = item and { item = item, goal = goal } or nil
-	s.asked = nil   -- (farming something asks again where it drops)
+	s.ask = nil
 	if item then
 		P.Facts(item)
 		if ns.Stats then ns.Stats.Farmed(item, goal) end
@@ -251,8 +264,7 @@ function S.Want(item, goal)
 	ns.Changed("want")
 end
 
--- What to farm, whole: a creature (npc: all it drops) or none (wherever the item is best had), and the item counted
--- on its own (nil: none, all you loot counts alike).
+-- Picks both the creature and the item to farm. Either can be nil.
 function S.Target(npc, item, goal)
 	local s = S.Current()
 	if not s then
@@ -260,9 +272,7 @@ function S.Target(npc, item, goal)
 		ns.char.session = s
 	end
 	s.mob = npc and { npc = npc, name = CreatureName(npc) } or nil
-	if npc then s.asked = nil end
-	-- (One only waiting, nothing counted, is set up for it as a new one is: it starts where you farm it, not with
-	-- what you loot on the way there.)
+	-- An unused session goes back to ready, so loot on the way there doesn't start it.
 	if (npc or item) and s.state == "running" and not S.Used(s) then
 		Bank(s)
 		s.state = "ready"
@@ -270,8 +280,7 @@ function S.Target(npc, item, goal)
 	S.Want(item, goal)
 end
 
--- Paused (on), or running again; nil turns it. why: "hand" (by default), or "left" (you left where you farm it:
--- it goes on as you come back).
+-- on: nil toggles. why: "hand" by default, or "left", which ends when you come back (Box.lua's OnGround).
 function S.Pause(on, why)
 	local s = S.Current()
 	if not s then return end
@@ -285,7 +294,7 @@ function S.Pause(on, why)
 	end
 end
 
--- What a session looted most of by worth: { item, n }, or nil.
+-- Returns the item that came to the most: { item, n }, or nil. items: { [item] = count }.
 function S.Best(items)
 	local best, most
 	for item, n in pairs(items) do
@@ -295,9 +304,8 @@ function S.Best(items)
 	return best
 end
 
--- Reset: kept in the history at today's prices, and what it came to said in a notice a moment (to share). A fresh one
--- takes its place, empty and waiting (its clock at rest until you loot, kill or fish); the window stays as it was.
--- Nothing looted: nothing kept, nothing to say.
+-- Ends the session and puts an empty one in its place, so the window stays open. It's saved at current prices, unless
+-- nothing was looted.
 function S.Stop()
 	local s = S.Current()
 	if not s then return end
@@ -321,8 +329,7 @@ function S.Stop()
 	if saved and ns.Card and ns.Card.Summary then ns.Card.Summary(kept) end
 end
 
--- A session waiting for you (the window opened with none): its clock at rest until Start, a pick from Find, or the
--- first thing you loot, kill or fish.
+-- Makes sure there's a session, for opening the window. A new one's clock waits for the first thing you do.
 function S.Wait()
 	local s = S.Current()
 	if s then return s end
@@ -333,14 +340,14 @@ function S.Wait()
 	return s
 end
 
--- Gone without a trace: a session nothing has counted in (its window closed).
+-- Removes the session without saving it.
 function S.Drop()
 	if not S.Current() then return end
 	ns.char.session = nil
 	ns.Changed("stop")
 end
 
--- Its clock started now, for one waiting at rest (Start before the first thing you do).
+-- Starts the clock now, whatever state the session is in.
 function S.Clock()
 	local s = S.Current()
 	if not s then return end
@@ -351,7 +358,6 @@ end
 
 function S.History() return ns.char.history end
 
--- Something worth counting happened while the session doesn't count: you are asked to start, or to go on.
 local function Nudge(s)
 	if not s or Counting(s) then return end
 	if ns.Card and ns.Card.Nudge then ns.Card.Nudge(s.state) end
@@ -361,8 +367,8 @@ end
 
 local loot = { open = false, slots = {}, fishing = false, money = 0, credited = false }
 
--- The corpse being looted: your dead target, the dead creature under the mouse, or the one the interact key
--- points at. Its GUID and creature ID, or nil (a node, a chest, a fishing hole; or the game won't say).
+-- Returns the GUID, creature ID and name of the corpse you're looting, or nil for anything else. It's a guess: the
+-- first dead creature you target, point at or face with the interact key ("softinteract").
 local CORPSE_UNITS = { "target", "mouseover", "softinteract" }
 local function Corpse()
 	for _, unit in ipairs(CORPSE_UNITS) do
@@ -381,8 +387,7 @@ local function Corpse()
 	end
 end
 
--- A corpse looted for the first time: a corpse more for its kind in your book (session or not), and in the
--- session if it counts. Looted again (skinned), it is no new corpse.
+-- Counts a corpse the first time you loot it. T.db.seen counts it even without a session.
 local function NewCorpse(s, guid, creature, name)
 	for _, seen in ipairs(counted) do
 		if seen == guid then return false end
@@ -396,7 +401,7 @@ local function NewCorpse(s, guid, creature, name)
 	end
 	book.n = book.n + 1
 	book.name = book.name or name
-	ns.Worth.Seen(creature)   -- (what a kill of it is worth moved)
+	ns.Worth.Seen(creature)
 	if not Counting(s) then return true end
 	s.corpses = s.corpses + 1
 	local mob = s.mobs[creature]
@@ -409,13 +414,14 @@ local function NewCorpse(s, guid, creature, name)
 	return true
 end
 
--- The fishing spell, learned from the cast whose loot was a catch.
+-- Fishing spells are learned rather than listed: a channeled spell followed by fishing loot must be one. After that,
+-- casting it starts a session.
 local lastCast
 local function Learn()
 	if lastCast and Now() - lastCast.at <= K.CAST then T.db.fishSpells[lastCast.spell] = true end
 end
 
--- Fishing is a choice made with a cast: no session starts one running; one set up (ready) starts.
+-- Starts a session if there's none (T.db.fishing) or it's ready. A paused one stays paused.
 local function Fishing()
 	local s = S.Current()
 	if not s then
@@ -426,8 +432,8 @@ local function Fishing()
 	return S.Current()
 end
 
--- The loot window has what it has: each item slot noted, to be counted when the game clears it (it reached your
--- bags). LOOT_READY may come twice for one window.
+-- Notes what's in the loot window. Items count when their slot clears, since that's when you got them.
+-- LOOT_READY can fire twice for one window, so `credited` makes sure the corpse counts once.
 local function Ready()
 	wipe(loot.slots)
 	loot.open = true
@@ -456,8 +462,7 @@ local function Ready()
 	if loot.guid then NewCorpse(s, loot.guid, loot.creature, loot.name) end
 	if not s then return end
 	if not Counting(s) then
-		-- (Paused: anything you loot asks you to go on, so nothing goes uncounted unawares. Set up and not yet started:
-		-- only what you farm asks, not what you pick up on the way there.)
+		-- When paused, any loot asks you to go on. When ready, only the item you farm does.
 		local want = s.want and s.want.item
 		if s.state == "paused" then
 			if GetNumLootItems() > 0 then Nudge(s) end
@@ -473,13 +478,12 @@ local function Ready()
 	ns.Changed("loot")
 end
 
--- A slot cleared: what was in it is yours.
+-- You took what was in a slot. T.db.seen counts it even without a session.
 local function Cleared(slot)
 	local taken = loot.slots[slot]
 	if not taken then return end
 	loot.slots[slot] = nil
 	local item, n = taken.item, taken.n
-	-- (Your own drops are kept whether a session counts or not: the finder says them.)
 	if loot.creature then
 		local book = T.db.seen[loot.creature]
 		if book then
@@ -500,7 +504,7 @@ local function Cleared(slot)
 	ns.Changed("loot")
 end
 
--- Your bags changed: the item farmed may have reached its goal (said once, while it runs).
+-- Tells you once when you have as many as you wanted.
 local function Bags()
 	local s = S.Current()
 	local want = s and s.want
@@ -518,7 +522,7 @@ local function Closed()
 	wipe(loot.slots)
 end
 
--- Coin: what the loot window put in your bags (group shares included).
+-- Money only counts while a loot window is open, to leave out vendors, mail and quests.
 local function Money()
 	local now = GetMoney()
 	local gained = now - loot.money
@@ -529,12 +533,13 @@ local function Money()
 	ns.Changed("coin")
 end
 
--- A kill's experience line: "Coyote dies, you gain 45 experience."
+-- Turns the game's "%s dies, you gain %d experience." into a pattern that captures the name.
 local KILL = COMBATLOG_XPGAIN_FIRSTPERSON:gsub("%.$", "")
 	:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
 	:gsub("%%%%s", "(.-)")
 	:gsub("%%%%d", "%%d+")
 
+-- Returns the creature's name if the message is about a kill.
 function S.KillName(text)
 	if type(text) ~= "string" or issecretvalue(text) then return nil end
 	return text:match(KILL)
@@ -586,6 +591,7 @@ local Look = Shy.Clocked("farm: the clock's rest", function()
 	local current = S.Current()
 	if current and Idle(current) then ns.Changed("idle") end
 end)
+-- Checks for idling every K.TICK seconds, only while there's a session.
 function S.Wake()
 	local need = S.Current() ~= nil
 	if need and not idler then
@@ -605,18 +611,17 @@ function S.Start()
 		if not ok then geterrorhandler()(err) end
 	end))
 	loot.money = GetMoney()
-	-- A session kept over a reload or a logout keeps everything and goes on: its clock stopped at the last thing done
-	-- (the time away isn't counted) and at rest until the next loot, kill or catch, which counts and sets it going. Only
-	-- a pause you made stays. (One a reload paused before is going again too.)
+	-- After a reload or logout the session goes on, with its clock stopped at the last thing you did. Older saves have
+	-- `paused` instead of `state`, or were paused by the reload itself (why = "reload").
 	local s = S.Current()
 	if s then
 		s.mobs, s.items = s.mobs or {}, s.items or {}
 		s.state = s.state or (s.paused and "paused" or "running")
 		s.paused = nil
+		s.ask = nil   -- a reload takes the notice away, so it can ask again
 		if s.state == "paused" and s.why == "reload" then s.state, s.why = "running", nil end
 		if s.state == "running" then Bank(s, math.min(Now(), s.last)) end
 	end
-	-- The clock stops by itself after a while of nothing: looked at only while a session is there.
 	table.insert(ns.appliers, S.Wake)
 	S.Wake()
 end

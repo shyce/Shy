@@ -2,8 +2,8 @@
 
 local ADDON, ns = ...
 
--- Redraws every frame after a worn part changes. Place.Home runs out of combat only.
--- In the game's art your pet sits where the game hangs its own.
+-- Redraws every frame after the border or fill setting changes. Also places the boxes again, because your pet's place
+-- depends on the art. Place.Home runs out of combat only.
 local function Redrawn()
 	if ns.Frames and ns.Frames.list then ns.Frames.Redraw() end
 	if ns.Place and not InCombatLockdown() then ns.Place.Home() end
@@ -61,9 +61,9 @@ local function Counting(suffix)
 	return addon ~= nil and addon.IsOn ~= nil and addon:IsOn()
 end
 
--- The portrait is its own file. A client that hasn't loaded it yet shows none of these rows.
+-- The portrait code is in a separate file (Portrait.lua). These rows are hidden until it's loaded.
 local function Portraits() return ns.Portrait ~= nil end
--- A portrait setting as it is worn: "look" gives what your look's frames wear.
+-- Returns a row's display function for a portrait setting: turns "look" into the value it stands for right now.
 local function Worn(key)
 	return function(v)
 		if v ~= "look" then return v end
@@ -216,6 +216,7 @@ local rows = {
 	{ key = "barAlign", piece = SINGLE_PIECES, label = "Number position", words = "align left center right split mirror portrait",
 		apply = Rehang,
 		items = {
+			{ value = "look", text = "Your look's" },
 			{ value = "right", text = "Right" },
 			{ value = "center", text = "Center" },
 			{ value = "left", text = "Left" },
@@ -306,7 +307,7 @@ local rows = {
 		},
 		desc = "How their health and power bars are filled." },
 	{ key = "hideBlizzard", label = "Hide default frames", words = "blizzard unit",
-		desc = "Hides the game's own frame for each one you switch on here. The cast bar stays, and raid frames have their own switch." },
+		desc = "Hides the game's frame for each one you switch on here. The cast bar stays, and raid frames have a separate switch." },
 
 	{ section = "Portrait", shown = Portraits },
 	-- Until you pick, each follows your theme's frames. The row's way back returns to that.
@@ -324,10 +325,10 @@ local rows = {
 		desc = "Pick Like the game's to put each picture in a round ring at the very end of its frame." },
 	{ key = "portrait.ring", label = "Ring", items = Rings, sub = true, words = "portrait round circle color",
 		shown = Portraits, enabled = Ringed,
-		desc = "Your look's own ring, or a plain one in your color or a player's class color." },
+		desc = "The ring from your theme, or a plain one in your color or a player's class color." },
 	{ key = "portrait.level", label = "Level circle", sub = true, words = "portrait level number ring",
 		shown = Portraits, enabled = function() return Ringed() and Pick("pair") ~= "none" end,
-		desc = "Your level and your target's sit in a small ring of their own on the picture." },
+		desc = "Your level and your target's sit in a small ring on the picture." },
 	{ key = "control", label = "Crowd control", words = "sheep polymorph fear stun cc loss of control",
 		shown = Portraits, enabled = Pictured,
 		desc = "When someone's sheeped, feared or stunned, their picture shows what's holding them and for how long." },
@@ -394,7 +395,7 @@ for _, row in ipairs({
 	Add(row)
 end
 
--- The raid is its own file. A client that hasn't loaded it yet shows none of these rows.
+-- The raid code is in a separate file (Raid.lua). These rows are left out if it isn't loaded.
 local Raid = ns.Raid
 if Raid then
 	local RAID = ns.Layout.RAID
@@ -428,7 +429,7 @@ if Raid then
 		desc = "Ready-made raids for healing, tanking and damage, each with a preview. Pick one, then change what you like." })
 	Add({ key = "raid.order", piece = "shyframes-raid", label = "Order", shown = Ours, words = "sort group role class tanks first healers",
 		items = { { value = "group", text = "By group" }, { value = "role", text = "Tanks first" }, { value = "class", text = "By class" } },
-		desc = "By group keeps each group in a line of its own. Tanks first goes tanks, healers, then everyone else." })
+		desc = "By group gives you one line per group. Tanks first goes tanks, healers, then everyone else." })
 	Add({ key = "raid.shape", piece = "shyframes-raid", label = "Shape", shown = Ours, words = "rows columns horizontal vertical grow direction",
 		items = { { value = "auto", text = "Auto" }, { value = "columns", text = "Columns" }, { value = "rows", text = "Rows" } },
 		desc = "Columns stack each group down, and rows run each one across. Auto fits the space your layout gives it." })
@@ -442,7 +443,7 @@ if Raid then
 		get = tall.get, set = tall.set, default = tall.default, words = "size tall taller short raid",
 		desc = "How tall each raid member's frame is." })
 	Add({ key = "raid.pets", piece = "shyframes-raid", label = "Raid pets", shown = Ours, words = "hunter warlock pet",
-		desc = "Pets get their own line of small frames under the raid." })
+		desc = "Pets show in a line of small frames under the raid." })
 	Add({ id = "raid.test", label = "Test raid", items = sizes, shown = Ours, words = "sample preview 5 10 20 25 40",
 		get = function() return Raid.Testing() end,
 		set = function(v) Raid.Test(v) end,

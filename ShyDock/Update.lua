@@ -1,15 +1,11 @@
--- Console updates (Layout.lua, L.SHAPE): a console set up before a release moved what a setup writes is offered the
--- new places on the family's change card (Shy.Changes), at every login until the player picks. "Update" moves
--- only what is as the setup left it, and the card reloads to finish; "Keep mine" asks no more for this update; ×
--- asks again next login. An update that would move nothing marks the console current with no card. After the
--- update's reload a notice says it is done; its row and its right click put the old layout back.
+-- Offers new positions when a release changes our layout (L.SHAPE in Layout.lua). It's a job on the shared change
+-- card (Shy.Changes), asked at each login until you answer. Updating only moves pieces you haven't moved yourself.
 
 local ADDON, ns = ...
 
 local U = {}
 ns.Update = U
 
--- "Your layout has new places for 3 pieces. Anything you moved stays where you put it."
 function U.Words(moved)
 	local pieces = moved == 1 and "one piece" or (moved .. " pieces")
 	return ("Your layout has new places for %s. Anything you moved stays where you put it."):format(pieces)

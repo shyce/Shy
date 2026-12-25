@@ -1,15 +1,8 @@
--- The armor stand: the figure that says your gear is wearing out, as a piece of its own that comes up
--- only while something is damaged and can be placed like any other. The game's own (DurabilityFrame,
--- which the game stands under the minimap) is stood down while this one is on, through its roleset, so
--- nothing of the game's is moved or hidden by hand.
+-- The armor stand: the figure that shows while your gear is damaged, on a panel you can move, with your worst piece's
+-- durability below it. It's drawn from the game's art, piece by piece.
 --
--- The figure is the game's own art, piece by piece as the game lays it out: a worn piece gold, a broken
--- one soft red, the rest steel; the weapons only while one of them is worn, as the game has it. Under it
--- the worst piece's durability, in that piece's color. Its hover names each worn piece.
---
---   T:StandPiece()   -- the piece for a preview of the screen: { id, width, height, scale, sample, passing },
---                    -- nil while the game's own is in use
---   ns.Durability.Parts()    -- box, plate
+-- The game's figure (DurabilityFrame) is hidden with SetRolesets, so we never have to hide it by hand and the game
+-- doesn't show it again. That's a protected call, so it waits for the end of combat.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -20,18 +13,18 @@ local D = {}
 ns.Durability = D
 
 local ART = "Interface\\Durability\\UI-Durability-Icons"
-local BLOCKED = "alwaysBlocked"
-local FIGURE = 0.75                 -- the figure's scale: the game's is 58 to 92 across and 76 tall
-local TALL = 76
+local BLOCKED = "alwaysBlocked"     -- the roleset that hides a frame
+local FIGURE = 0.75                 -- the figure's scale
+local TALL = 76                     -- its height before scaling
 local PAD = 7
-local SAID = 11                     -- the percent's line
-local BOX = 84                      -- the box: the widest figure and its plate
-local FADE, GLIDE = 0.25, 12        -- seconds to come up or go; how quickly the plate takes a new width
-local OK_ALPHA = 0.45               -- a piece in good repair
-local SEAM = HUD.SEAM               -- off the minimap, where ShyDock gives none
+local SAID = 11                     -- font size of the percent
+local BOX = 84                      -- width of the widest figure with its panel
+local FADE, GLIDE = 0.25, 12        -- seconds to fade, and how fast the panel changes its width
+local OK_ALPHA = 0.45               -- opacity of an undamaged piece
+local SEAM = HUD.SEAM               -- the gap to the minimap, if the layout gives none
 
--- GetInventoryAlertStatus's order, the inventory slot it is about, and the game's art and anchors for it
--- (Blizzard_DurabilityFrame/DurabilityFrame.xml). Weapons only show while worn (`apart`).
+-- In the order of GetInventoryAlertStatus. The art and anchors are the game's (DurabilityFrame.xml). apart: a weapon or
+-- shield, which only shows while it's damaged, on that side of the figure.
 local PIECES = {
 	{ name = "Head", slot = INVSLOT_HEAD, size = { 18, 22 }, coords = { 0, 0.140625, 0, 0.171875 } },
 	{ name = "Shoulders", slot = INVSLOT_SHOULDER, size = { 48, 22 }, coords = { 0.140625, 0.515625, 0, 0.171875 }, at = { "TOP", "Head", "BOTTOM", 0, 16 } },
@@ -45,22 +38,22 @@ local PIECES = {
 	{ name = "Shield", slot = INVSLOT_OFFHAND, size = { 25, 31 }, coords = { 0.1875, 0.375, 0.3203125, 0.5546875 }, at = { "LEFT", "Wrists", "RIGHT", 0, 10 }, apart = "right" },
 	{ name = "Ranged", slot = INVSLOT_RANGED, size = { 28, 38 }, coords = { 0.1875, 0.3984375, 0.5546875, 0.84375 }, at = { "TOP", "Shield", "BOTTOM", 0, 5 }, apart = "right" },
 }
--- An off-hand weapon is drawn as a second blade where the shield would be.
+-- Drawn instead of the shield for an off-hand weapon.
 local OFF_WEAPON = { size = { 20, 45 }, coords = { 0, 0.140625, 0.3203125, 0.6640625 }, at = { "LEFT", "Wrists", "RIGHT", 0, -6 } }
-local SAMPLE = { 1, 0, 2, 0, 0, 1, 0, 0, 1, 0, 0 }   -- what layout mode and the preview show
+local SAMPLE = { 1, 0, 2, 0, 0, 1, 0, 0, 1, 0, 0 }   -- example states, for Edit Mode
 
 local box, stand
-local states = {}             -- index -> 0, 1 worn, 2 broken
+local states = {}             -- by index in PIECES: 0 fine, 1 damaged, 2 broken
 local shown, alpha = false, 0
-local own                     -- the game's frame's rolesets before it was stood down (false for none)
-local refused
+local own                     -- the rolesets the game's frame had, false for none. nil: we haven't changed them
+local refused                 -- the game ignored our roleset, so don't try again
 local failed
 
 local function Safe(fn, ...)
 	local ok, err = pcall(fn, ...)
 	if not ok and not failed then
-		failed = tostring(err)
-		T:Print("armor stand: " .. failed)
+		failed = true
+		geterrorhandler()(err)
 	end
 end
 
@@ -68,15 +61,13 @@ local function Disabled()
 	return C_GameRules.IsGameRuleActive(Enum.GameRule.RepairArmorDisabled) == true
 end
 
--- The figure
-
 local function Color(state)
 	if state == 2 then return C.bad end
 	if state == 1 then return C.alert end
 	return Theme.skin.metal
 end
 
--- A plate with the figure on it, on `parent`. Returns it; :Set(states, percent) dresses it and gives its width.
+-- Creates the panel with the figure on it.
 local function Build(parent)
 	local plate = CreateFrame("Frame", nil, parent)
 	UI.Panel(plate, { hud = true })
@@ -104,7 +95,7 @@ local function Build(parent)
 	said:SetPoint("BOTTOM", plate, "BOTTOM", 0, PAD - 1)
 	plate.art, plate.off, plate.said = art, off, said
 
-	-- states: by PIECES' index; offhandWeapon: the off hand holds a blade. Returns the plate's width.
+	-- list: like `states`. worst: the state of the worst piece. Returns the width the panel should have.
 	function plate:Set(list, percent, worst, offhandWeapon)
 		local left, right = false, false
 		for i, p in ipairs(PIECES) do
@@ -126,7 +117,7 @@ local function Build(parent)
 				t:Show()
 			end
 		end
-		-- The head stands further in while a shield or a bow hangs at the right (the game's 20 and 40).
+		-- The game's numbers: a shield or bow on the right needs 20 more, a weapon on the left 14.
 		local width = 58 + (right and 20 or 0) + (left and 14 or 0)
 		art.Head:ClearAllPoints()
 		art.Head:SetPoint("TOPRIGHT", figure, "TOPRIGHT", right and -40 or -20, 0)
@@ -144,8 +135,7 @@ local function Height()
 	return 2 * math.ceil((PAD + TALL * FIGURE + 1 + SAID + PAD) / 2)
 end
 
--- What the game says of your gear: states by PIECES' index, the worst piece's percent and state, and
--- whether anything is worn.
+-- Fills `states`. Returns whether anything is damaged, then the worst piece's percent and state.
 local function Read()
 	local any, worst, worstState = false, nil, nil
 	for i, p in ipairs(PIECES) do
@@ -163,15 +153,13 @@ local function Read()
 	return any, worst, worstState
 end
 
--- The game's own frame stood down, or handed back
-
 local function StandDown()
 	if own ~= nil or refused then return end
 	local tags = DurabilityFrame:GetRolesetNames()
 	-- A frame with no tags returns "roleless".
 	own = (#tags > 0 and tags[1] ~= "roleless") and table.concat(tags, ",") or false
 	DurabilityFrame:SetRolesets(BLOCKED)
-	-- Only a shown frame can confirm the engine filters it.
+	-- IsRolesetFiltered only means something while the frame is shown.
 	if DurabilityFrame:IsShown() and not DurabilityFrame:IsRolesetFiltered() then
 		DurabilityFrame:SetRolesets(own or nil)
 		own, refused = nil, true
@@ -185,8 +173,7 @@ local function GiveBack()
 	own = nil
 end
 
--- The piece on screen
-
+-- Whether Edit Mode is showing the example.
 local function Sampling()
 	return HUD.Sampling(box) and D.on == true
 end
@@ -207,6 +194,8 @@ local function Refresh()
 	box:SetScript("OnUpdate", D.Step)
 end
 
+-- The box's OnUpdate, only while the panel fades or changes its width. stand.width is the width it should get, stand.at
+-- the one it has.
 function D.Step(_, elapsed)
 	local want = shown and 1 or 0
 	alpha = want > alpha and math.min(want, alpha + elapsed / FADE) or math.max(want, alpha - elapsed / FADE)
@@ -239,7 +228,7 @@ local function Tip(owner)
 	UI.Tip(owner, lines)
 end
 
--- The buffs' shelf (it hangs left of the map from its top): its foot in UIParent units, nil while it isn't up.
+-- Returns the bottom of ShyBuffs' panel left of the minimap, in UIParent units, or nil if it's hidden.
 local function ShelfFoot()
 	local shelf = HUD.Find("shybuffs-shelf")
 	if not (shelf and shelf:IsShown()) then return nil end
@@ -248,10 +237,25 @@ local function ShelfFoot()
 	return foot * shelf:GetEffectiveScale() / UIParent:GetEffectiveScale()
 end
 
--- Its own home, where nothing arranges the screen: a seam left of the minimap, its foot on the map's foot. Where
--- the buffs' shelf hangs down that far, it stands under the map's corner instead, a seam under. It goes with the
--- map's home as the map grows; moved, the map goes alone. nil while the map can't be measured.
+-- Its place under the map, in a look whose `minimap` has a `stand` (ShySkin's Minimap.lua). at: that field.
+local function Under(at)
+	local left, bottom, right = UI.ScreenRect(Minimap, true)
+	if not left then return nil end
+	local dx, dy = HUD.HomeShift(HUD.Adopted(MinimapCluster))
+	local scale = box and box:GetScale() or 1
+	local half = (stand and stand.width or BOX) * scale / 2
+	return { "TOPRIGHT", "TOPRIGHT", (left + right) / 2 + dx + at.x + half - UIParent:GetWidth(),
+		bottom + dy + at.y + PAD * scale - UIParent:GetHeight() }
+end
+
+-- Where it is until you or a layout move it: left of the minimap, bottoms lined up. If ShyBuffs' panel reaches down that
+-- far, it goes below the map's bottom instead. A look with a `stand` puts it under the map, unless something is docked
+-- there, like the info bars. Uses the map's default place, so moving the map doesn't move it. Returns nil while the map
+-- can't be measured.
 local function Home()
+	local map = UI.LookSays("minimap")
+	local cluster = HUD.Adopted(MinimapCluster)
+	if map and map.stand and not (cluster and HUD.Below(cluster) > 0) then return Under(map.stand) end
 	local left, bottom = Shy.MinimapRect(true)
 	if not left then return nil end
 	local seam = Shy.Console.Seam() or SEAM
@@ -270,11 +274,9 @@ local function Make()
 		point = { "TOPRIGHT", "TOPRIGHT", -232, -232 },
 		follow = Home,
 		shown = function() return D.on == true end,
-		-- (Nothing worn down: nothing stands on it.)
 		empty = function() return shown ~= true end,
 		away = function() return D.on ~= true end,
-		shows = true,   -- (its "when it shows" rule: the rows are under its name in the settings)
-		-- (Arranging the screen: worn armor to place it by.)
+		shows = true,   -- you can choose when it shows (Shy.Visible)
 		sample = function() Safe(Refresh) end,
 	})
 	box:EnableMouse(false)
@@ -294,7 +296,7 @@ local function Make()
 	events:SetScript("OnEvent", function() if D.on then Safe(Refresh) end end)
 end
 
--- For a preview of the screen (ShyDock's): the stand as a picture at the box's size.
+-- Creates an example of the stand, for ShyDock's pictures of the screen.
 function D.Sample(parent)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(BOX, Height())
@@ -305,20 +307,21 @@ function D.Sample(parent)
 	return f
 end
 
+-- For ShyDock: the stand's size and example, or nil if the game's is in use.
 function T:StandPiece()
 	if not (D.on and box) then return nil end
 	local scale = box:GetScale()
 	return { id = box.id, width = BOX * scale, height = Height() * scale, scale = scale, sample = D.Sample, passing = true }
 end
 
--- The box and the plate on it.
+-- For tests.
 function D.Parts() return box, stand end
 
 ns.Module({
 	id = "durability",
 	title = "Armor stand",
 	shows = { id = "shyskin.durability", label = "The armor stand" },
-	desc = "The damaged gear figure stands on a plate in your color, with your worst piece's durability under it.",
+	desc = "The damaged gear figure gets a panel, with your worst piece's durability under it.",
 	group = "screen",
 	words = "durability broken repair",
 

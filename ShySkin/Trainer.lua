@@ -1,31 +1,16 @@
--- The trainer: a lesson plan. A window of our own in place of the game's (ClassTrainerFrame, in load-on-demand
--- Blizzard_TrainerUI), built for what a trainer is for: learn what you can now, read what you are buying, and know
--- what comes next and what to save for it. It is a desk (Shop.Desk): the game's window stays the panel the game
--- opens and closes, emptied and taking no mouse; ours is its child, in the make of the quest giver's window, so a
--- talk that leads to the lessons turns into them where it stands; it flows to any size.
+-- Our trainer window, in place of Blizzard's ClassTrainerFrame (load-on-demand Blizzard_TrainerUI).
 --
--- The band: the trainer's face with a book at its corner, who they are, and pills: what is ready and its cost, what
--- you are short of it, when the next lessons come, and at a profession's trainer your skill.
--- Left, the plan: the lessons as a timeline under the family's group heads. Ready now first, in your color, then
--- each level to come (at a profession's trainer each rank of the skill), each head with how many and what they
--- cost, the next one open and the rest folded. What you know already isn't listed.
--- Right, the lesson you picked: its picture, name and rank, Learn with its price and what it leaves you, what it
--- needs ticked or crossed, and what it does in the game's own words.
--- The foot: your gold, and Train all with its sum: everything ready that you can afford, from the top, never
--- spending more than you have. The game takes a purchase only from a click, so the click buys them all; the button
--- holds until the list shows them learned.
+-- It's a "desk" (Shop.Desk): Blizzard's window still opens and closes as usual, but its contents are in a hidden frame
+-- and ours is its child. The "band" is the strip with the trainer's face, the "plan" is the list on the left, and the
+-- "stage" is the picked lesson on the right.
 --
--- A pet's lessons (Beast Training) stand in the same window, priced in training points and judged by the pet's
--- level. The game teaches one only from its own Train button, for the row its own list has picked: a lesson bought
--- or picked from our code is refused. So the game makes both clicks. A lesson ready to learn wears a secure button
--- that clicks the game's own row for it (unseen, in the attic), and the game's Train button stands over Learn
--- (Shop.Theirs). Those secure buttons sit on our rows only out of a fight. There is no Train all for a pet.
+-- The game only accepts a purchase during a click, so Train all buys everything in one.
 --
--- A first profession needs Blizzard's CONFIRM_PROFESSION popup, which reads the skill from Blizzard's window: it is
--- selected there with ClassTrainer_SetSelection. Train all skips it.
--- While on, the module claims "trainAll" (ns.Claim) so ShyTweaks hides its own button.
--- The game lists only what its filter lets through, and its filter menu is away with the rest. So each visit turns
--- ready and to come back on. What you know already is left as you set it; it isn't listed here.
+-- The game refuses a pet lesson (Beast Training) that addon code picked or bought. So each pet row you can learn has a
+-- secure button on it (a "press") that clicks Blizzard's hidden row, and Blizzard's Train button sits unseen over Learn
+-- (Shop.Theirs). The presses come off our rows before combat, where they couldn't be moved. Pets have no Train all.
+--
+-- While on, the module claims "trainAll", and ShyTweaks hides its Train all button.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -39,21 +24,21 @@ local WIN = Talk and Talk.WIN
 
 local L = {
 	w = 760, h = 560, least = { 600, 440 },
-	top = 8,                               -- from the band to the plan and the lesson
-	list = 300,                            -- the plan's width
-	gap = 18,                              -- between the plan and the lesson
-	right = 14,                            -- the lesson's right margin
-	head = 28, fold = 20, row = 30, rowGap = 2, groupTop = 3, groupFoot = 4, between = 4,   -- a group's head and fold, a lesson's row
-	rail = 17, branch = 26, indent = 28,   -- the group's rail, where a branch ends, where its rows begin
-	icon = Slot.SIZES.button,              -- the picked lesson's picture
-	chip = 24,                             -- a thing it needs
-	pills = -44,                           -- the band's second line, under who the trainer is
-	key = 22,                              -- a button's height
-	patience = 2,                          -- seconds Train all waits for a purchase before stopping
+	top = 8,                               -- under the band
+	list = 300,                            -- plan width
+	gap = 18,                              -- between the plan and the stage
+	right = 14,                            -- the stage's right margin
+	head = 28, fold = 20, row = 30, rowGap = 2, groupTop = 3, groupFoot = 4, between = 4,
+	rail = 17, branch = 26, indent = 28,   -- x of a group's line, of its branches' ends, and of its rows
+	icon = Slot.SIZES.button,
+	chip = 24,                             -- height of a requirement
+	pills = -44,                           -- y in the band
+	key = 22,                              -- button height
+	patience = 2,                          -- seconds Train all waits for the game's answer
 }
 local DOT = " \194\183 "
-local RANK = { available = true, unavailable = true }   -- (what you know already, "used", isn't listed)
-local SHOWN = { "available", "unavailable" }            -- what the game's filter must let through
+local RANK = { available = true, unavailable = true }   -- lessons we list, so not the ones you know ("used")
+local SHOWN = { "available", "unavailable" }            -- filters that must be on
 local ICON = Shop.ICON
 
 local WORDS = {
@@ -67,20 +52,20 @@ local WORDS = {
 	cantAny = "You can't afford any of it.", reach = "Can't pick this one yet",
 	choose = "Pick a lesson to learn it",
 	newProfession = "Learn %s? It takes one of your two professions.",
-	pick = "Choose", trainKey = "Train all",   -- (the gamepad's)
+	pick = "Choose", trainKey = "Train all",   -- gamepad hints
 }
 
-local M              -- the module
-local desk           -- our window (Shop.Desk)
-local own = { heads = {}, rows = {}, chips = {}, presses = {} }   -- our frames, made once
-local visit = {}     -- this visit: role
-local services = {}  -- the trainer's lessons, as last read
-local groups = {}    -- ... in their groups, in the plan's order: { key, name, order, list, cost }
-local opened = {}    -- a group's key -> folded open (true) or shut (false) by you, this session
-local picked         -- the picked lesson's key
-local run            -- Train all in progress: { asked = { [key] = true }, at = when }
-local pet = false    -- a pet's lessons are open
-local seen           -- the lesson the game's list had picked at the last draw (a pet's)
+local M
+local desk
+local own = { heads = {}, rows = {}, chips = {}, presses = {} }   -- our frames
+local visit = {}     -- this visit's cache for desk:Meet
+local services = {}  -- the lessons, as last read
+local groups = {}    -- the same in plan order: { key, name, order, list, cost }
+local opened = {}    -- group key -> open or folded, once you've clicked it
+local picked         -- the picked lesson's Key
+local run            -- Train all in progress: { asked = { [Key] = true }, at = GetTime() }
+local pet = false    -- showing pet lessons
+local seen           -- index Blizzard's list had picked at the last draw (pets only)
 local Refresh, Stale, Draw
 
 local function Text(parent, font, color)
@@ -89,19 +74,18 @@ end
 
 -- Reading the trainer
 
--- The game's filter, shut on ready or to come by an old visit, would leave the plan empty. Open them again.
+-- The API only lists what Blizzard's filter lets through, and its menu is hidden, so turn on what we need.
 local function LetThrough()
 	for _, kind in ipairs(SHOWN) do
 		if not GetTrainerServiceTypeFilter(kind) then SetTrainerServiceTypeFilter(kind, true) end
 	end
 end
 
--- A pet's lessons, not yours.
 local function IsPet()
 	return C_Trainer.GetTrainerType() == Enum.TrainerType.Pet
 end
 
--- What there is to spend: your gold, or your pet's training points.
+-- Your copper, or your pet's unspent training points.
 local function Budget()
 	if not pet then return GetMoney() end
 	local total, used = C_PetInfo.GetPetTrainingPoints()
@@ -112,7 +96,8 @@ local function Price(cost)
 	return pet and TRAINING_POINTS_ABBREV:format(cost) or Shop.Money(cost)
 end
 
--- The lesson the game's own list has picked: the one its Train button teaches.
+-- Returns the index of the lesson Blizzard's Train button would teach, or nil. selectedService is its place in
+-- Blizzard's list, which differs when that list is grouped.
 local function Chosen()
 	local f = ClassTrainerFrame
 	local shown = f.selectedService
@@ -120,7 +105,7 @@ local function Chosen()
 	return (f.displayIndexToSkillIndex and f.displayIndexToSkillIndex[shown]) or shown
 end
 
--- The game's own row for a lesson, while its list has one made.
+-- Returns Blizzard's row for a lesson, or nil. Its list only makes rows for what's scrolled into view.
 local function TheirRow(index)
 	return ClassTrainerFrame.ScrollBox:FindFrameByPredicate(function(_, data)
 		data = data and (data.data or data)
@@ -128,12 +113,12 @@ local function TheirRow(index)
 	end)
 end
 
--- A lesson by what it is, whatever place the trainer's list gives it after the next update.
+-- Identifies a lesson across updates, which can change its index.
 local function Key(s)
 	return s.name .. "\n" .. (s.rank or "")
 end
 
--- What a lesson needs, each with whether you meet it: { words, met, skill = rank | ability = true }.
+-- Returns a lesson's requirements: { text, met, skill = rank needed, ability = true }.
 local function Needs(s, level)
 	local needs = {}
 	if s.level > 1 then needs[#needs + 1] = { WORDS.level:format(s.level), level >= s.level } end
@@ -146,11 +131,11 @@ local function Needs(s, level)
 	return needs
 end
 
--- Where a lesson stands in the plan: its group's key, name and place. Ready first, then by the level it comes at,
--- then by the skill it asks for, then what waits on another lesson; what you know last.
+-- Returns a lesson's group: key, name and sort order (0 ready, below 1000 a level, 1000 and up a skill rank, 50000 and
+-- up the rest).
 local function Place(s)
 	if s.new then return "ready", WORDS.ready, 0 end
-	if s.kind == "available" then return "full", WORDS.full, 90000 end   -- a third profession
+	if s.kind == "available" then return "full", WORDS.full, 90000 end   -- it would be a third profession
 	for _, need in ipairs(s.needs) do
 		if not need[2] then
 			if need.skill then return "skill" .. need.skill, need[1], 1000 + need.skill end
@@ -161,7 +146,7 @@ local function Place(s)
 	return "later", WORDS.later, 80000
 end
 
--- What the pet knows, from its own spellbook: each spell's highest rank (a spell without one counts as rank 1).
+-- Returns { [spell name] = highest rank } from the pet's spellbook. No rank counts as 1.
 local function PetKnows()
 	local known = {}
 	for i = 1, C_SpellBook.HasPetSpells() or 0 do
@@ -179,7 +164,7 @@ local function Read()
 	wipe(groups)
 	local level = UnitLevel(pet and "pet" or "player")
 	local full = select(2, GetProfessions()) ~= nil   -- both profession slots used
-	-- A pet's lessons as the game lists them can all say "available": what the pet knows and its level decide.
+	-- The game can list every pet lesson as "available", so check the pet's spells and level ourselves.
 	local knows = pet and PetKnows()
 	local by = {}
 	for index = 1, GetNumTrainerServices() do
@@ -196,7 +181,7 @@ local function Read()
 			local s = { index = index, name = name, kind = kind, texture = texture, level = reqLevel or 0,
 				rank = (rank and rank ~= "") and rank or nil, category = (category and category ~= "") and category or nil,
 				cost = cost or 0, profession = profession and true or false }
-			-- Learnable now, cost aside: available and not a third profession.
+			-- `new`: you could learn it now, if you can pay.
 			s.new = kind == "available" and not (s.profession and full)
 			s.needs = Needs(s, level)
 			services[#services + 1] = s
@@ -224,15 +209,15 @@ local function Find(key)
 	end
 end
 
--- True when the game shows a confirmation first (a new profession).
+-- True for a new profession, which needs a confirmation first.
 local function Asks(s)
 	return s.profession and IsTradeskillTrainer()
 end
 
--- What "Train all" can afford: the lessons, their total cost, how many there are in all and what all would cost.
+-- Returns what Train all would buy and its cost, then the count and cost of everything ready.
 local function PlanAll(budget)
 	local plan, total, all, sum = {}, 0, 0, 0
-	if pet then return plan, total, all, sum end   -- one lesson to a click of the game's own
+	if pet then return plan, total, all, sum end
 	for _, s in ipairs(services) do
 		if s.new and not Asks(s) then
 			all, sum = all + 1, sum + s.cost
@@ -249,14 +234,16 @@ end
 
 local function Learn(s)
 	if Asks(s) then
-		-- In gamepad mode the game's own popup, and its list's pick (which moves its gamepad navigation), are never
-		-- touched from here (UI.GamePopupShow): asked on Learn, and bought from your press.
+		-- In gamepad mode, opening Blizzard's popup or changing its selection from addon code taints its navigation.
 		if UI.PadOn() then
-			local index = s.index
-			UI.Confirm(own.learn, WORDS.newProfession:format(s.name or ""), WORDS.learn, function() BuyTrainerService(index) end)
+			local key = Key(s)
+			UI.Confirm(own.learn, WORDS.newProfession:format(s.name or ""), WORDS.learn, function()
+				local now = Find(key)   -- its index may have changed since
+				if now then BuyTrainerService(now.index) end
+			end)
 			return
 		end
-		-- Blizzard's popup reads the skill from its own window, so select it there first.
+		-- The popup trains whatever is selected in Blizzard's window.
 		local shown = ClassTrainerFrame.skillIndexToDisplayIndex
 		ClassTrainer_SetSelection(shown and shown[s.index] or s.index)
 		UI.GamePopupShow("CONFIRM_PROFESSION")
@@ -269,7 +256,7 @@ local function Stop()
 	run = nil
 end
 
--- Train all is done once nothing it asked for is still ready, or the game has taken too long to say.
+-- Ends Train all once nothing it bought is still listed as ready, or after L.patience.
 local function Settle()
 	if not run then return end
 	if GetTime() - run.at > L.patience then return Stop() end
@@ -279,8 +266,7 @@ local function Settle()
 	Stop()
 end
 
--- Everything it can afford, in the one click. From the bottom of the list up, so no lesson's place moves under
--- the ones still to buy.
+-- Buys from the bottom up, so a lesson leaving the list doesn't shift the index of one still to buy.
 local function TrainAll()
 	if run then return end
 	local plan = PlanAll(GetMoney())
@@ -291,13 +277,13 @@ local function TrainAll()
 		run.asked[Key(s)] = true
 		BuyTrainerService(s.index)
 	end
-	C_Timer.After(L.patience + 0.1, function() Stale() end)   -- no update by then: the button comes back
+	C_Timer.After(L.patience + 0.1, function() Stale() end)   -- frees the button if the game never answers
 	Refresh()
 end
 
 local function LearnPicked()
 	local s = Find(picked)
-	-- (A pet's Learn is the game's own button over ours: a click that reaches ours buys nothing.)
+	-- For pets, Blizzard's button over ours does the buying.
 	if run or pet or not s or not s.new or s.cost > GetMoney() then return end
 	Learn(s)
 end
@@ -310,14 +296,13 @@ end
 
 -- Building
 
--- A lesson's row: its picture, its name with its rank after it, its price at the right.
 local function Row(i)
 	local row = own.rows[i]
 	if row then return row end
 	row = CreateFrame("Button", nil, own.stock)
 	row:SetHeight(L.row)
 	row:RegisterForClicks("LeftButtonUp")
-	-- Picked: your color washed in from the left with a fine line of it at the edge. Under the mouse: a glow.
+	-- lit and edge show on the picked row, hot under the mouse.
 	row.lit = row:CreateTexture(nil, "BACKGROUND")
 	row.lit:SetAllPoints()
 	row.lit:SetColorTexture(1, 1, 1, 1)
@@ -345,7 +330,7 @@ local function Row(i)
 	row:SetScript("OnClick", function(self)
 		if not self.service then return end
 		Pick(self.service)
-		-- (On a gamepad, a lesson you can learn picked: the pad goes on to Learn; B there comes back here.)
+		-- On a gamepad, move on to Learn. B comes back here.
 		if desk and not pet and own.learn:IsShown() and not own.learn.off then Shop.Step(own.box, desk.def.frame(), own.learn, self) end
 	end)
 	row:SetScript("OnEnter", function(self)
@@ -363,8 +348,7 @@ local function Row(i)
 	return row
 end
 
--- A pet's lesson ready to learn: a secure button over its row that clicks the game's own row for it, so the game's
--- list picks it and its Train button teaches it. Unseen; the row under it is lit and told of the mouse.
+-- The secure button on row i (see the header). It takes the mouse, so it passes hovers on to the row.
 local function Press(i)
 	local press = own.presses[i]
 	if press then return press end
@@ -388,8 +372,7 @@ local function Press(i)
 	return press
 end
 
--- Off every row and hanging from nothing of ours: a fight is coming, and in one a secure button holds still
--- whatever it hangs from.
+-- Takes the presses off our rows before combat. A row with a secure child couldn't be moved or hidden in it.
 local function Unpress()
 	for _, press in pairs(own.presses) do
 		press:Hide()
@@ -398,7 +381,7 @@ local function Unpress()
 	end
 end
 
--- Each shown row of a pet's lesson ready to learn gets its press, aimed at the game's row for it. Out of a fight only.
+-- Puts a press on each pet row you can learn, if Blizzard has a row for it to click.
 local function Presses()
 	if InCombatLockdown() then return end
 	for i, row in ipairs(own.rows) do
@@ -418,7 +401,6 @@ local function Presses()
 	end
 end
 
--- A group's head: the family's (UI.GroupHead), its name on one line, how many and what they cost at its right.
 local function Head(i)
 	local h = own.heads[i]
 	if h then return h end
@@ -434,7 +416,7 @@ local function Head(i)
 	return h
 end
 
--- What a lesson needs: a pill, ticked or crossed.
+-- One requirement, with a tick or a cross.
 local function Chip(i)
 	local chip = own.chips[i]
 	if chip then return chip end
@@ -460,12 +442,12 @@ local function Build()
 		flow = function() if Stale then Stale() end end,
 		close = function() CloseTrainer() end,
 	})
-	ns.Worn("trainer", desk.box)   -- (in your theme, or the game's own look: its Standard switch)
+	ns.Worn("trainer", desk.box)   -- uses your theme or the game's look, as set in Settings
 	local box, shell = desk.box, desk.shell
-	own.box, own.shell, own.band, own.foot, own.ground, own.driver = box, shell, shell.band, shell.foot, shell.ground, desk.driver
+	own.box, own.shell, own.driver = box, shell, desk.driver
 	local left = WIN.pad - 2
 
-	-- The plan: the lessons under their heads, scrolling.
+	-- The plan
 	local list = UI.ScrollArea(box, L.list, L.h, { smooth = true, shades = C.hud })
 	list:ClearAllPoints()
 	list:SetPoint("TOPLEFT", shell.band, "BOTTOMLEFT", left, -L.top)
@@ -483,7 +465,7 @@ local function Build()
 	own.divide:SetPoint("LEFT", UI.Body(box), "LEFT", 2 + left + L.list + L.gap / 2, 0)
 	UI.Paint(own.divide, C.border, UI.RULE.line)
 
-	-- The lesson: its picture, name and rank, Learn; what it needs; what it does.
+	-- The stage
 	local stage = CreateFrame("Frame", nil, box)
 	stage:SetFrameLevel(box:GetFrameLevel() + 3)
 	own.stage = stage
@@ -517,7 +499,7 @@ local function Build()
 	own.none:SetPoint("TOPLEFT", 0, -4)
 	own.none:SetText(WORDS.none)
 
-	-- The foot: your gold at its left end, Train all at its right.
+	-- The footer
 	own.gold = Text(shell.foot, UI.NameFont(UI.TYPE.body), C.head)
 	own.gold:SetPoint("LEFT", WIN.button, 0)
 	own.train = UI.Button(shell.foot, "", 96, TrainAll)
@@ -526,9 +508,9 @@ local function Build()
 	own.train.dims = true
 	own.train:Hide()
 
-	-- The opening: the plan a line after a line, rising; the lesson with it; the band's and the foot's with the first.
+	-- The opening animation (see Shop.Desk). Pieces fade in by their `line`, and Firsts with the first of them. Both run
+	-- every frame of it, so they fill the table they're given.
 	desk.risers = { { own.stock, list.content }, { stage, shell.band, own.stageX, -(WIN.band + L.top) } }
-	-- (Each fills the desk's emptied list in place: called every frame of the opening.)
 	desk.Pieces = function(out)
 		out[1] = stage
 		local n = 1
@@ -556,7 +538,7 @@ local function Build()
 		return out
 	end
 	desk.Draw = function() Draw() end
-	-- The gamepad starts on Learn, the lesson ready and picked as the window opens; else the first lesson.
+	-- Where the gamepad cursor starts.
 	desk.First = function()
 		if own.learn:IsShown() and not own.learn.off then return own.learn end
 		for _, row in ipairs(own.rows) do
@@ -564,7 +546,7 @@ local function Build()
 		end
 	end
 	stage.line = 2
-	-- The gamepad's keys: X trains everything you can afford; Y is the game's own (your spellbook), said here.
+	-- Y is Blizzard's binding, so it's only labelled here.
 	local function Train() return own.train:IsVisible() and not own.train.dimmed and own.train:IsEnabled() and not run and own.train or nil end
 	Shop.Pad(box, {
 		A = { text = function(at)
@@ -580,8 +562,7 @@ end
 
 -- Drawing
 
--- The band: who the trainer is, and pills: what is ready and its cost, what you are short of it, when the next
--- lessons come, your skill at a profession's trainer; with nothing to say, where you are.
+-- `wide` is the band's width. The zone name shows when there are no pills.
 local function DrawBand(budget, wide)
 	local shell = own.shell
 	local role, place = desk:Meet(pet and "pet" or "npc", visit)
@@ -595,7 +576,7 @@ local function DrawBand(budget, wide)
 	elseif #services > 0 then
 		facts[#facts + 1] = { text = WORDS.caught }
 	end
-	-- The next lessons to come: the first group that waits on a level or a rank of the skill.
+	-- The first group waiting on a level (order below 1000) or a skill rank.
 	for _, group in ipairs(groups) do
 		if group.order > 0 and group.order < 50000 then
 			facts[#facts + 1] = { text = group.order < 1000 and WORDS.next:format(group.order) or WORDS.nextSkill:format(group.name) }
@@ -610,7 +591,7 @@ local function DrawBand(budget, wide)
 	shell.sub:SetWidth(words)
 end
 
--- Whether a group stands open: as you left it, else Ready now and the next group to come.
+-- Until you click a group, only Ready now and the one after it are open. `gi` is its place in `groups`.
 local function Open(group, gi)
 	if opened[group.key] ~= nil then return opened[group.key] end
 	if group.key == "ready" then return true end
@@ -637,7 +618,6 @@ local function DrawRow(row, s, budget)
 	row.edge:SetShown(on)
 end
 
--- The plan: each group's head with how many it holds and what they cost, its lessons hanging under it while open.
 local function DrawList(budget)
 	local stock = own.stock
 	local y, rowAt, line = 0, 0, 0
@@ -694,8 +674,7 @@ local function DrawList(budget)
 	own.list:Update()
 end
 
--- The lesson picked: its picture, name and rank; Learn with its price, and what it leaves you or how far short you
--- are; what it needs, ticked or crossed; what it does, as the game's tooltip says it.
+-- `room` is the stage's height.
 local function DrawStage(budget, width, room)
 	local stage = own.stage
 	stage:SetSize(width, room)
@@ -717,8 +696,7 @@ local function DrawStage(budget, width, room)
 	if s.category then said[#said + 1] = s.category end
 	own.sub:SetText(table.concat(said, DOT))
 
-	-- Learn: there for a lesson that is ready, with its price; dim while you are short of it. A pet's only for the
-	-- lesson the game's list has picked: its Train button, over ours, teaches that one.
+	-- For pets, Learn only shows when Blizzard's list has picked the same lesson, since its button does the training.
 	local short = s.cost > budget
 	local can = s.new and (not pet or Chosen() == s.index)
 	own.learn:SetShown(can)
@@ -733,13 +711,12 @@ local function DrawStage(budget, width, room)
 		own.left:SetText(WORDS.reach)
 		UI.Ink(own.left, C.dim)
 	end
-	-- (Its name and rank keep clear of Learn and the line under it, whichever is wider.)
+	-- Room for Learn and the text under it, whichever is wider.
 	local aside = s.new and math.max(can and own.learn:GetWidth() or 0, own.left:IsShown() and own.left:GetStringWidth() or 0) + 12 or 0
 	local words = math.max(60, width - L.icon - 12 - aside)
 	own.name:SetWidth(words)
 	own.sub:SetWidth(words)
 
-	-- What it needs.
 	local y = L.icon + 14
 	own.needKick:SetShown(#s.needs > 0)
 	if #s.needs > 0 then
@@ -757,7 +734,6 @@ local function DrawStage(budget, width, room)
 			UI.Ink(chip.text, need[2] and C.text or C.bad)
 			chip:SetTone(need[2] and C.good or C.bad)
 			chip:SetWidth(math.ceil(chip.text:GetStringWidth()) + 36)
-			-- Onto the next line where this one is full.
 			if x > 0 and x + chip:GetWidth() > width then x, y = 0, y + L.chip + 6 end
 			chip:ClearAllPoints()
 			chip:SetPoint("TOPLEFT", stage, "TOPLEFT", x, -y)
@@ -768,7 +744,7 @@ local function DrawStage(budget, width, room)
 	end
 	for i = #s.needs + 1, #own.chips do own.chips[i]:Hide() end
 
-	-- What it does: the game's tooltip for it, past its name, as many lines as there is room for.
+	-- The game's tooltip text, from line 2 to skip the name.
 	own.doesKick:ClearAllPoints()
 	own.doesKick:SetPoint("TOPLEFT", stage, "TOPLEFT", 0, -y)
 	own.doesKick:SetPoint("RIGHT", stage, "RIGHT")
@@ -781,7 +757,6 @@ local function DrawStage(budget, width, room)
 	own.plate:SetSize(width, math.max(1, tall))
 end
 
--- The foot: your gold, and Train all with its sum: everything ready, or what your gold covers.
 local function DrawFoot(budget)
 	own.gold:SetText(pet and TRAINING_POINTS:format(budget) or UI.Money(budget, nil, 12))
 	local plan, total, all, sum = PlanAll(budget)
@@ -805,8 +780,7 @@ Draw = function()
 	Read()
 	Settle()
 	local budget = Budget()
-	-- A pet's: whatever the game's list picks (on opening, after a lesson is learned, from a press) is picked here,
-	-- and nothing where it picks one we don't list (one the pet knows): Learn teaches only the game's pick.
+	-- For pets, follow a new pick in Blizzard's list. If we don't list that lesson, nothing is picked.
 	if pet then
 		local chosen = Chosen()
 		if chosen ~= seen then
@@ -816,8 +790,7 @@ Draw = function()
 			end
 		end
 	end
-	-- The lesson picked: yours while it is still listed, else the first that is ready, else the first there is.
-	-- (The groups stand in the plan's order: Ready now leads when there is one.) A pet's: none till you pick one.
+	-- Otherwise pick the first lesson once yours is gone. Ready ones come first.
 	if not Find(picked) and pet then
 		picked = nil
 	elseif not Find(picked) then
@@ -826,13 +799,12 @@ Draw = function()
 	end
 
 	local box = own.box
-	local wide, tall = UI.BodySize(box)   -- (what it holds stands on its body: UI.Body)
+	local wide, tall = UI.BodySize(box)
 	if issecretvalue(wide) or not wide or wide <= 0 then wide = L.w end
 	if issecretvalue(tall) or not tall or tall <= 0 then tall = L.h end
-	-- The game's own window, empty under ours, is as wide (up to the width ours is made at): what the game opens
-	-- beside it stands clear of ours.
+	-- Blizzard places its next window beside the hidden one, so widen that to match ours.
 	Shop.Size(f, math.min(wide, L.w), f:GetHeight())
-	-- (The band and what stands under it stay inside the look's frame, however thick: UI.BodyFlush.)
+	-- How far the theme's frame reaches in at each side.
 	local inL, inR = UI.BodyFlush(box)
 	local across = wide - inL - inR
 
@@ -861,12 +833,11 @@ local function EndVisit()
 	if desk and desk.motion then desk:Rest() end
 end
 
--- Whose lessons are open: a pet's, or yours.
 local function PetOpen()
 	return ClassTrainerFrame:IsShown() and IsPet()
 end
 
--- At a pet's lessons the game's Train button stands over Learn; at yours it is away with the rest.
+-- Switches between your lessons and a pet's, where Blizzard's Train button goes over Learn.
 local function Mode()
 	pet = PetOpen()
 	if pet then
@@ -882,14 +853,14 @@ end
 local EVENTS = { "TRAINER_UPDATE", "TRAINER_CLOSED", "TRAINER_SERVICE_INFO_NAME_UPDATE", "TRAINER_DESCRIPTION_UPDATE", "PLAYER_MONEY",
 	"PLAYER_LEVEL_UP", "UNIT_PET_TRAINING_POINTS", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
 	"SPELLS_CHANGED", "SPELL_TEXT_UPDATE", "PET_BAR_UPDATE" }
--- (What the pet knows: news only at a pet's lessons. Some come in bursts.)
+-- These only matter for pet lessons.
 local PETS = { UNIT_PET_TRAINING_POINTS = true, SPELLS_CHANGED = true, SPELL_TEXT_UPDATE = true, PET_BAR_UPDATE = true }
 
 local function Hook()
 	hooksecurefunc("ClassTrainerFrame_Update", function()
 		if M.on then Stale() end
 	end)
-	-- (A pet's: the game's list picked a lesson, or made a row a press aims at.)
+	-- For pets: Blizzard's list picked a lesson, or made a row a press can click.
 	hooksecurefunc("ClassTrainer_SetSelection", function()
 		if M.on and pet then Stale() end
 	end)
@@ -914,7 +885,7 @@ local function Hook()
 		if event == "TRAINER_CLOSED" then
 			EndVisit()
 		elseif event == "PLAYER_REGEN_DISABLED" then
-			Unpress()   -- (the last moment before the fight locks them)
+			Unpress()   -- secure frames can still be moved during this event
 		elseif M.on and (pet or not PETS[event]) and ClassTrainerFrame:IsShown() then
 			Stale()
 		end
@@ -934,7 +905,7 @@ local function Paint(m, kit)
 end
 
 local function Clear(m)
-	if m.on then return end   -- a repaint: the layout stays
+	if m.on then return end   -- only a repaint
 	pet = false
 	Stop()
 	if not InCombatLockdown() then Unpress() end
@@ -949,12 +920,12 @@ end
 M = ns.Module({
 	id = "trainer",
 	title = "Trainers",
-	desc = "Trainers get a window you can resize. You see what you can learn now, what comes later and a Train all.",
+	desc = "A trainer window you can resize. It shows what you can learn now and later, and has a Train all button.",
 	group = "rebuilt",
 	words = "learn spells ranks",
 	Ready = function() return ClassTrainerFrame ~= nil and Shop ~= nil and WIN ~= nil end,
 	Hook = Hook,
 	Paint = Paint,
 	Clear = Clear,
-	own = own,   -- exposed for inspection
+	own = own,   -- for tests
 })

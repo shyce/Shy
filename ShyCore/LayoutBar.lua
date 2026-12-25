@@ -1,32 +1,27 @@
--- The rail you arrange the screen with: Edit Mode's one row.
+-- Edit Mode's toolbar (`rail` in the code), always one row:
 --
 --   Layout: <name>   Find a piece   Show 2   More            Undo  Redo  Reset  Revert  Done 2
 --
--- It wears the look. It stands at the top's middle, or right under the piece that stands there (Bar.Spot). Drag it
--- by any bare part and it stays where you put it.
+-- It starts at the top center of the screen, or under a piece that's there (Bar.Spot). Any empty part drags it.
 --
--- Edit Mode is ours (HUD.Ours): Done keeps what you changed and closes, and counts what waits. Undo and Redo take a
--- step back and again; each names its step in its hover. Reset puts the layout you're on back to its defaults (every
--- piece's place, size and dock as the layout's plan has them), after one short question. Revert puts everything back
--- as it was when Edit Mode opened (as it was last kept). Both are one step Undo takes back. Revert is dim while
--- nothing waits. Esc, your key or a door out with something waiting asks once: Keep, or Throw away. Done never asks.
+-- Changes wait until you press Done, which shows how many there are. Reset puts the whole layout back to its defaults
+-- and asks first. Revert goes back to the last save. Undo takes back both. Leaving any other way with unsaved changes
+-- asks whether to keep them (Bar.Leave).
 --
--- Show lists the groups that come up only when asked for. More holds what you set once: the grid and your key. Both
--- open the kit's menu (UI.Menu). With the game's Edit Mode chosen nothing waits, there is no grid, and More opens the
--- game's.
+-- If you chose the game's Edit Mode (HUD.Ours() is false), nothing waits, there's no grid, and More opens the game's
+-- Edit Mode.
 --
--- Under the rail the keys' legend (UI.KeyLegend) says what no click shows, for what you're doing: a piece in your
--- hand, the key that lets go of the snap; a piece picked, the nudge; else the mode's own keys (Bar.LEGEND). Under
--- it a few words when there is something to say: how to begin, until your first pick, and what an action just did,
--- for a few seconds. While a piece is in your hand the rail steps back to a quarter strength.
--- Too wide for the screen, Find narrows, then goes into More, then Undo and Redo do, then Reset. Revert and Done
--- never move. It is never two rows.
+-- Below the toolbar is a legend of the keys that work right now, and below that a short message when there is one
+-- (Bar.Say). While you drag a piece, the toolbar fades.
 --
---   Shy.HUD.Key.Text()        the key that lets you arrange the screen, as the game writes it; nil with none
---   Shy.HUD.Key.Listen(done)  the next key pressed becomes it (Esc: none taken; Delete: no key). done() after
---   Shy.HUD.Key.Listening()   whether it waits for one now
---   Shy.HUD.Key.Says()        a few words on the last key refused, or nil
---   Shy.HUD.Bar.Say(text, alert, stay)   a few words under the rail (stay: until something else is said)
+-- If the toolbar is wider than the screen, Find gets narrower, then Find, Undo and Redo, and Reset move into More, in
+-- that order.
+--
+--   Shy.HUD.Key.Text()        the key that opens Edit Mode as display text, or nil if it has none
+--   Shy.HUD.Key.Listen(done)  binds the next key pressed. Esc cancels, Delete unbinds. Calls done() at the end
+--   Shy.HUD.Key.Listening()   whether it's waiting for a key
+--   Shy.HUD.Key.Says()        why the last key was refused, or nil
+--   Shy.HUD.Bar.Say(text, alert, stay)   shows a message for a few seconds, or until the next one with `stay`
 
 local Shy = Shy
 local HUD, UI = Shy.HUD, Shy.UI
@@ -37,11 +32,16 @@ local bar = Bar.frame
 local C = UI.colors
 local floor, ceil, max = math.floor, math.ceil, math.max
 
--- PAD, ROW: the row and the room round it. GAP: between two controls. MID: the least between More and what stands
--- at the right. IN: the room at each end of a button, before its words and after its last part. AFTER: between a
--- button's words, its count and its caret. CARET: the caret's size, and its place against the middle of the words'
--- line. TOP, EDGE: off the screen's top and sides. OFF: under a piece it stands below. SAID: seconds a line stays.
--- TOLD: seconds the head says what closing saved. BACK: its strength while a piece is in your hand.
+-- Sizes and text.
+--   PAD, ROW     padding around the row, and its height
+--   GAP, MID     space between controls, and at least this much between the left and the right group
+--   IN, AFTER    padding inside a button's ends, and space between its text, count and arrow
+--   CARET        the arrow's size and vertical offset
+--   TOP, EDGE    distance from the top of the screen, and from its sides
+--   OFF, TRIES   distance under a piece that's in the way, and how many pieces to go under
+--   SAID, TOLD   seconds a message stays, and seconds the saved message stays after closing
+--   BACK         alpha during a drag
+--   COUNT        the highest count shown
 local L = { PAD = 8, ROW = 24, GAP = 6, MID = 28, IN = 10, AFTER = 6, FIND = 190, FIND_LEAST = 96,
 	CARET = { size = UI.MENU_BUTTON.caret, y = UI.MENU_BUTTON.caretY },
 	TOP = 40, EDGE = 8, OFF = 6, TRIES = 4, SAID = 4, BACK = 0.25, COUNT = 99,
@@ -57,20 +57,19 @@ local L = { PAD = 8, ROW = 24, GAP = 6, MID = 28, IN = 10, AFTER = 6, FIND = 190
 
 local function Whole(v) return floor(v + 0.5) end
 
--- The rail's own housing, in the look, and the body its row stands on. A bar's housing, not a window's: a look that
--- gives its windows a title bar and a mark gives the rail neither. It is one row.
+-- is = "tool": a bar's background, without the title bar some looks give windows.
 local rail = CreateFrame("Frame", nil, bar)
 rail:SetAllPoints(bar)
 UI.Panel(rail, { hud = true, slim = true, brackets = false, is = "tool" })
 local body = UI.Body(rail)
--- What the mode hangs from the rail (a list, a question): a small card in the look, on a hover's solid ground.
+-- The background of a question card.
 local CARD = { hud = true, mini = true, brackets = false, line = false, fill = C.tip }
 Bar.rail = rail
--- (The frame under it wears nothing of its own.)
+-- HUD.lua's frame has a background too.
 for _, region in ipairs(bar.shyHousing or {}) do region:Hide() end
 
--- Where you dropped the rail: { x, top, rail = true }. A spot kept before it was a rail was the old strip's, a
--- taller thing that stood elsewhere: it is not the rail's.
+-- Returns where you dragged the toolbar: { x, top, rail = true }, empty if you haven't. A saved place without `rail` is
+-- from an older, taller toolbar and is dropped.
 function Bar.Saved()
 	local saved = core.db.layoutBar
 	if not (saved and saved.rail) then
@@ -82,7 +81,7 @@ end
 
 local FONT = UI.TitleFont(UI.TYPE.label)
 
--- A count on a button, after its words: a small pill. nil: none.
+-- The small round background for a count on a button.
 local function Pill(b)
 	local pill = CreateFrame("Frame", nil, b)
 	pill:SetHeight(16)
@@ -108,11 +107,11 @@ local function Pill(b)
 	return pill
 end
 
--- How wide words really are, in the font they wear now: never the room they were given.
+-- The text's full width, even if its region is narrower.
 local function Wide(fs)
 	return ceil(fs:GetUnboundedStringWidth() or 0)
 end
--- The count shown or put away. Returns the room it takes after the words.
+-- Shows a count, or hides it with nil. Returns the width it adds.
 local function PillSet(b, count)
 	if not count then
 		if b.count then b.count:Hide() end
@@ -125,17 +124,15 @@ local function PillSet(b, count)
 	return b.count:GetWidth() + L.AFTER
 end
 
--- A button as wide as its parts: its words, its count if it has one, its caret if it has one, each L.AFTER from the
--- last, and L.IN at each end. Its words are never held to a width, so they are never cut. Measured as it is asked,
--- nothing kept: a font that came on after the last time (a look's, or one not loaded yet) is the one measured.
--- Fit(b): again, with the words and count it has.
+-- Sizes a button to its text, count and arrow. Fit(b) keeps the text and count it has. It measures every time, because
+-- the font may have changed or finished loading since.
 local fitted = setmetatable({}, { __mode = "k" })   -- button -> { text, count, room }
 local function Fit(b, text, count)
 	local kept = fitted[b]
 	if not kept then
 		kept = {}
 		fitted[b] = kept
-		-- (Its width is laid here: the kit's own measure in a new font would cut its words to the room it had.)
+		-- Turns off the button's text fitting, which would shorten the text to the old width after a font change.
 		UI.KeyWords(b, function() end)
 	end
 	if text == nil then text, count = kept.text, kept.count end
@@ -148,7 +145,7 @@ local function Fit(b, text, count)
 	if kept.room == room then return end
 	kept.room = room
 	if caret then
-		-- (The words begin L.IN from the left: the caret follows them, and the count stands between.)
+		-- With an arrow the text is left-aligned: text, count, arrow.
 		caret:ClearAllPoints()
 		if count then
 			b.count:ClearAllPoints()
@@ -158,7 +155,7 @@ local function Fit(b, text, count)
 			caret:SetPoint("LEFT", b.text, "RIGHT", L.AFTER, L.CARET.y)
 		end
 	else
-		-- (The words and the count together stand in the middle. Held down, the words are a unit down and right.)
+		-- Without one, text and count are centered together. step: the text's offset while the button is pressed.
 		local step = b.shyPress and b.shyPress.step or 0
 		b.text:ClearAllPoints()
 		b.text:SetPoint("CENTER", -room / 2 + step, -step)
@@ -170,7 +167,7 @@ local function Fit(b, text, count)
 end
 Bar.Fit = Fit
 
--- Every button fitted, the panel's too, measured again. Returns whether one changed its width.
+-- Fits every button again, including PiecePanel.lua's. Returns whether any width changed.
 function Bar.Refit()
 	local changed = false
 	for b in pairs(fitted) do
@@ -188,9 +185,9 @@ local function Button(text, fn, parent)
 	return b
 end
 
--- A caret wears its words' ink, on any button of the kit's that has one. Bar.CARET: a caret's room, for whoever
--- lays a button by the rail's rule (the panel's dropdowns): `gap` after the words, `size` across, `y` off their line.
+-- For PiecePanel.lua's dropdowns: the gap before the arrow, its size and its vertical offset.
 Bar.CARET = { gap = L.AFTER, size = L.CARET.size, y = L.CARET.y }
+-- Gives a button's arrow the same color as its text.
 function Bar.CaretInk(b)
 	local look = b.OnLook
 	function b:OnLook(state)
@@ -201,8 +198,7 @@ function Bar.CaretInk(b)
 	return b
 end
 
--- A button with a caret, the kit's: its words L.IN from its left, its caret L.AFTER after them and in their ink.
--- items, menu: the kit's menu it opens (UI.MenuButton's); none: its `act` says what a click does.
+-- Makes a button with an arrow. items and menu are UI.MenuButton's. Without them, set `act` for the click.
 local function Caret(items, menu)
 	return Bar.CaretInk(UI.MenuButton(body,
 		{ plate = true, height = L.ROW, font = FONT, inset = L.IN, caretGap = L.AFTER, caretY = L.CARET.y,
@@ -240,7 +236,7 @@ local function KeyClear()
 	if two then SetBinding(two, nil) end
 end
 
--- A key that already does something stays what it is: nothing of yours is taken to make room.
+-- Binds a key, unless it already does something else. Bindings can't change in combat.
 local function KeyTake(key)
 	if key == "ESCAPE" then return KeyDone() end
 	if IsKeyPressIgnoredForBinding(key) then return end
@@ -280,7 +276,8 @@ function Key.Listen(done)
 		Key.frame:SetFrameStrata("TOOLTIP")
 		Key.frame:EnableKeyboard(true)
 		Key.frame:SetScript("OnKeyDown", function(self, key)
-			self:SetPropagateKeyboardInput(false)
+			-- Protected in combat, where KeyTake only stops listening.
+			if not InCombatLockdown() then self:SetPropagateKeyboardInput(false) end
 			KeyTake(key)
 		end)
 		Key.frame:Hide()
@@ -292,16 +289,14 @@ function Key.Listen(done)
 end
 
 ---------------------------------------------------------------------------
--- The rail's lists
+-- The menus of Show and More
 ---------------------------------------------------------------------------
--- Show and More open the kit's menu (UI.Menu) under their buttons, its items as UI.Menu has them. One is up at a
--- time, and never with the layouts. The words under the rail wait while one is up.
+-- Only one menu is open at a time, and not together with the layout window. The legend and message hide meanwhile.
 local List = { OFF = 4 }
 Bar.List = List
 
 local function Picker() return Shy.Layouts and Shy.Layouts.Picker end
 
--- Whether Show's or More's menu is up.
 function List.Shown()
 	local owner = UI.MenuOwner()
 	return owner ~= nil and (owner == Bar.show or owner == Bar.more)
@@ -311,13 +306,12 @@ function List.Close()
 	if List.Shown() then UI.CloseMenu() end
 end
 
--- A rail button's menu, as it opens and closes: the words under the rail wait while it is up.
 List.MENU = {
 	onShow = function() Bar.Note() end,
 	onHide = function() Bar.Note() end,
 }
 
--- Show and More: the layouts' window goes before the menu opens (closing, it puts away any menu up).
+-- Closes the layout window before the menu opens. After would be too late, since closing it also closes any menu.
 function List.Own(b)
 	local open = b.Open
 	function b:Open()
@@ -332,7 +326,7 @@ end
 -- The layout, and Find
 ---------------------------------------------------------------------------
 
--- The layout you're on. A click opens the layouts, where whoever keeps them has a list to open.
+-- Names the current layout and opens the layout window. Hidden without one (Bar.Lay).
 Bar.layout = Caret()
 Bar.layout.act = function()
 	local picker = Picker()
@@ -345,21 +339,7 @@ function Bar.layout:Refresh()
 	self:SetOpen(picker ~= nil and picker.Shown ~= nil and picker.Shown() == true)
 end
 
--- Whoever keeps the layouts may stand a button of its own at the row's head in place of the rail's:
--- Bar.Hold("layout", make), where make(parent) returns it, made once. Bar.Hold("layout") is what stands there.
-function Bar.Hold(key, make)
-	if key ~= "layout" then return nil end
-	if make and not Bar.held then
-		Bar.held = make(body)
-		Bar.held:SetHeight(L.ROW)
-		Bar.layout:Hide()
-		if bar:IsShown() then Bar.Pending() end
-	end
-	return Bar.held or Bar.layout
-end
-
--- Find: only the pieces whose names hold what you type keep their outlines. Enter brings the best of them up,
--- whatever its group, and picks it.
+-- Find outlines only the pieces whose names match. Enter selects the best match, and shows its group if it's hidden.
 local find = { text = "" }
 local function Sift(text)
 	find.text = text or ""
@@ -381,6 +361,7 @@ local function Sift(text)
 	Act.Movers()
 end
 
+-- Whether Find leaves this piece out.
 function HUD.Sifted(box)
 	return find.found ~= nil and not find.found[box.id]
 end
@@ -402,8 +383,7 @@ Bar.find.box:HookScript("OnEnterPressed", function(self)
 	end
 end)
 
--- Find where the rail has no room for it: in More, every piece you can pick, by name. A click brings it up and
--- picks it, as Enter does.
+-- Find as a submenu of More, for when the toolbar has no room for it.
 function Bar.FindItems()
 	local items = {}
 	HUD.Each(function(box)
@@ -428,7 +408,7 @@ local function GroupOn(id)
 	return false
 end
 
--- What Show's list holds: each group a switch with how many pieces it brings.
+-- One switch per group, with how many pieces it shows.
 function Bar.ShowItems()
 	local items = { { heading = "Also show" } }
 	for _, group in ipairs(Groups()) do
@@ -442,7 +422,7 @@ function Bar.ShowItems()
 	return items
 end
 
--- The button says how many are on, in a pill after its word: "Show", and nil, a count or "all".
+-- Returns the button's text and count. The count is how many groups are on, "all", or nil for none.
 local function ShowWords()
 	if not HUD.GroupsOn then return "Show", nil end
 	local on, all = HUD.GroupsOn()
@@ -451,28 +431,27 @@ local function ShowWords()
 end
 
 Bar.show = List.Own(Caret(function() return Bar.ShowItems() end, List.MENU))
--- (Its count stands between its word and its caret.)
 function Bar.show:Says(text, count)
 	self.counted = count
 	Fit(self, text, count)
 end
 
 ---------------------------------------------------------------------------
--- What you did
+-- Undo, Redo, Reset
 ---------------------------------------------------------------------------
 
 local function Undo() return HUD.Undo end
 local function StepBack() if Undo() then Undo().Back() end end
 local function StepAgain() if Undo() then Undo().Again() end end
 
--- Undo or Redo: its hover names the step it takes, which can't be seen. Dim with no step to take.
+-- Makes the Undo or Redo button.
 local function Step(text, fn)
 	local b = Button(text, fn)
 	b:HookScript("OnEnter", function(self)
 		if self.step and not self.dimmed and self:IsEnabled() then UI.Tip(self, self.step) end
 	end)
 	b:HookScript("OnLeave", function(self) UI.TipHide(self) end)
-	-- step: the hover's words ("Undo: moved Buffs"); says: the step alone ("moved Buffs").
+	-- step: the tooltip ("Undo: moved Buffs"), or nil when there's nothing to undo. says: the same without "Undo:".
 	function b:SetStep(step, says)
 		self.step, self.says = step, says
 		self:SetUsable(step ~= nil)
@@ -492,7 +471,7 @@ function Bar.History()
 	Bar.redo:SetStep(again and ("Redo: " .. again) or nil, again)
 end
 
--- Reset: the layout you're on as its plan starts it, one step Undo takes back. It asks first (Bar.AskReset).
+-- Resets the layout without asking (Bar.AskReset asks). One undo step. Returns whether it did.
 function Bar.Reset()
 	local undo = Undo()
 	if not (undo and undo.Reset and undo.Reset()) then return false end
@@ -505,12 +484,12 @@ Bar.reset = Button(L.RESET.YES, function() Bar.AskReset() end)
 -- More
 ---------------------------------------------------------------------------
 
--- The grid's own switches, the ones in the settings: one thing, one switch, in two places.
+-- These are Grid.lua's settings, changed the same way the Settings window does.
 local function Grid(key) return core.db and core.db.grid and core.db.grid[key] end
 local function Change(key, value) Shy.Settings.Change("Core", key, value) end
 
--- The game's Edit Mode opens right only from the game's own code: the row is a secure one, typing its command.
--- Written from addon code since the last reload it opens broken, so the row reloads first, and its tip says why.
+-- The row that opens the game's Edit Mode. Opened from addon code it would be tainted, so this is a secure row that
+-- runs /editmode. After an addon has written to Edit Mode it opens broken until a reload, so then the row reloads.
 function Bar.GameRow()
 	local written = HUD.EditModeWritten()
 	return { text = written and HUD.RELOAD_FIRST[1] or "The game's Edit Mode",
@@ -518,8 +497,7 @@ function Bar.GameRow()
 		secure = { type = "macro", macrotext = written and SLASH_RELOAD1 or SLASH_EDITMODE1 } }
 end
 
--- More's items, in the kit's menu. Nothing here repeats what the rail shows: Find, Undo, Redo and Reset come in only
--- while the rail has no room for them, in the order they left it.
+-- Find, Undo, Redo and Reset are only in here while the toolbar has no room for them.
 function Bar.MoreItems()
 	local ours = HUD.Ours()
 	local narrow = Bar.narrow or {}
@@ -533,12 +511,10 @@ function Bar.MoreItems()
 	if narrow.reset == false then Add({ text = L.RESET.YES, click = function() Bar.AskReset() end }) end
 	Add({ divider = true })
 	if ours then
-		-- (The grid shows while a piece is in your hand.)
 		local grid = Grid("shown") ~= false
 		Add({ text = "Grid while moving", keep = true, on = function() return Grid("shown") ~= false end,
 			click = function() Change("grid.shown", Grid("shown") == false) end })
-		-- (Its spacing and its snap are the grid's: with no grid there is neither. A piece still lines up with the
-		-- others and the screen's middle.)
+		-- Spacing and snap do nothing without the grid. Pieces still line up with each other and the screen's center.
 		local entry = grid and Shy.Settings.Entry and Shy.Settings.Entry("Core", "grid.step")
 		local e = entry and entry.e
 		if e and e.min and e.max and Shy.Grid then
@@ -569,14 +545,14 @@ Fit(Bar.more, "More")
 -- Revert, Done
 ---------------------------------------------------------------------------
 
--- Whether something waits to be kept, and how much.
+-- Returns whether there are unsaved changes, and how many.
 local function Waits()
 	local editor = HUD.Editor
 	if not (HUD.Ours() and editor ~= nil and editor.Own() and editor.Pending()) then return false, 0 end
 	return true, math.min(L.COUNT, editor.Waiting and editor.Waiting() or 0)
 end
 
--- What went into the game's layout with what you kept, counted; nil when nothing of the game's did.
+-- Returns text for what a save wrote into the game's layout, or nil if nothing. wrote: { settings, places }, counts.
 function Bar.Wrote(wrote)
 	local parts = {}
 	if wrote and wrote.settings > 0 then parts[#parts + 1] = wrote.settings .. (wrote.settings == 1 and " setting" or " settings") end
@@ -585,8 +561,7 @@ function Bar.Wrote(wrote)
 	return table.concat(parts, " and ") .. " in the game's layout"
 end
 
--- Said as Edit Mode closes, where you still see it: the head's line, or chat with no head. Bar.told: the last,
--- { title, under }.
+-- Shows a message after Edit Mode closes: with the other notices, or in chat if there are none. Bar.told: the last.
 function Bar.Tell(title, under)
 	Bar.told = { title, under }
 	local notices = Shy.Notices
@@ -597,9 +572,8 @@ function Bar.Tell(title, under)
 	end
 end
 
--- Done: what you changed is kept, the game's pieces into the game's layout with it, and Edit Mode closes. It never
--- asks. What went into the game's layout is said as it closes. (A piece of the game's a fight kept from being
--- written waits with nothing else changed: every Done of our own Edit Mode keeps.)
+-- Saves and closes Edit Mode, and shows what was written into the game's layout. It saves even with nothing unsaved,
+-- because a piece of the game's may still be waiting to be written since combat.
 function Bar.Done()
 	local under
 	local editor = HUD.Editor
@@ -614,14 +588,11 @@ function Bar.Done()
 	return true
 end
 
--- A question in a small card of the look under the rail's right end: its words and two buttons, the first lit and
--- taken by Enter. Let go of (Esc, a click anywhere else, a fight), it does nothing and leaves you arranging.
--- Two are asked. Leaving any other way than Done (Esc, your key, a door out) with something waiting: Keep is Done,
--- Throw away puts it back and closes; after(): once Edit Mode has closed. Bar.Leave returns whether it closed now.
--- And Reset: Reset does it, Cancel doesn't.
+-- The question card at the toolbar's right end. Enter presses the first button. Esc, a click elsewhere or combat closes
+-- it without an answer, and Edit Mode stays open.
 local Ask = { PAD = 12, GAP = 10, SIZE = UI.TYPE.label }
 Bar.Ask = Ask
--- Each question: its words, its two buttons' words, and take(yes) for a click on either.
+-- The questions. take(yes) runs on either button.
 Ask.LEAVE = { text = L.ASK, yes = L.KEEP, no = L.THROW, take = function(keep)
 	if keep then
 		Bar.Done()
@@ -645,8 +616,7 @@ local function AskTake(yes)
 	if after then after() end
 end
 
--- As wide as its question or its two buttons, whichever is wider. Under the rail's right end, a seam off it, or
--- over it where the screen ends.
+-- Sizes the card and puts it under the toolbar, or above if there's no room.
 function Ask.Lay()
 	local card = Ask.card
 	Fit(card.yes)
@@ -681,7 +651,7 @@ local function AskCard()
 	card.yes = Button(L.KEEP, function() AskTake(true) end, on)
 	card.yes:SetPoint("RIGHT", card.no, "LEFT", -L.GAP, 0)
 	card.yes:SetPrimary(true)
-	-- (It has the keyboard while it is up.)
+	-- It takes all keys while it's open.
 	card:SetScript("OnKeyDown", function(_, key)
 		if key == "ENTER" then
 			AskTake(true)
@@ -702,7 +672,7 @@ local function AskCard()
 		Bar.Note()
 	end)
 	card:SetScript("OnEvent", function(self, event)
-		-- (The click that asked, heard the same frame, is not a click elsewhere.)
+		-- The click that opened it can arrive here in the same frame.
 		if event == "GLOBAL_MOUSE_DOWN" and (Ask.at == GetTime() or self:IsMouseOver()) then return end
 		Ask.Close()
 	end)
@@ -710,7 +680,7 @@ local function AskCard()
 	return card
 end
 
--- The question up, its words and buttons as `spec` has them.
+-- after(): runs after either button.
 local function AskOpen(spec, after)
 	List.Close()
 	local card = AskCard()
@@ -724,8 +694,9 @@ local function AskOpen(spec, after)
 	Bar.Note()
 end
 
+-- Closes Edit Mode, asking first if there are unsaved changes. after() runs once it's closed, now or after the answer.
+-- Returns whether it closed right away. Called while a question is open, it only closes the question.
 function Bar.Leave(after)
-	-- (Asked again while it asks: the question is let go.)
 	if Ask.up then
 		Ask.Close()
 		return false
@@ -739,7 +710,7 @@ function Bar.Leave(after)
 	return false
 end
 
--- Reset asks first. Asked again while it asks, the question is let go.
+-- A second click on Reset closes the question.
 function Bar.AskReset()
 	if Ask.up and Ask.spec == Ask.RESET then
 		Ask.Close()
@@ -751,20 +722,19 @@ end
 Bar.done = Button("Done", function() Bar.Done() end)
 Bar.done:SetPoint("RIGHT", body, "RIGHT", -L.PAD, 0)
 Bar.done:SetPrimary(true)
--- (How much waits, in a pill after its word.)
 function Bar.done:Says(count)
 	self.counted = count
 	Fit(self, "Done", count)
 end
 
--- Revert: everything as it was when Edit Mode opened, one step Undo takes back. Dim while nothing waits.
+-- Goes back to the last save. One undo step.
 Bar.revert = Button("Revert", function()
 	HUD.Editor.Revert()
 	Bar.Say(L.REVERTED)
 end)
 
 ---------------------------------------------------------------------------
--- A few words under the rail
+-- The legend and the message
 ---------------------------------------------------------------------------
 
 local note = CreateFrame("Frame", nil, bar)
@@ -776,8 +746,8 @@ Bar.says = UI.Text(note, "", UI.TYPE.body, false, C.text)
 Bar.says:SetPoint("LEFT", L.NOTE.PAD, 0)
 Bar.says:SetWordWrap(false)
 
--- What you have done once (ShyCoreDB.layoutTaught): picked a piece.
-local Teach = { none = {} }   -- (none: read when nothing is learned yet, never written)
+-- Hints you no longer need (ShyCoreDB.layoutTaught). `pick` is set once you've selected a piece.
+local Teach = { none = {} }   -- none: a shared empty table, never written
 Bar.Teach = Teach
 local function Taught()
 	return core.db.layoutTaught or Teach.none
@@ -788,9 +758,7 @@ function Teach.Learned(what)
 	core.db.layoutTaught[what] = true
 end
 
--- The keys' legend under the rail (UI.KeyLegend): what no click shows, for what you are doing now. A piece in your
--- hand: the key that lets go of the snap. A piece picked: the nudge, the piece under, Undo and Redo. Else: the
--- mode's own keys. Hidden while a list or the layouts hang there.
+-- The keys the legend shows: during a drag or resize, with a piece selected, and otherwise.
 local CAP = { SHIFT = "Shift", CTRL = "Ctrl", ESC = "Esc", ARROWS = "Arrows", CLICK = "Click",
 	BARE = HUD.BARE.key:sub(1, 1) .. HUD.BARE.key:sub(2):lower() }
 Bar.LEGEND = {
@@ -811,9 +779,8 @@ Bar.LEGEND = {
 }
 local legend = UI.KeyLegend("editMode")
 Bar.legend = legend
--- (Hidden with the rail, its caps kept as laid: the same keys next time only show again.)
 bar:HookScript("OnHide", function() legend:Hide() end)
--- What the legend says now: "hand", "picked", "rest", or nil while it waits.
+-- Returns the Bar.LEGEND key to show now, or nil for none.
 function Bar.LegendNow()
 	if not bar:IsShown() then return nil end
 	local picker = Picker()
@@ -822,10 +789,9 @@ function Bar.LegendNow()
 	if Act.Selected() then return "picked" end
 	return "rest"
 end
--- Under the rail, or over it where the screen ends: `under` as the words have it.
+-- Updates the legend. under: whether it goes below the toolbar, worked out here if nil.
 function Bar.Legend(under)
-	-- (Its caps are made a moment after Edit Mode first opens, in a frame of their own: the opening and the names
-	-- laid the frame after are work enough.)
+	-- Its first use waits a moment, so its frames aren't made in the same frame Edit Mode opens.
 	if not Bar.legendReady then
 		if not Bar.legendWait and Bar.LegendNow() then
 			Bar.legendWait = true
@@ -851,19 +817,18 @@ function Bar.Legend(under)
 	end
 end
 
--- The words, the first there are: what was just said, a key waited for, how to begin. Under the rail (past the
--- legend), or over it where the screen ends.
+-- Updates the legend and the message. A Bar.Say message comes first, then the key prompt, then the first hint.
 function Bar.Note()
 	local words, alert = Bar.said, Bar.alert
 	if not words and Key.Listening() then words = L.PRESS end
 	if not words and not Taught().pick then words = L.TAUGHT end
-	-- (A list or the layouts hang where the words stand: they wait.)
+	-- A menu, a question or the layout window would cover it.
 	local picker = Picker()
 	if List.Shown() or Bar.Ask.up or (picker and picker.Shown and picker.Shown()) then words = nil end
 	local under = not Bar.at or Bar.at[2] - (Bar.tall or 0) - L.NOTE.OFF - L.NOTE.TALL >= 0
 	Bar.Legend(under)
 	Bar.says:SetText(words or "")
-	-- (Inked once a color: the theme keeps it in that color from then on.)
+	-- UI.Ink keeps the text in this color through theme changes, so once is enough.
 	local ink = words and alert and C.alert or C.text
 	if Bar.saysInk ~= ink then
 		Bar.saysInk = ink
@@ -884,7 +849,7 @@ function Bar.Note()
 	end
 end
 
--- A few words on what just happened, for a few seconds. `stay`: until something else is said.
+-- text: nil clears it. alert: shows it in the alert color. stay: keeps it until the next message.
 function Bar.Say(text, alert, stay)
 	Bar.said, Bar.alert = text, text ~= nil and alert or nil
 	Bar.stamp = (Bar.stamp or 0) + 1
@@ -897,7 +862,7 @@ function Bar.Say(text, alert, stay)
 	Bar.Note()
 end
 
--- A layout of the game's with no places of ours yet (a new one, a pasted one): said once, where you are looking.
+-- The game switched to a layout we have no places for yet, such as a new or imported one.
 Shy:On("SHY_HUD_SET", function()
 	if bar:IsShown() then Bar.Say("New layout. Your pieces start where they stood.") end
 end)
@@ -911,10 +876,7 @@ end)
 -- The row
 ---------------------------------------------------------------------------
 
--- The row as `n` has it: { find = Find's width (0: in More), arrows = Undo and Redo on the rail, reset = Reset on
--- it }. The left end from the left (the layout, Find, Show, More), the right end from Done in (Done, Revert, then
--- Reset, Redo, Undo). `place` stands each control. Returns how wide the row is.
-local laying = { x = 0, place = false }   -- (the row being laid: how far it has come from its end, and whether to stand each)
+local laying = { x = 0, place = false }   -- Row's state: distance from that end so far, and its `place`
 local function Put(widget, wide, gap)
 	if laying.place then
 		widget:ClearAllPoints()
@@ -930,10 +892,11 @@ local function PutRight(widget)
 	laying.x = laying.x + widget:GetWidth() + L.GAP
 end
 
+-- Returns the row's width with what's in n: find (its width, 0 if it's in More), arrows (Undo and Redo shown) and reset
+-- (shown). With `place` it also places the controls.
 local function Row(n, place)
 	laying.x, laying.place = L.PAD, place == true
-	local lead = Bar.Hold("layout")
-	if lead:IsShown() then Put(lead, lead:GetWidth()) end
+	if Bar.layout:IsShown() then Put(Bar.layout, Bar.layout:GetWidth()) end
 	if n.find > 0 then Put(Bar.find, n.find) end
 	Put(Bar.show, Bar.show:GetWidth())
 	Put(Bar.more, Bar.more:GetWidth(), L.MID)
@@ -949,13 +912,11 @@ local function Row(n, place)
 	return left + laying.x - L.GAP
 end
 
--- The rail as things stand: its words, what is on it, and each control's place. Every button is measured again
--- each time, in the font it wears now. Too wide for the screen, what gives way does so in this order: Find narrows,
--- then goes into More, then Undo and Redo do, then Reset. Revert and Done never move. No label is ever cut.
-local GIVES = { "find", "arrows", "reset" }
+local GIVES = { "find", "arrows", "reset" }   -- what moves into More when the row is too wide, in this order
+-- Updates every button and lays out the row. Bar.Place then sizes and places the toolbar.
 function Bar.Lay()
 	local pending, count = Waits()
-	Bar.layout:SetShown(Picker() ~= nil and not Bar.held)
+	Bar.layout:SetShown(Picker() ~= nil)
 	if Bar.layout:IsShown() then Bar.layout:Refresh() end
 	Bar.show:Says(ShowWords())
 	Fit(Bar.more)
@@ -985,7 +946,7 @@ function Bar.Lay()
 	if n.find > 0 then
 		Bar.find:SetWidth(n.find)
 	elseif find.text ~= "" then
-		-- (Put away with words in it: every piece shows again.)
+		-- Hiding Find also ends the search.
 		Bar.find.box:SetText("")
 		Bar.find.box:ClearFocus()
 		Sift("")
@@ -1001,9 +962,7 @@ function Bar.Size()
 	return Bar.wide or 0, Bar.tall or 0, Bar.tall or 0
 end
 
--- Where it stands until you put it somewhere: the top's middle, or right under the piece that stands there. Its
--- middle across and its top.
-local spot = {}   -- (the rail's rect being tried, and the lowest foot of what stands in it)
+local spot = {}   -- the rectangle Bar.Spot is trying, and `under`: the lowest bottom edge of the pieces in it
 local function Under(box)
 	if box.window or not Act.Showing(box) then return end
 	local l, b, w, h = Act.Rect(Act.Face(box))
@@ -1012,6 +971,7 @@ local function Under(box)
 	end
 end
 
+-- Returns the default place: the toolbar's center x and its top.
 function Bar.Spot()
 	local width, tall = Bar.Size()
 	local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
@@ -1023,13 +983,13 @@ function Bar.Spot()
 		local under = spot.under
 		if not under then return x, top end
 		top = under - L.OFF
-		-- (Pieces all the way down: the top it is, over what stands there.)
+		-- Not below the middle of the screen. Then it covers what's at the top.
 		if top - tall < sh / 2 then return x, sh - L.TOP end
 	end
 	return x, top
 end
 
--- Bar.at: where it stands, its middle across and its top.
+-- Sets Bar.at to the toolbar's center x and its top.
 function Bar.Place()
 	local saved = Bar.Saved()
 	local width, tall = Bar.Size()
@@ -1042,12 +1002,12 @@ function Bar.Place()
 	bar:SetClampRectInsets(0, 0, 0, 0)
 	bar:ClearAllPoints()
 	bar:SetPoint("TOP", UIParent, "BOTTOMLEFT", x, top)
-	-- (The rail and its buttons moved with no event: a ramp's colors are measured again where they stand now.)
+	-- Gradients that run across the screen depend on position, and nothing else reports this move.
 	Shy.Theme.Stir(bar)
 	Bar.Note()
 end
 
--- The rail reads the picked piece again: another one picked lets go of a match in hand, and the first is learned.
+-- Updates for the selected piece. Selecting another one cancels Match size.
 function Bar.Readout()
 	local box = Act.Selected()
 	if box ~= Bar.picked then
@@ -1059,7 +1019,7 @@ function Bar.Readout()
 	Bar.Note()
 end
 
--- Something waits to be kept, or no longer, or more of it does: the rail is laid again where it stands.
+-- Lays out the toolbar again, after anything that can change its texts or counts.
 function Bar.Pending()
 	if not bar:IsShown() then return end
 	Bar.Lay()
@@ -1072,15 +1032,15 @@ Shy:On("SHY_BODY", function(f)
 	if f == rail then Bar.Pending() end
 end)
 
--- Whatever can change how wide words are: the font on screen, the look (its font, and the room inside its edge),
--- the UI's scale. Every button is measured again, the panel's too, and the rail is laid. Shut, the rail is measured
--- again as it next shows (the panel, up beside the game's Edit Mode without it, is written now: it is up).
+-- For changes to the font, the theme or the UI scale: measures everything again.
 function Bar.Fresh()
-	legend.said = nil   -- (its words measured again as it next shows)
+	legend.said = nil   -- makes legend:Say lay itself out again
 	Bar.Refit()
 	Bar.Pending()
 	if Ask.up then Ask.Lay() end
 end
+-- Calls Bar.Fresh now, or when the toolbar next shows. The panel can be open without it, beside the game's Edit Mode,
+-- so it's refreshed now.
 function Bar.Relay()
 	if not Shy.WhenSeen(bar, Bar, Bar.Fresh) then Bar.Fresh() end
 	local panel = HUD.Panel
@@ -1092,8 +1052,7 @@ local scaled = CreateFrame("Frame")
 scaled:RegisterEvent("UI_SCALE_CHANGED")
 scaled:RegisterEvent("DISPLAY_SIZE_CHANGED")
 scaled:SetScript("OnEvent", Bar.Relay)
--- (Shown: once more a frame on. Words measured before their font was loaded, or as the rail was made, measure
--- wrong, and nothing says when the font is there.)
+-- Measures once more a frame after it shows. Text measures wrong until its font has loaded, and no event says when.
 local settling = false
 bar:HookScript("OnShow", function()
 	if settling then return end
@@ -1104,7 +1063,7 @@ bar:HookScript("OnShow", function()
 	end)
 end)
 
--- Done counts what waits: counted again a frame after anything moved, once.
+-- Updates Done's count, once on the next frame after any number of moves.
 local counting = false
 local function Count()
 	if counting or not bar:IsShown() then return end
@@ -1119,16 +1078,15 @@ Shy:On("SHY_HUD_MOVED", Count)
 Shy:On("SHY_HUD_UNDO", Count)
 Shy:On("SHY_HUD_THEIRS", Count)
 
--- (A step taken back or again: the arrows name the next.)
 Shy:On("SHY_HUD_UNDO", function()
 	if bar:IsShown() then Bar.Readout() end
 end)
 
 ---------------------------------------------------------------------------
--- Out of the way
+-- Fading during a drag
 ---------------------------------------------------------------------------
 
--- Fades the Edit Mode toolbar while a piece is dragged or sized, restoring on release.
+-- Bar.stepped is whether it's faded.
 local hand = CreateFrame("Frame")
 local function Back(on)
 	on = on and true or false
@@ -1151,19 +1109,19 @@ Shy:On("SHY_HUD_MOVED", function()
 end)
 
 ---------------------------------------------------------------------------
--- The keys, and the mode opening and closing
+-- Keys, and Edit Mode opening and closing
 ---------------------------------------------------------------------------
 
+-- Returns whether the key was used. Esc does one thing at a time: closes a menu, then whatever HUD.lua uses it for,
+-- then the piece's panel, then Edit Mode.
 local Keys = HUD.KeyDown
 function HUD.KeyDown(key)
-	-- (Esc closes a list that is up, and nothing else.)
 	if key == "ESCAPE" and List.Shown() then
 		List.Close()
 		return true
 	end
 	local leaving = key == "ESCAPE" and not HUD.IsAlongside() and not (HUD.Match and HUD.Match.Now())
 	if Keys ~= nil and Keys(key) then return true end
-	-- (Esc closes a piece's panel first. Then it leaves, and what waits is asked about first.)
 	if leaving then
 		local panel = HUD.Panel
 		if not Ask.up and panel and panel.Wanted and panel.Wanted() then
@@ -1176,13 +1134,13 @@ function HUD.KeyDown(key)
 	return false
 end
 
--- (A click on a bare part of the rail closes a piece's panel. The rail is still taken by it.)
+-- A click on an empty part closes the piece's panel. It can still start a drag.
 bar:HookScript("OnMouseDown", function(_, button)
 	local panel = HUD.Panel
 	if button == "LeftButton" and panel and panel.Wanted and panel.Wanted() then panel.Close() end
 end)
 
--- (Its key closing it leaves the way Esc does.)
+-- The Edit Mode key asks about unsaved changes too.
 local Toggle = HUD.Toggle
 function HUD.Toggle()
 	if HUD.IsUnlocked() and not HUD.IsAlongside() then
@@ -1208,13 +1166,13 @@ end)
 -- A layout of your own
 ---------------------------------------------------------------------------
 
--- A preset can't be changed. A layout of your own made from the one you're on, by whoever keeps the layouts: the
--- game's pieces can be kept in that one. Returns whether it was made, and why not.
+-- Makes a layout of your own from the current one, since the game's presets can't be changed. Returns true, or false
+-- and why not.
 function Bar.OwnLayout()
 	local layouts = Shy.Layouts
 	if not (layouts and layouts.New and layouts.NameFree) then return false end
 	local ok, why = layouts.New(layouts.NameFree("My layout"), "account")
-	-- (What you moved of the game's on the preset came along kept with ours: it is written into the new one now.)
+	-- Unsaved changes to the game's pieces came along, and can be written now.
 	local editor, theirs = HUD.Editor, HUD.Theirs
 	if ok and editor and editor.Own() and theirs and #theirs.Waiting() > 0 then editor.Save() end
 	Bar.Say(ok and "You're on a layout of your own now." or why, not ok)
@@ -1222,11 +1180,10 @@ function Bar.OwnLayout()
 end
 
 ---------------------------------------------------------------------------
--- The game's Edit Mode chosen: your key opens it
+-- Your key, when you chose the game's Edit Mode
 ---------------------------------------------------------------------------
--- The game's Edit Mode opens right only from the game's own code. So while it is the one chosen, your key presses
--- a secure button of ours that types the game's own command. The key is handed over out of a fight, as the choice
--- or the key changes. A press that opened nothing says so in the error list.
+-- Opened from addon code, the game's Edit Mode would be tainted. So the key clicks a secure button that runs /editmode,
+-- through an override binding. Those can only change out of combat. A press that opens nothing is logged as an error.
 local Game = { NAME = "ShyEditModeKey", MISSED = "Your Edit Mode key didn't open the game's Edit Mode." }
 Bar.Game = Game
 
@@ -1236,7 +1193,7 @@ local function GameButton()
 	b:RegisterForClicks("AnyUp", "AnyDown")
 	b:SetAttribute("type", "macro")
 	b:SetAttribute("macrotext", SLASH_EDITMODE1)
-	-- (Edit Mode written from addon code since the last reload opens broken: the press asks for the reload.)
+	-- After an addon has written to Edit Mode it opens broken until a reload, so the press asks for one.
 	b:SetScript("PreClick", function(self)
 		if InCombatLockdown() then return end
 		self:SetAttribute("macrotext", HUD.EditModeWritten() and "" or SLASH_EDITMODE1)
@@ -1253,7 +1210,7 @@ local function GameButton()
 	return b
 end
 
--- Whose the key is now. In a fight it waits for the fight's end.
+-- Sets or clears the override for the current choice, after combat if you're in it.
 function Game.Hand()
 	if InCombatLockdown() then
 		Game.owed = true
@@ -1287,38 +1244,35 @@ end)
 ---------------------------------------------------------------------------
 -- Beside the game's Edit Mode
 ---------------------------------------------------------------------------
--- There is one Save there: the game's, in its window. It answers for the game's pieces alone, and nothing of ours
--- may light it or press it. So while something of ours waits and the game's own Save is at rest, a lit Save of ours
--- stands exactly over it in the same dress, and a Revert over its Revert All Changes: a click keeps or reverts
--- yours. While the game's Save is lit (something of the game's changed too) ours stand down: its Save keeps yours
--- with its own, and its Revert takes both back. Ours are anchored over the game's buttons, never made part of its
--- window, and the game's buttons are never touched, hidden, enabled or clicked.
--- Closing with only yours waiting, the game asks nothing: yours stay as they stand, and a line says so.
+-- The game's Save button only knows about the game's pieces, and enabling or clicking it from here would taint it. So
+-- while only our pieces have unsaved changes, we put our Save and Revert buttons exactly over the game's Save and
+-- Revert All Changes. When the game's Save is enabled ours hide, because saving or reverting there does ours too.
+-- If you close with only our pieces unsaved, the game doesn't ask. They stay as they are and we say so in chat.
 local Beside = { covers = {}, OVER = 5, LOOK = 0.1, TEMPLATE = "EditModeManagerFrameButtonTemplate",
 	KEPT = "Edit Mode closed. What you moved is kept." }
 Bar.Beside = Beside
 
--- The game's two buttons, by ours' names.
+-- key: "save" or "revert". Returns the game's button.
 function Beside.Theirs(key)
 	local manager = EditModeManagerFrame
 	if key == "save" then return manager.SaveChangesButton end
 	return manager.RevertAllChangesButton
 end
 
--- Something of ours waits beside the game's Edit Mode.
+-- Whether our pieces have unsaved changes while the game's Edit Mode is open.
 function Beside.Waits()
 	local editor = HUD.Editor
 	return HUD.IsAlongside() and editor ~= nil and editor.Pending() == true
 end
 
--- Ours stand over the game's: yours wait, its own Save is at rest and its window is up.
+-- Whether our buttons should show.
 function Beside.Covers()
 	if not Beside.Waits() or InCombatLockdown() then return false end
 	local theirs = Beside.Theirs("save")
 	return theirs ~= nil and theirs:IsVisible() and not theirs:IsEnabled()
 end
 
--- Whoever dresses the game's Edit Mode window dresses ours the same: Beside.dress(button), then Beside.Dress().
+-- An addon that restyles the game's Edit Mode window sets Beside.dress = function(button), then calls this.
 function Beside.Dress()
 	if not Beside.dress then return end
 	for _, cover in pairs(Beside.covers) do Beside.dress(cover) end
@@ -1340,7 +1294,7 @@ local function Cover(key, click)
 	return cover
 end
 
--- As the game's button stands now: its place, size, words and level, over it.
+-- Matches our button to the game's.
 local function Over(cover, theirs)
 	if cover.over ~= theirs then
 		cover.over = theirs
@@ -1362,7 +1316,7 @@ local function Over(cover, theirs)
 	end
 end
 
--- (Nothing tells an addon as the game's Save lights or goes dark: looked at while yours wait, and only then.)
+-- No event says when the game's Save is enabled, so this checks every Beside.LOOK seconds while ours are unsaved.
 local watch = CreateFrame("Frame")
 Beside.watch = watch
 watch:Hide()
@@ -1390,14 +1344,14 @@ function Beside.Look()
 	revert:Show()
 end
 
--- Closed with yours still waiting (the game asks only about its own): they stay as they stand, said once.
+-- The game's Edit Mode closed with ours unsaved. Can be called twice for one closing.
 local function Closed()
 	if Beside.told == GetTime() then return end
 	Beside.told = GetTime()
 	core:Print(Beside.KEPT)
 end
--- (Heard before or after the visit ends, whichever the game calls first. The game's Edit Mode says it is over
--- before it tells anyone: a Save or a Revert, which also leave nothing waiting, come while it is still on.)
+-- This can fire before or after EditMode.Exit below. Saving and reverting also end with nothing pending, but then
+-- editModeActive is still true. The game clears it before it calls anyone on exit.
 Shy:On("SHY_HUD_PENDING", function(pending)
 	if not pending and Beside.waited and EditModeManagerFrame.editModeActive == false then Closed() end
 	Beside.waited = pending and HUD.IsAlongside()

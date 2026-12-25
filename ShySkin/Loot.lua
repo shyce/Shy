@@ -1,5 +1,5 @@
--- The loot window in the theme's frame: each drop on a plain row, in a slot rimmed in its quality's color.
--- Regions only. The window can come up in a fight, and every slot stays the game's own button.
+-- Restyles the game's loot window (LootFrame).
+-- It can open in combat, so only change textures and text here. The slots stay Blizzard's buttons.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -11,8 +11,8 @@ local M
 
 local function Frame() return rawget(_G, "LootFrame") end
 
--- A row is pooled and drawn again whenever its drop changes: only what the game leaves alone is set here, and
--- the quality comes through the slot's own hook after that.
+-- Runs once per row Blizzard sets up. When a row's item changes later, only the quality color has to follow, and
+-- ns.ItemSlot hooks that.
 local function Row(kit, row)
 	local item = row.Item
 	if not item then return end
@@ -21,7 +21,7 @@ local function Row(kit, row)
 	kit:Hide(row.QualityStripe)
 	local hover = C.hover
 	local r, g, b = Shy.Theme.Accent()
-	-- The game shows and hides these two itself.
+	-- Blizzard shows and hides these two.
 	kit:Art(row.HighlightNameFrame, { hover[1], hover[2], hover[3], WASH.hover }, { blend = "BLEND" })
 	kit:Art(row.PushedNameFrame, { r, g, b, WASH.held }, { blend = "BLEND" })
 	local rule = ns.Hairline(kit, row, "rule", "BACKGROUND")
@@ -36,7 +36,7 @@ end
 M = ns.Module({
 	id = "loot",
 	title = "Loot",
-	desc = "The loot window goes dark, and each drop stands in a slot rimmed in its quality's color.",
+	desc = "The loot window matches your theme, with items in quality-colored slots.",
 	group = "window",
 	words = "drops corpse chest items quality",
 	Ready = function() return Frame() ~= nil end,
@@ -48,7 +48,7 @@ M = ns.Module({
 	end,
 	Paint = function(m, kit)
 		local frame = Frame()
-		-- (Read at a glance over the world: its ground never as clear as a low Background.)
+		-- `read` keeps the background solid enough to read, even with a low Background setting.
 		local set = ns.Window(kit, frame, { portrait = false, game = true, x = frame.ClosePanelButton, read = true })
 		m.native = set.native == true
 		if m.native then return end

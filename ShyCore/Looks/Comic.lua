@@ -1,97 +1,90 @@
--- The comic look: every housing a panel inked by hand. A bold black line wanders a little off true and swells and
--- thins as a brush does, heavier on the shadow sides (the foot, the right), its ends lifting to a point a little
--- past the corners; a printed shadow falls down and right, a screen of dots. The head is the dark panel, a swipe of a
--- loaded brush in your color across its foot, running dry; its title (the words its owner names, UI.LookTitle)
--- stands in a caption box of your color sized to the words, inked round and lettered in the ink that reads on it.
--- Whatever else stands on a head (tabs, toggles, counts, a subtitle) stays on the dark, where its own colors read. A
--- placed content (the console's buttons) keeps a calm rim. Buttons are inked and keylined off the page; icons are
--- inked round by hand (the Inked finish); a scroll bar is a column of dots with an inked thumb.
--- The foot band (chat's typing row) is a speech balloon lettered by hand, its make by what you're saying: Say and a
--- channel plain, a yell a burst, a whisper drawn dashed, an emote a narration caption; its keyline takes the color of
--- what you're saying, eased toward newsprint.
--- Every region stands from the plate's edge it is measured from, so it is right however the piece is sized.
+-- The Comic look: hand-inked panels.
+--
+--   Panel    a black brush line with uneven width, heavier on the right and foot, and a shadow of printed dots.
+--   Head     dark, with a brush swipe in your color along its foot. Its title (UI.LookTitle) gets a caption box in
+--            your color. Everything else on the head stays on the dark.
+--   Foot     chat's typing row is a speech balloon: plain for Say and channels, a burst for a yell, dashed for a
+--            whisper, a square caption for an emote. Its outline takes the chat type's color.
+--   Buttons  inked, with a thin light outline (the "keyline") that sets them off the dark panel.
+--
+-- Regions are anchored to the edge they're measured from, so they stay right while a piece changes size.
 local UI, Theme = Shy.UI, Shy.Theme
 local C = UI.colors
 local MEDIA = Shy.MEDIA
 local Blend = UI.LookBlend
 local floor, max, min = math.floor, math.max, math.min
 
--- The ink: runs tiling along a side (INK_H across, INK_V down), a row a weight, and their lifting ends (INK_CAP). A
--- run is TILE units long, BAND tall, its wobble in SEGMENTS (the art's: each starts and ends on the line's true
--- middle, so whole segments from any one meet the caps); a cap is CAP units long.
+-- A line is a run that tiles (INK_H across, INK_V down) with a tapered cap (INK_CAP) at each end. The art has one row
+-- per weight. TILE is a run's length, BAND its thickness, CAP a cap's length. INK_SEGMENTS are the lengths of the
+-- wobbles in the art: each starts and ends on the line's middle, so a run cut to whole segments meets its caps.
 local INK_H, INK_V, INK_CAP = MEDIA .. "ComicInkH", MEDIA .. "ComicInkV", MEDIA .. "ComicInkCap"
 local TILE, BAND, CAP = 512, 8, 8
 local INK_SEGMENTS = { 58, 91, 44, 77, 103, 39, 66, 34 }
 local ROWS = 6
--- The weights' rows (lit side, shadow side) for a panel's ink and a detail's (a caption, the head's rule, the ink
--- round a placed content), by the Ink option.
+-- The art's rows, { top and left, right and foot }, by the Ink option. "detail" is the ink inside a panel.
 local WEIGHT = { bold = { panel = { 1, 2 }, detail = { 3, 4 } }, fine = { panel = { 3, 4 }, detail = { 5, 6 } } }
--- A stroke's middle in from the plate's edge (a panel's, a detail box's); how far a stroke runs past a corner, least
--- and most (each the piece's own).
+-- Units from the plate's edge to the middle of a panel's line and a detail's. OVER: the least and most a line runs past
+-- a corner.
 local EDGE, DETAIL_EDGE, OVER = 1.9, 1.2, { 0.5, 3.5 }
--- The halftone, a texel a screen pixel: TONE gathering into a corner (TONE_W x TONE_H pixels), DOTS an even screen
--- tiling (DOTS_N pixels a side).
+-- Dots, drawn one texel per screen pixel: TONE thickens into its bottom right corner, DOTS is even and tiles.
 local TONE, TONE_W, TONE_H = MEDIA .. "ComicTone", 200, 120
 local DOTS, DOTS_N = MEDIA .. "ComicDots", 48
-local SOLID = MEDIA .. "ComicSolid"   -- the printed shadow's solid band (the halftone off), tinted
--- The caption round a title: PAD_X beside the words, PAD_Y over and under them. The printed shadow's offset and
--- strength (solid with the halftone off; a screen of dots, stronger, with it on).
+local SOLID = MEDIA .. "ComicSolid"   -- the panel's shadow with Halftone off
+-- PAD_X, PAD_Y: a caption's margin around its title. DROP: the panel shadow's offset, then its alpha solid and dotted.
 local PAD_X, PAD_Y, DROP, DROP_SOLID, DROP_DOTS = 6, 2.5, 3, 0.5, 0.85
--- How much halftone (the Halftone option): light, the printed shadow only; heavy, a caption's own printed shadow of
--- dots in its color and dots in a colored rim's corner as well. Never over a piece's content or behind words: no
--- piece says where its content leaves room, and dots under a title swamp it.
+-- The Halftone option. Light: dots in the panel's shadow. Heavy: also in a caption's shadow and a colored rim's corner.
+-- Never over content or behind text, where they make it hard to read.
 local HALFTONE = { off = 0, light = 1, heavy = 2 }
--- The caption's shadow is set off mostly to the right (CAPTION_DROP: right, down): a subtitle may stand just under it.
+-- A caption's shadow: its alpha, then { right, down }. It drops little, since a subtitle may sit just under it.
 local CAPTION_DOTS, CAPTION_DROP, RIM_DOTS = 0.9, { 4, 1.5 }, 0.4
--- The line under a head: a swipe of a loaded brush in your color, running dry toward its right (the art's SWIPES
--- rows, SWIPE_BAND units tall: one stroke stretched, nothing tiled), from the panel's left ink to a place of the
--- piece's own (REACH: of the head's width, least and most); thinner with the fine ink.
+-- The brush swipe under a head: SWIPES rows of art, SWIPE_BAND tall, stretched and never tiled. SWIPE_FINE scales its
+-- height with fine ink. REACH: the least and most of the head's width it covers.
 local SWIPE, SWIPES, SWIPE_BAND, SWIPE_FINE = MEDIA .. "ComicSwipe", 4, 8, 0.7
 local REACH = { 0.62, 0.9 }
--- The panel and a dark caption (the Caption option's other pick); the ink.
 local NIGHT, DARK_CAPTION, INK = { 0.07, 0.072, 0.09 }, { 0.025, 0.025, 0.03 }, { 0.015, 0.015, 0.022 }
-local NIGHT_TONE = 0.8
+local NIGHT_TONE = 0.8   -- how far a panel's fill blends to NIGHT
 
--- The balloon (the art's): a left end, a middle tiling across in whole segments, a right end, each in three pictures
--- (its ink, its keyline, its inside); B_TALL with its margin; the ends B_END wide; the tail rising from its top.
+-- The balloon's art: a left end, a middle that tiles in whole segments and a right end, each with ink, keyline and
+-- inside. B_PAD is the blank margin in B_TALL.
 local B_TILE, B_PAD, B_END, B_TALL = 256, 3, 14, 26
 local B_SEGMENTS = { 41, 63, 29, 52, 71 }
 local TAIL_W, TAIL_H, TAIL_X, TAIL_RISE = 19, 13, 3, 7.5
 local BALLOON, PAPER = { 0.11, 0.11, 0.135 }, { 0.94, 0.91, 0.82 }
 local KEY_TONE, KEY_A, INSIDE_TONE, INSIDE_A, IDLE = 0.6, 0.9, 0.06, 0.96, 0.35
-local KINDS = { yell = "Yell", whisper = "Whisper" }   -- a voice's balloon; any other is Say's
-local B_LEAST = 8                                      -- no balloon in a band shorter than this (it is gliding)
--- The balloon framed round the words (the foot's field, UI.LookFoot): its field's middle FIELD_MID down from the
--- art's top, its ink's inner edges INNER_L and INNER_R in from the art's ends (every voice's alike, the art's own
--- measure), the words PAD clear of the ink each side. Without a field told: where chat's typing row has its words.
+local KINDS = { yell = "Yell", whisper = "Whisper" }   -- any other voice uses Say's art
+local B_LEAST = 8                                      -- no balloon while the foot band is shorter (it's opening)
+-- The balloon goes around the text field (UI.LookFoot). In its art, FIELD_MID is the field's middle down from the top,
+-- and INNER_L and INNER_R the ink's inner edges in from the ends. PAD: the gap between ink and text.
+-- FIELD: chat's typing row, used when the owner gives no field.
 local FIELD_MID, INNER_L, INNER_R, PAD = 12.8, 5, 5.5, 4
 local FIELD = { left = 11.5, right = 11.5, mid = 10 }
 
-local function Option(key)
-	return Theme.LookOption("comic", key)
+-- h here and below: a housing, or nil for the theme's setting.
+local function Option(h, key)
+	return UI.LookOption(h, key, "comic")
 end
 
-local function Weights(which)
-	return WEIGHT[Option("ink")][which] or WEIGHT.bold[which]
+local function Weights(h, which)
+	return WEIGHT[Option(h, "ink")][which] or WEIGHT.bold[which]
 end
 
-local function Level()
-	return HALFTONE[Option("halftone")] or 1
+local function Level(h)
+	return HALFTONE[Option(h, "halftone")] or 1
 end
 
 local function StripAlpha(h)
 	return h.solid and 1 or UI.LookAlpha("comic", C.hudStrip[4])
 end
 
--- Where things stand: units in from the plate, each from the edge it names: x from the left ("L") or the right
--- ("R"), y from the top ("T") or the foot ("B"). Fwd moves one `d` units on (rightward, downward).
+-- A position is a distance in from a named edge: x with ex "L" or "R", y with ey "T" or "B".
+-- Fwd moves one right or down by d.
 local SIDE = { L = "LEFT", R = "RIGHT", T = "TOP", B = "BOTTOM" }
 local NEAR = { L = true, T = true }
 local function Fwd(v, e, d) return NEAR[e] and v + d or v - d end
 local function Corner(g, x, ex, y, ey)
 	return SIDE[ey] .. SIDE[ex], NEAR[ex] and g.inset[1] + x or -g.inset[3] - x, NEAR[ey] and -g.inset[2] - y or g.inset[4] + y
 end
--- A region from its top left corner to its foot right one.
+-- Anchors t by its top left (0) and bottom right (1).
 local function Rect(t, g, x0, ex0, y0, ey0, x1, ex1, y1, ey1)
 	t:ClearAllPoints()
 	local p, x, y = Corner(g, x0, ex0, y0, ey0)
@@ -99,11 +92,10 @@ local function Rect(t, g, x0, ex0, y0, ey0, x1, ex1, y1, ey1)
 	p, x, y = Corner(g, x1, ex1, y1, ey1)
 	t:SetPoint("BOTTOMRIGHT", g.to, p, x, y)
 end
--- A coordinate from the left (or top), with the plate's size `size` (its measure as last known: only lengths use it).
+-- Converts a position to one from the left or top, for working out lengths.
 local function From(v, e, size) return NEAR[e] and v or size - v end
 
--- Whole segments of a run's wobble from the one the piece picks (`u` 0..1), as many as come nearest `long` units:
--- the texture's left and right along its tile.
+-- Returns the texcoords of the whole segments nearest `long` units in total. `u` (0 to 1) picks the first.
 local function Segments(list, tile, long, u)
 	local first = floor(u * #list) % #list + 1
 	local start = 0
@@ -118,15 +110,15 @@ local function Segments(list, tile, long, u)
 end
 UI.ComicSegments = Segments   -- (tests)
 
--- One side's ink: a run from `a` to `b` (each from its edge) along the line `at`, across (a top or a foot) or down (a
--- side), its ends lifting past the corners by the piece's own overshoot. `row` is the weight's row in the art.
-local function Stroke(h, g, n, a, ea, b, eb, at, eat, across, row, salt)
+-- Draws a line from a to b at `at`: horizontal with `across`, else vertical. row: the weight's row in the art.
+-- n counts the pool regions used so far. shortA, shortB: that end runs only OVER's least past its corner.
+local function Stroke(h, g, n, a, ea, b, eb, at, eat, across, row, salt, shortA, shortB)
 	local runs, caps = UI.LookPool(h, "comicRun", "ARTWORK", 1), UI.LookPool(h, "comicCap", "ARTWORK", 1)
 	local _, v = UI.LookSeed(h, salt)
 	local u2, v2 = UI.LookSeed(h, salt .. "+")
 	local size = across and g.w or g.tall
-	local s0 = Fwd(a, ea, -(OVER[1] + (OVER[2] - OVER[1]) * v))
-	local s1 = Fwd(b, eb, OVER[1] + (OVER[2] - OVER[1]) * v2)
+	local s0 = Fwd(a, ea, -(OVER[1] + (shortA and 0 or (OVER[2] - OVER[1]) * v)))
+	local s1 = Fwd(b, eb, OVER[1] + (shortB and 0 or (OVER[2] - OVER[1]) * v2))
 	local long = From(s1, eb, size) - From(s0, ea, size)
 	local cap = max(0.5, min(CAP, long / 2))
 	local c0, c1 = Fwd(s0, ea, cap), Fwd(s1, eb, -cap)
@@ -138,7 +130,7 @@ local function Stroke(h, g, n, a, ea, b, eb, at, eat, across, row, salt)
 	local l, r = Segments(INK_SEGMENTS, TILE, max(1, long - 2 * cap), u2)
 	UI.LookWear(first, INK_CAP)
 	UI.LookWear(last, INK_CAP)
-	local c = cap / CAP   -- a short stroke shows its caps' joins only
+	local c = cap / CAP   -- a short line shows only the inner part of its caps
 	if across then
 		UI.LookWear(run, INK_H, "REPEAT", "CLAMP")
 		run:SetTexCoord(l, r, v0, v1)
@@ -151,7 +143,7 @@ local function Stroke(h, g, n, a, ea, b, eb, at, eat, across, row, salt)
 		UI.LookWear(run, INK_V, "CLAMP", "REPEAT")
 		run:SetTexCoord(v0, v1, l, r)
 		Rect(run, g, lo, eat, c0, ea, hi, eat, c1, eb)
-		-- A cap turned to stand up its side: the tip at the top (the first) or at the foot (the last).
+		-- The caps turned upright, their tips outward.
 		Rect(first, g, lo, eat, s0, ea, hi, eat, c0, ea)
 		first:SetTexCoord(1 - c, v0, 1, v0, 1 - c, v1, 1, v1)
 		Rect(last, g, lo, eat, c1, eb, hi, eat, s1, eb)
@@ -160,19 +152,21 @@ local function Stroke(h, g, n, a, ea, b, eb, at, eat, across, row, salt)
 	for _, t in ipairs({ run, first, last }) do t:SetVertexColor(1, 1, 1, 1); t:Show() end
 end
 
--- An inked box round a rect (its corners each from their edges), its lines `e` in: the lit sides (top, left) light,
--- the shadow sides (foot, right) heavy.
-local function Box(h, g, n, x0, ex0, y0, ey0, x1, ex1, y1, ey1, e, which, salt)
-	local w = Weights(which)
+-- Inks a rect's four sides, each line's middle `e` units inside it. which: a WEIGHT key. joined: UI.Meet's bits for the
+-- corners at a neighbor. The lines stop short there, or they'd stick out over its border.
+local function Box(h, g, n, x0, ex0, y0, ey0, x1, ex1, y1, ey1, e, which, salt, joined)
+	local w = Weights(h, which)
 	local left, top, right, foot = Fwd(x0, ex0, e), Fwd(y0, ey0, e), Fwd(x1, ex1, -e), Fwd(y1, ey1, -e)
-	Stroke(h, g, n, left, ex0, right, ex1, top, ey0, true, w[1], salt .. "t")
-	Stroke(h, g, n, top, ey0, foot, ey1, left, ex0, false, w[1], salt .. "l")
-	Stroke(h, g, n, left, ex0, right, ex1, foot, ey1, true, w[2], salt .. "b")
-	Stroke(h, g, n, top, ey0, foot, ey1, right, ex1, false, w[2], salt .. "r")
+	joined = joined or 0
+	local tl, tr, bl, br = joined % 2 >= 1, joined % 4 >= 2, joined % 8 >= 4, joined % 16 >= 8
+	Stroke(h, g, n, left, ex0, right, ex1, top, ey0, true, w[1], salt .. "t", tl, tr)
+	Stroke(h, g, n, top, ey0, foot, ey1, left, ex0, false, w[1], salt .. "l", tl, bl)
+	Stroke(h, g, n, left, ex0, right, ex1, foot, ey1, true, w[2], salt .. "b", bl, br)
+	Stroke(h, g, n, top, ey0, foot, ey1, right, ex1, false, w[2], salt .. "r", tr, br)
 end
 
--- The halftone gathering into a corner of a rect `wide` x `tall` units, that corner at (x, ex), (y, ey): laid on
--- whole pixels from it and cut to the rect; nothing without a pixel size.
+-- Lays TONE on whole pixels into a rect's bottom right corner at x, y, cut to `wide` by `tall` units. Returns false and
+-- hides t when there's no room or no pixel size.
 local function Dots(t, g, x, ex, y, ey, wide, tall)
 	local per = g.per
 	if not per then t:Hide() return false end
@@ -187,19 +181,17 @@ local function Dots(t, g, x, ex, y, ey, wide, tall)
 	return true
 end
 
--- What stands in the foot band (UI.LookFoot's info, from its owner: chat's typing row), or a plain Say.
+-- Returns the typing row's voice, color and whether it's idle (UI.LookFoot's info).
 local SAY = { 1, 1, 1 }
 local function Voice(h)
 	local info = h.footInfo
 	return info and info.voice or "say", info and info.color or SAY, info and info.idle
 end
 
--- The balloon along the foot band: its keyline, inside and ink, each in three pieces across, and its tail.
 local function Balloon(h, g)
 	local voice, color, idle = Voice(h)
 	local foot = g.foot or 0
 	local shown = foot >= B_LEAST
-	-- (Made the first time the band opens for it.)
 	if shown then UI.LookMade(h, "comicBalloon") end
 	local B = h.comicBalloon
 	if not B then return end
@@ -210,19 +202,17 @@ local function Balloon(h, g)
 	B.box:SetShown(shown and emote)
 	B.boxKey:SetShown(shown and emote)
 	if not shown then return end
-	-- Fading in as the band opens; idle, the inside fades and the ink stays.
+	-- Fades in as the band opens. Idle, only the inside fades.
 	local open = min(1, foot / B_TALL)
 	local r, gr, b = color[1], color[2], color[3]
 	local kr, kg, kb = Blend(PAPER[1], PAPER[2], PAPER[3], r, gr, b, KEY_TONE)
 	local ir, ig, ib = Blend(BALLOON[1], BALLOON[2], BALLOON[3], r, gr, b, INSIDE_TONE)
 	local inside = INSIDE_A * (idle and IDLE or 1) * open
-	-- Framed round the words: their middle on the field's, their start and end PAD clear of the ink.
 	local field = h.footInfo and h.footInfo.field or FIELD
-	local words = foot - field.mid                               -- the words' middle, up from the plate's foot
+	local words = foot - field.mid                               -- the text's middle, up from the plate's foot
 	local x0, x1 = field.left - g.inset[1] - PAD - INNER_L, field.right - g.inset[3] - PAD - INNER_R
 	local top = words + FIELD_MID                                -- the art's top, up from the plate's foot
 	if emote then
-		-- A narration caption: square, round the words as the balloon is, its keyline round its ink.
 		local half = (B_TALL - 2 * B_PAD) / 2
 		local cx0, cx1 = field.left - g.inset[1] - PAD - DETAIL_EDGE, field.right - g.inset[3] - PAD - DETAIL_EDGE
 		Rect(B.boxKey, g, cx0 - 1.1, "L", words + half + 1.1, "B", cx1 - 1.1, "R", words - half - 1.1, "B")
@@ -251,8 +241,7 @@ local function Balloon(h, g)
 			else t:SetVertexColor(1, 1, 1, open) end
 		end
 	end
-	-- The tail rising from the balloon's top at the left: its keyline under the balloon's inside, its own inside over
-	-- the balloon's ink where they join, its ink (dashed for a whisper).
+	-- The tail, at the top left. Its inside covers the balloon's ink where they join.
 	local key, fill, ink = B.tail[1], B.tail[2], B.tail[3]
 	UI.LookWear(key, MEDIA .. "ComicTailKey")
 	UI.LookWear(fill, MEDIA .. "ComicTailFill")
@@ -265,13 +254,11 @@ local function Balloon(h, g)
 	ink:SetVertexColor(1, 1, 1, open)
 end
 
--- The rim round a placed content (Bar rim: dark, the plate; your color, a flat band of it, dots of ink in its corner
--- with heavy halftone), and the content's own ink.
+-- The ink around a placed content (the action bars' buttons), and outside it the colored rim (Bar rim: your color).
 local function Rim(h, g)
 	local keep = g.content
 	local placed = keep and g.head == 0
-	local colored = Option("rim") == "color"
-	-- (Its bands made the first time they show.)
+	local colored = Option(h, "rim") == "color"
 	if placed and colored then UI.LookMade(h, "comicRim") end
 	local bands, dots = h.comicRims, h.comicRimDots
 	if not placed then
@@ -288,20 +275,18 @@ local function Rim(h, g)
 		Rect(bands[3], g, 2, "L", t, "T", l, "L", b, "B")
 		Rect(bands[4], g, r, "R", t, "T", 2, "R", b, "B")
 		for _, band in ipairs(bands) do band:SetShown(colored) end
-		if not (colored and Level() >= HALFTONE.heavy and Dots(dots, g, 2, "R", 2, "B", g.w - 4, g.tall - 4)) then dots:Hide() end
+		if not (colored and Level(h) >= HALFTONE.heavy and Dots(dots, g, 2, "R", 2, "B", g.w - 4, g.tall - 4)) then dots:Hide() end
 	end
 	Box(h, g, h.comicN, l - DETAIL_EDGE, "L", t - DETAIL_EDGE, "T", r - DETAIL_EDGE, "R", b - DETAIL_EDGE, "B", DETAIL_EDGE, "detail", "content")
 end
 
--- The caption's color: yours (a sample's own, UI.LookAccent), or dark (the Caption option). Words stand on it, so
--- yours is held where its ink reads (Theme.FaceFor: itself while an ink reads on it, else lighter or darker
--- just far enough, its hue kept): a warrior's tan holds neither white nor black at a title's contrast.
+-- Theme.FaceFor makes your color just light or dark enough for text to read on it. Some, like a warrior's tan, have
+-- too little contrast with both white and black.
 local function CaptionColor(h)
-	if Option("caption") == "dark" then return DARK_CAPTION[1], DARK_CAPTION[2], DARK_CAPTION[3] end
+	if Option(h, "caption") == "dark" then return DARK_CAPTION[1], DARK_CAPTION[2], DARK_CAPTION[3] end
 	return Theme.FaceFor(UI.LookAccent(h)())
 end
 
--- The caption and its shadow in the piece's colors; the rim's bands in yours. Each once it is made, and at every dress.
 local function DressCaption(h)
 	Theme.Paint(h.comicCaption, function()
 		local r, g, b = CaptionColor(h)
@@ -323,15 +308,13 @@ local function DressRim(h)
 	Theme.Tint(h.comicRimDots, function() return INK[1], INK[2], INK[3], RIM_DOTS end)
 end
 
--- Whether a head names title words (shown, not empty): a caption may stand behind them.
 local function Titled(g)
 	local fs = g.title
 	if not (fs and fs:IsShown()) then return false end
 	local text = fs:GetText()
 	return text ~= nil and not issecretvalue(text) and text ~= ""
 end
--- How wide the words are drawn (all of them, in the font they wear now: measured after they are lettered), and their
--- size; nil while it can't be told.
+-- Returns the text's full width and font size, or nil if it can't be measured. Set the font first (Letter).
 local function Width(fs)
 	local sw = fs:GetUnboundedStringWidth()
 	if not sw or issecretvalue(sw) or sw <= 0 then return end
@@ -339,16 +322,14 @@ local function Width(fs)
 	if not size or issecretvalue(size) then size = 12 end
 	return sw, size
 end
--- Where the caption stands on its words, by how they are justified: its point on theirs, and how far out.
+-- Text justification -> the caption's anchor point, and which way PAD_X goes.
 local JUSTIFY = { LEFT = { "LEFT", -1 }, CENTER = { "CENTER", 0 }, RIGHT = { "RIGHT", 1 } }
--- The ink round a caption: a nine slice, its lines CAPTION_IN in from its edges (so it stands that far out round the
--- caption), its corners CAPTION_SLICE.
+-- A caption's ink: a nine slice with its lines CAPTION_IN from its edges.
 local CAPTION_INK, CAPTION_IN, CAPTION_SLICE = MEDIA .. "ComicCaption", 4, 8
 
--- The title words a caption stands behind, lettered for it (Theme.Letter: the ink that reads on the caption, the
--- theme's text effect against that ink); our own words only: a game window's title is inked by its kit through
--- UI.TitleInk. Given back when no caption stands behind them.
-local captioned = setmetatable({}, { __mode = "k" })   -- font string -> the housing whose caption it stands on
+-- Titles with a caption behind them get a text color readable on it. Only our titles: a game window's title gets its
+-- color from UI.TitleInk.
+local captioned = setmetatable({}, { __mode = "k" })   -- font string -> the housing with the caption
 local function Letter(fs, h)
 	Theme.Letter(fs, { ground = function() return CaptionColor(h) end })
 end
@@ -358,14 +339,13 @@ local function Unletter(fs)
 	Theme.Ink(fs, C.head)
 end
 
--- The head's line: one swipe of the brush across its foot, its row and how far it reaches the piece's own. It stays
--- under the title, caption or not, as the accent line does in every look.
+-- The brush swipe that replaces the head's accent line.
 local function Swipe(h, g)
 	local t, head = h.comicRule, g.head or 0
 	if head <= 0 then t:Hide() return end
 	local u, v = UI.LookSeed(h, "swipe")
 	local row = floor(u * SWIPES) % SWIPES
-	local half = SWIPE_BAND * (Option("ink") == "fine" and SWIPE_FINE or 1) / 2
+	local half = SWIPE_BAND * (Option(h, "ink") == "fine" and SWIPE_FINE or 1) / 2
 	local at = head - UI.LINE / 2
 	local short = (1 - (REACH[1] + (REACH[2] - REACH[1]) * v)) * max(0, (g.w or 0) - 2 * EDGE)
 	Rect(t, g, EDGE, "L", at - half, "T", EDGE + short, "R", at + half, "T")
@@ -373,10 +353,9 @@ local function Swipe(h, g)
 	t:Show()
 end
 
--- The caption box behind a head's title: standing on the words themselves (wherever their owner lays them, whenever
--- the game lays them out), as wide as they are and a pad, its ink round it and (heavy halftone) a printed shadow of
--- dots in its own color down and right of it, never behind the words; the head's swipe below.
-local captions = setmetatable({}, { __mode = "k" })   -- housings with a caption up: fitted again when the font changes
+-- The caption is anchored to the title itself, so it follows wherever the owner puts it. Its size comes from the text,
+-- so a new font means a new fit.
+local captions = setmetatable({}, { __mode = "k" })   -- housings showing a caption
 Shy:On("SHY_FONT", function()
 	for h in pairs(captions) do UI.LookFit(h, true) end
 end)
@@ -384,10 +363,10 @@ local function Caption(h, g)
 	local head = g.head or 0
 	local ink = h.comicCaptionInk
 	local titled = head > 0 and Titled(g)
-	local fs, was = g.title, h.comicLettered   -- the words now, and the ones it lettered last
+	local fs, was = g.title, h.comicLettered   -- the title now, and the one last inked
 	if was and (was ~= fs or not titled) and captioned[was] == h then Unletter(was) end
 	h.comicLettered = nil
-	-- Lettered first, so the words are measured in the font they wear on the caption.
+	-- Before Width: this can change the font.
 	if titled and g.titleOwn then
 		captioned[fs] = h
 		h.comicLettered = fs
@@ -396,7 +375,6 @@ local function Caption(h, g)
 	local sw, size
 	if titled then sw, size = Width(fs) end
 	captions[h] = sw and true or nil
-	-- (The caption made the first time it stands behind words.)
 	if sw then UI.LookMade(h, "comicCaption") end
 	local cap, dots = rawget(h, "comicCaption"), rawget(h, "comicCaptionDots")
 	if sw then
@@ -410,8 +388,7 @@ local function Caption(h, g)
 		ink:SetPoint("TOPLEFT", cap, "TOPLEFT", -CAPTION_IN, CAPTION_IN)
 		ink:SetPoint("BOTTOMRIGHT", cap, "BOTTOMRIGHT", CAPTION_IN, -CAPTION_IN)
 		ink:Show()
-		-- Its printed shadow: the caption's own shape set down and right under it, a screen of dots a texel a pixel.
-		if Level() >= HALFTONE.heavy and g.per then
+		if Level(h) >= HALFTONE.heavy and g.per then
 			dots:ClearAllPoints()
 			dots:SetPoint("TOPLEFT", cap, "TOPLEFT", CAPTION_DROP[1], -CAPTION_DROP[2])
 			dots:SetPoint("BOTTOMRIGHT", cap, "BOTTOMRIGHT", CAPTION_DROP[1], -CAPTION_DROP[2])
@@ -430,14 +407,10 @@ local function Caption(h, g)
 	Swipe(h, g)
 end
 
--- A button (UI.KEY_MAKES): its edge inked by hand as the panels are, light along the top and the left, heavy down
--- the shadow sides, on a matte face, and kept off the dark page by a keyline as a balloon is (ComicKeyPlate: thin
--- along the top and the left, heavier down the shadow sides, as a print a little off register): newsprint touched
--- with your color at rest, your color under the mouse and on the primary. Under the mouse a little white ink lifts
--- the face too (no light: paper isn't lit); the primary takes your color flat, as a caption does. A bare piece at
--- rest shows none of it.
+-- Buttons. The keyline is off-white at rest, and in your color under the mouse and on the primary button. A button with
+-- no plate shows it only under the mouse.
 local KEY_PLATE, KEY_REACH, KEY_SLICE = MEDIA .. "ComicKeyPlate", 2, 8
-local PLATE_TONE, PLATE_REST = 0.2, 0.85   -- how far the keyline at rest leans to your color; its strength then
+local PLATE_TONE, PLATE_REST = 0.2, 0.85   -- at rest: how far the keyline blends to your color, and its alpha
 local function KeyBuild(f)
 	local plate = f:CreateTexture(nil, "BACKGROUND", nil, -2)
 	UI.LookWear(plate, KEY_PLATE, nil, nil, KEY_SLICE)
@@ -463,9 +436,8 @@ UI.KEY_MAKES.comic = { edge = { MEDIA .. "ComicKey", 6 }, rim = "dark", hover = 
 	art = { name = "Comic", over = { color = { 1, 1, 1 }, a = 0.9, blend = true } },
 	build = KeyBuild, mark = KeyMark }
 
--- A scroll bar (UI.LookKind's `scroll`): its track a column of dots in your color, a printed screen; its thumb inked
--- round. Each follows the core's track and thumb (shown as they are, as wide and as long).
-local SCROLL_DOTS, SCROLL_W, SCROLL_INK = 0.55, 4, 1   -- the dots' strength, their column's width; the ink round the thumb
+-- Scroll bars (UI.LookKind's scroll): a column of dots over the core's track, and ink around its thumb.
+local SCROLL_DOTS, SCROLL_W, SCROLL_INK = 0.55, 4, 1   -- the dots' alpha and width; the ink's thickness
 local function ScrollLay(s)
 	local area = s.area
 	local on = s.on
@@ -500,7 +472,7 @@ local function Scroll(area, thumb, track, on)
 		area:HookScript("OnSizeChanged", Follow)
 	end
 	s.on = on
-	track:SetAlpha(on and 0 or 1)
+	area:ShowSlim(true, not on)
 	if on then
 		local accent = UI.LookAccent(area)
 		Theme.Tint(s.dots, accent, SCROLL_DOTS)
@@ -512,12 +484,11 @@ end
 UI.LookKind("comic", {
 	name = "Comic",
 	docks = "ornate",
-	-- A stroke of the brush in black ink, thick, lifting only at its ends.
 	divider = { lines = { { 0, "dark", 0.95 }, { 1, "dark", 0.95 } }, tall = 0.7, fade = 0.2 },
 	strength = 92, wells = 100,
 	words = "Hand-inked panels with caption boxes in your color.",
 	short = "Inked comic panels",
-	caption = true,   -- (the talk stage names who speaks on a caption box)
+	caption = true,
 	options = {
 		{ key = "halftone", label = "Halftone", kind = "choice", default = "light",
 			choices = { { value = "off", text = "Off" }, { value = "light", text = "Light" }, { value = "heavy", text = "Heavy" } },
@@ -537,48 +508,46 @@ UI.LookKind("comic", {
 		r, g, b = Blend(r, g, b, NIGHT[1], NIGHT[2], NIGHT[3], NIGHT_TONE)
 		return r, g, b, a
 	end,
-	-- The strip is put away: a head is the dark panel, its title set off in a caption of the look's own.
+	-- No strip: the head is the bare panel.
 	strip = function(r, g, b) return r, g, b, 0, false end,
 	toneFill = function(r, g, b) return Blend(r, g, b, NIGHT[1], NIGHT[2], NIGHT[3], 0.5) end,
 	toneBorder = function(r, g, b) return Blend(r, g, b, INK[1], INK[2], INK[3], 0.5) end,
 	shade = false,
 	inset = 1,
 	border = 4,
-	-- Its ring round a circle (UI.LookRingFiles): inked round by hand, the panel inside, a swipe of your color along it.
 	ring = function() return UI.LookRingFiles(Shy.MEDIA .. "RingComic", { key = true, fine = true }) end,
 	rims = false,
-	-- Ink round the panel, its printed shadow, the caption and the swipe in the head, the balloon in the foot:
-	-- nothing across the face.
-	-- A chat bubble's tail (UI.LookTail): the panel's ink at its weight, brushed on round it.
-	tail = function() return "Comic" .. (Option("ink") == "fine" and "Fine" or "Bold"), { { layer = "Ink", color = { 1, 1, 1 } } } end,
+	tail = function(h) return "Comic" .. (Option(h, "ink") == "fine" and "Fine" or "Bold"), { { layer = "Ink", color = { 1, 1, 1 } } } end,
+	-- No `face`: this look lays nothing across a housing's face.
 	edge = { "comicRun", "comicCap", "comicDropRight", "comicDropFoot", "comicRimTop", "comicRimBottom", "comicRimLeft",
 		"comicRimRight", "comicRimDots", "comicCaption", "comicCaptionDots", "comicCaptionInk", "comicCaptionKey", "comicRule",
 		"comicCaptionInside", "comicBallooninkL", "comicBallooninkM", "comicBallooninkR", "comicBallooninsideL",
 		"comicBallooninsideM", "comicBallooninsideR", "comicBalloonkeyL", "comicBalloonkeyM", "comicBalloonkeyR",
 		"comicTailInk", "comicTailFill", "comicTailKey" },
+	corners = {},    -- no corner art, but UI.Meet has to find the joined corners for Box
+	joins = true,
 	ownsFoot = true,
-	bar = "inked",   -- the bars brushed by hand: ink along the top and the foot, a dry brush dragged out of it
-	slot = "inked",   -- icons inked round by hand, as the panels are
-	ground = "ink",   -- their wells brushed as the bars are: the frame's shadow cut by hand, a dry glint
-	lineAlpha = 0,   -- the head's line is a brush swipe
+	bar = "inked",
+	slot = "inked",
+	ground = "ink",
+	lineAlpha = 0,   -- Swipe draws the head's line
 	scroll = Scroll,
-	text = "outline",   -- lettered as comics are, while no text effect is picked
+	text = "outline",
 
 	build = function(h, kit)
 		local owner = kit.owner
-		-- The printed shadow: a band along the right and one along the foot, offset down and right.
+		-- The panel's shadow: one band along the right, one along the foot.
 		h.comicDrop = { kit.Reg("comicDropRight", owner:CreateTexture(nil, "BACKGROUND", nil, -7)),
 			kit.Reg("comicDropFoot", owner:CreateTexture(nil, "BACKGROUND", nil, -7)) }
-		-- The caption and its printed shadow under it, made the first time a caption stands behind a title.
+		-- Later: made the first time they're needed (UI.LookMade).
 		kit.Later("comicCaption", function()
 			kit.Reg("comicCaption", owner:CreateTexture(nil, "BORDER", nil, 1))
 			UI.LookWear(kit.Reg("comicCaptionDots", owner:CreateTexture(nil, "BORDER", nil, 0)), DOTS, "REPEAT", "REPEAT")
 			DressCaption(h)
 		end)
-		-- The head's swipe, under the caption; the caption's ink (made with the rest: it lies among the panel's).
+		-- comicCaptionInk isn't left for later: it shares a sublevel with the panel's ink, so its order counts.
 		UI.LookWear(kit.Reg("comicRule", owner:CreateTexture(nil, "BORDER", nil, -1)), SWIPE)
 		UI.LookWear(kit.Reg("comicCaptionInk", owner:CreateTexture(nil, "ARTWORK", nil, 1)), CAPTION_INK, nil, nil, CAPTION_SLICE)
-		-- The rim round a placed content, made the first time it shows.
 		kit.Later("comicRim", function()
 			h.comicRims = {}
 			for i, side in ipairs({ "Top", "Bottom", "Left", "Right" }) do
@@ -589,8 +558,6 @@ UI.LookKind("comic", {
 			UI.LookWear(h.comicRimDots, TONE)
 			DressRim(h)
 		end)
-		-- The balloon: keyline, inside, ink (three across each), the tail's three, and an emote's square caption. Made
-		-- the first time a foot band opens for it.
 		kit.Later("comicBalloon", function()
 			local B = { key = {}, inside = {}, ink = {}, tail = {} }
 			for i, part in ipairs({ "key", "inside", "ink" }) do
@@ -601,7 +568,7 @@ UI.LookKind("comic", {
 			for i, part in ipairs({ "Key", "Fill", "Ink" }) do
 				B.tail[i] = kit.Reg("comicTail" .. part, owner:CreateTexture(nil, "ARTWORK", nil, i == 1 and 2 or 4 + i))
 			end
-			-- An emote's caption: under the ink (the detail box is drawn with the panel's, ARTWORK 1).
+			-- An emote's caption. Its ink is drawn over it by Box, at ARTWORK 1.
 			B.boxKey = kit.Reg("comicCaptionKey", owner:CreateTexture(nil, "ARTWORK", nil, -1))
 			B.box = kit.Reg("comicCaptionInside", owner:CreateTexture(nil, "ARTWORK", nil, 0))
 			h.comicBalloon = B
@@ -610,9 +577,8 @@ UI.LookKind("comic", {
 
 	dress = function(h)
 		local accent = UI.LookAccent(h)
-		-- The printed shadow follows the Background strength (its dots or its solid band are fit's).
 		for _, t in ipairs(h.comicDrop) do
-			Theme.Tint(t, function() return INK[1], INK[2], INK[3], (Level() > 0 and DROP_DOTS or DROP_SOLID) * UI.LookThrough("comic") end)
+			Theme.Tint(t, function() return INK[1], INK[2], INK[3], (Level(h) > 0 and DROP_DOTS or DROP_SOLID) * UI.LookThrough("comic") end)
 		end
 		if rawget(h, "comicCaption") then DressCaption(h) end
 		Theme.Tint(h.comicRule, accent, 1)
@@ -623,12 +589,11 @@ UI.LookKind("comic", {
 	fit = function(h, g)
 		local n = { run = 0, cap = 0 }
 		h.comicN = n
-		-- The printed shadow (none under a window: it may stand over its content): a screen of dots with the halftone
-		-- on, else solid.
+		-- The panel's shadow. None on a window (h.solid), whose housing may be drawn over its content.
 		local right, below = h.comicDrop[1], h.comicDrop[2]
 		Rect(right, g, 0, "R", DROP, "T", -DROP, "R", -DROP, "B")
 		Rect(below, g, DROP, "L", 0, "B", 0, "R", -DROP, "B")
-		local dotted = Level() > 0 and g.per ~= nil
+		local dotted = Level(h) > 0 and g.per ~= nil
 		for i, t in ipairs(h.comicDrop) do
 			if dotted then
 				local across = i == 2
@@ -645,13 +610,13 @@ UI.LookKind("comic", {
 		Caption(h, g)
 		Rim(h, g)
 		Balloon(h, g)
-		-- The panel's own ink, last: over everything else of the look's.
-		Box(h, g, n, 0, "L", 0, "T", 0, "R", 0, "B", EDGE, "panel", "panel")
+		-- Last, so the panel's ink is over the rest.
+		Box(h, g, n, 0, "L", 0, "T", 0, "R", 0, "B", EDGE, "panel", "panel", UI.Meet and UI.Meet.Joined(h))
 		UI.LookPool(h, "comicRun"):Done(n.run)
 		UI.LookPool(h, "comicCap"):Done(n.cap)
 	end,
 
-	-- The core letters every title of its own in the look: only the ones a caption stands behind are Comic's to ink.
+	-- The core calls this for each of its titles. Only those with a caption need different ink.
 	title = function(fs, on)
 		if not on then
 			if captioned[fs] then Theme.Letter(fs, { ground = false }) end
@@ -661,6 +626,5 @@ UI.LookKind("comic", {
 		local h = captioned[fs]
 		if h then Letter(fs, h) end
 	end,
-	-- A game window's title words on a caption (kit:Head): the ink that reads on it.
 	titleInk = function() return Theme.OnColor(CaptionColor()) end,
 })

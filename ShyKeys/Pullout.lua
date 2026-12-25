@@ -1,25 +1,17 @@
--- ShyKeys: The guide pulled out: on screen while you play
--- (Shy.Keys is written across this folder's files, in the order the TOC lists them.)
+-- The How to play guide as a small window that stays on screen (ns.cardBox), and Hot.Follow, which keeps the
+-- number row's bindings in step with its bars.
 
 local ADDON, ns = ...
 
 local Shy, UI = Shy, Shy.UI
 local Keys = Shy.Keys
 local DB = ns.DB
-local Button, C, HOT, Hot = ns.Button, ns.C, ns.HOT, ns.Hot
+local C, HOT, Hot = ns.C, ns.HOT, ns.Hot
 local ICON, NONE, Plate, Theme = ns.ICON, ns.NONE, ns.Plate, ns.Theme
 local watched = ns.watched
 
----------------------------------------------------------------------------
--- The guide pulled out: on screen while you play
----------------------------------------------------------------------------
-
--- How to play at your level, as a window of its own that stays on screen: what to press against one enemy and
--- against several, each as your key and the ability, its when at the right. Opened and closed at any time
--- (ShyKeysDB.keysGuide): from the Keys room, `/shy guide` or its own ×. It stands at the top left until you drag it
--- elsewhere, and follows your level, your build and how you move as they change.
+-- Sizes. `most` is how many steps a list shows, `least` the narrowest you can drag it.
 local CARD = { width = 280, least = 230, row = 22, slot = 18, plate = 18, pad = 10, gap = 6, caption = 16, most = 7, glyph = 14 }
-
 
 function Keys.GuideShown() return DB().keysGuide == true end
 
@@ -57,7 +49,7 @@ local function CardRow(parent)
 	row.name:SetJustifyH("LEFT")
 	row.name:SetWordWrap(false)
 	function row:Set(step)
-		-- (a gamepad's button: its own glyphs in the plate's place, the picture after them)
+		-- A gamepad button shows its glyphs instead of a key plate.
 		local pad = Keys.IsPad(step.key) and ns.PadPlate ~= nil
 		if pad and not self.pad then
 			self.pad = ns.PadPlate(self, CARD.glyph)
@@ -71,7 +63,7 @@ local function CardRow(parent)
 			self.well:ClearAllPoints()
 			self.well:SetPoint("LEFT", pad and self.pad or self.plate, "RIGHT", 6, 0)
 		end
-		self.key:SetText(step.key and not pad and Plate(step.key) or "-")   -- (no key yet: still to train)
+		self.key:SetText(step.key and not pad and Plate(step.key) or "-")   -- no key: not trained yet
 		self:SetAlpha(step.untrained and 0.6 or 1)
 		self.plate:SetWidth(math.max(CARD.plate, math.ceil(self.key:GetStringWidth()) + 10))
 		self.icon:SetTexture(step.icon or ICON)
@@ -90,20 +82,18 @@ local function MakeCard()
 		title = "How to play",
 		width = CARD.width,
 		height = 120,
-		-- At the top left, where the windows you talk through open (a quest giver's, the mail, a vendor's): they
-		-- stand over it while open. Dragged by its header anywhere; it keeps where you put it.
+		-- The game opens its quest, mail and vendor windows here too. They cover this one.
 		point = { "TOPLEFT", "TOPLEFT", 16, -16 },
 		shown = function() return not ns.T.asleep and Keys.GuideShown() and Keys.Mine() ~= nil and Keys.Mine().opts.play ~= nil end,
 		hang = true,   -- grows downward, so the heading stays put
-		-- Sized from its sides it flows: the rows take the width, the height is what they need.
+		-- Only the width can be dragged. Fill sets the height.
 		grip = { flow = function(self, w) self:SetWidth(w) self:Fill() end, min = { CARD.least, 80 } },
 	})
-	-- What it says stands on its body, inside the width the screen's plan gives it, as tall as it needs (UI.Body).
 	box.head = UI.Head(box, { size = "piece", title = "How to play", drag = box, close = function() Keys.ShowGuide(false) end,
 		panel = { hud = true, brackets = false }, body = true })
-	-- The look keeps another clearance round the body: laid out again.
+	-- Another theme can change the body's margins.
 	Shy:On("SHY_BODY", function(f) if f == box then box:Fill() end end)
-	-- What is written straight on the box stands on a frame above its body, whose sheet would cover it.
+	-- The body's background would cover text put straight on the box, so the text gets a frame above it.
 	local face = CreateFrame("Frame", nil, box)
 	face:SetAllPoints(box)
 	box.level = UI.Text(face, "", UI.TYPE.body, true, C.head)
@@ -125,7 +115,7 @@ local function MakeCard()
 		box.lists[i] = list
 	end
 
-	-- Laid out top down for what it shows now, as tall as that.
+	-- Updates the content, places it from the top down, and sets the height to fit.
 	function box:Fill()
 		if not self:IsShown() then return end
 		local mine = Keys.Mine()
@@ -139,7 +129,6 @@ local function MakeCard()
 		self.level:SetPoint("TOPLEFT", inside, "TOPLEFT", CARD.pad, -y)
 		self.level:SetText(("Level %d%s"):format(level, build and (", " .. build) or ""))
 		y = y + 16
-		-- (what waits at your trainer, and what to buy first)
 		local list, sum
 		if play then list, sum = Keys.Training(play) end
 		local said = Keys.TrainingSays(list, sum)
@@ -199,10 +188,9 @@ local function MakeCard()
 	box:Fill()
 end
 
--- The hotkeys follow who is playing: on key bindings the account shares, a class with a stance bar has it on
--- 1 2 3 and another has those keys on the flyout. And they follow a flyout's bar laid another way. Only keys set
--- here and still as set are touched, and a number row left on another shape of its bar, out of a fight. Never
--- while a layout is on trial: it follows once that is answered (Tips.lua).
+-- Rebinds the number row when it no longer matches its bars: a side bar changed shape, or another class with
+-- different stances is using the same account-wide bindings. Take's quiet mode leaves your own bindings alone.
+-- Waits while you're in combat (HOT.follow), trying out a layout or in Edit Mode (both set in Tips.lua).
 function Hot.Follow()
 	if not Hot.On() or ns.T.asleep then return end
 	if HOT.trying or HOT.arranging then return end
@@ -212,16 +200,14 @@ function Hot.Follow()
 	end
 	HOT.follow = false
 	local mine = watched[1]
-	if mine and Keys.Old(mine.addon) then return end   -- (an older layout: its keys stay as they are until it is taken)
+	if mine and Keys.Old(mine.addon) then return end   -- an older layout stays until you update it
 	local result = Hot.Take(mine and mine.opts, true)
-	-- (a key that presses another button now, a flyout's bar laid another way: the job on it follows)
+	-- The keys press other buttons now, so move their abilities there.
 	if result and result.bound > 0 and mine and Keys.Has(mine.addon) and not Keys.Old(mine.addon) and not Keys.Paused(mine.addon) then
-		local laid = Keys.Apply(mine.addon, mine.jobs, mine.opts, "keys")   -- (the keyboard's keys changed: the gamepad stays)
+		local laid = Keys.Apply(mine.addon, mine.jobs, mine.opts, "keys")   -- not the gamepad
 		if laid then mine.waiting = laid.waiting end
 	end
 end
 
----------------------------------------------------------------------------
-
--- What the files after this one use.
+-- Used by later files.
 ns.MakeCard = MakeCard

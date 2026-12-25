@@ -1,12 +1,6 @@
--- What a character at the top level still climbs, beside a faction's standing: your PvP rank and your Legacy
--- track. Each is told to Rep.lua as a kind, so the bars, the stats window, the hover and the menu read all
--- three the same way: how far through this step, the pace, the time to the next, what the next one gives.
+-- Your PvP rank and your Legacy points, added to Rep.lua as kinds so they show wherever a reputation does.
 --
--- A kind's data is shaped as the game's own faction data is (factionID, name, reaction, currentStanding and
--- the two thresholds), with a step as its "reaction": the rank you hold, the Legacy points you have.
---
---   ns.Tracks.Open(kind)   a kind's menu row's own click: where the game's button can't be pressed (a kind's
---                          secure, Shy.GameClick), it says the window opens once the fight is over
+-- A kind's data has the fields of the game's faction data. `reaction` is your rank, or your number of Legacy points.
 
 local ADDON, ns = ...
 local S = ns.Stats
@@ -17,12 +11,13 @@ local C = UI.colors
 local Tracks = {}
 ns.Tracks = Tracks
 
-local RANK_FACTION = 2800   -- the faction the game's rank window reads
+local RANK_FACTION = 2800   -- the game keeps PvP rank points as a faction
 local LEGACY_FACTION = Constants.LegacyConsts.LEGACY_REWARD_TRACK_FACTION_ID
 local HONOR = Constants.CurrencyConsts.HONOR_CURRENCY_ID
-local FRESH = 2             -- seconds a reading is kept with no news of a change
-local SOON = 7 * 86400      -- a season's end is said in gold from here
+local FRESH = 2             -- seconds before a reading is out of date
+local SOON = 7 * 86400      -- the season's end turns gold this close to it
 
+-- nil for a secret value.
 local function Plain(v)
 	if issecretvalue(v) then return nil end
 	return v
@@ -32,7 +27,8 @@ local function Total(faction, level)
 	return Plain(C_MajorFactions.GetTotalReputationForRenownLevel(faction, level)) or 0
 end
 
--- One reading kept: read again on news of a change, or once it is FRESH seconds old.
+-- Caches read(data), which fills `data` and returns true if it could. Returns two functions: one gets the data (nil if
+-- it couldn't be read), the other marks it out of date.
 local function Kept(read)
 	local box = { data = {}, at = -FRESH }
 	local function Data()
@@ -47,7 +43,7 @@ local function Kept(read)
 	return Data, Stale
 end
 
--- The first rewards past `level`, and the step that gives them.
+-- Returns the next reward's name, the level that gives it, and how many rewards that level has.
 local function NextReward(faction, level, top)
 	for step = level + 1, top do
 		local rewards = C_MajorFactions.GetRenownRewardsForLevel(faction, step)
@@ -94,8 +90,7 @@ local function SideColor()
 	return sides[side]
 end
 
--- What the hover adds for your rank: the next reward, how much this week still lets you earn, the season's
--- end and the honor you hold against its cap.
+-- Extra rows for the hover card: { left, right, color }, or { under = text } for a small line below the last one.
 local function RankRows(data)
 	local rows = {}
 	local reward, at, count = NextReward(RANK_FACTION, data.reaction, data.top)
@@ -106,7 +101,7 @@ local function RankRows(data)
 	if data.week > 0 then
 		local left = data.weekTotal - data.currentStanding
 		if data.reaction >= data.week or left <= 0 then
-			rows[#rows + 1] = { "This week", "As far as it goes", C.alert }
+			rows[#rows + 1] = { "This week", "At the cap", C.alert }
 		else
 			rows[#rows + 1] = { "Left this week", S.Number(left), C.text }
 			rows[#rows + 1] = { under = "Up to " .. RankTitle(data.week) }
@@ -126,7 +121,7 @@ end
 
 Rep.AddKind({
 	id = "rank", title = "PvP rank",
-	open = "Open your character window", secure = "character", Open = function() Tracks.Open("rank") end,
+	open = "Open your character window", secure = "character", Open = function() Tracks.Open() end,
 	events = { "MAJOR_FACTION_RENOWN_LEVEL_CHANGED" },
 	words = { per = "Rank points per hour", amount = "Rank points", steps = "Ranks", as = "As %s", gains = "Gains",
 		tiles = { count = "Gains", time = "This rank" } },
@@ -179,7 +174,7 @@ end
 
 Rep.AddKind({
 	id = "legacy", title = LEGACY_BUTTON,
-	open = "Open your Legacy", secure = "legacy", Open = function() Tracks.Open("legacy") end,
+	open = "Open your Legacy", secure = "legacy", Open = function() Tracks.Open() end,
 	events = {},
 	words = { per = "Progress per hour", amount = "Progress", steps = "Points", as = "At %s", gains = "Gains",
 		tiles = { count = "Gains", time = "Since last point" } },
@@ -197,10 +192,9 @@ Rep.AddKind({
 	Rows = LegacyRows,
 })
 
--- The game's own window for a kind: the character window (your rank is one of its tabs), your Legacy. The menu's
--- row presses the game's own button for it (a kind's secure, Shy.GameClick): opened from our code, the character
--- window reads your health as ours and throws. Turning it to the rank tab from here would leave its fields written
--- by us, so it opens on its first page. The row's own click comes only where the button can't be pressed: a fight.
+-- The menu row opens the game's window by pressing the game's button (`secure`). Opening the character window from
+-- addon code taints it and causes errors, and so would switching it to the rank tab. This only runs in combat, when
+-- that button can't be pressed.
 function Tracks.Open()
 	if InCombatLockdown() then ns.T:Print("that opens once the fight is over.") end
 end

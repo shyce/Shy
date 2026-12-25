@@ -44,8 +44,7 @@ local function TipOf(icon)
 		lines[#lines + 1] = ("It takes the place of your %s on them."):format(B.Name(B.BLESSINGS[o.replaces].spells[1]) or "blessing")
 	end
 	if icon.far then lines[#lines + 1] = "Out of range." end
-	return { title = o.spell, sub = sub, text = #lines > 0 and table.concat(lines, "\n") or nil,
-		hints = { { "left", o.fresh and ("Cast it on " .. name) or "Renew it" } } }
+	return { title = o.spell, sub = sub, text = #lines > 0 and table.concat(lines, "\n") or nil }
 end
 O.TipOf = TipOf   -- for tests
 
@@ -205,7 +204,8 @@ function O.Apply()
 	O.Refresh()
 end
 
--- Puts the label above (or below when wrapping up) the row, from its near end. Cut to `room` so it never runs into what's beside it.
+-- Puts the label above the row (below it when wrapping up), from the row's near end. It's cut to `room`, so it never
+-- runs into the piece beside it.
 local function Over(right, room, up)
 	if up then
 		label:SetPoint(right and "TOPLEFT" or "TOPRIGHT", tray, right and "BOTTOMLEFT" or "BOTTOMRIGHT", 0, -3)

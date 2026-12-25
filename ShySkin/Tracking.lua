@@ -1,24 +1,18 @@
--- Tracking on the square minimap: a lens on the map holding what you are finding, and a tray under the
--- strip to choose what you find and what the map shows.
+-- Tracking on the square minimap: a round button in the map's top left corner, and the list it opens. Minimap.lua hides
+-- the game's tracking button while this is on.
 --
--- The lens is a glass in the dial's ring in the map's top left corner. While you are finding something
--- it stays up; so too after dying stopped it (gold: one click finds it again). Holding nothing it is the
--- map's furniture, up with the zoom and the dial while the mouse is on the map. A click opens the tray,
--- a right click stops or finds the last again. The wheel over it zooms the map, as anywhere on the map.
--- Finding more than one thing, the others stand behind the lens as glasses of its own make, each out past
--- the one before as a hand of cards is held: close at rest, dealt wide under the mouse, where the hover
--- names them all. They are made the first time a second find is on and move only while they are dealt, so
--- one find costs what it did.
--- The tray is the column's make (Shy.Top.Make): the lens and what it says, a cell for each thing you
--- can find, two abreast, then a strip of squares for what the map shows, named by the heading over it. A
--- square wears the family's painted picture of what it shows (Shy.Art), the game's where there is none.
--- A spell's row is a cast, so what was asked for shows at once and for ASKED seconds, then what the game
--- says (MINIMAP_UPDATE_TRACKING).
--- The game's own tracking button and its mail flag are faded and deaf meanwhile, so the map's corner is the
--- lens's alone (Minimap.lua, Place); nothing of the game's is touched here.
--- A picture of the game's is set once, plainly, as every slot sets its own: set again with another filter
--- while the game was still reading it, a spell's picture took the client down. Our own art is drawn for the
--- size it is shown at.
+-- Names used here:
+--   lens     the button. It shows the icon of the tracking spell that's on, or a magnifying glass.
+--   find     a tracking spell, like Find Herbs
+--   shows    what else the map can mark, like mailboxes (the filters in the game's tracking menu)
+--   lost     the find that stopped when you died. The lens turns gold, and a click casts it again.
+--   cards    more round icons behind the lens, one for each other find that's on. They spread out while the mouse is
+--            on the lens.
+--   tray     the list: a cell for each find, two in a row, then a strip of squares for `shows`
+--   furnish  the opacity Minimap.lua gives the lens while nothing is on. It fades in with the zoom and dial.
+--
+-- Don't call SetTexture again on a spell's icon while the game is still loading it: with another filter, that crashed
+-- the client. That's why the code here only sets an icon when it changed.
 
 local ADDON, ns = ...
 local UI, Theme = Shy.UI, Shy.Theme
@@ -30,47 +24,47 @@ local L = {}
 ns.Lens = L
 
 local K = {
-	ON_MAP = 3,                    -- in from the map's corner, as the zoom and the dial
-	LEVEL = Shy.MINIMAP_LEVEL.over,   -- over the map and its pins, as the zoom
-	GLASS = 18,                    -- the picture under the glass (the small dial's)
-	CROP = 0.08,                   -- a spell picture's own frame, cut off
-	GLYPH = 12, REST = 0.62,       -- the lens with nothing in it, and how quiet it is at rest
-	LOST = 0.55,                   -- how dark the picture of what stopped is
-	GLOW = 2.1, GLOW_OVER = 0.34, GLOW_LOST = 0.6,
-	ASKED = 1.5,                   -- seconds a pick shows before the game has said so
-	GLEAM = 0.7, GLEAM_REACH = 150, GLEAM_WIDE = 2,
-	WORDS = 6,                     -- the tray's words, past the lens
-	CAPTION = UI.TYPE.tiny, TITLE = UI.TYPE.card, APART = 6.5,
-	PICTURE = 16,                  -- a square's picture, in the strip of what the map shows
-	WASH = 0.5, BAND = 2, OFF = 0.5,
-	NAME = 11,                     -- a find's name, two cells abreast
-	ABOVE = 20,                    -- the lens's frame level over its tray
-	DECK = 3,                      -- the glasses that can stand behind the lens (the hover names any past them)
-	OVER = 8,                      -- the lens's frame level over the map's: two under it for each glass behind
-	PEEK = 9, FAN = 20,            -- how far each stands out past the one before: at rest, and under the mouse
-	DEAL = 0.16,                   -- seconds a glass takes to its place
-	CAST = 80, SHADE = 0.75, FACE = 25,   -- the shadow the one before casts on a glass, and the face it falls on
-	SAYS = 20,                     -- the letters two names may take in the tray's title
+	ON_MAP = 3,                    -- inset from the map's corner, the same as the zoom and dial
+	LEVEL = Shy.MINIMAP_LEVEL.over,   -- frame levels over the map, above its pins
+	GLASS = 18,                    -- icon size
+	CROP = 0.08,                   -- cuts off a spell icon's border
+	GLYPH = 12, REST = 0.62,       -- the magnifying glass's size, and its opacity without the mouse on it
+	LOST = 0.55,                   -- brightness of a lost find's icon
+	GLOW = 2.1, GLOW_OVER = 0.34, GLOW_LOST = 0.6,   -- size as a multiple of the lens, then two opacities
+	ASKED = 1.5,                   -- see `want`
+	GLEAM = 0.7, GLEAM_REACH = 150, GLEAM_WIDE = 2,   -- see Gleam: seconds, length, thickness
+	WORDS = 6,                     -- gap between the lens and the tray's title
+	CAPTION = UI.TYPE.tiny, TITLE = UI.TYPE.card, APART = 6.5,   -- APART: from the middle to each line of text
+	PICTURE = 16,                  -- icon size in a square
+	WASH = 0.5, BAND = 2, OFF = 0.5,   -- a square that's on: fill opacity, top line. OFF: icon opacity when it's off
+	NAME = 11,                     -- font size of a find's name
+	ABOVE = 20,                    -- frame levels the lens is above its open tray
+	DECK = 3,                      -- most cards shown. The tooltip lists every find.
+	OVER = 8,                      -- frame levels the lens is above the stage. Each card needs two below it.
+	PEEK = 9, FAN = 20,            -- how far each card is from the one before: normally, and spread out
+	DEAL = 0.16,                   -- seconds the cards take to move
+	CAST = 80, SHADE = 0.75, FACE = 25,   -- the shadow on a card: its size, its opacity, the circle it's cut to
+	SAYS = 20,                     -- longest title, in bytes, that names both finds
 	ROUND = "Interface\\CharacterFrame\\TempPortraitAlphaMask",
-	-- The game's words for its finding spells, said once by the tray's heading. Other tongues keep the whole name.
+	-- Cut from the names, because the tray's title already says it. Only matches English names.
 	LEADS = { "^Find (.+)", "^Track (.+)", "^Sense (.+)" },
 }
 
 local stage, lens, tray, gleam
-local standing = false   -- the lens is in use: the skin on, the map square, the game allowing tracking
+local standing = false   -- the lens is in use
 local finds, shows = {}, {}
-local want = {}          -- index -> { on, at }: what was just asked for, shown until the game says
-local last               -- the spell found last: what a right click finds again
-local dropped            -- the spell that was on when you died
-local furnish = 1        -- how far the map's furniture shows
+-- index -> { on, at }: what you just picked. Casting takes a moment, so your pick shows for K.ASKED seconds, then what
+-- the game reports.
+local want = {}
+local last               -- the find you last turned on. A right click turns it on again.
+local dropped            -- the find that was on when you died
+local furnish = 1
 local over = false       -- the mouse is on the lens
-local found = {}         -- the finds that are on: the one the lens holds, then the rest as the game lists them
--- The glasses behind the lens: `cards` as they were made (nearest first), `live` while any is out, `reach` how far
--- the furthest stands out now, `peek` and `fan` a step in whole pixels, `hit` how far the lens's mouse reaches.
+local found = {}         -- the finds that are on, the lens's first (On)
+-- live: a card is showing. reach: how far out the furthest card is. peek, fan: K.PEEK and K.FAN in whole pixels.
+-- hit: how far the lens's mouse area extends over the cards. t: seconds into the animation.
 local deck = { cards = {}, live = false, reach = 0, peek = K.PEEK, fan = K.FAN, hit = 0, t = 0 }
 local Look, Fill, Tip
-
--- What the game tracks
 
 local function Plain(value)
 	if issecretvalue(value) then return nil end
@@ -91,7 +85,7 @@ local function Alive()
 	return not dead
 end
 
--- The game's list, as two: what you can find (spells) and what the map shows (the filters its own menu offers).
+-- Fills `finds` and `shows` from the game's list.
 local function Read()
 	local now, was = GetTime(), {}
 	for _, row in ipairs(finds) do was[row.spell] = row.real end
@@ -116,10 +110,10 @@ local function Read()
 				if name then row.name = Short(name) end
 				finds[#finds + 1] = row
 				if on and row.spell == last then lastOn = true end
-				-- Stopped by the game while you are dead, not by you: what the lens offers to find again.
+				-- It stopped because you died, not because you turned it off.
 				if not real and was[row.spell] and not asked and not Alive() then dropped = row.spell end
 			elseif MinimapConstants.OPTIONAL_FILTERS[filter.filterID] then
-				-- (The family's painted picture of what it finds, where there is one.)
+				-- Our icon for it, if there is one.
 				row.subject = Shy.Art.Tracked and Shy.Art.Tracked(filter.filterID) or nil
 				if row.subject and not Shy.Art.File(row.subject) then row.subject = nil end
 				shows[#shows + 1] = row
@@ -142,7 +136,7 @@ local function Row(spell)
 	end
 end
 
--- The find the lens holds: the one picked last of those that are on.
+-- Returns the find the lens shows: the last one you turned on, or the first that's on.
 local function Held()
 	local first
 	for _, row in ipairs(finds) do
@@ -154,7 +148,7 @@ local function Held()
 	return first
 end
 
--- Every find that is on, the one the lens holds first (one list, filled again: nothing is made).
+-- Refills `found` and returns it.
 local function On()
 	wipe(found)
 	local front = Held()
@@ -166,7 +160,7 @@ local function On()
 	return found
 end
 
--- What is found, in a few words: the tray's title.
+-- The tray's title, or nil while nothing is on.
 local function Says()
 	local count = #found
 	if count == 0 then return nil end
@@ -191,7 +185,7 @@ local function Ask(row, on)
 	row.on = on
 end
 
--- A light runs the map's edge from the lens, once: what you find changed.
+-- Plays a light along the map's top and left edges, from the lens.
 local function Gleam()
 	if not gleam then return end
 	local r, g, b = Theme.light[1], Theme.light[2], Theme.light[3]
@@ -201,6 +195,7 @@ local function Gleam()
 	gleam:Show()
 end
 
+-- Shows what the game reports once your pick has timed out (see `want`).
 local function Settle()
 	C_Timer.After(K.ASKED + 0.05, function()
 		if not standing then return end
@@ -217,20 +212,16 @@ local function Changed()
 	Settle()
 end
 
--- One find on or off, as a click on its cell.
 local function Turn(row, on)
 	Ask(row, on)
 	if on then last = row.spell end
 	Changed()
 end
 
--- Nothing found any more, as the right click.
 local function Stop()
 	for _, each in ipairs(finds) do Ask(each, false) end
 	Changed()
 end
-
--- The tray
 
 local function Close()
 	if tray then tray:Hide() end
@@ -252,8 +243,6 @@ local function Hair(parent)
 	return t
 end
 
--- A cell of something you can find: the tray's own row, lit while it is on (its body filled, its slot in the
--- accent's light). Two stand abreast, so its name is set a size down and has the cell to its end.
 local function FindCell(parent)
 	local cell = Make.Cell(parent, "Button")
 	cell.name:SetFontObject(UI.TitleFont(K.NAME))
@@ -266,7 +255,7 @@ local function FindCell(parent)
 	return cell
 end
 
--- Two cells abreast: a row of the tray.
+-- `tall` and Rule are what Make.Still needs from every row in the tray.
 local function FindRow()
 	local row = CreateFrame("Frame", nil, tray)
 	row:SetHeight(CELL.ROW)
@@ -332,9 +321,9 @@ local function Build()
 	tray = CreateFrame("Frame", "ShySkinTracking", stage)
 	tray:SetFrameStrata("DIALOG")
 	tray:SetPoint("TOPLEFT")
-	tray:EnableMouse(true)   -- a click on it is not a click on the map under it
+	tray:EnableMouse(true)   -- so clicks don't reach the map under it
 	tray:Hide()
-	-- The lens and what it says.
+	-- The first row: the lens, and a caption and title beside it.
 	local head = CreateFrame("Frame", nil, tray)
 	head.caption = Words(head, UI.NameFont(K.CAPTION), "LEFT")
 	head.title = Words(head, UI.TitleFont(K.TITLE), "LEFT")
@@ -354,7 +343,7 @@ local function Build()
 	function strip:Rule(on) self.rule:SetShown(on) end
 	strip.squares = {}
 	tray.strip = strip
-	-- Escape closes it, and so does a click anywhere but on it or the lens.
+	-- Escape closes it, or a click anywhere but on it and the lens.
 	UI.EscClose(tray)
 	tray:SetScript("OnShow", function(self) self:RegisterEvent("GLOBAL_MOUSE_DOWN") end)
 	tray:SetScript("OnHide", function(self)
@@ -372,7 +361,7 @@ local function Build()
 	end)
 end
 
--- The tray's rows for what there is now, stood as a tray by itself across the map's top.
+-- Lays out the tray's rows, as wide as the map.
 local function Lay()
 	local rows = { tray.head }
 	local needed = math.ceil(#finds / 2)
@@ -396,7 +385,7 @@ local function Lay()
 		if i <= #shows and not squares[i] then squares[i] = Square() end
 		squares[i]:SetShown(i <= #shows)
 	end
-	-- The first row is as tall as the lens with its room, less the tray's border over it.
+	-- The first row fits around the lens, which stays where it is on the map.
 	Make.House(tray)
 	local edge = Border()
 	local head = tray.head
@@ -405,7 +394,7 @@ local function Lay()
 	head:SetHeight(head.tall)
 	head.x, head.mid, head.at = inset + Make.FACE + K.WORDS - edge, inset + Make.FACE / 2 - edge, nil
 	L.Lead()
-	local wide = Minimap:GetWidth() * Minimap:GetEffectiveScale() / tray:GetEffectiveScale()   -- the map's, in the tray's units
+	local wide = Minimap:GetWidth() * Minimap:GetEffectiveScale() / tray:GetEffectiveScale()
 	Make.Still(tray, wide, rows)
 	local half = (wide - 2 * edge) / 2
 	for i = 1, needed do
@@ -421,7 +410,7 @@ local function Lay()
 	end
 end
 
--- What the tray says of what is on now.
+-- Updates the tray's text, cells and squares.
 function Fill()
 	local head, held = tray.head, On()[1]
 	head.caption:SetText(#finds > 0 and "FINDING" or "TRACKING")
@@ -431,15 +420,14 @@ function Fill()
 		local cell = tray.rows[math.ceil(i / 2)].cells[(i - 1) % 2 + 1]
 		cell.row = row
 		cell:Show()
-		-- Said again only when it changed: the tray is filled at every move of the mouse on it, and a cell
-		-- sets its picture each time it is said.
+		-- Only if it changed, because Set also sets the icon, and hovering a square runs Fill.
 		local says = tostring(row.texture) .. ":" .. row.name .. (row.on and "+" or "-")
 		if cell.says ~= says then
 			cell.says = says
 			cell:Set({ icon = row.texture, name = row.name, nameColor = row.on and C.text or P.dim,
 				mark = row.on and Theme.light or nil, fill = row.on and P.fill or nil })
 			cell:Share(1)
-			cell:Pulse(0)   -- its light along the top is for a change: none at rest
+			cell:Pulse(0)   -- hides the light Set puts along the top
 			cell.name:ClearAllPoints()
 			cell.name:SetPoint("LEFT", cell, "LEFT", CELL.TAB + CELL.PAD, 0)
 			cell.name:SetPoint("RIGHT", cell, "RIGHT", -CELL.PAD, 0)
@@ -456,13 +444,12 @@ function Fill()
 		local b = tray.strip.squares[i]
 		b.row = row
 		local shows = row.subject or row.texture
-		if b.shows ~= shows then   -- only when it changed: a picture is never set over itself
+		if b.shows ~= shows then
 			b.shows = shows
 			if row.subject then
-				-- Ours stands as large as the game's picture: its drawing, not its square.
 				Shy.Art.Set(b.picture, row.subject, K.PICTURE)
 			else
-				UI.Mipped(b.picture, row.texture)   -- (a game file: laid plainly)
+				UI.Mipped(b.picture, row.texture)
 				b.picture:SetSize(K.PICTURE, K.PICTURE)
 			end
 		end
@@ -485,14 +472,11 @@ local function Open()
 	Fill()
 	L.Raise("DIALOG", tray:GetFrameLevel() + K.ABOVE)
 	tray:Show()
-	if ns.FurnishMap then ns.FurnishMap() end   -- the dial stands where the tray lies: down while it is open
+	if ns.FurnishMap then ns.FurnishMap() end   -- hides the dial, which is under the tray
 	Look()
 end
 
--- The glasses behind the lens
-
--- A glass: the dial's small ring, a picture cut round under it, the look's ring over both. The lens is one, and
--- so is each find that stands behind it.
+-- Draws the lens or a card: a round icon with a ring around it.
 local function Glass(frame)
 	frame:SetSize(Make.FACE, Make.FACE)
 	frame.ring = frame:CreateTexture(nil, "ARTWORK", nil, 1)
@@ -508,14 +492,14 @@ local function Glass(frame)
 	frame.round:SetAllPoints(frame.picture)
 	frame.picture:AddMaskTexture(frame.round)
 	UI.Concentric(frame.ring, frame.picture)
-	-- The look's ring stands over the picture.
+	-- Holds the look's ring, above the icon.
 	frame.above = CreateFrame("Frame", nil, frame)
 	frame.above:SetAllPoints()
 	frame.above:EnableMouse(false)
 	frame.ring.look = UI.LookRing(frame.ring, Make.RING, frame.above)
 end
 
--- A glass under the lens and under those nearer than it: two levels each, itself and its look's ring.
+-- Puts card i below the lens and the cards before it. Each uses two levels: itself and `above`.
 local function Under(card, i)
 	local level = lens:GetFrameLevel() - 2 * i
 	card:SetFrameStrata(lens:GetFrameStrata())
@@ -523,15 +507,14 @@ local function Under(card, i)
 	card.above:SetFrameLevel(level + 1)
 end
 
--- The lens at a level (on the map, or over its tray), the glasses behind it kept under it.
+-- Sets the lens's strata and level, and moves the cards with it.
 function L.Raise(strata, level)
 	lens:SetFrameStrata(strata)
 	lens:SetFrameLevel(level)
 	for i, card in ipairs(deck.cards) do Under(card, i) end
 end
 
--- The i-th glass behind the lens. The one before it (the lens, for the first) casts its shadow on it: dark at
--- that one's rim, gone across the face, and cut to the face so none falls on the map.
+-- Creates card i, with a shadow on it from the card or lens before it. A mask keeps the shadow off the map.
 local function Card(i)
 	local card = CreateFrame("Frame", nil, lens)
 	card:EnableMouse(false)
@@ -555,7 +538,7 @@ local function Card(i)
 	return card
 end
 
--- The tray's words stand past the lens and whatever stands out behind it.
+-- Places the tray's title to the right of the lens and its cards.
 function L.Lead()
 	local head = tray and tray.head
 	if not head or not head.x then return end
@@ -568,7 +551,7 @@ function L.Lead()
 	head.title:SetPoint("LEFT", head, "TOPLEFT", x, -(head.mid + K.APART - 1))
 end
 
--- The glasses where they are `share` of the way to their places (1: there, and those that left put away).
+-- Places each card `share` (0 to 1) of the way from card.from to card.to. At 1, cards that are `gone` are hidden.
 local function Deal(share)
 	local reach, live = 0, false
 	for _, card in ipairs(deck.cards) do
@@ -587,7 +570,7 @@ local function Deal(share)
 	if tray and tray:IsShown() then L.Lead() end
 end
 
--- Runs only while a glass is on its way (the frame is hidden otherwise).
+-- deck.run's OnUpdate. It's only shown while cards are moving.
 local function Dealing(self, elapsed)
 	deck.t = deck.t + elapsed
 	local u = deck.t / K.DEAL
@@ -599,12 +582,10 @@ local function Dealing(self, elapsed)
 	end
 end
 
--- Where the glasses stand for what is on: each out past the one before by a step, a wide one under the mouse
--- (the tray shut), so each picture shows; one that came is dealt from under the one before it, one that left
--- goes back under the lens. The mouse reaches the lens over them. `now`: there at once.
+-- Updates the cards for `found` and moves them to their places. now: without the animation.
 function L.Spread(now)
 	local count = math.min(math.max(#found - 1, 0), K.DECK)
-	if count == 0 and not deck.live then return end   -- one find or none, and nothing out: no more than this
+	if count == 0 and not deck.live then return end
 	local step = (over and not (tray and tray:IsShown())) and deck.fan or deck.peek
 	local moves = false
 	for i = 1, math.max(count, #deck.cards) do
@@ -612,7 +593,7 @@ function L.Spread(now)
 		if i <= count then
 			card = card or Card(i)
 			local row = found[i + 1]
-			if card.shows ~= row.texture then   -- only when it changed: a picture is never set over itself
+			if card.shows ~= row.texture then
 				card.shows = row.texture
 				card.picture:SetTexture(row.texture)
 			end
@@ -646,32 +627,27 @@ function L.Spread(now)
 	end
 end
 
--- The lens
-
+-- Shows the lens's tooltip.
 function Tip()
 	if tray and tray:IsShown() then return end
 	local held, lost = On()[1], nil
 	if not held then lost = Lost() end
 	if lost then
-		UI.Tip(lens, lost.name, "This stopped when you died.", { side = "LEFT", note = "Stopped",
-			hints = { { "left", "Find again" }, { "right", "Leave it" } } })
+		UI.Tip(lens, lost.name, "This stopped when you died.", { side = "LEFT", note = "Stopped" })
 	elseif #found > 1 then
-		-- Each by its picture and name, in the order they stand: the lens's first.
 		local rows = {}
 		for i, row in ipairs(found) do rows[i] = { icon = row.texture, text = row.name, wrap = false } end
-		UI.Tip(lens, "Finding " .. #found .. " things", nil, { side = "LEFT", sections = { { rows = rows } },
-			hints = { { "left", "Choose" }, { "right", "Stop all" } } })
+		UI.Tip(lens, "Finding " .. #found .. " things", nil, { side = "LEFT", sections = { { rows = rows } } })
 	elseif held then
-		UI.Tip(lens, "Finding " .. held.name, nil, { side = "LEFT", hints = { { "left", "Choose" }, { "right", "Stop" } } })
+		UI.Tip(lens, "Finding " .. held.name, nil, { side = "LEFT" })
 	elseif #finds > 0 then
-		local again = last and Row(last)
-		UI.Tip(lens, "Tracking", "You aren't finding anything.", { side = "LEFT",
-			hints = { { "left", "Choose" }, again and { "right", "Find " .. again.name } or nil } })
+		UI.Tip(lens, "Tracking", "You aren't finding anything.", { side = "LEFT" })
 	else
-		UI.Tip(lens, "Tracking", "Choose what your map shows.", { side = "LEFT", hints = { { "left", "Choose" } } })
+		UI.Tip(lens, "Tracking", "Choose what your map shows.", { side = "LEFT" })
 	end
 end
 
+-- Updates the lens, its cards and the open tray.
 function Look()
 	if not lens then return end
 	local held, lost = On()[1], nil
@@ -683,7 +659,7 @@ function Look()
 	lens.glyph:SetShown(row == nil)
 	if row then
 		local shade = lost and K.LOST or 1
-		if lens.shows ~= row.texture then   -- only when it changed: a picture is never set over itself
+		if lens.shows ~= row.texture then
 			lens.shows = row.texture
 			lens.picture:SetTexture(row.texture)
 		end
@@ -749,7 +725,7 @@ local function MakeLens()
 	lens.glyph:SetSize(K.GLYPH, K.GLYPH)
 	lens.glyph:SetPoint("CENTER")
 	UI.Concentric(lens.glow, lens.glyph)
-	-- (It takes no wheel: over the lens, as anywhere on the map, the wheel zooms.)
+	-- Don't enable the mouse wheel here, or scrolling over the lens won't zoom the map.
 	lens:SetScript("OnClick", Click)
 	lens:SetScript("OnEnter", function()
 		over = true
@@ -785,7 +761,7 @@ local function MakeLens()
 		local reach = math.max(1, K.GLEAM_REACH * (1 - (1 - u) * (1 - u)))
 		self.top:SetWidth(reach)
 		self.side:SetHeight(reach)
-		self:SetAlpha(1 - u)   -- the frame's: each line's own strength is its gradient's
+		self:SetAlpha(1 - u)
 	end)
 
 	deck.run = CreateFrame("Frame", nil, lens)
@@ -805,22 +781,19 @@ local function MakeLens()
 			if held then dropped = held.spell end
 		end
 		Read()
-		-- Back alive with it still on: the game kept it, and nothing was lost.
+		-- You're alive again and the game kept it on, so nothing was lost.
 		if dropped and Alive() and Held() then dropped = nil end
 		Look()
 		if over then Tip() end
 	end
 	events:SetScript("OnEvent", Seen)
-	-- A tracking spell learned (the spellbook, said by ShyCore only when it really changed).
+	-- You may have learned a tracking spell.
 	Shy:On("SHY_SPELLS", function() Seen(nil, "SHY_SPELLS") end)
 end
 
--- For Minimap.lua
-
--- The lens comes into use or goes out of it (the skin on a square map, where the game allows tracking).
+-- Turns the lens on or off. Minimap.lua turns it on for a square map.
 function L.Stand(on)
 	on = on and not C_GameRules.IsGameRuleActive(Enum.GameRule.IngameTrackingDisabled)
-	-- (Standing already: a paint over the map seats it and inks it again. What it tracks is kept by its events.)
 	if on and standing and stage then
 		L.Seat()
 		stage:Show()
@@ -845,31 +818,29 @@ function L.Stands()
 	return standing
 end
 
--- The tray is open: what stands on the map's top where it lies (the dial) stands down.
+-- Returns whether the tray is open.
 function L.Open()
 	return tray ~= nil and tray:IsShown()
 end
 
--- At the screen's scale whatever Edit Mode's minimap size, as the zoom: its art keeps its density. In from the
--- corner by whole screen pixels, so the ring's edge is not drawn between two.
+-- Places the lens. It keeps its size when the map is resized, and sits on whole pixels so its ring stays sharp.
 function L.Seat()
 	if not stage then return end
-	stage:SetScale(1 / (MinimapCluster.MinimapContainer:GetScale() * Minimap:GetScale()))   -- (whatever the map's scale)
+	stage:SetScale(1 / (MinimapCluster.MinimapContainer:GetScale() * Minimap:GetScale()))
 	lens.inset = UI.BoxPixels(lens, K.ON_MAP)
 	lens:ClearAllPoints()
 	lens:SetPoint("TOPLEFT", lens.inset, -lens.inset)
-	-- A glass's step in whole pixels too: each ring is drawn as the lens's is.
 	deck.peek, deck.fan = UI.BoxPixels(lens, K.PEEK), UI.BoxPixels(lens, K.FAN)
 	if deck.live then L.Spread(true) end
 end
 
--- How far the map's furniture shows: the lens goes with it while it holds nothing.
+-- Minimap.lua calls this as its zoom and dial fade in and out.
 function L.Furnish(alpha)
 	furnish = alpha
 	if lens and standing and not lens.stays and not (tray and tray:IsShown()) then lens:SetAlpha(alpha) end
 end
 
--- For tests and reports.
+-- For tests.
 function L.State()
 	local held, lost = Held(), nil
 	if not held then lost = Lost() end

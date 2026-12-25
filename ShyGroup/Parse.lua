@@ -1,11 +1,15 @@
--- Chat parsing. Pure text, no game calls.
---   Parse.Message(text, authorLevel, myLevel) -> nil, or
---       { kind = "lfm" | "lfg", keys, roles, count, size }   (count/size only from "3/5")
---   Parse.Foreign(text, locale) -> true when the line isn't in the player's language
---   Parse.Reply(text) -> "yes" | "no" | nil
---   Parse.Wants(text) -> true when a whisper reads like "invite me"
--- Lines are flattened first (lower case, no links or punctuation, space padded)
--- so words match whole: " lf1m zulfarrak need tank ".
+-- Works out what chat messages mean. It only looks at the text it's given.
+--   Parse.Message(text, authorLevel, myLevel)   a channel post: nil, or { kind, keys, roles, count, size }
+--       kind          "lfm" (a group wants players) or "lfg" (a player wants a group)
+--       keys          the places it names, as Data keys
+--       count, size   only from text like "3/5"
+--   Parse.Foreign(text, locale)   true if it isn't in the player's language or English
+--   Parse.Reply(text)             "yes", "no" or nil
+--   Parse.RoleIn(text)            the role it names, or nil
+--   Parse.Wants(text)             true for a whisper that asks to join
+--
+-- P.Flatten turns text into " lf1m zulfarrak need tank " first. Every word has a space on both sides, so searching for
+-- " tank " only finds the whole word.
 
 local ADDON, ns = ...
 local P = {}
@@ -19,7 +23,7 @@ local function Set(words)
 	return set
 end
 
--- A line with any of these is trade or a service, not a group.
+-- Any of these means it's trade, a service or guild recruiting, so the whole post is ignored.
 local SERVICE = Set("wts wtb wtt selling buying boost boosts boosting boosted carry carries recruiting recruits recruit layer summon summons port ports portal portals lockpicking")
 
 local ROLE = {}
@@ -27,10 +31,10 @@ for word in ("tank tanks tanking prot mt ot"):gmatch("%S+") do ROLE[word] = "tan
 for word in ("heal heals healer healers healing hlr resto holy"):gmatch("%S+") do ROLE[word] = "healer" end
 for word in ("dps dd dds damage dmg dpser dpsers caster casters melee ranged"):gmatch("%S+") do ROLE[word] = "dps" end
 
--- Allowed between "need" / "lf" and the role: "need a good tank".
+-- Words allowed between "need" or "lf" and the role: "need a good tank".
 local FILLER = Set("a an one two three four 1 2 3 4 1x 2x 3x x good geared decent more last final another and or the")
 local GROUP_WORD = Set("group grp party pt")
--- Roles after these are the ones a group has, until it asks again: "have tank and heals, need dps".
+-- Roles after these aren't wanted, until the next "need" or "lf": "have tank and heals, need dps".
 local HAVE = Set("have has got")
 
 local YES = Set("yes yea yeah yep yup ye ya sure ok okay k kk inv invite down definitely absolutely omw ready y pls plz please coming")
@@ -46,7 +50,7 @@ function P.Flatten(text)
 	text = text:gsub("|Hitem:.-|h.-|h", " ")
 	text = text:gsub("|H.-|h(.-)|h", "%1")
 	text = text:gsub("|T.-|t", " "):gsub("|A.-|a", " "):gsub("{.-}", " ")
-	text = text:lower():gsub("\226\128[\152-\159]", ""):gsub("['`]", "")   -- curly and straight quotes dropped alike
+	text = text:lower():gsub("\226\128[\152-\159]", ""):gsub("['`]", "")   -- curly, then straight quotes
 	text = text:gsub("[%p%c]", " "):gsub("%s+", " ")
 	return " " .. strtrim(text) .. " "
 end
@@ -54,7 +58,7 @@ end
 local words = {}   -- { { find = " vc ", key = "VC", zone = false }, ... }
 local groups = {}   -- { { find = " sm ", keys = { ... } }, ... }
 
--- extra: the player's own words, dungeon key -> "word, word".
+-- Call after D.list or the words the player added change. `extra` is db.extraWords.
 function P.Rebuild(extra)
 	wipe(words)
 	wipe(groups)
@@ -63,7 +67,6 @@ function P.Rebuild(extra)
 		for _, word in ipairs(d.words) do
 			words[#words + 1] = { find = " " .. word .. " ", key = d.key, zone = zone }
 		end
-		-- The full localized name counts too.
 		words[#words + 1] = { find = P.Flatten(d.name), key = d.key, zone = zone }
 		local more = extra and extra[d.key]
 		if more then
@@ -80,8 +83,7 @@ function P.Rebuild(extra)
 	end
 end
 
--- A zone's name counts only when no dungeon or raid is named: "lfg wc, at the
--- barrens entrance" is about the dungeon.
+-- Zones only count if there's no dungeon or raid: "lfg wc, at the barrens entrance" is about the dungeon.
 local function FindDungeons(flat, authorLevel, myLevel)
 	local found, keys, zones = {}, {}, {}
 	local function Add(key)
@@ -126,7 +128,7 @@ end
 -- Channel posts
 
 function P.Message(text, authorLevel, myLevel)
-	-- "3/5": a group counting its members.
+	-- "3/5" means a group with room left. Other numbers, like dates and scores, don't count.
 	local a, b = text:match("(%d+)%s*/%s*(%d+)")
 	a, b = tonumber(a), tonumber(b)
 	local counted = a and b and a < b and (b == 5 or b == 10 or b == 20 or b == 40)
@@ -140,7 +142,7 @@ function P.Message(text, authorLevel, myLevel)
 	end
 	local n = #tokens
 
-	-- After "lf" / "need": "members" (a role or "more"), "group", or nil.
+	-- Returns what the "lf" or "need" at position i is asking for: "members", "group" or nil.
 	local function Ahead(i)
 		for j = i + 1, math.min(n, i + 4) do
 			local t = tokens[j]
@@ -152,7 +154,7 @@ function P.Message(text, authorLevel, myLevel)
 
 	local lfm, lfg, bareLF = counted, false, false
 	local roles = {}
-	local owned = false   -- past "have": the roles named are filled, not wanted
+	local owned = false   -- after a HAVE word
 	for i, tok in ipairs(tokens) do
 		local asks = true
 		if tok == "lfm" or tok:match("^lf%d+m?$") or tok:match("^lfm%d+$") then
@@ -179,20 +181,19 @@ function P.Message(text, authorLevel, myLevel)
 	end
 
 	local keys = FindDungeons(flat, authorLevel, myLevel)
-	-- "LF WC": a player after that dungeon.
+	-- "LF WC" is a player looking for that dungeon.
 	if not lfm and not lfg and bareLF and #keys > 0 then lfg = true end
 	if not lfm and not lfg then return nil end
 	return { kind = lfm and "lfm" or "lfg", keys = keys, roles = roles,
 		count = lfm and count or nil, size = lfm and size or nil }
 end
 
--- Language detection: another alphabet (by UTF-8 lead byte), or LFG words of
--- German, Spanish, Portuguese and French. English always counts as readable.
+-- Language. A message is foreign if it uses another alphabet, or common German, Spanish, Portuguese or French words.
 
 local OWN_SCRIPT = { ruRU = "cyrillic", koKR = "hangul", zhCN = "cjk", zhTW = "cjk" }
 local OWN_LANGUAGE = { deDE = "de", esES = "es", esMX = "es", ptBR = "pt", ptPT = "pt", frFR = "fr" }
 
--- strong: one word is enough; weak: two are needed.
+-- One `strong` word is enough. It takes two `weak` ones.
 local LATIN = {
 	de = { strong = Set("suche sucht suchen gesucht"), weak = Set("f\195\188r fuer noch und wir brauchen heiler gruppe jemand einen") },
 	es = { strong = Set("busco buscamos necesito necesitamos"), weak = Set("para grupo alguien sanador tanque vamos falta faltan mazmorra") },
@@ -200,7 +201,8 @@ local LATIN = {
 	fr = { strong = Set("cherche cherchons recherche besoin"), weak = Set("pour groupe soigneur nous donjon dispo quelqu") },
 }
 
--- Alphabet of a UTF-8 lead byte (nil: Latin, punctuation, symbols).
+-- Returns the alphabet of a character from its first UTF-8 byte, or nil for Latin letters and symbols. Later bytes of
+-- a character are below 0xCA, so they return nil too.
 local function Script(lead, nextByte)
 	if lead < 0xCA then return nil end
 	if lead >= 0xD0 and lead <= 0xD4 then return "cyrillic" end
@@ -220,7 +222,7 @@ function P.Foreign(text, locale)
 	end
 	if letters >= 2 then return true end
 
-	-- Words shared with the player's own language ("para", "grupo") don't count.
+	-- Skip words the player's language also uses, like "para" in Spanish and Portuguese.
 	local mine = LATIN[OWN_LANGUAGE[locale]]
 	local flat = P.Flatten(text)
 	for _, sets in pairs(LATIN) do
@@ -253,13 +255,13 @@ end
 function P.Reply(text)
 	local flat = P.Flatten(text)
 	if HasAny(flat, NO, NO_PHRASE) then return "no" end
-	-- A question ("which dm?") is neither.
+	-- A question isn't a yes: "sure, which dm?"
 	if text:find("?", 1, true) then return nil end
 	if HasAny(flat, YES, YES_PHRASE) then return "yes" end
 	return nil
 end
 
--- The one role a line names ("i can heal", "tank here"); nil when none or several.
+-- Returns nil if it names more than one.
 function P.RoleIn(text)
 	local flat = P.Flatten(text)
 	local found

@@ -10,7 +10,7 @@
 --   :BreakdownOn(unit)     the same by unit token
 --   :Report()              what is followed now, as text
 -- Bus: SHY_DOTS (guid) when a mob's coming damage changes.
--- Each addon draws it its own way. ShyPlates draws it on nameplates and ShyFrames on the target frame.
+-- Other addons draw it: ShyPlates on nameplates and ShyFrames on the target frame.
 
 local ADDON, ns = ...
 

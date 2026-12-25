@@ -1,38 +1,39 @@
--- Weighing what to do next
--- A choice is a trip to a place and what you do there. It is worth what it pays over the time it takes, and
--- it is held against fighting where you stand. Nothing here asks the game anything: who you are and what the
--- choice is come in as plain records (Weigh.FIELDS), so a plan made ahead of time is weighed by the same rules.
+-- Decides if a trip is worth making. A choice is a trip to a place and the quests done there. Its rate is the XP it
+-- gives per second, and that's compared to just grinding mobs where the player is.
+--
+-- Nothing here calls the game. The player ("me") and the choices are plain records (Weigh.FIELDS), so other code can
+-- use the same rules for a plan made in advance.
 
 local _, ns = ...
 local Weigh = {}
 ns.Weigh = Weigh
 local WEIGHTS = ns.data.weights
 
--- Every field the rules read: its unit, and what a record that leaves it out is taken to say.
+-- Every field the rules read, with its unit and the value it has when it's left out.
 Weigh.FIELDS = {
 	me = {
 		level = { unit = "level", default = 1 },
-		floor = { unit = "XP a second", default = nil },     -- fighting here, where it is known: else the guess by level
-		grind = { unit = "XP a second", default = nil },     -- fighting at a camp of your level, as measured: grinding is priced from it
-		route = { unit = "XP a second", default = nil },     -- what your route has made lately: a trip has to keep up with it
+		floor = { unit = "XP a second", default = nil },     -- grinding here. nil: estimated from the level
+		grind = { unit = "XP a second", default = nil },     -- grinding at a camp of the player's level, as measured
+		route = { unit = "XP a second", default = nil },     -- what the player's route has given lately
 	},
 	choice = {
 		there = { unit = "seconds", default = 0 },           -- the way there
 		onward = { unit = "seconds", default = 0 },          -- from there to what comes next
-		direct = { unit = "seconds", default = 0 },          -- from here to what comes next, not going there
-		parts = { unit = "list", default = {} },             -- what is done there, a part each quest
-		begun = { unit = "flag", default = false },          -- the trip is under way
+		direct = { unit = "seconds", default = 0 },          -- from here to what comes next, skipping the trip
+		parts = { unit = "list", default = {} },             -- one part for each quest done there
+		begun = { unit = "flag", default = false },          -- the player is already on this trip
 		pinned = { unit = "flag", default = false },         -- the player asked for it
 		sea = { unit = "flag", default = false },            -- the way there crosses the sea
-		faults = { unit = "count", default = 0 },            -- things passed on the way and come back for, a zone come back to
+		faults = { unit = "count", default = 0 },            -- times it goes back for something it passed, or to a zone
 	},
 	part = {
-		pays = { unit = "XP", default = 0 },                 -- the quest's own, at your level
-		kills = { unit = "XP", default = 0 },                -- the kills it asks for
-		work = { unit = "seconds", default = 0 },            -- its fights, its talk, its hand-in
-		later = { unit = "XP", default = 0 },                -- the quests it opens, as they will pay
-		later_work = { unit = "seconds", default = 0 },      -- their work and the way to their givers
-		level = { unit = "level", default = nil },           -- the quest's level, for one still to do (nil: a hand-in)
+		pays = { unit = "XP", default = 0 },                 -- the quest's reward at the player's level
+		kills = { unit = "XP", default = 0 },                -- from the kills it asks for
+		work = { unit = "seconds", default = 0 },            -- fights, talking and the turn-in
+		later = { unit = "XP", default = 0 },                -- from the quests it unlocks
+		later_work = { unit = "seconds", default = 0 },      -- their work, and the way to their givers
+		level = { unit = "level", default = nil },           -- the quest's level. nil when it only has to be turned in
 	},
 }
 
@@ -42,7 +43,7 @@ local function Sum(choice, field)
 	return total
 end
 
--- The terms, in the order they are summed. side: "worth" adds XP, "cost" adds seconds.
+-- What a choice's rate is made of. side: "worth" adds XP, "cost" adds seconds. `reads` lists the fields it uses.
 local TERMS = {}
 Weigh.TERMS = TERMS
 local function Term(name, side, why, reads, amount)
@@ -64,21 +65,18 @@ end)
 Term("work", "cost", "The work once you are there", { "part.work" }, function(choice)
 	return Sum(choice, "work")
 end)
--- (A quest that opens others is weighed with them. Without the fields both are 0 and nothing moves.)
 Term("chain", "worth", "What the quests it opens pay", { "part.later" }, function(choice)
 	return Sum(choice, "later")
 end)
 Term("chain_work", "cost", "The work of the quests it opens", { "part.later_work" }, function(choice)
 	return Sum(choice, "later_work")
 end)
--- (A trip that walks past things and leaves them for later, or goes back to a zone already left. Without the
--- field it is 0.)
 Term("faults", "cost", "Things passed on the way and come back for", { "choice.faults" }, function(choice, _, weights)
 	if not choice.faults or choice.faults <= 0 then return 0 end
 	return math.min(choice.faults, weights.faults_most) * weights.fault_seconds
 end)
 
--- XP a second a choice pays, then each term's amount by name, the XP and the seconds.
+-- Returns a choice's XP a second, each term's amount by name, the total XP and the total seconds.
 function Weigh.Score(choice, me)
 	local worth, cost, parts = 0, 0, {}
 	for _, term in ipairs(TERMS) do
@@ -90,20 +88,20 @@ function Weigh.Score(choice, me)
 	return worth / cost, parts, worth, cost
 end
 
--- XP a second from fighting where you stand.
+-- XP a second from grinding where the player is.
 function Weigh.Floor(me)
 	return me.floor or (WEIGHTS.fight_base + WEIGHTS.fight_per_level * (me.level or 1)) / 60
 end
 
--- A choice's rate as a share of fighting here.
+-- A choice's rate divided by that of grinding here, and each term's amount.
 function Weigh.Share(choice, me)
 	local rate, parts = Weigh.Score(choice, me)
 	return rate / Weigh.Floor(me), parts
 end
 
--- The share of fighting here a trip has to pay. was moves it as Take says. Where a camp's rate (me.grind) or the
--- route's (me.route) is known, the bar is the more of those instead: a grind as priced (grinding counts
--- grind_price times its clock, so a quest wins over it) and what the route has made lately.
+-- The lowest share a trip needs to be taken. For `was`, see Weigh.Take.
+-- When me.grind or me.route is known, the trip has to match the higher of the two instead. Grinding is divided by
+-- grind_price first, so quests are preferred over it.
 function Weigh.Bar(me, was)
 	local bar = was == "taken" and WEIGHTS.aside_under or was == "aside" and WEIGHTS.back_over or WEIGHTS.bar
 	local owed = me.grind and me.grind / WEIGHTS.grind_price
@@ -112,9 +110,10 @@ function Weigh.Bar(me, was)
 	return bar
 end
 
--- Why a trip is never made, whatever it pays, or nil: "sea" across the sea for less than sea_work seconds of what
--- is done there (its work, or the fighting its pay is worth where that is more); "low" only for quests low_under
--- levels or more under you. A part with no level (a hand-in) is always worth the trip.
+-- Why a trip is never made, whatever it pays, or nil:
+--   "sea"  it crosses the sea for too little. Each quest counts as its work, or as the time it takes to grind the same
+--          XP if that's longer, and together that has to be sea_work seconds
+--   "low"  every quest there is low_under or more levels below the player. A turn-in never counts as low
 function Weigh.Refused(choice, me)
 	local parts = choice.parts or {}
 	if choice.sea then
@@ -132,9 +131,9 @@ function Weigh.Refused(choice, me)
 	return low and "low" or nil
 end
 
--- Whether a choice is taken, then its share and each term's amount. was: "taken" for a trip being made, "aside"
--- for one set aside, nil for one never judged. The player's word and a trip under way are never weighed, nor is
--- a short one.
+-- Whether to make a trip, then its share and each term's amount. A trip the player asked for, one already begun and one
+-- within `far` seconds are always made, and then the last two values are nil.
+--   was  "taken" or "aside" (left out) as it was judged last time, which moves the bar so it doesn't flip. nil if new
 function Weigh.Take(choice, me, was)
 	if choice.pinned or choice.begun then return true end
 	if (choice.there or 0) <= WEIGHTS.far then return true end
@@ -143,7 +142,7 @@ function Weigh.Take(choice, me, was)
 	return share >= Weigh.Bar(me, was), share, parts
 end
 
--- Choices best first: { choice, share, take, refused } each. Equal shares keep the order they came in.
+-- Sorts choices by share, best first, as { choice, share, take, refused }. Equal ones keep their order.
 function Weigh.Rank(list, me)
 	local ranked = {}
 	for i, choice in ipairs(list) do

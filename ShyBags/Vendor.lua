@@ -1,4 +1,4 @@
--- Sells junk and repairs when a vendor opens (Shift skips both), through the vendor's own Sell Junk and Repair All.
+-- Sells junk and repairs when a vendor opens (Shift skips both), through Blizzard's Sell Junk and Repair All.
 
 local ADDON, ns = ...
 local T = ns.T

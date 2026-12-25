@@ -1,5 +1,5 @@
--- Track page: buy and sell watchlist inside the auction house window, plus a lazy standalone viewer
--- away from the auction house (T:Track / /shy auction track).
+-- The Track page: your buy and sell watchlist. It's a tab in the auction house window, and a separate window
+-- elsewhere (T:Track, /shy auction track), made when first opened.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -177,7 +177,7 @@ local function MakeEditBox(parent, width, height, placeholder, maxLetters, numer
 	return box
 end
 
--- Pooled sorting comparators (read pre-computed fields on pooled row records).
+-- The sorts. They read fields BuildRows already worked out.
 local function SortReady(a, b)
 	if a.hit ~= b.hit then return a.hit end
 	if a.mode ~= b.mode then return a.mode == "buy" end
@@ -497,7 +497,7 @@ end
 
 local function DrawView(v, width, height)
 	local rows = BuildRows(v)
-	-- Keep picked item valid if still present, else default to first visible row.
+	-- If the picked item isn't listed any more, the first row is picked.
 	local hasPick = false
 	if v.pick then
 		for i = 1, #rows do
@@ -619,7 +619,7 @@ local function NewViewState(standalone)
 	return v
 end
 
--- Step builders shared between AH Track page (run incrementally in Steps) and standalone window (run whole on open).
+-- The build steps of both views. The tab runs them one a turn, the standalone window all at once when it opens.
 local function MakeSteps(v, host)
 	local steps = {}
 
@@ -951,7 +951,7 @@ local function MakeSteps(v, host)
 		end
 	end
 
-	-- Pre-warm up to 4 pooled list rows (1 per step) only when items are actually tracked.
+	-- Up to 4 rows made ahead, one per step, if you track anything.
 	for _ = 1, 4 do
 		steps[#steps + 1] = function()
 			local want = math.min(4, WL.Count())
@@ -1022,7 +1022,7 @@ local function ViewEdge(v, dir, at)
 		return true
 	end
 	if v.list and v.list:Has(at) then
-		-- (Up and Down within the list are the core's: this is past its first or last row.)
+		-- The core handles Up and Down within the list. This runs past its first or last row.
 		if dir == "UP" or dir == "DOWN" then
 			if dir == "UP" then
 				local active = v.filterSeg and v.filterSeg.buttons and (v.filterSeg.buttons[v.filterSeg.selected or 1] or v.filterSeg.buttons[1])
@@ -1123,7 +1123,7 @@ ns.AddPage({
 	Count = Count,
 	First = First,
 	Edge = Edge,
-	Keep = function() return WL.Count() > 0 end,   -- (something tracked: the next visit opens here again)
+	Keep = function() return WL.Count() > 0 end,   -- while you track something, the next visit opens here again
 })
 
 ---------------------------------------------------------------------------

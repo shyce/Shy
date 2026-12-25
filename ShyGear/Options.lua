@@ -14,7 +14,7 @@ local function FocusItems()
 	return items
 end
 
--- The bag window replaces the default bags and has its own upgrade mark, so this row hides then.
+-- ShyBags' window replaces the default bags and draws the upgrade mark itself, so this row is hidden then.
 local function DefaultBags()
 	local bags = Shy.addons.Bags
 	return not (bags and bags.owns and bags.owns.window)

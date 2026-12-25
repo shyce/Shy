@@ -1,5 +1,5 @@
 -- Generated file. Do not edit by hand.
--- What each class keeps up on itself, as the game's own data has it. own: lasting self buffs, the ones that
+-- What each class keeps up on itself, as the game's data has it. own: lasting self buffs, the ones that
 -- take each other's place as one, the one that leads first, each with the level it comes at. imbues, pets:
 -- a shaman's weapon spells, a hunter's and a warlock's pets. coats, poisons: what goes on a weapon, by item
 -- (the level it's used from; fits: the weapon kinds it takes, 0 for any). feasts: food that leaves a buff,

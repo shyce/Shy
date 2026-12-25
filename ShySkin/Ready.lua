@@ -1,29 +1,24 @@
--- The ready check: a card of ours where the game stands its own (ReadyCheckFrame, emptied), for everyone in the
--- group, the one who asked too. It answers, in the order you ask:
---   are you ready      who asks, and Ready and Not ready, while you owe an answer
---   how long is left   seconds at the top right, and a line along the bottom that runs out
---   who isn't          "4 of 5 ready", then the names still waiting and the names not ready, each in its class's color
--- When the check ends the card stays a few seconds with how it went (who never answered, who said no), longer when
--- someone wasn't ready. A click lets it go sooner.
+-- Our ready check card, in place of Blizzard's (ReadyCheckFrame). It also lists who is waiting and who isn't ready.
+-- Unlike Blizzard's, you see it too when you started the check. It stays up for a few seconds after the check ends.
 --
--- The game's own Ready and Not ready buttons stand on ours, unseen (Shop.Theirs), so the answer is the game's own
--- click; ours under them answer by themselves where the game's aren't over them. Nothing is read from a name the
--- game keeps secret: such a one is counted, not named.
+-- Blizzard's two buttons are placed invisibly over ours (Shop.Theirs), so your click runs Blizzard's code. Our buttons
+-- also work without them.
+-- On a gamepad, View goes to the card. There A is Ready and B is Not Ready, as on Blizzard's.
+-- Names can be secret. Those people are counted but not listed.
 
 local ADDON, ns = ...
-if not ns.TimeLine then return end
+if not ns.TimeLine then return end   -- from Rolls.lua
 local UI = Shy.UI
 local C = UI.colors
 local Shop = ns.Shop
 
 local M
 local L = { w = 323, pad = 11, title = 15, row = 16, key = 26, gap = 6, label = 70 }
-local LINGER = { ready = 4, short = 9 }   -- seconds the result stays: everyone ready, someone not
-local MOST = 14                           -- names in a line
+local LINGER = { ready = 4, short = 9 }   -- seconds the result stays up. short: someone wasn't ready
+local MOST = 14                           -- names per list
 local SAY = {
-	asks = "%s wants to know if you're ready.", asksPlain = "Are you ready?",
+	asks = "%s asks if you're ready.", asksPlain = "Are you ready?",
 	tally = "%d of %d ready", all = "Everyone is ready", waiting = "Waiting", no = "Not ready", away = "No answer",
-	more = "and %d more",
 }
 local own = {}
 local S = { running = false, finished = false, answered = false, rows = {}, ends = 0, total = 0, token = 0 }
@@ -33,7 +28,7 @@ local function Open(v)
 	return v
 end
 
--- Everyone in your group: a name (nil when the game keeps it), a class, and how they answered.
+-- status: "waiting", "ready" or "notready". name and class are nil if they're secret.
 local function Roster()
 	local rows = {}
 	local n = math.max(GetNumGroupMembers() or 0, 1)
@@ -63,17 +58,34 @@ local function Names(rows, status)
 			if row.name and #names < MOST then names[#names + 1] = Named(row) end
 		end
 	end
-	local text = table.concat(names, ", ")
-	if all > #names then text = text .. (text ~= "" and ", " or "") .. SAY.more:format(all - #names) end
-	return text, all
+	return ns.NameList(names, all), all
+end
+
+-- The gamepad presses Blizzard's buttons, through secure ones, because ConfirmReadyCheck is restricted.
+local function OnNo(at) return at ~= nil and at == own.no end
+local function Press(button) return { type = "click", clickbutton = button } end
+local PADKEYS = {
+	A = { text = function(at) return OnNo(at) and NOT_READY or READY end,
+		secure = function(at) return Press(OnNo(at) and ReadyCheckFrameNoButton or ReadyCheckFrameYesButton) end },
+	B = { text = function() return NOT_READY end, secure = function() return Press(ReadyCheckFrameNoButton) end },
+}
+local PADASK = { can = function() return S.owe == true end, first = function() return own.yes end }
+
+-- owe: whether you still have to answer.
+local function Owe(owe)
+	if (S.owe == true) == owe then return end
+	S.owe = owe
+	UI.PadAsk(own.card, PADASK)
 end
 
 local function Close()
 	S.running, S.finished = false, false
-	if own.card then own.card:Hide() end
+	if not own.card then return end
+	Owe(false)
+	own.card:Hide()
 end
 
--- A list: its word at the left, the names beside it. Returns the height it took.
+-- Returns the height used.
 local function List(list, word, color, text, y)
 	list.word:SetShown(text ~= "")
 	list.names:SetShown(text ~= "")
@@ -91,7 +103,7 @@ end
 local function Draw()
 	local card = own.card
 	if not card or not (S.running or S.finished) then return end
-	-- (While it runs the game says who answered; after, what was last seen stands, the silent ones named so.)
+	-- GetReadyCheckStatus only works during a check. Afterwards we show the last rows we read.
 	if S.running then
 		local rows = Roster()
 		if #rows > 0 then S.rows = rows end
@@ -99,14 +111,15 @@ local function Draw()
 	local rows = S.rows
 	local owe = S.running and not S.answered and Open(GetReadyCheckStatus("player")) == "waiting"
 	local y = L.pad + L.title + 8
+	if not owe then Owe(false) end   -- the pad leaves the buttons before they hide
 	own.ask:SetShown(owe)
 	own.yes:SetShown(owe)
 	own.no:SetShown(owe)
 	if owe then
-		if S.asker == nil then
+		if issecretvalue(S.asker) then
+			own.ask:SetFormattedText(SAY.asks, S.asker)
+		elseif S.asker == nil then
 			own.ask:SetText(SAY.asksPlain)
-		elseif issecretvalue(S.asker) then
-			own.ask:SetFormattedText(SAY.asks, S.asker)   -- (a name the game keeps goes straight to the words)
 		else
 			own.ask:SetText(SAY.asks:format(S.asker))
 		end
@@ -134,6 +147,7 @@ local function Draw()
 	own.time:SetShown(S.running)
 	own.line:SetShown(S.running)
 	S.allReady = all
+	if owe then Owe(true) end
 end
 
 local function Finish()
@@ -156,14 +170,14 @@ local function Start(asker, left)
 	S.token = S.token + 1
 	own.card:Show()
 	Draw()
-	-- (As the game's own does for whoever is asked.)
+	-- Blizzard's listener frame does this in OnShow, which doesn't run while its parent is hidden (Shop.Empty).
 	if own.yes:IsShown() then
 		PlaySound(SOUNDKIT.READY_CHECK)
 		FlashClientIcon()
 	end
 end
 
--- (Next frame: the game has written the answer down by then.)
+-- Draws next frame, when GetReadyCheckStatus has your answer.
 local Soon = Shop.Later(function() Draw() end)
 local function Answered()
 	if not S.running then return end
@@ -223,6 +237,7 @@ local function Build()
 		own[key] = list
 	end
 	own.line = ns.TimeLine(card, L.pad)
+	for key, action in pairs(PADKEYS) do UI.PadAction(card, key, action) end
 	card:SetScript("OnUpdate", Tick)
 	card:SetScript("OnMouseUp", function()
 		if S.finished then Close() end
@@ -246,7 +261,6 @@ local function Hook()
 			Close()
 		end
 	end)
-	-- (The game's own buttons, pressed through ours: it has answered.)
 	for _, button in ipairs({ ReadyCheckFrameYesButton, ReadyCheckFrameNoButton }) do
 		button:HookScript("OnClick", function()
 			if M.on then Answered() end
@@ -260,16 +274,21 @@ local function Paint(m, kit)
 		Shop.Empty(kit, ReadyCheckFrame, nil)
 		Shop.Theirs(own.yes, ReadyCheckFrameYesButton)
 		Shop.Theirs(own.no, ReadyCheckFrameNoButton)
-		-- (Switched on, or the interface loaded again, with a check under way.)
+		-- Or the pad would stop on Blizzard's buttons as well as ours.
+		UI.PadSkip(ReadyCheckFrameYesButton, true)
+		UI.PadSkip(ReadyCheckFrameNoButton, true)
+		-- A check is already running, after a reload or if you just turned this on. We don't know who started it.
 		if not (S.running or S.finished) and (Open(GetReadyCheckTimeLeft()) or 0) > 0 then Start(nil, 0) end
 	end)
 end
 
 local function Clear(m)
-	if m.on then return end   -- a repaint: the card stays
+	if m.on then return end   -- only a refresh
 	if own.card then
 		Shop.Ours(own.yes)
 		Shop.Ours(own.no)
+		UI.PadSkip(ReadyCheckFrameYesButton, false)
+		UI.PadSkip(ReadyCheckFrameNoButton, false)
 	end
 	Shop.Refill(ReadyCheckFrame)
 	Close()
@@ -280,12 +299,12 @@ M = ns.Module({
 	title = "Ready check",
 	desc = "A ready check names who is still waiting and who said no, and stays up a moment after it ends.",
 	group = "screen",
-	made = true,   -- (a card of ours in the game's place: yours to pick)
+	made = true,
 	words = "ready check raid party leader waiting afk",
 	Ready = function() return ReadyCheckFrame ~= nil and ReadyCheckFrameYesButton ~= nil and ReadyCheckFrameNoButton ~= nil end,
 	Hook = Hook,
 	Paint = Paint,
 	Clear = Clear,
-	own = own,     -- exposed for inspection
+	own = own,   -- own and state are only for tests
 	state = S,
 })

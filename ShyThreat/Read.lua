@@ -14,7 +14,7 @@
 --   Rd.Look()     reads the game: Rd.mob, Rd.key, Rd.name (may be secret), Rd.rows (shown order), Rd.sorted
 --                 (false: group order), Rd.margin (Shy.Threat for you on the mob, which lights the header)
 --   Rd.Key(unit)  which mob a unit is, as a plain string, or nil
---   Rd.Sample()   a made-up fight's rows, for layout mode and the settings' preview
+--   Rd.Sample()   a made-up fight's rows, for Edit Mode and the settings' Show button
 --   Rd.Report()   what the game answers, for a copy box
 
 local ADDON, ns = ...

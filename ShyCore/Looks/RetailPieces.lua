@@ -1,19 +1,16 @@
--- The retail look's pieces on screen: what each kind of piece wears inside its housing, as the modern game draws
--- that piece (UI.PieceDress). One dress a kind, told on its own, so one can be worn without the others.
--- Every measure is the modern game's own, in its units. Its art is drawn from its files by name (UI.DressArt).
+-- How headers, the quest tracker, chat and the experience bar are drawn in the Retail look (UI.PieceDress in
+-- UI/LookParts.lua). The sizes are the modern game's, in units. Art is named as in the game's atlases.
 local UI = Shy.UI
 if not (UI and UI.PieceDress) then return end
 
 local LOOK = "retail"
--- The modern game's inks: its gold, a quest's name, a line of it, one done, one failed, and each lit under the mouse.
+-- Text colors. head: a quest's name. line: an objective. lit, failedLit: under the mouse.
 local INK = { gold = { 1, 0.82, 0 }, head = { 191 / 255, 156 / 255, 0 }, line = { 0.8, 0.8, 0.8 }, lit = { 1, 1, 1 },
 	done = { 0.6, 0.6, 0.6 }, failed = { 204 / 255, 25 / 255, 25 / 255 }, failedLit = { 1, 32 / 255, 32 / 255 } }
--- Its lettering: a header's and a line's.
 local HEAD_FONT, LINE_FONT = "ObjectiveTrackerFont14", "ObjectiveTrackerFont12"
 
--- A piece's header, as its objective tracker's: 32 tall, the words 7 in, in gold, the fold button 18 by 19 one in
--- from the right. `right`: what a piece's own tools keep clear of while the button shows. One header for every piece
--- that has one: each dress below points at it, and it is told on its own as "header".
+-- The header of the game's objective tracker, for every piece with a header.
+-- x: where its words start. right: the room its fold button takes.
 local Q = "ui-questtrackerbutton-"
 local HEAD = { tall = 32, x = 7, right = 21,
 	words = { font = HEAD_FONT, color = INK.gold },
@@ -21,31 +18,32 @@ local HEAD = { tall = 32, x = 7, right = 21,
 		open = { up = Q .. "collapse-all", down = Q .. "collapse-all-pressed" },
 		shut = { up = Q .. "expand-all", down = Q .. "expand-all-pressed" } } }
 UI.PieceDress(LOOK, "header", { head = HEAD })
--- What stands in a column with your quests wears their header: the deck, the menu's drawer, the damage and threat
--- meters. Each keeps its own name on it.
 for _, part in ipairs({ "deck", "drawer", "meter" }) do UI.PieceDress(LOOK, part, { head = HEAD }) end
 
--- Your quests, as its objective tracker lays them. The tracker is 260 wide.
---   head     its header, the one above. `title`: the game's words for it, said where the piece keeps no name of its own
---   top      the first section starts 38 under the tracker's top
---   section  a section's header: 26 tall, its art 300 by 30 on its middle, the words 7 in, the fold button 16 a side
---            one past the right. `under`: the first quest under it. `over`: what a section keeps over it
---   quest    a quest: 20 in, 10 under the one before. Its name in a line's lettering, in the header ink. `mark`: its
---            marker 20 a side, its top right 7 before the name and 5 over it
---   line     a line of it: 4 under the one before, a dash one unit high of its top and the words after it. One done
---            wears no dash and keeps its room. `tall`: a line of words
---   item     its item's button: 26 a side at the quest's top right, its frame 42 a side on its middle. The name ends
---            2 short of it
---   words    what the tracker says besides: a line's lettering
--- A tracker of ours that leads you stop by stop wears the same, and of its own parts:
---   type     its lettering by role: all of it in a line's face at each string's own size. The stop that leads in
---            the header's size, a stop's name in gold, a quest's name over its lines as a quest's
---   inks     its inks for the theme's: words a line's grey, quiet ones a done line's, lit ones white, gold for
---            what the theme draws in its own color
---   stop     a quest's name over its lines: its row 15 tall, 13 more a line it wraps to
---   check    a line done: its tick, 12 a side
---   line.counted   a count is said before its words ("3/15 Lost Book"), with no bar
-UI.PieceDress(LOOK, "tracker", {
+-- The quest tracker. The classic look has the same fields.
+--   title         a global string for the header, where the tracker has no title
+--   top, foot     from the tracker's top to the first section, and the room under the last one
+--   section       a section's header. artW, artH: its art, centered on it. under: the gap to the first quest.
+--                 over: the gap above the section
+--   quest         x: indent. apart: the gap above a quest. words: its name. mark: its icon, placed by its top right
+--                 from the name's top left
+--   line          an objective. apart: the gap above it. dash, ready: global strings. dashY: how far the dash is
+--                 raised. counted: "3/15 Lost Book" in text, with no progress bar
+--   item          the quest item's button at the quest's right. gap: between it and the name. frameSize: its frame
+--   words         all other text
+-- Optional, and not in Retail:
+--   quiet         hide the tracker while it has no quests
+--   section.rule  the color and alpha of a line from the zone's name to its count
+--   quest.asGame  write names as this client does: "[31] Songblade Search (Dungeon)", in difficulty colors if you have
+--                 them on
+--   line.tick     show `check` on finished lines, centered this far in from the quest's name
+--   line.readyInk the color of the line that says who takes a finished quest. Otherwise it's `done`
+--   item.under    lines this far below the quest's top use the whole width, because they pass under the item button
+-- Used only by the guided tracker, which lists stops:
+--   type, inks    fonts by role, and colors that replace the theme's (UI.PieceDress)
+--   stop          a quest name's row: its height, and what each wrapped line adds
+--   check         the tick on a finished objective
+local TRACKER = UI.PieceDress(LOOK, "tracker", {
 	width = 260,
 	head = HEAD, title = "TRACKER_ALL_OBJECTIVES",
 	top = 38, foot = 10,
@@ -75,25 +73,38 @@ UI.PieceDress(LOOK, "tracker", {
 	words = { font = LINE_FONT, color = INK.line },
 })
 
--- Your experience and the reputation you watch, as its status bars draw them. A bar is 11 tall, and every measure
--- here is for a bar that tall.
---   frame    its frame, drawn 571 by 17 round a bar 565 by 11: one past the bar's left and top, 5 past its right and
---            foot (its shadow). Its ends 12 and 16 wide keep their shape. The run between them is cut from 20 to 50
---            of it, clear of its marks. `ticks`: its nine marks, each cut from `tick` of it, a tenth of the bar apart
---   ground   the bar's ground, its ends 5 wide
---   fill     the fill: experience, experience while rested (`rest`: the rest state that says so), and a
---            reputation's by standing (hated to exalted). Its start 358 wide and its tip 18 keep their shape
---   coming   what rest will add: from the bar's start to the rested mark, under the ground, as much of its art as
---            the bar is full
---   pip      the rested mark: 10 by 14, 2 over the bar's middle, away within a hundredth of either end
---   words    its lettering
---   bare     no housing of ours round it
+-- Chat (ShyChat). This client's chat art is already the modern game's, so only the tabs we make need sizes.
+--   ink, words   a tab's name. Whispers keep the whisper color
+--   tab          out: how far its art goes past its ends. sides: its width without the name. gap: between tabs.
+--                start: where the first docked tab starts. tell: where a whisper's name starts, after its icon
+--   column       the button column keeps its background
+--   focus        a glow around the edit box while you type
+--   idle         the edit box stays visible while you don't type, where there's room for it (chat style "im")
+local CHAT = {
+	ink = INK.gold, words = { font = "GameFontNormalSmall" },
+	tab = { out = 2, sides = 20, gap = 1, start = 0, tell = 24 },
+	column = true, focus = true,
+}
+UI.PieceDress(LOOK, "chat", CHAT)
+-- The Forever look has these too.
+UI.GAME_DRESS = { HEAD = HEAD, CHAT = CHAT, TRACKER = TRACKER }
+
+-- The experience and reputation bar. Sizes are for a bar `tall` units high and scale with it.
+--   bare     no housing around it
+--   frame    left, right, top: how far its art goes past the bar. capL, capR: its ends, which aren't stretched. run:
+--            the part of the art (from, to) stretched between them. ticks: the number of marks, evenly spaced, each
+--            cut from `tick` of the art. least: the smallest gap between marks; a shorter bar has half as many
+--   ground   the background. cap: its ends
+--   fill     xp; rested, used when GetRestState() is `rest`; rep: by reputation standing, 1 (hated) to 8 (exalted)
+--   coming   the experience rest will add, up to the rested mark
+--   pip      the rested mark. y: above the bar's middle. Hidden when rest reaches less than `least` or more than `most`
+--            of the bar
 local X = "ui-hud-experiencebar-"
 local REP = X .. "fill-reputation-faction-"
 UI.PieceDress(LOOK, "xp", {
 	tall = 11, bare = true,
 	frame = { art = X .. "frame", tall = 17, left = 1, right = 5, top = 1, capL = 12, capR = 16, run = { 20, 50 },
-		ticks = 9, tick = { 55, 59 } },
+		ticks = 9, tick = { 55, 59 }, least = 30 },
 	ground = { art = X .. "background", cap = 5 },
 	fill = { capL = 358, capR = 18, xp = X .. "fill-experience", rested = X .. "fill-rested", rest = 1,
 		rep = { REP .. "red", REP .. "red", REP .. "orange", REP .. "yellow", REP .. "green", REP .. "green",

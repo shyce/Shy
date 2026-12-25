@@ -1,58 +1,34 @@
--- Marks: the one set of pictures used on the card, the world map, the minimap, nameplates and the tracker.
+-- Quest marks: the icons on the card, the maps, nameplates and hovers. ns.CreateMark makes one.
 --
---   dark glass, gold bezel, gold !     quest to pick up
---   gold face, dark ?                  quest to turn in
---   dark glass, bezel and emblem in    objective: what it asks for (KIND), each kind with an emblem and a
---   its kind's color                   color of its own: red swords to kill, an orchid pouch to loot, a
---                                      green cog to gather or use, a gold speech bubble to talk, and an
---                                      ice blue banner for a place to go to or where the data doesn't say;
---                                      a lime weary face for someone to escort
---   in a row, on the card, in a dial   the same painted picture as on a map (PAINT), alone: no glass, no
---                                      ring. Your body is a skull of bone with an ember in each eye
---   on a map                           a painted picture of its thing (PAINT), in its own colors with a dark
---                                      edge, as large as the game's own pins (Shy.Maps.MARKER): no glass,
---                                      no ring. Nothing glows until it is lit: lit, any mark glows in
---                                      its own color. Your body is a skull of bone (BARE)
---   dark glass, bezel and sign in      an errand (SIGN): sell (vendor), train (trainer), buy (quest item
---   its errand's color                 vendor) ...: copper where coin changes hands, periwinkle where
---                                      something is learned, teal where the way gets shorter (ERRAND)
---   dark glass, steel bezel, white     a guide step with no number, a flight, an errand with no sign
---   sign
---   numbered map pin                   a route place (slate, a white number; the live one white, a graphite
---                                      number, as the trail's light) or a zone with its quest count: ShyCore's
---                                      numbered mark (UI.NumberMark), the one every addon numbers an order with
---   lit: the face in the color, the    the one being worked on, under the mouse, or clicked: it keeps
---   bezel a lighter tint of it, a      the color its ground has on the map; a white mark lit wears your
---   soft bloom round it, dark emblem   color, its sign in the ink that reads on it (Theme.OnColor)
+--   kind      what the mark is for: "pickup", "turnin", "goal" (an objective), an errand's sign (SIGN), "guide",
+--             "step" or "zone" (both a pin with a number), "fly", "found"
+--   tone      for a "goal", what you do there: kill, loot, gather... (KIND). It picks the picture and the color
+--   lit       the stop you're on, or the one you hover or clicked. It gets a glow
+--   painted   nearly every mark is a painted picture (PAINT). The older look, a white emblem from Marks.blp on a
+--             dark plate, is only left for the fold arrows
 --
--- A plate has one bezel. Shape is the kind, color is the state. Gold, white, slate, an objective's
--- and an errand's colors are fixed meanings and do not follow the accent: a yellow accent would match the
--- quest givers' gold, a tan or a brown one would sink into the map's ground. Only a lit white mark (where
--- you are headed, with nothing of its own to say) has the accent: on its lit face it stands off the ground.
--- The pictures are textures, not font strings (text on the map is drawn at one size and stretched):
--- one sheet, Marks.blp, 8 by 8 cells of 64px, grey and white for tinting. Each smaller size in it is drawn
--- at its own with a heavier rim, and the game blends the two nearest a mark on screen.
+-- The colors are fixed and don't follow the accent. A yellow accent would look like a quest giver, and a brown one
+-- would be hard to see on the map. Only plain white marks use the accent, when lit.
 
 local ADDON, ns = ...
 local UI = Shy.UI
 local C = UI.colors
 local D, L = ns.Data, ns.Log
 
--- These colors must match the media builder's.
 local MARK = {
 	gold = C.alert, onGold = C.onAlert,
-	gem = Shy.Theme.SIGN.sky,          -- ice blue: an objective of no kind of its own
-	route = Shy.Theme.MARK.white,      -- white: the route
+	gem = Shy.Theme.SIGN.sky,          -- an objective we don't know the kind of
+	route = Shy.Theme.MARK.white,      -- a place on the route with nothing special about it
 	slate = Shy.Theme.MARK.slate,      -- a route place's pin
 	steel = Shy.Theme.MARK.steel,      -- a dark plate's rim
 	graphite = Shy.Theme.MARK.graphite,   -- a number or an emblem on a light plate
-	-- The tracker's dressed buttons (Look.lua) keep a violet for a selected quest and a lavender under the mouse.
+	-- For the tracker's buttons (Look.lua): the selected quest, and the one under the mouse.
 	focus = { 0.52, 0.34, 0.96 },
 	hover = { 0.80, 0.72, 1.00 },
 }
 ns.MARK = MARK
 local EMPTY = {}
--- Cached lighter and pressed RGB tints keyed by base color table to avoid per-call allocations.
+-- Tints are kept by color table, so repainting a mark creates nothing.
 local lighterCache = setmetatable({}, { __mode = "k" })
 local pressCache = setmetatable({}, { __mode = "k" })
 local function Lighter(color, by)
@@ -77,51 +53,44 @@ local function Pressed(color)
 	return tint
 end
 
--- What an objective asks for, each kind with a color: its mark wears it wherever the mark stands, and
--- so does the ground it is done on (Ground.lua; word: its name in the ground's hover). A kind's emblem is the
--- sheet's picture of its name (ns.ToneSign). "find" is a search result's, not an objective's: the glass,
--- in the route's white.
+-- What you do for an objective, and its color on marks and on the map's areas (Ground.lua). `word` is for the area's
+-- hover. "find" is a search result, not an objective.
 local KIND = {
 	kill = { color = { 0.96, 0.28, 0.30 }, word = "Kill" },
 	loot = { color = { 0.86, 0.46, 0.98 }, word = "Loot" },
 	gather = { color = { 0.30, 0.90, 0.58 }, word = "Gather" },
 	talk = { color = MARK.gold, word = "Talk" },
-	-- Something to buy from a vendor: the price tag of the nameplate's buy sign, in the coin copper.
 	buy = { color = { 1.00, 0.62, 0.30 }, word = "Buy" },
 	go ={ color = MARK.gem, word = "Explore" },
 	find = { color = MARK.route, word = "Find" },
-	-- Where the character's body lies while they are dead (Death.lua): a skull, in the red the game
-	-- writes "Corpse" in. A mark only: it has no ground.
+	-- Your corpse (Death.lua), in the red the game uses for the word "Corpse".
 	body = { color = { 1.00, 0.20, 0.20 }, word = "Body" },
-	-- Someone to walk with (Escort.lua): a weary face, in lime. Its ground is where the walk ends.
+	-- Its area on the map is where the escort ends (Escort.lua).
 	escort = { color = { 0.74, 0.94, 0.32 }, word = "Escort" },
-	-- Where you farm an item (ShyFarm's farm stop): its ground, its creatures and its mark in a turquoise no other
-	-- kind wears, cool against the maps' warm ground; its emblem is the loot's bag.
+	-- ShyFarm's farm. It has a color no other kind uses, and loot's picture (BORROWS).
 	farm = { color = { 0.12, 0.88, 0.80 }, word = "Farm" },
 }
 ns.KIND = KIND
-Shy.Kinds = KIND      -- the other addons' circles take an objective's color from here
--- How a place serves a quest (Route.lua's GoalPlaces; "start", "go" and "find" are Ground.lua's) to its kind.
+Shy.Kinds = KIND      -- for the other addons
+-- What you do at a place, from its `how` (GoalPlaces in Route.lua, and Ground.lua for "start", "go" and "find").
 local HOW = { kill = "kill", drops = "loot", holds = "gather", use = "gather", gives = "talk", sells = "buy", auction = "buy",
 	start = "talk", go = "go", find = "find", escort = "escort", farm = "farm" }
 ns.HOW = HOW
--- An index tie's kind (Index.lua) to an objective's.
+-- The same, from the kind of a tie (Index.lua).
 local TIED = { kill = "kill", drop = "loot", use = "gather", holds = "gather", sells = "buy" }
 
--- A mark's color for an objective of kind `tone`; ice blue for none.
 function ns.ToneColor(tone)
 	return tone and KIND[tone] and KIND[tone].color or MARK.gem
 end
 
--- The emblem of an objective of kind `tone`, as the name of its picture (what a search found has the
--- glass); the banner for none.
-local BORROWS = { farm = "loot" }   -- a kind drawn with another's emblem
+-- Returns the name of a kind's picture.
+local BORROWS = { farm = "loot" }   -- kinds that use another's picture
 function ns.ToneSign(tone)
 	return BORROWS[tone] or (KIND[tone] and tone) or "go"
 end
 
--- The kind of what one goal token asks for (Data.lua, goals), or nil. An item is looted where a creature
--- drops it, else gathered where an object holds it, else got from someone (as Route.lua's GoalPlaces).
+-- What you do for one goal token (Data.lua). An item can come from several places, and the highest RANK wins. This
+-- has to agree with GoalPlaces in Route.lua.
 local RANK = { loot = 3, gather = 2, buy = 1, talk = 1 }
 local function TokenKindBy(tokenKind, id)
 	if tokenKind == "c" or tokenKind == "k" then return "kill" end
@@ -147,7 +116,7 @@ local function TokenKind(token)
 	return TokenKindBy(token.kind, token.id)
 end
 
--- The kind of a quest's objective `objective`, or of the first one not finished.
+-- What you do for a quest. `objective` picks one, otherwise it's the first unfinished one. Nil if we don't know.
 function ns.QuestKind(id, objective)
 	local quest = D.Quest(id)
 	local tokens
@@ -172,12 +141,11 @@ function ns.QuestKind(id, objective)
 	if quest and #quest.trigger > 0 then return "go" end
 end
 
--- The same for one item: what gets it.
 function ns.ItemKind(id)
 	return TokenKindBy("i", id)
 end
 
--- Mood of a pickup or turnin stop: "aside" if all actions are skipped, "trivial" if all are low level.
+-- "aside" if you skipped every quest at a stop, "trivial" if they're all low level, or nil. MOOD has the colors.
 function ns.StopMood(stop)
 	if not stop or (stop.kind ~= "pickup" and stop.kind ~= "turnin") then return nil end
 	local actions = stop.actions or EMPTY
@@ -198,24 +166,20 @@ function ns.StopTone(stop)
 	return action and action.id and ns.QuestKind(action.id, stop.objective) or nil
 end
 
--- The kind of what a tie has a creature, object or item do for its quest.
 function ns.TieTone(tie)
 	return TIED[tie.kind] or (tie.item and TokenKindBy("i", tie.item.id)) or ns.QuestKind(tie.id, tie.index)
 end
 
--- The kind of what a guide's line has you do: the objective of a "complete" line, the item of a "collect".
+-- For a guide line. In "complete 22,1" the 1 is the objective.
 function ns.LineTone(line)
 	if not line.id then return nil end
 	if line.command == "collect" then return ns.ItemKind(line.id) end
 	return ns.QuestKind(line.id, line.objective or tonumber((line.spec or ""):match("^%s*%-?%d+%s*,%s*(%d+)")))
 end
 
--- A quest of several objectives tells them apart wherever they show (the card's rows, the map's marks,
--- its key and its dots): each objective has a letter, A, B, C ... in the quest's own order (so it never
--- changes while the rows re-sort), and a shade of its kind's color. The shades step in lightness first,
--- each kept apart from every other meaning color by the marks' clash rule; the letter carries who is
--- who, the shade only has to differ. A kind's own color is its first shade, so a quest whose objectives
--- are of different kinds keeps every kind's own color. A quest of one objective has none of this.
+-- Quests with several objectives give each a letter and a shade, so you can match the card's rows to the map. The
+-- letters follow the quest log's order. Each kind's first shade is the kind's color. The others are picked to be
+-- distinct from each other and from every other mark color.
 local SHADES = {
 	kill = { KIND.kill.color, { 0.78, 0.03, 0.25 }, { 0.82, 0.13, 0.01 }, { 0.87, 0.18, 0.32 } },
 	loot = { KIND.loot.color, { 0.64, 0.18, 0.66 }, { 0.88, 0.71, 1.00 }, { 0.75, 0.32, 0.82 } },
@@ -227,12 +191,26 @@ local SHADES = {
 }
 ns.SHADES = SHADES
 local LETTERS = "ABCDEFGH"
-local DONE_SHADE = { 0.45, 0.45, 0.47 }   -- an objective finished: its disc goes grey
+local DONE_SHADE = { 0.45, 0.45, 0.47 }   -- a finished objective
 ns.DONE_SHADE = DONE_SHADE
 
--- A quest's objectives as they are told apart, by objective index: { index, letter, kind, shade }; nil
--- for a quest of one objective (or none in the log). Kept per quest until its objectives change.
+-- Returns { index, letter, kind, shade } for each objective, by its index. Nil if the quest has fewer than two. Callers
+-- compare these tables with ==, so an unchanged quest gets the same ones back.
 local identities = {}
+-- Whether the same objectives still have a letter and the same kind.
+local function SameIdentities(kept, id, goals)
+	local letter = 0
+	for index = 1, math.max(#goals, kept.count) do
+		local goal, one = goals[index], kept[index]
+		local lettered = goal ~= nil and goal.text ~= nil and goal.text ~= "" and letter < #LETTERS
+		if lettered ~= (one ~= nil) then return false end
+		if one then
+			letter = letter + 1
+			if one.kind ~= ns.QuestKind(id, index) then return false end
+		end
+	end
+	return true
+end
 function ns.Objectives(id)
 	local goals = id and L.Has(id) and L.Goals(id)
 	if not goals then return nil end
@@ -241,11 +219,16 @@ function ns.Objectives(id)
 		if goal.text and goal.text ~= "" then shown = shown + 1 end
 	end
 	if shown < 2 then return nil end
-	-- (Its kinds stand while what is bought at auction does: R.buys.)
+	-- Buying an item at the auction house instead changes its kind. R.buys goes up then.
 	local buys = ns.Route and ns.Route.buys
 	local kept = identities[id]
-	if kept and kept.goals == goals and kept.buys == buys then return kept end
-	kept = { goals = goals, buys = buys }
+	if kept and kept.stamp == L.stamp and kept.buys == buys then return kept end
+	-- L.Goals refills the same table, so look at what's in it. The texts can arrive late after you log in.
+	if kept and SameIdentities(kept, id, goals) then
+		kept.stamp, kept.buys = L.stamp, buys
+		return kept
+	end
+	kept = { stamp = L.stamp, buys = buys, count = #goals }
 	local letter, rank = 0, {}
 	for index, goal in ipairs(goals) do
 		if goal.text and goal.text ~= "" and letter < #LETTERS then
@@ -261,37 +244,34 @@ function ns.Objectives(id)
 	return kept
 end
 
--- One objective's identity, or nil (a quest of one objective).
 function ns.Objective(id, index)
 	local all = index and ns.Objectives(id)
 	return all and all[index] or nil
 end
 
--- The identity of the objective a stop's mark is for (an objective's own mark on the maps), or nil.
--- kind: what the mark is drawn as (ns.StopMark's).
+-- The same for a stop's mark. `kind` is what ns.StopMark returned for it.
 function ns.StopLetter(stop, kind)
 	if kind ~= "goal" or not stop.objective or stop.members then return nil end
 	local action = stop.actions and stop.actions[1]
 	return action and action.kind == "goal" and ns.Objective(action.id, stop.objective) or nil
 end
 
--- The letter disc: the objective's letter cut out of a disc of its shade, on a deep case of the same hue
--- a little larger (so it reads on the map's ground and on the card alike). Letters: 32 texel cells,
--- eight across, two down (the faces A to H, then the case), each picture 28 texels across in the middle
--- of its cell: drawn for 14 units.
+-- The letter's disc. The letter is a hole in the disc, and a darker, larger disc behind it (the "case") shows
+-- through. Letters.blp has 32 px cells, eight across: A to H on the first row, the case first on the second. Each
+-- picture is 28 px wide, meant to be shown 14 units wide.
 local LETTER_ART = ns.MEDIA .. "Letters"
 local function LetterCell(texture, column, row)
 	texture:SetTexCoord((column * 32 + 2) / 256, (column * 32 + 30) / 256, (row * 32 + 2) / 64, (row * 32 + 30) / 64)
 end
-local LETTER_DEEP = 0.24     -- the case, and so the letter: this much of the shade
-local LETTER_ON_MARK, LETTER_AT = 0.5, 0.36   -- on a mark: its size, and how far right and down of the plate's middle, in marks
--- What a numbered pin is for (its badge, mark:SetBadge), small over its head's lower right with the point showing
--- under it, on the card's rows and the maps' pins alike: its side, and how far right and down of the plate's middle,
--- in pins.
+local LETTER_DEEP = 0.24     -- brightness of the case, as a share of the disc's color
+-- On a mark: the letter's size, and how far right and down of the middle. Both are shares of the mark's size.
+local LETTER_ON_MARK, LETTER_AT = 0.5, 0.36
+-- The badge on a numbered pin that shows what the pin is for (SetBadge). Shares of the pin's size: how wide it is,
+-- and how far right and down of the middle.
 local TAG = { size = 14 / 24, x = 9 / 24, y = 5 / 24 }
 ns.TAG = TAG
--- A place under the ground (a camp in a cave): a down mark at the plate's lower left, the letter's size, across from it.
--- On a numbered pin, at its head's lower left (the head stands UNDER_HEAD marks over the plate's middle).
+-- The arrow for a place underground, like a camp in a cave. It goes at the lower left, opposite the letter. A
+-- numbered pin's head is UNDER_HEAD of the mark's size above the middle.
 local UNDER_ART = ns.MEDIA .. "Under"
 ns.UNDER_ART = UNDER_ART
 local UNDER_HEAD = 0.63
@@ -326,24 +306,22 @@ function ns.CreateLetter(parent, size)
 end
 
 local SHEET = ns.MEDIA .. "Marks"
-local COLS, ROWS = 8, 8       -- (the last rows of the sheet are empty: it stays a power of two tall)
--- badge is the dark glass (no bezel of its own), lit the face of a lit plate, ring the one bezel, bloom the
--- soft light round a lit plate.
+local COLS, ROWS = 8, 8
+-- Where each picture is on the sheet, counted from 0 along the rows. "badge" is the dark plate, "lit" the face over
+-- it when lit, "ring" its rim and "bloom" the glow. The names also stand for the painted pictures. From "food" on, the
+-- sheet's cells are empty and only the painted picture exists.
 local CELL = { badge = 0, lit = 1, kill = 2, loot = 3, ring = 4, pin = 5, gather = 6, ["!"] = 8, ["?"] = 9, sell = 20, train = 21,
 	buy = 22, weapon = 23, aid = 24, flight = 25, home = 26, potion = 27, herb = 28, talk = 29, go = 30, bloom = 31, body = 32,
 	talent = 33, reset = 34, escort = 35, sail = 36, escortLate = 37, escortDone = 38, tram = 39, pet = 40,
-	zeppelin = 41, skill = 42, dungeon = 43, find = 44, shut = 45, open = 46, bank = 47, mail = 48 }
-local BLOOM_SCALE = 1.6      -- the bloom's picture is shown this many times the mark's size (the media builder's)
-local FLAT_SHARE = 1.25      -- a flat mark's emblem, of the mark's size (it was drawn to sit inside the ring)
--- On a map a few kinds stand bare, as the quest list shows them. Your body is the family's skull (Shy.Maps.Body: the
--- same on ShyMaps' map). The loot's bag, and a farm's that borrows it, is its emblem over a dark halo of itself, so
--- it reads on any ground. Lit, a bloom of the kind's color lies under it. share: the picture's height, of the mark's
--- size; halo: the halo's, of the emblem's; skull: the skull's picture, of the mark's size.
-local BARE = { body = { skull = true }, loot = {}, farm = {} }
-local BARE_LOOK = { share = 1.04, skull = 0.82, halo = 1.16, haloAlpha = 0.8, ink = { 0.03, 0.03, 0.04 } }
-ns.BODY_SIDE = BARE_LOOK.skull
-local LIT_BEZEL, LIT_BLOOM = 0.45, 0.25   -- a lit plate's bezel and bloom: this far from its color toward white
--- A lit white plate wears the accent: as functions, so it follows the theme as it changes.
+	zeppelin = 41, skill = 42, dungeon = 43, find = 44, shut = 45, open = 46, bank = 47, mail = 48,
+	food = 49, water = 50, arrows = 51, bullets = 52, quiver = 53, reagents = 54 }
+local BLOOM_SCALE = 1.6      -- the glow's size, in marks. The art is drawn for this.
+local FLAT_SHARE = 1.25      -- a flat mark's emblem is larger, because it was drawn to fit inside the ring
+-- Your corpse on a map is a skull (Shy.Maps.Body), the same one ShyMaps shows. This is its size, in marks.
+local BODY_SIZE = 0.82
+ns.BODY_SIDE = BODY_SIZE
+local LIT_BEZEL, LIT_BLOOM = 0.45, 0.25   -- how much white is mixed into a lit mark's rim and glow
+-- White marks use the accent when lit. These are functions, so the color follows the theme.
 local Theme = Shy.Theme
 local function AccentLighter(by)
 	return function()
@@ -352,20 +330,16 @@ local function AccentLighter(by)
 	end
 end
 local ACCENT_BEZEL, ACCENT_BLOOM = AccentLighter(LIT_BEZEL), AccentLighter(LIT_BLOOM)
--- Signs: an errand's `mark` or a goal stop's `mark` (Route.lua). The key is both the kind and the cell name.
---   sell a vendor for full bags, train a class trainer, buy a vendor's goods, weapon a weapon master,
---   aid first aid's trainer, flight a flight master, home the inn or the hearthstone, potion potions
---   to make or look for, herb a herb to buy, talent a talent point to spend, reset talents to unlearn
---   at a class trainer, sail a boat to take, zeppelin a zeppelin to take, tram the tram to take, pet a
---   pet's trainer, its training or its class quest (Pets.lua: a paw print), skill a skill or profession
---   to learn (an anvil), dungeon a dungeon to run (a stone gateway), bank a banker with something of a
---   quest's to take out or put away (Stash.lua: a strongbox), mail a mailbox with a letter that holds some
---   (an envelope).
--- A sign wears the color of what its errand is about, so an errand is told from a quest and from
--- another kind of errand at a glance: copper where coin or what you own changes hands, periwinkle where something is
--- learned, teal where the way gets shorter, the sea's color for a boat (apart from a flight's teal; an
--- airboat flies, and wears the flight's wing and teal), ember for a zeppelin, fawn for a pet, stone for a
--- dungeon. (The ways of getting about wear the family's travel colors: Shy.Theme.TRAVEL.)
+-- Signs are the marks for errands (a stop's `mark`, Route.lua). The name is both the kind and the picture. The less
+-- obvious ones:
+--   sell     a vendor, when your bags are full        weapon   a weapon master
+--   buy      a vendor with something you need         aid      a first aid trainer
+--   train    your class trainer                       skill    a skill or profession to learn
+--   talent   a point to spend                         reset    talents to unlearn at a trainer
+--   home     an inn or your hearthstone               pet      a pet trainer or pet quest (Pets.lua)
+--   bank     a quest item to take out or put away     mail     a letter with a quest item (Stash.lua)
+-- Restocking (Supplies.lua) shows what to buy: food, water, arrows, bullets, quiver, reagents or potion.
+-- The color shows what the errand is about: money, learning or travel. An airboat uses the flight sign, not "sail".
 local ERRAND = {
 	coin = KIND.buy.color,
 	learn = { 0.62, 0.70, 1.00 },
@@ -378,65 +352,60 @@ local ERRAND = {
 local SIGN = { sell = ERRAND.coin, buy = ERRAND.coin, potion = ERRAND.coin, herb = ERRAND.coin, bank = ERRAND.coin, mail = ERRAND.coin,
 	train = ERRAND.learn, weapon = ERRAND.learn, aid = ERRAND.learn, talent = ERRAND.learn, reset = ERRAND.learn,
 	flight = ERRAND.travel, home = ERRAND.travel, sail = ERRAND.sea, tram = ERRAND.travel, pet = ERRAND.pet,
-	zeppelin = ERRAND.zeppelin, skill = ERRAND.learn, dungeon = ERRAND.stone }
+	zeppelin = ERRAND.zeppelin, skill = ERRAND.learn, dungeon = ERRAND.stone,
+	food = ERRAND.coin, water = ERRAND.coin, arrows = ERRAND.coin, bullets = ERRAND.coin, quiver = ERRAND.coin,
+	reagents = ERRAND.coin }
 ns.ERRAND = ERRAND
 
--- The color of an errand's sign, nil for what is no sign.
+-- Nil if it isn't a sign.
 function ns.SignColor(sign)
 	return SIGN[sign]
 end
--- What stands for a stop that is on the route but has no sign of its own: a flight's wing, the glass of
--- what a search found (Find.lua, a "found" stop), else the banner.
+-- The picture for stops with no sign. They're white. "found" is a search result (Find.lua).
 local PLAIN = { guide = "go", errand = "go", fly = "flight", found = "find", way = "go", shut = "shut", open = "open" }
--- The pin's geometry, as shares of its cell (must match the media builder's PIN_*): its point and its head's middle
--- above the cell's middle, and the empty margin each side of its head. (Its number is ShyCore's: UI.NumberMark.)
+-- The numbered pin's shape, as shares of its size, measured from the middle of the art: how far down the tip is, how
+-- far up the head's middle is, and the empty space on each side.
 local PIN_TIP, PIN_HEAD = 0.46, 0.14
 local PIN_SIDE = 0.12
 local WHITE = { 1, 1, 1 }
--- On a map a mark is a painted picture of its thing (mark:SetPainted), one file a picture, by the cell the mark would
--- show. Each picture's drawing (its dark edge and soft shadow drawn in) fills `fill` of its square, so every picture
--- stands as large as the next. Its glow (the file's "Lit" twin) is its own shape, white and soft, drawn at `glowSize`
--- of the picture: lit, it lies under it in the mark's color, and only then. under: the down mark's side, of the
--- picture's (a place under the ground), and where it stands from the picture's middle, in pictures. class: the
--- size class (Shy.Maps.MARKER) each kind stands at; any other is a glyph.
+-- The painted pictures (Shy.Art), by cell.
+--   fill       how much of the file's square the drawing takes up, the same for every picture
+--   glowSize   the drawing's size inside its glow file, which is a white copy of its shape to tint
+--   under      size of the underground arrow, as a share of the picture. underAt is how far down and left it goes
+--   class      each kind's size on a map (Shy.Maps.MARKER). The rest are "glyph"
 local PAINT = { fill = 28 / 32, glowSize = 0.75, under = 0.45, underAt = 0.36,
 	class = { pickup = "quest", turnin = "quest", goal = "quest", flight = "flight", fly = "flight" } }
 ns.PAINT = PAINT
 do
-	-- The family's picture of each thing a mark can be of (Shy.Art). A fold's chevron has none: it keeps its plate.
+	-- The fold arrows ("shut", "open") have no picture.
 	local Art = Shy.Art
 	PAINT.file, PAINT.lit = {}, {}
 	for _, name in ipairs({ "!", "?", "kill", "loot", "gather", "talk", "go", "escort", "escortLate", "escortDone", "find",
 		"sell", "buy", "potion", "herb", "bank", "mail", "train", "weapon", "aid", "talent", "reset", "skill", "pet",
-		"flight", "home", "sail", "tram", "zeppelin", "dungeon", "body" }) do
+		"flight", "home", "sail", "tram", "zeppelin", "dungeon", "body", "food", "water", "arrows", "bullets", "quiver",
+		"reagents" }) do
 		local file = Art.File(name)
 		PAINT.file[CELL[name]] = file
 		PAINT.lit[file] = Art.Glow(name)
 	end
-	-- (A flight to take: the flight master's head with a wing behind it.)
+	-- A flight to take has a different picture from a flight master, but the same cell.
 	PAINT.fly = Art.File("fly")
 	PAINT.lit[PAINT.fly] = Art.Glow("fly")
 	PAINT.underFile = Art.File("under")
-	-- In a row (the card, a list): what is drawn of the picture is as big as the mark, whatever its class.
+	-- Outside the maps, every picture's drawing is as big as the mark.
 	PAINT.rows = setmetatable({}, { __index = function() return 1 / PAINT.fill end })
 end
 
--- What a mark of `kind` wears: its color and its picture's cell. nil for a hand-in (its look is all its
--- own) and for a map pin (a number).
+-- Returns a mark's color and cell. Nil for a turn-in, which MarkApply handles, and for numbered pins.
 local function Look(kind, tone)
 	if kind == "pickup" then return MARK.gold, CELL["!"] end
-	-- An errand: its sign, in the color of what the errand is about.
 	if SIGN[kind] then return SIGN[kind], CELL[kind] end
-	-- A place on the route with nothing to say of itself: the sign in the route's white.
 	if PLAIN[kind] then return MARK.route, CELL[PLAIN[kind]] end
-	-- An objective: its kind's emblem, in its kind's color.
 	if kind ~= "turnin" and kind ~= "step" and kind ~= "zone" then return ns.ToneColor(tone), CELL[ns.ToneSign(tone)] end
 end
 
--- A round mark's layers: the color of its lit face (nil: the glass alone), its bezel, its bloom (nil:
--- none) and what stands on it. Lit (worked on, hovered or clicked): the face in the mark's color, the
--- bezel a lighter tint of it, a bloom round it, what is on it dark; a lit white mark wears the accent. A
--- color may be a function, so it follows the theme as it changes.
+-- Returns the colors of the plate's face, rim, glow and emblem. A nil face or glow isn't drawn. The glow's color is
+-- also used for painted pictures. A color can be a function, for UI.Tint.
 local function Layers(kind, color, lit)
 	if kind == "turnin" then
 		local gold = MARK.gold
@@ -450,7 +419,7 @@ local function Layers(kind, color, lit)
 	return nil, color == MARK.route and MARK.steel or color, nil, color
 end
 
--- Quest mood styling for low-level ("trivial") and skipped ("aside") quests.
+-- Colors for quests that are low level ("trivial") or that you skipped ("aside"). See ns.StopMood.
 local MOOD = {
 	trivial = { color = { 0.58, 0.58, 0.60 }, alpha = 0.8 },
 	aside = { color = { 0.70, 0.47, 0.25 }, alpha = 0.9 },
@@ -470,9 +439,7 @@ local function CellCoords(cell)
 	return { col / COLS, (col + 1) / COLS, row / ROWS, (row + 1) / ROWS }
 end
 
--- A mark as the textures of a frame that draws it itself (a nameplate's tag: Plates.lua), in the form ShyPlates
--- takes a tag: its painted picture alone, in its own colors, the same in a square home (`flat`: the compartment of
--- a nameplate's housing).
+-- A mark as a nameplate tag (Plates.lua). `flat` is the picture ShyPlates uses on a full plate.
 local WHOLE = { 0, 1, 0, 1 }
 local markTags = {}
 function ns.MarkTag(kind, tone)
@@ -487,7 +454,7 @@ function ns.MarkTag(kind, tone)
 	return tag
 end
 
--- The cell each of a mark's textures shows, so a mark laid again as it was asks nothing of the game.
+-- texture -> the cell it shows, to skip setting it again.
 local cellOf = setmetatable({}, { __mode = "k" })
 local function Show(texture, cell)
 	if cellOf[texture] ~= cell then
@@ -498,20 +465,19 @@ local function Show(texture, cell)
 	texture:Show()
 end
 
--- A cell's SetTexCoord values, for files that draw the pictures themselves (Look.lua, Ground.lua).
+-- A cell's SetTexCoord values, for files that draw from the sheet themselves.
 function ns.MarkPicture(name)
 	return CellCoords(CELL[name])
 end
 ns.MARK_SHEET = SHEET
 
--- The painted picture of an emblem (a sign, or an objective's kind as ns.ToneSign names it) and its glow; nil for
--- one with none.
+-- Returns the painted picture and its glow for a sign or a kind (from ns.ToneSign), or nil.
 function ns.EmblemFile(name)
 	local file = PAINT.file[CELL[name]]
 	return file, file and PAINT.lit[file]
 end
 
--- An emblem's painted picture alone on one texture (a dial once you're there, a log's line), in its own colors.
+-- Puts the painted picture on a texture of yours.
 local emblemOf = setmetatable({}, { __mode = "k" })
 function ns.SetEmblem(texture, name)
 	local file = ns.EmblemFile(name)
@@ -523,14 +489,14 @@ function ns.SetEmblem(texture, name)
 	end
 end
 
--- ... and laid inside a ring `ring` units across, on region `at`'s middle (Shy.Art.Seat).
+-- The same, centered on region `at` inside a ring `ring` units wide.
 function ns.SeatEmblem(texture, name, ring, at)
 	if emblemOf[texture] == ns.EmblemFile(name) then return end
 	ns.SetEmblem(texture, name)
 	Shy.Art.Seat(texture, emblemOf[texture], ring, at)
 end
 
--- The same as a hover's picture (Shy.Hover's art).
+-- The same, as the `art` of a Shy.Hover row.
 local emblemArts = {}
 function ns.EmblemArt(name)
 	local art = emblemArts[name]
@@ -541,8 +507,7 @@ function ns.EmblemArt(name)
 	return art
 end
 
--- A picture of this sheet as a sign ShyCore's marks wear (Shy.Maps.Mark, a trip's mark), naming its painted
--- picture (subject) where it has one: the same table for the same name.
+-- The same, as a sign for ShyCore's marks (Shy.Maps.Mark). `subject` names the painted picture, if there is one.
 local foreign = {}
 function ns.MarkSign(name)
 	local sign = foreign[name]
@@ -553,21 +518,20 @@ function ns.MarkSign(name)
 	return sign
 end
 
--- A stop's mark kind: its sign if it has one, else its kind. A stop that says its own kind of thing
--- (stop.tone: a ghost's body) is marked as an objective of that kind.
+-- The kind of mark a stop gets. A stop with a `tone`, like your corpse, is drawn as an objective.
 function ns.StopMark(stop)
 	if stop.tone then return "goal" end
-	-- (An errand that is a quest to pick up wears a quest giver's mark: ClassQuests.lua's row.)
+	-- ClassQuests.lua has errands that are really quests to pick up.
 	if stop.mark == "pickup" then return "pickup" end
 	return SIGN[stop.mark] and stop.mark or stop.kind
 end
 
--- What a stop is for, as a mark's kind and (for an objective) what it asks for: a guide's step is its
--- first open line's, as on its hover (CardHover.lua). nil where there is nothing to say (a step that
--- only goes somewhere, a zone).
+-- ns.StopSign returns the kind and tone of what a stop is for. For a guide step that's its first open line with
+-- something to do. Nil if you're only going somewhere.
+--
+-- Guide commands with a sign, and ones that count as an objective.
 local COMMAND_SIGN = { train = "train", fp = "flight", hs = "home", home = "home", fly = "fly", vendor = "buy", skill = "skill",
 	dungeon = "dungeon" }
--- ... and a line that has you use something or find a creature is an objective of that kind.
 local COMMAND_TONE = { use = "gather", mob = "kill", target = "kill", unitscan = "kill" }
 local function ViewSign(view)
 	for _, line in ipairs(view.lines) do
@@ -597,8 +561,7 @@ function ns.StopSign(stop)
 	return kind, ns.StopTone(stop)
 end
 
--- The color of what a stop is for (StopSign): an objective's kind's, gold for a quest to take or hand in,
--- an errand's; nil for a stop that only goes somewhere.
+-- The color for what ns.StopSign returns. Nil if you're only going somewhere.
 function ns.StopColor(stop)
 	local sign, tone = ns.StopSign(stop)
 	if sign == "goal" then return ns.ToneColor(tone) end
@@ -607,8 +570,7 @@ function ns.StopColor(stop)
 	return sign and SIGN[sign] or nil
 end
 
--- A mark as an inline texture escape, for tooltip lines: its painted picture. (Text takes the file's nearest size,
--- unblended.) tone: for an objective, its kind (KIND), whose picture it takes. Each is written once: file -> size -> text.
+-- A mark as a |T...|t icon for text. The strings are kept by file and size.
 local INLINE = { pickup = "!", turnin = "?" }
 local written = {}
 function ns.MarkText(kind, size, tone)
@@ -626,9 +588,8 @@ function ns.MarkText(kind, size, tone)
 	return text
 end
 
--- A mark on a hover seat (Shy.Hover): created once per seat, set on every show.
--- lead: the size it asks of a card's row. inner: the mark's own size, when smaller than its seat.
--- tone: an objective's kind (KIND).
+-- A mark as a Shy.Hover `seat`. Seats are reused, so the mark is made once and set on each show. `lead` is the space
+-- it takes in the row. `inner` is the mark's size, if smaller.
 function ns.MarkSeat(kind, lead, inner, tone)
 	return { key = "shyquest-mark" .. (inner or ""), sig = "shyquest-mark:" .. kind .. (tone or ""), lead = lead, set = function(seat)
 		if not seat.mark then
@@ -639,7 +600,8 @@ function ns.MarkSeat(kind, lead, inner, tone)
 	end }
 end
 
--- Disable pixel-grid snapping on all textures of a frame and its descendants without allocating tables.
+-- Turns off pixel snapping for a frame and everything in it, so marks on a moving map glide instead of jumping. The
+-- varargs avoid creating tables.
 local function UnsnapRegions(...)
 	for i = 1, select("#", ...) do
 		local region = select(i, ...)
@@ -676,7 +638,8 @@ local function BadgeWear(self, sign, tone, subject)
 	end
 end
 
--- Create a small badge frame displaying a mark sign or town service art over a numbered pin.
+-- The small badge on a numbered pin (TAG). It shows a mark, or a picture from Shy.Art if `subject` is set. `loose`
+-- turns off pixel snapping.
 function ns.CreateBadge(parent, side, loose)
 	local badge = CreateFrame("Frame", nil, parent)
 	badge:SetSize(side, side)
@@ -693,9 +656,11 @@ function ns.CreateBadge(parent, side, loose)
 	return badge
 end
 
--- Shared mark methods (avoids per-instance closures across pooled world/minimap pins).
+-- Marks
+
 local MarkProto = {}
 
+-- A numbered pin on a map has its tip at the frame's center, so the art moves up.
 local function MarkShape(self, isPin)
 	if self._shaped == isPin then return end
 	self._shaped = isPin
@@ -736,7 +701,7 @@ local function MarkPainted(self, texture, file, side, layer, sub)
 	return texture
 end
 
-local function MarkPaint(self, file, share, fade, pale, glow, strength)
+local function MarkPaint(self, file, share, fade, pale, glow)
 	local size = self._size
 	local pic = MarkPainted(self, self._pic, file, size * share, "ARTWORK", 0)
 	self._pic = pic
@@ -748,24 +713,22 @@ local function MarkPaint(self, file, share, fade, pale, glow, strength)
 		local halo = MarkPainted(self, self._halo, lit, size * share / PAINT.glowSize, "ARTWORK", -2)
 		self._halo = halo
 		self.glow = halo
-		UI.Tint(halo, glow, fade * strength)
+		UI.Tint(halo, glow, fade)
 	elseif self._halo then
 		self._halo:Hide()
 	end
 end
 
-local function MarkGlyph(self, i, cell, color, share, offset, fade)
-	local glyph = i == 1 and self._g1 or self._g2
-	local size = self._size
+local function MarkGlyph(self, cell, color, share, fade)
+	local glyph, size = self._glyph, self._size
 	glyph:ClearAllPoints()
-	glyph:SetPoint("CENTER", self, "CENTER", (offset or 0) * size, (self._lift + self._head) * size)
-	glyph:SetSize(size * (share or 1), size * (share or 1))
-	UI.Tint(glyph, color, fade or 1)
+	glyph:SetPoint("CENTER", self, "CENTER", 0, (self._lift + self._head) * size)
+	glyph:SetSize(size * share, size * share)
+	UI.Tint(glyph, color, fade)
 	Show(glyph, cell)
 end
 
 local function MarkPlate(self, faceColor, bezelColor, bloomColor, fade)
-	fade = fade or 1
 	local plate, face, bezel, bloom = self._plate, self._face, self._bezel, self._bloom
 	UI.Tint(plate, WHITE, fade)
 	Show(plate, CELL.badge)
@@ -786,12 +749,12 @@ local function MarkPlate(self, faceColor, bezelColor, bloomColor, fade)
 end
 
 local TIPPED_OPT, FLAT_OPT = { tipped = true }, { tipped = false }
+-- Draws the mark from its fields. Every method that changes one calls this.
 local function MarkApply(self)
 	local lit = self._picked or self._hovered or self._chosen
 	local kind, color = self._lookKind, self._lookColor
 	local size, tipped = self._size, self._tipped
-	self._g1:Hide()
-	self._g2:Hide()
+	self._glyph:Hide()
 	if self._bodyArt then self._bodyArt:Hide() end
 	if self._pic then self._pic:Hide() end
 	if self._halo then self._halo:Hide() end
@@ -816,62 +779,44 @@ local function MarkApply(self)
 		if mood then faceColor, bezelColor, bloomColor, ink = MoodLayers(kind, mood, lit) end
 		local fade = mood and not lit and mood.alpha or 1
 		local cell = kind == "turnin" and CELL["?"] or self._lookGlyph
-		local bare = tipped and kind == "goal" and self._lookTone and BARE[self._lookTone] or nil
+		local skull = tipped and kind == "goal" and self._lookTone == "body"
 		local painted = self._painted
-		local file = painted and not (bare and bare.skull) and (kind == "fly" and PAINT.fly or PAINT.file[cell])
+		local file = painted and not skull and (kind == "fly" and PAINT.fly or PAINT.file[cell])
 		if file then
 			self._plate:Hide()
 			self._face:Hide()
 			self._bezel:Hide()
 			self._bloom:Hide()
-			MarkPaint(self, file, painted[PAINT.class[kind] or "glyph"], fade, self._lookMood == "trivial", lit and bloomColor or nil, 1)
-		elseif bare then
+			MarkPaint(self, file, painted[PAINT.class[kind] or "glyph"], fade, self._lookMood == "trivial", lit and bloomColor or nil)
+		elseif skull then
 			self._plate:Hide()
 			self._face:Hide()
 			self._bezel:Hide()
-			if lit and not bare.skull then
-				UI.Tint(self._bloom, Lighter(color, LIT_BLOOM), fade)
-				Show(self._bloom, CELL.bloom)
-			else
-				self._bloom:Hide()
+			self._bloom:Hide()
+			local art = self._bodyArt
+			if not art then
+				art = Shy.Maps.Body(self, size * BODY_SIZE)
+				if self._loose then ns.Unsnap(art) end
+				self._bodyArt = art
 			end
-			if bare.skull then
-				local art = self._bodyArt
-				if not art then
-					art = Shy.Maps.Body(self, size * BARE_LOOK.skull)
-					if self._loose then ns.Unsnap(art) end
-					self._bodyArt = art
-				end
-				art:ClearAllPoints()
-				art:SetPoint("CENTER", self, "CENTER", 0, (self._lift + self._head) * size)
-				art:SetAlpha(fade)
-				art:Show()
-			else
-				MarkGlyph(self, 2, cell, BARE_LOOK.ink, BARE_LOOK.share * BARE_LOOK.halo, nil, BARE_LOOK.haloAlpha * fade)
-				MarkGlyph(self, 1, cell, lit and Lighter(color, LIT_BEZEL) or color, BARE_LOOK.share, nil, fade)
-			end
+			art:ClearAllPoints()
+			art:SetPoint("CENTER", self, "CENTER", 0, (self._lift + self._head) * size)
+			art:SetAlpha(fade)
+			art:Show()
 		elseif self._flat then
 			self._plate:Hide()
 			self._face:Hide()
 			self._bezel:Hide()
 			self._bloom:Hide()
-			local tint = mood and mood.color or (kind == "turnin" or kind == "pickup") and MARK.gold or color or ink
-			local colored = type(tint) == "table"
-			MarkGlyph(self, 1, cell, lit and colored and Lighter(tint, LIT_BEZEL) or tint, FLAT_SHARE, nil, fade)
-			if tipped then
-				MarkGlyph(self, 2, cell, BARE_LOOK.ink, FLAT_SHARE * BARE_LOOK.halo, nil, BARE_LOOK.haloAlpha * fade)
-				if lit and colored then
-					UI.Tint(self._bloom, Lighter(tint, LIT_BLOOM), fade)
-					Show(self._bloom, CELL.bloom)
-				end
-			end
+			MarkGlyph(self, cell, lit and Lighter(color, LIT_BEZEL) or color, FLAT_SHARE, fade)
 		else
 			MarkPlate(self, faceColor, bezelColor, bloomColor, fade)
-			MarkGlyph(self, 1, cell, ink, nil, nil, fade)
+			MarkGlyph(self, cell, ink, 1, fade)
 		end
 	end
 end
 
+-- `singled` lights the mark. `count` is the number on a pin. A "guide" mark with a count becomes a numbered pin.
 function MarkProto:Set(kind, singled, count, tone)
 	singled = singled and true or false
 	if self._wasSet and self._wasKind == kind and self._wasSingled == singled and self._wasCount == count
@@ -890,6 +835,7 @@ function MarkProto:Set(kind, singled, count, tone)
 	MarkApply(self)
 end
 
+-- Shows another picture until the next Set. Nil goes back to the objective's picture.
 function MarkProto:SetEmblem(name)
 	local cell = CELL[name] or (self._lookTone and CELL[ns.ToneSign(self._lookTone)]) or self._lookGlyph
 	if cell == self._lookGlyph then return end
@@ -898,6 +844,7 @@ function MarkProto:SetEmblem(name)
 	MarkApply(self)
 end
 
+-- Without the plate, for marks that have no painted picture.
 function MarkProto:SetFlat(on)
 	on = on and true or false
 	if on == self._flat then return end
@@ -905,6 +852,7 @@ function MarkProto:SetFlat(on)
 	if self._lookKind then MarkApply(self) end
 end
 
+-- `shares` is the picture's size for each class in PAINT.class, as a share of the mark's size.
 function MarkProto:SetPainted(shares)
 	if shares == self._painted then return end
 	self._painted = shares
@@ -932,6 +880,7 @@ function MarkProto:SetPicked(on)
 	MarkApply(self)
 end
 
+-- `one` is from ns.Objectives, or nil for no letter.
 function MarkProto:SetLetter(one)
 	if not one and not self.letter then return end
 	if not self.letter then
@@ -944,6 +893,7 @@ function MarkProto:SetLetter(one)
 	self.letter:Set(one)
 end
 
+-- `least` is the smallest the badge may be, in units. Call with nothing to hide it.
 function MarkProto:SetBadge(sign, tone, subject, least)
 	local badge = self.badge
 	if not (sign or subject) then
@@ -971,6 +921,7 @@ function MarkProto:SetBadge(sign, tone, subject, least)
 	if not badge:IsShown() then badge:Show() end
 end
 
+-- Shows the underground arrow. Call it after Set, because its place depends on what the mark shows.
 function MarkProto:SetUnder(on)
 	on = on and true or false
 	local numbered = self._numbered
@@ -1008,12 +959,13 @@ function MarkProto:SetUnder(on)
 	self.under:SetShown(on)
 end
 
+-- Turns off pixel snapping, for marks on a map that moves.
 function MarkProto:Loosen()
 	self._loose = true
 	ns.Unsnap(self)
 end
 
--- Create a mark frame. tipped: pin tip at frame center with head above (for map pins).
+-- `tipped` is for marks on a map. Numbered pins then have their tip at the frame's center.
 function ns.CreateMark(parent, size, tipped)
 	local mark = CreateFrame("Frame", nil, parent)
 	mark:SetSize(size, size)
@@ -1024,18 +976,14 @@ function ns.CreateMark(parent, size, tipped)
 	face:SetAllPoints(plate)
 	local bezel = mark:CreateTexture(nil, "BORDER", nil, 2)
 	bezel:SetAllPoints(plate)
-	local g1 = mark:CreateTexture(nil, "ARTWORK")
-	local g2 = mark:CreateTexture(nil, "ARTWORK")
-	g2:SetDrawLayer("ARTWORK", -1)
+	local glyph = mark:CreateTexture(nil, "ARTWORK")
 	UI.Mipped(bloom, SHEET)
 	UI.Mipped(plate, SHEET)
 	UI.Mipped(face, SHEET)
 	UI.Mipped(bezel, SHEET)
-	UI.Mipped(g1, SHEET)
-	UI.Mipped(g2, SHEET)
-	mark.ring, mark.disc = bezel, bloom
+	UI.Mipped(glyph, SHEET)
 	mark._size, mark._tipped = size, tipped
-	mark._bloom, mark._plate, mark._face, mark._bezel, mark._g1, mark._g2 = bloom, plate, face, bezel, g1, g2
+	mark._bloom, mark._plate, mark._face, mark._bezel, mark._glyph = bloom, plate, face, bezel, glyph
 	mark._lift, mark._head = 0, 0
 	mark._hovered, mark._chosen, mark._picked = false, false, false
 	mark._painted = PAINT.rows

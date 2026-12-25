@@ -1,53 +1,32 @@
--- A picked piece's panel: everything about one piece, beside it.
+-- The panel beside a selected piece in Edit Mode: its position, size and settings.
 --
--- It is one piece's. A click picks a piece and opens nothing: the panel opens on a right click, a double click or
--- the piece's Settings (the core decides, and calls HUD.OnOpen), and closes as another piece or none is picked
--- (HUD.OnShut). It fades in, and is put away while a piece is in your hand: back where it was once you let go,
--- unless the piece now lies there. Top to bottom, always in this order, each only where it applies:
---   its name and a cross
---   where it stands   two numbers you can type, named for the edge or middle of the screen it holds
---   how big it is     Wide and Tall, typed; Size, for a piece that scales
---   what it is stuck to, how far along that side, and Let go
---   Match size, Center, and Reset its place or its size
---   Settings          its own: On, the game's settings for one of the game's, ours marked for it, what its owner lays
---   When it shows
---   Reset, its menu, More settings
+-- HUD.lua decides when it opens (right click, double click, the piece's Settings button) and calls HUD.OnOpen, OnShut
+-- and OnSelect here. It hides during a drag and comes back after. From top to bottom, each only where it applies:
+--   the piece's name and a close button
+--   its position and size as numbers, and a Size slider if it scales
+--   the piece it's stuck to, how far along that side, and Let go
+--   Match size, Center, and Reset for the place or the size
+--   Settings, Background & borders, When it shows
+--   Reset, Menu, More settings
 --
--- The numbers are whole units. Enter takes one, Esc lets it go, Tab goes to the next. A size is given the way a
--- handle gives it (HUD.SizeTo): a piece that only scales takes the nearest and the rail says so.
+-- A piece of the game's lists every setting the game's Edit Mode has for it (Theirs.lua). Those wait for Done, shown in
+-- gold, and can't be changed on one of the game's presets. A piece of ours lists the settings its addon marked with
+-- `piece = "<id>"` (or a list of ids). Those apply at once, as in the Settings window, and only its position and size
+-- wait for Done. A piece of the game's can have both.
 --
--- The settings are drawn from what the piece's owner tells:
---   a piece of the game's   every setting the game's own Edit Mode has for it, read from the game's table
---                           (Theirs.lua). A change waits for Done like a move, and shows as you press it: the game
---                           lays its own pieces out, never us. Revert puts it back and Undo steps it. On a preset
---                           nothing can be changed, and the panel says why and what to do
---   a piece of ours         the few settings of its addon marked for it (a row told with `piece = "<its id>"`, or a
---                           list of ids), when it shows (the row the kit tells for it), and a door to the rest in
---                           the Settings room. These are the same settings: changed here they change there, at
---                           once, and the room's own Undo steps them. Only where a piece stands and how big it is
---                           wait for Done
---   both                    a piece of the game's that an addon of ours dresses lists the game's settings, then the
---                           ones of ours marked for it
+-- A row is a name on the left and a control on the right, all in one column (Column). A name or a choice too long for
+-- that puts the control on a second line (`under`). Rows that don't fit the screen's height go on in another column.
 --
--- A row is one line: its name at the left, never cut, and its field at the right. Every field in the panel is one
--- width, so they stand in a column on its right edge; a name too long for that has its field under it. The column
--- widens for the longest choice, so what is chosen is never cut. A choice too long for the column goes under its
--- name, the whole row wide. A switch is a box with its words. A setting changed
--- from its default has a small arrow after its name that puts it back. One that waits for Done is written in gold.
--- Taller than the screen, the rows go on in a second column.
---
---   Shy.HUD.Panel.Open(box)                the piece picked and its panel asked for (HUD.WantPanel)
---   Shy.HUD.Panel.Close()                  closed, its piece still picked
---   Shy.HUD.Panel.Wanted() -> bool         whether it is open (put away for a move, it still is)
---   Shy.HUD.Panel.Rows(box) -> { row }     the settings the panel lists for a piece, in order:
---                                          row.key, .label, .kind ("toggle", "slider", "choice"), .get(), .set(v),
---                                          .changed(), .reset(), .unsaved(), .enabled() -> bool, why;
---                                          a slider's .min, .max, .step, .format; a choice's .items
---   Shy.HUD.Panel.Refresh()                the open panel written again (a setting changed somewhere else)
---   Shy.HUD.Panel.Reset(box)               its place and its size, both, as it starts
---   Shy.HUD.Panel.NewLayout                set by whoever can make a layout of a preset: function(box). The panel
---                                          offers it on a preset
---   box.panel = function(panel, Put, group, width)   a piece's owner lays its own controls among its settings
+--   Shy.HUD.Panel.Open(box)                selects a piece and opens its panel
+--   Shy.HUD.Panel.Close()                  leaves the piece selected
+--   Shy.HUD.Panel.Wanted() -> bool         whether it's open, or hidden only for a drag
+--   Shy.HUD.Panel.Rows(box) -> { row }     the settings it lists for a piece, in order. A row has:
+--                                          key, label, kind ("toggle", "slider", "choice"), get(), set(v), changed(),
+--                                          reset(), unsaved(), enabled() -> bool, why. A slider has min, max, step and
+--                                          format, a choice has items. `instead` is text to show in place of a control
+--   Shy.HUD.Panel.Refresh()                call after a setting changed somewhere else
+--   Shy.HUD.Panel.Reset(box, what)         resets "place", "size", or both
+--   box.panel = function(panel, Put, group, width)   lets a piece's owner add controls: Put(widget, height)
 local Shy = Shy
 local HUD, UI = Shy.HUD, Shy.UI
 local core = Shy.core
@@ -56,27 +35,33 @@ local C = UI.colors
 local Settings = Shy.Settings
 local floor, abs, max = math.floor, math.abs, math.max
 
--- WIDE, PAD: the panel and its margin. TOP: under its head. STEP: between two rows. ROW, OVER: a row, and a name over
--- its field. GAP: a name to its field. LEAST, MOST: a field's width. FIELD, NUM: a number's. HALF: between two on a row. SECT: a heading's rule, the
--- room over it and its height. IN: a dropdown's words from its left edge, as the kit lays them. ROOM: kept clear of
--- the screen's top and bottom. FADE: seconds it takes to come up.
+-- Sizes and text.
+--   TOP          space under the header
+--   STEP         space between rows
+--   ROW, OVER    a row's height, and the extra height when its name is above the control
+--   GAP          between a name and its control
+--   LEAST, MOST  a control's narrowest width, and its normal one
+--   FIELD, NUM   width of a number box, for the stuck row and for position and size
+--   HALF         half the space between two boxes on a row
+--   IN           a dropdown's text inset
+--   ROOM         space kept free above and below the panel
+--   SECT         a heading: the space above it, its height, its line's alpha
 local P = { WIDE = 300, PAD = 12, TOP = 10, STEP = 2, ROW = 26, OVER = 18, GAP = 8, LEAST = 110, MOST = 170, NOTE = 12, BUTTON = 22,
 	IN = 9, ROOM = 16, FADE = UI.MOTION.quick,
 	BACK = 14, BACK_GAP = 4, FIELD = 46, NUM = 38, HALF = 6, KNOB = 38, CHECK = 20, SECT = { over = 6, tall = 22, rule = 0.7 },
 	SETTINGS = "Settings", APPEARANCE = "Background & borders", SHOWS = "When it shows", SHOWN = "Show", ON_SAVE = "You'll see this when you press Done.",
 	PRESET = "The game's presets can't be changed. Make a layout of your own first.",
-	SIZES = " sizes this one", NEW = "New layout", MORE = "More settings", RESET = "Reset", MENU = "Menu",
+	SIZES = "Sized by ", NEW = "New layout", MORE = "More settings", RESET = "Reset", MENU = "Menu",
 	MATCH = "Match size", LET_GO = "Let go", SIZE = "Size", CENTER = "Center", BACK_TO = "Reset", NONE = {},
 	EDGE = { LEFT = "From left", RIGHT = "From right", TOP = "From top", BOTTOM = "From bottom", CENTER = "From middle" } }
 local Panel = { P = P }
 HUD.Panel = Panel
 
 local panel, group, piece
-local away = false   -- put away for a piece in hand
-
-local open = false   -- asked for on the picked piece (the core says when: HUD.OnOpen, HUD.OnShut)
+local away = false   -- hidden during a drag
+local open = false
 function Panel.Wanted() return open end
-local stood = {}   -- where it stands for the piece it is on: .piece, .x, .top
+local stood = {}   -- its last position: x and top, for `piece`
 
 local function Whole(v) return floor(v + 0.5) end
 local function Theirs() return HUD.Theirs end
@@ -84,7 +69,7 @@ local function Say(...)
 	if HUD.Bar and HUD.Bar.Say then HUD.Bar.Say(...) end
 end
 
--- Whether the piece is one the game's Edit Mode has settings or a place for.
+-- Whether the game's Edit Mode handles this piece.
 local function Game(box)
 	return box.foreign ~= nil and box.foreign.system ~= nil and Theirs() ~= nil
 end
@@ -93,7 +78,7 @@ end
 -- The rows
 ---------------------------------------------------------------------------
 
--- A mark names a piece by its id, or several by a list of them.
+-- Whether a setting's `piece` names this piece.
 local function Marked(e, id)
 	local mark = e.piece
 	if type(mark) ~= "table" then return mark == id end
@@ -106,11 +91,10 @@ Panel.Marked = Marked
 
 local KINDS = { toggle = true, slider = true, choice = true }
 
--- A setting of an addon's, as a row.
+-- Makes a row from an entry of Shy.Settings. `shows` is explained in Settings.lua.
 local function Ours(m, label)
 	local e = m.e
 	local row = { key = e.key or e.id, label = label or m.label, kind = m.kind, entry = m }
-	-- (A choice kept as one that follows something shows the choice that gives now, as the room does.)
 	function row.get()
 		local value = Settings.Get(m)
 		if e.shows then return e.shows(value) end
@@ -132,9 +116,9 @@ local function Ours(m, label)
 	return row
 end
 
--- The settings told for each piece, by the piece's id, in the order told. The whole list is read once, and again
--- only when the settings are told anew (Settings.Groups() is then another table). Each is { m, addon, slot }:
--- slot 1 is the piece's "when it shows" choice, 2 its strength when away, nil a setting marked for it.
+-- Returns the settings for a piece: { { m, addon, slot } }, or nil. slot is 1 for when it shows ("shows:<id>"), 2 for
+-- its opacity while resting ("rest:<id>"), nil for the rest. Settings.Groups() returns a new table when settings
+-- change, so this is read again only then.
 local marks = { by = {} }
 local function MarkedFor(id)
 	local groups = Settings.Groups()
@@ -169,7 +153,7 @@ local function MarkedFor(id)
 	return marks.by[id]
 end
 
--- Our rows for a piece, and the addon that told them (the first to). The two on when it shows come last (row.shows).
+-- Returns our rows for a piece, and the first addon that has one. The rows about when it shows come last (row.shows).
 local function OursRows(box)
 	local rows, shows, teller = {}, {}, nil
 	for _, at in ipairs(MarkedFor(box.id) or P.NONE) do
@@ -195,8 +179,8 @@ local function OursRows(box)
 end
 Panel.Ours = OursRows
 
--- The door to the rest in the Settings room: the piece's own addon if it tells any settings, or for a piece of the
--- game's the addon that told a row for it.
+-- Returns the addon More settings opens: the piece's addon, or for a Blizzard frame the one with a row for it. nil
+-- if there's none.
 local function Door(box)
 	if box.foreign then
 		local _, teller = OursRows(box)
@@ -211,14 +195,14 @@ local function Door(box)
 end
 Panel.Door = Door
 
--- The game's rows first (row.game), then ours: a piece of the game's may have a setting of ours marked for it too.
+-- The game's rows (row.game), ours, backgrounds, borders and opacity, then when it shows.
 function Panel.Rows(box)
 	if not box then return {} end
 	local rows = {}
 	if Game(box) then
 		rows = Theirs().Rows(box)
 		local fixed = Theirs().Fixed()
-		-- (A size of the game's on a piece ours sizes changes nothing you'd see: the row says so, with no control.)
+		-- When we size a piece, the game's size setting does nothing, so its row says so instead.
 		local _, sized = Panel.Decides(box)
 		local sizes = sized and Theirs().Sizes and Theirs().Sizes(box.foreign.system) or nil
 		for _, row in ipairs(rows) do
@@ -226,7 +210,7 @@ function Panel.Rows(box)
 			local info = row.info
 			local setting = info and info.isCompositeNumberSetting and info.compositeNumberHundredsSetting or row.key
 			if sizes and sizes[setting] then
-				row.instead = Shy.Brand.Plain() .. P.SIZES
+				row.instead = P.SIZES .. Shy.Brand.Plain()
 				row.enabled = function() return false end
 			else
 				row.enabled = function() return not fixed end
@@ -247,8 +231,7 @@ function Panel.Rows(box)
 	return rows
 end
 
--- A docked group's backgrounds, joined or each its own, kept for the group in this layout (Housings.SetStyle). The
--- same choice the group's menu offers.
+-- The row for whether a docked group shares one background, or nil if this piece isn't in one.
 P.STYLES = { { value = "preset", text = "Preset's" }, { value = "joined", text = "Joined" }, { value = "separate", text = "Separate" } }
 function Panel.Backgrounds(box)
 	local H = Shy.Housings
@@ -266,14 +249,13 @@ function Panel.Backgrounds(box)
 	return row
 end
 
--- What ours decides of a game piece: its place (an addon of ours seats it), its size (ours gives it one).
+-- Whether we place, and whether we size, a piece of the game's. The game's settings for that do nothing then.
 function Panel.Decides(box)
 	if not (box and box.foreign) then return false, false end
-	if HUD.Decides then return HUD.Decides(box) end
-	return HUD.Seated ~= nil and HUD.Seated(box), false
+	return HUD.Decides(box)
 end
 
--- A piece stuck to another, in words ("Under Meter"), and how far along that side it stands.
+-- Returns what a piece is stuck to in words ("Under Meter") and how far along that side, or nil.
 local SIDES = { TOP = "Over", BOTTOM = "Under", LEFT = "Left of", RIGHT = "Right of" }
 function Panel.Stuck(box)
 	if not (box and HUD.Stuck) then return nil end
@@ -286,10 +268,10 @@ end
 -- A row's widgets
 ---------------------------------------------------------------------------
 
-local made = {}    -- piece id .. "/" .. key -> its row
-local notes = {}   -- words -> a line of them
+local made = {}    -- piece id .. "/" .. key -> row
+local notes = {}   -- text -> note
 
--- Whether the row can be changed, and why not where its owner says.
+-- Returns whether a row can be changed, and maybe why not.
 local function Usable(row)
 	local spec = row.spec
 	if not spec then return false end
@@ -298,8 +280,7 @@ local function Usable(row)
 	return ok ~= false, why
 end
 
--- How wide a choice's field must be to show its longest choice whole: the words in the font its button wears, the
--- caret after them and the room at each end.
+-- Returns how wide a dropdown must be to show its longest choice.
 local ruler
 local function Longest(spec)
 	if not ruler then
@@ -316,7 +297,7 @@ local function Longest(spec)
 end
 Panel.Longest = Longest
 
--- A dropdown's button by the rail's rule: its words, then its caret in their ink, the same room at each end.
+-- Styles a dropdown like those on Edit Mode's bar.
 local function Drop(drop, width)
 	local b, caret = drop.button, HUD.Bar.CARET
 	b.text:SetWidth(width - caret.gap - caret.size - 2 * P.IN)
@@ -330,10 +311,9 @@ local function Control(row, spec, width)
 	local function Get() return row.spec.get() end
 	local function Can() return (Usable(row)) end
 	if spec.kind == "toggle" then
-		-- (The kit's switch at the row's right end, as the panel's own On has it: the row's name is its words.)
 		return UI.Switch(row, spec.label or "", function() return Get() == true end, function(on) row.spec.set(on) end, { enabled = Can })
 	elseif spec.kind == "slider" then
-		-- (It takes its value as the knob is let go: nothing is laid out under a knob in the hand.)
+		-- The value applies when you let go, because applying it can move this panel. Until then it's in row.asked.
 		local says = UI.SliderSays(spec.min, spec.max, spec.step, spec.format)
 		return UI.Slider(row, nil, spec.min, spec.max, spec.step,
 			function()
@@ -355,12 +335,11 @@ local function Control(row, spec, width)
 	return Drop(UI.Dropdown(row, nil, spec.items or {}, Get, function(v) row.spec.set(v) end, { width = width, enabled = Can }), width)
 end
 
--- A row: its name at the left, as wide as its words (never cut), the arrow that puts it back after them, and its
--- control at the right (a switch's too).
+-- Makes a row without its control (see Look).
 local function Make(parent, spec)
 	local row = CreateFrame("Frame", nil, parent)
 	row.spec = spec
-	row.controls = {}   -- by the width each was made at
+	row.controls = {}   -- by width, or "switch"
 	row.label = UI.Text(row, "", UI.TYPE.body, false, C.text)
 	row.label:SetJustifyH("LEFT")
 	row.label:SetWordWrap(false)
@@ -383,7 +362,6 @@ local function Make(parent, spec)
 		if Usable(row) then row.spec.reset() end
 	end)
 	row.back = back
-	-- Why it can't be changed, where its owner says: named as you point at the row.
 	row:SetScript("OnEnter", function(self)
 		if self.why then UI.Tip(self, self.why) end
 	end)
@@ -391,24 +369,22 @@ local function Make(parent, spec)
 	return row
 end
 
--- What a field's name takes of its row: its words, the arrow after them and the gap to its control.
+-- Returns the width a row's name takes, with its reset arrow and gap.
 local function Need(row)
 	local spec = row.spec
 	row.label:SetText(spec.label or "")
 	return math.ceil(row.label:GetStringWidth() or 0) + P.BACK_GAP + P.BACK + P.GAP
 end
 
--- The least a row's field takes: P.LEAST, a switch's width, or what a choice's longest choice needs (the row's
--- width at the most).
+-- Returns the least width a row's control needs.
 local function Room(row, width)
 	if row.spec.kind == "toggle" then return UI.SWITCH.W end
 	if row.spec.kind ~= "choice" then return P.LEAST end
 	return max(P.LEAST, math.min(Longest(row.spec), width))
 end
 
--- One width for every field in the panel, so their left edges line up. It's at least P.MOST, wider for a long choice,
--- but never more than the longest name leaves. A name that leaves its field too little has its control under it and
--- isn't counted.
+-- Returns one width for every control, so their left edges line up: P.MOST, or wider for a long choice, but no wider
+-- than the longest name leaves room for. Rows that will put their control on a second line aren't counted.
 local function Column(rows, width)
 	local most, widest = width, P.MOST
 	for _, row in ipairs(rows) do
@@ -421,13 +397,12 @@ local function Column(rows, width)
 	return math.min(most, widest)
 end
 
--- The row as its setting stands now, laid out `width` wide with its field `column` wide. Returns its height.
+-- Updates and lays out a row `width` wide with its control `column` wide. Returns its height.
 local function Look(row, width, column)
 	local spec = row.spec
 	local instead = spec.instead
 	local toggle = spec.kind == "toggle" and not instead
 	local need = row.need or 0
-	-- A setting that would change nothing has no control: the row says who decides it instead.
 	if instead and not row.says then
 		row.says = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 		row.says:SetJustifyH("RIGHT")
@@ -438,11 +413,9 @@ local function Look(row, width, column)
 		row.says:SetShown(instead ~= nil)
 	end
 	local room = instead and math.ceil(row.says:GetUnboundedStringWidth() or 0) or row.room or P.LEAST
-	-- (A choice too wide for the column goes under its name, so the column's edge stays straight. A switch keeps
-	-- to the right end: under its name only where the name leaves it no room.)
+	-- The control goes on a second line if the name leaves too little room, or if it's wider than the column.
 	local under = width - need < room or (not toggle and not instead and room > column)
 	local wide = under and width or instead and max(column, room) or column
-	-- (A switch is one width: made once.)
 	local key = toggle and "switch" or wide
 	for _, other in pairs(row.controls) do other:Hide() end
 	local control = row.controls[key]
@@ -481,7 +454,7 @@ local function Look(row, width, column)
 	return tall
 end
 
--- Whether a row laid out so shows its whole name: its words within what its row leaves them. (What a check asks.)
+-- Whether a laid out row shows its whole name.
 function Panel.Whole(row, width)
 	local spec = row.spec
 	local words = math.ceil(row.label:GetStringWidth() or 0) + P.BACK_GAP + P.BACK
@@ -508,7 +481,7 @@ local function Note(parent, words, width, color)
 	return note, tall
 end
 
--- A button of the panel's, as wide as its words unless told.
+-- Without a width, a button fits its text.
 local buttons = {}
 local function Button(parent, key, text, width, fn)
 	local b = buttons[key]
@@ -523,12 +496,12 @@ local function Button(parent, key, text, width, fn)
 end
 
 ---------------------------------------------------------------------------
--- Where it stands and how big it is, typed
+-- Position and size as numbers
 ---------------------------------------------------------------------------
 
--- Which edge or middle of the screen a piece is nearest, each way, and how far its own edge or middle stands
--- from it: across ("LEFT", "RIGHT", "CENTER") and x, up ("BOTTOM", "TOP", "CENTER") and y, then its face's
--- width and height. Inward from an edge; from the middle, right and up.
+-- Returns a piece's place as numbers: across, x, up, y, width, height. nil if it can't be measured.
+-- across is the screen edge it's nearest ("LEFT", "RIGHT") or "CENTER", and x is the distance from there: inward from
+-- an edge, to the right from the center. up and y are the same ("BOTTOM", "TOP", "CENTER"), with y up from the center.
 local function Stands(box)
 	local l, b, w, h = Act.Rect(Act.Face(box))
 	if not l then return nil end
@@ -542,7 +515,7 @@ local function Stands(box)
 end
 Panel.Stands = Stands
 
--- Why a piece can't be placed or sized by number now, in a few words; nil where it can.
+-- Returns why a piece can't be moved now (or resized, with `sizing`), or nil if it can.
 local function Refused(box, sizing)
 	if Act.Busy(box) then return "Not in a fight" end
 	if sizing and not (HUD.SizeHow and HUD.SizeHow(box)) then
@@ -552,8 +525,7 @@ local function Refused(box, sizing)
 end
 Panel.Refused = Refused
 
--- A typed place: the face's edge or middle that far from the screen's, the other way kept. A piece stuck to
--- another comes off it: a place of its own is what was asked for.
+-- Moves a piece to a typed number. way: "x" or "y", measured as in Stands. This unsticks it from another piece.
 local function PlaceAt(box, way, value)
 	local across, x, up, y, w, h = Stands(box)
 	if not across or Refused(box) then return end
@@ -569,6 +541,7 @@ local function PlaceAt(box, way, value)
 	Act.Remember(box)
 end
 
+-- way: "w" or "h". A piece that only scales changes both, and the message says what it became.
 local function SizeAt(box, way, value)
 	if Refused(box, true) or value < 1 then return end
 	local _, _, _, _, w, h = Stands(box)
@@ -585,7 +558,7 @@ local function SizeAt(box, way, value)
 	end
 end
 
--- The four fields: each a name and a number, half a row wide. `read(box)` -> its number now; `write(box, number)`.
+-- The four number boxes. read(box) returns the number, write(box, number) applies it.
 local fields = {}
 Panel.fields = fields
 local function Field(way, read, write, sizing)
@@ -603,7 +576,7 @@ local function Field(way, read, write, sizing)
 		end,
 		function(text)
 			local value = tonumber(text)
-			-- (Only the piece it was typed for: another picked meanwhile is not sized by a number left behind.)
+			-- f.box is the piece selected when you started typing. Another may be selected by now.
 			if piece and piece == f.box and value then write(piece, Whole(value)) end
 			Panel.Numbers()
 		end,
@@ -620,7 +593,7 @@ local function Field(way, read, write, sizing)
 		self:HighlightText()
 	end)
 	f.input.box:HookScript("OnEditFocusLost", function(self) self:HighlightText(0, 0) end)
-	-- Tab takes the number and goes to the next field that can be typed in (Shift: the one before).
+	-- Losing focus applies the number.
 	f.input.box:SetScript("OnTabPressed", function()
 		local n, by = #fields, IsShiftKeyDown() and -1 or 1
 		for i = 1, n - 1 do
@@ -636,8 +609,7 @@ local function Field(way, read, write, sizing)
 	return f
 end
 
--- The numbers read again from the piece (a field in hand keeps what is being typed), each named for what it is
--- read from.
+-- Updates the numbers and their labels. A box you're typing in keeps its text.
 function Panel.Numbers()
 	if not (panel and panel:IsShown() and piece) then return end
 	local across, _, up = Stands(piece)
@@ -648,7 +620,7 @@ function Panel.Numbers()
 	if panel.match then panel.match:Refresh() end
 end
 
--- A field in hand is let go of: what was there before stands again.
+-- Stops typing without applying the number.
 local function LetGo()
 	for _, f in ipairs(fields) do
 		if f.input.box:HasFocus() then
@@ -659,7 +631,7 @@ local function LetGo()
 	end
 end
 
--- Its place, its size, or both, as it starts: one step, which Undo takes back. `what`: "place", "size" or nil.
+-- what: "place", "size" or nil for both. One undo step.
 function Panel.Reset(box, what)
 	if not box or Refused(box) then return end
 	if what ~= "size" then
@@ -668,7 +640,7 @@ function Panel.Reset(box, what)
 			theirs.ResetPlace(box)
 		elseif not (box.editMode and box.generic) then
 			Act.ResetPosition(box)
-			-- (A piece the layout docks goes back to that dock.)
+			-- Docks it again if the layout does.
 			local docks = HUD.Docks
 			if docks and docks.ResetPiece then docks.ResetPiece(box) end
 		end
@@ -676,11 +648,11 @@ function Panel.Reset(box, what)
 	if what ~= "place" then Act.ResetScale(box) end
 	if HUD.Undo then HUD.Undo.Note(box, "reset") end
 	Panel.Refresh()
-	-- (What a piece keeps of its own as it starts goes back too: an info bar's plugins.)
+	-- For owners with more to reset, such as an info bar's plugins.
 	Shy:Fire("SHY_HUD_RESET", box, what)
 end
 
--- Brought to the middle of the screen one way, off what it was stuck to.
+-- Centers a piece, horizontally if `across`, vertically if not. This unsticks it.
 function Panel.Center(box, across)
 	if not box or Refused(box) then return end
 	Act.Undock(box)
@@ -693,8 +665,7 @@ end
 -- The panel
 ---------------------------------------------------------------------------
 
--- The picked piece's size in percent of the one it starts at, and the one its knob stands at while it is held (the
--- piece takes it when the knob is let go).
+-- The Size slider's value during a drag, in percent of the piece's normal size. It applies when you let go.
 local asked
 local function Size()
 	return piece and Whole(piece:GetScale() / Act.Base(piece) * 100) or 100
@@ -707,19 +678,18 @@ local function Build()
 	panel = CreateFrame("Frame", "ShyLayoutPiece", UIParent)
 	panel:SetWidth(P.WIDE)
 	panel:SetFrameStrata("DIALOG")
-	panel:SetFrameLevel(300)   -- over Edit Mode's own settings
+	panel:SetFrameLevel(300)   -- over Edit Mode's settings
 	if Shy.Layers then Shy.Layers.Put(panel, "dialog", 300) end
 	panel:SetClampedToScreen(true)
 	panel:EnableMouse(true)
 	panel:Hide()
 	panel.head = UI.Head(panel, { title = "", close = function() Panel.Close() end })
 	panel.title = panel.head.title
-	panel.extras = {}   -- widgets a piece's own `panel` function laid out last time
-	panel.parts = {}    -- box -> its "On" box, for the pieces of another that can be switched off (HUD.Lead)
-	panel.heads = {}    -- a heading's words -> it
+	panel.extras = {}   -- widgets from box.panel in the last Fill
+	panel.parts = {}    -- box -> its switch, for pieces that belong to this one (HUD.Lead)
+	panel.heads = {}    -- text -> heading
 	group = UI.Group()
 
-	-- Two numbers a row: where it stands, then how big it is.
 	Field("x", function(box) return (select(2, Stands(box))) end, function(box, v) PlaceAt(box, "x", v) end)
 	Field("y", function(box) return (select(4, Stands(box))) end, function(box, v) PlaceAt(box, "y", v) end)
 	Field("w", function(box) return (select(5, Stands(box))) end, function(box, v) SizeAt(box, "w", v) end, true)
@@ -739,9 +709,7 @@ local function Build()
 		panel.pairs[i] = pair
 	end
 
-	-- The piece takes its size as the knob is let go: sized under a knob in the hand, it was laid out again at
-	-- every step and this panel, which stands beside it, moved with the knob still held. Meanwhile an outline
-	-- shows the size it would take.
+	-- An outline shows the new size during the drag. Applying it then would move this panel under the mouse.
 	panel.size = group:Slider(panel, P.SIZE, 50, 200, 5,
 		function() return asked or Size() end,
 		function(v)
@@ -754,7 +722,7 @@ local function Build()
 			if piece and v ~= Size() then Act.SetScale(piece, Act.Base(piece) * v / 100) end
 		end })
 
-	-- Stuck to another piece: where, how far along that side as a number you can type, and Let go.
+	-- The row for the piece it's stuck to. stuck.along: how far along that side.
 	local stuck = CreateFrame("Frame", nil, panel)
 	stuck:SetSize(wide, P.ROW)
 	stuck.label = UI.Text(stuck, "", UI.TYPE.body, false, C.text)
@@ -782,7 +750,7 @@ local function Build()
 	stuck.free:SetPoint("RIGHT", stuck.field, "LEFT", -P.GAP, 0)
 	Panel.stuck = stuck
 
-	-- Match size: one way or both, then a click on the piece to match.
+	-- Match size (Match.lua): pick one, then click the piece to copy from. A second click cancels.
 	local match = CreateFrame("Frame", nil, panel)
 	match:SetSize(wide, P.ROW)
 	match.label = UI.Text(match, P.MATCH, UI.TYPE.body, false, C.text)
@@ -813,7 +781,6 @@ local function Build()
 	panel.match = match
 	Panel.match = match.ways
 
-	-- A piece that can be switched off (its box's `switch`): on or off.
 	panel.on = group:SwitchRow(panel, "On",
 		function() return piece ~= nil and piece.switch ~= nil and piece.switch.get() == true end,
 		function(on)
@@ -823,7 +790,7 @@ local function Build()
 			if HUD.Undo then HUD.Undo.Note(piece) end
 		end,
 		{ desc = "When off, it's hidden in play and shows grey here.", width = wide, height = P.CHECK, size = UI.TYPE.body })
-	-- Center and Reset: a word and its ways, each way a button.
+	-- A label and a few buttons. act(piece, index) runs on a click.
 	local function Ways(label, ways, act)
 		local row = CreateFrame("Frame", nil, panel)
 		row:SetSize(wide, P.ROW)
@@ -841,7 +808,6 @@ local function Build()
 	panel.center = Ways(P.CENTER, { "Across", "Up and down" }, function(box, index) Panel.Center(box, index == 1) end)
 	panel.back = Ways(P.BACK_TO, { "Place", "Size" }, function(box, index) Panel.Reset(box, index == 1 and "place" or "size") end)
 
-	-- The foot: Reset and its menu from the left, More settings at the right edge.
 	local foot = CreateFrame("Frame", nil, panel)
 	foot:SetSize(wide, P.BUTTON)
 	panel.reset = Button(foot, "reset", P.RESET, nil, function() Panel.Reset(piece) end)
@@ -853,7 +819,7 @@ local function Build()
 	panel.door = Button(foot, "door", P.MORE, nil, function()
 		local to = piece and Door(piece)
 		if not to then return end
-		-- (Leaving asks first when something waits: the room opens once Edit Mode has closed.)
+		-- Edit Mode closes first, and asks if there are unsaved changes.
 		local function Open() Settings.Show(to) end
 		if HUD.IsAlongside() or not (HUD.Bar and HUD.Bar.Leave) then
 			Open()
@@ -865,7 +831,6 @@ local function Build()
 	panel.foot = foot
 end
 
--- A quiet heading: a rule, and a word or two under it.
 local function Heading(words)
 	local head = panel.heads[words]
 	if not head then
@@ -884,30 +849,25 @@ local function Heading(words)
 	return head
 end
 
-local shown = {}   -- the settings' rows in the panel now
+local shown = {}   -- the setting rows in the panel now
 Panel.shown, Panel.notes, Panel.buttons = shown, notes, buttons
 
--- The piece's settings: the game's rows, then ours, made on `parent` and each stood by put(widget, height).
--- before() is told as the rows on when it shows begin.
+-- Makes the setting rows on `parent` and hands each to put(widget, height). before("chrome") and before("shows") are
+-- called ahead of the first background and border row, and the first row about when it shows.
 local function Lay(box, parent, put, width, before)
 	wipe(shown)
 	local game = Game(box)
 	local rows = Panel.Rows(box)
 	local theirs = Theirs()
 	local fixed = game and theirs.Fixed()
-	local last = 0   -- the last of the game's rows
+	local last = 0   -- index of the last game row
 	for i, spec in ipairs(rows) do
 		if spec.game then last = i end
 	end
 	if fixed and last > 0 then
 		put(Note(parent, P.PRESET, width, C.alert))
-		-- (Whoever keeps the layouts makes one of this preset: the rail's own way, unless another is given.)
-		local new = Panel.NewLayout or (Shy.Layouts and HUD.Bar and HUD.Bar.OwnLayout)
-		if new then
-			put(Button(parent, "new", P.NEW, width, function()
-				local make = Panel.NewLayout or HUD.Bar.OwnLayout
-				make(piece)
-			end), P.BUTTON)
+		if Shy.Layouts and HUD.Bar and HUD.Bar.OwnLayout then
+			put(Button(parent, "new", P.NEW, width, function() HUD.Bar.OwnLayout(piece) end), P.BUTTON)
 		end
 	end
 	local needs = {}
@@ -924,7 +884,7 @@ local function Lay(box, parent, put, width, before)
 		row.spec = spec
 		row.need = Need(row)
 		row.room = Room(row, width)
-		-- (A switch stands at the right end whatever the column: it sets no field's width.)
+		-- A switch has a fixed width, so it doesn't count for the column.
 		if not spec.instead and spec.kind ~= "toggle" then needs[#needs + 1] = row end
 		shown[i] = row
 	end
@@ -939,17 +899,13 @@ local function Lay(box, parent, put, width, before)
 			if before then before("shows") end
 		end
 		put(row, Look(row, width, column))
-		-- One quiet line, only when true: a setting of the game's waits for Done.
 		if i == last and not fixed and theirs.Unsaved(box) > 0 then put(Note(parent, P.ON_SAVE, width)) end
 	end
 end
 Panel.Lay = Lay
 
--- Where the panel stands for a piece: beside it, on open ground. Each side is tried, the side with more room
--- first, kept on the screen, and the one that covers the least of what is up is taken: the other pieces, the named
--- places waiting for theirs, and the rail (never the piece itself, where any side clears it). Returns the panel's
--- left and top in UIParent's units, and the side; nil where the piece can't be measured.
 local SPOT = { GAP = 12 }
+-- Returns how much area of other visible pieces and Edit Mode's bar a rectangle would cover.
 local function Covered(box, left, bottom, width, height)
 	local area = 0
 	local function Over(l, b, w, h)
@@ -969,7 +925,6 @@ local function Covered(box, left, bottom, width, height)
 	end
 	return area
 end
--- (Whether a rect lies over the piece's face.)
 local function OnPiece(box, left, top, width, height)
 	local l, b, w, h = Act.Rect(Act.Face(box))
 	if not l then return false end
@@ -977,7 +932,9 @@ local function OnPiece(box, left, top, width, height)
 	local up = math.min(top, b + h) - math.max(top - height, b)
 	return across > 0.5 and up > 0.5
 end
--- `near`: where it stood ({ x, top }): of two sides as open, the nearer to it.
+-- Finds a place for the panel beside a piece: the side where it covers the least, not over the piece and not under the
+-- mouse if possible. On a tie it's the side nearest to `near` ({ x, top }, its last place), or the one with more room.
+-- Returns its left, its top and the side, in UIParent units. nil if the piece can't be measured.
 function Panel.Spot(box, width, height, near)
 	local l, b, w, h = Act.Rect(Act.Face(box))
 	if not l then return nil end
@@ -994,7 +951,7 @@ function Panel.Spot(box, width, height, near)
 		local x = math.max(0, math.min(side[1], sw - width))
 		local y = math.max(height, math.min(side[2], sh))
 		local over = Covered(box, x, y - height, width, height)
-		-- (Pushed back onto the piece by the screen's edge: the worst of all. Under the mouse: next to it.)
+		-- These outweigh anything it could cover. The piece counts most.
 		if OnPiece(box, x, y, width, height) then over = over + 2 * sw * sh end
 		if cx >= x and cx <= x + width and cy >= y - height and cy <= y then over = over + sw * sh end
 		local off = near and (x - near.x) ^ 2 + (y - near.top) ^ 2 or 0
@@ -1003,8 +960,8 @@ function Panel.Spot(box, width, height, near)
 	return best[1], best[2], best[3]
 end
 
--- It stays where it stood for this piece, kept on the screen, unless the piece now lies there: then, and for
--- another piece, it stands beside the piece anew. Returns whether it stands somewhere new.
+-- Places the panel. It keeps its last place for the same piece, unless the piece is there now. Returns whether it had
+-- to find a new one.
 local function Stand()
 	local width, height = panel:GetWidth(), panel:GetHeight()
 	local x, top
@@ -1025,8 +982,8 @@ local function Stand()
 	return anew
 end
 
--- A row of the panel's own: its name at the left and `last` at its right edge, `right` wide with what stands before
--- it. Its name goes over them where the two can't share the line. Returns the row's height.
+-- Lays out one of the panel's fixed rows. last: the widget at its right edge. right: the width of all its controls. The
+-- name goes above them if they don't fit on one line. Returns the row's height.
 local function Shared(row, last, right, width)
 	local under = math.ceil(row.label:GetUnboundedStringWidth() or 0) + P.GAP + right > width
 	if row.under ~= under then
@@ -1046,8 +1003,7 @@ local function Shared(row, last, right, width)
 	return tall
 end
 
--- The panel laid out for `piece`: only what applies to it, in the one order. Its rows go down one column; where
--- that would pass the screen's height they go on in the next, and the panel is that much wider.
+-- Lays out the whole panel for `piece` and places it. Returns what Stand returns.
 local function Fill()
 	local box = piece
 	local body = UI.Body(panel)
@@ -1056,9 +1012,9 @@ local function Fill()
 	local first = -(max(UI.HEAD_STRIP, panel.head:GetHeight() - top) + P.TOP)
 	local x, y = P.PAD, first
 	local columns, deepest = 1, 0
-	-- (How far down a column may go: the screen's height less the room kept clear, the look's edge and the foot.)
+	-- How tall a column may get, leaving room for the footer.
 	local most = UIParent:GetHeight() - 2 * P.ROOM - top - bottom - (P.SECT.over + P.BUTTON + P.PAD)
-	local heading
+	local heading   -- added before the next widget, so an empty section has none
 	local function Put(widget, height, gap)
 		local need = height + (heading and P.SECT.over + P.SECT.tall or 0)
 		if y < first and need - y > most then
@@ -1083,7 +1039,7 @@ local function Fill()
 	local function Before(words) heading = words end
 
 	panel.title:SetText(box.title or "")
-	if asked then   -- a size the last piece's knob was left at: this piece never asked for it
+	if asked then   -- left from a drag on the previous piece
 		asked = nil
 		Act.Outline(nil)
 	end
@@ -1097,9 +1053,8 @@ local function Fill()
 	for _, widget in ipairs(panel.extras) do widget:Hide() end
 	wipe(panel.extras)
 
-	-- Where it stands, and how big it is.
-	-- (One that only scales has no width of its own to type: its Size says it whole.)
-	-- (A piece that places itself off another, its `place`, has no number of its own to type or centre.)
+	-- A piece that places itself (placeFn) has no position to type. One that only scales has the slider instead of a
+	-- width and height.
 	local placed = Stands(box) ~= nil and not box.placeFn
 	local how = placed and HUD.SizeHow ~= nil and HUD.SizeHow(box) or nil
 	local sized = how ~= nil
@@ -1108,7 +1063,7 @@ local function Fill()
 	panel.pairs[2]:SetShown(typed)
 	if placed then Put(panel.pairs[1], P.ROW) end
 	if typed then Put(panel.pairs[2], P.ROW) end
-	-- (A piece with sizes of its own, ownSize, lays its own among its settings.)
+	-- ownSize: the piece's addon has size settings for it.
 	local scales = Act.Scalable(box) and not box.ownSize
 	panel.size:SetShown(scales)
 	if scales then Put(panel.size, P.KNOB) end
@@ -1125,12 +1080,11 @@ local function Fill()
 	local matches = sized and HUD.Match ~= nil
 	panel.match:SetShown(matches)
 	if matches then Put(panel.match, Shared(panel.match, panel.match.ways, panel.match.ways:GetWidth(), wide)) end
-	-- (Placed by number, it can be centred; one of the game's that Edit Mode holds fixed can't.)
 	panel.center:SetShown(placed)
 	if placed then Put(panel.center, Shared(panel.center, panel.center.ways, panel.center.ways:GetWidth(), wide)) end
 	Put(panel.back, Shared(panel.back, panel.back.ways, panel.back.ways:GetWidth(), wide))
 
-	-- Its settings: On, the pieces it leads that can be switched off, the game's and ours, what its owner lays.
+	-- Settings, starting with the switches for this piece and for the pieces that belong to it.
 	Before(P.SETTINGS)
 	panel.on:SetShown(box.switch ~= nil)
 	if box.switch then Put(panel.on, P.CHECK) end
@@ -1154,7 +1108,7 @@ local function Fill()
 		panel.extras[#panel.extras + 1] = widget
 		Put(widget, height, 6)
 	end
-	-- (The opacity and "when it shows" rows come last: what its owner lays stands before them.)
+	-- The last two sections wait until after box.panel's controls.
 	local chromeRows, late, phase = {}, {}, nil
 	Lay(box, panel, function(widget, height)
 		if phase == "shows" then
@@ -1179,19 +1133,17 @@ local function Fill()
 	end
 	heading = nil
 
-	-- The foot.
+	-- The footer, below the tallest column.
 	local menu, door = box.menu ~= nil, Door(box) ~= nil
 	panel.more:SetShown(menu)
 	panel.door:SetShown(door)
 	panel.reset:SetUsable(Refused(box) == nil)
-	-- (Under the deepest column, across the first.)
 	y = -max(deepest, -y) - P.SECT.over
 	panel.foot:ClearAllPoints()
 	panel.foot:SetPoint("TOPLEFT", body, "TOPLEFT", P.PAD, y)
 	panel.foot:Show()
 	y = y - P.BUTTON
 
-	Panel.columns = columns
 	UI.BodyFit(panel, P.WIDE * columns, -y + P.PAD)
 	group:Refresh()
 	Panel.Numbers()
@@ -1202,8 +1154,7 @@ local function Up()
 	return panel ~= nil and panel:IsShown() and piece ~= nil
 end
 
--- The panel up for the picked piece: filled, and where it belongs. It fades in as it comes up and as it goes to
--- stand somewhere else; it never pops.
+-- Shows the panel. It fades in when it appears or changes place.
 local function Bring()
 	if not panel then Build() end
 	local was = panel:IsShown()
@@ -1211,7 +1162,7 @@ local function Bring()
 	if Fill() or not was then UI.FadeIn(panel, P.FADE) end
 end
 
--- The panel closes. Its piece stays picked.
+-- HUD.lua calls these three.
 function HUD.OnShut()
 	open, away = false, false
 	if panel then
@@ -1220,7 +1171,7 @@ function HUD.OnShut()
 	end
 end
 
--- Picked: no more. A pick opens nothing, and the panel is never up for a piece that isn't the picked one.
+-- Selecting a piece doesn't open its panel. It closes the last one's.
 function HUD.OnSelect(box)
 	if box == piece then return end
 	if panel then LetGo() end
@@ -1229,7 +1180,6 @@ function HUD.OnSelect(box)
 	if open or (panel and panel:IsShown()) then HUD.OnShut() end
 end
 
--- The panel is asked for on the picked piece (the core decides: a right click, a double click, its Settings).
 function HUD.OnOpen(box)
 	box = box or piece
 	if not box then return end
@@ -1242,7 +1192,7 @@ function HUD.OnOpen(box)
 	Bring()
 end
 
--- Asked for from here, and closed from here (its cross): the core is told, and it calls back.
+-- These go through HUD.WantPanel, which calls HUD.OnOpen or HUD.OnShut.
 function Panel.Open(box)
 	if box and box ~= Act.Selected() then Act.Select(box) end
 	HUD.WantPanel(true)
@@ -1256,7 +1206,7 @@ function Panel.Refresh()
 	if Up() then Fill() end
 end
 
--- A switch's setting changed elsewhere (its addon's options): the panel's "On" follows.
+-- A piece was switched on or off somewhere else.
 Shy:On("SHY_SWITCH", function(id)
 	if not Up() then return end
 	local box = id and HUD.Find(id)
@@ -1287,7 +1237,7 @@ Shy:On("SHY_HUD_MATCH", function()
 	if Up() then panel.match:Refresh() end
 end)
 
--- Edit Mode opened or closed: the panel starts closed, and where it stood is forgotten.
+-- Edit Mode opened or closed.
 Shy:On("SHY_HUD_LAYOUT", function(on)
 	open, away = false, false
 	stood.piece, stood.x, stood.top = nil, nil, nil
@@ -1297,7 +1247,7 @@ Shy:On("SHY_HUD_LAYOUT", function(on)
 	end
 end)
 
--- Anything that changes a setting somewhere else: the panel is written again, once, a frame on.
+-- Refreshes once, on the next frame, after any number of these.
 local soon = false
 local function Soon()
 	if soon or not Up() then return end

@@ -1,10 +1,10 @@
--- Restyles the chat windows as a console panel through Shy.Skin kits. Switching it off restores Blizzard's art.
+-- Restyles the chat windows as one panel through Shy.Skin kits. Switching it off restores Blizzard's art.
 -- When the edit box opens, the window lifts from its foot (Shy.HUD.Lift) and the panel stays put.
 --
 -- Taint: the chat box runs protected slash commands. Never call an FCF_ or FCFDock_ function and never write a
 -- field on a chat window, tab or the dock. Only post-hook. No frame is moved, and the only resize is a tab to its
 -- name (FitTab).
--- The one exception is the dock drag in Row.lua. It calls the game's own functions out of combat, at the moments
+-- The one exception is the dock drag in Row.lua. It calls the game's functions out of combat, at the moments
 -- the game's tab does. The dock fields they write are then tainted by us.
 -- Kit paint keeps its colors, so L.Apply runs again on SHY_THEME (ShyChat.lua).
 --
@@ -12,6 +12,10 @@
 -- our names, line and highlight ignore their tab's alpha.
 -- Blizzard doesn't refit tabs when the font changes or a window leaves the dock, and it gives docked tabs equal
 -- shares. So FitTab runs after each of its passes. A whisper window's tab keeps its fixed width.
+--
+-- Some looks draw chat as one of the game's clients does (the look's "chat" dress, L.Client). The windows, tabs and
+-- edit boxes then keep the game's art, and only what that client draws differently is changed. Our panel is still
+-- there, unseen, so everything docked to chat stays where it is.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -21,7 +25,7 @@ local L = {}
 ns.Look = L
 
 local kit = Skin.NewKit()        -- windows, tabs and their buttons
-local editKit = Skin.NewKit()    -- the edit boxes, which have their own switch
+local editKit = Skin.NewKit()    -- the edit boxes, which have a separate switch
 local hooked, on, editOn
 
 -- The game asks the dock for its tabs every frame until its scroll settles. Only passes that lay the tabs call
@@ -123,15 +127,31 @@ function kept.Window(frame)
 	return k
 end
 
-local function Empty(name)
+function kept.Pieces(name)
 	local pieces = kept.pieces[name]
 	if not pieces then
 		pieces = {}
 		for _, piece in ipairs(PIECES) do pieces[#pieces + 1] = _G[name .. piece] end
 		kept.pieces[name] = pieces
 	end
-	for _, texture in ipairs(pieces) do kit:Art(texture, CLEAR) end
+	return pieces
 end
+function kept.Column(frame)
+	local k = kept.Window(frame)
+	k.column = k.column or frame:GetName() .. "ButtonFrame"
+	return k.column
+end
+
+local function Empty(name)
+	for _, texture in ipairs(kept.Pieces(name)) do kit:Art(texture, CLEAR) end
+end
+
+-- The current look's "chat" dress, or nil when it doesn't draw chat as a game client does. The look's file explains
+-- its fields.
+local function Client()
+	return UI.Dressed and UI.Dressed("chat") or nil
+end
+L.Client = Client
 
 local function Glyph(button, file, x, y)
 	local opts = kept.glyphs[button]
@@ -180,12 +200,21 @@ local drop, dropLook
 local function Drop()
 	local look = Shy.Theme.Look()
 	if drop == nil or dropLook ~= look then
-		local set = wings[DEFAULT_CHAT_FRAME]
+		local set = wings[GeneralDockManager.selected or DEFAULT_CHAT_FRAME] or wings[DEFAULT_CHAT_FRAME]
 		drop, dropLook = set and UI.HeadDrop(set) or 0, look
 	end
 	return drop
 end
 L.Drop = Drop
+
+-- A panel was drawn in a new look (h.onHead). Tabs already placed for another drop are placed again. A nil `drop` means
+-- nothing has been placed yet.
+local function Redropped(now)
+	if on ~= true or drop == nil or drop == now then return end
+	local was = drop
+	drop = nil
+	if Drop() ~= was then dress.Relay() end
+end
 
 -- Returns top, tall of a tab name's band. Its top moves down twice the drop so its middle moves by the drop.
 local function NameBand()
@@ -216,6 +245,7 @@ function L.Ground(frame)
 	local set = on == true and wings[frame]
 	local fill = set and set.fill
 	if not fill then return nil end
+	if Client() then return frame.Background, frame.Background, L.Color(frame) end
 	local look = set.look
 	if look and look.fillPaint then return fill, set.outline or fill, look.fillPaint() end
 	return fill, set.outline or fill, UI.GroundColor()
@@ -304,8 +334,8 @@ local function Float(frame)
 			local set = wings[frame]
 			return set and kit:Outline(set) or nil
 		end,
-		-- The game's own window lock isn't checked. The screen lock is the one switch. A window it holds (Shells.lua)
-		-- can't be grabbed by its edges either.
+		-- The game's window lock isn't checked, only the screen lock. A window that holds (Shells.lua) can't be
+		-- grabbed by its edges either.
 		shown = function()
 			local Sh = ns.Shells
 			if Sh and Sh.Held(frame) then return false end
@@ -398,7 +428,7 @@ end
 
 function L.Ruled() return piece ~= nil end
 
--- Same id as the core's own adoption of the frame, so a place given to it in layout mode is kept.
+-- Uses the id ShyCore uses for this frame, so a place set in Edit Mode is kept.
 local function Piece(frame)
 	if piece then return piece end
 	piece = Shy.HUD.Adopt(frame, { id = "game." .. frame:GetName(), title = "Chat", editMode = true, plain = true,
@@ -470,13 +500,13 @@ local function Drop(frame, drop)
 	Band(frame)
 end
 
--- The newest line's foot, `up` over the window's. The lines above hang from it.
+-- Moves the newest line's foot `up` above the window's. The older lines move with it.
 local function LiftLines(frame, up)
 	local first = frame.visibleLines and frame.visibleLines[1]
 	if first then first:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, up) end
 end
 
--- The game hangs its lines anew when the window or its font is sized.
+-- The game anchors its lines again when the window or its font changes size.
 local function Relined(frame)
 	local up = Foot(frame).up or 0
 	if up > 0 then LiftLines(frame, up) end
@@ -488,7 +518,7 @@ local function Raise(frame, up)
 	local foot, box = Foot(frame), frame.editBox
 	if up == (foot.up or 0) or (InCombatLockdown() and box:IsProtected()) then return end
 	if not foot.hung then
-		-- Where the game hangs the box.
+		-- The game's anchors for the box.
 		foot.hung = {}
 		for i = 1, box:GetNumPoints() do foot.hung[i] = { box:GetPoint(i) } end
 	end
@@ -533,9 +563,6 @@ local function Hairline(row, r, g, b, a)
 	return line
 end
 
--- The options' preview draws the row with these.
-L.Hairline, L.SEAM_SHARE = Hairline, SEAM_SHARE
-
 local function Reach(row)
 	local frame = row.frame
 	local width = frame.Background:GetWidth()
@@ -563,7 +590,7 @@ end
 local VOICES = { SAY = "say", YELL = "yell", WHISPER = "whisper", BN_WHISPER = "whisper", EMOTE = "emote" }
 local function Speak(frame)
 	local set = wings[frame]
-	if not (set and set.look) then return end
+	if not (set and set.look) or Client() then return end
 	local box = frame.editBox
 	local r, g, b = ChannelColor(box)
 	-- A new table each time. The look keeps the last one and refits only when it changes.
@@ -595,7 +622,7 @@ local function Row(frame, inset)
 		row:SetAlpha(0)
 		row:Hide()
 		row.laidAlpha, row.laidShown = 0, false
-		-- What the seam hangs under: the panel's foot, or higher while the lines are up.
+		-- The seam is anchored under this: the panel's foot, or higher while the lines are up.
 		row.base = CreateFrame("Frame", nil, row)
 		row.base:SetHeight(1)
 		function row.Stand(up)
@@ -637,6 +664,7 @@ end
 local laid = { docked = 0, lift = 0, lifted = nil, live = false, closing = false }
 local function Feet()
 	local docked, lift, live = laid.docked, laid.lift, laid.live
+	local client = Client()
 	for frame, foot in pairs(feet) do
 		local open = live and Ease(Docked(frame) and docked or foot.at) or 0
 		if bodies[frame] then
@@ -648,10 +676,10 @@ local function Feet()
 		local row = rows[frame]
 		if row then
 			-- Fades in late as it rises from under the panel's foot. A look that draws the row itself (UI.LookOwnsFoot)
-			-- hides it.
+			-- hides it, and so does one where the edit box has a client's frame.
 			local set = wings[frame]
 			local alpha = open * open
-			local show = open > 0 and not (set and set.look and UI.LookOwnsFoot(set.look))
+			local show = open > 0 and not client and not (set and set.look and UI.LookOwnsFoot(set.look))
 			if row.laidAlpha ~= alpha then
 				row.laidAlpha = alpha
 				row:SetAlpha(alpha)
@@ -663,12 +691,28 @@ local function Feet()
 		end
 	end
 end
+
+-- Whether the edit boxes stay under their windows, visible while idle, as the game has them (`idle` in the look's chat
+-- dress). Only while nothing is docked under the chat and there's room for the box above the screen's bottom edge.
+-- Otherwise the chat lifts to make room for the box as you type.
+function L.BoxStays()
+	local client = on and editOn and Client()
+	if not (client and client.idle) then return false end
+	if piece and Shy.HUD.Stacked(piece, "BOTTOM") > 0 then return false end
+	local frame = DEFAULT_CHAT_FRAME
+	local bottom, tall, scale = frame:GetBottom(), frame.editBox:GetHeight(), frame:GetEffectiveScale()
+	if issecretvalue(bottom) or issecretvalue(tall) or issecretvalue(scale) or not bottom then return false end
+	local lifted = Shy.HUD.Lifted(frame) * UIParent:GetEffectiveScale() / scale
+	return bottom - lifted >= tall
+end
+
 local function Lay()
 	local docked = 0
 	for frame, foot in pairs(feet) do
 		if Docked(frame) then docked = math.max(docked, foot.at) end
 	end
-	local live = on and editOn
+	laid.stays = L.BoxStays()
+	local live = on and editOn and not laid.stays
 	laid.docked, laid.live = docked, live
 	laid.lift = live and math.floor(FOOT * Ease(docked) + 0.5) or 0
 	if piece and laid.lift ~= laid.lifted then
@@ -686,13 +730,26 @@ local function Typing(box)
 	return not issecretvalue(text) and text ~= nil and text ~= ""
 end
 
+-- In a dressed look the edit box keeps the client's frame, shown while you type. With chat style "im" the game also
+-- shows an idle box, right where things dock under the chat, so an idle one is hidden unless L.BoxStays.
+local function BoxArt(frame)
+	local client = editOn and Client()
+	if not client then return end
+	local name = frame.editBox:GetName()
+	local alpha = (not on or Typing(frame.editBox) or L.BoxStays()) and 1 or 0
+	for i, suffix in ipairs(EDIT_ART) do
+		-- The last three are the light round a focused box, which not every client has.
+		editKit:Fade(_G[name .. suffix], (i <= 3 or client.focus) and alpha or 0)
+	end
+end
+
 -- With chat style "im" the game keeps the idle edit box shown but invisible, just under the panel. The info bar
--- docks there, so a click on it would focus the box and open chat. So the idle box's mouse is off.
+-- docks there, so a click on it would focus the box and open chat. So the idle box's mouse is off unless you can see it.
 local hushed = setmetatable({}, { __mode = "k" })   -- edit box -> true while its mouse is disabled
 local function Hush(frame)
 	local box = frame.editBox
 	if InCombatLockdown() and box:IsProtected() then return end
-	local quiet = (on == true and editOn and not Typing(box)) and true or false
+	local quiet = (on == true and editOn and not Typing(box) and not L.BoxStays()) and true or false
 	if quiet == (hushed[box] == true) then return end
 	hushed[box] = quiet or nil
 	box:EnableMouse(not quiet)
@@ -752,6 +809,7 @@ local function Want(frame)
 		end
 	end
 	Speak(frame)   -- typed in or only holding text
+	BoxArt(frame)
 	Hush(frame)
 	if foot.at ~= foot.to then glider:Show() end
 end
@@ -796,7 +854,7 @@ local function TabMark(frame)
 	if not tab then return end
 	local set, was = wings[frame], marked[tab]
 	local rowed = Rowed(frame)
-	local mark = on and not rowed and set and set.line and kit:Mark(tab, set.line).mark or nil
+	local mark = on and not rowed and not Client() and set and set.line and kit:Mark(tab, set.line).mark or nil
 	if was and was ~= mark then was:Hide() end
 	marked[tab] = mark
 	if on then kit:Fade(tab.ActiveMiddle, (mark or rowed) and 0 or 1) end
@@ -813,7 +871,7 @@ local function Side(frame)
 end
 local sided = setmetatable({}, { __mode = "k" })
 
--- A window's own color and alpha, picked in the game's tab menu (Background), washed over the panel's ground.
+-- A window's color and alpha, picked in the game's tab menu (Background), drawn over the panel's ground.
 -- The game's default (black at a quarter alpha) adds nothing. More solid black darkens it.
 local WASH = { tints = setmetatable({}, { __mode = "k" }), washes = setmetatable({}, { __mode = "k" }), SUB = -5 }
 function WASH.Picked(frame)
@@ -830,10 +888,43 @@ function WASH.Picked(frame)
 	end
 	return t
 end
+function L.Color(frame)
+	local t = WASH.Picked(frame)
+	return t[1], t[2], t[3]
+end
+-- A dressed window keeps the game's background, in the color and alpha picked for it. The Background setting then
+-- thins it by `share`. That goes on the art's color, because the game animates its alpha.
+WASH.thin = setmetatable({}, { __mode = "k" })   -- chat frame -> the share its art is thinned to
+function WASH.Thin(frame, share)
+	share = math.min(1, share)
+	if (WASH.thin[frame] or 1) == share and share == 1 then return end
+	WASH.thin[frame] = share < 1 and share or nil
+	local t = WASH.Picked(frame)
+	for i = 1, 2 do
+		for _, art in ipairs(kept.Pieces(i == 1 and frame:GetName() or kept.Column(frame))) do
+			art:SetVertexColor(t[1], t[2], t[3], share)
+		end
+	end
+end
+function WASH.Whole()
+	for frame in pairs(WASH.thin) do WASH.Thin(frame, 1) end
+end
+-- How solid a dressed window's background is compared with the client's. 1 with the default Background setting.
+function WASH.Share(frame)
+	local chrome = UI.ChromeScale and UI.ChromeScale(Under(frame), "bodyBg") or 1
+	-- Rounded to a thousandth, so the default setting gives exactly 1.
+	return math.floor(Shy.Theme.Strength() * 1e5 / Shy.Theme.STRENGTH * chrome + 0.5) / 1000
+end
 function WASH.Lay(frame)
 	local wash = WASH.washes[frame]
 	local t, alpha = WASH.Picked(frame), 0
-	if on then
+	local client = on and Client()
+	if client then
+		local share = WASH.Share(frame)
+		WASH.Thin(frame, share)
+		-- More solid than the client's: our wash under it adds the rest.
+		if share > 1 and t[4] < 1 then alpha = (math.min(1, t[4] * share) - t[4]) / (1 - t[4]) end
+	elseif on then
 		if t[1] == 0 and t[2] == 0 and t[3] == 0 then
 			local least = DEFAULT_CHATFRAME_ALPHA
 			alpha = math.max(0, (t[4] - least) / (1 - least))
@@ -852,6 +943,12 @@ function WASH.Lay(frame)
 	local set, inset = wings[frame], Inset(sided[frame] or Side(frame))
 	local to = editOn and Body(frame) or frame.Background
 	wash:ClearAllPoints()
+	if client then
+		wash:SetAllPoints(frame.Background)
+		wash:SetColorTexture(t[1], t[2], t[3], alpha)
+		wash:Show()
+		return
+	end
 	wash:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1], -(set and set.headLine or inset[2]))
 	wash:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -inset[3], inset[4])
 	local bg = UI.ChromeScale and UI.ChromeScale(Under(frame), "bodyBg") or 1
@@ -860,6 +957,7 @@ function WASH.Lay(frame)
 end
 function WASH.Off()
 	for _, wash in pairs(WASH.washes) do wash:Hide() end
+	WASH.Whole()
 end
 function L.Washed(frame) return WASH.washes[frame] end
 -- The game calls both as it lays out windows and at every step of its color picker.
@@ -907,9 +1005,11 @@ local function Wing(frame)
 			mine[key] = opts
 		end
 		opts.to = editOn and Body(frame) or frame.Background
+		drop = nil
 		set = kit:Plate(Under(frame), opts)
+		if set.look then set.look.onHead = Redropped end
 	end
-	if editOn then Row(frame, Inset(side)) end
+	if editOn and not Client() then Row(frame, Inset(side)) end
 	local was = wings[frame]
 	if was and was ~= set then
 		for _, region in ipairs(was) do region:Hide() end
@@ -919,7 +1019,7 @@ local function Wing(frame)
 	drop = nil
 	TabMark(frame)
 	Band(frame)
-	-- The layout editor fits its sheet to the panel rather than the message frame.
+	-- Edit Mode outlines the panel rather than the message frame.
 	if frame ~= DEFAULT_CHAT_FRAME then Shy.HUD.SetHousing(frame, set and kit:Outline(set) or nil) end
 	if frame == DEFAULT_CHAT_FRAME or frame.isDocked then House() end
 	Grab(frame, set)
@@ -1090,6 +1190,12 @@ function TabColors(tab, selected)
 		tab.glow:SetVertexColor(0, 0, 0, 0)
 		return row.Paint()
 	end
+	if Client() then
+		-- Keeps the game's colors. Only the glow may have been hidden above.
+		local c = tab.selectedColorTable or DEFAULT_TAB_SELECTED_COLOR_TABLE
+		tab.glow:SetVertexColor(c.r, c.g, c.b, 1)
+		return
+	end
 	if not kit:Has(tab.ActiveMiddle) then return end
 	if covered ~= nil and frameOf[tab] == covered then selected = false end
 	if marked[tab] then marked[tab]:SetShown(selected and true or false) end
@@ -1100,7 +1206,7 @@ function TabColors(tab, selected)
 	end
 	local alert, light = UI.colors.alert, Shy.Theme.light
 	tab.HighlightMiddle:SetVertexColor(C.hover[1] * LIGHT, C.hover[2] * LIGHT, C.hover[3] * LIGHT)
-	-- With no panel the tab's own art is the line, and a tint would show it again, so it's tinted only then.
+	-- With no panel the tab's art is the line, and a tint would show it again, so it's tinted only then.
 	if not marked[tab] then tab.ActiveMiddle:SetVertexColor(light[1], light[2], light[3]) end
 	tab.ActiveLeft:SetVertexColor(C.hover[1], C.hover[2], C.hover[3])
 	tab.glow:SetVertexColor(alert[1], alert[2], alert[3])
@@ -1140,7 +1246,7 @@ end
 
 -- Post-hook on FCFDockOverflowListButton_SetValue: Blizzard writes the row's colors on every update.
 local function OverflowRowColors(row, frame)
-	if not on then return end
+	if not on or Client() then return end
 	PaintOverflowRow(row)
 	local tab = _G[frame:GetName() .. "Tab"]
 	if not tab or tab.selectedColorTable then return end   -- a whisper window keeps Blizzard's colors
@@ -1167,7 +1273,7 @@ local function TabFor(frame)
 	return tab
 end
 
--- The game's own tab for a docked window is hidden while the row (Row.lua) has one.
+-- Hides the game's tab for a docked window while the row (Row.lua) has one.
 function L.Veil(frame)
 	local tab = TabFor(frame)
 	if not (on and tab) then return end
@@ -1175,6 +1281,9 @@ function L.Veil(frame)
 	kit:Fade(tab:GetFontString(), alpha)
 	kit:Fade(tab.HighlightMiddle, alpha)
 	kit:Fade(tab.conversationIcon, alpha)
+	if Client() then
+		for _, key in ipairs(TAB_ART) do kit:Fade(tab[key], alpha) end
+	end
 	Recolor(frame)
 end
 
@@ -1274,6 +1383,7 @@ end
 local OVERFLOW_TITLE = 18
 
 local function PaintOverflow()
+	if Client() then return end
 	local button = GeneralDockManager.overflowButton
 	kit:Button(button, C.metal, C.lit, UI.colors.alert)
 	local list = button.list
@@ -1327,7 +1437,33 @@ local function PlaceIcon(tab, name, k, gap, rise)
 	kit:Place(icon, nil, nil, at)
 end
 
+-- Restore Blizzard's tab colors (it only sets them when a tab changes).
+local function ResetTab(tab)
+	local c = tab.selectedColorTable or DEFAULT_TAB_SELECTED_COLOR_TABLE
+	tab.HighlightMiddle:SetVertexColor(c.r, c.g, c.b)
+	tab.glow:SetVertexColor(c.r, c.g, c.b)
+	if tab.selectedColorTable then return end
+	tab.ActiveMiddle:SetVertexColor(c.r, c.g, c.b)
+	tab.ActiveLeft:SetVertexColor(c.r, c.g, c.b)
+	tab:GetFontString():SetTextColor(NORMAL_FONT_COLOR.r, NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b)
+end
+
+-- A dressed look keeps the game's tab. The clients' tabs differ only in how far the end pieces reach past the tab,
+-- and the rest of the art is anchored to those.
+local GAME_OUT = 2
+local function ClientTab(tab, frame, client)
+	ResetTab(tab)
+	local out = client.tab.out
+	if out ~= GAME_OUT then
+		kit:Place(tab.Left, nil, nil, { "BOTTOMLEFT", tab, "BOTTOMLEFT", -out, 0 })
+		kit:Place(tab.Right, nil, nil, { "BOTTOMRIGHT", tab, "BOTTOMRIGHT", out, 0 })
+	end
+	L.Veil(frame)
+end
+
 local function PaintTab(tab, housed, frame)
+	local client = Client()
+	if client then return ClientTab(tab, frame, client) end
 	local name = tab:GetFontString()
 	-- Otherwise the tab's state font would come back over the text on release.
 	kit:ButtonFont(tab, UI.TitleFont())
@@ -1401,7 +1537,9 @@ local function FitTab(frame)
 	local name = tab:GetFontString()
 	local padding = tab.sizePadding or 0
 	local ends = tab.Left:GetWidth() + tab.Right:GetWidth()
-	if not on and frame.isDocked and not frame.isStaticDocked then
+	-- A dressed look's tabs are the game's, each as wide as its name out of the dock.
+	local client = on and Client()
+	if (client or not on) and frame.isDocked and not frame.isStaticDocked then
 		local width = math.max(GeneralDockManager.scrollFrame.dynTabSize, ends)
 		name:SetWidth(width - TAB_SIDES - padding)
 		tab:SetWidth(width)
@@ -1413,6 +1551,15 @@ local function FitTab(frame)
 	if issecretvalue(wide) then
 		name:SetWidth(had)   -- a secret width: keep Blizzard's
 		return
+	end
+	if client then
+		-- Docked it's unseen under the row, and as wide as the game makes it.
+		local around = (frame.isDocked and TAB_SIDES or client.tab.sides) + padding
+		local width = math.max(wide + around, ends)
+		named[frame] = not frame.isDocked and width or nil
+		name:SetWidth(width - around)
+		tab:SetWidth(width)
+		return true
 	end
 	local whole = on and not frame.isDocked
 	local room, gap, rise = IconRoom(tab)
@@ -1440,6 +1587,7 @@ function L.NameRight(frame)
 	if not (on and wide) or frame.isDocked then return nil end
 	local left = frame.Background:GetLeft()
 	if not left or issecretvalue(left) then return nil end
+	if Client() then return left + UNDOCKED_IN + wide end   -- where the tab ends
 	return left + NAME.inset + wide
 end
 
@@ -1457,17 +1605,6 @@ local function Refit(frame)
 	if not FitTab(frame) then return end
 	width = tab:GetWidth()
 	if not issecretvalue(width) then fitted[tab] = width end
-end
-
--- Restore Blizzard's tab colors (it only sets them when a tab changes).
-local function ResetTab(tab)
-	local c = tab.selectedColorTable or DEFAULT_TAB_SELECTED_COLOR_TABLE
-	tab.HighlightMiddle:SetVertexColor(c.r, c.g, c.b)
-	tab.glow:SetVertexColor(c.r, c.g, c.b)
-	if tab.selectedColorTable then return end
-	tab.ActiveMiddle:SetVertexColor(c.r, c.g, c.b)
-	tab.ActiveLeft:SetVertexColor(c.r, c.g, c.b)
-	tab:GetFontString():SetTextColor(NORMAL_FONT_COLOR.r, NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b)
 end
 
 local sizedFollowed = setmetatable({}, { __mode = "k" })
@@ -1501,13 +1638,41 @@ function InSight(region, paint)
 	end
 end
 
+-- Shows the game's resize corner in a dressed look, but not on a window the screen lock holds.
+function L.Corner(frame)
+	if not (on and Client() and dress.worn[frame] == dress.paint) then return end
+	local Sh = ns.Shells
+	local alpha = Movable() and Sh and Sh.Held(frame) and 0 or 1
+	for _, getter in ipairs(BUTTON_ART) do kit:Fade(frame.ResizeButton[getter](frame.ResizeButton), alpha) end
+end
+
+-- Changes the parts where that client's chat window differs from this game's.
+local function ClientWindow(frame, client)
+	if not client.column then Empty(kept.Column(frame)) end
+	if Movable() and frame ~= DEFAULT_CHAT_FRAME and frame:IsShown() then Float(frame) end
+	L.Corner(frame)
+	if client.scroll then ScrollBar(frame.ScrollBar) end
+	local bottom, button = client.bottom, frame.ScrollToBottomButton
+	if not bottom then return end
+	local at = { "BOTTOMRIGHT", button, "BOTTOMRIGHT", bottom.x, bottom.y }
+	for i, getter in ipairs(BUTTON_ART) do
+		local art = button[getter](button)
+		kit:Art(art, bottom.art[i], i == 3 and kept.ADD or kept.BLEND)
+		kit:Place(art, bottom.w, bottom.h, at)
+	end
+	kit:Art(button.Flash, bottom.flash, kept.BLEND)
+	kit:Place(button.Flash, bottom.w, bottom.h, at)
+end
+
 function Attire(frame)
 	if dress.worn[frame] == dress.paint then return end
 	dress.worn[frame] = dress.paint
+	local client = Client()
+	if client then return ClientWindow(frame, client) end
 	local name = frame:GetName()
 	local housed = UI.GroundAlpha() > 0
 	local k = kept.Window(frame)
-	k.column = k.column or name .. "ButtonFrame"
+	kept.Column(frame)
 	kept.bottom = kept.bottom or ns.MEDIA .. "Bottom"
 	kept.grip = kept.grip or ns.MEDIA .. "Grip"
 	Empty(name)
@@ -1553,9 +1718,10 @@ local function PaintFrame(frame, ground)
 	InSight(tab, k.paint)
 end
 
--- Starts the typed text right after the header ("Say:", "[2. Trade]:"), with the header `pad` in from the left.
+-- Starts the typed text right after the header ("Say:", "[2. Trade]:"), with the header `pad` in from the left. The
+-- language and the menu button after it are updated first (Talk.lua), so their widths count.
 local function IndentText(editBox, pad)
-	local width = editBox.header:GetWidth()
+	local width = editBox.header:GetWidth() + (ns.Talk and ns.Talk.Label(editBox) or 0)
 	if editBox.headerSuffix:IsShown() then width = width + editBox.headerSuffix:GetWidth() end
 	if editBox.languageHeader:IsShown() then width = width + editBox.languageHeader:GetWidth() end
 	editBox:SetTextInsets(pad + width, TEXT_RIGHT, 0, 0)
@@ -1563,7 +1729,11 @@ end
 
 -- Post-hook on the edit box's UpdateHeader, which resets the text insets; the channel may have changed.
 function L.EditHeader(editBox)
-	if not editOn then return end
+	if not editOn or Client() then
+		-- The game's box, with room for the language and the menu button.
+		if ns.Talk then IndentText(editBox, BLIZZARD_PAD) end
+		return
+	end
 	IndentText(editBox, EDIT_PAD)
 	if on then
 		Tint(editBox.chatFrame)
@@ -1578,6 +1748,16 @@ function L.EditHeader(editBox)
 end
 
 local function PaintEdit(editBox)
+	if Client() then
+		IndentText(editBox, BLIZZARD_PAD)
+		BoxArt(editBox.chatFrame)
+		-- The hints of an idle box go with its frame.
+		if on and not L.BoxStays() then
+			editKit:Hide(editBox.prompt)
+			editKit:Hide(editBox.NewcomerHint)
+		end
+		return
+	end
 	local name = editBox:GetName()
 	for _, suffix in ipairs(EDIT_ART) do editKit:Hide(_G[name .. suffix]) end
 	local start = kept.Edit(editBox).start
@@ -1593,9 +1773,14 @@ end
 
 -- For ShyDock: Shy.wings.chat is how far the panel reaches outside ChatFrame1's rectangle, as
 -- { left, top, right, bottom } = BACKGROUND + the panel's inset (8, 26, 16, 6). Nil with default windows.
--- It ignores the typing row, the button column's side and the Background setting.
+-- It ignores the typing row, the button column and the Background setting.
+-- Shy.wings.chatColumn is how much further left the panel reaches while the game's button column always shows. 0 when it's
+-- hidden or only shows on hover. A change fires SHY_CHAT_COLUMN, not SHY_WINGS.
 local function Announce()
 	local was, reach = Shy.wings.chat, nil
+	local column, had = on and ns.T.db.sidebar == "show" and COLUMN - LEFT or 0, Shy.wings.chatColumn
+	Shy.wings.chatColumn = column
+	if had and had ~= column then Shy:Fire("SHY_CHAT_COLUMN") end
 	if on then
 		-- A new table only when the reach changed, so a repaint with nothing moved fires nothing.
 		local inset = Inset("")
@@ -1628,6 +1813,8 @@ local function Paint(was, wasEdit)
 	dress.wasEdit = wasEdit
 	wipe(dress.waiting)
 	ResetTabArt()
+	dress.client = Client()
+	if not dress.client then WASH.Whole() end
 	wipe(wings)
 	wipe(sided)
 	for _, grab in pairs(grabs) do grab:Hide() end   -- shown again with each panel drawn
@@ -1655,11 +1842,17 @@ local function Paint(was, wasEdit)
 			end)
 			hooksecurefunc("FCFDock_AddChatFrame", Lay)
 			hooksecurefunc("FCFDock_UpdateTabs", function(dock, force)
-				if not on or (not force and pass.fitted == pass.n) then return end
-				pass.fitted = pass.n
-				if ns.Order then ns.Order.Stir() end
-				ChatFrameUtil.ForEachChatFrame(Refit)
-				if dock == GeneralDockManager and ns.Row then ns.Row.Fill() end
+				if not on then return end
+				if force or pass.fitted ~= pass.n then
+					pass.fitted = pass.n
+					if ns.Order then ns.Order.Stir() end
+					ChatFrameUtil.ForEachChatFrame(Refit)
+					if dock == GeneralDockManager and ns.Row then ns.Row.Fill() end
+				end
+				-- The game may have placed its tabs again. Last, since Refit changes their width.
+				if dock == GeneralDockManager and ns.Row then ns.Row.Relaid() end
+				-- Another tab's panel took the last one's place. Join its border to what's docked under it before it's drawn.
+				if UI.Meet then UI.Meet.Now() end
 			end)
 			hooksecurefunc("FCFDock_SelectWindow", function(dock)
 				if not on or dock ~= GeneralDockManager then return end
@@ -1685,7 +1878,7 @@ local function Paint(was, wasEdit)
 			hooksecurefunc("FCFDock_HideInsertHighlight", Uninserted)
 		end
 		ChatFrameUtil.ForEachChatFrame(dress.Frame)
-		kit:Button(ChatFrameMenuButton, C.metal, C.lit, C.hover)
+		if not Client() then kit:Button(ChatFrameMenuButton, C.metal, C.lit, C.hover) end
 		PaintOverflow()
 		Insert()
 	elseif was then
@@ -1713,6 +1906,11 @@ end
 -- Repaints a visible window's chrome on SHY_THEME without refitting its panel (Skin.lua redresses panels in turns).
 function dress.ThemeFrame(frame)
 	if not (on and frame:IsShown()) then return end
+	local client = Client()
+	if client then
+		if client.scroll then ScrollBar(frame.ScrollBar) end
+		return WASH.Lay(frame)
+	end
 	local k = kept.Window(frame)
 	kit:Button(frame.buttonFrame.minimizeButton, C.metal, C.lit, C.hover)
 	Glyph(frame.ScrollToBottomButton, kept.bottom, 2, 1)
@@ -1735,7 +1933,7 @@ function dress.ThemeTab(tab)
 	local k = kept.Tab(tab, frame)
 	if k.layoutAt ~= dress.layoutAt then
 		k.layoutAt = dress.layoutAt
-		kit:ButtonFont(tab, UI.TitleFont())
+		if not Client() then kit:ButtonFont(tab, UI.TitleFont()) end
 		fitted[tab] = nil
 		FitTab(frame)
 	end
@@ -1761,7 +1959,10 @@ function L.Apply()
 	local was, wasEdit = on, editOn
 	on, editOn = db.windowSkin, db.editSkin
 	if was == on and wasEdit == editOn then
-		return kit:Repaint(editKit.Repaint, editKit, Paint, was, wasEdit)
+		kit:Repaint(editKit.Repaint, editKit, Paint, was, wasEdit)
+		-- The kit has just given the names it no longer places the width they had when it first placed them.
+		if on and Client() then FitTabs() end
+		return
 	end
 	kit:Restore()
 	editKit:Restore()
@@ -1769,12 +1970,38 @@ function L.Apply()
 	Paint(was, wasEdit)
 end
 
+-- Info bars were docked under the chat, or moved away.
+Shy:On("SHY_PANEL_PLACE", function()
+	if on and (laid.stays or false) ~= L.BoxStays() then L.Apply() end
+end)
+
+-- Places the tabs and the row again. Hidden ones wait until they show.
+function dress.Relay()
+	dress.layoutAt = (dress.layoutAt or 0) + 1
+	for frame in pairs(watched) do
+		if frame:IsShown() then dress.ThemeFrame(frame) else dress.worn[frame] = nil end
+	end
+	for tab in pairs(frameOf) do
+		if tab:IsShown() then
+			dress.ThemeTab(tab)
+		else
+			local k = kept.tabs[tab]
+			if k and k.paint then InSight(tab, k.paint) end
+		end
+	end
+	if ns.Row and ns.Row.ThemeAll then ns.Row.ThemeAll(true) end
+end
+
 -- Theme changed: Skin.lua redresses panels via Shy.Turns.Seen, so skip refitting panels and slice chrome repaints.
 function L.OnTheme()
 	local db = ns.T.db
 	local housed = UI.GroundAlpha() > 0
-	if on == nil or on ~= db.windowSkin or editOn ~= db.editSkin or housed ~= dress.housed then
-		return L.Apply()
+	-- The chat dress changed (a look with one was picked, left or swapped for another), so every piece changes.
+	local swapped = Client() ~= dress.client
+	if on == nil or on ~= db.windowSkin or editOn ~= db.editSkin or housed ~= dress.housed or swapped then
+		L.Apply()
+		if swapped and ns.Row and ns.Row.ThemeAll then ns.Row.ThemeAll(true) end
+		return
 	end
 	local look, stamp = Shy.Theme.Look(), Shy.Theme.LookStamp()
 	local fontFile, fontSize = UI.TitleFont():GetFont()
@@ -1812,8 +2039,8 @@ function L.OnTheme()
 			if k and k.paint then InSight(tab, k.paint) end
 		end
 	end
-	kit:Button(ChatFrameMenuButton, C.metal, C.lit, C.hover)
-	local overflow = GeneralDockManager.overflowButton
+	local overflow = not dress.client and GeneralDockManager.overflowButton
+	if not dress.client then kit:Button(ChatFrameMenuButton, C.metal, C.lit, C.hover) end
 	if overflow then
 		kit:Button(overflow, C.metal, C.lit, UI.colors.alert)
 		local list = overflow.list

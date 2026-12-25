@@ -1,18 +1,13 @@
--- NPC automation: the live step's gossip (.skipgossipid / .gossipoption / .skipgossip), hearthstone (.home,
--- or the card's inn row) and flights (.fly), and auto accept / turn-in. Shift pauses all of it. Known flight points are ShyWay's (Shy.Way.Flights).
---   T:GuideWants(questID) -> "accept" | "turnin" | "leave" (named, but by hand) | nil
---   T:GuideSkips(questID) -> true when guide-only mode leaves this quest to the player (Notice.lua)
---   T:GuideTakes(questID) -> true when the card takes this quest (Notice.lua)
---   T:TalkPasses(questID) -> true when the immersive dialog's Space passes this offered quest by (Notice.lua)
---   T:TalkWaiting() -> true while a request made for the player waits for the game's answer
---   T:Flight() -> slot, whose: the flight the guide or the route asks for on the flight master's map now open
+-- What's done for you when you talk to an NPC: a guide step's gossip, setting your hearthstone, taking a flight, and
+-- accepting and turning in quests. Hold Shift to stop it.
+-- Notice.lua has the related T:GuideSkips, T:GuideTakes and T:TalkPasses.
 
 local ADDON, ns = ...
 local T = ns.T
 local G, R = ns.Guide, ns.Route
 local lib = G.lib
 
-local order                -- ".skipgossip npc,1,2": which pick this talk is on
+local order   -- for "skipgossip npc,1,2": which pick this talk is on
 
 local function On(key)
 	return T.db.guide[key] == true
@@ -27,6 +22,7 @@ local function Views()
 	return views
 end
 
+-- The id of the NPC you're talking to, or nil.
 local function Talker()
 	local guid = UnitGUID("npc")
 	if guid == nil or issecretvalue(guid) then return nil end
@@ -41,12 +37,12 @@ local function Offered()
 	return options
 end
 
-local BIND = 132052        -- Interface\GossipFrame\BinderGossipIcon: "Make this inn your home."
-local ANSWER = 3           -- seconds the game's "make this your home?" may take to come
-local binding              -- when an innkeeper's bind line was picked for a step
-local answered             -- when the game's question about it was answered
+local BIND = 132052   -- icon of "Make this inn your home." (Interface\GossipFrame\BinderGossipIcon)
+local ANSWER = 3      -- seconds the game has to ask you to confirm it
+local binding         -- when we picked that option
+local answered        -- when we confirmed it
 
--- The innkeeper's bind line among the options, if it is there.
+-- The id of that option, or nil.
 local function BindLine(options)
 	for _, option in ipairs(options) do
 		local icon = option.overrideIconID or option.icon
@@ -54,7 +50,7 @@ local function BindLine(options)
 	end
 end
 
--- Whether the card's "Make this inn your home" (Hearth.lua) names this innkeeper.
+-- Whether the card sends you to this innkeeper to set your hearthstone (Hearth.lua).
 local function Homing(npc)
 	if npc == nil then return false end
 	for _, stop in ipairs(R.stops) do
@@ -63,13 +59,12 @@ local function Homing(npc)
 	return false
 end
 
--- The card's errands at this NPC (Route.lua's stops: the trainer with spells due, a vendor to sell or buy
--- at, the flight master, a talent reset): the gossip line that does what the card sent you for, asked of
--- ShyCore's quest dialog (Shy.Talk.Want), which shows why it leads.
+-- The kind of gossip line that does what an errand sent you for: stop.errand -> line.kind. ShyCore's quest dialog puts
+-- that line first and shows why (Shy.Talk.Want).
 local ERRAND_LINE = { train = "train", pettrainer = "train", weapons = "train", aid = "train", reset = "unlearn",
 	sell = "vendor", supplies = "vendor", potions = "vendor", flightpath = "fly", bank = "bank" }
 
--- Where your guide or your route would have you fly from here, if anywhere (as the flight map opening reads it: Wanted).
+-- Where your guide or route wants you to fly from here, or nil. Keep in step with Wanted.
 local function Flying()
 	for _, stop in ipairs(R.stops) do
 		if stop.kind == "guide" and stop.view and stop.view.fly then return stop.view.fly end
@@ -77,20 +72,20 @@ local function Flying()
 	end
 end
 
+-- Returns the line to put first at this NPC, and why, or nil.
 local function ErrandLine(npc, lines)
 	for _, stop in ipairs(npc ~= nil and R.stops or {}) do
 		local kind = stop.kind == "errand" and ERRAND_LINE[stop.errand]
 		if kind and stop.thing and stop.thing.id == npc then
 			for _, line in ipairs(lines) do
 				if line.kind == kind then
-					-- The stop's words, without their "Train:" or "Sell:".
+					-- The stop's title without its "Train:" or "Sell:".
 					local why = stop.title and (stop.title:gsub("^[^:]+:%s*", "")) or nil
 					return line, why ~= "" and why or nil
 				end
 			end
 		end
 	end
-	-- A flight asked for: the flight master's line, so the flight map opens with it picked (the flight is yours to take).
 	local to = Flying()
 	for _, line in ipairs(to and lines or {}) do
 		if line.kind == "fly" then return line, "Fly to " .. to end
@@ -100,8 +95,7 @@ end
 ns.ErrandLine = ErrandLine
 if Shy.Talk and Shy.Talk.Want then Shy.Talk.Want("quest", ErrandLine) end
 
--- The immersive dialog's word on a quest offered you that the guide doesn't use: while it leads (guide-only
--- mode, Notice.lua's T:GuideSkips), the quest's row and page say so. Following a zone, nothing is said.
+-- What the quest dialog says on a quest your guide leaves out.
 local OFF_GUIDE = "Not in your guide"
 ns.OFF_GUIDE = OFF_GUIDE
 if Shy.Talk and Shy.Talk.Note then
@@ -110,14 +104,14 @@ if Shy.Talk and Shy.Talk.Note then
 	end)
 end
 
--- An offered quest the immersive dialog's Space passes by (Notice.lua's T:TalkPasses): its row is still there to click.
+-- Quests that Space skips in the quest dialog. You can still click them.
 if Shy.Talk and Shy.Talk.Pass then
 	Shy.Talk.Pass("quest", function(quest) return T.TalkPasses ~= nil and T:TalkPasses(quest) end)
 end
 
--- The quest window's pills on a quest (Shy.Talk.Facts): that your guide takes it, where it stands in its chain and the
--- quest it leads to, and on an offer who takes it back (and where, when that isn't here).
-local CHAIN = 25   -- the longest chain walked either way
+-- Short facts the quest dialog shows on a quest: whether it's in your guide, its part in a chain, what comes next, and
+-- on an offer ("detail") who to turn it in to.
+local CHAIN = 25   -- the most quests followed each way
 local function Facts(quest, kind)
 	local D, Here, L = ns.Data, ns.World, ns.Log
 	local out = {}
@@ -125,7 +119,6 @@ local function Facts(quest, kind)
 	if wants == "accept" or wants == "turnin" then out[#out + 1] = { text = "In your guide", tone = "good" } end
 	local info = D.Quest(quest)
 	if not info then return out end
-	-- The chain: back while the quest before leads to this one, on through each quest's next.
 	local seen, before, after = { [quest] = true }, 0, 0
 	local at = info
 	while before < CHAIN and at.preSingle and #at.preSingle == 1 and not seen[at.preSingle[1]] do
@@ -150,12 +143,12 @@ local function Facts(quest, kind)
 		if thing and thing.name and (token.kind == "o" or L.Friendly(thing)) then
 			local here = UnitName("questnpc")
 			if not issecretvalue(here) and here == thing.name then
-				out[#out + 1] = { text = "Hand in here" }
+				out[#out + 1] = { text = "Turn in here" }
 			else
 				local place = thing.places and thing.places[1]
 				local zone = place and place.map and Here.MapName(place.map)
 				if zone == GetZoneText() then zone = nil end
-				out[#out + 1] = { text = "Hand in to " .. thing.name .. (zone and (", " .. zone) or "") }
+				out[#out + 1] = { text = "Turn in to " .. thing.name .. (zone and (", " .. zone) or "") }
 			end
 			break
 		end
@@ -165,6 +158,7 @@ end
 ns.TalkFacts = Facts
 if Shy.Talk and Shy.Talk.Facts then Shy.Talk.Facts("quest", Facts) end
 
+-- Picks the option a guide step or the card's inn row wants. Returns true when it picked one.
 local function OnGossip()
 	local options = Offered()
 	if #options == 0 then return end
@@ -172,13 +166,13 @@ local function OnGossip()
 	for _, option in ipairs(options) do
 		if option.gossipOptionID then has[option.gossipOptionID] = true end
 	end
-	-- Being offered the option completes the task.
+	-- A "gossipoption" task is done once you're offered the option.
 	G.Latch(function(element)
 		return element.command == "gossipoption" and has[lib.Ids(element)[1] or 0] == true
 	end)
 	if IsShiftKeyDown() then return end
 	local npc = Talker()
-	-- A step with targets is about them only: "first option" with no NPC id, and its inn.
+	-- Whether a step means this NPC, when it doesn't give an id. If it names targets, it has to be one of them.
 	local function Meant(view)
 		if #view.targets == 0 then return true end
 		local name = UnitName("npc")
@@ -188,13 +182,11 @@ local function OnGossip()
 		end
 		return false
 	end
-	-- Returns true so the caller does nothing else with this gossip.
 	local function Say(id)
 		C_GossipInfo.SelectOption(id)
 		return true
 	end
-	-- A step or the card's inn row that sets the hearthstone: its innkeeper's bind line, before
-	-- anything else here. Not when home is this inn already.
+	-- Setting your hearthstone goes first.
 	local bind = On("setHome") and not (binding and GetTime() - binding < ANSWER) and not (ns.Hearth and ns.Hearth.AtHome()) and BindLine(options)
 	if bind then
 		if Homing(npc) then
@@ -219,7 +211,7 @@ local function OnGossip()
 				if talk.kind == "first" and ((talk.npc == nil and Meant(view)) or (talk.npc ~= nil and talk.npc == npc)) then
 					return Say(options[1].gossipOptionID)
 				elseif talk.kind == "order" and (talk.npc == npc or talk.npc == 0) then
-					-- One pick per GOSSIP_SHOW.
+					-- Every pick shows a new list, so make one at a time.
 					order = (order or 0) % #talk.picks + 1
 					local option = options[talk.picks[order] or 0]
 					if option then return Say(option.gossipOptionID) end
@@ -229,8 +221,8 @@ local function OnGossip()
 	end
 end
 
--- The game asks before it moves the hearthstone. Asked for a step, it is answered on the next
--- frame, when the game's own question is up to be put away.
+-- The game asks you to confirm a new home. If we picked the option, answer it. Not until the next frame, as the popup
+-- has to be up before it can be hidden.
 local function OnBinder()
 	local asked = binding
 	binding = nil
@@ -245,7 +237,6 @@ local function OnBinder()
 	end)
 end
 
--- Said once the game has moved it.
 local function OnBound()
 	local mine = answered ~= nil and GetTime() - answered < ANSWER
 	answered = nil
@@ -255,14 +246,14 @@ local function OnBound()
 	T:Print(("hearthstone set to |cffffffff%s|r. Hold Shift at an innkeeper to leave it where it is."):format(inn))
 end
 
--- What a giver offers
--- The NPC's quest list is checked against the data (L.Heard). A quest the live step wants from
--- them that isn't listed is dropped from the guide and reported in chat.
+-- What a quest giver offers
+-- L.Heard compares an NPC's list of quests with the data. If your step wants one that isn't there, the guide drops it
+-- and says so in chat.
 
 local NONE = {}
-local talking              -- a gossip window was read since the last one closed: later pages list no quests
+local talking   -- true after the first gossip page, as later pages don't list quests
 
--- Returns "n" (creature) or "o" (object) and its data record.
+-- Returns "n" (creature) or "o" (object), and its data.
 local function Giver()
 	local guid = UnitGUID("npc")
 	if guid == nil or issecretvalue(guid) then return nil end
@@ -273,7 +264,7 @@ local function Giver()
 	if kind == "Creature" or kind == "Vehicle" then return "n", ns.Data.Npc(id) end
 end
 
--- Quests the live steps or the class quest row accept from this giver: { [quest] = true } or nil.
+-- The quests your live steps or the class quest row want from this giver, as { [quest] = true }, or nil.
 local function Asked(kind, thing)
 	local asked
 	for _, entry in ipairs(kind == "n" and ns.ClassQuests and ns.ClassQuests.Open() or NONE) do
@@ -300,12 +291,12 @@ local function Asked(kind, thing)
 	return asked
 end
 
--- Quests whose page the game showed lately ([quest] = when): offered, though the window that comes back
--- once one is taken lists it nowhere (it is handed in to someone else) and the log may not have it yet.
+-- When you last saw a quest's page. After you accept one the list comes back without it, maybe before your log has it,
+-- so it still counts as offered for a while.
 local shown = {}
-local SHOWN = 30             -- seconds
+local SHOWN = 30   -- seconds
 
--- offered: { [quest] = true } as listed. unsure: a missing quest proves nothing.
+-- `offered` is the list, as { [quest] = true }. `unsure` means a quest missing from it proves nothing.
 local function Hear(kind, thing, offered, unsure)
 	local L = ns.Log
 	local before = L.version
@@ -322,8 +313,8 @@ local function Hear(kind, thing, offered, unsure)
 	if L.version ~= before then ns.Refresh() end
 end
 
--- The player says a quest isn't offered (the card's menu): an object with nothing to give opens no
--- window, so nothing was heard. The guide lets the quest go as it does when a giver's list leaves it out.
+-- For the card's menu, where you can say a quest isn't offered. An object with nothing to offer opens no window, so
+-- there's no list to go by.
 function ns.NotOffered(quest)
 	local data = ns.Data.Quest(quest)
 	local token = data and R.Usable(data.starts)
@@ -344,8 +335,7 @@ local function HearGossip()
 	for _, quest in ipairs(C_GossipInfo.GetAvailableQuests()) do
 		if issecretvalue(quest.questID) then unsure = true else offered[quest.questID] = true end
 	end
-	-- A turn-in is pending, which may unlock the next quest. A quest held from them is theirs: just
-	-- accepted, it is listed here before the log has it.
+	-- A quest you can turn in may unlock the next one. One you just accepted can be listed here before it's in your log.
 	for _, quest in ipairs(C_GossipInfo.GetActiveQuests()) do
 		if issecretvalue(quest.isComplete) or quest.isComplete then unsure = true end
 		if not issecretvalue(quest.questID) then offered[quest.questID] = true end
@@ -372,13 +362,12 @@ end
 
 -- Flights
 
--- (The flight points the map shows are learned by ShyWay: Shy.Way.Learn.) The flight the guide or the
--- route asks for at the flight master whose map is open: its node, and whose it is ("guide" or "route").
+-- On an open flight map, returns the node your guide or route wants, and which of the two ("guide" or "route").
 local function Wanted()
 	local nodes = C_TaxiMap.GetAllTaxiNodes(GetTaxiMapID())
 	for _, stop in ipairs(R.stops) do
 		local to = stop.kind == "guide" and stop.view and stop.view.fly
-		-- Or a flight the route added, when at its flight master (not a boat's town that has one too).
+		-- The route's flight counts within 50 yards of where it starts. A ferry stop is a boat.
 		local route = stop.kind == "fly" and not stop.ferry and stop.yards and stop.yards <= 50
 		if route then to = stop.fly end
 		if to then
@@ -392,8 +381,7 @@ local function Wanted()
 	end
 end
 
--- Taking it as the map opens. ShySkin's flight master window, where it stands in for the game's map, offers it
--- instead, picked and one press away, and nothing is taken for you (T:Flight).
+-- Takes it as the map opens. Not with ShySkin's flight master window, which has it picked for you to press.
 local function OnTaxi(system)
 	if not On("takeFlights") or IsShiftKeyDown() then return end
 	local skin = Shy.addons.Skin
@@ -404,8 +392,7 @@ local function OnTaxi(system)
 	TakeTaxiNode(node.slotIndex)
 end
 
--- For the flight master's window (ShySkin): the slot of the flight the guide or the route asks for on the map now
--- open, and whose it is ("guide" or "route"); nil for none.
+-- For that window: the slot of the flight, and "guide" or "route". nil for none.
 function T:Flight()
 	local node, whose = Wanted()
 	if not node then return nil end
@@ -414,6 +401,7 @@ end
 
 -- Quests
 
+-- What a live step does with a quest: "accept", "turnin", "leave" when the guide says to do it by hand, or nil.
 function T:GuideWants(quest)
 	local wants
 	for _, entry in ipairs(G.active) do
@@ -422,7 +410,7 @@ function T:GuideWants(quest)
 			local command = element.command
 			if (command == "accept" or command == "turnin") and not part.done and not part.dropped and lib.Ids(element)[1] == quest then
 				local list = lib.Args(element)
-				-- ".accept id,1" and ".turnin id,reward,1" mean by hand.
+				-- "accept id,1" and "turnin id,reward,1" mean by hand.
 				local byHand = (tonumber(list[command == "accept" and 2 or 3]) or 0) % 2 == 1
 				if byHand then return "leave" end
 				wants = wants or command
@@ -432,7 +420,7 @@ function T:GuideWants(quest)
 	return wants
 end
 
--- Reward index a live step names (".turnin 123,2"), if any.
+-- The index of the reward a live step suggests ("turnin 123,2"), or nil.
 local function Reward(quest)
 	for _, entry in ipairs(G.active) do
 		for _, part in ipairs(entry.parts) do
@@ -453,30 +441,29 @@ local function OnReward()
 end
 
 -- Auto accept and turn-in (T.db.giver)
--- Never automated: a quest that costs gold or has a reward choice (unless ShyGear picks a clear one),
--- anything in Data/ByHand.lua, a step marked by hand, and in guide-only mode a quest off the guide.
+-- These are left to you: a quest that costs gold, one with a choice of rewards (unless ShyGear has a clear pick),
+-- anything in Data/ByHand.lua, a step marked by hand, and a quest your guide leaves out.
 --
--- The client answers each request a moment later, and a second click on the NPC can re-show a list
--- that still names the quest just accepted or turned in. Acting on it again leaves a page nothing
--- closes, or an interaction the client still counts as open, and the NPC stops responding. So:
---   * one request at a time (`pending`); lists that show before the answer, or WAIT, are re-read after;
---   * a listed quest already in the log, or just turned in, is skipped;
---   * a page for a quest already accepted or turned in is closed, not acted on;
---   * a pick that brings no page and leaves no window clears the interaction.
+-- The game answers each request a moment later. Until then it can show a list that still has the quest you just
+-- accepted or turned in. Acting on that leaves a page open that nothing closes, or a talk the game thinks is still
+-- going, and the NPC stops responding. So:
+--   * Only one request is out at a time (`pending`). A list that shows meanwhile is read again afterwards.
+--   * A listed quest that's in your log, or just turned in, is skipped.
+--   * A page for such a quest is closed.
+--   * If a pick opens no page and no window is left, the talk is ended.
 
-local WAIT = 3                 -- seconds to wait for the client's answer
-local ECHO = 2                 -- an unrequested page this soon after its quest was accepted or turned in is a repeat
-local MOMENT = 0.2             -- seconds the client gets to close a page itself
-local KEPT = 240               -- log lines kept
-local yours = false            -- Shift was held during this interaction: hands off until it ends
-local pending                  -- { what = "pick" | "accept" | "finish" | "reward", quest = id, at = when }
-local taken, gone = {}, {}     -- [quest] = when it was accepted / turned in
-local told = {}                -- quests already reported as off the guide
-local closing
+local WAIT = 3               -- seconds the game has to answer
+local ECHO = 2               -- seconds after a quest is accepted or turned in that its page is a leftover
+local MOMENT = 0.2           -- seconds the game has to close a page itself
+local KEPT = 240             -- most lines in the log
+local yours = false          -- you held Shift, so this talk is yours until it ends
+local pending                -- { what = "pick" | "accept" | "finish" | "reward", quest = id, at = when }
+local taken, gone = {}, {}   -- when each quest was accepted, and turned in
+local told = {}              -- quests we've said aren't in your guide
+local closing                -- AllClosed is about to check
 local PickGossip, PickGreeting
 
--- Off until Data/ByHand.lua is loaded (a new file needs a client restart). Off while the other quest
--- addon accepts or hands in quests itself (Yield.lua): two addons answering one window leave it half done.
+-- Yield.lua turns this off when another quest addon does the same. Two at once leave a window half done.
 local function Giving()
 	return T.db.giver.auto == true and ns.data.byHand ~= nil and not (ns.Yield ~= nil and ns.Yield.To("giver"))
 end
@@ -490,16 +477,15 @@ local function Open()
 	return GossipFrame:IsShown() or QuestFrame:IsShown()
 end
 
--- A page of the game's quest window is up. While immersive quest text stands in for that window
--- (Shy.Talk), the window is never visible and the dialog says which page the game is on.
+-- Whether a page of the quest window is up. With ShyCore's quest dialog the game's window is never visible, so ask the
+-- dialog which page it's on.
 local function Up(panel, page)
 	if panel:IsVisible() then return true end
 	local talk = Shy.Talk
 	return talk ~= nil and talk.Page ~= nil and talk.Page() == page
 end
 
--- Interaction log, kept across reloads; "/shy quest talk" shows it. Each line is prefixed with
--- G / Q (gossip / quest window shown) and g / q (client counts that interaction as open).
+-- Adds a line to the saved log that "/shy quest talk" shows. ShowTalks explains the letters.
 local function Note(text, quest)
 	local manager, kind = C_PlayerInteractionManager, Enum.PlayerInteractionType
 	local log = ns.char.talks or {}
@@ -515,13 +501,14 @@ function ns.ShowTalks()
 	local log = ns.char.talks or {}
 	Shy.UI.ShowCopyBox("ShyQuest: quest giver log", table.concat({
 		"Seconds, windows open (G gossip, Q quest; g / q: the game still counts that one as open), then the event.",
-		"In a list: 12! is available, 12? is ready to turn in, 12.. is in progress. -> is what ShyQuest did.",
+		"In a list: 12! is available, 12? is ready to turn in, 12.. is in progress. -> was done for you.",
 		"[...] are the icons of a gossip window's other choices: 132060 is a shop.",
 		"",
 		#log > 0 and table.concat(log, "\n") or "Nothing yet. Turn on auto accept and turn-in, then talk to a quest giver.",
 	}, "\n"))
 end
 
+-- A closing window can lead to another, so wait a moment before the talk counts as over.
 local function AllClosed()
 	if closing then return end
 	closing = true
@@ -545,23 +532,21 @@ local function Already(what, quest)
 	return Waiting() and pending.what == what and pending.quest == quest
 end
 
--- Something was asked of the game for the player and its answer is still out: a list or page that
--- shows meanwhile is looked at again once it is in (ShyCore's quest dialog waits for it too).
+-- Whether a request is still out. ShyCore's quest dialog waits for it too.
 function T:TalkWaiting()
 	return Giving() and not yours and Waiting()
 end
 
--- A list can still name a quest that was just accepted.
 local function Held(quest)
 	return quest ~= nil and C_QuestLog.IsOnQuest(quest)
 end
 
--- kind: "accept" | "turnIn" (Data/ByHand.lua).
+-- Whether Data/ByHand.lua leaves this quest to you. `kind` is "accept" or "turnIn".
 local function Never(kind, quest)
 	return quest ~= nil and ns.data.byHand[kind][quest] == true
 end
 
--- An NPC whose quests are never automated. A secret GUID counts as one.
+-- Whether Data/ByHand.lua leaves this NPC's quests to you. Also true when its GUID is secret.
 local function Stranger(unit)
 	local guid = UnitGUID(unit)
 	if guid == nil then return false end
@@ -570,7 +555,7 @@ local function Stranger(unit)
 	return (kind == "Creature" or kind == "Vehicle") and ns.data.byHand.npcs[tonumber(id) or 0] == true
 end
 
--- A quest a stranger shares that ShyTweaks turns away: left for it to decline.
+-- Whether ShyTweaks is about to decline this quest, shared by a stranger.
 local function TurnedAway()
 	local tweaks = Shy.addons.Tweaks
 	return tweaks ~= nil and tweaks.TurnsShareAway ~= nil and tweaks:TurnsShareAway()
@@ -580,7 +565,7 @@ local function ByHand(quest)
 	return quest ~= nil and T:GuideWants(quest) == "leave"
 end
 
--- A guide step on the card picks this quest up. Its optional steps count: they offer gray quests still worth their XP.
+-- Whether a guide step on your route accepts this quest. The ones only marked on the map count too.
 local function Sent(quest)
 	local route = ns.Route
 	for _, list in ipairs({ route.stops, route.offered }) do
@@ -595,12 +580,12 @@ local function Sent(quest)
 	return false
 end
 
--- Gray quests wait for "Gray quests too", unless your guide sends you for one.
+-- Whether a gray quest is left to you.
 local function LeftGray(quest, trivial)
 	return trivial == true and not T.db.giver.gray and not Sent(quest)
 end
 
--- Guide-only mode: a quest off the guide is left to the player, reported once.
+-- Whether a quest is left to you because your guide doesn't have it. Says so in chat, once for each quest.
 local function OffGuide(quest)
 	if quest == nil or T.GuideSkips == nil or not T:GuideSkips(quest) then return false end
 	if not told[quest] then
@@ -610,7 +595,7 @@ local function OffGuide(quest)
 	return true
 end
 
--- No window is up but the client may still count the interaction as open: clear it.
+-- Ends a talk the game thinks is still going when no window is up.
 local function LetGo()
 	local manager, kind = C_PlayerInteractionManager, Enum.PlayerInteractionType
 	for _, talk in ipairs({ kind.Gossip, kind.QuestGiver }) do
@@ -621,21 +606,20 @@ local function LetGo()
 	end
 end
 
--- Closes a stale quest page as its own button would, and the window if the client leaves it up.
+-- Closes a leftover quest page the way its button does, then the window if it's still up.
 local function PutAway(quest)
 	Note("-> put away", quest)
 	if QuestGetAutoAccept() then AcknowledgeAutoAcceptQuest() else CloseQuest() end
 	if QuestFrame:IsShown() and not InCombatLockdown() then HideUIPanel(QuestFrame) end
 end
 
--- Re-reads a list that showed while a request was pending.
+-- Reads the open list again.
 local function Again()
 	if not Giving() or Paused() or Waiting() then return end
 	if GossipFrame:IsShown() then PickGossip() elseif Up(QuestFrameGreetingPanel, "greeting") then PickGreeting() end
 end
 
--- Marks one request as pending. Unanswered after WAIT: a pick with no window left clears the
--- interaction; anything else re-reads the list.
+-- Notes that a request is out. Call it just before making one.
 local function Ask(what, quest)
 	local mine = { what = what, quest = quest, at = GetTime() }
 	pending = mine
@@ -652,14 +636,14 @@ local function Ask(what, quest)
 	end)
 end
 
--- A page showed: clears a pending "pick" (or `also`). True when the page answers that request.
+-- Call when a quest's page shows. A pending "pick" (or `also`) is over then. Returns whether this page was its answer.
 local function Page(quest, also)
 	local wanted = pending ~= nil and pending.quest == quest and (pending.what == "pick" or pending.what == also)
 	if pending and (pending.what == "pick" or pending.what == also) then pending = nil end
 	return wanted
 end
 
--- Shortly after an accept or turn-in: close its page if still up, else re-read the list.
+-- After an accept or turn-in, closes its page if it's still up, or reads the list again.
 local function Settle(quest, page, kind)
 	C_Timer.After(MOMENT, function()
 		if not Giving() or Paused() then return end
@@ -671,7 +655,6 @@ local function Settle(quest, page, kind)
 	end)
 end
 
--- Log form of a list entry: 12! available, 12? ready to turn in, 12.. in progress.
 local function Entry(quest, mark)
 	return (issecretvalue(quest) and "(kept)" or tostring(quest)) .. mark
 end
@@ -702,7 +685,7 @@ function PickGossip()
 	end
 end
 
--- The quest-list window of an NPC with no gossip.
+-- The same for an NPC with only quests, who shows the quest window's list ("greeting").
 function PickGreeting()
 	if Paused() or Stranger("npc") then return end
 	if Waiting() then return Note("left for now, still out: " .. pending.what, pending.quest) end
@@ -736,7 +719,6 @@ local function AtGossip()
 		list[#list + 1] = Entry(q.questID, not issecretvalue(q.isComplete) and q.isComplete and "?" or "..")
 	end
 	for _, q in ipairs(C_GossipInfo.GetAvailableQuests()) do list[#list + 1] = Entry(q.questID, "!") end
-	-- The window's other choices, by icon (132060 is a shop: Bags.lua).
 	local icons = {}
 	for _, option in ipairs(C_GossipInfo.GetOptions()) do
 		local icon = option.overrideIconID or option.icon
@@ -764,9 +746,9 @@ local function AtDetail()
 	local giver, quest = T.db.giver, GetQuestID()
 	Note("QUEST_DETAIL", quest)
 	Page(quest)
-	-- quest == 0: the client closed the page as it opened.
+	-- The id is 0 when the game closes the page as it opens.
 	if Paused() or not giver.accept or quest == 0 or Stranger("questnpc") or TurnedAway() then return end
-	-- Auto-accepted by the client, or a repeat page for a quest just accepted.
+	-- The game accepted it already, or it's a leftover page.
 	if QuestGetAutoAccept() or Held(quest) then return PutAway(quest) end
 	if LeftGray(quest, C_QuestLog.IsQuestTrivial(quest)) then return end
 	if not giver.again and C_QuestLog.IsRepeatableQuest(quest) then return end
@@ -788,7 +770,6 @@ local function AtProgress()
 	Note("QUEST_PROGRESS", quest)
 	local wanted = Page(quest)
 	if Paused() or Stranger("questnpc") then return end
-	-- An unrequested page for a quest just turned in or accepted is a repeat.
 	if not wanted and (Lately(gone[quest]) or (Lately(taken[quest]) and not IsQuestCompletable())) then return PutAway(quest) end
 	if not T.db.giver.turnIn or Already("finish", quest) then return end
 	if IsQuestCompletable() and GetQuestMoneyToGet() == 0 and not Never("turnIn", quest) and not ByHand(quest) then
@@ -806,7 +787,6 @@ local function AtReward()
 	if not wanted and Lately(gone[quest]) then return PutAway(quest) end
 	if not T.db.giver.turnIn or Never("turnIn", quest) or Already("reward", quest) then return end
 	local choices = GetNumQuestChoices()
-	-- A reward choice is the player's unless ShyGear has a clear pick.
 	local gear = Shy.addons.Gear
 	local pick = choices <= 1 and choices or (gear and gear:TakeReward())
 	if pick then
@@ -837,7 +817,7 @@ local function AtClosed(what)
 	AllClosed()
 end
 
--- One-time import of the setting from ShyTweaks, where it used to live.
+-- These settings used to be ShyTweaks'. Moves them here once.
 local function Inherit()
 	local old = ShyTweaksDB
 	local was = old and old.features and old.features.autoQuest
@@ -855,7 +835,7 @@ end
 Shy:On("SHY_LOGIN", function()
 	Inherit()
 	if T.db.giver.auto and ns.data.byHand == nil then
-		T:Print("auto accept and turn-in needs a full game restart, not a reload. Until then, click quests yourself.")
+		T:Print("auto accept and turn-in is off until you /reload. Click quests yourself for now.")
 	end
 	local events = CreateFrame("Frame")
 	for _, event in ipairs({ "GOSSIP_SHOW", "GOSSIP_CLOSED", "TAXIMAP_OPENED", "QUEST_COMPLETE", "UI_INFO_MESSAGE", "CONFIRM_BINDER", "HEARTHSTONE_BOUND",
@@ -865,7 +845,7 @@ Shy:On("SHY_LOGIN", function()
 	events:SetScript("OnEvent", function(_, event, first, message)
 		if event == "GOSSIP_SHOW" then
 			HearGossip()
-			-- A gossip option picked for the step is this interaction's one request.
+			-- If it picked an option, that's the one request for now.
 			if not OnGossip() then AtGossip() end
 		elseif event == "CONFIRM_BINDER" then
 			OnBinder()
@@ -878,7 +858,7 @@ Shy:On("SHY_LOGIN", function()
 			HearGreeting()
 			AtGreeting()
 		elseif event == "QUEST_DETAIL" then
-			-- An offered quest is available, whatever a list said earlier.
+			-- You're being offered it, whatever a list said earlier.
 			local before = ns.Log.version
 			if GetQuestID() ~= 0 then shown[GetQuestID()] = GetTime() end
 			ns.Log.Offered(GetQuestID())

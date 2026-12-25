@@ -155,6 +155,10 @@ do
 	local form = { { name = "Shadowform", unpack(SHADOWFORM) } }
 	Shy.Keys.Stays(JOBS, { shadow = form, shadowpvp = form, wand = {}, disc = {}, holy = {} })
 end
+Shy.Keys.Pages(JOBS, { down = "Fortitude",
+	near = { "Gift", "Inner Fire", "Raise" },
+	also = { "Shadowform", "Fear Ward", "Spirit", "Second Gift" },
+	far = { "Shackle", "Disease" } })
 K.JOBS = JOBS
 
 -- How to fight by level and build. Each step names a job above, in the order you press them. A step you haven't

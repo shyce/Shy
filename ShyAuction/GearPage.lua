@@ -725,15 +725,6 @@ local function WriteBuildMenu(root)
 			root:CreateButton("Stat weights", function() gear:OpenWeights() end)
 		end
 	end
-
-	local skin = Shy.addons.Skin
-	if skin and skin.Talents then
-		root:CreateDivider()
-		root:CreateButton("Open Talent window", function()
-			local tw = skin:Talents()
-			if tw and tw.Open then tw.Open() end
-		end)
-	end
 end
 
 local function WriteFilterMenu(root)
@@ -1006,7 +997,7 @@ local function SlotLabelFor(slotKey)
 	return nil
 end
 
--- Lazily created bought-upgrade celebration / slot-guard banner (zero cost until you win an item).
+-- The banner for an upgrade you bought, which also warns before a second one for the same slot. Made on first use.
 local function EnsureBoughtBar()
 	if card.boughtBar then return card.boughtBar end
 	local b = CreateFrame("Frame", nil, card)
@@ -1066,7 +1057,7 @@ local function DrawCard(width, cardH)
 	local qColor = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality or 1]
 	if qColor then card.name:SetTextColor(qColor.r, qColor.g, qColor.b) else UI.Ink(card.name, C.text) end
 
-	-- Each listing is judged by its own link, because a random-suffix group holds rolls with different stats.
+	-- Each listing is judged by its item link, because a random-suffix group holds rolls with different stats.
 	state.ladder = Ladder()
 	local varies = P.JudgeRungs(state.ladder, state.target)
 	local chosen, chosenIdx = PickedRung()
@@ -1323,7 +1314,7 @@ local function DrawCard(width, cardH)
 	elseif buyingThis then
 		dealText, dealColor = "Completing purchase...", C.dim
 	elseif bought and not bought.unlock then
-		dealText, dealColor = nextUp and "Sent to your mailbox" or "All found upgrades bought!", C.good
+		dealText, dealColor = nextUp and "Sent to your mailbox" or "You bought every upgrade", C.good
 	elseif otherSlotBought then
 		dealText, dealColor = "Slot already upgraded this visit", C.alert
 	elseif chosen and market and market > 0 then
@@ -1388,7 +1379,7 @@ Steps[1] = function(frame)
 
 	if UI.MenuButton then
 		bar.build = UI.MenuButton(bar, {
-			plate = true, height = 24, inset = 11,
+			plate = true, drop = true, height = 24, inset = 11,
 			font = UI.NameFont(UI.TYPE.note),
 			tip = "Choose which talent build to weigh gear for",
 			write = WriteBuildMenu,
@@ -1400,7 +1391,7 @@ end
 Steps[#Steps + 1] = function()
 	if UI.MenuButton then
 		bar.filter = UI.MenuButton(bar, {
-			plate = true, height = 24, inset = 9,
+			plate = true, drop = true, height = 24, inset = 9,
 			font = UI.NameFont(UI.TYPE.note),
 			tip = "Level range, price filter and budget",
 			write = WriteFilterMenu,
@@ -1412,7 +1403,7 @@ end
 Steps[#Steps + 1] = function()
 	if UI.MenuButton then
 		bar.sort = UI.MenuButton(bar, {
-			plate = true, height = 24, inset = 9,
+			plate = true, drop = true, height = 24, inset = 9,
 			font = UI.NameFont(UI.TYPE.note),
 			tip = "How upgrades are ranked",
 			write = WriteSortMenu,
@@ -1768,7 +1759,7 @@ local function FillRow(row, i)
 	local v = r.verdict
 	row.gearTarget = state.target
 	row:Item(r.item, nil, r.key, true)
-	row:Mark(bought and nil or r.mark)
+	row:Mark(not bought and r.mark or nil)
 	row:SetAlpha(bought and 0.62 or (otherSlotBought and 0.78 or 1))
 	local gear = Gear()
 	local gain = (gear and v and gear.Words and gear:Words(v)) or ""
@@ -1972,7 +1963,7 @@ local function BarTarget()
 	return nil
 end
 
--- (A slot the pad lands on is scrolled into view by the core, UI.PadArea.)
+-- UI.PadArea scrolls the slot the pad lands on into view.
 local function FocusSlot(to)
 	if not to then return false end
 	return ns.Window.Focus(to)
@@ -2022,7 +2013,7 @@ local function Edge(dir, at)
 		return true
 	end
 	if sideWell and P.In(at, sideWell) then
-		-- (Up and Down within a list that scrolls are the core's: this is past its first or last stop.)
+		-- The core handles Up and Down within a list that scrolls. This runs past its first or last stop.
 		if dir == "UP" or dir == "DOWN" then
 			if dir == "UP" then
 				pad.mem.slot = at
@@ -2222,7 +2213,7 @@ events:SetScript("OnEvent", Shy.Clocked("auction: gear", function(_, event, arg)
 		if state.buying then
 			state.buying = nil
 			local util = rawget(_G, "AuctionHouseUtil")
-			state.buyError = (util and util.GetErrorText and util.GetErrorText(arg)) or "Purchase could not be completed."
+			state.buyError = (util and util.GetErrorText and util.GetErrorText(arg)) or "The purchase didn't go through."
 			if ns.Window.Page() == "gear" then ns.Window.Stale() end
 		end
 	elseif event == "AUCTION_HOUSE_CLOSED" then

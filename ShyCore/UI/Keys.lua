@@ -1,6 +1,6 @@
--- Shy.UI's keys: the family's button faces in every look (the plates, rims, gloss, rings and marks a key
--- wears), and how they light, press and fade.
--- (A part of Shy.UI: what it shares with the others comes and goes through ns.ui. UI.lua says what each holds.)
+-- Shy.UI's button art: how a button is drawn in every look, and how it lights up, presses and fades. Also here: the
+-- looks' rings and materials, the resting and combat glows, text colors that read on a background, and paper pages.
+-- "Key" in these names means a button drawn this way, and a "make" is how one look draws it.
 
 local _, ns = ...
 local P = ns.ui
@@ -11,85 +11,71 @@ local studded = P.studded
 
 -- Buttons
 --
--- The keyed piece: a face in the piece's slightly rounded shape and a thin edge over it, all grey art tinted
--- from the theme, so the accent runs through it and a change of look or color repaints it. Every look has its
--- own make of it (UI.KEY_MAKES, "The makes" below): its edge, its finish and what it wears on top, each state
--- shown its own way; the sizes, where the words stand and the states themselves are the same in every look (no
--- look moves a thing), and a change of look dresses every button again at once.
---   UI.Keyed(frame)                    -- the piece on any frame: .fill, .gloss, .edge, .light (unlit)
---   UI.KeyMarks(frame, lit, down, primary, rim, now)   -- its edge and the look's marks for a state (a key of
---                                      -- Talk's paints the rest itself); rim: the edge's color at rest (metal)
---   UI.KEY_MAKES[look] = make, UI.KeyMake(look)   -- a look's make (a look naming none wears the forged one)
---   UI.KeyPress(button, opts)          -- the make and every state on a button of your own (see there)
---   UI.ButtonFace(button, text, fill)  -- the same with words in the middle (a secure button: Finish, Reload)
+-- A button is a grey face with a thin edge, tinted by the theme. How it's drawn depends on the look (its "make"), but
+-- sizes and text positions are the same in all of them.
+--   UI.Keyed(frame)                    adds the art to any frame: .fill, .gloss, .edge, .light
+--   UI.KeyMarks(frame, lit, down, primary, rim, now)   colors the edge and shows the look's marks for a state, on a frame
+--                                      that paints the rest itself. lit: hovered or on. rim: the edge's normal color.
+--   UI.KEY_MAKES[look] = make          UI.KeyMake(look) returns it, or the default look's if it has none
+--   UI.KeyPress(button, opts)          adds the art and every state to your own button
+--   UI.ButtonFace(button, text, fill)  the same, with text in the middle (for secure buttons)
 --   UI.Button(parent, text, width, onClick)
 --     b:SetPrimary(on)   b:SetUsable(on, why)   b:SetLabel(text)   b:SetOn(on)   b:SetTone(color)
---   UI.GlyphButton(parent, glyph, size, onClick, opts), UI.Close: a glyph in the make
---   UI.MenuButton with plate = true, UI.Dropdown: the make with words and a caret
--- UI.Press is the quiet one beside these: no plate until hovered (toolbar glyphs, rows).
--- Malleable: any size (the corners shrink to fit a small piece), plated or bare, words, a glyph or both, a
--- meaning tone, on, primary. At rest a face toned by the look in the look's edge. Under the mouse the edge
--- goes hot (or the look lights it its own way), a wash of the accent comes over the face, light rises along
--- its top and the words brighten; held, the face darkens, is pushed below its edge and the words sink a unit.
--- The primary (fill C.fill) is the accent's deep shade in the hot edge with light along its top. UI.SetFill
--- and UI.SetBorder on a button pick its fill and its edge as on any control, and it keeps its make: C.hot
--- lights it as under the mouse, whoever's hover asks.
+--   UI.GlyphButton(parent, glyph, size, onClick, opts), UI.Close: a button with a glyph
+--   UI.MenuButton with plate = true, UI.Dropdown: with text and a caret
+--   UI.Press: no background until hovered (toolbar glyphs, rows)
+-- The primary button is the one with the fill C.fill. UI.SetFill and UI.SetBorder work on buttons too, and the border
+-- C.hot makes one look hovered.
 UI.KEY_FACE, UI.KEY_EDGE, UI.KEY_SLICE = Shy.MEDIA .. "TalkFace", Shy.MEDIA .. "TalkButton", 6
-UI.LIGHT = Shy.MEDIA .. "HoverLight"   -- light along a lit piece's top, added
--- A press (the face pushed below its edge), the eclipse's light round a button, a forged button's bracket.
+UI.LIGHT = Shy.MEDIA .. "HoverLight"   -- the light along the top of a hovered button
+-- The shadow inside a pressed button, the glow around one, and a corner bracket.
 UI.KEY_INSET, UI.KEY_HALO, UI.KEY_BRACKET = Shy.MEDIA .. "KeyInset", Shy.MEDIA .. "KeyHalo", Shy.MEDIA .. "KeyBracket"
--- A box's edge (a checkbox): the buttons' own shape, lit on every side. A button's foot is dark, the shadow under a
--- raised face; round an empty well on a dark page that is a side missing.
+-- The edge for a checkbox, light on all four sides. A button's edge is dark at the bottom, which looks like a missing side
+-- on an empty box.
 UI.KEY_WELL = Shy.MEDIA .. "KeyWell"
 
--- The makes, by look. A make's fields, all but `edge` left out when not worn:
---   edge = { file, slice }     the edge's nine slice, a texel a unit
---   rim                        its color at rest: "metal" (the control's edge, toned by the look), "white", "dark"
---   hot                        it goes hot while lit, and on the primary
---   gloss                      a gloss on the face's upper half (true: the family's; a number: that strong)
---   rest                       light along its top at rest (Glass: the light in its top edge)
---   lean = { r, g, b, k }      the face leans this far to that color (Glass a cool pane, Frosted frost, Riveted steel);
---                              or a function giving r, g, b, k (UI.KeyLean: a color kin to your accent)
---   clear                      the face this opaque, the scene behind it showing through (Glass)
---   grain / brushed / frost    a texture over the face: the hide's grain at `grain` (or, with `face`, the file
---                              face() names, at `grain`); brushed steel and its sheen; frost at `frost`
---   foot                       a darker band along its foot, this dark (a steel plate's)
---   halo                       the light getting round it while lit (softer on the primary); haloRest: a little of
---                              it at rest too (a dark slab on a dark window still reads as a button)
---   trim                       "bracket": brackets at its corners, in the hot color while lit (dim in the steel at
---                              rest, at `bracketRest`, when given); "rivet": a small rivet in each corner of a piece
---                              big enough for them
---   hover = { color, lift, light, sheen, halo }   its own hover (UI.KeyHover; eased in and out): a wash of color over
---                              the face at lift, the light along its top to light, the sheen and the halo to theirs
---   lift                       how dark the shadow under a glyph on it is (UI.KeyLift; 0.6 when none given)
---   prime, dye                 how the primary wears your color: the accent's fill (none given), "dye" the face
---                              steeped in it (`dye` of it), "light" the face as at rest with your color as light in it,
---                              "halo" the face as at rest in the light round it at full; its words then read on it
---   build(frame), mark(frame, lit, down, primary)   a look's own pieces: build makes them once on a piece the
---                              first time it wears the make and returns them (a list; put away whenever the piece
---                              wears another make); mark shows them for its state (lit, held: false on a bare piece
---                              at rest). A press (the face below its edge) and the words sinking come with every make
---   own                        its own pieces are its face and edge (the game's own button art): ours are put away,
---                              the press with them (its mark shows its own)
---   again(frame)               its own pieces painted again at rest, when the piece changed under a still pointer (a
---                              maximize turned to restore)
---   art                        the look's own button, drawn for it (UI.KEY_ART; a table, or a function of the piece
---                              giving one: a dressing's, a garden's). Its files are Key<name><Part>, each state its
---                              own drawing: Edge the rim and Face the face under it, Form the light on the face, Over
---                              under the mouse, Held pressed, On chosen, Prime the one to press, Off out of use.
---     name                     the files' name
---     rim, hot                 the rim's color and whether it goes hot, when not the make's ("white": as drawn)
---     over = { color, lift, a, rest, blend }   Over's color (yours when none; `lift` toward white), how strong under
---                              the mouse (1) and at rest (0); added unless `blend`
---     on, prime = { color, lift }   On's and Prime's color when not yours, lifted
---     key = { color, lift, rest, lit, add }    Key: your color's part of the rim (the same fields; laid over
---                              unless `add`), at `rest` and `lit`
---     run = { period, thick, sides, color, lift, rest, lit }   RunT, R, B, L: what repeats along the sides named
---                              ("TRBL", "TB"), `period` units long and `thick` deep, a whole number of them between
---                              the corners; colored as a key (white when none: as drawn)
---     halo                     Halo: the make's light round it in its own art
---                              (With it the make names no gloss and no light along its top: Form and Over are those.)
--- A make's lean in a color kin to your accent (Theme.Kin): `color` as its presets (`beside`) wear it, `k` how far.
+-- The fields of a make. Only `edge` is required. "Lit" means hovered or on.
+--   edge = { file, slice }     the edge's nine-slice art, one texel per unit
+--   rim                        the edge's normal color: "metal" (the theme's), "white" or "dark"
+--   hot                        true if the edge takes the hot color while lit and on the primary button
+--   gloss                      a gloss on the upper half: true, or its alpha
+--   rest                       the alpha of the light along the top when not hovered
+--   lean = { r, g, b, k }      blends the face toward a color by k, or a function returning r, g, b, k (UI.KeyLean)
+--   clear                      the face's alpha
+--   grain / brushed / frost    a texture over the face: leather grain (or the file face(x) returns) at alpha `grain`,
+--                              brushed steel with a sheen, or frost at alpha `frost`. x: the button, for UI.LookOption.
+--                              nil for UI.LookMaterial.
+--   foot                       the alpha of a dark band along the bottom
+--   halo                       true for a glow around it while lit. haloRest: its alpha when not hovered.
+--   trim                       "bracket": corner brackets while lit (bracketRest: their alpha otherwise). "rivet": a
+--                              rivet in each corner, if the button is big enough (KEY.RIVET).
+--   hover = { color, lift, light, sheen, halo }   how it looks when hovered (UI.KeyHover): `color` over the face at alpha
+--                              `lift`, then the alphas of the top light, the sheen and the glow
+--   lift                       the alpha of the shadow under a glyph on it (0.6)
+--   prime, dye                 the primary button: nil fills it with the accent color, "dye" blends the face toward it by
+--                              `dye`, "light" keeps the face and washes it with the accent, "halo" keeps it and shows
+--                              the glow at full
+--   inks = { rest, lit, off }  text colors it sets itself: normal, hovered and disabled
+--   build(frame)               makes extra textures, once per button, and returns them as a list. They're hidden when the
+--                              button changes to another make.
+--   mark(frame, lit, down, primary)   shows those for a state
+--   own                        true if those textures are the whole button. Our face, edge and pressed shadow are hidden.
+--   again(frame)               repaints them when the button changed while hovered (maximize turning into restore)
+--   art                        button art drawn for the look (see UI.KEY_ART), or a function(frame) returning it. The
+--                              files are Key<name><Part>: Edge, Face, Form (the light on the face), Over (hovered), Held
+--                              (pressed), On (chosen), Prime (primary) and Off (disabled). Don't set gloss or rest too.
+--     name                     the name in those files
+--     rim, hot                 replace the make's
+--     over = { color, lift, a, rest, blend }   Over's color (default the accent), how far it's lightened, its alpha
+--                              hovered (1) and not (0). It's added unless `blend`.
+--     on, prime = { color, lift }              the same for On and Prime
+--     key = { color, lift, rest, lit, add }    Key: the part of the edge in the accent color, with its alpha normally and
+--                              while lit. It's blended unless `add`.
+--     run = { period, thick, sides, color, lift, rest, lit }   RunT, RunR, RunB, RunL: a pattern repeated along `sides`
+--                              ("TRBL", "TB"), each repeat `period` units long and `thick` deep
+--     halo                     true if it has a glow texture, Halo
+-- Returns a function for a make's `lean`: `color` shifted to match the player's accent (Theme.Kin), blended by k. In the
+-- presets listed in `beside` the color is used as it is.
 function UI.KeyLean(color, k, beside)
 	local kin = Theme.Kin(color, beside)
 	return function()
@@ -97,32 +83,29 @@ function UI.KeyLean(color, k, beside)
 		return r, g, b, k
 	end
 end
--- A built-in look's make is its UI.LOOK_BUILT entry's `key`; a look of its own file sets UI.KEY_MAKES[look].
--- UI.KEY_MAKES[look] reads either.
+-- The built-in looks' makes are in UI.LOOK_BUILT[look].key, below. The looks in Looks/ set UI.KEY_MAKES[look].
+-- Read both through UI.KEY_MAKES[look].
 UI.KEY_MAKES = setmetatable({}, { __index = function(_, look)
 	local meta = look and UI.LookMeta(look)
 	return meta and meta.key or nil
 end })
 local BUILT = UI.LOOK_BUILT
--- Forged: struck steel, a bevel round a face a little rounded. The bevel goes hot and its top catches fire.
 BUILT.forged.key = { edge = { UI.KEY_EDGE, UI.KEY_SLICE }, rim = "metal", hot = true,
 	art = { name = "Forged", over = { color = C.hot } },
 	hover = { color = { 1, 1, 1 }, lift = 0.05, light = 0 } }
--- Glass: a polished hairline round a clear pane. The pane brightens and its top edge flares.
+-- Glass
 BUILT.steel.key = { edge = { LOOK.EDGE, LOOK.EDGE_SLICE }, rim = "metal", hot = true,
 	lean = UI.KeyLean({ 0.62, 0.70, 0.86 }, 0.22, { "emerald", "spellglass" }), clear = 0.55, prime = "light", lift = 0.9,
 	art = { name = "Glass", over = { color = Theme.Kin({ 0.85, 0.92, 1 }, { "emerald", "spellglass" }) } },
 	hover = { color = Theme.Kin({ 0.85, 0.92, 1 }, { "emerald", "spellglass" }), lift = 0.1, light = 0 } }
--- Frosted: a pane of cool frosted glass in a white hairline, frost grown in from its corners. The frost thickens.
+-- Frosted
 BUILT.clear.key = { edge = { LOOK.PANE, LOOK.EDGE_SLICE }, rim = "white", hot = true, frost = 0.12,
 	lean = UI.KeyLean({ 0.30, 0.34, 0.40 }, 0.2, { "arctic", "aurora" }), prime = "dye", dye = 0.45, lift = 0.9,
 	art = { name = "Frosted", over = { color = { 1, 1, 1 }, a = 0.85 } },
 	hover = { color = { 1, 1, 1 }, lift = 0.1, light = 0 } }
--- Eclipse: the light in your color comes up round the slab and over its lip; the slab itself stays dark.
 BUILT.eclipse.key = { edge = { LOOK.PANE, LOOK.EDGE_SLICE }, rim = "dark", halo = true, haloRest = 0.32, prime = "halo",
 	art = { name = "Eclipse", rim = "white", halo = true, over = { lift = 0.3, a = 0.9 } },
 	hover = { lift = 0, light = 0, halo = 0.75 } }
--- Riveted: a brushed plate, darker to its foot. The sheen comes up across it.
 BUILT.riveted.key = { edge = { LOOK.METAL_EDGE, LOOK.METAL_EDGE_SLICE }, rim = "white", hot = true, brushed = true, trim = "rivet",
 	lean = UI.KeyLean({ 0.42, 0.44, 0.48 }, 0.32, { "ironclad", "gunmetal", "dwarven", "forgefire" }), prime = "dye", dye = 0.45,
 	art = { name = "Riveted", over = { color = { 1, 1, 1 }, a = 0.9 } },
@@ -131,9 +114,8 @@ function UI.KeyMake(look)
 	return UI.KEY_MAKES[look] or UI.KEY_MAKES[Theme.LOOK_DEFAULT]
 end
 
--- UI.AtlasCut(t, name, u0, u1, v0, v1): a slice of an atlas, as the game's NineSlice crops one: its file, and the
--- part of it from u0 to u1 across and v0 to v1 down (0 to 1 of the atlas's own picture); u1 before u0 mirrors it.
--- False: no such atlas.
+-- Shows part of an atlas on texture `t`: from u0 to u1 across and v0 to v1 down, each 0 to 1. A u1 smaller than u0
+-- mirrors it. Returns false if the atlas doesn't exist.
 function UI.AtlasCut(t, name, u0, u1, v0, v1)
 	local info = C_Texture.GetAtlasInfo(name)
 	if not info then return false end
@@ -147,30 +129,32 @@ function UI.AtlasCut(t, name, u0, u1, v0, v1)
 	return true
 end
 
--- The marks' measures (units): the eclipse's light reaches HALO past the piece (its art's slice HALO_SLICE); a
--- bracket is BRACKET a side; a face's texture stands FACE_IN in, its corners hidden under the edge; a rivet ROW
--- across, its middle SEW in from both its edges, none on a piece under WIDE x TALL.
--- DARK and WHITE: an edge worn black or white; SHEEN the brushed sheen at rest; GLYPH_LC the contrast a glyph on a
--- button keeps with its face (between a mark's and a label's); HOVER a make's hover when it names none; TONE a
--- button in a meaning color: how deep its face is at rest, under the mouse and held, and how pale its lit edge.
-local KEY = { HALO = 6, HALO_SLICE = 12, BRACKET = 4, FACE_IN = 1.5, FADED = 0.4,   -- FADED: a button out of use
+-- Sizes, in units, and shared state.
+-- HALO: how far the glow reaches past the button.    HALO_SLICE: its art's slice margin.
+-- BRACKET: a corner bracket's size.                  FACE_IN: how far a face texture is inset, so the edge hides its
+-- corners.                                           FADED: a disabled button's alpha.
+-- SHEEN: the sheen's alpha when not hovered.         GLYPH_LC: a glyph's least contrast with the face (APCA Lc).
+-- HOVER: used by makes without a `hover`.
+-- TONE: for a button with SetTone, the share of the color its face has normally, hovered and pressed, and how far its
+-- lit edge is lightened.
+-- RIVET: row is its size, sew the distance from its middle to both edges. Smaller buttons than wide x tall have none.
+-- FOOT: the dark band's height.
+local KEY = { HALO = 6, HALO_SLICE = 12, BRACKET = 4, FACE_IN = 1.5, FADED = 0.4,
 	DARK = { 0, 0, 0 }, WHITE = { 1, 1, 1 }, SHEEN = 0.35, GLYPH_LC = 45,
-	-- (Theme.Letter's two asks for a button's words: read at once, never kept.)
+	-- Options for Theme.Letter, by whether the make shades what's on its buttons.
 	LETTER = { [true] = { least = "shadow" }, [false] = { least = false } },
 	HOVER = { color = { 1, 1, 1 }, lift = 0.06, light = 0.4, halo = 0.6 },
 	TONE = { rest = 0.24, hot = 0.42, held = 0.14, edge = 0.7 },
 	RIVET = { row = 6, sew = 4.5, wide = 40, tall = 20 }, FOOT = 7,
-	-- round: the theme's changes so far; painted: frame -> the round it was last painted whole in.
-	-- AHEAD: buttons made out of sight, dressed at rest. WAIT seconds after logging in (past what others begin at
-	-- five: a frame never pays for both); SHARE ms and MOST buttons a frame.
+	-- round: counts theme changes. painted: frame -> the round it was last painted in.
+	-- AHEAD: hidden buttons, drawn before they're needed. WAIT: seconds after login, later than the other addons' jobs at
+	-- five seconds. SHARE: ms per frame. MOST: buttons per frame.
 	round = 0, painted = setmetatable({}, { __mode = "k" }),
 	AHEAD = { WAIT = 6, SHARE = 1, MOST = 2, list = {}, first = 1, last = 0, due = setmetatable({}, { __mode = "k" }) } }
 
-local KeyFit   -- what goes by a piece's size: its corners, its rivets (below)
+local KeyFit   -- updates everything that depends on the size (below)
 
--- The corners fit the piece: a piece under twice their size (a narrow segment, a small stepper) takes
--- corners of half its own, so they never overlap; at any size it stays the one make. Each slice keeps its own
--- margin (its art's: the looks' edges differ).
+-- Sets the slice margins, at most half the button's size, so the corners of a small button don't overlap.
 local function Corners(f)
 	local w, h = f:GetSize()
 	if issecretvalue(w) or issecretvalue(h) or not (w and h) or w <= 0 or h <= 0 then return end
@@ -178,8 +162,7 @@ local function Corners(f)
 	if cap == f.shyCorners then return end
 	f.shyCorners = cap
 	for _, t in ipairs(f.shySlices) do
-		-- (One in a look's own art is laid with it: KEY.ArtFit. shyM: what it was given here, forgotten by
-		-- whatever else gives it margins.)
+		-- KEY.ArtFit does this for a look's art. t.shyM is the margin set last. Clear it if you set margins elsewhere.
 		if not t.shyArt then
 			local m = min(t.shyMargin or UI.KEY_SLICE, cap)
 			if t.shyM ~= m then
@@ -194,8 +177,7 @@ local function KeySliced(f, file, layer, sub)
 	local t = f:CreateTexture(nil, layer, nil, sub)
 	UI.Mipped(t, file)
 	t:SetAllPoints()
-	-- (Its edge is a line a pixel thin: snapped to the grid where the box stands between two pixels, a checkbox in a
-	-- row of an odd height, its bottom line vanished. Drawn where it truly lies, as UI.Skin's edges are.)
+	-- With snapping, a one-pixel edge can vanish when the frame sits between two pixels.
 	t:SetSnapToPixelGrid(false)
 	t:SetTexelSnappingBias(0)
 	if not f.shySlices then
@@ -203,7 +185,6 @@ local function KeySliced(f, file, layer, sub)
 		f:HookScript("OnSizeChanged", function(self) KeyFit(self) end)
 	end
 	f.shySlices[#f.shySlices + 1] = t
-	-- Its corners as the piece's fit: this one alone where they are known, else every slice once it has a size.
 	local cap = f.shyCorners
 	if not cap then
 		Corners(f)
@@ -217,8 +198,7 @@ local function KeySliced(f, file, layer, sub)
 	return t
 end
 
--- Whether the look in use lays a gloss on a face (Forged and Glass do; Frosted and Eclipse are matte), as
--- on its title strips (UI.LookStrip).
+-- Whether the current look's title strips are glossy.
 function UI.LookGloss()
 	return (select(5, UI.LookStrip(Theme.Look(), 0, 0, 0, 1))) == true
 end
@@ -228,11 +208,10 @@ local function LightBeforeFade(t)
 	t:SetVertexColor(r, g, b, 1)
 end
 
--- edge: its edge's art when not the buttons' (UI.KEY_WELL, a box).
+-- edge: other art for the edge, such as UI.KEY_WELL.
 function UI.Keyed(f, edge)
 	f.fill = KeySliced(f, UI.KEY_FACE, "BACKGROUND", 0)
 	Theme.Tint(f.fill, C.bg, 0.94)
-	-- The gloss from just under the top edge to the middle, at any height (over a make's face texture).
 	f.gloss = f:CreateTexture(nil, "BACKGROUND", nil, 3)
 	UI.Mipped(f.gloss, UI.GLOSS)
 	f.gloss:SetPoint("TOPLEFT", 3, -2)
@@ -252,13 +231,12 @@ function UI.Keyed(f, edge)
 	return f
 end
 
--- A keyed plate that is no control of its own (a reagent's card, what a recipe needs, the row picked in a list):
--- the family's make as each look draws it (UI.KeyPress), its face the panel's well, the mouse left to what is on it
--- or under it. A meaning color tones the whole of it, as a button's (UI.KeyPress's SetTone); lit is the make's own
--- lit state (the accent: what is picked). It must be a Button (the make follows a button's states).
---   UI.KeyPlate(button)   button:SetTone(color | nil, lit)   (Theme.Accent: lit in your color, untoned)
+-- Draws a frame like a button that can't be clicked, as a background for something else (a reagent, the picked row in a
+-- list). `f` must be a Button all the same. It turns the frame's mouse off.
+--   UI.KeyPlate(button)
+--   button:SetTone(color, lit)   tints it all with a color, or nil for none. lit: shows it as picked.
 function UI.KeyPlate(f)
-	f.shyKeyPlate = true   -- (a surface, not a button: a look may dress the two apart)
+	f.shyKeyPlate = true   -- lets a look draw these another way than real buttons
 	UI.KeyPress(f, { fill = C.bg })
 	f:EnableMouse(false)
 	local tone = f.SetTone
@@ -271,7 +249,7 @@ function UI.KeyPlate(f)
 	return f
 end
 
--- A look's piece on a keyed piece, made the first time a make wears it.
+-- Returns the texture f[key], making it if needed.
 local function Mark(f, key, layer, sub)
 	local t = f[key]
 	if not t then
@@ -281,9 +259,9 @@ local function Mark(f, key, layer, sub)
 	return t
 end
 
--- The rivets go on whole pixels, as a housing's do (UI.LookFit): each the atlas cell drawn for its size on
--- screen, its middle a whole number of half pixels in from the corner it stands by. (A holder whose plate is
--- another region, a game button's under Kit:Key, names it: shyPlateOf.)
+-- Places the rivets on whole pixels. The file has a drawing for each size in pixels and for centers on and between
+-- pixels, so this picks the cell that matches.
+-- f.shyPlateOf: the region to place them on, if it isn't f (game buttons skinned with Kit:Key).
 local function Studs(f)
 	local studs = f.shyStuds
 	if not studs then return end
@@ -297,7 +275,7 @@ local function Studs(f)
 		local s = min(RC.most, max(RC.least, floor(R.row * per + 0.5)))
 		local mid, side = floor(s / 2), s / per
 		local u = (s - RC.least) * (s + RC.least + 1) / 2
-		local a = floor(2 * R.sew * per + 0.5)                     -- the middle, in half pixels in from each edge
+		local a = floor(2 * R.sew * per + 0.5)                     -- from the edge to the middle, in half pixels
 		local v0 = ((a % 2 == 0 and 1 or 0) + (a % 2 == 0 and 2 or 0)) * (RC.most + 1)
 		for i, t in ipairs(studs) do
 			local top, left = i <= 2, i % 2 == 1
@@ -318,12 +296,9 @@ function KeyFit(f)
 	Studs(f)
 	KEY.ArtFit(f)
 end
--- For a make on a game button (Kit:Key): its measures, and its rivets laid on a holder (shyStuds, shyKeyMake,
--- shyPlate, shyPlateOf: the plate they stand on); studded ones laid again on a new scale.
 UI.KEY_MEASURES = KEY
 
--- Rivets and a look's own art are laid again when the UI's scale or a HUD piece's changes (KEY.studded: the pieces
--- wearing them).
+-- Buttons with rivets or a look's art. They're placed again when the UI scale or their HUD piece's scale changes.
 KEY.studded = setmetatable({}, { __mode = "k" })
 do
 	local function Restud()
@@ -332,10 +307,10 @@ do
 			KEY.ArtFit(f)
 		end
 	end
-	-- A HUD piece given a new scale moves only what stands in it on the pixel grid: its own frames and regions
-	-- are fitted again, walked down from it, and nothing else on the screen is touched. (Nothing is made: the
-	-- game's lists are read as they come.)
+	-- When a HUD piece is scaled, only the frames inside it are fitted to the pixels again. GetChildren and GetRegions are
+	-- passed on as varargs, so no tables are made.
 	local Walk
+	local function Again(f) Walk(f, 1) end
 	local function Regions(...)
 		for i = 1, select("#", ...) do
 			local r = select(i, ...)
@@ -350,11 +325,16 @@ do
 		for i = 1, select("#", ...) do Walk((select(i, ...)), depth) end
 	end
 	Walk = function(f, depth)
-		-- A frame the game keeps from addons (a nameplate's insides) can't be read: it and what is in it are skipped.
-		if f:IsForbidden() then return end
+		-- An aura button is fitted once auras can be read again.
+		if Shy.Sealed(f) then
+			Shy.WhenSeen(f, f, Again)
+			return
+		end
+		if not Shy.CanReach(f) then return end
 		local h = Kin.housingOf[f]
 		if h and studded[h] then UI.LookFit(h) end
 		UI.GroupLay(f)
+		if UI.edged[f] then UI.EdgeFit(f) end
 		if KEY.studded[f] then
 			Studs(f)
 			KEY.ArtFit(f)
@@ -370,24 +350,27 @@ do
 	restud:RegisterEvent("DISPLAY_SIZE_CHANGED")
 	restud:SetScript("OnEvent", Restud)
 end
+-- Places the rivets and art of a skinned game button, and keeps them right when the scale changes.
+-- holder: a table with the fields shyKeyMake, shyStuds, shyPlate and shyPlateOf (see Studs).
 function UI.KeyLay(holder)
 	if holder.shyStuds or holder.shyArt then KEY.studded[holder] = true end
 	Studs(holder)
 	KEY.ArtFit(holder)
 end
 
--- A look's own button (a make's `art`): drawn DENSE texels a unit, a corner SLICE units, and laid crisp as a
--- housing's frame is (Kin.LayOne): a texel on a whole pixel, or a pixel on a texel of a smaller level. A halo
--- reaches REACH units past the plate. Its pieces stand on a holder: a button of ours, or a game button's set
--- (Kit:Key), which names its plate (shyPlateOf) and its frame (owner).
---   UI.KeyArt(make, piece) -> the art the make wears on it (no piece: as the theme has it), or nil
---   UI.KeyArtWear(holder, art, new)   -- its pieces made (new(key, kind) -> a texture: "form", "key", "run",
---                                     -- "over") and given their files; nil puts them away
---   UI.KeyArtSlice(holder, key, art, part, file, margin)   -- one of the holder's own slices (its edge, its press)
---                                     -- in the art's `part`, or back in `file` at `margin`
---   UI.KeyArtMark(holder, plate, hov, press, on, primary, off, easing)   -- shown for a state: how far under the
---                                     -- mouse and held (0 to 1), chosen, the primary, out of use. Every piece is made
---                                     -- when the art is first worn: a state only shows, hides and fades them
+-- A look's button art (a make's `art`). It's scaled so that its texels line up with screen pixels.
+-- UI.KEY_ART: SLICE: a corner's size in units. DENSE: texels per unit. REACH: how far a glow reaches past the button, in
+-- units. LIT: On's and Prime's color when the art gives none.
+-- `holder` is one of our buttons, or the table Kit:Key keeps for a game button, with shyPlateOf naming the region.
+--   UI.KeyArt(make, frame) -> the make's art, or nil
+--   UI.KeyArtWear(holder, art, new)   creates the textures through new(key, kind, holder) and sets their files. With art
+--                                     nil it hides them. kind: a key of KEY.ART_LAYER, or "face".
+--   UI.KeyArtSlice(holder, key, art, part, file, margin)   sets texture holder[key] to the art's `part`. With art nil it
+--                                     goes back to `file` with slice margin `margin`.
+--   UI.KeyArtMark(holder, plate, hov, press, on, primary, off, easing)   shows a state. hov, press: 0 to 1. off: disabled.
+--                                     plate false: hides it all. easing: true during a fade, when only alphas change.
+--   UI.KeyArtLay(holder, texture)     places one texture made after the others
+--   UI.KeyArtFile(art, part)          -> the file's path
 UI.KEY_ART = { SLICE = 6, DENSE = 2, REACH = 6, SIDES = { "T", "R", "B", "L" },
 	PARTS = { "artFace", "artForm", "artKey", "artOver", "artOn", "artPrime", "artOff" }, LIT = { lift = 0.35 } }
 do
@@ -400,7 +383,6 @@ do
 		if type(art) == "function" then return art(f) end
 		return art
 	end
-	-- (Each art's files named once: a look worn asks for every part of every key.)
 	ART.files = setmetatable({}, { __mode = "k" })   -- art -> part -> file
 	function UI.KeyArtFile(art, part)
 		local files = ART.files[art]
@@ -416,7 +398,7 @@ do
 		return file
 	end
 
-	-- The scale a texel of it is drawn at where `region` stands: a whole number of pixels, or a level's share.
+	-- The size of one texel in units, so that it covers whole pixels, or a pixel covers a texel of a smaller mipmap.
 	local function Scale(region)
 		local per = UI.Per(region)
 		if not per then return 1 / ART.DENSE end
@@ -426,8 +408,8 @@ do
 	end
 	ART.Scale = Scale
 
-	-- A slice of it on the plate, `out` texels past it, its corners `texels` (never over half the piece: `room`).
-	-- (A scaled region reads its offsets in its own units: a texel each.)
+	-- Places texture `t` over `to`, `out` texels larger on each side. k: its scale (Scale). texels: its slice margins,
+	-- capped at `room` + out. Because of SetScale, its offsets and margins are in texels.
 	local function Lay(t, to, k, texels, out, room)
 		if t.shyArtK ~= k then
 			t.shyArtK = k
@@ -450,7 +432,6 @@ do
 		local t = h[key]
 		if not t then return end
 		local to = h.shyPlateOf or h
-		-- (shyM: the corners' margin it was given, forgotten here: the art's are its own, and one told goes as told)
 		if art then
 			UI.Mipped(t, UI.KeyArtFile(art, part))
 			t.shyArt, t.shyM = true, nil
@@ -469,8 +450,8 @@ do
 		end
 	end
 
-	-- The pieces only a state wears (chosen, the primary, out of use, under the mouse): made the first time it shows,
-	-- laid where the rest stand. Most buttons are never chosen, the primary or out of use.
+	-- The textures only one state needs are made when that state first shows. Most buttons never need them.
+	-- key -> { kind, file part, blend mode }
 	ART.LATER = { artOn = { "on", "On", "ADD" }, artPrime = { "prime", "Prime" }, artOff = { "off", "Off" }, artOver = { "over", "Over" } }
 	function ART.Later(h, key)
 		local art, spec = h.shyArt, ART.LATER[key]
@@ -485,13 +466,13 @@ do
 		if made then UI.KeyArtLay(h, t) end
 		return t
 	end
-	-- One piece made after the rest were laid: laid where they are (none yet: KEY.ArtFit lays it with them).
+	-- Does nothing if the others haven't been placed yet. KEY.ArtFit then places it with them.
 	function UI.KeyArtLay(h, t)
 		local w, tall, k = h.shyArtW, h.shyArtH, h.shyArtAt
 		if w then Lay(t, h.shyPlateOf or h, k, ART.MARGIN, 0, w > 0 and tall > 0 and floor(min(w, tall) / k / 2) or nil) end
 	end
 
-	-- One piece of the art on h (made the first time it is worn), in the art's file for `part`.
+	-- Returns the texture h[key], made if needed, with the file for `part`.
 	local function Part(h, key, kind, part, wrapH, wrapV)
 		local t = h[key]
 		if not t then
@@ -512,10 +493,9 @@ do
 			end
 			return
 		end
-		-- (A game button's plate is what the rest stands on: its face in the art is a piece of its own.)
+		-- Our buttons use f.fill for the face.
 		if h.shyPlateOf then Part(h, "artFace", "face", "Face") end
 		Part(h, "artForm", "form", "Form")
-		-- (a state's pieces made already: in this art now)
 		for key in pairs(ART.LATER) do
 			if h[key] and (key ~= "artOver" or art.over) then ART.Later(h, key) end
 		end
@@ -532,7 +512,8 @@ do
 		end
 	end
 
-	-- What repeats along a side: a whole number of its periods between the corners, none on a side too short.
+	-- Places a pattern along one side, stretched to a whole number of repeats. `long`: the length in texels. A side too
+	-- short for one repeat gets t.shyRoom = false.
 	local function Run(t, side, to, k, long, run)
 		local period = run.period * ART.DENSE
 		local n = floor(long / period + 0.5)
@@ -558,11 +539,11 @@ do
 		end
 	end
 
-	-- Its pieces laid where the plate stands now: again at every new size and scale.
+	-- Places all the art. Call it after a change of size or scale. It does nothing if neither changed.
 	function KEY.ArtFit(h)
 		local art = h.shyArt
 		if not art then return end
-		-- (When it was last measured: a mark in the same frame needn't measure again. GetTime stands still through a frame.)
+		-- GetTime is the same through a whole frame, so UI.KeyArtMark can skip measuring again.
 		h.shyArtWhen = GetTime()
 		local to = h.shyPlateOf or h
 		local w, tall = to:GetSize()
@@ -594,16 +575,17 @@ do
 				if t.shyRoom ~= had then moved = true end
 			end
 		end
-		-- A side that gained or lost room shows its run in the state last marked, not at the next hover.
+		-- A side's pattern now fits, or no longer does: show it or hide it.
 		if moved and h.shyMarked then
 			UI.KeyArtMark(h, h.shyMarkPlate, h.shyMarkHov, h.shyMarkPress, h.shyMarkOn, h.shyMarkPrime, h.shyMarkOff)
 		end
 	end
-	-- A holder's own slices that wear the art's files (UI.KeyArtSlice), and the art's own.
+	-- OWN: the button's textures that UI.KeyArtSlice can switch to the art. SLICES: those only the art has.
 	ART.OWN = { "fill", "lift", "wash", "shyWash", "edge", "hot", "inset" }
 	ART.SLICES = { "artFace", "artForm", "artKey", "artOver", "artOn", "artPrime", "artOff" }
 
-	-- (A game button's set wears the theme's color: only a piece of ours may carry its own.)
+	-- Colors `t` with spec.color, lightened by spec.lift. The default is the accent, which our frames can override
+	-- (UI.LookAccent).
 	local function Ink(t, spec, h)
 		local r, g, b = Color(spec.color or UI.LookAccent(not h.shyPlateOf and h or nil))
 		local k = spec.lift
@@ -612,32 +594,29 @@ do
 	end
 
 	function UI.KeyArtMark(h, plate, hov, press, on, primary, off, easing)
-		-- (Kept so a new size can show the runs again in this state: KEY.ArtFit.)
+		-- Saved for KEY.ArtFit.
 		h.shyMarked = true
 		h.shyMarkPlate, h.shyMarkHov, h.shyMarkPress = plate, hov, press
 		h.shyMarkOn, h.shyMarkPrime, h.shyMarkOff = on, primary, off
-		-- (Laid for the size it has now before a state shows, unless it was measured this frame. A size changed
-		-- since then fires OnSizeChanged before the frame is drawn, and that fit marks it again.)
+		-- If the size changes again this frame, OnSizeChanged runs KEY.ArtFit before anything is drawn.
 		if not easing and h.shyArtWhen ~= GetTime() then KEY.ArtFit(h) end
 		local art = h.shyArt
 		local show = plate and art ~= nil
 		local live = show and not off
 		local up = hov * (1 - press)
 		local lit = (on or primary) and 1 or hov
-		-- (a state's own piece, the first time it is worn: inked now, whatever is easing)
+		-- A texture made just now needs its color even during a fade.
 		if live and on and not h.artOn then Ink(ART.Later(h, "artOn"), art.on or ART.LIT, h) end
 		if live and primary and not h.artPrime then Ink(ART.Later(h, "artPrime"), art.prime or ART.LIT, h) end
 		if show and off and not h.artOff then ART.Later(h, "artOff") end
 		local o = show and not off and not h.artOver and art.over or nil
 		if o and (o.rest or 0) * (1 - 0.5 * press) + ((o.a or 1) - (o.rest or 0)) * up > 0.004 then Ink(ART.Later(h, "artOver"), o, h) end
 		if h.artFace then h.artFace:SetShown(show) end
-		-- Out of use: the light on its face gone, its own drawing over it.
 		if h.artForm then
 			h.artForm:SetShown(live)
 			if live then h.artForm:SetAlpha(1 / (1 + 1.5 * press)) end
 		end
 		if h.artOff then h.artOff:SetShown(show and off or false) end
-		-- Chosen, and the one to press: each its own drawing, dimmer held.
 		if h.artOn then
 			local shown = live and on or false
 			h.artOn:SetShown(shown)
@@ -684,7 +663,6 @@ do
 				local peak, rest = over.a or 1, over.rest or 0
 				a = rest + (peak - rest) * up - rest * 0.5 * press
 			end
-			-- (Its color before it rises: a state is laid before it eases.)
 			if over and not easing then Ink(h.artOver, over, h) end
 			h.artOver:SetShown(a > 0.004)
 			h.artOver:SetAlpha(a)
@@ -692,8 +670,7 @@ do
 	end
 end
 
--- Hover atlases (KEY_FACE and the like): vertex tint before alpha rises, without Theme.Tint's Lay (SetTexture
--- or SetGradient restore there can show the file untinted for a frame).
+-- Sets a color during a fade. Don't use Theme.Tint there: it can show the texture untinted for a frame.
 local function HoverVertex(t, color)
 	local r, g, b = Color(color)
 	t:SetVertexColor(r, g, b, 1)
@@ -704,11 +681,11 @@ local function WashVertex(wash)
 	wash:SetVertexColor(r, g, b, 1)
 end
 
--- One eased hover and press level per button (0 to 1): every hover layer reads these instead of snapping on
--- mouse down or up, so lift, wash, light and the pressed inset crossfade smoothly.
+-- Each button has one hover level and one press level, 0 to 1. All its layers fade by these two, so they stay in step.
+-- `s` is the button's state table (b.shyButton). now: skips the fade.
 local blendAnims = setmetatable({}, { __mode = "k" })   -- s -> { hov = { from, to, t }, press = ... }
 local fader, FadeStep
-local FADE = UI.MOTION.fade   -- hover/press blend and texture fades (seconds)
+local FADE = UI.MOTION.fade   -- seconds
 
 local function EaseBlend(s, key, to, now)
 	local field = key == "hov" and "blendHov" or "blendPress"
@@ -730,6 +707,7 @@ local function EaseBlend(s, key, to, now)
 	fader:SetScript("OnUpdate", FadeStep)
 end
 
+-- Returns true while either is still moving.
 local function BlendStep(s, dt)
 	local anims = blendAnims[s]
 	if not anims then return false end
@@ -749,9 +727,7 @@ local function BlendStep(s, dt)
 	return moved
 end
 
--- A keyed piece dressed in its look's make: its edge's art, its face's texture and the marks the make wears,
--- made the first time they're worn and put away when another make doesn't wear them. Again only when the look
--- or one of its options changed. Returns the make.
+-- kind -> draw layer and sublevel
 KEY.ART_LAYER = { form = { "BACKGROUND", 4 }, prime = { "BACKGROUND", 5 }, on = { "BACKGROUND", 6 }, key = { "BORDER", 1 }, run = { "BORDER", 2 },
 	off = { "BORDER", 3 }, over = { "ARTWORK", 3 } }
 function KEY.ArtMake(_, kind, f)
@@ -761,19 +737,19 @@ function KEY.ArtMake(_, kind, f)
 	t:SetTexelSnappingBias(0)
 	return t
 end
+-- Sets up a button's art for the current look and returns the make. Textures are made when first needed. It does the work
+-- only if the look or one of its options changed. f.shyKeyFixed: a look to use whatever the theme's is.
 local function KeyDress(f)
 	local look, stamp = f.shyKeyFixed or Theme.Look(), Theme.LookStamp()
 	if f.shyKeyLook == look and f.shyKeyStamp == stamp then return f.shyKeyMake end
 	local make = UI.KeyMake(look)
 	f.shyKeyLook, f.shyKeyStamp, f.shyKeyMake = look, stamp, make
-	-- The look's own art (its edge, the light on its face, its hover and its press), or an edge a texel a unit.
 	local art = UI.KeyArt(make, f)
 	f.edge.shyMargin = make.edge[2]
 	UI.KeyArtSlice(f, "edge", art, "Edge", make.edge[1])
 	UI.KeyArtWear(f, art, art and KEY.ArtMake)
-	if art then KEY.studded[f] = true end   -- (laid again at a new scale)
-	-- The face's texture: the make's own, the hide's grain, brushed steel, frost.
-	local file = (make.face and make.face()) or (make.grain and LOOK.GRAIN) or (make.brushed and LOOK.BRUSHED) or (make.frost and UI.FROST) or nil
+	if art then KEY.studded[f] = true end
+	local file = (make.face and make.face(f)) or (make.grain and LOOK.GRAIN) or (make.brushed and LOOK.BRUSHED) or (make.frost and UI.FROST) or nil
 	if file then
 		local t = Mark(f, "face", "BACKGROUND", 1)
 		UI.Mipped(t, file, "REPEAT", "REPEAT")
@@ -791,10 +767,9 @@ local function KeyDress(f)
 		t:SetPoint("TOPLEFT", KEY.FACE_IN, -KEY.FACE_IN)
 		t:SetPoint("BOTTOMRIGHT", -KEY.FACE_IN, KEY.FACE_IN)
 		t:SetVertexColor(1, 1, 1, 1)
-		t:SetAlpha(KEY.SHEEN)   -- (its strength in its alpha: the hover eases it up)
+		t:SetAlpha(KEY.SHEEN)
 	end
 	if f.sheen then f.sheen:SetShown(make.brushed == true) end
-	-- A plate's darker foot (FOOT tall, dying away upward).
 	if make.foot then
 		local t = Mark(f, "footBand", "BACKGROUND", 2)
 		t:SetColorTexture(1, 1, 1, 1)
@@ -805,9 +780,8 @@ local function KeyDress(f)
 		t:SetHeight(KEY.FOOT)
 	end
 	if f.footBand then f.footBand:SetShown(make.foot ~= nil) end
-	-- The hover's lift and the press's inset are made as it is first hovered and held (KEY.Lift, KEY.Inset).
+	-- "lift" and "inset" only exist once the button has been hovered and pressed (KEY.Lift, KEY.Inset).
 	UI.KeyArtSlice(f, "inset", art, "Held", UI.KEY_INSET)
-	-- Its face in the art's own shape, and what washes over it in that shape.
 	UI.KeyArtSlice(f, "fill", art, "Face", UI.KEY_FACE)
 	UI.KeyArtSlice(f, "lift", art, "Face", UI.KEY_FACE)
 	UI.KeyArtSlice(f, "shyWash", art, "Face", UI.KEY_FACE)
@@ -828,7 +802,7 @@ local function KeyDress(f)
 			t:SetPoint("BOTTOMRIGHT", KEY.HALO, -KEY.HALO)
 		end
 	end
-	-- (Every slice on the pixel grid with the art, so its face ends where its rim does; as it lies without.)
+	-- With a look's art, snap every slice to pixels so the face ends where the edge does.
 	if f.shySnapped ~= (art ~= nil) then
 		f.shySnapped = art ~= nil
 		for _, t in ipairs(f.shySlices) do t:SetSnapToPixelGrid(art ~= nil) end
@@ -857,7 +831,6 @@ local function KeyDress(f)
 		end
 		KEY.studded[f] = true
 	end
-	-- A make's own pieces: built once on a piece, and put away whenever it wears another make.
 	if make.build and not (f.shyBuilt and f.shyBuilt[make]) then
 		f.shyBuilt = f.shyBuilt or {}
 		f.shyBuilt[make] = make.build(f) or {}
@@ -875,8 +848,7 @@ local function KeyDress(f)
 end
 UI.KeyDress = KeyDress
 
--- A slice of the face's own shape over a dressed piece, made the first time its state shows: as the dress
--- would have made it, in the art worn now or in `file`.
+-- Makes a texture in the button's shape after KeyDress has run, with alpha 0. It uses the look's art (`part`) or `file`.
 local function LateSlice(f, key, sub, file, part)
 	local t = Mark(f, key, "ARTWORK", sub)
 	t:SetAllPoints()
@@ -895,7 +867,7 @@ local function LateSlice(f, key, sub, file, part)
 	t:SetAlpha(0)
 	return t
 end
--- The hover's lift: a wash of the make's hover color over the face. A press: the face below its edge.
+-- Lift: the hover color over the face. Inset: the shadow inside a pressed button.
 function KEY.Lift(f, make)
 	local t = LateSlice(f, "lift", 0, UI.KEY_FACE, "Face")
 	Theme.Tint(t, UI.KeyHover(make).color or KEY.WHITE, 1)
@@ -904,9 +876,9 @@ function KEY.Lift(f, make)
 end
 function KEY.Inset(f) return LateSlice(f, "inset", 2, UI.KEY_INSET, "Held") end
 
--- A texture's alpha eased to `to` over FADE seconds (now, or unseen: at once). One driver for every fade,
--- running only while one moves. Keyed buttons also ease hover and press blends here, then dress again.
-local fades = {}
+-- One OnUpdate runs every fade, only while there are any: the buttons' hover and press levels, and the textures given to
+-- UI.KeyFade.
+local fades = {}   -- texture -> { from, to, t }
 fader = CreateFrame("Frame")
 FadeStep = Shy.Clocked("ui: a button's light", function(_, dt)
 	for s, _ in pairs(blendAnims) do
@@ -922,6 +894,7 @@ FadeStep = Shy.Clocked("ui: a button's light", function(_, dt)
 	if not next(fades) and not next(blendAnims) then fader:SetScript("OnUpdate", nil) end
 end)
 
+-- Fades a texture's alpha to `to`. It jumps there with `now`, or if the texture isn't visible.
 local function Fade(t, to, now)
 	local f = fades[t]
 	if f and f.to == to and not now then return end
@@ -933,23 +906,20 @@ local function Fade(t, to, now)
 	fades[t] = { from = t:GetAlpha(), to = to, t = 0 }
 	fader:SetScript("OnUpdate", FadeStep)
 end
-UI.KeyFade = Fade   -- (for a make's own pieces: their hover eased as the family's is)
+UI.KeyFade = Fade
 
--- Every keyed piece paints its whole state again on a change of theme, as a hover does: its layers aren't
--- left to follow one by one. One out of sight paints as it comes into sight.
+-- After a theme change every button is repainted, spread over several frames. Hidden ones wait until they show.
 local keyed = setmetatable({}, { __mode = "k" })   -- frame -> function(frame) that repaints it
 Shy:On("SHY_THEME", function()
-	-- (one job a piece, the same its own paint waits on: shown, it paints once; in sight, in turns)
 	KEY.round = KEY.round + 1
 	local rank = Shy.Turns.RANK.piece
 	for f in pairs(keyed) do Shy.Turns.Seen(f, KEY.Repaint, f, rank) end
 end)
 
--- A piece sized to its words measures them again when the font on screen changes (a wider face would run past
--- it), a font hovered in a list as much as one picked.
---   UI.KeyWords(frame, measure, key)   -- measure(frame) when the font changes; one per key ("words" when none)
+-- UI.KeyWords(frame, measure, key): runs measure(frame) whenever the font changes, for frames sized to their text. That
+-- includes a font being previewed. A frame can have one function per key (default "words").
 do
-	local worded = setmetatable({}, { __mode = "k" })   -- frame -> { key -> function(frame) that measures it again }
+	local worded = setmetatable({}, { __mode = "k" })   -- frame -> { key -> function(frame) }
 	local function MeasureWorded(f)
 		local list = worded[f]
 		if not list then return end
@@ -972,7 +942,7 @@ do
 	end)
 end
 
--- A fill's tone, held down. (One for each color, kept, as ToneFill's, and weak both ways as it is.)
+-- A color function for fill `c`, darkened for a pressed button. The same one is returned each time.
 KEY.held = setmetatable({}, { __mode = "kv" })
 local function Held(c)
 	local fn = KEY.held[c]
@@ -987,13 +957,13 @@ local function Held(c)
 	return fn
 end
 
--- A button's tones, for a make on a frame of the game's (Kit:Key): each a color function for Theme.Tint.
+-- Each takes a color and returns the color function a button uses for it.
 UI.KeyTone = { fill = ToneFill, held = Held, edge = function(c) return ToneBorder(c or Theme.skin.metal) end }
 
--- A piece standing on a housing's edge (a tab rising off a unit frame's top): no frame of the look's own, but its
--- colors. The fill the housing's own in the look in use (UI.LookFill at the look's alpha; `solid`: at full
--- strength, for pieces that overlap one another), the rim the look's steel as its controls wear it (`c`: a color
--- of meaning instead, kept). Each a color function for Theme.Tint, or to call for r, g, b, a.
+-- The current look's colors for something attached to a HUD piece, like a tab on top of a unit frame.
+--   UI.PieceTone.fill(solid)   the piece's background color. solid: opaque, for parts that overlap.
+--   UI.PieceTone.edge(c)       the edge color, or `c` if given
+-- Both return a color function (r, g, b, a) for Theme.Tint.
 UI.PieceTone = {
 	fill = function(solid)
 		return function()
@@ -1005,7 +975,7 @@ UI.PieceTone = {
 	edge = function(c) return ToneBorder(c or Theme.skin.metal) end,
 }
 
--- The words still in the ink this make gave them: anyone else's ink (a dim choice, a good one) is kept.
+-- Whether the text still has color `c`, the one we set. If not, someone else colored it and we leave it.
 local function Ours(fs, c)
 	if not c then return true end
 	local r, g, b = fs:GetTextColor()
@@ -1013,10 +983,8 @@ local function Ours(fs, c)
 	return abs(r - cr) < 0.006 and abs(g - cg) < 0.006 and abs(b - cb) < 0.006
 end
 
--- A meaning color's own shades for a button in it (a merchant's gold): its face deep, its edge pale.
--- (Each made once for a color and a share: a button eased in a meaning color paints every frame.)
--- (Kept for the session: an ease reads them each frame without wearing them, so nothing else holds them. The keys
--- are the palette's meaning colors. A color table made anew for each ask would stay here.)
+-- Color functions for a button with SetTone(c): Shade darkens c to k of it, Pale lightens it by k. They're cached because
+-- a fade needs them every frame, and never freed. So pass SetTone a palette color, not a new table each time.
 KEY.shades, KEY.pales = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
 local function Shade(c, k)
 	local by = KEY.shades[c]
@@ -1051,7 +1019,7 @@ local function Pale(c, k)
 	return fn
 end
 
--- Its content held down a unit, or let up: each region by its first anchor.
+-- Moves the text and glyphs one unit down and right while the button is pressed. Only their first anchor is moved.
 local function Sink(s, down)
 	local step = down and 1 or 0
 	if step == s.step then return end
@@ -1062,15 +1030,12 @@ local function Sink(s, down)
 	s.step = step
 end
 
--- A face's color in its make: the fill toned by the look, leaning as the make says (Glass to a cool pane, Frosted to
--- frost, Riveted to bright steel) and as clear as it says (Glass); the primary the accent's fill, or the make's own
--- way of wearing it (`prime`): "dye" the face steeped in it, "light" and "halo" the face as at rest (the color is
--- its light). Held, darker. A color function.
+-- Returns a color function for a button's face with fill `c`, following the make's lean, clear and prime. down: pressed.
 local function KeyFace(make, c, primary, down)
 	local own = primary and make.prime
 	local tone = ToneFill(own and C.bgHot or c)
 	local lean, clear = make.lean, make.clear
-	-- (Its alpha whole, or the pane's: a face is never as faint as the fill's own color.)
+	-- The fill color's alpha is ignored.
 	return function()
 		local r, g, b
 		local a = 1
@@ -1093,26 +1058,24 @@ local function KeyFace(make, c, primary, down)
 	end
 end
 
--- A look's material on a piece of the family's own shape that no housing and no key dresses (the column's plaques,
--- the hovers' cards, the nameplates): what the look's buttons are made of, so every surface on screen reads as the
--- look chosen. The piece keeps its shape, its size and its own edge art in every look; only what it is made of
--- changes: its face toned and leaning as the make's (UI.KEY_MAKES), the make's texture over it (its own face, the
--- hide's grain, brushed steel and its sheen, frost) kept inside the piece's edge, and the edge itself in the make's
--- rim at rest. Forged is the family's own make: the piece as its art is. A look of its own file whose buttons lay
--- their face in their own pieces names the face here (UI.LookKind's `surface = { file, alpha, color }`).
---   UI.LookMaterial(look) -> m   { look, tone = color function or nil (the piece's own fill), clear, face, faceAlpha, faceColor,
---                                  sheen, rim = { r, g, b }, halo (your color's light round it), shade (share of the
---                                  piece's shadow) }
---   UI.LookRim(look) -> r, g, b  the tint a piece's own steel edge takes at rest
---   UI.LookSurface(owner, layer, sub) -> s   the face on any piece (s.tone, s.face, s.sheen: textures on `sub` and the
---                                  sublevel over it); place it with s:SetPoint / s:SetAllPoints / s:ClearAllPoints, keep
---                                  it inside with s:AddMaskTexture
---   s:Dress(alpha, look)         worn for the look (the theme's when nil) at the piece's strength; dressed again on
---                                  SHY_THEME at the strength last given. s:SetShown(on) puts it away or back
+-- What the look's buttons are made of, for things with a different shape and edge (nameplates, tooltip cards). They
+-- keep those and only take the look's color and texture. In Forged they stay as they are.
+--   UI.LookMaterial(look) -> m   look: default the current one. Don't change the table you get.
+--        m.tone          a color function for the background, or nil to keep yours
+--        m.clear         its alpha, or nil
+--        m.face, m.faceAlpha, m.faceColor   a texture over it, if any. A look can set it with `surface` (UI.LookKind).
+--        m.sheen         the brushed sheen's alpha, or nil
+--        m.rim           { r, g, b } to tint your edge with. UI.LookRim(look) returns the same as three numbers.
+--        m.halo          true if the look has a glow in the accent color
+--        m.shade         the share of your shadow to keep, 0 to 1
+--   UI.LookSurface(owner, layer, sub) -> s   the background as textures, on sublevels `sub` and sub + 1. Place it with
+--                        s:SetPoint, s:SetAllPoints and s:ClearAllPoints, and mask it with s:AddMaskTexture.
+--   s:Dress(alpha, look) shows it. After that it follows theme changes by itself.
+--   s:SetShown(on)       hides or shows it
 do
 	local RIM = { metal = { 1, 1, 1 }, white = { 1, 1, 1 }, dark = { 0.32, 0.32, 0.35 } }
 	local NONE = {}
-	local cache = {}   -- look -> its material (made again on SHY_THEME: a look's options change its face)
+	local cache = {}   -- look -> its material. Cleared on SHY_THEME, since a look's options can change it.
 
 	function UI.LookMaterial(look)
 		look = look or Theme.Look()
@@ -1130,7 +1093,6 @@ do
 			elseif make.brushed then m.face, m.faceAlpha, m.sheen = LOOK.BRUSHED, 1, KEY.SHEEN
 			elseif make.frost then m.face, m.faceAlpha = UI.FROST, make.frost end
 		end
-		-- (A key's shade: the look's `keyShade`, else its piece's.)
 		local shade = UI.LookSays("keyShade", look)
 		if shade == nil then shade = UI.LookSays("shade", look) end
 		m.shade = shade == false and 0 or type(shade) == "number" and shade or 1
@@ -1204,23 +1166,22 @@ do
 	end)
 end
 
--- Every look has a ring: its own frame bent round a circle (its edge out and in, its face between, what it sets along
--- its edges), the one border every round piece of ours wears in it (a dial, the head, a portrait, a nameplate's lead).
--- Each layer is one file shown at any size, every smaller size of it in the file, each drawn for its own circle; its
--- art reaches RING_PAD of the circle past it all round. Ring<Name> holds what keeps its own colors, <file>Grey what the
--- look tints (under it: its metal, or a tint of its own, a leather's dye), <file>Key what is in your color,
--- <file>Light your color's light, added. A look of its own file gives its own through its `ring` (UI.LookRingFiles
--- makes the answer from its files); so does every built-in look (UI.LOOK_BUILT).
---   UI.LookRingArt(look, size, fine) -> { file, grey, key, light, span, glow, tint, keyTint } or nil
---                                     the look's ring round a circle `size` across (nil: the look worn); any layer
---                                     it doesn't have is nil. `fine`: its fine make, about half as wide, where it has
---                                     one (a unit frame's portrait: as thin as the frame beside it)
---   UI.LookRingFiles(prefix, spec) -> art   its files: true in spec for each layer it has (base: false when it has
---                                     only its others), fine (it has a fine make too, <prefix>Fine...), pad (its art
---                                     past the circle, a share of it: RING_PAD when none), glow, tint (a color or a
---                                     function: the grey's, the theme's metal when none), keyTint (the key's, when it
---                                     isn't your color itself: a color kin to it)
---   UI.LookRingTint(art) -> r, g, b   the color its grey wears
+-- Each look has a ring, the border of everything round (portraits, dials, the round part of a nameplate). It has up to
+-- four layers, each one file with mipmaps, so it works at any size:
+--   file    <prefix>        not tinted
+--   grey    <prefix>Grey    under it, tinted with `tint`
+--   key     <prefix>Key     in the accent color, or `keyTint`
+--   light   <prefix>Light   the accent color as light, added
+-- A look gives its ring as `ring`, a function that returns UI.LookRingFiles(...).
+--   UI.LookRingFiles(prefix, spec) -> art   spec.grey, spec.key, spec.light: true for each layer it has. base: false if
+--                           there's no plain file. fine: true if it has a thin ring too (<prefix>Fine...). pad: how far
+--                           the art reaches past the circle, as a share of its width (RING_PAD). glow: how far the
+--                           light is lightened, 0 to 1 (0.5). tint, keyTint: a color or color function.
+--   UI.LookRingArt(look, size, fine, x) -> art, or nil if the look has none   for a circle `size` wide. look: default the
+--                           current one. fine: the thin ring, if it has one. x: the frame it's on, for UI.LookOption. art
+--                           has the layers' files, glow, tint and keyTint, and `span`, the size to draw it at. Don't
+--                           change the table you get.
+--   UI.LookRingTint(art) -> r, g, b   the grey layer's color (default the theme's metal)
 UI.RING_PAD = 0.125
 
 function UI.LookRingFiles(prefix, spec, fine)
@@ -1229,15 +1190,14 @@ function UI.LookRingFiles(prefix, spec, fine)
 		key = spec.key and prefix .. "Key" or nil, light = spec.light and prefix .. "Light" or nil,
 		pad = spec.pad or UI.RING_PAD, glow = spec.glow, tint = spec.tint, keyTint = spec.keyTint,
 	}
-	-- (Its fine make: the same files, Fine after the look's name. `fine` true: this is it.)
+	-- The `fine` parameter is only for this call.
 	if spec.fine and not fine then art.fine = UI.LookRingFiles(prefix .. "Fine", spec, true) end
 	return art
 end
 
--- (A look's ring is asked of it once while its options stand, and each size of it made once: the same answer, the
--- same table. Don't change what it hands back.)
-Kin.ringArt = setmetatable({}, { __mode = "k" })   -- the look's ring function -> its art, as it stands at ringStamp
-function UI.LookRingArt(look, size, fine)
+-- A look's ring function -> its art, or a sample's options -> a table of the same. Cleared when a look's options change.
+Kin.ringArt = setmetatable({}, { __mode = "k" })
+function UI.LookRingArt(look, size, fine, x)
 	look = look or Theme.Look()
 	local ring = UI.LookSays("ring", look)
 	if not ring then return nil end
@@ -1246,10 +1206,16 @@ function UI.LookRingArt(look, size, fine)
 		Kin.ringStamp = stamp
 		for k in pairs(Kin.ringArt) do Kin.ringArt[k] = nil end
 	end
-	local art = Kin.ringArt[ring]
+	-- Art for a sample with separate options is cached apart from the shared art.
+	local kept, own = Kin.ringArt, x and (x.options or x.shyOptions)
+	if own then
+		kept = Kin.ringArt[own] or {}
+		Kin.ringArt[own] = kept
+	end
+	local art = kept[ring]
 	if art == nil then
-		art = ring() or false
-		Kin.ringArt[ring] = art
+		art = ring(x) or false
+		kept[ring] = art
 	end
 	if not art then return nil end
 	if fine and art.fine then art = art.fine end
@@ -1276,29 +1242,24 @@ function UI.LookRingTint(art)
 	return c[1], c[2], c[3]
 end
 
--- A circle's border in the look worn: the look's ring (UI.LookRingArt) laid over the rim of a circle of ours (a dial:
--- the steel ring a sign, a level or an arrow stands in). It goes where its dial goes (shown and hidden with it) and is
--- dressed again on SHY_THEME. A dial in a meaning's color (a danger, a thing done) shows its own rim, which carries that
--- color: its owner says so (ring:Plain(false)) and the look's ring stands down for as long.
---   UI.LookRing(dial, size, owner, fine) -> ring   dial: the circle's own texture; size: the circle across (units);
---                                     owner: the frame its art is made on (the dial's own when none: one above it
---                                     where something else is drawn over the dial's rim); fine: the look's fine ring
---   ring:Plain(plain)                 false while the dial wears a meaning's color
---   ring:Worn()                       whether the look's ring is on it now (its owner puts the dial's rim to glass)
+-- Puts the current look's ring around a round texture (`dial`). It shows and hides with the dial and follows the theme.
+--   UI.LookRing(dial, size, owner, fine) -> ring   size: the circle's width. owner: the frame to draw it on, if the dial's
+--                         own would put it under something. fine: the thin ring.
+--   ring:Plain(plain)     false hides the ring, for a dial whose rim shows a color that means something. true shows it.
+--   ring:Worn()           true while the look's ring shows. The dial's owner then hides the dial's rim.
 do
 	local rings = setmetatable({}, { __mode = "k" })
 	local Ring = {}
 	Ring.__index = Ring
-	local PARTS = { "grey", "base", "key", "light" }   -- (laid in this order, each over the one before)
+	local PARTS = { "grey", "base", "key", "light" }   -- bottom to top
 	local FILES = { grey = "grey", base = "file", key = "key", light = "light" }
 
 	function Ring:Dress()
-		-- (One file shown at any size: the game draws it from the smaller size of it nearest the one shown.)
-		local art = UI.LookRingArt(Theme.Look(), self.size, self.fine)
+		local art = UI.LookRingArt(Theme.Look(), self.size, self.fine, self.owner)
 		local on = art ~= nil and self.plain and self.dial:IsShown()
 		self.on = on and true or false
-		-- (Worn as it was: nothing to tell its parts. Their colors follow the theme by themselves: Theme.Tint.)
-		-- (The look's art for this size is one table while the look's options stand: the same one, worn as it was.)
+		-- UI.LookRingArt returns the same table until the look or its options change, and Theme.Tint keeps the colors right,
+		-- so the same table means nothing to do.
 		local key = on and art or false
 		if key == self.worn then return end
 		self.worn = key
@@ -1315,7 +1276,6 @@ do
 			end
 		end
 		if not on then return end
-		-- (The art's two tints are made once and kept on it: every ring of that art and size shares them.)
 		local tints = art.tints
 		if not tints then
 			local lift = art.glow or 0.5
@@ -1333,8 +1293,6 @@ do
 		Theme.Tint(self.light, tints.light, 1)
 	end
 
-	-- Whether the look's ring is on the dial now: its owner may put the dial's own rim to glass under it, so one ring
-	-- shows.
 	function Ring:Worn()
 		return self.on == true
 	end
@@ -1353,12 +1311,12 @@ do
 			layer, sub = dial:GetDrawLayer()
 			layer, sub = layer or "ARTWORK", sub or 0
 		end
-		local ring = setmetatable({ dial = dial, size = size, fine = fine == true, plain = true, parts = {} }, Ring)
+		local ring = setmetatable({ dial = dial, owner = owner, size = size, fine = fine == true, plain = true, parts = {} }, Ring)
 		for i, name in ipairs(PARTS) do
 			local t = owner:CreateTexture(nil, layer, nil, min(7, sub + i))
 			t:SetPoint("CENTER", dial, "CENTER")
 			if name == "light" then t:SetBlendMode("ADD") end
-			t:SetSnapToPixelGrid(false)   -- (on the dial's own middle: UI.Concentric)
+			t:SetSnapToPixelGrid(false)   -- keeps it centered on the dial
 			t:SetTexelSnappingBias(0)
 			t:Hide()
 			ring[name] = t
@@ -1382,18 +1340,14 @@ do
 	end)
 end
 
--- A state lit round a piece from behind it, as the game lights its own unit frames: your frame gold while you rest,
--- red while you attack (the palette's rest and fight). Its strength pulses as the game's does, from STATUS.low to
--- whole and back, STATUS.span seconds each way, evenly. The pulse is an animation on the region: no Lua while it
--- runs, nothing while it is out.
---   UI.StatusPulse(t, color, strength)          t lit in color ({ r, g, b }) at strength (STATUS.strength) and
---                                               pulsing; nil puts it out
---   UI.StatusHalo(f, color, steady)             round housing f, past its frame and never over it: the halo
---                                               (Media\Halo) laid its reach past the frame's outer edge
---                                               (UI.LookOut), under the housing's face, laid again with it
---   UI.StatusCircle(f, at, size, color, steady) on f too, round a circle `size` across on `at`'s middle (a round
---                                               portrait): Media\RingHalo, STATUS.halo of the circle past it
--- steady: a second light in the same place that doesn't pulse (your pet's threat). Each is put out by itself.
+-- The pulsing glow around a unit frame: gold while you rest, red while you attack, as on the default frames.
+--   UI.StatusPulse(t, color, strength)   shows texture t in color ({ r, g, b }) at alpha `strength`, pulsing. nil hides it.
+--   UI.StatusHalo(f, color, steady)      a glow around frame f, outside its border
+--   UI.StatusCircle(f, at, size, color, steady)   a glow around a circle `size` wide, centered on `at`, drawn on f
+-- steady: a second glow in the same place that doesn't pulse (your pet's threat). The two are hidden separately, each by
+-- passing a nil color.
+-- span: seconds from dim to bright. low: the dimmest, as a share of `strength`. halo: how far the round glow reaches past
+-- the circle, as a share of its width.
 UI.STATUS = { span = 0.5, low = 55 / 255, strength = 0.85, halo = 0.2 }
 
 function UI.StatusPulse(t, color, strength)
@@ -1419,7 +1373,7 @@ function UI.StatusPulse(t, color, strength)
 end
 
 do
-	-- (Over the housing's shade, under its fill and frame: BACKGROUND -7, as the eclipse's own halo.)
+	-- Sublevel -7 puts it above the frame's shadow and below its background.
 	local function StatusRegion(f, key)
 		local t = f[key]
 		if not t then
@@ -1467,7 +1421,7 @@ do
 			if not t.shyRing then
 				t.shyRing = true
 				UI.Mipped(t, Shy.MEDIA .. "RingHalo")
-				t:SetSnapToPixelGrid(false)   -- (on the circle's own middle)
+				t:SetSnapToPixelGrid(false)   -- keeps it centered
 				t:SetTexelSnappingBias(0)
 			end
 			local span = size * (1 + 2 * UI.STATUS.halo)
@@ -1479,29 +1433,29 @@ do
 	end
 end
 
--- A texture's shine: its own art laid over it a second time, added, so the art itself grows lighter in its own
--- colors with nothing spread past it (a glow's light reaches round the art and washes it out). The shine hangs on
--- the texture's own points and takes every picture, cut, slice, color and showing the texture is given after this;
--- nothing is read back, so it serves a frame that can't be measured (a nameplate) too.
--- A texture that isn't shining costs nothing more than itself: what it is given is only kept, and its second copy
--- is made, and told all of it, the first time it shines while it shows. While it shines the copy is told as the
--- texture is.
---   UI.Shine(texture, owner, layer, sub) -> texture   the shine made on owner (the texture's frame), in the layer and
---                                          sublevel it is drawn in (just over the texture's own)
---   UI.SetShine(texture, k)                0 to 1: how much of the art is added again (0: none); UI.ShineOf(texture)
+-- Brightens a texture by drawing a copy of it on top, added. Unlike a glow, nothing is drawn outside its shape.
+--   UI.Shine(texture, owner, layer, sub) -> texture   prepares it. owner: the texture's frame. layer, sub: where to draw
+--                                       the copy, just above the texture. Call it before giving the texture its art.
+--   UI.SetShine(texture, k)             how bright, 0 to 1
+--   UI.ShineOf(texture) -> k
+-- The copy repeats the calls in FORWARD, so SetAtlas isn't copied. UI.Shine replaces those methods on the texture. That's
+-- because nameplate textures can't be read back, so the values have to be remembered as they're set. Only use it on
+-- textures we made. The copy itself is only made when it's first needed.
 do
 	local FORWARD = { "SetTexture", "SetTexCoord", "SetTextureSliceMargins", "SetTextureSliceMode", "SetVertexColor",
 		"SetHorizTile", "SetVertTile" }
-	local METHODS = { "SetShown", "Show", "Hide" }   -- every method a shining texture has of ours: these and FORWARD
+	local METHODS = { "SetShown", "Show", "Hide" }   -- every method that's replaced: these and FORWARD
 	for _, name in ipairs(FORWARD) do METHODS[#METHODS + 1] = name end
-	-- texture -> { owner, layer, sub, base (the widget's own methods), shown (nil: not asked yet), k, kept (name ->
-	-- what it was last given), twin (once made), up (the twin shows), stale (the twin was not told something kept),
-	-- alpha }
+	-- texture -> { owner, layer, sub, k, alpha,
+	--   base    the original methods
+	--   shown   whether the texture shows (nil: not checked yet)
+	--   kept    method name -> its last arguments
+	--   twin    the copy, once made. up: whether it shows. stale: it missed some calls. }
 	local shines = setmetatable({}, { __mode = "k" })
-	local bases = setmetatable({}, { __mode = "k" })    -- a widget kind (its metatable) -> its own methods, by name
-	local Shared = {}                                    -- name -> the one function every shining texture has for it
+	local bases = setmetatable({}, { __mode = "k" })    -- a texture's metatable -> the original methods
+	local Shared = {}                                    -- method name -> our replacement
 
-	-- The twin made if it wasn't, told what it missed, and shown while its texture shows and shines.
+	-- Shows or hides the copy, making and updating it first if needed.
 	local function Up(s, texture)
 		local shown = s.shown
 		if shown == nil and s.k > 0 then
@@ -1550,7 +1504,6 @@ do
 			end
 			given.n = select("#", ...)
 			given[1], given[2], given[3], given[4], given[5], given[6], given[7], given[8] = ...
-			-- (The copy is a texture like any other: told by its own method, never through a hook on this one's.)
 			local twin = s.up and s.twin
 			if twin then twin[name](twin, ...) else s.stale = true end
 		end
@@ -1584,7 +1537,7 @@ do
 			base = {}
 			bases[meta] = base
 		end
-		-- (A method the texture has of its own already, another's hook on it, is kept as it is: this one's alone.)
+		-- A method set on the texture itself is a hook. Keep it for this texture only.
 		local own
 		for _, name in ipairs(METHODS) do
 			local has = rawget(texture, name)
@@ -1596,13 +1549,11 @@ do
 			end
 			texture[name] = Shared[name]
 		end
-		-- (Whether it shows is asked when its shine is first wanted, or learned as it is shown or hidden.)
 		shines[texture] = { owner = owner, layer = layer, sub = sub, base = own or base, kept = {}, k = 0, up = false,
 			stale = false }
 		return texture
 	end
 
-	-- How much of a texture's art is added again now (0: none, or no shine).
 	function UI.ShineOf(texture)
 		local s = shines[texture]
 		return s and s.k or 0
@@ -1618,13 +1569,13 @@ do
 	end
 end
 
--- A button's face `press` of the way down, in KEY.PRESS_STEPS steps. Its faces are made once for its make, its
--- fill and whether it is the primary, kept on its state `s`: a press eased paints every frame and makes nothing.
+-- The color functions for a button's face, from not pressed to pressed in PRESS_STEPS steps. Buttons with the same make,
+-- fill and primary share a set, so a fade makes no new functions.
 KEY.PRESS_STEPS = 16
--- (Shared by every button of a make, a fill and a part: the ramp learns each color made from yours once.)
--- (Weak values down the chain and back-refs on `f` keep the path live while any button holds `f`, and let Lua 5.1
--- collect `make`, `c` and `f` once none does.)
-KEY.faceSets = setmetatable({}, { __mode = "kv" })   -- make -> fill -> primary -> its faces
+-- make -> fill -> primary -> its set. The values are weak, and each set refers back to the tables above it (_byFill,
+-- _byPart). So the whole path lives as long as a button uses the set, and is freed after. A strong table with weak keys
+-- would never free them in Lua 5.1.
+KEY.faceSets = setmetatable({}, { __mode = "kv" })
 function KEY.FaceSet(make, c, primary)
 	local byFill = KEY.faceSets[make]
 	if not byFill then
@@ -1644,6 +1595,7 @@ function KEY.FaceSet(make, c, primary)
 	end
 	return f
 end
+-- press: 0 to 1. The set is kept in s.faces.
 local function KeyFacePress(s, make, c, primary, press)
 	local f = s.faces
 	if not (f and f.make == make and f.c == c and f.primary == primary) then
@@ -1667,12 +1619,12 @@ local function KeyFacePress(s, make, c, primary, press)
 end
 UI.KeyFace = KeyFace
 
--- What stands on a button against its face: the contrast floor, the glyphs' lift, the make's gloss, edge and
--- hover (UI.KeySeen, UI.KeyFloor, UI.KeyLift, UI.KeyLifted, UI.KeyGloss, UI.KeyRim, UI.KeyHover).
+-- Text and glyph colors that read on a button, and the parts of a make: UI.KeySeen, UI.KeyFloor, UI.KeyPolar, UI.FaceInk,
+-- UI.KeyLift, UI.KeyLifted, UI.KeyGloss, UI.KeyRim, UI.KeyHover. Also here: UI.HurtCurve, UI.ControlFilters, UI.AuraTime
+-- and UI.PaperPage.
 do
--- The accent where a piece stands (a gradient's color at its middle: across the screen, or along its frame).
+-- The accent color at the middle of frame f. It depends on the position only when the accent is a gradient.
 local function AccentAt(f)
-	-- (One color: the same wherever it stands, nothing measured.)
 	local g = Theme.Gradient()
 	if not g or not Theme.Measurable(f) then return Theme.Accent() end
 	local left, right = f:GetLeft(), f:GetRight()
@@ -1689,8 +1641,8 @@ local function AccentAt(f)
 	return Theme.At(mid * scale / screen)
 end
 
--- The face as it is seen: its color, the accent's wash over it at `wash` (the color where the piece stands), a
--- clear pane over the panel it stands on. What the words and glyphs on it are read against.
+-- UI.KeySeen(f, face, wash) -> a color function: how `face` looks on screen, blended over the panel color if it's see-
+-- through, with the accent over it at alpha `wash`. f can be nil when wash is 0.
 local function Seen(f, face, wash)
 	return function()
 		local r, g, b, a = face()
@@ -1707,10 +1659,10 @@ local function Seen(f, face, wash)
 end
 UI.KeySeen = Seen
 
--- An ink made to read on what it stands on (the contrast floor): kept while it reads at `lc`, else drawn toward
--- the face's own ink just far enough. Whatever the accent or the ramp, a glyph or a word never sinks into its face.
--- `polar` ("light" or "dark", the button's at rest: UI.KeyPolar) holds it to one side: drawn only toward white, or
--- only toward black, so a hover's lighter face never flips light words dark (and their shadow white) for a frame.
+-- UI.KeyFloor(ink, seen, lc, polar) -> a color function: `ink`, changed only as much as it takes to read on `seen`
+-- (UI.KeySeen) with a contrast of at least lc (APCA, default Theme.LC_LABEL).
+-- polar: "light" only lets it get lighter and "dark" only darker (UI.KeyPolar). Without it, a brighter background on
+-- hover could turn light text dark for a frame.
 local function Floor(ink, seen, lc, polar)
 	local want = lc or Theme.LC_LABEL
 	return function()
@@ -1733,26 +1685,25 @@ local function Floor(ink, seen, lc, polar)
 end
 UI.KeyFloor = Floor
 
--- Which ink a face wants, light or dark, as seen at rest: what reads better on it, white or black.
+-- "light" if white text reads better on `seen`, "dark" if black does. Pass the button's color when it's not hovered.
 function UI.KeyPolar(seen)
 	local r, g, b = seen()
 	return abs(Theme.Lc(1, 1, 1, r, g, b)) >= abs(Theme.Lc(0, 0, 0, r, g, b)) and "light" or "dark"
 end
 
--- Words on a face, worked out from the face's color where it stands (a gradient's color there):
---   the ink    the owner's own while it reads on the face (APCA, Theme.LC_LABEL), else the face's own ink
---              (Theme.InkOn: a neutral of its hue, light or dark, whichever reads), never a half-way grey
---   the shadow (worn wherever the text effect is a shadow, through Theme.ShadeOn) light words take one of the face's
---              own hue, deep (its HSL lightness brought down, some of its saturation kept, so it sits in the face
---              rather than smudging it), only as dark as the contrast falls short: a mid green a firm one, near
---              black a whisper; dark words no dark shadow at all, but a faint pale lift under them, as letterpress.
---              The strength setting deepens it a little, never to a hard double.
--- Kept up as the theme changes; asked again by the owner when the piece moves or its state changes.
---   UI.FaceInk(fs, piece, face, ink)   face: a palette table or color function (Theme.Accent: the ramp where the
---                                       piece stands); ink: the owner's own (C.text unless told)
+-- UI.FaceInk(fs, piece, face, ink) colors a font string, and its shadow if text shadows are on, to read on a background.
+--   piece: the frame with that background. face: its color, or a color function (Theme.Accent for the accent color).
+--   ink: the color you'd like (C.text). If it doesn't read there, Theme.InkOn picks another.
+-- Light text gets a dark shadow in the background's hue, stronger the lower the contrast. Dark text gets a faint light
+-- one below it. It follows theme changes. Call it again when the background changes, or when `piece` moves and the accent
+-- is a gradient.
+-- FACE_SHADE: least, most: the dark shadow's alpha. It's strongest at a contrast (APCA Lc) `short` below `firm`.
+-- deep: its highest lightness. keep: the share of the background's saturation it keeps. lift: the light shadow's alpha.
+-- pale: how far that's lightened toward white. reach: how much the text shadow strength setting adds to its offset and
+-- alpha.
 local FACE_SHADE = { least = 0.2, most = 0.7, firm = 90, short = 30, deep = 0.09, keep = 0.6, lift = 0.22, pale = 0.6,
 	reach = 0.5 }
-local faced = setmetatable({}, { __mode = "k" })
+local faced = setmetatable({}, { __mode = "k" })   -- font string -> { piece, face, ink, shade, and the result }
 
 local function FaceColor(piece, face)
 	if face == Theme.Accent then return AccentAt(piece) end
@@ -1764,7 +1715,7 @@ local function FaceColor(piece, face)
 	return r, g, b
 end
 
--- The shadow worked out for a string (Theme.ShadeOn's): dx, dy, r, g, b, a.
+-- For Theme.ShadeOn. Returns dx, dy, r, g, b, a.
 local function FaceShade(fs, strength)
 	local w = faced[fs]
 	local S = FACE_SHADE
@@ -1806,7 +1757,6 @@ local function FaceDress(fs)
 		inkFn = function() return w.ir, w.ig, w.ib, 1 end
 		w.inkFn = inkFn
 	end
-	-- (Inked through the theme, so it holds; the shadow through the text effect, so the setting is kept.)
 	Theme.Ink(fs, inkFn)
 	Theme.ShadeOn(fs, FaceShade)
 end
@@ -1820,8 +1770,8 @@ end
 
 Shy:On("SHY_THEME", function() Shy.EachSeen(faced, FaceDress) end)
 
--- A unit's health through this curve is 1 while any is missing and 0 at full: an alpha for what shows only once
--- they are hurt (a percent), passed straight to SetAlpha, since the health itself may be secret. Made once.
+-- A curve that turns a unit's health into an alpha: 0 at full health, 1 otherwise. Health can be a secret value, so it
+-- can't be compared in Lua, but this result can go straight to SetAlpha.
 --   region:SetAlpha(UnitHealthPercent(unit, true, UI.HurtCurve()))
 local hurt
 function UI.HurtCurve()
@@ -1835,18 +1785,18 @@ function UI.HurtCurve()
 	return hurt
 end
 
--- Crowd control never lasts long: what the game files under it and runs past five minutes, or never runs out, is
--- something else (a server's Bonus XP aura took a party member's picture). Candidate filters for crowd control.
-UI.CONTROL_LONGEST = 300
+-- Adds a longest duration to a set of aura filters for crowd control and returns them. The game also counts some long
+-- auras as crowd control, such as a bonus experience buff. maxDuration leaves out auras that never expire too.
+UI.CONTROL_LONGEST = 300   -- seconds
 function UI.ControlFilters(filters)
 	filters = filters or {}
-	filters.maxDuration = UI.CONTROL_LONGEST   -- (the game's maxDuration also leaves out what never runs out)
+	filters.maxDuration = UI.CONTROL_LONGEST
 	return filters
 end
 
--- An aura's time left in one unit with no space before it ("40m", "8s"), so it never wraps: UI.TimeLeft's rules,
--- every unit rounded up, so a 2 hour buff reads "2h" and never "1h". A formatter for a duration's text (a binding's
--- SetFormatter, an aura button's textFormatter), so a secret time is shown too. Made once.
+-- A formatter for an aura's time left, like "40m" or "8s". It rounds up, so a new 2 hour buff shows "2h", not "1h".
+-- Give it to a duration text (SetFormatter) or an aura button (textFormatter). The game does the formatting, so it works
+-- with secret times.
 do
 	local tight
 	function UI.AuraTime()
@@ -1864,24 +1814,26 @@ do
 	end
 end
 
--- A page to read on (a quest's words, a letter): a card a shade off the ground with hairline edges, or a paper of the
--- game's laid to cover it at whatever size it is given (scaled by the side that asks more, cropped at the other, its
--- top kept), its edges feathered into the page so a crop never shows a cut. It clips what stands on it.
---   local page = UI.PaperPage(parent, { feather = 22 })
---   page:Lay(paper) -> face, ink    on every new paper and new size; ink the words with UI.FaceInk(fs, page, face, ink)
---     paper nil: the card. Else one of:
---       { atlas = name, material = "Parchment" }                       one picture
---       { material = "Stone", pieces = true }                           an item text material's four pieces
---       { files = { { file, x, y, w, h }, ... }, spread = { w, h }, material = "Parchment" }   pictures laid as one
---     face: what the words stand on (a function on the card, so a theme change reads it again); ink: the game's for
---     that paper (GetMaterialTextColors), the theme's text on the card.
---   page.on: the paper laid, or nil
-UI.PAPER_TONE = {   -- each paper's tone as words see it (measured off the game's art)
+-- UI.PaperPage: a page for a quest's text or a letter. It's either a plain card or one of the game's paper textures,
+-- scaled to cover the page and cropped at the bottom or sides, with its edges faded. It clips its children.
+--   local page = UI.PaperPage(parent, { feather = 22 })   feather: the width of the faded edge
+--   page:Lay(paper) -> face, ink, title   call it for every new paper and after every resize
+--     paper: nil for the card, or one of:
+--       { atlas = name, material = "Parchment" }              one picture
+--       { atlas = name, material = ..., fit = true, crop = { u0, u1, v0, v1 } }   one picture stretched to the page, with
+--                                                            its top and bottom kept in shape. No faded edge. crop: the
+--                                                            part of the atlas to use, 0 to 1.
+--       { material = "Stone", pieces = true }                 the four textures of an item text material
+--       { files = { { file, x, y, w, h }, ... }, spread = { w, h }, material = "Parchment" }   several pictures
+--     face: the background's color, for UI.FaceInk(fs, page, face, ink)
+--     ink, title: the game's text and title colors for that paper. On the card ink is C.text and title is nil.
+--   page.on: the current paper, or nil
+UI.PAPER_TONE = {   -- the average color of each paper
 	Parchment = { 0.80, 0.70, 0.52 }, ParchmentLarge = { 0.80, 0.70, 0.52 }, Stone = { 0.20, 0.19, 0.21 },
 	Marble = { 0.76, 0.77, 0.77 }, Silver = { 0.27, 0.29, 0.31 }, Bronze = { 0.82, 0.55, 0.18 },
 	Valentine = { 0.91, 0.88, 0.80 }, Progenitor = { 0.22, 0.21, 0.19 },
 }
-UI.PAPER_PIECES = {   -- a material's four pieces as one picture, and the height their art reaches
+UI.PAPER_PIECES = {   -- where a material's four textures go. spread: their total size, without the empty bottom.
 	files = { { "TopLeft", 0, 0, 256, 256 }, { "TopRight", 256, 0, 64, 256 }, { "BotLeft", 0, 256, 256, 128 }, { "BotRight", 256, 256, 64, 128 } },
 	spread = { 320, 356 },
 }
@@ -1920,8 +1872,7 @@ local function PaperLay(page, paper)
 		local info = C_Texture.GetAtlasInfo(paper.atlas)
 		local crop, file = paper.crop, info and (info.file or info.filename)
 		if crop and info and wide > 4 and tall > 4 then
-			-- Three horizontal strips (top cap, middle, bottom cap) snapped to whole pixels, so top and bottom burnt
-			-- corners keep their 1:1 aspect ratio whether the quest page is short or tall, with zero seam between them.
+			-- Three strips. Only the middle one stretches, so the paper's corners keep their shape at any height.
 			local l0, r0 = info.leftTexCoord or 0, info.rightTexCoord or 1
 			local t0, b0 = info.topTexCoord or 0, info.bottomTexCoord or 1
 			local u0, u1 = l0 + (r0 - l0) * crop[1], l0 + (r0 - l0) * crop[2]
@@ -2001,6 +1952,7 @@ local function PaperLay(page, paper)
 			local x0, y0 = UI.Px(left + def[2] * k, per), UI.Px(def[3] * k, per)
 			local x1, y1 = UI.Px(left + (def[2] + def[4]) * k, per), UI.Px((def[3] + def[5]) * k, per)
 			piece:SetTexture(def[1])
+			piece:SetTexCoord(0, 1, 0, 1)   -- `fit` crops these same textures
 			piece:ClearAllPoints()
 			piece:SetPoint("TOPLEFT", page, "TOPLEFT", x0, -y0)
 			piece:SetSize(max(1, x1 - x0), max(1, y1 - y0))
@@ -2008,7 +1960,7 @@ local function PaperLay(page, paper)
 			piece:Show()
 		end
 	end
-	-- The feather: the paper's own tone darkened, from the page's edge in.
+	-- The faded edge, in a darker shade of the paper.
 	local r, g, b = tone[1] * 0.45, tone[2] * 0.45, tone[3] * 0.45
 	for _, f in ipairs(page.feather) do
 		Shy.Gradient(f, f.way, r, g, b, 0.55 * f.from, r, g, b, 0.55 * f.to)
@@ -2031,7 +1983,6 @@ function UI.PaperPage(parent, opts)
 		edge:SetColorTexture(1, 1, 1, i == 1 and 0.08 or 0.05)
 		page.line[i] = edge
 	end
-	-- The paper: one picture (an atlas), or pieces laid as one.
 	page.paper = page:CreateTexture(nil, "BACKGROUND", nil, -6)
 	page.pieces = {}
 	for i = 1, 4 do page.pieces[i] = page:CreateTexture(nil, "BACKGROUND", nil, -6) end
@@ -2056,14 +2007,13 @@ function UI.PaperPage(parent, opts)
 	return page
 end
 
--- How a look lifts what stands on its buttons off the face (make.lift): a shadow under the words and a dark copy
--- under each glyph, a unit down and right, this dark; 0: none. Panes over the world (Glass, Frosted) lift most.
+-- The alpha of the shadow under a make's text and glyphs. 0 for none.
 local function Lift(make)
 	return make.lift or 0.6
 end
 UI.KeyLift = Lift
 
--- A glyph's shadow: a dark copy of it under it, following it wherever it stands (its sink too).
+-- Makes or updates a glyph's shadow, a copy of its picture one unit down and right.
 local function GlyphShade(glyph)
 	local t = glyph.shyShade
 	if not t then
@@ -2073,8 +2023,7 @@ local function GlyphShade(glyph)
 		t:SetPoint("BOTTOMRIGHT", glyph, "BOTTOMRIGHT", 1, -1)
 		glyph.shyShade = t
 	end
-	-- Its picture as the glyph's is now (a file, or an atlas), turned and cut as it is. Copied only once it changed:
-	-- what was copied is kept on the shade.
+	-- What was copied last is kept on the shadow, so only a change is copied.
 	local atlas = glyph:GetAtlas()
 	if type(atlas) == "string" and atlas ~= "" then
 		if t.shyAtlas ~= atlas then
@@ -2100,15 +2049,13 @@ local function GlyphShade(glyph)
 	return t
 end
 
--- The glyphs on a keyed piece lifted off its face as its make says: each its dark copy. (Its words take the
--- theme's text effect, as all words do.)
+-- UI.KeyLifted(make, glyphs, shown): updates the shadows under a button's glyphs. shown false: hides them.
 local function Lifted(make, glyphs, shown)
 	if not glyphs then return end
 	local a = Lift(make)
 	for _, glyph in ipairs(glyphs) do
 		if a > 0 or glyph.shyShade then
 			local t = GlyphShade(glyph)
-			-- (Only what changed: a state flipped touches nothing here.)
 			if t.shyLift ~= a then
 				t.shyLift = a
 				t:SetVertexColor(0, 0, 0, a)
@@ -2123,13 +2070,14 @@ local function Lifted(make, glyphs, shown)
 end
 UI.KeyLifted = Lifted
 
--- The gloss's strength in a make (true: the family's own).
+-- The alpha of a make's gloss.
 function UI.KeyGloss(make)
 	return type(make.gloss) == "number" and make.gloss or 0.18
 end
 
--- The edge's color in a make, lit or at rest (rim: the control's edge at rest, toned by the look).
--- art: the look's own art it wears, whose rim may be its own (a color, too).
+-- The color of a make's edge, as a color table or function for Theme.Tint.
+-- hot: whether the button is lit. rim: the normal color for a "metal" edge (the theme's metal). art: the make's art, if
+-- any, which can replace rim and hot.
 function UI.KeyRim(make, hot, rim, art)
 	local kind, goes = make.rim, make.hot
 	if art then
@@ -2143,27 +2091,22 @@ function UI.KeyRim(make, hot, rim, art)
 	return ToneBorder(rim or Theme.skin.metal)
 end
 
--- A make's hover (make.hover), its own way of saying "live, click me": a wash of `color` coming over the face at
--- `lift` (the frost whitening, the leather lifting, the pane brightening), the light along its top rising to
--- `light`, the brushed sheen to `sheen`, the halo to `halo`. Each eased in and out (Fade). Pressed and on are
--- their own: held pushes the face in, on is lit steady (the hot edge, the accent's wash) and not lifted.
+-- A make's `hover` (described at the top).
 function UI.KeyHover(make)
 	return make.hover or KEY.HOVER
 end
 end
 
--- The marks a make wears for a state, on a plated piece (plate false: a bare one at rest, none shown): lit (under
--- the mouse or on), over (under the mouse), held, the primary. A tone (a meaning color) keeps its own edge: the
--- caller tints it.
+-- Shows a make's extras (texture, sheen, glow, brackets, rivets, art) for a state. plate false: hides them, for a button
+-- without a background. lit: hovered or on. over: hovered. easing: during a fade, when only the alphas change.
 local function Marks(f, make, plate, lit, down, primary, now, over, easing, off)
 	f.shyPlate = plate
 	local hover = UI.KeyHover(make)
 	local s = f.shyButton
 	local hb = s and s.blendHov or ((plate and over and not down and not (s and s.on)) and 1 or 0)
 	local pb = s and s.blendPress or ((plate and down and not make.own) and 1 or 0)
-	-- The hover's lift over the face (a slice of the face's own shape), eased: made as it is first hovered.
 	local liftA = (hover.lift or 0) * hb * (1 - pb)
-	if primary and not tone and liftA > 0 then liftA = min(0.22, liftA * 1.35) end
+	if primary and liftA > 0 then liftA = min(0.22, liftA * 1.35) end
 	if liftA > 0 and not f.lift and f.shySlices then KEY.Lift(f, make) end
 	if f.lift then
 		if liftA > 0 then HoverVertex(f.lift, hover.color or KEY.WHITE) end
@@ -2176,7 +2119,6 @@ local function Marks(f, make, plate, lit, down, primary, now, over, easing, off)
 		elseif make.frost then f.face:SetVertexColor(1, 1, 1, make.frost)
 		else f.face:SetVertexColor(1, 1, 1, 1) end
 	end
-	-- The brushed sheen: moving up as the light catches it under the mouse.
 	if f.sheen then
 		local sheenRest, sheenPeak = KEY.SHEEN, hover.sheen or KEY.SHEEN
 		local sheenA = sheenRest + (sheenPeak - sheenRest) * hb * (1 - pb)
@@ -2189,7 +2131,6 @@ local function Marks(f, make, plate, lit, down, primary, now, over, easing, off)
 		f.inset:SetShown(plate and not make.own and (down or pb > 0.004))
 		f.inset:SetAlpha(down and pb or 0)
 	end
-	-- The light round it: up under the mouse, steadier while on, full on a primary that wears it.
 	if f.halo then
 		f.halo:SetShown(make.halo == true)
 		local full = primary and make.prime == "halo"
@@ -2205,14 +2146,11 @@ local function Marks(f, make, plate, lit, down, primary, now, over, easing, off)
 		end
 		f.halo:SetAlpha(haloA)
 	end
-	-- The look's own art: the light on its face, your color's part of it, what lights under the mouse.
 	if f.artForm then UI.KeyArtMark(f, plate, hb, pb, lit and s ~= nil and s.on or false, primary, off, easing) end
-	-- (On its way between two states only what eases is set: the rest is the state's, laid as it changed.)
 	if easing then
 		if make.mark then make.mark(f, plate and lit, plate and down, primary) end
 		return
 	end
-	-- Brackets: lit in the hot color, at rest (a make that keeps them) dim in the steel.
 	if f.shyBrackets then
 		local hot = lit or primary
 		for _, t in ipairs(f.shyBrackets) do
@@ -2224,21 +2162,22 @@ local function Marks(f, make, plate, lit, down, primary, now, over, easing, off)
 	if make.mark then make.mark(f, plate and lit, plate and down, primary) end
 end
 
--- A keyed piece's edge and marks for a state, whoever paints the rest (a key of Talk's): lit (under the mouse or
--- chosen), held, the primary; rim its edge's color at rest.
+-- `now` does nothing.
 function UI.KeyMarks(f, lit, down, primary, rim, now)
 	local make = KeyDress(f)
 	Theme.Tint(f.edge, UI.KeyRim(make, lit or primary, rim, f.shyArt))
 	f.gloss:SetShown(make.gloss and not make.own and true or false)
 	f.gloss:SetAlpha(UI.KeyGloss(make))
-	-- A make of the game's own art is its face and edge.
 	f.fill:SetShown(not make.own)
 	f.edge:SetShown(not make.own)
 	Marks(f, make, true, lit, down, primary, now, lit)
 end
 
--- The colors a button's ink is worked out from: shared globally whenever they do not depend on a button's
--- screen position (resting Seen with wash == 0, and every Floor), and kept on the button only for washed states.
+-- Cached versions of KeyFace, UI.KeySeen and UI.KeyFloor, which make a new function at each call. The theme keeps every
+-- color function it's given, so a button must reuse them.
+--   UI.KeyFaceOf(s, make, fill, primary, down)   UI.KeySeenOf(s, f, face, wash)   UI.KeyFloorOf(s, ink, seen, lc, polar)
+-- s: a table you keep for the button. With a wash the color depends on where the button is, so those are kept in `s`. All
+-- others are shared.
 KEY.seenZero = setmetatable({}, { __mode = "k" })
 KEY.floorGlobal = setmetatable({}, { __mode = "k" })
 function KEY.SeenOf(s, b, face, wash)
@@ -2250,6 +2189,7 @@ function KEY.SeenOf(s, b, face, wash)
 		end
 		return fn
 	end
+	wash = floor(wash * 100 + 0.5) / 100   -- a fade can be cut off at any value, and a function is kept for each
 	local by = s.seenBy
 	if not by then
 		by = setmetatable({}, { __mode = "k" })
@@ -2286,53 +2226,44 @@ function KEY.FloorOf(s, ink, seen, lc, polar)
 	end
 	return fn
 end
--- The same for a button dressed elsewhere (the kit's keys): its face, the face as seen and an ink on it, kept on its
--- state `s` (a table of the owner's). Asked again in a state it had, the same function comes back: the theme does no
--- new work and nothing is made.
---   UI.KeyFaceOf(s, make, fill, primary, down)   UI.KeySeenOf(s, f, face, wash)   UI.KeyFloorOf(s, ink, seen, lc, polar)
 function UI.KeyFaceOf(s, make, c, primary, down) return KeyFacePress(s, make, c, primary, down and 1 or 0) end
 UI.KeySeenOf = KEY.SeenOf
 UI.KeyFloorOf = KEY.FloorOf
 
--- A button out of use fades (b.shyFades), but not in a make that shows that itself, by its art and its ink.
+-- Fades a disabled button, unless the make has a text color for that (inks.off).
 function KEY.Fade(b, make)
 	local alpha = (not b.dimmed or (make.inks and make.inks.off)) and 1 or KEY.FADED
 	if b:GetAlpha() ~= alpha then b:SetAlpha(alpha) end
 end
 
--- A plated button's whole state, painted. Lit: under the mouse (its own hover, or a hot edge someone's hover
--- gave it) or on. The ink: the fill's on the primary, the tone's in a tone, the head's lit; at rest the
--- words keep the text ink (or anyone's own) and a glyph the dim one.
+-- Paints a button for its current state (b.shyButton, set up by UI.KeyPress).
+-- now: skips the fades. easing: called for each frame of a fade, when only the face and alphas change.
 function P.KeyLook(b, now, easing)
-	-- (Never dressed and out of sight: dressed as it first shows, in the state it has then. A button made on a
-	-- page not shown yet pays for its make only when it is seen.)
+	-- A button nobody has seen yet isn't painted until it shows, or until KEY.AHEAD gets to it.
 	if not b.shyKeyMake and not KEY.ahead and Shy.WhenSeen(b, b, KEY.Repaint) then
 		KEY.Due(b)
 		return
 	end
 	if now then KEY.painted[b] = KEY.round end
 	local s = b.shyButton
-	-- (Dressed ahead, out of sight: painted again as it shows.)
-	if KEY.ahead then s.unseen = true end
+	if KEY.ahead then s.unseen = true end   -- paints it again when it shows
 	local make = KeyDress(b)
 	local live = b:IsEnabled() and not b.dimmed
 	if b.shyFades then KEY.Fade(b, make) end
 	local over = live and (s.over or s.rim == C.hot)
-	-- (s.held: held down by its open menu, MENU.Hold.)
+	-- s.held: its menu is open.
 	local lit, down = over or s.on, live and (s.down or s.held)
 	local primary, tone = s.fill == C.fill, s.tone
-	-- Bare: the plate only while lit or held.
+	-- A bare button has a background only while hovered, on or pressed.
 	local plate = not s.bare or lit or down or false
-	-- (shyUnplated: its owner draws the look's own control in the plate's place, a chooser's holder.)
+	-- shyUnplated: the button's owner draws a background itself.
 	if b.shyUnplated then plate = false end
-	-- (A button in a meaning color lifts and sinks as any other: its face stays in its color.)
 	local hovTarget = (plate and not make.own and over and not down and not s.on) and 1 or 0
 	local pressTarget = (plate and down and not make.own) and 1 or 0
 	EaseBlend(s, "hov", hovTarget, now)
 	EaseBlend(s, "press", pressTarget, now)
 	local hb, pb = s.blendHov or 0, s.blendPress or 0
 	if tone then
-		-- At rest dark in its color, brighter under the mouse (steady while on), darkest held.
 		local rest, hot, held = Shade(tone, s.on and KEY.TONE.hot or KEY.TONE.rest), Shade(tone, KEY.TONE.hot), Shade(tone, KEY.TONE.held)
 		local r0, g0, b0 = Color(rest)
 		local r1, g1, b1 = Color(hot)
@@ -2342,7 +2273,6 @@ function P.KeyLook(b, now, easing)
 		b.fill:SetVertexColor(r + (r2 - r) * pb, g + (g2 - g) * pb, bl + (b2 - bl) * pb, 1)
 		if not easing then Theme.Tint(b.edge, lit and Pale(tone, KEY.TONE.edge) or tone) end
 	else
-		-- (On its way its face is tinted only as the press moves; its edge is the state's.)
 		local face = KeyFacePress(s, make, s.fill, primary, pb)
 		if not easing or s.pressed ~= face then
 			s.pressed = face
@@ -2354,26 +2284,21 @@ function P.KeyLook(b, now, easing)
 		end
 	end
 	b.gloss:SetAlpha(UI.KeyGloss(make) / (1 + 2 * pb))
-	-- (A make of the game's own art is its face and edge: ours stand down, its wash with them.)
 	local ours = plate and not make.own
 	b.fill:SetShown(ours)
 	b.gloss:SetShown(ours and make.gloss and true or false)
 	b.edge:SetShown(ours)
 	Marks(b, make, plate, lit and not tone, down, primary and not tone, now, over and not tone, easing, not live)
-	-- The primary's own way: its color as light in a clear pane (a stronger wash), or as the light round a slab
-	-- (no wash, no light along its top: the slab stays dark). On: the accent's wash steady; under the mouse a lighter
-	-- one, the hover's lift and light doing the rest; held, a little.
 	local prime = primary and not tone and make.prime
 	local hover = UI.KeyHover(make)
-	-- The wash at rest, under the mouse and held (none on a tone or a make of the game's own art).
+	-- The alpha of the accent color over the face: normally, hovered and pressed.
 	local washIdle, washHov, washPress = 0, 0, 0
 	if not (tone or make.own) then
 		if not primary then washIdle = s.on and 0.14 or 0
 		elseif prime == "light" then washIdle = 0.4
 		elseif prime == "halo" then washIdle = 0
 		else washIdle = s.on and 0.1 or 0 end
-		-- Primary (Setup's Next, and the like): resting wash must not swallow hover; halo slabs and glass panes
-		-- both need a clear under-mouse read on gradient themes.
+		-- "light" and "halo" need a clearly stronger hover, or you can't see it with a gradient accent.
 		if primary and prime == "light" then washHov = 0.52
 		elseif primary and prime == "halo" then washHov = 0.12
 		else washHov = max(washIdle, 0.08) end
@@ -2384,8 +2309,7 @@ function P.KeyLook(b, now, easing)
 	s.wash:SetAlpha(washTo)
 	local rest = plate and not down and not tone and make.rest or 0
 	local top = prime == "halo" and 0 or 0.9
-	-- The light along its top, the same three ways.
-	-- (a make of the game's own art lights itself, its highlight: ours would lie on its bevel as a second rim)
+	-- The alpha of the light along the top, the same way. Complete button art (make.own) already includes it.
 	local lightIdle, lightHov, lightPress = 0, 0, 0
 	if not make.own then
 		if primary and not tone then
@@ -2396,40 +2320,34 @@ function P.KeyLook(b, now, easing)
 		end
 	end
 	local lightTo = lightIdle + (lightHov - lightIdle) * hb * (1 - pb) + (lightPress - lightIdle) * pb
-	-- (A look's own art lights itself: what comes up under the mouse is drawn for it.)
 	if b.shyArt then lightTo = 0 end
 	if lightTo > 0.004 and b.light.shyTintBeforeFade then b.light.shyTintBeforeFade(b.light) end
 	b.light:SetAlpha(lightTo)
-	-- (On its way between two states only its face and lights move: the ink is laid as the state changes, and
-	-- again as it gets there.)
+	-- Text colors are only set when a fade starts and when it ends.
 	if easing then
 		if b.OnLook then b:OnLook(s) end
 		return
 	end
-	-- The ink, held to read on the face as it is seen (the contrast floor): the words at a label's, a glyph at a
-	-- glyph's, whatever the accent or the ramp where the button stands.
+	-- Text and glyph colors, adjusted to read on the face.
 	local face = tone and Shade(tone, (down and KEY.TONE.held) or (lit and KEY.TONE.hot) or KEY.TONE.rest) or KeyFacePress(s, make, s.fill, primary, down and 1 or 0)
 	local seen = KEY.SeenOf(s, b, face, washTo + (over and not down and (hover.lift or 0) or 0))
-	-- The side its ink keeps (light or dark), as its face is seen at rest: every state keeps it.
+	-- Light or dark text is chosen for the normal state, and the others keep it.
 	local still = tone and Shade(tone, KEY.TONE.rest) or KeyFacePress(s, make, s.fill, primary, 0)
 	local polar = UI.KeyPolar(KEY.SeenOf(s, b, still, prime == "light" and 0.4 or 0))
 	local dyed = prime and prime ~= "fill" and KEY.FloorOf(s, C.head, face, Theme.LC_LABEL, polar) or nil
 	local ink = (primary and (dyed or C.onFill)) or tone or s.mark or (lit and C.head) or nil
-	-- (A make that letters its buttons itself, as the game's templates do: its ink at rest, under the mouse and out
-	-- of use, on a plate with no meaning's color and no mark of its owner's.)
+	-- The make's text color (make.inks), if the button has no color set by its owner.
 	local said = make.inks and plate and not (tone or s.mark) and ((not live and make.inks.off) or (over and make.inks.lit) or make.inks.rest) or nil
 	if s.words and Ours(s.words, s.ink) then
 		s.ink = said or (plate and KEY.FloorOf(s, ink or C.text, seen, Theme.LC_LABEL, polar)) or (ink or C.text)
 		Theme.Ink(s.words, s.ink)
 	end
-	-- Its words in the theme's text effect, at least a shadow where the look lifts what stands on its buttons
-	-- (again only when the look changed).
+	-- The text gets at least a shadow, whatever the text effect setting, in makes that shade what's on their buttons.
 	if s.words and s.lettered ~= b.shyKeyLook then
 		s.lettered = b.shyKeyLook
 		Theme.Letter(s.words, KEY.LETTER[UI.KeyLift(make) > 0])
 	end
-	-- (A bare piece at rest shows no face: its glyphs stand on what is behind them, in the ink their owner gave.)
-	-- (Beside such words a glyph wears their ink, or its owner's at rest.)
+	-- Next to text in the make's color, glyphs take the same one, except that s.rest, if set, wins in the normal state.
 	local beside = said and s.words and ((over or not live or not s.rest) and said or s.rest) or nil
 	for _, glyph in ipairs(s.glyphs) do
 		local mark = ink or s.rest or C.dim
@@ -2440,15 +2358,15 @@ function P.KeyLook(b, now, easing)
 	if b.OnLook then b:OnLook(s) end
 end
 
--- A piece that waited out of sight: painted as it shows, unless it was painted ahead since the theme last changed.
+-- Repaints a button unless that was done since the last theme change.
 function KEY.Repaint(f)
 	if KEY.painted[f] == KEY.round then return end
 	local repaint = keyed[f]
 	if repaint then repaint(f) else P.KeyLook(f, true) end
 end
 
--- A button made out of sight is dressed ahead, at rest: a few a frame within a share, a while after you log in,
--- never in a fight. One shown before its turn is dressed as it shows.
+-- Paints hidden buttons ahead of time, a few per frame, so a window opens faster. It starts KEY.AHEAD.WAIT seconds after
+-- login and pauses in combat.
 do
 	local A = KEY.AHEAD
 	function KEY.Due(b)
@@ -2495,6 +2413,6 @@ do
 	end)
 end
 
--- (For the parts after this one.)
+-- For the UI files loaded after this one.
 P.EaseBlend, P.Fade, P.Held, P.KEY, P.KeySliced, P.WashVertex = EaseBlend, Fade, Held, KEY, KeySliced, WashVertex
 P.keyed = keyed

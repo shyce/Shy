@@ -1,13 +1,9 @@
--- Decoupled bridge between ShyQuest and ShyScanner:
---   classifies elusive multi-cluster starter-drop and single-target roaming quest NPCs (like Lost Stalker, Lost Knight,
---   Lost Watcher, Lost Defender, Lakota'mani, Owatanka, Washte Pawne, Malevolent Mirage, Elmpaw)
---   registers them with ShyScanner:Watch("quest", ...) while you quest in their zone
---   keeps your route from walking empty spawn clusters, for those that spawn at any of several spots far apart
---   (S.Scattered); one that walks a known path is gone to like any other creature
---   the quest card lists those kept off the route ("WATCHING FOR"), and they lead once you are about to leave their
---   zone for good (Guide.lua, reads.Returned; without a guide, Route.lua, keep.Collect)
---   registers active quest mobs with ShyScanner:MarkTargets("quest", ...) so nearby quest mobs are auto-marked
---   leads you straight to an elusive quest creature the instant ShyScanner spots one nearby
+-- Works with ShyScanner to find quest creatures that are hard to find, and to put raid markers on quest mobs.
+--
+-- "Elusive" creatures are rares, roamers and ones that spawn over a wide area. ShyScanner watches for them.
+-- "Scattered" ones are the elusive creatures with no one place to look. If one drops an item that starts a quest,
+-- that quest stays off your route and shows under "WATCHING FOR" on the card. It goes back on the route when
+-- ShyScanner spots the creature, or before you leave its zone for good. Without ShyScanner nothing is held back.
 
 local _, ns = ...
 local T = ns.T
@@ -16,16 +12,17 @@ local D, L, W, R, G, I = ns.Data, ns.Log, ns.World, ns.Route, ns.Guide, ns.Index
 local S = {}
 ns.Scanner = S
 
-local MIN_CLUSTERS = 4
-local MIN_SPAN = 2500          -- 25% of a zone map's 0..9999 span across at least MIN_CLUSTERS clusters
-local SPOT_GAP = 1500          -- 15% of a zone map between one group of spawn points and the next: spots far apart
-local SIGHTING_FRESH = 90      -- seconds a live sighting promotes an elusive quest step onto the route
-local QUEST_MARKERS = { 8, 7, 6, 4, 3, 2, 1 }
+-- Spawn points are in 0 to 9999 across a zone map, stored as x, y, x, y.
+local MIN_CLUSTERS = 4         -- fewer spawn points than this never count as a wide area
+local MIN_SPAN = 2500          -- a wide area is at least a quarter of the map from corner to corner
+local SPOT_GAP = 1500          -- points this far from the rest are a separate spot
+local SIGHTING_FRESH = 90      -- seconds a spotted creature stays on the route
+local QUEST_MARKERS = { 8, 7, 6, 4, 3, 2, 1 }   -- no moon (5), which marks the creatures we watch for
 
 local elusiveNpcCache = {}     -- npcID -> bool
 local scatteredNpcCache = {}   -- npcID -> bool
-local elusiveStarterCache = {} -- questID -> { npc, item } or false
-local recentSighted = {}       -- npcID -> GetTime() when SHY_SCANNER_SEEN last fired
+local elusiveStarterCache = {} -- questID -> { npc, item, quest } or false
+local recentSighted = {}       -- npcID -> when it was last spotted
 
 local function ScannerAddon()
 	local sc = Shy.addons and Shy.addons.Scanner
@@ -38,10 +35,9 @@ local function ElusiveWatchingOn()
 	if not sc then return false end
 	return not (sc.db and sc.db.quests == false)
 end
-S.Active = ElusiveWatchingOn
 ns.elusiveActive = false
 
--- Whether creature `id` is an elusive multi-cluster roamer, patroller or rare rather than a stationary mob camp.
+-- True for rares (rank 2 and 4), creatures that walk a path, and ones that spawn over a wide area.
 function S.ElusiveNpc(id)
 	if not id then return false end
 	local cached = elusiveNpcCache[id]
@@ -80,9 +76,8 @@ function S.ElusiveNpc(id)
 	elusiveNpcCache[id] = isElusive
 	return isElusive
 end
-ns.ElusiveNpc = S.ElusiveNpc
 
--- For a quest started solely by an item dropped by a single elusive creature, returns `{ npc, item }`, else nil.
+-- Returns { npc, item, quest } if the quest only starts from an item, and only one creature drops it, an elusive one.
 function S.ElusiveStarterQuest(questId)
 	if not questId then return nil end
 	local cached = elusiveStarterCache[questId]
@@ -109,8 +104,8 @@ function S.ElusiveStarterQuest(questId)
 end
 ns.ElusiveStarterQuest = S.ElusiveStarterQuest
 
--- Whether an NPC's spawn points on one map fall into groups at least SPOT_GAP apart. Starting from the first point,
--- it keeps adding the nearest one left: a step that long means there is another group.
+-- Whether spawn points form separate spots. Starts at the first point and keeps adding the nearest one left. If the
+-- nearest is ever SPOT_GAP away, it belongs to another spot.
 local function FarApart(points)
 	local count = math.floor(#points / 2)
 	local added, near = {}, {}
@@ -132,9 +127,8 @@ local function FarApart(points)
 	return false
 end
 
--- Whether there is no one place to go for creature `id`: a rare, which may not be up, or one that spawns at any of
--- several spots far apart. Narrower than ElusiveNpc, which only says what is worth watching for. One that walks a
--- known path, or whose spawn points fill a single area, can be walked to, so the guide sends you there.
+-- True if there's no one place to look: a rare, which may not be up, or several spots far apart. Creatures that walk
+-- a path or fill one wide area are elusive but not scattered, so your route still sends you there.
 function S.Scattered(id)
 	local known = scatteredNpcCache[id]
 	if known ~= nil then return known end
@@ -154,26 +148,23 @@ function S.Scattered(id)
 	return known
 end
 
--- { npc, item } of a quest started only by an item from a creature there is no one place to go for, else nil.
 local function ScatteredStarter(questId)
 	local info = S.ElusiveStarterQuest(questId)
 	return info and S.Scattered(info.npc) and info or nil
 end
 
--- Quests that stopped waiting this session: the guide leaves the creature's zone for good, so it goes there now.
+-- Quests we no longer hold back this session, because your guide is about to leave the creature's zone.
 local chased = {}
 function ns.ElusiveChase(questId) chased[questId] = true end
 function ns.ElusiveChased(questId) return chased[questId] == true end
 
--- Whether such a quest waits beside the route: still to be started (not in the log, not done, its item not in the
--- bags) and not gone for (ns.ElusiveChase). The guide's later steps for it wait until it is taken (Guide.lua).
+-- Whether a quest is held off the route until its creature is found. Later guide steps for it wait too (Guide.lua).
 function ns.ElusiveWaits(questId)
 	local info = ScatteredStarter(questId)
 	return info ~= nil and not chased[questId] and ElusiveWatchingOn() and not L.Has(questId) and not L.Done(questId)
 		and (C_Item.GetItemCount(info.item) or 0) == 0
 end
 
--- The maps its creature spawns on, and whether you are on one of them.
 function ns.ElusiveMaps(info)
 	if not info.maps then
 		info.maps = {}
@@ -195,16 +186,15 @@ local function RecentlySighted(npcId)
 	return at ~= nil and (GetTime() - at) < SIGHTING_FRESH
 end
 
--- What the quest card says of a quest held off the route (Card.lua, "WATCHING FOR"): the creature looked for, the
--- quest its item starts, and whether ShyScanner has seen it before.
+-- The card's row for a quest held back. `seen` is true if ShyScanner has ever seen the creature.
 local function Watched(info)
 	local npc, quest, sc = D.Npc(info.npc), D.Quest(info.quest), ScannerAddon()
 	return { npc = info.npc, item = info.item, quest = info.quest, name = npc and npc.name or "A creature",
 		starts = quest and quest.name or nil, seen = sc ~= nil and sc.Seen ~= nil and sc:Seen(info.npc) ~= nil }
 end
 
--- Zone mode: defer walking to an elusive starter-drop pickup until ShyScanner spots the dropper or the item is looted.
--- Returns what the card says of it (Watched), or false. One you put on your route yourself is never deferred.
+-- For routes without a guide. Returns the card's row if this quest is held back, or false if it goes on the route.
+-- Quests you picked yourself always go on it.
 function ns.ElusivePickup(quest)
 	if not (quest and ns.ElusiveWaits(quest.id)) then return false end
 	local info = ScatteredStarter(quest.id)
@@ -212,12 +202,13 @@ function ns.ElusivePickup(quest)
 	return Watched(info)
 end
 
+-- Guide commands that a step can have besides taking the quest. Any other means there's more to do there.
 local PASSIVE_STEP_CMDS = {
 	[""] = true, ["goto"] = true, mob = true, target = true, unitscan = true, use = true,
 }
 
--- { npc, item, quest } when all a guide step does is take a quest from a scattered creature's item, else nil.
--- Only the step's own words and the data decide it, so the answer is kept with the step.
+-- Returns { npc, item, quest } if all a guide step does is take a quest from a scattered creature's item. The answer
+-- never changes for a step, so it's kept.
 local stepStarterCache = setmetatable({}, { __mode = "k" })
 local function ReadStepStarter(step)
 	local questId, collectItem
@@ -249,14 +240,13 @@ function ns.ElusiveStepStarter(step)
 	return info or nil
 end
 
--- Guide mode: treat a pure elusive starter-drop step as a non-blocking side step while ShyScanner watches for it.
+-- Whether the guide can carry on past this step while ShyScanner watches for the creature.
 function ns.ElusiveGuideStep(step)
 	local info = ns.ElusiveStepStarter(step)
 	return info ~= nil and ns.ElusiveWaits(info.quest)
 end
 
--- Route.lua's GuideStops: hold an elusive side step off the walking route until spotted or looted.
--- Returns what the card says of it (Watched), or false.
+-- The same as ElusivePickup, for a guide step (GuideStops in Route.lua).
 function ns.ElusiveDeferStop(view)
 	if not (view and view.lines and ElusiveWatchingOn()) then return false end
 	local questId
@@ -306,7 +296,7 @@ local function BuildWatchEntry(npcId, map, kind, quest, itemId, why, marker)
 	}
 end
 
--- Feeds watched elusive quest spawns and active nearby quest mob raid markers into ShyScanner.
+-- Tells ShyScanner which creatures to watch for and which mobs to mark. Runs on every route rebuild.
 function S.Sync()
 	local sc = ScannerAddon()
 	if not sc then return end
@@ -320,7 +310,7 @@ function S.Sync()
 		end
 	end
 
-	-- 1. Elusive item-started quests available in this zone
+	-- Watch: quests in this zone that start from an elusive creature's item.
 	if map and L.StartsOn then
 		for _, quest in ipairs(L.StartsOn(map) or {}) do
 			local info = not L.Has(quest.id) and not L.Done(quest.id) and S.ElusiveStarterQuest(quest.id)
@@ -330,7 +320,7 @@ function S.Sync()
 		end
 	end
 
-	-- 2. Elusive single-target active quest objectives in the player's log
+	-- Watch: elusive creatures your quests need just one of.
 	for qid, logEntry in pairs(L.entries or {}) do
 		local quest = not logEntry.complete and D.Quest(qid)
 		if quest then
@@ -352,19 +342,20 @@ function S.Sync()
 		end
 	end
 
-	-- 3. Explicit .unitscan targets from live guide steps
+	-- Watch: creatures your guide asks to scan for (.unitscan).
 	if ns.StepTargets then
 		local list, stepMarkers = ns.StepTargets()
 		for _, target in ipairs(list) do
 			if target.kind == "scan" and target.npc then
-				AddWatch(BuildWatchEntry(target.npc, map, "quest", nil, nil, "Guide step target", stepMarkers[target.name] or 5))
+				AddWatch(BuildWatchEntry(target.npc, map, "quest", nil, nil, "From your guide", stepMarkers[target.name] or 5))
 			end
 		end
 	end
 
 	sc:Watch("quest", watched)
 
-	-- 4. Active quest mobs for automatic raid-target marking on nearby nameplates
+	-- Mark: your guide's targets keep their markers, and other quest mobs share the rest. Mobs go in by ID and by
+	-- name in lower case.
 	local marks = {}
 	local used = {}
 	if ns.StepTargets then

@@ -1,26 +1,23 @@
--- Shy.Alerts: the three ways the family tells you something in a fight, each made once for every addon.
--- Never louder than the fight: an icon wears one light, the screen's edge one, and an alert's sound waits its turn.
+-- Shy.Alerts: the three ways an addon can alert you in combat. Which spells alert, and when, is in AlertRules.lua.
 --
--- A sound, from a short set:
+-- Sounds:
 --   Alerts.SOUNDS                    { { key, text, kit }, ... }
---   Alerts.Play(key [, quiet])       quiet: an alert's own, left out when any sound of the set played just before
+--   Alerts.Play(key [, quiet]) -> played   quiet: skipped when another of these sounds played in the last GAP seconds
 --
--- A light on a spell's own icon: its icon in the cooldown manager, or its button on our action bars (while the bars
--- are ours) where the cooldown manager doesn't show it. A frame, a wash and a sheen across it in your color, our own
--- textures on the button and nothing more. Each thing that lights icons has a lamp, and where two would light one
--- icon the lamp with the lower order does.
---   local lamp = Alerts.Lamp({ order, key = function(spellID) return key end, placed = function(shown) end })
---   lamp.lit[key] = { look = "open" | "stance" | "aggro", note }   or nil: what should light now
---   Alerts.Paint()                   every icon as the lamps now say. placed(shown): the keys lit on an icon
---                                    in view, after each paint
---     open     your color, a sheen crossing it: there to be used
---     stance   gold, still, with a note at its foot: there but for something (the stance it needs)
---     aggro    red: a mob has turned
+-- A light on a spell's icon in the cooldown manager. If it isn't visible there, its button on our action bars is lit
+-- instead. Blizzard's action buttons are never lit. Each addon that lights icons makes a lamp. When two lamps want the
+-- same icon, the one with the lower order gets it.
+--   local lamp = Alerts.Lamp({ order = 50, key = function(spellID) return key end, placed = function(shown) end })
+--       key       turns a spell ID into the lamp's key for it, nil if it isn't one of the lamp's spells
+--       placed    optional: runs after each paint. shown[key] = true for each lit icon that is visible.
+--   lamp.lit[key] = { look = "open" | "stance" | "aggro", note = text }   or nil for no light. Then call Paint.
+--       open     accent color, with a moving shine: you can use it
+--       stance   gold and still, with the note at the bottom: you'd need something first, such as another stance
+--       aggro    red: a mob has turned away from you
+--   Alerts.Paint()                   updates every icon
 --
--- The light round the screen (Shy.Edge), once, in your color:
---   Alerts.Pulse() -> shown          false where a light before it holds the edge
---
--- Which spells alert, and when, is AlertRules.lua.
+-- One pulse of light around the screen's edge (Shy.Edge), in the accent color:
+--   Alerts.Pulse() -> shown          false when a more important light is using the edge
 
 local Shy = Shy
 local UI, Slot, B, Theme = Shy.UI, Shy.Slot, Shy.Brand, Shy.Theme
@@ -37,7 +34,7 @@ A.SOUNDS = {
 	{ key = "chime", text = "Chime", kit = SOUNDKIT.UI_BNET_TOAST },
 	{ key = "bell", text = "Bell", kit = SOUNDKIT.READY_CHECK },
 }
-local GAP = 1.2              -- seconds an alert's sound waits after any other
+local GAP = 1.2              -- seconds
 local played = -GAP
 
 function A.Play(key, quiet)
@@ -57,8 +54,8 @@ end
 -- The light on a button
 ---------------------------------------------------------------------------
 
-local BUTTON = 45            -- the size the art is drawn for; other icons scale from it
-local RIM = 3                -- how far a button's frame overlaps its icon
+local BUTTON = 45            -- the button size the art is drawn for
+local RIM = 3                -- how far a button's border overlaps its icon, at that size
 local SWEEP_TIME, SWEEP_REST = 0.7, 0.5
 local LOST = Shy.Theme.THREAT.lost
 local VIEWERS = { { name = "EssentialCooldownViewer", size = 50 }, { name = "UtilityCooldownViewer", size = 30 } }
@@ -74,7 +71,7 @@ local function Piece(button, layer, sublevel, piece, k)
 	return t
 end
 
--- Laid for an icon `size` across, again whenever that changes (a bar's buttons resized).
+-- Sizes the art for an icon of this size. Does nothing if the size is the same as last time.
 local function Lay(art, button, size)
 	if art.size == size then return end
 	art.size = size
@@ -116,7 +113,7 @@ local function Art(button, size)
 	art.wash:SetColorTexture(1, 1, 1)
 	art.wash:SetBlendMode("ADD")
 	art.wash:AddMaskTexture(art.mask)
-	-- A looping, masked animation: no script runs while it sweeps.
+	-- The moving shine is an animation, so it needs no script.
 	art.sheen = button:CreateTexture(nil, "ARTWORK", nil, 7)
 	art.sheen:SetTexture(B.SHEEN)
 	art.sheen:SetBlendMode("ADD")
@@ -127,7 +124,7 @@ local function Art(button, size)
 	art.cross = art.sweep:CreateAnimation("Translation")
 	art.cross:SetDuration(SWEEP_TIME)
 	art.cross:SetEndDelay(SWEEP_REST)
-	-- A note (the stance it needs), small, on a fade at the icon's foot.
+	-- A dark gradient behind the note.
 	art.fade = button:CreateTexture(nil, "OVERLAY", nil, 3)
 	art.fade:SetColorTexture(1, 1, 1)
 	Shy.Gradient(art.fade, "VERTICAL", 0, 0, 0, UI.UNDER_WORDS, 0, 0, 0, 0)
@@ -136,23 +133,30 @@ local function Art(button, size)
 	Lay(art, button, size)
 	art.parts = { art.glow, art.rim, art.wash, art.sheen, art.fade, art.note }
 	art.lit = { art.glow, art.rim, art.wash }
+	-- A gradient runs across the whole bar, as on its slots.
+	for _, part in ipairs(art.lit) do Theme.Along(part, button:GetParent()) end
 	for _, part in ipairs(art.parts) do part:Hide() end
 	arts[button] = art
 	return art
 end
 
--- A light's colors in the look it wears now.
 local function Tint(art)
 	local look = art.look
 	if not look then return end
+	if look == "open" then
+		-- Tinted through the theme, so it follows a gradient.
+		Theme.Tint(art.glow, Theme.Accent, 0.9)
+		Theme.Tint(art.rim, Theme.Accent, 1)
+		Theme.Tint(art.wash, Theme.Accent, 0.14)
+		Theme.Ink(art.note, Theme.Accent)
+		return
+	end
 	local r, g, b
 	if look == "aggro" then
 		r, g, b = LOST[1], LOST[2], LOST[3]
-	elseif look == "stance" then
+	else
 		local c = UI.colors.alert
 		r, g, b = c[1], c[2], c[3]
-	else
-		r, g, b = Theme.Accent()
 	end
 	art.glow:SetVertexColor(r, g, b, look == "stance" and 0.45 or 0.9)
 	art.rim:SetVertexColor(r, g, b)
@@ -160,7 +164,7 @@ local function Tint(art)
 	art.note:SetTextColor(r, g, b)
 end
 
--- Lights a button in a look, or (nil) puts it out.
+-- light: an entry of lamp.lit. nil removes the light.
 local function Paint(button, size, light)
 	local art = light and Art(button, size) or arts[button]
 	if not art then return end
@@ -182,8 +186,8 @@ local function Paint(button, size, light)
 	art.fade:SetShown(note ~= nil)
 end
 
--- What lights an icon holding either of two spells (the one it shows, the one it is): the first lamp that has
--- a light for it. onBar: an action button, which a lamp lights only when no icon in view wears the light.
+-- The first lamp with a light for this icon: returns the light, the lamp and the lamp's key, or nil. a, b: the spell the
+-- icon shows and its base spell. onBar: skip lights that are already visible somewhere else.
 local function Pick(a, b, onBar)
 	for _, lamp in ipairs(lamps) do
 		local key = a ~= nil and lamp.key(a) or nil
@@ -193,8 +197,7 @@ local function Pick(a, b, onBar)
 	end
 end
 
--- The cooldown viewers' icons, once Blizzard_CooldownViewer has loaded. Their icons are pooled: whatever an
--- icon held at the last look, it is asked again.
+-- Paints the cooldown manager's icons. They're pooled, so each may show another spell than last time.
 local function Items()
 	if not C_AddOns.IsAddOnLoaded("Blizzard_CooldownViewer") then return end
 	for _, v in ipairs(VIEWERS) do
@@ -203,7 +206,7 @@ local function Items()
 			Shy.Scriptless(viewer)
 			for item in viewer.itemFramePool:EnumerateActive() do
 				if not issecretvalue(item) then
-					-- CooldownViewer items are shown with secret aura booleans in combat and must never carry script handlers.
+					-- The game shows and hides these with secret values in combat, so they must never get a script.
 					Shy.Scriptless(item)
 					local ok, shown = pcall(item.GetSpellID, item)
 					if not ok or issecretvalue(shown) then shown = nil end
@@ -212,7 +215,7 @@ local function Items()
 					local light, lamp, key = Pick(shown, base, false)
 					Paint(item, v.size, light)
 					local visible = light and item:IsVisible()
-					if visible and not issecretvalue(visible) then lamp.shown[key] = true end
+					if not issecretvalue(visible) and visible then lamp.shown[key] = true end
 				end
 			end
 		end
@@ -227,14 +230,13 @@ local function ButtonSpell(cell)
 	if kind == "spell" or (kind == "macro" and sub == "spell") then return id end
 end
 
--- How wide one of our buttons stands now (never secret: they're ours).
 local function Wide(button)
 	local wide = button:GetWidth()
 	if issecretvalue(wide) or not wide or wide <= 0 then return BUTTON end
 	return wide
 end
 
--- Action buttons are lit only while the bars are ours (Shy.Bars.Provided): the game's own are left as it draws them.
+-- Action buttons are lit only when they're ours (Shy.Bars.Provided).
 function A.Paint()
 	for _, lamp in ipairs(lamps) do wipe(lamp.shown) end
 	Items()
@@ -258,7 +260,7 @@ end
 
 local function Later() C_Timer.After(0, A.Paint) end
 
--- The viewer hands its icons out again: light them as they now are, next frame.
+-- RefreshData reassigns the icons.
 local function Hook()
 	if hooked or not C_AddOns.IsAddOnLoaded("Blizzard_CooldownViewer") then return end
 	hooked = true
@@ -288,8 +290,7 @@ function A.Lamp(opts)
 		watcher:SetScript("OnEvent", function(_, _, name)
 			if name == "Blizzard_CooldownViewer" then Hook() end
 		end)
-		-- Your color moved: a light in sight takes it now, one out of sight as it comes into sight. Nothing else
-		-- changed: what is lit stays lit.
+		-- Recolors the lights. WhenSeen returns true for a hidden button, and recolors it when it shows.
 		Shy:On("SHY_THEME", function()
 			for button, art in pairs(arts) do
 				if art.look and not Shy.WhenSeen(button, art, Tint) then Tint(art) end
@@ -304,8 +305,8 @@ end
 -- The screen's edge
 ---------------------------------------------------------------------------
 
-local PULSE = 0.9            -- seconds the edge takes to come up and go
-local ORDER = 20             -- after a class's own light
+local PULSE = 0.9            -- seconds
+local ORDER = 20             -- less important than a class addon's light
 local edge, since = nil, 0
 
 local function Glow(_, dt)

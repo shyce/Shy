@@ -1,11 +1,11 @@
--- What you could farm: creatures out in the world, and the items you get from them or from nodes.
--- Not farms: townsfolk, guards, vendors, quest givers, your friends, anything only sold, and anyone
--- only in a dungeon. With ShyFarm on, a creature must be in its loot tables (it has something to loot).
+-- What you could farm: creatures out in the world, and the items they or a node give.
+-- Left out: guards and townsfolk, vendors, quest givers, dungeon creatures, and items that are only sold.
+-- With ShyFarm on, a creature must also be in its loot tables.
 --
---   Fa.Creature(npc)          whether you could farm a creature
---   Fa.Item(id)               where an item is best farmed: { kind = "n" | "o", id, name, chance } (the creature
---                             likeliest to drop it, else a node that holds it), or nil for one you can't farm
---   Fa.Search(text, kinds)    T:Farmable's answer (ShyQuest.lua has its fields)
+--   Fa.Creature(npc) -> boolean
+--   Fa.Item(id)               { kind = "n" | "o", id, name, chance }: the creature likeliest to drop it, else a
+--                             node that holds it. nil when you can't farm it
+--   Fa.Search(text, kinds)    see T:Farmable in ShyQuest.lua
 
 local ADDON, ns = ...
 local D = ns.Data
@@ -13,14 +13,14 @@ local D = ns.Data
 local Fa = {}
 ns.Farmable = Fa
 
--- Most of each kind a search gives, most in all, letters before one; how many of a kind are weighed for your level
--- before the best are kept; levels over yours a creature may be and still be one you'd farm (ShyQuest's own rule).
+-- each: most results of one kind, picked from the first `pool` matches. most: results in all. least: letters
+-- before a search runs. above: levels over yours a creature may be and still suit you.
 local K = { each = 14, most = 40, least = 2, pool = 80, above = 3 }
-local FACTION = { A = true, H = true }          -- one side's own: its guards and its towns' people
+local FACTION = { A = true, H = true }          -- friendly to one side: guards and townsfolk
 local NONE = {}
 local ALL_KINDS = { creature = true, item = true }
 
-local creatures, asked = {}, 0   -- [npc] = true | false, once asked (no more than the data's creatures)
+local creatures, asked = {}, 0   -- cache of Fa.Creature: [npc] = boolean
 if Shy.Memory then
 	Shy.Memory.Cache("quest: farmable creatures", function()
 		wipe(creatures)
@@ -35,7 +35,7 @@ local function Outside(thing)
 	return false
 end
 
--- (ShyFarm turned off or on: its loot tables go or come, so what was asked is asked again.)
+-- The answers depend on ShyFarm's loot tables, so they go when it's switched on or off.
 local function Forget(a)
 	if a and a.suffix ~= "Farm" then return end
 	wipe(creatures)
@@ -44,7 +44,6 @@ end
 Shy:On("SHY_SLEPT", Forget)
 Shy:On("SHY_JOINED", function() Forget() end)
 
--- (ShyFarm's loot tables, when it is on: a creature they don't know has nothing to loot.)
 local function Loots(npc)
 	local farm = Shy.addons.Farm
 	if not (farm and farm.Loots) then return true end
@@ -88,9 +87,8 @@ function Fa.Item(id)
 	return { kind = from.kind, id = from.id, name = thing and thing.name, chance = from.chance }
 end
 
--- One kind's names holding `text`, prefix matches first, as many as `room` that pass `ok(id)`; a creature's IDs of
--- one name are one entry, and of anything else the first alone. (D.NameHit: the names are looked through where they
--- stand, a pass for those that begin with it and one for the rest.)
+-- Up to `room` names that contain `text`, as lists of the IDs that pass `ok(id)`. The first pass finds names that
+-- begin with it, the second the rest. Creatures that share a name are one entry; for items only the first ID counts.
 local found = {}
 local function Matches(kind, text, room, ok)
 	local out = {}
@@ -115,8 +113,8 @@ local function Matches(kind, text, room, ok)
 	return out
 end
 
--- How well a creature suits you to farm, lower better: one at your level first, one below by how far below, one
--- more than K.above over you last. Nodes and creatures the data has no level for stand in the middle.
+-- How well a creature suits your level, lower is better: 0 at your level, one more per level below it, 100 and up
+-- when it's too high for you. 20 for nodes and creatures with no known level.
 local function Fit(npc)
 	local thing = npc and D.Npc(npc)
 	if not (thing and thing.maxLevel > 0) then return 20 end
@@ -125,7 +123,6 @@ local function Fit(npc)
 	return math.max(0, level - thing.maxLevel)
 end
 
--- Best first: the one that suits your level, then a name that begins with what was typed, then by name.
 local function OrderCompare(a, b)
 	if a.fit ~= b.fit then return a.fit < b.fit end
 	if a.starts ~= b.starts then return a.starts end

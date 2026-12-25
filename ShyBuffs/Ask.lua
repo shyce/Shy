@@ -18,8 +18,8 @@ end
 local MENUS = { "PLAYER", "PARTY", "RAID_PLAYER", "RAID", "TARGET", "FOCUS" }
 
 -- How players ask, in the voice you pick (askVoice): {name} is their first name, {what} the buffs. Whispers and
--- thanks rotate so it never reads like a bot. one: to your group when one person can give it all. all: to your
--- group or everyone nearby. The "Many" lines are for MANY buffs or more: nobody types four buff names mid-sentence.
+-- thanks rotate, so you don't repeat yourself. one: to your group when one person can give it all. all: to your
+-- group or everyone nearby. The "Many" lines are for MANY buffs or more, and list them after the question.
 local VOICES = {
 	friendly = {
 		whisper = { "Hi {name}, can I get {what} from you?", "Hey {name}, could I get {what}, please?",
@@ -120,9 +120,8 @@ local function Close(unit)
 	return not Secret(inRange, checked) and checked and inRange or false
 end
 
--- THANK: a thank-you only goes out for buffs that arrived within `within` seconds of the ask. It's timed like a quick
--- typist: never instant, but before you'd think to type one yourself. `notice` seconds, plus `letter` per letter,
--- plus up to `loose` at random, so no two land on the same beat.
+-- A thank-you only goes out for buffs that arrived within `within` seconds of the ask. It's delayed as if typed by
+-- hand: `notice` seconds, plus `letter` per letter, plus up to `loose` at random.
 local THANK = { within = 300, notice = 1, letter = 0.03, loose = 0.5 }
 
 -- How long a person would take to type `text`, in seconds.
@@ -198,7 +197,7 @@ function A.Wanted(only)
 end
 
 -- Whether the ask button asks for this buff: a long one cast on you (Stamina, Intellect, a blessing; Thorns while
--- you tank). Not conjured items or situational buffs, which have their own icons.
+-- you tank). Not conjured items or situational buffs, which have separate icons.
 function A.Matters(buff)
 	if buff.self or buff.ask or buff.item then return false end
 	return not buff.tank or B.Tanking()
@@ -417,7 +416,7 @@ function A.SayLine(wanted)
 	return Line("all", wanted, nil, A.Says)
 end
 
--- An ask went out through the game's own chat (a secure menu row). Recorded the same way as a whisper.
+-- An ask went out in say, party or raid chat (a secure menu row). Recorded the same way as a whisper.
 function A.Said(list, who)
 	local now = GetTime()
 	for _, b in ipairs(list) do byBuff[b.key] = { at = now, who = who } end
@@ -482,7 +481,7 @@ function A.Person(unit, buff, name)
 	end
 	if #list == 0 then return false end
 	local first = First(unit) or FirstOf(name)
-	-- Whispers are the only chat an addon may send by itself. Say, party and raid go through the game's own chat.
+	-- Whispers are the only chat an addon may send by itself. Say, party and raid need a secure macro.
 	said = said + 1
 	C_ChatInfo.SendChatMessage(Line("whisper", list, first, A.Says, said), "WHISPER", nil, name)
 	local now, who, class = GetTime(), first, nil

@@ -1,19 +1,18 @@
--- Shy.UI's small windows and cards: the copy box, the spinner, the field to write in, the question to be
--- sure of (UI.Confirm), Esc for a card (UI.Esc) and groups of settings (UI.Group).
--- (A part of Shy.UI: what it shares with the others comes and goes through ns.ui. UI.lua says what each holds.)
+-- Part of Shy.UI: the copy box, the spinner, the copy and write fields, the confirmation card (UI.Confirm), the game's
+-- popups, Esc for cards (UI.Esc) and groups of settings (UI.Group).
+-- UI.lua lists all the parts. They share private functions through ns.ui.
 
 local _, ns = ...
 local P = ns.ui
 local UI, Theme, C, abs, floor, max, min = Shy.UI, Shy.Theme, Shy.UI.colors, math.abs, math.floor, math.max, math.min
 local MENU = P.MENU
 
--- Copy box: a movable popup of lines to select and copy with Ctrl+C.
+-- Copy box: a movable window of lines to select and copy with Ctrl+C.
 --
--- An edit box's own selection highlight is misplaced on lines with Chinese, Korean or Cyrillic
--- text, so the lines are drawn as font strings, one row each, with our own row highlight. Ctrl+C
--- copies from a hidden edit box that always holds the selected rows, fully selected.
+-- An edit box draws its selection in the wrong place on Chinese, Korean and Cyrillic text. So each line is a font
+-- string with a highlight texture, and Ctrl+C copies from a hidden edit box that always holds the selected lines.
 
--- Strips chat markup: links keep their label; colors and icons are removed.
+-- Removes colors and icons from chat text. Links keep their label.
 function UI.PlainText(text)
 	text = text:gsub("|H.-|h(.-)|h", "%1")
 	text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
@@ -94,7 +93,7 @@ function CopyBox:Press(i)
 	self.dragging = true
 end
 
--- The row at this offset below the top of the first (binary search).
+-- Returns the row at this distance below the top of the first one.
 function CopyBox:RowAt(offset)
 	local low, high = 1, #self.lines
 	while low < high do
@@ -104,7 +103,7 @@ function CopyBox:RowAt(offset)
 	return low
 end
 
--- Extends the selection to the row under the mouse; scrolls when dragged past the top or bottom.
+-- Extends the selection to the row under the mouse, and scrolls when dragged past the top or bottom.
 function CopyBox:Drag(elapsed)
 	if not IsMouseButtonDown("LeftButton") then
 		self.dragging = nil
@@ -123,13 +122,12 @@ function CopyBox:Drag(elapsed)
 	if row ~= self.last then self:Select(self.anchor, row) end
 end
 
--- UI.Spinner(parent, size) -> frame: something is on its way. A comet of the accent turning round a
--- faint ring of it, a spark of light at its head; it turns while shown (the game turns it, so it costs
--- nothing a frame). Follows the theme. size: units square (24 if nil).
+-- UI.Spinner(parent, size) -> frame: a loading spinner that turns while it's shown. size: 24 if nil.
+-- It uses the game's animations, so it needs no OnUpdate.
 local SPIN = {
 	art = Shy.MEDIA .. "Spinner",
-	seconds = 0.9,  -- a turn
-	track = 0.18,  -- the ring under the comet
+	seconds = 0.9,  -- per turn
+	track = 0.18,  -- alpha of the ring behind it
 }
 function UI.Spinner(parent, size)
 	local f = CreateFrame("Frame", nil, parent)
@@ -151,7 +149,7 @@ function UI.Spinner(parent, size)
 		group:SetLooping("REPEAT")
 		turning[i] = group
 	end
-	-- (Both started together, of one length: the spark stays on the head.)
+	-- Started together so the bright tip stays on the arc's end.
 	local function Turn()
 		for _, group in ipairs(turning) do group:Play() end
 	end
@@ -175,7 +173,7 @@ local function CreateCopyBox()
 	f:SetScript("OnDragStart", f.StartMoving)
 	f:SetScript("OnDragStop", f.StopMovingOrSizing)
 	local head = UI.Head(f, { size = "window", title = "", close = function() f:Hide() end })
-	-- What it holds stands on its body, clear of the look's work round the edge, the box that much bigger (UI.Body).
+	-- The body is inset from the look's frame art, and BodyFit makes the window bigger to match.
 	local body = UI.Body(f)
 	UI.BodyFit(f, COPY_BOX.w, COPY_BOX.h)
 	f.rows = {}
@@ -189,8 +187,7 @@ local function CreateCopyBox()
 	f.scroll = UI.ScrollArea(body, COPY_BOX.w - 28, COPY_BOX.h - top - 32)
 	f.scroll:SetPoint("TOPLEFT", 14, -top)
 
-	-- The edit box Ctrl+C copies from. It has keyboard focus while the box is open, so it also
-	-- handles Ctrl+A and Esc. It sits invisible in a 1x1 scroll frame.
+	-- The hidden edit box Ctrl+C copies from. It has keyboard focus, so it handles Ctrl+A and Esc too.
 	local holder = CreateFrame("ScrollFrame", nil, f)
 	holder:SetSize(1, 1)
 	holder:SetPoint("BOTTOMRIGHT")
@@ -210,7 +207,7 @@ local function CreateCopyBox()
 			f:Status(true)
 		end
 	end)
-	-- Typing would replace the selection: restore it.
+	-- Undoes typing.
 	edit:SetScript("OnTextChanged", function(_, typed)
 		if typed then f:Select(f.anchor, f.last) end
 	end)
@@ -223,6 +220,7 @@ local function CreateCopyBox()
 	return f
 end
 
+-- Opens the copy box with all of `text` selected.
 function UI.ShowCopyBox(title, text)
 	local f = UI.copyBox
 	if not f then
@@ -233,22 +231,20 @@ function UI.ShowCopyBox(title, text)
 	f:Show()
 	f:Fill(text)
 	f:Select(1, #f.lines)
-	-- Scroll to the newest lines, one frame later: the range isn't known until the rows are laid out.
+	-- Scrolls to the end a frame later. The range isn't known until the rows are laid out.
 	C_Timer.After(0, function()
 		f.scroll:SetVerticalScroll(f.scroll:GetVerticalScrollRange())
 		f.scroll:Update()
 	end)
 end
 
--- A copy field: a word, a link or a few lines to copy, laid over the piece that shows them with all of it selected,
--- so Ctrl+C takes it (an addon is given no clipboard of its own to write). It says so at its end, says "Copied" as
--- the keys are pressed and goes a moment after; Escape, a click anywhere else, the keyboard taken elsewhere or its
--- piece going out of sight put it away too.
---   UI.CopyField(owner, text, opts) -> the field   -- owner: the frame or region it lies over, from its top left
---       opts.width   at least this wide (the owner's width, and never under COPY.least)
---       opts.cursor  it stands at the cursor, not on the owner (a link in a line of chat); the owner going out of
---                    sight still puts it away
---   UI.CopyFieldOf() -> the field while one is up (.owner, .text), else nil;   UI.CopyFieldClose()
+-- Copy field: a small box with its text selected, ready for Ctrl+C. Addons can't write to the clipboard themselves.
+-- It closes after a copy, on Escape, on a click elsewhere, when it loses the keyboard, or when its owner is hidden.
+--   UI.CopyField(owner, text, opts) -> the field   placed over `owner`, a frame or region, from its top left
+--       opts.width   minimum width (it's never narrower than the owner or COPY.least)
+--       opts.cursor  place it at the cursor instead, for a link in chat
+--   UI.CopyFieldOf() -> the open field (.owner, .text), or nil
+--   UI.CopyFieldClose()
 do
 	local COPY = { hint = "Ctrl+C to copy", done = "Copied", least = 170, row = 22, pad = 7, gap = 10, stay = 0.7, size = UI.TYPE.body }
 	local field
@@ -270,7 +266,7 @@ do
 		f:SetToplevel(true)
 		f:SetClampedToScreen(true)
 		f:EnableMouse(true)
-		-- (Solid under its field's fill: what it lies over must not show through.)
+		-- Solid, because the skin's fill lets the owner show through.
 		f.back = f:CreateTexture(nil, "BACKGROUND", nil, -8)
 		f.back:SetAllPoints()
 		Theme.Paint(f.back, C.panel, 1)
@@ -297,7 +293,7 @@ do
 				if f.text == text then Close() end
 			end)
 		end)
-		-- Typing would replace what is selected: it is put back, selected.
+		-- Undoes typing.
 		edit:SetScript("OnTextChanged", function(self, typed)
 			if not typed or not f.text then return end
 			self:SetText(f.text)
@@ -329,7 +325,7 @@ do
 		f.hint:SetText(COPY.hint)
 		Theme.Ink(f.hint, C.dim)
 		local hint = math.ceil(f.hint:GetStringWidth())
-		-- On one line where it fits beside the hint; else its lines down the field, the hint under them.
+		-- One line if the text fits beside the hint. Otherwise it wraps, with the hint below.
 		f.measure:SetWidth(0)
 		f.measure:SetWordWrap(false)
 		f.measure:SetText(text)
@@ -370,11 +366,11 @@ do
 	end
 end
 
--- A write field: a line to type, laid over the piece it is for (a note's pin), in the copy field's look, what is
--- there now selected. Enter keeps it (done(text), trimmed); Escape, a click elsewhere or the piece going out of
--- sight let it go (done(nil)). One at a time: another closes the first as let go.
---   UI.WriteField(owner, text, done, opts) -> the field   opts.width (WRITE.wide), opts.hint ("Enter to keep"),
---       opts.most (letters, WRITE.most); UI.WriteFieldOf() -> the field while one is up, else nil
+-- Write field: a one-line text box to the right of `owner`, with `text` selected.
+-- Enter calls done(text), trimmed. Escape, a click elsewhere, a hidden owner or a second WriteField calls done(nil).
+--   UI.WriteField(owner, text, done, opts) -> the field
+--       opts.width, opts.hint ("Enter to keep"), opts.most (longest text, in letters)
+--   UI.WriteFieldOf() -> the open field, or nil
 do
 	local WRITE = { hint = "Enter to keep", wide = 240, most = 120, row = 24, pad = 7, size = UI.TYPE.body }
 	local field
@@ -447,12 +443,13 @@ do
 	end
 end
 
--- A question to be sure of, laid under the piece it is about: a sentence or two, the button that does it and
--- Cancel. Enter does it; Escape, Cancel, a click elsewhere, a fight or the piece going out of sight let it go.
--- One at a time: another lets the first go.
---   UI.Confirm(owner, text, yes, done, opts) -> the card   yes: the button's words; done(): on yes only
---       opts.width (ASK.wide), opts.no ("Cancel"), opts.cancel(): called when it is let go
---   UI.ConfirmOf() -> the card while one is up, else nil;   UI.ConfirmClose() lets it go
+-- Confirmation card: a question below `owner` with two buttons. It takes all keys while it's open.
+-- The yes button or Enter calls done(). Cancel, Escape, a click elsewhere, combat, a hidden owner or a second Confirm
+-- calls opts.cancel().
+--   UI.Confirm(owner, text, yes, done, opts) -> the card   yes: that button's label
+--       opts.width, opts.no ("Cancel"), opts.cancel
+--   UI.ConfirmOf() -> the open card, or nil
+--   UI.ConfirmClose()   cancels it
 do
 	local ASK = { wide = 300, pad = 12, gap = 10, button = 24, least = 90, size = UI.TYPE.body, apart = 6 }
 	local card
@@ -493,7 +490,6 @@ do
 		f.no:SetPoint("BOTTOMRIGHT", -ASK.pad, ASK.pad)
 		f.yes = UI.Button(f, "", ASK.least, function() Finish(true) end)
 		f.yes:SetPoint("RIGHT", f.no, "LEFT", -ASK.apart, 0)
-		-- (a modal: it has the keyboard while it is up, Enter and Escape its own)
 		f:EnableGamePadButton(true)
 		f:SetScript("OnKeyDown", function(_, key)
 			key = MENU.Pad[key] or key
@@ -504,7 +500,7 @@ do
 			end
 		end)
 		f:SetScript("OnGamePadButtonDown", f:GetScript("OnKeyDown"))
-		-- (In the game's gamepad mode its navigation has the card while it is up: B lets it go.)
+		-- In gamepad mode the game's navigation calls this for B.
 		f.SmartNavigationCloseHandler = function()
 			Finish(false)
 			return true
@@ -522,7 +518,7 @@ do
 			UI.PadHideSoon(self)
 		end)
 		f:SetScript("OnEvent", function(self, event)
-			-- (the click that asked, heard the same frame, is not a click elsewhere)
+			-- The click that opened the card arrives in the same frame. It doesn't count as a click elsewhere.
 			if event == "GLOBAL_MOUSE_DOWN" and (self.at == GetTime() or self:IsMouseOver()) then return end
 			Finish(false)
 		end)
@@ -543,7 +539,6 @@ do
 		f.text:SetWidth(wide - 2 * ASK.pad)
 		f.text:SetText(text)
 		f.no:SetLabel(opts.no or "Cancel")
-		-- (the button as wide as its words, never under the least)
 		f.yes.text:SetWidth(0)
 		f.yes.text:SetText(yes)
 		f.yes:SetWidth(max(ASK.least, math.ceil(f.yes.text:GetStringWidth()) + 24))
@@ -559,14 +554,10 @@ do
 	end
 end
 
--- The game's own popups (StaticPopup) and the gamepad. In gamepad mode the game keeps each popup's gamepad state as
--- it comes and goes (the popups up, the binding set for their buttons), in code that runs as the popup is shown or
--- hidden. Shown or hidden from our code, that state is ours, and from then on the game refuses every popup's own
--- buttons, and its gamepad action bar (SetPreferredGamepadInteractTarget). So in gamepad mode our code neither shows
--- nor hides one:
---   UI.GamePopupShow(which, ...)   StaticPopup_Show(which, ...), true; false in gamepad mode, where the caller asks
---                                  with UI.Confirm and does what the popup's yes does
---   UI.GamePopupHide(which, data)  StaticPopup_Hide(which, data), true; false in gamepad mode: it stays for you
+-- The game's popups (StaticPopup). Showing or hiding one taints the state gamepad mode keeps for popups. The game then
+-- blocks every popup's buttons and its gamepad action bars. So in gamepad mode these two do nothing and return false.
+--   UI.GamePopupShow(which, ...) -> bool    on false, ask with UI.Confirm and do what the popup's yes does
+--   UI.GamePopupHide(which, data) -> bool   on false, the popup stays open for the player
 function UI.GamePopupShow(which, ...)
 	if UI.PadOn() then return false end
 	StaticPopup_Show(which, ...)
@@ -578,14 +569,17 @@ function UI.GamePopupHide(which, data)
 	return true
 end
 
--- Esc for a card that isn't a UI.Window (the welcome, the send-off): it goes the way its × does. A menu or a
--- question open over it goes first. Every other key passes through to the game. Key propagation can't be changed
--- in a fight, so there it doesn't listen and Esc is the game's.
---   UI.Esc(frame, close) -> the frame that listens (frame.esc)   close(): what Esc does
+-- Makes Esc (or B on a gamepad) call close() on a card that isn't a UI.Window. An open menu or confirmation closes first.
+-- All other keys reach the game. SetPropagateKeyboardInput is blocked in combat, so this doesn't listen then.
+--   UI.Esc(frame, close) -> the frame that listens, also frame.esc
 function UI.Esc(frame, close)
 	local keys = CreateFrame("Frame", nil, frame)
 	keys:SetAllPoints(frame)
-	keys:EnableGamePadButton(true)
+	-- In gamepad mode the game's navigation closes the card.
+	local function Listen(on)
+		keys:EnableKeyboard(on)
+		keys:EnableGamePadButton(on and not UI.PadOn())
+	end
 	keys:SetScript("OnKeyDown", function(self, key)
 		if key == "PAD2" then key = "ESCAPE" end
 		if key ~= "ESCAPE" then
@@ -602,16 +596,18 @@ function UI.Esc(frame, close)
 		end
 	end)
 	keys:SetScript("OnGamePadButtonDown", keys:GetScript("OnKeyDown"))
-	keys:SetScript("OnShow", function(self) self:EnableKeyboard(not InCombatLockdown()) end)
+	keys:SetScript("OnShow", function() Listen(not InCombatLockdown()) end)
 	keys:RegisterEvent("PLAYER_REGEN_DISABLED")
 	keys:RegisterEvent("PLAYER_REGEN_ENABLED")
-	keys:SetScript("OnEvent", function(self, event) self:EnableKeyboard(event == "PLAYER_REGEN_ENABLED") end)
-	keys:EnableKeyboard(not InCombatLockdown())
+	keys:SetScript("OnEvent", function(_, event) Listen(event == "PLAYER_REGEN_ENABLED") end)
+	Listen(not InCombatLockdown())
 	frame.esc = keys
 	return keys
 end
 
--- Groups
+-- UI.Group(onChange) -> group: settings widgets that redraw together. Make them with group:Checkbox(parent, label, ...)
+-- and so on, with the same arguments as UI.Checkbox. A change to one calls onChange() and refreshes them all.
+-- group:Add(widget) adds one made elsewhere.
 
 local Group = {}
 Group.__index = Group
@@ -637,13 +633,12 @@ end
 for _, kind in ipairs({ "Checkbox", "Switch", "SwitchRow", "Slider", "Dropdown", "ColorSwatch", "Input" }) do
 	Group[kind] = function(self, parent, label, ...)
 		local args = { ... }
-		-- The setter is the argument just before opts; wrap it to notify the group.
+		-- Wraps the setter, which is the argument just before opts, to tell the group.
 		local setIndex = kind == "Slider" and 5 or (kind == "Dropdown" and 3 or 2)
 		local set = args[setIndex]
 		local opts = args[setIndex + 1]
 		if kind == "Slider" and opts and opts.settle then
-			-- A slider whose value is taken once its knob is let go (opts.settle): its steps change nothing
-			-- yet, so the group hears of it when it settles.
+			-- opts.settle takes the value when the knob is released, so that's when the group is told.
 			local own = {}
 			for key, value in pairs(opts) do own[key] = value end
 			own.settle = function(...) opts.settle(...); self:Changed() end

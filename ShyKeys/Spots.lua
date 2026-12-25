@@ -1,29 +1,26 @@
--- ShyKeys: What you seldom press: a key you choose, kept where it is
--- (Shy.Keys is written across this folder's files, in the order the TOC lists them.)
+-- Finds keys for the abilities you seldom press, such as tracking. Also finds free buttons for the things of yours
+-- that a job replaces. (A job is one ability on a key: see Jobs.lua.)
 
 local ADDON, ns = ...
 
-local Shy, UI = Shy, Shy.UI
+local Shy = Shy
 local Keys = Shy.Keys
-local DB = ns.DB
 local Base, EMPTY, GRID, HOT = ns.Base, ns.EMPTY, ns.GRID, ns.HOT
 local Hot, PAGES, Pressable, Scheme = ns.Hot, ns.PAGES, ns.Pressable, ns.Scheme
 local Slots, watched = ns.Slots, ns.watched
 
 ---------------------------------------------------------------------------
--- What you seldom press: a key you choose, kept where it is
+-- Seldom-pressed abilities
 ---------------------------------------------------------------------------
 
--- What a class keeps for now and then (tracking, a long buff for a group, a spell for one place) stands on no key
--- of its own (job.spot): it takes the first of Shift + 6 to = (then 6 to =) whose button is free as it is laid
--- out, and keeps it from then on (keysBefore.spots[name] = the key). A button with something of yours on it is
--- never taken: the job takes the next free one. One you move is yours (as any key's), and one you put on another
--- of these keys yourself has that key from then on. One you take off the bars stays off; but one whose button you
--- fill with something of your own, and which is on no bar then, takes the next free key.
---   Keys.Utility(jobs, { { name = "Track Beasts", spells = { 1494 } }, ... })   adds them (the spell itself on the
---     button: the first of `spells` you know; `by` as any job's, `what` as said)
+-- These jobs have job.spot instead of a key. Each takes the first key of HOT.spots with a free button and keeps it
+-- (saved in keysBefore.spots, by job name). A button with something of yours on it is never taken.
+--   You put it on another of these keys: that becomes its key.
+--   You take it off your bars: it stays off, unless you then fill its old button. Then it gets the next free key.
 HOT.spots = { "SHIFT-6", "SHIFT-7", "SHIFT-8", "SHIFT-9", "SHIFT-0", "SHIFT--", "SHIFT-=", "6", "7", "8", "9", "0", "-", "=" }
 
+-- Adds such jobs to a class's list: Keys.Utility(jobs, { { name = "Track Beasts", spells = { 1494 } }, ... })
+-- The key casts the first of `spells` you know. `by` and `what` are the same as in any job.
 function Keys.Utility(jobs, list)
 	for _, one in ipairs(list) do
 		local casts = {}
@@ -35,9 +32,13 @@ function Keys.Utility(jobs, list)
 	end
 end
 
--- What a key's button holds, as a job that would stand there sees it: "none" (the key presses no button and
--- can't be given one), "empty", "own" (the job's own macro or spell), "ours" (another job's) or "yours".
--- (surface: the gamepad's, or nil for the keyboard)
+-- What's on a key's button now, for a job that may take it:
+--   "none"    the key has no button and can't get one
+--   "empty"
+--   "own"     this job's macro or spell
+--   "ours"    another job's macro
+--   "yours"   something the player put there
+-- surface: ns.SURFACE.pad for the gamepad, nil for the keyboard.
 local function Holder(key, job, opts, made, surface)
 	local command = (surface and surface.Pressable or Pressable)(key, opts)
 	local slots = command and (surface and surface.Slots or Slots)(command, opts)
@@ -67,9 +68,8 @@ local function Holder(key, job, opts, made, surface)
 	return state
 end
 
--- The jobs with what you seldom press given their keys.  record: the layout's own (Apply), which keeps what it
--- chose in `before` and takes a key you put one on as its own; otherwise nothing is changed.
--- On the gamepad (surface) the same, on those keys' page 2 spots, kept in the gamepad's own book.
+-- Returns the jobs with a key for each seldom-pressed one. The jobs passed in aren't changed.
+-- record: save the chosen keys in `before`. Only true when your keys are really being set up.
 local function Spots(jobs, build, opts, made, before, record, surface)
 	if not jobs.spot then return jobs end
 	if before and surface then before = surface.Book(before) end
@@ -85,7 +85,7 @@ local function Spots(jobs, build, opts, made, before, record, surface)
 			if ns.Pause then ns.Pause() elseif Shy.HubTurn then Shy.HubTurn() end
 		end
 	end
-	-- (one you put on another of these keys yourself: that key is its own from then on, bound yet or not)
+	-- One you moved to another of these keys keeps that key and no longer counts as moved.
 	if record then
 		for _, job in ipairs(want) do
 			local at = pinned[job.name]
@@ -116,7 +116,7 @@ local function Spots(jobs, build, opts, made, before, record, surface)
 			if ns.Pause then ns.Pause() elseif Shy.HubTurn then Shy.HubTurn() end
 		end
 	end
-	-- The rest: a key whose button holds it already (yours, put there before), else the first free one.
+	-- For the rest, a button that already has the ability comes first, then the first empty one.
 	for _, wanted in ipairs({ "own", "empty" }) do
 		for i, job in ipairs(want) do
 			if not chosen[job] then
@@ -134,7 +134,7 @@ local function Spots(jobs, build, opts, made, before, record, surface)
 	end
 	if record then
 		for _, job in ipairs(want) do
-			-- (its button filled with something of yours while it was on no bar: it comes back, on its new key)
+			-- You took it off your bars and filled its button, so it goes on its new key.
 			local at = pinned[job.name]
 			if filled[job] and chosen[job] and at and #at == 0 then pinned[job.name] = nil end
 			kept[job.name] = chosen[job]
@@ -155,8 +155,8 @@ local function Spots(jobs, build, opts, made, before, record, surface)
 	return out
 end
 
--- The jobs a build lays out, the way you move: each on its key (what you seldom press on the key it has, or would
--- take now; nothing is changed).
+-- A build's jobs, each with its key. This only reads: it saves and places nothing.
+-- build: a talent build's id or nil. scheme: "wasd", "asdf" or "pad", the way you move if nil.
 function Keys.Jobs(jobs, build, scheme)
 	local out = Base(jobs, build, scheme)
 	if not out.spot then return out end
@@ -166,17 +166,24 @@ function Keys.Jobs(jobs, build, scheme)
 		if entry.jobs == jobs then
 			local db = entry.addon.db
 			local before = db.keysBefore and db.keysBefore[who]
-			if surface and before and not before.pad then before = nil end   -- (no gamepad book yet: nothing kept)
+			-- Without before.pad, surface.Book would create it, and this mustn't change anything.
+			if surface and before and not before.pad then before = nil end
 			return Spots(out, build, entry.opts or EMPTY, db.keysMade and db.keysMade[who] or EMPTY, before, false, surface)
 		end
 	end
 	return Spots(out, build, EMPTY, EMPTY, nil, false, surface)
 end
 
--- The free buttons something of yours can move to when a job takes its button, the best first: a button of the
--- flyouts' bars that a key presses and no job has (an extra button), the buttons of the hand's bars no key presses
--- (the ones under the keys you move with, and the two past B), then the rest of the flyouts' bars.
--- Never a button a job's key presses, even one whose job is still to come.
+---------------------------------------------------------------------------
+-- Free buttons
+---------------------------------------------------------------------------
+
+-- The action slots something of yours can move to when a job takes its button, best first:
+--   1. flyout buttons that have a key
+--   2. buttons of the moving keys, and bottom right buttons with no key
+--   3. the other flyout buttons
+-- A button that belongs to any job's key is left out, even if you haven't learned that ability yet.
+-- wants, keep: slots to leave alone (slot -> true).
 local function Homes(jobs, opts, wants, keep)
 	local reserved = {}
 	for _, job in ipairs(jobs) do
@@ -214,5 +221,5 @@ local function Homes(jobs, opts, wants, keep)
 	return out
 end
 
--- What the files after this one use.
+-- For the files after this one.
 ns.Homes, ns.Spots = Homes, Spots

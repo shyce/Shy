@@ -1,20 +1,15 @@
--- Our tracker: the quests you track, by zone, in the quest window's look. It stands in for the game's tracker
--- while it is on (look.on) and the quest window is off. The game's tracker is parked under it (Tracker.lua) and
--- comes back for what this doesn't show: a scenario, a tracked recipe.
+-- The Simple tracker: the quests you track, listed by zone. It's used while look.on is set and the quest window is
+-- off. Blizzard's tracker is hidden then (Tracker.lua), except for a scenario or a tracked recipe, which this one
+-- doesn't show.
 --
---   a zone       its name, how many of your quests are there and their levels. A click folds it. The zone
---                you're in comes first, the rest in your log's order.
---   a quest      its mark (what it asks for next, or the gold ? once it's done), its name and its level in its
---                difficulty color, its item as a button at the right. Under it each objective: its letter where
---                there are several, the count at the right over a bar. Done, who takes it.
---   a click      shows the quest on the map (a second click lets go). Shift-click links it. Right-click: its
---                menu, as the quest window has it.
+-- "Popup" is a quest Blizzard's tracker would offer or complete in a box you click.
+-- "Dress" is a look's sizes, fonts and art for the tracker (UI.Dressed). Without one, the Write* functions draw
+-- the rows with the sizes in S. With one, the Dress* functions do.
 --
--- Its place: under the minimap and the info bars docked there, its top level with the side bars' top and a seam
--- off them (ns.QuestHome). In
--- ShyDock's console the column under the deck gives it its place, width and room (box.room).
--- Item buttons are secure, so they stand in a frame of their own, placed by screen position out of a fight. In a
--- fight the rows stay where they are while a button is up: counts and colors are written, a new row waits.
+-- Quest item buttons are secure and can't move in combat. They sit in a separate frame and are placed over their
+-- rows out of combat. While any are shown in combat, text and counts still update, but rows aren't added or moved.
+--
+-- Position: ns.QuestHome, or ShyDock's column, which also sets the width and the free height (box.room).
 
 local ADDON, ns = ...
 local T = ns.T
@@ -27,59 +22,53 @@ ns.OurTracker = O
 
 local S = {
 	width = 270, pad = 10,
-	rail = 19, mark = 20, gutter = 36,      -- the marks' middle, their size, and where words start
-	strip = UI.HEAD.piece.line - 2,         -- the title strip, as the quest window's
-	top = UI.HEAD.piece.line + 5,           -- the first row's top
-	foot = 7,                               -- under the last row
-	zone = 20, title = 17, line = 14,       -- a zone's line, a quest's name, one of its lines
-	-- Long words wrap, never cut (ns.Long): the height of one more line of a quest's name and of one of its
-	-- lines, and how far under its slot's top a wrapped one starts, so its first line stays where a single line is.
+	rail = 19, mark = 20, gutter = 36,      -- x of the marks' center, their size, x where text starts
+	strip = UI.HEAD.piece.line - 2,         -- title strip height
+	top = UI.HEAD.piece.line + 5,           -- y of the first row
+	foot = 7,                               -- space under the last row
+	zone = 20, title = 17, line = 14,       -- heights: a zone, a quest's name, an objective
+	-- For text that wraps: the height each extra line adds, and the offset that keeps the first line where a
+	-- single line would be.
 	wrap = { title = 14, line = 13, titleTop = 2, lineTop = 1 },
-	gap = 4, zoneGap = 3,                   -- between two quests, and over a zone after the first
+	gap = 4, zoneGap = 3,                   -- space between two quests, and above every zone but the first
 	letter = 12, bar = 30, barTall = 3, check = 10, caret = 10,
-	tile = 22, seam = 4,                    -- an item's button; the seam kept from what stands under it
-	over = 20,                              -- levels the item buttons stand over the piece
-	least = 120,                            -- the least room it is given
-	-- Sized by hand: its narrowest and widest, its shortest, and how little height a corner's drag may add
-	-- before it counts as one (a corner dragged to widen it drifts up or down a little).
-	size = { least = 200, most = 520, short = 80 },
-	tick = 1,                               -- seconds between a timer's redraws
+	tile = 22, seam = 4,                    -- item button size; gap kept from the frames in UNDER
+	over = 20,                              -- frame levels between the tracker and its item buttons
+	least = 120,                            -- shortest height the list is laid out for
+	size = { least = 200, most = 520, short = 80 },   -- limits when resizing: least and most width, least height
+	tick = 1,                               -- seconds between updates while a timed quest is shown
 }
--- What it keeps clear of under it, standing alone: the bottom bars, chat and the meter.
+-- Frames below the tracker that it doesn't grow over. `bars` are Shy.Bars ids, the rest global frame names.
 local UNDER = { bars = { "bar1", "bar2", "bar3" }, "MainStatusTrackingBarContainer",
 	"SecondaryStatusTrackingBarContainer", "ChatFrame1", "DamageMeter", "MicroMenuContainer", "BagsBar" }
 local OTHER = "Other"
 
 local box, list, holder
-local rows, zones, tiles = {}, {}, {}
-local given, room                 -- ShyDock's width and room for it, while its column holds it
-local laid                        -- the shape of what was last laid (Shape)
-local pending = false             -- a change waits for the fight's end
-local timed = false               -- a timed quest shows: redrawn every second
+local rows, tiles = {}, {}
+local given, room                 -- width and free height from ShyDock, while the tracker is in its column
+local laid                        -- Shape() of the last layout
+local pending = false             -- a layout is waiting for combat to end
+local timed = false               -- a timed quest is shown
 
--- Whether it stands in for the game's tracker.
 function O.Wanted()
 	if T.asleep or not T.db.look.on or T.db.card.shown then return false end
 	return not (ns.Yield ~= nil and ns.Yield.To("tracker"))
 end
 
--- Sized as every flowing piece is: Shy.HUD's grip sizes the box as you drag, holds what lies opposite still and keeps
--- the size with its place ("Reset size" gives it up). The rows flow to the box's size.
-local flown                       -- the size the grip last gave the box (w, h: its own units)
-local sizing = false              -- a handle of its own is dragged: the grip has its size
-local least = { S.size.least, S.size.short }   -- what the grip sizes it down to (less while it holds less)
+-- Resizing is done by Shy.HUD.Grip (in Build). It saves the size and calls `flow` while you drag.
+local flown                       -- { w, h } last passed to `flow`
+local sizing = false              -- the tracker is being resized
+local least = { S.size.least, S.size.short }   -- the grip's least width and height; Lay lowers the height for a short list
 
--- The size you gave it, kept with its place (w and h: "Reset size" gives them up).
+-- The saved place and size. w and h are nil until you resize it.
 local function Kept()
 	local hud = Shy.core and Shy.core.db and Shy.core.db.hud
 	return hud and box and hud[box.id]
 end
 
--- What it wears where the look dresses a quest tracker its own way (UI.PieceDress): its measures, lettering and
--- art. Nil: its own make, as S has it.
+-- Nil when the look has no dress for a tracker.
 local function Dress() return UI.Dressed("tracker") end
 
--- ShyDock's column says how wide it is. Elsewhere it is as wide as you made it.
 local function Width()
 	if sizing and flown then return flown.w end
 	if given then return given end
@@ -88,14 +77,14 @@ local function Width()
 	return kept and kept.w or (D and D.width) or S.width
 end
 
--- The height you made it, or nil: as tall as its quests.
+-- The height you set, or nil to fit the quests.
 local function Tall()
 	if sizing then return flown and flown.h end
 	local kept = Kept()
 	return kept and kept.h or nil
 end
 
--- A frame's left, bottom, right and top in UIParent units, or nil while hidden or unreadable.
+-- Left, bottom, right and top in UIParent units, or nil if the frame has no readable position.
 local function Rect(frame)
 	if not (frame and frame.IsVisible) then return nil end
 	local l, b, r, t = UI.ScreenRect(frame)
@@ -103,7 +92,7 @@ local function Rect(frame)
 	return l, b, r, t
 end
 
--- How tall it may grow from where it stands, in its own units.
+-- The tallest the tracker can be where it is, in the tracker's scale.
 local function Room()
 	local tall = Tall()
 	if tall then return tall end
@@ -126,14 +115,13 @@ end
 
 -- The quests
 
--- A count's words without the count: "3/15 Defias Trapper slain" and "Defias Trapper slain: 3/15" both read
--- "Defias Trapper slain".
+-- Removes the count: "3/15 Defias Trapper slain" and "Defias Trapper slain: 3/15" become "Defias Trapper slain".
 local function Bare(text)
 	text = text:gsub("^%s*%d+%s*/%s*%d+%s+", "")
 	return (text:gsub(":%s*%d+%s*/%s*%d+%s*$", ""))
 end
 
--- Its item, while the game gives it a button: { link, icon, charges, index }.
+-- The quest's usable item, or nil. `whenDone`: the item can still be used once the quest is complete.
 local function Item(id, complete)
 	local index = C_QuestLog.GetLogIndexForQuestID(id)
 	if not index or index <= 0 then return nil end
@@ -148,16 +136,17 @@ local function Clock(seconds)
 	return ("%d:%02d"):format(seconds / 60, seconds % 60)
 end
 
--- A quest as it is drawn: { id, title, level, done, failed, kind, lines, item }.
+-- What a quest's row shows. `kind` is the type of its next objective (ns.QuestKind). A line's `kind` is set only
+-- when the line isn't an objective: failed, ready, clock or hint.
 local function Quest(entry)
 	local id = entry.id
 	local q = { id = id, title = entry.title, level = entry.level, done = entry.complete, failed = entry.failed, lines = {} }
 	if q.failed then
 		q.lines[1] = { text = "Failed", color = C.bad, kind = "failed" }
 	elseif ns.Folded(id) then
-		-- (Its objectives folded away from its menu, as on the quest window: its name alone.)
+		-- You hid its objectives from its menu.
 	elseif q.done then
-		local who = ns.QuestTaker and ns.QuestTaker(id)   -- (the nearest who would: LogRows.lua)
+		local who = ns.QuestTaker and ns.QuestTaker(id)
 		q.lines[1] = { text = who and ("Turn in to " .. who) or "Ready to turn in", color = C.good, check = true,
 			kind = "ready" }
 	else
@@ -172,19 +161,19 @@ local function Quest(entry)
 			end
 		end
 	end
-	local left, total = L.Clock(id)
+	local left = L.Clock(id)
 	if left and not q.done then
 		q.clock = true
-		table.insert(q.lines, 1, { text = "Time left", right = Clock(left), color = C.alert, total = total, kind = "clock" })
+		table.insert(q.lines, 1, { text = "Time left", right = Clock(left), color = C.alert, kind = "clock" })
 	end
 	q.item = Item(id, q.done)
 	return q
 end
 
--- The zones and their quests, the zone you're in first. Each { name, here, open, quests, low, high }.
+-- Your tracked quests grouped by zone: the zone you're in first, the rest in quest log order. `low` and `high` are
+-- the group's quest levels.
 local function Model()
 	local groups, byName = {}, {}
-	-- (Open as you left it, in the list beside the map too; at first only the zone you're in: ns.ZoneOpen.)
 	local here = GetZoneText()
 	for index = 1, C_QuestLog.GetNumQuestWatches() do
 		local id = C_QuestLog.GetQuestIDForQuestWatchIndex(index)
@@ -206,7 +195,6 @@ local function Model()
 			end
 		end
 	end
-	-- (In your log's order, the zone you're in first.)
 	local order = {}
 	for i, entry in ipairs(L.order) do
 		local name = entry.header or OTHER
@@ -219,7 +207,7 @@ local function Model()
 	return groups
 end
 
--- What decides where everything stands: a row moves only when this changes.
+-- A string that changes when rows are added, removed or reordered.
 local function Shape(groups, popups)
 	local parts = { #popups, tostring(ns.char and ns.char.objectivesShut) }
 	for _, group in ipairs(groups) do
@@ -235,7 +223,7 @@ end
 
 -- Rows
 
--- Under the mouse: a wash over the row. Dressed, a section's fold button lights and a quest's words wear their lit ink.
+-- Hover. With a dress, the zone's fold button lights up or the quest's text changes color.
 local function Light(row, on)
 	if not row.dress then
 		row.light:SetShown(on)
@@ -252,7 +240,7 @@ local function Light(row, on)
 	end
 end
 
--- A row written in another make than its last: what the dress put on it is let go.
+-- Removes the last dress from a reused row. D: the new dress, or nil.
 local function Remake(row, D)
 	if row.dress == D then return end
 	row.dress = D
@@ -299,7 +287,6 @@ local function RowClick(row, button)
 	if ns.ShowQuest then ns.ShowQuest(row.id) else ns.OpenQuest(row.id) end
 end
 
--- A quest's right-click menu: the same header and entries as the quest has on the card and beside the map.
 local function RowMenu(root, row)
 	if not (row.id and L.entries[row.id]) then return end
 	local title = L.entries[row.id].title
@@ -322,9 +309,6 @@ local function Line(row, i)
 	UI.BoxFit(line.fill, 1, S.barTall)
 	UI.Paint(line.fill, Shy.Theme.Accent)
 	line.check = row:CreateTexture(nil, "ARTWORK")
-	line.check:SetSize(S.check, S.check)
-	UI.Mipped(line.check, ns.MEDIA .. "Check")
-	UI.Tint(line.check, C.good)
 	line.letter = ns.CreateLetter(row, S.letter)
 	row.lines[i] = line
 	return line
@@ -338,7 +322,7 @@ local function NewRow()
 	UI.Paint(row.light, C.hot, UI.HOVER.row)
 	row.light:Hide()
 	row.mark = ns.CreateMark(row, S.mark)
-	row.mark:SetFlat(true)   -- (a list's marks: the emblem alone, as in the quests beside the map)
+	row.mark:SetFlat(true)   -- no plate behind the picture
 	row.mark:SetPoint("CENTER", row, "TOPLEFT", S.rail, -S.title / 2)
 	row.caret = row:CreateTexture(nil, "ARTWORK")
 	row.caret:SetSize(S.caret, S.caret)
@@ -352,7 +336,7 @@ local function NewRow()
 	row:SetScript("OnEnter", RowEnter)
 	row:SetScript("OnLeave", RowLeave)
 	row:SetScript("OnClick", RowClick)
-	-- (A dressed section's fold button is drawn pressed while its header is held.)
+	-- shyDressKey is a dressed zone's fold button (UI.DressKey). The whole row presses it.
 	row:SetScript("OnMouseDown", function() if row.shyDressKey then row.shyDressKey:Press(true) end end)
 	row:SetScript("OnMouseUp", function() if row.shyDressKey then row.shyDressKey:Press(false) end end)
 	ns.HudMenu(box, row, function(root) RowMenu(root, row) end, row)
@@ -368,6 +352,7 @@ local function Blank(row)
 	row.id, row.zone, row.popup, row.item = nil, nil, nil, nil
 	row:Hide()
 	if row.band then row.band:Hide() end
+	if row.rule then row.rule:Hide() end
 	UI.DressKey(row)
 	for _, line in ipairs(row.lines) do
 		line:Hide()
@@ -380,7 +365,9 @@ local function Blank(row)
 	end
 end
 
--- A zone's line: the caret, its name, and how many quests at which levels.
+-- The Write* and Dress* functions fill a row and return its height. Rows are reused, so each sets everything the
+-- others change, like word wrap.
+
 local function WriteZone(row, group, width)
 	Remake(row, nil)
 	row.zone, row.open = group.name, group.open
@@ -388,7 +375,7 @@ local function WriteZone(row, group, width)
 	row.caret:Show()
 	row.caret:SetRotation(group.open and 0 or math.pi / 2)
 	UI.Tint(row.caret, group.here and C.text or C.dim, 1)
-	row.title:SetWordWrap(false)   -- (a zone's name is one line; the row may have been a quest's)
+	row.title:SetWordWrap(false)
 	row.title:SetMaxLines(1)
 	row.title:SetText(group.name)
 	UI.Ink(row.title, group.here and C.text or C.dim)
@@ -405,7 +392,7 @@ local function WriteZone(row, group, width)
 	return S.zone
 end
 
--- One of a quest's lines `y` under the row's top: its letter or check, its words, its count over a bar.
+-- One line under a quest's name. entry: from Quest(). y: how far below the row's top it goes.
 local function WriteLine(row, line, entry, y, width)
 	local x = S.gutter
 	line.letter:Set(entry.letter, entry.done)
@@ -414,6 +401,7 @@ local function WriteLine(row, line, entry, y, width)
 		line.letter:SetPoint("CENTER", row, "TOPLEFT", x + S.letter / 2, -y - S.line / 2)
 		x = x + S.letter + 4
 	elseif entry.check then
+		ns.CardHeading.Check(line.check)
 		line.check:ClearAllPoints()
 		line.check:SetPoint("LEFT", row, "TOPLEFT", x, -y - S.line / 2)
 		line.check:Show()
@@ -443,8 +431,7 @@ local function WriteLine(row, line, entry, y, width)
 		UI.BoxFit(line.fill, math.max(1, S.bar * share), S.barTall)
 		taken = taken + S.bar + 6
 	end
-	-- The words wrap at a word break and are never cut. The count and the bar stay level with the first line, and
-	-- the row is taller by S.wrap.line for each line more.
+	-- Long text wraps instead of being cut off. The count and bar stay beside its first line.
 	line:SetWidth(math.max(20, width - x - S.pad - taken))
 	line:SetWordWrap(true)
 	line:SetMaxLines(0)
@@ -461,7 +448,6 @@ local function WriteLine(row, line, entry, y, width)
 	return S.line + more * S.wrap.line
 end
 
--- A quest: its mark, its name and level, its lines.
 local function WriteQuest(row, q, width)
 	Remake(row, nil)
 	row.id = q.id
@@ -472,8 +458,6 @@ local function WriteQuest(row, q, width)
 	local level = ns.LevelText(q.level)
 	row.title:SetText(q.title .. (level ~= "" and ("  " .. level) or ""))
 	UI.Ink(row.title, q.failed and C.dim or C.text)
-	-- A long name wraps, never cut: the quest's lines start that much lower. (A zone's row and a popup's use the
-	-- same string on one line, and set that themselves.)
 	row.title:SetWidth(width - S.gutter - S.pad - (q.item and (S.tile + 4) or 0))
 	row.title:SetWordWrap(true)
 	row.title:SetMaxLines(0)
@@ -492,7 +476,7 @@ local function WriteQuest(row, q, width)
 	return y
 end
 
--- A quest waiting for a click (the game's box for it, in its tracker): its mark, its name, what a click does.
+-- popup: { id, title, offer }, from ns.QuestPopups. offer: a new quest, otherwise one to complete.
 local function WritePopup(row, popup, width)
 	Remake(row, nil)
 	row.id, row.popup, row.offer = popup.id, true, popup.offer
@@ -500,7 +484,7 @@ local function WritePopup(row, popup, width)
 	row.mark:Show()
 	row.mark:Set(popup.offer and "pickup" or "turnin")
 	row.mark:SetAlpha(1)
-	row.title:SetWordWrap(false)   -- (one line here; the row may have been a quest's)
+	row.title:SetWordWrap(false)
 	row.title:SetMaxLines(1)
 	row.title:SetText(popup.title)
 	UI.Ink(row.title, C.alert)
@@ -514,10 +498,8 @@ local function WritePopup(row, popup, width)
 	return y
 end
 
--- The rows as a look's dress lays them (Dress): a section's header in its art with its fold button, a quest's name
--- and lines in its lettering and inks, each where its measures say.
+-- Rows with a dress. D is the table a look passes to UI.PieceDress(look, "tracker", D).
 
--- A zone's line as a section's header: its art on its middle, its name, the fold button at its right.
 local function DressZone(row, group, width)
 	local D = Dress()
 	local sec = D.section
@@ -526,16 +508,18 @@ local function DressZone(row, group, width)
 	row.mark:Hide()
 	row.caret:Hide()
 	local band = row.band
-	if not band then
-		band = row:CreateTexture(nil, "BACKGROUND")
-		row.band = band
+	if sec.art then
+		if not band then
+			band = row:CreateTexture(nil, "BACKGROUND")
+			row.band = band
+		end
+		UI.DressArt(band, D, sec.art)
+		-- The art is sized for a tracker sec.wide across, so scale it to this one's width.
+		band:SetSize(sec.artW * width / sec.wide, sec.artH)
+		band:ClearAllPoints()
+		band:SetPoint("CENTER", row, "CENTER")
+		band:Show()
 	end
-	UI.DressArt(band, D, sec.art)
-	-- (Drawn for a tracker `wide` across: as much wider as this one is.)
-	band:SetSize(sec.artW * width / sec.wide, sec.artH)
-	band:ClearAllPoints()
-	band:SetPoint("CENTER", row, "CENTER")
-	band:Show()
 	local key = UI.DressKey(row, D, sec.fold, group.open and "open" or "shut")
 	key.up:ClearAllPoints()
 	key.up:SetPoint("RIGHT", row, "RIGHT", sec.fold.x, 0)
@@ -554,13 +538,35 @@ local function DressZone(row, group, width)
 	title:SetText(group.name)
 	title:ClearAllPoints()
 	title:SetPoint("LEFT", row, "LEFT", sec.x, 0)
-	title:SetWidth(width - 3 * sec.x - sec.fold.w + sec.fold.x - row.sub:GetStringWidth())
+	local free = width - 3 * sec.x - sec.fold.w + sec.fold.x - row.sub:GetStringWidth()
+	title:SetWidth(free)
+	-- A line from the name to the count.
+	local rule = row.rule
+	if sec.rule then
+		if not rule then
+			rule = row:CreateTexture(nil, "BACKGROUND")
+			rule:SetColorTexture(1, 1, 1, 1)
+			row.rule = rule
+		end
+		local x = math.min(free, title:GetUnboundedStringWidth()) + sec.x
+		rule:SetShown(free - x > 0)
+		if free - x > 0 then
+			if rule.of ~= sec.rule then
+				rule.of = sec.rule
+				local r, g, b, a = unpack(sec.rule)
+				rule:SetGradient("HORIZONTAL", CreateColor(r, g, b, a), CreateColor(r, g, b, 0))
+			end
+			UI.BoxFit(rule, free - x, 1)
+			rule:ClearAllPoints()
+			rule:SetPoint("LEFT", row, "LEFT", sec.x + x, 0)
+		end
+	end
 	row:SetHeight(sec.tall)
 	return sec.tall
 end
 
--- One of a quest's lines, its top `y` under the row's top: a dash and its words, the count said first. A line that
--- only says how the quest stands (done, failed, its time) wears no dash and keeps its room.
+-- Like WriteLine, but with a dash in front and the count before the text ("3/15 Defias Trapper slain"). The dash is
+-- transparent on lines that aren't open objectives, so all text lines up. taken: width kept for the item button.
 local function DressLine(row, line, entry, y, width, D, taken)
 	local Ln, x = D.line, D.quest.x
 	local dash = line.dash
@@ -576,9 +582,16 @@ local function DressLine(row, line, entry, y, width, D, taken)
 	local done = entry.done or kind == "ready" or kind == "hint"
 	dash:SetAlpha((done or kind) and 0 or 1)
 	dash:Show()
+	if done and Ln.tick and kind ~= "hint" then
+		local tick = line.check
+		ns.CardHeading.Check(tick, D)
+		tick:ClearAllPoints()
+		tick:SetPoint("CENTER", row, "TOPLEFT", x + Ln.tick, -y - Ln.tall / 2)
+		tick:Show()
+	end
 	local text = entry.text
 	if kind == "ready" then
-		text = _G[Ln.ready] or text
+		text = Ln.ready and _G[Ln.ready] or text
 	elseif entry.need then
 		text = ("%d/%d %s"):format(entry.have or 0, entry.need, text)
 	elseif entry.right then
@@ -586,8 +599,9 @@ local function DressLine(row, line, entry, y, width, D, taken)
 	end
 	local late = kind == "failed" or kind == "clock"
 	UI.DressWords(line, Ln.words)
-	line.rest = (late and Ln.failed) or (done and Ln.done) or Ln.words.color
-	line.lit = (late and Ln.failedLit) or (done and Ln.done) or Ln.lit
+	local ready = kind == "ready" and Ln.readyInk
+	line.rest = (late and Ln.failed) or ready or (done and Ln.done) or Ln.words.color
+	line.lit = (late and Ln.failedLit) or ready or (done and Ln.done) or Ln.lit
 	UI.Ink(line, line.rest)
 	line:SetWidth(math.max(20, width - x - dash:GetStringWidth() - taken))
 	line:SetWordWrap(true)
@@ -599,7 +613,36 @@ local function DressLine(row, line, entry, y, width, D, taken)
 	return math.max(1, line:GetNumLines()) * Ln.tall
 end
 
--- A quest: its mark before its name, its name and level, its lines under it.
+-- A quest's name with its level after it.
+local function Leveled(q)
+	local level = ns.LevelText(q.level)
+	return q.title .. (level ~= "" and ("  " .. level) or "")
+end
+
+-- A quest's name as the game's tracker writes it: "[31] Songblade Search (Dungeon)". A popup has no level.
+local function AsGame(q)
+	local level = q.level and q.level > 0
+		and QuestUtilsOverrides.GetQuestTitlePrefix({ questID = q.id, difficultyLevel = q.level }) or ""
+	local tag = QuestUtilsOverrides.GetQuestTagText(q.id)
+	return level .. q.title .. (tag and (" " .. tag) or "")
+end
+
+-- The quest's difficulty colors, at rest and under the mouse. Nil when the game's option for them is off.
+local inks = {}   -- one of the game's colors -> { r, g, b }
+local function InkOf(color)
+	local ink = inks[color]
+	if not ink then
+		ink = { color.r, color.g, color.b }
+		inks[color] = ink
+	end
+	return ink
+end
+local function Hard(id)
+	if not C_CVar.GetCVarBool("showQuestDifficultyColor") then return nil end
+	local rest, lit = GetDifficultyColor(C_PlayerInfo.GetContentDifficultyQuestForPlayer(id))
+	return InkOf(rest), InkOf(lit)
+end
+
 local function DressQuest(row, q, width)
 	local D = Dress()
 	local Q = D.quest
@@ -613,30 +656,33 @@ local function DressQuest(row, q, width)
 	mark:SetAlpha(q.failed and 0.5 or 1)
 	mark:ClearAllPoints()
 	mark:SetPoint("CENTER", row, "TOPLEFT", Q.x + Q.mark.x - Q.mark.size / 2, Q.mark.y - Q.mark.size / 2)
-	-- (Its item's button stands at its top right: its name and its lines end short of it.)
 	local taken = q.item and (D.item.size + D.item.gap) or 0
-	local level = ns.LevelText(q.level)
 	local title = row.title
 	UI.DressWords(title, Q.words)
 	title.rest, title.lit = Q.words.color, Q.lit
+	if Q.asGame then
+		local rest, lit = Hard(q.id)
+		if rest then title.rest, title.lit = rest, lit end
+	end
 	UI.Ink(title, title.rest)
 	title:SetWidth(width - Q.x - taken)
 	title:SetWordWrap(true)
 	title:SetMaxLines(0)
-	title:SetText(q.title .. (level ~= "" and ("  " .. level) or ""))
+	title:SetText(Q.asGame and AsGame(q) or Leveled(q))
 	title:ClearAllPoints()
 	title:SetPoint("TOPLEFT", row, "TOPLEFT", Q.x, 0)
 	row.item = q.item
 	local y = math.max(1, title:GetNumLines()) * Q.tall
 	for i, entry in ipairs(q.lines) do
 		y = y + D.line.apart
-		y = y + DressLine(row, Line(row, i), entry, y, width, D, taken)
+		-- item.under: lines this far down pass under the item button, so they get the whole width.
+		local under = D.item.under and y >= D.item.under
+		y = y + DressLine(row, Line(row, i), entry, y, width, D, under and 0 or taken)
 	end
 	row:SetHeight(y)
 	return y
 end
 
--- A quest waiting for a click, as a quest: its mark, its name, what a click does.
 local function DressPopup(row, popup, width)
 	local tall = DressQuest(row, { id = popup.id, title = popup.title, lines = {
 		{ text = popup.offer and "Click to see the quest" or "Click to turn it in", kind = "hint" } } }, width)
@@ -645,7 +691,7 @@ local function DressPopup(row, popup, width)
 	return tall
 end
 
--- An item's button as the dress frames it: the icon whole, its frame's art on its middle. Or as it was made.
+-- Styles an item button for dress D, or back to the standard slot when D is nil.
 local function TileWear(tile, D)
 	if tile.dress == D then return end
 	tile.dress = D
@@ -719,7 +765,7 @@ local function Cooldowns()
 	end
 end
 
--- Each item's button at the right of its quest's name. Out of a fight only.
+-- Places the item buttons over their rows. In combat it waits until combat ends.
 local function Stand()
 	if InCombatLockdown() then
 		pending = true
@@ -761,20 +807,21 @@ local function TilesUp()
 	return false
 end
 
--- Laying it out
+-- Layout
 
 local function Lay()
 	if not box then return end
 	local wanted = O.Wanted() and ns.TrackerParked()
 	local groups = wanted and Model() or {}
 	local popups = wanted and ns.QuestPopups() or {}
-	-- ShyXP's bars at its foot, as the quest window carries them (XP.lua): it stands for them with no quest tracked.
+	-- ShyXP's bars, docked at the bottom (XP.lua). Nil when they aren't.
 	local strip = wanted and ns.XP.Strip(list) or nil
 	if not wanted and list.strip then list.strip:Hide() end
-	-- (Shown with nothing tracked too: its header's right-click is the way back to the quest window.)
-	O.any = wanted
+	-- Also shown with nothing tracked: the header's right-click menu switches back to the quest window. A dress with
+	-- `quiet` hides it then, like the game's.
+	local D = Dress()
+	O.any = wanted and not (D and D.quiet and #groups == 0 and #popups == 0 and not strip)
 	local shape = Shape(groups, popups)
-	-- (In a fight with a button up, the rows hold their places: only what keeps its shape is written.)
 	if InCombatLockdown() and TilesUp() and shape ~= laid then
 		pending = true
 		return
@@ -786,10 +833,8 @@ local function Lay()
 	local shut = ns.char and ns.char.objectivesShut == true
 	O.fold:Set(not shut)
 	UI.FoldLine(list, not shut)
-	-- (How full your log is.)
+	-- Quests in your log, and the most it holds.
 	list.count:SetText(("%d of %d"):format(L.held or #L.order, L.most or C_QuestLog.GetMaxNumQuestsCanAccept()))
-	-- (Dressed, its own words wear the dress's lettering and its header is as tall as the dress says.)
-	local D = Dress()
 	if D ~= list.dress then
 		list.dress = D
 		for _, words in ipairs({ list.count, list.more, list.empty }) do
@@ -803,7 +848,8 @@ local function Lay()
 	local most = Room() - foot - (strip and ns.XP.Height() or 0)
 	timed = false
 	if not shut then
-		local left = 0
+		local left = 0   -- rows that didn't fit
+		-- Adds a row, `gap` below the last one. write: one of the Write* or Dress* functions.
 		local function Put(write, thing, gap)
 			if y + gap >= most then
 				left = left + 1
@@ -827,8 +873,6 @@ local function Lay()
 			y = y + tall
 		end
 		if D then
-			-- (As the dress spaces them: a quest under a section's header or under the quest before, a section under
-			-- whatever stands over it.)
 			for i, popup in ipairs(popups) do Put(DressPopup, popup, i > 1 and D.quest.apart or 0) end
 			for g, group in ipairs(groups) do
 				Put(DressZone, group, (g > 1 or #popups > 0) and D.section.over or 0)
@@ -861,7 +905,7 @@ local function Lay()
 	else
 		list.more:Hide()
 	end
-	-- An empty log says so in one quiet line. With quests but none tracked, the header stands alone.
+	-- Only an empty quest log gets the "empty" line. With quests but none tracked, just the header shows.
 	local empty = wanted and not shut and n == 0 and #L.order == 0
 	list.empty:SetShown(empty)
 	if empty then
@@ -870,8 +914,7 @@ local function Lay()
 		y = y + S.line
 	end
 	for i = n + 1, #rows do Blank(rows[i]) end
-	-- Sized by hand: as tall as you made it, the room to spare under the last quest. With nothing listed no empty
-	-- room is held open.
+	-- Use the height you set, but only while there's something in the list.
 	if not shut and n > 0 and Tall() then y = math.max(y, most) end
 	if strip then
 		strip:SetShown(not shut)
@@ -884,11 +927,11 @@ local function Lay()
 			y = y + ns.XP.Height() - foot
 		end
 	end
-	-- (Nothing under the header at all: it is the header alone, as folded.)
+	-- Nothing under the header: same height as when folded.
 	local bare = n == 0 and not empty and not (strip and not shut) and not list.more:IsShown()
 	local tall = (shut or bare) and (D and D.head.tall or UI.FOLDED) or (y + foot)
 	box:SetHeight(tall)
-	-- Unsized, standing alone, what it holds is the size it is made at: the grip puts it on, or the one you kept.
+	-- Without a size from you or ShyDock, the content's size is the default the grip starts from.
 	if not (shut or given or sizing or Tall()) and Shy.HUD.Made then
 		least[2] = math.min(S.size.short, tall)
 		Shy.HUD.Made(box, D and D.width or S.width, tall)
@@ -898,19 +941,21 @@ local function Lay()
 	C_Timer.After(0, Stand)
 end
 
-local soon = false
+local soon = false   -- a refresh is due and hasn't run yet
+local function Due()
+	if not soon then return end
+	soon = false
+	Lay()
+end
 function O.Refresh()
 	if soon then return end
 	soon = true
-	C_Timer.After(0, function()
-		soon = false
-		Lay()
-	end)
+	C_Timer.After(0, Due)
 end
 
--- Its place
+-- Position
 
--- Under the minimap, beside the side bars (ns.QuestHome). Not while ShyDock's console places it (box.arranged).
+-- box.arranged: ShyDock's layout places the tracker.
 local function Rehome()
 	if not box or box.arranged then return end
 	given, room = nil, nil
@@ -942,19 +987,21 @@ local function Build()
 		point = ns.QuestHome(S.width),
 		shown = function() return O.any == true end,
 		hang = true,
-		-- ShyDock's column says how wide it is while it stands there (own: it is its own again).
+		-- ShyDock sets the width while the tracker is in its column. own: it has left the column.
 		fit = function(_, w, own)
 			given = not own and w or nil
 			O.Refresh()
 		end,
 	})
-	-- ShyDock's column says how much room it has under the deck (nil: its own again).
+	-- ShyDock calls this with the free height in its column, or nil once the tracker has left it.
 	box.room = function(h)
 		if room == h then return end
 		room = h
 		O.Refresh()
 	end
-	-- (... and lets it go: its own place, width and room again.)
+	-- Runs a due refresh now. `room` and `fit` only schedule one, so ShyDock calls this before it reads the height.
+	box.settle = Due
+	-- ShyDock calls this when it stops placing the tracker.
 	box.letGo = function()
 		box.arranged = nil
 		Rehome()
@@ -977,10 +1024,10 @@ local function Build()
 		ns.char.objectivesShut = not ns.char.objectivesShut or nil
 		O.Refresh()
 	end)
-	-- Its header's right-click: the quest window instead (ns.SwapMenu), over the window's own entries.
+	-- ns.SwapMenu adds the entry that switches to the quest window.
 	Shy.HUD.Manage(box, bar, function(root) ns.SwapMenu(root) end)
 	O.head = bar
-	-- The gamepad: View reaches the list from the world, onto its topmost quest (the header folds it: never first).
+	-- On a gamepad, View moves to the topmost row. The header isn't used because pressing A there folds the list.
 	if UI.PadPiece then
 		UI.PadPiece(box, { first = function()
 			local best
@@ -996,7 +1043,6 @@ local function Build()
 	list.more:Hide()
 	list.empty = UI.Text(list, "Your quest log is empty", UI.TYPE.small, false, C.dim)
 	list.empty:Hide()
-	-- Held by every corner and side, in ShyDock's column too.
 	if Shy.HUD.Grip then
 		Shy.HUD.Grip(box, {
 			over = list, corners = "foot", min = least, max = { S.size.most },
@@ -1006,7 +1052,7 @@ local function Build()
 			end,
 			tip = "Drag to make your quests wider or taller.",
 		})
-		-- One of its handles in your hand: the grip has its size until you let go.
+		-- While you resize, the size comes from `flown`. After that, from the saved one.
 		Shy:On("SHY_HUD_MOVING", function(moving)
 			if moving == box and Shy.HUD.Sizing() then sizing = true end
 		end)
@@ -1015,14 +1061,14 @@ local function Build()
 			sizing = false
 			Lay()
 		end)
-		-- Placed again (a reset, another layout, "Reset size"): the size kept for it now.
+		-- The saved size may have changed: a reset, another layout, or "Reset size".
 		hooksecurefunc(Shy.HUD, "Apply", function(placed)
 			if placed == box then O.Refresh() end
 		end)
 	end
 	holder = CreateFrame("Frame", nil, UIParent)
 	holder:SetAllPoints(UIParent)
-	-- (Over the rows, wherever the piece stands among the others.)
+	-- Keep the item buttons above the rows when the tracker's frame level changes.
 	if Shy.Layers then
 		Shy.Layers.Follow(holder, box, S.over)
 	else
@@ -1030,7 +1076,7 @@ local function Build()
 	end
 	box:HookScript("OnShow", function() C_Timer.After(0, Stand) end)
 	box:HookScript("OnHide", function() Stand() end)
-	-- A timed quest's clock, once a second.
+	-- Updates the time left on timed quests.
 	local wait = 0
 	box:SetScript("OnUpdate", Shy.Clocked("frame: objectives", function(_, elapsed)
 		if not timed then return end
@@ -1041,7 +1087,6 @@ local function Build()
 	end))
 end
 
--- ShyQuest's apply: it stands in for the game's tracker, or the game's comes back.
 function O.Apply()
 	if not O.Wanted() and not box then return end
 	if not box then Build() end
@@ -1051,11 +1096,12 @@ end
 
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "QUEST_WATCH_LIST_CHANGED", "QUEST_LOG_UPDATE", "ZONE_CHANGED_NEW_AREA", "PLAYER_LEVEL_UP",
-	"BAG_UPDATE_COOLDOWN", "PLAYER_REGEN_ENABLED", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
+	"BAG_UPDATE_COOLDOWN", "PLAYER_REGEN_ENABLED", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED",
+	"CVAR_UPDATE" }) do
 	events:RegisterEvent(event)
 end
-events:SetScript("OnEvent", function(_, event)
-	if not box then return end
+events:SetScript("OnEvent", function(_, event, name)
+	if not box or (event == "CVAR_UPDATE" and name ~= "showQuestDifficultyColor") then return end
 	if event == "BAG_UPDATE_COOLDOWN" then return Cooldowns() end
 	if event == "PLAYER_REGEN_ENABLED" then
 		if not pending then return end
@@ -1079,11 +1125,10 @@ Shy:On("SHY_LOGIN", function()
 	for _, event in ipairs({ "SHY_HUD_LAYOUT", "SHY_MINIMAP_PLACED", "SHY_CONSOLE", "SHY_PAD_SCREEN" }) do
 		Shy:On(event, function() if box then RehomeSoon() end end)
 	end
-	-- (An info bar docked under the map or gone from there: it starts under them.)
+	-- The default position is below the bars docked under the minimap, so it changes with them.
 	Shy:On("SHY_HUD_STACK", function(host)
 		if box and host and MinimapCluster and host == Shy.HUD.Adopted(MinimapCluster) then RehomeSoon() end
 	end)
-	-- (ShyXP's bars came here or went, or show something else now.)
 	for _, event in ipairs({ "SHY_XP_DOCKED", "SHY_XP_SWITCH", "SHY_XP_MODE" }) do
 		Shy:On(event, function() if box then O.Refresh() end end)
 	end

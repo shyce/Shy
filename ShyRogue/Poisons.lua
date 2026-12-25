@@ -85,7 +85,7 @@ local function Scan()
 end
 
 local function Needed()
-	if not T.db.poisons.shown or UnitLevel("player") < 20 then return false end
+	if not T.db.poisons.shown then return false end
 	for _, st in pairs(state) do
 		if st.need then return true end
 	end
@@ -134,7 +134,7 @@ local function CreateRow(i, s)
 			sections = { { rows = { { icon = self.icon:GetTexture(), text = C_Item.GetItemNameByID(self.itemID) or "",
 				right = ("%d in bags"):format(C_Item.GetItemCount(self.itemID)), rightColor = C.dim } } } }
 		end
-		UI.Tip(self, s.label, nil, { side = "RIGHT", sections = sections, hints = { { "left", "Apply" } } })
+		UI.Tip(self, s.label, nil, { side = "RIGHT", sections = sections })
 	end)
 	button:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	row.button = button
@@ -207,7 +207,7 @@ end
 local due = { token = 0 }
 local Update
 local function Next()
-	if not (T.db.poisons.shown and UnitLevel("player") >= 20) then return nil end
+	if not T.db.poisons.shown then return nil end
 	local shown, warn, wait = Needed(), T.db.poisons.warnMinutes * 60, nil
 	local function Soonest(s)
 		if s > 0 and (not wait or s < wait) then wait = s end
@@ -240,7 +240,7 @@ Update = Shy.Clocked("poisons: a look", function()
 	Plan()
 end)
 
-function ns.SetupPoisons()
+local function Build()
 	box = Shy.HUD.Create({
 		id = "shyrogue-poisons",
 		group = "alerts",
@@ -264,10 +264,28 @@ function ns.SetupPoisons()
 	local events = CreateFrame("Frame")
 	-- A party member changing gear says nothing about your weapons.
 	events:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
-	for _, event in ipairs({ "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_LEVEL_UP" }) do
+	-- PLAYER_LEVEL_CHANGED: a new level can make a higher rank in the bags usable.
+	for _, event in ipairs({ "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED",
+		"PLAYER_LEVEL_CHANGED" }) do
 		events:RegisterEvent(event)
 	end
 	events:SetScript("OnEvent", function() Update() end)
 	table.insert(ns.refreshers, Update)
 	Update()
+	ns.poisonsReady = true
+end
+
+-- Before the Poisons skill is learned there is no box and no bag or gear event is registered, only SPELLS_CHANGED.
+-- The box has secure buttons, so it can't be made in combat.
+function ns.SetupPoisons()
+	local function Learned() return C_SpellBook.IsSpellKnown(ns.SPELL_POISONS) end
+	if Learned() and not InCombatLockdown() then return Build() end
+	local wait = CreateFrame("Frame")
+	wait:RegisterEvent("SPELLS_CHANGED")
+	wait:RegisterEvent("PLAYER_REGEN_ENABLED")
+	wait:SetScript("OnEvent", function(self)
+		if InCombatLockdown() or not Learned() then return end
+		self:UnregisterAllEvents()
+		Build()
+	end)
 end

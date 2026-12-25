@@ -150,6 +150,11 @@ Shy.Keys.Utility(JOBS, {
 	{ name = "Shoot", what = "Shoot your bow, gun or crossbow", spells = { 2480, 7918, 7919 } },
 	{ name = "Poisons", what = "Make poisons", spells = { 2842 } },
 })
+-- On a gamepad, your poisons go where other classes have their water and their buff.
+Shy.Keys.Pages(JOBS, { right = "Main Hand", down = "Off Hand",
+	near = { "Vanish", "Blind", "Preparation" },
+	also = { "Expose" },
+	far = { "Disarm Trap", "Distract", "Pick Pocket" } })
 K.JOBS = JOBS
 
 -- How to play by level and build. Each step names a job above, in the order you press them. single is one enemy,

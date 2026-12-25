@@ -1,12 +1,13 @@
--- Gold history, source-attributed income and spending, and profit rankings per character.
+-- Each character's gold: every change with where it came from or went, daily balances, and what earned the most.
+-- Mail.lua books the gold taken from letters. OnMoney books every other change, by which window was open.
 --   character.ledger      = { "when;kind;gold;what;count;deposit;cut;who", ... }  oldest first, newest 500
 --   character.totals      = { sale, mail, deposit, cut, sales }                   all time (mail and AH sales)
 --   character.days        = { ["YYYYMMDD"] = { sale, mail } }                     last 31 days
 --   character.history     = { ["YYYYMMDD"] = copper }                             closing gold balance, last 90 days
---   character.flow        = { ["YYYYMMDD"] = { ["+kind"] = c, ["-kind"] = c } }   per-day source rollup, last 90 days
---   character.flowAll     = { ["+kind"] = c, ["-kind"] = c }                      all-time source rollup
+--   character.flow        = { ["YYYYMMDD"] = { ["+kind"] = c, ["-kind"] = c } }   by day and kind, last 90 days
+--   character.flowAll     = { ["+kind"] = c, ["-kind"] = c }                      by kind, all time
 --   character.profitItems = { [name] = { gold, count, last, id } }                top 200 earning items
--- Transfers between your own characters and AH outbid refunds are recorded in activity but excluded from profit/spend.
+-- Gold sent between your characters and refunds for outbid auctions are in the ledger, but not in income or spending.
 
 local ADDON, ns = ...
 
@@ -44,7 +45,7 @@ function Ledger.Label(kind)
 	return KIND_LABEL[kind] or "Other"
 end
 
--- Cached YYYYMMDD key for the last timestamp converted (exact across timezones and DST).
+-- Returns the local date as YYYYMMDD. The last answer is kept, since the same time is often asked again.
 local lastDateAt, lastDateKey
 local function Day(when)
 	if when == lastDateAt then return lastDateKey end
@@ -58,7 +59,7 @@ local function Plain(v)
 	return v
 end
 
--- Version and bounded query cache, cleared on memory sweeps and invalidated on ledger/money/mail scans.
+-- Query results are kept until the data (`version`) or the day changes. Callers must not change them.
 local version = 0
 local cache = { stamp = -1, day = nil, by = {}, n = 0, MOST = 64 }
 if Shy.Memory then
@@ -116,7 +117,7 @@ local function TrimHistory(c)
 	end
 end
 
--- Seeds compact flow tables once from legacy totals/days when upgrading an existing character record.
+-- Older versions saved only totals and days. Fills flow and flowAll from those, once.
 local function SeedFlow(c)
 	if c.flowAll then return end
 	local all = {}
@@ -220,10 +221,10 @@ function Ledger.RecordSnapshot(c, copper)
 	version = version + 1
 end
 
--- Pending mail coordination to prevent double-booking between Mail.lua and SHY_MONEY.
-local MAIL_TTL = 5
-local expectedMail = {}   -- { { gold, ret, at }, ... }
-local bookedMail = {}     -- { { gold, at }, ... }
+-- Mail gold reaches both Mail.lua and SHY_MONEY, in either order. These lists keep it from being booked twice.
+local MAIL_TTL = 5        -- seconds
+local expectedMail = {}   -- { { gold, ret, at }, ... }   taken from a letter, SHY_MONEY not seen yet
+local bookedMail = {}     -- { { gold, at }, ... }        booked by Mail.lua
 local pendingSend = nil   -- { to, subj, money, isAlt, at }
 
 local function Prune(list, now)
@@ -269,14 +270,13 @@ local function ConsumeMailList(list, delta)
 	Prune(list, now)
 	local n = #list
 	if n == 0 then return false end
-	-- Exact single match first.
 	for i = 1, n do
 		if list[i].gold == delta then
 			remove(list, i)
 			return true
 		end
 	end
-	-- Batched Open All: multiple pending entries summing to delta.
+	-- Opening all mail can pay several letters in one money change.
 	local sum = 0
 	for i = 1, n do
 		sum = sum + list[i].gold
@@ -339,7 +339,7 @@ function Ledger.Book(c, kind, gold, what, count, deposit, cut, who, itemID)
 		end
 	end
 	RecordFlow(c, dayKey, kind, gold)
-	-- Remember mail-booked inflows briefly so a trailing SHY_MONEY never double-books them.
+	-- Booked by Mail.lua. If SHY_MONEY comes after it, OnMoney skips that amount.
 	if not inAutoBook and gold > 0 and MAIL_KINDS[kind] and ns.Mail and ns.Mail.IsOpen and ns.Mail.IsOpen() then
 		local t = GetTime()
 		Prune(bookedMail, t)
@@ -393,7 +393,7 @@ function Ledger.Waiting(c)
 end
 
 ---------------------------------------------------------------------------
--- Query helpers (History, Summary, Sources, TopItems, Entries, Characters)
+-- Queries for the Ledger window. `scope` is a character's guid, or "all". `days` nil means all time.
 ---------------------------------------------------------------------------
 
 local function ScopeChars(scope)
@@ -427,8 +427,8 @@ local function ShortDate(ts, isToday)
 	return (date("%b %d", ts):gsub(" 0", " "))
 end
 
--- Builds sorted day->gold arrays per character, carrying forward each character's last known balance
--- on days that character was not logged in so the combined account curve never dips falsely.
+-- Returns { { day, label, gold, delta } }, one per day, oldest first, 90 days at most. On days you didn't play a
+-- character, its last known balance counts.
 function Ledger.History(scope, days)
 	local key = "H:" .. tostring(scope or "all") .. ":" .. tostring(days or "all")
 	local hit = CacheGet(key)
@@ -470,7 +470,7 @@ function Ledger.History(scope, days)
 	local windowStart = todayNoon - (maxSpan - 1) * 86400
 	if startNoon < windowStart then startNoon = windowStart end
 
-	-- Advance each character to their last known balance strictly before the window for accurate day-1 delta.
+	-- Start from each character's last balance before the first day, so that day's change is right.
 	local startKey = Day(startNoon)
 	local prevTotal, hadBefore = 0, false
 	for _, s in ipairs(series) do
@@ -510,7 +510,7 @@ function Ledger.History(scope, days)
 	return CacheSet(key, out)
 end
 
--- Accumulates flow (+in / -out) for one character over `days` (nil = all time) into `earnedBy`, `spentBy`.
+-- Adds a character's income and spending by kind into earnedBy and spentBy, from the day oldestKey on (nil: all time).
 local function AddCharFlow(c, oldestKey, earnedBy, spentBy)
 	if not oldestKey then
 		if c.flowAll then
@@ -804,9 +804,10 @@ function Ledger.Characters(days)
 end
 
 ---------------------------------------------------------------------------
--- Automatic event-driven source attribution (via SHY_MONEY + context state)
+-- Booking money changes by what you were doing
 ---------------------------------------------------------------------------
 
+-- What's open, and what just happened. Every `at` is GetTime().
 local ctx = {
 	ah = false,
 	merchant = false,
@@ -842,7 +843,7 @@ local function ItemNameByID(id)
 	return cached
 end
 
--- Reclassifies an "other" inflow into "quest" when PLAYER_MONEY arrived right before QUEST_TURNED_IN.
+-- A quest's gold can arrive before QUEST_TURNED_IN, and is then booked as "other". This turns it into "quest".
 local function ReclassifyQuest(c, moneyReward, title)
 	local lo = ctx.lastOther
 	if not (lo and c and c.ledger and lo.delta == moneyReward and (GetTime() - lo.at) <= 2) then return false end
@@ -876,7 +877,8 @@ local function ReclassifyQuest(c, moneyReward, title)
 	return true
 end
 
--- Enriches a recent generic AH purchase entry when SHY_AUCTION "bought" fires right after SHY_MONEY.
+-- SHY_AUCTION "bought" can come after the gold is gone. This puts the item's name on the purchase just booked. Returns
+-- whether there was one.
 local function EnrichBuy(c, itemID, count)
 	local lb = ctx.lastBuy
 	if not (lb and c and c.ledger and (GetTime() - lb.at) <= 2) then return false end

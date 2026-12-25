@@ -16,9 +16,9 @@ local K = {}
 ns.Keys = K
 
 local SHOW, ATTACK = "#showtooltip", "/startattack"
--- The pet joins in only when it has no target or its target is dead. So a sting on a second enemy doesn't pull it off
--- the first. Hunter's Mark and Attack send it at your target anyway, so the mark picks what it fights.
-local PET = "/petattack [@pettarget,noexists][@pettarget,dead]"
+-- Every attack on one enemy sends an idle pet. Hunter's Mark and Attack always send it to your target, so the mark
+-- picks what it fights.
+local PET = Shy.Keys.PET
 -- Once its body is gone the game can't tell a dead pet from a dismissed one. So the key switches to Revive Pet when
 -- your pet dies or the game says it's dead.
 local CALL = "/cast [pet,@pet,nodead] {136}; [@pet,dead] {982}; {883}"
@@ -31,7 +31,7 @@ local Either = Shy.Keys.Either
 -- Beast Mastery's hawks share Arcane Shot's cooldown and get pressed more. So they take E and Arcane goes behind Shift.
 local RAPTOR = { name = "Raptor", what = "Raptor Strike", SHOW, ATTACK, "/cast {2973}", PET }
 local BITE = { name = "Mongoose", what = "Mongoose Bite", SHOW, ATTACK, "/cast {1495}", PET }
-local HAWK = { name = "Summon Hawk", what = "Summon Hawk", SHOW, "/cast {1293241}" }
+local HAWK = { name = "Summon Hawk", what = "Summon Hawk", SHOW, "/cast {1293241}", PET }
 -- Rapid Fire speeds up melee blows too, so Survival keeps it as its cooldown.
 local IN_REACH = { name = "Aspect", what = "Aspect of the Beast. Aspect of the Monkey until 30",
 	SHOW, "/cast [known:{13161}] {13161}; {13163}" }
@@ -85,7 +85,7 @@ local JOBS = {
 	-- The stop sits beside the index finger on F (G with ASDF). Mouse 5 is too far to reach in a hurry, so it holds
 	-- only what's never urgent.
 	{ name = "Wing Clip", key = "BUTTON4", asdf = "BUTTON4", what = "Wing Clip",
-		SHOW, ATTACK, "/cast {2974}" },
+		SHOW, ATTACK, "/cast {2974}", PET },
 	{ name = "Stop", role = "stop", key = "F", asdf = "G", what = "Scatter Shot or Intimidation. Freezing Trap until you have one",
 		SHOW, Either({ 19503, 19577, 1499 }), by = { survival = FREEZE } },
 	{ name = "Escape", role = "escape", key = "SHIFT-BUTTON4", asdf = "SHIFT-BUTTON4", what = "Deterrence if you have it, otherwise Disengage",
@@ -100,7 +100,7 @@ local JOBS = {
 	{ name = "Scorpid", key = "SHIFT-Q", asdf = "SHIFT-Q", what = "Scorpid Sting",
 		SHOW, "/cast {3043}", PET, by = { survival = LACERATE } },
 	{ name = "Summon Hawk", key = "SHIFT-E", asdf = "SHIFT-E", what = "Summon Hawk",
-		SHOW, "/cast {1293241}", by = { survival = ARCANE, mm = SNIPER, lonewolf = SNIPER, bmpvp = VIPER, bm = ARCANE } },
+		SHOW, "/cast {1293241}", PET, by = { survival = ARCANE, mm = SNIPER, lonewolf = SNIPER, bmpvp = VIPER, bm = ARCANE } },
 	-- One press bites when Mongoose Bite is lit and strikes with Raptor Strike, which waits on no other spell.
 	-- It sits on R until Aimed Shot comes at 20. With ASDF it's Shift + W. You stand to strike, and a slip out of
 	-- reach does nothing.
@@ -120,8 +120,8 @@ local JOBS = {
 		SHOW, "/cast {1299346}" },
 	{ name = "Monkey", key = "2", asdf = "2", stay = true, what = "Aspect of the Monkey",
 		SHOW, "/cast {13163}" },
-	-- Shift + 5 feeds your pet the plainest food in your bags that it eats. Other classes keep themselves up there.
-	-- Feed Pet waits for the food and is handed it. Using the food would have you eat it.
+	-- Shift + 5 feeds your pet the plainest food in your bags that it eats. Other classes have other upkeep there.
+	-- The macro casts Feed Pet, then picks the food. Using the food alone would make you eat it.
 	{ name = "Feed Pet", key = "SHIFT-5", asdf = "SHIFT-5", what = "Feed your pet food it eats, from your bags",
 		supply = { "petfood" }, show = "#showtooltip {6991}", hand = 6991 },
 }
@@ -138,6 +138,11 @@ Shy.Keys.Utility(JOBS, {
 	{ name = "Eagle Eye", spells = { 6197 } },
 	{ name = "Tranquilizing", what = "Tranquilizing Shot", spells = { 19801 }, by = { bmpvp = false } },
 })
+-- On a gamepad you feed your pet beside your own food and water.
+Shy.Keys.Pages(JOBS, { down = "Feed Pet",
+	near = { "Wall", "Deterrence", "Bestial Wrath", "Rapid Fire", "Aspect", "Travel" },
+	also = { "Dismiss Pet", "Frost Trap", "Trueshot", "Monkey" },
+	far = { "Flare", "Scorpid", "Volley" } })
 K.JOBS = JOBS
 
 -- How to play by level and build. Each step names a job above, in the order you press them.

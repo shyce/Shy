@@ -1,136 +1,81 @@
--- Shy.HUD.Grip: a piece's bottom right corner bracket as its handle. Under the mouse the bracket
--- lights, three strokes fill its elbow and the cursor shows which way the drag goes. A drag resizes
--- the piece (its top left corner stays put), a click locks or unlocks it (a padlock stands in the
--- corner of a locked piece, which neither drags nor resizes, and shows for a moment when the piece
--- is pressed to drag it), a right click opens its menu.
+-- Resizing HUD pieces and windows with the mouse, and the handle that drags small pieces.
 --
--- Every box of ours whose panel wears brackets has one without asking: the panel on the box itself
--- or on a frame given to HUD.Manage. Its drag sets the box's scale: a sheet over the box says the size
--- against its own, and the drag holds at 100% when it comes near. A box that keeps sizes of its
--- own (ownSize) has none, and one built into another piece (still) doesn't answer.
+-- A piece's "grip" is eight handles: four corners and four sides. Dragging one resizes the piece while the opposite
+-- edges stay put. The moving edges snap like a dragged piece does (screen, other pieces, grid); Shift turns that off.
+-- A right click opens the piece's menu. On a locked piece the sides are hidden and a corner shows a padlock.
 --
--- However a piece is sized (scaled, flowing, a game frame's width and height, ours or the game's), the edges its handle
--- moves land as a move's do, live, as the mouse goes: on the screen's edges and middle, other pieces' edges, else the grid. Shift held, nothing pulls them.
--- (One that shapes itself, below, fits itself to its own steps: its owner's to land.)
+-- There are four ways to resize (Mode):
+--   scale   changes the box's scale. The default for our boxes. Snaps at 100%.
+--   flow    changes width and height, and the piece lays itself out again
+--   size    sets a game frame's width and height, within its resize bounds
+--   shape   a function given by the piece (opts.shape) handles the drag
 --
--- Such a box is held all the way round as well: every corner and every side scales it, what lies
--- opposite the handle staying put (dragged by its left, the right edge stays; by its top, the foot;
--- otherwise the left edge and the top). A window's other corners are like its first. Any other piece
--- keeps its inside to itself: its other corners are small and bare, and a side is its border alone.
--- On a small piece an arm is no longer than its side can spare, and a side with no room is left out.
+-- A box made by HUD.Create or UI.Window gets its grip by itself, once it has corner brackets or a `grip` table:
+--   Shy.HUD.Create{ ..., grip = false }   no handles
+--   Shy.HUD.Create{ ..., grip = { flow = true } }
+--   Shy.HUD.Grip(box, opts)               the same for a box made earlier, or for an adopted game frame
 --
--- A game frame with a width and height of its own (`size`) is taken hold of all the way round: the
--- same handle on its bottom left and top left corners, each of its four sides (a side takes the
--- mouse on its border alone, with none of a corner's room to spare, and that border lights under
--- it), and a small corner where the top and right sides meet, with no strokes, since a piece keeps
--- its buttons there. Each sizes the piece from where it is, what lies
--- opposite staying put, so a piece is fitted without being moved first. A side has no lock of its
--- own: on a locked piece the sides are gone and the corners show the padlock.
+-- The grip table for our boxes. Sizes are in the box's units; a window's are those of its body (UI.Body).
+--   flow      true: the content is anchored to the box and follows. Or function(box, width, height) that lays it out.
+--             It's called on every step of a drag, when a saved size is applied and on "Reset size".
+--   min, max  { width, height }. min defaults to the size it was made at, max (each may be nil) to the screen's.
+--   wide      true: the player only sets the width. The height comes from HUD.Made.
+--   given     function(): true while something else sets its size. It has no handles then.
+--   shape     function(wider, taller, phase, point): how much bigger the handle at `point` asks the box to be since the
+--             drag began. wider or taller is nil if the handle doesn't move that way. phase: "start", "drag" or "stop".
+--             Either resize the box here (with HUD.Hold to keep the other edges still), or return the width and height
+--             it will take on release, in UIParent units, to show an outline of that size.
+--   over      the frame the handles are on (default: the one with the brackets)
+--   points    the handles to offer, as a list or a function returning one: { "BOTTOM", "BOTTOMRIGHT" }. Default all.
+--   corners   "full": all large, except the top right. The default for windows and shape. "slim": only the bottom
+--             right one is large. The default otherwise. "foot": both bottom ones are large.
+--   core      the size of a large corner's square (default 16)
+--   past      how far outside the edge a side still takes the mouse
+--   hung      the point a carried box is anchored to its carrier by. It scales around that point.
+--   tip       the tooltip, a string or a function (default "Drag to resize.")
+--   menu      function(root): entries on top of the box's menu
 --
--- A box of ours says how it is held where it is made, and needs no call here:
---   Shy.HUD.Create{ ... }                           -- nothing said: every corner and side scales it
---   Shy.HUD.Create{ ..., grip = false }             -- no handles
---   Shy.UI.Window{ ..., grip = { flow = true } }    -- it flows: a drag sets its width and height
---   grip = {
---       flow = true,                      -- its children hang from its edges and follow by themselves, or
---       flow = function(box, width, height) end,   -- lays its inside out at that size (own units): called on
---                                         -- every frame of a drag that changes it, when a kept size is put
---                                         -- on as it loads, and when "Reset size" gives the made size back
---       min = { 300, 200 },               -- the least it flows to (the size it was made at, unless told)
---       max = { 900, nil },               -- the most (the screen, either way, unless told)
---       wide = true,                      -- its width alone is yours to give: its height is what it holds, the one
---                                         -- HUD.Made last said (a tray of rows, a line of icons)
---       given = function() end,           -- true while something else gives it its size (a tray in a deck or under
---                                         -- the head): no handles and no size of its own meanwhile
---       corners = "full" | "slim" | "foot",   -- its other corners like its first, or small and bare (a window's
---                                         -- are full, any other piece's slim, unless told); "foot": the one
---                                         -- at its foot like the first, the top one bare (tools in its header)
---       points = { "BOTTOM", ... } | function() end,   -- only these handles (all, unless told); a function is
---                                         -- asked again whenever the grip looks (grip:Follow())
---       past = 5,                         -- how far past its edge a side takes the mouse (a hair, unless told)
---       over = frame,                     -- the frame of its own the handles stand on (the one that wears
---                                         -- the brackets, unless told)
---       hung = "TOP",                     -- it hangs from another piece by that point (a carried box its
---                                         -- owner anchors): it scales about that point and stays hung
---       core = 8, tip = "Drag to ...", menu = function(root) end,   -- as below
---   }
--- The grip does the rest of a flow: sizes the box, keeps what lies opposite the handle still, keeps the
--- size with the box's place and gives it up on "Reset size". The scale is left to the box's menu.
+-- For an adopted game frame, also:
+--   size      true: drag its width and height
+--   over      function(): the region to put the handles on, or nil for none (default: the frame)
+--   shown     function(): false hides the handles
+--   seen      function(): the frame whose alpha tells whether the piece is visible (default: the piece)
+--   above     function(point): a frame that covers that part of the piece, which the handle must be above
+--   measure, held   with flow: function() returning its width and height, and function() returning the region whose
+--             edges must stay still
+--   square    with flow: keep it square
 --
---   Shy.HUD.Grip(box, opts)               -- the same table, for a box made earlier
---   Shy.HUD.Grip(box, { over = frame })   -- a box of ours whose brackets are on another frame of its own
---   Shy.HUD.GripPast(button, on)          -- no handle gives way to this button, though it stands under one
---   Shy.HUD.Grip(box, {                   -- an adopted game frame (the chat, the damage meter):
---       size = true,                      -- a drag sets its width and height (HUD.Sized) as the mouse
---                                         -- goes, within the bounds the game gives it
---       over = function() end,            -- the region whose corners it stands on now (nil: no grip)
---       shown = function() end,           -- optional: no grip while false
---       seen = function() end,            -- optional: the frame whose alpha says the piece is on screen (the
---                                         -- piece's own unless told: the chat's, faded under a page laid over it)
---       above = function(point) end,      -- optional: a frame of the game's lying over that part of the
---                                         -- piece on a layer of its own (the chat's edit box over its
---                                         -- foot, its tabs over its top); the handle stands over it.
---                                         -- point: "BOTTOMRIGHT", "TOPLEFT", "LEFT", "TOP" ...
---   })
---   Shy.HUD.Grip(box, {                   -- an adopted game frame that lays itself out (the minimap): it flows
---       flow = function(box, width, height) end,   -- as a box of ours does, in units of its own: the grip asks
---       measure = function() end,         -- its size now (width, height), holds `held` still, keeps the size
---       held = function() end,            -- with its place and puts it back as it is placed again. min, max,
---       square = true,                    -- over, core, tip, above as below; square: it grows by whichever
---   })                                    -- way the handle went further. HUD.Made gives the size it is made at.
---   Shy.HUD.Grip(box, {                   -- a box of ours that shapes itself (ShyBags' window): held all
---       over = frame,                     -- the way round, every corner and side, as a sized game frame is
---       shape = function(wider, taller, phase, point) end,   -- how much wider and taller the handle at
---                                         -- `point` asks the box to be, in its own units, since it was
---                                         -- pressed (a side asks one way: the other is nil); phase "start"
---                                         -- as the drag begins, "drag" as it moves, "stop" as it is let go.
---                                         -- The owner sizes the box (HUD.Resize) and holds its other edges
---                                         -- still with Shy.HUD.Hold. The box's scale is left to its menu.
---                                         -- Or it takes its size as it is let go: on "start" and "drag" it
---                                         -- returns the width and height it would take (UIParent units, of
---                                         -- the region the handles stand on), and an outline shows it there,
---                                         -- what lies opposite the handle still. An adopted game frame shapes
---                                         -- itself the same way (the minimap), with `over` a function and `core`, `points` as below.
---       tip = "Drag to ...",              -- optional: what the corner says in place of "Drag to resize."
---       core = 8,                         -- optional: a smaller square in the corner (16), where the box
---                                         -- keeps something of its own
---       menu = function(root) end,        -- optional: entries on top of the box's menu (as HUD.Manage's)
---       corners, points, past,            -- optional: as above (ShyQuest's card: held by its foot alone
---                                         -- while a deck carries it)
---   })
---   local hold = Shy.HUD.Hold(box, point) -- the edges a handle at `point` doesn't move, held where they
---                                         -- are: hold() after each resize, hold(true) after the last
---   Shy.HUD.GripFrame(frame, opts)        -- a game window that is no piece of the screen, which an addon
---                                         -- moves and keeps itself: every handle scales it (see there)
---   Shy.HUD.Grip(box)                     -- the box's grip (its bottom right handle), or nil;
---                                         -- grip.at[point] is each handle, grip:Follow() looks again now
---   Shy.HUD.GripReport()                  -- what the mouse is on and how every grip stands (/shy grip)
---   Shy.HUD.OwnWidth(box)                 -- a flowing box's own width: as you drag it, the one you kept, or the
---                                         -- one it was made at (nil: it doesn't flow). What holds it takes that.
---   Shy.HUD.Made(box, width, height)      -- a flowing box's size is planned (a home's width, a setting's rows):
---                                         -- worn now unless the player kept one; "Reset size" gives it back
--- A box of ours folded away to its header (Shy.HUD.Folded) has no size to be dragged to: no handles while it is;
--- they come back as it opens.
+--   Shy.HUD.Grip(box) -> grip or nil      the bottom right handle. grip.at[point]: the others. grip.all: a list.
+--   grip:Follow()                         update the handles now, after what a function above returns has changed
+--   Shy.HUD.GripFrame(frame, opts)        handles for a game window that isn't a HUD piece (see there)
+--   Shy.HUD.ShapesItself(frame) -> bool   whether such a window has `shape`, so nothing else should scale it
+--   Shy.HUD.GripPast(button, on)          handles normally let a small button below them have the mouse. Not this one.
+--   Shy.HUD.Hold(box, point) -> hold      keep the edges a handle at `point` doesn't move. Call hold() after each
+--                                         resize and hold(true) after the last one, which saves the place.
+--   Shy.HUD.Made(box, width, height)      change the default size of a flowing box. It's applied unless the player has
+--                                         a saved size.
+--   Shy.HUD.OwnWidth(box)                 a flowing box's width: the one being dragged, the saved one, or the default.
+--                                         nil if it doesn't flow.
+--   Shy.HUD.SizeHow(box)                  "scale", "flow", "size" or "shape". nil: it can't be resized now
+--   Shy.HUD.SizeTo(box, width, height)    resize it without a handle (see there)
+--   Shy.HUD.HasGrip(box)                  whether its handles work now
+--   Shy.HUD.Sizing()                      whether a handle is being dragged, whether an outline shows, and the box
+--   Shy.HUD.OnLocked(box)                 show the padlock for a moment, after the player tried to move a locked piece
+--   Shy.HUD.LockMark(region, on)          treat a region as part of a locked piece for the padlock under the mouse
+--   Shy.HUD.GripReach()                   how far the Edit Mode handles reach: a side's distance, a corner's size
+--   Shy.HUD.GripCursor()                  the cursor drawn now: the handle's point, its rotation, its frame, or nil
+--   Shy.HUD.GripReport()                  a text that lists every grip, for /shy grip
 --
--- In Edit Mode the piece you picked is held by its border instead, made heavier where it can be taken: a solid
--- square on each corner and a short bar at each side's middle, in the border's color, each drawn by the handle that
--- takes the mouse there. A corner takes the mouse about its mark, a side along its whole length, a little either
--- way of the line. No mark where nothing can be dragged: a piece that only scales shows its corners, a locked one
--- none. The piece's own handles are away meanwhile. Sizes are whole screen pixels, whatever the piece's scale. The
--- cursor's arrow stands on the mark, not on the mouse: on a piece that takes only some sizes it stays on the border.
---   Shy.HUD.Marks()                       -- the piece that wears them (nil: none), how many marks show, and the
---                                         -- handles by point (each: .bar its mark, .dark its edge, .can)
+-- In Edit Mode the picked piece gets eight other handles instead of the usual (HOLD): blocks on the corners of its
+-- outline and bars on the sides, sized in screen pixels.
+--   Shy.HUD.Marks()                       the piece that has them or nil, how many show, and the handles by point
 --
--- A small piece, or one covered by its own buttons, also asks for a drag handle: three vertical strips just outside
--- one end of it, shown while the mouse is on the piece or on them. A press on them drags the piece, a right click
--- opens its menu (see "The drag handle" below).
---   Shy.HUD.Create{ ..., grab = true }    -- the piece has one
---   Shy.HUD.Grab(box, on)                 -- the same for a box of ours made earlier; false takes it away
---   Shy.HUD.Grabbed()                     -- the piece the handle stands by now, the end it stands at ("LEFT",
---                                         -- "RIGHT") and the handle's frame; nil while it is away
+-- The drag handle is three strips beside a piece that's too small, or too full of buttons, to be dragged by itself.
+--   Shy.HUD.Create{ ..., grab = true }    give a piece one
+--   Shy.HUD.Grab(box, on)                 the same for a box made earlier. false removes it.
+--   Shy.HUD.Grabbed()                     the piece it's beside now, the side ("LEFT" or "RIGHT") and its frame, or nil
 --
--- The art is drawn for the bottom right corner (Grip, GripLock): the numbers below are its.
--- The other corners show the strokes mirrored; the padlock is never mirrored.
+-- The textures Grip and GripLock are drawn for the bottom right corner. The strokes are mirrored for other corners.
 
 local Shy = Shy
 local HUD, UI, Theme, B = Shy.HUD, Shy.UI, Shy.Theme, Shy.Brand
@@ -138,62 +83,57 @@ local Act = HUD.Act
 local abs, floor, max, sqrt = math.abs, math.floor, math.max, math.sqrt
 
 local GRIP, LOCK = Shy.MEDIA .. "Grip", Shy.MEDIA .. "GripLock"
-local ART, LOCK_ART = 16, 8     -- the strokes' square from the corner, and the padlock's
-local ELBOW = 3.2               -- where the art begins, clear of the bracket's arms
--- What takes the mouse is an L laid in the corner: a square as large as the game's own resize buttons,
--- and an arm along each edge beyond it, so the grip is found anywhere near the corner while what the
--- piece holds there stays free. All of it reaches OUT past the piece's edge.
-local CORE, OUT = 16, 4         -- the square's side inside the corner, and the reach past the edges
-local ARM, DEPTH = 14, 6        -- an arm's length beyond the square, and how far in from the edge it lies
--- A side takes the mouse on the border alone, with no room to spare as a corner has: the panel's
--- edge (BORDER wide) and a hair past it. Under the mouse that border is what lights.
-local BORDER, PAST = 3, 2
-local WINDOW_PAST = 4           -- a window's sides: nothing of its own is clicked beside it, so they reach further
-local SMALL = 8                 -- the top right corner's square: short of the buttons a piece keeps there
-local MIN_SIDE = 6              -- a side shorter than this between its corners is left out
+local ART, LOCK_ART = 16, 8     -- the size of the strokes and of the padlock
+local ELBOW = 3.2               -- from the piece's corner to the art, past the bracket's lines
+-- A large corner takes the mouse in an L: a square, and an arm along each edge.
+local CORE, OUT = 16, 4         -- the square's size, and how far it reaches outside the piece
+local ARM, DEPTH = 14, 6        -- an arm's length, and how far it reaches into the piece
+local BORDER, PAST = 3, 2       -- how far a side reaches in and out. BORDER is also the lit line's width.
+local WINDOW_PAST = 4           -- PAST for windows
+local SMALL = 8                 -- a small corner's square, which leaves room for buttons in a header
+local MIN_SIDE = 6              -- a side shorter than this between its corners is hidden
 local GLOW = 30
-local FADE, FLASH = 0.12, 0.4   -- seconds: the light coming up, and the gleam as a lock turns
-local REST = 0.3                -- seconds the mouse rests on the corner before it says what it does
-local TELL = 0.9                -- seconds the padlock shows when a locked piece is pressed to drag it
+local FADE, FLASH = 0.12, 0.4   -- seconds: the light fading in, and the flash when a locked piece is dragged
+local REST = 0.3                -- seconds before the tooltip
+local TELL = 0.9                -- seconds the padlock stays after a locked piece is dragged
 local LOCKED = "Your screen is locked. Click the padlock by your minimap to unlock it."
-local RISE = 40                 -- frame levels over the piece
-local OVER = 10                 -- and over a frame lying on the piece (it is raised often: a small step)
-local POLL = 0.25               -- seconds between looks at a game frame's piece
+local RISE = 40                 -- frame levels above the piece
+local OVER = 10                 -- frame levels above opts.above and a game window's children
+local POLL = 0.25               -- seconds between looks at the game frames that have handles
 
-local BRACKET = { TOPLEFT = 1, TOPRIGHT = 2, BOTTOMLEFT = 3, BOTTOMRIGHT = 4 }   -- UI.BRACKETS
--- Each handle's cursor runs the way its drag goes. The game has one resize cursor, running down to the
--- right, and shows no cursor art but its own (a black square for any other file), so a handle puts the
--- game's cursor out of sight and draws that same gold arrow on the mouse, turned its own way.
--- Out of sight, as far as the game goes: it has no empty cursor (each of its cursor modes shows
--- something, "no cursor" the hand), so this is its emptiest, the one that carries an item. A small
--- gold corner of it stays at the mouse, on the arrow.
+local BRACKET = { TOPLEFT = 1, TOPRIGHT = 2, BOTTOMLEFT = 3, BOTTOMRIGHT = 4 }   -- indexes in UI.BRACKETS
+-- The game only has a resize cursor for one diagonal, and SetCursor draws other files as a black square. So a handle
+-- hides the cursor and draws the game's arrow texture at the mouse, rotated. No cursor is really empty. The item
+-- crosshair is the closest: only a small gold corner of it shows, on top of the arrow.
 local BLANK = "Interface\\Cursor\\Item.crosshair"
 local ARROW = "Interface\\Cursor\\UIResizeCursor2x"
 local SHEET_W, SHEET_H = 512, 256
--- The arrow's squares on that sheet, small to large: left, top, side. It runs corner to corner of each.
+-- The arrow in five sizes on that texture: left, top, size.
 local CELLS = { { 260, 66, 29 }, { 392, 0, 44 }, { 260, 0, 58 }, { 0, 130, 86 }, { 0, 0, 114 } }
-local ARROW_PART = 0.72                             -- the arrow's side to a cursor's: under the game's own 0.9
+local ARROW_PART = 0.72                             -- the arrow's size as a part of the cursor size (the game uses 0.9)
 local QUARTER = math.pi / 4
--- The side of a piece that faces its host, by the side of the host it is docked on (HUD.Docked).
+-- HUD.Docked's side of the host -> the side of the piece that faces the host.
 local FACING = { LEFT = "RIGHT", RIGHT = "LEFT", TOP = "BOTTOM", BOTTOM = "TOP" }
-local TURN = {                                      -- counter-clockwise from the art's own diagonal
+local TURN = {                                      -- the arrow's rotation, counterclockwise
 	BOTTOMRIGHT = 0, TOPLEFT = 0, BOTTOMLEFT = 2 * QUARTER, TOPRIGHT = 2 * QUARTER,
 	LEFT = QUARTER, RIGHT = QUARTER, TOP = -QUARTER, BOTTOM = -QUARTER,
 }
-local HELD = 8001                                   -- a dragged handle's frame level, over the catcher's
--- The picked piece's holds in Edit Mode, in screen pixels. A hold's mark is the piece's border made heavier where
--- it can be taken, as far past the border each way. KNOB: how far a corner's mark, a solid block, goes past it.
--- BAR: how long a side's is, at the side's middle; OVER: how far past the border it goes. GROW: how much larger a
--- mark is under the mouse or held. EDGE: the dark line round a mark, and how dark. LIFT: how far a lit mark's color
--- goes to white. THICK: the border, where the core says none (HUD.Rim).
--- CORNER: how far across a corner takes the mouse, about its mark. SIDE: how far either way of the line a side
--- takes it. ROOM: a side shorter than this between its corners shows no mark.
--- POLL: seconds between looks at what the picked piece allows. NONE: no lines to land on.
+local HELD = 8001                                   -- a dragged handle's frame level, above the catcher
+-- The handles of the picked piece in Edit Mode. Lengths are in screen pixels. A "mark" is the block or bar it draws.
+--   THICK         the outline's thickness, if HUD.Rim doesn't say
+--   KNOB, OVER    how far a corner's block and a side's bar stick out on both sides of the outline
+--   BAR           a side bar's length
+--   GROW, LIFT    under the mouse: how much bigger the mark gets, and how far its color moves toward white (0 to 1)
+--   EDGE, EDGE_A  the dark line around a mark: its width and alpha
+--   CORNER, SIDE  the square that takes the mouse at a corner, and the distance from the outline at a side
+--   ROOM          a side with less free length than this gets no bar
+--   POLL          seconds between checks of what the picked piece allows
+--   NONE          an empty set of snap lines
 local HOLD = { THICK = 2, KNOB = 3, BAR = 18, OVER = 2, GROW = 2, EDGE = 1, EDGE_A = 0.9, LIFT = 0.45,
 	CORNER = 20, SIDE = 6, ROOM = 24, POLL = 0.25,
 	POINTS = { "TOPLEFT", "TOP", "TOPRIGHT", "LEFT", "RIGHT", "BOTTOMLEFT", "BOTTOM", "BOTTOMRIGHT" },
 	NONE = { x = {}, y = {} }, all = {}, at = {} }
--- The border's color, which a mark at rest wears (HUD.Rim says it), and a mark's under the mouse.
+-- A mark's color at rest, which is the outline's (HUD.Rim), and under the mouse.
 HOLD.REST = UI.colors.hot
 function HOLD.Lit()
 	local c, lift = HOLD.REST, HOLD.LIFT
@@ -202,42 +142,47 @@ function HOLD.Lit()
 	return r + (1 - r) * lift, g + (1 - g) * lift, b + (1 - b) * lift
 end
 
--- The drag handle's numbers and state (its code is further down, under "The drag handle").
--- WIDE: how wide the handle takes the mouse, in the piece's units. OFF: the least it stands off the piece's end,
--- clear of the side that sizes the piece. STEP: screen pixels from one strip's middle to the next. TALL: the height
--- the strips are laid for, as a multiple of the piece's height (a separator covers UI.DIVIDER.tall of that). MOST:
--- the piece height past which the strips grow no taller. REST: the strips' alpha while the mouse is on the piece
--- and not on the handle. PAD: once the handle is up, how far the mouse may stray from the piece and the handle
--- before it goes (UIParent units). AGE: seconds a piece's rect is kept before it is read again. ASK: seconds before
--- a piece is asked again after another frame under the mouse kept its handle away. DEPTH: how many parents the
--- frame under the mouse is followed up to find the piece. CURSOR: the game's cursor while the mouse is on the
--- handle. TONE: the strips' color at rest; HOT: under the mouse.
--- asked: the pieces that have a handle. rects: box -> { left, bottom, width, height, s = its scale on the screen,
--- side = the end its handle stands at ("LEFT", "RIGHT", false: no room, nil: not picked yet) }.
+-- The drag handle's settings and state. Its code is further down.
+--   WIDE          its width, in the piece's units
+--   OFF           the least distance from the piece
+--   STEP          screen pixels between the strips
+--   TALL, MOST    the strips are laid out for TALL times the piece's height, which counts as MOST at most. A divider
+--                 covers UI.DIVIDER.tall of that.
+--   REST          the strips' alpha while the mouse is on the piece but not on the handle
+--   PAD           how far the mouse may leave the piece and the handle before it hides (UIParent units)
+--   AGE           seconds before the pieces' rects are read again
+--   ASK           seconds before a piece is checked again after another frame had the mouse (Grab.Free)
+--   DEPTH         how many parents to check for the piece from the frame under the mouse
+--   CURSOR, TONE, HOT   the cursor on the handle, and the strips' color at rest and on hover
+--   asked, n      the pieces that have a handle, and how many
+--   rects         box -> { left, bottom, width, height, s = scale, side = "LEFT", "RIGHT", false: no room, nil: not
+--                 worked out yet }
+--   at, dirty     when the rects were read, and whether they need to be
+--   box, side     the piece it's beside, and on which side
+--   show, lit     how far it's faded in and how far to the hover color. showTo, litTo: the targets.
+--   over, held    the mouse is on it; a press on it is dragging the piece
 local Grab = { WIDE = 16, OFF = 3, STEP = 4, TALL = 1.25, MOST = 40, REST = 0.7, PAD = 4, AGE = 1, ASK = 0.25, DEPTH = 8,
 	CURSOR = "UI_MOVE_CURSOR", TONE = UI.colors.text, HOT = Theme.AccentSolid,
 	asked = {}, rects = {}, n = 0, at = -1, show = 0, lit = 0, showTo = 0, litTo = 0, pointing = false }
 
-local grips = {}                                   -- every grip (a piece's bottom right handle)
+local grips = {}                                   -- every grip, as its bottom right handle
 local byBox = setmetatable({}, { __mode = "k" })    -- box -> its grip
 local handles = setmetatable({}, { __mode = "k" })  -- box -> frames given to HUD.Manage
-local waiting = setmetatable({}, { __mode = "k" })  -- boxes looked at again when they show
-local over, pressed, drag                           -- the handle under the mouse; a press; a drag
+local waiting = setmetatable({}, { __mode = "k" })  -- box without brackets yet -> how often it was checked
+local over, pressed, drag                           -- the handle under the mouse; the press; the drag (see Start)
 local pointed                                       -- the handle that set the cursor
-local ghost                                         -- the outline of a size to come (Ghost)
+local ghost                                         -- the outline of the size a `shape` will take
 local Follow, Layer, Fit, KeepSize
 local driver = CreateFrame("Frame")
--- A scaled box hangs from this by its top left corner while it is dragged, so only its scale changes.
+-- A box is anchored to this while it's scaled, by the point that must stay still, so each step only sets the scale.
 local pin = CreateFrame("Frame", nil, UIParent)
 pin:SetSize(1, 1)
 
--- "size", "shape", "scale", or nil while the handle does nothing.
+-- What dragging this handle would do: "size", "shape", "flow", "scale", or nil for nothing.
 local function Mode(h)
 	local box = h.box
 	if box.retired or box.still or box.leader or Act.Busy(box) or not Act.Active(box) then return nil end
-	-- A game window that is no piece of the screen (HUD.GripFrame): it scales, or is sized as the game's own corner
-	-- sizes it. Locked, its sides are gone.
-	-- One that shapes itself (ShySkin's spellbook, which flows): its owner is told how far the handle went.
+	-- loose: a window from HUD.GripFrame.
 	if box.loose then
 		if h.opts.shape then return "shape" end
 		return box.sizes and "size" or "scale"
@@ -247,18 +192,14 @@ local function Mode(h)
 		if h.opts.flow then return "flow" end
 		return h.opts.size and HUD.IsSized(box.foreign) and "size" or nil
 	end
-	-- Its sides are part of it and stay on it: locked, they answer nothing.
 	if h.edge and Act.IsLocked(box) then return nil end
-	-- The side a box hangs by doesn't move: nothing to drag there.
 	if h.edge and h.opts.hung == h.point then return nil end
 	if h.opts.shape then return "shape" end
 	if h.opts.given and h.opts.given() then return nil end
-	-- As tall as the window it is docked beside (`dock.tall`): its top and foot are that window's to move.
+	-- Docked with dock.tall or dock.wide, the box takes its height or width from the host.
 	if h.edge and (h.point == "TOP" or h.point == "BOTTOM") and h.opts.flow and HUD.DockTall(box) then return nil end
-	-- As wide as the piece it is docked over or under (`dock.wide`): its sides are that piece's to move.
 	if h.edge and (h.point == "LEFT" or h.point == "RIGHT") and h.opts.flow and HUD.DockWide(box) then return nil end
-	-- A docked flowing window blocks only the edge facing a visible host; corners resize both axes
-	-- (undocking when pulled on the host-facing side: HUD.Hold).
+	-- The side of a docked window that faces a visible host can't be dragged. Its corners can: HUD.Hold undocks it then.
 	if h.edge and h.opts.flow and box.window and HUD.Docked(box) == FACING[h.point] then
 		local host = HUD.HostOf and HUD.HostOf(box)
 		local hostFrame = host and (host.foreign or host)
@@ -274,13 +215,11 @@ local function Held(h)
 	return drag ~= nil and drag.grip == h
 end
 
--- A handle is dragged (HUD.InHand asks). Second: an outline of the size the piece will take is up. Third: the
--- piece whose handle it is.
 function HUD.Sizing()
 	return drag ~= nil, ghost ~= nil and ghost:IsShown(), drag and drag.box or nil
 end
 
--- The light comes up and goes down; a gleam crosses as the lock turns.
+-- Fades a handle's art to h.target, and out the flash of HUD.OnLocked.
 local Animate = Shy.Clocked("grip: a handle lighting", function(h, elapsed)
 	local level, target = h.level, h.target
 	if level < target then
@@ -302,8 +241,7 @@ local function Fade(h, target)
 	if h.level ~= target or h.flash > 0 then h:SetScript("OnUpdate", Animate) end
 end
 
--- What stands in a corner: the strokes on a piece that can be resized, the padlock on a locked one.
--- A side has its line and nothing else.
+-- Shows the strokes in a corner, or the padlock if the piece is locked.
 local function Dress(h)
 	if h.edge then return end
 	local locked = Act.IsLocked(h.box)
@@ -313,7 +251,7 @@ local function Dress(h)
 	h.lock:SetShown(locked and not h.bare)
 end
 
--- The arrow: a texture kept on the mouse while a handle has the cursor.
+-- The cursor a handle draws (see BLANK).
 local arrow = CreateFrame("Frame", nil, UIParent)
 arrow:SetSize(1, 1)
 arrow:SetFrameStrata("TOOLTIP")
@@ -325,9 +263,8 @@ arrow.tex:SetPoint("CENTER")
 arrow.tex:SetSnapToPixelGrid(false)   -- it moves by less than a pixel
 arrow.tex:SetTexelSnappingBias(0)
 
--- (Placed again only when the mouse moved.)
--- On one of the picked piece's holds (`to`) it stands on the border, not the mouse: hung from a corner's mark, and
--- on a side's line as far along it as the mouse is. The piece sized, the engine moves it with the border.
+-- Moves the arrow to the mouse. For an Edit Mode handle (`to`) it stays on the outline instead, since the piece may
+-- only take certain sizes: anchored to a corner's block, or on a side as far along as the mouse is.
 local function OnMouse(self)
 	local to = self.to
 	if to and not to.edge then return end
@@ -351,14 +288,14 @@ local function OnMouse(self)
 end
 arrow:SetScript("OnUpdate", OnMouse)
 
--- As large as the game draws its own: the size the player chose, or by the screen where the game picks.
+-- Shows the arrow for a handle, at the game's cursor size.
 local function ShowArrow(h)
 	local point = h.point
 	local pixels, high = UI.CursorPixels()
 	pixels = pixels * ARROW_PART
 	local cell = CELLS[#CELLS]
 	for _, c in ipairs(CELLS) do
-		if c[3] >= pixels * 1.5 then   -- drawn from a larger one where there is one, to turn cleanly
+		if c[3] >= pixels * 1.5 then   -- a larger picture scaled down rotates cleaner
 			cell = c
 			break
 		end
@@ -376,24 +313,20 @@ local function ShowArrow(h)
 	arrow:Show()
 end
 
--- While a handle sizes a box, a sheet lies over the box: a see-through dark, and in its middle what the box is
--- now, large, so you watch the box and not the mouse. Scaled, that is its size against its own (100%), with a
--- needle on a track under it: half at the left end, twice at the right, its own size on the notch. Near its own
--- size the drag holds there and the number lights. Flowing, it is its width and height. Shift held, nothing holds.
--- The sheet hangs from the box's corners, so the engine keeps it on the box: only a new number costs anything.
+-- The sheet covers a box while it's resized and shows its size: a percentage with a gauge when scaling, else width and
+-- height. The gauge's needle is at the left end for 50%, on the notch for 100% and at the right end for 200%.
 local SHEET = {
-	SNAP = 0.03,           -- this close to its own size, it is its own size
-	REACH = 5,             -- this near a line of the grid, a flowing box's dragged edge lands on it (as a move's, HUD.lua)
-	DARK = 0.45,           -- the dark over the box
-	TRACK = 120,           -- the track's length
-	GLEAM = 0.35,          -- seconds: the light as it holds at its own size
-	LEVEL = HELD - 10,     -- over all the box holds, under the dragged handle
-	TYPES = { 44, 32, 22, 15 },   -- the number's sizes: the largest that fits the box
+	SNAP = 0.03,           -- scaling: this close to 100% it snaps there
+	REACH = 5,             -- how close an edge must be to a grid line to snap, as in a move (UIParent units)
+	DARK = 0.45,           -- the sheet's alpha
+	TRACK = 120,           -- the gauge's length
+	GLEAM = 0.35,          -- seconds the flash at 100% takes to fade
+	LEVEL = HELD - 10,     -- above everything in the box, below the dragged handle
+	TYPES = { 44, 32, 22, 15 },   -- font sizes for the number. The largest that fits is used.
 	LOG2 = math.log(2),
 	TIMES = " \195\151 ",
 }
 
--- Built the first time a box is sized.
 local function Sheet()
 	local s = SHEET.frame
 	if s then return s end
@@ -405,7 +338,7 @@ local function Sheet()
 	s.dark = s:CreateTexture(nil, "BACKGROUND")
 	s.dark:SetAllPoints()
 	Theme.Paint(s.dark, 0, 0, 0, SHEET.DARK)
-	-- Deeper where the number stands, so it reads over a busy window.
+	-- Darker behind the number.
 	s.pool = s:CreateTexture(nil, "BORDER")
 	s.pool:SetTexture(B.GLOW)
 	s.pool:SetPoint("CENTER")
@@ -435,7 +368,7 @@ local function Sheet()
 	return s
 end
 
--- What Shift does, said under the number where there is room.
+-- The line under the number. free: Shift is held.
 local function SayFree(free)
 	local s = SHEET.frame
 	if not s or s.free == free then return end
@@ -444,7 +377,7 @@ local function SayFree(free)
 	Theme.Ink(s.hint, free and Theme.AccentSolid or UI.colors.dim)
 end
 
--- The sheet at `ratio` of the box's own size. Asked only when the size changed.
+-- Shows a scale. ratio: 1 is the box's default size.
 local function SayScale(ratio)
 	local s = Sheet()
 	local percent = floor(ratio * 100 + 0.5)
@@ -469,8 +402,7 @@ local function SayScale(ratio)
 	end
 end
 
--- A flowing box: its width and height, in its own units.
--- (Its words are made only when a whole number of them changed.)
+-- Shows a width and height, in the box's units.
 local function SaySize(width, height)
 	local s = Sheet()
 	width, height = floor(width + 0.5), floor(height + 0.5)
@@ -480,7 +412,7 @@ local function SaySize(width, height)
 	if s.chip then HUD.SaySize(s.chip, width .. " wide, " .. height .. " tall") end
 end
 
--- Over the frame the handle stands on, its number as large as the box allows. `scaled`: with the track.
+-- Puts the sheet over the box. scaled: with the gauge, if there's room.
 local function ShowSheet(h, scaled)
 	local s = Sheet()
 	local region = h.region or h.on or h.box
@@ -507,7 +439,7 @@ local function ShowSheet(h, scaled)
 	s.notch:SetShown(track)
 	s.needle:SetShown(track)
 	s.hint:SetShown(hint)
-	-- The number, its track and its words stand as one group in the box's middle.
+	-- The number moves up so that it, the gauge and the hint are centered together.
 	s.size:ClearAllPoints()
 	s.size:SetPoint("CENTER", s, "CENTER", 0, (track and 10 or 0) + (hint and 9 or 0))
 	s.track:ClearAllPoints()
@@ -519,7 +451,7 @@ local function ShowSheet(h, scaled)
 	s.said, s.at, s.free, s.wide, s.tall = nil, nil, nil, nil, nil
 	Theme.Ink(s.size, UI.colors.text)
 	SayFree(IsShiftKeyDown())
-	-- In Edit Mode a piece's size is said on the chip over it (HUD.SaySize): nothing lies on the piece.
+	-- In Edit Mode the size goes on the piece's name tab instead (HUD.SaySize), and the sheet stays hidden.
 	s.chip = HUD.SaySize and HUD.SaySize(h.box, "") and h.box or nil
 	s:SetShown(s.chip == nil)
 	return s
@@ -538,8 +470,8 @@ local function HideSheet()
 	s.gleam:SetAlpha(0)
 end
 
--- While a handle is dragged the mouse can outrun it. This lies under the mouse everywhere else, taking
--- no clicks, so neither the world nor another frame puts a cursor of its own back.
+-- Covers the screen during a drag, since the mouse can leave the handle. It takes no clicks, but stops the world and
+-- other frames from changing the cursor.
 local catcher = CreateFrame("Frame", nil, UIParent)
 catcher:SetAllPoints(UIParent)
 catcher:SetFrameStrata("TOOLTIP")
@@ -554,6 +486,7 @@ catcher:SetScript("OnUpdate", function(self)
 	if not drag then self:Hide() end
 end)
 
+-- Sets or restores the cursor for a handle.
 local function Point(h, on)
 	if on then
 		pointed = h
@@ -564,37 +497,32 @@ local function Point(h, on)
 		arrow:Hide()
 		SetCursor(nil)
 		ResetCursor()
-		-- (The mouse went from this handle onto the drag handle, which set its cursor before this ran.)
+		-- The mouse may have gone straight onto the drag handle, which set its cursor before this ran.
 		if Grab.pointing then SetCursor(Grab.CURSOR) end
 	end
 end
 
--- The handle whose cursor is drawn now, how far it is turned and the arrow's frame, or nil: the game's own cursor.
 function HUD.GripCursor()
 	if not arrow:IsShown() then return nil end
 	return arrow.point, TURN[arrow.point], arrow
 end
 
--- A side turns no lock.
+-- Shows the handle's tooltip.
 local function Say(h)
 	local box, locked = h.box, Act.IsLocked(h.box)
 	local title = box.title
 	if type(title) == "function" then title = title() end
-	-- A game window that is no piece of the screen has no menu of ours.
-	local more = not box.loose and { "right", "Options" } or nil
-	-- (What the drag does may differ by where the piece stands: a function says it as it is asked.)
 	local tip = h.opts.tip
 	if type(tip) == "function" then tip = tip() end
 	if h.edge then
-		UI.Tip(h, title or "", tip or "Drag to resize.", { side = "CURSOR", hints = more and { more } or nil })
+		UI.Tip(h, title or "", tip or "Drag to resize.", { side = "CURSOR" })
 		return
 	end
-	-- (Held by the screen's lock, it says where that is opened.)
 	local why = locked and LOCKED or nil
-	UI.Tip(h, title or "", why or tip or "Drag to resize.", { hints = more and { more } or nil })
+	UI.Tip(h, title or "", why or tip or "Drag to resize.")
 end
 
--- A corner moves the two sides that meet in it, so they light with it: each side's border, whole.
+-- Corner -> the two sides it moves, and side -> the corners at its ends.
 local SIDES = {
 	BOTTOMRIGHT = { "BOTTOM", "RIGHT" }, BOTTOMLEFT = { "BOTTOM", "LEFT" },
 	TOPLEFT = { "TOP", "LEFT" }, TOPRIGHT = { "TOP", "RIGHT" },
@@ -604,12 +532,12 @@ local ENDS = {
 	TOP = { "TOPLEFT", "TOPRIGHT" }, BOTTOM = { "BOTTOMLEFT", "BOTTOMRIGHT" },
 }
 
--- Under the mouse or held, on a piece that allows it.
+-- Whether a handle should be lit: hovered or dragged, and able to do something.
 local function Lit(h)
 	return (over == h or Held(h)) and Mode(h) ~= nil
 end
 
--- The handle's look. A side is lit by a corner at either end as well, unless the piece is locked.
+-- Lights or darkens a handle. A side also lights with the corner at either end, unless the piece is locked.
 local function Glow(h)
 	local lit = Lit(h)
 	if not lit and h.edge and not Act.IsLocked(h.box) then
@@ -623,9 +551,8 @@ local function Glow(h)
 	Fade(h, lit and 1 or 0)
 end
 
--- The handle's look and the cursor, from where the mouse is and what the piece allows.
+-- Updates a handle's light, the sides next to a corner, and the cursor. h.hold: an Edit Mode handle.
 local function Refresh(h)
-	-- (One of the picked piece's holds: its mark lights.)
 	if h.hold then
 		HOLD.Light(h)
 		if not drag then Point(h, h.lit) end
@@ -643,7 +570,7 @@ local function Refresh(h)
 end
 
 local function Enter(h)
-	-- (The mouse carries something else: no handle offers itself as it passes.)
+	-- Another piece is being dragged over this handle.
 	if not drag and HUD.InHand() then return end
 	over = h
 	Refresh(h)
@@ -662,19 +589,23 @@ local function Leave(h)
 	Refresh(h)
 end
 
--- Units a pixel on the screen (UIParent's).
+-- One screen pixel, in UIParent units.
 local function Pixel()
 	local per = UI.Per(UIParent)
 	return per and 1 / per or 1
 end
 
--- Where a moving edge at `edge` lands, as a move's do: on a line of `lines` within reach (HUD.EdgeLines: the screen's
--- edges and middle, other pieces' edges, on them or a seam off), else a grid line near it (grid: step and origin),
--- else its nearest pixel. Shift (free): its nearest pixel. `whole`: a size kept in whole units (a game frame's), left
--- where it is when nothing is near. `firm`: only the edges of real things, no grid or screen's middle. `side`: which
--- edge of the piece it is. The line it landed on is kept for the next step (drag.onX, onY), and where it began counts
--- until it is pulled clear of it (drag.leftX, leftY). Returns where, the guide lit for it (nil: none), and the border
--- it meets (HUD.EdgeSnap).
+-- Snaps one moving edge. Returns its new position, the guide line to show (nil: it didn't snap), and the border it met
+-- (see HUD.EdgeSnap).
+--   edge            where the mouse puts it, in UIParent units
+--   lines           the lines on this axis, from HUD.EdgeLines
+--   step, origin    the grid on this axis. step nil: no grid
+--   free            Shift is held: only round to a pixel
+--   whole           if nothing is near, leave it as it is, without rounding to a pixel
+--   firm            only snap to real edges, not to the grid or the screen's middle
+--   side            "LEFT", "RIGHT", "TOP" or "BOTTOM"
+-- drag.onX and onY remember the line it's on, which is harder to leave. drag.leftX and leftY hold where the edge began,
+-- until it's moved well away from there.
 local ON = { LEFT = "onX", RIGHT = "onX", TOP = "onY", BOTTOM = "onY" }
 local BEGAN = { LEFT = "leftX", RIGHT = "leftX", TOP = "leftY", BOTTOM = "leftY" }
 local function Land(edge, lines, step, origin, free, whole, firm, side)
@@ -696,7 +627,6 @@ local function Land(edge, lines, step, origin, free, whole, firm, side)
 		end
 	end
 	if whole then return edge, nil end
-	-- (Only a drag asks: the pixel is taken once for it.)
 	local px = drag.px
 	if not px then
 		px = Pixel()
@@ -705,9 +635,11 @@ local function Land(edge, lines, step, origin, free, whole, firm, side)
 	return floor(edge / px + 0.5) * px, nil
 end
 
--- Reusable scratch tables for handle presses and drags (avoids per-drag table allocations).
+-- Tables reused by every press and drag.
 local SCRATCH = { drag = {}, press = {}, rect = {}, frame = {}, face = {}, at = {}, least = {}, most = {}, edges = {} }
 
+-- Begins a drag. The fields all modes have: grip (the handle), box, mode, point, x and y (where the mouse was pressed),
+-- and byLeft, byRight, byTop, byBottom (the edges that move). Each Begin function adds more.
 local function Start(h, mode, x, y)
 	local point = h.point
 	local d = wipe(SCRATCH.drag)
@@ -721,9 +653,8 @@ local function Start(h, mode, x, y)
 	return drag
 end
 
--- What a dragged edge may land on: the lines of the screen and of the other pieces (HUD.EdgeLines), then the grid's
--- step and its origin across and up where it snaps. Taken once a drag, the first time they are asked for. None of
--- it while nothing pulls (`free`).
+-- The lines to snap to ({ x = ..., y = ... } from HUD.EdgeLines), and the grid's step and its origins on both axes, nil
+-- if the grid doesn't snap. Collected once per drag. free: no lines at all.
 local function Lands(free)
 	if free then return HOLD.NONE end
 	local lines = drag.lines
@@ -736,24 +667,23 @@ local function Lands(free)
 	return lines, drag.step, drag.gridX, drag.gridY
 end
 
--- The guides for the lines the edges landed on, and the border one meets: told only as they change.
+-- Shows the guide lines, and the border one of them met, when they change.
 local function Guide(x, y, meets)
 	if drag.litX == x and drag.litY == y and drag.litAt == meets then return end
 	drag.litX, drag.litY, drag.litAt = x, y, meets
 	HUD.ShowGuides(x, y, meets)
 end
 
--- A game frame sized by its handle: where its edges stand with the mouse at x, y. The edges the handle moves go as
--- far as the mouse went and land as a move's do, by its face (the panel drawn round it, as a move snaps). Never
--- past the least or most size the game gives the frame. Returns the frame's left, bottom, width and height there
--- (UIParent units) and the guides lit.
+-- Mode "size". Where the mouse at x, y puts a game frame's edges, snapped and within its resize bounds. What snaps is
+-- its "face" (Act.Face: the panel drawn around it), which can be larger than the frame. Returns the frame's left,
+-- bottom, width and height in UIParent units, the two guide lines and the border met.
 local function SizeAt(x, y, free)
 	local k, ui = drag.k, drag.ui
 	local dx, dy = (x - drag.x) / ui, (y - drag.y) / ui
 	local fl, fb, fw, fh = unpack(drag.frame)
 	local al, ab, aw, ah = unpack(drag.face)
 	local lines, step, gx, gy = Lands(free)
-	-- (How far the face reaches past the frame on each side.)
+	-- How far the face reaches past the frame on each side.
 	local inL, inB, inR, inT = fl - al, fb - ab, (al + aw) - (fl + fw), (ab + ah) - (fb + fh)
 	local l, b, r, t = fl, fb, fl + fw, fb + fh
 	local least, most = drag.least, drag.most
@@ -783,8 +713,6 @@ local function SizeAt(x, y, free)
 	return l, b, r - l, t - b, lineX, lineY, lineX and meetX or lineY and meetY or nil
 end
 
--- The mouse moved: the frame takes that size at once, what the handle doesn't move held where it was, its guides lit.
--- (Nothing is done while the size is the same as the last frame's.)
 local function StepSize(x, y)
 	SayFree(IsShiftKeyDown())
 	local l, b, w, h, lineX, lineY, meets = SizeAt(x, y, HUD.Free())
@@ -794,27 +722,26 @@ local function StepSize(x, y)
 	if at[1] and abs(at[1] - l) < 0.001 and abs(at[2] - b) < 0.001 and abs(at[3] - w) < 0.001 and abs(at[4] - h) < 0.001 then return end
 	at[1], at[2], at[3], at[4] = l, b, w, h
 	local box, k = drag.box, drag.k
-	-- (Its own size, not one the game gave it: HUD.Sized leaves it be.)
+	-- applying: tells HUD.Sized's hook that this size is ours.
 	box.applying = true
 	box.foreign:SetSize(w / k, h / k)
 	box.applying = false
 	Act.Place(box, l, b)
 	SaySize(w / k, h / k)
 	if box.loose then return end
-	-- (What is docked to it goes along: a bar under it is as wide as it at every step.)
+	-- Updates the pieces docked to it.
 	if box.handSized then HUD.Apply(box) end
 	Shy:Fire("SHY_HUD_SIZING", box)
 end
 
--- A game frame: sized by its handle as a box of ours flows, live, its moving edges landing on lines as the mouse goes
--- (SizeAt). The game's own corner (Edit Mode's) sizes it by the engine: it lands nowhere.
+-- drag fields for "size": frame and face (their rects at the start), at (the frame's rect at the last step), least and
+-- most (bounds in the frame's units), ui (UIParent's scale), k (the frame's scale relative to it).
 local function BeginSize(h, x, y)
 	local box = h.box
 	local frame = box.foreign
 	local fl, fb, fw, fh = Act.Rect(frame)
 	local al, ab, aw, ah = Act.Rect(Act.Face(box))
 	if not (fl and al) or fw <= 0 or fh <= 0 then return end
-	-- The least and most the game lets it be (its own units), as its own corner would.
 	local minW, minH, maxW, maxH = frame:GetResizeBounds()
 	local wide, tall = UIParent:GetWidth(), UIParent:GetHeight()
 	Start(h, "size", x, y)
@@ -834,13 +761,13 @@ local function BeginSize(h, x, y)
 	if box.loose then
 		if h.opts.held then h.opts.held(frame, true) end
 	else
-		box.handSized = true   -- (HUD.Apply leaves it be until it is let go)
+		box.handSized = true   -- HUD.Apply doesn't put its saved size and place back until this is cleared
 		Shy:Fire("SHY_HUD_MOVING", box)
 	end
 end
 
 local function EndSize()
-	-- (The last step is always taken, though the mouse rested: whatever sized the frame since, it ends at yours.)
+	-- Always take one last step, in case something else resized the frame since.
 	drag.at[1] = nil
 	StepSize(GetCursorPosition())
 	local box, point = drag.box, drag.point
@@ -848,7 +775,7 @@ local function EndSize()
 	local frame = box.foreign
 	HUD.ShowGuides(nil, nil)
 	local left, bottom, width, height = Act.Rect(box)
-	-- A game window that is no piece of the screen: it stands where its edges went, for its owner to keep.
+	-- A window from HUD.GripFrame: its owner saves the size.
 	if box.loose then
 		local opts = drag.grip.opts
 		if opts.held then opts.held(frame, false) end
@@ -862,16 +789,17 @@ local function EndSize()
 	KeepSize(box, left, bottom, width, height, point, drag.landedX, drag.landedY)
 end
 
--- A game frame sized by its handle keeps the width and height it stands at (left, bottom, width, height: its rect on
--- the screen), held by the edges a handle at `point` doesn't move. Kept in whole units, but an edge that landed on a
--- line stays on it (landedX: its side did, landedY: its top or foot).
+-- Saves a game frame's new size and keeps the edges a handle at `point` doesn't move in place.
+--   left, bottom, width, height   its rect now, in UIParent units
+--   landedX, landedY              the moving side, or the top or bottom, snapped to a line. Otherwise the size is
+--                                 rounded to whole units.
 function KeepSize(box, left, bottom, width, height, point, landedX, landedY)
 	local s = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	local w = landedX and width / s or floor(width / s + 0.5)
 	local h = landedY and height / s or floor(height / s + 0.5)
 	if box.tallAs then
-		-- Its height is its owner's (HUD.Tall): the one dragged to is told and never kept. A width dragged is kept
-		-- as ever, beside the height the frame keeps without its owner's.
+		-- Its owner sets the height (HUD.Tall), so a dragged one is only reported on the bus. The width is saved as usual,
+		-- along with the height the frame would have without its owner.
 		local keptW, keptH = HUD.KeptSize(box)
 		if keptW and abs(w - keptW) > 0.5 then
 			local saved = Act.Keep(box)
@@ -882,8 +810,8 @@ function KeepSize(box, left, bottom, width, height, point, landedX, landedY)
 		local saved = Act.Keep(box)
 		saved.w, saved.h = w, h
 	end
-	-- The drag anchored the frame anew. Back on its own anchors at the new size; where those don't
-	-- leave the edges the drag never moved where they were, it is kept there as a place the player set.
+	-- The drag changed the frame's anchors. HUD.Apply restores them at the new size. If the edges that shouldn't move did,
+	-- move the frame back and save that as its place.
 	box.placed = true
 	HUD.Apply(box)
 	local nowLeft, nowBottom, nowWidth, nowHeight = Act.Rect(box)
@@ -892,12 +820,12 @@ function KeepSize(box, left, bottom, width, height, point, landedX, landedY)
 		Act.Remember(box)
 		return
 	end
-	-- Dragged by its left, the right edge stays; by its top, the foot; otherwise the left edge and the top.
+	-- A left handle keeps the right edge still and a top handle the bottom. Otherwise the left and top edges stay.
 	local wantLeft = point:find("LEFT", 1, true) and (left + width - nowWidth) or left
 	local wantBottom = point:find("TOP", 1, true) and bottom or (bottom + height - nowHeight)
 	if Act.Docked(box) then
-		-- (Docked, it keeps how far along its host's side it stands. That is measured anew from the edge that was
-		-- held still: kept as it was, the piece would jump by as much as it was sized.)
+		-- The saved offset along the host's side is measured again from the edge that stayed still. With the old one the
+		-- piece would jump by as much as it was resized.
 		local faces = Act.Facing(box)
 		local beside = faces == "LEFT" or faces == "RIGHT"
 		local fl, fb, fw, fh = Act.Rect(Act.Face(box))
@@ -916,22 +844,24 @@ function KeepSize(box, left, bottom, width, height, point, landedX, landedY)
 	end
 end
 
--- Where a point lies on a piece: 0 to 1 across, 0 to 1 up.
+-- An anchor point as fractions of the width and height, from the bottom left: "TOP" is 0.5, 1.
 local function Share(point)
 	local across = point:find("LEFT", 1, true) and 0 or point:find("RIGHT", 1, true) and 1 or 0.5
 	local up = point:find("BOTTOM", 1, true) and 0 or point:find("TOP", 1, true) and 1 or 0.5
 	return across, up
 end
 
--- A box of ours: hung from the pin by the corner opposite the handle, its scale follows the mouse away
--- from there, along its diagonal from a corner and straight out from a side.
+-- Mode "scale". The box is anchored to `pin` by the opposite corner. The scale follows the mouse's distance from there,
+-- measured along the box's diagonal for a corner, or straight out for a side.
+-- drag fields: ax, ay (the fixed point), ux, uy (the direction, as a unit vector), reach (the mouse's distance at the
+-- start), from (the scale at the start), base (the scale that shows as 100%), wide, tall (the size at `from`), across,
+-- up (where the moving edges are from the fixed point, in parts of that size; 0: that axis doesn't move), asked, now
+-- (the last scale asked for, and the one it got).
 local function BeginScale(h, x, y)
 	local box, point = h.box, h.point
 	local left, bottom, width, height = Act.Rect(box)
 	if not left or width <= 0 or height <= 0 then return end
 	local ui = UIParent:GetEffectiveScale()
-	-- Dragged by its left, the right edge stays; by its top, the foot; otherwise the left edge and the top.
-	-- A box hung from another piece by one of its points (opts.hung) scales about that point instead.
 	local byLeft, byTop = point:find("LEFT", 1, true) ~= nil, point:find("TOP", 1, true) ~= nil
 	local to = h.opts.hung or ((byTop and "BOTTOM" or "TOP") .. (byLeft and "RIGHT" or "LEFT"))
 	local fx, fy = Share(to)
@@ -948,15 +878,14 @@ local function BeginScale(h, x, y)
 	ux, uy = ux / span, uy / span
 	local reach = (x / ui - ax) * ux + (y / ui - ay) * uy
 	if reach < 1 then reach = span end
-	-- (wide, tall: its size on the screen at `from`; across, up: how far its moving edges stand from the point it
-	-- scales about, in those sizes. 0: that way doesn't move.)
 	Start(h, "scale", x, y)
 	drag.ui, drag.ax, drag.ay, drag.ux, drag.uy = ui, ax, ay, ux, uy
 	drag.reach, drag.from, drag.base, drag.wide, drag.tall = reach, box:GetScale(), Act.Base(box), width, height
 	drag.across, drag.up = ux ~= 0 and px - fx or 0, uy ~= 0 and py - fy or 0
 	drag.leftX, drag.leftY = ax + drag.across * width, ay + drag.up * height
 	if box.loose then
-		-- Its owner puts it back whenever it is anchored: told to let it be, and its anchors kept to go back to.
+		-- The owner moves the window back whenever its anchors change, so opts.held tells it to stop. The anchors are kept
+		-- for a drag that ends without a change.
 		drag.points = {}
 		for i = 1, box:GetNumPoints() do drag.points[i] = { box:GetPoint(i) } end
 		if h.opts.held then h.opts.held(box.foreign, true) end
@@ -970,8 +899,9 @@ local function BeginScale(h, x, y)
 	if not box.loose then Shy:Fire("SHY_HUD_MOVING", box) end
 end
 
--- One way of a scaled box (across or up): the scale that lands its moving edge on a line near it, how far off that
--- is, and the line's guide. The edge stands `span` from `from` at the scale the drag began at. Nil: nothing near.
+-- Snaps one axis of a scaled box. from: the fixed point. span: the edge's distance from it when the drag began. Returns
+-- the scale that puts the edge on a line, how far that moves it, the guide and the border met, or nil if nothing is
+-- near.
 local function ScaleTry(scale, from, span, list, step, origin, side)
 	if span == 0 then return nil end
 	local edge = from + span * scale / drag.from
@@ -980,8 +910,8 @@ local function ScaleTry(scale, from, span, list, step, origin, side)
 	return drag.from * (at - from) / span, abs(at - edge), guide, meets
 end
 
--- The scale that lands the edges a handle moves as a move's do (Land): the nearer of the two ways onto its line, lit
--- as a move's is. Returns the scale, the guides (nil: none near) and the border it meets.
+-- Snaps the scale so that one of the moving edges is on a line, whichever is nearer. Only one can be, since both follow
+-- the same scale. Returns the scale, the two guides (nil: none) and the border met.
 local function ScaleLand(scale)
 	local lines, step, gx, gy = Lands(false)
 	local best, off, lineX, meets = ScaleTry(scale, drag.ax, drag.across * drag.wide, lines.x, step, gx, drag.across < 0 and "LEFT" or "RIGHT")
@@ -992,11 +922,10 @@ local function ScaleLand(scale)
 		lineY = nil
 	end
 	if not best or best <= 0 then return scale, nil, nil end
-	return floor(best * 1e6 + 0.5) / 1e6, lineX, lineY, meets   -- (on the line to a hair: no float dust)
+	return floor(best * 1e6 + 0.5) / 1e6, lineX, lineY, meets   -- rounded, so float errors don't count as a change
 end
 
--- In thousandths: a window follows the mouse by less than a pixel. Near its own size it holds there; else its moving
--- edges land on what they come near.
+-- 100% wins over other lines. A scale that didn't snap is rounded to thousandths.
 local function StepScale(x, y)
 	local along = (x / drag.ui - drag.ax) * drag.ux + (y / drag.ui - drag.ay) * drag.uy
 	local scale, base = drag.from * max(along, 0) / drag.reach, drag.base
@@ -1017,8 +946,8 @@ local function StepScale(x, y)
 	end
 end
 
--- A game window that is no piece of the screen: left on the screen by its bottom left corner at its new
--- size for its owner to keep, or back on the anchors it had when nothing came of the drag.
+-- The end of scaling a window from HUD.GripFrame. If it changed, it's anchored by its bottom left corner for the owner
+-- to save. Otherwise it gets its old anchors back.
 local function EndLoose(box, changed)
 	local opts = drag.grip.opts
 	local left, bottom = Act.Rect(box)
@@ -1037,17 +966,17 @@ end
 local function EndScale()
 	local box = drag.box
 	local changed = drag.now ~= nil and abs(drag.now - drag.from) > 0.001
-	-- (Its steps told nobody: the scale it was let go at is told once.)
+	-- The steps rescale quietly, so the event is only sent here.
 	if drag.now ~= nil then Shy:Fire("SHY_HUD_SCALED", box) end
 	if box.loose then
 		EndLoose(box, changed)
 		return
 	end
 	local left, bottom = Act.Rect(box)
-	-- A box another piece carries (a deck's) keeps its place there: only its size is kept.
+	-- A box inside another piece only saves its scale, not a place.
 	local carried = (box.carried or box.docked) and not HUD.IsPlaced(box)
 	if not changed then
-		HUD.Apply(box)   -- off the pin, where it was
+		HUD.Apply(box)   -- back from the pin to its normal anchor
 		Act.Moved(box)
 	elseif carried or not left then
 		Act.Keep(box).scale = box:GetScale()
@@ -1060,11 +989,8 @@ local function EndScale()
 	end
 end
 
--- A box that shapes itself: its owner is told how far the corner has been dragged from where it was
--- pressed, right and down in the box's own units, and makes of that what it will.
--- How much wider and taller the handle asks the box to be: a left handle dragged left asks for wider,
--- a top one dragged up for taller. A side moves one way only, so the other is nil.
--- (x, y: the mouse. drag.es: the box's scale on the screen, which such a drag never changes.)
+-- How much wider and taller the mouse at x, y asks the box to be since the press, in the box's units (drag.es is its
+-- effective scale). A side returns nil for the axis it doesn't move.
 local function Travel(x, y)
 	local s = drag.es
 	local dx, dy = (x - drag.x) / s, (drag.y - y) / s
@@ -1073,9 +999,8 @@ local function Travel(x, y)
 	return wider, taller
 end
 
--- The outline of the size a piece will take as it is let go (a shape that returns one): the seat's make, a wash of
--- your color in a bright edge, over the piece. What lies opposite the handle stays where the region stood.
--- None for the piece picked in Edit Mode: its border is its one rectangle, at the size it has.
+-- Shows the outline of the size a `shape` returned, in UIParent units, or hides it if there's none. Not in Edit Mode,
+-- where the piece already has an outline.
 local function Ghost(width, height)
 	local at = drag.at
 	if not (width and height and at) or drag.grip.hold then
@@ -1111,7 +1036,6 @@ local function BeginShape(h, x, y)
 	end
 	HUD.Hush()
 	Shy:Fire("SHY_HUD_MOVING", h.box)
-	-- (A side asks one way: the other is nil.)
 	Ghost(drag.shape((drag.byLeft or drag.byRight) and 0 or nil, (drag.byTop or drag.byBottom) and 0 or nil, "start", h.point))
 end
 
@@ -1129,15 +1053,15 @@ local function EndShape()
 	Act.Moved(drag.box)
 end
 
--- The corner a box's home holds it by ("TOPRIGHT"), nil with no single one to go by.
+-- The anchor point of a box's default place, such as "TOPRIGHT", or nil if it has none or several.
 local function HomePoint(box)
 	local home = box.foreign and (box.given or (box.home and #box.home == 1 and box.home[1])) or box.defaultPoint
 	local at = type(home) == "table" and home[1]
 	return type(at) == "string" and at or nil
 end
 
--- Where that corner stands on the screen now. Sized with it where it was, a box at its home stays at home (what
--- goes by its home, docked under it, follows it still), rather than becoming one you placed: let go, nothing moves.
+-- Where that point is on the screen now. If resizing didn't move it, the box can stay at its default place instead of
+-- becoming one the player placed.
 local function HomeCorner(box)
 	local at = HomePoint(box)
 	if not at then return nil end
@@ -1153,46 +1077,40 @@ local function Stayed(box, x, y)
 	return nowX ~= nil and abs(nowX - x) < 0.5 and abs(nowY - y) < 0.5
 end
 
--- The edges of a box that a handle at `point` doesn't move, held where they are now while the box is
--- resized: hold() after each new size, hold(true) after the last, which keeps the box's place. Second, the point it
--- holds ("TOPRIGHT"): a host at its home holds its home's, whichever handle; one held by its middle across, that
--- edge's middle ("BOTTOM"). Third, true where it is held by its middle across (HUD.HeldBy with no side: HUD.lua): both
--- its sides move, each half as far as it grows.
+-- Keeps the edges of a box that a handle at `point` doesn't move where they are, while the box is resized.
+--   region   hold this region's edges in place of the box's, for a game frame whose visible panel isn't the frame
+-- Returns three values:
+--   hold     call hold() after each resize, and hold(true) after the last one to save the box's place
+--   holds    the point that really stays, such as "TOPRIGHT". It can differ from the one opposite the handle: a box at
+--            its default place that others dock to, or one with HUD.HeldBy, keeps the point it's anchored by.
+--   mid      true if that point is centered (HUD.HeldBy with "TOP" or "BOTTOM"). Then both sides move by half.
+-- A docked box is undocked first if the handle is on the side that faces its host.
 function HUD.Hold(box, point, region)
-	-- A host at its home (pieces dock to it: the map's panel) grows away from the corner its home holds it by,
-	-- whichever handle, as a docked window grows away from its host: it stays at home, what docks to it with it. (Docked
-	-- itself, it grows as a docked window does.)
 	local own = not box.docked and not Act.Docked(box) and not HUD.IsPlaced(box)
 	local by = own and box.heldBy or nil
 	local home = not by and box.host and own and HomePoint(box) or nil
 	local at = by or home
-	-- (Held by `region` where given, the part the eye sees of a frame laid out round another: the frame is moved. Not a
-	-- host at its home: that is held by its home's corner itself. The game lays the frame out round its panel, so the
-	-- two can drift apart as it grows. Chasing the panel moved the frame off its home, and the drop kept that as a place.)
+	-- A host at its default place is held by its corner, not the region's. The game's layout lets the region drift from
+	-- the frame as it grows; following it would move the frame off its default place, and that would be saved.
 	local seen = (not home and region) or box
 	local left, bottom, width, height = Act.Rect(seen)
 	local byLeft, byTop = point:find("LEFT", 1, true) ~= nil, point:find("TOP", 1, true) ~= nil
 	local mid = by ~= nil and not (by:find("LEFT", 1, true) or by:find("RIGHT", 1, true))
 	if at and (at:find("LEFT", 1, true) or at:find("RIGHT", 1, true)) then byLeft = at:find("RIGHT", 1, true) ~= nil end
 	if at and (at:find("TOP", 1, true) or at:find("BOTTOM", 1, true)) then byTop = at:find("BOTTOM", 1, true) ~= nil end
-	-- (Moved, it stands by the corner the handle doesn't move: a game frame sizing itself round its children grows
-	-- toward the mouse, never back against what is held. Held by its middle, by that edge's middle: the point its home
-	-- hangs it by, so let go it is already there.)
+	-- The box is anchored by the point that stays, so a game frame that sizes itself grows toward the mouse.
 	local holds = (byTop and "BOTTOM" or "TOP") .. (mid and "" or byLeft and "RIGHT" or "LEFT")
-	-- Docked, a handle on the edge facing its host pulls it off the host so it stands free from there.
 	local facing = not box.docked and Act.Facing(box)
 	if facing and point:find(facing, 1, true) then
 		Act.Undock(box)
 		left, bottom, width, height = Act.Rect(seen)
 	end
 	local homeX, homeY = HomeCorner(box)
-	-- (Once it stands by the corner it holds, the engine keeps that corner where it is as the size changes: a step
-	-- only asks whether it still stands so.)
+	-- byCorner: it's anchored by `holds` now, so the engine keeps that corner and a step has nothing to measure.
 	local byCorner = false
 	return function(done)
-		-- A box a deck holds (HUD.SetDocked) is seated by the deck, by its foot. The side the handle doesn't move stays
-		-- all the same, as a free box's does: the deck moves by as much as it drifted (its hold). With none, nothing
-		-- is held.
+		-- box.docked: another piece carries it (HUD.SetDocked). Only the carrier can move, so it's told how far the box
+		-- drifted. Without a dockedHold function nothing is held.
 		if box.docked then
 			local carry = box.dockedHold
 			local nowLeft, nowBottom, nowWidth, nowHeight = Act.Rect(seen)
@@ -1203,8 +1121,7 @@ function HUD.Hold(box, point, region)
 			end
 			return
 		end
-		-- A window docked beside another keeps to its side and grows away from it. Along that side the edge the handle
-		-- doesn't move stays where it is, as a free box's does.
+		-- A docked box stays against its host. Only the edge along the host's side is held.
 		if Act.Docked(box) then
 			local _, _, nowWidth, nowHeight = Act.Rect(seen)
 			if left and nowWidth then
@@ -1219,7 +1136,6 @@ function HUD.Hold(box, point, region)
 			byCorner = false
 			local nowLeft, nowBottom, nowWidth, nowHeight = Act.Rect(seen)
 			if left and nowLeft then
-				-- Dragged by its left, the right edge stays; by its top, the foot; otherwise the left edge and the top.
 				local wantLeft = byLeft and (left + width - nowWidth) or left
 				if mid then wantLeft = left + (width - nowWidth) / 2 end
 				local wantBottom = byTop and bottom or (bottom + height - nowHeight)
@@ -1227,7 +1143,6 @@ function HUD.Hold(box, point, region)
 					local bl, bb = Act.Rect(box)
 					if bl then
 						Act.Place(box, bl + wantLeft - nowLeft, bb + wantBottom - nowBottom, holds)
-						-- (Not held by its middle, and the box is what is seen: that corner stays put from here.)
 						byCorner = not mid and seen == box
 					end
 				else
@@ -1237,32 +1152,29 @@ function HUD.Hold(box, point, region)
 		end
 		if not done then return end
 		if by then
-			-- (Its home moved to where it stands: let go, it stays put, at any size.)
+			-- Moves its default place to where it is now.
 			HUD.KeepHeld(box)
 			HUD.Apply(box)
 		elseif box.hang and not byLeft and not byTop then
-			HUD.Apply(box)   -- its top left corner never moved: back on its own anchor
+			HUD.Apply(box)   -- the top left corner didn't move, so its saved anchor is still right
 		elseif home or (homeX and not HUD.IsPlaced(box) and Stayed(box, homeX, homeY)) then
-			HUD.Apply(box)   -- a host at home, or its home's corner never moved: still at home
+			HUD.Apply(box)   -- still at its default place
 		else
 			Act.Remember(box)
 		end
 	end, holds, mid
 end
 
--- A box that flows: the grip itself gives it the width and height the handle asks for, between its
--- least and its most, holds what lies opposite still and keeps the size (the box's entry, as w and h,
--- where a sized game frame's is kept, so the menu's "Reset size" gives it up). The owner only lays
--- the inside out, and not even that where its children hang from the box's edges.
--- A window with a body (UI.Body) is its body and its look's clearance round it: the sizes it is made at, kept at and
--- held between are its body's, and its flow is told its body's; the box is that much bigger, in every look.
--- (A piece on screen keeps the size the plan gives it: its body, where it has one, stands inside that.)
+-- Mode "flow". The size is saved as w and h in the box's entry in ShyCoreDB.hud. g.made is the default size.
+-- A window's default, saved, min and max sizes are those of its body (UI.Body), so they mean the same in every look.
+-- Clear returns the width and height a window adds around its body, and 0, 0 for any other box.
 local function Clear(box)
 	if not box.window then return 0, 0 end
 	local l, t, r, b = UI.BodyIn(box)
 	return l + r, t + b
 end
 
+-- The box's minimum width and height, then its maximum ones, with the window's frame included.
 local function Bounds(g)
 	local box, opts = g.box, g.opts
 	local s = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
@@ -1274,12 +1186,9 @@ local function Bounds(g)
 	return minW, minH, max(minW, mostW), max(minH, mostH)
 end
 
--- (width and height: the box's)
--- A window docked `tall` beside another is as tall as that one whatever is asked for (HUD.DockTall), and one docked
--- `wide` over or under another as wide (HUD.DockWide): every way a grip sizes a flowing box comes through here (a drag, a kept size put on, the box placed again), so it stays so.
--- (Before a grip has hold of it, the same is asked where it is made: UI.Window, HUD.WearMade.)
--- `kept`: a drag, which took the box's bounds as it began (BeginFlow) and asks for none of them again.
--- Returns whether the size changed, and the width and height it has.
+-- Resizes a flowing box and lays it out. Every resize of one goes through here. width and height are the box's, not the
+-- body's. A size that comes from its host (HUD.DockTall, HUD.DockWide) wins over what's asked for and over the bounds.
+-- kept: the current drag, which already has the bounds. Returns whether the size changed, and the width and height.
 local function Flow(g, width, height, kept)
 	local box = g.box
 	local tall, across, minW, minH, maxW, maxH, cw, ch
@@ -1291,10 +1200,8 @@ local function Flow(g, width, height, kept)
 		tall, across = HUD.DockTall(box), HUD.DockWide(box)
 		minW, minH, maxW, maxH = Bounds(g)
 	end
-	-- (Beside a host shorter than its least height, it is as tall as the host all the same: never past its foot. So too
-	-- across, under a host narrower than its least width.)
 	width, height = across or max(minW, math.min(maxW, width)), tall or max(minH, math.min(maxH, height))
-	-- (A game frame lays itself out at the size: the grip only tells it.)
+	-- A game frame's flow function resizes it. g.flowed: the size it was last given.
 	if box.foreign then
 		local was = g.flowed
 		if not was then
@@ -1321,6 +1228,7 @@ local function Flow(g, width, height, kept)
 		end
 		told[1], told[2] = bw, bh
 		g.opts.flow(box, bw, bh)
+		-- The layout may have raised opts.min, for example when text wrapped.
 		local least = g.opts.min
 		if least then
 			local floorW = not across and least[1] + cw or width
@@ -1337,8 +1245,8 @@ local function Flow(g, width, height, kept)
 	return true, width, height
 end
 
--- The size it keeps, or the one it was made at. Not while it is dragged: the mouse has it. Nor while a deck holds
--- it (HUD.SetDocked) or it is folded to its header: its size is theirs then. True where that changed its size.
+-- Gives a flowing box its saved size, or its default one. Not during its drag, and not while it's folded or another
+-- piece carries it. Returns whether its size changed.
 local function Wear(g)
 	if not g.made or (drag and drag.box == g.box) or Act.Busy(g.box) or g.box.docked or g.box.folded then return false end
 	if g.opts.given and g.opts.given() then return false end
@@ -1347,28 +1255,28 @@ local function Wear(g)
 	return Flow(g, (saved and saved.w or g.made[1]) + cw, (not g.opts.wide and saved and saved.h or g.made[2]) + ch)
 end
 
--- The size a flowing box keeps and wears from now on (the box's own; a game frame's, the one it is told): its
--- body's in its entry, or none where that is the size it was made at.
+-- Saves and applies a size, given as the box's width and height. The default size isn't saved. A size that comes from
+-- the host isn't either: what was saved before stays.
 local function KeepFlow(g, width, height)
 	local box = g.box
 	local cw, ch = Clear(box)
 	local saved = Shy.core.db.hud[box.id]
-	-- (As tall as its host while docked beside it: the height it keeps is still the one of its own.)
 	if HUD.DockTall(box) then height = (saved and saved.h or g.made[2]) + ch end
-	-- (As wide as its host while docked over or under it: the width it keeps is still the one of its own.)
 	if HUD.DockWide(box) then width = (saved and saved.w or g.made[1]) + cw end
-	-- (Its width alone is kept: its height is what it holds.)
 	local wide = g.opts.wide
 	if wide then height = g.made[2] + ch end
 	if abs(width - cw - g.made[1]) < 0.5 and abs(height - ch - g.made[2]) < 0.5 then
-		if saved then saved.w, saved.h = nil, nil end   -- as it was made: nothing to keep
+		if saved then saved.w, saved.h = nil, nil end
 	else
 		saved = Act.Keep(box)
-		saved.w, saved.h = width - cw, not wide and height - ch or nil   -- (its body's: UI.Body)
+		saved.w, saved.h = width - cw, not wide and height - ch or nil
 	end
 	return Flow(g, width, height)
 end
 
+-- drag fields for "flow": w, h (the size at the start), rect (the visible rect at the start, r.s: units to UIParent's),
+-- hold, holds, mid (from HUD.Hold), growRight, growUp (which edges move), tall, across (the host's height and width, if
+-- they apply), minW to maxH (Bounds), cw, ch (Clear).
 local function BeginFlow(h, x, y)
 	local box = h.box
 	local w, tall = box:GetWidth(), box:GetHeight()
@@ -1399,11 +1307,12 @@ local function BeginFlow(h, x, y)
 	Shy:Fire("SHY_HUD_MOVING", box)
 end
 
--- The edges a handle moves snap as a dragged box's do (Land), each lit as a move's is. Shift (`free`): none of it,
--- each edge on its nearest pixel. Docked, a size its host gives it (HUD.DockWide, HUD.DockTall) lands nowhere. The
--- edges that move are the ones the hold lets go (HUD.Hold): a host at its home grows away from its home's corner,
--- whichever handle. `lead` ("x" or "y"): only that edge lands on the grid and the screen's middle, the other on real edges
--- alone, and whoever asks lights the guide. Returns the sizes, then the lines each edge landed on.
+-- Snaps the two moving edges of a flowing box. Which edges move depends on HUD.Hold, not only on the handle. A size
+-- from the host doesn't snap.
+--   wider, taller   how much bigger the box is asked to be, each may be nil
+--   lead            "x" or "y", for a square piece: only that edge snaps to the grid and the screen's middle, and the
+--                   caller shows the guide
+-- Returns wider and taller after snapping, and the line each edge is on (nil: none).
 local function FlowSnap(wider, taller, free, lead)
 	local r = drag.rect
 	if not r then
@@ -1414,8 +1323,7 @@ local function FlowSnap(wider, taller, free, lead)
 	local lines, step, gx, gy = Lands(free)
 	local s = r.s
 	local lineX, lineY, meetX, meetY
-	-- (The edge that moves: where it stood, and as far again as the box is asked to grow. Held by its middle, both
-	-- sides move and neither lands on a line.)
+	-- With drag.mid both sides move, and neither snaps.
 	if wider and not drag.mid and not drag.across then
 		local right = drag.growRight
 		local edge = right and r.l + r.w + wider * s or r.l - wider * s
@@ -1435,23 +1343,20 @@ local function FlowSnap(wider, taller, free, lead)
 	return wider, taller, lineX, lineY
 end
 
--- A square piece sized on the slant: how far ahead the other way must get before it leads (StepFlow).
+-- For a square piece: how much further the other axis must be before it leads (StepFlow), in the piece's units.
 local TURN = 6
 
--- (Nothing is done while the mouse stands where it did and Shift is as it was.)
 local function StepFlow(x, y)
 	local free = HUD.Free()
 	SayFree(IsShiftKeyDown())
 	local wider, taller = Travel(x, y)
 	if wider == drag.wider and taller == drag.taller and free == drag.free then return end
 	drag.wider, drag.taller, drag.free = wider, taller, free
-	-- (Held by its middle it grows both ways: twice as wide as the mouse went, so the side in hand keeps up with it.)
+	-- It grows on both sides, so it needs twice the width for the dragged side to stay under the mouse.
 	if drag.mid and wider then wider = 2 * wider end
 	if drag.grip.opts.square then
-		-- Square: as large as the handle went the further way, so neither edge falls behind the mouse and nothing
-		-- flips as you drag on the slant. That edge leads: it lands on any line, the grid's too. The other lands only
-		-- on the edges of real things (the quests under the map). The nearer landing wins, the other edge follows it,
-		-- and only its guide is lit. The lead changes only once the other way is clearly ahead (TURN units).
+		-- The axis the mouse went further on leads. Its edge snaps to everything, the other one only to real edges. The
+		-- nearer snap sets the size of both, and only its guide shows. TURN keeps the lead from flipping on a diagonal.
 		local d = max(wider or -math.huge, taller or -math.huge)
 		local lead = wider and (not taller or wider >= taller) and "x" or "y"
 		if drag.lead and wider and taller and abs(wider - taller) < TURN then lead = drag.lead end
@@ -1475,7 +1380,6 @@ local function StepFlow(x, y)
 	if changed then
 		drag.hold()
 		if box.foreign then SaySize(width, height) else SaySize(width - drag.cw, height - drag.ch) end
-		-- (Held where the step leaves it: what lines up on it can look now, in the same frame.)
 		Shy:Fire("SHY_HUD_SIZING", box)
 	end
 end
@@ -1486,7 +1390,7 @@ local function EndFlow()
 	local g = byBox[box]
 	local width, height = box:GetWidth(), box:GetHeight()
 	if box.foreign then width, height = g.flowed[1], g.flowed[2] end
-	-- Kept in whole units, but an edge that landed on a line stays on it. (Square, the other way follows it.)
+	-- Rounded to whole units, except where an edge snapped to a line.
 	local landedX, landedY = drag.landedX, drag.landedY
 	local square = (landedX or landedY) and drag.grip.opts.square
 	if not (landedX or square) then width = floor(width + 0.5) end
@@ -1501,15 +1405,14 @@ local function Stop()
 	driver:UnregisterEvent("GLOBAL_MOUSE_UP")
 end
 
--- The mouse let go: a drag ends, or a press on a corner that never became one was a click and turns
--- the lock.
+-- Ends the drag or the press. A click on a locked piece's corner flashes its padlock.
 local function Release()
 	local was, press = drag, pressed
 	if not was and not press then return end
 	pressed = nil
 	Stop()
 	if was then
-		-- (An error on the way is said, and the drag still ends: never a handle left holding the mouse.)
+		-- Even after an error the drag has to end, or the handle would keep the mouse.
 		local End = (was.mode == "size" and EndSize) or (was.mode == "shape" and EndShape) or (was.mode == "flow" and EndFlow) or EndScale
 		xpcall(End, geterrorhandler())
 		was.box.handSized = nil
@@ -1526,16 +1429,15 @@ local function Release()
 		HOLD.Look()
 		return
 	end
-	-- A click with no drag changes nothing that is kept. Held by the screen's lock, the corner says why it doesn't
-	-- move.
 	local h = press.grip
 	if h.edge or h.hold or not Mode(h) then return end
 	if Act.IsLocked(h.box) then HUD.OnLocked(h.box) end
 end
 
+-- Runs every frame while a handle is pressed. It starts the drag once the mouse has moved far enough, then steps it. A
+-- step is skipped if neither the mouse nor Shift changed.
 local Watch = Shy.Clocked("grip: a handle pressed", function(_, elapsed)
 	if drag then
-		-- One step a frame, and none while the mouse stands still and Shift is as it was. (Its speed is read all the same.)
 		local x, y = GetCursorPosition()
 		Act.Hand.Pace(x, y, elapsed, HUD.Free())
 		local shift = IsShiftKeyDown()
@@ -1559,7 +1461,6 @@ local Watch = Shy.Clocked("grip: a handle pressed", function(_, elapsed)
 		return
 	end
 	local x, y = GetCursorPosition()
-	-- (The family's one distance for a press to become a drag.)
 	if not UI.Pull.Far(pressed.x, pressed.y, x, y) then return end
 	local h, fromX, fromY = pressed.grip, pressed.x, pressed.y
 	pressed = nil
@@ -1593,12 +1494,12 @@ end)
 
 driver:SetScript("OnEvent", function(_, event)
 	if event == "GLOBAL_MOUSE_UP" then
-		Release()   -- this client sometimes never delivers the mouse-up to the frame that was pressed
+		Release()   -- this client sometimes doesn't send OnMouseUp to the frame that was pressed
 		return
 	end
-	-- A fight begins: a secure box can't be sized or moved in one, nor a protected window sized.
+	-- PLAYER_REGEN_DISABLED: secure frames can't be resized or moved from now on. InCombatLockdown() is still false in
+	-- this event, so the box itself is checked.
 	if drag and (drag.box.secure or (drag.box.loose and drag.box.foreign:IsProtected())) then Release() end
-	-- (Asked of the box itself: the lockdown begins only after this event.)
 	if Grab.box and Grab.box.secure then Grab.Away() end
 end)
 driver:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -1621,7 +1522,7 @@ local function Up(h, button)
 	elseif button == "RightButton" and not drag and Mode(h) and not h.box.loose then
 		h.rest = nil
 		UI.TipHide(h, true)
-		-- (In Edit Mode: the piece's panel, which the core opens. No menu beside it.)
+		-- In Edit Mode this opens the piece's panel, not its menu.
 		if h.hold or (HUD.IsUnlocked() and HUD.OnOpen) then
 			if not h.hold and Act.Selected() ~= h.box then Act.Select(h.box) end
 			HUD.WantPanel(true)
@@ -1631,14 +1532,12 @@ local function Up(h, button)
 	end
 end
 
--- Over the piece, and over what the piece says lies on that part of it (`above`: a frame far above the
--- piece's own layer would hide the handle and take its mouse); in Edit Mode over the piece's mover,
--- which covers it.
+-- Puts a handle above the piece, above opts.above, and in Edit Mode above the piece's mover.
 function Layer(h)
 	local base = h.box.foreign or h.on
 	local strata, level = base:GetFrameStrata(), base:GetFrameLevel() + RISE
-	-- A game window draws its border on a frame of its own 500 levels over itself, its title and its x over
-	-- that: a handle stands over the highest of them, or its light lies under the border until it is dragged.
+	-- A game window's border is a child 500 levels above it, and the title and close button are above that. h.top is
+	-- the highest of its children (Follow).
 	if h.box.loose and h.top then level = max(level, h.top + OVER) end
 	local above = h.opts.above and h.opts.above(h.point)
 	if above then strata, level = above:GetFrameStrata(), above:GetFrameLevel() + OVER end
@@ -1646,7 +1545,7 @@ function Layer(h)
 	if mover and HUD.IsUnlocked() and mover:IsShown() then
 		strata, level = mover:GetFrameStrata(), mover:GetFrameLevel() + RISE
 	end
-	if Held(h) then strata, level = "TOOLTIP", HELD end   -- over the catcher: it keeps the mouse it has
+	if Held(h) then strata, level = "TOOLTIP", HELD end   -- above the catcher, to keep the mouse
 	if h.strata ~= strata then
 		h.strata = strata
 		h:SetFrameStrata(strata)
@@ -1664,7 +1563,7 @@ local function Stand(h, region)
 	h.place(h, region)
 end
 
--- On screen, as far as can be told: a game frame's visibility and alpha can be secret.
+-- Whether a game frame is visible. Its visibility and alpha can be secret, which counts as no.
 local function Seen(frame, region)
 	local visible = region:IsVisible()
 	if issecretvalue(visible) or visible ~= true then return false end
@@ -1672,7 +1571,7 @@ local function Seen(frame, region)
 	return alpha ~= nil and alpha > 0.05
 end
 
--- A handle the piece offers: every one, unless it names which (opts.points: a list, or a function giving one).
+-- Whether opts.points allows this handle.
 local function Offered(h)
 	local points = h.opts.points
 	if type(points) == "function" then points = points() end
@@ -1683,19 +1582,19 @@ local function Offered(h)
 	return false
 end
 
--- A game frame's handles are no children of it (unless it says so, opts.inside): they follow the piece by
--- looking. Edit Mode has a handle of its own for the frame while it is open. A locked piece keeps its
--- corners, to be unlocked by.
+-- Updates a grip. A game frame's handles usually aren't its children, so this shows, hides, places and layers them. It
+-- runs every POLL, so it returns early when nothing changed.
+-- g.away: hidden at the last look. g.worn: the Edit Mode handles replace them. A piece with box.editMode has the game's
+-- resize handle while the game's Edit Mode is open.
 function Follow(g)
 	local box = g.box
 	if not box.foreign then
-		Fit(g)   -- a box of ours wears its handles: only their fit to its size is looked at
+		Fit(g)
 		return
 	end
 	local held = drag ~= nil and drag.box == box
-	-- (Away at the last look and still out of sight: one question, and no more. Most game windows are closed most
-	-- of the time, and every one of them is looked at each POLL. A piece of the screen that stands on another region
-	-- is asked in full: that region may show without it.)
+	-- Most game windows are closed, and this is the quick check for them. A piece with opts.over needs the full one: its
+	-- region can be visible when the frame isn't.
 	if g.away and not held and (box.loose or not g.opts.over) then
 		local visible = box.foreign:IsVisible()
 		if not issecretvalue(visible) and visible ~= true then return end
@@ -1707,8 +1606,6 @@ function Follow(g)
 		if g.opts.over then region = g.opts.over() end
 		show = region ~= nil and Seen(g.opts.seen and g.opts.seen() or box.foreign, region)
 	end
-	-- (Out of sight, with its handles put away at the last look: nothing more to do until it shows. Most game
-	-- windows are closed most of the time, and every one of them is looked at each POLL.)
 	if show then
 		g.away = nil
 	elseif g.away then
@@ -1718,8 +1615,8 @@ function Follow(g)
 	end
 	local locked = Act.IsLocked(box)
 	local hints = HUD.LockHints and HUD.LockHints() or false
-	-- The highest of a game window's own frames, for its handles to stand over (Layer).
-	-- (Looked for again only when the window's level or its count of frames changed: this runs every POLL.)
+	-- top: the highest frame level among a game window's children, for Layer. Only read again when the window's level or
+	-- its number of children changed.
 	local top
 	if show and box.loose then
 		local level, count = box.foreign:GetFrameLevel(), box.foreign:GetNumChildren()
@@ -1733,9 +1630,8 @@ function Follow(g)
 		end
 		top = g.top
 	end
-	-- On screen as it stood at the last look (the same region, layer and lock, nothing in hand, the screen not being
-	-- arranged): its handles stand as they did. One whose handles ask each time (`above`, `points` as a function)
-	-- is laid in full.
+	-- g.saw is what the last look found. If it's the same now, the handles are right already. This can't be known during a
+	-- drag, in Edit Mode, or when `above` or `points` is a function.
 	local saw = g.saw
 	if not saw then
 		saw = {}
@@ -1752,7 +1648,6 @@ function Follow(g)
 		saw.region, saw.locked, saw.hints, saw.top, saw.strata, saw.level, saw.opts = region, locked, hints, top, strata, level, opts
 	end
 	saw.on = plain
-	-- (While it wears the picked piece's holds, its own handles are away.)
 	local worn = g.worn
 	local hideLocked = locked and not hints
 	for _, h in ipairs(g.all) do
@@ -1768,13 +1663,11 @@ function Follow(g)
 	end
 end
 
--- A game window's layer, its fade and the region its handles stand on change without a word: while one is out,
--- each is looked at every POLL. With every one out of sight nothing is looked at: the first to show says so
--- (its OnShow), and so does whatever lays the handles anew (Everywhere, a grip made).
+-- There are no events for a game window's layer, alpha or region, so while one is visible all of them are checked every
+-- POLL. When all are hidden the timer stops until one shows (Hook, HUD.GripFrame).
 local looker = { due = false }
 
--- Out of sight, and sure to say so as it comes back: its own frame shows. (One whose handles stand on another
--- region is asked each time: that region may show without it.)
+-- Whether a grip can be left alone until its frame's OnShow. Not one with opts.over: see Follow.
 local function Asleep(g)
 	local box = g.box
 	if drag ~= nil and drag.box == box then return false end
@@ -1801,8 +1694,8 @@ function looker.Soon()
 	C_Timer.After(POLL, looker.Look)
 end
 
--- Watches adopted Blizzard frame show/hide via hooksecurefunc (never attaches script handlers,
--- which would cause the engine to reject Blizzard's SetShown(secret) calls in combat).
+-- Follows an adopted game frame's Show and Hide. These are method hooks, not OnShow scripts: with an addon's script on
+-- the frame, the client rejects Blizzard's SetShown(secret) calls in combat.
 local hooked = setmetatable({}, { __mode = "k" })
 local function Hook(g)
 	local frame = g.box.foreign
@@ -1833,18 +1726,19 @@ local function Everywhere()
 	looker.Soon()
 end
 
--- The mouse on any part of a handle is on the handle; passing from one part to another is no leaving
--- (the part left says so first, the part entered in the same frame takes it back).
--- A button of the piece under a handle wins (a window's cog in its corner): the handle lets the mouse through to
--- whatever stands there (the cog, or a button laid over it) until the mouse leaves the handle. A tool is a button
--- smaller than half the piece each way: a piece that is a button all over (a unit frame) keeps its corners. Looked
--- for as the mouse comes on, never while it rests. A button told of with HUD.GripPast never wins.
+-- A small button below a handle, such as a window's settings button in its corner, gets the mouse instead: the handle
+-- stops taking the mouse until it leaves. This is only checked when the mouse enters.
+--   DEPTH   how many levels of children to search
+--   TOOL    how big such a button can be, as a part of the piece's size. A unit frame's one large button is too big.
+--   held    the handles that let the mouse through now
+--   past    the buttons from HUD.GripPast
 local Yield = { DEPTH = 4, TOOL = 0.5, held = {}, past = setmetatable({}, { __mode = "k" }) }
--- `on`: no handle gives way to this button. For a game button out of use but still there (the damage meter's own
--- resize corner), and for a header that is one button.
+-- For a game button that is still there but not used, like the damage meter's resize corner, and for a header that is
+-- one wide button.
 function HUD.GripPast(button, on)
 	Yield.past[button] = on and true or nil
 end
+-- Whether the mouse is on such a button inside `frame`. w, h: the piece's size.
 function Yield.Control(frame, depth, w, h)
 	if depth > Yield.DEPTH then return false end
 	for _, child in ipairs({ frame:GetChildren() }) do
@@ -1865,6 +1759,7 @@ function Yield.Control(frame, depth, w, h)
 	end
 	return false
 end
+-- Lets the mouse through a handle if there's such a button. Returns whether it did.
 function Yield.Under(h)
 	if pressed or drag or not (h.parts and h.box) then return false end
 	local root = h.box.foreign or h.box
@@ -1901,6 +1796,7 @@ local function Hover(h)
 	if over ~= h then Enter(h) end
 end
 
+-- Waits a frame, because the mouse may have only moved to another part of the same handle.
 local function Unhover(h)
 	if h.leaving then return end
 	h.leaving = true
@@ -1911,7 +1807,7 @@ local function Unhover(h)
 	end)
 end
 
--- Shared script handlers for handle parts (avoids allocating 4-5 closures per handle).
+-- The scripts all handles share. part.grip: the handle a part belongs to.
 local PART = {}
 function PART.Enter(self) Hover(self.grip or self) end
 function PART.Leave(self) Unhover(self.grip or self) end
@@ -1926,6 +1822,8 @@ function PART.Hide(self)
 	if over == self then Leave(self) end
 end
 
+-- Gives a handle its mouse scripts. parts: every frame of it that takes the mouse, or nil if it's only `h`, which then
+-- never yields to a button (Yield.Under).
 local function Mouse(h, parts)
 	h.parts = parts
 	Shy.UI.PadSkip(h, true, true)
@@ -1949,23 +1847,21 @@ local function Mouse(h, parts)
 	h:SetScript("OnHide", PART.Hide)
 end
 
--- A corner's handle at `point` of its piece: the square, its two arms, and the art, laid from that
--- corner inward. `bare`: the square alone and no strokes or padlock (where a piece keeps its buttons).
+-- Makes a corner handle: a square of `core`, two arms, the strokes and the padlock. bare: only the square.
 local function Corner(parent, point, core, bare)
 	local right, top = point:find("RIGHT", 1, true) ~= nil, point:find("TOP", 1, true) ~= nil
 	local sx, sy = right and 1 or -1, top and 1 or -1   -- outward from the piece
 	local h = CreateFrame("Frame", nil, parent)
 	h:SetSize(core + OUT, core + OUT)
 	h.point, h.core, h.bare = point, core, bare
-	h.armX, h.armY = bare and 0 or ARM, bare and 0 or ARM   -- its arms' lengths: along the foot or top, up the side
+	h.armX, h.armY = bare and 0 or ARM, bare and 0 or ARM   -- the arms' lengths, horizontal and vertical
 	h.level, h.target, h.flash = 0, 0, 0
 	h.place = function(self, region) self:SetPoint(point, region, point, sx * OUT, sy * OUT) end
-	-- The art fades as one, on a frame of its own that takes no mouse.
 	h.art = CreateFrame("Frame", nil, h)
 	h.art:SetAllPoints()
 	h.art:SetAlpha(0)
-	local ix, iy = -sx * OUT, -sy * OUT                        -- the piece's corner, from the handle's
-	local ex, ey = -sx * (OUT + ELBOW), -sy * (OUT + ELBOW)    -- the bracket's elbow
+	local ix, iy = -sx * OUT, -sy * OUT                        -- from the handle's corner to the piece's
+	local ex, ey = -sx * (OUT + ELBOW), -sy * (OUT + ELBOW)    -- and to the art
 	local corner = UI.BRACKETS[BRACKET[point]]
 	h.glow = h.art:CreateTexture(nil, "ARTWORK")
 	h.glow:SetTexture(B.GLOW)
@@ -1978,7 +1874,6 @@ local function Corner(parent, point, core, bare)
 	h.lit:SetTexCoord(corner[2], corner[3], corner[4], corner[5])
 	h.lit:SetSize(UI.BRACKET_SIZE, UI.BRACKET_SIZE)
 	h.lit:SetPoint(point, h, point, ix, iy)
-	-- The strokes are drawn for the bottom right corner: mirrored for the others.
 	h.lines = h.art:CreateTexture(nil, "OVERLAY", nil, 1)
 	UI.Mipped(h.lines, GRIP)
 	h.lines:SetTexCoord(right and 0 or 1, right and 1 or 0, top and 1 or 0, top and 0 or 1)
@@ -1999,7 +1894,6 @@ local function Corner(parent, point, core, bare)
 	h.spark:SetAlpha(0)
 	local parts = { h }
 	if not bare then
-		-- The arms: along the foot (or the top) beyond the square, and along the side beyond it.
 		local across = (top and "TOP" or "BOTTOM") .. (right and "LEFT" or "RIGHT")
 		local along = (top and "BOTTOM" or "TOP") .. (right and "RIGHT" or "LEFT")
 		h.foot = CreateFrame("Frame", nil, h)
@@ -2014,17 +1908,14 @@ local function Corner(parent, point, core, bare)
 	return h
 end
 
--- How far a corner's hold runs along the top or the foot (`across`), or up the side: its square and its arm.
--- (A corner the piece doesn't offer holds none of it: the side runs to the end.)
+-- How much of a horizontal (`across`) or vertical side a corner handle covers. corner.away: opts.points leaves it out.
 local function Reach(corner, across)
 	if corner.away then return 0 end
 	return corner.core + (across and corner.armX or corner.armY)
 end
 
--- How far past its piece's edge a side takes the mouse: a hair, unless the piece says (opts.past: one with
--- nothing of its own to click beside it, held more easily). A window's reach further (WINDOW_PAST): no further than
--- the seam to a window docked beside it. Its top none where a header stands right over it (in
--- the deck, or docked under another piece): a press there is that header's.
+-- How far outside the piece a side takes the mouse. The top is 0 for a piece that's carried or docked below another,
+-- so it doesn't cover what is right above. WINDOW_PAST is no more than the gap between two docked windows.
 local function Past(h, g)
 	local box = g and g.box
 	if h.point == "TOP" and box and (box.docked or Shy.HUD.Docked(box) == "BOTTOM") then return 0 end
@@ -2032,8 +1923,7 @@ local function Past(h, g)
 	return box and box.window and WINDOW_PAST or PAST
 end
 
--- A side's handle: the border itself between the corners' holds (BORDER in, PAST out, no more), and
--- that stretch of border lit under the mouse. `g` is the piece's grip, whose corners it runs between.
+-- Makes a side handle for the grip `g`. It takes the mouse between the two corner handles.
 local function Edge(parent, point, g)
 	local h = CreateFrame("Frame", nil, parent)
 	h.point, h.edge = point, true
@@ -2041,8 +1931,7 @@ local function Edge(parent, point, g)
 	h.art = CreateFrame("Frame", nil, h)
 	h.art:SetAllPoints()
 	h.art:SetAlpha(0)
-	-- The light lies on the border, from the piece's edge inward and as wide as the border. It runs the
-	-- whole side, corner to corner, though the side takes the mouse only between the corners' holds.
+	-- The lit line covers the whole side, corner to corner.
 	local line = h.art:CreateTexture(nil, "OVERLAY")
 	Theme.Paint(line, Theme.AccentSolid)
 	h.line = line
@@ -2084,13 +1973,11 @@ local function Edge(parent, point, g)
 	return h
 end
 
--- The rest of a piece's hold: its other two corners, its sides, and the small corner where the top and
--- the right side meet.
--- A game frame's are children of the screen that follow it by looking (or of the frame itself: `into`);
--- a box of ours wears its own (`on`: the frame they stand on, `core`: its corners' square; `slim`: the
--- other corners small and bare as the top right one is, for a piece that keeps its inside to itself).
--- `corners`: "slim", those two small and bare; "foot", the top one alone (a piece that keeps its tools in its
--- header and is held by its foot); else both as its first.
+-- Adds the other seven handles to a grip.
+--   on        the frame they belong to, for our boxes. nil for a game frame.
+--   core      the size of a large corner
+--   corners   "full", "slim" or "foot", as in the header. nil: "full"
+--   into      for a game frame: the parent, if opts.inside. Otherwise they're on UIParent.
 local function Around(g, on, core, corners, into)
 	local parent = on or into or UIParent
 	local function Add(h)
@@ -2099,7 +1986,7 @@ local function Around(g, on, core, corners, into)
 		if on then
 			h.on = on
 		else
-			h:Hide()   -- until its piece is seen
+			h:Hide()   -- Follow shows it
 		end
 	end
 	local slim = corners == "slim"
@@ -2110,10 +1997,8 @@ local function Around(g, on, core, corners, into)
 	for _, point in ipairs({ "LEFT", "RIGHT", "TOP", "BOTTOM" }) do Add(Edge(parent, point, g)) end
 end
 
--- A box of ours can be small, and change its size: an arm is no longer than its side can spare between
--- the two corners, and a side is there only where they leave some of it.
--- (width, height: the frame's, where whoever asks has them. A box that is sized every frame comes through here
--- every frame: an arm and a side are laid again only when they changed.)
+-- Shows and hides the handles of one of our boxes, by its lock, opts.points, g.worn and the room at each side
+-- (h.none). g.vis is the state it last did this for. nil makes it run again.
 SyncShown = function(g)
 	if not g.on or not g.at.LEFT or (g.box and g.box.folded) then return end
 	local some = g.opts ~= nil and g.opts.points ~= nil
@@ -2135,6 +2020,9 @@ SyncShown = function(g)
 	end
 end
 
+-- Fits the handles to the size of one of our boxes: shortens the arms on a short side, and hides a side with no room
+-- left. width, height: the size of g.on, if the caller has it. This runs on every step of a resize, so it only sets
+-- what changed.
 function Fit(g, width, height)
 	local on = g.on
 	if not on or not g.at.LEFT or (g.box and g.box.folded) then return end
@@ -2171,7 +2059,6 @@ function Fit(g, width, height)
 				end
 			end
 		end
-		-- A side hangs from the piece's corners and follows its size by itself.
 		local side = g.at[point]
 		local none = free - arms * arm < MIN_SIDE
 		local past = Past(side, g)
@@ -2180,7 +2067,7 @@ function Fit(g, width, height)
 			side.fit, side.none, side.region, side.past, side.gone, side.worn = arm, none, on, past, gone, worn
 			side:ClearAllPoints()
 			side.place(side, on)
-			g.vis = nil   -- force SyncShown to re-sync side visibility
+			g.vis = nil
 		end
 	end
 	SyncShown(g)
@@ -2193,16 +2080,24 @@ Shy:On("SHY_HUD_FOLDED", function(box)
 	for _, h in ipairs(g.all) do
 		if on and over == h then Leave(h) end
 		h:SetShown(not on and not g.worn)
-		h.fit = nil   -- laid again as it opens
+		h.fit = nil   -- Fit places it again when it unfolds
 	end
 	if not on then Fit(g) end
 	HOLD.Look()
 end)
 
--- The picked piece's holds. One set of eight handles, worn by whichever piece is picked in Edit Mode in place of its
--- own. They hang from the piece's line (HUD.Extent: the region it runs round, and how far off it stands), so the
--- engine keeps them on a piece that is moved or sized, a game frame's too, in the frame that sizes it. Each draws its
--- own mark where it takes the mouse.
+-- The Edit Mode handles: one set of eight that replaces the own handles of whichever piece is picked.
+-- They're anchored to `ring`, a frame along the middle of the piece's outline. The ring is parented and anchored to the
+-- piece's region, so the engine moves and resizes the handles with it.
+--   HOLD.g, region       the piece's grip and the region its outline is around (HUD.Extent)
+--   HOLD.px              one screen pixel in UIParent units
+--   HOLD.tl, tt, tr, tb  the outline's thickness on each side, in pixels
+--   HOLD.il, it, ir, ib  how far inside the region the ring is on each side, in the region's units
+--   HOLD.pl, pb          twice il and ib, in pixels
+--   h.can                it can be dragged now
+--   h.none, h.mark       a side: it has no room, and it has room for its bar
+--   h.w, h.h, h.litW, h.litH   the mark's size in pixels, at rest and lit
+--   h.a, h.z, h.odd      what a side was last placed with (HOLD.Fit)
 function HOLD.OnRingSize(_, width, height) HOLD.Fit(width, height) end
 function HOLD.OnRingHide()
 	if not HOLD.moving then HOLD.Look() end
@@ -2233,7 +2128,7 @@ function HOLD.Build()
 	end
 end
 
--- A mark is a step larger and brighter under the mouse, and while its handle is held.
+-- Makes a mark larger and brighter while its handle is hovered or dragged.
 function HOLD.Light(h)
 	local lit = (over == h or Held(h)) and h.can == true
 	if h.lit == lit then return end
@@ -2243,16 +2138,15 @@ function HOLD.Light(h)
 	Theme.Paint(h.bar, lit and HOLD.Lit or HOLD.REST)
 end
 
--- Sized in screen pixels (px: units a pixel) by the border they lie on (tl, tt, tr, tb: how thick it is on the left,
--- top, right and bottom, in pixels). A mark goes as far past the border on both its sides, so it is centred on the
--- border with its edges on whole pixels. Laid again only when one of those changes.
+-- Sizes the marks. Each sticks out equally on both sides of the outline, so its edges are on whole pixels. The
+-- parameters are the HOLD fields of the same names.
 function HOLD.Size(px, tl, tt, tr, tb)
 	if HOLD.px == px and HOLD.tl == tl and HOLD.tt == tt and HOLD.tr == tr and HOLD.tb == tb then return end
 	HOLD.px, HOLD.tl, HOLD.tt, HOLD.tr, HOLD.tb = px, tl, tt, tr, tb
 	local edge, grow = HOLD.EDGE * px, HOLD.GROW
 	for _, h in ipairs(HOLD.all) do
 		local point = h.point
-		-- (The border it lies on: the upright one at a left or right point, the level one at a top or bottom one.)
+		-- The thickness of the vertical and the horizontal line it's on.
 		local up = point:find("LEFT", 1, true) and tl or tr
 		local level = point:find("TOP", 1, true) and tt or tb
 		if not h.edge then
@@ -2274,7 +2168,7 @@ function HOLD.Size(px, tl, tt, tr, tb)
 	end
 end
 
--- A side's handle along the line, `a` and `z` short of its ends (its corners' holds) and `s` either way of it.
+-- Places a side handle. a, z: how much shorter it is at its two ends, for the corners. s: its reach in and out.
 function HOLD.Side(h, a, z, s)
 	local ring, point = HOLD.ring, h.point
 	h:ClearAllPoints()
@@ -2293,9 +2187,8 @@ function HOLD.Side(h, a, z, s)
 	end
 end
 
--- The holds fitted to the line's box (width, height: the ring's, in its own units; read off the region unless
--- given). A side runs between its corners' holds: with no room it is away, with little it has no mark. This runs
--- on every step of a drag: it sets only what changed.
+-- Fits the handles to the ring's size. width, height: the ring's, or nil to work it out from the region. This runs on
+-- every step of a drag, so it only sets what changed.
 function HOLD.Fit(width, height)
 	local g, region = HOLD.g, HOLD.region
 	if not (g and region) then return end
@@ -2320,7 +2213,7 @@ function HOLD.Fit(width, height)
 			h.bar:SetShown(mark)
 			h.dark:SetShown(mark)
 		end
-		-- (A side whose middle falls between two pixels of the region: its mark stands half a pixel on.)
+		-- With an odd length the middle is half a pixel off, so the bar moves by half a pixel.
 		local odd = floor(long + (h.upright and HOLD.pb or HOLD.pl) + 0.5) % 2 == 1
 		if h.odd ~= odd then
 			h.odd = odd
@@ -2342,19 +2235,18 @@ function HOLD.Fit(width, height)
 	end
 end
 
--- How far the picked piece's handles take the mouse, in screen pixels: a side's either way of the border, and a
--- corner's square. What stands by the border (the name tab) keeps clear of these.
+-- In screen pixels. The name tab and other things at the outline keep clear of these areas.
 function HUD.GripReach()
 	return HOLD.SIDE, HOLD.CORNER
 end
 
--- On the middle of the piece's border, over its outline.
+-- Puts the ring on the middle of the piece's outline, and the handles above it.
 function HOLD.Stand(box)
 	local region, out = HUD.Extent(box)
 	local ring = HOLD.ring
 	local per = UI.Per(region)
-	-- How thick the border is each side, in pixels, and how far inside the region's edge its middle runs. The picked
-	-- piece's frame wears its border on its own edge (HUD.Rim); any other region's line stands `out` off it.
+	-- out is 0 when the outline is drawn inside the region's edge, with the thickness HUD.Rim says. Otherwise it's
+	-- drawn `out` units outside the region.
 	local thick = HOLD.THICK
 	local tl, tt, tr, tb = thick, thick, thick, thick
 	local il, it, ir, ib
@@ -2365,10 +2257,9 @@ function HOLD.Stand(box)
 		il, it, ir, ib = tl / 2 / per, tt / 2 / per, tr / 2 / per, tb / 2 / per
 		rest = color or rest
 	else
-		out = UI.Px(out, per)   -- (a whole count of pixels off the region: the marks stand on whole ones)
+		out = UI.Px(out, per)   -- whole pixels
 		il, it, ir, ib = -out, -out, -out, -out
 	end
-	-- (Twice as far in as the middle runs from the left and from the foot, in pixels: Fit's.)
 	HOLD.pl, HOLD.pb = floor(2 * il * (per or 1) + 0.5), floor(2 * ib * (per or 1) + 0.5)
 	if HOLD.REST ~= rest then
 		HOLD.REST = rest
@@ -2388,7 +2279,6 @@ function HOLD.Stand(box)
 		ring:SetPoint("BOTTOMRIGHT", region, "BOTTOMRIGHT", -ir, ib)
 		for _, h in ipairs(HOLD.all) do h.odd = nil end
 	end
-	-- (Over the piece's outline, which takes its mouse: Layer goes by that.)
 	local under = box.mover or region
 	local strata, level = under:GetFrameStrata(), under:GetFrameLevel()
 	if HOLD.strata ~= strata or HOLD.level ~= level then
@@ -2397,8 +2287,8 @@ function HOLD.Stand(box)
 	end
 end
 
--- What each hold may do now. `free`: the piece isn't locked. A side of a piece that only scales drags nothing its
--- corners don't.
+-- Points the handles at a grip's piece and works out which can be dragged. free: the piece isn't locked. A piece that
+-- only scales gets no sides, since the corners do the same.
 function HOLD.Set(g, free)
 	local box, opts = g.box, g.opts
 	local up = free and not box.folded and (not opts.shown or opts.shown())
@@ -2409,7 +2299,7 @@ function HOLD.Set(g, free)
 	end
 end
 
--- A piece's own handles are away while it wears the holds, and back as it lets go of them.
+-- Hides a piece's normal handles (away = true), or shows them again.
 function HOLD.Own(g, away)
 	g.worn = away or nil
 	if g.box.foreign then
@@ -2424,7 +2314,7 @@ function HOLD.Own(g, away)
 			h.vis = false
 			h:Hide()
 		elseif h.edge then
-			h.fit, h.vis = nil, false   -- laid again, and shown where it has room
+			h.fit, h.vis = nil, false   -- Fit places it and shows it if there's room
 		else
 			local on = Offered(h)
 			h.vis = on
@@ -2434,13 +2324,14 @@ function HOLD.Own(g, away)
 	if not away then Fit(g) end
 end
 
+-- Moves the Edit Mode handles to a grip's piece. nil: hides them.
 function HOLD.Wear(g)
 	local was = HOLD.g
 	if was == g then return end
 	HOLD.g = g
 	if was then HOLD.Own(was, false) end
 	if not g then
-		-- (Gone from under the mouse: the cursor is the game's again, whether or not the game says the mouse left.)
+		-- OnLeave may not come for a handle that's hidden under the mouse.
 		if over and over.hold then over = nil end
 		if pointed and pointed.hold then Point(pointed, false) end
 		HOLD.root:Hide()
@@ -2451,9 +2342,8 @@ function HOLD.Wear(g)
 	HOLD.root:Show()
 end
 
--- Who wears the holds now, and what each may do: asked when a piece is picked or let go, when the outlines come and
--- go, when the picked piece's lock, fold or dock changes, and every POLL while a piece wears them in Edit Mode (it
--- may change what it allows without a word). Not while a handle is dragged: it stays as it is until it is let go.
+-- Updates the Edit Mode handles for the piece that's picked now. Runs on the events below, and every HOLD.POLL while a
+-- piece has them, because there's no event for what a piece allows. During a drag it waits.
 function HOLD.Look()
 	if drag then
 		HOLD.Soon()
@@ -2484,13 +2374,13 @@ end)
 for _, event in ipairs({ "SHY_HUD_PICKED", "SHY_HUD_BARE", "SHY_HUD_MOVED" }) do
 	Shy:On(event, HOLD.Look)
 end
--- Edit Mode closes: the holds go before anything is put away, a hold in hand let go first.
+-- Edit Mode is about to close, so a drag has to end first.
 Shy:On("SHY_HUD_CLOSING", function()
 	if drag and drag.grip.hold then Release() end
 	HOLD.Look()
 end)
 
--- A look changed on the picked piece (its lock turned), or on one that may be picked now.
+-- HUD.lua calls HUD.OnLook when a piece's mover changes how it looks. Each file that sets it calls the one before.
 HOLD.Looked = HUD.OnLook
 function HUD.OnLook(box)
 	if HOLD.Looked then HOLD.Looked(box) end
@@ -2512,7 +2402,6 @@ function HUD.Grip(box, opts)
 	local g = byBox[box]
 	if not opts then return g end
 	local on = not box.foreign and (opts.over or box) or nil
-	-- A game window's handles inside it, where it asks (one that closes when the mouse is pressed elsewhere).
 	local into = box.loose and opts.inside and box.foreign or nil
 	if not g then
 		g = Corner(on or into or UIParent, "BOTTOMRIGHT", opts.core or CORE)
@@ -2520,11 +2409,9 @@ function HUD.Grip(box, opts)
 		g.Follow = Follow
 		byBox[box] = g
 		grips[#grips + 1] = g
-		if box.foreign then g:Hide() end   -- until its piece is seen
+		if box.foreign then g:Hide() end   -- Follow shows it
 	end
 	if box.foreign and (opts.size or opts.shape or opts.flow or box.loose) and not g.at.LEFT then Around(g, nil, opts.core, nil, into) end
-	-- A box of ours is held all the way round too: a window, and a box that shapes itself, by corners like
-	-- its first; any other piece by small bare ones, unless it says which.
 	if on and not g.at.LEFT then
 		Around(g, on, opts.core, opts.corners or ((box.window or opts.shape) and "full" or "slim"))
 	end
@@ -2532,7 +2419,7 @@ function HUD.Grip(box, opts)
 	if opts.menu then box.menu = opts.menu end
 	if box.foreign then
 		if opts.size and not box.loose then HUD.Sized(box.foreign) end
-		if not box.loose then Hook(g) end   -- (a window's own are HUD.GripFrame's)
+		if not box.loose then Hook(g) end   -- HUD.GripFrame hooks its windows itself
 		Follow(g)
 		looker.Soon()
 	else
@@ -2549,11 +2436,10 @@ function HUD.Grip(box, opts)
 			end)
 		end
 		Fit(g)
-		-- A box that flows wears the size it kept; the one it has now is the one it was made at (a window's, its
-		-- body's: the one it was made with, whatever look it has been in since).
+		-- The default size is box.shyMade (HUD.Made, UI.Window), else the size it has now. Docked with dock.wide its width
+		-- now is the host's, so the one it was created with is used.
 		if opts.flow then
 			local made, cw, ch = box.shyMade, Clear(box)
-			-- (Docked `wide`, its width now is its host's: the width it was created with is its own.)
 			local width = HUD.DockWide(box) and box.madeWidth or box:GetWidth() - cw
 			g.made = g.made or (made and { made[1], made[2] }) or (box.foreign and opts.measure and { opts.measure() })
 				or { width, box:GetHeight() - ch }
@@ -2562,43 +2448,30 @@ function HUD.Grip(box, opts)
 			g.made = nil
 		end
 	end
-	-- (Held anew while it wears the picked piece's holds: they go by what it says now.)
 	if g.worn then HOLD.Look() end
 	return g
 end
 
--- A game window that is no piece of the screen (a window of the game's that an addon moves and keeps
--- itself: ShyTweaks' windows). Every corner and side scales it, as a window of ours. The grip only
--- sizes it; its owner keeps the place and the scale.
---   Shy.HUD.GripFrame(frame, {
---       title = "Character" | function() end,   -- what its corner calls it
---       id = "...",                             -- what its lock is kept under (unless the frame's name says)
---       size = true,                            -- sized instead, as the game's own corner sizes it
---                                               -- (a window the game lets the player resize), within its bounds
---       points = { "RIGHT", "BOTTOM", "BOTTOMRIGHT" } | function() end,   -- optional: only these handles
---                                               -- (a window hung from another by its other edges)
---       inside = true,                          -- its handles are its children (a window that closes when
---                                               -- the mouse is pressed anywhere but on it)
---       over = function() return region end,    -- optional: the region its handles stand on (the frame)
---       shown = function() return on end,       -- optional: no grip while false
---       held = function(frame, on) end,         -- a drag begins and ends: nothing may put it back meanwhile
---       kept = function(frame) end,             -- let go at a new size, anchored on the screen by its bottom
---                                               -- left corner: keep its place and scale (or, with `size`,
---                                               -- where the handle left it: keep its size)
---       shape = function(wider, taller, phase, point) end,   -- it shapes itself instead (a window that flows:
---                                               -- more of its inside, not a larger one): told how far the
---                                               -- handle went from where it was pressed, in its own units
---                                               -- (nil for a way that handle doesn't move), phase "start",
---                                               -- "drag" or "stop"; it sizes and keeps itself
---   })
---   Shy.HUD.ShapesItself(frame)   -- whether it does: whoever else would take hold of it to scale it leaves it be
-local stand = setmetatable({}, { __mode = "k" })   -- frame -> its stand-in
+-- Handles for a game window that an addon moves itself and that isn't a HUD piece. They scale it, unless `size` or
+-- `shape` is given. The caller saves the result. Options, all optional:
+--   id          the name its lock is saved under (default "frame:" and the frame's name)
+--   title       a string or function for the tooltip
+--   size        true: resize it within its resize bounds
+--   shape       function(wider, taller, phase, point), as in the header. The window resizes and saves itself.
+--   points      only these handles, a list or a function
+--   over        function(): the region to put the handles on (default: the frame)
+--   shown       function(): false hides the handles
+--   inside      true: the handles are children of the frame, for a window that closes on a click outside it
+--   held        function(frame, on): a scale drag starts (true) or ends (false). Don't move the window meanwhile.
+--   kept        function(frame): the drag ended with a change, so save the window. After scaling it's anchored by its
+--               bottom left corner.
+local stand = setmetatable({}, { __mode = "k" })   -- frame -> its box
 
 function HUD.GripFrame(frame, opts)
 	local box = stand[frame]
 	if not box then
-		-- A stand-in, as HUD.Adopt's: our fields on this table, the frame's methods forwarded.
-		-- (One forwarder a method, kept: a stand-in is asked whether it shows every time the windows are looked at.)
+		-- As in HUD.Adopt, the box is a table with our fields that forwards method calls to the game's frame. Each forwarder
+		-- is kept after its first use.
 		box = setmetatable({ id = opts.id or ("frame:" .. tostring(frame:GetName())), foreign = frame, loose = true, window = true, home = {} },
 			{ __index = function(proxy, key)
 				local value = frame[key]
@@ -2608,8 +2481,7 @@ function HUD.GripFrame(frame, opts)
 				return forward
 			end })
 		stand[frame] = box
-		HUD.Window(box)   -- what stands over the game's frames gives way under it, as under a window of ours
-		-- Its handles come and go with it at once, not at the next look.
+		HUD.Window(box)   -- so other pieces yield to it as they do to our windows
 		local function Look()
 			if HUD.WindowsChanged then HUD.WindowsChanged() end
 			local g = byBox[box]
@@ -2632,12 +2504,9 @@ function HUD.ShapesItself(frame)
 	return g ~= nil and g.opts ~= nil and g.opts.shape ~= nil
 end
 
--- A flowing box whose size is planned rather than fixed (a home's width, a setting's rows: ShyThreat's meter): the
--- size it is made at from now on. It wears it at once unless the player kept a size of their own, and goes back to
--- it on "Reset size" or when a setup forgets the kept one.
+-- For a flowing box whose default size depends on a setting or a layout. "Reset size" goes back to it too.
 function HUD.Made(box, width, height)
 	local g = byBox[box]
-	-- (A game frame that flows is told its size by its grip alone: the grip takes it now, whatever it had.)
 	if g and (g.made or (box.foreign and g.opts and g.opts.flow)) then
 		if g.made and abs(g.made[1] - width) < 0.5 and abs(g.made[2] - height) < 0.5 then
 			Wear(g)
@@ -2647,8 +2516,7 @@ function HUD.Made(box, width, height)
 		Wear(g)
 		return
 	end
-	-- No grip yet (it is built as the box first shows, and takes the size it was made at then): the box wears the
-	-- size now, unless the player kept one.
+	-- The box has no grip yet. HUD.Grip reads shyMade when it's made.
 	box.shyMade = { width, height }
 	if Act.HasSize(box) then return end
 	HUD.WearMade(box)
@@ -2662,21 +2530,16 @@ function HUD.OwnWidth(box)
 	return saved and saved.w or g.made[1]
 end
 
--- A flowing box no grip has taken hold of yet: the size it was made at (box.shyMade, its body's), with its look's
--- clearance round it (UI.Body); docked `tall`, as tall as its host all the same (`wide`, as wide).
+-- Applies box.shyMade to a flowing box that has no grip yet, plus its look's frame. A size from its host wins.
 function HUD.WearMade(box)
 	local made = box.shyMade
-	if not made or box.foreign then return end   -- (a game frame: its grip tells it, once it has one)
+	if not made or box.foreign then return end   -- a game frame gets its size from its grip
 	local cw, ch = Clear(box)
 	HUD.Resize(box, HUD.DockWide(box) or made[1] + cw, HUD.DockTall(box) or made[2] + ch)
 	local how = box.grip
 	if how and type(how.flow) == "function" then how.flow(box, made[1], made[2]) end
 end
 
--- How a piece takes a size now: "flow" (any width and height it has room for), "size" (a game frame's own width
--- and height), "shape" (its owner lays it out for what is asked), "scale" (one shape, larger or smaller). Nil: none of
--- it, now.
--- Whether a piece has handles to be sized by now.
 function HUD.HasGrip(box)
 	local g = byBox[box]
 	return g ~= nil and g.opts ~= nil and Mode(g) ~= nil
@@ -2686,23 +2549,22 @@ function HUD.SizeHow(box)
 	local g = byBox[box]
 	local how = g and g.opts and Mode(g) or nil
 	if how then return how end
-	-- (No handle of its own sizes it: it scales where its Size does.)
+	-- Without handles it can still have a scale, set in its menu.
 	if box.retired or box.still or box.leader or box.ownSize or Act.Busy(box) or not Act.Active(box) then return nil end
 	return Act.Scalable(box) and "scale" or nil
 end
 
--- A piece given a size by number (a typed field, a match), the way its handles give it one. width, height: on the
--- screen, in UIParent units, its face's (the panel round a game frame); nil keeps that way. Its top left corner
--- stays where it is (a scaled piece's middle does). A piece that only scales takes the nearest size it can: one
--- scale for both ways. Returns the width and height it has after, and how it took them (HUD.SizeHow); nil where it
--- can't be sized now.
+-- Resizes a piece to a given size, for the size fields and "match". width and height are in UIParent units and include
+-- the panel around a game frame. nil keeps that one. The top left corner stays in place, or the center if it scales. A
+-- piece that only scales takes the average of the two scales. Returns the width and height it got and its mode
+-- (HUD.SizeHow), or nil if it can't be resized now.
 function HUD.SizeTo(box, width, height)
 	local how = not drag and HUD.SizeHow(box) or nil
 	local _, _, fw, fh = Act.Rect(Act.Face(box))
 	if not how or not fw or fw <= 0 or fh <= 0 then return nil end
 	local g = byBox[box]
 	local s = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
-	local wider, taller = ((width or fw) - fw) / s, ((height or fh) - fh) / s   -- in its own units
+	local wider, taller = ((width or fw) - fw) / s, ((height or fh) - fh) / s   -- in the piece's units
 	if how == "scale" then
 		local k = (width or fw) / fw
 		if height then k = width and (k + height / fh) / 2 or height / fh end
@@ -2736,7 +2598,8 @@ function HUD.SizeTo(box, width, height)
 	return nw, nh, how
 end
 
--- Defers Wear/WearMade on hidden boxes until they next show, avoiding layout work on closed windows.
+-- A hidden box gets its size when it next shows, so closed windows aren't laid out for nothing. Defer returns false if
+-- the box needs its size now.
 local Rewear = { due = setmetatable({}, { __mode = "k" }), hooked = setmetatable({}, { __mode = "k" }) }
 function Rewear.Now(box)
 	if box.maxed then return end
@@ -2765,8 +2628,6 @@ function Rewear.Defer(box)
 	return true
 end
 
--- Restores a flowing box's saved/default size whenever HUD.Apply places it.
--- Closed windows defer Wear until OnShow via Rewear.
 hooksecurefunc(HUD, "Apply", Shy.Clocked("grip: a box applied", function(box)
 	local g = byBox[box]
 	if not (g and g.made) then return end
@@ -2794,6 +2655,7 @@ Shy:On("SHY_HUD_LOCK", function()
 	end
 end)
 
+-- A box with dock.tall or dock.wide that was undocked gets its undocked size back.
 Shy:On("SHY_HUD_MOVED", function(box)
 	if type(box) ~= "table" or not (box.dock and (box.dock.tall or box.dock.wide)) or Act.Docked(box) then return end
 	local g = byBox[box]
@@ -2803,6 +2665,7 @@ Shy:On("SHY_HUD_MOVED", function(box)
 	if Wear(g) then hold(true) end
 end)
 
+-- A window's look changed how much it adds around its body, so the box has to be resized for the same body.
 Shy:On("SHY_BODY", function(box)
 	if type(box) ~= "table" or box.maxed then return end
 	local g = byBox[box]
@@ -2810,7 +2673,6 @@ Shy:On("SHY_BODY", function(box)
 	if not Rewear.Defer(box) then Rewear.Now(box) end
 end)
 
--- A locked piece was pressed to drag it: its corner shows the padlock for a moment, with a gleam.
 function HUD.OnLocked(box)
 	if not (HUD.LockHints and HUD.LockHints()) then return end
 	local g = byBox[box]
@@ -2827,10 +2689,12 @@ function HUD.OnLocked(box)
 	end)
 end
 
--- Held by the screen's lock, a piece shows a padlock in its bottom right corner while the mouse is anywhere on it,
--- where its corner's own stands. It only shows: it takes no mouse, and a button under it keeps its press. Where
--- each held piece stands is read once a moment at most, while the screen is locked and the mouse moves; nothing at
--- all while it is open. HUD.LockMark(region, on): a region of a held piece's own (a chat's shell) counts as on it.
+-- While the screen is locked, the piece under the mouse shows a padlock in its bottom right corner. The padlock takes
+-- no mouse. The pieces' rects are read at most every AGE seconds, and only while the screen is locked and the mouse
+-- moves.
+--   rects, n    the rects: { left, bottom, width, height, box = , region = }
+--   extra       the regions from HUD.LockMark
+--   on, f       the region the padlock is on now, and its frame
 local Mark = { AGE = 1, at = -1, n = 0, rects = {}, extra = {} }
 function Mark.Frame()
 	if Mark.f then return Mark.f end
@@ -2875,7 +2739,7 @@ Mark.Look = function()
 	local x, y = Shy.Hover.Cursor()
 	local s = UIParent:GetEffectiveScale()
 	x, y = x / s, y / s
-	-- The smallest held piece under the mouse that shows: the one it is on.
+	-- Where pieces overlap, the smallest one counts.
 	local best, most
 	for i = 1, Mark.n do
 		local r = Mark.rects[i]
@@ -2909,29 +2773,22 @@ function HUD.LockMark(region, on)
 	Mark.extra[region] = on and true or nil
 	Mark.dirty = true
 end
--- (For a test: the region the mark stands on, or nil, and the mark.)
+-- The region the padlock is on, or nil, and the padlock's frame. Nothing in the addons calls this.
 function HUD.LockMarked() return Mark.on, Mark.f end
 
--- The drag handle. A piece made with `grab = true` (HUD.Create), or given to HUD.Grab, is small or covered by its
--- own buttons, so little of it can be pressed to drag it. Three vertical strips, drawn as the look's separator is
--- (UI.Divider), stand just outside one end of it while the mouse is on the piece or on the strips. They are one
--- frame, shared: it stands by the piece under the mouse.
---   - It comes up only out of Edit Mode (there the piece's outline drags it), while the screen's lock doesn't hold
---     the piece, the piece can be moved (Grab.Can), and nothing else is in hand.
---   - It stands at the piece's left end. If the screen ends there, or another piece or a game frame stands where the
---     handle would (HUD.Clear), it stands at the right end. With no room at either end the piece has none.
---   - A left press drags the piece as a press on a frame given to HUD.Manage does (Act.Press): the same threshold,
---     snapping, docking and saving. A right click opens the piece's menu. It has no tooltip and no mouse wheel.
---   - Under the mouse, and while its press drags the piece, the strips wear the accent and the cursor is the game's
---     move cursor.
+-- The drag handle: three strips drawn as the look's divider (UI.Divider). One frame is shared by all pieces and moves
+-- to the one under the mouse.
+--   - It only shows outside Edit Mode, for a piece that can be moved (Grab.Can), while nothing else is being dragged.
+--   - It's left of the piece, or right of it if the screen's edge, another piece or a game frame is in the way
+--     (HUD.Clear). With no room on either side it doesn't show.
+--   - The left button drags the piece exactly as a press on the piece does (Act.Press). A right click opens its menu.
 function Grab.Build()
 	local f = CreateFrame("Frame", nil, UIParent)
 	Grab.frame = f
 	f:SetWidth(Grab.WIDE)
 	f:EnableMouse(true)
 	f:Hide()
-	-- Two sets of the same strips: at rest, and in the accent over them. Each set fades as one, on a frame that
-	-- takes no mouse.
+	-- The strips twice, in the rest color and in the accent, so the hover color can be faded in.
 	f.art = CreateFrame("Frame", nil, f)
 	f.art:SetAllPoints()
 	f.art:SetAlpha(0)
@@ -2950,26 +2807,25 @@ function Grab.Build()
 	f:SetScript("OnLeave", Grab.Leave)
 	f:SetScript("OnMouseDown", Grab.Down)
 	f:SetScript("OnMouseUp", Grab.Up)
-	-- Its piece was hidden with the handle up: no OnLeave comes.
+	-- No OnLeave comes when its piece is hidden.
 	f:SetScript("OnHide", function()
 		if Grab.box then Grab.Away() end
 	end)
 	return f
 end
 
--- Lit: the mouse is on the handle, or a press on it is dragging its piece.
 function Grab.Lit()
 	local box = Grab.box
 	return box ~= nil and (Grab.over == true or (Grab.held == true and HUD.IsDragging(box)))
 end
 
--- The game's move cursor while the handle is lit.
+-- Sets or restores the cursor.
 function Grab.Point(on)
 	if Grab.pointing == on then return end
 	Grab.pointing = on
 	if on then
 		SetCursor(Grab.CURSOR)
-	elseif not pointed then   -- (a sizing handle has set its own cursor since: that one stays)
+	elseif not pointed then   -- a resize handle may have set its cursor since
 		SetCursor(nil)
 		ResetCursor()
 	end
@@ -2988,7 +2844,7 @@ Grab.Animate = Shy.Clocked("grip: the drag handle fading", function(f, elapsed)
 	if show == 0 then Grab.Away() end
 end)
 
--- Fades the strips to `showTo` (1 up, 0 away) and the accent to whether the handle is lit now.
+-- Fades the handle in (1) or out (0), and its hover color to what applies now.
 function Grab.Set(showTo)
 	local f = Grab.frame
 	if not (f and Grab.box) then return end
@@ -2998,7 +2854,7 @@ function Grab.Set(showTo)
 	if Grab.show ~= Grab.showTo or Grab.lit ~= Grab.litTo then f:SetScript("OnUpdate", Grab.Animate) end
 end
 
--- Hidden at once, standing by no piece.
+-- Hides the handle without a fade.
 function Grab.Away()
 	local f = Grab.frame
 	Grab.box, Grab.side, Grab.over, Grab.held = nil, nil, nil, nil
@@ -3011,21 +2867,21 @@ function Grab.Away()
 	if f:IsShown() then f:Hide() end
 end
 
--- Whether a piece can be dragged by a handle now, as HUD.Manage would let its own face drag it.
+-- Whether a piece can be dragged now.
 function Grab.Can(box)
 	if box.retired or box.still or box.leader or box.carried or box.docked then return false end
 	return Act.Active(box) and not Act.Busy(box) and not Act.IsLocked(box)
 end
 
--- How far the handle stands off the piece's end at `side`: past the reach of the side that sizes the piece there.
+-- The handle's distance from the piece, past the area where the piece's side takes the mouse for resizing.
 function Grab.Off(box, side)
 	local g = byBox[box]
 	local edge = g and g.at and g.at[side]
 	return max(Grab.OFF, edge and Past(edge, g) + 1 or 0)
 end
 
--- Whether a point (UIParent units) is on the piece or on the handle at `side`, `pad` allowed all round. `side`
--- "ANY": the handle's place at either end counts.
+-- Whether x, y (UIParent units) is on the piece or its handle, or within `pad` of them. r: the piece's entry in rects.
+-- side: where the handle is, or "ANY" to count both places it could be.
 function Grab.On(box, r, x, y, side, pad)
 	local l, b, w, h = r[1], r[2], r[3], r[4]
 	if y < b - pad or y > b + h + pad then return false end
@@ -3035,8 +2891,7 @@ function Grab.On(box, r, x, y, side, pad)
 	return x >= left - pad and x <= right + pad
 end
 
--- The end the handle stands at: the left, unless the screen ends there or a piece or game frame stands where the
--- handle would. Then the right, by the same test. False: neither end has room.
+-- Which side has room for the handle: "LEFT", "RIGHT" or false.
 function Grab.Side(box, r)
 	local l, b, w, h = r[1], r[2], r[3], r[4]
 	local reach = (Grab.Off(box, "LEFT") + Grab.WIDE) * r.s
@@ -3046,8 +2901,8 @@ function Grab.Side(box, r)
 	return false
 end
 
--- Whether the mouse is on the world or on the piece itself. A window or another piece under the mouse keeps the
--- mouse, and the handle doesn't come up over it. Asked again at most every ASK seconds for a piece refused.
+-- Whether the mouse is on the world or the piece, and not on a window or another piece that covers it. After a no it
+-- says no for ASK seconds without checking.
 function Grab.Free(box)
 	local now = GetTime()
 	if Grab.kept == box and now - Grab.keptAt < Grab.ASK then return false end
@@ -3055,7 +2910,6 @@ function Grab.Free(box)
 	if f == nil or f == WorldFrame then return true end
 	for _ = 1, Grab.DEPTH do
 		if f == box or f == face then return true end
-		-- (A sealed aura button errors on any call, and IsForbidden is false for it: Shy.Sealed tells.)
 		if f == UIParent or f:IsForbidden() or Shy.Sealed(f) then break end
 		f = f:GetParent()
 		if not f then break end
@@ -3064,8 +2918,7 @@ function Grab.Free(box)
 	return false
 end
 
--- Three strips about the handle's middle, STEP screen pixels apart. `tall`: the piece's height, in its own units.
--- (A divider lays itself again only when its place, height or the pixel size changed.)
+-- Places the strips. tall: the piece's height in its units.
 function Grab.Lay(tall)
 	local f = Grab.frame
 	local per = UI.Per(f)
@@ -3078,8 +2931,8 @@ function Grab.Lay(tall)
 	end
 end
 
--- The handle stood by `box`, at the end its rect `r` says, not yet seen (Grab.Come fades it in). It is a child of
--- the box: it moves, scales, fades and hides with it.
+-- Moves the handle to a box, on the side r.side, still invisible. It becomes a child of the box, so it moves, scales
+-- and hides with it.
 function Grab.Stand(box, r)
 	local f = Grab.frame or Grab.Build()
 	if Grab.box then Grab.Away() end
@@ -3108,14 +2961,13 @@ end
 
 function Grab.Go()
 	if not Grab.box then return end
-	-- (A hidden frame runs no fade.)
+	-- OnUpdate doesn't run on a hidden frame, so it couldn't fade.
 	if not Grab.frame:IsVisible() then return Grab.Away() end
 	Grab.Set(0)
 end
 
--- Where each piece that has a handle stands: its face, in UIParent units, and its scale on the screen. Only pieces
--- that show. Every side is picked again after a read: a neighbour may have come, gone or moved with no event.
--- Read when a piece moved (Grab.Dirty) and every AGE seconds while the mouse moves.
+-- Reads the rects of all visible pieces that have a handle, after a piece moved (Grab.Dirty) and every AGE seconds
+-- while the mouse moves. It clears `side` too: there's no event for a game frame next to the piece moving.
 function Grab.Read()
 	local rects = Grab.rects
 	for box in pairs(Grab.asked) do
@@ -3140,31 +2992,29 @@ function Grab.Dirty()
 	Grab.dirty = true
 end
 
--- Which piece the mouse is on, and whether the handle stands by it. Runs on each frame the cursor moved
--- (Shy.Hover.OnCursor) and when a piece moved. With no piece asking for a handle it does nothing.
+-- Shows the handle for the piece under the mouse, or hides it. Runs in each frame the mouse moved (Shy.Hover.OnCursor)
+-- and after a piece moved.
 Grab.Look = function()
 	if Grab.n == 0 then return end
 	local up = Grab.box
-	-- Its piece is in hand: the handle stays as it is until the piece is let go.
 	if up and HUD.IsDragging(up) then return end
 	if HUD.IsUnlocked() or HUD.InHand() then return Grab.Go() end
 	if Grab.dirty or GetTime() - Grab.at > Grab.AGE then Grab.Read() end
 	local x, y = Shy.Hover.Cursor()
 	local s = UIParent:GetEffectiveScale()
 	x, y = x / s, y / s
-	-- The piece it stands by: it stays while the mouse is on the piece or the handle, or PAD off them.
+	-- It stays at its piece until the mouse is more than PAD away.
 	local r = up and Grab.rects[up]
 	if r and Grab.Can(up) then
 		if r.side == nil then r.side = Grab.Side(up, r) end
 		if r.side ~= Grab.side then
-			-- (Its end has no room any more: gone at once. It may come up at the other end below.)
+			-- No room on this side anymore. The loop below may show it on the other one.
 			Grab.Away()
 			up = nil
 		elseif Grab.over or Grab.On(up, r, x, y, r.side, Grab.PAD) then
 			return Grab.Come(up, r)
 		end
 	end
-	-- Another piece: the mouse is on it, or where its handle would stand.
 	for box, at in pairs(Grab.rects) do
 		if box ~= up and at.side ~= false and Grab.On(box, at, x, y, at.side or "ANY", 0) and Grab.Can(box) then
 			if at.side == nil then at.side = Grab.Side(box, at) end
@@ -3176,13 +3026,13 @@ end
 
 function Grab.Enter()
 	local box = Grab.box
-	-- (Something else is in hand: the handle doesn't light as the mouse passes.)
+	-- Another piece is being dragged over it.
 	if not box or (HUD.InHand() and not HUD.IsDragging(box)) then return end
 	Grab.over = true
 	Grab.Set(1)
 end
 
--- The accent goes. Whether the strips stay is Grab.Look's to say as the mouse moves on.
+-- Only ends the hover color. Grab.Look hides the handle.
 function Grab.Leave()
 	if not Grab.over then return end
 	Grab.over = nil
@@ -3195,8 +3045,7 @@ function Grab.Down(_, button)
 	Grab.held = Act.Press(box)
 end
 
--- The menu opens from the piece, as a right click on the piece does: a menu closes when its owner hides, and the
--- handle hides once the mouse has left it for the menu.
+-- The menu's owner is the piece and not the handle, because a menu closes when its owner hides.
 function Grab.Up(_, button)
 	local box = Grab.box
 	if button == "LeftButton" then
@@ -3209,7 +3058,7 @@ function Grab.Up(_, button)
 end
 
 function HUD.Grab(box, on)
-	if box.foreign then return end   -- (a game frame's children are the game's to lay out: none for it)
+	if box.foreign then return end   -- the handle would become a child of a game frame
 	on = on ~= false
 	box.grab = on or nil
 	if (Grab.asked[box] ~= nil) == on then return end
@@ -3228,7 +3077,6 @@ end
 
 Grab.Active = function() return Grab.box ~= nil or (Grab.n > 0 and not HUD.IsUnlocked() and not HUD.InHand()) end
 if Shy.Hover and Shy.Hover.OnCursor then Shy.Hover.OnCursor(Grab.Look, Grab.Active) end
--- The screen locked, or Edit Mode opened or closed: no handle is left up.
 Shy:On("SHY_HUD_LOCK", function()
 	Grab.Dirty()
 	Grab.Away()
@@ -3237,14 +3085,13 @@ Shy:On("SHY_HUD_LAYOUT", function()
 	Grab.Dirty()
 	Grab.Away()
 end)
--- A piece taken in hand, or sized by a handle: its own drag handle stays, any other piece's goes.
+-- While a piece is dragged, only its handle stays.
 Shy:On("SHY_HUD_MOVING", function()
 	local box = Grab.box
 	if not box then return end
 	if HUD.IsDragging(box) then Grab.Set(1) else Grab.Go() end
 end)
--- A piece let go, placed or sized: the rects are read again, and a handle whose piece went from under the mouse
--- goes with no wait for the mouse to move.
+-- The piece may have moved away from the mouse, so this doesn't wait for the mouse to move.
 Shy:On("SHY_HUD_MOVED", function()
 	Grab.Dirty()
 	if not Grab.box or HUD.IsDragging(Grab.box) then return end
@@ -3256,9 +3103,8 @@ for _, event in ipairs({ "SHY_HUD_RESIZED", "SHY_HUD_SCALED", "SHY_HUD_PLACES" }
 	Shy:On(event, Grab.Dirty)
 end
 
--- Boxes of ours: the frame that wears the brackets, once it does. A look other than the forged one puts
--- them away, but the housing is still there to be held.
-
+-- Whether a frame has the four corner brackets. Only the "forged" looks show them. In the others the brackets are
+-- hidden, but the frame still counts.
 local function Bracketed(frame)
 	local brackets = frame.shyBrackets
 	if brackets == nil or brackets[4] == nil then return false end
@@ -3267,29 +3113,26 @@ local function Bracketed(frame)
 	return look ~= nil and look.look ~= nil and not Shy.UI.LookSays("forged", look.look)
 end
 
-local TRIES = 3   -- times a box with no brackets yet is looked at again as it shows
+local TRIES = 3   -- how many times a box without brackets is checked again when it shows
 local soon, Soon
 
--- (One box looked at; made once, and nothing made for a box with no handles of its own.)
+-- Gives one of our boxes the grip and the drag handle it was made with (box.grip, box.grab). NONE: an empty list.
 local Scanned = { NONE = {} }
 function Scanned.One(box)
-	-- Made with `grab`: it has a drag handle.
 	if box.grab and not Grab.asked[box] then HUD.Grab(box, true) end
-	-- What the box was made with (`grip` in its definition): false for none, a table for how it is held.
 	local how = box.grip
 	if box.foreign or byBox[box] or how == false or (box.ownSize and not how) then return end
 	local on = how and how.over or (Bracketed(box) and box) or nil
 	for _, frame in ipairs(handles[box] or Scanned.NONE) do
 		if not on and Bracketed(frame) then on = frame end
 	end
-	-- A box that says how it is held needs no brackets to be found by.
 	if how and not on then on = box end
 	if on then
 		local opts = how or {}
 		opts.over = on
 		HUD.Grip(box, opts)
 	elseif not waiting[box] then
-		-- A panel built as the box first shows.
+		-- Its panel may only be built when it first shows.
 		waiting[box] = 0
 		box:HookScript("OnShow", function(self)
 			if byBox[self] or waiting[self] >= TRIES then return end
@@ -3327,7 +3170,7 @@ end)
 EventRegistry:RegisterCallback("EditMode.Enter", Everywhere, grips)
 EventRegistry:RegisterCallback("EditMode.Exit", Everywhere, grips)
 
--- /shy grip: what the mouse is on and how every grip stands, to copy when a corner doesn't answer.
+-- /shy grip
 local function Named(frame)
 	if not frame then return "nothing" end
 	if frame:IsForbidden() then return "a forbidden frame" end
@@ -3353,7 +3196,6 @@ function HUD.GripReport()
 			g:IsVisible() and "on screen" or (g:IsShown() and "shown, its parent hidden" or "hidden"),
 			tostring(g:GetFrameStrata()), Whole(g:GetFrameLevel()), Whole(g:GetLeft()), Whole(g:GetBottom()),
 			Whole(g:GetWidth()), Whole(g:GetHeight()), g:GetEffectiveScale(), Named(piece))
-		-- The rest of a sized piece's hold, each with the layer it stands on.
 		for i = 2, #g.all do
 			local h = g.all[i]
 			lines[#lines + 1] = ("   %s: %s, %s %s, at %s %s, %s by %s"):format(h.point,
@@ -3376,13 +3218,12 @@ function HUD.GripReport()
 	lines[#lines + 1] = ("the drag handle: %d pieces have one; %s"):format(Grab.n,
 		stood and ("by %s at its %s end"):format(tostring(stood.id), where) or "away")
 	lines[#lines + 1] = ("cursor: %s; the game's put out of sight: %s; cursor size setting %s; arrow %s wide"):format(
-		arrow:IsShown() and ("drawn for " .. tostring(arrow.point)) or "the game's own", BLANK .. " " .. tostring(arrow.hid),
+		arrow:IsShown() and ("drawn for " .. tostring(arrow.point)) or "the game's", BLANK .. " " .. tostring(arrow.hid),
 		tostring(C_CVar.GetCVar("cursorSizePreferred")), Whole(arrow.tex:GetWidth()))
 	return table.concat(lines, "\n")
 end
 
--- A change of look repaints accent strokes; handles not under the mouse must stay dark (Repaint can leave
--- edge lines lit at full color while h.art still thinks it faded out, or the reverse).
+-- A theme change repaints the art, so handles that aren't lit are set back to dark.
 Shy:On("SHY_THEME", function()
 	for _, g in ipairs(grips) do
 		for _, h in ipairs(g.all) do
@@ -3390,16 +3231,13 @@ Shy:On("SHY_THEME", function()
 				Dress(h)
 				Refresh(h)
 			elseif h.level ~= 0 or h.target ~= 0 or (h.flash or 0) > 0 then
-				-- (Only one still lit or fading: a dark one is at rest, its art at nothing, no driver on it.)
 				h.target, h.level = 0, 0
 				h.art:SetAlpha(0)
 				h:SetScript("OnUpdate", nil)
 			end
 		end
 	end
-	-- (The border a look draws may be another thickness: the holds' marks are sized again.)
-	HOLD.Look()
-	-- The drag handle's strips take the new look's separator and colors.
+	HOLD.Look()   -- the outline may have another thickness now
 	local f = Grab.frame
 	if f then
 		for i = 1, 3 do
@@ -3409,7 +3247,7 @@ Shy:On("SHY_THEME", function()
 	end
 end)
 
--- (For finding faults: what the corner grips are doing. Not listed.)
+-- For debugging. nil: it isn't in the command list.
 Shy.Command("grip", nil, function()
 	UI.ShowCopyBox("Corner grips", HUD.GripReport())
 end)

@@ -1,7 +1,10 @@
--- Levelling splits: how long each level took, where its experience came from (quests, kills, everything
--- else) and how many deaths it cost, kept for every character on the account (ShyXPDB.runs, by GUID), and
--- set against another character's run: the one picked (T.db.compare), else the one that got furthest.
--- Time counts as the stats' own does (ShyXP.lua's count): played time while experience can be had.
+-- How long each level took, compared with another character's times.
+--
+-- A character's record is called a run, and is kept in T.db.runs by GUID:
+--   { name, class, realm, levels = { [level] = { t, x, q, k, d, whole } } }
+--     t      seconds played          x      XP gained
+--     q, k   XP from quests and from kills
+--     d      deaths                  whole  recorded from the start of the level, so `t` can be compared
 
 local ADDON, ns = ...
 local T, S = ns.T, ns.Stats
@@ -11,12 +14,13 @@ local C = UI.colors
 local Splits = {}
 ns.Splits = Splits
 
-local SHOWN = 5             -- finished levels listed in the hover
+local SHOWN = 5             -- finished levels on the hover card
 
-local run                    -- this character's record: { name, class, realm, levels = { [n] = { t, x, q, k, d } } }
+local run                    -- this character's
 local mine                   -- this character's GUID
 local lastXP, lastMax, lastLevel
 
+-- Creates the level's entry if it's missing.
 local function Level(n)
 	local levels = run.levels
 	local at = levels[n]
@@ -27,14 +31,14 @@ local function Level(n)
 	return at
 end
 
--- Seconds a level took in a run, or nil where the run has no whole record of it (begun before it was kept).
+-- Seconds a finished level took. nil if it's unfinished or wasn't recorded from its start.
 local function Took(record, n)
 	local at, after = record.levels[n], record.levels[n + 1]
 	if not at or not after or not at.whole then return nil end
 	return at.t
 end
 
--- Played time from the first level both runs have whole to the end of level `n`, or nil.
+-- Seconds that levels `from` to `n` took together. nil if any of them is missing.
 local function Through(record, n, from)
 	local sum = 0
 	for level = from, n do
@@ -45,7 +49,7 @@ local function Through(record, n, from)
 	return sum
 end
 
--- Every other character's run: { { guid, record, top } }, furthest first.
+-- Other characters' runs as { guid, record, top }, highest first. `top` is the last level that can be compared.
 function Splits.Others()
 	local out = {}
 	for guid, record in pairs(T.db.runs) do
@@ -64,7 +68,7 @@ function Splits.Others()
 	return out
 end
 
--- The run this one is set against: the one picked, else the furthest. nil for none.
+-- The run to compare with: the one you picked, or else the highest. nil for none.
 function Splits.Against()
 	local pick = T.db.compare
 	if pick == "off" then return nil end
@@ -79,10 +83,12 @@ local function Short(seconds)
 	return S.Duration(math.abs(seconds))
 end
 
--- " · 4m faster than Brianna" for a level just finished, or "".
+-- " · 4m faster than Brianna" for a finished level, or "".
 function Splits.Versus(n)
 	if not run then return "" end
-	local other, took = Splits.Against(), Took(run, n)
+	-- Not Took(run, n): it needs the next level's entry, which doesn't exist yet during PLAYER_LEVEL_UP.
+	local other, at = Splits.Against(), run.levels[n]
+	local took = at and at.whole and at.t
 	local theirs = other and Took(other, n)
 	if not took or not theirs then return "" end
 	local gap = theirs - took
@@ -90,7 +96,7 @@ function Splits.Versus(n)
 	return (" \194\183 %s %s than %s"):format(Short(gap), gap > 0 and "faster" or "slower", other.name or "?")
 end
 
--- Where a level's experience came from, as shares: quests, kills, the rest.
+-- The shares of a level's XP that came from quests, kills and everything else, adding up to 1.
 function Splits.Sources(n)
 	local at = run and run.levels[n]
 	if not at or at.x <= 0 then return nil end
@@ -103,7 +109,7 @@ local function Percent(share)
 	return math.floor(share * 100 + 0.5) .. "%"
 end
 
--- "quests 62% · kills 31%" for a level.
+-- "quests 62% · kills 31% · other 7%"
 function Splits.SourceText(n)
 	local q, k, o = Splits.Sources(n)
 	if not q then return nil end
@@ -114,7 +120,7 @@ function Splits.SourceText(n)
 	return table.concat(parts, " \194\183 ")
 end
 
--- A colored difference, "-4m" in mint (faster) or "+6m" in soft red, or "".
+-- A colored "-4m" (faster) or "+6m" (slower). "" for under a minute.
 local function Gap(mineTook, theirs)
 	if not mineTook or not theirs then return "" end
 	local gap = mineTook - theirs
@@ -122,21 +128,13 @@ local function Gap(mineTook, theirs)
 	return "  " .. Shy.Theme.Wrap(gap < 0 and C.good or C.bad, (gap < 0 and "-" or "+") .. Short(gap))
 end
 
--- The hover's rows: the level under way, then the last SHOWN finished, each with its time and, against the
--- other run, the difference. And the total since both runs were kept, when there is one.
--- finished: the finished levels only (the hover says the level under way in its own section).
-function Splits.Rows(finished)
+-- Rows for the hover card, and the name of the character compared with: the last SHOWN finished levels, then a total
+-- over the levels both runs have. nil if there are none.
+function Splits.Rows()
 	if not run then return nil end
-	ns.CountTime()
 	local _, _, level = S.Progress()
 	local other = Splits.Against()
 	local rows = {}
-	local now = run.levels[level]
-	if now and now.t > 0 and not finished then
-		rows[#rows + 1] = { text = ("Level %d so far"):format(level), right = S.Duration(now.t), color = C.dim, rightColor = C.text }
-		local from = Splits.SourceText(level)
-		if from then rows[#rows + 1] = { text = from, quiet = true, indent = 2, color = C.dim } end
-	end
 	local first
 	for n = level - 1, math.max(1, level - SHOWN), -1 do
 		local took = Took(run, n)
@@ -161,16 +159,7 @@ function Splits.Rows(finished)
 	return rows, other and other.name
 end
 
--- The last finished level as one line of the stats: "Level 11 took", "38m · 4m faster than Brianna". nil before one.
-function Splits.Last()
-	if not run then return nil end
-	local _, _, level = S.Progress()
-	local took = Took(run, level - 1)
-	if not took then return nil end
-	return ("Level %d took"):format(level - 1), S.Duration(took) .. Splits.Versus(level - 1)
-end
-
--- Every level, as text: for the copy box.
+-- Every level as text, for /shy xp splits. A * marks a level that's unfinished or wasn't recorded from its start.
 function Splits.Report()
 	if not run then return "No levels recorded yet." end
 	ns.CountTime()
@@ -189,14 +178,11 @@ function Splits.Report()
 	return table.concat(lines, "\n")
 end
 
--- Counting
-
 local function OnXP()
 	local cur, max, level = S.Progress()
 	if lastXP and level >= lastLevel then
 		if level > lastLevel then
 			Level(lastLevel).x = Level(lastLevel).x + math.max(0, lastMax - lastXP)
-			-- A level begun now is kept whole from its first moment.
 			Level(level).whole = true
 			Level(level).x = Level(level).x + cur
 		else
@@ -223,7 +209,6 @@ events:SetScript("OnEvent", function(_, event, a, b)
 	end
 end)
 
--- Starts counting for this character (ShyXP.lua's OnLogin).
 function Splits.Start()
 	local guid = UnitGUID("player")
 	if guid == nil or issecretvalue(guid) then return end
@@ -233,15 +218,14 @@ function Splits.Start()
 	local _, class = UnitClass("player")
 	run.name, run.class, run.realm = UnitName("player"), class, Shy.Realm() or run.realm
 	lastXP, lastMax, lastLevel = S.Progress()
-	-- A level met with no record began before the run was kept, its time partial: unless nothing of it is had yet.
+	-- With no record of this level yet, it only counts as whole if you have no XP in it.
 	if not run.levels[lastLevel] then Level(lastLevel).whole = lastXP == 0 or nil end
 	for _, event in ipairs({ "PLAYER_XP_UPDATE", "QUEST_TURNED_IN", "CHAT_MSG_COMBAT_XP_GAIN", "PLAYER_DEAD" }) do
 		events:RegisterEvent(event)
 	end
 end
 
--- Time played on the level it was played at (ShyXP.lua's count of time played calls this). The level as last read: a
--- level just reached is read after the time before it is counted.
+-- Called by ns.CountTime. Uses lastLevel, not your level now, so time before a level-up counts for the old level.
 function Splits.Count(seconds)
 	if not (mine and lastLevel and S.Active()) then return end
 	Level(lastLevel).t = Level(lastLevel).t + seconds

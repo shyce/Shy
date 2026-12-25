@@ -1,5 +1,5 @@
 -- Generated file. Do not edit by hand.
--- Quest targets with no spawn of their own, and what brings each out: d a creature dies (:chance),
+-- Quest targets with no fixed spawn, and what brings each out: d a creature dies (:chance),
 -- f a fight with one, o an object used, i an item used, q a quest taken, e a quest handed in.
 local _, ns = ...
 ns.data = ns.data or {}
@@ -49,6 +49,7 @@ ns.data.summons = {
 [9453]="i11169",
 [9461]="q4023",
 [9684]="i11570",
+[9937]="i12565",
 [10040]="i11833",
 [10041]="i11833",
 [10268]="d10220",

@@ -303,13 +303,13 @@ function F.Format(msg, event, t, id, author)
 	return msg, mentioned
 end
 
--- Nothing is written into the game's history. Each history entry is noted in our own tables as it comes. Its restyled
+-- Nothing is written into the game's history. Each history entry is recorded in our tables as it comes. Its restyled
 -- text is set on the frame's visible lines on every draw (the display callback). A line is formatted once and kept
 -- until a setting changes. Then the frames only redraw. A line leaves these tables when the game drops its entry.
 
 local meta = setmetatable({}, { __mode = "k" })     -- the game's entry -> what we know of its line
 local byArgs = setmetatable({}, { __mode = "kv" })  -- event args table -> line. Copies and remade lines keep the args
--- Weak both ways because the line holds its args. The game's Lua never frees a weak key while its own value holds it.
+-- Weak both ways because the line holds its args. The game's Lua never frees a weak key while its value holds it.
 -- The line lives as long as the game's entry does, through `meta`.
 local byId = setmetatable({}, { __mode = "v" })     -- a timestamp link's id -> the line
 local TEXTS = 512

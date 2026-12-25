@@ -1,35 +1,23 @@
--- The waypoint arrow: a movable Shy.HUD box (dial, name, zone line) pointing at one place. Also /way.
+-- The waypoint arrow, and /way. It's drawn in the head at the top of the screen (Shy.Notices.Voice), or in a separate
+-- movable box if there's no head.
 --
---   ns.Arrow.Point({ map =, x =, y =, title =, typed = })   -- x, y 0-9999 (Data.lua's units)
---   ns.Arrow.ToStop(stop)      -- follows a route stop across rebuilds; cleared when the stop is gone
+--   ns.Arrow.Point(place)              -- see the comment above it for the fields
+--   ns.Arrow.ToStop(stop)              -- follows a route stop until it's gone
 --   ns.Arrow.Clear()
---   ns.Arrow.Target()          -- current target or nil
---   ns.Arrow.Pieces()          -- box, dial, title, sub
---   ns.Arrow.Seat()            -- its pieces in the head's circle (see "In the head"), or nil
---   ns.Arrow.Sample(parent)    -- the arrow as a picture for a picker, drawn by the box's own builder:
---                              -- a frame with :Set(on), pointing at the step the route leads with
+--   ns.Arrow.Target()                  -- current target or nil
+--   ns.Arrow.Pieces()                  -- the box's parts: box, dial, title, sub
+--   ns.Arrow.Seat()                    -- the head's parts, or nil
+--   ns.Arrow.Sample(parent, widest)    -- a picture of the arrow, with :Set(on). `widest` limits the text's width
 --
--- When you stand on the ground where a followed stop's work is found (stop.among, Route.lua: kills,
--- loot and gathering can be done anywhere on it), there is nowhere left to point. The hand hides. The
--- emblem of what is found fills the dial in place of the yards, in its color, and the ring takes that
--- color too (like the quest window's dial, Card.lua). The line under the name says it is here.
--- At any other stop (within ARRIVED yards: a vendor, a trainer, a flight master, someone to talk to)
--- the hand hides too. The emblem of what the stop is for fills the dial in its color (Emblem: a
--- vendor's coin in copper, a trainer's book in periwinkle, a quest's gold mark). The dial is never empty.
---
--- The hand points along the way the maps draw (W.Heading), a few yards ahead of the player, so it
--- turns with each bend of the trail. When the place itself lies well off that heading, a smaller
--- arrowhead of the same make rides the ring toward it, in the accent. The hand is which way to go
--- now. The small one is where it all leads.
---
--- The look: a dark dial in a steel ring, with the name on a plaque that runs to a point. The accent
--- is its light: along the plaque's top edge, on the ring either side of the hand, on the face under
--- it, and on the hand itself. The hand sits in a dark rim so a pale or steel-like color still reads.
+-- The hand points along the path on the map (W.Heading), so it turns with each bend. A smaller marker on the ring
+-- points straight at the target when that's a different direction.
+-- In the area where a quest objective is found (stop.among), or within ARRIVED yards of any other stop, there's
+-- nowhere to point. The hand hides and an icon of what to do there replaces the yards.
 --
 --   /way 45.2 33.1 [name]            current map
 --   /way Darnassus 45.2 33.1 [name]  another zone (or #1457, a map ID)
 --   /way clear
--- A /way target is saved per character until reached or cleared, and sets the map's user waypoint.
+-- A /way target is saved per character until you reach or clear it. It also sets the game's waypoint.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -42,35 +30,33 @@ ns.Arrow = A
 
 local MEDIA = Shy.MEDIA
 local UNITS = 10000
-local DIAL, DIAL_ART = 46, 56        -- ring size, and the canvas its art is drawn on (as ShyCore's Hover.lua)
-local FACE_INNER = 40                -- the dial's face inside its ring: the size the weave disc is drawn for
-local HAND_ART = 64                  -- the canvas the hand is drawn on: it reaches past the ring
-local POINT, PLAQUE = 8, 23          -- plaque: width of its pointed end, height
-local LIGHT = 12                     -- height of the plaque's top light (as ShyCore's Hover.lua)
+local DIAL, DIAL_ART = 46, 56        -- the ring, and the size of its texture (the same in ShyCore's Hover.lua)
+local FACE_INNER = 40                -- the face inside the ring
+local HAND_ART = 64                  -- the hand's texture, which reaches past the ring
+local POINT, PLAQUE = 8, 23          -- the plaque behind the name: width of its pointed end, height
+local LIGHT = 12                     -- height of the plaque's top light (the same in ShyCore's Hover.lua)
 local WIDTH = 196
-local OFF = 0.35                     -- how much of a picker's picture shows while the arrow is off
+local OFF = 0.35                     -- alpha of A.Sample's picture while the arrow is off
 local SAMPLE = { title = "Your next step", sub = "The zone and the place", yards = "120", turn = -0.7, heading = 0.35 }
-local HEADING_ALPHA = 0.85           -- the heading's mark is the accent, a little faint (as the media sheet draws it)
-local APART = math.rad(25)           -- the heading shows once the place lies this far off where the hand points
-local FADE = 8                       -- ... and fades in and out at this share a second
+local HEADING_ALPHA = 0.85           -- alpha of the small marker
+local APART = math.rad(25)           -- the small marker shows once it's this far from the hand
+local FADE = 8                       -- how fast it fades, as a share a second
 local ARRIVED = 10                   -- yards
 local EVERY = 0.2                    -- seconds between distance updates
 
 local box, dial, title, sub
-local target                         -- { map, x, y, title, key, about (the route's stop it follows), following, typed, among,
-                                     --   continent, north, west, floor, up }
-local held                           -- what it pointed at when a stop that can't wait took it (a ghost's body)
+local target                         -- made in A.Point
+local held                           -- your own target, kept while an urgent stop (your body, as a ghost) has the arrow
 local since = 0
-local drivers = {}                   -- the box's and the head's: each rests once its hand is still
-local Busy                           -- what the head is working out (below)
+local drivers = {}                   -- the box's and the head's. They stop while nothing changes
+local Busy
 
--- What is still coming while the hand stands still (the way there being found, a face coming in) is looked at
--- once a write, EVERY seconds on, not every frame: the drivers rest between. (looking: whether that look waits.
--- glance: the frame such a look runs in, while you stand still. It reads only what is coming, never where you
--- stand, and writes and aims only once that changed.)
+-- While you stand still the drivers stop. If a path or a portrait is still loading, LookLater wakes them for one
+-- frame every EVERY seconds. `looking`: one is scheduled. `glance`: the GetTime() of that frame. Step then only checks
+-- what's loading, and doesn't ask for your position.
 local looking, glance = false, nil
 
--- Something the arrow shows changed: its drivers run again, writing on the next frame.
+-- Call when anything the arrow shows changed. The drivers run and update on the next frame.
 local function Wake()
 	glance = nil
 	since = EVERY
@@ -95,7 +81,7 @@ end
 local function Words(parent, size, color, named)
 	local fs = parent:CreateFontString(nil, "OVERLAY")
 	fs:SetFontObject(named and UI.TitleFont(size) or UI.TextFont(size))
-	UI.Follow(fs)   -- a title keeps up with the theme's font
+	UI.Follow(fs)
 	Shy.Theme.Wear(fs)
 	UI.Ink(fs, color or C.text)
 	fs:SetJustifyH("LEFT")
@@ -103,7 +89,7 @@ local function Words(parent, size, color, named)
 	return fs
 end
 
--- Same continent as the player, so a distance can be measured. place: the target unless given.
+-- Whether `place` (the target by default) is on your continent, so its distance can be measured.
 local function Near(place)
 	place = place or target
 	return place.north ~= nil and W.Known() and place.continent == W.continent
@@ -114,7 +100,7 @@ local function Yards(place)
 	return Near(place) and W.Between(W.north, W.west, place.north, place.west) or nil
 end
 
--- (Written five times a second while you walk: the words are made again only when the number shown changes.)
+-- Text is updated five times a second, so the last strings are kept here and only remade when something changed.
 local shown = {}
 local function Far(yards)
 	local key = yards >= 1000 and -math.floor(yards / 100 + 0.5) or math.floor(yards + 0.5)
@@ -124,12 +110,10 @@ local function Far(yards)
 	return shown.far
 end
 
--- The hand and the light it throws, turned which way to go; put away with nowhere to point. heading:
--- where the place itself lies, its mark on the ring while that is well off the hand. elapsed: seconds
--- since the last frame, for the mark to fade (none: at once).
--- (Asked every frame: each piece is told only what changed, a turn past a hair of it. dial.aimed: as last told.)
--- Returns whether anything turned or is still fading: the hand at rest needs no next frame.
-local HAIR = 0.002
+-- Turns the hand to `turn` and the small marker to `heading`, in radians. A nil `turn` hides the hand. Without
+-- `elapsed` the marker shows at once instead of fading.
+-- Runs every frame, so it sets only what changed (dial.aimed holds the last values). Returns whether anything did.
+local HAIR = 0.002                   -- radians. Smaller turns are skipped
 local function Aim(dial, turn, heading, elapsed)
 	local aimed = dial.aimed
 	if not aimed then
@@ -170,13 +154,12 @@ local function Aim(dial, turn, heading, elapsed)
 	return moved
 end
 
--- "Teldrassil": the zone alone. No coordinates: the guide says where.
--- (A stop another addon leads you to says whose it is in place of the zone: "Tracing the way".)
+-- The zone's name, or the text a stop from another addon sets instead (`say`).
 local function Where(place)
 	return place.say or W.MapName(place.map) or ""
 end
 
--- "437 yd  ·  Teldrassil", or the distance alone where the zone has no name.
+-- "437 yd  ·  Teldrassil"
 local function Away(yards, place)
 	local where, far = Where(place), Far(yards)
 	if shown.awayFar ~= far or shown.where ~= where then
@@ -186,27 +169,20 @@ local function Away(yards, place)
 	return shown.away
 end
 
--- What a stop is for (ns.StopSign, as the card's dial and tag have it): the emblem that fills the dial once
--- there (its painted picture: ns.SeatEmblem) and its color, then the mark the card's tag is set with (its kind,
--- an objective's tone). An objective's kind, a quest's gold
--- mark to take or hand in, an errand's sign (a vendor's coin, a trainer's book, a flight's wing); the banner
--- for a stop that only goes somewhere, the glass for what a search found.
+-- What a stop is for, the same as on the card. Returns the icon that fills the dial when you arrive
+-- (ns.SeatEmblem), its color, then the kind and tone for the small icon on the head's circle (ns.CreateMark).
 local function Emblem(stop)
 	local sign, tone = ns.StopSign(stop)
 	if not sign then
-		-- A stop that only goes somewhere (a guide's step with no mark, an errand with no sign, a flight to
-		-- take, a zone to start in, what a search found): the mark the card's dial wears for it, the banner
-		-- for a place, the wing for a flight, the glass for a find, filling the circle in the place's ice
-		-- blue, the flight's teal or the route's white once there.
+		-- A stop that's only a place to go.
 		local kind = ns.StopMark(stop)
 		if kind == "fly" then return "flight", ns.SignColor("flight"), kind end
-		-- (A zone's tag is the banner too: its own mark is the map's pin with a count.)
+		-- The zone mark is a map pin with a count, so the guide's mark is used here.
 		if kind == "zone" then return "go", ns.ToneColor("go"), "guide" end
 		if kind == "guide" or kind == "errand" or kind == "way" then return "go", ns.ToneColor("go"), kind end
 		return nil
 	end
 	if sign == "goal" then return ns.ToneSign(tone), ns.ToneColor(tone), sign, tone end
-	-- (What a search found comes back as its own kind: the glass, in the route's white.)
 	if sign == "found" then return "find", ns.ToneColor("find"), sign end
 	if sign == "pickup" then return "!", ns.MARK.gold, sign end
 	if sign == "turnin" then return "?", ns.MARK.gold, sign end
@@ -216,9 +192,8 @@ local function Emblem(stop)
 	return nil
 end
 
--- The objective a quest's stop leads with (Route.lua: on a ground of several, the one at hand), or nil:
--- { name, count (its "0/1", or nil), several (the quest has more than one: the name is the objective's,
--- not the quest's), creature (an NPC to show in the circle), shade }.
+-- The objective a stop is for, or nil: { name, count = "0/1" or nil, several = the quest has more than one,
+-- creature = an NPC ID for the portrait, shade = its color }.
 local function Leading(stop)
 	local action = stop and stop.kind == "goal" and stop.objective and stop.actions and stop.actions[1]
 	local goal = action and ns.Log.Has(action.id) and ns.Log.Goals(action.id)[stop.objective]
@@ -231,8 +206,7 @@ local function Leading(stop)
 		creature = source and (source.how == "kill" or source.how == "drops") and source.id or nil }
 end
 
--- What the arrow names: in a quest of several, the objective it leads to with its count, never the quest
--- (the card and the map name the rest); anything else as the card does.
+-- The arrow's title: the objective if the quest has several, else the card's title.
 local function Named(stop, leading)
 	if leading and leading.several then
 		return leading.name .. (leading.count and ("  " .. UI.Wrap(C.dim, leading.count)) or "")
@@ -240,13 +214,11 @@ local function Named(stop, leading)
 	return (R.Describe(stop))
 end
 
--- The creature an objective is got from, live in the circle once there (a portrait, facing out), in place
--- of the kind's emblem, round in the face. A model takes no mask, so it is drawn in bands of the circle, each
--- clipped by a frame of its own (Shy.Head.Strips), and nothing of it reaches past the ring. Asked for by the
--- display it wears where the data knows it (D.Look: drawn at once), else by creature, which comes in only
--- once the game has met one; until it is in, and for anything else, the emblem stays.
-local HEAD = { r = 19, R = 21.5 }    -- the head's square half-width, and how far out its bands may reach (under the ring)
-local PATIENCE = 1.0                 -- seconds a display is waited for before the creature is asked for instead
+-- The creature's portrait, shown in the circle in the area where you find it. Models can't be masked, so the circle is
+-- built from strips, each with a model clipped by its frame (Shy.Head.Strips). Until every strip has loaded, the
+-- icon shows instead.
+local HEAD = { r = 19, R = 21.5 }    -- half the model's width, and the circle's radius (its edge is under the ring)
+local PATIENCE = 1.0                 -- seconds to wait before trying the display ID alone
 local function Loaded(self)
 	self.loaded = true
 	self:SetPortraitZoom(0.9)
@@ -276,23 +248,22 @@ local function Portrait(frame, d)
 	d.portrait = head
 end
 
--- One band's model asked for `creature`, and followed until it is in.
+-- Starts loading a strip's model. Follow returns whether it has loaded.
 local function Ask(model, creature, display)
 	model.loaded, model.asked = false, GetTime()
 	model:SetAlpha(0)
 	model:ClearModel()
 	model.display = display or nil
-	-- (The creature as itself, its display beside it: drawn at once for one the game has met.)
 	if creature then model:SetCreature(creature, display or 0) end
 end
 local function Follow(model)
 	if model.loaded then return true end
-	-- (Some models are in before the frame says so.)
+	-- Some models load without OnModelLoaded firing.
 	local ok, file = pcall(model.GetModelFileID, model)
 	if ok and type(file) == "number" and file > 0 then
 		Loaded(model)
 	elseif model.display and GetTime() - model.asked > PATIENCE then
-		-- Nothing in after a moment (a creature the game hasn't met): its display alone.
+		-- SetCreature loads nothing for a creature the client hasn't seen yet.
 		local display = model.display
 		model.display = nil
 		model:ClearModel()
@@ -301,7 +272,7 @@ local function Follow(model)
 	return model.loaded == true
 end
 
--- Shows `creature` in the circle (nil: none). Whether its every band is in, so it stands in for the emblem.
+-- Shows `creature`'s portrait, or none for nil. Returns whether it has loaded.
 local function Face(d, creature)
 	local head = d.portrait
 	if not head then return false end
@@ -317,15 +288,12 @@ local function Face(d, creature)
 	for _, model in ipairs(head) do
 		if not Follow(model) then all = false end
 	end
-	-- (Still coming in: the arrow keeps looking each frame until it is.)
 	d.loading = not all
 	return all
 end
 
--- With nowhere more to point, what fills the dial in place of the yards: its painted picture, the dial staying
--- steel round it, and the line under the name saying so. Returns whether that is how it stands.
---   sign: the emblem (ns.SeatEmblem); nil for none. (Its color, which Here gives next, isn't needed.)
---   words, ink: what the line under the name says and its color (nil: the line is left as it is)
+-- Fills the box's dial with the icon `sign`, or shows the yards again for nil. Returns whether there's an icon.
+-- `words` and `ink` are the line under the name and its color. nil `words` leaves the line alone.
 local function Found(d, under, sign, _, words, ink)
 	d.mark:SetShown(sign ~= nil)
 	d.yards:SetShown(sign == nil)
@@ -339,23 +307,20 @@ local function Found(d, under, sign, _, words, ink)
 	return sign ~= nil
 end
 
--- Its work found where you stand (target.among), but only once you're on its level: over a cave whose way
--- in is still ahead, the arrow keeps pointing (ns.OnItsLevel).
+-- target.among, or nil if you're on another level, such as above the cave.
 local function Among(t)
 	local among = t.among
 	if among and t.about and ns.OnItsLevel and not ns.OnItsLevel(t.about) then return nil end
 	return among
 end
 
--- The emblem the target shows where the player stands, its color, and what the line under the name says
--- of it: on the ground where what it asks for is found (among), that, in its kind's color, the line naming
--- what is got from here and what other quests find here too (R.Found); arrived at the stop (yards, within
--- ARRIVED), what the stop is for (Emblem), the line as it was. Nothing on the way.
-local lighter = setmetatable({}, { __mode = "k" })   -- a shade -> a light of it (asked five times a second: made once)
+-- Returns the icon to show here, its color, and the line under the name with its color. nil while there's still
+-- somewhere to point. The line is nil at an ordinary stop.
+local lighter = setmetatable({}, { __mode = "k" })   -- color -> a lighter one for text
 local function Here(yards)
 	local among = Among(target)
 	if among then
-		-- In a quest of several, the objective at hand: its shade, and the line in a light of it.
+		-- With several objectives, there is one color per objective.
 		local leading = target.leading
 		local own = leading and leading.several and leading.shade
 		if own then
@@ -372,12 +337,10 @@ local function Here(yards)
 	return nil
 end
 
--- Carried: aboard a boat, a zeppelin, an airboat or the tram (Shy.Way.Riding), or on a flight. There is
--- nowhere to point from there: the ride's sign fills the dial in its color (the hand put away, Step), and
--- the line under the name says where it goes and how long it has to go. Returns the sign, its color, the
--- ride ("Zeppelin to Undercity") and the time in words; nothing while on foot.
-local carried                        -- whether so, as last written (Step aims the hand only when not)
-local lead                           -- the ride, as the plate's name while carried ("Airship to Thunder Bluff")
+-- On a boat, zeppelin, tram or flight there's nowhere to point, so the arrow shows the ride instead. Returns its icon,
+-- color, name ("Zeppelin to Undercity") and the time left as text. nil on foot.
+local carried                        -- whether you're on a ride, as of the last update
+local lead                           -- the ride's name, shown as the title
 local function Aboard()
 	local ride = Shy.Way.Riding()
 	local label, _, share, said
@@ -396,9 +359,7 @@ local function Aboard()
 	return sign, ns.SignColor(sign), label, said
 end
 
--- The line under the ride's name: when it lands, and no more (what comes after is on the map and the
--- card). "about 2:24" -> "Lands in about 2:24"; "landing", "arriving", "1:05 so far" stand as they are.
--- On a boat that calls somewhere first: that stop, and when ("Stops at Auberdine in 1:05").
+-- The line under the ride's name: "Lands in about 2:24", or the next stop of a boat that makes one on the way.
 local function Landing(said)
 	local way = Shy.Way
 	local halt = way.RideHalt and way.RideHalt()
@@ -431,10 +392,10 @@ local function Landing(said)
 	return shown.landOut
 end
 
--- Just off a ride: the line under the name says so for a moment, in the ride's color.
+-- After a ride, the line says "Landed" or "Off the boat" for a moment.
 local OFF_SAID = 4                   -- seconds
 local off                            -- { text, color, till }
-local riding                         -- the ride being taken, as last told (SHY_RIDE)
+local riding                         -- the current ride (SHY_RIDE)
 local function OffDone()
 	shown.offWaits = false
 	if off and GetTime() >= off.till then off = nil end
@@ -471,7 +432,6 @@ local function Write()
 	title:SetText(target.title)
 	local yards = Yards()
 	Found(dial, sub, Here(yards))
-	-- On its ground, the creature it is got from in the circle, once the game has it.
 	if Face(dial, Among(target) and target.leading and target.leading.creature or nil) then dial.mark:Hide() end
 	if Among(target) then return end
 	local offText, offColor = JustOff()
@@ -488,7 +448,7 @@ local function Write()
 		dial.yards:SetText("?")
 		sub:SetText(Where(target) .. (W.Known() and "  (another continent)" or ""))
 	end
-	-- Close to a cliff the way goes down or water it walks over: the spell to cast, in its picture.
+	-- The spell to cast near a cliff to jump off or water to walk on.
 	local cue = yards and ns.Glide and ns.Glide.Cue(target.continent, target.north, target.west, target.floor, target.up)
 	if cue then
 		sub:SetText(cue.icon and (ns.Glide.IconText(cue.icon, 12) .. " " .. cue.text) or cue.text)
@@ -496,24 +456,22 @@ local function Write()
 	end
 end
 
--- Whether the map's user waypoint is still the one /way set.
+-- Whether the game's waypoint is still the one /way set.
 local function OurPin()
 	if not (target and target.pin) then return false end
 	local point = Shy.Waypoint.Get()
 	if not point or point.uiMapID ~= target.map then return false end
-	-- (A pin set from a chat link has a plain { x, y } position, not a vector: read the fields.)
+	-- Read x and y directly. A waypoint set from a chat link has a plain table here, without GetXY.
 	local pos = point.position
 	local x, y = pos and pos.x, pos and pos.y
 	if not (x and y) then return false end
 	return math.abs(x * UNITS - target.x) < 2 and math.abs(y * UNITS - target.y) < 2
 end
 
--- Following: the arrow stays on screen and points at whatever the quest window is heading for, moving on as
--- steps are done. A /way target or a stop pointed at by hand takes the arrow until it is reached or cleared, then
--- the steps have it again. While you're guided (Zone, Guide, a dungeon run) it always follows, unless the setting
--- turned it off (ns.char.arrowOff, per character); with your quests alone, only once you turn it on (ns.char.arrow).
--- Nothing else turns it off: not the head, not the card.
-local ToLead   -- defined below, once A.Point is
+-- Following: the arrow stays up and points at your current step. A /way target or a stop you pick takes the arrow
+-- until you reach or clear it. In guided modes (Zone, Guide, a dungeon run) it follows unless you turned it off
+-- (ns.char.arrowOff). With only your quests, it follows once you turn it on (ns.char.arrow).
+local ToLead
 
 local function Guided()
 	return T.db ~= nil and T:QuestStyle() ~= "quests"
@@ -536,11 +494,9 @@ function A.Clear()
 	if A.Following() and not was.lead then ToLead() end
 end
 
--- Who set the waypoint. One of yours (a /way, a pin on the map, a place shared with you) has no owner: it is
--- yours alone, and taking it away changes nothing else. One ShyQuest set for something on your route has its
--- owner ("errand:bank") and what letting it go means there (`release`): an errand you took is let go when you
--- take its waypoint away, so the route and the arrow never tell two stories.
---   A.Let(owner)   the owner is done with it (the errand let go, or done): its waypoint goes, nothing else
+-- A target can belong to something on your route: `owner` names it ("errand:bank", "plan:3"), and `release` removes
+-- it from the route when you clear the arrow. When the route removes it first, it calls A.Let(owner), which clears the
+-- arrow without calling `release`.
 local function Released()
 	local release = target and target.release
 	if target then target.release = nil end
@@ -548,25 +504,29 @@ local function Released()
 end
 
 function A.Let(owner)
+	if owner and held and held.owner == owner then
+		if held.typed then ns.char.way = nil end
+		held = nil
+	end
 	if not (owner and target and target.owner == owner) then return end
 	target.release = nil
 	A.Clear()
 end
 
--- Taken away by you: the waypoint goes, and what it stood for on your route with it.
+-- Clears the arrow and removes what it was for from the route.
 local function Dropped()
 	local release = Released()
 	A.Clear()
 	if release then release() end
 end
 
--- Puts the arrow away. With your quests alone following stops too; guided, the arrow is your step's (only the
--- setting puts it away), so only a waypoint of yours goes and the arrow points at your step again.
+-- Hides the arrow and stops following. In guided modes it only clears your own waypoint and goes back to your step.
 local function PutAway()
 	ns.char.arrow = nil
 	held = nil
 	if not (A.Following() and target and target.lead) then Dropped() end
 	if ns.ApplyCard then ns.ApplyCard() end
+	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
 function A.Target()
@@ -577,9 +537,8 @@ function A.Pieces()
 	return box, dial, title, sub
 end
 
--- The waypoint the arrow leads to, where it is yours to take away: a stop of your route (a guard's directions, a
--- spot set on the map, a /way) or a place pointed at by hand. Returns the route's stop index (0: none) and whether
--- the arrow's own target goes.
+-- If the target is one you chose, returns its index in your route (0 if it isn't there) and whether the arrow's
+-- target needs clearing too. nil otherwise.
 local function Yours()
 	if not target then return nil end
 	local stop = ns.Plan and ns.Plan.Has(target.map, target.x, target.y) or 0
@@ -587,12 +546,10 @@ local function Yours()
 	if stop > 0 or own then return stop, own end
 end
 
--- Taken away: its stop leaves the route (and the map's pin with it), what it stood for is let go (Dropped), and the
--- arrow goes back to what leads.
 local function RemoveWaypoint()
 	local stop, own = Yours()
 	if not stop then return end
-	-- (By the stop itself, not its place in the list: letting the arrow go may have taken it off already.)
+	-- Look the entry up again afterwards. Dropped can remove it and shift the list.
 	local entry = stop > 0 and ns.Plan.List()[stop] or nil
 	if own then Dropped() end
 	local at = entry and ns.Plan.IndexOf(entry)
@@ -600,9 +557,7 @@ local function RemoveWaypoint()
 end
 A.Remove = RemoveWaypoint
 
--- The arrow's right-click menu. While you are guided it only removes a waypoint of yours: the arrow is turned off
--- in Settings alone. Otherwise it also has the setting that keeps the arrow on your route (a checkbox, as
--- settings are), and hiding the arrow.
+-- The right-click menu. In guided modes the arrow can only be turned off in Settings.
 local function Menu(root)
 	if Yours() then root:CreateButton("Remove my waypoint", RemoveWaypoint):SetIcon(UI.MenuGlyph("back")) end
 	if Guided() then return end
@@ -610,22 +565,18 @@ local function Menu(root)
 	root:CreateButton("Hide the arrow", PutAway):SetIcon(UI.MenuGlyph("hide"))
 end
 
--- A frame of the arrow's: the hand of dial `d` turns every frame; `write` says where on the EVERY clock.
--- Returns whether there is more to do next frame. Standing still with the hand come round, there isn't: walking
--- and turning wake the driver (it follows you), and so does anything else that changes what it shows.
 local EMPTY = {}
-local busy, busyWords = false, nil   -- the way there is still being found, and what it says, as last asked at a write
-local busySaid                       -- ... and what the head's line last said of it (WriteHead)
-local headed = false                 -- the arrow is seated in the head's circle (SeatIn)
--- (A face still coming in, asked of its models alone.)
+local busy, busyWords = false, nil   -- whether the path is still being found, and Busy()'s text, at the last update
+local busySaid                       -- the last such text the head showed
+local headed = false                 -- the arrow is in the head
+-- Whether the portrait is still loading.
 local function Loading(d)
 	for _, model in ipairs(d.portrait or EMPTY) do
 		if not Follow(model) then return true end
 	end
 	return false
 end
--- Carried, the hand put away: only the time left changes, written once ALOFT seconds. The drivers rest between,
--- though you move all the way (they follow you on foot).
+-- On a ride only the time left changes, so the drivers stop and wake every ALOFT seconds.
 local ALOFT = 1
 local aloftWaits = false
 local AloftAgain = Shy.Clocked("arrow: the time left", function()
@@ -640,14 +591,15 @@ local function Aloft()
 	C_Timer.After(ALOFT, AloftAgain)
 end
 
+-- The drivers' update. Turns dial `d`'s hand every frame, and calls `write` for the text every EVERY seconds.
+-- Returns whether the driver should run next frame. Moving, turning or Wake starts it again.
 local function Step(d, elapsed, write)
 	if not target then return false end
 	if glance == GetTime() then
-		-- Standing still, looked at again: what is coming, from where the pulse last read you. Only once it changed
-		-- is anything written or aimed.
+		-- Standing still: go on only if what's loading changed.
 		local words = Busy(W.north, W.west)
 		local loading = d.loading == true and Loading(d)
-		-- (The head says what is worked out once it has taken a moment: still unsaid, it is written.)
+		-- The head waits BUSY_SAID seconds before showing this text.
 		local unsaid = headed and words ~= nil and busySaid ~= words
 		if words == busyWords and loading == (d.loading == true) and not unsaid then
 			if words ~= nil or loading then LookLater() end
@@ -666,21 +618,17 @@ local function Step(d, elapsed, write)
 		busy = busyWords ~= nil
 	end
 	local turn, heading
-	-- (Carried, there is nowhere to point from: the ride's sign has the dial.)
 	if not Among(target) and not carried and yards and yards > ARRIVED then
 		turn, heading = W.Heading(target.continent, target.north, target.west, d.keep, elapsed)
 	end
 	local moved = Aim(d, turn, heading, elapsed)
 	if due and yards and yards <= ARRIVED and not target.following then
-		-- A target that follows a route stop stays until the route drops the stop.
+		-- Reached. A target that follows a route stop stays until the route removes the stop.
 		local name = target.title
-		-- (Reached: what it stood for on your route is done with too, a /way's stop with it.)
 		Dropped()
-		T:Print(("reached |cffffffff%s|r, arrow hidden."):format(name))
+		T:Print((A.Following() and "reached |cffffffff%s|r. The arrow points at your step again." or "reached |cffffffff%s|r, arrow hidden."):format(name))
 		return false
 	end
-	-- (Aboard, the time left counts down, a write a second once the hand is away; just off, the line says so a moment.
-	-- A face still coming in, or the way there still being found: looked at again at the next write.)
 	if carried and not moved then
 		Aloft()
 		return false
@@ -697,12 +645,8 @@ local function Tick(elapsed)
 	return Step(dial, elapsed, Write)
 end
 
--- The arrow's pieces on a frame of its size (WIDTH by DIAL + 2): the box on screen, and its picture
--- in a picker. Every color is the theme's own table, so all of it follows a change of accent; the plaque is
--- dressed again in the look's material on a change of theme.
 local plaques = setmetatable({}, { __mode = "k" })
--- The name and the line under it, lettered as the look letters our words (UI.LookLetters: the game's face, the name in
--- its gold and the line in white), else in the theme's face and inks.
+-- Font strings to restyle when the theme changes. Some looks set a different font and colors (UI.LookLetters).
 local lettered = setmetatable({}, { __mode = "k" })   -- font string -> { size, role, named }
 local function Letter(fs)
 	local how = lettered[fs]
@@ -715,7 +659,7 @@ local function Letter(fs)
 		UI.Ink(fs, how.role == "title" and C.text or C.dim)
 	end
 end
--- (A plaque out of sight as it comes into sight: the column's own wait, Top.lua.)
+-- A hidden plaque is redrawn when it's next shown.
 Shy:On("SHY_THEME", function()
 	for plaque in pairs(plaques) do
 		local Again = Shy.Top.Make.Look
@@ -723,6 +667,7 @@ Shy:On("SHY_THEME", function()
 	end
 	for fs in pairs(lettered) do Letter(fs) end
 end)
+-- Draws the arrow on `f` (WIDTH by DIAL + 2). Returns the dial, the name, the line under it and the plaque.
 local function Draw(f)
 	local plaque = { strip = f:CreateTexture(nil, "ARTWORK", nil, -2), point = f:CreateTexture(nil, "ARTWORK", nil, -2) }
 	UI.Mipped(plaque.strip, MEDIA .. "HoverPlaqueMid")
@@ -731,21 +676,19 @@ local function Draw(f)
 	plaque.point:SetPoint("TOPRIGHT", 0, -2)
 	plaque.strip:SetPoint("TOPLEFT", DIAL / 2, -2)
 	plaque.strip:SetPoint("BOTTOMRIGHT", plaque.point, "BOTTOMLEFT")
-	-- The accent as light in the plaque's top edge, from the dial to the point.
-	plaque.light = f:CreateTexture(nil, "ARTWORK", nil, 1)   -- over the plaque's material
+	plaque.light = f:CreateTexture(nil, "ARTWORK", nil, 1)
 	UI.Mipped(plaque.light, MEDIA .. "HoverLight")
 	plaque.light:SetHeight(LIGHT)
 	plaque.light:SetPoint("TOPLEFT", DIAL - 4, -2)
 	plaque.light:SetPoint("TOPRIGHT", plaque.point, "TOPLEFT", 2, 0)
 	UI.Tint(plaque.light, Theme.Accent)
-	UI.LookLight(plaque.light)   -- (put away in a look that lights nothing of ours: the game's own)
-	-- The column's make: in every look but Forged the look's own housing where the plaque stands.
+	UI.LookLight(plaque.light)
+	-- Every look but Forged replaces the plaque with a different material (Top.lua).
 	local Make = Shy.Top and Shy.Top.Make
 	if Make and Make.Material then
 		plaque.mid = plaque.strip
 		plaque.tail = plaque.point
-		-- (The housing holds both lines, the name and what is under it: a frame round the name alone left the yards
-		-- and the zone hanging out of it.)
+		-- Taller than the plaque, so it covers the line under the name too.
 		local area = CreateFrame("Frame", nil, f)
 		area:SetPoint("TOPLEFT", plaque.strip, "TOPLEFT")
 		area:SetPoint("RIGHT", plaque.point, "RIGHT")
@@ -765,14 +708,14 @@ local function Draw(f)
 	UI.Tint(d.face, Theme.skin.metal)
 	d.weave = Shy.Skin.Weave(d, FACE_INNER, "ARTWORK", 0)
 	Shy.Skin.WeaveTint(d.weave, Theme.skin.metal)
-	-- The light the hand throws on the ring and the face, and the hand in its dark rim: both turn.
+	-- The hand's glow. It turns with the hand.
 	d.beam = d:CreateTexture(nil, "ARTWORK", nil, 1)
 	UI.Mipped(d.beam, ns.MEDIA .. "ArrowBeam")
 	d.beam:SetSize(DIAL_ART, DIAL_ART)
 	d.beam:SetPoint("CENTER")
 	UI.Tint(d.beam, C.hot)
 	UI.LookLight(d.beam)
-	-- Where the place itself lies, while the way bends off it: under the hand, should the two meet.
+	-- The small marker, drawn under the hand.
 	d.heading = d:CreateTexture(nil, "OVERLAY", nil, -1)
 	UI.Mipped(d.heading, ns.MEDIA .. "ArrowGoal")
 	d.heading:SetSize(HAND_ART, HAND_ART)
@@ -792,13 +735,12 @@ local function Draw(f)
 	d.unit = Words(d, 8, C.dim)
 	d.unit:SetText("YARDS")
 	d.unit:SetPoint("TOP", d.yards, "BOTTOM", 0, 0)
-	-- What is found here, while the player stands on its ground (Found): its painted picture.
-	d.mark = d:CreateTexture(nil, "OVERLAY")   -- (sized and placed with its picture: ns.SeatEmblem)
+	d.mark = d:CreateTexture(nil, "OVERLAY")   -- ns.SeatEmblem sizes and places it
 	d.mark:Hide()
 	UI.Concentric(d.face, d.weave, d.beam, d.heading, d.hand, d.mark)
 	Portrait(d, d)
 
-	-- The name starts clear of the hand when it points along the plaque.
+	-- Leaves room for the hand when it points right.
 	local name = Words(f, 13, C.text, true)
 	name:SetPoint("LEFT", plaque.strip, "LEFT", DIAL / 2 + 10, 0)
 	name:SetPoint("RIGHT", plaque.point, "LEFT", -2, 0)
@@ -812,38 +754,26 @@ local function Draw(f)
 	return d, name, under, plaque
 end
 
--- In the head
--- Where ShyCore has the column's head (Shy.Notices.Voice), the arrow is its voice while there is somewhere
--- to point, and the circle is the card's lead (Card.lua) in the head's make: the same arrowhead turns in
--- place in its middle over the bars' weave; on the way the ring, the weave and the arrow are in the accent's
--- light, as the card's are while the arrow is up, and the stop's mark stands over the circle's lower right
--- (the card's tag: a vendor's coin, crossed blades, a pouch); once there what is found where you stand or
--- what the stop is for fills the circle in its color. The head's plate says where to
--- (the name, then the yards and the map's numbers). While the way there is still being found, a spinner turns
--- at the end of the name and the yards are quiet (the head's busy). The arrow's own box stays out of sight meanwhile.
-local POINT_ART = 26                 -- ArrowPoint (the card's arrowhead, drawn for it: 52 texels) in the circle
-local TAG, TAG_AT = 18, 16           -- the stop's mark over the circle's lower right: its size, and how far right and
-                                     -- down of the middle (the card's 13 at its ring of 36, at the head's 46)
+-- The arrow in the head (Shy.Notices.Voice). The hand turns in the head's circle, with the stop's icon at its lower
+-- right. The head's plate shows the title and one line, usually the yards and the zone. The box is hidden.
+local POINT_ART = 26                 -- size of the hand (ArrowPoint is 52 texels)
+local TAG, TAG_AT = 18, 16           -- the stop's icon: its size, and how far right and down of the middle
 
 local function Headed()
 	return Shy.Notices ~= nil and Shy.Notices.Voice ~= nil
 end
 
-local seat                           -- the arrow's pieces in the head's circle
-local saying = ""                    -- the plate's line under the name
+local seat                           -- the parts in the head's circle (Seated)
+local saying = ""                    -- the line under the title
 local voice
--- The route's lead when it is something done where you stand (an errand with a `deed`: the hearthstone, a
--- teleport). Nothing to point at, so the head speaks for it: its sign in the circle, its picture and line under.
-local deed
+local deed                           -- the first stop, if you do it where you are, such as using your hearthstone
 
--- The arrow's pieces in the head's circle (SeatIn), once it has spoken there: hand, beam, heading, face,
--- weave, mark, tag. For tests and drawings.
+-- For tests and drawings.
 function A.Seat()
 	return seat
 end
 
--- A to Z only, between escapes: a picture's path and its closing |t, a color's |c and |r stay as they are
--- (upper-cased, they no longer close and the line breaks).
+-- Upper-cases a-z but leaves these escape codes alone. In capitals they'd break.
 local ESCAPES = { "|T.-|t", "|A.-|a", "|c%x%x%x%x%x%x%x%x", "|r", "|n", "||" }
 local Upper
 function Upper(text)
@@ -863,19 +793,17 @@ function Upper(text)
 	out[#out + 1] = text:sub(at):gsub("[a-z]+", string.upper)
 	return table.concat(out)
 end
-ns.Upper = Upper      -- (Route.lua fits the line under the name to the plate as the head says it)
+ns.Upper = Upper      -- Route.lua measures the head's line with it
 
--- (Another theme: the circle is told everything again.)
 Shy:On("SHY_THEME", function()
 	if seat then seat.told = nil end
 	Wake()
 end)
--- (A way over the ground came to be known: the hand turns along it.)
+-- A path was found.
 Shy:On("SHY_TERRAIN", function()
 	if target and not carried then Wake() end
 end)
--- How the way to what the arrow points at is being worked out, as ShyWay tells it (SHY_JOURNEY): the walk it is
--- timing and the best so far, said under the name at once, not at the route's next build.
+-- ShyWay's progress on the way to the target, for the line under the title.
 Shy:On("SHY_JOURNEY", function(to, journey, state)
 	if not (target and target.about and target.about.finding and to and to.world == target.continent) then return end
 	if not target.north or math.abs(to.north - target.north) > 1 or math.abs(to.west - target.west) > 1 then return end
@@ -883,7 +811,7 @@ Shy:On("SHY_JOURNEY", function(to, journey, state)
 	Wake()
 end)
 
--- The line as the head says it: the same one most times it is asked, so the last is kept.
+-- Upper with the last result kept, since the text rarely changes.
 local lined = {}
 local function Line(text)
 	if issecretvalue(text) then return text end
@@ -891,13 +819,12 @@ local function Line(text)
 	return lined.said
 end
 
--- What the head is working out, said under the name while it spins; nil when nothing is. Said once it has taken
--- BUSY_SAID seconds, as the spinner waits that long too: what is done at once never flickers.
+-- The text while a path is being found, or nil when none is. The head shows it, with its spinner, only after BUSY_SAID
+-- seconds, so a quick search doesn't flicker. `north` and `west` are your position. Without them it asks for it.
 local BUSY_SAID = 0.3
 local busySince
--- (north, west: where you stand, where already read; else asked.)
 function Busy(north, west)
-	-- (Under a loading screen or in a dungeon nothing is being found: Shy.Way.Held.)
+	-- ShyWay looks for nothing under a loading screen or in a dungeon.
 	if not target or Shy.Way.Held() then return nil end
 	local about = target.about
 	if about and about.finding == true then return target.working or about.doing or "Finding the quickest way" end
@@ -906,12 +833,11 @@ function Busy(north, west)
 	local trailing, toward = Shy.Way.Trailing(target.continent, target.north, target.west, north, west)
 	if not trailing then return nil end
 	if not toward then return "Finding the path" end
-	-- (Read at each write while the way is found: the words are kept while the place is the same.)
 	if shown.toward ~= toward then shown.toward, shown.finding = toward, "Finding the path to " .. toward end
 	return shown.finding
 end
 
--- The head for a deed: the hand away, the deed's sign filling the circle, its picture and line under the name.
+-- WriteHead for a `deed`: its icon fills the circle.
 local function WriteDeed(d)
 	voice.underColor = nil
 	Aim(d, nil)
@@ -939,7 +865,6 @@ local function WriteDeed(d)
 	end
 	local said = deed.deed
 	local picture = said.picture and Shy.Art.File(said.picture)
-	-- (The picture outside Line: capitals would break its escape.)
 	if picture and ns.Glide then
 		if shown.deedPic ~= picture or shown.deedText ~= said.text then
 			shown.deedPic, shown.deedText = picture, said.text
@@ -952,8 +877,8 @@ local function WriteDeed(d)
 	voice.underColor = color
 end
 
--- The plate's line under the name, and what fills the circle while it is found here or carried.
--- (Asked five times a second: each piece of the circle is told only what changed. d.told: as last given.)
+-- Updates the head's circle and the line under the title (`saying`). It runs five times a second, so it sets only what
+-- changed (d.told holds the last values).
 local function WriteHead()
 	local d = seat
 	if not d then return end
@@ -967,12 +892,8 @@ local function WriteHead()
 	local yards = Yards()
 	local words, ink
 	if not sign then sign, color, words, ink = Here(yards) end
-	-- There (or carried): its painted picture, the circle as it is on the way. On the way the circle is the card's
-	-- lead as it stands while the arrow is up: the ring and the weave in the accent's light, the arrow in it, and the
-	-- stop's mark over the circle's lower right.
+	-- There, or on a ride: an icon fills the circle, or the creature's portrait with the ring in the objective's color.
 	local there = sign ~= nil
-	-- On its ground, the creature it is got from stands in the circle in place of the emblem, once the game
-	-- has it: the ring in the objective's color is its one bezel, the weave behind it quiet steel.
 	local among = Among(target)
 	local faced = Face(d, not label and among and target.leading and target.leading.creature or nil)
 	local told = d.told
@@ -985,7 +906,6 @@ local function WriteHead()
 		told.marked = marked
 		d.mark:SetShown(marked)
 	end
-	-- (A creature in the circle keeps the face in its color.)
 	local hue = there and faced and color or target.color or C.hot
 	if told.sign ~= sign or told.hue ~= hue or told.faced ~= faced then
 		told.sign, told.hue, told.faced = sign, hue, faced
@@ -1008,7 +928,6 @@ local function WriteHead()
 		saying = Line(Landing(said))
 		return
 	end
-	-- (Working something out for longer than a moment, as the head's spinner waits: what, in place of the yards.)
 	local doing = Busy()
 	shown.hasBusy, shown.lastBusy = true, doing
 	if not doing then
@@ -1021,7 +940,7 @@ local function WriteHead()
 			return
 		end
 	end
-	-- No path found: said in place of the yards, in the alert's color. The card says why and what to do (NoPath.lua).
+	-- The card says why there's no path and what to do (NoPath.lua).
 	local blocked = not there and target.about and target.about.noWay
 	if blocked then
 		saying = Line(blocked.shut and "You're stuck" or "No path found")
@@ -1029,7 +948,6 @@ local function WriteHead()
 		return
 	end
 	if among then
-		-- (In a quest of several: what the objective at hand is got from, in its color.)
 		saying = Line(words or target.found or "Found around here")
 		voice.underColor = ink or C.good
 		return
@@ -1045,7 +963,7 @@ local function WriteHead()
 	else
 		saying = Line(Where(target) .. (W.Known() and "  (another continent)" or ""))
 	end
-	-- Close to a cliff the way goes down or water it walks over: the spell to cast, in its picture.
+	-- The spell to cast near a cliff to jump off or water to walk on.
 	local cue = yards and ns.Glide and ns.Glide.Cue(target.continent, target.north, target.west, target.floor, target.up)
 	if cue then
 		if shown.cueIcon ~= cue.icon or shown.cueText ~= cue.text then
@@ -1055,8 +973,7 @@ local function WriteHead()
 		saying = shown.cueOut
 		voice.underColor = cue.on and C.good or C.alert
 	end
-	-- Out by a gate's lever (a gate shut to you, the pass between Loch Modan and the Searing Gorge): how far to it;
-	-- by it, pull it; by the other gate, not that one. Its painted picture leads the line.
+	-- A gate you can only open with its lever, in the pass between Loch Modan and the Searing Gorge.
 	if yards and target.continent then
 		local north, west = W.Here()
 		local lever = north and Shy.Way.Lever(target.continent, north, west, target.north, target.west)
@@ -1073,7 +990,6 @@ local function WriteHead()
 				else
 					said = ("Out by the gate lever  \194\183  %d yd"):format(key)
 				end
-				-- (The picture outside Line: capitals would break its escape.)
 				shown.leverOut = icon and ns.Glide and (ns.Glide.IconText(icon, 11) .. " " .. Line(said)) or Line(said)
 			end
 			saying = shown.leverOut
@@ -1081,8 +997,7 @@ local function WriteHead()
 		end
 	end
 end
--- (The head reads its plate's words only when told they changed: the ride's name, the line under it, its color,
--- and whether something is being worked out.)
+-- WriteHead, then tells the head to read `voice` again if something changed.
 local function HeadWrite()
 	shown.hasBusy = false
 	WriteHead()
@@ -1093,10 +1008,7 @@ local function HeadWrite()
 	end
 end
 
--- The arrow's pieces in the head's circle: the ring and the weave on the face (the accent's light on the
--- way), the arrowhead and the light it throws (turned as the hand is), where the place itself lies on the
--- ring, the stop's mark at the lower right, and what is found here or what the stop is for over a face of
--- its color once there. over: the head's layer above its ring and the level's arc, where the tag and the heading stand.
+-- Draws the arrow in the head's circle. `over` is a frame above the head's ring, for the parts that overlap it.
 local function Seated(frame, over)
 	local d = { keep = {} }
 	d.face = frame:CreateTexture(nil, "ARTWORK", nil, -1)
@@ -1106,8 +1018,7 @@ local function Seated(frame, over)
 	UI.Tint(d.face, C.hot)
 	d.weave = Shy.Skin.Weave(frame, FACE_INNER, "ARTWORK", 0)
 	Shy.Skin.WeaveTint(d.weave, C.hot)
-	-- What the stop is for, over the circle's lower right while the way is pointed: the card's tag, over the
-	-- ring and the level's arc.
+	-- The stop's icon, at the lower right.
 	d.tag = ns.CreateMark(over, TAG)
 	d.tag:SetPoint("CENTER", frame, "CENTER", TAG_AT, -TAG_AT)
 	d.tag:Hide()
@@ -1117,8 +1028,7 @@ local function Seated(frame, over)
 	d.beam:SetPoint("CENTER")
 	UI.Tint(d.beam, C.hot, 0.35)
 	UI.LookLight(d.beam)
-	-- Where the place itself lies: the arrow's own make, small, riding just outside the ring. It stands over the
-	-- look's ring, as the tag does: under it, the ring hid it.
+	-- The small marker, just outside the ring.
 	d.heading = over:CreateTexture(nil, "OVERLAY", nil, -1)
 	UI.Mipped(d.heading, ns.MEDIA .. "ArrowBearing")
 	d.heading:SetSize(HAND_ART, HAND_ART)
@@ -1126,13 +1036,12 @@ local function Seated(frame, over)
 	UI.Tint(d.heading, Theme.Accent)
 	d.heading:SetAlpha(0)
 	d.heading:Hide()
-	-- Which way to go now: the card's arrowhead in the middle, turning in place, in the accent's light.
 	d.hand = frame:CreateTexture(nil, "OVERLAY")
 	UI.Mipped(d.hand, ns.MEDIA .. "ArrowPoint")
 	d.hand:SetSize(POINT_ART, POINT_ART)
 	d.hand:SetPoint("CENTER")
 	UI.Tint(d.hand, C.hot)
-	d.mark = frame:CreateTexture(nil, "OVERLAY", nil, 1)   -- (sized and placed with its picture: ns.SeatEmblem)
+	d.mark = frame:CreateTexture(nil, "OVERLAY", nil, 1)   -- ns.SeatEmblem sizes and places it
 	d.mark:Hide()
 	UI.Concentric(d.face, d.weave, d.beam, d.heading, d.hand, d.mark)
 	Portrait(frame, d)
@@ -1146,7 +1055,7 @@ local function SeatIn(frame, over)
 	since = EVERY
 	drivers[#drivers + 1] = Shy.Driver(frame, "frame: arrow head", function(elapsed)
 		local more = Step(d, elapsed, HeadWrite)
-		-- (Done working something out: said before the driver rests.)
+		-- Clear the spinner before the driver stops.
 		if not more and shown.busy then HeadWrite() end
 		return more
 	end, "afoot")
@@ -1155,42 +1064,31 @@ end
 voice = {
 	priority = 10, arc = true,
 	seat = SeatIn,
-	-- (Its words are read when HeadWrite says they changed, never on the head's timer.)
+	-- The head reads these only when HeadWrite calls Shy.Notices.Said, not on its timer.
 	told = true,
 	title = function() return target and (lead or target.title) or deed and (lead or deed.title) or "" end,
 	under = function() return saying end,
-	-- The head's spinner, and what it is working out (the line under the name says it). It runs while the journey
-	-- is worked out (Route.lua: which walk is being timed) or the line to the target isn't found yet (the path,
-	-- or the next stretch of a long walk: Shy.Way.Trailing). Read when HeadWrite says it changed.
+	-- Shows the head's spinner.
 	busy = function()
 		return Busy() or false
 	end,
 	menu = Menu,
 	hover = function(owner)
-		-- (A deed: its row's card, as on the card.)
-		if not target and deed and ns.CardHover then ns.CardHover.Beside(owner, deed, nil, "BOTTOM") end
+		if not target and deed and ns.CardHover then ns.CardHover.Beside(owner, deed, "BOTTOM") end
 		if not target then return end
-		-- A route stop's card under the arrow, as a pin's: its stage turning at once with what the objective
-		-- is got from. A typed waypoint has nothing to say of itself.
-		-- (A right click opens the arrow's menu, so the hint says "Options". Guided with no waypoint of yours, the
-		-- menu has no rows, and there is no hint.)
-		local yours, guided = Yours() ~= nil, Guided()
-		local hint = (yours or not guided) and ns.SAY.options or nil
 		local H = ns.CardHover
 		if H and target.key then
 			for _, stop in ipairs(R.stops) do
 				if H.Key(stop) == target.key then
-					if H.Beside(owner, stop, hint and { { "right", hint } } or nil, "BOTTOM") then return end
+					if H.Beside(owner, stop, "BOTTOM") then return end
 					break
 				end
 			end
 		end
-		UI.Tip(owner, "Waypoint", "To " .. target.title .. ".", { side = "BOTTOM", hints = hint and { { "right", hint } } or nil })
+		UI.Tip(owner, "Waypoint", "To " .. target.title .. ".", { side = "BOTTOM" })
 	end,
 }
 
--- A ride beginning or ending (Shy.Way.Riding), a flight taking off or landing: written at once; off a ride
--- or landed, the line says so for a moment.
 Shy:On("SHY_RIDE", function(ride)
 	if ride then
 		if riding == ride then return end
@@ -1205,7 +1103,7 @@ Shy:On("SHY_RIDE", function(ride)
 	end
 	Wake()
 end)
-local flying                         -- whether a flight was up, as last told (SHY_FLIGHT)
+local flying                         -- where the current flight goes, or true (SHY_FLIGHT)
 Shy:On("SHY_FLIGHT", function(flight)
 	if flight then
 		local to = flight.to or true
@@ -1220,10 +1118,9 @@ Shy:On("SHY_FLIGHT", function(flight)
 	Wake()
 end)
 
--- The head speaks with the arrow while it points somewhere, and stops when it doesn't.
--- (Already speaking under the same name: HeadWrite tells the head what changed. Said again, its plate would be
--- laid afresh for every route built.)
-local voiced                         -- the name the head was last given
+-- Shows the arrow in the head, or removes it with no target. Shy.Notices.Voice lays the plate out again, so it's
+-- skipped while the title is the same.
+local voiced                         -- the last title
 local function Voice()
 	if not Headed() then return end
 	if target or deed then
@@ -1249,11 +1146,9 @@ local function Build()
 		width = WIDTH,
 		height = DIAL + 2,
 		point = { "TOP", "TOP", 0, -190 },
-		-- (In the head's circle where there is one: then this box is out of sight and out of the column.)
 		shown = function() return target ~= nil and not Headed() end,
 		away = Headed,
-		-- In the column down from the top's middle: under the death recap and the way back to the graveyard,
-		-- over the zone's name.
+		-- Its place in the column at the top of the screen (Top.lua).
 		top = { order = 30, sample = A.Sample },
 	})
 	Shy.HUD.Manage(box, box, Menu)
@@ -1277,13 +1172,9 @@ local function Show()
 	Voice()
 end
 
--- The arrow as a picture for a picker, pointing at the step the route leads with as the arrow would, or
--- saying what it shows while there is none. Set(on): lit while the arrow is wanted, quiet while it is
--- not. Where the head has the arrow (Headed), the picture is the head speaking it, as the screen shows
--- it: the circle with the arrowhead and the stop's mark, the plate with the name and the yards; else the
--- box's own pieces on a plain frame. widest: the most room the head's plate gives the words.
+-- The pictures A.Sample returns point at your current step, or show SAMPLE without one.
 
--- The place the route leads with, as the arrow would point at it, or nil.
+-- Returns the route's first stop, and the place the arrow would point at or nil.
 local function Lead()
 	local stop = R.stops[1]
 	if not (stop and stop.map and stop.x) then return stop, nil end
@@ -1293,8 +1184,7 @@ local function Lead()
 	return stop, { map = stop.map, x = stop.x, y = stop.y, continent = continent, north = north, west = west, among = among }
 end
 
--- The hand turned toward `place` from where the player stands (nowhere to point on its ground or once
--- there), or the picture's own turn while that can't be measured. Returns the yards.
+-- Turns the picture's hand toward `place`, or as in SAMPLE if the distance is unknown. Returns the yards.
 local function AimAt(d, place, elapsed)
 	local yards = place and Yards(place)
 	if yards then
@@ -1315,7 +1205,6 @@ local function BoxSample(parent)
 	local d, name, under = Draw(f)
 	local stop, place, clock, built = nil, nil, EVERY, nil
 
-	-- (Read again for every route built: a stop kept from one to the next is the same table.)
 	local function Read()
 		stop, place, built = Lead()
 		built = R.built
@@ -1336,6 +1225,7 @@ local function BoxSample(parent)
 	end
 
 	f:SetScript("OnUpdate", Shy.Clocked("frame: arrow", function(_, elapsed)
+		-- A rebuild can keep the same stop table, so check R.built too.
 		if R.stops[1] ~= stop or R.built ~= built then Read() end
 		if not place then return end
 		local yards = AimAt(d, place, elapsed)
@@ -1353,8 +1243,6 @@ local function BoxSample(parent)
 	return f
 end
 
--- The head speaking the arrow: HeadWrite's own lines for the route's lead, the stop's mark over the
--- circle on the way, what is found filling it on its ground.
 local function HeadSample(parent, widest)
 	local d
 	local f = Shy.Notices.Picture(parent, { seat = function(frame, over) d = Seated(frame, over) end, widest = widest })
@@ -1416,12 +1304,7 @@ function A.Sample(parent, widest)
 	return BoxSample(parent)
 end
 
--- place = { map, x, y (0-9999), title, key, following, typed, among, sign, hue, mark, tone (Emblem: what
---   fills the dial once there and its color, and what the tag over the head's circle is set with), floor, up
---   (a stop's W.Prefer: the trail the maps draw to it, so the arrow's cue reads the same one) }
---   holding: it takes the arrow for a while only, so a /way's saved target and its pin on the map stay.
--- The hand and its light in the target's own color (a place someone shared, a stop another addon leads you to),
--- else the accent's. Told only when it changes.
+-- Colors the hand: the target's color, or the accent.
 function A.Ink()
 	local ink = target and target.color or C.hot
 	if A.inked == ink then return end
@@ -1435,30 +1318,38 @@ function A.Ink()
 		UI.Tint(seat.beam, ink, 0.35)
 	end
 end
-A.inked = C.hot   -- (as both are made)
+A.inked = C.hot   -- the color both are drawn in
 
+-- Points the arrow at `place`. Only map, x and y are needed:
+--   map, x, y (0-9999), title, color
+--   continent, north, west          its world position, if you have it
+--   floor, up                       its level (W.Prefer), so the arrow follows the same path as the maps
+--   key, about, following           the route stop it follows: CardHover's key, the stop, and true
+--   lead                            it's your current step
+--   typed                           from /way. It's saved, and sets the game's waypoint
+--   among, found, leading           the stop's `among`, R.Found's text, and Leading
+--   sign, hue, mark, tone           see Emblem
+--   owner, release, plan            see Released. `plan` is the id of its stop on your route
+--   say                             shown instead of the zone
+--   holding                         it has the arrow only for now, so keep the saved /way and its waypoint
 function A.Point(place)
 	if not (place and place.map and place.x and place.y) then return false end
-	-- (The pin set for the last place goes; one already on this place stays: clearing it would take its stop off your
-	-- route, Plan.lua, and setting it again make another.)
+	-- Clear the last target's waypoint, but not if it's the same place. Clearing it would remove its stop (Plan.lua).
 	local same = target and target.map == place.map and math.abs(target.x - place.x) < 2 and math.abs(target.y - place.y) < 2
 	if OurPin() and not place.holding and not same then Shy.Waypoint.Clear() end
-	-- (A stop's own world position, where it has one: the way the maps keep to it goes by that.)
 	local continent, north, west = place.continent, place.north, place.west
 	if not north then continent, north, west = W.ToWorld(place.map, place.x, place.y) end
-	-- (A typed waypoint is a place to go to: the banner, as a stop with nothing to say of itself.)
 	local sign, hue, mark = place.sign, place.hue, place.mark
 	if place.typed and not sign then sign, hue, mark = "go", ns.ToneColor("go"), "guide" end
 	target = {
 		map = place.map, x = place.x, y = place.y, title = place.title or "Waypoint",
 		key = place.key, about = place.about, following = place.following, typed = place.typed, lead = place.lead, among = place.among, found = place.found,
-		owner = place.owner, release = place.release,
+		owner = place.owner, release = place.release, plan = place.plan,
 		sign = sign, hue = hue, mark = mark, tone = place.tone, leading = place.leading,
 		continent = continent, north = north, west = west, floor = place.floor, up = place.up,
 		color = place.color, say = place.say,
 	}
 	A.Ink()
-	-- A typed target is saved and set as the map's user waypoint.
 	if not place.holding then
 		ns.char.way = place.typed and { map = place.map, x = place.x, y = place.y, title = target.title, plan = place.plan } or nil
 	end
@@ -1473,15 +1364,14 @@ local function Key(stop)
 	return ns.CardHover and ns.CardHover.Key(stop) or nil
 end
 
--- The route stop with the same key, if any. With `about` (the stop followed until now), as a kept hover
--- follows its stop (CardHover.Follow): a quest's stop whose spot moved is still that quest's stop.
+-- The route stop with this key, or nil. A quest's stop gets a new key when it moves, so pass the old stop as `about`
+-- to find it anyway.
 local function InRoute(key, about)
 	if not (key and ns.CardHover) then return nil end
 	return ns.CardHover.Follow(about, key)
 end
 
--- Where a stop is on a map: its own place, or, for one the data puts on no map (a dock on a world with no
--- zone map of its own), where it falls on the map the player is on, while they are on its world.
+-- A stop's map, x and y. If the data has no map for it (some docks), its spot on the map you're on, or nil.
 local function Placed(stop)
 	if not stop then return nil end
 	if stop.map and stop.x then return stop.map, stop.x, stop.y end
@@ -1493,8 +1383,8 @@ local function Placed(stop)
 	return map, math.floor(x * UNITS + 0.5), math.floor(y * UNITS + 0.5)
 end
 
--- A route stop is followed; any other stop (a later guide step, a map pin) is pointed at where it is now.
--- owner, release: who set it and what taking it away lets go (see A.Let); none: pointed at by hand.
+-- Follows a route stop. Any other stop (a later guide step, a map pin) is just a place. For `owner` and `release`, see
+-- Released.
 function A.ToStop(stop, owner, release)
 	local map, x, y = Placed(stop)
 	if not map then return false end
@@ -1509,8 +1399,7 @@ function A.ToStop(stop, owner, release)
 		color = stop.color, say = stop.say })
 end
 
--- Points at the stop the quest window is heading for. With nothing there to point at, the arrow
--- waits out of sight.
+-- Points at your current step, or hides if it has no place.
 function ToLead()
 	local stop = R.stops[1]
 	local map, x, y = Placed(stop)
@@ -1519,7 +1408,6 @@ function ToLead()
 	if map then
 		local sign, hue, mark, tone = Emblem(stop)
 		local leading = Leading(stop)
-		-- (The level and height the maps lead to: the arrow reads the trail they draw, and asks for no other.)
 		local floor, up = W.Prefer(stop)
 		A.Point({ map = map, x = x, y = y, title = Named(stop, leading), key = Key(stop), about = stop, following = true, lead = true, leading = leading,
 			among = stop.among, found = R.Found(stop), sign = sign, hue = hue, mark = mark, tone = tone,
@@ -1534,8 +1422,7 @@ function ToLead()
 	end
 end
 
--- on: keep the arrow on screen, following the steps. Off puts it away unless it points elsewhere. This is the
--- setting's switch (and its key binding's, and /way follow): off here is off while guided too.
+-- The setting's switch. Off works in guided modes too, and leaves a target of your own up.
 function A.Follow(on)
 	ns.char.arrow = on and true or nil
 	ns.char.arrowOff = (not on) or nil
@@ -1549,14 +1436,14 @@ function A.Follow(on)
 		end
 	end
 	if ns.ApplyCard then ns.ApplyCard() end
+	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
 function A.Toggle()
 	A.Follow(not A.Following())
 end
 
--- The card's dial: brings the arrow to your step. Off, it turns it on; pointing elsewhere (a waypoint of yours), it
--- points at your step again. It never puts the arrow away. True when it did something.
+-- For the card's dial: turns the arrow on, or brings it back to your step. Returns whether it did anything.
 function A.ToStep()
 	if not A.Following() then
 		A.Follow(true)
@@ -1567,7 +1454,7 @@ function A.ToStep()
 	return true
 end
 
--- What a click on the card's dial would do: "on", "step", or nil (the arrow is on your step already).
+-- What ToStep would do: "on", "step" or nil.
 function A.StepWould()
 	if not A.Following() then return "on" end
 	if target and target.lead then return nil end
@@ -1580,7 +1467,7 @@ function ShyQuestToggleArrow()
 end
 BINDING_NAME_SHYQUEST_ARROW = "Show or hide the waypoint arrow"
 
--- The way you quest changed (guided, or your quests alone): the arrow follows your step, or lets it go.
+-- Changing the quest mode can change whether the arrow follows.
 ns.OnApply(function()
 	if not ns.char then return end
 	if A.Following() then
@@ -1594,27 +1481,21 @@ ns.OnApply(function()
 	end
 end)
 
--- After a route rebuild a followed stop may have moved or gone.
 ns.OnRoute(function(rebuilt, measured)
 	if not rebuilt then
-		-- (Measured again: the level a stop is on can say more once it is near. The arrow keeps the one the
-		-- maps lead to, so the trail it reads is theirs.)
+		-- Which level a stop is on can change as you get near. Keep the same one as the maps.
 		local stop = measured and target and target.following and InRoute(target.key, target.about)
 		if stop then target.floor, target.up = W.Prefer(stop) end
 		if measured and target then Wake() end
 		return
 	end
-	-- Wake for one frame so Busy()/Trailing changes on the same target are picked up (rests immediately if still).
+	-- Even for the same target, what Busy returns can have changed.
 	if target then Wake() end
-	-- While a stop that can't wait leads (a ghost's way back to its body) the arrow is its, whatever it
-	-- pointed at: a /way or a stop pointed at by hand is kept, and has the arrow back afterwards.
+	-- An urgent first stop, such as your body when you're a ghost, takes the arrow. Your own target gets it back after.
 	local lead = R.stops[1]
 	local urgent = lead ~= nil and lead.urgent and lead.map ~= nil and lead.x ~= nil
 	if urgent and (target or A.Following()) then
-		if target and not target.lead then
-			held = { map = target.map, x = target.x, y = target.y, title = target.title, typed = target.typed, key = target.key,
-				about = target.about, following = target.following }
-		end
+		if target and not target.lead then held = target end
 		ToLead()
 		return
 	end
@@ -1623,7 +1504,7 @@ ns.OnRoute(function(rebuilt, measured)
 		held = nil
 		A.Point(back)
 	end
-	-- (Built again the same, the stop it points at is as it was: so is the arrow.)
+	-- `measured.same`: the rebuild changed nothing.
 	local same = measured ~= nil and measured.same and target ~= nil
 	if A.Following() and (not target or target.lead) then
 		if not (same and target.about == lead) then ToLead() end
@@ -1635,7 +1516,6 @@ ns.OnRoute(function(rebuilt, measured)
 		A.Clear()
 		return
 	end
-	-- (Known by its key from here on, as it now is: a quest's stop moved to another spot has another.)
 	target.key, target.about = Key(stop), stop
 	if stop.map ~= target.map or stop.x ~= target.x or stop.y ~= target.y then
 		target.map, target.x, target.y = stop.map, stop.x, stop.y
@@ -1650,14 +1530,12 @@ ns.OnRoute(function(rebuilt, measured)
 	Wake()
 end, true)
 
--- /way
-
 local function Number(text)
 	return tonumber((text:gsub(",", "."):gsub("%.$", "")))
 end
 
--- "45.2 33.1 The cave", "45,2 33,1", "45.2, 33.1": text before the two numbers (0 to 100) is the map name,
--- text after them the waypoint's name. nil without two numbers.
+-- Reads "[zone or #map ID] 45.2 33.1 [name]". "45,2 33,1" and "45.2, 33.1" work too. nil without two numbers from 0
+-- to 100.
 function A.Parse(text)
 	text = strtrim(text or "")
 	local id, rest = text:match("^#(%d+)%s+(.+)$")
@@ -1671,7 +1549,7 @@ function A.Parse(text)
 	return { id = id and tonumber(id) or nil, zone = zone ~= "" and zone or nil, x = x, y = y, name = name ~= "" and name or nil }
 end
 
--- Every map under the player's top-level map, by lower-case name. Built once a map is known.
+-- Every map in the world, as { name = lower-case name, map }.
 local named
 
 local function Maps()
@@ -1710,15 +1588,14 @@ local function Usage()
 	print("  /way clear  - hide the arrow")
 end
 
--- The route's stop with this id, if it is still there.
+-- The stop on your route with this id, or nil.
 local function Planned(id)
 	for _, stop in ipairs(ns.Plan and ns.Plan.List() or {}) do
 		if stop.id == id then return stop end
 	end
 end
 
--- A /way's target owned by its stop on your route (Plan.Way): the stop leaving lets the arrow go (Plan's own
--- A.Let), and the arrow's waypoint taken away takes the stop off (release).
+-- Ties a /way target to its stop on your route, so removing either removes both.
 local function Owned(place, id)
 	if not id then return place end
 	place.plan, place.owner = id, ns.Plan.Owner({ id = id })
@@ -1733,7 +1610,6 @@ function A.Command(text)
 		if target or A.Following() then
 			local mine = target ~= nil and not target.lead
 			PutAway()
-			-- (Guided, the arrow stays on your step: only a waypoint of yours went.)
 			if A.Following() then
 				T:Print(mine and "waypoint cleared. The arrow points at your step again." or "the arrow follows your steps while you're guided. Settings turns it off.")
 			else
@@ -1746,7 +1622,7 @@ function A.Command(text)
 	end
 	if word == "follow" then
 		A.Toggle()
-		T:Print(A.Following() and "the arrow follows your steps now. Drag it to move it." or "the arrow no longer follows your steps.")
+		T:Print(A.Following() and "the arrow follows your steps now." or "the arrow no longer follows your steps.")
 		return
 	end
 	local way = A.Parse(text)
@@ -1769,19 +1645,17 @@ function A.Command(text)
 	end
 	local x, y = math.floor(way.x * 100 + 0.5), math.floor(way.y * 100 + 0.5)
 	local title = way.name or ("%s %.1f, %.1f"):format(W.MapName(map) or "Map", way.x, way.y)
-	-- One waypoint, on your route and in the arrow: either taken away, reached or replaced, both go (Plan.Way).
 	local stop = ns.Plan and ns.Plan.Way({ map = map, x = x, y = y, title = title })
 	A.Point(Owned({ map = map, x = x, y = y, title = title, typed = true }, stop and stop.id))
 	local yards = Yards()
-	T:Print(("arrow set to |cffffffff%s|r%s. Drag to move, |cff888888/way clear|r to hide."):format(
+	T:Print(("arrow set to |cffffffff%s|r%s. |cff888888/way clear|r removes it."):format(
 		target.title, yards and (", " .. W.Yards(yards) .. " from here") or ""))
 end
 
 SLASH_SHYWAY1 = "/way"
 SlashCmdList.SHYWAY = A.Command
 
--- Layout mode shows the box with nowhere to point too: it stands there as its picture does, so there is
--- something to place.
+-- With no target, show an example in Edit Mode so there's something to place.
 Shy:On("SHY_HUD_LAYOUT", function(on)
 	if not (on and box) or target then return end
 	Found(dial, sub, nil)
@@ -1791,11 +1665,11 @@ Shy:On("SHY_HUD_LAYOUT", function(on)
 	Aim(dial, SAMPLE.turn, SAMPLE.heading)
 end)
 
--- Built at login so layout mode can place the box before first use; a saved /way target is restored.
+-- The box is built at login so Edit Mode can place it before its first use.
 Shy:On("SHY_LOGIN", function()
 	if not box then Build() end
 	local way = ns.char and ns.char.way
-	-- (A /way whose stop left the route meanwhile is gone with it.)
+	-- A saved /way without its stop is out of date.
 	if type(way) == "table" and way.plan and not (ns.Plan and Planned(way.plan)) then
 		ns.char.way, way = nil, nil
 	end

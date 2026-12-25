@@ -1,30 +1,29 @@
--- Edit Mode as Shy's layout editor: its window, the picked frame's settings and the layout dialogs in
--- Shy's panels and controls; every frame's highlight in layout mode's look (Shy.HUD.Overlay); the grid
--- in layout mode's lines and the snap guides in its gold. ShyCore's Editor.lua brings Shy's own pieces
--- in. Nothing is drawn on a frame that lays itself out: panels go on the dialogs' borders, the rest on
--- controls and on the highlight frames.
+-- Restyles Edit Mode: its window and dialogs, the highlight on each frame (Shy.HUD.Overlay), the grid and the snap
+-- lines. ShyCore's Editor.lua adds our frames to it.
+--
+-- Some of these dialogs size themselves by measuring their regions, so nothing is drawn on them directly.
 
 local ADDON, ns = ...
 local UI, HUD, B = Shy.UI, Shy.HUD, Shy.Brand
 local C = Shy.Skin.colors
 
-local HEAD = ns.WINDOW.title          -- the title strip, as every Shy-dressed window's
-local CLOSE = { 4, 6, 4, 2 }          -- where the close plate stands in its button, centred on that strip
-local LABELS = { "Label", "HorizontalLabel", "VerticalLabel" }   -- a highlight's own name, in Blizzard's font
+local HEAD = ns.WINDOW.title
+local LABELS = { "Label", "HorizontalLabel", "VerticalLabel" }   -- a highlight's name in Blizzard's font
 local NINE = { "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner", "TopEdge", "BottomEdge", "LeftEdge", "RightEdge", "Center" }
 local DIALOGS = { "EditModeLayoutDialog", "EditModeImportLayoutDialog", "EditModeImportLayoutLinkDialog", "EditModeUnsavedChangesDialog" }
 local BUTTONS = { "AcceptButton", "CancelButton", "SaveAndProceedButton", "ProceedButton" }
 local TITLES = { "FramesTitle", "CombatTitle", "MiscTitle" }
-local GOLD = { 1, 0.81, 0.38, 0.9 }   -- the snap guide's gold, as layout mode's (UI.colors.alert)
+local GOLD = { 1, 0.81, 0.38, 0.9 }   -- snap lines, matching UI.colors.alert
 
-local overlays = setmetatable({}, { __mode = "k" })   -- highlight frame -> its Shy.HUD overlay (the frame's name on it)
+-- "selection" is Blizzard's name for a frame's highlight (frame.Selection).
+local overlays = setmetatable({}, { __mode = "k" })   -- selection -> our overlay
 local END_CAP = Enum.EditModeSystem.MainActionBarEndCap
-local hovered = setmetatable({}, { __mode = "k" })    -- highlight frame -> the mouse is on it
+local hovered = setmetatable({}, { __mode = "k" })    -- selection -> true
 local module
 
--- A frame's highlight
+-- Highlights
 
--- Blizzard lays its nine slice again whenever the highlight changes state.
+-- Runs after every state change, since Blizzard sets the border's art again then.
 local function Look(selection)
 	local o = overlays[selection]
 	if not o then return end
@@ -37,19 +36,18 @@ local function Look(selection)
 		if type(selection.MouseOverHighlight) == "table" then module.kit:HideRegions(selection.MouseOverHighlight) end
 	end
 	local frame = selection:GetParent()
-	-- The highlight ignores its frame's alpha: a frame faded out of sight (ShyDock's swing bars) has none.
+	-- The highlight ignores its frame's alpha, so skip frames we've faded out.
 	local alpha = Shy.Alpha(frame)
 	local faded = alpha == nil or alpha < 0.05
-	-- A piece seated in another (ShyDock's cockpit): that piece's one sheet covers it.
+	-- A frame placed inside one of ours is covered by that one's highlight.
 	local box = HUD.Adopted(frame)
 	local seated = box ~= nil and box.still == true and box.given ~= nil
-	-- The main bar's gryphons, hidden by the console's layout: Edit Mode shows them anyway, so they are faded.
+	-- Our screen layouts hide the gryphons, but Edit Mode shows them anyway.
 	local gone = frame.system == END_CAP and frame.isVisible == false and Shy.Console.Active()
 	if on and gone then module.kit:Fade(frame, 0) end
 	o:SetShown(on and not faded and not seated and not gone)
 	if on then
-		-- The sheet fits the piece's own panel where that is larger than the frame (ShyChat's window,
-		-- ShySkin's minimap).
+		-- HousingOf: a panel of ours around the frame, like the chat window's.
 		o:Fit(HUD.HousingOf(frame) or selection)
 		o:Look(selection.isSelected and "picked" or (hovered[selection] and "hover" or "idle"))
 	end
@@ -85,8 +83,7 @@ local function Highlights()
 	end
 end
 
--- The grid and the snap guides are lines Blizzard colors as it lays them (the grid again each time
--- it shows, so switched off there is nothing to put back).
+-- Grid and snap lines. Blizzard sets their colors every time it shows them, so there's nothing to restore.
 
 local function Grid()
 	local grid = EditModeManagerFrame.Grid
@@ -108,7 +105,7 @@ local function Guides()
 	for line in pool:EnumerateActive() do line:SetColorTexture(unpack(GOLD)) end
 end
 
--- Color first, so the kit records Blizzard's: a font object brings its own.
+-- FontObject changes the color as well. Setting the color first lets the kit save Blizzard's, and then it's set again.
 local function Label(kit, text)
 	if not text then return end
 	kit:Text(text, UI.colors.text)
@@ -120,9 +117,8 @@ end
 
 local function Window(kit)
 	local frame = EditModeManagerFrame
-	local set = ns.Dialog(kit, frame, { title = HEAD, close = CLOSE })
-	-- The window's title is the editor's own ("Shy layout"), on the strip's middle where every Shy window has it.
-	-- (In the game's own look the frame and its title are the game's.)
+	local set = ns.Dialog(kit, frame, { title = HEAD })
+	-- `native`: the look keeps the game's frame, so keep its title too.
 	if not set.native then
 		kit:Hide(frame.Title)
 		ns.Own(kit, frame.Border, "title", function(owner)
@@ -143,7 +139,7 @@ local function Window(kit)
 	ns.Slider(kit, frame.GridSpacingSlider.Slider)
 	ns.Button(kit, frame.SaveChangesButton)
 	ns.Button(kit, frame.RevertAllChangesButton)
-	-- (The core's Save and Revert that stand over these two while only yours wait: the same dress.)
+	-- ShyCore covers those two with other Save and Revert buttons when only our frames have changes.
 	local beside = Shy.HUD and Shy.HUD.Bar and Shy.HUD.Bar.Beside
 	if beside and beside.Dress then
 		beside.dress = function(button) ns.Button(kit, button) end
@@ -179,11 +175,11 @@ local function Window(kit)
 	end
 end
 
--- The picked frame's settings: its controls are pooled and laid out as it is picked.
+-- The settings of the selected frame. Its controls come from pools, so this runs again whenever you select another.
 
 local function Settings(kit)
 	local dialog = EditModeSystemSettingsDialog
-	ns.Dialog(kit, dialog, { title = HEAD, close = CLOSE })
+	ns.Dialog(kit, dialog, { title = HEAD })
 	local pools = dialog.pools
 	if pools then
 		for frame in pools:EnumerateActiveByTemplate("EditModeSettingSliderTemplate") do
@@ -218,7 +214,6 @@ local function Dialogs(kit)
 	end
 end
 
--- The highlights and the grid only show in Edit Mode: they are dressed as it opens.
 local function Open()
 	local f = EditModeManagerFrame
 	return f:IsShown() or f:IsEditModeActive()
@@ -251,17 +246,17 @@ module = ns.Module({
 		end)
 		hooksecurefunc(EditModeManagerFrame.Grid, "UpdateGrid", Grid)
 		hooksecurefunc(EditModeManagerFrame, "RefreshSnapPreviewLines", Guides)
-		-- Frames loaded since (the cooldown viewers, the damage meter) register as their addon loads.
-		-- (Dressed as it first opens: the game says Enter before it lays its window out.)
+		-- Paint all of it on every entry: more frames may have registered since, like the damage meter.
+		-- EditMode.Enter fires before the game lays the window out.
 		EventRegistry:RegisterCallback("EditMode.Enter", function()
 			if m.owed then ns.Open(m) elseif m.on then PaintAll(m) end
 		end, m)
-		-- (Opened locked, the game shows the highlights with no Enter.)
+		-- The window can show the highlights without entering Edit Mode, and there's no Enter event then.
 		EditModeManagerFrame:HookScript("OnShow", function(self)
 			if self:IsEditModeActive() then return end
 			if m.owed then ns.Open(m) elseif m.on then Highlights() end
 		end)
-		-- A piece seated in another, taken out or taken apart (ShyDock's cockpit): its highlight shows or hides at once.
+		-- A frame was placed inside one of ours, or taken out (see `seated` in Look).
 		Shy:On("SHY_HUD_STILL", function(box)
 			local frame = box and box.foreign
 			local selection = frame and frame.Selection

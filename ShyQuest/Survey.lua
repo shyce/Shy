@@ -1,8 +1,8 @@
--- The quest survey: asks the server about every quest the data knows, once, so that what it says of
--- each (which quest it offers next, its levels) can be read back into the data for everyone.
--- /shy quest survey starts it. It goes on across sessions until it is done, two quests a second out
--- of fights and loading screens, and stops by itself when the server stops answering. Only on an
--- account gathering quest data (/shy quest dev): players get the answers in the addon's own files.
+-- The quest survey, a developer tool (/shy quest dev, then /shy quest survey). It asks the server about every quest in
+-- the data, so the game writes the answers to its cache files and they can be shipped with the addon.
+--
+-- It asks two quests a second, pauses in combat and on loading screens, and continues after a login until it's done. It
+-- stops when the server stops answering.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -11,17 +11,17 @@ local S = {}
 ns.Survey = S
 
 local PACE = 0.5             -- seconds between questions
-local ABREAST = 20           -- questions out without an answer before it waits
-local PATIENCE = 30          -- seconds it waits for one before stopping
-local SETTLE = 10            -- seconds after entering the world before it goes on
+local ABREAST = 20           -- most questions waiting for an answer at once
+local PATIENCE = 30          -- seconds without any answer before it stops
+local SETTLE = 10            -- seconds after a login before it continues
 local ID = "shyquest.survey"
 local HELP = "|cff888888/shy quest survey stop|r ends it."
 
-local ids                    -- every quest the data knows, in order
+local ids                    -- every quest ID in the data
 local running = false
-local asked = {}             -- questions out: [quest] = true
-local out, heard = 0, 0      -- how many are out; when an answer last came
-local run = 0                -- the start this timer chain belongs to
+local asked = {}             -- waiting for an answer: [quest] = true
+local out, heard = 0, 0      -- how many are waiting, and when the last answer came
+local run = 0                -- goes up at each start and stop, so a timer from an earlier run ends
 
 local function Build() return (select(2, GetBuildInfo())) end
 
@@ -83,7 +83,7 @@ local function Step(mine)
 		elseif out >= ABREAST then
 			if GetTime() - heard > PATIENCE then return S.Stop("paused: the server stopped answering") end
 		else
-			-- The next quest the client doesn't have yet; the ones it has count as answered.
+			-- Quests the client already has count as answered.
 			local sent = false
 			while s.at < #list and not sent do
 				s.at = s.at + 1
@@ -138,7 +138,6 @@ local function Start(quiet)
 	Step(run)
 end
 
--- A survey left unfinished goes on by itself, once the world has settled after a login.
 function S.Resume()
 	local s = State()
 	if not T.db.dev or running or s.done or s.at == 0 then return end
@@ -171,7 +170,7 @@ end
 function S.Command(word)
 	local s = State()
 	if not T.db.dev and word ~= "report" then
-		T:Print("the quest survey gathers data for the addon's own files. |cff888888/shy quest dev|r turns that on.")
+		T:Print("the quest survey gathers data for the addon's files. |cff888888/shy quest dev|r turns that on.")
 	elseif word == "stop" then
 		if running then S.Stop() else T:Print("no quest survey is running.") end
 	elseif word == "report" then

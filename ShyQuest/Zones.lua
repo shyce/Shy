@@ -1,7 +1,7 @@
--- Where else there are quests for you: every start map weighed by quests worth doing now,
--- less for distance and sea crossings, each with its busiest quest giver as the place to start.
--- Weighing is a few thousand rule checks, so it only runs when Log.version changes;
--- distances are cheap and measured fresh.
+-- Suggests zones with quests for you. A zone scores one point for each quest worth doing, less for its distance. Its
+-- quest giver with the most quests is the place to start.
+--
+-- Counting the quests takes a few thousand checks, so it's only done again when the quest log changes (Log.version).
 
 local ADDON, ns = ...
 local T = ns.T
@@ -12,15 +12,15 @@ ns.Zones = Z
 
 local ABOVE = 3            -- quests more than this many levels above you don't count
 local WORTH = 3            -- a map needs this many quests to be worth the trip
-local EASY = 2             -- quests more than this many levels below you count for less...
-local EASY_WORTH = 0.6     -- ...this much of a quest
-local FAR = 1500           -- yards, as the crow flies, that cost as much as one quest
-local OVERSEAS = 0.4       -- how much a zone on another continent counts for
+local EASY = 2             -- quests more than this many levels below you only count EASY_WORTH
+local EASY_WORTH = 0.6
+local FAR = 1500           -- each this many straight yards away costs one point
+local OVERSEAS = 0.4       -- the score of a zone on another continent is multiplied by this
 
-local zones = {}           -- map -> { map, name, quests, low, high, hub }, or false
-local weighed              -- Log's version when they were last weighed
+local zones = {}           -- map -> what Weigh returns
+local weighed              -- L.version when all of them were last weighed
 
--- The giver on `map` with the most of these quests: thing, x, y, how many.
+-- The quest giver on `map` with the most of these quests: { thing, x, y, count }, or nil.
 local function Hub(map, quests)
 	local best
 	local tally = {}
@@ -52,11 +52,11 @@ local function Hub(map, quests)
 	return best
 end
 
+-- { map, name, quests, worth, low, high, hub }, or false for a zone that isn't worth the trip.
 local function Weigh(map)
 	local level = L.Level()
 	local quests, low, high, worth = {}, nil, nil, 0
 	for _, quest in ipairs(L.StartsOn(map)) do
-		-- (Zone mode leaves out the gray ones: a zone is worth the trip for what is not.)
 		local gray = T.db.track == "zone" and not T.db.grayZone and L.Trivial(quest.level)
 		if quest.level <= level + ABOVE and not gray and not quest.flags:find("d", 1, true) then
 			quests[#quests + 1] = quest
@@ -85,8 +85,8 @@ local function WeighAll()
 	for _, map in ipairs(D.StartMaps()) do zones[map] = Weigh(map) end
 end
 
--- The best `count` zones other than the one the player is in, best first.
--- Each: { map, name, quests, low, high, hub = { thing, x, y, count }, yards }.
+-- The best `count` zones, best first, without the one you're in. Each also has `yards` to its quest giver, or nil on
+-- another continent.
 function Z.Best(count)
 	WeighAll()
 	local list = {}
@@ -105,9 +105,9 @@ function Z.Best(count)
 	return list
 end
 
--- One zone regardless of rank: that zone alone weighed, if the log has changed since (a hover on the map asks for
--- the zone under the mouse; weighing every zone for it was a quarter of a second).
-Z.weighedAt = {}   -- map -> the log's version it was last weighed at, one by one
+-- One zone. Only that zone is weighed, because the map asks while you hover it and weighing them all takes a quarter of
+-- a second.
+Z.weighedAt = {}   -- map -> L.version when it was last weighed alone
 function Z.Get(map)
 	if weighed ~= L.version and Z.weighedAt[map] ~= L.version then
 		if not Z.starts then
@@ -120,7 +120,6 @@ function Z.Get(map)
 	return zones[map] or nil
 end
 
--- "9 quests for you, levels 15-20".
 function Z.Summary(zone)
 	local levels = ""
 	if zone.low then
@@ -129,25 +128,26 @@ function Z.Summary(zone)
 	return #zone.quests .. " quests for you" .. levels
 end
 
--- A setting changed what counts: weigh again.
+-- Call this when a setting that decides which quests count has changed.
 function Z.Forget()
 	weighed = nil
 	wipe(Z.weighedAt)
 end
 
--- The first weighing reads every quest that starts anywhere, some thousands of records: all at once it was
--- the hitch as the map first opened. They are read a few a frame instead, a while after logging in, out of a
--- fight, so the weighing finds them read. Not where zones are never suggested, nor while a guide leads (none
--- are then, and the records would be kept for nothing).
+-- Weighing reads thousands of quest records the first time, which froze the game for a moment when the map opened. So
+-- they're read ahead after login, a few each frame. This is skipped while no zones are suggested, to save memory.
+--   WAIT, AGAIN: seconds after login, and seconds until it checks again whether zones are suggested.
+--   MS, MOST: milliseconds and records a frame, whichever is reached first.
+--   map, quest: how far it has come.
 local warm = { WAIT = 10, AGAIN = 60, MS = 0.5, MOST = 20, map = 1, quest = 1 }
 function warm.Wanted()
-	if T.db.zones == "never" then return false end
+	if T.db.zones == "never" or not ns.Levelling() then return false end
 	for _, stop in ipairs(ns.Route and ns.Route.stops or {}) do
 		if stop.kind == "guide" and not stop.side then return false end
 	end
 	return true
 end
--- A frame's share: up to MOST records, MS milliseconds at the most. Whether any are left.
+-- Returns true while there are records left.
 function warm.Step()
 	local maps = D.StartMaps()
 	local began, read = debugprofilestop(), 0
@@ -166,29 +166,25 @@ end
 function Z.Warm()
 	if warm.driver then return end
 	if not warm.Wanted() then
-		-- (Asked again in a while: the guide may be done by then, or the setting another.)
 		C_Timer.After(warm.AGAIN, Z.Warm)
 		return
 	end
 	warm.driver = CreateFrame("Frame")
 	warm.driver:SetScript("OnUpdate", Shy.Clocked("zones: quests read ahead", function(self)
-		if InCombatLockdown() then return end
+		if InCombatLockdown() or Shy.Way.Held() then return end
 		if not warm.Step() then self:Hide() end
 	end))
 end
 Shy:On("SHY_LOGIN", function() C_Timer.After(warm.WAIT, Z.Warm) end)
 
--- What there is to do in one zone, for a map that names it from afar (ShyMaps' hover of a zone on a
--- continent, where the ground and the spawns are too small to read):
---   T:ZoneSummary(map) -> rows   a hover's rows: the route's stops in that zone, first to last (what each is,
---                                in its kind's sign and color, with its first line under it), how many more
---                                past SUMMARY.most, then the quests that wait to be taken there. Empty for
---                                a zone with nothing to do.
+-- T:ZoneSummary(map) returns tooltip rows for a zone on ShyMaps' continent map: your route's stops there, up to
+-- SUMMARY.most, then how many quests you could pick up. Empty for a zone with nothing to do.
 local SUMMARY = { most = 5,
 	tone = { kill = "kill", loot = "loot", gather = "use", talk = "talk", go = "go" },
-	sign = { pickup = "talk", turnin = "talk", flight = "fly", fly = "fly", home = "home", buy = "coin", train = "book" } }
+	sign = { pickup = "talk", turnin = "talk", flight = "fly", fly = "fly", home = "home", buy = "coin", train = "book",
+		food = "coin", water = "coin", arrows = "coin", bullets = "coin", quiver = "coin", reagents = "coin", potion = "coin" } }
 
--- Whether a stop's map is the zone's, or lies in it (a cave, a floor of a keep).
+-- Whether a map is this zone's or one inside it, like a cave.
 function SUMMARY.Within(map, zone)
 	for _ = 1, 4 do
 		if map == zone then return true end

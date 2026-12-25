@@ -1,19 +1,18 @@
--- The game's own nameplate settings (Options > Nameplates) and the plates. Where a plate setting and one of the
--- game's say the same thing, they are one setting: a change in either place shows in both. The game's settings with
--- no row here are read as they are: its Size, what its cast bars say, the room under its debuffs.
+-- Works with the game's nameplate settings (Options > Nameplates).
 --
---   Game.Sync(db)       out of a fight, while the plates are on (Driver's Settings): a shared setting changed in the
---                       game since it was last read is taken in, then the plates' values are written to the game
---   Game.Heard(name)    CVAR_UPDATE: true when the setting is one the plates read. A shared one changed by someone
---                       else is taken in, and the plates are laid out again a frame later
---   Game.Quiet(fn)      what fn changes in the shared settings isn't yours (another addon handing them back)
---   Game.Restore(db)    Shy.Leave: each shared setting as it was before the plates, unless you changed it since
---   Game.Forget()       a row here wrote one of the settings read as they are: read again
---   Game.Size()         the game's Size as a share of its default: every plate is that much bigger or smaller
---   Game.Selected()     how much your target's plate grows: the game's scale for it, or ours where it has none
---   Game.Simple()       how small a minor mob's plate is, the same way
---   Game.Rise()         how far the debuff row stands over the name, with the game's Debuff Padding past its default
---   Game.Cast(part)     whether the game's Cast Bar Information shows a part: "name" | "icon" | "you"
+-- Some of them mean the same as one of ours. Those are shared: change one and the other follows. The rest, like
+-- Size and Debuff Padding, we only read.
+--
+--   Game.Sync(db)       takes in what you changed in the game, then writes ours to the game. Out of combat only
+--   Game.Heard(name)    call on CVAR_UPDATE. Returns true if it's a setting we use
+--   Game.Quiet(fn)      runs fn without counting its changes to shared settings as yours
+--   Game.Restore(db)    puts the shared settings back as they were, except those you changed since
+--   Game.Forget()       clears the cache. Call it after writing a setting that's only read here
+--   Game.Size()         the game's Size compared to its default (1 is the default)
+--   Game.Selected()     scale for your target's plate
+--   Game.Simple()       scale for a minor mob's plate
+--   Game.Rise()         distance from the name to the debuffs above it
+--   Game.Cast(part)     whether cast bars show "name", "icon" or "you" (a highlight when you're the target)
 
 local ADDON, ns = ...
 local L = ns.Layout
@@ -26,8 +25,13 @@ local NPC_AURAS, PLAYER_AURAS = "nameplateEnemyNpcAuraDisplay", "nameplateEnemyP
 local INFO, AURA_SCALE = "nameplateInfoDisplay", "nameplateAuraScale"
 local SIZE, PADDING = "nameplateSize", "nameplateDebuffPadding"
 
--- Each shared setting: the game's name (`cvar`), what the game reads now (`now`), what the plates want (`want`),
--- how the plates' value is written (`write`) and how the game's is taken in (`take`).
+-- A twin links one of our settings to one of the game's:
+--   cvar             the game's setting
+--   now()            the game's value
+--   want(db)         our value, in the same form as now()
+--   write(value)     sets the game's
+--   take(db, value)  sets ours
+-- One cvar can have several twins. BY lists them by cvar.
 local TWINS, BY = {}, {}
 local function Twin(twin)
 	TWINS[#TWINS + 1] = twin
@@ -35,8 +39,8 @@ local function Twin(twin)
 	table.insert(BY[twin.cvar], twin)
 end
 
--- A game switch twinned with db[key]: one of several packed in one setting (`bit`), or a setting of its own
--- ("1" / "0"). `yes` is the plate value that means on, `no` the one off takes in (true and false unless given).
+-- Links an on/off setting to db[key]. `bit` is for a cvar that holds several switches. Leave it nil for a "1"/"0" cvar.
+-- `yes` and `no` are our values for on and off, true and false if left out.
 local function Switch(cvar, bit, key, yes, no)
 	if yes == nil then yes, no = true, false end
 	Twin({
@@ -50,17 +54,15 @@ local function Switch(cvar, bit, key, yes, no)
 	})
 end
 
--- (A game build without a setting's switches has no twin for them.)
 local threat = Enum.NamePlateThreatDisplay
 if threat then
-	-- Health Bar Color: the plates' threat colors. Progressive: the light just before a mob changes hands.
 	Switch(THREAT, threat.HealthBarColor, "threat", "auto", "off")
 	Switch(THREAT, threat.Progressive, "threatWarn")
 end
 local cast = Enum.NamePlateCastBarDisplay
 if cast then Switch(CAST, cast.SpellTarget, "castTarget") end
--- Buffs, your debuffs and crowd control: one switch each for every enemy (a plate's row can't change in a fight),
--- so the game's NPC and player settings move together.
+-- The game has separate switches for NPCs and players. We have one for both, because a plate's icons can't be set up
+-- differently in combat.
 local npc, player = Enum.NamePlateEnemyNpcAuraDisplay, Enum.NamePlateEnemyPlayerAuraDisplay
 if npc and player then
 	Switch(NPC_AURAS, npc.Buffs, "steal")
@@ -70,13 +72,11 @@ if npc and player then
 	Switch(NPC_AURAS, npc.CrowdControl, "control")
 	Switch(PLAYER_AURAS, player.LossOfControl, "control")
 end
--- Class colors: friends' bars and names, and enemy players' bars.
 Switch("nameplateShowFriendlyClassColor", nil, "classColors")
 Switch("nameplateUseClassColorForFriendlyPlayerUnitNames", nil, "classColors")
 Switch("nameplateShowClassColor", nil, "enemyColors")
 Switch("nameplateShowOnlyNameForFriendlyPlayerUnits", nil, "friendPlayers", "name", "bar")
 
--- Buff/Debuff Scale: the icons' size.
 Twin({
 	cvar = AURA_SCALE,
 	now = function() return tonumber(GetCVar(AURA_SCALE)) end,
@@ -87,8 +87,8 @@ Twin({
 	end,
 })
 
--- Nameplate Information: the health text. The game's one setting is an enemy's; taken in, it is every kind's.
--- Percent when hurt is a percent to the game, and stays as it is when the game says percent.
+-- Health text. We write the enemies' choice to the game. A change in the game sets it for every kind of plate.
+-- The game has no "hurt" (percent only when hurt), so that's written as "percent" and kept when the game says percent.
 local info = Enum.NamePlateInfoDisplay
 if info then
 	local PERCENT, VALUE = info.CurrentHealthPercent, info.CurrentHealthValue
@@ -117,10 +117,10 @@ local function Same(a, b)
 	return a == b
 end
 
--- Our own writes are told back by the game (CVAR_UPDATE): not a change of yours.
+-- True while we write, so Heard can tell our changes from yours.
 local writing = false
 
--- Every twin of a setting takes the game's value in. It's yours now: Leave keeps it.
+-- Copies the game's value into our settings. It's your choice now, so Restore must leave it alone.
 local function Take(db, cvar)
 	for _, twin in ipairs(BY[cvar]) do twin.take(db, twin.now()) end
 	db.gameWas[cvar] = nil
@@ -140,7 +140,7 @@ function Game.Sync(db)
 		if raw ~= nil then
 			local want = twin.want(db)
 			if not Same(twin.now(), want) then
-				-- (The first time: what the game had is kept for Leave.)
+				-- Our first write, so remember what was there for Restore.
 				if seen[cvar] == nil and was[cvar] == nil then was[cvar] = raw end
 				twin.write(want)
 			end
@@ -171,13 +171,13 @@ function Game.Restore(db)
 	wipe(db.seen)
 end
 
--- The settings read as they are, kept until the game says one changed (or a row here wrote one: Game.Forget).
+-- The settings we only read, kept until one changes.
 local cached = {}
 function Game.Forget() wipe(cached) end
 local SELECTED, SIMPLE = "nameplateSelectedScale", "nameplateSimplifiedScale"
 local READ = { [SIZE] = true, [PADDING] = true, [CAST] = true, [SELECTED] = true, [SIMPLE] = true }
 
--- A number setting against its default (the game's own, else `fallback`).
+-- Returns the setting's value and its default.
 local function Number(cvar, fallback)
 	return tonumber(GetCVar(cvar)) or fallback, tonumber(C_CVar.GetCVarDefault(cvar)) or fallback
 end
@@ -188,12 +188,13 @@ function Game.Size()
 	local scales = NamePlateConstants and NamePlateConstants.NAME_PLATE_SCALES
 	local now, default = Number(SIZE, Enum.NamePlateSize and Enum.NamePlateSize.Medium)
 	local a, b = scales and scales[now], scales and scales[default]
-	size = (a and b and b.horizontal > 0) and a.horizontal / b.horizontal or 1
-	if size == 1 then size = 1 end   -- (as it is: the plates' sizes stay whole numbers where they were)
+	size = 1
+	if a and b and a ~= b and b.horizontal > 0 then size = a.horizontal / b.horizontal end
 	cached.size = size
 	return size
 end
 
+-- The game's scale, or ours if the game's wouldn't make it bigger.
 function Game.Selected()
 	local grown = cached.selected
 	if not grown then
@@ -204,6 +205,7 @@ function Game.Selected()
 	return grown
 end
 
+-- The game's scale, or ours if the game's wouldn't make it smaller.
 function Game.Simple()
 	local small = cached.simple
 	if not small then
@@ -215,7 +217,7 @@ function Game.Simple()
 end
 
 function Game.Rise()
-	-- (The game's part is kept; ours is read each time, since a nameplate style may set it.)
+	-- L.AURA_RISE isn't cached because the theme can change it.
 	local more = cached.rise
 	if not more then
 		local now, default = Number(PADDING, 0)
@@ -237,8 +239,7 @@ function Game.Cast(part)
 	return on
 end
 
--- A shared setting changed by someone else: taken in, and the plates laid out again once the game is done
--- writing it (it may write one switch at a time).
+-- After a change in the game's options, plates update on the next frame. The game can write several settings in a row.
 local soon = false
 local function Again()
 	soon = false

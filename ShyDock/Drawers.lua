@@ -1,32 +1,17 @@
--- The console's drawers (Shy.Drawer): the menu's tray under the guide, and the racks beside the dock.
+-- The drawers of our layouts: the game's menu with your bags, and one for each side bar (Shy.Drawer). Also the layouts
+-- that only show the main bar until you point at it (W.Reveal).
 --
--- "menu": the micro menu and the bag bar in a tray of the console's make, as wide as the column. Pull and
--- tray are one HUD box, the menu (W.box): Arrange.lua docks it a seam under the guide while the deck
--- stands in the minimap column, else under the minimap, and stands the rows in it wherever it is. The
--- player drags it like any other piece (by its pull too, as a window by its title bar), and it snaps
--- to what is on the screen. In a drawer (T.db.menuDrawer) the tray
--- is tucked by default: its pull, the piece's header (Shy.Drawer heads the panel with it), is all that
--- shows; the tray slides down out of the pull under the mouse, over what hangs below, and pinned out it takes its
--- room and the column moves down for it. Tucked, the rows are parked (Arrange.lua sizes them down to
--- nothing at their place, through Shy.HUD), so no button nobody can see is clicked over the
--- objectives; they are brought back as the drawer starts out. With the drawer switched off (or the
--- arranging, which it needs) the tray is held out, with no pull (and drawn only while the bar housing is on).
+-- "menu": the micro menu and the bag bar in one HUD box (W.box) that Arrange.lua places and sizes. Closed, only its
+-- header shows. The rows are then "parked" by Arrange.lua, scaled down to almost nothing, so their hidden buttons can't
+-- be clicked. With T.db.menuDrawer off it's always open and has no header.
 --
--- "rack-right" / "rack-left": each side bar in its rack, out by default. The pull is a grip astride
--- the seam between the rack and its host, the piece it stands beside (the dock in the corner layouts;
--- in the console the wing at that end: the damage meter, or chat): it fills the gap between them, is
--- as tall as the host, and belongs to it: it shows only while the mouse is on the host (or on the
--- grip or the rack). The right rack slides out rightward from it and tucks back leftward, the left
--- one the other way. What slides is the rack itself (a housing of ShyCore's, Rack.lua): the drawer draws no
--- panel of its own, so out it stands as the rack does, on the dock's floor with the dock's pad, and tucked there is
--- nothing of it left to show. A bar pulled off its dock has a rack round it where it stands and no drawer, until it
--- is put back. The stack has no racks and no rack drawers.
--- With the map between the bars the two side bars are one block (the plan's rack.joined), and one drawer:
--- "rack-right" holds both bars, its grip at the map's side as tall as the block, with one pin. "rack-left"
--- is out of use there.
+-- "rack-right", "rack-left": a side bar and its rack (Rack.lua). The pull is a thin grip between the rack and its host,
+-- the piece it's beside. It only shows while the mouse is on one of them. With both bars in one rack (rack.joined),
+-- "rack-right" holds both and "rack-left" isn't used.
 --
--- Like the housing and racks, a drawer follows the game's frames by reading their rectangles, never
--- anchored to them; a bar is protected, and is only ever faded.
+-- "Pinned" is Shy.Drawer's word for open, saved per Edit Mode layout.
+-- The action bars are protected, so they are only faded. Drawers read the rects of the game's frames and are never
+-- anchored to them.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -35,24 +20,24 @@ local max, min = math.max, math.min
 
 local W = {}
 ns.Drawers = W
-W.WAIT_PINS = 5   -- seconds after login before setup's picks for the racks are pinned: the game has handed out its layouts
+W.WAIT_PINS = 5   -- seconds after login before setup's picks for the side bars are pinned, so the layouts have loaded
 
 local EVENTS = { "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED",
 	"PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "UNIT_ENTERED_VEHICLE", "UNIT_EXITED_VEHICLE" }
 
 local menu, racks = nil, {}
 local driver
-local SIDE_OF = { right = 1, left = -1 }   -- each rack, and the side its drawer slides out to
+local SIDE_OF = { right = 1, left = -1 }
 
--- The side bars in one block (the plan's rack.joined): the right rack's drawer holds both. As the racks stand
--- now, or `fresh`, as the layout plans them (a pin read or set before the racks have followed).
+-- Whether both side bars share a rack. `fresh` makes a new plan, for reading or setting a pin before the racks have
+-- caught up with a new layout.
 local function Joined(fresh)
 	local g = not fresh and ns.Rack.plan or nil
 	if fresh and ns.Layout.IsActive() then g = ns.Layout.Plan() end
 	return g ~= nil and g.rack.joined == true
 end
 
--- The racks' drawers, the one that lets a bar go before the one that takes it.
+-- Runs fn on both side bar drawers. When a bar changes drawers, the one giving it up has to go first.
 local ORDER = { [true] = { "left", "right" }, [false] = { "right", "left" } }
 local function EachRack(fn)
 	for _, key in ipairs(ORDER[Joined()]) do
@@ -64,15 +49,14 @@ local function Touch(d) d:Touch() end
 local function Sync(d) d:Sync() end
 local function Apply(d) d:Apply() end
 
--- No bag row while ShyBags stands the default bar down (its bags are in its window).
+-- Whether ShyBags hides the game's bag bar.
 local function BagsGone()
 	local bags = Shy.addons.Bags
 	return bags ~= nil and bags.owns.bagbar == true
 end
 
--- The tray under the pull: where Arrange.lua stands it in the menu's box (A.menu.bay: it homes the rows, and
--- parks them small while the drawer is tucked, so their own rectangles say nothing then), read where the box
--- is now; else a pad round the rows as they stand; nil with neither on screen; false while a rect is secret.
+-- Returns the rect of the open menu, without its header. Arrange.lua's numbers come first, because the rows' rects
+-- are wrong while they're parked. nil if there's no menu on screen, false while a rect is secret.
 local function MenuRect()
 	local tray = ns.Arrange.menu
 	if tray then return ns.Arrange.Live(tray.bay) end
@@ -92,8 +76,7 @@ local function MenuRect()
 	return l - pad, b - pad, min(UIParent:GetWidth(), r + pad), t + pad
 end
 
--- The menu's pull: the tray's header, the top of the menu's box (Console.Column's pull), as wide as the tray.
--- With the rows not in the box (Shy.HUD hasn't taken them): flush on the tray's top, as wide as it.
+-- Returns the rect of the menu's header.
 local function MenuGrip()
 	local tray = ns.Arrange.menu
 	if tray then
@@ -109,12 +92,12 @@ local function MenuFrames()
 	return { _G.MicroMenuContainer, not BagsGone() and BagsBar or nil }
 end
 
--- The menu is one piece in the screen's order: its box, the tray's panel on it, the game's rows on that, and the
--- pull with its catcher over them all. The game stands the micro menu 50 levels over its holder
--- (MainMenuBarMicroMenu.xml), so the pull stands well clear of that. A row the tray holds no more is the game's again.
-local LAYER = { panel = 1, rows = 2, pull = 72, span = 96, theirs = { theirs = true } }   -- span: the levels all of it takes
-local rowed = {}   -- the game's rows kept in the menu's piece
+-- Frame levels inside the menu's box, and `span`, how many it takes in all. The game puts the micro menu 50 levels above
+-- its parent, so the header is well above that. `theirs` marks a row as the game's frame for Shy.Layers.
+local LAYER = { panel = 1, rows = 2, pull = 72, span = 96, theirs = { theirs = true } }
+local rowed = {}   -- the game's rows whose level we set
 
+-- Sets the levels, and gives back rows the menu no longer holds.
 local function Layer()
 	local Layers = Shy.Layers
 	local unit = Layers and menu and W.box and Layers.Of(W.box)
@@ -146,27 +129,24 @@ local function Over(frame)
 	return not issecretvalue(over) and over == true
 end
 
--- A press on the pull or the tray is a press on the menu: slid out, the tray hangs past its box.
+-- Whether the mouse is on the menu. The open panel can be outside its box.
 local function Hit()
 	if menu and (Over(menu.pull) or Over(menu.panel)) then return true end
 	return W.box ~= nil and Over(W.box)
 end
 
--- The rack's whole rectangle, out or tucked (its drawer slides the rack's own frame: what stands now is no bay).
+-- The rack's rect as if the drawer were open.
 local function RackRect(key)
 	return ns.Rack.Placed(key)
 end
 
--- A rack's grip (Console.Grip): astride the seam on the rack's inner side, as tall as the rack's host,
--- the piece it stands beside (Console.Host: the dock in the corner layouts; in the console the wing,
--- the meter or chat). The host's place is kept, in screen units, for Near.
+-- The rect of each rack's host in UIParent units, plus `side`. RackGrip fills it for Near.
 local hosts = {}
 
--- The edge of its host a docked piece slides toward, by the side it is docked on.
+-- The way a drawer closes, by the side of its host it's docked on.
 local FACING = { RIGHT = "left", LEFT = "right", TOP = "bottom", BOTTOM = "top" }
 
--- While the side bars stand in the core's housings, each docked to its host by its dock record: the side bar's
--- piece, its housing and its host, or nil off its dock.
+-- For one of ShyBars' side bars docked to another piece: returns its box, its housing and its host. Else nil.
 local function Docked(key)
 	local box, group = ns.Rack.Flyout(key)
 	local host = box and group and Shy.HUD.HostOf(box)
@@ -174,22 +154,21 @@ local function Docked(key)
 	return box, group, host
 end
 
--- Which way a rack past its window stands from it now (1 right, -1 left), and what it stands beside: its own side, or
--- the other where the screen has no room there (Rack.lua).
+-- Returns which side of its host the rack is on (1 right, -1 left), and the host's rect with x from the screen's middle.
 local function Outward(side)
 	local g = ns.Rack.plan or ns.Layout.Plan()
 	local dock = g.rack.slots and g.rack.slots[side] and ns.Rack.Dock(g, side) or nil
 	return dock and dock.turned and -side or side, dock and dock.host or Console.Host(g, side)
 end
 
--- A side bar along its window's roof (Console.STANDS' "roofs"): where it docks now (Rack.lua); nil for any other.
+-- The dock (see Rack.lua) of a side bar that lies along the top of chat or the meter. nil in other layouts.
 local function Roofed(side)
 	local g = ns.Rack.plan or ns.Layout.Plan()
 	if g.rack.by ~= "roofs" then return nil end
 	return ns.Rack.Dock(g, side)
 end
 
--- The side the drawer tucks toward: the one facing its host, read off its dock.
+-- The way the drawer closes, toward its host.
 local function RackSide(key, side)
 	local box = Docked(key)
 	if box then return FACING[box.dockedOn] end
@@ -198,13 +177,12 @@ local function RackSide(key, side)
 	return Outward(side) > 0 and "left" or "right"
 end
 
--- What the drawer hangs from: the side bar's piece while it is docked, so its pull goes where the bar goes.
+-- What the grip is anchored to, so it moves with a docked bar.
 local function RackBy(key)
 	return (Docked(key))
 end
 
--- Docked: the grip astride the seam between its housing and its host's, as long as the two stand side by side.
--- Read off both as they stand now, never the plan.
+-- The grip's rect for a docked bar: centred on the gap between the bar and its host, as long as the edge they share.
 local function DockGrip(key, side)
 	local box, group, host = Docked(key)
 	local l, b, r, t = group:Rect()
@@ -229,6 +207,7 @@ local function DockGrip(key, side)
 	return max(l, hl), seam - grip, min(r, hr), seam + grip
 end
 
+-- Returns the grip's rect, or nil while the rack is hidden.
 local function RackGrip(key, side)
 	if Docked(key) then return DockGrip(key, side) end
 	local l, b, r, t = RackRect(key)
@@ -244,8 +223,6 @@ local function RackGrip(key, side)
 		local seam = along.under and t + Console.SEAM / 2 or b - Console.SEAM / 2
 		return l, seam - Console.GRIP / 2, r, seam + Console.GRIP / 2
 	end
-	-- The host is what the rack stands beside now (Rack.lua: its window, or the action bars), by the plan the rack was
-	-- stood by.
 	local out, host = Outward(side)
 	local half = UIParent:GetWidth() / 2
 	local at = hosts[key] or {}
@@ -255,8 +232,7 @@ local function RackGrip(key, side)
 	return centre - Console.GRIP / 2, host[2], centre + Console.GRIP / 2, host[4]
 end
 
--- The mouse on a rack's host: its grip shows only then (or with the mouse on the grip or the rack). The gryphon on
--- that side counts as the host's: it stands in the way between the bars and the rack, where the hand goes.
+-- Whether the mouse is on the rack's host. The gryphon counts too, because the mouse crosses it on the way to the rack.
 local function Near(key)
 	local host = hosts[key]
 	if not host then return false end
@@ -269,21 +245,21 @@ local function Near(key)
 	return l ~= nil and x >= l and x <= r and y >= b and y <= t
 end
 
--- The tucked rows are parked (Arrange.lua): the drawer on and all the way in. Never in a fight, where a
--- frame of the game's may not be sized: they wait at their place then, out of sight under a catcher.
+-- Whether the menu's rows should be parked: the drawer is fully closed and you're out of combat. In combat the game's
+-- frames can't be scaled, so they keep their size and a frame over them catches the clicks.
 local fighting = false
 function W.Parked()
 	return menu ~= nil and menu.on and not fighting and T.db.menuDrawer and T.db.arrange
 		and menu.want ~= true and menu.level <= 0
 end
 
--- The drawer starts out, or is all the way in: the rows are brought back, or parked, at once.
+-- Runs when the menu starts to open or has closed. Arrange parks the rows or brings them back.
 local function Rehang()
 	if ns.Arrange.On() then ns.Arrange.Apply("drawer") end
 end
 
--- What the drawers were last stood by (W.Touch): the menu's tray and pull, the racks, the housing, plain values in
--- order. Filled in place.
+-- Everything the drawers' places depend on, as a flat list of numbers and booleans: at the last W.Touch, and now. The
+-- two tables are reused.
 local stood, standing = {}, {}
 local function Put(into, n, a, b, c, d)
 	into[n + 1], into[n + 2], into[n + 3], into[n + 4] = a or false, b or false, c or false, d or false
@@ -296,7 +272,7 @@ local function Stood(into)
 	n = Put(into, n, RackRect("left"))
 	local rect = ns.Housing.rect
 	if rect then n = Put(into, n, rect[1], rect[2], rect[3], rect[4]) else n = Put(into, n) end
-	-- (Bars 2 and 3 where they stand: the reveal reads them, and they move as a layout lays them, the housing not.)
+	-- For the reveal. These bars can move without the housing changing.
 	n = Put(into, n, W.RowsRect())
 	local L = ns.Layout
 	local role = L.IsActive() and Console.ROLE[L.Style()] or nil
@@ -304,8 +280,8 @@ local function Stood(into)
 	return n + 3
 end
 
--- (The column stacked again: the menu's pull and tray go with it in that same frame, never a frame behind.) Only
--- once something they stand by moved: the screen is stacked again for many things that leave them where they are.
+-- Places the drawers again, if anything they depend on moved. It's called for many things that don't move them.
+-- Arrange.lua calls it right after placing the menu, so its header doesn't lag a frame behind.
 function W.Touch()
 	W.Made()
 	local n, same = Stood(standing), true
@@ -326,11 +302,11 @@ function W.Touch()
 	EachRack(Touch)
 end
 
--- The racks moved, came or went: their drawers follow, as they are (one out under the mouse stays out).
+-- Call after the racks moved, showed or hid. A drawer that's sliding keeps sliding.
 function W.Sync()
 	W.Made()
 	EachRack(Sync)
-	W.Reveal()   -- (the reveal's list of bars and their rectangles with them)
+	W.Reveal()
 end
 
 function W.Apply()
@@ -344,8 +320,7 @@ function W.Apply()
 	EachRack(Apply)
 end
 
--- A side bar's drawer out ("right" or "left"), as the console's layout keeps it; out until it is in use. In one
--- block the two answer alike: the block's.
+-- Whether a side bar's drawer is pinned open. key: "right" or "left". Without our layout it's always true.
 function W.RackOut(key)
 	if not ns.Layout.IsActive() then return true end
 	local d = W.Rack(Joined(true) and "right" or key)
@@ -353,21 +328,20 @@ function W.RackOut(key)
 	return d:IsOpen() == true
 end
 
--- A rack's drawer in use: the layout has a side bar there in a rack of its own, out of the reveal.
+-- Whether this side bar has a drawer to itself.
 function W.RackThere(key)
 	local d = racks[key]
 	return d ~= nil and d.on == true and not Joined(true)
 end
 
--- The two side bars' one drawer in use: the layout has them in one block, out of the reveal.
+-- Whether both side bars share a drawer.
 function W.BlockThere()
 	local d = racks.right
 	return d ~= nil and d.on == true and Joined(true)
 end
 
--- The picks for the racks ({ right = out, left = out }): pinned while the console's layout is in use
--- (a drawer's pin is kept per layout). Returns whether they could be.
--- One block has one pin: it is out when either side is picked out, and tucked when none that is picked is.
+-- Pins the side bars' drawers from { right = open, left = open }. nil leaves that side alone. A shared drawer opens if
+-- either is true. Returns false without our layout, since pins are saved per layout.
 function W.PinRacks(sides)
 	if not ns.Layout.IsActive() then return false end
 	if Joined(true) then
@@ -383,26 +357,21 @@ function W.PinRacks(sides)
 	return true
 end
 
--- The reveal, the minimal layout's (Console.ROLE's `reveal`): the main bar alone shows. Bars 2 and 3 and the side
--- bars in their racks fade in while you point anywhere over the bars, and out a moment after you leave, the bars'
--- housing growing up round bars 2 and 3 as they come and back down as they go (Housing.Grow): one frame, never two.
--- It is a piece of the family's "when it shows" kit (Shy.Visible) with a rule of its own: shown while pointed at.
--- So they are faded and nothing else, their keys work all the while and a fight changes nothing; they show too
--- while you carry a spell or an item to drop on a bar, and in Edit Mode. The bars are its alone meanwhile: a rule
--- you set on one of them stands down, and the racks' drawers too.
+-- The reveal, for layouts with `reveal` in Console.ROLE. Only the main bar shows. The others fade in while you point at
+-- the bars, carry something to drop on one, or are in Edit Mode, and the main bars' panel grows around them.
+-- It's a Shy.Visible piece with a fixed rule. While it's on it replaces any rule you set for those bars, and the side
+-- bars have no drawers. The bars are only faded, so their keys keep working.
 local REVEAL = { id = "shydock-reveal", rule = { when = { point = true }, rest = 0 },
-	why = "The minimal layout brings this bar in when you point at your bars." }
-local ROWS = { "bar2", "bar3" }   -- by their id in Shy.Bars: ours, else the game's
-local SIDES = { right = 1, left = -1 }
+	why = "Your layout shows this bar when you point at your bars." }
+local ROWS = { "bar2", "bar3" }
 
--- A row's frame, nil while there is none.
+-- The bar's frame, ours or the game's, or nil.
 local function RowFrame(id)
 	local bar = Shy.Bars.Get(id)
 	return bar and bar.frame or nil
 end
 
--- What the reveal fades for a bar frame: a bar of ours by its piece, so the housing behind its group fades with it
--- (the core's housings follow their pieces' alpha). The game's bars by their own frame.
+-- What to fade for a bar. For ShyBars' bars it's the HUD box, because the housing behind it follows the box's alpha.
 local function Faded1(frame)
 	for _, bar in ipairs(Shy.Bars.List()) do
 		if bar.frame == frame then
@@ -413,7 +382,7 @@ local function Faded1(frame)
 	return frame
 end
 
--- The "when it shows" rule a bar frame wears (its def's `rule`), nil for a frame no bar lists.
+-- The bar's Shy.Visible id, or nil if the frame isn't a bar.
 local function RuleOf(frame)
 	for _, bar in ipairs(Shy.Bars.List()) do
 		if bar.frame == frame then return bar.rule end
@@ -424,15 +393,14 @@ local shown = { on = false }
 local reveal
 local faded, rowsAt = {}, {}
 
--- The frames the reveal fades: bars 2 and 3, the side bars and their racks, listed anew. (The housing grows over
--- bars 2 and 3 as they come: H.Grow.)
+-- Returns the frames the reveal fades, always in the same table.
 local function Faded()
 	local n = 0
 	for _, id in ipairs(ROWS) do
 		local frame = RowFrame(id)
 		if frame then n = n + 1; faded[n] = Faded1(frame) end
 	end
-	for key, side in pairs(SIDES) do
+	for key, side in pairs(SIDE_OF) do
 		local bar = ns.Layout.RackBar(side)
 		if bar then n = n + 1; faded[n] = Faded1(bar) end
 		local rack = ns.Rack.frames and ns.Rack.frames[key]
@@ -442,13 +410,10 @@ local function Faded()
 	return faded
 end
 
--- Where bars 2 and 3 stand, wrapped as the housing is (the bars' own rectangles, read, never anchored to: they are
--- protected); none with neither on screen, kept as it was while a rectangle is secret.
--- Their rectangles as one: l, b, r, t; nil with neither on screen; false while one is secret.
-local RACK_ROWS = { "bar4", "bar5" }   -- the side bars, where the layout stands them as rows over bars 2 and 3
+-- Returns one rect around the bars above the main bar, nil if none show, or false while one is secret.
+local RACK_ROWS = { "bar4", "bar5" }   -- counted too in layouts that stack the side bars above bars 2 and 3
 function W.RowsRect()
 	local l, b, r, t
-	-- (The plan the racks stand by: read, not planned anew.)
 	local sideRows = ns.Rack.plan ~= nil and ns.Rack.plan.sideRows
 	for i = 1, #ROWS + #RACK_ROWS do
 		local id = ROWS[i] or (sideRows and RACK_ROWS[i - #ROWS])
@@ -462,6 +427,8 @@ function W.RowsRect()
 	return l, b, r, t
 end
 
+-- Updates shown.rows: that rect with the panel's margins, or nil. It's where the mouse brings the bars in, and how far
+-- the panel grows.
 local function Rows()
 	local l, b, r, t = W.RowsRect()
 	if l == false then return end
@@ -469,7 +436,6 @@ local function Rows()
 		shown.rows = nil
 		return
 	end
-	-- (Where the mouse calls them, and how far the housing grows.)
 	rowsAt[1], rowsAt[2], rowsAt[3], rowsAt[4] = Console.Wrap(l, b, r, t)
 	shown.rows = rowsAt
 end
@@ -478,8 +444,8 @@ local function In(x, y, l, b, r, t)
 	return l ~= nil and x >= l and x <= r and y >= b and y <= t
 end
 
--- Between the side bars past your frames (Console.STANDS' "past") while the bars are out: your frames stand there, and
--- the way from the rows to a side bar goes over them.
+-- Whether the mouse is between the two side bars, in layouts that put your unit frames there. You cross those frames to
+-- reach a side bar, and the bars shouldn't fade on the way.
 local function Between(x, y)
 	local plan = ns.Rack.plan
 	if not (shown.out and plan and plan.stand == "past") then return false end
@@ -488,7 +454,7 @@ local function Between(x, y)
 	return ll ~= nil and rr ~= nil and In(x, y, ll, lb, rr, lt)
 end
 
--- Is the mouse over the bars: the housing, the rows' housing, a rack (each as the console keeps its rectangle)?
+-- Whether the mouse is on the bars. x, y: the raw cursor position.
 local function Over(x, y)
 	local scale = UIParent:GetEffectiveScale()
 	x, y = x / scale, y / scale
@@ -503,28 +469,29 @@ function W.Revealing()
 	return shown.on
 end
 
--- The housing and the racks go with their bars: a bar that comes and goes by a rule of its own ("when it shows")
--- takes the frame behind it along, as shown as the most shown bar it holds. Which bars each holds is read as the
--- console moves, never as they fade.
+-- Panels fade with their bars, when you've set when a bar shows. A panel is as visible as its most visible bar.
+--   housing, right, left   lists of Shy.Visible ids of the bars in that panel
+--   frames                 the frames to fade for each
+--   held                   bar frame -> true for bars in a rack
 local with = { housing = {}, right = {}, left = {}, frames = { housing = {}, right = {}, left = {} }, held = {}, none = {} }
 
+-- Fills the lists. The first call registers them with V.Follow, which reads them on every fade.
 local function With()
 	local V = Shy.Visible
 	local held = with.held
 	wipe(held)
-	for key in pairs(SIDES) do
+	for key in pairs(SIDE_OF) do
 		wipe(with[key])
 		wipe(with.frames[key])
 		local rack = ns.Rack.frames and ns.Rack.frames[key]
-		-- (The bars its frame is round: one, or both in one block.)
 		for _, bar in ipairs(rack and ns.Rack.Placed(key) and ns.Rack.Holds(key) or with.none) do
 			held[bar] = true
-			-- (While the layout reveals its bars the racks are the reveal's.)
+			-- During the reveal, that fades the racks.
 			local rule = not shown.on and RuleOf(bar)
 			if rule then with[key][#with[key] + 1] = rule end
 		end
 		if with[key][1] then
-			-- (Out of its drawer the rack is its own panel; in one, the drawer draws the panel that slides.)
+			-- A drawer that draws a panel hides the rack's.
 			local d = racks[key]
 			with.frames[key][1] = (d and d.on and d.panel) or rack
 		end
@@ -535,17 +502,17 @@ local function With()
 	if rect and ns.Housing.dock then
 		local frames = with.frames.housing
 		frames[1] = ns.Housing.dock
-		frames[2] = ns.Housing.caps   -- (the dock's own gryphons, once it has drawn them)
+		frames[2] = ns.Housing.caps   -- the gryphons, or nil until they're drawn
 		V.Ruled(function(def)
 			local bar = def.frame
 			local l, b, r, t = nil, nil, nil, nil
 			if bar and not held[bar] then l, b, r, t = Console.Rect(bar) end
-			-- (A bar whose middle stands in the housing is one of its rows.)
+			-- A bar is in the panel if its middle is.
 			if l and In((l + r) / 2, (b + t) / 2, rect[1], rect[2], rect[3], rect[4]) then
 				with.housing[#with.housing + 1] = def.rule
 			end
 		end)
-		-- (Bars 2 and 3 are the reveal's meanwhile: the housing stays for them as they come.)
+		-- Keeps the panel visible while the reveal shows bars 2 and 3.
 		if shown.on then with.housing[#with.housing + 1] = REVEAL.id end
 	end
 	if with.told then return end
@@ -559,8 +526,7 @@ local function With()
 	end
 end
 
--- The layout came, went or moved: the reveal starts, stops (every frame its own alpha back) or follows, and what
--- goes with the bars is listed anew.
+-- Turns the reveal on or off for the layout in use, and reads the bars' rects and panels again. Call after either moved.
 function W.Reveal()
 	if not (driver and Shy.Visible) then return end
 	local L = ns.Layout
@@ -568,8 +534,8 @@ function W.Reveal()
 	local on = role ~= nil and role.reveal == true
 	local changed = on ~= shown.on
 	shown.on = on
-	-- (Just turned on, bars 2 and 3 may still stand where the last layout had them: the mouse is first looked at
-	-- without them, and they are read after. W.Touch reads them again once they stand in this layout's places.)
+	-- Right after turning on, bars 2 and 3 may still be where the last layout had them, so the first mouse check skips
+	-- them. W.Touch reads them again once they've moved.
 	local fresh = changed and on
 	if fresh then shown.rows = nil else Rows() end
 	With()
@@ -587,7 +553,7 @@ function W.Reveal()
 		})
 	end
 	if changed then
-		-- (The racks' drawers stand down for it, or come back: what goes with the bars is theirs to say.)
+		-- The drawers turn off for the reveal or come back after it, which changes the lists in With.
 		EachRack(Apply)
 		With()
 		reveal:Touch()
@@ -595,7 +561,7 @@ function W.Reveal()
 	if fresh then Rows() end
 end
 
--- What the menu docks under: the deck while it's up, else the quests.
+-- What the menu docks under: the deck (Deck.lua) while it shows, else ShyQuest's quests, else nil.
 local function UnderQuests()
 	local deck = ns.Deck and ns.Deck.base
 	if deck and deck:IsShown() then return deck end
@@ -604,9 +570,8 @@ local function UnderQuests()
 	return nil
 end
 
--- The drawers are made the first time they're wanted, so a screen without a console of ours builds none: the menu's
--- once a console is in use, a rack's once its rack is on the screen (or its pin is read or set). Made and applied in
--- the same call that shows them, never a frame late.
+-- W.Menu and W.Rack return a drawer, making it on the first call, so a screen without our layout has none. nil before
+-- W.Start.
 function W.Menu()
 	if menu or not W.started then return menu end
 	menu = Shy.Drawer.Create({
@@ -624,24 +589,20 @@ function W.Menu()
 	return menu
 end
 
--- A rack slides out away from the dock: the right one's grip is on its left, the left one's on its right.
 function W.Rack(key)
 	local d, side = racks[key], SIDE_OF[key]
 	if d or not (W.started and side and ns.Rack.frames[key]) then return d end
 	d = Shy.Drawer.Create({
 		id = "rack-" .. key, title = "Side bar", default = "open", pad = 0, bars = true,
-		-- (Its pull on the side facing its host, and hung from its bar: it goes where the bar goes, turned as it docks.)
 		side = function() return RackSide(key, side) end,
 		by = function() return RackBy(key) end,
-		-- (The bars its rack is round: one, or both side bars in one block.)
 		frames = function() return ns.Rack.Holds(key) end,
 		rect = function() return RackRect(key) end,
 		grip = function() return RackGrip(key, side) end,
 		near = function() return Near(key) end,
-		-- (The rack is a housing of the core's: the drawer slides it, and draws no panel of its own over it.)
+		-- wrap: the drawer slides the rack itself. housing: it hides the rack and slides a separate panel.
 		wrap = ns.Rack.Housing(key),
 		housing = not ns.Rack.Housing(key) and ns.Rack.frames[key] or nil,
-		-- (Not while its bar is off its dock: the rack stands round it where it is, with no drawer.)
 		shown = function()
 			return ns.Layout.IsActive() and not shown.on and ns.Rack.Placed(key) ~= nil and not ns.Rack.frames[key].shyOff
 		end,
@@ -655,7 +616,7 @@ function W.Rack(key)
 	return d
 end
 
--- Whatever is wanted now and not made yet.
+-- Makes the drawers that are needed now.
 function W.Made()
 	if not (W.started and ns.Layout.IsActive()) then return end
 	if not menu then W.Menu() end
@@ -666,23 +627,19 @@ end
 
 function W.Start()
 	if not Shy.Drawer then return end
-	W.revealer = Shy.Visible and Shy.Visible.driver or nil   -- (what steps the reveal: the kit's own clock)
-	-- The menu's box: pull and tray as one piece of the HUD. It draws nothing (the drawer does) and takes no
-	-- mouse but its mover's in layout mode and the pull's; Arrange.lua sizes it and gives it its home.
+	W.revealer = Shy.Visible and Shy.Visible.driver or nil   -- the frame whose OnUpdate fades the reveal
+	-- An invisible box around the menu. The drawer draws everything.
 	W.box = Shy.HUD.Create({
 		id = "shydock-menu", title = "Menu", name = "ShyDockMenu", group = "screen",
 		width = Console.DECK, height = Console.PULL, hang = true, grip = false,
 		layer = { hit = Hit, span = LAYER.span },
-		-- Docked under the quests (the deck, while they stand in it): it goes where they go, and comes away only when
-		-- you drag it off. With no quests up, it stands at its home under the map.
+		-- Without quests on screen it goes under the minimap.
 		dock = { to = UnderQuests, side = "BOTTOM", label = "Under the quests" },
-		point = { "TOPRIGHT", "TOPRIGHT", -Console.CORNER, -Console.PLACEHOLDER },   -- placeholder until Arrange.lua gives it a home
+		point = { "TOPRIGHT", "TOPRIGHT", -Console.CORNER, -Console.PLACEHOLDER },   -- until Arrange.lua places it
 		shown = function() return ns.Arrange.menu ~= nil end,
 		away = function() return ns.Arrange.menu == nil end,
-		-- (No switch: the menu stays on the screen with its drawer off. "Menu in a drawer" is a row in its panel.)
 	})
-	-- (Dragged, or carried along under the quests you hold: the menu's pull, panel and catcher hang on it, so the
-	-- engine moves them with it. Let go, they are measured again: W.Touch.)
+	W.box.parts = function() return menu and { menu.panel, menu.pull } or {} end
 	W.started = true
 	for _, name in ipairs({ "MicroMenuContainer", "BagsBar" }) do
 		local frame = _G[name]
@@ -692,14 +649,13 @@ function W.Start()
 	for _, event in ipairs(EVENTS) do driver:RegisterEvent(event) end
 	Shy.Entered(driver)
 	driver:SetScript("OnEvent", Shy.Clocked("ShyDock drawers: the game's news", function(_, event)
-		-- A fight begins: the parked rows are brought back while they still may be; after it they are parked again.
-		-- Rows that aren't parked (the drawer pinned out, or no drawer) have nothing to change as it begins.
-		-- (Only their scale changes: Arrange.Park sets that alone, and nothing else is arranged again.)
+		-- Parked rows get their size back as combat starts, the last moment they can be scaled, and are parked again
+		-- after it.
 		if event == "PLAYER_REGEN_DISABLED" then
 			fighting = true
 			if not ns.Arrange.parked then return end
 			if ns.Arrange.On() then ns.Arrange.Park() end
-			menu:Measure()   -- the catcher over them, at once
+			menu:Measure()   -- puts the click catcher over them now
 		elseif event == "PLAYER_REGEN_ENABLED" then
 			fighting = false
 			if ns.Arrange.On() and ns.Arrange.parked ~= W.Parked() then
@@ -717,8 +673,7 @@ function W.Start()
 		if piece == "bagbar" then W.Apply() end
 	end)
 	W.Apply()
-	-- Setup's picks for the racks wait for its reload when the layout they're for wasn't in use yet (ns.char.sides),
-	-- once the game has handed out its layouts.
+	-- Setup saves its picks here if the layout wasn't in use yet when you made them.
 	if ns.char.sides then
 		C_Timer.After(W.WAIT_PINS, function()
 			if ns.char.sides and W.PinRacks(ns.char.sides) then ns.char.sides = nil end

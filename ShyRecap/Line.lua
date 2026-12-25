@@ -12,7 +12,7 @@ local HOME = { "TOP", "TOP", 0, -4 }   -- until the column places it
 
 local box, line, ledger
 local tray             -- the line's tray: in the head's drawer, or alone
-local hold             -- the ledger's own box, hung from the line but sized apart from it
+local hold             -- the ledger's box, anchored to the line but sized separately
 local test             -- the sample view shown by "/shy recap test"
 local viewing          -- an earlier death shown in the ledger instead of the line's
 
@@ -173,7 +173,7 @@ function ns.SetupLine()
 	line.onClose = CloseLine
 	tray = Shy.Top.Tray(box, { lay = Lay })
 
-	-- The ledger's own box is carried. Hang places it on the line, and only its size is saved.
+	-- The ledger's box. Hang places it on the line, and only its size is saved.
 	hold = HUD.Create({
 		id = "shyrecap.ledger", title = "Death recap",
 		width = ns.LEDGER.w, height = 100, point = HOME, window = true,

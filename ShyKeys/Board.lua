@@ -1,26 +1,26 @@
--- ShyKeys: The controls: your keys drawn as the hand finds them, at any level
--- (Shy.Keys is written across this folder's files, in the order the TOC lists them.)
+-- Keys.Panel: your keys drawn as a keyboard, with a slider to see them at any level. Choice.lua's panel (Hot.Panel)
+-- goes above it and picks which hotkeys are drawn.
+--
+-- A "cap" is one drawn key. A "job" is one ability of the class layout and the key it goes on (Jobs.lua).
 
 local ADDON, ns = ...
 
 local Shy, UI = Shy, Shy.UI
 local Keys = Shy.Keys
-local DB = ns.DB
-local BindingCalled, Button, EMPTY, FORM_KEYS = ns.BindingCalled, ns.Button, ns.EMPTY, ns.FORM_KEYS
-local Follow, HOT, Hot, ICON = ns.Follow, ns.HOT, ns.Hot, ns.ICON
-local Mine, Pick, Scheme, Slots = ns.Mine, ns.Pick, ns.Scheme, ns.Slots
-local Turn, waiting = ns.Turn, ns.waiting
+local BindingCalled, EMPTY, FORM_KEYS = ns.BindingCalled, ns.EMPTY, ns.FORM_KEYS
+local HOT, Hot, ICON = ns.HOT, ns.Hot, ns.ICON
+local Scheme, Slots, Turn = ns.Scheme, ns.Slots, ns.Turn
 
 ---------------------------------------------------------------------------
--- The controls: your keys drawn as the hand finds them, at any level
+-- Skipping needless redraws
 ---------------------------------------------------------------------------
 
--- Whether a piece already shows this very state (a window shows it, the room refreshes it, the window refreshes its
--- page: one drawing). Anything that changes what it shows (keys laid out or put back, how you move, your bars, the
--- level, your level) makes the next call draw again.
--- kept: a piece shown again or told the level, with nothing pressed: it stands as drawn while none of that moved.
--- Otherwise (a press, a pick) it is drawn again, once a frame, and every other piece draws again at its next look:
--- a pick may change what it shows without any of the rest moving.
+-- Returns true if a piece already shows the current state, so its Refresh can stop. One click can refresh the same
+-- piece several times in a frame, and a redraw is slow.
+-- what: anything else the piece's drawing depends on, like the level it shows.
+-- kept: pass true when you didn't press anything (the piece was just shown, or told the level). It then stays as
+-- drawn until something changes. Without it, the piece redraws at most once per frame, and the other pieces redraw
+-- the next time they're refreshed, because a pick can change them too.
 local touched = 0
 local function Drawn(piece, what, kept)
 	if not kept then touched = touched + 1 end
@@ -40,17 +40,16 @@ end
 
 local C = UI.colors
 local Theme = Shy.Theme
-local CAPROW = 24               -- a button's height
 
--- The words on the button that ends setup: a character set up before saves changes, a new one starts playing.
+-- The label of setup's last button. It depends on whether this character has been set up before.
 function Keys.Saves()
 	local setup = Shy.Setup
 	return setup and setup.Done and setup.Done() and "Save changes" or "Start playing"
 end
 local GAP = 8
 
--- Two hands on a keyboard: the plain keys on the left, the same keys with Shift on the right, each the board
--- as a hand meets it (the rows stepped in as a keyboard's are, in caps) with the mouse's side keys past it.
+-- The board is drawn twice: plain keys on the left, the same keys with Shift on the right. Each half ("hand") has
+-- the mouse's two side buttons after it. x is how far a row is indented, in key widths.
 local BOARD = {
 	{ x = 0, keys = { "1", "2", "3", "4", "5" } },
 	{ x = 0.5, keys = { "Q", "W", "E", "R", "T" } },
@@ -59,38 +58,37 @@ local BOARD = {
 }
 local MOUSE = { { key = "BUTTON4", row = 2 }, { key = "BUTTON5", row = 3 } }
 local VIEW = {
-	span = 7.5,              -- a hand's width, in caps: the board's widest row and the mouse's keys past it
-	mouse = 6.5,             -- where the mouse's keys stand, in caps from the hand's left
-	apart = 28,              -- between the hands
+	span = 7.5,              -- width of one half, in keys, with the mouse buttons
+	mouse = 6.5,             -- where the mouse buttons start, in keys from the left
+	apart = 28,              -- between the two halves
 	inner = 3,               -- between two caps
-	tall = 1.24,             -- a cap's height to its width
-	most = 54,               -- the widest a cap's step grows, however wide the room flows
-	label = UI.TYPE.small,              -- the key's letter on its cap
-	name = UI.TYPE.tiny,                -- the macro's name along its foot
-	caption = 18,            -- the words over each hand
-	turns = 3,               -- what changes at a level: rows a column
+	tall = 1.24,             -- a cap's height for each pixel of width
+	most = 54,               -- the widest a cap gets, with its gap
+	label = UI.TYPE.small,
+	name = UI.TYPE.tiny,
+	caption = 18,
+	turns = 3,               -- rows per column in the list of what changes at a level
 	turnRow = 32,
-	ruler = 38,              -- the level's slider
-	arrow = 24,              -- the buttons either side of it
-	notch = { 2, 5 },        -- a mark under the slider where something changes
-	mark = 5,                -- a cap's corner mark: a key of yours that changes
+	ruler = 38,              -- height of the level slider
+	arrow = 24,
+	notch = { 2, 5 },
+	mark = 5,
 }
 
--- A key as its cap says it: "Q", "4", "M4".
+-- Returns the letter drawn on a cap: "Q", "4", "M4".
 local function Cap(key)
 	return (key:gsub("^SHIFT%-", ""):gsub("^BUTTON(%d)", "M%1"))
 end
 
--- One cap: the family's keyed plate, the key's letter at its corner, the ability in a slot, the macro's name
--- along its foot. Made ahead a few a frame while the /shy window is open (Keys.Ahead), kept by the size of its slot
--- until a board takes it; a board finding none makes its own.
-local AHEAD = { now = 2, turn = 2 }   -- ms of making caps: as a board is made, then a frame
-local spare, apart = {}, CreateFrame("Frame")   -- slot size -> caps made ahead; where they wait, out of sight
+-- A cap is slow to make, and a board needs dozens. So Keys.Ahead makes spare ones, a few per frame, while the /shy
+-- window is open. A board takes the spare caps of its size and makes the rest itself.
+local AHEAD = { now = 2, turn = 2 }   -- ms spent making caps: when a board is made, then per frame
+local spare, apart = {}, CreateFrame("Frame")   -- spare[cap width] = { cap, ... }. apart is their hidden parent.
 apart:Hide()
 local function SlotOf(size) return Shy.Slot.SIZES[size >= 40 and "compact" or "small"] end
 local function MakeCap(parent, slot, size)
 	local cap = CreateFrame("Button", nil, parent)
-	cap:SetSize(size, math.floor(size * VIEW.tall))   -- (sized before it is dressed: dressed once)
+	cap:SetSize(size, math.floor(size * VIEW.tall))   -- before KeyPlate, which redraws its art on a resize
 	UI.KeyPlate(cap)
 	cap:EnableMouse(true)
 	cap.letter = UI.Text(cap, "", VIEW.label, true, C.dim)
@@ -107,7 +105,7 @@ local function MakeCap(parent, slot, size)
 	cap.name:SetPoint("BOTTOM", 0, 3)
 	cap.name:SetJustifyH("CENTER")
 	cap.name:SetWordWrap(false)
-	-- (a key of yours that does something now and gets a button of its own: marked, said on its hover)
+	-- Marks a key you use for something now that would change.
 	cap.mark = cap:CreateTexture(nil, "OVERLAY")
 	cap.mark:SetSize(VIEW.mark, VIEW.mark)
 	cap.mark:SetPoint("TOPRIGHT", -4, -5)
@@ -116,7 +114,6 @@ local function MakeCap(parent, slot, size)
 	cap.mark:Hide()
 	return cap
 end
--- (kept by their size: a plate sized again is dressed again, the whole of its art)
 local function NewCap(parent, size, high)
 	local kept = spare[size]
 	local cap = kept and kept[#kept]
@@ -132,8 +129,8 @@ local function NewCap(parent, size, high)
 	return cap
 end
 
--- The caps a board `width` wide holds, made ahead until `deadline` (debugprofilestop's): true once they are all
--- there. (A cap of every key on both hands: the board's rows and the mouse's keys, twice.)
+-- Makes spare caps for a board `width` wide, until `deadline` (a debugprofilestop time in ms). Returns true once
+-- there are enough for a whole board.
 local function Unit(width) return math.min(VIEW.most, math.floor((width - VIEW.apart) / (2 * VIEW.span))) end
 function Keys.Ahead(width, deadline)
 	local size = Unit(width) - VIEW.inner
@@ -148,8 +145,8 @@ function Keys.Ahead(width, deadline)
 	return true
 end
 
--- What changes at a level, a row: the key on its plate (as wide as its words), the ability's picture, its name,
--- what is new under it. Made ahead as the caps are (Keys.AheadTurns), sized for its column as it is taken.
+-- A "turn" is one change at a level: a new ability, or one that grows or moves. These are the rows that list them,
+-- also made ahead (Keys.AheadTurns).
 local TURN = { plate = 54, spare = {} }
 local function MakeTurn(parent)
 	local row = CreateFrame("Frame", nil, parent)
@@ -194,9 +191,8 @@ function Keys.AheadTurns(deadline)
 	return true
 end
 
--- A step of the keys' page: its number on a key's plate, what it is, and under it one sentence that guides; at
--- the right, beside the title, a few words (how many keys change).
---   Hot.StepHead(parent, n, width) -> f: f.title, f.say, f.side; f:Fit() sizes it to what it says (-> its height)
+-- A numbered step's heading: f.title, f.say (a sentence under it) and f.side (a few words on the right). Call f:Fit()
+-- after changing f.say. It returns the new height.
 function Hot.StepHead(parent, n, width)
 	local f = CreateFrame("Frame", nil, parent)
 	f.plate = CreateFrame("Button", nil, f)
@@ -224,8 +220,7 @@ function Hot.StepHead(parent, n, width)
 	return f
 end
 
--- More of a list, a click away: its words in the middle of a line between two hairlines, lit under the mouse.
---   Hot.More(parent, width, onClick) -> b: b:Set(words) (nil or "": hidden); b.text
+-- A "Show more" button for a list. b:Set(words) sets its text, or hides it for nil or "".
 HOT.moreTall = 24
 function Hot.More(parent, width, onClick)
 	local b = CreateFrame("Button", nil, parent)
@@ -259,22 +254,20 @@ function Hot.More(parent, width, onClick)
 	return b
 end
 
--- The keys' controls for this character's class: how things stand, lay them out, put yours back, follow the
--- build; and the keys themselves on two hands at the level the slider picks (yours to start with), what each
--- does then, what comes at that level, and how each key grows on its hover. f:Refresh() says how things stand.
--- With a plan (setup's page) the hotkeys' choice is a pick for Finish (plan.keys.pick: "shy", "own" or "off"),
--- and the two buttons and the build's switch stay in the /shy window.
--- part: one part alone, a page of setup's walk through your keys: "choose" (the three choices and what the lit one
--- means), "changes" (what it changes, key by key) or "board" (your keys on two hands, at any level).
+-- plan: setup's record of your choices. Picks only go into plan.keys.pick ("shy", "own" or "off") and take effect
+--   when setup finishes. Nil in the /shy window, where a button applies them.
+-- part: builds only one part. "choose" is the three choices, "changes" is the list of keys that change, "board" is
+--   the drawn keys. Nil builds all three as numbered steps.
+-- cut: true when the /shy window builds it. Building then pauses between pieces (Shy.HubTurn) to keep the game
+--   smooth, so this must run where HubTurn can yield.
+-- If f.resized is set, it's called when the height changes.
 function Keys.Panel(parent, width, plan, part, cut)
-	-- (cut: made by the /shy window's room, which may end its turn between two parts)
 	local function Cut() if cut then Shy.HubTurn() end end
 	local f = CreateFrame("Frame", nil, parent)
-	local view = { level = nil }   -- the story, worked out as the panel shows; the level shown
-	-- (the keys drawn alone: no step heads, buttons or switch, as none of them would show)
+	-- What's drawn: level, yours (true if that's your level), levels, changes, story and jobs (from Keys.Story), pad
+	-- (the gamepad), bare (no abilities, only what the keys do), now (your bars as they are).
+	local view = { level = nil }
 	local lean = part == "board"
-	-- Three steps, one under the other: choose, what that changes, your keys. Each says what to do there.
-	-- (one part alone has no step heads: the page's own heading says what it is)
 	if not part then
 		f.step1 = Hot.StepHead(f, 1, width)
 		f.step1:SetPoint("TOPLEFT")
@@ -288,7 +281,6 @@ function Keys.Panel(parent, width, plan, part, cut)
 			f:Refresh()
 		end
 	end
-	-- The choice: set up for you, on your own hotkeys, or everything as it was before; what of yours each changes.
 	f.hot = Hot.Panel(f, width, plan, function()
 		f:Refresh()
 		if f.resized then f.resized() end
@@ -296,7 +288,8 @@ function Keys.Panel(parent, width, plan, part, cut)
 	Cut()
 	f.part = part
 	local third = math.floor((width - 2 * GAP) / 3)
-	-- An earlier layout's keys: one press draws your bars as they are now, another the new layout again.
+	-- Shown when your keys come from an older version of the layout. Switches the drawing between your bars as they are
+	-- and the new layout.
 	f.flip = UI.Button(f, "", third - GAP, function()
 		view.now = not view.now
 		f.drawn = nil
@@ -305,10 +298,9 @@ function Keys.Panel(parent, width, plan, part, cut)
 	f.flip:Hide()
 	if lean then
 		f.hot:SetPoint("TOPLEFT")
-		f.flip:SetPoint("TOPLEFT", f.hot, "BOTTOMLEFT", third + GAP, -12)
 	else
 		if f.step1 then f.hot:SetPoint("TOPLEFT", f.step1, "BOTTOMLEFT", 0, -12) else f.hot:SetPoint("TOPLEFT") end
-		-- One button makes the choice looked at (it says which); beside it, that until then nothing is changed.
+		-- Clicking a choice only previews it. This button applies it.
 		f.lay = UI.Button(f, "", third, function()
 			f.hot:Use()
 			f:Refresh()
@@ -320,7 +312,6 @@ function Keys.Panel(parent, width, plan, part, cut)
 		f.hint:SetWidth(third - 4)
 		f.hint:SetJustifyH("LEFT")
 		Cut()
-		-- Following your talents, a line of its own under the button, saying what it does (not a part of setting up).
 		f.follow = UI.Checkbox(f, "Follow my talents", function()
 			local mine = Keys.Mine()
 			return mine ~= nil and mine.addon.db.keysFollow == true
@@ -337,33 +328,31 @@ function Keys.Panel(parent, width, plan, part, cut)
 		f.flip:SetPoint("LEFT", f.lay, "RIGHT", GAP, 0)
 		Cut()
 		for _, piece in ipairs({ f.lay, f.hint, f.follow, f.followSay }) do piece:SetShown(plan == nil) end
-		-- One part alone: the buttons go too, but under the choices in the /shy window (nothing changes until it is
-		-- pressed).
 		if part and (plan or part ~= "choose") then
 			for _, piece in ipairs({ f.lay, f.hint, f.follow, f.followSay }) do piece:Hide() end
 		end
 	end
 
-	-- Step 1's sentence and the button: how things stand.  -> who is watched, and whether their keys are laid out
+	-- Updates step 1's sentence and the button. Returns the class addon's entry and whether its keys are laid out.
 	local function Said(self)
 		local mine = Keys.Mine()
 		local laid = mine ~= nil and Keys.Has(mine.addon)
 		self.hot:Refresh()
 		if lean then return mine, laid end
-		-- Step 1's sentence: what the choice lit (or under the mouse) gives you, and when it is done.
+		-- shown: the choice being looked at. state: the choice in use.
 		local shown, state = self.hot.shown, self.hot:State()
 		local done = plan and Keys.Saves() or "the button below"
-		if not self.step1 then   -- (one part alone: no step 1 to say it)
+		if not self.step1 then   -- only one part was built, so there's no sentence to set
 		elseif not mine then
 			self.status:SetText(Keys.NoneSaid())
 		elseif plan == nil and laid and Keys.Old(mine.addon) then
-			self.status:SetText("There's a new key layout, shown below. Water and each potion get their own key, your stances, forms or auras are on 1 2 3, and your racials are on Shift + 1 and 2. Your keys stay as they are until you press Update my keys.")
+			self.status:SetText("There's a new key layout, shown below. Your keys stay as they are until you press Update my keys.")
 		elseif shown == "shy" and state == "shy" then
 			local _, name = nil, nil
 			if mine.opts.build then _, name = mine.opts.build() end
 			self.status:SetText(("Your keys are set up%s. Each ability lands on its key when you learn it. Move one and it stays where you put it."):format(name and (" for " .. name) or ""))
 		elseif shown == "shy" then
-			self.status:SetText(("Every ability gets its own key close to your hand, and lands on it when you learn it. Nothing changes until you press %s."):format(done))
+			self.status:SetText(("Every ability gets a key close to your hand, and lands on it when you learn it. Nothing changes until you press %s."):format(done))
 		elseif shown == "own" then
 			self.status:SetText("Your hotkeys stay as they are, and abilities go on the keys you already use. If a key already does something else, its ability waits.")
 		else
@@ -371,7 +360,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 				or "Everything stays exactly as you have it now.")
 		end
 		if self.step1 then self.step1:Fit() end
-		-- The button: the choice looked at, when it isn't the one in use.
+		-- pending is the choice the button would apply. It's nil if the one shown is already in use.
 		local pending = self.hot:Pending()
 		local block = pending and pending ~= "off" and not laid and self.hot.says and self.hot.says.block
 		self.lay:SetLabel(self.hot:Label())
@@ -383,12 +372,12 @@ function Keys.Panel(parent, width, plan, part, cut)
 		return mine, laid
 	end
 
-	-- The choice alone, or what it changes alone: no keys drawn, so none are made. As tall as that part.
+	-- These two parts need no drawn keys, so stop here.
 	if part == "choose" or part == "changes" then
 		local function Fit(self)
 			self:SetSize(width, self.hot:GetHeight() + ((plan == nil and part == "choose") and HOT.buttons or 0))
 		end
-		-- (the gamepad looked at, or picked in setup: its own choice or list in the keyboard's place, made as first needed)
+		-- True if the gamepad's version of this part goes in the keyboard's place.
 		local function PadShown()
 			if not ns.PadChoose then return false end
 			if plan then return plan.keys ~= nil and plan.keys.pad == true end
@@ -405,7 +394,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 			if self.pad then self.pad:SetShown(pad) end
 			if pad then
 				for _, piece in ipairs(keyboard) do piece:Hide() end
-				self.pad.foot = self.hot.foot   -- (the window's foot holds its one button, as it holds the keyboard's Save)
+				self.pad.foot = self.hot.foot   -- both put their button at the bottom of the window
 				self.pad:Refresh()
 				self:SetSize(width, self.pad:GetHeight())
 				return
@@ -426,7 +415,6 @@ function Keys.Panel(parent, width, plan, part, cut)
 		return f
 	end
 
-	-- The two hands.
 	Cut()
 	local unit = Unit(width)
 	local size = unit - VIEW.inner
@@ -435,18 +423,19 @@ function Keys.Panel(parent, width, plan, part, cut)
 	local board = CreateFrame("Frame", nil, f)
 	board:SetSize(hands, VIEW.caption + #BOARD * (high + VIEW.inner))
 	if lean then
-		f.hot:Hide()   -- (it still says which keys the board is drawn for)
+		f.hot:Hide()   -- still needed: it knows which choice the board draws
 		board:SetPoint("TOP", f, "TOP", 0, 0)
+		f.flip:SetPoint("TOP", board, "BOTTOM", 0, -14)
 	else
 		f.step3 = Hot.StepHead(f, 3, width)
 		f.step3:SetPoint("TOPLEFT", plan and f.hot or f.follow, "BOTTOMLEFT", 0, -24)
 		board:SetPoint("TOP", f.step3, "BOTTOM", 0, -10)
 	end
 	board:SetPoint("LEFT", f, "LEFT", math.floor((width - hands) / 2), 0)
-	-- Whose hotkeys the keys are drawn for, and whether those are the ones bound now.
+	-- Names the choice drawn, and whether it's in use or a preview.
 	f.whose = UI.Text(board, "", UI.TYPE.note, true, C.head)
 	f.whose:SetPoint("TOPRIGHT")
-	-- Where each cap stands: made as the board is, a few a frame after it where none were made ahead (Place, below).
+	-- Only the positions for now. Place and Make, below, add the caps over the next frames.
 	f.caps = {}
 	local places = {}
 	for side, shift in ipairs({ "", "SHIFT-" }) do
@@ -463,7 +452,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 	end
 	Cut()
 
-	-- The level: a slider from 1 to the top, a notch where anything changes, a step to the change before and after.
+	-- The level slider. The arrows on its sides jump to the previous and next level where something changes.
 	local top = GetMaxLevelForPlayerExpansion()
 	local function Mine() return math.max(1, math.min(top, UnitLevel("player"))) end
 	local function Step(by)
@@ -488,20 +477,23 @@ function Keys.Panel(parent, width, plan, part, cut)
 	end, { width = reach, format = function(v)
 		return v == Mine() and ("%d, yours"):format(v) or tostring(v)
 	end })
-	f.level:SetPoint("TOPLEFT", board, "BOTTOMLEFT", VIEW.arrow + GAP - math.floor((width - hands) / 2), -14)
+	-- The gap between the board and the slider. In the "board" part the flip button goes in it.
+	local function Below() return 14 + (lean and f.flip:IsShown() and f.flip:GetHeight() + 14 or 0) end
+	local function PlaceLevel()
+		f.level:SetPoint("TOPLEFT", board, "BOTTOMLEFT", VIEW.arrow + GAP - math.floor((width - hands) / 2), -Below())
+	end
+	PlaceLevel()
 	f.before:SetPoint("BOTTOMRIGHT", f.level, "BOTTOMLEFT", -GAP, -4)
 	f.after:SetPoint("BOTTOMLEFT", f.level, "BOTTOMRIGHT", GAP, -4)
 	f.notches = {}
 	Cut()
 
-	-- What changes at the level shown (or, when nothing does, at the next level that changes).
-	-- (a caption with a hairline to the right, as the window's captions are)
 	f.turnsHead = UI.Text(f, "", UI.TYPE.note, true, C.dim)
 	f.turnsHead:SetPoint("TOPLEFT", f.level, "BOTTOMLEFT", -(VIEW.arrow + GAP), -14)
 	f.turnsRule = f:CreateTexture(nil, "ARTWORK")
 	Theme.Paint(f.turnsRule, C.border, Shy.UI.RULE.faint)
 	f.turnsRule:SetHeight(1)
-	-- (both ends on the caption's line: an end on the panel's own right would take the panel's middle height)
+	-- Both ends are tied to the caption. Tying the right end to the panel would pull the line to the panel's middle.
 	f.turnsRule:SetPoint("LEFT", f.turnsHead, "RIGHT", 10, 0)
 	f.turnsRule:SetPoint("RIGHT", f.turnsHead, "LEFT", width, 0)
 	f.turns = {}
@@ -522,15 +514,14 @@ function Keys.Panel(parent, width, plan, part, cut)
 		if f.Turns then f.Turns(view.level) end
 		if f.resized then f.resized() end
 	end)
-	-- (as tall as the hotkeys' piece and the rows of what changes at the level shown: Turns sets it)
+	-- The height down to the list of changes. Turns adds the list's height.
 	local function Above()
 		local top = part == "board" and 0 or (f.step1:GetHeight() + 12 + f.hot:GetHeight() + (plan and 0 or HOT.buttons) + 24 + f.step3:GetHeight() + 10)
-		return top + board:GetHeight() + 14 + VIEW.ruler + 14 + 16 + 6
+		return top + board:GetHeight() + Below() + VIEW.ruler + 14 + 16 + 6
 	end
 	f:SetSize(width, Above() + VIEW.turns * VIEW.turnRow + 16)
 
-	-- A key's hover: what its macro is for, and every ability it casts as you level; a key of yours that
-	-- changes, what it does now.
+	-- Adds what the key does now to its tooltip, if that would change.
 	local function Changing(cap, sections)
 		local change = cap.change
 		if change and change.from ~= "" then
@@ -549,7 +540,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 		end
 		if not job and cap.extra then
 			Shy.Hover.Show(cap, { title = "Extra button", note = Keys.Key(cap.key),
-				sections = Changing(cap, { { rows = { { text = ("A free button for you, on the %s flyout."):format(cap.side) } } } }) },
+				sections = Changing(cap, { { rows = { { text = ("A free button for you, on the %s side bar."):format(cap.side) } } } }) },
 				{ side = "TOP" })
 			return
 		end
@@ -562,7 +553,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 		end
 		local sections = { { rows = { { text = job.what } } } }
 		if #rows > 1 or (rows[1] and rows[1].text ~= job.what) then sections[2] = { title = "As you level", rows = rows } end
-		if cap.waits then   -- (another stands in here: say whose key it is, waiting at your trainer)
+		if cap.waits then   -- another job is using this key until you train the one meant for it
 			sections[#sections + 1] = { rows = { { text = ("%s comes here once you learn it at your trainer."):format(cap.home.name),
 				color = C.alert } } }
 		end
@@ -574,7 +565,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 	end
 	local function Unhover(self) Shy.Hover.Hide(self) end
 
-	-- What a cap shows, put on only where it differs from what it showed: a level dragged changes a few caps.
+	-- Sets only what changed since the last draw. Dragging the slider redraws every cap, but few of them change.
 	local function Put(cap, icon, iconAlpha, empty, fresh, name, ink, soon, mark, tone, lit, alpha)
 		local was = cap.was
 		local all = was == nil
@@ -584,7 +575,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 		end
 		if all or was.icon ~= icon then cap.icon:SetTexture(icon) was.icon = icon end
 		if all or was.iconAlpha ~= iconAlpha then cap.icon:SetAlpha(iconAlpha) was.iconAlpha = iconAlpha end
-		-- (a slot comes neither empty nor fresh: each one's first word is a repaint too)
+		-- A new slot is neither empty nor fresh, so skip the repaint for those.
 		if all then was.empty, was.fresh = false, false end
 		if was.empty ~= empty then cap.slot:Empty(empty) was.empty = empty end
 		if was.fresh ~= fresh then cap.slot:Fresh(fresh) was.fresh = fresh end
@@ -592,18 +583,22 @@ function Keys.Panel(parent, width, plan, part, cut)
 		if all or was.ink ~= ink then Theme.Ink(cap.name, ink) was.ink = ink end
 		if all or was.soon ~= soon then cap.soon:SetText(soon) was.soon = soon end
 		if all or was.mark ~= mark then cap.mark:SetShown(mark) was.mark = mark end
-		-- (a cap comes untoned and unlit: a plate's first tone is a whole repaint, so only one it differs from)
+		-- A new cap has no tone and isn't lit. SetTone repaints the whole plate.
 		if all then was.tone, was.lit = nil, false end
 		if was.tone ~= tone or was.lit ~= lit then cap:SetTone(tone, lit) was.tone, was.lit = tone, lit end
 		if all or was.alpha ~= alpha then cap:SetAlpha(alpha) was.alpha = alpha end
 	end
 
-	-- What every cap at a level reads, worked out once a drawing (its tables kept from one to the next).
+	-- What all caps need to know about a level, worked out once per draw. The tables are reused.
+	--   on[key]      the job on a key at that level
+	--   home[key]    the job whose usual key it is
+	--   fresh[key]   true if something changes there at that level
+	--   keep         the stance, form or aura your build stays in
 	local at = { on = {}, home = {}, fresh = {} }
 	local function Read(level)
 		local mine = Keys.Mine()
 		at.mine, at.level, at.current, at.scheme = mine, level, math.max(1, math.min(top, UnitLevel("player"))), Scheme()
-		at.keep = mine and Keys.Keep(mine.opts, level, view.jobs, view.pad and "pad" or nil)   -- (the aura, stance or form your build stays in then)
+		at.keep = mine and Keys.Keep(mine.opts, level, view.jobs, view.pad and "pad" or nil)
 		at.jobs = view.levels and view.levels[level] or EMPTY
 		wipe(at.on)
 		wipe(at.home)
@@ -619,13 +614,12 @@ function Keys.Panel(parent, width, plan, part, cut)
 		end
 	end
 
-	-- A cap at the level read: the job standing on its key then, else the one whose key it is (dim: where it
-	-- stands meanwhile, or the level it comes at), else nothing of ours.
+	-- Draws one cap: the job on it at this level, else the job whose usual key it is (dim), else what the key does.
 	local function PaintCap(cap)
 		local level, jobs, mine, keep = at.level, at.jobs, at.mine, at.keep
 		local job = at.on[cap.key]
 		local own = at.home[cap.key]
-		if view.bare then job, own = nil, nil end   -- (as it was before: no ability of ours on any key)
+		if view.bare then job, own = nil, nil end
 		cap.job = job or own
 		cap.home = own
 		cap.waits = own and job and own ~= job and level == at.current and Keys.CouldTrain(own) or nil
@@ -636,12 +630,12 @@ function Keys.Panel(parent, width, plan, part, cut)
 		local icon, iconAlpha, empty, fresh, name, ink, soon, tone, lit, alpha = nil, 1, true, false, "", C.text, "", nil, false, 1
 		if job then
 			local info = jobs[job]
-			-- (its key does something else in the hotkeys drawn: the ability faint, and what the key does)
+			-- busy: what the key does instead with the hotkeys drawn. "nothing" means it isn't bound at all.
 			local other = cap.busy and cap.busy ~= "nothing"
 			icon, iconAlpha, empty, fresh = info.icon or ICON, other and 0.35 or 1, false, at.fresh[cap.key] == true
 			name = other and cap.busy or job.name
 			ink = cap.busy and C.alert or C.text
-			-- (the one your build stays in, on its key of 1 2 3: its name in green)
+			-- The stance, form or aura your build stays in gets a green name.
 			if job.spell and keep and info.name == keep.name then
 				cap.keep = keep.word
 				if not cap.busy then ink = C.good end
@@ -649,46 +643,42 @@ function Keys.Panel(parent, width, plan, part, cut)
 		elseif own then
 			local first = view.story[own] and view.story[own][1]
 			local now = jobs[own]
-			if now then   -- standing on another key meanwhile: its picture faint, and where it is
+			if now then   -- on another key for now
 				icon, iconAlpha = now.icon or ICON, 0.35
 				name = now.key and ("on " .. (now.key:find("^SHIFT%-") and "Shift " or "") .. Cap(now.key)) or own.name
 			else
 				soon = first and first.level > level and tostring(first.level) or ""
 				name = own.name
 			end
-			-- (a key that does something else, in the hotkeys drawn: what it does, so yours read as yours)
 			if cap.busy and cap.busy ~= "nothing" and not now then
 				soon, name = "", cap.busy
 			end
-			-- (at your level, its ability waits at your trainer)
 			if level == at.current and Keys.CouldTrain(own) and not now then name = "Train" end
 			ink = C.dim
 		else
-			-- 1 2 3 for a class with a stance bar: what you stay in, as the game's bar has it.
-			-- (where the key presses the stance bar in the keys drawn; or nothing yet, and a layout gives it that)
+			-- 1, 2 and 3 can press the stance bar. Draw the stance's icon from there.
 			local pressed = mine and tonumber(cap.key) and tonumber(cap.key) <= FORM_KEYS and Keys.Doing(cap.key)
 			local stance = pressed and tonumber(pressed:match("^SHAPESHIFTBUTTON(%d+)$"))
 			local spell, _
 			if stance then icon, _, _, spell = GetShapeshiftFormInfo(stance) end
 			cap.stance = stance and (mine.opts.stances or "what you stay in") or nil
 			empty = icon == nil
-			-- A key you move with says which way (forward and back by name), its plate in your color.
 			local scheme = at.scheme
 			local moving = scheme.move[cap.key]
-			-- A key of the number row with no job: an extra button, on one of the flyouts.
+			-- A number key with no job is a free button for you. The flyouts are the two side bars: HOT.plain on the
+			-- left, HOT.bar on the right.
 			local extra = not stance and view.board and view.board[cap.key]
 			local bar, place = (extra or ""):match("^(MULTIACTIONBAR%dBUTTON)(%d+)$")
 			cap.extra = (bar == HOT.plain or bar == HOT.bar) and tonumber(place) or nil
 			cap.side = bar == HOT.plain and "left" or "right"
-			-- Any other key that does something of the game's, in the hotkeys drawn: what it does.
+			-- Any other key shows what it does in the game. An action bar button is shortened to "Bar" or "Bar 5", and
+			-- only shown with everything as you had it.
 			local command = not (stance or moving or cap.extra) and Keys.Doing(cap.key) or ""
 			local does = command ~= "" and (view.bare or not Slots(command, EMPTY)) and GetBindingName(command) or nil
-			-- (a bar's button, with everything as you had it: said short, the main bar's by its place)
 			if does and Slots(command, EMPTY) then does = command:match("^ACTIONBUTTON(%d+)$") and ("Bar " .. command:match("%d+$")) or "Bar" end
 			name = spell and C_Spell.GetSpellName(spell) or cap.key == scheme.forward and "Forward"
 				or cap.key == scheme.back and "Back" or moving and "Move" or cap.extra and "Extra" or does or ""
 			ink = moving and C.head or (cap.extra or does) and C.dim or C.text
-			-- (the one your build stays in: its name in green)
 			if stance and spell and keep and C_Spell.GetSpellName(spell) == keep.name then
 				cap.keep = keep.word
 				ink = C.good
@@ -696,7 +686,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 			tone, lit = moving and Theme.Accent or nil, moving == true
 			alpha = (icon or stance or moving or cap.extra) and 1 or does and 0.8 or 0.45
 		end
-		-- Your bars as they are now: on the key, what its button holds.
+		-- Your bars as they are now: show what's on the key's button.
 		if view.now and mine then
 			local command = GetBindingAction(cap.key)
 			local slots = command ~= "" and Slots(command, mine.opts) or nil
@@ -712,8 +702,6 @@ function Keys.Panel(parent, width, plan, part, cut)
 		Put(cap, icon, iconAlpha, empty, fresh, name or "", ink, soon, mark, tone, lit, alpha)
 	end
 
-	-- Every cap at a level.
-	-- (the gamepad: its board in the hands' place, the slider and what changes under it as they are)
 	local function Paint(level)
 		Read(level)
 		if view.pad then
@@ -727,7 +715,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 		end
 	end
 
-	-- A cap in its place, painted at the level drawn when it comes after the drawing.
+	-- Adds one cap. If the board was already drawn, the new cap is drawn right away.
 	local function Place(spot)
 		local cap = NewCap(board, size, high)
 		cap:SetPoint("TOPLEFT", spot.x, spot.y)
@@ -739,7 +727,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 		f.caps[#f.caps + 1] = cap
 		if at.level then PaintCap(cap) end
 	end
-	-- Caps made until `deadline`: true once every one is.
+	-- Adds caps until `deadline`. Returns true once they're all there.
 	local function Make(deadline)
 		while #f.caps < #places do
 			Place(places[#f.caps + 1])
@@ -749,13 +737,13 @@ function Keys.Panel(parent, width, plan, part, cut)
 	end
 	Cut()
 	if not Make(debugprofilestop() + AHEAD.now) then
-		-- (the rest a few a frame, while the board is in sight)
+		-- The driver only runs while the board is visible.
 		Shy.Driver(board, "keys: the board's caps made", function()
 			return not Make(debugprofilestop() + AHEAD.turn)
 		end)
 	end
 
-	-- What changes at a level, said a row each.
+	-- Lists what changes at a level, or at the next level where something does.
 	local SAY = {
 		new = function(turn) return "New: " .. (turn.name or turn.job.what) end,
 		moved = function() return "Sits here for now" end,
@@ -779,7 +767,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 		else
 			f.turnsHead:SetText(("Next, at level %d"):format(shown))
 		end
-		-- Two columns, down the first and then the second; the first few, and the rest with Show more.
+		-- Two columns, filled down the first and then the second.
 		local most = VIEW.turns * 2
 		local shown = view.allTurns and #list or math.min(#list, most)
 		local down = math.max(1, math.ceil(shown / 2))
@@ -799,7 +787,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 				if row.lastKey ~= turn.key or row.lastTitle ~= turn.job.name or row.lastKind ~= turn.kind
 					or row.lastName ~= turn.name or row.lastIcon ~= turn.icon then
 					row.lastKey, row.lastTitle, row.lastKind, row.lastName, row.lastIcon = turn.key, turn.job.name, turn.kind, turn.name, turn.icon
-					-- (a gamepad's button: its glyphs, as wide as they are, the picture after them)
+					-- A gamepad button is drawn as glyphs. They can be wider than a key, so the icon moves over.
 					local pad = turn.key ~= nil and Keys.IsPad(turn.key)
 					row.plate:SetShown(turn.key ~= nil and not pad)
 					if pad and not row.pad then
@@ -832,7 +820,8 @@ function Keys.Panel(parent, width, plan, part, cut)
 		f:SetHeight(Above() + down * VIEW.turnRow + (f.more:IsShown() and (HOT.moreTall + 8) or 4))
 	end
 
-	-- A notch under the slider at every level where something changes.
+	-- A clickable mark under the slider at every level where something changes, and at your own. Yours is gold and
+	-- longest. Levels where the way you play changes (view.plays) are in the accent color.
 	local function Notches()
 		local track = f.level.slider
 		local knob = track:GetHeight()
@@ -844,7 +833,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 			if #view.changes[level] > 0 or level == Mine() or plays[level] then
 				n = n + 1
 				local notch = f.notches[n]
-				if not notch then   -- a mark is a click to its level: a little target round a fine line
+				if not notch then   -- bigger than its line, so it's easy to click
 					notch = CreateFrame("Button", nil, f.level)
 					notch:SetSize(VIEW.notch[1] + 6, VIEW.notch[2] + 8)
 					notch.line = notch:CreateTexture(nil, "ARTWORK")
@@ -862,7 +851,6 @@ function Keys.Panel(parent, width, plan, part, cut)
 				notch.at = level
 				notch:ClearAllPoints()
 				notch:SetPoint("TOP", track, "BOTTOMLEFT", math.floor(knob / 2 + (level - 1) / (top - 1) * reachable), 0)
-				-- (yours in gold, longest; where how you play changes in your color, longer; any other change dim)
 				local yours, play = level == Mine(), plays[level]
 				notch.yours, notch.play = yours, play
 				notch.line:SetSize(VIEW.notch[1], VIEW.notch[2] + (yours and 4 or play and 2 or 0))
@@ -873,8 +861,10 @@ function Keys.Panel(parent, width, plan, part, cut)
 		end
 	end
 
+	-- Draws the keys at a level. The play guide follows unless silent is true.
 	function f:At(level, silent)
 		view.level = math.max(1, math.min(top, level))
+		view.yours = view.level == Mine()
 		if not view.levels then return end
 		Paint(view.level)
 		Cut()
@@ -886,7 +876,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 		self.before:SetAlpha(hasBefore and 1 or 0.4)
 		self.after:SetEnabled(hasAfter)
 		self.after:SetAlpha(hasAfter and 1 or 0.4)
-		if not silent then Shy:Fire("SHY_KEYS_LEVEL", view.level) end   -- (the guide to playing follows)
+		if not silent then Shy:Fire("SHY_KEYS_LEVEL", view.level) end
 	end
 
 	function f:Refresh(kept)
@@ -894,13 +884,15 @@ function Keys.Panel(parent, width, plan, part, cut)
 		local mine, laid = Said(self)
 		Cut()
 		if self.step3 then self.step3.title:SetText(self.hot.shown == "shy" and "Your new keys" or "Your keys") end
-		-- The keys of yours that change, for the caps' marks; the board, for the number row's extra buttons; and
-		-- everything as it was before: the keys alone, what each does, with no ability on them.
+		-- shown: the choice being looked at. standing: true if it's the one in use.
 		local shown, standing = self.hot.shown, self.hot.shown == self.hot:State()
-		-- (an earlier layout's keys: the button that draws them as they are, where the hint stands)
+		-- Keys from an older layout version. The flip button takes the hint's place.
 		local old = plan == nil and laid and Keys.Old(mine.addon)
 		if not old then view.now = false end
-		self.flip:SetShown(old)
+		-- The gamepad's board goes in the keyboard's place. The flip button only switches the keyboard's.
+		view.pad = Keys.Viewing() == "pad" and ns.PadBoard ~= nil
+		self.flip:SetShown(old and not view.pad)
+		PlaceLevel()
 		self.flip.says = view.now and "Show the new layout" or "Show what I have now"
 		self.flip:SetLabel(self.flip.says)
 		if old and self.hint then self.hint:SetText("") end
@@ -918,9 +910,6 @@ function Keys.Panel(parent, width, plan, part, cut)
 		self.whose:SetText(view.now and "What you have now" or old and "Preview: the new layout"
 			or (standing and "In use: %s" or "Preview: %s"):format(self.hot:Title(shown)))
 		Theme.Ink(self.whose, (view.now or (standing and not old)) and C.head or C.alert)
-		-- The gamepad drawn: its board stands where the hands do (made as first needed); everything of yours on
-		-- its buttons as you have them while How I had it is looked at.
-		view.pad = Keys.Viewing() == "pad" and ns.PadBoard ~= nil
 		if view.pad then
 			if not self.pad then
 				Cut()
@@ -937,8 +926,9 @@ function Keys.Panel(parent, width, plan, part, cut)
 			Cut()
 			view.marks = mine and not view.bare and ns.PadMovesAt(mine) or nil
 			local say = ns.PAD_SAY
-			self.pad.whose:SetText(lit == "off" and say.had or state == "shy" and say.inUse or say.preview)
-			Theme.Ink(self.pad.whose, (lit == "off" or state == "shy") and C.head or C.alert)
+			local newer = lit == "shy" and ns.PadOld(plan)   -- your buttons have an older layout than the one drawn
+			self.pad.whose:SetText(lit == "off" and say.had or newer and say.new or state == "shy" and say.inUse or say.preview)
+			Theme.Ink(self.pad.whose, (lit == "off" or (state == "shy" and not newer)) and C.head or C.alert)
 		else
 			board:SetHeight(VIEW.caption + #BOARD * (high + VIEW.inner))
 		end
@@ -950,13 +940,13 @@ function Keys.Panel(parent, width, plan, part, cut)
 			view.plays = Keys.PlayLevels(mine.opts)
 			Notches()
 			Cut()
-			self:At(view.level or Mine(), cut)
+			-- If it showed your level, it follows you to the next one.
+			self:At(not view.yours and view.level or Mine(), cut)
 		end
-		-- (Show more is shown by what it has to say: Turns)
 		for _, piece in ipairs({ board, self.level, self.before, self.after, self.turnsHead, self.turnsRule }) do
 			piece:SetShown(mine ~= nil)
 		end
-		-- (the hands stand aside for the gamepad's board: the slider still hangs under the room they keep)
+		-- The keyboard keeps its size while hidden, because the slider is anchored under it.
 		if view.pad then board:Hide() end
 		for _, row in ipairs(self.turns) do
 			if not mine then row:Hide() end
@@ -972,5 +962,5 @@ function Keys.Panel(parent, width, plan, part, cut)
 	return f
 end
 
--- What the files after this one use.
+-- Used by later files.
 ns.C, ns.Drawn, ns.Theme = C, Drawn, Theme

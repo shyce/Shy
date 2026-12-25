@@ -1,12 +1,9 @@
--- (A quest chain followed is a run too, made by Chain.lua: Run.Begin, a guide with `chain` set, its own words on the
--- banner and its color for the card's.)
--- A dungeon run: every step you still need for one dungeon's quests, as a guide of its own that stands in
--- for yours until they are done, whatever your place in it. It is made from your faction's guides: first
--- the quests the dungeon's own wait on (each from the guide that takes it, and whatever those wait on in
--- turn, oldest first), then the dungeon's steps as the guides have them: pick up, the run, hand in. It
--- starts at its first step, passes whatever you have done already, and when nothing is left (or you
--- stop it) your guide is back where you left it. Guide.lua keeps the run current (ns.char.guide.run).
--- The first time a dungeon's step leads your guide, you're asked before you travel ("Asking first", below).
+-- Dungeon runs: a temporary guide with every step you still need for one dungeon's quests. It replaces your guide
+-- until the quests are done or you stop it. Then your guide goes on where it was.
+-- Make builds it from your faction's guides: the quests the dungeon's quests need first, then the dungeon's steps.
+-- The run is saved in ns.char.guide.run ({ short, back, picked, zone, flipped, chain }) and Guide.lua plays it.
+-- A quest chain (Chain.lua) is a run too: it uses Run.Begin and its guide has `chain` set.
+-- This file also has the run's banner on the card, and the window that asks about dungeons coming up ("Asking first").
 
 local _, ns = ...
 local T = ns.T
@@ -15,28 +12,26 @@ local G, D, L = ns.Guide, ns.Data, ns.Log
 local Run = {}
 ns.Run = Run
 
-local GROUP = "Dungeon quests"   -- the run's guide group: its saved place has a key of its own
-local DEPTH = 8                  -- quests followed back from the dungeon's own
+local GROUP = "Dungeon quests"   -- part of the key the run's position is saved under
+local DEPTH = 8                  -- how many quests back a chain of prerequisites is followed
 local NONE = {}
 local COMMANDS = { "accept", "complete", "collect", "turnin" }
--- A step taken from a levelling guide keeps the tasks for the quests the run wants and what helps with
--- them (who to find, words, buttons, places); errands of that guide's own (a flight, the hearth, a
--- vendor) and other quests' tasks stay there, with whatever belongs to them.
+-- Task types Trim keeps from a levelling guide's step: QUESTED only for the run's quests, HELPS always. Anything else
+-- (a flight, the hearth, a vendor) only matters to that guide.
 local QUESTED = { accept = true, turnin = true, objective = true, collect = true, abandon = true }
 local HELPS = { target = true, kill = true, scan = true, note = true, gossip = true, pickGossip = true, useItem = true,
 	useSpell = true, macro = true, place = true, path = true, timer = true, noCheckbox = true, talk = true }
 
--- A run's phases, in order: { the step caption's words, the banner's label }.
--- A run's phases, in the order you meet them: the card's caption for a step, and the word on the banner. A run
--- shows only those it has something left in (its `has`): one with nothing by the door has no Outside.
+-- A run's phases, in order: { the card's caption, the banner's label }. guide.has lists the ones with work left, and
+-- the banner shows only those.
 local PHASES = { { "GETTING READY", "Ready" }, { "PICK UP", "Pick up" }, { "OUTSIDE THE DUNGEON", "Outside" },
-	{ "IN THE DUNGEON", "Dungeon" }, { "HAND IN", "Hand in" } }
+	{ "IN THE DUNGEON", "Dungeon" }, { "TURN IN", "Turn in" } }
 local PHASE = { ready = 1, pickup = 2, outside = 3, dungeon = 4, hand = 5 }
 local made = {}      -- short name -> the run's guide this session (false: none to make)
-local blocks = {}    -- short name -> { guide, indexes, quests }: the dungeon's own steps
-local fresh = false  -- a run just started: the banner comes in with its flourish (Banner)
-local began          -- when the run began, until it ends
-local QUICK = 5      -- seconds: a run over this soon, unsaid, never showed a step (Run.Ended says so)
+local blocks = {}    -- short name -> { guide, indexes, quests }: the dungeon's steps
+local fresh = false  -- a run just started: the next Run.Banner plays its intro
+local began          -- GetTime() when the run began. nil: none, or it started before a reload
+local QUICK = 5      -- seconds: a run that ends sooner had nothing to do, and Run.Ended says so in chat
 
 local function Read(raw)
 	if type(raw) == "table" then return raw end
@@ -45,8 +40,7 @@ local function Read(raw)
 	return type(step) == "table" and step or nil
 end
 
--- The quests a step's `when` says must be handed in first: { quest, is = "done" }, alone, among `all`, or as
--- what `among` someone `needs`. (Never inside `no` or `any`: those don't say a quest is needed.)
+-- Adds the quests a step's `when` needs turned in to `into`. `no` and `any` are skipped: they don't require a quest.
 local function Waits(when, into)
 	if type(when) ~= "table" then return into end
 	if when.quest ~= nil and when.is == "done" then
@@ -57,8 +51,8 @@ local function Waits(when, into)
 	return into
 end
 
--- The guides a run is made from: the one it stands in for first, then this character's chain, then any
--- other of its own (a careful route only on the hardcore route).
+-- The guides a run is made from, best first: `prefer`, this character's chain of guides, then the rest of its faction.
+-- Hardcore guides (careful) only count when that setting is on.
 local function Sources(prefer)
 	local out, seen = {}, {}
 	local function Add(guide)
@@ -75,7 +69,7 @@ local function Sources(prefer)
 	return out
 end
 
--- Is this one of the dungeon's own steps (not one for when it isn't run).
+-- Whether a step belongs to the dungeon. "!NAME" marks a step for when you don't run it.
 local function Own(guide, index, short)
 	for _, element in ipairs(G.Step(guide, index).elements) do
 		if element.command == "dungeon" then
@@ -86,8 +80,8 @@ local function Own(guide, index, short)
 	return false
 end
 
--- The dungeon's own steps, from the first guide that has them (every guide that has them has the same).
--- Read as text first: only steps that name the dungeon are parsed.
+-- The dungeon's steps, from the first guide that has them (they are the same in every guide). Raw steps are text, so
+-- search that first: parsing every step is slow.
 local function Block(short, sources)
 	local known = blocks[short]
 	if known then return known end
@@ -111,7 +105,8 @@ local function Block(short, sources)
 	end
 end
 
--- A step of a levelling guide, cut to the run's quests: nil when none of its quest tasks is for them.
+-- A guide's step with only the tasks for the wanted quests. nil: it has none. An attached task goes with the task
+-- before it.
 local function Trim(raw, wanted)
 	local step = Read(raw)
 	if not step then return nil end
@@ -131,7 +126,7 @@ local function Trim(raw, wanted)
 		if mine then tasks[#tasks + 1] = task end
 	end
 	if not any then return nil end
-	-- (Alone here: no side step, label or loop of the guide it came from.)
+	-- Leaves out the step's side, label and loop fields: they only mean something in the guide it came from.
 	return { when = step.when, at = step.at, tasks = tasks }
 end
 
@@ -139,15 +134,15 @@ local function IdOf(guide, index)
 	return guide.ids and guide.ids[index] or (guide.name .. "#" .. index)
 end
 
--- Where a dungeon is: the zone of its first way in (Data/Dungeons.lua's fifth field, "map:xy;..."), or nil.
+-- The zone of a dungeon's first entrance: field 5 of Data/Dungeons.lua, "map:xy;...". nil: not known.
 local function ZoneOf(dungeon)
 	local info = ns.data.dungeonInfo and ns.data.dungeonInfo[dungeon.area]
 	local door = info and tonumber(info:match("^[^%^]*%^[^%^]*%^[^%^]*%^[^%^]*%^(%d+)"))
 	return door and ns.World.MapName(door) or nil
 end
 
--- How risky a dungeon's way in is for you: "city" (by the other side's capital) or "land" (in their land), with
--- that zone's map and whose it is. nil when any way in is in your land or contested land (Data/Lands.lua).
+-- How risky the way in is: "city" (at the other faction's capital) or "land" (in their land), then the zone's map and
+-- its faction. nil: at least one entrance is in your land or contested land (Data/Lands.lua).
 local THEIRS = { A = "Alliance", H = "Horde" }
 local function Danger(dungeon)
 	local lands, capitals = ns.data.lands, ns.data.capitals or NONE
@@ -164,13 +159,14 @@ local function Danger(dungeon)
 		local whose = lands[map]
 		if not whose or whose == mine then return nil end
 		local how = capitals[map] and "city" or "land"
-		-- (The safest way in is the one that counts.)
+		-- Keep the safest entrance.
 		if not worst or (worst == "city" and how == "land") then worst, at = how, map end
 	end
 	return worst, at, at and lands[at]
 end
 
--- Where a quest's giver or taker stands (an NPC or an object, out in the world), as a step's place.
+-- Where a quest giver or taker is, as a step's place (x and y in percent), then its data. The place is nil when it is
+-- only found in a dungeon.
 local function Spot(token)
 	local kind = token and token.kind
 	local thing = kind == "n" and D.Npc(token.id) or kind == "o" and D.Object(token.id) or nil
@@ -183,7 +179,6 @@ local function Spot(token)
 	return nil, thing
 end
 
--- A step at whoever gives or takes a quest.
 local function Visit(token, task)
 	local at, thing = Spot(token)
 	local tasks = {}
@@ -192,25 +187,7 @@ local function Visit(token, task)
 	return { at = at, tasks = tasks }
 end
 
--- The steps of a quest no guide has, from the quest data: { kind, step } for the ones `has` lacks (pick it up, its
--- objectives, hand it in).
-local function Written(quest, has)
-	local out = {}
-	if not has.accept then out[#out + 1] = { "accept", Visit(ns.Route.Usable(quest.starts), { type = "accept", quest = quest.id }) } end
-	if not has.complete and not has.collect and #quest.goals > 0 then
-		local tasks = {}
-		for n = 1, #quest.goals do tasks[n] = { type = "objective", quest = quest.id, objective = n } end
-		out[#out + 1] = { "objective", { when = { quest = quest.id, is = "active" }, tasks = tasks } }
-	end
-	if not has.turnin then out[#out + 1] = { "turnin", Visit(ns.Route.Usable(quest.ends), { type = "turnin", quest = quest.id }) } end
-	return out
-end
-Run.Written = Written   -- (a quest chain's steps are written the same way: Chain.lua)
-
--- Whether a quest's work is done out in the world, not inside a dungeon: every objective has somewhere outside one
--- to do it (the miners by the Deadmines' door).
--- Returns where, an objective each ({ map, x, y }: a step's place, so the route and the arrow lead there from
--- anywhere). nil when any objective is only inside.
+-- The first place outside a dungeon where a creature or object is, or nil.
 local function OutThing(kind, id)
 	local thing = D.Thing(kind, id)
 	for _, place in ipairs(thing and thing.places or NONE) do
@@ -220,8 +197,10 @@ local function OutThing(kind, id)
 	end
 	return nil
 end
+-- A place outside for each objective of a quest, by its number, and whether every objective has one. An objective that
+-- can only be done inside has none.
 local function Outdoors(quest)
-	local places = {}
+	local places, all = {}, #quest.goals > 0
 	for n, goal in ipairs(quest.goals) do
 		local at
 		if goal.kind == "c" or goal.kind == "o" then
@@ -232,14 +211,30 @@ local function Outdoors(quest)
 			local item = D.Item(goal.id)
 			for _, source in ipairs(item and item.sources or NONE) do at = at or OutThing(source.kind, source.id) end
 		end
-		if not at then return nil end
 		places[n] = at
+		all = all and at ~= nil
 	end
-	return #places > 0 and places or nil
+	return places, all
 end
 
--- The run's guide for a dungeon, or nil when its guides have no steps for it. `prefer`: the guide it stands
--- in for, whose own copy of the dungeon's steps it takes.
+-- Builds a quest's steps from the quest data, for the kinds `has` lacks. Returns a list of { kind, step }, kind being
+-- "accept", "objective" or "turnin".
+-- Objectives need an `at`: without one the route only finds a place within AIM.reach yards (Route.lua), and farther
+-- away the arrow has no target.
+local function Written(quest, has)
+	local out = {}
+	if not has.accept then out[#out + 1] = { "accept", Visit(ns.Route.Usable(quest.starts), { type = "accept", quest = quest.id }) } end
+	if not has.complete and not has.collect and #quest.goals > 0 then
+		local tasks, places = {}, Outdoors(quest)
+		for n = 1, #quest.goals do tasks[n] = { type = "objective", quest = quest.id, objective = n, at = places[n] } end
+		out[#out + 1] = { "objective", { when = { quest = quest.id, is = "active" }, tasks = tasks } }
+	end
+	if not has.turnin then out[#out + 1] = { "turnin", Visit(ns.Route.Usable(quest.ends), { type = "turnin", quest = quest.id }) } end
+	return out
+end
+Run.Written = Written   -- for Chain.lua
+
+-- Builds the run's guide. nil: no guide has steps for the dungeon. prefer: the guide it replaces, used first.
 local function Make(dungeon, prefer)
 	local sources = Sources(prefer)
 	local block = Block(dungeon.short, sources)
@@ -248,7 +243,7 @@ local function Make(dungeon, prefer)
 	local taken = {}
 	for _, id in ipairs(block.quests) do taken[id] = true end
 
-	-- Where a quest is taken: the first guide with a step accepting it.
+	-- The first guide that accepts a quest, and the indexes of its steps that do.
 	local function Where(id)
 		for _, guide in ipairs(sources) do
 			local list = G.Asks(guide).accept[id]
@@ -256,9 +251,9 @@ local function Make(dungeon, prefer)
 		end
 	end
 
-	-- The quests to do first, in the order they are found, each after what it waits on: all of preGroup, one of
-	-- preSingle (the first a guide takes, unless one is handed in already), and what the steps taking it wait on.
-	-- after[id]: the quests found for it.
+	-- order: the quests to do first, prerequisites before what needs them. That is all of preGroup, one of preSingle
+	-- (the first one a guide has, none if one is turned in) and what the accepting steps' `when` needs.
+	-- after[id]: the prerequisites found for a quest.
 	local need, order, after = {}, {}, {}
 	local side = L.Side()
 	local Follow
@@ -303,7 +298,7 @@ local function Make(dungeon, prefer)
 			for _, before in ipairs(Waits(step and step.when, {})) do Want(before, depth + 1, id) end
 		end
 	end
-	-- (Only for what is left: a quest handed in asks for nothing before it, whatever the data says it waited on.)
+	-- Skip steps whose quests are all turned in: their prerequisites don't matter any more.
 	for _, index in ipairs(block.indexes) do
 		local step = Read(home.raw[index])
 		local left, quested = false, false
@@ -321,10 +316,10 @@ local function Make(dungeon, prefer)
 		if not L.Done(id) then Follow(id, 0) end
 	end
 
-	-- Their steps, each from the first guide that has that kind for the quest, in the guides' order.
+	-- Their steps. Each kind comes from the first guide that has it, sorted by guide, then by step.
 	local rank, seen, picked, has = {}, {}, {}, {}
 	for at, guide in ipairs(sources) do rank[guide] = at end
-	-- (The chain guides go before any other: a guide the character never plays stands last.)
+	-- -1000 puts this character's chain of guides before all others.
 	for at, guide in ipairs(G.Chain()) do rank[guide] = at - 1000 end
 	for _, index in ipairs(block.indexes) do seen[IdOf(home, index)] = true end
 	for _, id in ipairs(order) do
@@ -356,8 +351,8 @@ local function Make(dungeon, prefer)
 		if step then list[#list + 1] = { raw = step, id = each[4], quest = each[5] } end
 	end
 
-	-- What no guide has for a quest is written from the quest data, after the last step for it or for what it
-	-- waits on.
+	-- Steps no guide has are written from the quest data. They go after the last step of the quest or its
+	-- prerequisites.
 	for _, id in ipairs(order) do
 		local quest = D.Quest(id)
 		local written = quest and Written(quest, has[id]) or NONE
@@ -374,9 +369,8 @@ local function Make(dungeon, prefer)
 		end
 	end
 
-	-- Each step's phase (PHASES): what the dungeon's quests wait on is getting ready; its own steps are picking
-	-- up, the dungeon or handing in, by what they ask, never going back a phase along the way.
-	-- left: the phases with something still to do in them, as the run is made.
+	-- Give each step its phase. Prerequisites are "ready". The dungeon's steps go by their tasks, and the phase never
+	-- goes back. left: the phases that still have something to do.
 	local raws, ids, phases, left = {}, {}, {}, {}
 	for _, entry in ipairs(list) do
 		raws[#raws + 1] = entry.raw
@@ -384,11 +378,10 @@ local function Make(dungeon, prefer)
 		phases[#raws] = PHASE.ready
 		left[PHASE.ready] = true
 	end
-	-- What the dungeon's own steps ask of each of its quests. A quest they only take and hand in (its work is by
-	-- the door, or the guide left it out) gets its objectives written from the quest data, before the first
-	-- hand-in. Without them a run with only those quests left has no step to show.
-	-- firstIn, firstWork: the first of the block's steps that hands a quest in, and that has work of its own.
-	-- door: where the guide stands the dungeon's own work (its way in).
+	-- own[quest]: the kinds of step the guide has for it. A quest the guide only accepts and turns in gets its
+	-- objectives from the quest data. Otherwise a run with only such quests left would have no step to show.
+	-- firstIn, firstWork: positions in the block of the first turn-in and the first objective.
+	-- door: the place of that first objective, which is the dungeon's entrance.
 	local own, firstIn, firstWork, door = {}, nil, nil, nil
 	for at, index in ipairs(block.indexes) do
 		local step = Read(home.raw[index])
@@ -408,20 +401,19 @@ local function Make(dungeon, prefer)
 			end
 		end
 	end
-	-- (Their work is one step, a line an objective: they are done side by side, and one step a quest would show
-	-- only the first. Two where some is out by the door and some inside: each says where it is. One handed in
-	-- already has none.)
+	-- Written objectives share one step outside and one inside, a line each. They are done side by side, and with a
+	-- step per quest the card would only show the first.
 	local outside, inside, ends = { tasks = {}, quests = {} }, { tasks = {}, quests = {} }, {}
 	for _, id in ipairs(block.quests) do
 		local quest = not L.Done(id) and D.Quest(id)
 		for _, step in ipairs(quest and Written(quest, own[id] or { accept = true }) or NONE) do
 			if step[1] == "objective" then
-				-- (Each line with its place: where its work is out in the world, or the dungeon's door.)
-				local places = Outdoors(quest)
-				local into = places and outside or inside
+				local _, all = Outdoors(quest)
+				local into = all and outside or inside
 				into.quests[#into.quests + 1] = id
 				for _, task in ipairs(step[2].tasks) do
-					task.at = places and places[task.objective] or door
+					-- With an objective inside, the whole quest waits for the entrance.
+					if not all then task.at = door end
 					into.tasks[#into.tasks + 1] = task
 				end
 			elseif step[1] == "turnin" then
@@ -436,7 +428,7 @@ local function Make(dungeon, prefer)
 	end
 	outside, inside = Work(outside, "outside"), Work(inside, "inside")
 	local phase = PHASE.pickup
-	-- (What is written is written for a quest not handed in: there is always something left in it.)
+	-- Adds written steps. They are only made for quests not turned in, so their phase always has work left.
 	local function Put(entries, least)
 		for _, entry in ipairs(entries) do
 			raws[#raws + 1] = entry.raw
@@ -446,8 +438,7 @@ local function Make(dungeon, prefer)
 			left[phase] = true
 		end
 	end
-	-- Whether one of the dungeon's own steps still asks something of you: a quest to take that you neither hold
-	-- nor handed in, or work or a hand-in for one not handed in. A step that names no quest always does.
+	-- Whether a step still has something for you to do. One that names no quest always counts.
 	local function Left(step)
 		local quested = false
 		for _, task in ipairs(step and step.tasks or NONE) do
@@ -458,8 +449,8 @@ local function Make(dungeon, prefer)
 		end
 		return not quested
 	end
-	-- (What is by the door comes before the dungeon's own work: you pass it on the way in. What is inside goes with
-	-- that work, before the first hand-in.)
+	-- The outside step goes before the first objective, since you pass it on the way in. The inside step goes before
+	-- the first turn-in.
 	local before = firstWork or firstIn
 	for at, index in ipairs(block.indexes) do
 		if at == before then Put(outside, PHASE.outside) end
@@ -487,7 +478,7 @@ local function Make(dungeon, prefer)
 		quests = block.quests, where = ZoneOf(dungeon), phases = phases, has = has }
 end
 
--- Whether any of a dungeon's own quests is still to hand in.
+-- Whether a dungeon has quests you haven't turned in.
 function Run.Left(dungeon)
 	local block = Block(dungeon.short, Sources(G.current))
 	if not block then return false end
@@ -497,8 +488,7 @@ function Run.Left(dungeon)
 	return #block.quests == 0
 end
 
--- What the run hands back to when it ends: "zone" (it began in zone mode) or "guide"; and the words for going there,
--- short (the banner's link) or whole (a menu's).
+-- What comes back when the run ends: "zone" (it started in zone mode) or "guide".
 function Run.Back()
 	local run = ns.char and ns.char.guide and ns.char.guide.run
 	return type(run) == "table" and run.zone and "zone" or "guide"
@@ -508,13 +498,13 @@ function Run.BackWords(short)
 	return short and "Back to guide" or "Back to my guide"
 end
 
--- The dungeon being run (its short name), or nil.
+-- The short name of the dungeon or chain being run, or nil.
 function Run.Doing()
 	local run = ns.char and ns.char.guide and ns.char.guide.run
 	return type(run) == "table" and run.short or nil
 end
 
--- The run's guide (Guide.lua asks while a run lasts): made once a session, and anew by Start.
+-- The guide for a saved run (ns.char.guide.run). Cached for the session, so this only builds after a reload.
 function Run.Guide(run)
 	local guide = made[run.short]
 	if guide == nil then
@@ -530,7 +520,6 @@ function Run.Guide(run)
 	return guide or nil
 end
 
--- Starts a run from its first step. A run started during another stands in for the same guide.
 function Run.Start(short)
 	local dungeon = ns.Detour(short)
 	if not dungeon or not ns.char then return end
@@ -538,7 +527,7 @@ function Run.Start(short)
 		T:Print(("you've done every quest for |cffffffff%s|r."):format(dungeon.name))
 		return
 	end
-	-- (A run shows in the quest window: from the simple tracker, the window comes back.)
+	-- A run needs the quest window, so leave the simple tracker.
 	if not T.db.card.shown then ns.ToGuided() end
 	local guide, zone = Run.Begin(short, function(back) return Make(dungeon, back) end)
 	if not guide then
@@ -551,10 +540,10 @@ function Run.Start(short)
 		:format(dungeon.name))
 end
 
--- A run begun, of any kind: make(the guide it stands in for) gives its guide (nil: there is none, and nothing
--- changes); `chain`: what a quest chain's is made of again after a reload (Chain.lua). The guide it stands in for
--- keeps its place; a run begun during another stands in for the same guide. Returns the guide, and whether it
--- began in zone mode.
+-- Starts a dungeon run or a quest chain. make(back) builds its guide from the guide it replaces; nil cancels.
+-- chain: saved so Chain.Make can rebuild a chain's guide after a reload.
+-- Returns the guide, and whether it started in zone mode.
+-- A run started during another one goes back to the same guide the first would have.
 function Run.Begin(short, make, chain)
 	local state = ns.char.guide
 	local was = type(state.run) == "table" and state.run or nil
@@ -565,8 +554,8 @@ function Run.Begin(short, make, chain)
 	made[short] = guide
 	fresh = true
 	began = GetTime()
-	-- From zone mode the card follows the run, and goes back to zone mode when it ends (Run.Ended).
-	-- flipped: the run turned the guide on, for every character on the profile, and turns it off again.
+	-- zone: Run.Ended goes back to zone mode. flipped: the run turned guide.follow on, which is a profile setting shared
+	-- by your characters, so Run.Ended turns it off again.
 	local zone = (was and was.zone) or (not ns.Following()) or nil
 	local flipped = (was and was.flipped) or (zone and not T.db.guide.follow) or nil
 	state.run = { short = short, back = back, picked = picked, zone = zone, flipped = flipped, chain = chain }
@@ -577,11 +566,11 @@ function Run.Begin(short, make, chain)
 	return guide, zone
 end
 
--- A run over (Guide.lua's EndRun): one started from zone mode puts the card back in it. `kept`: a guide was picked
--- or found again by hand, so the card stays on the guide.
+-- Called by Guide.lua when a run ends. kept: you picked a guide yourself, so don't go back to zone mode.
+-- said: chat already has a line about the end.
 function Run.Ended(run, kept, said)
 	Shy:Fire("SHY_DUNGEON_RUN", nil)
-	-- (Over the moment it began, with nothing said: it had no step to show. Said, or Go looks broken.)
+	-- It ended at once because there was nothing to do. Without a line in chat, Go looks broken.
 	if not said and not kept and type(run) == "table" and began and GetTime() - began < QUICK then
 		local dungeon = ns.Detour(run.short)
 		if dungeon then
@@ -595,30 +584,27 @@ function Run.Ended(run, kept, said)
 		if ns.Levelling() then
 			T:SetQuestStyle("zone")
 		elseif run.flipped then
-			-- At the top level the style is this character's levelling help; the run's own switch goes back.
+			-- At max level there is no quest style to go back to. Only undo what the run changed.
 			T.db.guide.follow = false
 			ns.Apply()
 		end
 	end)
 end
 
--- Ends the run: back to the guide it stood in for, at its place. `kept`: the card stays on the guide even when the
--- run began in zone mode (Guide picked on the card's switch).
+-- kept: true stays on the guide even if the run started in zone mode. Menus pass a different first argument, so only
+-- `true` counts.
 function Run.Stop(kept)
 	if not Run.Doing() then return end
+	began = nil   -- you stopped it, so Run.Ended mustn't say there was nothing to do
 	local back = G.StopRun(kept == true)
 	T:Print(back and ("back to |cffffffff%s|r."):format(back.name) or "back to your guide.")
 end
 
--- The guide menu's entries (GuideWindow.lua's list): a dungeon of this faction's guides to run, each with its
--- levels, and the way back to your guide during one.
--- Whether there is a run to offer: a dungeon this faction's guides have quests for. (In zone mode too: a run
--- shows the guide while it lasts.)
+-- Whether your faction's guides have any dungeon quests.
 function Run.Offered()
 	return #ns.Detours() > 0
 end
 
--- Each dungeon with its levels (or "all done", not to be picked), the one being run picked.
 local function Dungeons(root)
 	for _, dungeon in ipairs(ns.Detours()) do
 		local low, high = ns.DungeonRange(dungeon)
@@ -631,6 +617,7 @@ local function Dungeons(root)
 	end
 end
 
+-- Adds the dungeon entries to the guide menu.
 function Run.Menu(root)
 	if not Run.Offered() then return end
 	root:CreateDivider()
@@ -641,7 +628,7 @@ function Run.Menu(root)
 	if Run.Doing() then root:CreateButton(Run.BackWords(), Run.Stop) end
 end
 
--- The Dungeon mode's menu (the card's switch): the dungeons, then the way back.
+-- Opens a menu of every dungeon you can run, at the clicked button.
 function Run.Pick(owner)
 	if not Run.Offered() then return end
 	Shy.UI.ContextMenu(owner, function(root)
@@ -656,32 +643,25 @@ function Run.Pick(owner)
 			root:CreateDivider()
 			root:CreateButton("Bosses and loot", function() maps:Dungeon(Run.DoingMap()) end)
 		end
-	end, { row = owner })   -- (the menu opens from the button that was clicked)
+	end, { row = owner })
 end
 
--- The dungeon's theme. In Dungeon mode what the card holds becomes the dungeon's: its colors (Theme.Scope: every part
--- of the card painted in the accent or the palette takes the dungeon's color instead) and its picture (the loading
--- screen, as the dungeons step of setup shows it) behind the card's whole header, fading out under it. Its housing
--- stays yours: the frame, the line under the header and its title wear your look and your accent (Housing). At the header's foot the banner on that picture: DUNGEON RUN with a live light, the
--- dungeon's name, where it is and its levels, how many of its quests are done with a line along its foot filling as
--- they are (half lit for those in your log), and the way back (to the guide, or zone mode when the run began there).
--- Its words are lettered by the kit for the ground they stand on (UI.Letter). Hovered, it names each quest and where
--- it stands. A run started comes in with a sweep of light across the banner, the ready sound and the top's notice.
--- The run over, the card is the theme's again.
+-- The banner. During a run the card's content takes the dungeon's color (Theme.Scope) and its loading screen goes
+-- behind the header (Dress). The card's frame, title and header line keep your theme (Housing). Over the picture,
+-- Run.Banner shows the dungeon's name, zone, levels, quests done and a bar for each phase.
 local UI = Shy.UI
 local C = UI.colors
 local Theme = Shy.Theme
 local BANNER = { tall = 88, gap = 6, stripe = 3, pad = 12, line = 3, phaseGap = 6, shade = 0.75, dot = 6,
 	sweep = 0.9, sheen = 70, intro = 0.35, breathe = 1.1, notice = 6, art = 0.62, fade = 46,
-	ground = { 0.04, 0.04, 0.05 } }   -- ground: what the banner's words stand on, the picture under its shade
--- Each dungeon's color and look (Shy.Instances.Theme, by instance map), by the short name its guides use.
+	ground = { 0.04, 0.04, 0.05 } }   -- ground: the color behind the text, for UI.Letter. fade: px the picture fades over
+-- A dungeon's color and look, by short name.
 function Run.Theme(short)
 	local dungeon = ns.Detour(short)
 	return dungeon and Shy.Instances and Shy.Instances.Theme(dungeon.map) or nil
 end
 
--- The card's housing, which keeps your theme in a run: its frame and look (shyHousing, the look's own parts), the line
--- under its header and the header with its title.
+-- Returns a test for the card's parts that keep your theme during a run: its frame, header and header line.
 local function Housing(card)
 	if card.runSpare then return card.runSpare end
 	card.runSpare = function(part)
@@ -700,10 +680,9 @@ local function Housing(card)
 	return card.runSpare
 end
 
--- The card in the dungeon's theme (`guide` a run's), or back in the theme's own (nil). Asked at every layout: it
--- changes only what differs.
+-- Puts the card in the run's colors and picture. guide nil: back to your theme. reach: px from the card's top to the
+-- banner's bottom. Runs on every layout, so it only changes what differs.
 local function Dress(card, guide, width, reach)
-	-- (A run's dungeon keeps its theme: looked up once for its guide.)
 	if guide and guide.theme == nil then guide.theme = Run.Theme(guide.run) or false end
 	local theme = guide and guide.theme or nil
 	local color = theme and theme.color
@@ -712,8 +691,7 @@ local function Dress(card, guide, width, reach)
 	elseif Theme.Scoped(card) then
 		Theme.Scope(card)
 	end
-	-- The header: the picture behind the card's top down to the banner's foot (`reach`), then fading out over FADE.
-	-- Two pieces of one crop: `art` solid, `artFoot` the fade.
+	-- The picture is two textures of one crop: `art` is solid down to `reach`, `foot` below it fades out.
 	local art, foot = card.runArt, card.runArtFoot
 	local one = guide and guide.picture
 	if not one then
@@ -727,7 +705,7 @@ local function Dress(card, guide, width, reach)
 		art = card:CreateTexture(nil, "BACKGROUND", nil, 2)
 		foot = card:CreateTexture(nil, "BACKGROUND", nil, 2)
 		card.runArt, card.runArtFoot = art, foot
-		-- (Cut to the card as it stands, inside its rim: folded to its header, none of it hangs below.)
+		-- Masked to the card, so nothing hangs out below when it is folded.
 		local mask = card:CreateMaskTexture()
 		mask:SetTexture("Interface\\Buttons\\WHITE8X8", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 		mask:SetPoint("TOPLEFT", 1, -1)
@@ -740,8 +718,7 @@ local function Dress(card, guide, width, reach)
 	if art.said ~= said then
 		art.said = said
 		local total = reach + BANNER.fade
-		-- The cut is 2:1: as wide as the header, cut down at its sides to the header's shape (or at top and foot
-		-- when the header is the wider).
+		-- one.cut is a 2:1 crop. Trim its sides to the header's shape, or its top and bottom if the header is wider.
 		local l, t, r, bottom = one.cut[1], one.cut[2], one.cut[3], one.cut[4]
 		local shape = width / math.max(1, total)
 		local across = math.min(1, shape / 2)
@@ -776,25 +753,24 @@ local function Picture(map)
 	end
 end
 
--- A quest's state: "done", "carried" or "ahead".
 local function State(id)
 	if L.Done(id) then return "done" end
 	if L.Has(id) then return "carried" end
 	return "ahead"
 end
-local SAYS = { done = "Handed in", carried = "In your log", ahead = "To pick up" }
+local SAYS = { done = "Turned in", carried = "In your log", ahead = "To pick up" }
 
-local Phase   -- (written below, with the banner it is for)
+local Phase   -- defined below
 
--- For other addons (the maps' dungeon journal), by instance map.
+-- Functions from here to Run.Door take an instance map ID and serve ShyMaps' dungeon journal.
 local function ByMap(map)
 	for _, dungeon in ipairs(map and ns.Detours() or NONE) do
 		if dungeon.map == map then return dungeon end
 	end
 end
 
--- A dungeon's own quests: { { id, name, state ("done" | "carried" | "ahead"), level, needs = { creature, ... } } },
--- needs the creatures a quest asks you to kill or that drop what it asks for; nil where your guides have none.
+-- A dungeon's quests: { id, name, state ("done" | "carried" | "ahead"), level, needs } each. needs: the creatures to
+-- kill, or that drop its items. nil: your guides have none.
 function Run.Quests(map)
 	local dungeon = ByMap(map)
 	local block = dungeon and Block(dungeon.short, Sources(G.current))
@@ -821,14 +797,12 @@ function Run.Quests(map)
 	return out
 end
 
--- A dungeon's quests as a journal reads them, in the order the run takes them, and how the run stands:
---   { running (its run is on), phase (the run's phase now: "Pick up", "Dungeon" ..., or nil),
+-- Everything the journal shows of a dungeon's quests, in run order. nil: your guides have none.
+--   { running, phase (the run's phase now, as PHASES labels it, or nil),
 --     quests = { { id, name, state, level, xp, needs,
---                  giver, taker = { name, npc, at = { map, x, y } or nil (shares of the map, 0 to 1, as :Go
---                  takes them), inside (it stands in the dungeon) },
---                  first = { { id, name, state } } (what it waits on, the nearest last), next = { id, name } or nil,
---                  goals = { { text, done } } (a quest in your log: what it asks, as the game words it) } } }
--- nil where your guides have no quests for it.
+--                  giver, taker = { name, npc, at = { map, x, y } (0 to 1) or nil, inside (only in a dungeon) },
+--                  first = { { id, name, state } } (prerequisites, nearest last), next = { id, name, state } or nil,
+--                  goals = { { text, done } } (the game's objective text, only for quests in your log) } } }
 function Run.Plan(map)
 	local dungeon = ByMap(map)
 	local rows = Run.Quests(map)
@@ -840,7 +814,7 @@ function Run.Plan(map)
 		for _, place in ipairs(not at and thing.places or NONE) do
 			if place.dungeon then inside = true end
 		end
-		-- (A step's place is in hundredths of the map; a place handed to another addon is a share of it.)
+		-- Steps use percent, other addons 0 to 1.
 		if at then at = { map = at.map, x = at.x / 100, y = at.y / 100 } end
 		return { name = thing.name, npc = token.kind == "n" and thing.id or nil, at = at, inside = inside }
 	end
@@ -848,7 +822,7 @@ function Run.Plan(map)
 	local function Row(id)
 		return { id = id, name = D.Name("quests", id) or ("Quest " .. id), state = State(id) }
 	end
-	-- What a quest waits on, back along its chain: every one of its group, the first of its singles that is yours.
+	-- A quest's prerequisites back along its chain: all of preGroup, and the first of preSingle for your faction.
 	local function First(id, into, depth, seen)
 		local quest = D.Quest(id)
 		if not quest or depth > DEPTH then return into end
@@ -894,7 +868,6 @@ function Run.Plan(map)
 	return out
 end
 
--- The instance map of the dungeon being run, or nil.
 function Run.DoingMap()
 	local dungeon = ns.Detour(Run.Doing())
 	return dungeon and dungeon.map or nil
@@ -905,10 +878,8 @@ function Run.StartMap(map)
 	if dungeon then Run.Start(dungeon.short) end
 end
 
--- Where a dungeon's way in is: { map, x, y } (shares of the map), from the data's first way in, else the door you
--- noted going in; nil where neither knows.
--- (The data's doors are read once, by instance map: { zone, x, y } each. Only the data changes them.)
-local doors
+local UNITS = 10000   -- a map's width and height in T.db.doors, the data and World.lua
+local doors   -- instance map -> its entrances, each { zone, x, y } (0 to 1), read from the data once
 local function Doors()
 	if doors then return doors end
 	doors = {}
@@ -916,20 +887,42 @@ local function Doors()
 		local instance, places = info:match("^[^%^]*%^[^%^]*%^[^%^]*%^(%d+)%^(.*)$")
 		instance = tonumber(instance)
 		if instance and not doors[instance] then
-			local zone, x, y = (places or ""):match("(%d+)[^:;]*:(%d%d%d%d)(%d%d%d%d)")
-			if zone then doors[instance] = { tonumber(zone), tonumber(x) / 10000, tonumber(y) / 10000 } end
+			local list = {}
+			for zone, x, y in (places or ""):gmatch("(%d+)[^:;]*:(%d%d%d%d)(%d%d%d%d)") do
+				list[#list + 1] = { tonumber(zone), tonumber(x) / UNITS, tonumber(y) / UNITS }
+			end
+			if list[1] then doors[instance] = list end
 		end
 	end
 	return doors
 end
+-- A dungeon's entrance: { map, x, y } (0 to 1). Falls back to where you once walked in (T.db.doors). nil: not known.
 function Run.Door(map)
-	local door = Doors()[map]
+	local list = Doors()[map]
+	local door = list and list[1]
 	if door then return { map = door[1], x = door[2], y = door[3] } end
 	local noted = T.db and T.db.doors and T.db.doors[map]
-	if noted then return { map = noted[1], x = noted[2], y = noted[3] } end
+	if noted then return { map = noted[1], x = noted[2] / UNITS, y = noted[3] / UNITS } end
+end
+-- The same for a dungeon with several entrances, but the one closest to where you last walked in.
+function Run.DoorUsed(map)
+	local list = Doors()[map]
+	local noted = T.db and T.db.doors and T.db.doors[map]
+	if not (list and list[2] and noted) then return Run.Door(map) end
+	local W = ns.World
+	local continent, north, west = W.ToWorld(noted[1], noted[2], noted[3])
+	local best, nearest = list[1], math.huge
+	for _, door in ipairs(list) do
+		local on, n, w = W.ToWorld(door[1], door[2] * UNITS, door[3] * UNITS)
+		if on and on == continent then
+			local yards = W.Between(north, west, n, w)
+			if yards < nearest then best, nearest = door, yards end
+		end
+	end
+	return { map = best[1], x = best[2], y = best[3] }
 end
 
--- The maps' journal, where it is: the dungeon's bosses and loot.
+-- ShyMaps, if it's on and has the dungeon journal.
 local function Journal()
 	local maps = Shy.addons.Maps
 	return maps and maps.Dungeon and maps or nil
@@ -959,7 +952,7 @@ local function Tip(banner)
 	UI.Tip(banner, lines, { side = "TOP" })
 end
 
--- The phase the run is in: its main live step's (1 to #PHASES; a chain's: which of its quests), or nil.
+-- The phase of the step you're on: an index into PHASES, or for a chain which quest it is. nil: no step.
 Phase = function(guide)
 	for _, entry in ipairs(G.active) do
 		if not entry.side then return guide.phases and guide.phases[entry.step.index] end
@@ -969,10 +962,9 @@ Phase = function(guide)
 end
 
 local function Create(card)
-	-- (No housing of its own: it heads the card's body, the dungeon's picture behind it and the card's header, Dress.)
 	local b = CreateFrame("Button", nil, card)
 	b:SetHeight(BANNER.tall)
-	-- Dark on the left where the words are, clearing toward the right.
+	-- Dark on the left, where the text is.
 	b.shade = b:CreateTexture(nil, "ARTWORK", nil, 1)
 	b.shade:SetPoint("TOPLEFT", 1, -1)
 	b.shade:SetPoint("BOTTOMRIGHT", -1, 1)
@@ -983,7 +975,7 @@ local function Create(card)
 	b.stripe:SetPoint("BOTTOMLEFT", 1, 1)
 	b.stripe:SetWidth(BANNER.stripe)
 	UI.Paint(b.stripe, Shy.Theme.Accent)
-	-- The live light before DUNGEON RUN, breathing while the run lasts.
+	-- The pulsing dot before DUNGEON RUN.
 	b.dot = b:CreateTexture(nil, "OVERLAY")
 	b.dot:SetSize(BANNER.dot, BANNER.dot)
 	b.dot:SetPoint("TOPLEFT", BANNER.pad, -11)
@@ -996,8 +988,8 @@ local function Create(card)
 	fade:SetDuration(BANNER.breathe)
 	fade:SetSmoothing("IN_OUT")
 	b.breathe = breathe
-	-- The words stand on the picture: lettered by the kit for that ground (UI.Letter), its ink, outline and shadow
-	-- what reads there; the accent's words and the link keep their own ink, a shadow under them at the least.
+	-- `ground` lets UI.Letter pick a text color that reads on the picture. Without it the text keeps its color and only
+	-- gets a shadow.
 	b.kicker = UI.Letter(UI.Text(b, "", UI.TYPE.small, true, Shy.Theme.Accent), { least = "shadow" })
 	b.kicker:SetPoint("LEFT", b.dot, "RIGHT", 5, 0)
 	b.title = UI.Letter(UI.Text(b, "", UI.TYPE.heading, true, C.head), { least = "shadow", ground = BANNER.ground })
@@ -1005,17 +997,13 @@ local function Create(card)
 	b.title:SetPoint("RIGHT", -BANNER.pad, 0)
 	b.title:SetJustifyH("LEFT")
 	b.title:SetWordWrap(false)
-	-- Under the name: where it is and its levels; at the foot's right, how many of its quests are done; along the
-	-- foot, a line filling as they are (half lit for those in your log).
 	b.sub = UI.Letter(UI.Text(b, "", UI.TYPE.note, true, C.text), { least = "shadow", ground = BANNER.ground })
 	b.sub:SetPoint("TOPLEFT", BANNER.pad, -46)
 	b.sub:SetWordWrap(false)
 	b.count = UI.Letter(UI.Text(b, "", UI.TYPE.note, true, C.head), { least = "shadow", ground = BANNER.ground })
 	b.count:SetPoint("TOPRIGHT", -BANNER.pad, -46)
 	b.count:SetWordWrap(false)
-	-- The run's phases along the foot (Getting ready, Pick up, Dungeon, Hand in): a bar and its word each, the one
-	-- you're in lit, those behind you half lit, those ahead dim. Laid across in Banner.
-	-- (A chain's are its quests, a bar each and no word: made as they are needed, Banner.)
+	-- A bar and a word for each phase along the bottom. A chain has a bar for each quest and no words.
 	b.phases = {}
 	function b.Phase(i)
 		local phase = b.phases[i]
@@ -1030,8 +1018,7 @@ local function Create(card)
 		end
 		return phase
 	end
-	-- At the top right, the dungeon's bosses and loot (the maps' journal, where it is). (The way back is the card's
-	-- header's, as every way back is: ns.WayBack.)
+	-- The way back to your guide is in the card's header (ns.WayBack), not here.
 	b.journal = CreateFrame("Button", nil, b)
 	b.journal.label = UI.Letter(UI.Text(b.journal, "Bosses and loot", UI.TYPE.small, true, C.dim), { least = "shadow" })
 	b.journal.label:SetPoint("CENTER")
@@ -1045,7 +1032,7 @@ local function Create(card)
 	b:SetScript("OnEnter", function(self) Tip(self) end)
 	b:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 
-	-- The flourish of a run started: the banner fades in, and a band of light sweeps across its picture.
+	-- When a run starts, the banner fades in and a band of light sweeps across it (Flourish).
 	b:SetClipsChildren(true)
 	b.intro = b:CreateAnimationGroup()
 	local rise = b.intro:CreateAnimation("Alpha")
@@ -1072,7 +1059,6 @@ local function Create(card)
 	return b
 end
 
--- A run started: in it comes, its name on the top's notice, with the ready sound.
 local function Flourish(b, guide, width)
 	b.intro:Play()
 	b.sheen:Show()
@@ -1085,11 +1071,8 @@ local function Flourish(b, guide, width)
 	end
 end
 
--- Lays the banner at `y` on `host` (the card's body, where it scrolls with the lead; the card itself if none),
--- `width` wide; `offset` is how far under the card's top the host's top stands. Card.lua asks as it lays its body
--- out. Returns the height it takes, 0 when there is no run. A dungeon run and a quest chain have one: it says what
--- you're doing. Your route and a step you took have none: the lead's caption and its wash say it.
-
+-- Places the banner `y` px down on host and returns the height it takes, 0 without a run. Card.lua calls it on every
+-- layout. host: the card's scrolling body, or nil for the card. offset: px from the card's top to the host's top.
 function Run.Banner(card, y, width, host, offset)
 	host, offset = host or card, offset or 0
 	local guide = G.current
@@ -1118,7 +1101,7 @@ function Run.Banner(card, y, width, host, offset)
 	b:SetPoint("TOPRIGHT", 0, -y)
 	b.title:SetText(guide.title)
 	b.kicker:SetText(guide.chain and "QUEST CHAIN" or "DUNGEON RUN")
-	-- (No picture behind it: a wash of the run's own color, fading across, in the shade's place.)
+	-- Without a picture, the dark shade becomes a wash of the run's color.
 	local wash = not guide.picture and guide.theme and guide.theme.color or nil
 	if b.wash ~= wash then
 		b.wash = wash
@@ -1140,13 +1123,11 @@ function Run.Banner(card, y, width, host, offset)
 		b.count:SetText(carried > 0 and ("%d of %d done  \194\183  %d in log"):format(done, #quests, carried)
 			or ("%d of %d quests done"):format(done, #quests))
 	end
-	-- Where it is and its levels in the room the count leaves, cut short rather than run under it.
 	b.sub:SetWidth(math.max(40, width - BANNER.pad * 2 - b.count:GetStringWidth() - 10))
 	local now = guide.now or Phase(guide) or 1
-	-- (A dungeon's phases, those this run has, each with its word; a chain's quests, a bar each.)
 	local has = not guide.chain and guide.has and guide.has[1] and guide.has or nil
 	if has then
-		-- (Where the phase you're in stands among them; one the run didn't count on, by the one before it.)
+		-- From a PHASES index to a bar. A phase without a bar uses the one before it.
 		local at = 1
 		for i, phase in ipairs(has) do
 			if phase <= now then at = i end
@@ -1154,7 +1135,7 @@ function Run.Banner(card, y, width, host, offset)
 		now = at
 	end
 	local count = guide.chain and math.max(1, guide.count or 1) or has and #has or #PHASES
-	-- (Laid across again only for a new width, painted again only for a new phase: the theme keeps what was worn.)
+	-- Only lay the bars out for a new width or count, and only paint them for a new phase.
 	local chained = guide.chain == true
 	if b.laidWidth ~= width or b.laidCount ~= count or b.laidChain ~= chained or b.laidHas ~= has then
 		b.laidWidth, b.laidCount, b.laidChain, b.laidHas, b.phase = width, count, chained, has, nil
@@ -1194,8 +1175,7 @@ function Run.Banner(card, y, width, host, offset)
 	b.phase = now
 	b.journal:SetShown(Journal() ~= nil and guide.map ~= nil)
 	b.journal:SetSize(b.journal.label:GetStringWidth() + 8, 16)
-	-- (A narrow card: DUNGEON RUN cut short before the journal's link, and the phases' words only where all fit, else
-	-- the one you're in.)
+	-- On a narrow card the kicker stops before the journal link, and only the current phase shows its word.
 	local link = b.journal:IsShown() and b.journal:GetWidth() + 10 or 0
 	b.kicker:SetWordWrap(false)
 	b.kicker:SetWidth(math.max(20, width - BANNER.pad * 2 - BANNER.dot - 5 - link))
@@ -1209,7 +1189,7 @@ function Run.Banner(card, y, width, host, offset)
 	return BANNER.tall + BANNER.gap
 end
 
--- The card's caption for a step of the run (`index`): its phase and the dungeon ("PICK UP  ·  THE DEADMINES").
+-- The card's caption for a step of a run, such as "PICK UP  ·  THE DEADMINES". nil: not a run.
 function Run.Caption(guide, index)
 	if not (guide and guide.run) then return nil end
 	if guide.chain then return "QUEST CHAIN  \194\183  " .. (guide.title or guide.name):upper() end
@@ -1217,50 +1197,46 @@ function Run.Caption(guide, index)
 	return (phase and phase[1] or "DUNGEON RUN") .. "  \194\183  " .. (guide.title or guide.name):upper()
 end
 
--- Asking first. A dungeon is a mode of its own: its steps are no part of your guide until you say so. When the
--- guide comes to a dungeon's quests (one the plan has for you: ticked, or at your level), one window asks about it
--- and every other dungeon whose quests come up soon, a row each:
---   Go     its run starts (Dungeon mode). One at a time
---   Add    its steps stay in the guide and lead only when you're near them (Guide.lua's Away); its quests in the
---          log and on offer nearby join the route too (ns.DungeonWaits)
---   Later  put off for a while or until a level (ns.LaterChoices), then asked again
---   Skip   its quests are dropped for good
--- A row asked about starts on Later, for the while you last picked. A while picked on one row goes to every row you
--- haven't set one on. All, over the rows, gives every row one pick. Done does what each row says; closing puts them
--- all off. The answer is kept per dungeon and character (ns.char.asked: "now", "along" or "skip"). Never asked in
--- combat, on a flight, dead, in an instance or during a run.
--- On request (Run.Dungeons: the card's Dungeon switch, the guide menus) the same window lists the dungeons near your
--- level and every one you picked something for, each lit on what it is now (nothing lit: nothing picked yet). Done
--- changes the rows you changed and those asked about; closing puts off only those asked about. Every dungeon, at its
--- foot, is the whole list to run any of them (Run.Pick).
+-- Asking first. A dungeon's steps stay out of your guide until you say yes. When the guide reaches the quests of a
+-- dungeon in your plan (ns.DungeonOn), one window asks about it and the others coming up soon, a row each:
+--   Go     starts its run at once
+--   Add    its steps join the guide, but only lead when you're near them
+--   Later  asks again after a while or at a level (ns.LaterChoices). The default
+--   Skip   drops its quests
+-- Done applies every row. Closing the window counts as Later for the rows it asked about.
+-- Answers are saved per character in ns.char.asked ("now", "along" or "skip"). "later" is a snooze instead.
+-- Run.Dungeons opens the same window on request (`request`), with the dungeons near your level and those you picked
+-- something for. There, only the rows you change and the ones it asks about are applied.
 local ASK = { width = 500, pad = 14, top = 40, later = 2, soon = 30, pic = 64, picH = 32, gap = 10, choice = 46,
 	choiceH = 20, sub = 24, row = 40, sign = 12, between = 10, done = 96, every = 120, foot = 34,
-	reach = 3 }   -- reach: on request, the dungeons whose lowest level is this far above yours at most
+	-- later: seconds until it tries again when it can't ask. soon: guide steps ahead that count as coming up.
+	-- reach: on request, how many levels above you a dungeon may start.
+	reach = 3 }
 local PICKS = { "now", "along", "later", "skip" }
-local ALL = { "along", "later", "skip" }   -- (All has no Go: one run at a time)
+local ALL = { "along", "later", "skip" }   -- no Go: only one run at a time
 local MEANS = { now = "You go now. Your guide waits", along = "Comes up when you're near", skip = "Out of your guide for good",
 	running = "You're running it now", ahead = "Asked when your guide gets there", out = "Not in your guide yet" }
-local KEPT = "kept"          -- a row's while when it is put off already, and stays so
+local KEPT = "kept"          -- pick.later: already snoozed, leave it as it is
 local ask                    -- the window, made on first use
-local rows = {}              -- its rows, made as they are needed
-local shown = NONE           -- the dungeons it asks about now
-local picks = {}             -- short name -> { how (one of PICKS, or nil), was (what it was), later (a LaterChoices
-                             -- key, or KEPT), own (that set by hand), asking (asked about) }
-local request = false        -- opened on request (Run.Dungeons)
-local pending = false        -- waiting for a quiet moment
+local rows = {}
+local shown = NONE           -- the dungeons in the window
+local picks = {}             -- short name -> { how (one of PICKS, or nil), was (how it was when opened), later (a
+                             -- LaterChoices key, or KEPT), own (you set `later` yourself), asking (not on request) }
+local request = false        -- opened with Run.Dungeons
+local pending = false        -- a retry is scheduled (Ask)
 
 local function Asked()
 	ns.char.asked = ns.char.asked or {}
 	return ns.char.asked
 end
 
--- Whether a dungeon's steps wait until you're near them (Guide.lua asks).
+-- Whether you added a dungeon: its steps only lead when you're near them (Guide.lua).
 function ns.DungeonAlong(short)
 	local asked = ns.char and ns.char.asked
 	return asked ~= nil and asked[short] == "along"
 end
 
--- Where a dungeon's own steps begin in a guide, or nil: read once a guide.
+-- Index of a dungeon's first step in a guide, or nil. Cached per guide.
 local firsts = setmetatable({}, { __mode = "k" })
 local function First(guide, short)
 	local known = firsts[guide]
@@ -1283,10 +1259,9 @@ local function First(guide, short)
 	return first or nil
 end
 
--- The dungeons to ask about now, lowest first: each the plan has for you (ns.DungeonOn), with quests left and not
--- asked about yet, whose quests your guide has come to (its place at or past the first of them) or comes to within
--- ASK.soon steps. None until it has come to one. Their steps are no part of the guide until you add them, so none
--- of them leads to say so. Never during a run.
+-- The dungeons to ask about now, lowest first: in your plan, with quests left, not answered yet, and reached by the
+-- guide or within ASK.soon steps. Empty until the guide has reached at least one. This goes by step index, since a
+-- dungeon's steps are hidden until you add it.
 local function Due()
 	local guide = G.current
 	if not guide or guide.run or not ns.Following() then return NONE end
@@ -1301,7 +1276,7 @@ local function Due()
 	local asked, due, come = Asked(), {}, false
 	for _, dungeon in ipairs(ns.Detours()) do
 		local short = dungeon.short
-		-- (One you skipped is asked about again only once you put it back yourself.)
+		-- ns.DungeonOn is false for a skipped one until you switch it back on in Settings.
 		if (asked[short] == nil or asked[short] == "skip") and ns.DungeonOn(short) then
 			local first = First(guide, short)
 			if first and first <= at + ASK.soon and Run.Left(dungeon) then
@@ -1313,9 +1288,8 @@ local function Due()
 	return come and due or NONE
 end
 
--- On request: the dungeons near your level (its lowest at most ASK.reach above yours, its highest not under it) and
--- every one you picked something for (ticked, added, put off a while, run), each with quests left, and those asked
--- about now. Lowest first.
+-- The dungeons for the window on request, lowest first: near your level, picked in some way, or due. Only with quests
+-- left.
 local function Mine()
 	local level, asked, ticked = UnitLevel("player"), Asked(), T.db.guide.dungeons
 	local due, out = {}, {}
@@ -1331,8 +1305,7 @@ local function Mine()
 	return out
 end
 
--- What a dungeon is set to now: "now" (its run is on), "skip" (put off for good), "later" (put off a while), "along"
--- (in your guide), or nil.
+-- What a dungeon is set to now: one of PICKS, or nil.
 local function Now(dungeon)
 	local short = dungeon.short
 	if Run.Doing() == short then return "now" end
@@ -1343,7 +1316,7 @@ local function Now(dungeon)
 	return nil
 end
 
--- The while a row is put off for until you pick one: the one you last picked, where the dungeon has it.
+-- The default for Later: what you last picked, if this dungeon offers it.
 local function Usual(dungeon)
 	local want = ns.char.laterFor
 	for _, one in ipairs(want and ns.LaterChoices(dungeon) or NONE) do
@@ -1352,8 +1325,7 @@ local function Usual(dungeon)
 	return ns.LATER
 end
 
--- A row's pick, made the first time it is shown: asked about, on Later for the while you last picked; else lit on
--- what it is now (put off a while: kept as it is).
+-- A row's pick, made on first use. asking: starts on Later. Otherwise it starts on what the dungeon is set to.
 local function Pick(dungeon, asking)
 	local pick = picks[dungeon.short]
 	if not pick then
@@ -1368,7 +1340,7 @@ local function Pick(dungeon, asking)
 	return pick
 end
 
--- A dungeon's whiles, as a dropdown lists them.
+-- The dropdown items for Later.
 local function Whiles(dungeon)
 	local items = {}
 	for i, one in ipairs(ns.LaterChoices(dungeon)) do items[i] = { value = one.key, text = one.text } end
@@ -1383,13 +1355,13 @@ local function Names(list)
 	return table.concat(lit, ", ", 1, #lit - 1) .. " and " .. lit[#lit]
 end
 
--- The rows let go of their dungeons: a row painted again with the window away makes no pick. (A pick lives only
--- while the window is up. One left from a run that has ended would say Go is lit already, and Go would do nothing.)
+-- Picks only live while the window is open. A theme change can repaint a hidden row, and with a dungeon still set
+-- that would make a stale pick: Go would look chosen already and do nothing.
 local function Unrow()
 	for _, row in ipairs(rows) do row.dungeon = nil end
 end
 
--- The window away, nothing done: a run began some other way.
+-- Closes the window without applying anything.
 local function Dismiss()
 	shown, request = NONE, false
 	wipe(picks)
@@ -1397,9 +1369,8 @@ local function Dismiss()
 	if ask then ask:Hide() end
 end
 
--- Does what each row says, with a line in chat for each kind of answer: every row asked about, and each other row
--- whose pick you changed. `closed`: the window was closed, and only those asked about are put off, for the while
--- you last picked.
+-- Closes the window and applies the rows. closed: closed without Done, so the rows it asked about count as Later and
+-- the rest stay as they were.
 local function Answer(closed)
 	local list = shown
 	shown, request = NONE, false
@@ -1407,23 +1378,25 @@ local function Answer(closed)
 	if ask then ask:Hide() end
 	local asked, db, go = Asked(), T.db.guide, nil
 	local added, skipped, off, whiles = {}, {}, {}, {}
-	-- (Added or put off from the list you opened, its quests join the guide when it comes back: ticked, unless it's
-	-- in for your level already. A plan of none becomes the ones you tick. One asked about was in already.)
+	local applied = false   -- true once a setting changed, so the batch below calls ns.Apply
+	local function Set(key, value)
+		applied = Shy.Settings.Change("Quest", key, value) or applied
+	end
+	-- Puts a dungeon in your plan if it isn't yet. The ones the window asked about are in it already.
 	local function Want(dungeon)
 		if Pick(dungeon).asking then return end
-		if db.dungeonPlan == "never" then db.dungeonPlan = "ticked" end
+		ns.TellDungeons()   -- adds the dungeons' settings if login hasn't yet
+		if db.dungeonPlan == "never" then Set("guide.dungeonPlan", "ticked") end
 		if db.dungeons[dungeon.short] ~= true and not (db.dungeonPlan == "ready" and ns.DungeonReady(dungeon)) then
-			db.dungeons[dungeon.short] = true
+			Set("dungeon." .. dungeon.short, true)
 		end
 	end
-	for _, dungeon in ipairs(list) do
+	local function Each(dungeon)
 		local short, pick = dungeon.short, Pick(dungeon)
 		local how = pick.how
 		if closed then how = pick.asking and "later" or nil end
 		local same = not pick.asking and how == pick.was and (how ~= "later" or pick.later == KEPT)
 		if how == "now" and not same then
-			-- (Asked and answered. If the run is stopped early its steps are out of the guide again: the card's
-			-- Dungeon switch starts it anew.)
 			ns.Unsnooze(short)
 			asked[short], go = "now", dungeon
 		elseif how == "along" and not same then
@@ -1436,8 +1409,7 @@ local function Answer(closed)
 			ns.Snooze(dungeon, "off", nil, true)
 			skipped[#skipped + 1] = dungeon.name
 		elseif how == "later" and not same then
-			-- (Asked again once the while is over.)
-			asked[short] = nil
+			asked[short] = nil   -- so it asks again when the snooze ends
 			Want(dungeon)
 			local key = (closed or pick.later == KEPT) and Usual(dungeon) or pick.later
 			local words = ns.SnoozeFor(dungeon, key, true).text:lower()
@@ -1448,7 +1420,12 @@ local function Answer(closed)
 			table.insert(off[words], dungeon.name)
 		end
 	end
-	wipe(picks)
+	-- The batch calls ns.Apply once at its end if a setting changed. An error there must not stop Go from starting its run.
+	local ok, err = pcall(Shy.Settings.Batch, function()
+		for _, dungeon in ipairs(list) do Each(dungeon) end
+		wipe(picks)
+	end)
+	if not ok then geterrorhandler()(err) end
 	if #added > 0 then
 		T:Print(("added %s to your guide. %s up when you're near."):format(Names(added),
 			#added == 1 and "Its steps come" or "Their steps come"))
@@ -1460,15 +1437,16 @@ local function Answer(closed)
 	end
 	if #added + #skipped + #whiles == 0 and not go then return end
 	if ns.RefreshOptions then ns.RefreshOptions() end
-	-- (A Go starts its run whatever drawing it all again does.)
-	local ok, err = pcall(ns.Apply)
-	if not ok then geterrorhandler()(err) end
+	if not applied then
+		ok, err = pcall(ns.Apply)
+		if not ok then geterrorhandler()(err) end
+	end
 	if go then Run.Start(go.short) end
 end
 
-local Refresh   -- (written below the rows it shows again)
+local Refresh   -- defined below
 
--- A row hovered: the dungeon's quests still to do, and where each stands.
+-- Lists the dungeon's quests still to do.
 local function RowTip(row)
 	local dungeon = row.dungeon
 	local block = dungeon and Block(dungeon.short, Sources(G.current))
@@ -1492,14 +1470,11 @@ local function Row(i)
 	local inner, left = ASK.width - ASK.pad * 2, ASK.pic + ASK.gap
 	row = CreateFrame("Frame", nil, ask.face)
 	row:SetWidth(inner)
-	-- A hairline over each row.
 	row.rule = row:CreateTexture(nil, "ARTWORK")
 	row.rule:SetHeight(1)
 	row.rule:SetPoint("BOTTOMLEFT", row, "TOPLEFT", 0, ASK.between / 2)
 	row.rule:SetPoint("BOTTOMRIGHT", row, "TOPRIGHT", 0, ASK.between / 2)
 	UI.Paint(row.rule, C.border, UI.RULE.faint)
-	-- The dungeon's picture (its loading screen, cut 2:1), its name and levels; under them where it is and its
-	-- quests left.
 	row.pic = row:CreateTexture(nil, "ARTWORK")
 	row.pic:SetSize(ASK.pic, ASK.picH)
 	row.pic:SetPoint("TOPLEFT", 0, -2)
@@ -1513,7 +1488,7 @@ local function Row(i)
 	row.facts:SetPoint("TOPLEFT", left, -ASK.sub)
 	row.facts:SetJustifyH("LEFT")
 	row.facts:SetWordWrap(false)
-	-- A warning when the way in is in the other side's land: red by their capital, gold elsewhere in their land.
+	-- The warning when the entrance is in the other faction's land (Danger).
 	row.warn = UI.Text(row, "", UI.TYPE.note, false, C.alert)
 	row.warn:SetPoint("TOPLEFT", left + ASK.sign + 5, -ASK.row)
 	row.warn:SetWidth(inner - left - ASK.sign - 5)
@@ -1523,9 +1498,9 @@ local function Row(i)
 	row.sign:SetSize(ASK.sign, ASK.sign)
 	UI.GlyphArt(row.sign, "kill")
 	row.sign:SetPoint("TOPRIGHT", row.warn, "TOPLEFT", -5, 0)
-	-- What to do with it; under that what the pick means, or for Later how long.
+	-- Under the choice: what it means (row.means), or for Later how long (row.later).
 	row.choice = UI.Segmented(row, { "Go", "Add", "Later", "Skip" }, function()
-		-- (Read, never made: Fill makes a row's pick.)
+		-- Don't call Pick here: it would make a pick for a hidden row (see Unrow).
 		local pick = row.dungeon and picks[row.dungeon.short]
 		local how = pick and pick.how
 		for n, each in ipairs(PICKS) do
@@ -1535,8 +1510,7 @@ local function Row(i)
 	end, function(n)
 		local how = PICKS[n]
 		Pick(row.dungeon).how = how
-		-- (Go is now: the run starts at this click, with what the other rows say. The rest wait for Done. One
-		-- running already keeps its row as it was, and the new run takes its place.)
+		-- Go doesn't wait for Done: it applies every row and starts the run.
 		if how == "now" then return Answer(false) end
 		Refresh()
 	end, { width = ASK.choice * #PICKS + 4, height = ASK.choiceH })
@@ -1551,7 +1525,7 @@ local function Row(i)
 		local pick = Pick(row.dungeon)
 		pick.later, pick.own = key, true
 		ns.char.laterFor = key
-		-- (Every row you haven't set a while on takes this one, where it has it. One put off already keeps its own.)
+		-- Rows you haven't set yourself follow this one. Those already snoozed don't.
 		for _, other in ipairs(shown) do
 			local theirs = Pick(other)
 			if not theirs.own and theirs.later ~= KEPT and Usual(other) == key then theirs.later = key end
@@ -1559,14 +1533,13 @@ local function Row(i)
 		Refresh()
 	end, { small = true, bare = true, say = function(value, item)
 		if item then return item.text end
-		-- (Put off already: how long it has left, or until when.)
+		-- KEPT isn't in the list, so show the time left ("for 20 min" becomes "20 min left").
 		local put = value == KEPT and row.dungeon and ns.Snoozed(row.dungeon.short)
 		if not put then return "" end
 		local left = put:match("^for (.+)$")
 		return left and (left .. " left") or (put:sub(1, 1):upper() .. put:sub(2))
 	end })
 	row.later:SetPoint("TOPRIGHT", 0, -(ASK.sub - 3))
-	-- Hovered, its quests still to do.
 	row.over = CreateFrame("Frame", nil, row)
 	row.over:SetPoint("TOPLEFT")
 	row.over:SetSize(inner - (ASK.choice * #PICKS + 4) - 8, ASK.row - 4)
@@ -1577,15 +1550,12 @@ local function Row(i)
 	return row
 end
 
--- What a row's pick means, said under it. Nothing picked: whether it's asked about when your guide gets there.
 local function Means(dungeon, how)
 	if how == "now" and Run.Doing() == dungeon.short then return MEANS.running end
 	if how then return MEANS[how] or "" end
 	return ns.DungeonOn(dungeon.short) and MEANS.ahead or MEANS.out
 end
 
--- The picks shown again: each row's choice and what it means (Later: for how long), and All lit where every row
--- has the same.
 Refresh = function()
 	for i = 1, #shown do
 		local row = rows[i]
@@ -1599,12 +1569,12 @@ Refresh = function()
 	ask.all:Refresh()
 end
 
--- The window laid out for the dungeons it asks about.
+-- Lays out a row for each dungeon in `shown`.
 local function Fill()
 	local body, y = UI.Body(ask), ASK.top
 	local inner, left = ASK.width - ASK.pad * 2, ASK.pic + ASK.gap
 	local many = #shown > 1
-	-- (Asked about: every row on its own. On request: those the guide has come to.)
+	-- On request, only the ones that are due count as asked about.
 	local asking = {}
 	for _, dungeon in ipairs(request and Due() or shown) do asking[dungeon] = true end
 	if request then
@@ -1621,7 +1591,7 @@ local function Fill()
 	ask.all:ClearAllPoints()
 	ask.all:SetPoint("TOPRIGHT", body, "TOPRIGHT", -ASK.pad, -y)
 	y = y + ASK.choiceH + ASK.between + 4
-	-- (A name and its levels, and the facts under them, stop short of the choice.)
+	-- Width left of the choice, for the name and facts.
 	local room = inner - left - (ASK.choice * #PICKS + 4) - 8
 	for i, dungeon in ipairs(shown) do
 		local row = Row(i)
@@ -1655,7 +1625,6 @@ local function Fill()
 		row.sign:SetShown(danger ~= nil)
 		local tall = ASK.row
 		if danger then
-			-- (Its zone is on the line above.)
 			local side = THEIRS[whose]
 			local color = danger == "city" and C.bad or C.alert
 			row.warn:SetText(danger == "city"
@@ -1689,19 +1658,18 @@ local function CreateAsk()
 	ask = CreateFrame("Frame", "ShyQuestDungeonAsk", UIParent)
 	ask:SetWidth(ASK.width)
 	ask:SetPoint("TOP", UIParent, "TOP", 0, -150)
-	ask:SetFrameStrata("HIGH")
-	ask:SetToplevel(true)
 	ask:EnableMouse(true)
 	ask:Hide()
+	Shy.Layers.Window(ask, "toast")
 	ask.rows = rows
 	ask.head = UI.Head(ask, { size = "window", title = "Dungeon quests", close = function() Answer(true) end })
-	-- (Its words and rows stand on a frame above the body. The body's sheet would cover them.)
+	-- The text and rows need a frame above the body, or the body's background covers them.
 	ask.face = CreateFrame("Frame", nil, ask)
 	ask.face:SetAllPoints(ask)
 	ask.say = UI.Text(ask.face, "", UI.TYPE.body, false, C.text)
 	ask.say:SetJustifyH("LEFT")
 	ask.say:SetWordWrap(false)
-	-- All: one pick for every row, standing over the rows' Add, Later and Skip, lit while every row has the same.
+	-- One pick for every row. Lit when all rows have the same.
 	ask.all = UI.Segmented(ask.face, { "Add", "Later", "Skip" }, function()
 		local same
 		for i, dungeon in ipairs(shown) do
@@ -1723,41 +1691,40 @@ local function CreateAsk()
 	ask.allWords = UI.Text(ask.face, "ALL", UI.TYPE.small, true, C.dim)
 	ask.allWords:SetPoint("RIGHT", ask.all, "LEFT", -8, 0)
 	ask.done = UI.Button(ask.face, "Done", ASK.done, function() Answer(false) end)
-	-- On request: every dungeon your guides have quests for, to run any of them (Run.Pick's list).
 	ask.every = UI.Button(ask.face, "Every dungeon", ASK.every, function(self) Run.Pick(self) end)
-	-- It comes up on its own: on the gamepad the pad starts on the first dungeon's pick, not on a choice for them all.
+	-- The window opens by itself, so the gamepad must not start on the choice for all rows.
 	UI.PadFirst(ask, function()
 		for _, row in ipairs(rows) do
-			if row:IsVisible() and row.later then return row.later end
+			-- A dropdown is a plain frame: the cursor needs its button. Without one, start on Add, as Go acts at once.
+			if row:IsVisible() then return row.later:IsShown() and row.later.button or row.choice.buttons[2] end
 		end
 		return ask.done
 	end)
 end
 
--- Asks about the dungeons coming up, if the guide has come to one. Waits for a quiet moment.
+-- Opens the window if a dungeon is due. Tries again later in combat, on a flight or while you're dead.
 local function Ask()
 	pending = false
 	if #shown > 0 or request or IsInInstance() then return end
 	local due = Due()
 	if #due == 0 then return end
-	local other = _G.ShyQuestOffGuide   -- (the other guide question opens in the same spot)
+	local other = _G.ShyQuestOffGuide   -- opens in the same spot
 	if InCombatLockdown() or UnitOnTaxi("player") or UnitIsDeadOrGhost("player") or (other and other:IsShown()) then
 		pending = true
 		return C_Timer.After(ASK.later, Ask)
 	end
-	-- (One you skipped is asked about again only once you put it back yourself. Then it's a new question.)
+	-- You switched a skipped one back on, so the old answer no longer counts.
 	local asked = Asked()
 	for _, dungeon in ipairs(due) do
 		if asked[dungeon.short] == "skip" then asked[dungeon.short] = nil end
 	end
 	if not ask then CreateAsk() end
-	wipe(picks)   -- (opened anew: every row as it is now)
+	wipe(picks)
 	shown = due
 	Fill()
 	ask:Show()
 end
 
--- The same dungeons, in the same order.
 local function Same(a, b)
 	if #a ~= #b then return false end
 	for i = 1, #a do
@@ -1766,12 +1733,11 @@ local function Same(a, b)
 	return true
 end
 
--- The window on request: the dungeons near your level and the ones you picked, each lit on what it is now (the
--- card's Dungeon switch, the guide menus). Asking already, it lists them too, keeping what you picked.
+-- Opens the window on request. If it is already open, your picks stay.
 function Run.Dungeons()
 	if not ns.char then return end
 	if not ask then CreateAsk() end
-	if not ask:IsShown() then wipe(picks) end   -- (opened anew: every row as it is now)
+	if not ask:IsShown() then wipe(picks) end
 	request = true
 	shown = Mine()
 	Fill()
@@ -1779,13 +1745,13 @@ function Run.Dungeons()
 	ask:Raise()
 end
 
--- A run begun some other way (Every dungeon's list, a command): the window goes, nothing done.
+-- map: the instance of the run that started. nil: a run ended.
 Shy:On("SHY_DUNGEON_RUN", function(map)
 	if map then
 		if ask and ask:IsShown() then Dismiss() end
 		return
 	end
-	-- A run over with the window up: no row is running any more.
+	-- No row is running any more.
 	for _, pick in pairs(picks) do
 		if pick.was == "now" then
 			pick.was = nil
@@ -1798,8 +1764,7 @@ end)
 ns.OnRoute(function(rebuilt)
 	if not rebuilt then return end
 	if #shown > 0 or request then
-		-- (One put off from the menu, done, or the guide changed: it goes. One come up since comes in. On request
-		-- the window stays, even with nothing left in it.)
+		-- Update the open window. On request it stays open even with no rows left.
 		local list = request and Mine() or Due()
 		if #list == 0 and not request then
 			shown = NONE
@@ -1813,8 +1778,8 @@ ns.OnRoute(function(rebuilt)
 	if not pending then Ask() end
 end, true)
 
--- /shy quest dungeon [name]: starts the run of a dungeon named in part ("dead", "dm"); "stop" ends one; no
--- name lists them.
+-- /shy quest dungeon [name]: starts a run by short name or part of a name ("dead", "dm"). "stop" ends it. No name
+-- lists the dungeons.
 function Run.Command(words)
 	words = strtrim(words or ""):lower()
 	if words == "stop" then
@@ -1823,12 +1788,16 @@ function Run.Command(words)
 	end
 	local dungeons = ns.Detours()
 	if words ~= "" then
+		-- Short names first: "st" is Sunken Temple, but it's also part of "The Stockade".
+		local found
 		for _, dungeon in ipairs(dungeons) do
-			if dungeon.short:lower() == words or dungeon.name:lower():find(words, 1, true) then
-				Run.Start(dungeon.short)
-				return
+			if dungeon.short:lower() == words then
+				found = dungeon
+				break
 			end
+			if not found and dungeon.name:lower():find(words, 1, true) then found = dungeon end
 		end
+		if found then return Run.Start(found.short) end
 	end
 	local names = {}
 	for _, dungeon in ipairs(dungeons) do names[#names + 1] = dungeon.name end

@@ -1,29 +1,24 @@
--- Shy.UI's words: UI.Text and UI.Words, money, fonts and faces, unit names and ranks, hovers (UI.Tip,
--- UI.Lines, UI.Help), headers and leads, and text counted in letters (UI.Letters, UI.Cut, UI.ShortName).
--- (A part of Shy.UI: what it shares with the others comes and goes through ns.ui. UI.lua says what each holds.)
+-- Part of Shy.UI: font strings (UI.Text, UI.Words), money, times, fonts, unit ranks and levels, tooltips (UI.Tip, UI.Lines,
+-- UI.Help), headers, building tall pages in pieces (UI.InTurns), and cutting text by letters (UI.Letters, UI.Cut,
+-- UI.ShortName). UI.lua lists all the parts.
 
 local _, ns = ...
 local P = ns.ui
 local UI, Theme, B, C, floor = Shy.UI, Shy.Theme, Shy.Brand, Shy.UI.colors, math.floor
 local KINDS, Kin = P.KINDS, P.Kin
 
--- Shy's own words, the one way they are made: every string of ours on the screen comes from UI.Text or UI.Words (or
--- is a slot's count, Slot:Count, or a game window's own text the skin dresses), so it wears the text effect and
--- reads on any look's ground.
---   UI.Text(parent, text, size, brand, color)   brand: the theme's title font (Theme.Face); else the game's plain one
---   UI.Words(parent, font, color, opts)         any font object: UI.NameFont (names, figures, every alphabet),
---                                               UI.TextFont (running text), UI.TitleFont (kept in the theme's font);
---                                               or a number: the rounded face at that very size (10.5 too), for
---                                               figures and marks of our own (Latin only)
---       opts.layer ("OVERLAY"), opts.justify ("LEFT"), opts.wrap (false: one line)
---       opts.world: words over the world, a bar or the map, not on a housing (a nameplate's, a buff's count, a map
---                   pin's name): the font object brings its outline ("OUTLINE"), a fine shadow under it, no look's
---                   effect, and no ink unless `color` is given (their owner colors them as they change)
--- Words on a face of their own color (a button, a caption, a paper) are inked for it: UI.FaceInk, UI.Letter.
--- Coins sit level with the digits of whichever string of ours they land on (UI.MoneyFit, read off that string
--- as the words are set). A price is often made before its string is known, so the string fits it.
--- (Set first, before any other wrap of SetText: Theme's effect wraps over this one.)
--- (One function for every string: the string keeps the setter it had.)
+-- Make every font string with UI.Text or UI.Words. Then it follows the theme's text effect and stays readable in any look.
+--   UI.Text(parent, text, size, brand, color)   brand: true for the theme's title font, else the game's plain font
+--   UI.Words(parent, font, color, opts)         font: a font object from UI.NameFont (names, numbers, any alphabet),
+--                                               UI.TextFont (body text) or UI.TitleFont (follows the theme). Or a number:
+--                                               the rounded font at that exact size, for Latin letters and digits only
+--       opts.layer ("OVERLAY"), opts.justify ("LEFT"), opts.wrap (false for one line)
+--       opts.world: for text over the world, a bar or the map instead of a panel. Give it an outlined font. It gets a thin
+--                   shadow, no text effect, and no color unless you pass one
+-- For text on a colored background, like a button, set the color with UI.FaceInk or UI.Letter.
+
+-- Replaces SetText so coin icons line up with this string's digits. A price is often written before anyone knows which
+-- string it's for. This has to wrap SetText before Theme's text effect does.
 function UI.CoinsSet(self, text, ...)
 	return self.shySet(self, UI.MoneyFit(text, self), ...)
 end
@@ -35,19 +30,19 @@ end
 function UI.Text(parent, text, size, brand, color)
 	local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	FitsCoins(fs)
-	if brand then Theme.Face(fs, size or UI.TYPE.title)   -- Shy's own words: the theme's font, following it
+	if brand then Theme.Face(fs, size or UI.TYPE.title)
 	elseif size then fs:SetFont((GameFontHighlight:GetFont()), size, "") end
-	if not brand then Theme.Wear(fs) end   -- (either way it wears the text effect: Theme.Face letters it too)
+	if not brand then Theme.Wear(fs) end   -- the text effect, which Theme.Face adds too
 	Theme.Ink(fs, color or C.text)
 	fs:SetText(text or "")
 	fs:SetJustifyH("LEFT")
 	return fs
 end
 
--- The game's cursor as large as the game draws it: the size the player chose (cursorSizePreferred), or by the
--- screen where the game picks. UI.CursorPixels() in screen pixels, UI.CursorSide() in UIParent's units. Its point is
--- its top left corner.
-UI.CURSOR = { [0] = 32, 48, 64, 96, 128, picked = 32, pickedLarge = 48, large = 2000 }   -- large: screen lines
+-- The size of the game's cursor: UI.CursorPixels() in screen pixels (and the screen's height), UI.CursorSide() in UIParent
+-- units. The numbered sizes are the values of the cursorSizePreferred setting. On automatic, it's `picked`, or `pickedLarge`
+-- on screens at least `large` pixels high.
+UI.CURSOR = { [0] = 32, 48, 64, 96, 128, picked = 32, pickedLarge = 48, large = 2000 }
 function UI.CursorPixels()
 	local c = UI.CURSOR
 	local _, high = GetPhysicalScreenSize()
@@ -58,13 +53,11 @@ function UI.CursorSide()
 	return pixels * UIParent:GetHeight() / high
 end
 
-local WORLD_SHADOW = 0.8   -- under outlined words over the world: a fine shadow, so the outline isn't doubled
+local WORLD_SHADOW = 0.8   -- shadow offset for outlined text over the world. A full unit looks like a second outline
 UI.WORLD_SHADOW = WORLD_SHADOW
 
--- A soft shade under words over the world that no panel holds (a unit's line under its plate): the shade a plaque
--- casts, sliced so its edge stays soft at any size. One texture; its owner lays it round the words' ink
--- (Theme.Capitals), and moves it only when the words change. Its edge fades over `fade` units (two texels a unit):
--- laid half of that past where it should seem to end.
+-- UI.WordShade(parent): a soft dark texture to put behind text over the world. Place it yourself around the letters
+-- (Theme.Capitals). Its edge fades over `fade` units, so extend it by half of that.
 UI.WORD_SHADE = { fade = 6, alpha = 0.7, slice = 12 }
 function UI.WordShade(parent)
 	local t = parent:CreateTexture(nil, "BACKGROUND", nil, -8)
@@ -86,16 +79,15 @@ function UI.Words(parent, font, color, opts)
 		fs:SetShadowOffset(WORLD_SHADOW, -WORLD_SHADOW)
 		fs:SetShadowColor(0, 0, 0, 1)
 	else
-		UI.Follow(fs)   -- a title keeps up with the theme's font
+		UI.Follow(fs)
 		Theme.Wear(fs)
 	end
-	-- (After the font: a font object brings its own color. Words over the world are colored by their owner as they
-	-- change, unless a color is given.)
+	-- After the font, because setting a font object also sets the color.
 	if color or not opts.world then UI.Ink(fs, color or C.text) end
 	return fs
 end
 
--- A price as typed: "1g 20s 5c", "1g20s", "20s", "1.5g"; a bare number is copper. nil for anything else.
+-- Turns a typed price into copper: "1g 20s 5c", "1g20s", "1.5g". A bare number is copper. Nil for anything else.
 local COIN_UNIT = { g = 10000, s = 100, c = 1 }
 function UI.ParseMoney(text)
 	text = strtrim((text or ""):lower())
@@ -106,12 +98,12 @@ function UI.ParseMoney(text)
 	for amount, unit in rest:gmatch("(%d*%.?%d+)([gsc])") do
 		copper = copper + tonumber(amount) * COIN_UNIT[unit]
 	end
-	-- (Every letter must have been a part of a coin: "12x" or "g" alone is no price.)
+	-- Anything left over, like the x in "1g 12x", makes it invalid.
 	if rest:gsub("%d*%.?%d+[gsc]", "") ~= "" then return nil end
 	return math.floor(copper + 0.5)
 end
 
--- How long ago a time (time()'s seconds) was, in words: "just now", "40 min ago", "3 h ago", "2 days ago". nil for none.
+-- Text for how long ago a time() was: "just now", "40 min ago", "3 h ago", "2 days ago". Nil for nil.
 function UI.Ago(at)
 	if not at then return nil end
 	local seconds = time() - at
@@ -121,11 +113,10 @@ function UI.Ago(at)
 	return ("%d days ago"):format(math.floor(seconds / 86400))
 end
 
--- Time left, never less than there is: a 2 hour buff reads "2h" until it is down to 90 minutes. Each unit is kept to
--- half again its range, as the game keeps it (90 seconds is "90s", 90 minutes "90m"), and every unit rounds up. The
--- aura buttons' own formatter (UI.AuraTime) keeps the same rules, for times that may be secret.
---   UI.TimeLeft(seconds)          "45s", "40m", "2h", "3d": fits on an icon. "" for none
---   UI.TimeLeft(seconds, true)    "45 s", "40 min", "1 h 59 min", "2 h", "1 d 4 h": for words on a card
+-- Text for a time left, rounded up. "" if it isn't a number. For times that may be secret, use UI.AuraTime.
+--   UI.TimeLeft(seconds)          "45s", "40m", "2h", "3d", to fit on an icon. Like the game, it changes units at one and a
+--                                 half: 90 seconds is "90s", 90 minutes is "90m"
+--   UI.TimeLeft(seconds, true)    "45 s", "40 min", "1 h 59 min", "2 h", "1 d 4 h"
 UI.TIME_LEFT = { min = 1 + 1.5 * 60, hour = 1 + 1.5 * 3600, day = 1 + 1.5 * 86400 }
 function UI.TimeLeft(seconds, long)
 	if type(seconds) ~= "number" or seconds ~= seconds then return "" end
@@ -150,26 +141,24 @@ function UI.TimeLeft(seconds, long)
 	return ("%ds"):format(math.ceil(seconds))
 end
 
--- Money with coin icons. size: the size of the text it stands in (12 unless told). at: the font string it is set
--- on, when the caller has it (see UI.MoneyFit).
---   short true    silver and copper are dropped from 100 gold up
+-- Money with coin icons.
+--   short   drops silver and copper from 100 gold up
+--   size    the text's size (12 if nil)
+--   at      the font string it's for, if you have it (see UI.MoneyFit)
 function UI.Money(copper, short, size, at)
 	if short and copper >= 100 * COPPER_PER_GOLD then copper = copper - copper % COPPER_PER_GOLD end
 	return UI.MoneyFit(C_CurrencyInfo.GetCoinTextureString(copper, size), at, size)
 end
 
--- Every coin in a text as tall as the digits beside it and level with them, for the font string it is set on.
--- How the game sets a picture in a line of text (measured, with squares of known size in each kind of text):
---   its size is in twelfths of the text's own size, whatever that is: 12 is as tall as the text is large;
---   its offsets are screen pixels, whatever the scale, and a positive one is up;
---   it stands on the middle of the line, which in the name and text fonts is under the middle of the capitals
---   (COIN.lift of the text's size), and in the title fonts and the game's font is on it;
---   a font string's line spacing raises it by that much; whether the text wraps makes no difference.
--- So a coin is COIN.tall twelfths (its disc as tall as a capital), raised by the lift and lowered by the spacing, in
--- the pixels of where it stands.
---   UI.MoneyFit(text, at, size)   at: the font string (its font, size, spacing and scale are read); with none, the
---                                 name or text font at `size` (12), no spacing, the screen's own scale
--- A text with no coins of the game's in it comes back as it is.
+-- UI.MoneyFit(text, at, size): resizes the coin icons in a text to match its digits. at: the font string it's for. Without
+-- one, it assumes our name font at `size` (12) and UIParent's scale. Text without coins comes back unchanged.
+--
+-- How the game draws an icon in text (measured):
+--   - Its size is in twelfths of the text's size, so 12 is as tall as the font size. COIN.tall makes a coin as tall as a
+--     capital.
+--   - Its offset is in screen pixels, whatever the scale. Positive is up.
+--   - It's centered on the line. In our Nunito fonts that's below the middle of the capitals, by COIN.lift of the size.
+--   - The font string's line spacing raises it by the same amount.
 UI.COIN = { tall = 10, lift = 0.075 }
 function UI.MoneyFit(text, at, size)
 	if issecretvalue(text) or type(text) ~= "string" or not text:find("|TInterface\\MoneyFrame\\UI-", 1, true) then return text end
@@ -189,23 +178,23 @@ function UI.MoneyFit(text, at, size)
 	return (text:gsub("(|TInterface\\MoneyFrame\\UI%-%a+Icon):%d+:%d+:(%-?%d+):%-?%d+|t", "%1:" .. COIN.tall .. ":" .. COIN.tall .. ":%2:" .. up .. "|t"))
 end
 
--- Player-made text (names, guilds, chat) can be in any alphabet and the display font is Latin only.
--- UI.NameFont returns a font family: the rounded font for Latin, Cyrillic, Greek, Thai, symbols and
--- emoji (the game falls back between files only per alphabet, so all of that is inside the one file),
--- Blizzard's own for Korean and Chinese (GameFonts.xml). One family per look, size and flags, created once.
+-- The font for anything players write (names, guilds, chat), in any alphabet: the rounded font, with the game's for
+-- Korean and Chinese. The game only switches files by alphabet, so the rounded font's file also has the Cyrillic, Greek,
+-- Thai, symbols and emoji. Returns a cached font object.
 --   fs:SetFontObject(UI.NameFont(13))
---   UI.NameFont(size, "OUTLINE", { roman = file, russian = file }, "lookName")
+--   UI.NameFont(size, flags, files, look)   for other fonts: files = { roman = file, russian = file, ... }, and `look`, a
+--                                           name of your own for that set of files (they're cached by it)
 local NAME_FILES = { roman = Shy.FONT_ROUNDED, russian = Shy.FONT_ROUNDED }
 local ASIAN_FILES = {
 	korean = "Fonts\\2002.TTF",
 	simplifiedchinese = "Fonts\\ARKai_T.ttf",
 	traditionalchinese = "Fonts\\blei00d.TTF",
 }
-local families = { asked = {} }   -- by its name; asked: by look, flags and size as they were asked for
+-- By font name. asked: the same by look, flags and size, so a repeat call builds no string.
+local families = { asked = {} }
 
 function UI.NameFont(size, flags, files, look)
 	flags = flags or ""
-	-- (Asked for again: found with no name made.)
 	local asked = families.asked
 	local byLook = asked[look or "shy"]
 	if not byLook then
@@ -236,9 +225,8 @@ function UI.NameFont(size, flags, files, look)
 	return families[id]
 end
 
--- Small numbers on icons (a time, a count, a key): the number face (Shy.FONT_NUMBER, Latin only) for Latin, the
--- rounded face for Cyrillic and the rest, the game's own for Korean and Chinese, as UI.NameFont.
---   fs:SetFontObject(UI.NumberFont(10, "OUTLINE"))
+-- UI.NumberFont(size, flags): for small text on icons (a time, a count, a key). Like UI.NameFont, with a number font for
+-- Latin.
 do
 	local NUMBER_FILES = { roman = Shy.FONT_NUMBER, russian = Shy.FONT_ROUNDED }
 	function UI.NumberFont(size, flags)
@@ -246,9 +234,8 @@ do
 	end
 end
 
--- Running text (chat lines): two weights of the text font, the heavier one under size 16, with the
--- Korean and Chinese fonts of Blizzard's chat (NumberFont_Shadow_Med).
---   fs:SetFontObject(UI.TextFont(12))
+-- UI.TextFont(size, flags): for body text and chat. Heavier below size 16. Korean and Chinese use the fonts of Blizzard's
+-- chat (NumberFont_Shadow_Med).
 local function TextFiles(file)
 	return {
 		roman = file, russian = file,
@@ -263,18 +250,16 @@ function UI.TextFont(size, flags)
 	return UI.NameFont(size, flags, size < 16 and TEXT_FILES or TEXT_LARGE_FILES, "text")
 end
 
--- Headers that show localized game text (a chat tab's name, the zone, a tracker section): the theme's font for
--- Latin (Theme.FONTS), its Cyrillic file or the rounded font for Cyrillic, Blizzard's for Korean and Chinese.
--- `key`: a Theme.FONTS key instead of the font on screen (a sample).
---   UI.TitleFace(fs, 12)                -- the font set and kept in the theme's (Theme.Face): use this
---   UI.Follow(fs)                       -- a string given UI.TitleFont's object another way keeps up (Theme.Follow)
---   fs:SetFontObject(UI.TitleFont(12))  -- the font on screen now, not kept up: call UI.Follow(fs) after
-UI.TITLE_SIZE = UI.HEAD.piece.text   -- header text size on a console piece
-local madeTitle = {}   -- each title font object -> { size, flags } (UI.TitleFontMade)
+-- The theme's title font, for headers. It covers other alphabets too, so it's safe for the game's text.
+--   UI.TitleFace(fs, 12)              sets it and follows theme changes. Use this one
+--   UI.TitleFont(size, flags, key)    the font object for the theme's current font, which doesn't follow. Call UI.Follow(fs)
+--                                     after setting it. key: another font from Theme.FONTS, for a sample
+UI.TITLE_SIZE = UI.HEAD.piece.text   -- header text size on a HUD piece
+local madeTitle = {}   -- title font object -> { size, flags }
 
--- How far to raise words of `size` centred on something so their capitals stand on its middle: their face's ink
--- (Theme.FONTS' `ink`; names and numbers are Nunito ExtraBold's, NAME_INK) and half their unit of drop shadow, which
--- weighs them down. UI.TitleLift for the theme's font, UI.NameLift for names and numbers.
+-- How far to raise centered text of `size` so its capitals look centered: UI.TitleLift for the theme's font, UI.NameLift for
+-- names and numbers. It corrects for where the font puts its capitals (`ink` in Theme.FONTS) and for the shadow, which makes
+-- text look half a unit lower.
 local NAME_INK, SHADOW_LIFT = -0.021, 0.5   -- Nunito ExtraBold: (1.011 - 0.714 / 2) / 1.364 - 0.5
 function UI.TitleLift(size)
 	return size * Theme.FontInk(size) + SHADOW_LIFT
@@ -283,8 +268,7 @@ function UI.NameLift(size)
 	return size * NAME_INK + SHADOW_LIFT
 end
 
--- (Each asked once: the text effect asks again for every string it letters.)
-Kin.titleFonts = {}   -- font key -> size -> flags -> object
+Kin.titleFonts = {}   -- cache: font key -> size -> flags -> object
 function UI.TitleFont(size, flags, key)
 	size = size or UI.TITLE_SIZE
 	local fontKey = key or Theme.FontShown()
@@ -300,28 +284,42 @@ function UI.TitleFont(size, flags, key)
 	end
 	local object = byFlags[flags or ""]
 	if object then return object end
-	local files, font = Theme.FontFiles(key, size)   -- a face that cramps small hands small words to its pair
+	local files, font = Theme.FontFiles(key, size)   -- some fonts swap to another one at small sizes
 	object = UI.NameFont(size, flags, files, font == Theme.FONT and "title" or "title-" .. font)
 	madeTitle[object] = madeTitle[object] or { size = size, flags = flags }
 	byFlags[flags or ""] = object
 	return object
 end
 
--- The size and flags a title font object was made at, or nil for any other object.
+-- Returns { size, flags } for a font object from UI.TitleFont, or nil for any other.
 function UI.TitleFontMade(object)
 	return object and madeTitle[object]
 end
 
-UI.TitleFace, UI.Follow, UI.Letter = Theme.Face, Theme.Follow, Theme.Letter   -- (UI.Letter: the text effect)
-UI.Centre = Theme.Centre   -- a number or a letter on a ring's middle, by its ink
+UI.TitleFace, UI.Follow, UI.Letter = Theme.Face, Theme.Follow, Theme.Letter
 
--- A header's words (a title, a tab's name): the title font, shadowed as UI.Text's, in the head's ink unless told.
--- Every header's words are made with this, at its UI.HEAD size, so they read the same wherever they stand.
---   UI.TitleText(parent, "Find", UI.HEAD.window.text)
--- A header's words in the theme's look: the core's ink, or a look kind's lettering (UI.LookKind's `title`).
+-- Text on bars, such as a damage meter's rows: outlined, unless the look sets a font for it (`rows`), which gets a shadow.
+--   UI.BarFont(size) -> font object
+--   UI.BarShadow(fs)     call after setting the font
+function UI.BarFont(size)
+	local rows = UI.LookSays("rows")
+	if not (rows and rows.font) then return UI.NameFont(size, "OUTLINE") end
+	local files, key = Theme.FontFiles(rows.font)
+	return UI.NameFont(size, "", files, "bar-" .. key)
+end
+function UI.BarShadow(fs)
+	local rows = UI.LookSays("rows")
+	local on = rows and rows.font and true or false
+	fs:SetShadowOffset(on and 1 or 0, on and -1 or 0)
+	fs:SetShadowColor(0, 0, 0, on and 1 or 0)
+end
+UI.Centre = Theme.Centre   -- centers a number or letter by its visible shape
+
+-- UI.TitleText(parent, text, size, color): the text of a header, such as a window's title or a tab. Use a size from UI.HEAD.
+-- It follows the theme's font, and any title style a look adds (`title` in UI.LookKind).
 do
-	local titled = setmetatable({}, { __mode = "k" })   -- font string -> { size, color, kind dressed in }
-	-- The look kind whose lettering titles wear (nil: the core's).
+	local titled = setmetatable({}, { __mode = "k" })   -- font string -> { size, color, kind = the look whose style it has }
+	-- Returns the current look and its kind if it has a title style, else nil.
 	local function Wanted()
 		local look = Theme.Look()
 		local kind = KINDS[look]
@@ -339,7 +337,7 @@ do
 		t.kind = want
 		if want then kind.title(fs, true) end
 	end
-	-- (Only words whose lettering changes, each as it comes into sight.)
+	-- Hidden titles wait until they're shown.
 	Shy:On("SHY_THEME", function()
 		local want = Wanted()
 		for fs, t in pairs(titled) do
@@ -360,9 +358,8 @@ do
 		return fs
 	end
 
-	-- Words of the game's, or of a control of ours, standing as a header's title (UI.PieceHead's `words`): in the title
-	-- font, the ink and the look's lettering as UI.TitleText's, until UI.TitleRelease. Whoever gives the game's words
-	-- back (a kit) keeps their font and color first.
+	-- Styles an existing font string like UI.TitleText, until UI.TitleRelease. Release doesn't restore its old font and color,
+	-- so save those first.
 	function UI.TitleAdopt(fs, size, color)
 		titled[fs] = { size = size, color = color or C.head }
 		Theme.Face(fs, size)
@@ -380,20 +377,10 @@ do
 	end
 end
 
--- Hover text for an addon's own content (Hover.lua documents `opts`). GameTooltip is only for what
--- the game describes (items, spells, units).
---   UI.Tip(owner, "Sort", "Puts the cheapest things first.")
---   local lines = UI.Lines(); lines:AddLine(name); lines:AddDoubleLine("Sold", "12"); UI.Tip(owner, lines)
---   UI.TipHide(owner[, now])       -- now: skip the short grace period
---   UI.Help(frame, title, text)    -- shows on enter, hides on leave; title and text may be functions
--- A player's PvP flag as the crest it wears, the game's own (its player frame's): free for all, else their faction's
--- while they are flagged. nil for anyone else, anyone not flagged, or what the game keeps secret. Wherever a unit's
--- name stands (a nameplate, a tooltip's plate) the crest stands before it, so a flag is seen at a glance.
---   UI.PvPCrest(unit) -> "Alliance" | "Horde" | "FFA" | nil
---   UI.Crest(texture, crest, tall) -> width, height   -- shows it on the texture, `tall` high; hides it for nil
--- The game's art is drawn for a player frame and has no smaller copies; before a name a crest is a few pixels, so
--- the family's (Media\Crest<kind>) holds every smaller size of it. Each is a square, the crest as tall as it in its
--- middle: `shape` is the crest's width, of its height, and only that middle share of the square is shown.
+-- The crest in front of a PvP-flagged player's name.
+--   UI.PvPCrest(unit) -> "Alliance", "Horde", "FFA" (free for all), or nil: not a flagged player, or secret
+--   UI.Crest(texture, crest, tall) -> width, height   sets the texture, or hides it for a nil crest
+-- The art is square with the crest in the middle. shape: the crest's width divided by its height.
 local CREST = { shape = { Alliance = 0.840, Horde = 0.840, FFA = 0.622 } }
 function UI.PvPCrest(unit)
 	local player = UnitIsPlayer(unit)
@@ -418,7 +405,7 @@ function UI.Crest(texture, crest, tall)
 	return shape * tall, tall
 end
 
--- A unit's rank, as its dragon frames it: "boss", "rareelite", "elite", "rare", or nil (none, or secret).
+-- Returns "boss", "rareelite", "elite", "rare", or nil (none, or secret).
 function UI.UnitRank(unit)
 	local boss = UnitIsBossMob(unit)
 	if not issecretvalue(boss) and boss then return "boss" end
@@ -429,13 +416,14 @@ function UI.UnitRank(unit)
 	return nil
 end
 
--- A unit's level on a tab, the same everywhere (the hover's plate, a nameplate). Its face a deep shade of the tab's
--- color (Theme.Deep at `deep`), lit toward its top by `lift`, the level white on it. A rank's mark on its top corner
--- (RankGlyphs: skull, star, shield, wings across): gold, a rare's silver.
+-- The level tab on tooltips and nameplates: a dark shade of a color, lighter at the top, with a mark for the unit's rank.
+--   deep    how dark (Theme.Deep)
+--   lift    how much brighter the top is
+--   marks   each rank's cell in the glyph sheet: 0 skull, 1 star, 2 shield, 3 wings
 UI.LEVEL_TAB = { deep = 95, lift = 1.4, gold = Theme.CLASSIFICATION.elite, silver = Theme.CLASSIFICATION.rare,
 	glyphs = Shy.MEDIA .. "RankGlyphs", marks = { boss = 0, rare = 1, elite = 3, rareelite = 3 } }
 
--- Paints a tab's face (a texture) for a color: gold for none, or one the game keeps secret. Returns the face's color.
+-- Paints the tab's texture and returns the dark color it used. A nil or secret color becomes gold.
 function UI.LevelTabFace(t, color)
 	local tab = UI.LEVEL_TAB
 	local c = color or tab.gold
@@ -447,22 +435,20 @@ function UI.LevelTabFace(t, color)
 	return r, g, b
 end
 
--- A rank's mark on a texture of the tab's sheet (UI.LEVEL_TAB.glyphs): shown and tinted for a rank, hidden for none.
--- Returns its cell on the sheet.
+-- Shows a rank's mark on a texture that uses UI.LEVEL_TAB.glyphs, or hides it for nil. Returns its cell, or nil.
 function UI.LevelTabMark(t, rank)
 	local tab = UI.LEVEL_TAB
 	local mark = rank and tab.marks[rank] or nil
 	t:SetShown(mark ~= nil)
 	if mark then
 		t:SetTexCoord(mark / 4, (mark + 1) / 4, 0, 1)
-		UI.Tint(t, Theme.CLASSIFICATION[rank] or Theme.CLASSIFICATION.elite)   -- (a boss's in the elite's gold)
+		UI.Tint(t, Theme.CLASSIFICATION[rank] or Theme.CLASSIFICATION.elite)   -- bosses have no color there
 	end
 	return mark
 end
 
--- Cuts a tab's two outer corners (its left ones) at 45 degrees, `cut` along each side (UI.LookCut: the frame's own
--- corner reaching that far inside it), so the tab covers none of the frame's corner. Again: the cut changed; 0: none.
--- (Bevel<corner>: white past the cut's triangle.)
+-- Cuts the tab's two left corners at 45 degrees so it doesn't cover the frame's corner art. cut: the length along each side
+-- (from UI.LookCut), 0 for none. Safe to call again with another cut.
 function UI.LevelTabCut(t, owner, cut)
 	local cuts = t.shyCuts
 	if not cuts then
@@ -485,9 +471,9 @@ function UI.LevelTabCut(t, owner, cut)
 	end
 end
 
--- Whether a unit is really dead (`ghost`: or a ghost). A hunter feigning death is dead to the game's own question.
--- The game says so of one in your group. Any other player counts as dead only once their health reads zero.
--- A death that can't be told (their health secret) isn't believed. Never secret.
+-- Whether a unit is dead, or with `ghost`, dead or a ghost. UnitIsDead is also true for a hunter's Feign Death, and
+-- UnitIsFeignDeath only knows about your group. So another player only counts as dead at zero health. False when any of it
+-- is secret.
 function UI.UnitDead(unit, ghost)
 	local dead = UnitIsDead(unit)
 	if issecretvalue(dead) then return false end
@@ -505,11 +491,9 @@ function UI.UnitDead(unit, ghost)
 	return not issecretvalue(hp) and hp <= 0
 end
 
--- The rank's dragon round a circle `size` across (UI.UnitRank's rank): the game's own target frame dragons (gold an
--- elite's, silver a rare's, winged a rare elite's and a boss's), curled round the circle's left, one file a rank that
--- holds every smaller size of it (Media\Dragon<kind>). -> { file, span } (a square `span` across on the circle's
--- middle), or nil.
--- (Each answer is worked out once and kept: the same list for the same rank and size, not to be written to.)
+-- The dragon around the portrait of an elite, rare or boss. rank: from UI.UnitRank. size: the portrait's diameter.
+-- Returns { file, span }, or nil without a rank. Center the art on the portrait, span by span. The table is cached: don't
+-- change it.
 local DRAGON = { reach = 1.060,
 	kinds = { boss = "Boss", rareelite = "RareElite", elite = "Elite", rare = "Rare" }, made = {} }
 function UI.RankDragon(rank, size)
@@ -528,6 +512,11 @@ function UI.RankDragon(rank, size)
 	return art
 end
 
+-- Tooltips for our text. Hover.lua explains `opts`. For items, spells and units, use GameTooltip.
+--   UI.Tip(owner, "Sort", "Puts the cheapest things first.")
+--   local lines = UI.Lines(); lines:AddLine(name); lines:AddDoubleLine("Sold", "12"); UI.Tip(owner, lines)
+--   UI.TipHide(owner, now)         now: skip the short delay
+--   UI.Help(frame, title, text)    shows it whenever the mouse is on the frame. title and text can be functions
 function UI.Tip(owner, title, text, opts)
 	if type(title) == "table" then return Shy.Hover.ShowLines(owner, title, text) end
 	return Shy.Hover.Tip(owner, title, text, opts)
@@ -537,13 +526,13 @@ function UI.TipHide(owner, now)
 	Shy.Hover.Hide(owner, now)
 end
 
--- Where a hover over a piece of a window stands: past the window's edge, level with the piece, so it never covers
--- what the window shows. On the side asked for (opts.side, "RIGHT" by default) where the screen has room for it, else
--- on the other.
+-- The anchor for a tooltip next to a window, level with `piece`, so it doesn't cover the window.
 --   Shy.Hover.Show(piece, content, { at = UI.Beside(window, piece) })
--- opts.room: the width the hover wants (280); opts.reach: what stands out past the window's right edge (side tabs);
--- opts.tip: the frame shown, when its scale is its own (offsets are in its units); opts.up: for a piece in the
--- window's foot, the hover stands up from the piece's bottom edge (never hanging under the window).
+--   opts.side    "LEFT" or "RIGHT" (default). It goes to the other side if the screen has no room
+--   opts.room    the tooltip's width (280)
+--   opts.reach   how far things like side tabs stick out past the window's right edge
+--   opts.tip     the tooltip frame, if its scale isn't UIParent's
+--   opts.up      line up the bottom edges instead of the top, for a piece at the window's bottom
 function UI.Beside(window, piece, opts)
 	opts = opts or {}
 	local scale = window:GetEffectiveScale()
@@ -564,15 +553,12 @@ function UI.Beside(window, piece, opts)
 	return { edge .. "RIGHT", piece, edge .. "LEFT", -((piece:GetLeft() or 0) - (window:GetLeft() or 0)) * unit - 6, y }
 end
 
--- The game's tooltip for a piece of a window with a picture (a row, a card, a slot): owned by the piece, standing
--- beside it, its top level with the piece's and growing down, the same place in every window. Beside, never over or
--- above: however tall it grows, the screen only slides it along the piece's side, and what you point at stays in
--- sight. With no room past the piece's right on the screen (GAME_TIP_ROOM), it stands at its left.
+-- Puts GameTooltip beside a row, card or slot, and returns it. Top edges level, on the right, or on the left if there's no
+-- room. However tall it gets, it never covers what you point at.
 --   UI.GameTipAt(row, row.icon):SetItemByID(id)
--- icon: the picture. Inside the piece (a row's), the tooltip stands clear of the whole piece; elsewhere (a bag slot
--- for a row of a list beside the bags), beside the picture alone.
+--   icon   if it's inside `piece`, the tooltip clears the whole piece. If it's somewhere else, like the bag slot of a list
+--          row, the tooltip goes beside the icon
 local GAME_TIP_ROOM, GAME_TIP_GAP = 300, 4
--- Whether a picture is part of a piece: the piece's own, or of something it holds.
 local function Within(inner, outer)
 	local at = inner
 	while at do
@@ -615,17 +601,16 @@ local function SetDimmed(frame, dimmed)
 	frame.dimmed = dimmed
 end
 
--- A rule after a heading's accent stub: from the stub's end, or from its start in a look that shows no accent lines,
--- so the rule starts under the words. Laid again as the look changes.
+-- Under a heading there's a short accent line (the stub), and then a thin rule. Looks without accent lines hide the stub, so
+-- the rule starts where the stub would.
 local STUBS = setmetatable({}, { __mode = "k" })
 local function AfterStub(rule, stub)
 	stub = stub or STUBS[rule]
 	STUBS[rule] = stub
 	rule:SetPoint("LEFT", stub, UI.LookSays("accentLines") == false and "LEFT" or "RIGHT", 0, 0)
 end
--- A heading's ink: the theme's, or the color of the game's font a look names for that kind of heading (its `heads`).
--- Worn again as the look changes.
---   UI.HeadInk(fs, kind, ink)   kind: "lead" (a page's title) or "header" (a section's). ink: the theme's for it
+-- UI.HeadInk(fs, kind, ink): colors a heading and follows the look. kind: "lead" (a page's) or "header" (a section's). A look
+-- can name one of the game's fonts for each kind (`heads`) and that font's color is used. Otherwise it's `ink`.
 local HEADS = setmetatable({}, { __mode = "k" })
 local function HeadInk(fs)
 	local of = HEADS[fs]
@@ -643,6 +628,7 @@ Shy:On("SHY_THEME", function()
 	for fs in pairs(HEADS) do HeadInk(fs) end
 end)
 
+-- A section's heading.
 function UI.Header(parent, text, width)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width or 260, 22)
@@ -660,23 +646,23 @@ function UI.Header(parent, text, width)
 	return f
 end
 
--- A page's heading, the same over every page of a window: what the page asks or is, in the theme's font over
--- a stub of the accent and a rule, and one quiet sentence under it.
---   local lead = UI.Lead(parent, width)   lead:Set(ask, sentence)
---   UI.LeadTall(width): its height, down to the page. On a page narrower than LEAD_WIDE the sentence may take two
---   lines, and has the room for both whatever it says: the page under it never moves.
---   lead:Brief(on): in a short window, what the page asks alone (UI.LEAD_BRIEF tall). lead:Set(ask, sentence, true):
---   the sentence must be read, so a brief one shows it in place of the ask.
+-- A page's heading: a title, or a question the page asks, with one sentence below it.
+--   local lead = UI.Lead(parent, width, large)   large: a larger title, without the line under it
+--   lead:Set(ask, sentence, must)   must: the sentence matters, so a brief heading shows it instead of `ask`
+--   lead:Brief(on)                  for short windows: one line, UI.LEAD_BRIEF high
+--   UI.LeadTall(width)              its height. Below LEAD_WIDE there's always room for a second line, so the page under
+--                                   it never moves
 UI.LEAD_H, UI.LEAD_LINE, UI.LEAD_WIDE, UI.LEAD_BRIEF = 44, 15, 700, 30
 
 function UI.LeadTall(width)
 	return UI.LEAD_H + (width < UI.LEAD_WIDE and UI.LEAD_LINE or 0)
 end
 
-function UI.Lead(parent, width)
+function UI.Lead(parent, width, large)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width, UI.LeadTall(width))
-	f.ask = UI.Text(f, "", UI.TYPE.card, true, C.head)
+	local under = large and 7 or 12
+	f.ask = UI.Text(f, "", large and UI.TYPE.page or UI.TYPE.card, true, C.head)
 	UI.HeadInk(f.ask, "lead")
 	f.ask:SetPoint("TOPLEFT")
 	local accent = B.CreateLine(f, 36, 2, 12, true)
@@ -688,8 +674,10 @@ function UI.Lead(parent, width)
 	rule:SetPoint("RIGHT", f, "RIGHT", 0, 0)
 	rule:SetPoint("TOP", accent, "TOP", 0, 0)
 	f.rule = rule
+	accent:SetShown(not large)
+	rule:SetShown(not large)
 	f.words = UI.Text(f, "", UI.TYPE.body, false, C.dim)
-	f.words:SetPoint("TOPLEFT", f.ask, "BOTTOMLEFT", 0, -12)
+	f.words:SetPoint("TOPLEFT", f.ask, "BOTTOMLEFT", 0, -under)
 	f.words:SetWidth(width)
 	local narrow = width < UI.LEAD_WIDE
 	f.words:SetWordWrap(narrow)
@@ -702,7 +690,7 @@ function UI.Lead(parent, width)
 		if brief then
 			f.words:SetPoint("LEFT", f.ask, "LEFT")
 		else
-			f.words:SetPoint("TOPLEFT", f.ask, "BOTTOMLEFT", 0, -12)
+			f.words:SetPoint("TOPLEFT", f.ask, "BOTTOMLEFT", 0, -under)
 		end
 	end
 	function f:Set(ask, words, must)
@@ -722,19 +710,16 @@ function UI.Lead(parent, width)
 	return f
 end
 
--- UI.InTurns: something tall in a room of the /shy window, made a piece at a time from the top. What is in sight
--- as it is made (it shows, and the piece starts within the room's height) is made then; the rest in the window's
--- spare frames (Shy.HubWarm), a few ms a frame, and what is in sight as it first shows, if the turns haven't made it.
--- Each piece stands under the last. The frame is as tall as those made and the guesses for the rest.
---   UI.InTurns(f, pieces, at, grew) -> turns
---     pieces[i] = { h = its height, guessed; make = function(y, later) -> its height }   y: down from f's top;
---                 later: made after f was (it paints itself then, if f has been read: f.readAt)
---     at: { page = the room's page, gap = from what stands above }: f stands that far under what the room's sections
---         before it took (page.shyDown, which it tells the next). nil: every piece now
---     grew(): told after a later turn changed f's height
---   page.shyTurns: every section's turns on the page (to make the room whole now, before a glide to its foot)
---   turns.done: every piece made; turns.y: how far down they reach; turns.sight: the room it had in sight as it was
---   made.   turns:Rest(): the rest made now
+-- UI.InTurns(f, pieces, at, grew) -> turns: builds a tall section of a /shy page piece by piece, top down, to avoid a freeze.
+-- Pieces in view are built right away. The rest are built over the next frames (Shy.HubWarm). Until then, f's height uses
+-- the guessed heights.
+--   pieces[i]   { h = the guessed height, make = function(y, later) -> the real height }. y: distance from f's top. later:
+--               it's being built after f was, so if f was already painted (f.readAt) it has to paint itself
+--   at          { page = , gap = }: the page, and the space above f. page.shyDown is how far down the sections so far reach.
+--               Nil builds everything now
+--   grew()      called when a later piece changed f's height
+-- Returned: turns.done, turns.y (the height built so far), turns.sight (the height that was in view), and turns:Rest(),
+-- which builds the rest now. page.shyTurns lists the turns of all sections.
 function UI.InTurns(f, pieces, at, grew)
 	local t = { at = 1, y = 0, done = false }
 	local sight
@@ -753,7 +738,8 @@ function UI.InTurns(f, pieces, at, grew)
 		f:SetHeight(tall)
 		return true
 	end
-	-- Made on from where it stopped: all of it, or what is in sight, and at least one until `stop` passes.
+	-- Builds the next pieces: all of them, or those in view. With `stop` (a debugprofilestop time), also at least one, and more
+	-- until then. Returns whether f's height changed.
 	local function Step(stop, all, later)
 		local made = 0
 		while t.at <= #pieces do
@@ -796,13 +782,14 @@ function UI.InTurns(f, pieces, at, grew)
 	return t
 end
 
--- Text counted in letters, not bytes: a name comes in any alphabet.
---   UI.Letters(text)               how many letters it has
---   UI.Cut(text, first, last)      its letters first..last, counted from 1
---   UI.ShortName(name, limit)      a name in `limit` letters: one longer, of several words, keeps its last word and
---                                  the initials of the rest ("Lieutenant General Andorov" -> "LG. Andorov"); a single
---                                  long word is cut to the limit
+-- Like #text and text:sub, but in letters instead of bytes, for names in any alphabet.
+--   UI.Letters(text) -> count
+--   UI.Cut(text, first, last)
+--   UI.ShortName(name, limit)      shortens a name over `limit` letters. Of several words, only the last is kept, after the
+--                                  initials of the others: "Lieutenant General Andorov" -> "LG. Andorov". The limit then
+--                                  counts for the last word only. A single word is cut
 do
+	-- Returns the length in bytes of the letter at this byte (UTF-8), or nil past the end.
 	local function Step(text, at)
 		local b = text:byte(at)
 		if not b then return nil end
@@ -844,5 +831,4 @@ do
 	end
 end
 
--- (For the parts after this one.)
 P.AttachHelp, P.IsEnabled, P.SetDimmed = AttachHelp, IsEnabled, SetDimmed

@@ -1,13 +1,20 @@
--- The current run: dungeon, wanted roles, group members and their roles, and
--- the messages built from them. Saved per character. Roles sync both ways with
--- the game's party roles (UnitGroupRolesAssigned / UnitSetRole).
+-- The run: the group you're putting together, who's in it and their roles, and the messages written from it.
+--
+-- It's saved per character in ns.char.run, nil when there's none:
+--   key, name, min, max, size   what it's for. `key` is an entry in Data, or "custom"
+--   quest                       the quest's ID, for a quest's run
+--   need                        how many of each role you want
+--   roles, guessed, game        by name: their role here, whether we guessed it, and the role the game last had
+--   classes                     only look for these classes. Empty means any
+--
+-- Roles sync both ways with the game's party roles.
 
 local ADDON, ns = ...
 local T, D = ns.T, ns.Data
 local R = {}
 ns.Run = R
 
-local POST_WAIT = 30   -- seconds before the chat post can go out again
+local POST_WAIT = 30   -- seconds between chat posts
 local FROM_GAME = { TANK = "tank", HEALER = "healer", DAMAGER = "dps" }
 local TO_GAME = { tank = "TANK", healer = "HEALER", dps = "DAMAGER" }
 
@@ -17,7 +24,7 @@ end
 
 -- The group
 
--- Everyone in the group, the player included. Members with secret names are skipped.
+-- Returns everyone in the group, you included. Members with a secret name are left out.
 function R.Members()
 	local list = {}
 	local me = ns.Me()
@@ -79,24 +86,15 @@ function R.Missing()
 	return missing, total
 end
 
-function R.NextRole()
-	local missing = R.Missing()
-	for _, role in ipairs(D.ROLES) do
-		if missing[role] > 0 then return role end
-	end
-end
-
--- Gives every member a role, in order: the game's role, the role they were
--- recruited for (the player: last choice, else the Group Finder tick), else
--- DPS, flagged as a guess when the class could also tank or heal.
+-- Gives every member a role: the game's, else what you recruited them for or what they said they'd play, else DPS.
+-- DPS counts as a guess if their class can also tank or heal.
 function R.FillRoles()
 	local run = R.Get()
 	if not run then return end
 	run.guessed = run.guessed or {}
 	run.game = run.game or {}
 	for _, m in ipairs(R.Members()) do
-		-- Applied only when the game's role changes, so a role set here
-		-- afterwards holds even if UnitSetRole was refused.
+		-- Only when the game's role changes. Otherwise it would undo a role set here that UnitSetRole refused.
 		if m.role ~= run.game[m.name] then
 			run.game[m.name] = m.role
 			if m.role then
@@ -107,7 +105,7 @@ function R.FillRoles()
 		end
 		if not run.roles[m.name] then
 			local p = ns.People.Get(m.name)
-			-- (yours: what you set here, what you ticked, else the role your build plays: Shy.Role)
+			-- For you: what you picked, else the one role ticked in the Group Finder, else your build's.
 			local known = m.me and (ns.char.role or ns.Listing.SoloRole() or Shy.Role()) or (p and (p.role or p.said))
 			if known and D.CanFill(m.class, known) then
 				run.roles[m.name] = known
@@ -124,8 +122,8 @@ function R.IsGuess(name)
 	return run.guessed ~= nil and run.guessed[name] == true
 end
 
--- Pushes a role to the game. In a group only your own role, or anyone's as
--- leader or assistant; solo it sets your listing's roles. Not in combat.
+-- Sets a role in the game too. Leaders and assistants can set anyone's, you can always set yours. Solo, it ticks the
+-- role on your listing. Does nothing in combat.
 local function TellGame(name, role)
 	if InCombatLockdown() then return end
 	local mine = name == ns.Me()
@@ -139,8 +137,8 @@ local function TellGame(name, role)
 	end
 end
 
--- Must run from a click: UnitSetRole needs a hardware event. Works without a
--- run for your own seat, which the next run starts with.
+-- Call from a click only, because UnitSetRole needs one. You can set your own role without a run, and the next one
+-- starts with it.
 function R.SetRole(name, role)
 	local run = R.Get()
 	if run then
@@ -160,18 +158,13 @@ function R.RoleCheck()
 	if R.CanRoleCheck() then InitiateRolePoll() end
 end
 
-function R.CycleRole(name)
-	local order = { tank = "healer", healer = "dps", dps = "tank" }
-	R.SetRole(name, order[R.Get().roles[name] or "dps"])
-end
-
--- The run's dungeon entry; nil for a run of your own.
+-- Returns the run's Data entry (a dungeon, raid or zone), or nil for a custom run.
 function R.Dungeon()
 	local run = R.Get()
 	return run and D.byKey[run.key] or nil
 end
 
--- "17-26", "40 players" for a raid, "Group quests" for a zone, nothing for your own run.
+-- Returns "17-26", "40 players" for a raid, or "17-26 · Group quests" for a zone.
 function R.Detail()
 	local run = R.Get()
 	local d = R.Dungeon()
@@ -187,6 +180,7 @@ function R.AdjustNeed(role, delta)
 	ns.Changed()
 end
 
+-- which: "min" or "max". The other one moves too if they'd cross.
 function R.AdjustLevel(which, delta)
 	local run = R.Get()
 	local value = math.max(1, math.min(GetMaxPlayerLevel(), run[which] + delta))
@@ -199,14 +193,14 @@ end
 
 -- Starting and finishing
 
--- key: a dungeon or zone key from Data, or "custom" with customName.
--- quest: { quest, size, level, minLevel } for a quest's run. It goes by customName, in the zone `key` names or as a
--- custom run. Its levels are those who can take the quest, up to a few above it. size: the game's suggested group.
+-- Starts a run in place of the current one.
+--   key          a key from Data, or "custom"
+--   customName   the name of a custom or quest run
+--   quest        for a quest's run: { quest = ID, size, level, minLevel }. `size` is the suggested group size
 function R.Start(key, customName, quest)
 	local old = R.Get()
 	local d = D.byKey[key]
 	local level = UnitLevel("player")
-	-- classes: the classes you're after (class file name -> true); none means every class.
 	local run = { key = key, started = time(), roles = old and old.roles or {}, classes = {} }
 	if d then
 		run.name, run.min, run.max, run.size = d.name, d.min, d.max, d.size
@@ -232,8 +226,7 @@ function R.Start(key, customName, quest)
 	if d and d.map then Shy:Fire("SHY_GROUP_RUN", d.map) end
 end
 
--- Also removes this run's Group Finder listing, which needs a hardware event:
--- call only from a click or a slash command.
+-- Call from a click or slash command only: it also removes the run's Group Finder listing, which needs one.
 function R.Stop()
 	if ns.Listing.State() == "run" then ns.Listing.Remove() end
 	ns.char.run = nil
@@ -248,7 +241,7 @@ local function Plural(n, one, many)
 	return n == 1 and one or (n .. " " .. many)
 end
 
--- "tank, healer, 2 DPS" for how many of each role; nil when there are none.
+-- Turns role counts into "tank, healer, 2 DPS", or nil if they're all 0.
 local function RoleList(n)
 	local parts = {}
 	if n.tank > 0 then parts[#parts + 1] = Plural(n.tank, "tank", "tanks") end
@@ -257,23 +250,22 @@ local function RoleList(n)
 	if #parts > 0 then return table.concat(parts, ", ") end
 end
 
--- The roles still missing, or nil when every role is covered.
+-- The missing roles in words, or nil if there are none.
 function R.NeedText()
 	return RoleList((R.Missing()))
 end
 
--- The roles the group has so far, or nil when none is known.
--- have: the run's, or a sample for a preview.
+-- The roles you have in words, or nil if there are none. `have` defaults to the run's.
 function R.HaveText(have)
 	return RoleList(have or R.Have())
 end
 
--- Roles in a whisper: "a tank", "tank, heal or dps".
+-- Role words for whispers.
 R.ARTICLE = { tank = "a tank", healer = "a healer", dps = "a dps" }
 R.BARE = { tank = "tank", healer = "heal", dps = "dps" }
 R.MANY = { tank = "tanks", healer = "healers", dps = "dps" }
 
--- "a tank", "a tank or a healer", "tank, heal or dps"
+-- Joins words with commas, and `last` ("or", "and") before the final one.
 local function List(words, last)
 	if #words <= 1 then return words[1] or "" end
 	if #words == 2 then return words[1] .. " " .. last .. " " .. words[2] end
@@ -284,7 +276,7 @@ function R.Or(words)
 	return List(words, "or")
 end
 
--- The same roles as a whisper says them: "a healer and 2 dps"; nil when none is known.
+-- R.HaveText for a sentence: "a healer and 2 dps".
 function R.HaveWords(have)
 	have = have or R.Have()
 	local words = {}
@@ -295,13 +287,13 @@ function R.HaveWords(have)
 	if #words > 0 then return List(words, "and") end
 end
 
--- "Ann" from "Ann Smith" or "Ann-Realm"; "" when unknown.
+-- Returns "Ann" for "Ann Smith" or "Ann-Realm".
 function R.FirstName(name)
 	return name and name:match("^[^%s%-]+") or ""
 end
 
--- The open roles someone could fill: what they offered (a post or listing),
--- else what their class can do. missing: the run's, or a sample for a preview.
+-- Returns the missing roles someone could fill: the ones they offered in a post or listing, else any their class can
+-- play. `missing` defaults to the run's.
 function R.RolesFor(candidate, missing)
 	missing = missing or R.Missing()
 	local offered = candidate and candidate.roles
@@ -315,8 +307,7 @@ function R.RolesFor(candidate, missing)
 	return out
 end
 
--- The words in braces, in the order the legend shows them, with what each says.
--- whisper: those only a whisper has.
+-- Words a message can have in {braces}, in menu order. `whisper` ones only work in whispers. R.Vars fills them in.
 R.WORDS = {
 	{ key = "dungeon", what = "The run's name" },
 	{ key = "need", what = "Roles still missing, like \"tank, 2 DPS\"" },
@@ -338,14 +329,14 @@ R.WORDS = {
 	{ key = "choices", what = "Three roles to pick from, like \"tank, heal or dps\"", whisper = true },
 }
 
--- Everything a template can say right now. extra: the caller's own words;
--- its `having` is how many of each role a preview's sample group has.
+-- Returns what each word stands for right now. `extra` adds or replaces words. Its `having` replaces the run's role
+-- counts.
 function R.Vars(extra)
 	local run = R.Get()
 	local n = R.Count()
 	local having = extra and extra.having or (run and R.Have()) or nil
 	local have, haveWords = having and R.HaveText(having), having and R.HaveWords(having)
-	-- (A quest's run says where: "Gizelton Caravan in Desolace".)
+	-- A quest's name gets its zone added: "Gizelton Caravan in Desolace".
 	local zone = run and run.quest and R.Dungeon()
 	local vars = {
 		dungeon = run and (zone and (run.name .. " in " .. zone.name) or run.name) or "",
@@ -364,7 +355,7 @@ function R.Vars(extra)
 	for k, v in pairs(extra or {}) do vars[k] = v end
 	vars.having = nil
 	local count, size = tonumber(vars.count) or 1, tonumber(vars.size) or 5
-	-- With company, the count says who is there: "need tank, 2 DPS" alone leaves that to be worked out.
+	-- {group} and {tally} are empty while you're alone. They bring their leading space, so none is left behind.
 	if vars.have == nil then vars.have = have or "" end
 	if vars.group == nil then
 		vars.group = count < 2 and "" or (" We're " .. count .. "/" .. size .. (haveWords and (" with " .. haveWords) or "") .. ".")
@@ -375,12 +366,11 @@ function R.Vars(extra)
 	return vars
 end
 
--- A chat line holds this many characters; the rest is never sent.
+-- The game's limit for one chat message.
 R.LIMIT = 255
 
--- Which wording someone gets (a seed for R.Fill): the same until something is whispered to them, then the next.
--- Each new person starts one on from the last, so two people asked in a row read differently. R.steady keeps
--- every seed at 0 (the first wording).
+-- Picks the wording a person gets, as a number for R.Fill. It stays the same, so previews match what's sent, until
+-- R.Turn moves them to the next one. Each new person starts one further along. R.steady always gives the first.
 local seeds, started = {}, 0
 function R.Seed(name)
 	if R.steady or not name then return 0 end
@@ -395,10 +385,10 @@ function R.Turn(name)
 	if name then seeds[name] = R.Seed(name) + 1 end
 end
 
--- Your chat post's seed: it moves on each time you post.
+-- The chat post's "name" for R.Seed and R.Turn. No player can have it.
 R.POST = "\1post"
 
--- A message's wordings are its lines: each says the same thing another way.
+-- Splits a message into its wordings, one per line. R.Worded joins them again.
 function R.Wordings(text)
 	local list = {}
 	for line in (text or ""):gmatch("[^\n]+") do
@@ -408,36 +398,34 @@ function R.Wordings(text)
 	return list
 end
 
--- The same, back into one message.
 function R.Worded(list)
 	return table.concat(list, "\n")
 end
 
--- The wording a seed picks (0: the first).
 local function Choose(template, seed)
 	if not template:find("\n", 1, true) then return template end
 	local list = R.Wordings(template)
 	return list[seed % math.max(1, #list) + 1] or ""
 end
 
--- Picks a template's wording and fills its {words} (R.WORDS), however long it comes out. seed: which wording (R.Seed).
+-- Returns a message ready to send, at any length. `extra` is for R.Vars. `seed` comes from R.Seed.
 function R.FillFull(template, extra, seed)
 	local vars = R.Vars(extra)
 	local text = Choose(template, seed or 0):gsub("{(%w+)}", function(key)
 		return vars[key] ~= nil and tostring(vars[key]) or ""
 	end)
-	-- "Hi {name}!" with no name reads "Hi!".
+	-- An empty word leaves a space behind: "Hi !" becomes "Hi!".
 	text = text:gsub("%s+([!,?.])", "%1")
 	return strtrim((text:gsub("%s+", " ")))
 end
 
--- The same, cut to what a chat line holds.
+-- R.FillFull, cut to fit one chat message.
 function R.Fill(template, extra, seed)
 	return R.FillFull(template, extra, seed):sub(1, R.LIMIT)
 end
 
--- The legend: each word with what it says right now, or what it would.
---   { { key, value, what }, ... }   whisper: include the whisper-only words
+-- Returns the words for a menu or tooltip: { { key, value, what }, ... }. `value` is what it says now ("" if nothing).
+-- Pass `whisper` to include the whisper-only ones.
 function R.Legend(whisper)
 	local vars = R.Vars()
 	local out = {}
@@ -451,9 +439,8 @@ function R.Legend(whisper)
 	return out
 end
 
--- The whisper asking someone in. role: ask for that one; else the open roles
--- they could fill decide: one is named, two are offered as a choice, more
--- become a question. missing: the run's unless a preview passes a sample.
+-- Returns the whisper that asks someone to join. The message depends on `role`, or without it, on how many of the
+-- missing roles they could fill.
 function R.AskText(candidate, role, missing)
 	local templates = T.db.templates
 	local vars = { name = R.FirstName(candidate and candidate.name) }
@@ -479,7 +466,7 @@ function R.AskText(candidate, role, missing)
 	return R.Fill(templates.askFlexible, vars, seed)
 end
 
--- "tank or heal": the roles you offer, else your seat, else "help".
+-- Your roles as "tank or heal": the ones ticked in the Group Finder, else your own, else "help".
 function R.MyRoles()
 	local words = {}
 	local ticked = ns.Listing.Roles()
@@ -491,7 +478,7 @@ function R.MyRoles()
 	return #words > 0 and R.Or(words) or "help"
 end
 
--- Your chat post as it goes out next, and the whole of it however long.
+-- Your next chat post, cut to fit. R.PostFull is the uncut text.
 function R.PostText()
 	return R.Fill(T.db.templates.post, nil, R.Seed(R.POST))
 end
@@ -502,7 +489,7 @@ end
 
 -- Chat channels
 
--- "2. General - Elwynn Forest" -> "General"
+-- Turns "2. General - Elwynn Forest" into "General".
 function R.ChannelBase(name)
 	name = name:gsub("^%d+%.%s*", "")
 	return (name:gsub("%s+%-%s+.*$", ""))
@@ -510,14 +497,14 @@ end
 
 function R.Channels()
 	local out = {}
-	local list = { GetChannelList() }
+	local list = { GetChannelList() }   -- id, name, disabled, id, name, disabled...
 	for i = 1, #list, 3 do
 		out[#out + 1] = { id = list[i], name = R.ChannelBase(list[i + 1]) }
 	end
 	return out
 end
 
--- Unset in the settings means LookingForGroup only.
+-- A channel you never picked in the settings is off, except LookingForGroup.
 function R.PostsIn(name)
 	local chosen = T.db.postChannels[name]
 	if chosen == nil then return name == "LookingForGroup" end
@@ -534,6 +521,7 @@ end
 
 local lastPost = -POST_WAIT
 
+-- Seconds until you can post again. R.PostWait rounds it up.
 function R.PostLeft()
 	return math.max(0, POST_WAIT - (GetTime() - lastPost))
 end
@@ -542,7 +530,7 @@ function R.PostWait()
 	return math.ceil(R.PostLeft())
 end
 
--- Sending to a channel needs a hardware event: call only from the Post button.
+-- Call from a click only: the game doesn't let addons send to a channel without one.
 function R.Post()
 	if R.PostWait() > 0 then return end
 	local channels = R.PostChannels()
@@ -550,7 +538,7 @@ function R.Post()
 		T:Print("no channel to post in. Join LookingForGroup or pick channels in the settings.")
 		return
 	end
-	-- (Ending in the family's mark, kept when the words are long.)
+	-- A long post is cut to leave room for the tag.
 	local tag = " " .. Shy.UI.CHAT_TAG
 	local text = R.PostText():sub(1, 255 - #tag) .. tag
 	for _, channel in ipairs(channels) do

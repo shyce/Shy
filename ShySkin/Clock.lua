@@ -1,8 +1,5 @@
--- The day and the time on the minimap's strip. Pointing at the calendar or the clock shows one card of ours in place
--- of the game's tooltips. The date heads it. Under it are your time and the realm's, what the calendar holds today
--- and when the week resets. It keeps time while it's up.
--- The game's tooltip is let go each time it shows, through post-hooks only. With the minimap part off the game's
--- tooltips are back as they were.
+-- The tooltip on the minimap's clock and calendar buttons: your time, realm time, today's events and the weekly reset.
+-- It replaces the game's tooltips while the minimap is restyled.
 
 local ADDON, ns = ...
 
@@ -12,21 +9,21 @@ ns.Clock = Clock
 local K = {
 	day = 86400,
 	hour = 3600,
-	week = 7 * 86400,   -- a reset further off than this isn't one
-	tick = 1,           -- seconds between looks at the clock while the card is up
+	week = 7 * 86400,
+	tick = 1,           -- seconds between checks for a new minute
 }
 
--- The calendar's kinds that are shown: a holiday gets a star, something you go to a note.
+-- The calendar's event types we show, and their icons.
 local KINDS = { HOLIDAY = "star", PLAYER = "note", GUILD_EVENT = "note", GUILD_ANNOUNCEMENT = "note", COMMUNITY_EVENT = "note" }
 
-local standing = false   -- the minimap part is on
-local clock = false      -- the game's clock is loaded
-local over               -- the button the card is up for
+local standing = false   -- the minimap is restyled
+local clock = false      -- Blizzard_TimeManager has loaded
+local over               -- the button the mouse is on
 local ticker
-local shown              -- the minute the card shows
-local asked = false      -- the calendar asked for this month, once a session
+local shown              -- the "HH:MM" the tooltip was built for
+local asked = false      -- C_Calendar.OpenCalendar was called
 
--- "2 d 5 h", "5 h 12 min", "12 min".
+-- Returns "2 d 5 h", "5 h 12 min" or "12 min".
 local function Span(s)
 	local d, h, m = math.floor(s / K.day), math.floor(s % K.day / K.hour), math.floor(s % K.hour / 60)
 	if d > 0 then return d .. " d " .. h .. " h" end
@@ -34,21 +31,20 @@ local function Span(s)
 	return math.max(m, 1) .. " min"
 end
 
--- Whole days from one calendar day to another.
 local function DaysTo(from, to)
 	local a = time({ year = from.year, month = from.month, day = from.monthDay, hour = 12 })
 	local b = time({ year = to.year, month = to.month, day = to.monthDay, hour = 12 })
 	return math.floor((b - a) / K.day + 0.5)
 end
 
--- The realm's time, with its day when that isn't yours.
+-- Adds the weekday if it's a different day there.
 local function RealmTime(realm, now)
 	local at = GameTime_GetGameTime(true)
 	if realm.monthDay ~= now.day then return CALENDAR_WEEKDAY_NAMES[realm.weekday] .. " " .. at end
 	return at
 end
 
--- A holiday says when it ends. Something you go to says when it starts.
+-- Returns when a holiday ends, or when any other event starts.
 local function When(e, realm)
 	if e.calendarType ~= "HOLIDAY" then return GameTime_GetFormattedTime(e.startTime.hour, e.startTime.minute, true) end
 	if e.sequenceType == "END" then return "Last day" end
@@ -60,7 +56,7 @@ local function When(e, realm)
 	return "Until " .. CALENDAR_FULLDATE_MONTH_NAMES[ends.month] .. " " .. ends.monthDay
 end
 
--- What the calendar holds on the realm's today: holidays, and what you or your guild set up.
+-- Adds a row for each of today's events (by realm time), and one for your pending invites.
 local function Today(realm, rows)
 	local month = C_Calendar.GetMonthInfo(0)
 	local offset = (realm.year - month.year) * 12 + realm.month - month.month
@@ -78,7 +74,7 @@ local function Today(realm, rows)
 	end
 end
 
--- The card, as it is this minute.
+-- Returns the tooltip as a table for Shy.Hover.Show.
 function Clock.Card()
 	local now, realm = date("*t"), C_DateAndTime.GetCurrentCalendarTime()
 	local times = {
@@ -93,7 +89,7 @@ function Clock.Card()
 	local today = {}
 	Today(realm, today)
 	if #today > 0 then sections[#sections + 1] = { title = "Today", rows = today } end
-	-- (The bar: how much of the raid week has gone.)
+	-- The bar fills up as the week passes.
 	local reset = C_DateAndTime.GetSecondsUntilWeeklyReset()
 	if reset > 0 and reset <= K.week then
 		sections[#sections + 1] = { rows = { { glyph = "dungeon", text = "Weekly reset", right = "In " .. Span(reset) } },
@@ -105,24 +101,21 @@ function Clock.Card()
 	}
 end
 
--- Left of the map's panel, clear of the strip (folded, the panel is its header alone).
 local function Show()
 	if not asked then
 		asked = true
-		C_Calendar.OpenCalendar()   -- (the month's holidays and events, which the game loads only when asked)
+		C_Calendar.OpenCalendar()   -- loads the month's events. Despite its name, it doesn't open the calendar
 	end
 	shown = date("%H:%M")
 	Shy.Hover.Show(over, Clock.Card(), { side = "LEFT", outside = Shy.HUD.HousingOf(MinimapCluster) or MinimapCluster, keep = false })
 end
 
--- The game's tooltip let go. It was just given to the button (the game's own OnEnter runs before ours), and the clock
--- draws its own again every second. Owned by something else, the calendar's stops asking for it.
+-- Hides the game's tooltip. Changing its owner stops the game from updating it for the calendar button.
 local function LetGo()
 	GameTooltip:SetOwner(UIParent, "ANCHOR_NONE")
 	GameTooltip:Hide()
 end
 
--- (Only while the card is up: the ticker goes as it does.)
 local Tick = Shy.Clocked("skin: the clock's card, a minute on", function()
 	if over and date("%H:%M") ~= shown then Show() end
 end)
@@ -145,13 +138,13 @@ local function Leave(button)
 	Shy.Hover.Hide(button)
 end
 
--- The minimap part on or off (Minimap.lua). A card that's up goes with it.
+-- Minimap.lua calls this when the minimap is restyled or restored.
 function Clock.Stand(on)
 	standing = on
 	if not on and over then Leave(over) end
 end
 
--- The button the card is up for, or nil.
+-- For tests.
 function Clock.Over()
 	return over
 end
@@ -165,12 +158,12 @@ Hook(GameTimeFrame)
 EventUtil.ContinueOnAddOnLoaded("Blizzard_TimeManager", function()
 	clock = true
 	Hook(TimeManagerClockButton)
+	-- The clock shows its tooltip again every second.
 	hooksecurefunc("TimeManagerClockButton_UpdateTooltip", function()
 		if over == TimeManagerClockButton then LetGo() end
 	end)
 end)
 
--- The month's events come in after the ask, and invites as they're sent.
 local events = CreateFrame("Frame")
 events:RegisterEvent("CALENDAR_UPDATE_EVENT_LIST")
 events:RegisterEvent("CALENDAR_UPDATE_PENDING_INVITES")

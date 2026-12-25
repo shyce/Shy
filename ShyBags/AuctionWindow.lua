@@ -1,4 +1,4 @@
--- Your auctions, in their own window that docks beside the bags window (Shy.HUD's `dock`). It shows the auctions
+-- Your auctions, in a separate window that docks beside the bags window (Shy.HUD's `dock`). It shows the auctions
 -- of the character the bags window shows, as last seen at an auctioneer: sold, undercut, listed, then expired.
 -- Undercuts use ShyAuction's prices, and only for the character you're on, since those prices are your market's.
 -- An undercut is cancelled and posted again, since an auction can't be reposted in place.
@@ -50,12 +50,12 @@ local function Coins(copper, size, at)
 	return UI.Money(math.floor((copper or 0) + 0.5), true, size, at)
 end
 
--- Returns the character the bags window shows, while the window is up and asked for.
--- Pinned, it stays up whether the bags are open or not, until unpinned or closed.
+-- While pinned, the window stays up with the bags closed, until you unpin or close it.
 local function Pinned()
 	return T.db.pins and T.db.pins.auctions == true
 end
 
+-- Returns the character to show (c, guid, isMe, from Window.Looked), or nil while the window should be hidden.
 local function Showing()
 	if not Takeover.IsOn() then return nil end
 	if not (Pinned() or (wanted and Takeover.Visible())) then return nil end
@@ -208,7 +208,7 @@ local function Head(i)
 	return h
 end
 
--- A row's words: its name, its price line, and its right column (its money drawn at `at`'s size).
+-- Returns a row's name, price line and right column. `at` is the font string whose size the coins are drawn at.
 local function Texts(r, key, at)
 	local _, _, _, name = Store.Fact(r.id or 0)
 	local each, all = Coins(r.each, 10, at), Coins(r.all, 10, at)
@@ -263,7 +263,7 @@ local function FillRow(row, r, key)
 	row:SetAlpha(key == "back" and 0.7 or 1)
 end
 
--- The three figures' words: { label, value, sub } each, the value's money drawn at `at`'s size.
+-- Returns { label, value, sub } for each of the three figures. `at` as in Texts.
 local function Told(sums, at)
 	return {
 		{ WORDS.soldHead, sums.sold > 0 and Coins(sums.sold, 15, at) or "0", sums.sold > 0 and WORDS.inMail or WORDS.nothingSold },
@@ -290,9 +290,9 @@ local function Figures(sums, width)
 	UI.Ink(P.figures[3].value, sums.under > 0 and C.bad or (sums.priced and C.good or C.dim))
 end
 
--- The least its body can be (in L.least, which its grip reads) for what it shows, measured in its own fonts: every
--- row's price line whole and its name's first word, the figures, the footer, the title, the empty-state words
--- wrapped. Folded groups count too, so opening one never needs a wider window.
+-- Sets L.least, the smallest body size the grip allows. Everything must fit uncut, except that a row's name can shorten
+-- to its first word. Folded groups count too, so opening one never needs a wider window. `side` is the width of the
+-- link or hint on the footer's right.
 local function Least(groups, sums, none, seen, side)
 	local Wide, Lead = Views.Wide, Views.Lead
 	local R = P.rulers
@@ -309,9 +309,8 @@ local function Least(groups, sums, none, seen, side)
 		local f = P.figures[1]
 		fig = math.max(fig, Wide(f.label, told[1]), Wide(f.value, told[2]), Wide(f.sub, told[3]))
 	end
-	-- (Each figure is a third of what the gaps leave, rounded down, and its words stand 2 in from its right.)
+	-- The last + 2 covers rounding each figure's width down (Figures).
 	need = math.max(need, 3 * (fig + 2) + 2 * L.figGap + 2)
-	-- (The footer: when it was seen at its left, 6 in; the link or the hint at its right, taking `side`.)
 	need = math.max(need, 6 + Wide(P.seen, seen) + (side > 0 and (10 + side) or 0))
 	local widest = Views.Wrapped(P.none, none, 1)
 	need = math.max(need, widest + 8)
@@ -335,8 +334,8 @@ local function Lay()
 	local none = c.auctions and WORDS.none or WORDS.notSeen:format(name)
 	local seen = isMe and ns.Auctions.IsOpen() and WORDS.live or (c.auctions and c.auctions.at and WORDS.seen:format(ns.Ago(c.auctions.at)) or "")
 	Least(groups, sums, none, seen, open and (P.go:GetWidth() + 2) or (hint and (Views.Wide(P.hint, WORDS.visit) + 6)) or 0)
-	-- Width: yours, else the default, and never under what it shows needs. Height: the bags' beside them, else
-	-- yours, else what the list needs.
+	-- Width: the size you dragged it to, else the default. Height: the bags window's while docked beside it, else your
+	-- size, else what the list needs. Never under L.least.
 	local l, t, r, b = UI.BodyIn(win)
 	local bodyW = math.max(L.least[1], (P.hand and P.hand[1] or L.w) - l - r)
 	local width = bodyW - 2 * L.edge
@@ -403,7 +402,6 @@ local function Lay()
 	P.seen:SetText(seen)
 	P.go:SetShown(open and true or false)
 	P.hint:SetShown(hint)
-	-- Its content goes on its body (UI.Body), and the window grows by the body's margin.
 	local W, H = bodyW + l + r, listTop + tall + below + t + b
 	if math.abs(W - box:GetWidth()) > 0.5 or math.abs(H - box:GetHeight()) > 0.5 then Shy.HUD.Resize(box, W, H) end
 end
@@ -431,7 +429,7 @@ end
 
 local function Close()
 	wanted = false
-	if Pinned() then T.db.pins.auctions = nil end   -- (closing it unpins it)
+	if Pinned() then T.db.pins.auctions = nil end   -- closing unpins
 	AuctionWindow.Refresh()
 	Window.Refresh()
 end
@@ -463,7 +461,7 @@ local function Build()
 	P.figures = { Figure(win), Figure(win), Figure(win) }
 	P.list = UI.ScrollArea(win, L.w - 2 * L.edge, 200, { quiet = true, smooth = true })
 	P.rows, P.heads = {}, {}
-	-- Hidden, in a row's fonts, to measure rows that aren't drawn (Least).
+	-- Hidden font strings in a row's fonts, to measure rows that aren't drawn (Least).
 	P.rulers = { name = Window.Rounded(win, 12), sub = Window.Rounded(win, 10) }
 	for _, fs in pairs(P.rulers) do fs:Hide() end
 	P.none = Window.Rounded(win, 11, C.dim)
@@ -501,7 +499,7 @@ local function Build()
 end
 
 local function Made()
-	-- It may be asked to lay out while still being built. It lays out once, at the end.
+	-- `building` skips layouts requested while it's being built. The Refresh at the end lays it out.
 	building = true
 	local ok, err = pcall(Build)
 	building = false

@@ -1,36 +1,37 @@
--- Drives Blizzard's quest tracker from the route: which quests are watched, their order, hover details.
+-- Chooses which quests are tracked and in what order, and hides Blizzard's quest tracker while ours is up.
 --
--- Taint: the tracker's quest-item buttons call a protected function, so nothing here adds lines or
--- sections to it, calls its layout, or writes on its frames. The watch list is changed only through
--- C_QuestLog.AddQuestWatch / RemoveQuestWatch.
+-- Taint: the tracker's quest item buttons call a protected function. Never add to the tracker, call its layout or
+-- write on its frames. Change the list only with C_QuestLog.AddQuestWatch and RemoveQuestWatch.
 --
--- Watched (track = "zone"): quests for the current zone, the live guide steps and the chosen quest, in
--- the card's order. With nothing here, the quests of the zone the route heads for next.
--- Without the quest window (ns.Routed) there is no route to follow: every quest of the log, the zone you're in first,
--- then the rest in the log's order, up to the game's limit.
--- A manual track or untrack is remembered per quest (ns.char.watch) and wins.
--- New and removed quests and a new top quest apply at once; a reorder below the top must hold SETTLE
--- seconds; nothing changes in combat.
--- The game appends a watch, so order is made by removing and re-adding. If the client keeps its own
--- order (seen on reading back, twice) only the choice of quests is maintained; so too while the other
--- quest addon's tracker is on (Yield.lua).
+-- What T.db.track = "zone" tracks:
+--   with the quest window      the route's quests for the zone you're in, guide steps and the quest you chose. If
+--                              there are none, the quests of the next zone on the route
+--   without it                 your whole log, this zone first, up to the game's limit
+-- A quest you track or untrack yourself is remembered (ns.char.watch), and that wins.
+--
+-- Quests added or removed, and a new first quest, change at once. Any other new order has to last SETTLE seconds.
+-- Nothing changes in combat.
+--
+-- The game adds a tracked quest at the end, so putting them in order means untracking and tracking them again. We
+-- stop ordering if the game doesn't keep our order twice in a row, or while another quest addon's tracker is on.
 
 local ADDON, ns = ...
 local T = ns.T
 local D, W, L, R, Tips = ns.Data, ns.World, ns.Log, ns.Route, ns.Tips
 
 local MOST = Constants.QuestWatchConsts.MAX_QUEST_WATCHES
-local OURS_FOR = 2           -- seconds within which a change we asked for is expected back
-local SETTLE = 4             -- seconds a reorder below the top must hold
-local ON_THE_ROAD = 3        -- quests tracked when the route's next zone is unknown
+local OURS_FOR = 2           -- seconds in which a tracking event counts as ours or the game's, not the player's
+local SETTLE = 4             -- seconds a new order must last
+local ON_THE_ROAD = 3        -- quests to track when the route's next zone is unknown
 
 -- Hover details
 
+-- False while the addon is turned off without a reload.
 local function Active()
 	return Shy.addons.Quest == T
 end
 
--- In a group Blizzard has already opened its tooltip with party progress: add to it. Solo, use Tips.Open.
+-- `grouped`: Blizzard already opened its tooltip with your party's progress, so add to that one.
 local function OnHeaderEnter(_, block, id, grouped)
 	if not Active() or not T.db.tips or not L.entries[id] then return end
 	if grouped then
@@ -41,17 +42,17 @@ local function OnHeaderEnter(_, block, id, grouped)
 	end
 	local lines = Tips.Lines()
 	Tips.Quest(lines, id, true)
-	-- The gap clears the quest's marker left of the block.
+	-- The gap leaves room for the quest's marker, left of the block.
 	Tips.Open(block, lines, { side = "LEFT", gap = 34 })
 end
 
--- EventRegistry announces only the enter; the leave is the section's own method.
+-- EventRegistry only has the enter event, so the leave is a method hook.
 local function OnHeaderLeave(_, block)
 	if not Active() then return end
 	Tips.Close(block)
 end
 
--- The next quest's marker: Look.lua paints the leading quest's marker in the focus color.
+-- Look.lua highlights the next quest's marker.
 
 local function NextQuest()
 	local stop = R.stops[1]
@@ -74,20 +75,20 @@ end
 
 -- The watch list
 
-local says               -- ns.char.watch: quest -> true (always tracked) | false (never)
-local asked = {}         -- changes we requested: "12+" / "12-" -> time
+local says               -- ns.char.watch: quest -> true (always track) or false (never)
+local asked = {}         -- changes made by this file, so their events aren't taken for the player's: "12+" or "12-" -> time
 local accepted = {}      -- quest -> time accepted
 local refused = {}       -- quests the game wouldn't track
-local stuck, gaveUp = 0, nil       -- consecutive failed arrangements; the list key given up on
-local auto = {}          -- quests the last list held regardless of manual choices
-local waiting, since     -- a pending reorder: its key, and since when
-local LIVELY = 120       -- seconds a quest stays listed after objective progress, wherever it is
-local progressed = {}    -- quest -> time of last objective progress
-local followSoon = false -- the tracker's watches are chosen again next frame (QUEST_WATCH_UPDATE)
-local byHand = {}        -- quest -> time a watch was taken as manual
-local misses, ordering = 0, true   -- times the game didn't keep our order; whether we still try
+local stuck, gaveUp = 0, nil       -- failures in a row, and the list we stopped trying to get
+local auto = {}          -- quests we'd track without the player asking
+local waiting, since     -- a new order that has to last, and when it came up
+local LIVELY = 120       -- seconds a quest stays tracked in any zone after you make progress on it
+local progressed = {}    -- quest -> time of the last progress
+local followSoon = false -- Follow runs next frame
+local byHand = {}        -- quest -> when we took it as tracked by the player
+local misses, ordering = 0, true   -- times the game didn't keep our order, and whether we still try
 
--- The watched quests in order, and as a set.
+-- Returns the tracked quests in order, and as a set.
 local function Watched()
 	local list, set = {}, {}
 	for index = 1, C_QuestLog.GetNumQuestWatches() do
@@ -100,7 +101,7 @@ local function Watched()
 	return list, set
 end
 
--- A micro map (a cave) counts as its parent zone.
+-- A cave's map counts as the zone it's in.
 local zones = {}
 local function ZoneOf(map)
 	local zone = zones[map]
@@ -117,12 +118,12 @@ local function ZoneOf(map)
 	return zone
 end
 
--- "The Deadmines" and "Deadmines" compare equal.
+-- So "The Deadmines" matches "Deadmines".
 local function Plain(name)
 	return (name:lower():gsub("^the ", ""))
 end
 
--- Names of the current zone, for quests placed only by quest log header or dungeon name.
+-- The current zone's names as a set. Some quests have no map, only a quest log heading or a dungeon's name.
 local function HereNames()
 	local names = {}
 	for _, name in ipairs({ GetRealZoneText(), GetZoneText(), W.map and W.MapName(ZoneOf(W.map)) }) do
@@ -131,11 +132,12 @@ local function HereNames()
 	return names
 end
 
--- Without the quest window no route is shown, so the log is walked instead: the quests of the zone you're in, then
--- the rest in the log's order. Every quest the rule keeps is tracked, as many as the game allows. A quest you track
--- by hand keeps its place inside that limit.
+-- What to track without the quest window: quests in this zone, then the rest of the log.
+--   Add(id)       adds to the list
+--   zoned         T.db.track is "zone". Otherwise only the already `tracked` quests are ordered
+--   near(entry)   whether a quest is in this zone
 local function FromLog(Add, zoned, tracked, near)
-	local hand = 0
+	local hand = 0               -- quests tracked by hand and not listed yet: keep room for them
 	for _, entry in ipairs(L.order) do
 		if says[entry.id] == true then hand = hand + 1 end
 	end
@@ -143,11 +145,10 @@ local function FromLog(Add, zoned, tracked, near)
 	for pass = 1, 2 do
 		for _, entry in ipairs(L.order) do
 			local id = entry.id
-			-- (Zone mode leaves out the gray quests, unless you tracked one by hand.)
+			-- Gray quests only if tracked by hand.
 			if near(entry) == (pass == 1) and not (zoned and says[id] ~= true and L.Ignored(id)) then
 				local mine = says[id] == true
 				if zoned then
-					-- (Room is kept for the quests you track by hand.)
 					if says[id] ~= false and (mine or #list < MOST - hand) then
 						auto[id] = true
 						list[#list + 1] = id
@@ -162,7 +163,8 @@ local function FromLog(Add, zoned, tracked, near)
 	for _, id in ipairs(list) do Add(id) end
 end
 
--- The quests to watch, in order. nil when the player's position is unknown and nothing is here.
+-- Returns the quests to track, in order. nil if there are none here and we don't know where the player is.
+-- Takes both results of Watched.
 local function Wanted(current, tracked)
 	local zoned = T.db.track == "zone"
 	local here = W.map and ZoneOf(W.map)
@@ -198,7 +200,7 @@ local function Wanted(current, tracked)
 			local id = entry.id
 			return shown[id] or Lively(id) or (entry.header ~= nil and names[Plain(entry.header)] == true)
 		end)
-		-- Then, in the game's order: watches that aren't log quests (the log's own are all walked above).
+		-- Keep anything tracked that isn't in our copy of the log.
 		for _, id in ipairs(current) do
 			if not L.Has(id) then Add(id) end
 		end
@@ -207,10 +209,10 @@ local function Wanted(current, tracked)
 	for _, stop in ipairs(R.stops) do
 		for _, action in ipairs(stop.actions) do
 			local id = action.id
-			-- (Zone mode leaves out the gray quests, unless the player tracked one by hand.)
+			-- Gray quests only if tracked by hand.
 			if action.kind ~= "pickup" and L.Has(id) and not (zoned and says[id] ~= true and L.Ignored(id)) then
 				if not zoned then
-					-- track = "order": the player's quests, our order.
+					-- track = "order": the player's quests in our order.
 					if tracked[id] then Add(id) end
 				else
 					local near = Here(stop, id)
@@ -229,7 +231,7 @@ local function Wanted(current, tracked)
 
 	if zoned and #list == 0 then
 		if not W.Known() then return nil end
-		-- Nothing here: the quests of the zone the route heads for next.
+		-- Nothing here, so use the route's next zone.
 		local first = elsewhere[1]
 		local zone = first and first.map and ZoneOf(first.map)
 		for i, entry in ipairs(elsewhere) do
@@ -241,7 +243,7 @@ local function Wanted(current, tracked)
 		end
 	end
 
-	-- Then, in the game's order: quests kept by hand, watches that aren't log quests, and failed quests.
+	-- Keep what the route doesn't have: quests tracked by hand, failed ones, and any that aren't in our copy of the log.
 	for _, id in ipairs(current) do
 		if not zoned or says[id] or not L.Has(id) or L.entries[id].failed then Add(id) end
 	end
@@ -264,13 +266,13 @@ local function Change(id, add)
 	return done
 end
 
--- Whether the order is ours to make: not while the other addon's tracker reads the watch list (Yield.lua), where
--- every watch taken away and put back would churn its list. Which quests are watched is still chosen.
+-- Whether we set the order. Not while another quest addon's tracker is on (Yield.lua): it would redraw each time we
+-- untrack a quest and track it again.
 local function Ordering()
 	return ordering and not (ns.Yield ~= nil and ns.Yield.To("tracker"))
 end
 
--- Make the watch list match `want`. The head already in order is kept; the rest is removed and re-added.
+-- Makes the tracked quests match `want`. Those already in order from the top stay, the rest are tracked again.
 local function Arrange(want, current, tracked)
 	local place = {}
 	for i, id in ipairs(want) do place[id] = i end
@@ -293,13 +295,13 @@ local function Arrange(want, current, tracked)
 			if not tracked[id] then Change(id, true) end
 		end
 	end
-	-- Removing the super-tracked quest's watch can drop the super-track.
+	-- Untracking the quest the game's arrow points at can clear the arrow.
 	if arrow ~= 0 and place[arrow] and C_SuperTrack.GetSuperTrackedQuestID() ~= arrow then
 		R.Repoint(arrow)
 	end
 
-	-- Read back: same quests in another order means the game keeps its own order; other quests three
-	-- times running means this list can't be had, and it is left until the route wants another.
+	-- Check what we got. The right quests in the wrong order twice: stop ordering. The wrong quests three times in a
+	-- row: stop trying until the list changes.
 	local now = Watched()
 	local same, all = #now == #want, #now == #want
 	for i, id in ipairs(now) do
@@ -316,9 +318,9 @@ local function Arrange(want, current, tracked)
 	if stuck >= 3 then gaveUp = table.concat(want, ",") end
 end
 
--- Called when the route has been rebuilt.
+-- Updates the tracked quests. Runs after each route rebuild.
 local function Follow()
-	if T.db.track == "off" or InCombatLockdown() or C_PlayerInfo.IsPlayerNPERestricted() then
+	if T.asleep or T.db.track == "off" or InCombatLockdown() or C_PlayerInfo.IsPlayerNPERestricted() then
 		waiting = nil
 		return
 	end
@@ -345,7 +347,7 @@ local function Follow()
 	if order then
 		for i, id in ipairs(want) do
 			if id ~= current[i] then
-				-- A reorder below the top waits for Settle; the clock keeps running while the order is unchanged.
+				-- Settle applies this once it has lasted.
 				local key = table.concat(want, ",")
 				if key ~= waiting then waiting, since = key, GetTime() end
 				return
@@ -355,7 +357,7 @@ local function Follow()
 	waiting = nil
 end
 
--- Called between rebuilds.
+-- Applies a new order that has lasted SETTLE seconds. Runs between rebuilds.
 local function Settle()
 	if not waiting or GetTime() - since < SETTLE or InCombatLockdown() then return end
 	local current, tracked = Watched()
@@ -365,9 +367,9 @@ local function Settle()
 	if held then Arrange(want, current, tracked) end
 end
 
--- A watch changed: ours, the game's, or the player's.
+-- A quest was tracked or untracked. Works out whether the player did it, and remembers their choice.
 local function OnWatch(id, added)
-	if not id or added == nil then return end
+	if T.asleep or not id or added == nil then return end
 	local key = id .. (added and "+" or "-")
 	local when = asked[key]
 	if when then
@@ -376,9 +378,9 @@ local function OnWatch(id, added)
 	end
 	if T.db.track ~= "zone" then return end
 	if added then
-		-- The game auto-tracks a quest on accept (it isn't in our log copy yet) ...
+		-- The game tracks a quest itself when you accept it (it's not in our copy of the log yet) and when you make
+		-- progress.
 		if not L.Has(id) or GetTime() - (accepted[id] or -OURS_FOR) < OURS_FOR then return end
-		-- ... and again on each objective update. Neither is a manual choice.
 		if GetTime() - (progressed[id] or -OURS_FOR) < OURS_FOR then return end
 		says[id] = not auto[id] and true or nil
 		byHand[id] = says[id] and GetTime() or nil
@@ -388,28 +390,25 @@ local function OnWatch(id, added)
 	ns.Refresh()
 end
 
--- The game's tracker, off the screen
+-- Hiding the game's tracker
 --
--- The quest window (Card.lua) shows every tracked quest itself, so while it is up the game's tracker
--- is parked under a frame that is never shown. So does our tracker (Objectives.lua). Nothing is written on it and none of its methods is
--- called: it keeps running unseen (it still tracks a quest you accept), and comes back as it was.
--- Edit Mode and the game's frame manager put it back under UIParent when they lay the screen out,
--- so its SetParent is post-hooked to park it again.
--- It stays parked on a gamepad too: ours stands in there as well (the gamepad's quest shortcut then has
--- nothing of the game's to show). It comes back while another of its sections has something to show (a
--- scenario, a tracked recipe).
+-- While the quest window or our tracker is up, the game's tracker is "parked": its parent is a frame that never
+-- shows. It keeps running there and comes back unchanged. If one of its other sections has something to show, like a
+-- scenario or a tracked recipe, it isn't parked.
+--
+-- Edit Mode and Blizzard's frame manager set its parent back to UIParent, so SetParent is hooked to park it again.
 
 local OTHERS = {
 	"ScenarioObjectiveTracker", "UIWidgetObjectiveTracker", "AdventureObjectiveTracker", "AchievementObjectiveTracker",
 	"MonthlyActivitiesObjectiveTracker", "InitiativeTasksObjectiveTracker", "ProfessionsRecipeTracker",
 	"BonusObjectiveTracker", "WorldQuestObjectiveTracker",
 }
-local attic                  -- the hidden frame the tracker is parked under
+local attic                  -- the hidden parent
 local parked = false
-local parking = false        -- our own SetParent is running
-local checking = false       -- a check is due next frame
+local parking = false        -- true during this file's SetParent call
+local checking = false       -- Park runs next frame
 
--- Another section has something to show.
+-- Whether another section has something to show.
 local function Busy()
 	for _, name in ipairs(OTHERS) do
 		local section = _G[name]
@@ -418,14 +417,14 @@ local function Busy()
 	return false
 end
 
+-- Parks the game's tracker or brings it back.
 local function Park()
 	checking = false
 	local tracker = ObjectiveTrackerFrame
-	-- (The quest window, or our tracker, stands in for it: Objectives.lua.)
 	local ours = ns.OurTracker ~= nil and ns.OurTracker.Wanted()
 	local want = (T.db.card.shown or ours) and not Busy()
 	if want == parked and (not parked or tracker:GetParent() == attic) then return end
-	-- Protected only while something secure is parented to it; then it waits for the fight to end.
+	-- It's protected while it has quest item buttons. PLAYER_REGEN_ENABLED tries again.
 	if InCombatLockdown() and tracker:IsProtected() then return end
 	local was = parked
 	parked, parking = want, true
@@ -436,30 +435,29 @@ local function Park()
 	end
 	parking = false
 	if want ~= was then
-		-- Back on screen it lays itself out again; ShyDock gives the room it had to whoever is there.
+		-- Sorting makes the game lay its tracker out again without us calling the layout.
 		if not want and Ordering() then C_QuestLog.SortQuestWatches() end
 		Shy:Fire("SHY_HUD_LAYOUT")
-		-- (The card stands in for a parked tracker, its quest items as buttons: the card and its buttons are
-		-- written again, not the whole route, as the fight that parked it ends.)
+		-- The quest window shows quest items only while the game's tracker is parked. This redraws it without
+		-- rebuilding the route.
 		ns.RefreshErrands()
 	end
 end
 
--- Next frame, once: the tracker's sections update several times in a frame.
+-- The sections can update several times a frame, so check once, next frame.
 local function ParkSoon()
 	if checking then return end
 	checking = true
 	C_Timer.After(0, Park)
 end
 
--- Whether the quest window stands in for the game's tracker.
+-- Whether the game's tracker is hidden and ours has to do its job.
 function ns.TrackerParked()
 	return parked
 end
 
--- Quests waiting for a click, which the game shows as a box in its tracker: one an item of yours
--- offers ("OFFER"), or one that can be completed where you stand. The quest window lists them while
--- the tracker is parked: { id, title, offer }.
+-- The quests the game's tracker shows as a box to click, while that tracker is hidden. A list of { id, title, offer }.
+-- `offer` is true for a new quest, false for one you can turn in right there.
 function ns.QuestPopups()
 	local out = {}
 	if not parked then return out end
@@ -471,7 +469,7 @@ function ns.QuestPopups()
 	return out
 end
 
--- The click on one: the quest's offer or its completion, as the tracker's box opens it.
+-- What clicking that box does.
 function ns.OpenQuestPopup(id, offer)
 	if offer then ShowQuestOffer(id) else ShowQuestComplete(id) end
 	RemoveAutoQuestPopUp(id)
@@ -480,7 +478,7 @@ end
 
 local function SetupParking()
 	attic = CreateFrame("Frame", nil, UIParent)
-	attic:SetAllPoints(UIParent)   -- the tracker measures its parent for its height
+	attic:SetAllPoints(UIParent)   -- the tracker reads its parent's height
 	attic:Hide()
 	hooksecurefunc(ObjectiveTrackerFrame, "SetParent", function()
 		if not (Active() and parked and not parking) then return end
@@ -494,7 +492,7 @@ local function SetupParking()
 		local section = _G[name]
 		if section then hooksecurefunc(section, "Update", function() if Active() then ParkSoon() end end) end
 	end
-	-- A quest waiting for a click is added and taken away through the quest section.
+	-- For ns.QuestPopups.
 	hooksecurefunc(QuestObjectiveTracker, "AddAutoQuestPopUp", function() if Active() then ns.Refresh() end end)
 	hooksecurefunc(QuestObjectiveTracker, "RemoveAutoQuestPopUp", function() if Active() then ns.Refresh() end end)
 	Park()
@@ -505,11 +503,11 @@ function ns.ApplyTracker()
 	if attic then Park() end
 end
 
--- The gamepad's shortcut to the quest tracker (both shoulders held, the d-pad's up): parked, the game's is out of
--- sight, so ours is handed over in its place (the core's UI.PadShortcut): the quest window, else the simple tracker.
+-- What the gamepad's quest tracker shortcut (both shoulders and up) selects while the game's tracker is hidden: the
+-- quest window, or our tracker. nil leaves the shortcut to the game.
 local PAD_BOXES = { "shyquest", "shyquest-objectives" }
 local function PadTracker()
-	if not (Active() and parked) then return nil end   -- (the game's own tracker in sight: its shortcut is its own)
+	if not (Active() and parked) then return nil end
 	for _, id in ipairs(PAD_BOXES) do
 		local box = Shy.HUD.Find(id)
 		if box and box:IsVisible() then return box end
@@ -519,16 +517,14 @@ end
 function ns.SetupTracker()
 	ns.char.watch = ns.char.watch or {}
 	says = ns.char.watch
-	-- Adopted as a HUD box: Edit Mode places it and ShyDock may give it a home. Nothing is written on it.
-	-- While it is parked it has no mover.
-	ns.trackerBox = Shy.HUD.Adopt(ObjectiveTrackerFrame, { id = "shyquest-tracker", title = "Objectives", editMode = true,
+	-- Lets ShyDock place the game's tracker while it's on screen.
+	Shy.HUD.Adopt(ObjectiveTrackerFrame, { id = "shyquest-tracker", title = "Objectives", editMode = true,
 		active = function() return not parked end })
 	SetupParking()
 	EventRegistry:RegisterCallback("OnQuestBlockHeader.OnEnter", OnHeaderEnter, T)
 	hooksecurefunc(QuestObjectiveTracker, "OnBlockHeaderLeave", OnHeaderLeave)
-	-- The campaign section shares the quest section's mixin and fires the same enter callback.
+	-- The campaign section fires the same enter event.
 	hooksecurefunc(CampaignQuestObjectiveTracker, "OnBlockHeaderLeave", OnHeaderLeave)
-	-- Blocks are reused on each layout.
 	hooksecurefunc(QuestObjectiveTracker, "Update", Mark)
 
 	Shy.UI.PadShortcut("QUESTS", PadTracker, { ObjectiveTrackerFrame })
@@ -545,12 +541,11 @@ function ns.SetupTracker()
 		if event == "QUEST_WATCH_LIST_CHANGED" then
 			OnWatch(id, added)
 		elseif event == "QUEST_WATCH_UPDATE" then
-			-- The game's auto-watch may have arrived first and been taken as manual: undo that.
+			-- You made progress on a quest. The game may have tracked it just before this event, and OnWatch took that
+			-- for the player's choice.
 			if byHand[id] and GetTime() - byHand[id] < OURS_FOR then says[id] = nil end
 			progressed[id], byHand[id] = GetTime(), nil
-			-- (A quest just worked on is watched for a while, Wanted: the tracker's own choice, from the
-			-- route as it stands. Every objective's progress fires this; the log's own update says whether
-			-- the route changes. In a fight the fight's end follows, below.)
+			-- This fires for every kill or item, so don't rebuild the route here.
 			if not followSoon and not InCombatLockdown() then
 				followSoon = true
 				C_Timer.After(0, function()
@@ -565,8 +560,8 @@ function ns.SetupTracker()
 		elseif event == "QUEST_REMOVED" then
 			says[id], accepted[id], refused[id], progressed[id], byHand[id] = nil, nil, nil, nil, nil
 		else
-			Park()         -- combat ended, or the gamepad was picked up or put down
-			-- What waited for it, from the route as it stands (a route gone stale is built anyway).
+			-- Combat ended, the player switched to or from a gamepad, or a quest can be turned in right here.
+			Park()
 			Follow()
 			Mark()
 		end

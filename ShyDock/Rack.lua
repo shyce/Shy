@@ -1,28 +1,22 @@
--- The racks: housings behind the side action bars, one at each wing's outer end
--- (in its other ways, a rack at each end of the housing; with the map between
--- the bars, one block round both, the first rack's: the plan's rack.joined).
+-- The racks: the panels behind the two side action bars. Also snaps chat and the damage meter (the "wings") into place
+-- beside the main bars, and moves the side bars along with them.
 --
--- Like the housing, a rack follows its bar by reading its rectangle: never
--- anchored to it (the bar is protected) and never drawn on it (a bar measures
--- its regions to lay out). With the console's layout in use it shows only while
--- the bar is in its slot; a bar the player moved elsewhere gets none. Until then
--- a side bar gets a rack wherever it stands (Loose).
+-- A rack goes where its bar is by reading the bar's rect. It is never anchored to the bar or drawn on it: the bar is
+-- protected, and its layout code measures its regions. Drawers.lua slides the same frame in and out.
 --
--- A rack is a housing of ShyCore's (Shy.Housings): Rack.lua places it, and its drawer (Drawers.lua) tucks that very
--- frame toward the rack's host, so there is one frame behind a side bar and never a second one left over it. A bar
--- the player pulled off its dock keeps a rack round it where it stands (its drawer stands down meanwhile), so it can
--- always be seen and put back.
+-- Where a rack goes depends on the plan from Console.Build (`g`):
+--   most layouts          beside the main bars
+--   rack.kind "rack"      past the outer end of the wing on its side
+--   rack.by "roofs"       along the top of that wing
+--   rack.joined           one rack around both bars. The first one is used and the second is hidden.
+--   none of our layouts   around the bar wherever it is (Loose)
+-- A bar you dragged out of its place keeps a rack around it, without a drawer.
 --
--- Docking. A rack stands beside its host. In most layouts that is the action bars.
--- In Bookends (the plan's kind "rack") it is the wing on its side (Console.Host: chat
--- at the left, the damage meter at the right). The tall bar belongs to that window: it
--- stays a seam past its outer end wherever you put the window, and goes with it as you
--- drag it. Where the screen has no room there it stands on the window's other side.
--- In Porch (Console.STANDS' "roofs") it lies along the window's roof the same way.
--- While a wing is dragged within REACH of its place beside the housing, the two edges
--- that will meet light up in the accent: the wing's inner edge and the housing's side.
--- Let go of there, the wing snaps into its place. R.Watch notices a wing that moved
--- with no event to say so.
+-- When ShyBars' bars are in ShyCore's housings (Housing.Grouped), those replace the racks. This file then only
+-- decides which of them have a drawer (Flyouts).
+--
+-- Positions are in UIParent units. In a plan x is from the screen's middle, y from its bottom. Rects are { left, bottom,
+-- right, top }. A side is 1 (right) or -1 (left).
 
 local ADDON, ns = ...
 local T = ns.T
@@ -31,36 +25,37 @@ local abs, floor, max, min = math.abs, math.floor, math.max, math.min
 
 local R = {}
 ns.Rack = R
-R.LIGHT_LEVEL = 60   -- a rack's light, over its buttons (HIGH strata)
+R.LIGHT_LEVEL = 60   -- frame level of the lit edges, in the HIGH strata
 
 local SETTLE = 0.3
-local SLACK = 3        -- a bar within this of its slot counts as in it
-local REACH = Shy.HUD.FEEL.rejoin   -- a wing within this of its place beside the housing docks to it: every seat's reach
-local LIGHT = 2        -- a lit edge: the piece's own border, this wide
-local BRIGHT = 0.75    -- on the accent's ramp: between the accent (0.5) and its light (1)
+local SLACK = 3        -- a bar this close to its place counts as in it
+local REACH = Shy.HUD.FEEL.rejoin   -- a wing dropped this close to its place snaps into it
+local LIGHT = 2        -- width of a lit edge
+local BRIGHT = 0.75    -- the lit edges' color: 0.5 on Theme.Ramp is the accent, 1 its lightest tone
 local EVENTS = { "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED",
 	"PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED" }
 
--- Layout.RackBar decides which bar each rack holds.
+-- Layout.RackBar picks the bar for each.
 local RACKS = {
 	{ key = "right", side = 1 },
 	{ key = "left", side = -1 },
 }
--- The console's wings: the game's frame, its Edit Mode system, and its art's reach in Shy.wings.
+-- frame: its global name. system: its key in Enum.EditModeSystem. wing: its key in Shy.wings, which has how far its art
+-- reaches past the frame.
 local WINGS = {
 	[1] = { frame = "DamageMeter", system = "DamageMeter", wing = "meter" },
 	[-1] = { frame = "ChatFrame1", system = "ChatFrame", wing = "chat" },
 }
 
-local SIDE_BARS = { "bar4", "bar5" }   -- Layout.RackBar's, by their id in Shy.Bars
+local SIDE_BARS = { "bar4", "bar5" }   -- right, left
 
--- A side bar's frame (ours or the game's), nil while there is none.
+-- The bar's frame, ours or the game's, or nil.
 local function SideBar(id)
 	local bar = Shy.Bars.Get(id)
 	return bar and bar.frame or nil
 end
 
--- The side bars' global names, for the game's own fight settings (Layout.FightShows).
+-- Global names, which Layout.FightShows takes.
 local function SideNames()
 	local names = {}
 	for _, id in ipairs(SIDE_BARS) do
@@ -70,16 +65,16 @@ local function SideNames()
 	return names
 end
 local racks = {}    -- key -> frame
-local housings = {} -- key -> its Shy.Housings housing (drawn on that frame)
-local lights = {}   -- side -> { wing = frame, host = frame }: the lit edges
+local housings = {} -- key -> the Shy.Housings housing drawn on that frame
+local lights = {}   -- side -> { wing = frame, host = frame }, the lit edges
 local driver, pending
-local dragging = false   -- a piece of the game's is being dragged as one of Shy.HUD's
+local dragging = false   -- one of the game's frames is being dragged
 
 -- Docking
 
--- The game frame that is the wing on this side: chat at the left, the damage meter at the right.
+-- The game's frame on this side: the damage meter at the right, chat at the left.
 function R.Wing(side) return rawget(_G, WINGS[side].frame) end
--- The side whose wing a game frame is, nil for none.
+-- Returns the side of a wing's frame, or nil if it isn't one.
 function R.WingSide(frame)
 	for side, def in pairs(WINGS) do
 		if frame ~= nil and rawget(_G, def.frame) == frame then return side end
@@ -87,23 +82,22 @@ function R.WingSide(frame)
 	return nil
 end
 
--- The wing on this side as it stands: its window and its art's reach round it, as { left, bottom, right,
--- top } with x from the screen's centre. nil when it can't be seen (hidden, or its rectangle secret).
+-- Returns the wing's rect including its art, or nil if it's hidden or its rect is secret.
 local function WingRect(side)
 	local def = WINGS[side]
 	local frame = rawget(_G, def.frame)
 	if not frame then return nil end
 	local left, bottom, right, top = Console.Rect(frame)
 	if not left then return nil end
-	local reach = Shy.wings[def.wing] or {}   -- { left, top, right, bottom }
+	local reach = (def.wing == "chat" and ns.Layout.ChatReach() or Shy.wings[def.wing]) or {}   -- { left, top, right, bottom }
 	local half = UIParent:GetWidth() / 2
-	-- Chat lifts from its foot while its edit box is open, inside its art, which stays where it is.
+	-- Chat's bottom moves up while its edit box is open, but its art stays.
 	bottom = bottom - Shy.HUD.Lifted(frame)
 	return { left - (reach[1] or 0) - half, bottom - (reach[4] or 0), right + (reach[3] or 0) - half, top + (reach[2] or 0) }
 end
 
--- A wing that can't be seen is taken to be where the console's setup put it unless the player moved it
--- since (in Edit Mode: the layout says; or by dragging it: Shy.HUD says).
+-- Whether a wing with no readable rect is still where our layout put it: you moved it neither in Edit Mode nor by
+-- dragging its title.
 local function Anchored(side)
 	local def = WINGS[side]
 	local system = Enum.EditModeSystem[def.system]
@@ -113,22 +107,20 @@ local function Anchored(side)
 	return not (box and ns.Placed(box))
 end
 
--- The housing's side as what stands beside it sees it: past the gryphons' room (the plan's cap).
+-- The x of the main bars' edge on this side, past the gryphon (g.cap).
 local function Side(g, side)
 	local h, cap = g.housing, g.cap or 0
 	return side > 0 and h.right + cap or h.left - cap
 end
 
--- How far the wing stands from its place beside the housing: its inner end from a seam off the housing's
--- side, and its foot from the floor.
+-- Returns how far the wing is from its place beside the main bars, across and up.
 local function Off(g, side, wing)
 	local inner = side > 0 and wing[1] or wing[3]
 	local beside = Side(g, side) + side * Console.SEAM
 	return abs(inner - beside), abs(wing[2] - g.floor)
 end
 
--- Is the wing on this side docked: standing beside the housing? Returns that, and the wing's rectangle
--- when it can be seen.
+-- Returns whether the wing is beside the main bars, or close enough to snap there, and its rect if readable.
 function R.WingThere(g, side)
 	local wing = WingRect(side)
 	if not wing then return Anchored(side), nil end
@@ -136,37 +128,35 @@ function R.WingThere(g, side)
 	return across <= REACH and up <= REACH, wing
 end
 
--- Does the plan have a wing on this side for a rack to stand beside? (Only the console does.)
+-- Whether this layout has a wing beside the main bars on this side.
 local function HasWing(g, side)
 	if Console.CORNERS[g.style] then return false end
 	local host, h = Console.Host(g, side), g.housing
 	return not (host[1] == h.left and host[3] == h.right)
 end
 
--- Where the rack on this side docks:
---   inner, bottom   its bar's inner edge as x from the screen's centre, and its bottom
---   host            { left, bottom, right, top } of what it stands beside (x from the centre)
---   home            true where the layout has it; false while its wing stands elsewhere or has another size
---   wing            true where its place is past a wing (Bookends): it docks to no bar
---   turned          true while it stands on the wing's other side (the wing at the screen's edge)
---   under           true while a bar of the roofs' stands under its window (the window at the screen's top)
+-- A dock is where a side bar and its rack go. R.Dock returns one:
+--   inner, bottom   the bar's edge nearest the main bars, and its bottom
+--   host            the rect of what it's beside
+--   home            false while its wing has moved or has another size than the plan's
+--   wing            true if it's at a wing and not at the main bars
+--   turned          true if it's on the wing's inner side, because there's no room past it
+--   under           true if it's under the wing, because there's no room above it
 
--- Bookends' tall bar by its window as that stands now: a seam past its outer end, in the middle of its height, and
--- wholly on the screen.
+-- Moves `dock` past the wing's outer end, centred on its height and kept on the screen.
 local function Beyond(g, side, dock)
 	local wing = WingRect(side)
-	if not wing then return dock end   -- (out of sight: at its planned place)
+	if not wing then return dock end
 	local plan, width, block = dock.host, g.rack.width, g.rack.block
 	dock.host = wing
 	local tall, outer = wing[4] - wing[2], side > 0 and wing[3] or wing[1]
 	if abs(outer - (side > 0 and plan[3] or plan[1])) <= SLACK and abs(wing[2] - plan[2]) <= SLACK
 		and abs(wing[4] - plan[4]) <= SLACK then
-		return dock   -- (its window is at home: the plan's own place, to the pixel)
+		return dock   -- the wing hasn't moved, so the plan's numbers are exact
 	end
 	local edge = UIParent:GetWidth() / 2
 	local inner = outer + side * (Console.SEAM + Console.PAD)
 	if side * (inner - side * Console.PAD) + width > edge then
-		-- No room past it: on its other side, the same seam off.
 		local near = side > 0 and wing[1] or wing[3]
 		inner = near - side * (Console.SEAM + width - Console.PAD)
 		dock.turned = true
@@ -178,16 +168,15 @@ local function Beyond(g, side, dock)
 	return dock
 end
 
--- Porch's side bar by its window as that stands now: along its roof in its middle, or under its foot where the screen
--- has no room over it.
+-- Moves `dock` to the middle of the wing's top edge, or under the wing.
 local function Along(g, side, dock)
 	local wing = WingRect(side)
-	if not wing then return dock end   -- (out of sight: at its planned place)
+	if not wing then return dock end
 	local plan, rack = dock.host, g.rack
 	dock.host = wing
 	local near = true
 	for i = 1, Console.SIDES do near = near and abs(wing[i] - plan[i]) <= SLACK end
-	if near then return dock end   -- (its window is at home: the plan's own place, to the pixel)
+	if near then return dock end
 	local reach = max(0, UIParent:GetWidth() / 2 - rack.width / 2)
 	local middle = max(-reach, min(reach, (wing[1] + wing[3]) / 2))
 	dock.inner = middle - side * (rack.width / 2 - Console.PAD)
@@ -208,20 +197,17 @@ function R.Dock(g, side)
 		return (side < 0 or g.meter) and Along(g, side, dock) or dock
 	end
 	local dock = { inner = slot[1], bottom = slot[2], host = Console.Host(g, side), home = true, wing = past }
-	-- (With no meter the plan has it past the bars, at its own height there.)
+	-- Without a meter the plan already has the right one past the main bars.
 	if past and HasWing(g, side) then return Beyond(g, side, dock) end
 	return dock
 end
 
--- The lit edges: while the screen is being arranged (Edit Mode, or a piece dragged), a wing within reach
--- of its place but not in it yet shows that it will dock: its inner border and the housing's border on that
--- side turn a brighter accent. Each light lies inside its own piece's edge, so it is the border that
--- changes color, with the seam between the two left dark.
+-- The lit edges. While you drag a wing close enough to snap, its inner edge and the main bars' edge light up.
 local function Arranging()
 	return dragging or EditModeManagerFrame:IsEditModeActive()
 end
 
--- `x` is the piece's edge; `inward` is the way into the piece from it (1 rightward, -1 leftward).
+-- Places a light just inside a piece's edge at x. inward: 1 if the piece is to the right of x, -1 to the left.
 local function Edge(frame, x, inward, bottom, top)
 	frame:ClearAllPoints()
 	frame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", inward > 0 and x or x - LIGHT, bottom)
@@ -238,7 +224,7 @@ local function Lights(g)
 			local there, wing = R.WingThere(g, side)
 			if there and wing then
 				local across, up = Off(g, side, wing)
-				-- In its place already: nothing to say.
+				-- Not if it's already in its place.
 				if across > Console.HAIR or up > Console.HAIR then
 					local h = g.housing
 					Edge(pair.wing, half + (side > 0 and wing[1] or wing[3]), side, wing[2], wing[4])
@@ -260,11 +246,9 @@ function R.Lit(side)
 	return pair ~= nil and pair.wing:IsShown() and pair.host:IsShown()
 end
 
--- A wing let go of within reach of its place snaps into it: dragged as a piece of Shy.HUD's (its title, or
--- in layout mode) it is handed back to the layout, which has it there. (One moved in Edit Mode is Edit
--- Mode's to place: it docks where it was left.)
+-- Snaps a wing you dropped close to its place, by forgetting where you dragged it. The layout has it there. HUD.Free is
+-- true while you hold Shift, which turns snapping off. One you moved in Edit Mode itself isn't touched.
 local function Seat(box)
-	-- (Shift held: it stays exactly where you let go of it.)
 	if not (box and box.foreign and ns.Layout.IsActive()) or Shy.HUD.Free() then return end
 	local g = ns.Layout.Plan()
 	for _, side in ipairs({ 1, -1 }) do
@@ -276,11 +260,10 @@ local function Seat(box)
 	end
 end
 
--- A wing moved, came or went: nothing says so (the meter is dragged by its title at any time), so the
--- wings are looked at twice a second, and what follows them is told when one has changed.
--- The wings as last looked at: four whole numbers a side, or false for a wing not seen. Compared in place.
+-- The wings' rects at the last check: four whole numbers a side, or false for one that couldn't be read.
 local watched
 local SIDES = { 1, -1 }
+-- Places everything that depends on the wings again if one of them changed.
 function R.Watch()
 	local first = watched == nil
 	watched = watched or {}
@@ -297,7 +280,7 @@ function R.Watch()
 		end
 	end
 	if first or not changed or not ns.Layout.IsActive() then return end
-	-- (The side bars that stand by them go along at once, whatever moved them.)
+	-- The side bars at the wings move now, not next frame.
 	if ns.Bars then
 		for _, side in ipairs(SIDES) do ns.Bars.Beside(R.plan, R.Wing(side)) end
 	end
@@ -305,9 +288,8 @@ function R.Watch()
 	ns.Arrange.Soon("wings sized")
 end
 
--- The wings looked at the frame after anything that can move them is told (R.Start): a wing anchored anew (by the
--- game or by hand), shown, hidden or sized, a piece let go of, Edit Mode closed, the screen's size, a wing's art.
--- Never on a timer.
+-- R.Look runs R.Watch next frame. Call it after anything that can move, resize, show or hide a wing. The game fires no
+-- event for that, so the wings' methods and scripts are hooked too.
 local look = { hooked = {}, along = setmetatable({}, { __mode = "k" }) }
 local function Along(box)
 	if box and box.foreign and ns.Bars then ns.Bars.Beside(R.plan, box.foreign) end
@@ -330,7 +312,7 @@ local function Looked()
 			frame:HookScript("OnHide", R.Look)
 			frame:HookScript("OnSizeChanged", R.Look)
 		end
-		-- (Brought back near its place it goes home from as far off as it lights up there.)
+		-- homeReach: how close HUD needs it to snap back. The same as for the lights.
 		local box = frame and Shy.HUD.Adopted(frame)
 		if box then
 			box.homeReach = REACH
@@ -345,11 +327,9 @@ function R.Look()
 	C_Timer.After(0, Looked)
 end
 
--- For other addons: with both side bars on, does your console have a place for each?  -> left, right, how
--- left: the game's left side bar, at the console's left; right: its right one. nil with no console in use: a side
--- bar switched on stands where the game has it. So does one the console has no room for on this screen, and `how`
--- says what would give it a place: "gryphons" (the console without the game's gryphons has room), else "screen" (a
--- wider one).
+-- For other addons. Returns whether our layout has room for the left and the right side bar with both turned on, or nil
+-- if none of our layouts is in use. A third value says what would make room: "gryphons" (turn them off) or "screen" (a
+-- wider one). A bar without room stays where the game puts it.
 function T:SideBars()
 	local L = ns.Layout
 	if not L.IsActive() then return nil end
@@ -369,13 +349,13 @@ end
 
 -- The racks
 
--- The bars each rack's frame is round now, for its drawer: none while it is away.
+-- The bars in each rack now, or none while it's hidden. Drawers.lua reads it.
 local held = { right = {}, left = {} }
 function R.Holds(key)
 	return held[key]
 end
 
--- The screen's pieces stand against the rack, not the bar in it (Shy.HUD.SetBlock).
+-- Sets the bars in a rack. SetBlock makes pieces you drag snap to the rack and not to the bar in it.
 local function Hold(def, bar, mate)
 	local list = held[def.key]
 	list[1], list[2] = bar, mate
@@ -390,8 +370,8 @@ local function Away(def)
 	Hold(def)
 end
 
--- Stand a rack at left, bottom, right, top with its buttons `keep` in from its sides (UI.LookContent's). `off`: round
--- a bar the player moved off its dock: its drawer stands down meanwhile.
+-- Places a rack. keep: how far the buttons are from its left, top, right and bottom, for UI.LookContent. off: true for
+-- a bar you moved out of its place, which turns the drawer off.
 local function Place(def, left, bottom, right, top, keep, off)
 	local rack = R.Dressed(racks[def.key])
 	rack.shyOff = off or nil
@@ -407,9 +387,8 @@ local function Place(def, left, bottom, right, top, keep, off)
 	rack:Show()
 end
 
--- Is the rack standing (out or tucked by its drawer)? Its whole rectangle: left, bottom, right, top; nil while away.
--- The side bar's piece of ours on this side, and the housing behind its own group (a flyout's), while the bars stand
--- in the core's housings (Housing.Grouped).
+-- While ShyBars' bars are in ShyCore's housings, returns the side bar's box, and the housing behind it if it has one to
+-- itself. Else nil.
 local function Flyout(key)
 	if not (ns.Housing.Grouped and ns.Housing.Grouped()) then return nil end
 	for i, def in ipairs(RACKS) do
@@ -423,6 +402,7 @@ local function Flyout(key)
 end
 R.Flyout = Flyout
 
+-- Returns the rack's left, bottom, right, top as if its drawer were open, or nil while it's hidden.
 function R.Placed(key)
 	local box, group = Flyout(key)
 	if box then
@@ -438,8 +418,8 @@ function R.Placed(key)
 	return l, b, l + rack:GetWidth(), b + rack:GetHeight()
 end
 
--- Its housing, for its drawer to slide (nil before the racks are made): the rack's, or the housing behind the side
--- bar's own group while the bars stand in the core's housings. One stand-in a side, so the drawer keeps one.
+-- What Drawers.lua slides: an object that passes its calls on to the rack, or to ShyCore's housing while that's in use.
+-- Each side always gets the same one. nil before the racks are made.
 local wraps = {}
 local Wrap = {}
 Wrap.__index = Wrap
@@ -467,33 +447,32 @@ function R.Housing(key)
 	return w
 end
 
--- Round a bar where it stands, off its dock.
+-- Places a rack around a bar you moved out of its place.
 local function Stray(def, left, bottom, right, top, bar, mate)
 	local l, b, r, t = Console.Wrap(left, bottom, right, top)
 	Place(def, l, b, r, t, { Console.PAD, t - top, Console.PAD, bottom - b }, true)
 	Hold(def, bar, mate)
 end
 
--- The frame the plan has round this side's bar: its own rack, or the block the two bars share (the first's).
+-- The plan's rect for this side's rack, or for the one both share. nil if there's none.
 local function Planned(def, g)
 	if not g.rack[def.key] then return nil end
 	return g.rack.rects[def.side] or (g.rack.joined and g.rack.rects[RACKS[1].side]) or nil
 end
 
--- The bar a rack is to hold, where it stands: left, bottom, right, top, the bar, and whether it is at its dock.
--- nil with none to hold; false while its rectangle is secret (what stands is kept).
+-- Returns the rect of the bar for this rack, the bar, and where it is: true in its place, false where it last was in
+-- place, "off" if you moved it. Returns nil if there's no bar, and false if its rect is secret, so nothing should change.
 local function Stands(def, g)
 	local bar = ns.Housed() and ns.Layout.RackBar(def.side)
 	if not bar then return nil end
 	local left, bottom, right, top = Console.Rect(bar)
 	if not left then return left end
-	if not Planned(def, g) then return nil end   -- no room for a rack on this screen, or a row in the housing (Console.Build)
+	if not Planned(def, g) then return nil end   -- no room on this screen, or it's a row of the main bars
 	local middle = UIParent:GetWidth() / 2
 	local dock = R.Dock(g, def.side)
 	local edge = def.side > 0 and left or right
-	-- At its dock it is remembered there, for good (the character's). Off it, it keeps its frame while it stands
-	-- where it last docked: the plan moved, not the bar (the map between the bars a little wider or narrower: the
-	-- bars are fitted round it again when they can be).
+	-- ns.char.docks saves where the bar last was in its place: { left, bottom, layout }. If it's still there, the plan
+	-- moved and not the bar. That happens when the bars can't follow the plan yet.
 	local docks = ns.char.docks
 	local was = docks and docks[def.key]
 	if abs(edge - middle - dock.inner) <= SLACK and abs(bottom - dock.bottom) <= SLACK then
@@ -507,17 +486,16 @@ local function Stands(def, g)
 	if was and was[3] == g.style and abs(was[1] - left) <= SLACK and abs(was[2] - bottom) <= SLACK then
 		return left, bottom, right, top, bar, false
 	end
-	return left, bottom, right, top, bar, "off"   -- the bar isn't at its dock: the player moved it (or it is on its way)
+	return left, bottom, right, top, bar, "off"
 end
 
--- A rack's frame round what it holds. `left` to `right`: the bars' own, a pad out. `low` to `high`: the frame's foot
--- and top. `foot` to `head`: the buttons', its content (a look with a well sinks them, its rim round them).
+-- Places a rack. left, right: the bars' edges. low, high: the rack's bottom and top. foot, head: the buttons'.
 local function Frame(def, left, low, right, high, foot, head)
 	Place(def, left - Console.PAD, low, right + Console.PAD, high, { Console.PAD, high - head, Console.PAD, foot - low })
 end
 
--- A side bar of ours docked beside the main bar: its rack round it where it stands, as tall as the housing, its
--- inner edge where the housing's is (the seam's middle: Housing.Meets). False when it isn't docked there.
+-- If one of ShyBars' side bars is docked to the main bar, places its rack against the main panel, as tall as that one.
+-- Returns whether it did.
 local function Beside(def, left, bottom, right, top, bar)
 	local main = Shy.Bars.Provided() and Shy.HUD.Find("shybars.bar1")
 	local box = main and Shy.HUD.Find("shybars." .. SIDE_BARS[def.side > 0 and 1 or 2])
@@ -539,26 +517,21 @@ local function Measure(def, g)
 		if Beside(def, left, bottom, right, top, bar) then return end
 		return Stray(def, left, bottom, right, top, bar)
 	end
-	-- From the plan's foot to its top: the wings' in the console, the rack's own beside the housing in its
-	-- other ways. Where the bar stands off the plan's row (the plan moved, the bar not yet: what is under the bars grew
-	-- since the console was set up), the frame goes with the bar, round its buttons.
+	-- The plan's height, moved up or down with the wing, or with a bar that can't follow the plan yet.
 	local planned = g.rack.rects[def.side]
-	-- (Along a roof it goes with its window: the frame as far from the plan's as the bar's place is.)
 	local dock = R.Dock(g, def.side)
 	local shift = home and dock.bottom - g.rack.slots[def.side][2] or bottom - dock.bottom
 	Frame(def, left, planned[2] + shift, right, planned[4] + shift, bottom, top)
 	Hold(def, bar)
 end
 
--- The two bars in one block (the plan's rack.joined): one frame round both, the first rack's, and none for the
--- second. A bar is in it while it stands at its dock, or where it last docked. The frame is round those that are: a
--- rim under the lowest row and a lip over the highest.
+-- Places one rack around both bars, for rack.joined. A bar you moved out gets the second rack to itself.
 local block = {}
 local function Block(g)
 	local first, second = RACKS[1], RACKS[2]
 	local l, r, low, high, foot, head
 	local n = 0
-	local off   -- a bar moved off its dock: a rack round it where it stands, the second rack's (the first's with none docked)
+	local off   -- the bars you moved out
 	for _, def in ipairs(RACKS) do
 		local left, bottom, right, top, bar, home = Stands(def, g)
 		if left == false then return end
@@ -566,7 +539,7 @@ local function Block(g)
 			off = off or {}
 			off[#off + 1] = { left, bottom, right, top, bar }
 		elseif left then
-			-- (At its dock a bar's row is the plan's; where it last docked, as it stands.)
+			-- In its place, use the plan's exact height.
 			local b = home and g.rack.slots[def.side][2] or bottom
 			local t = b + top - bottom
 			l, r = min(l or left, left), max(r or right, right)
@@ -587,10 +560,8 @@ local function Block(g)
 	Hold(first, block[1], n > 1 and block[2] or nil)
 end
 
--- Until the console's layout is in use the side bars stand as the game's layout or the player's own has them:
--- upright at the screen's edge, side by side. Each gets a rack round it where it stands, the two one rack while
--- they stand together. (They are never the housing's there: Housing.lua's Block.)
-local TOGETHER = 12   -- side bars no further apart than this share a rack
+-- Without our layout, the side bars are wherever the game or you put them. Two that are close together share a rack.
+local TOGETHER = 12   -- the widest gap between two bars that share one
 
 local function Together(a, b)
 	local across = min(a[3], b[3]) - max(a[1], b[1])
@@ -608,7 +579,7 @@ local function Loose()
 			local bar = SideBar(id)
 			local left, bottom, right, top
 			if bar then left, bottom, right, top = Console.Rect(bar) end
-			if left == false then return end   -- secret rect: keep the last position
+			if left == false then return end   -- the rect is secret, so nothing changes
 			if left then rects[#rects + 1] = { left, bottom, right, top, bar = bar } end
 		end
 	end
@@ -620,8 +591,7 @@ local function Loose()
 		local rect = rects[i]
 		if rect then
 			local left, bottom, right, top = Console.Wrap(rect[1], rect[2], rect[3], rect[4])
-			-- Beside the housing (a side bar laid down there) it is as tall as the housing: one line along
-			-- the top, one along the foot.
+			-- Right beside the main bars, make it as tall as their panel.
 			if housed and bottom < housed[4] and top > housed[2]
 				and max(left - housed[3], housed[1] - right) <= 2 * Console.SEAM and abs(top - housed[4]) <= Console.LIP then
 				bottom, top = housed[2], housed[4]
@@ -634,8 +604,7 @@ local function Loose()
 	end
 end
 
--- Bars of ours keep a rack each, bar 4 the right and bar 5 the left: each rack's housing is keyed by its bar. Not while
--- they stand in the housing behind their dock group: that one is keyed by its host.
+-- Keys each rack's housing to its ShyBars bar. Not while ShyCore's housings are in use, which have the key themselves.
 local function Keys(grouped)
 	for i, def in ipairs(RACKS) do
 		local bar = not grouped and Shy.Bars.Provided() and Shy.Bars.Get(SIDE_BARS[i])
@@ -643,7 +612,7 @@ local function Keys(grouped)
 	end
 end
 
--- A side bar of ours at the plan's home beside its wing: it stands there undocked (Bars.lua's Docked).
+-- Whether ShyBars' side bar is in its place at a wing. It isn't docked to anything there.
 local function AtHome(def)
 	local g = R.plan
 	if not (g and g.rack.kind == "rack" and g.rack.slots and g.rack.slots[def.side]) then return false end
@@ -656,9 +625,8 @@ local function AtHome(def)
 	return dock.wing and abs(edge - dock.inner) <= SLACK and abs(bottom - dock.bottom) <= SLACK
 end
 
--- Bars of ours stand in the housing behind their dock group: the rack's own frame away, the flyout's housing standing
--- for it, its drawer's, round the side bar it holds. Off its dock (or its home beside the wing) the bar keeps its
--- housing and no drawer.
+-- For bars in ShyCore's housings: hides our racks and says which side bars have a drawer. One that's neither docked nor
+-- in its place at a wing has none.
 local function Flyouts()
 	Keys(true)
 	for _, def in ipairs(RACKS) do
@@ -666,7 +634,7 @@ local function Flyouts()
 			local box, group = Flyout(def.key)
 			Away(def)
 			if group then
-				-- (Standing beside nothing they could slide to, they have no drawer: Console.LONE.)
+				-- Console.LONE: layouts where a side bar has nothing beside it to slide into.
 				local lone = R.plan and Console.LONE[R.plan.rack.by]
 				racks[def.key].shyOff = lone or not (Shy.HUD.HostOf(box) or AtHome(def)) or nil
 				held[def.key][1] = SideBar(SIDE_BARS[def.side > 0 and 1 or 2])
@@ -677,7 +645,7 @@ end
 
 function R.Measure()
 	local g = ns.Layout.IsActive() and ns.Layout.Plan() or nil
-	R.plan = g   -- the plan the racks stand by, for their drawers' grips
+	R.plan = g   -- also read by Drawers.lua
 	if ns.Housing.Grouped and ns.Housing.Grouped() then
 		Flyouts()
 	else
@@ -691,10 +659,10 @@ function R.Measure()
 		end
 	end
 	Lights(g)
-	if ns.Drawers then ns.Drawers.Sync() end   -- the racks' drawers follow their racks
+	if ns.Drawers then ns.Drawers.Sync() end
 end
 
--- The core's housings laid again: the side bars' own stand for the racks, their drawers with them. Nothing planned.
+-- ShyCore placed its housings again. Needs no new plan.
 function R.Housed()
 	if not ns.Housing.Grouped() then return end
 	Flyouts()
@@ -712,8 +680,7 @@ function R.Touch()
 	C_Timer.After(SETTLE, Settled)
 end
 
--- Another look, or the same one changed: the racks come or go with it, and their rims change. Another color is the
--- theme's own paint, and nothing of the racks moves for it.
+-- Runs on every theme change. Only another look changes where the racks go, so a new color does nothing here.
 local worn = {}
 function R.Rewear()
 	local look, stamp = Theme.Look(), Theme.LookStamp()
@@ -729,7 +696,7 @@ function R.Apply()
 	R.Measure()
 end
 
--- A rack's look, made the first time it shows: a screen without side bars in racks never builds one.
+-- Gives a rack its art the first time it shows.
 local PANEL = { cap = true, bars = true, facets = false, line = false, brackets = Console.BRACKETS }
 function R.Dressed(rack)
 	if not rack.shyLook then
@@ -739,7 +706,6 @@ function R.Dressed(rack)
 	return rack
 end
 
--- A lit edge: a border's width of the accent a tone brighter, over everything, taking no mouse.
 local function Bright()
 	return Theme.Ramp(BRIGHT)
 end
@@ -756,7 +722,7 @@ local function Light()
 	return f
 end
 
--- Whether the layout stands this side's bar in a rack, not as a row of the housing.
+-- Whether our layout puts this side's bar in a rack, not in a row of the main bars.
 function R.Racked(side)
 	local g = ns.Layout.IsActive() and (R.plan or ns.Layout.Plan()) or nil
 	local rack = g and g.rack
@@ -764,7 +730,7 @@ function R.Racked(side)
 end
 
 function R.Start()
-	-- (A side bar in a rack keeps its own housing and drawer on any side of the bars it docks to.)
+	-- Makes ShyCore draw a separate housing for these bars when they're docked.
 	local docks = Shy.HUD.Docks
 	if docks and docks.Racked then
 		for _, def in ipairs(RACKS) do
@@ -773,7 +739,7 @@ function R.Start()
 	end
 	for _, def in ipairs(RACKS) do
 		local rack = CreateFrame("Frame", "ShyDockRack" .. def.key:gsub("^%l", string.upper), UIParent)
-		-- LOW, like the housing: under the bar's buttons (MEDIUM).
+		-- Under the buttons, which are MEDIUM.
 		rack:SetFrameStrata("LOW")
 		rack:SetFrameLevel(Console.HOUSING_LEVEL)
 		rack:EnableMouse(false)
@@ -788,8 +754,7 @@ function R.Start()
 	for _, event in ipairs(EVENTS) do driver:RegisterEvent(event) end
 	Shy.Entered(driver)
 	driver:SetScript("OnEvent", function(_, event)
-		-- A fight beginning moves no side bar unless one is shown in fights only (or out of them) in Edit Mode.
-		-- (Bars of ours wear rules of their own for a fight: looked at each time.)
+		-- Combat only matters to the game's bars if one is set to show only in combat, or only out of it.
 		if event == "PLAYER_REGEN_DISABLED" and not Shy.Bars.Provided() and not ns.Layout.FightShows(SideNames()) then
 			return
 		end
@@ -801,11 +766,10 @@ function R.Start()
 	Shy:On("SHY_BARS", function(what)
 		if not ns.Paged(what) then R.Touch() end
 	end)
-	-- (The core's housings laid again: the side bars' own stand for the racks, their drawers with them.)
 	Shy:On("SHY_HOUSINGS", R.Housed)
 	EventRegistry:RegisterCallback("EditMode.SavedLayouts", R.Touch, R)
 	EventRegistry:RegisterCallback("EditMode.Enter", function()
-		-- (Bars of ours: their group's housing hangs from them, so nothing is followed while they move.)
+		-- ShyCore's housings are anchored to the bars and follow by themselves. Racks have to be measured every frame.
 		if ns.Housing.Grouped() then return end
 		driver:SetScript("OnUpdate", R.Measure)
 	end, R)
@@ -814,19 +778,19 @@ function R.Start()
 		R.Touch()
 	end, R)
 	Shy:On("SHY_CONSOLE", R.Touch)
-	-- (A layout switched in one call: the housing, then the racks round it, measured now so they come with it.)
+	-- Fires when a layout switch is done. Measures now and not next frame, so the racks don't lag behind. The main bars'
+	-- panel goes first, because the racks read it.
 	Shy:On("SHY_SETTLED", function()
 		ns.Housing.Measure()
 		R.Measure()
 	end)
-	-- (Another look, or your action bars dressed or let go of: the racks round loose side bars come or go with them.)
 	Shy:On("SHY_THEME", R.Rewear)
 	worn.look, worn.stamp = Theme.Look(), Theme.LookStamp()
+	-- Loose side bars only have racks while ShySkin styles the action bars.
 	Shy:On("SHY_SETTING", function(addon, key)
 		if addon ~= nil and addon == Shy.addons.Skin and (key == "on" or key == "modules.bars") then R.Touch() end
 	end)
-	-- A Blizzard frame dragged in layout mode (or by a handle of Shy.HUD's, as the meter's title) is followed
-	-- as in Edit Mode; let go of within reach of its place, a wing snaps into it. (Not the map: no rack stands by it.)
+	-- Measures every frame while you drag one of the game's frames. Not for the minimap, which has no rack.
 	Shy:On("SHY_HUD_MOVING", function(box)
 		if box.foreign and box.foreign ~= MinimapCluster then
 			if R.WingSide(box.foreign) then WatchAlong(box) end
@@ -834,10 +798,9 @@ function R.Start()
 			driver:SetScript("OnUpdate", R.Measure)
 		end
 	end)
-	-- Side bars beside chat or the damage meter follow via WatchAlong (Shy:OnFor on the wing boxes only).
 	Shy:On("SHY_HUD_MOVED", function(box)
 		dragging = false
-		if not EditModeManagerFrame:IsEditModeActive() then driver:SetScript("OnUpdate", nil) end
+		if ns.Housing.Grouped() or not EditModeManagerFrame:IsEditModeActive() then driver:SetScript("OnUpdate", nil) end
 		Seat(box)
 		R.Measure()
 		R.Touch()

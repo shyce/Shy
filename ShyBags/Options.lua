@@ -24,7 +24,7 @@ end
 local function Selling() return T.db.sellJunk end
 local function Repairing() return T.db.repair end
 
--- Each mark brings its own name and description, set where the mark is made.
+-- The name and description are set where the mark is made.
 local function Mark(def)
 	return { key = "marks." .. def.id, label = def.title, desc = def.desc, words = "mark slot corner icon",
 		get = function() return ns.Marks.IsOn(def) end,
@@ -43,10 +43,10 @@ local list = {
 	{ key = "apart", label = "Special bags apart",
 		words = "herb quiver ammo soul enchanting reagent profession separate split own run",
 		apply = function() ns.Window.Refresh() end,
-		desc = "A herb bag, quiver, soul bag or reagent bag gets its own slots under its name. With this off, they mix in with the rest." },
+		desc = "A herb bag, quiver, soul bag or reagent bag gets a separate section with the bag's name. With this off, the slots mix in with the rest." },
 	{ key = "keys", label = "Keys in your bags", words = "key ring keyring",
 		apply = function() ns.Window.Refresh() end,
-		desc = "Your keys get their own slots under your bags. The key ring's slot in the bag column switches it too." },
+		desc = "Your keys show in a separate section under your bags. The key ring's slot in the bag column switches it too." },
 	{ note = "Your slots use the icon frame you pick under Theme." },
 
 	{ section = "Bag bar" },

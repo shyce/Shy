@@ -1,32 +1,27 @@
--- The places that matter on a map, each kind with its own switch: flight points (those not yet found
--- faded, with whose they are; one you know says how long the flight there takes from the one nearest you, and
--- lights its way), dungeon entrances (the hover with the levels the Group Finder suggests and what
--- the dungeon journal has of it; a click goes in: the window turns to its dungeons, on that one). Every door
--- wears the family's painted way in, a stone arch with a light inside, lit for one at your level: at the game's
--- own entrance where its map has one, else at the journal's door (Journal.Door: ShyQuest's word for it), on its
--- zone's map and on the continent's. Town services (ShyQuest's, a click puts one on your route), points of
--- interest, and the ways to other maps (a click goes there).
+-- Pins for flight points, dungeon entrances, town services, points of interest, guard directions and links to other
+-- maps. Each kind has a setting.
+--
+-- Town services come from ShyQuest and flight times from ShyWay, so those need the other addon. A city can have 150
+-- services, so they're only created around the view (see SVC).
+--
+-- A map's pins are created over several frames. See Refresh.
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
 local UI = Shy.UI
 
--- A picture's side by what it marks, so what is drawn of it is its class's size (ns.MarkSide): a point of interest
--- from the minimap's icon sheet or a town service, a flight master, the place a guard pointed out, a door.
+-- Texture sizes (ns.MarkSide). `glyph` is for points of interest and services, `way` for guard directions.
 local DRAWN = { glyph = ns.MarkSide("glyph"), flight = ns.MarkSide("flight"), way = ns.MarkSide("way"), door = ns.MarkSide("door") }
-local MOST = 30             -- no atlas of the game's is drawn larger than this
--- A dungeon's door: a stone arch with a light inside, a raid's darker and horned; one away from your level
--- stands paler.
-local DOOR = { pale = 0.62 }
-local ASKED = 3            -- seconds after picking a gossip choice that a place it marks opens the map
+local MOST = 30             -- largest size for one of Blizzard's atlases
+local DOOR = { pale = 0.62 }   -- brightness of a dungeon that isn't at your level
+local ASKED = 3            -- after you ask a guard, seconds to wait for the place to be marked
 
 local NONE = {}
-local pools = {}            -- kind -> pins
-local shown = {}            -- kind -> how many are up
-local stood = {}            -- scratch set of dungeon instance maps placed by the game's own entrances
+local pools = {}            -- pins by kind. The first `shown[kind]` are in use.
+local shown = {}
+local stood = {}            -- dungeons that already have a pin at one of Blizzard's entrances, by instance map ID
 
--- A flight point you know: the flight there from the one you know nearest you (ShyWay's flights), how long
--- it takes and how many stops it makes, the way it flies lit on the map. One not yet found says so.
+-- Returns the flight point you know that's closest to you.
 local function Nearest(known)
 	local continent, north, west = Shy.Here()
 	if not continent then return nil end
@@ -46,11 +41,12 @@ local function Count(set)
 	return n
 end
 
+-- Shows how long the flight takes from the point nearest you, and highlights its route on the map.
 local function FlightTip(pin)
 	local content = { title = pin.name or "" }
 	local rows = {}
 	local flight = Shy.Way.Flight
-	if pin.text then
+	if pin.text then   -- not discovered yet (Unfound)
 		rows[1] = { text = pin.text, quiet = true }
 	elseif not Shy.Way.missing and flight and flight.Route then
 		local known = Shy.Way.Flights()
@@ -78,35 +74,24 @@ local function Leave(pin)
 	if ns.Travel then ns.Travel.Unlight(pin) end
 end
 
--- A town service: who they are and what they do; a click puts them on your route, or takes them off.
 local function ServiceTip(pin)
-	local quest = Shy.addons.Quest
-	local going = quest and quest.Going and quest:Going(pin.map, pin.service.x, pin.service.y)
-	UI.Tip(pin, pin.name or "", pin.text, { hints = { { "left", going and "Remove from my route" or "Go here next" } } })
+	UI.Tip(pin, pin.name or "", pin.text)
 end
 
 local function Tip(pin)
 	if pin.node then return FlightTip(pin) end
 	if pin.service then return ServiceTip(pin) end
-	local hints
-	if pin.link then
-		hints = { { "left", "Open this map" } }
-	elseif pin.goal then
-		hints = { { "left", "Lead me there" } }
-	elseif pin.dungeon then
-		hints = { { "left", "Go in" } }
-	end
 	local levels, color
 	if pin.low then levels, color = ns.Levels(pin.low, pin.high, true) end
 	if not levels and not pin.dungeon then
-		UI.Tip(pin, pin.name or "", pin.text, { hints = hints })
+		UI.Tip(pin, pin.name or "", pin.text)
 		return
 	end
 	local lines = UI.Lines()
 	lines:AddLine(pin.name or "")
 	if levels then lines:AddLine(levels, color.r, color.g, color.b) end
 	if pin.text then lines:AddLine(pin.text) end
-	-- A dungeon the journal has: how much is in it, and what of it is yours.
+	-- Bosses, your quests and your starred drops, if the dungeon journal has it.
 	local book = pin.dungeon and ns.Dungeons.Book(pin.dungeon)
 	if book then
 		local C = UI.colors
@@ -118,7 +103,7 @@ local function Tip(pin)
 			for _, one in ipairs(quests) do
 				if one.state == "done" then done = done + 1 end
 			end
-			lines:AddLine(("%d of %d quests handed in"):format(done, #quests), C.text[1], C.text[2], C.text[3])
+			lines:AddLine(("%d of %d quests turned in"):format(done, #quests), C.text[1], C.text[2], C.text[3])
 		end
 		local wanted = #ns.Dungeons.WantedIn(pin.dungeon)
 		if wanted > 0 then
@@ -126,13 +111,13 @@ local function Tip(pin)
 				C.alert[1], C.alert[2], C.alert[3])
 		end
 	end
-	UI.Tip(pin, lines, { hints = hints })
+	UI.Tip(pin, lines)
 end
 
--- The levels the Group Finder suggests for each dungeon, by its journal entry (the entrances name theirs)
--- and by name: { low, high }. Read once the finder has its activities.
+-- Suggested levels from the Group Finder, as { low, high } by journal instance ID and by name. nil until the Group
+-- Finder has loaded its list.
 local ranges
-local rangesAsked = false   -- a door asked for its levels since the marks were last laid
+local rangesAsked = false   -- the last Refresh needed `ranges`
 local function PutRange(list, key, low, high)
 	if not (key and key ~= "") then return end
 	local have = list[key]
@@ -172,9 +157,7 @@ local function DungeonLevels(door)
 	if range then return range[1], range[2] end
 end
 
--- Puts the game's pin on a place and has its arrow lead there.
--- Where ShyQuest is loaded the place goes first in the route under its name and the arrow points the way
--- (ShyWay draws it); without it the game's own waypoint arrow leads.
+-- Leads you to a place. ShyQuest adds it to your route. Without ShyQuest, it sets the game's map pin.
 local function Track(goal)
 	if not C_Map.CanSetUserWaypointOnMap(goal.map) then
 		UIErrorsFrame:AddMessage(MAP_PIN_INVALID_MAP, RED_FONT_COLOR:GetRGBA())
@@ -203,15 +186,18 @@ local function Click(pin, button)
 	elseif pin.goal then
 		Track(pin.goal)
 	elseif pin.dungeon and ns.Sides and ns.Sides.Enter then
-		-- In through the door: the window turns to its dungeons, on this one.
+		-- Opens the dungeon journal on this dungeon.
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		ns.Sides.Enter(pin.dungeon, pin.x, pin.y)
 	end
 end
 
-local SVC                   -- forward declaration for shared pin pooling
+local SVC                   -- town services, set below
 
-local function ResetPinIcon(pin)
+-- Pins are shared between kinds, so each reused pin has to be cleaned first. `winged`, `door` and `picture` remember
+-- which icon it has, so the same one isn't set twice. `_dirtyIcon` means the icon's color or crop was changed.
+local function Clean(pin)
+	pin.link, pin.goal, pin.text, pin.low, pin.high, pin.dungeon, pin.node, pin.service = nil, nil, nil, nil, nil, nil, nil, nil
 	if pin._dirtyIcon then
 		pin._dirtyIcon = nil
 		pin.icon:SetDesaturated(false)
@@ -221,6 +207,7 @@ local function ResetPinIcon(pin)
 	end
 end
 
+-- Returns the next pin of a kind, hidden. `level` is one of Blizzard's pin frame level types.
 local function Take(kind, level)
 	local pool = pools[kind]
 	if not pool then
@@ -246,15 +233,14 @@ local function Take(kind, level)
 		end
 		pool[shown[kind]] = pin
 	end
-	pin.link, pin.goal, pin.text, pin.low, pin.high, pin.dungeon, pin.node, pin.service = nil, nil, nil, nil, nil, nil, nil, nil
-	-- (Out of sight until it is stood: one whose sign the game doesn't have stays so.)
+	-- View.Stand shows it. A pin with no icon is never placed, so it stays hidden.
 	pin.x, pin.y = nil, nil
 	if pin:IsShown() then pin:Hide() end
-	ResetPinIcon(pin)
+	Clean(pin)
 	return pin
 end
 
--- An atlas at its own size, kept within MOST.
+-- Sets one of Blizzard's atlases, at most MOST in size. Returns false if it doesn't exist.
 local function Atlas(pin, name)
 	local info = C_Texture.GetAtlasInfo(name)
 	if not info then return false end
@@ -272,14 +258,13 @@ local function Put(pin, position, name)
 	View.Stand(pin, x, y)
 end
 
--- Whether a numbered pin of ShyQuest's route stands on x, y of the map: the pin's badge wears what is there, and
--- nothing is drawn under it.
+-- True if one of ShyQuest's route pins is at this spot. That pin already shows what's there, so skip ours.
 local function Under(map, x, y)
 	local quest = Shy.addons.Quest
 	return quest ~= nil and quest.PinOn ~= nil and x ~= nil and quest:PinOn(map, x, y) == true
 end
 
--- A flight point not found yet: faded, and says whose it is.
+-- Marks a flight point as undiscovered.
 local function Unfound(pin, neutral, horde)
 	pin._dirtyIcon = true
 	pin.icon:SetDesaturated(true)
@@ -290,7 +275,6 @@ end
 
 local SIDE = { Alliance = "A", Horde = "H" }
 
--- A flight master's picture: the family's wing.
 local function FlightSign(pin)
 	if not pin.winged then
 		pin.winged = true
@@ -300,9 +284,10 @@ local function FlightSign(pin)
 	end
 end
 
--- The game's flight points where its map has them. Where it gives none (this client's zone maps), ShyWay's flight
--- masters on that map: the same pin, its hover and its lit way.
--- Time-sliced under SVC.BUDGET ms when `timed` so cold continent pin creation never hitches or bursts in one frame.
+-- Flight points from the game, or from ShyWay's data on maps where the game returns none (this client's zone maps).
+--
+-- With `timed`, it stops after SVC.BUDGET milliseconds and returns true. Call it again with fresh = false to go on.
+-- FLT is where it left off: `at` is the next index, and `useStops` means `nodes` is ShyWay's list.
 local FLT = { map = nil, nodes = nil, at = nil, drawn = 0, useStops = false, side = nil }
 local function Flights(map, timed, fresh)
 	local resuming = timed and fresh == false
@@ -361,7 +346,7 @@ local function Flights(map, timed, fresh)
 			and not Under(map, stop.x, stop.y) then
 			local pin = Take("flights", "PIN_FRAME_LEVEL_FLIGHT_POINT")
 			FlightSign(pin)
-			-- (Pale only where you surely lack it. One not read yet, with no flight map opened since, stands whole.)
+			-- FlightNew is only true if you surely don't have it. We can't tell until you've opened a flight map.
 			if Shy.Way.FlightNew(stop.node) then Unfound(pin, stop.whose == "", stop.whose == "H") end
 			pin.node, pin.name = stop.node, stop.name
 			View.Stand(pin, stop.x, stop.y)
@@ -376,8 +361,7 @@ local function Flights(map, timed, fresh)
 	return false
 end
 
--- Where a door (a map and its shares of it) lies on the map shown: its own map's, or through the world they
--- both lie in (a zone's door on its continent); nil off it.
+-- Returns a door's position on `map`, converted if the door is on another map. nil if it's outside.
 local function Spot(map, door)
 	if door.map == map then return door.x, door.y end
 	local world, n0, w0, n1, w1 = View.World(door.map)
@@ -386,7 +370,6 @@ local function Spot(map, door)
 	if x and x >= 0 and x <= 1 and y >= 0 and y <= 1 then return x, y end
 end
 
--- A door's pin: the painted way in, a dungeon's or a raid's (kind), bright for one at your level.
 local function Door(kind)
 	local pin = Take("doors", "PIN_FRAME_LEVEL_AREA_POI")
 	kind = kind == "raid" and kind or "dungeon"
@@ -399,7 +382,7 @@ local function Door(kind)
 	return pin
 end
 
--- Once its levels are known: pale away from yours.
+-- Dims a door that isn't at your level. Set pin.low and pin.high first.
 local function Light(pin)
 	local level = UnitLevel("player")
 	local yours = not pin.low or (level >= pin.low and (not pin.high or pin.high == 0 or level <= pin.high))
@@ -409,14 +392,12 @@ local function Light(pin)
 	pin.icon:SetDesaturated(not yours)
 end
 
--- Every door wears the same picture: the game's own entrances where its map has them, then every other dungeon
--- the journal has, at its door.
+-- Entrances from the game first, then the dungeons it doesn't list, from our journal.
 local function Dungeons(map)
 	wipe(stood)
 	local entrances = C_EncounterJournal.GetDungeonEntrancesForMap(map) or NONE
 	for i = 1, #entrances do
 		local door = entrances[i]
-		-- (The journal's dungeon of that name: a click goes in.)
 		local dungeon = ns.Dungeons and ns.Dungeons.ByName and ns.Dungeons.ByName(door.name) or nil
 		if dungeon then stood[dungeon] = true end
 		if not Under(map, door.position:GetXY()) then
@@ -488,8 +469,7 @@ local function Links(map)
 	end
 end
 
--- Where a guard or a city's official pointed you: the one place the game marks for the map shown
--- (the answer to "What do you need directions to?"), drawn from the minimap's icon sheet.
+-- The place a guard marked when you asked for directions. The game only keeps one per map.
 local function Directions(map)
 	local id = C_GossipInfo.GetPoiForUiMapID(map)
 	local info = id and C_GossipInfo.GetPoiInfo(map, id)
@@ -513,14 +493,21 @@ local function Directions(map)
 	Put(pin, info.position, info.name)
 end
 
--- Town services: ShyQuest's, of the kinds switched on there, drawn as the map's other places. Flight masters and
--- spirit healers are the map's own layers, while they show any here. Each stands on its own place: nothing moves as
--- others come and go.
--- A city has 150 with every kind on, so only those in view and SVC.margin views round it are laid (the window). A
--- pan or a zoom nearing the window's edge (SVC.near views of it left) lays a new window round the view: the services
--- coming into it get a pin, those gone out give theirs back, and one still in keeps its pin as it is.
--- Cold laying is time-sliced under SVC.BUDGET ms and at most SVC.MAKE new frames per turn (viewport pass
--- first, then margin) so cold openings, zooms, pans, and resizes never hitch or burst allocations in one frame.
+-- Town services
+--
+-- Only services in or near the view get a pin. That area ("the window") goes `margin` views past each edge. When the
+-- view gets within `near` views of the window's edge, the window moves: new services get a pin, services left outside
+-- give theirs back, and the rest keep the one they have.
+--
+-- One turn stops after BUDGET milliseconds or MAKE new frames. The first pass does what's in view, the second the rest.
+--
+--   pins, spare       pins in use, by service, and pins to reuse
+--   map               the map the window is on, or false
+--   l, r, t, b        the window's edges
+--   vl, vr, vt, vb    the view's edges when the window was placed
+--   list, at, pass    where an unfinished turn left off
+--   pending, runner   true while the window needs more turns, and the frame that runs them
+--   flights           flight pins are shown, so flight masters are skipped here
 SVC = { margin = 0.4, near = 0.18, BUDGET = 2, MAKE = 8, pins = {}, spare = {}, map = false, l = 0, r = 0, t = 0, b = 0,
 	vl = 0, vr = 0, vt = 0, vb = 0, at = nil, pass = 1, list = nil, flights = false, pending = false, runner = nil }
 
@@ -538,6 +525,7 @@ local function ReleaseServices()
 	if SVC.runner then SVC.runner:Hide() end
 end
 
+-- Takes an unused pin from another kind's pool, or returns nil.
 local function BorrowPin(level)
 	for kind, pool in pairs(pools) do
 		local used = shown[kind] or 0
@@ -545,7 +533,7 @@ local function BorrowPin(level)
 		if n > used and not pool[n]:IsShown() then
 			local pin = table.remove(pool)
 			pin.winged, pin.door, pin.picture = nil, nil, nil
-			ResetPinIcon(pin)
+			Clean(pin)
 			if pin._level ~= level then
 				pin._level = level
 				pin:SetFrameLevel(View.Level(level))
@@ -556,6 +544,7 @@ local function BorrowPin(level)
 	return nil
 end
 
+-- Returns a pin, and true if it had to be created.
 local function ServicePin()
 	local pin = table.remove(SVC.spare) or BorrowPin("PIN_FRAME_LEVEL_AREA_POI")
 	if not pin then
@@ -576,7 +565,7 @@ local function HasFlights()
 	return false
 end
 
--- Lays one service pin; returns true if a new frame was created.
+-- Returns true if it had to create a frame.
 local function PlaceService(map, one)
 	local pin, made = ServicePin()
 	if pin.picture ~= one.kind then
@@ -591,8 +580,10 @@ local function PlaceService(map, one)
 	return made
 end
 
--- Lays the window round the view on `map`. whole: everything laid anew; timed: yield when SVC.BUDGET ms
--- or SVC.MAKE new pins are spent; fresh: false resumes an in-progress timed pass. Returns true while more turns remain.
+-- Places the window around the view.
+--   whole    remove every pin first
+--   timed    stop when the turn's budget is used up. Returns true if there's more to do.
+--   fresh    false continues an unfinished timed turn
 local function LayServices(map, whole, timed, fresh)
 	local quest = Shy.addons.Quest
 	if not (map and quest and quest.Services) then
@@ -657,15 +648,13 @@ local function Services(map, timed, fresh)
 	return LayServices(map, fresh ~= false, timed, fresh)
 end
 
--- ShyQuest's list for the map, asked a turn ahead of the laying: the first ask of a map gathers it, and that is
--- a frame's work of its own.
+-- The first call for a map is slow because ShyQuest builds and caches the list. It runs as a separate step (KINDS).
 local function AskServices(map)
 	local quest = Shy.addons.Quest
 	if quest and quest.Services then quest:Services(map) end
 end
 
--- Hidden when idle (0 per-frame work); shown only while a timed window pass has remaining services,
--- so continuation runs strictly once per render frame with zero timer allocations.
+-- OnUpdate of SVC.runner, one turn per frame. The runner is hidden when there's nothing left.
 local function ResumeWindow(self)
 	if not (SVC.pending and SVC.map and SVC.map == View.Map() and View.IsOpen()) then
 		SVC.pending = false
@@ -686,7 +675,7 @@ local function ScheduleWindow()
 	SVC.runner:Show()
 end
 
--- A pan, resize, or zoom step: a new time-sliced window once the view nears the edge of the one laid.
+-- Runs on every pan, zoom and resize step. Moves the window if the view is close to its edge.
 local function Window()
 	if not SVC.map or SVC.map ~= View.Map() or not View.IsOpen() then return end
 	local l, r, t, b = Shy.Maps.Seen(SVC.near)
@@ -697,7 +686,7 @@ local function Window()
 end
 Shy.Maps.OnPan(Window)
 
--- on: whether the kind is switched on (none: its own key in the settings).
+-- The kinds in the order they're created. `on` replaces the setting named by `key`. RefreshKind uses the indexes.
 local KINDS = {
 	{ key = "directions", pool = "directions", fill = Directions },
 	{ key = "flights", pool = "flights", fill = Flights },
@@ -707,29 +696,28 @@ local KINDS = {
 	{ key = "places", pool = "places", fill = Points },
 	{ key = "links", pool = "links", fill = Links },
 }
--- (Each kind laid on a clock of its own: the task manager says which one a slow lay was.)
 for _, kind in ipairs(KINDS) do kind.fill = Shy.Clocked("maps: places laid, " .. (kind.clock or kind.key), kind.fill) end
 
--- What the marks say beyond the map and the settings: your level (a door's light) and the flight points you know.
+-- Returns a number that changes when the pins have to be redone: your level, the flight points you know, and whether
+-- ShyWay and ShyQuest are on.
 local function Sign()
 	local known = 0
 	for _ in pairs(Shy.Way.Flights()) do known = known + 1 end
-	-- (ShyWay off or on is another sign: its flight points go or come. So is ShyQuest: its town services.)
 	return (UnitLevel("player") or 0) * 4096 + known + (Shy.Way.missing and 0.5 or 0) + (Shy.addons.Quest and 0.25 or 0)
 end
 
--- Where ShyQuest's numbered pins stand (nothing is drawn under them: Under).
+-- Returns a number that changes when ShyQuest's route pins move (Under).
 local function Placed()
 	local quest = Shy.addons.Quest
 	return quest and quest.PinsSaid and quest:PinsSaid() or 0
 end
 
-local run = 0               -- the laying under way: one begun again ends the last
-local signed                -- Sign() as the marks were laid
-local placed                -- Placed() as they were
+local run = 0               -- goes up with every Refresh, which stops the previous one
+local signed                -- Sign() and Placed() when the pins were last finished
+local placed
 
--- Lays the first kind, and returns what lays the next (nil once all are in): the view gives each a turn as
--- the map opens.
+-- Creates all pins for the map, one step per call. Does the first step and returns a function for the next, or nil
+-- when it's finished. The view calls that function over the following frames.
 local function Refresh()
 	local map = View.Map()
 	wipe(shown)
@@ -741,13 +729,13 @@ local function Refresh()
 		for kind, pool in pairs(pools) do
 			for i = (shown[kind] or 0) + 1, #pool do pool[i]:Hide() end
 		end
-		-- (The level ranges not in yet: the doors' lights are laid again once they are.)
+		-- nil if the dungeon levels hadn't loaded yet, so the next opening tries again.
 		signed = (ranges or not rangesAsked) and Sign() or nil
 		placed = Placed()
 		return nil
 	end
 	if not (map and View.IsOpen()) or C_Map.GetMapDisplayInfo(map) then return Done() end
-	local moreKind = nil
+	local moreKind = nil   -- the kind that stopped partway
 	local function Next()
 		if mine ~= run then return nil end
 		local kind = moreKind
@@ -759,6 +747,8 @@ local function Refresh()
 		end
 		if not kind then return Done() end
 		local fresh = moreKind ~= kind
+		-- An event may have run RefreshKind for it already. Start over, or it would get every pin twice.
+		if fresh and kind.pool then shown[kind.pool] = 0 end
 		local ok, more = pcall(kind.fill, map, true, fresh)
 		if not ok then
 			moreKind = nil
@@ -766,7 +756,7 @@ local function Refresh()
 		else
 			moreKind = more == true and kind or nil
 		end
-		-- Hide excess pins of this kind as soon as it finishes so subsequent kinds (like services) can BorrowPin them.
+		-- Hide what's left over now, so the services can borrow those pins (BorrowPin).
 		if not moreKind and kind.pool then
 			local pool = pools[kind.pool]
 			if pool then
@@ -778,7 +768,7 @@ local function Refresh()
 	return Next()
 end
 
--- Refreshes a single place kind when an event only affects that kind.
+-- Redoes one kind, all at once. `kindIndex` is its place in KINDS.
 local function RefreshKind(poolKey, kindIndex)
 	local map = View.Map()
 	if not (map and View.IsOpen()) or C_Map.GetMapDisplayInfo(map) then return end
@@ -794,14 +784,13 @@ local function RefreshKind(poolKey, kindIndex)
 	end
 end
 
--- ... and all of them at once.
+-- Runs a whole Refresh in one go.
 local function RefreshNow()
 	local more = Refresh()
 	while more do more = more() end
 end
 
--- (Each mark on its own place, at every zoom: none stands for another. A zoom out may near the services' window's
--- edge: Window.)
+-- After a zoom, places the pins again so they keep their size on screen.
 local function Restand()
 	for kind, pool in pairs(pools) do
 		for i = 1, shown[kind] or 0 do
@@ -813,7 +802,7 @@ local function Restand()
 	Window()
 end
 
--- (Kept while the map is closed: laid again only for another map, or once something of theirs changed.)
+-- `keep` leaves the pins as they are while the map is closed. They're only redone on opening if Kept returns false.
 local layer = ns.Layer({
 	id = "places",
 	later = true,
@@ -828,19 +817,19 @@ ns.OnApply(function()
 	if View.Again(layer) then RefreshNow() end
 end)
 
--- The town services switched on changed (ShyQuest's finder or this map's menu).
+-- Someone switched a kind of town service on or off.
 Shy:On("SHY_TOWN_SERVICES", function()
 	if View.Again(layer) then RefreshNow() end
 end)
 
--- (A part turned off or on while the map is open: ShyQuest's town services, ShyWay's flight points.)
+-- One of our addons was turned on or off.
 local function Joined()
 	if signed ~= Sign() and View.Again(layer) then RefreshNow() end
 end
 Shy:On("SHY_SLEPT", Joined)
 Shy:On("SHY_JOINED", Joined)
 
--- ShyQuest drew your route again: laid again only where its numbered pins moved, while the map is up.
+-- ShyQuest redrew your route. Only matters if its pins moved.
 Shy:On("SHY_QUEST_PLACES", function()
 	if View.IsOpen() and placed ~= Placed() and View.Again(layer) then RefreshNow() end
 end)
@@ -849,19 +838,26 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("TAXI_NODE_STATUS_CHANGED")
 events:RegisterEvent("AREA_POIS_UPDATED")
 events:RegisterEvent("DYNAMIC_GOSSIP_POI_UPDATED")
--- (A loading screen: a dungeon's door may have been learned.)
+-- Walking into a dungeon teaches us where its door is.
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
+-- Entrances are dimmed by your level.
+events:RegisterEvent("PLAYER_LEVEL_UP")
 
--- A choice picked in a talk (the guard's list of places among them) is what a new marked place answers.
+local function Doors()
+	rangesAsked = false
+	RefreshKind("doors", 5)
+	signed = (ranges or not rangesAsked) and Sign() or nil
+end
+
+-- When you last picked a gossip option. If a place gets marked soon after, you asked a guard for directions.
 local askedAt = 0
 local function Asked() askedAt = GetTime() end
 hooksecurefunc(C_GossipInfo, "SelectOption", Asked)
 hooksecurefunc(C_GossipInfo, "SelectOptionByIndex", Asked)
 
--- The talk shows itself again after a choice and would cover the map. So the map waits on the talk's own
--- events: a marked place waits for the talk to come back (GOSSIP_SHOW), which ends it, and the map opens
--- once the talk is closed (GOSSIP_CLOSED).
-local toOpen, toOpenAt
+-- After you ask a guard, the gossip window opens again and would cover the map. So wait for that (GOSSIP_SHOW), close
+-- it, and open the map when it's gone (GOSSIP_CLOSED).
+local toOpen, toOpenAt   -- the map ID to open, and when you asked
 events:RegisterEvent("GOSSIP_SHOW")
 events:RegisterEvent("GOSSIP_CLOSED")
 events:SetScript("OnEvent", Shy.Clocked("places: game event", function(_, event)
@@ -888,7 +884,6 @@ events:SetScript("OnEvent", Shy.Clocked("places: game event", function(_, event)
 		if info then
 			askedAt = 0
 			toOpen, toOpenAt = map, GetTime()
-			-- Asking the way is going there: the arrow leads at once.
 			local x, y = info.position:GetXY()
 			Track({ map = map, x = x, y = y, name = info.name })
 		end
@@ -909,11 +904,10 @@ events:SetScript("OnEvent", Shy.Clocked("places: game event", function(_, event)
 				if SVC.pending then ScheduleWindow() end
 			end
 		end
-	elseif event == "PLAYER_ENTERING_WORLD" then
-		rangesAsked = false
-		RefreshKind("doors", 5)
-		signed = (ranges or not rangesAsked) and Sign() or nil
+	elseif event == "PLAYER_LEVEL_UP" then
+		-- UnitLevel can still return the old level when this event fires.
+		C_Timer.After(0.2, function() if View.IsOpen() then Doors() end end)
 	else
-		RefreshNow()
+		Doors()
 	end
 end))

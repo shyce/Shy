@@ -1,19 +1,17 @@
--- A quest chain followed: its quests' steps as a guide of its own that stands in for yours until they are done. It
--- is a run, as a dungeon's quests are: Run.lua keeps it and Guide.lua makes it current. The steps are written from
--- the quest data: pick it up, do what it asks, hand it in, each quest after what it waits on. While it lasts the
--- card, the Quests window and the trail wear the chain's gold, and the card's banner has the way back.
+-- Follows one quest chain: a guide written from the quest data that replaces yours until the chain is done.
+-- It's a run, like a dungeon's quests: Run.lua saves it and Guide.lua makes it current. The card, the Quests
+-- window and the trail take the chain's color meanwhile.
 --
---   Chain.Of(id) -> { id, ... }           a quest's chain: what it waits on, itself, then what it leads to
---   Chain.Steps(ids) -> { { id, name, level, state } }   its quests that are yours, one a name, in order.
+--   Chain.Of(id) -> { id, ... }           the quests before this one, itself, then the ones after
+--   Chain.Steps(ids) -> { { id, name, level, state } }   the ones that are yours, in order. Quests that share a
+--                                         name count as one step, unless one follows the other.
 --                                         state: "done", "log", "available" or "yet"
---   Chain.Start({ words, quests, weekly, color }) -> started    follow it (nothing left of it: says so);
---                                         color = { r, g, b }: a wash of its own (your pet's chain, in your class's)
+--   Chain.Start({ words, quests, weekly, color }) -> started    false, with a chat line, when nothing is left
 --   Chain.Stop()                          back to your guide
---   Chain.Doing() -> words or nil         the chain followed now
---   Chain.Make(spec) -> guide             its guide (Run.lua asks, a reload after it began)
---   Chain.COLOR                           what wears a chain is washed in, unless it has a color of its own
---   Chain.Color() -> { r, g, b }          what wears the chain followed now is washed in
--- Bus: SHY_QUEST_CHAIN (words | nil) as one is begun or ended.
+--   Chain.Doing() -> words or nil         the chain you're following
+--   Chain.Make(spec) -> guide or nil      Run.lua calls it again after a reload, with the spec it saved
+--   Chain.Color() -> { r, g, b }          the followed chain's color, else Chain.COLOR
+-- Bus: SHY_QUEST_CHAIN (words | nil) when one starts or ends.
 
 local _, ns = ...
 local T = ns.T
@@ -24,22 +22,18 @@ local Chain = {}
 ns.Chain = Chain
 
 Chain.COLOR = { C.alert[1], C.alert[2], C.alert[3] }
-local DEPTH = 30                 -- quests followed back and on from one
-local GROUP = "Quest chain"      -- the guide's group: its saved place has a key of its own
+local DEPTH = 30                 -- most quests walked in each direction
+local GROUP = "Quest chain"      -- part of the key the guide's progress is saved under
 local ORDER = { done = 4, log = 3, available = 2, yet = 1 }
 local NONE = {}
 
--- How a quest stands with you: "done", "log", "available", "yet"; nil for one that isn't yours or can't be had.
+-- nil for a quest that isn't yours or can't be taken any more.
 local function State(quest)
 	if not L.ForMe(quest) then return nil end
 	if L.Done(quest.id) then return "done" end
 	if L.Has(quest.id) then return "log" end
-	if ns.Why then
-		local state = ns.Why.Standing(quest)
-		if state == "available" or state == "yet" then return state end
-		return nil
-	end
-	return L.CanStart(quest) and "available" or "yet"
+	local state = ns.Why.Standing(quest)
+	return (state == "available" or state == "yet") and state or nil
 end
 
 function Chain.Of(id)
@@ -48,7 +42,7 @@ function Chain.Of(id)
 		if not quest or seen[quest.id] or depth > DEPTH then return end
 		seen[quest.id] = true
 		for _, before in ipairs(quest.preGroup or NONE) do Back(D.Quest(before), depth + 1) end
-		-- (One of these will do: the first that is yours.)
+		-- Any one of these is enough: take the first that's yours.
 		for _, before in ipairs(quest.preSingle or NONE) do
 			local other = D.Quest(before)
 			if other and L.ForMe(other) then
@@ -72,7 +66,7 @@ function Chain.Of(id)
 	return out
 end
 
--- Whether quest b waits on quest a.
+-- Whether quest b needs quest a first.
 local function Leads(a, b)
 	if a.next == b.id then return true end
 	local pre = b.preSingle
@@ -97,14 +91,14 @@ function Chain.Steps(ids)
 		local state = quest and State(quest)
 		if state then
 			local had = at[quest.name]
-			-- (Two of one name, one after the other, are two steps: "The People's Militia", three times over.)
+			-- "The People's Militia" is three quests in a row: three steps.
 			local other = had and D.Quest(out[had].id)
 			if other and (Leads(other, quest) or Leads(quest, other)) then had = nil end
 			if not had then
 				out[#out + 1] = { id = id, name = quest.name, state = state, level = quest.level > 0 and quest.level or quest.minLevel }
 				at[quest.name] = #out
 			elseif ORDER[state] > ORDER[out[had].state] then
-				-- (A quest given in several towns is one step: the one you did or hold, else the first you can take.)
+				-- The same quest offered in several towns is one step: keep the one furthest along.
 				out[had].id, out[had].state = id, state
 			end
 		end
@@ -115,7 +109,7 @@ end
 function Chain.Make(spec)
 	if not (spec and ns.Run and ns.Run.Written) then return nil end
 	local steps = Chain.Steps(spec.quests)
-	-- (A weekly's quests are one a week: whichever is yours now.)
+	-- A weekly offers one of its quests each week.
 	if spec.weekly then
 		local now
 		for _, step in ipairs(steps) do
@@ -157,7 +151,7 @@ function Chain.Color()
 	return type(own) == "table" and own or Chain.COLOR
 end
 
--- The trail in the chain's color while one is followed, and word of it to whoever else wears it.
+-- Colors the trail and tells the bus, only when the followed chain changed.
 local worn
 local function Wear()
 	local doing = Chain.Doing()
@@ -167,8 +161,7 @@ local function Wear()
 	if ns.ApplyPins then ns.ApplyPins(true) end
 	Shy:Fire("SHY_QUEST_CHAIN", doing)
 end
-Chain.Wear = Wear
--- (A run begun or over, a chain's or a dungeon's; and as the route is first made, one kept from before a reload.)
+-- SHY_DUNGEON_RUN fires for chain runs too. The route's first pass catches a chain kept over a reload.
 Shy:On("SHY_DUNGEON_RUN", Wear)
 ns.OnRoute(function() Wear() end)
 

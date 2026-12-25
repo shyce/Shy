@@ -1,21 +1,13 @@
--- Rare creatures on a zone's map (ShyQuest's word on them: Shy.addons.Quest:Rares(map)). Nothing is written on the
--- map: a rare is a mark, the family's horned head in the color its level is against yours; marks that would overlap
--- stand side by side. One that turns up in three places or more is one mark, at the place nearest their middle, a
--- pile of signs behind it and how many places at its corner; one that walks a path is a mark on its path. Places nearer than NEAR (a share of the map) are one. A zone's map only, and only while it is
--- drawn near its whole size (AFAR): from afar they'd be a scatter.
+-- Rare creatures on zone maps. The data comes from ShyQuest, or from ShyScanner without it.
 --
--- The mouse on a mark names its rare and lights it; nothing else happens until a click. Clicked, a rare is looked
--- at alone (View.Focus): the view glides to show every place it turns up and you, and the creature itself stands turning
--- beside them, on whichever side of the map leaves them the most room, its name and what to know under it.
--- Everything else on the map fades. Copies of its mark fly out to each place it turns up and breathe a ring there;
--- its path is drawn in the kill color, its dashes flowing the way it walks; a fine line of dashes runs from you to
--- the nearest of them. A click on the map lets it go: the copies gather and the view glides back to where it was
--- (the wheel lets it go too, and zooms from where it is). It stays while the mouse is elsewhere.
+-- A rare with several places is one mark with a number (`spread`), unless a hunt (Hunt.lua) is leading you to it. Then
+-- there is one mark per place, numbered in the order you go.
 --
--- Under the creature's words a button leads you to it (Hunt.lua): to each place it turns up, one after another, as a
--- stop of your route. A mark's right click offers the same. That only starts it: from there your guide's card leads
--- you on, the map shut. While you are led, each of its places is a mark of its own with its turn at its corner: the
--- one you are led to lit, those checked pale.
+-- Clicking a mark looks at that rare alone (Look, `held`): the rest of the map fades out (View.Focus), and the view
+-- moves to show you and every place the rare turns up. Copies of the mark fly out to those places, and a panel with
+-- the turning model and buttons appears (`plate`). Let ends it.
+--
+-- Points from ShyQuest are map shares times 9999. `spots` are plain map shares.
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
@@ -25,67 +17,68 @@ local Rares = {}
 ns.Rares = Rares
 
 local K = {
-	ART = "rare",           -- its picture (Shy.Art): silver, so its level's color lies on it
-	MARK = ns.MarkSide("glyph"),   -- a mark, units on screen
-	-- How a mark looks. sign: the rare sign's size, tinted its level's color (lift: how much of the white it keeps,
-	-- so the color reads bright on the land). pile: the signs behind one that stands for several places, each `step`
-	-- units further up and right, fainter. back: how dark the shade behind the number at its corner is, and its size.
+	ART = "rare",
+	MARK = ns.MarkSide("glyph"),
+	-- sign: the icon's size. lift: how much white to mix into its color. pile: the fainter icons behind a mark with
+	-- several places. back: the shade behind the number.
 	LOOK = {
 		sign = ns.MarkSide("glyph"), lift = 0.25,
 		pile = { step = 3.5, size = 0.9, alpha = 0.55, fade = 0.18 },
 		back = { alpha = 0.6, wide = 16, tall = 13 },
 	},
-	NEAR = 0.012,           -- places nearer than this share of the map are one
-	SPREAD = 3,             -- places from which they gather into one mark
-	FLY = 0.25,             -- seconds the copies take to fly out or back
-	SHOW = 0.2,             -- seconds the creature takes to come in or go
-	SLIDE = 28,             -- units it comes in from its side
-	PULSE = 1.8,            -- seconds a place's ring takes to breathe out
-	LEAST = 0.2,            -- what is shown, at least this share of the map each way
-	MOST = 4,               -- ... at most this many times the whole map's size
-	EDGE = 0.1,             -- share of the room left clear round what is shown
-	MARGIN = 12,            -- units between the creature's side and the port's edges
-	GAP = 16,               -- ... and between it and the room left for the map
-	CORNER = 96,            -- units kept clear at the port's foot on the right: the corner plate (Controls.lua) stands there
-	SIDE = { share = 0.3, least = 190, most = 280, tall = 1.55 },   -- standing at the left or right: its width
-	LOW = { share = 0.34, least = 140, most = 200, wide = 2.6 },    -- ... at the top or bottom: its height
-	SIDES = { "right", "left", "bottom", "top" },                    -- tried in this order; the first best is taken
+	NEAR = 0.012,           -- places closer together than this count as one (map share)
+	SPREAD = 3,             -- from this many places, a rare gets a single mark with a number
+	FLY = 0.25,             -- seconds for the copies to fly out or back
+	SHOW = 0.2,             -- seconds for the panel to fade in or out
+	SLIDE = 28,             -- how far the panel slides while it fades
+	PULSE = 1.8,            -- seconds between pulses of a copy's ring
+	-- How the view is framed (Aim).
+	LEAST = 0.2,            -- show at least this share of the map
+	MOST = 4,               -- the closest zoom (1 shows the whole map)
+	EDGE = 0.1,             -- empty border, as a share of the free area
+	MARGIN = 12,            -- from the panel to the map's edges
+	GAP = 16,               -- from the panel to the area left for the map
+	CORNER = 96,            -- kept free at the bottom right for the panel in Controls.lua
+	SIDE = { share = 0.3, least = 190, most = 280, tall = 1.55 },   -- the panel at the left or right. Sets its width
+	LOW = { share = 0.34, least = 140, most = 200, wide = 2.6 },    -- at the top or bottom. Sets its height
+	SIDES = { "right", "left", "bottom", "top" },                    -- in order of preference
 	GLOW = Shy.MEDIA .. "Glow",
 	RING = Shy.MEDIA .. "TalkRing",
 	DASH = Shy.MEDIA .. "Dash",
-	PERIOD = 14,            -- screen pixels a dash and its gap
-	FLOW = 1.4,             -- dashes a second a lit path flows by
-	TRAIL = 0.8,            -- ... and the line from you
-	TRAIL_EVERY = 0.1,      -- seconds between looks at where you are, for the line from you
-	BACK = 0.45,            -- seconds at most the view takes gliding back before all else comes back in
-	AFAR = { from = 0.65, to = 0.5 },   -- the map drawn smaller than `from` of its whole size, the marks fade: gone by `to`
-	STEP = 150,             -- yards between the places checked along the path of one that walks
-	LED = 0.55,             -- the light kept behind the place you are led to (as much of a mark under the mouse)
-	CHECKED = 0.45,         -- a place already checked, this plain
-	EACH = 4,               -- rares whose marks are laid in one turn of the map's opening
-	BUTTON = 24,            -- the buttons under the creature's words: their height
+	PERIOD = 14,            -- length of a dash and its gap, in screen units
+	FLOW = 1.4,             -- how fast the path's dashes move, in dashes per second
+	TRAIL = 0.8,            -- the same for the line from you
+	TRAIL_EVERY = 0.1,      -- seconds between updates of the line from you
+	BACK = 0.45,            -- the longest wait, in seconds, before the rest of the map fades back in
+	AFAR = { from = 0.65, to = 0.5 },   -- marks fade out between these zooms (1 shows the whole map)
+	STEP = 150,             -- yards between the places to check along a rare's path
+	LED = 0.55,             -- glow behind the place you're led to. Under the mouse it's 1
+	CHECKED = 0.45,         -- alpha of a place you've already checked
+	EACH = 4,               -- how many rares to add per step while the map opens
+	BUTTON = 24,            -- height of the panel's buttons
 }
 
 local marks, copies, lines = {}, {}, {}
-local Stand                 -- (below: the marks stood at the zoom)
+local Stand
 local usedMarks, usedCopies, usedLines = 0, 0, 0
-local sheet                 -- the lit lines, on the lift
-local beacon                -- the light round you, on the lift
-local plate                 -- the creature, its name and what to know, over the map
-local catch                 -- over the map while a rare is looked at: a click or the wheel lets it go
-local held                  -- the mark looked at alone
+-- View.Lift is a layer that stays visible while the rest of the map fades.
+local sheet                 -- the lines, on the lift
+local beacon                -- the light around you, on the lift
+local plate                 -- the panel
+local catch                 -- covers the map while a rare is looked at, to end it on a click or the wheel
+local held                  -- the mark looked at
 local was                   -- the view before it: { map, x, y, zoom, following }
-local fly = { t = 0, want = 0 }    -- the copies, how far out; `from`, the mark they fly from
-local show = { t = 0, want = 0 }   -- the creature, how far in
+local fly = { t = 0, want = 0 }    -- the copies: 0 is at their mark (`from`), 1 is at their places
+local show = { t = 0, want = 0 }   -- the panel: 0 is hidden, 1 is fully shown
 local flow, pulse = 0, 0
-local trail = { t = 0, on = false, pair = nil, next = 0 }   -- the line from you: its flow, shown, its lines, next look
-local you                   -- { x, y }: where you stood when the line from you was laid
-local glide                 -- where the view goes once all else is out of sight (Aim's), while it waits
-local leaving               -- the view gliding back: until when all else waits to come back in
-local stale = false         -- the marks weren't stood at the zoom (hidden in a focus): stood as it ends
-local relay = false         -- who you are led to changed while one was looked at: the marks are laid again after
+local trail = { t = 0, on = false, pair = nil, next = 0 }   -- the line from you. next: when to update it
+local you                   -- { x, y }: where you were when the line was drawn
+local glide                 -- from Aim: where to move the view once the rest has faded out
+local leaving               -- when the rest fades back in, at the latest. Set while the view goes back
+local stale = false         -- the zoom changed while the marks were hidden, so they need placing again
+local relay = false         -- the hunt changed while a rare was looked at. Lay all marks again afterwards
 
--- The places a rare turns up, near ones as one: { x, y, ... } in shares of the map.
+-- Turns ShyQuest's points into spots, leaving out ones too close to another.
 local function Spots(points)
 	local out = {}
 	for i = 1, #points - 1, 2 do
@@ -102,7 +95,7 @@ local function Spots(points)
 	return out
 end
 
--- The place nearest the middle of them all.
+-- The spot closest to the average of them all.
 local function Middle(spots)
 	local mx, my, n = 0, 0, #spots / 2
 	for i = 1, #spots - 1, 2 do mx, my = mx + spots[i], my + spots[i + 1] end
@@ -122,14 +115,13 @@ local function Color(rare)
 	return { c.r, c.g, c.b }
 end
 
--- The rare sign in its level's color: its silver taken out, the color laid on, a little of the white kept.
 local function Paint(icon, color)
 	local lift = K.LOOK.lift
 	icon:SetDesaturated(true)
 	icon:SetVertexColor(color[1] + (1 - color[1]) * lift, color[2] + (1 - color[2]) * lift, color[3] + (1 - color[3]) * lift)
 end
 
--- Each point a rare is found at (its places, or its path's), in shares: fn(x, y).
+-- Calls fn(x, y) for each spot of a mark, or each point of its path.
 local function Each(mark, fn)
 	if mark.path then
 		for _, stretch in ipairs(mark.path) do
@@ -140,7 +132,6 @@ local function Each(mark, fn)
 	end
 end
 
--- The point of it nearest x, y.
 local function Nearest(mark, x, y)
 	local best, bx, by = math.huge, nil, nil
 	Each(mark, function(px, py)
@@ -156,10 +147,10 @@ local function Yards(map, ax, ay, bx, by)
 	return math.sqrt(((bx - ax) * wide) ^ 2 + ((by - ay) * tall) ^ 2)
 end
 
--- Being led to one (Hunt.lua)
+-- Hunting one (Hunt.lua)
 
--- The places to check for a rare ({ x, y, ... } shares of the map): each place it turns up; for one that walks, its
--- path every STEP yards or so, and its far end. Also whether they run along a path.
+-- The places to look for a rare: its spots, or a point every STEP yards along its path. The second value is true for a
+-- path.
 local function Checks(mark)
 	if not mark.path then return mark.spots, false end
 	local wide, tall = C_Map.GetMapWorldSize(View.Map())
@@ -180,13 +171,13 @@ local function Checks(mark)
 	return out, true
 end
 
--- You being led to this mark's rare on the map shown: the hunt, or nil.
+-- The hunt, if it's for this mark's rare and on the map shown.
 local function Chased(mark)
 	local now = ns.Hunt and ns.Hunt.Now()
 	return now and mark and mark.rare and now.rare.id == mark.rare.id and now.map == View.Map() and now or nil
 end
 
--- What leading you to it is called.
+-- The label of the button that starts a hunt.
 local function Offer(mark)
 	if mark.path then return "Take me along its path" end
 	return #mark.spots > 2 and "Take me to each place" or "Take me there"
@@ -200,8 +191,9 @@ end
 
 -- Where the view goes
 
--- A middle held as the view holds it in a focus (View.Focus): the map over the whole of the room from a to b (port
--- units, of a port `size` that way; `span`, the map's size), or in the room's middle where the map is smaller.
+-- For one axis: moves the view's middle `c` so the map covers the free area from a to b, or centers the map there if
+-- it's smaller. size is the size of the view and span of the map, both in screen units. View.lua limits a focused view
+-- the same way, so without this the view would end up somewhere else than Aim worked out.
 local function Held(c, span, a, b, size)
 	local lo = 0.5 - ((a + b) / 2 - size / 2) / span
 	local hi = lo
@@ -209,8 +201,8 @@ local function Held(c, span, a, b, size)
 	return math.max(lo, math.min(hi, c))
 end
 
--- Where the creature stands on side `side` of a port pw by ph: { x, y, w, h } from its top left. Clear of the
--- corner plate at the foot of the right: at the right it hangs from the top, at the foot it stands to the left.
+-- The panel's place on one side of the view, from its top left. pw, ph: the size of the view. It stays clear of the
+-- bottom right corner (K.CORNER).
 local function PlateRect(side, pw, ph)
 	if side == "left" then
 		local w = math.max(K.SIDE.least, math.min(K.SIDE.most, pw * K.SIDE.share))
@@ -227,10 +219,9 @@ local function PlateRect(side, pw, ph)
 	return { x = K.MARGIN, y = ph - h - K.MARGIN, w = math.min(w, pw - K.MARGIN - K.CORNER * 2), h = h }
 end
 
--- How the rare is shown: { side, rect, room, k (the scale), x, y (the middle) }. Each side is tried: the zoom that
--- fits every place, the mark and you into the room the creature leaves (out as far as the whole map fits it), the
--- middle that stands them in the middle of it, and how many of them would then stand under the creature or off the
--- port. The fewest such, then the nearest zoom.
+-- Works out how to show a rare: which side the panel goes on, and the view that fits you and all its places beside it.
+-- It tries every side and takes the one that hides the fewest places, then the closest zoom.
+-- Returns { side, rect, room, k, x, y }: room is the area left for the map, k the scale, x and y the view's middle.
 local function Aim(mark)
 	local map = View.Map()
 	local w, h = View.Size()
@@ -276,8 +267,9 @@ local function Aim(mark)
 	return best
 end
 
--- The lit lines: its path (laid at each zoom), the line from you (laid as you move, at most each TRAIL_EVERY)
+-- The lines: the rare's path, and one from you to the nearest place
 
+-- A dark line with a colored one on top.
 local function Pair()
 	local pair = { sheet:CreateLine(nil, "ARTWORK", nil, 1), sheet:CreateLine(nil, "ARTWORK", nil, 2) }
 	for _, line in ipairs(pair) do line:SetTexture(K.DASH, "REPEAT", "CLAMP") end
@@ -292,6 +284,7 @@ local function Line(i)
 	return pair
 end
 
+-- Moves the dashes along the lines.
 local function Flow()
 	for i = 1, usedLines do
 		local pair = lines[i]
@@ -303,7 +296,7 @@ local function Flow()
 	end
 end
 
--- Lays `pair` from a to b (shares of the map).
+-- Places a pair of lines. ax to by are map shares.
 local function Segment(pair, ax, ay, bx, by, color, thick, faint)
 	local w, h = View.Size()
 	local s = View.Scale()
@@ -320,7 +313,7 @@ local function Segment(pair, ax, ay, bx, by, color, thick, faint)
 	pair[2]:SetThickness(thick / s)
 end
 
--- The words that say how far you are from it (nil: you aren't on this map).
+-- yards: to the nearest place, or nil if you aren't on this map.
 local function Away(mark, yards)
 	if not yards then return nil end
 	if yards < 30 then return "You're there now" end
@@ -336,7 +329,7 @@ local function Words(row, glyph, text)
 	if glyph then Shy.Hover.Glyph(row.glyph, glyph, 13) end
 end
 
--- The line from you to the nearest of it, and how far that is, said.
+-- Draws the line from you and writes the distance on the panel.
 local function LayTrail()
 	local map = View.Map()
 	local x, y = View.PlayerAt(map)
@@ -356,7 +349,7 @@ local function LayTrail()
 	Flow()
 end
 
--- The lines at the zoom: the rare's path, and the line from you.
+-- Draws all lines for the current zoom.
 local function LayLines()
 	usedLines = 0
 	local w = View.Size()
@@ -378,14 +371,13 @@ local function LayLines()
 	LayTrail()
 end
 
--- The creature
+-- The panel
 
 local function Plate()
 	if plate then return plate end
 	plate = CreateFrame("Frame", nil, View.Chrome())
 	plate:SetFrameLevel(View.Level("PIN_FRAME_LEVEL_TOPMOST") + 30)
 	plate:EnableMouse(false)
-	-- (A soft dark it stands on, no box: the map shows round it. A light of its level's color behind it, a shadow at its feet.)
 	plate.shade = plate:CreateTexture(nil, "BACKGROUND", nil, -8)
 	plate.shade:SetTexture(K.GLOW)
 	plate.shade:SetVertexColor(0, 0, 0, 0.78)
@@ -421,7 +413,6 @@ local function Plate()
 	plate.hint = UI.Words(plate.words, UI.TextFont(UI.TYPE.small, "OUTLINE"), nil, { world = true, justify = "CENTER" })
 	plate.hint:SetJustifyH("LEFT")
 	plate.hint:SetText("Click to go back")
-	-- (Leads you to it, then on to its next place; the other ends it. Over what takes the click that lets it go.)
 	plate.go = UI.Button(plate.words, "", 120, function()
 		if Chased(held) then ns.Hunt.Next() else Begin(held) end
 	end)
@@ -433,7 +424,7 @@ local function Plate()
 	return plate
 end
 
--- The words laid from the top of `plate.words`, `wide` across; how tall they stand.
+-- Lays out the panel's text and buttons from top to bottom. Returns the height.
 local function LayWords(wide)
 	local text, dim = UI.colors.text, UI.colors.dim
 	local y = 0
@@ -455,7 +446,7 @@ local function LayWords(wide)
 		end
 	end
 	y = y + 7
-	-- The buttons under what they act on, side by side across the words: one alone takes it all.
+	-- Two buttons share the width. One alone fills it.
 	local go, stop = plate.go, plate.stop
 	if go:IsShown() or stop:IsShown() then
 		local both = go:IsShown() and stop:IsShown()
@@ -466,7 +457,7 @@ local function LayWords(wide)
 		stop:ClearAllPoints()
 		stop:SetPoint("TOPLEFT", plate.words, "TOPLEFT", both and each + 6 or 0, -y)
 		stop:SetSize(each, K.BUTTON)
-		-- (Their words once they have their size: a button cuts its words to the room it has as they are set.)
+		-- SetLabel cuts the text to the button's current width, so set the size first.
 		go:SetLabel(go.says)
 		stop:SetLabel("Stop")
 		y = y + K.BUTTON + 7
@@ -481,6 +472,7 @@ local function Scanner()
 	return s and not s.asleep and s.Rares and s or nil
 end
 
+-- What ShyScanner knows about a rare. Returns a glyph and a text, or nil.
 local function SeenWords(rare)
 	local scanner = rare and rare.id and Scanner()
 	if not scanner then return nil, nil end
@@ -498,7 +490,7 @@ local function SeenWords(rare)
 	return nil, nil
 end
 
--- again: the same rare, its words said anew (who you are led to changed): its model stays as it stands.
+-- Fills and lays out the panel. aim: { side, rect } from Aim. again: only the text changed, so leave the model alone.
 local function LayPlate(mark, aim, again)
 	local rare = mark.rare
 	local color = Color(rare)
@@ -521,7 +513,7 @@ local function LayPlate(mark, aim, again)
 	Words(plate.rows[2], "clock", nil)
 	local seenGlyph, seenText = SeenWords(rare)
 	Words(plate.rows[3], seenGlyph or "signal", seenText)
-	-- (No button where nothing can lead; led to its last place, there is no next.)
+	-- During a hunt the first button is "Next place", and there's none after the last.
 	local can = ns.Hunt ~= nil and ns.Hunt.Can()
 	plate.go:SetShown(can and (not now or now.at < #now.places))
 	plate.go.says = now and "Next place" or Offer(mark)
@@ -532,7 +524,7 @@ local function LayPlate(mark, aim, again)
 	plate.words:ClearAllPoints()
 	local tall
 	if aim.side == "left" or aim.side == "right" then
-		-- (Standing at a side: the creature over its words.)
+		-- The model above the text.
 		local wide = rect.w - 24
 		tall = LayWords(wide)
 		plate.words:SetPoint("BOTTOMLEFT", plate, "BOTTOMLEFT", 12, 10)
@@ -540,7 +532,7 @@ local function LayPlate(mark, aim, again)
 		stage:SetPoint("TOPLEFT", plate, "TOPLEFT", 0, 0)
 		stage:SetPoint("BOTTOMRIGHT", plate, "BOTTOMRIGHT", 0, tall + 16)
 	else
-		-- (At the top or bottom: the creature at the left, its words beside it.)
+		-- The model to the left of the text.
 		local wide = rect.w - rect.h - 16
 		tall = LayWords(wide)
 		stage:SetPoint("TOPLEFT")
@@ -563,7 +555,7 @@ local function LayPlate(mark, aim, again)
 	if not again then plate.model:Set({ display = rare.display, creature = rare.id }) end
 end
 
--- The creature where it is on its way in or out: faded, and slid from its side.
+-- Fades and slides the panel to match show.t.
 local function Present()
 	if not plate then return end
 	local e = Ease(show.t)
@@ -581,7 +573,6 @@ local function Present()
 		plate:ClearAllPoints()
 		plate:SetPoint("TOPLEFT", View.Chrome(), "TOPLEFT", rect.x + dx, -(rect.y + dy))
 	end
-	-- (Gone: its model goes too, nothing turning unseen.)
 	if show.t <= 0 then plate.model:Set(nil) end
 end
 
@@ -590,7 +581,6 @@ end
 local function Copy(i)
 	local copy = copies[i]
 	if copy then return copy end
-	-- (On the lift: in sight while all else fades. No mouse: nothing to flicker between.)
 	copy = View.Pin("PIN_FRAME_LEVEL_AREA_POI", K.MARK)
 	copy:SetParent(View.Lift())
 	copy:SetFrameLevel(View.Level("PIN_FRAME_LEVEL_AREA_POI"))
@@ -608,7 +598,7 @@ local function Copy(i)
 	return copy
 end
 
--- The copies where they are on their way out to their places or back into the mark they fly from.
+-- Places the copies to match fly.t.
 local function Spread()
 	local from = fly.from
 	local e = Ease(fly.t)
@@ -622,7 +612,7 @@ local function Spread()
 	for i = usedCopies + 1, #copies do copies[i]:Hide() end
 end
 
--- Each place breathes a ring out, one after another round them.
+-- Pulses the copies' rings, one after another.
 local function Breathe()
 	local e = Ease(fly.t)
 	for i = 1, usedCopies do
@@ -633,9 +623,9 @@ local function Breathe()
 	end
 end
 
--- Looking at one alone, and letting it go
+-- Looking at one rare
 
--- All else back in sight (the marks stood at the zoom first, if it moved while they were hidden).
+-- Shows the rest of the map again.
 local function Unfocus()
 	leaving = nil
 	View.Focus(false)
@@ -645,8 +635,8 @@ local function Unfocus()
 	end
 end
 
--- back: the view glides back to where it was, and all else comes back in once it is there (a view moving with
--- everything in sight lays every addon's pins at each step); else all else comes back at once.
+-- Stops looking at the rare. back: also return to the view from before, and only then show the rest of the map again.
+-- Zooming with everything visible is slow, because every addon's pins are placed again on each step.
 local function Let(back)
 	local mark = held
 	if not mark then return end
@@ -674,10 +664,9 @@ local function Look(mark)
 	was = { map = View.Map(), x = x, y = y, zoom = View.Scale() / fit, following = View.Following() }
 	held, leaving = mark, nil
 	mark.charge:SetAlpha(0)
-	-- (All else fades out first; the view moves once it is out of sight: Tick.)
+	-- Tick moves the view once the rest has faded out.
 	View.Focus(true, aim.room)
 	glide = aim
-	-- A copy for each place, flying out from the mark (one on a path, where its mark stands).
 	usedCopies = 0
 	local color = Color(mark.rare)
 	local function Add(tx, ty)
@@ -703,35 +692,27 @@ end
 
 -- The marks
 
--- The light behind a mark: all of it under the mouse, some behind the place you are led to.
+-- The glow behind a mark, from 0 to 1.
 local function Charge(mark, f)
 	local e = Ease(math.max(0, math.min(1, f)))
 	mark.charge:SetSize(K.MARK * (1.3 + 1.7 * e), K.MARK * (1.3 + 1.7 * e))
 	mark.charge:SetAlpha(0.9 * e)
 end
 
--- A mark at rest: no light behind it, but the place you are led to keeps some.
+-- The glow without the mouse on it.
 local function Calm(mark)
 	Charge(mark, mark.led and K.LED or 0)
 end
 
--- The mouse on a mark: it lights, and says who it is. A click looks at it; nothing comes of resting there.
+-- The mouse is on a mark.
 local function Name(mark)
 	local rare = mark.rare
 	if held or not rare then return end
 	Charge(mark, 1)
-	local hints = { { "left", "Look at it" } }
-	local scanner = Scanner()
-	if ns.Hunt and ns.Hunt.Can() then
-		hints[2] = { "right", "Take me there" }
-	elseif scanner and scanner.Muted then
-		hints[2] = { "right", scanner:Muted(rare.id) and "Unmute alerts" or "Mute alerts" }
-	end
-	UI.Tip(mark, rare.name, rare.level and (rare.level:gsub("^level", "Level")) or "Rare", { side = "TOP", hints = hints })
+	UI.Tip(mark, rare.name, rare.level and (rare.level:gsub("^level", "Level")) or "Rare", { side = "TOP" })
 end
 
--- A mark's right click: lead me to it, or, led already, on to its next place or no further.
--- What another addon adds for a place (Shy.PlaceLines) comes last.
+-- The right-click menu. With nothing to put in it, a right click works like a left click.
 local function Menu(mark)
 	local lines = Shy.PlaceLines and Shy.PlaceLines.Any() and Shy.PlaceLines or nil
 	local hunt = ns.Hunt and ns.Hunt.Can()
@@ -780,7 +761,6 @@ local function Mark(i)
 	mark.charge:SetBlendMode("ADD")
 	mark.charge:SetPoint("CENTER")
 	mark.charge:SetAlpha(0)
-	-- (A pile behind it and how many at its corner: a mark that stands for several places.)
 	mark.pile = {}
 	for k = 1, 2 do
 		local t = mark:CreateTexture(nil, "BORDER", nil, -k)
@@ -802,8 +782,8 @@ local function Mark(i)
 	return mark
 end
 
--- turn: its place in the order you are led to them (nil: you aren't, or it has one place); checked: you have been
--- there; led: it is where you are led now.
+-- Adds a mark. spread: it stands for several places. The rest is for a hunt: turn is its number in the order (nil if
+-- there's only one), checked means you've been there, led means it's where you're going now.
 local function Put(rare, x, y, spots, spread, turn, checked, led)
 	usedMarks = usedMarks + 1
 	local mark = Mark(usedMarks)
@@ -821,7 +801,6 @@ local function Put(rare, x, y, spots, spread, turn, checked, led)
 	mark.count:SetText(number and ("%d"):format(number) or "")
 	mark.count:SetShown(number ~= nil)
 	mark.countBack:SetShown(number ~= nil)
-	-- (A place already checked: plain grey.)
 	if checked then
 		mark.icon:SetDesaturated(true)
 		mark.icon:SetVertexColor(1, 1, 1)
@@ -831,14 +810,14 @@ local function Put(rare, x, y, spots, spread, turn, checked, led)
 	return mark
 end
 
--- How plainly the marks show at the zoom: all there from AFAR.from of the map's whole size, gone by AFAR.to.
+-- The marks' alpha at the current zoom.
 local function Plain()
 	local fit = View.Fit()
 	if not (fit and fit > 0) then return 1 end
 	return math.max(0, math.min(1, (View.Scale() / fit - K.AFAR.to) / (K.AFAR.from - K.AFAR.to)))
 end
 
--- Marks that would overlap at this zoom stand side by side (as the docks do), then each is stood.
+-- Places the marks, moving overlapping ones apart. sx, sy: where a mark is drawn. x, y: its real place.
 local places = {}
 function Stand()
 	local w, h = View.Size()
@@ -859,11 +838,13 @@ function Stand()
 	Spread()
 end
 
-local laidAt                -- your level as the marks were laid (their colors go by it)
-local laidWith              -- which addon supplied the zone's rares ("quest" | "scanner" | false)
+-- When either has changed, the marks have to be laid again.
+local laidAt                -- your level at the time, for the colors
+local laidWith              -- where the rares came from: "quest", "scanner" or false
 
 local RANKS = { [1] = "elite", [2] = "rare elite", [3] = "boss", [4] = "rare" }
 
+-- Returns the source's name and its addon.
 local function RaresProvider()
 	local quest = Shy.addons.Quest
 	if quest and not quest.asleep and quest.Rares then return "quest", quest end
@@ -872,6 +853,10 @@ local function RaresProvider()
 	return false, nil
 end
 
+-- Whether there's an addon to get rares from.
+function Rares.Can() return RaresProvider() ~= false end
+
+-- c.side holds the factions a creature is friendly to: "A", "H" or both.
 local function HostileRare(c)
 	if not c or not c.side then return true end
 	local faction = UnitFactionGroup and UnitFactionGroup("player")
@@ -890,6 +875,7 @@ local function ScaleCoords(src)
 	return out
 end
 
+-- ShyScanner's rares in the same form as ShyQuest's.
 local function AdaptScannerRares(scanner, map)
 	local raw = scanner:Rares(map)
 	if not raw or #raw == 0 then return {} end
@@ -925,9 +911,9 @@ local function AdaptScannerRares(scanner, map)
 	return out
 end
 
-local laying = 0            -- the laying under way: one begun again ends the last
+local laying = 0            -- raised by each LaySome, so steps left from an earlier one stop
 
--- A rare's marks.
+-- Adds the marks of one rare. now: the current hunt.
 local function PutRare(rare, map, now)
 	local led = now and now.map == map and now.rare.id == rare.id and now or nil
 	if rare.path then
@@ -936,7 +922,6 @@ local function PutRare(rare, map, now)
 		local mark = Put(rare, first[at] / 9999, first[at + 1] / 9999, {}, false, nil, false, led ~= nil)
 		mark.path = rare.path
 	elseif led and not led.walks then
-		-- (You are led to it: each place its own mark, in the order you go to them.)
 		local spots = Spots(rare.points)
 		for i, place in ipairs(led.places) do
 			Put(rare, place.x, place.y, spots, false, #led.places > 1 and i or nil, place.done, i == led.at)
@@ -952,9 +937,8 @@ local function PutRare(rare, map, now)
 	end
 end
 
--- Lays the rares' marks in parts, and returns what lays the next (nil once all stand): the view gives each a
--- turn as the map opens. The zone's rares are asked for in a part of their own, then a few are laid a part,
--- then they are stood apart and their lines laid in a last one. The marks show once all are in.
+-- Lays all marks in steps, so opening the map doesn't stutter. Each step returns the next one, or nil when done. The
+-- view runs one at a time. Marks only show after the last step.
 local function LaySome()
 	Let(false)
 	if leaving then Unfocus() end
@@ -1000,14 +984,13 @@ local function LaySome()
 	end
 end
 
--- ... and all of them at once.
+-- All steps at once.
 local function Lay()
 	local more = LaySome()
 	while more do more = more() end
 end
 
--- Every frame while the map is open: the copies and the creature on their way, the places breathing, the lines
--- flowing, you followed.
+-- Runs the animations. Returns true to run again next frame.
 local function Tick(dt)
 	if relay and not held and not leaving then
 		relay = false
@@ -1046,13 +1029,11 @@ local function Tick(dt)
 		beacon.ring:SetSize(30 * (1 + 1.6 * f), 30 * (1 + 1.6 * f))
 		beacon.ring:SetAlpha(0.8 * (1 - f))
 	end
-	-- (One looked at flows and breathes for as long as it is.)
 	return held ~= nil or relay or glide ~= nil or leaving ~= nil or fly.t ~= fly.want or show.t ~= show.want
 		or (usedCopies > 0 and fly.t > 0)
 end
 
--- What stands on the map now: { { mark, copies = { copy } } } (copies: those of the rare looked at, while out); the
--- mark looked at alone.
+-- Returns { { mark, copies }, ... } for the marks shown, and the one looked at. Only that one has copies.
 function Rares.Shown()
 	local out = {}
 	for i = 1, usedMarks do
@@ -1068,11 +1049,8 @@ end
 
 function Rares.Lines() return usedLines + (trail.on and held and 1 or 0) end
 
--- The creature beside the rare looked at: its frame (name, level, rows, hint, model, side, rect).
 function Rares.Plate() return plate end
--- What is over the map while one is looked at, to take a click or the wheel.
 function Rares.Catch() return catch end
--- A mark's right click, as the mouse gives it.
 function Rares.Menu(mark) Menu(mark) end
 
 local function Build()
@@ -1101,7 +1079,7 @@ local function Build()
 	catch:EnableMouse(true)
 	catch:EnableMouseWheel(true)
 	catch:SetScript("OnMouseDown", function() Let(true) end)
-	-- (The wheel lets it go and zooms from where it is, as the map's own wheel does.)
+	-- `catch` covers the map, so pass the wheel on to it.
 	catch:SetScript("OnMouseWheel", function(_, delta)
 		Let(false)
 		local port = View.Port()
@@ -1111,7 +1089,7 @@ local function Build()
 	catch:Hide()
 end
 
--- (Kept while the map is closed: laid again only for another map, or once something of theirs changed.)
+-- keep, Kept: reopening the same map doesn't lay the marks again while Kept returns true.
 local layer = ns.Layer({
 	id = "rares",
 	later = true,
@@ -1123,7 +1101,6 @@ local layer = ns.Layer({
 	end,
 	Map = LaySome,
 	Scale = function()
-		-- (In a focus the marks are out of sight: stood as it ends. Its copies are stood at each step.)
 		if View.Focused() then
 			stale = true
 			Spread()
@@ -1147,7 +1124,7 @@ ns.OnApply(function()
 	if View.Again(layer) then Lay() end
 end)
 
--- (ShyQuest or ShyScanner turned off or on while the map is open: its rares go or come.)
+-- ShyQuest or ShyScanner may have been switched on or off.
 local function Joined()
 	if laidWith ~= (RaresProvider()) and View.Again(layer) then Lay() end
 end
@@ -1155,6 +1132,7 @@ Shy:On("SHY_SLEPT", Joined)
 Shy:On("SHY_JOINED", Joined)
 Shy:On("SHY_SCANNER_STATE", Joined)
 
+-- Updates the panel if it shows this creature.
 local function RefreshHeld(id)
 	if held and held.rare and held.rare.id == id and plate and plate.rect and View.Again(layer) then
 		LayPlate(held, { side = plate.side, rect = plate.rect }, true)
@@ -1163,7 +1141,7 @@ end
 Shy:On("SHY_SCANNER_SEEN", function(sighting) if sighting then RefreshHeld(sighting.id) end end)
 Shy:On("SHY_SCANNER_MUTED", function(id) RefreshHeld(id) end)
 
--- Who you are led to changed: the marks say so. With one looked at, its words now and the marks once it is let go.
+-- The hunt changed. While a rare is looked at, only the panel changes now and the marks later (relay).
 if ns.Hunt then
 	ns.Hunt.Watch(function()
 		if not (sheet and View.Again(layer)) then return end

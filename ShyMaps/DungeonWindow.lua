@@ -1,45 +1,35 @@
--- The dungeon journal: the map window's other side. The map is the world outside; this is the world inside its
--- instances, laid out as the map is so the two read as one window turned over, and joined at each dungeon's door.
--- For the questions you bring to a dungeon: what's in there, where is each boss, what does it do, what drops for
--- me, which quests should I bring, and how do I get in.
+-- The dungeon journal: bosses, their spells and drops, quests, sets and your runs, next to a map of the dungeon.
 --
--- The face: one frame that stands in the map window while it is open (Sides.lua: over everything under the
--- window's header) and in a window of its own, the map window's size, while it is shut (a command, the run card
--- and the settings open the journal there; its World half and its ways out open the map's window).
---   the bar     as the map's, and its size: the side switch (World | Dungeons) leading it, the way down to where
---               you are as crumbs (every dungeon, this one, the page), the search at its right end
--- Under the bar everything is small and close, as what is laid over the map is (Shy.Maps.OVER there): as much as
--- can be read at once.
---   the place   where the map is: the dungeon whole, the floor you are on bright and the others dim round it,
---               read as the map is (DungeonFloors.lua: the wheel zooms, a drag pans, a right click goes out a
---               step), every boss a numbered mark, and a small arrow where the floor leads onto another (a click
---               goes there); its picture and the bosses in order where the game has no floor of it. In its
---               corners the way out to its zone, and the floors
---   the column  where the quest log is, in the theme's housing as the place is: the band (the dungeon's picture
---               melting into the page; the way back before its name, where it is, what there is to know at a
---               glance as pills), then its list, a line each and no box round any: every boss with its mark as
---               the floor wears it (the family's glass mark, its number on it, in the color of what it has for
---               you; the mouse on a line lights its mark on the floor, and on a mark its line) and, at the line's
---               end, what it has for you (the drops themselves as
---               pictures, then a few words), the rest of the dungeon, its quests; under it the drops you starred
---               and your best upgrades. A boss opened, the band is its stage (the creature, its name, the keys to
---               the boss before and after) over what it does (DungeonBoss.lua) and what it drops (DungeonLoot.lua),
---               a list for each count. Under the column, the keys that take you there, each only where the addon
---               it works through is: find a group (ShyGroup), lead me there and get its quests (ShyQuest)
--- Every dungeon: each as the game's own picture of it (Shy.Instances.Card), dungeons by level then raids, yours
--- at your level lit; what the search finds stands in their place.
--- The face is the theme's, as every window is: a dungeon's own picture is on its band, never its color on the face.
---   Journal.Open(map, boss)   opens it: on a dungeon (and a boss, by its place in the order), every dungeon with none
---   Journal.Page(page)        turns to a page of the dungeon open: "overview", a boss's place, "trash", "quests"
---   Journal.Up()              out a step: a page to its overview, the overview to every dungeon (or, come in
---                             at its door on the map, back out to the map as you left it)
---   Journal.Out()             out of the door: the map turned to the world, at the dungeon's entrance
---   Journal.Door(map)         its way in: { map, x, y, name (its zone's) }, or nil where nothing knows it
---   Journal.Home(parent, w, h, x, scale)   the face stood on a host (Sides.lua's, in the map window), w by h, its
---                             bar's pieces beginning x in, what is under the bar at `scale`; told again when the
---                             host is sized
---   Journal.Row(key)          the list's line for a page (a boss's place, "trash", "quests"), while it shows
---   Journal.Toggle()          Journal.IsOpen()          Journal.Command(words)   /shy dungeons [name]
+-- All of it is on one frame, the face. While the map window is open the face is inside it (Sides.lua calls
+-- Journal.Home). Otherwise it's in a separate window, which this file calls the shell.
+--
+-- Parts of the face:
+--   bar      the World | Dungeons switch, the crumbs (All dungeons / dungeon / page) and the search
+--   gallery  the dungeon cards, or the search results. Shown when no dungeon is open or you've typed a search
+--   place    the dungeon's map, on the left (DungeonFloors.lua). The buttons over its corners are in own.corners
+--   column   on the right, from the top:
+--     band   the dungeon's picture with its name and pills (small labels), or the boss's model
+--     body   the open page: "overview", a boss's index, "trash", "quests", "sets" or "runs"
+--     foot   Find a group (needs ShyGroup), Take me there and Get its quests (need ShyQuest)
+--
+-- A boss's index is its place in J.Book(map).bosses. The number you see is J.Step, the order you meet them in.
+--
+--   Journal.Open(map, boss, wing)   nil map: all dungeons. wing: which dungeon, for an instance with several
+--   Journal.Page(page)              opens a page of the open dungeon
+--   Journal.Up()                    page -> overview -> all dungeons, or back to the map if you came from there
+--   Journal.Out()                   shows the entrance on the world map
+--   Journal.Door(map)               the entrance: { map, x, y, name = its zone }, or nil if unknown
+--   Journal.Home(parent, w, h, x, scale)   moves the face into the map window. x: left margin of the bar.
+--                                   scale: for everything below the bar. Called again on every resize
+--   Journal.Row(key)                the visible overview row for a page, or nil
+--   Journal.Toggle(open)            nil switches
+--   Journal.IsOpen()
+--   Journal.Yield()                 closes the shell, because the map window has opened
+--   Journal.Here()                  the dungeon you're in, or nil
+--   Journal.Room(map)               the name of the room you're in, or nil
+--   Journal.Others(map)             { [room] = { name, ... } } for your group, or nil
+--   Journal.Heard(msg, sender)      handles a group member's "room" message
+--   Journal.Command(words)          /shy dungeons [name]
 
 local ADDON, ns = ...
 local T = ns.T
@@ -52,54 +42,59 @@ local Journal = ns.Journal
 local Loot, Boss, Floors = Journal.Loot, Journal.Boss, Journal.Floors
 
 local L = {
-	w = 1035, h = 562, least = { 760, 440 },   -- the shell: the windowed map's size
-	-- The bar, in the face's own units (the map's bar's).
+	w = 1035, h = 562, least = { 760, 440 },   -- the shell, and its smallest size
 	bar = 36, pad = 10,
-	search = 190, searchLeast = 130,       -- the search box, and at the least
+	search = 190, searchLeast = 130,       -- the search box's width, and its smallest
 	crumb = 12, crumbTall = 20, slash = 12,
-	-- Under the bar, in the units of what is laid there.
-	gap = 6,                               -- round the pieces and between them
-	frame = 3,                             -- this much of the column's housing shows round its page, inside the look's border
-	ground = 0.8,                          -- how solid the page's ground is over the look's own face
-	side = 6,                              -- the page's words in from its left edge
-	fade = 20,                             -- the band's picture melts into the page over this much of its foot
-	col = { 0.36, 380, 470 },              -- the column: its share of the width, at the least, at the most
-	band = 72,                             -- a dungeon's band
-	stage = { 0.2, 84, 124 },              -- a boss's stage: its share of the column's height, at the least, at the most
-	model = 0.3,                           -- the creature's share of the stage's width, at the most
-	title = 16, lesser = 13,               -- the band's name, and where it has no room at that
-	key = 20, glyph = 9,                   -- a key on the band (the way back, the boss before and after), and its caret
-	pillGap = 5,                           -- between the band's pills
-	card = 190, cardGap = 6, caption = 20, -- a dungeon's card on the first page, and a caption over a kind
-	scroll = 14,                           -- a scroll bar's room
-	foot = 30, footKey = 22, keyGap = 4,   -- the keys under the column
-	top = 4,                               -- over a page's first section, under the band
-	kick = 19,                             -- a section's name over its hairline
-	sub = 15,                              -- a list's own name, under its section's
-	note = 16,                             -- a quiet line
-	row = 26, rowGap = 0,                  -- a line of the dungeon's list
-	mark = 20,                             -- its number, as its mark on the floor
-	icon = 18, icons = 4, iconGap = 3,     -- a drop's picture at its end, how many at the most, and between two
-	result = 30, quest = 26, under = 14,   -- under: how far in a quest's rewards stand under its row
-	best = 5,                              -- your best upgrades listed on the overview
-	corner = 22, cornerIn = 6,             -- a plate in the place's corner, and how far in from it
-	choice = 20,                           -- the floors' choice
+	-- Everything from here on is below the bar, so own.k scales it.
+	gap = 6,                               -- margin around and between the parts
+	frame = 3,                             -- space between the theme's border and the page
+	ground = 0.8,                          -- alpha of the page's background over the theme's
+	side = 6,                              -- left margin of the page
+	fade = 20,                             -- height of the fade at the bottom of the band
+	col = { 0.36, 380, 470 },              -- the column's share of the width, its smallest and its largest
+	band = 72,
+	stage = { 0.2, 84, 124 },              -- the band's height for a boss: share of the column, smallest, largest
+	model = 0.3,                           -- the boss model's largest share of the band's width
+	title = 16, lesser = 13,               -- font size of the band's title, and for a long one
+	key = 20, glyph = 9,                   -- the arrow buttons on the band, and their arrow
+	pillGap = 5,
+	card = 190, cardGap = 6, caption = 20, -- smallest card width, space between cards, height of a heading
+	scroll = 14,                           -- width kept free for the scroll bar
+	foot = 30, footKey = 22, keyGap = 4,
+	top = 4,                               -- space above a page's first section
+	kick = 19,                             -- height of a section heading
+	sub = 15,                              -- height of a heading inside a section
+	note = 16,                             -- smallest height of a line of text
+	row = 26, rowGap = 0,                  -- an overview row
+	mark = 20,                             -- the boss mark in it
+	icon = 18, icons = 4, iconGap = 3,     -- the drop icons in it, and how many at most
+	result = 30, quest = 26, under = 14,   -- under: indent of the text and rewards below a quest
+	best = 5,                              -- most upgrades listed on the overview
+	corner = 22, cornerIn = 6,             -- height of the map's corner buttons, and their distance from the edge
+	choice = 20,                           -- height of the floor buttons
 }
 local HEADER = UI.HEAD.window.line + UI.LINE
 local NONE = {}
-local STATE = { done = { "Handed in", "good" }, carried = { "In your log", "head" }, ahead = { "To pick up", "dim" } }
+local STATE = { done = { "Turned in", "good" }, carried = { "In your log", "head" }, ahead = { "To pick up", "dim" } }
 local PAGES = { trash = { "The rest of the dungeon", "Drops from its other creatures only.", short = "The rest" },
 	quests = { "Quests" }, runs = { "Your runs", "How your runs here went.", short = "Your runs" },
 	sets = { "Sets", "Item sets with a piece that drops here.", short = "Sets" } }
 local Run = ns.DungeonRun
 
+-- The frames, their pools, and what Fill last worked out:
+--   has, tones   per boss: { items, words, color } for its row, and its mark's color
+--   byKey        page -> its overview row
+--   home         "shell" or "map"
+--   w, h, k      the face's size, and the scale below the bar
 local own = { cards = {}, captions = {}, results = {}, kicks = {}, notes = {}, quests = {}, pills = {}, floors = {},
 	rows = {}, byKey = {}, has = {}, tones = {}, w = L.w, h = L.h - HEADER, k = 1 }
 local state = { map = nil, page = "overview", floor = nil, query = "" }
-local Fill, Hover   -- (both used above where they are written)
+-- Fill redraws everything for the current state. Call it after changing `state`.
+local Fill, Hover
 
 ---------------------------------------------------------------------------
--- The other addons it works with
+-- What ShyQuest and ShyGear know
 ---------------------------------------------------------------------------
 local function Quest()
 	local quest = Shy.addons.Quest
@@ -119,7 +114,7 @@ local function Handed(quests)
 	return done
 end
 
--- Which creatures your quests for the dungeon still need something of: { [creature] = true }.
+-- { [npc id] = true } for the creatures your unfinished quests need.
 local function Needed(map)
 	local out = {}
 	for _, one in ipairs(Quests(map)) do
@@ -130,7 +125,7 @@ local function Needed(map)
 	return out
 end
 
--- How many of a list's drops are upgrades for you (ShyGear's word), of those the game has told of.
+-- Items the game hasn't loaded yet aren't counted. Late fills again once they load.
 local function Upgrades(rows)
 	local n = 0
 	for _, row in ipairs(rows) do
@@ -144,9 +139,8 @@ local function Count(n, one, many)
 	return n == 1 and ("1 " .. one) or (n .. " " .. many)
 end
 
--- A dungeon's way in: ShyQuest's word for it, else the entrance the game's own map has of that name. Each answer
--- is kept (the map's places ask it of every dungeon at each lay) until ShyQuest comes or goes. A loading screen into
--- a dungeon may note its door: only that dungeon's is asked again. Read only: callers share it.
+-- Entrances, from ShyQuest or else the game's world map. Cached, because the map looks up every dungeon each time it
+-- redraws. Callers share the returned table, so don't change it.
 local doors = { kept = {}, count = 0, quest = nil }
 function doors.Forget()
 	wipe(doors.kept)
@@ -154,7 +148,7 @@ function doors.Forget()
 end
 function Journal.Door(map)
 	local quest = Quest()
-	-- (ShyQuest came or went since: its word is asked again.)
+	-- ShyQuest was turned on or off.
 	if doors.quest ~= quest then
 		doors.Forget()
 		doors.quest = quest
@@ -172,6 +166,7 @@ function Journal.Door(map)
 end
 doors.events = CreateFrame("Frame")
 doors.events:RegisterEvent("PLAYER_ENTERING_WORLD")
+-- Walking into a dungeon can teach us its entrance, so look that one up again.
 doors.events:SetScript("OnEvent", function()
 	local _, kind, _, _, _, _, _, map = GetInstanceInfo()
 	if (kind == "party" or kind == "raid") and map and doors.kept[map] ~= nil then
@@ -181,9 +176,8 @@ doors.events:SetScript("OnEvent", function()
 end)
 if Shy.Memory then Shy.Memory.Cache("dungeons: ways in", doors.Forget, function() return doors.count end) end
 
--- What a list of drops has for you: the drops to show as pictures (those you starred, then your upgrades, the
--- best first; with nothing to judge by, its likeliest), and a few words with their color. needed: a quest of
--- yours needs the creature they drop from.
+-- Sums up a list of drops for a row: the items to show as icons, a few words, and their color. Starred items come
+-- first, then upgrades. Without ShyGear it's the first three. needed: whether a quest needs the boss.
 local function Has(rows, needed)
 	local stars, ups, items = {}, {}, {}
 	for _, row in ipairs(rows) do
@@ -213,6 +207,7 @@ end
 ---------------------------------------------------------------------------
 -- Small pieces
 ---------------------------------------------------------------------------
+-- Frame pools: Rest hides them all, and Take returns the next one, made if needed.
 local function Take(pool, make, parent)
 	pool.used = (pool.used or 0) + 1
 	local piece = pool[pool.used]
@@ -229,7 +224,7 @@ local function Rest(pool)
 	pool.used = 0
 end
 
--- A section's name in small capitals over a hairline that runs out to the right, a few quiet words after it.
+-- A section heading: the name, dim text after it (aside), and a line below.
 local function Kicker(parent)
 	local k = CreateFrame("Frame", nil, parent)
 	k:SetHeight(15)
@@ -242,7 +237,7 @@ local function Kicker(parent)
 	k.rule:SetPoint("TOPRIGHT", 0, -14)
 	k.rule:SetHeight(1)
 	k.rule:SetColorTexture(1, 1, 1, 1)
-	-- quiet: a list's own name under its section's: dim, no rule.
+	-- quiet: a heading inside a section, dim and without the line.
 	function k:Say(word, aside, quiet)
 		self.text:SetText(word:upper())
 		self.aside:SetText(aside or "")
@@ -254,7 +249,8 @@ local function Kicker(parent)
 	return k
 end
 
--- Lays a section's name down the page at y; returns y under it.
+-- Adds a section heading to the page. Like everything that adds to the page, it takes y, the distance from the top,
+-- and returns the y below what it added.
 local function Kick(y, width, word, aside, quiet)
 	local k = Take(own.kicks, Kicker, own.body.content)
 	k:ClearAllPoints()
@@ -279,8 +275,7 @@ local function Note(y, width, words, color, indent)
 	return y + math.max(L.note, (note:GetStringHeight() or 0) + 5)
 end
 
--- A key of the family's make with words on it, `tall`: a way back wears the caret before them, turned to point
--- back; quiet, it shows its plate only under the mouse (a second thing to do beside the one that matters).
+-- A text button. back: with an arrow pointing left. quiet: its background only shows under the mouse.
 local function Key(parent, words, onClick, tall, back, quiet)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetHeight(tall)
@@ -290,7 +285,7 @@ local function Key(parent, words, onClick, tall, back, quiet)
 		b.glyph = b:CreateTexture(nil, "OVERLAY")
 		b.glyph:SetSize(L.glyph, L.glyph)
 		b.glyph:SetPoint("LEFT", 7, 0)
-		-- (The family's caret, drawn pointing down: turned to point back.)
+		-- The caret texture points down.
 		UI.Mipped(b.glyph, Shy.Skin.GLYPH.caret)
 		b.glyph:SetRotation(-math.pi / 2)
 		b.text:SetPoint("LEFT", b.glyph, "RIGHT", 5, 0)
@@ -299,7 +294,7 @@ local function Key(parent, words, onClick, tall, back, quiet)
 		b.text:SetPoint("LEFT", 8, 0)
 	end
 	UI.KeyPress(b, { words = b.text, glyphs = glyphs, sink = back and { b.text, b.glyph } or { b.text } })
-	b:SetRest(C.head)   -- (the arrow as plain as the words it leads)
+	b:SetRest(C.head)
 	if quiet then b:SetBare(true) end
 	function b:Say(said)
 		self.text:SetText(said)
@@ -313,7 +308,7 @@ local function Key(parent, words, onClick, tall, back, quiet)
 	return b
 end
 
--- A key with the caret alone, turned: back (-1: the way back, the boss before) or on (1: the boss after).
+-- An arrow button. way: -1 points left, 1 right.
 local function Step(parent, way, onClick)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(L.key, L.key)
@@ -331,8 +326,7 @@ local function Step(parent, way, onClick)
 	return b
 end
 
--- A crumb, as the map's: a split button, its words where you are bright, those above it dim, the hover color
--- while a click on them would go there.
+-- A crumb in the bar. Its text goes to that page, and its arrow opens a menu.
 local function Crumb(parent)
 	local b
 	b = UI.SplitButton(parent, { font = UI.NameFont(L.crumb), height = L.crumbTall, inset = 9, caretY = 1,
@@ -348,7 +342,7 @@ local function Crumb(parent)
 		end
 		UI.Ink(self.text, color)
 	end
-	-- here: where you are (bright, its words no way anywhere); go: where a click on its words goes; write: its menu.
+	-- here: it's the open page, so a click does nothing. go: runs on a click. write(root): fills the menu.
 	function b:Fill(label, here, go, write)
 		self.rest = here and C.text or C.dim
 		self.write = write
@@ -360,17 +354,16 @@ local function Crumb(parent)
 	return b
 end
 
--- Turns to a page of the dungeon open; a boss's page turns the place to the floor it stands on.
+-- Sets the page. A boss's page also switches the map to its floor. The caller runs Fill.
 local function Turn(page)
 	state.page = page
 	if type(page) == "number" then state.floor = Floors.FloorOf(state.map, page) or state.floor end
 end
 
 ---------------------------------------------------------------------------
--- Every dungeon
+-- The gallery
 ---------------------------------------------------------------------------
--- The dungeon of an instance that is several (Scarlet Monastery's four), by the floor shown: its record
--- (Floors.Wings), or nil for an instance that is one dungeon.
+-- The wing the open floor is in, for an instance with several dungeons (see Floors.Wings). nil for others.
 local function Wing()
 	local wings = state.map and Floors.Wings(state.map)
 	local all = wings and Floors.Of(state.map)
@@ -378,8 +371,7 @@ local function Wing()
 	return floor and floor.wing and wings[floor.wing] or nil
 end
 
--- Every dungeon there is a card for: an instance the Group Finder lists as several is each of those, under the
--- game's own short name for it, with its own levels (the rest of it the instance's).
+-- The dungeons that get a card, one per wing. Fields a wing doesn't set come from its instance.
 local function Listed()
 	if own.listed then return own.listed end
 	local out = {}
@@ -428,6 +420,13 @@ local function Card(one)
 	return card
 end
 
+local function ClearSearch()
+	-- First, because the box reports its text once more when it loses focus.
+	own.search.box:ClearFocus()
+	state.query = ""
+	own.search:Refresh()
+end
+
 local function Result(parent)
 	local row = CreateFrame("Button", nil, parent)
 	row:SetHeight(L.result)
@@ -438,11 +437,7 @@ local function Result(parent)
 	row.under:SetPoint("BOTTOMLEFT", 10, 3)
 	row:SetScript("OnEnter", function(self) self:Glow(true) end)
 	row:SetScript("OnLeave", function(self) self:Glow(false) end)
-	row:SetScript("OnClick", function(self)
-		state.query = ""
-		own.search:Refresh()
-		Journal.Open(self.found.map, self.found.boss)
-	end)
+	row:SetScript("OnClick", function(self) Journal.Open(self.found.map, self.found.boss) end)
 	return row
 end
 
@@ -488,7 +483,7 @@ local function FillGallery(width)
 					card:ClearAllPoints()
 					card:SetPoint("TOPLEFT", ((i - 1) % per) * (cardW + L.cardGap), -y - math.floor((i - 1) / per) * (cardH + L.cardGap))
 					card:Say(CardWords(one))
-					-- (In color at your level; no tick: nothing here is chosen.)
+					-- Cards at your level are in color, the rest are gray.
 					card:Lit(AtLevel(one), false, false)
 					card:Show()
 				end
@@ -503,14 +498,12 @@ end
 ---------------------------------------------------------------------------
 -- The bar
 ---------------------------------------------------------------------------
--- A page's name, as its crumb says it.
 local function PageName(book, page)
 	if type(page) == "number" then return book.bosses[page].name end
 	return PAGES[page] and (PAGES[page].short or PAGES[page][1]) or "Overview"
 end
 
--- The dungeon's crumb's menu: the dungeons at your level, each with its levels at the row's right, and the way to
--- every one.
+-- The menu of the dungeon's crumb.
 local function WriteDungeons(root)
 	local any = false
 	for _, one in ipairs(Listed()) do
@@ -529,7 +522,7 @@ local function WriteDungeons(root)
 	root:CreateButton("All dungeons", function() Journal.Open() end)
 end
 
--- Every page of the dungeon open, in order: { page, label, after } (after: a divider follows it in the menu).
+-- The open dungeon's pages in order: { page, label, true if a divider follows in the menu }. Also returns the book.
 local function Pages()
 	local book = state.map and J.Book(state.map)
 	if not book then return nil end
@@ -545,7 +538,7 @@ local function Pages()
 	return list, book
 end
 
--- The page's crumb's menu: every page of the dungeon open, headed by its name.
+-- The menu of the page's crumb.
 local function WritePages(root)
 	local list, book = Pages()
 	if not list then return end
@@ -557,7 +550,7 @@ local function WritePages(root)
 	end
 end
 
--- The page before or after the one open (dir -1 or 1), or nil at the end.
+-- The previous (dir -1) or next (1) page, or nil at the end.
 local function PageBeside(dir)
 	local list = Pages()
 	if not list then return nil end
@@ -575,7 +568,6 @@ local function FillBar(width, book)
 		own.switch:SetPoint("LEFT", bar, "LEFT", x, 0)
 		x = x + own.switch:GetWidth() + L.pad
 	end
-	-- The crumbs: every dungeon, the one open, its page.
 	local chain = { own.root }
 	own.root:Fill("All dungeons", book == nil, function() Journal.Open() end)
 	if book then
@@ -592,7 +584,7 @@ local function FillBar(width, book)
 		for i = from, #chain do total = total + (i > from and L.slash or 0) + chain[i]:GetWidth() end
 		return total
 	end
-	-- Short of room, the search gives some of its own; then the first crumb goes (the switch's half goes there too).
+	-- If it doesn't fit, shrink the search first, then drop the All dungeons crumb.
 	local search = L.search
 	local room = width - x - 2 * L.pad
 	if Wide(1) > room - search then search = math.max(L.searchLeast, room - Wide(1)) end
@@ -618,11 +610,10 @@ local function FillBar(width, book)
 end
 
 ---------------------------------------------------------------------------
--- A dungeon: the place, the band, the keys
+-- A dungeon: the map, the band, the foot
 ---------------------------------------------------------------------------
--- The floors' choice, a set for each count of floors: "Floor 1", or the number alone where the place is too
--- narrow for the words beside the way out (`room`). A dungeon whose floors go by more than their numbers (its
--- ground and what lies under it, its places by their zones) has a set of its own.
+-- The floor buttons, with just the numbers if the names are wider than `room`. Dungeons with the same number of
+-- unnamed floors share a set of buttons.
 local function FloorChoice(map, count, room)
 	local named = Floors.Named(map)
 	local function Set(key, short)
@@ -653,7 +644,6 @@ local function FillPlace(width, height)
 	pane:ClearAllPoints()
 	pane:SetPoint("TOPLEFT", own.main, "TOPLEFT", L.gap, -L.gap)
 	pane.width, pane.height = width, height
-	-- (What stands in its corners has the foot of it to itself: the whole floor is fitted over them.)
 	local corners = (door and door.name) or (floors and #floors > 1)
 	pane:Open(map, state.floor or 1, {
 		picked = boss, door = door and door.name,
@@ -662,7 +652,6 @@ local function FillPlace(width, height)
 		done = Run.Of(map) and Run.Of(map).kills or nil, next = Run.Next(map),
 		room = Journal.Room(map), others = Journal.Others(map),
 		onHover = function(index, on) Hover(index, on, true) end,
-		-- (A way onto another floor, clicked where it is on this one.)
 		onFloor = function(floor)
 			state.floor = floor
 			Fill()
@@ -676,7 +665,7 @@ local function FillPlace(width, height)
 	})
 	if floors then state.floor = pane.floor end
 	if boss then pane:Focus(boss) end
-	-- Its corners, over it: the way out to its zone, and the floors where it has more than one.
+	-- The corner buttons: the entrance's zone on the left, the floors on the right.
 	own.corners:ClearAllPoints()
 	own.corners:SetAllPoints(pane)
 	local inset = L.cornerIn + 6
@@ -698,7 +687,7 @@ local function FillPlace(width, height)
 	end
 end
 
--- The band's name: at its size where it has the room, a size down where it hasn't.
+-- The band's title, in the smaller font if it's wider than `room`.
 local function Title(band, words, x, y, room)
 	band.title:SetText(words)
 	local small = (band.title:GetStringWidth() or 0) > room
@@ -711,14 +700,14 @@ local function Title(band, words, x, y, room)
 	text:SetWidth(room)
 end
 
--- The band, three close lines: the way back before the name; where it is (or which boss); what there is to know.
+-- The band has three lines: the title, where it is (or which boss), and the pills.
 local function FillBand(width, tall, book)
 	local band = own.band
 	local one = book.one
 	local page = state.page
 	local boss = type(page) == "number" and book.bosses[page] or nil
 	band:SetSize(width, tall)
-	-- The picture: its 2:1 cut cut down again to the band's shape, a little above its middle; dark behind a boss.
+	-- one.cut is a 2:1 part of the picture. Crop it again to the band's height, a little above the middle.
 	if one.file > 0 and one.cut then
 		local l, t, r, b = one.cut[1], one.cut[2], one.cut[3], one.cut[4]
 		local down = math.min(1, 2 / (width / tall))
@@ -728,10 +717,8 @@ local function FillBand(width, tall, book)
 		band.art:SetTexCoord(l, r, top, top + (b - t) * down)
 		band.art:SetVertexColor(shade, shade, shade, 1)
 	end
-	-- (One this build has no picture of: a plain plate.)
 	band.art:SetShown(one.file > 0 and one.cut ~= nil)
 	band.plain:SetShown(not band.art:IsShown())
-	-- Its foot melts into the page: the page's own ground, coming up from nothing.
 	local ground = C.bg
 	Shy.Gradient(band.fade, "VERTICAL", ground[1], ground[2], ground[3], 0.85, ground[1], ground[2], ground[3], 0)
 
@@ -740,7 +727,7 @@ local function FillBand(width, tall, book)
 	local function Pill(text, color)
 		local pill = Take(own.pills, UI.Badge, band.over)
 		pill:Set({ text = text, color = color })
-		-- (What has no room left on the band's foot is left off: the least telling come last.)
+		-- A pill that doesn't fit is left out, so add the most important ones first.
 		if x + pill:GetWidth() > width - 8 then
 			pill:Hide()
 			return
@@ -752,15 +739,14 @@ local function FillBand(width, tall, book)
 	end
 	own.clock = nil
 
-	local words = 8 + L.key + 6      -- where the name begins, after the way back
+	local words = 8 + L.key + 6      -- where the title starts, after the back button
 	band.where:Hide()
 	band.rest:SetText("")
 	band.prev:SetShown(boss ~= nil)
 	band.next:SetShown(boss ~= nil)
 	band.sub:ClearAllPoints()
 	if boss then
-		-- Its stage: the creature whole at the left under the way back, its name beside it, the bosses before and
-		-- after at the right.
+		-- false if the boss has no known model.
 		local staged = band.stage:Set(J.Look(state.map, page))
 		if staged then
 			local model = math.min(tall, math.floor(width * L.model))
@@ -772,7 +758,6 @@ local function FillBand(width, tall, book)
 		local floor, all = Floors.FloorOf(state.map, page), Floors.Of(state.map)
 		local step = J.Step(state.map, page)
 		local said = ("Boss %d of %d"):format(step, #book.bosses)
-		-- (Which floor: by its name where its floors have names, a wing's or a place's.)
 		if floor and all and #all > 1 then
 			said = said .. "  \194\183  " .. (Floors.Named(state.map) and Floors.Label(state.map, floor)
 				or ("floor %d of %d"):format(floor, #all))
@@ -790,17 +775,16 @@ local function FillBand(width, tall, book)
 	band.stage:Set(nil)
 	local kind = one.kind == "raid" and "Raid" or "Dungeon"
 	local named = PAGES[page]
-	-- (An instance that is several dungeons: the one shown, by name, with its own levels and bosses.)
 	local wing = Wing()
 	Title(band, named and named[1] or (wing and ("%s: %s"):format(one.name, wing.name)) or one.name, words, 7, width - words - 8)
 	band.sub:SetPoint("TOPLEFT", 8, -30)
 	if page == "quests" then
 		local quests = Quests(state.map)
-		band.sub:SetText(("%s  \194\183  %d of %d handed in"):format(one.name, Handed(quests), #quests))
+		band.sub:SetText(("%s  \194\183  %d of %d turned in"):format(one.name, Handed(quests), #quests))
 	elseif named then
 		band.sub:SetText(one.name .. "  \194\183  " .. named[2])
 	else
-		-- Where it is: its zone a way out of the door, where something knows the door.
+		-- "Dungeon in Westfall · 5 players". The zone is a button that shows the entrance on the map.
 		local door = Journal.Door(state.map)
 		local players = one.players > 0 and ("%d players"):format(one.players) or nil
 		if door and door.name then
@@ -813,7 +797,6 @@ local function FillBand(width, tall, book)
 		else
 			band.sub:SetText(players and (kind .. "  \194\183  " .. players) or kind)
 		end
-		-- What there is to know at a glance, as pills along the band's foot: the run you are on first.
 		local run = Run.Of(state.map)
 		if run and not run.ended then
 			local down = 0
@@ -822,7 +805,7 @@ local function FillBand(width, tall, book)
 			local function Words()
 				return ("Run %s  \194\183  %d of %d"):format(Run.Time(Run.Clock(state.map)), down, of)
 			end
-			-- (Its clock runs on the pill alone: the page is not laid again for a second gone by.)
+			-- The ticker only updates this pill, not the whole page.
 			own.clock = Pill(Words(), Shy.Theme.Accent)
 			if own.clock then own.clock.words = Words end
 			if not own.ticker then
@@ -837,13 +820,13 @@ local function FillBand(width, tall, book)
 		end
 		local levels, hue = ns.Levels(wing and wing.low or one.low, wing and wing.high or one.high, true)
 		if levels then Pill(levels, { hue.r, hue.g, hue.b }) end
-		-- (ShyQuest's run of its quests, while it is on: which part of it you are at.)
+		-- ShyQuest is guiding you through the dungeon's quests.
 		local questing = Quest()
 		if questing and questing:Running() == state.map then
 			local plan = questing:DungeonPlan(state.map)
 			Pill(plan and plan.phase and ("Quests: " .. plan.phase:lower()) or "On its quests", Shy.Theme.Accent)
 		end
-		-- (On a run the count of its bosses is on the run's own pill.)
+		-- The run's pill already has the boss count.
 		if not (run and not run.ended) then Pill(Count(wing and #wing.bosses or #book.bosses, "boss", "bosses"), C.text) end
 		local quests = Quests(state.map)
 		if #quests > 0 then
@@ -858,8 +841,7 @@ local function FillBand(width, tall, book)
 	end
 end
 
--- The keys under the column, from its right: the one that matters filled, the others quiet. Returns the room
--- they take (none where no addon they work through is here).
+-- The buttons below the page, from the right. Returns their height, or 0 if there are none.
 local function FillFoot(width)
 	local quest = Quest()
 	local quests = Quests(state.map)
@@ -884,9 +866,9 @@ local function FillFoot(width)
 end
 
 ---------------------------------------------------------------------------
--- The dungeon's list
+-- The overview's rows
 ---------------------------------------------------------------------------
--- The mouse on a boss, on its line of the list or on its mark on the floor (`there`): both light.
+-- Highlights a boss's row and its mark on the map together. there: the mouse is on the mark, which highlights itself.
 Hover = function(key, on, there)
 	local row = own.byKey[key]
 	if row and row:IsShown() then
@@ -896,7 +878,7 @@ Hover = function(key, on, there)
 	if not there and type(key) == "number" then own.place:Hover(on and key or nil) end
 end
 
--- A drop's picture at a line's end: its own hover, the line's click.
+-- A drop's icon in a row. Hovering shows the item, and a click opens the row's page.
 local function RowIcon(row, i)
 	local b = row.icons[i]
 	if b then return b end
@@ -907,7 +889,6 @@ local function RowIcon(row, i)
 	b.slot = Shy.Slot.New(b, { to = b.icon, icon = b.icon, hover = false })
 	b:SetScript("OnEnter", function(self)
 		Hover(row.key, true)
-		-- (Off the line's corner, as a drop's row: clear of the line both ways.)
 		UI.GameTipAt(row):SetItemByID(self.item)
 		GameTooltip:Show()
 	end)
@@ -920,9 +901,7 @@ local function RowIcon(row, i)
 	return b
 end
 
--- A line of the list: a boss's mark as the floor wears it, the family's, its number on it, in the color of what
--- it has for you and lit under the mouse (a glyph for the rest and the quests); its name; and at the line's end
--- what it has for you: the drops themselves, then a few words.
+-- An overview row: a boss's mark (or a glyph for the other pages), the name, then drop icons and a few words.
 local function ListRow(parent)
 	local row = CreateFrame("Button", nil, parent)
 	row:SetHeight(L.row)
@@ -931,7 +910,7 @@ local function ListRow(parent)
 	row.badge:SetPoint("LEFT", 3, 0)
 	row.num = UI.Words(row.badge, UI.TYPE.note)
 	Shy.Theme.Centre(row.num, row.badge)
-	-- (Down this run: a tick where its number was. The next one standing: a word after its name.)
+	-- Replaces the number once the boss is dead.
 	row.tick = row.badge:CreateTexture(nil, "OVERLAY")
 	row.tick:SetSize(10, 10)
 	row.tick:SetPoint("CENTER")
@@ -967,8 +946,7 @@ local function ListRow(parent)
 	return row
 end
 
--- Lays a line at y: key (the page it opens), its number or glyph, its name, what it says and in which color,
--- and the drops to picture. Returns y under it.
+-- Adds a row. key: the page it opens. glyph: for a page that isn't a boss. says, color, items: from Has.
 local function Line(y, width, key, glyph, name, says, color, items)
 	local row = Take(own.rows, ListRow, own.body.content)
 	row.key = key
@@ -987,7 +965,6 @@ local function Line(y, width, key, glyph, name, says, color, items)
 	UI.Ink(row.tag, Shy.Theme.Accent)
 	UI.Ink(row.name, down and C.dim or C.head)
 	if number then
-		-- (Its mark in the color of what it has for you; a plain one for a count of drops.)
 		row.tone = own.tones[key]
 		row.num:SetText(down and "" or J.Step(state.map, key))
 		row:Paint(false)
@@ -998,7 +975,7 @@ local function Line(y, width, key, glyph, name, says, color, items)
 	row.name:SetText(name)
 	row.says:SetText(says)
 	UI.Ink(row.says, color or C.dim)
-	-- From the right: the words, then the drops, the best nearest the words' side of the name.
+	-- Icons are placed from the right, last one first, so they read best to worst from the left.
 	local taken = 8 + math.ceil(row.says:GetStringWidth())
 	local shown = math.min(L.icons, #(items or NONE))
 	for i = 1, shown do
@@ -1028,14 +1005,13 @@ function Journal.Row(key)
 	return row and row:IsShown() and row or nil
 end
 
--- The dungeon's pages down the column: each boss in the game's order, the rest of the dungeon, its quests.
+-- The overview's rows: every boss, then the other pages.
 local function List(y, width)
 	local map = state.map
 	local book = J.Book(map)
 	local wings = Floors.Wings(map)
 	if wings then
-		-- An instance that is several dungeons: each under its name and its levels, its bosses under it; then
-		-- those nothing places in any.
+		-- One section per wing, then the bosses that aren't on any floor.
 		local listed = {}
 		for _, wing in ipairs(wings) do
 			y = Kick(y + (wing.index > 1 and 6 or 0), width, wing.name, (ns.Levels(wing.low, wing.high, true))) + 2
@@ -1058,7 +1034,6 @@ local function List(y, width)
 		end
 	else
 		y = Kick(y, width, "Bosses", tostring(#book.bosses)) + 2
-		-- (In the order they are met, each wearing its place in it.)
 		for _, index in ipairs(J.Order(map)) do
 			local has = own.has[index]
 			y = Line(y, width, index, nil, book.bosses[index].name, has[2], has[3], has[1])
@@ -1076,9 +1051,8 @@ local function List(y, width)
 	end
 	if #quests > 0 then
 		local done = Handed(quests)
-		y = Line(y, width, "quests", "book", "Quests", ("%d of %d handed in"):format(done, #quests), done == #quests and C.good or C.alert)
+		y = Line(y, width, "quests", "book", "Quests", ("%d of %d turned in"):format(done, #quests), done == #quests and C.good or C.alert)
 	end
-	-- The item sets a piece of which drops here.
 	local sets = J.Sets(map)
 	if #sets > 0 then
 		if rest == 0 and #quests == 0 then y = Kick(y + 8, width, "Also") + 2 end
@@ -1086,7 +1060,6 @@ local function List(y, width)
 		for _, one in ipairs(sets) do pieces = pieces + #one.here end
 		y = Line(y, width, "sets", "star", "Sets", ("%s here of %s"):format(Count(pieces, "piece", "pieces"), Count(#sets, "set", "sets")))
 	end
-	-- Your runs here: the one you are on, and those before it.
 	local run, kept = Run.Of(map), Run.History(map)
 	if run or #kept > 0 then
 		if rest == 0 and #quests == 0 and #sets == 0 then y = Kick(y + 8, width, "Also") + 2 end
@@ -1102,18 +1075,16 @@ end
 ---------------------------------------------------------------------------
 -- The pages
 ---------------------------------------------------------------------------
--- What "For me" left out of a list, said under it: how many, and what shows them.
+-- A line that says how many drops the "For me" filter left out.
 local function Hidden(y, width, left)
 	if left == 0 then return y end
-	return Note(y, width, left == 1 and "1 drop that isn't an upgrade for you is hidden. Everything shows it."
-		or ("%d drops that aren't upgrades for you are hidden. Everything shows them."):format(left)) + 4
+	return Note(y, width, left == 1 and "1 drop isn't an upgrade for you. Pick Everything to see it."
+		or ("%d drops aren't upgrades for you. Pick Everything to see them."):format(left)) + 4
 end
 
--- The drops' section: its name with the list's two choices at its right, then a list for each count (this
--- game's, then Classic's), each under its own quiet name. `none`: what to say of a list with nothing in it.
--- Returns y under it.
+-- The Drops section: drops seen in this game, then drops from Classic data. none: the text if `rows` is empty.
 local function LootSections(y, width, rows, none)
-	-- (The choices only while ShyGear is there to choose by.)
+	-- The For me / Everything filter needs ShyGear.
 	local choices = Shy.addons.Gear and own.choices
 	if choices then
 		choices:ClearAllPoints()
@@ -1127,9 +1098,8 @@ local function LootSections(y, width, rows, none)
 	if #rows == 0 then return Note(y, width, none) + 6 end
 	local picked, left = Loot.Pick(rows)
 	if #picked == 0 then
-		-- (Every one of them left out: the section still stands, saying why it is empty.)
-		return Note(y, width, left == 1 and "Its one drop isn't an upgrade for you. Everything shows it."
-			or ("None of its %d drops is an upgrade for you. Everything shows them."):format(left)) + 6
+		return Note(y, width, left == 1 and "Its only drop isn't an upgrade. Pick Everything to see it."
+			or ("None of its %d drops are upgrades. Pick Everything to see them."):format(left)) + 6
 	end
 	for _, part in ipairs(Loot.BySource(picked)) do
 		local word, aside
@@ -1144,16 +1114,15 @@ local function LootSections(y, width, rows, none)
 	return Hidden(y, width, left)
 end
 
--- What Classic asked of you at the door, each said with how you stand to it: the level, the item to carry, the
--- quest to have done. Returns y under it (y itself where nothing was asked).
+-- What Classic needs to let you in. The data is "level:item:quest", with 0 for none.
 local function Asked(y, width)
 	local asked = ns.data.dungeonEnter and ns.data.dungeonEnter[state.map]
 	local level, item, quest = (asked or ""):match("^(%d+):(%d+):(%d+)$")
 	level, item, quest = tonumber(level) or 0, tonumber(item) or 0, tonumber(quest) or 0
 	if level == 0 and item == 0 and quest == 0 then return y end
-	-- (A level you have long had, and nothing else asked: nothing worth a section.)
+	-- Only a level, and you have it.
 	if item == 0 and quest == 0 and UnitLevel("player") >= level then return y end
-	y = Kick(y, width, "To get in", "as Classic had it") + 2
+	y = Kick(y, width, "To get in", "in Classic") + 2
 	if level > 0 then
 		y = Note(y, width, ("Level %d"):format(level), UnitLevel("player") >= level and C.good or C.alert)
 	end
@@ -1161,12 +1130,13 @@ local function Asked(y, width)
 		local name = C_Item.GetItemNameByID(item)
 		if not name then C_Item.RequestLoadItemDataByID(item) end
 		local have = C_Item.GetItemCount(item, true) > 0
-		y = Note(y, width, ("%s, carried%s"):format(name or "An item", have and ": you have it" or ""), have and C.good or C.alert)
+		y = Note(y, width, have and "You have " .. (name or "the item") or "Bring " .. (name or "an item"), have and C.good or C.alert)
 	end
 	if quest > 0 then
 		local name = C_QuestLog.GetTitleForQuestID(quest)
 		local done = C_QuestLog.IsQuestFlaggedCompleted(quest)
-		y = Note(y, width, ("%s, done%s"):format(name and ("\"" .. name .. "\"") or "A quest", done and ": you have" or ""),
+		name = name and ("\"" .. name .. "\"")
+		y = Note(y, width, done and "You've done " .. (name or "the quest") or "Do " .. (name or "a quest") .. " first",
 			done and C.good or C.alert)
 	end
 	return y + 8
@@ -1181,7 +1151,6 @@ local function Overview(y, width)
 	for _, want in ipairs(J.WantedIn(map)) do
 		for _, row in ipairs(J.Loot(map, want.index or "trash")) do
 			if row.item == want.item then
-				-- (One you have already: said on its row, the star still yours to take off.)
 				if C_Item.GetItemCount(row.item, true) > 0 then row = setmetatable({ note = "You have it" }, { __index = row }) end
 				wants[#wants + 1] = row
 			end
@@ -1190,7 +1159,6 @@ local function Overview(y, width)
 	if #wants > 0 then
 		y = Loot.Lay(own.body.content, Kick(y, width, "Starred", Count(#wants, "drop", "drops")) + 3, width, wants) + 8
 	end
-	-- The recipes anything in it drops: a boss's, then the rest's.
 	local recipes, listed = {}, {}
 	local function Recipes(rows)
 		for _, row in ipairs(rows) do
@@ -1206,7 +1174,6 @@ local function Overview(y, width)
 	if #recipes > 0 then
 		y = Loot.Lay(own.body.content, Kick(y, width, "Recipes", Count(#recipes, "drop", "drops")) + 3, width, recipes) + 8
 	end
-	-- Your best upgrades anywhere in it (with ShyGear).
 	if Shy.addons.Gear then
 		local best, seen = {}, {}
 		for index = 1, #book.bosses do
@@ -1233,7 +1200,6 @@ local function BossPage(y, width, index)
 	local map = state.map
 	local boss = J.Book(map).bosses[index]
 	local spells = J.Spells(map, index)
-	-- (Whose word it is: Classic's, your own fights', or both.)
 	local classic, yours = false, false
 	for _, row in ipairs(spells) do
 		if row.seen then yours = true else classic = true end
@@ -1253,8 +1219,7 @@ end
 local function TrashPage(y, width)
 	local map = state.map
 	y = LootSections(y, width, J.Loot(map, "trash"), "No drops known anywhere in it yet.")
-	-- Its other creatures that players saw drop something, a list each; what "For me" left out of them is
-	-- said once, under the last.
+	-- Creatures that aren't bosses but have drops recorded.
 	local hidden = 0
 	for _, other in ipairs(J.Others(map)) do
 		local picked, left = Loot.Pick(other.loot)
@@ -1266,8 +1231,6 @@ local function TrashPage(y, width)
 	return Hidden(y, width, hidden)
 end
 
--- The item sets with a piece here: each by the game's own name for it, how many of its pieces drop here, and
--- those pieces, each saying who drops it.
 local function SetsPage(y, width)
 	for _, one in ipairs(J.Sets(state.map)) do
 		local name = C_Item.GetItemSetInfo(one.set)
@@ -1281,7 +1244,6 @@ local function SetsPage(y, width)
 	return y
 end
 
--- Your runs here: the one you are on boss by boss (when each went down), then those before it.
 local function RunsPage(y, width)
 	local map = state.map
 	local book = J.Book(map)
@@ -1289,13 +1251,12 @@ local function RunsPage(y, width)
 	if run then
 		local down = 0
 		for _ in pairs(run.kills) do down = down + 1 end
-		-- (Its bosses: every one, or those of the dungeon of the instance the run is in.)
 		local of = Run.Bosses(map)
 		y = Kick(y, width, run.ended and "Your last run" or "This run",
 			("%s  \194\183  %d of %d down"):format(Run.Time(Run.Clock(map)), down, #of)) + 2
 		for _, index in ipairs(of) do
 			local at = run.kills[index]
-			y = Note(y, width, ("%d  %s   %s"):format(J.Step(map, index), book.bosses[index].name, at and ("down at " .. Run.Time(at)) or "standing"),
+			y = Note(y, width, ("%d  %s   %s"):format(J.Step(map, index), book.bosses[index].name, at and ("down at " .. Run.Time(at)) or "alive"),
 				at and C.text or C.dim)
 		end
 		y = y + 8
@@ -1310,13 +1271,12 @@ local function RunsPage(y, width)
 				whole and (best == one.took and C.good or C.text) or C.dim)
 		end
 	elseif not run then
-		y = Note(y, width, "None yet. A run is saved from the moment you walk in.", C.dim)
+		y = Note(y, width, "None yet. A run starts when you walk in.", C.dim)
 	end
 	return y
 end
 
--- A quest's line: its level, its name, how it stands. A click leads you to whoever it is at now (who gives one
--- to pick up, who takes one in your log), where that is out in the world.
+-- A quest's row. A click guides you to row.to, who gives or takes the quest. nil if they're inside the dungeon.
 local function QuestRow(parent)
 	local row = CreateFrame("Button", nil, parent)
 	row:SetHeight(L.quest)
@@ -1333,7 +1293,7 @@ local function QuestRow(parent)
 	row.says:SetPoint("RIGHT", -8, 0)
 	row:SetScript("OnEnter", function(self)
 		self:Glow(self.to ~= nil)
-		if self.to then UI.Tip(self, self.to.name, self.where, { side = "TOP", hints = { { "left", "Lead me there" } } }) end
+		if self.to then UI.Tip(self, self.to.name, self.where, { side = "TOP" }) end
 	end)
 	row:SetScript("OnLeave", function(self)
 		self:Glow(false)
@@ -1348,13 +1308,13 @@ local function QuestRow(parent)
 	return row
 end
 
--- A count with its thousands apart: 1,350.
+-- 1350 -> "1,350"
 local function Thousands(n)
 	local out = tostring(math.floor(n)):reverse():gsub("(%d%d%d)", "%1,"):reverse()
 	return (out:gsub("^,", ""))
 end
 
--- Where someone stands, as words: "in Westfall", "inside the dungeon", or nothing where nothing says.
+-- "in Westfall", "inside the dungeon", or nil if unknown.
 local function Whereabouts(who)
 	if not who then return nil end
 	if who.inside then return "inside the dungeon" end
@@ -1362,9 +1322,7 @@ local function Whereabouts(who)
 	return info and info.name and ("in " .. info.name) or nil
 end
 
--- The dungeon's quests as ShyQuest has them (its plan: Run.Plan there), in the order its run takes them: those
--- in your log with what each asks and who takes it; those to pick up with who gives each, where, and what it
--- waits on; those handed in. How the run stands is said first.
+-- Everything here comes from ShyQuest's plan for the dungeon, in the order it does the quests.
 local function QuestsPage(y, width)
 	local quest = Quest()
 	local plan = quest and quest:DungeonPlan(state.map)
@@ -1379,7 +1337,7 @@ local function QuestsPage(y, width)
 	else
 		y = y + L.top
 	end
-	-- A boss a quest needs, by the creature: its name and place in the order.
+	-- The bosses a quest needs, as text. nil if none.
 	local function Needs(one)
 		local out = {}
 		for _, creature in ipairs(one.needs or NONE) do
@@ -1414,15 +1372,14 @@ local function QuestsPage(y, width)
 				end
 				if state == "carried" then
 					local where = Whereabouts(one.taker)
-					Lay(one, one.taker, one.taker and ("Hand it in " .. (where or "there")) or nil)
-					-- What it asks, as the game words it, and which boss that is.
+					Lay(one, one.taker, one.taker and ("Turn it in " .. (where or "there")) or nil)
 					for _, goal in ipairs(one.goals or NONE) do
 						y = Note(y, width, goal.text, goal.done and C.good or C.text, L.under)
 					end
 					local needs = Needs(one)
 					if needs then y = Note(y, width, "From " .. needs, C.alert, L.under) end
 					if one.taker then
-						y = Note(y, width, ("Hand in to %s%s"):format(one.taker.name, where and (" " .. where) or ""), C.dim, L.under)
+						y = Note(y, width, ("Turn in to %s%s"):format(one.taker.name, where and (" " .. where) or ""), C.dim, L.under)
 					end
 				elseif state == "ahead" then
 					local where = Whereabouts(one.giver)
@@ -1431,8 +1388,7 @@ local function QuestsPage(y, width)
 						local xp = one.xp and one.xp > 0 and ("  \194\183  %s XP"):format(Thousands(one.xp)) or ""
 						y = Note(y, width, ("From %s%s%s"):format(one.giver.name, where and (" " .. where) or "", xp), C.text, L.under)
 					end
-					-- What it waits on that isn't handed in yet, the first to do first.
-					-- (A chain's parts often share a name: said once, with how many of them there are.)
+					-- The quests to finish before it. Parts of a chain often share a name, so those are counted together.
 					local first, parts = {}, {}
 					for _, before in ipairs(one.first or NONE) do
 						if before.state ~= "done" then
@@ -1453,7 +1409,7 @@ local function QuestsPage(y, width)
 				else
 					Lay(one)
 				end
-				-- What it pays, under it: the game's own word for one in your log, Classic's for another.
+				-- The game only knows the rewards of quests in your log. The others are from Classic data.
 				local rewards = one.state ~= "done" and J.Rewards(one.id, one.state == "carried") or NONE
 				if #rewards > 0 then y = Loot.Lay(own.body.content, y, width - L.under, rewards, L.under) + 4 end
 			end
@@ -1461,15 +1417,15 @@ local function QuestsPage(y, width)
 	end
 	Section("carried", "In your log")
 	Section("ahead", "To pick up")
-	Section("done", "Handed in")
+	Section("done", "Turned in")
 	return Note(y + 6, width, "Rewards are from Classic until a quest is in your log. Then they're this game's.")
 end
 
 ---------------------------------------------------------------------------
--- Laying it out
+-- Layout
 ---------------------------------------------------------------------------
--- The face's size in its own window: the body's (or the size just given) under the header, less the look's frame
--- each side and under it (UI.BodyFlush).
+-- The face's size in the shell, below the header and inside the theme's frame. width, height: the shell's new size
+-- during a resize.
 local function ShellSize(width, height)
 	local box = own.box
 	local w, h = UI.BodySize(box)
@@ -1480,17 +1436,16 @@ end
 Fill = function()
 	local face = own.face
 	if not (face and Journal.IsOpen()) then return end
-	-- (In its own window it is that window's size under its header, however it came by it.)
 	if own.home == "shell" then
 		own.w, own.h = ShellSize()
 	end
 	face:SetSize(own.w, own.h)
 	local book = state.map and J.Book(state.map)
 	if book and type(state.page) == "number" and not book.bosses[state.page] then state.page = "overview" end
-	-- (What the search finds stands where every dungeon does, whatever was open.)
+	-- Search results replace the open dungeon.
 	local open = book ~= nil and state.query == ""
 	FillBar(own.w, book)
-	-- Under the bar: laid at its scale, in its own units.
+	-- Everything below the bar is scaled by own.k, so its sizes are divided by it.
 	local k = own.k
 	local main = own.main
 	local width, height = own.w / k, (own.h - L.bar) / k
@@ -1501,7 +1456,7 @@ Fill = function()
 	own.gallery:SetShown(not open)
 	own.empty:SetShown(not open)
 	for _, piece in ipairs(own.dungeon) do piece:SetShown(open) end
-	-- (The list's choices are made the first time ShyGear is there to choose by.)
+	-- Loot.Bar returns nil until ShyGear is on.
 	if not own.choices then
 		own.choices = Loot.Bar(own.body.content, function() Fill() end)
 		Journal.bar = own.choices
@@ -1514,11 +1469,10 @@ Fill = function()
 		FillGallery(inner - L.scroll)
 		return
 	end
-	-- The place at the left, the column at the right: its band, its page, its keys.
 	local tall = height - 2 * L.gap
 	local col = math.max(L.col[2], math.min(L.col[3], math.floor(width * L.col[1])))
 	local colW = col - L.gap
-	-- What each boss has for you, once: its line says it, and its mark on the floor wears its color.
+	-- Before FillPlace, which uses the tones.
 	local needed = Needed(state.map)
 	wipe(own.has)
 	wipe(own.tones)
@@ -1528,7 +1482,6 @@ Fill = function()
 		own.tones[index] = color ~= C.dim and color or nil
 	end
 	FillPlace(width - col - 2 * L.gap, tall)
-	-- The column wears the theme's housing, as the place does; inside its rim, the page: band, list, keys.
 	local housing = own.col
 	housing:ClearAllPoints()
 	housing:SetPoint("TOPLEFT", main, "TOPLEFT", width - col, -L.gap)
@@ -1574,13 +1527,12 @@ Fill = function()
 	else
 		y = BossPage(L.top, w, state.page)
 	end
-	-- Where it all comes from, said once, under the page.
 	own.sources:ClearAllPoints()
 	own.sources:SetPoint("TOPLEFT", 2, -(y + 2))
 	y = y + 20
 	own.body.content:SetHeight(math.max(1, y))
 	own.body:Update()
-	-- A new page opens at its top.
+	-- Scroll to the top, but only for a new page. Fill also runs when something on the page changes.
 	local shown = state.map .. ":" .. tostring(state.page)
 	if own.shown ~= shown then
 		own.shown = shown
@@ -1588,16 +1540,15 @@ Fill = function()
 	end
 end
 Journal.Fill = Fill
-Journal.quests = own.quests   -- (the quests' lines, for a test to click)
+Journal.quests = own.quests   -- only used by tests
 
--- Turns to a page of the dungeon open: "overview", a boss by its place in the order, "trash" or "quests".
 function Journal.Page(page)
+	-- Search results would cover the page.
+	if own.face then ClearSearch() end
 	Turn(page)
 	Fill()
 end
 
--- Out a step: a page to its dungeon's overview, the overview to every dungeon (come in at its door on the map,
--- back out of it, to the map as you left it).
 function Journal.Up()
 	if not state.map then return end
 	if state.page ~= "overview" then
@@ -1607,7 +1558,6 @@ function Journal.Up()
 	end
 end
 
--- Out of the door: the map turned to the world, at the dungeon's entrance.
 function Journal.Out()
 	if state.map and ns.Sides and ns.Sides.ToDoor then ns.Sides.ToDoor(state.map) end
 end
@@ -1627,7 +1577,7 @@ local function Sources(self)
 	lines:AddLine(" ")
 	lines:AddLine("The newest dungeons", C.head[1], C.head[2], C.head[3])
 	lines:AddLine("Boss positions and entrances are learned as you play them.", C.text[1], C.text[2], C.text[3], true)
-	-- (Another's work, shown under its credit: where the newest dungeons' bosses stand, and the way through.)
+	-- The license of the route data asks for this credit wherever it's used.
 	if ns.data.dungeonRoutesCredit then
 		lines:AddLine("Until then they're placed by hand from guides and videos, with the route through. They're rough.", C.text[1], C.text[2], C.text[3], true)
 		lines:AddLine(ns.data.dungeonRoutesCredit, C.dim[1], C.dim[2], C.dim[3], true)
@@ -1636,10 +1586,9 @@ local function Sources(self)
 end
 
 ---------------------------------------------------------------------------
--- Making it
+-- Creating the frames
 ---------------------------------------------------------------------------
--- The face into its shell, its body's size (its own, or the one it was just given) less the look's frame and its work
--- round the edge (UI.BodyFlush): on its body, inside that frame.
+-- Moves the face into the shell. width, height: as for ShellSize.
 local function Shell(width, height)
 	local box, face = own.box, own.face
 	if own.home ~= "shell" then
@@ -1660,7 +1609,7 @@ local function MakeBar(face)
 	local bar = CreateFrame("Frame", nil, face)
 	bar:SetPoint("TOPLEFT")
 	bar:SetSize(L.w, L.bar)
-	-- (The map's bar is black; this one stands on it there, and wears the same in its own window.)
+	-- The same background as the map window's bar, which this covers.
 	bar.fill = bar:CreateTexture(nil, "BACKGROUND", nil, 1)
 	bar.fill:SetAllPoints()
 	UI.Paint(bar.fill, C.bg)
@@ -1690,7 +1639,6 @@ end
 
 local function MakeBand(main)
 	local band = CreateFrame("Frame", nil, main)
-	-- (No box round it: its picture fills the page's top and melts into the page at its foot.)
 	band.art = band:CreateTexture(nil, "ARTWORK")
 	band.art:SetAllPoints()
 	band.plain = band:CreateTexture(nil, "ARTWORK")
@@ -1705,17 +1653,15 @@ local function MakeBand(main)
 	band.fade:SetPoint("BOTTOMRIGHT")
 	band.fade:SetHeight(L.fade)
 	band.fade:SetColorTexture(1, 1, 1, 1)
-	-- A boss's stage: the creature whole, on the picture.
+	-- The boss's model.
 	band.stage = Boss.Stage(band, true)
 	band.stage:SetPoint("BOTTOMLEFT", 0, 0)
 	band.stage:Hide()
-	-- What is written on it stands over the creature.
+	-- The text goes on a frame above the model.
 	local over = CreateFrame("Frame", nil, band)
 	over:SetAllPoints()
 	over:SetFrameLevel(band.stage:GetFrameLevel() + 10)
 	band.over = over
-	-- The way back, a key of the family's make in the band's top corner where the eye starts, before the name:
-	-- to every dungeon from an overview, to the overview from a page.
 	band.back = Step(over, -1, function() Journal.Up() end)
 	band.back:SetPoint("TOPLEFT", 6, -6)
 	Journal.up = band.back
@@ -1726,7 +1672,7 @@ local function MakeBand(main)
 		text:SetWordWrap(false)
 	end
 	band.sub = UI.Letter(UI.Text(over, "", UI.TYPE.note, false, C.text), { least = "shadow" })
-	-- Where it is: its zone, a way out of the door.
+	-- The entrance's zone, as a button.
 	band.where = CreateFrame("Button", nil, over)
 	band.where:SetHeight(16)
 	band.where.text = UI.Letter(UI.Text(band.where, "", UI.TYPE.note, true, C.hot), { least = "shadow" })
@@ -1737,7 +1683,7 @@ local function MakeBand(main)
 	end
 	band.where:SetScript("OnEnter", function(self)
 		UI.Ink(self.text, C.head)
-		UI.Tip(self, "The way in", nil, { side = "TOP", hints = { { "left", "Show it on the map" } } })
+		UI.Tip(self, "The way in", nil, { side = "TOP" })
 	end)
 	band.where:SetScript("OnLeave", function(self)
 		UI.Ink(self.text, C.hot)
@@ -1749,8 +1695,7 @@ local function MakeBand(main)
 	end)
 	band.rest = UI.Letter(UI.Text(over, "", UI.TYPE.note, false, C.text), { least = "shadow" })
 	band.rest:SetPoint("LEFT", band.where, "RIGHT", 0, 0)
-	-- The boss before, and the boss after.
-	-- (The boss before and after, in the order they are met.)
+	-- The previous and next boss, in the order you meet them.
 	local function Along(by)
 		local order = J.Order(state.map)
 		local to = type(state.page) == "number" and order[J.Step(state.map, state.page) + by]
@@ -1764,23 +1709,21 @@ local function MakeBand(main)
 end
 
 local function MakeFoot(main)
-	-- The keys under the column, on the family's foot band.
 	local foot = UI.FootBand(CreateFrame("Frame", nil, main))
 	foot:SetHeight(L.foot)
 	own.foot = foot
-	-- The one that matters filled, the others quiet.
 	own.run = Key(foot, "Get its quests", function()
 		local quest = Quest()
 		if not quest then return end
 		if quest.Running and quest:Running() == state.map then quest:StopDungeon() else quest:RunDungeon(state.map) end
 		Fill()
 	end, L.footKey)
-	own.lead = Key(foot, "Lead me there", function()
+	own.lead = Key(foot, "Take me there", function()
 		local door, quest = Journal.Door(state.map), Shy.addons.Quest
 		if door and quest and quest.Go then
 			PlaySound(SOUNDKIT.UI_MAP_WAYPOINT_CLICK_TO_PLACE)
 			quest:Go(door.map, door.x, door.y, J.Book(state.map).one.name)
-			-- (With the map open, the way shows at once: the window turns to the world at the door.)
+			-- If the map window is open, show the entrance on it.
 			if ns.Sides and ns.Sides.MapUp and ns.Sides.MapUp() then Journal.Out() end
 		end
 	end, L.footKey, false, true)
@@ -1810,7 +1753,7 @@ local function Create()
 		head = { size = "window", icon = T.mark, title = "Dungeons" },
 	})
 	own.box = box
-	-- (Another look, or the body's clearance changed: the face stands inside the new frame.)
+	-- The theme's frame can change size, so fit the face inside it again.
 	local function Reframe()
 		if own.home == "shell" and Journal.IsOpen() then
 			Shell()
@@ -1820,18 +1763,17 @@ local function Create()
 	Shy:On("SHY_THEME", Reframe)
 	Shy:On("SHY_BODY", function(f) if f == box then Reframe() end end)
 
-	-- The face: everything under the header, here or in the map window.
 	local face = CreateFrame("Frame", nil, box)
 	face:SetSize(L.w, L.h - HEADER)
 	face:EnableMouse(true)
-	-- (In the map window it lies over the map: a ground of its own, the window's.)
+	-- Only shown in the map window, to cover the map.
 	face.ground = face:CreateTexture(nil, "BACKGROUND")
 	face.ground:SetAllPoints()
 	UI.Paint(face.ground, C.panel)
 	face.ground:Hide()
 	own.face = face
 	Journal.face = face
-	-- On the gamepad: the shoulders turn the dungeon's pages, X goes out a step (Journal.Up).
+	-- Gamepad: LB and RB switch pages, X goes back.
 	local function PadTurn(dir)
 		return {
 			pair = "Pages",
@@ -1851,32 +1793,29 @@ local function Create()
 
 	MakeBar(face)
 
-	-- Everything under the bar stands on one frame, laid at the scale its home gives it.
+	-- Everything below the bar, so it can be scaled as one.
 	local main = CreateFrame("Frame", nil, face)
 	main:SetPoint("TOPLEFT", 0, -L.bar)
 	main:SetSize(L.w, L.h - HEADER - L.bar)
 	own.main = main
 
-	-- Every dungeon: the cards, or what the search finds.
 	own.gallery = UI.ScrollArea(main, L.w - 2 * L.gap, L.h - HEADER - L.bar - 2 * L.gap)
 	own.gallery:SetPoint("TOPLEFT", L.gap + 4, -L.gap)
 	own.empty = UI.Text(main, "", UI.TYPE.body, false, C.dim)
 	own.empty:SetPoint("TOP", own.gallery, "TOP", 0, -40)
 
-	-- The place, and what stands in its corners over it.
 	own.place = Floors.Pane(main)
 	Journal.place = own.place
 	own.corners = CreateFrame("Frame", nil, main)
 	own.corners:SetFrameLevel(own.place:GetFrameLevel() + 20)
 	own.out = Key(own.corners, "", function() Journal.Out() end, L.corner, true)
 	own.out:HookScript("OnEnter", function(self)
-		UI.Tip(self, "The way in", nil, { side = "TOP", hints = { { "left", "Show it on the map" } } })
+		UI.Tip(self, "The way in", nil, { side = "TOP" })
 	end)
 	own.out:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 	Journal.out = own.out
 
-	-- The column, in the theme's housing as the place is: inside its rim the page, its ground the look's own face
-	-- darkened; on it the band, and under that the list in a scroll (a raid has more bosses than a column has room).
+	-- The column.
 	own.col = CreateFrame("Frame", nil, main)
 	UI.Panel(own.col, { looks = true, brackets = false, line = false })
 	local page = CreateFrame("Frame", nil, own.col)
@@ -1887,7 +1826,7 @@ local function Create()
 	own.page = page
 	MakeBand(page)
 	own.body = UI.ScrollArea(page, L.col[2], 200)
-	-- Where it all comes from: a quiet word under every page.
+	-- "Sources" at the end of every page, with the data's credits in its tooltip.
 	own.sources = CreateFrame("Button", nil, own.body.content)
 	own.sources.label = UI.Text(own.sources, "Sources", UI.TYPE.small, false, C.dim)
 	own.sources.label:SetPoint("LEFT")
@@ -1902,11 +1841,10 @@ local function Create()
 	end)
 
 	MakeFoot(page)
-	-- What shows only while a dungeon is open.
+	-- Shown only while a dungeon is open.
 	own.dungeon = { own.place, own.corners, own.col }
 
-	-- An item the game hadn't told of has come in (a list picked without it is picked again), or a spell's words
-	-- (its row grows for them).
+	-- An item's or spell's data has loaded. That can change which drops are upgrades and how tall a row is.
 	local function Late()
 		if Journal.IsOpen() then Fill() end
 	end
@@ -1917,14 +1855,13 @@ end
 ---------------------------------------------------------------------------
 -- Opening it
 ---------------------------------------------------------------------------
--- The dungeon you are standing in, if the journal has it.
 local function Here()
 	local _, kind, _, _, _, _, _, map = GetInstanceInfo()
 	if (kind == "party" or kind == "raid") and map and J.Book(map) then return map end
 end
 Journal.Here = Here
 
--- The room of the dungeon `map` you stand in, by the words the game has over the minimap: nil anywhere else.
+-- The name can be secret inside a dungeon.
 function Journal.Room(map)
 	if Here() ~= map then return nil end
 	local name = GetMinimapZoneText()
@@ -1932,13 +1869,12 @@ function Journal.Room(map)
 	return name
 end
 
--- Your group in the dungeon with you: each one's copy says which room it is in as it walks into one (to the
--- party or the raid, where you share where you are: T.db.share), and the journal lights those rooms too.
-local HEARD = 900            -- seconds a room someone said they were in is believed
+-- Group members who share where they are (T.db.share) send "room\t<map>\t<room>" when they enter a room. An empty room
+-- means they left the dungeon or stopped sharing.
+local HEARD = 900            -- seconds before someone's last room is forgotten
 local group = {}             -- sender -> { map, room, at }
-local told                   -- the room last said, with its map
+local told                   -- the last "<map>\t<room>" you sent
 
--- Who of your group is in which room of `map`: { [room] = { name, ... } }, or nil where nobody said.
 function Journal.Others(map)
 	local out
 	local now = GetTime()
@@ -1958,20 +1894,18 @@ function Journal.Heard(msg, sender)
 	local map, room = msg:match("^room\t(%d+)\t(.*)$")
 	map = tonumber(map)
 	if not map then return end
-	-- (An empty room: they walked out of the dungeon.)
 	group[sender] = room ~= "" and { map = map, room = room, at = GetTime() } or nil
 	if own.face and Journal.IsOpen() and state.map == map then Fill() end
 end
 
--- Says which room you are in, once for each room, to your group.
+-- Sends your room to the group, if it has changed.
 local function Tell()
-	if not (T.db and T.db.share) then return end
 	local channel = Shy.GroupChannel()
 	if channel ~= "PARTY" and channel ~= "RAID" then return end
-	local map = Here()
+	local map = T.db and T.db.share and Here() or nil
 	local now = map and ((map .. "\t" .. (Journal.Room(map) or ""))) or nil
 	if now == told then return end
-	-- (Out of the dungeon: the last one you were in is told you left.)
+	-- The map you last sent, to clear your room there.
 	local was = told and told:match("^(%d+)\t")
 	told = now
 	if now then
@@ -1980,15 +1914,15 @@ local function Tell()
 		T:SendComm("room\t" .. was .. "\t", channel)
 	end
 end
+ns.OnApply(Tell)   -- sharing was turned off or on
 
--- You walked into another room of the dungeon the journal shows: the place turns to that room's floor, and
--- lights it.
+-- You've entered another room. The floor is kept up to date while the journal is closed too, so it opens on yours.
 local function Moved()
 	Tell()
-	if not (own.face and Journal.IsOpen() and state.map and Here() == state.map and state.query == "") then return end
+	if not (own.face and state.map and Here() == state.map) then return end
 	local floor = Floors.RoomFloor(state.map, Journal.Room(state.map))
 	if floor then state.floor = floor end
-	Fill()
+	if Journal.IsOpen() and state.query == "" then Fill() end
 end
 local walked = CreateFrame("Frame")
 walked:RegisterEvent("ZONE_CHANGED")
@@ -2000,9 +1934,9 @@ walked:SetScript("OnEvent", function()
 	local ok, err = pcall(Moved)
 	if not ok then geterrorhandler()(err) end
 end)
-Journal.walked = walked   -- (for a test to send it an event)
+Journal.walked = walked   -- only used by tests
 
--- The boss you have targeted, of the dungeon `map`: its place in the order.
+-- The index of the boss you're targeting, or nil. A unit's name can be secret inside a dungeon.
 local function Targeted(map)
 	local name = UnitName("target")
 	local book = map and J.Book(map)
@@ -2012,8 +1946,6 @@ local function Targeted(map)
 	end
 end
 
--- The face on a host of the map window's (Sides.lua): its size, how far in its bar's pieces begin, and the scale
--- of what is under the bar (what is laid over the map is smaller: the map gets the room).
 function Journal.Home(parent, width, height, x, scale)
 	if not own.face then Create() end
 	local face = own.face
@@ -2028,7 +1960,7 @@ function Journal.Home(parent, width, height, x, scale)
 	Fill()
 end
 
--- Shows the journal as its state says: in the map window while that is open, else in its own.
+-- Opens in the map window if that's open, otherwise in the shell. T.db.journal.open is only about the shell.
 local function Show()
 	local sides = ns.Sides
 	if sides and sides.MapUp and sides.MapUp() then
@@ -2046,7 +1978,6 @@ local function Show()
 	Fill()
 end
 
--- wing: the dungeon of an instance that is several to open it at (its place among them).
 function Journal.Open(map, boss, wing)
 	if not T.db then return end
 	if not own.face then Create() end
@@ -2055,11 +1986,12 @@ function Journal.Open(map, boss, wing)
 		state.floor = nil
 		if ns.Sides then ns.Sides.Forget() end
 	end
+	ClearSearch()
 	state.map = map
-	state.query = ""
-	own.search:Refresh()
 	state.page = map and boss and J.Book(map).bosses[boss] and boss or "overview"
-	if map and type(state.page) == "number" then state.floor = Floors.FloorOf(map, state.page) end
+	-- Start on the floor you're on, if you're in this dungeon.
+	if map and state.floor == nil then state.floor = Floors.RoomFloor(map, Journal.Room(map)) end
+	if map and type(state.page) == "number" then state.floor = Floors.FloorOf(map, state.page) or state.floor end
 	local wings = map and wing and Floors.Wings(map)
 	if wings and wings[wing] and wings[wing].floors[1] then state.floor = wings[wing].floors[1] end
 	Show()
@@ -2075,8 +2007,7 @@ end
 function Journal.Toggle(open)
 	if open == nil then open = not Journal.IsOpen() end
 	if open then
-		-- In a dungeon, on that one (on the boss you have targeted); else as it was left; on a run, on the dungeon
-		-- being run.
+		-- Which dungeon to show: the one you're in, or the last one open, or the one ShyQuest is guiding you to.
 		local here = Here()
 		if here and here ~= state.map then
 			Journal.Open(here, Targeted(here))
@@ -2097,7 +2028,6 @@ function Journal.Toggle(open)
 	if own.box then Shy.HUD.Update(own.box) end
 end
 
--- The map window opened while the journal stood in its own: that window closes (the face goes into the map's).
 function Journal.Yield()
 	if not (T.db and T.db.journal.open) then return false end
 	T.db.journal.open = false
@@ -2105,7 +2035,7 @@ function Journal.Yield()
 	return true
 end
 
--- /shy dungeons [name]: opens on a dungeon or a boss named in part. With no name it opens, or closes.
+-- /shy dungeons [name]. Part of a dungeon's or boss's name is enough. Without one it opens or closes the journal.
 function Journal.Command(words)
 	words = strtrim(words or "")
 	if words == "" then
@@ -2122,9 +2052,9 @@ end
 
 if Shy.Command then Shy.Command("dungeons", "bosses and loot, on the dungeon or boss you name", Journal.Command) end
 
--- What changes what a page says: a drop noted, a star, the gear, a run started or stopped.
+-- Something a page shows has changed.
 local function Changed()
-	-- (Its own window is not kept open from one session to the next: nothing is made until it is asked for.)
+	-- Nothing is created yet. Clear the saved flag, so the shell doesn't open again by itself after a login.
 	if not own.face then
 		if T.db then T.db.journal.open = false end
 		return
@@ -2136,7 +2066,7 @@ Shy:On("SHY_MAPS_WANT", Changed)
 Shy:On("SHY_MAPS_RUN", Changed)
 Shy:On("SHY_GEAR", Changed)
 Shy:On("SHY_DUNGEON_RUN", Changed)
--- (A part turned off or on: ShyGear's choices, ShyGroup's key, ShyQuest's quests go or come.)
+-- Another addon was turned off or on.
 Shy:On("SHY_SLEPT", Changed)
 Shy:On("SHY_JOINED", Changed)
 ns.OnApply(Changed)

@@ -1,56 +1,51 @@
--- Staying alive: what is dangerous where the route leads, what to drink when health runs low, and air.
---   Danger: hostile elites, rares and creatures well above the player whose spawns lie within REACH
---     of the leading stop are named under it on the card (ns.cardNotes), the same ones tooltips flag
---     (Hover.lua, H.Danger). Spawns come from the data. Hostile means no title, no quests and no
---     side, or the other side's. Careful play only, and off with tooltips' "Warn about dangerous
---     creatures".
---   Low health: ShyCore's alert (Shy.Alarm) under the character, with the best healing in the bags
---     (a healthstone, a potion, a bandage), off cooldown first. Health is secret to addons, so the
---     game evaluates it on a curve and the alert's strength is set from that. It fades in under LOW
---     of full health with nothing read.
---   Air and fatigue: the game's mirror timers. Under COMING seconds of breath, or whenever fatigue
---     drains, the alert warns over the head in amber. Under AIR it turns red and flies down under
---     the character. It counts the seconds down, with its weave full when it first shows.
--- Careful play (the hardcore route, or a hardcore realm) is stricter, never louder: more creatures
--- count, the reach is wider and the alert comes sooner. Nothing here plays a sound or writes in chat.
+-- Warnings that keep you alive. No sounds, no chat.
+--
+--   Danger      In careful play (the hardcore route or a hardcore realm), the card names hostile elites, rares and
+--               much higher creatures near your next step.
+--   Low health  An alert under your character with the best healing item you carry. Your health is a secret value,
+--               so the alert's opacity comes from a curve the game evaluates.
+--   Breath and  An alert that counts down (the game's mirror timers). It starts as a warning and turns urgent when
+--   fatigue     there's little left.
+--
+-- In careful play the alerts also come sooner. This file also adds the settings for the route's errands.
 
 local ADDON, ns = ...
 local T = ns.T
 local D, L, W = ns.Data, ns.Log, ns.World
-local UI = Shy.UI
 
 local Safety = {}
 ns.Safety = Safety
 
-T.defaults.safety = { on = true }    -- the low health and air alerts
+T.defaults.safety = { on = true }    -- the alerts
 
-local UNITS = 9999
-local REACH, REACH_CAREFUL = 120, 200      -- yards from the leading stop
-local STEEP_CAREFUL = 4                    -- careful: levels above the player that count
-Safety.STEEP = 5                           -- ... and otherwise: well above, a danger in any play
-Safety.SPAN = 5                            -- levels a creature's range may span and still be its own
+-- CAREFUL is the value in careful play.
+local UNITS = 9999                         -- a map's width and height in the spawn data
+local REACH, REACH_CAREFUL = 120, 200      -- yards from the next step
+local STEEP_CAREFUL = 4                    -- a normal creature this many levels above you is dangerous
+Safety.STEEP = 5
+Safety.SPAN = 5                            -- see Threat
 local NAMED = 1                            -- creatures named in the note; the rest are counted
-local LOW, LOW_CAREFUL = 0.35, 0.5         -- share of health under which the alert shows
-local FADE = UI.MOTION.quick                          -- ... fading in over this much more
-local COMING, COMING_CAREFUL = 40, 60      -- seconds of breath under which it warns (in the head, breath's blue)
-local BREATH = Shy.Theme.SIGN.breath        -- breath's own color, as its bar in the drawer
-local AIR, AIR_CAREFUL = 20, 30            -- ... and is urgent (red, down under the character)
+local LOW, LOW_CAREFUL = 0.35, 0.5         -- share of health where the alert is fully visible
+local FADE = 0.1                           -- share of health above that where it starts to appear
+local COMING, COMING_CAREFUL = 40, 60      -- seconds of breath left: warning
+local BREATH = Shy.Theme.SIGN.breath
+local AIR, AIR_CAREFUL = 20, 30            -- seconds of breath or fatigue left: urgent
 
--- Careful play: the hardcore route or a hardcore realm.
 function Safety.Careful()
 	return T.db.guide.hardcore == true or C_GameRules.IsHardcoreActive()
 end
 
--- Danger near the lead
+-- Danger near the next step
 
-local maps = {}              -- map -> { { npc, north, west }, ... } the hostile creatures' spawns on it
+local maps = {}              -- map -> { { npc, north, west }, ... }, hostile spawns (OnMap)
 
+-- NPCs with a title or a quest are friendly to someone, so they don't count.
 local function Hostile(npc)
 	if npc.title or (npc.gives and npc.gives[1]) or (npc.takes and npc.takes[1]) then return false end
 	return npc.side == "" or not L.Friendly(npc)
 end
 
--- A map's world rectangle, for placing every spawn on it with two lookups.
+-- A map's corner and size in world yards: north, west, and the signed change across it.
 local function Rect(map)
 	local continent, n0, w0 = W.ToWorld(map, 0, 0)
 	local _, n1, w1 = W.ToWorld(map, UNITS, UNITS)
@@ -58,7 +53,7 @@ local function Rect(map)
 	return n0, w0, n1 - n0, w1 - w0
 end
 
--- Every hostile creature's spawn on a map, read from the data once.
+-- Every hostile spawn on a map, cached. `cells` in the list is a grid for Round: "row:column" -> spawn indexes.
 local function OnMap(map)
 	local list = maps[map]
 	if list then return list end
@@ -82,7 +77,6 @@ local function OnMap(map)
 			end
 		end
 	end
-	-- Each spawn by the square of the grid it stands in (REACH_CAREFUL a side), by its place in the list.
 	local cells = {}
 	for index, spawn in ipairs(list) do
 		local key = math.floor(spawn.north / REACH_CAREFUL) .. ":" .. math.floor(spawn.west / REACH_CAREFUL)
@@ -97,8 +91,7 @@ local function OnMap(map)
 	return list
 end
 
--- The spawns of a map within `reach` (REACH_CAREFUL at most) of a place could be: those in the nine squares
--- round it, in the list's own order.
+-- The spawns in the nine grid cells around a place, in list order. That covers everything within REACH_CAREFUL yards.
 local function Round(list, north, west)
 	local out = {}
 	if not list.cells then return out end
@@ -113,15 +106,14 @@ local function Round(list, north, west)
 	return out
 end
 
--- How dangerous a creature is to the player: { kind, why, above } or nil.
+-- Returns { kind, why, above } if the creature is dangerous. `kind` is "" for a normal creature that's only much
+-- higher than you. `above` is how many levels higher.
 local function Threat(npc, careful)
 	local danger = ns.Hover and ns.Hover.Danger and ns.Hover.Danger(npc.id)
-	-- (A span wider than SPAN levels is the data's guess, not the creature's: a cat of 7 to 30. Its low end.)
+	-- A level range wider than SPAN (7 to 30, say) is a guess in the data, so use its low end.
 	local level = npc.maxLevel
 	if npc.minLevel and level - npc.minLevel > Safety.SPAN then level = npc.minLevel end
 	local above = level - L.Level()
-	-- Only what is really dangerous: an elite, or a creature well above you (a ravasaur pack), not every
-	-- creature a level or two up near the stop.
 	if not danger and above >= (careful and STEEP_CAREFUL or Safety.STEEP) then
 		danger = { kind = "", why = ("%d levels above you"):format(above) }
 	end
@@ -129,7 +121,7 @@ local function Threat(npc, careful)
 	return danger
 end
 
--- The dangerous creatures within reach of a place, the worst first: { { npc, danger } }.
+-- Dangerous creatures near a place, worst first: { { npc, danger } }.
 function Safety.Near(map, north, west, careful)
 	local reach, found, seen = careful and REACH_CAREFUL or REACH, {}, {}
 	for _, spawn in ipairs(Round(OnMap(map), north, west)) do
@@ -137,7 +129,7 @@ function Safety.Near(map, north, west, careful)
 		local apart = not seen[npc] and W.Between(north, west, spawn.north, spawn.west)
 		if apart and apart <= reach then
 			local danger = Threat(npc, careful)
-			-- (Only above you, no elite or rare: it counts at the stop itself, REACH, not the careful reach.)
+			-- A normal creature always uses the shorter REACH.
 			if danger and (danger.kind ~= "" or apart <= REACH) then
 				seen[npc] = true
 				found[#found + 1] = { npc = npc, danger = danger }
@@ -153,8 +145,9 @@ function Safety.Near(map, north, west, careful)
 	return found
 end
 
--- The hostile creatures `keep(npc)` picks whose spawns lie within `reach` yards (REACH_CAREFUL at most) of a way,
--- in Data.lua's places format: each once, in the order the way meets them.
+-- Hostile creatures along a path that keep(npc) accepts, each once, in the order you'd meet them.
+--   places   the path, in Data.lua's places format
+--   reach    yards from the path, REACH_CAREFUL at most (see Round)
 function Safety.Along(places, reach, keep)
 	local found, seen = {}, {}
 	local function Look(map, north, west)
@@ -171,7 +164,7 @@ function Safety.Along(places, reach, keep)
 		for i = 1, #points - 1, 2 do
 			local continent, north, west = W.ToWorld(place.map, points[i], points[i + 1])
 			if continent and north then
-				-- Looked at every `reach` yards along the way, so nothing between two points is missed.
+				-- Check every `reach` yards so nothing between two points is missed.
 				local steps = last and math.max(1, math.ceil(W.Between(last[1], last[2], north, west) / reach)) or 1
 				for step = last and 1 or steps, steps do
 					local share = step / steps
@@ -184,11 +177,10 @@ function Safety.Along(places, reach, keep)
 	return found
 end
 
-local said = {}              -- the note last worked out: { key, text }
+local said = {}              -- the last note, cached: { key, text }
 
 local function Note(stop)
 	if not T.db.hover.careful or stop.kind == "errand" or not stop.map or not stop.north then return nil end
-	-- Careful play only, as the tooltips and the chat warning are.
 	local careful = Safety.Careful()
 	if not careful then return nil end
 	local key = ("%d:%d:%d:%d:%s"):format(stop.map, stop.x or 0, stop.y or 0, L.Level(), tostring(careful))
@@ -205,13 +197,16 @@ local function Note(stop)
 	if said.text then return said.text, nil, "kill" end
 end
 
--- The alerts: low health and air
+-- The alerts
 
-local HEALTH, AIR_ALARM = "shyquest.health", "shyquest.air"   -- the two alerts (Shy.Alarm)
-local curve, curveFor
-local pick                   -- the item the alert offers: { id, icon, name }
-local timer                  -- the mirror timer counting down: { name, label, max, scale }
+local HEALTH, AIR_ALARM = "shyquest.health", "shyquest.air"   -- Shy.Alarm ids
+local curve, curveFor        -- curveFor: whether it was made for careful play
+local pick                   -- the healing item in the alert: { id, icon, name, def }
+-- The running breath and fatigue timers, by name: { name, label, max, scale, first }. Both can run at once.
+local timers = {}
+local TIMED = { BREATH = true, EXHAUSTION = true }   -- Feign Death has a mirror timer too
 
+-- Health to opacity: 1 when low, 0 when healthy.
 local function Curve()
 	local careful = Safety.Careful()
 	if curve and curveFor == careful then return curve end
@@ -225,7 +220,7 @@ local function Curve()
 	return curve
 end
 
--- Your health as a share (0 to 1), as the game evaluates it: a secret, for the alert's weave to show as is.
+-- Your health from 0 to 1. It's a secret value: pass it on, don't read it.
 local whole
 local function Whole()
 	if not whole then
@@ -237,7 +232,7 @@ local function Whole()
 	return UnitHealthPercent("player", true, whole)
 end
 
--- What heals, by kind: healthstones first, then potions, then bandages, each strongest first.
+-- Item ids: healthstones, then potions, then bandages, strongest first in each. Bandages are ranked by item id.
 local healing
 local function Healing()
 	if healing then return healing end
@@ -261,11 +256,11 @@ end
 
 local function Ready(id)
 	local start, duration = C_Item.GetItemCooldown(id)
+	-- Up to 1.5 seconds is just the global cooldown.
 	return not start or start == 0 or (duration or 0) <= 1.5
 end
 
--- What of it is in the bags, best first: read again only when the bags change (BAG_UPDATE_DELAYED), not at
--- every change of health.
+-- The healing items you carry, best first. Cached until your bags change, because Health runs on every UNIT_HEALTH.
 local carried
 function Safety.Carried()
 	if not carried then
@@ -277,7 +272,7 @@ function Safety.Carried()
 	return carried
 end
 
--- The item to offer: the first that is carried and usable, off cooldown before on it.
+-- The best usable item, preferring one that's off cooldown.
 function Safety.Pick()
 	local later
 	for _, id in ipairs(Safety.Carried()) do
@@ -293,9 +288,8 @@ local function Shown()
 	return T.db.safety.on and not UnitIsDeadOrGhost("player")
 end
 
--- Low health: the alert under your character, with the best healing you carry (grey while it cools down)
--- and how many. It is raised whenever there is something to drink; its strength is the curve on your
--- health, so it shows only as health runs low, and never flies (it could come again and again in a fight).
+-- The low health alert is up whenever you carry a healing item. Addons can't test health, so the curve keeps it
+-- invisible until you're low.
 local function Health()
 	local Alarm = Shy.Alarm
 	local id = Shown() and Safety.Pick() or nil
@@ -307,7 +301,7 @@ local function Health()
 		pick = { id = id, icon = C_Item.GetItemIconByID(id), name = C_Item.GetItemNameByID(id) or "" }
 	end
 	local count = C_Item.GetItemCount(id)
-	-- (One alert, raised again with what changed in it: every change of health raises it.)
+	-- Reuse one table: this runs on every health change.
 	local def = pick.def
 	if not def then
 		def = { priority = 10, title = "LOW HEALTH", alpha = function() return UnitHealthPercent("player", true, Curve()) end }
@@ -317,46 +311,41 @@ local function Health()
 	Alarm.Raise(HEALTH, def)
 end
 
-local function Seconds()
-	if not timer then return nil end
-	-- (As it starts, what its event said, as the game's own bar takes it: asked then, the game may not say yet.)
-	local left = timer.first or GetMirrorTimerProgress(timer.name)
+local function Seconds(each)
+	-- `first` is the value from the start event. GetMirrorTimerProgress may not have one yet at that point.
+	local left = each.first or GetMirrorTimerProgress(each.name)
 	if left == nil then return nil end
 	return left / 1000
 end
 
--- Air or fatigue running out: the urgent alert (it takes the head and flies down under your character),
--- counting down while a timer drains under its mark.
+-- The breath and fatigue alert. With both timers running, it shows the one with less time left.
 local function Air()
 	local Alarm = Shy.Alarm
-	-- Breath and fatigue only: feign death's timer is one you started yourself.
-	local danger = timer and (timer.name == "BREATH" or timer.name == "EXHAUSTION")
-	local left = Shown() and danger and timer.scale < 0 and Seconds()
 	local careful = Safety.Careful()
-	local breath = timer and timer.name == "BREATH"
-	-- Breath warns under COMING and is urgent under AIR; fatigue warns while it drains and is urgent under
-	-- AIR too.
-	local coming = breath and (careful and COMING_CAREFUL or COMING) or math.huge
-	if not (left and left <= coming) then
+	local coming = careful and COMING_CAREFUL or COMING
+	local lowest, left
+	for name, each in pairs(timers) do
+		local seconds = each.scale < 0 and Seconds(each)
+		-- Fatigue warns as soon as it starts to drain.
+		if seconds and (name ~= "BREATH" or seconds <= coming) and (not left or seconds < left) then lowest, left = each, seconds end
+	end
+	if not (lowest and Shown()) then
 		Alarm.Clear(AIR_ALARM)
 		return
 	end
+	local breath = lowest.name == "BREATH"
 	local urgent = left <= (careful and AIR_CAREFUL or AIR)
-	-- The weave is full as it first shows and runs out with the air, so its length tells the time left.
-	local span = breath and coming or timer.max / 1000
-	-- Breath in its own blue and its bubbles, as its bar in the drawer: the bar became the head.
+	-- The alert's bar is full when it first shows.
+	local span = breath and coming or lowest.max / 1000
 	Alarm.Raise(AIR_ALARM, {
-		priority = 20, warn = not urgent, fly = urgent, covers = timer.name, title = timer.label or "",
+		priority = 20, warn = not urgent, fly = urgent, covers = lowest.name, title = lowest.label or "",
 		sign = breath and "breath" or nil, color = breath and BREATH or nil,
 		right = ("%ds"):format(math.max(0, math.ceil(left))),
 		share = math.max(0, math.min(1, left / span)),
 	})
 end
 
-local built = false
-local function Build()
-	built = true
-end
+local built = false          -- true from login on
 
 function Safety.Apply()
 	if not built then return end
@@ -364,21 +353,39 @@ function Safety.Apply()
 	Health()
 end
 
--- The count down is looked at while a timer runs, WATCH seconds apart: a driver with that pace (made at login),
--- resting while no timer runs.
-local WATCH = 0.1
+-- Updates the countdown while a timer runs.
+local WATCH = 0.1            -- seconds between updates
 local watch
 local function Watch()
 	Air()
-	return timer ~= nil
+	return next(timers) ~= nil
+end
+
+-- `paused` is 0 or 1. A paused timer has scale 0, so Air skips it.
+local function Start(name, first, maxValue, scale, paused, label)
+	if not TIMED[name] then return end
+	timers[name] = { name = name, label = label or name, max = math.max(1, maxValue or 1),
+		scale = paused and paused > 0 and 0 or scale or -1, first = first }
+end
+
+-- Timers already running after a /reload or a loading screen: MIRROR_TIMER_START doesn't fire for them again.
+local MIRRORS = 3            -- how many mirror timers the game has
+local function Running()
+	wipe(timers)
+	for i = 1, MIRRORS do
+		local name, _, maxValue, scale, paused, label = GetMirrorTimerInfo(i)
+		-- Without `first`, as the value here is what the timer started from, not what's left.
+		Start(name, nil, maxValue, scale, paused, label)
+	end
 end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
 Shy.Entered(events)
-events:SetScript("OnEvent", Shy.Clocked("safety: an event", function(self, event, name, value, maxValue, scale, _, label)
+events:SetScript("OnEvent", Shy.Clocked("safety: an event", function(self, event, name, value, maxValue, scale, paused, label)
 	if event == "PLAYER_LOGIN" then
-		Build()
+		built = true
 		watch = watch or Shy.Driver(self, "safety: air counting down", Watch, nil, WATCH)
 		for _, each in ipairs({ "BAG_UPDATE_DELAYED", "BAG_UPDATE_COOLDOWN", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST",
 			"PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "MIRROR_TIMER_START", "MIRROR_TIMER_STOP", "MIRROR_TIMER_PAUSE" }) do
@@ -389,24 +396,26 @@ events:SetScript("OnEvent", Shy.Clocked("safety: an event", function(self, event
 		Safety.Apply()
 		return
 	end
-	-- (Health changing says nothing of the air, nor of what you carry: the alert is raised again, no more.)
 	if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
 		Health()
 		return
 	end
 	if event == "BAG_UPDATE_DELAYED" then carried = nil end
-	if event == "MIRROR_TIMER_START" then
-		timer = { name = name, label = label or name, max = math.max(1, maxValue or 1), scale = scale or -1, first = value }
+	if event == "PLAYER_ENTERING_WORLD" then
+		Running()
+	elseif event == "MIRROR_TIMER_START" then
+		Start(name, value, maxValue, scale, paused, label)
 	elseif event == "MIRROR_TIMER_STOP" then
-		if timer and timer.name == name then timer = nil end
+		if name then timers[name] = nil end
 	elseif event == "MIRROR_TIMER_PAUSE" then
-		if timer and timer.name == name then timer.scale = value and value > 0 and 0 or -1 end
+		local each = timers[name]
+		if each then each.scale = value and value > 0 and 0 or -1 end
 	end
-	if watch and event:find("^MIRROR_TIMER") then
-		if timer then watch:Wake() else watch:Rest() end
+	if watch and (event == "PLAYER_ENTERING_WORLD" or event:find("^MIRROR_TIMER")) then
+		if next(timers) then watch:Wake() else watch:Rest() end
 	end
 	Air()
-	if timer then timer.first = nil end
+	for _, each in pairs(timers) do each.first = nil end
 	Health()
 end))
 
@@ -415,12 +424,12 @@ ns.OnApply(function() Safety.Apply() end)
 ns.cardNotes = ns.cardNotes or {}
 table.insert(ns.cardNotes, Note)
 
--- Settings: the alerts, the stops the route adds by itself, and what a window can do by itself (off unless asked for).
+-- Settings. Most belong to other files and are listed here together.
 local function Petted()
 	local _, class = UnitClass("player")
 	return class == "HUNTER" or class == "WARLOCK"
 end
--- Read when it is used: nothing on screen to draw again.
+-- For settings with nothing on screen to redraw.
 local function AtUse() end
 
 T:Settings({
@@ -443,12 +452,29 @@ T:Settings({
 		desc = "A weapon master becomes a stop when there's a weapon to learn." },
 	{ key = "stash.take", label = "Bank and mailbox", words = "errand quest items",
 		desc = "Your bank or mailbox becomes a stop when it holds something a quest needs." },
+	{ key = "stash.away", label = "Store for later", words = "errand bank deposit",
+		desc = "A bank you pass becomes a stop when you carry something no quest needs for a while." },
+	{ key = "bags.sell", label = "Sell or drop", words = "errand vendor full bags space",
+		desc = "A nearby vendor becomes a stop when your bags are nearly full." },
+	{ key = "classQuests.on", label = "Class quests", words = "errand spells",
+		desc = "Quests that teach your class a spell become stops." },
 	{ key = "camp.on", label = "Campfires and cooking", words = "errand boat",
 		desc = "Reminds you to sit by campfires, and to cook on boat rides." },
 	{ key = "pets.on", label = "Your pet", words = "errand hunter warlock beast training", shown = Petted,
 		desc = "Your pet's trainer, its new skills and your class's pet quests become stops." },
+	{ key = "pets.lead", label = "Pet quests first", words = "errand hunter warlock", shown = Petted, sub = true,
+		enabled = function() return T.db.pets.on end,
+		apply = function()
+			ns.Apply()
+			if T.db.pets.lead then ns.Pets.Lead() end
+		end,
+		desc = "Your class's pet quests come before your other quests." },
 	{ key = "legacy.on", label = "Legacy points", words = "suggestion",
 		desc = "The quest window tells you when you have Legacy points to spend." },
+	{ key = "bags.room", label = "What to drop", words = "suggestion full bags space",
+		desc = "With no room for a quest item, the quest window names something you can drop." },
+	{ key = "death.quotes", label = "Death quotes", words = "die dead body",
+		desc = "The quest window shows a quote each time you die." },
 
 	{ section = "Done for you" },
 	{ key = "supplies.auto", label = "Buy what you need", words = "vendor auto buy food water reagents", apply = AtUse,

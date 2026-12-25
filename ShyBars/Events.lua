@@ -1,42 +1,41 @@
--- The one hub that feeds every ShyBars button: one frame hears the game, buttons are kept by the action slot they
--- hold, and what changed is drawn once, on the next frame, for the buttons it touches. A slot that changes draws
--- only its own buttons. Many events in one frame make one pass. A button out of sight is drawn as it shows.
--- Range and usability come slot by slot and are drawn at once. The one driver rests while nothing is due and no
--- button blinks.
+-- One frame listens to the game for every button, so eight bars don't each register the same events.
 --
---   Events.Add(button)       a button the hub feeds (Button.New adds its own)
---   Events.Remove(button)    no longer fed: its range check and its slot let go
---   Events.Refresh(button)   draw it whole on the next frame; nil: every button
---   Events.Part(part)        draw one part of every button on the next frame (Button.Part: "fit", "cooldown"...)
---   Events.All()             every button fed, as a set (button -> true). Read it, don't keep it
---   Events.Moved(button)     its action slot changed (a click, a page, restricted code): kept under the new one
---   Events.Wants(button)     its range check as its settings and slot say now
---   Events.Flashing(button, on)   it blinks (auto-attack, auto-shot) or stops
---   Events.Grid()            true while the game shows every slot (something is on the cursor, or Quick Keybind)
---   Events.Binding(on)       the game's Quick Keybind mode came up or went (Button.lua): every slot shows
---   Events.S[button]         what the hub keeps of a button: action, checks (range checked), seen, flashing
---   Events.glows             spell id -> true while the game lights it. Read it, don't change it
---   Events.Pass(elapsed)     the driver's frame: what is due, drawn; true while a button blinks
+-- Events only mark what changed. Pass redraws it once on the next frame: whole buttons (`dirty`), or one part of
+-- every button (`news`). Hidden buttons are skipped and redrawn when they show (`stale`). Range, usability, glows,
+-- power and casts update at once instead.
+--
+--   Events.Add(button)            starts updating a button
+--   Events.Remove(button)         stops
+--   Events.Refresh(button)        redraws it on the next frame, or every button if nil
+--   Events.Part(part)             redraws one part of every button on the next frame (see PARTS)
+--   Events.All()                  every button, as a set. Read only.
+--   Events.Moved(button)          its action slot changed
+--   Events.Wants(button)          turns its range check on or off to match its settings
+--   Events.Flashing(button, on)   starts or stops its blink (auto-attack, auto-shot)
+--   Events.Grid()                 true while empty slots should show: dragging something, or in Quick Keybind mode
+--   Events.Binding(on)            Quick Keybind mode turned on or off
+--   Events.S[button]              its state: action, checks (range checked), seen, flashing. Read only.
+--   Events.glows                  spell IDs the game is highlighting, as a set. Read only.
+--   Events.Pass(elapsed)          one frame's redraw. Returns true while a button blinks.
 
 local ADDON, ns = ...
 
 local Events = {}
 ns.Events = Events
 
--- A blink as the game's: ATTACK_BUTTON_FLASH_TIME lit, then as long dark (Skin.BUTTON.blink).
+-- Seconds lit, then as long dark.
 local FLASH = { half = Shy.Skin.BUTTON.blink }
 
 local S = {}
 Events.S = S
+-- bySlot: action slot -> its buttons. checking: action slot -> how many of our buttons need its range.
 local all, bySlot, checking = {}, {}, {}
 local dirty, stale, flashing = {}, {}, {}
--- What changed for every button since the last pass: icon, cooldown, lost (loss of control), state, count, usable,
--- keys, equipped.
 local news = {}
-local glows = {}       -- spell id -> true while the game lights it
+local glows = {}
 Events.glows = glows
 local grid = false
-local binding = false   -- the game's Quick Keybind mode is up
+local binding = false   -- Quick Keybind mode is on
 local clock = 0
 local driver
 
@@ -71,7 +70,7 @@ local function Index(button, action)
 	end
 end
 
--- Range is checked for a slot while any shown button of ours holding an action there asks for it.
+-- The range check is per slot, so it stays on until the last button using it stops.
 local function Check(slot, on)
 	local n = (checking[slot] or 0) + (on and 1 or -1)
 	if n <= 0 then
@@ -96,16 +95,16 @@ function Events.Wants(button)
 	local st = S[button]
 	if not st then return end
 	local wants = st.seen and st.action ~= nil and ns.Button.Ranged(button) and Has(st.action)
-	-- (A new slot: let the old one go first.)
+	-- The slot changed, so stop checking the old one first.
 	if st.checks and st.checkSlot ~= st.action then SetChecks(button, false) end
 	SetChecks(button, wants and true or false)
 end
 
 ---------------------------------------------------------------------------
--- The pass
+-- Redrawing
 ---------------------------------------------------------------------------
 
-local fresh = {}       -- drawn whole in this pass: its parts are drawn already
+local fresh = {}       -- fully redrawn this pass, so its parts can be skipped
 
 local function Draw(button)
 	dirty[button] = nil
@@ -119,6 +118,7 @@ local function Draw(button)
 	Events.Wants(button)
 end
 
+-- "lost" is loss of control, "fit" the heal strip.
 local PARTS = { "icon", "cooldown", "lost", "state", "count", "usable", "keys", "equipped", "fit" }
 
 local function Parts()
@@ -146,14 +146,13 @@ local function Blink(elapsed)
 		return false
 	end
 	clock = (clock + elapsed) % (2 * FLASH.half)
-	-- (Lit for the first half, dark for the second.)
 	local lit = clock < FLASH.half
 	for button in pairs(flashing) do ns.Button.Blink(button, lit) end
 	return true
 end
 
 local function Pass(elapsed)
-	-- (A draw may mark another button: drawn in this pass too.)
+	-- Not a pairs loop: drawing a button can mark others.
 	local button = next(dirty)
 	while button do
 		Draw(button)
@@ -168,7 +167,7 @@ Events.Pass = Pass
 driver = Shy.Driver(hub, "ShyBars: buttons", Pass)
 
 ---------------------------------------------------------------------------
--- What the game says
+-- Game events
 ---------------------------------------------------------------------------
 
 local function Slot(slot)
@@ -189,8 +188,7 @@ local function Part(part)
 end
 Events.Part = Part
 
--- A macro changed: only a button holding a macro shows it, or one whose action is not known yet. A macro put on a
--- slot or taken off comes as that slot's change.
+-- A macro changed. Redraws buttons that hold one, or whose action isn't known yet.
 local function Macros()
 	for button in pairs(all) do
 		local p = ns.Button.Parts(button)
@@ -235,8 +233,7 @@ end
 
 local ON = {
 	PLAYER_ENTERING_WORLD = Every,
-	-- (A form taken: its pages turn in restricted code, which draws the buttons that move. The rest change only their
-	-- picture and state, as the game's own buttons do.)
+	-- Buttons whose slot changes with the form are redrawn by Events.Moved. The rest only need these two.
 	UPDATE_SHAPESHIFT_FORM = function()
 		Part("icon")
 		Part("state")
@@ -288,7 +285,7 @@ local ON = {
 	SPELL_FLYOUT_UPDATE = function() ns.Button.Flyouts() end,
 }
 
--- A spell the game put on a bar (on a flyout there too): that slot's buttons wear the new mark.
+-- The game put a new spell on a bar, or on a flyout there.
 local function Pushed(spell, slot)
 	ns.Button.Pushed(spell, slot)
 	if slot ~= nil and not issecretvalue(slot) then Slot(slot) end
@@ -296,15 +293,13 @@ end
 ON.SPELL_PUSHED_TO_ACTIONBAR = Pushed
 ON.SPELL_PUSHED_TO_FLYOUT_ON_ACTIONBAR = Pushed
 
--- Only yours: these are heard for the player alone (MINE).
+-- Unit events registered for the player only.
 local MINE = { UNIT_POWER_FREQUENT = true }
 
--- Your power: a picture filling with it follows (Button.Power), while any does.
 ON.UNIT_POWER_FREQUENT = function()
 	if ns.Button.Shorts() then ns.Button.Power() end
 end
 
--- Your casts: the button you cast from fills (Button.Cast).
 for event, what in pairs({
 	UNIT_SPELLCAST_START = "start", UNIT_SPELLCAST_CHANNEL_START = "channel",
 	UNIT_SPELLCAST_STOP = "stop", UNIT_SPELLCAST_SUCCEEDED = "stop",
@@ -321,14 +316,14 @@ hub:SetScript("OnEvent", Shy.Clocked("ShyBars: button events", function(_, event
 	ON[event](...)
 end))
 Shy.Entered(hub)
--- (A spell learned or lost: flyouts read again, and every button, whose costs may have changed.)
+-- You learned or lost a spell. Costs can change too, so redraw everything.
 Shy:On("SHY_SPELLS", Shy.Clocked("ShyBars: spells changed", function()
 	ns.Button.Flyouts()
 	Every()
 end))
 
 ---------------------------------------------------------------------------
--- The buttons fed
+-- Adding and removing buttons
 ---------------------------------------------------------------------------
 
 local function Shown(button)
@@ -348,7 +343,6 @@ local function Hidden(button)
 	st.seen = false
 	SetChecks(button, false)
 	flashing[button], st.flashing = nil, false
-	-- (Unseen, it hears nothing: drawn whole as it shows again.)
 	stale[button] = true
 end
 

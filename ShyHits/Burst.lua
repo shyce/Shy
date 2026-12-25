@@ -136,7 +136,7 @@ function X.Play(e, kind, r, g, b, wait, unit)
 			s:SetRotation(0)
 			s.wide = nil
 		else
-			-- Spread evenly round the circle, each in its own slice, with more thrown up than down.
+			-- Spread evenly round the circle, one per slice, with more thrown up than down.
 			local angle = (i - 1 + random()) * TURN / n
 			local speed = Between(SHARD.speed) * unit
 			fx.vx[i], fx.vy[i] = cos(angle) * speed, (sin(angle) + SHARD.up) * speed

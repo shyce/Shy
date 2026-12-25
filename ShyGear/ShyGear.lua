@@ -237,10 +237,6 @@ function T:OnLogin()
 		ns.Refresh()
 	end)
 	Shy:On("SHY_BUILD", ns.Refresh)   -- the talent build you play changed
-	Shy:On("SHY_TALENTS", function()  -- talents staged or changed in our talent window
-		if ns.ForgetTalents then ns.ForgetTalents() end
-		ns.Refresh()
-	end)
 	ns.SetupTooltip()
 	ns.SetupRewards()
 	ns.SetupBags()

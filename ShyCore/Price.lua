@@ -1,19 +1,18 @@
--- Shy.Price: what a thing fetches, one way for the whole family. A vendor's price is the game's. The auction
--- house's is the auction addon's book where it is on (its scans). Without it, it's a book another addon keeps.
---   Shy.Price.Vendor(item)          copper a vendor pays for one: 0 when no vendor buys it, nil while the game
---                                   hasn't loaded the item
---   Shy.Price.Auction(item)         what one goes for at the auction house, and when that was seen; nil without one
---   Shy.Price.Cut()                 the share of a sale the auction house keeps (a faction's 5% without the auction addon)
---   Shy.Price.Fetch(item, count)    what `count` of it fetch at the auction house, less its cut; nil without a price
---   Shy.Price.Better(vendor, house) "auction" when the auction house pays a tenth more than a vendor, else "vendor"
---                                   (both whole sums in copper; house nil: "vendor")
---   Shy.Price.Book(read)            another addon's book: read(item) -> copper, at. Asked only without the auction addon.
+-- Shy.Price: vendor and auction prices, in copper. Auction prices come from ShyAuction, or from another addon's
+-- saved prices (Price.Book) when ShyAuction is off.
+--
+--   Shy.Price.Vendor(item)          what a vendor pays for one. 0 if vendors won't buy it, nil if the item isn't loaded
+--   Shy.Price.Auction(item)         the price of one and when it was seen (as time()), or nil
+--   Shy.Price.Cut()                 the auction house's share of a sale, 0 to 1
+--   Shy.Price.Fetch(item, count)    what you'd get for `count` at the auction house after its cut, or nil
+--   Shy.Price.Better(vendor, house) "auction" or "vendor". Both are totals, and `house` can be nil
+--   Shy.Price.Book(read)            adds a source for when ShyAuction is off: read(item) returns copper, at
 
 local P = {}
 Shy.Price = P
 
-local CUT = 0.05      -- a faction's auction house
-local BETTER = 1.1    -- the auction house must pay this much more than a vendor to be worth the trip
+local CUT = 0.05      -- at a faction's auction house
+local BETTER = 1.1    -- the auction house must pay this many times the vendor's price to be worth the trip
 
 local books = {}
 

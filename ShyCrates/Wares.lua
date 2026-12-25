@@ -1,8 +1,9 @@
 -- The crates' foot, laid out like the auction house's scan bar: mark and words at the left, what to get in the
 -- middle (each item's slot, count and price, in the crates' order, bought ones ticked off), and one button at the
 -- right that works through it a click at a time:
---   "buy" (the auction house's Crates page): Buy next asks the price of the next item, as many as your crates
---          take. Pay pays it. Greyed while the price is asked and while it's bought. A chip asks for its own item.
+--   "buy" (the auction house's Crates page): Buy next requests the price of the next item, as many as your
+--          crates take. Pay buys it. Disabled during the price request and the purchase. Clicking a chip requests the
+--          price of that chip's item.
 --   "fill" (the crates window): Fill next, a secure button, fills the next crate ready, else opens the next.
 --          Greyed with a countdown while one fills.
 --   local foot = ns.Wares.New(band, L, kind)   L: the scan bar's measures (pad, market, button, buttonHeight)
@@ -138,7 +139,7 @@ function Meta:Press()
 	if next then Buy(next.item, next.count) end
 end
 
--- The width text would take. The string's own text is put back.
+-- Returns the width `text` would take in fs. Restores the text fs had.
 local function Wide(fs, text)
 	local was = fs:GetText()
 	fs:SetText(text or "")

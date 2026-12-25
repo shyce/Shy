@@ -55,7 +55,7 @@ local T = Shy:NewAddon(ADDON, {
 	share = { settings = "apart backward bagRow bagbar bar costly keys latest marks oldest order pins repair repairReport sellJunk sellReport tooltip",
 		mine = "columns bankColumns keptFromSale repairGuild searches",
 		items = { order = { "bags", "type", "worth", "age" }, latest = { "type", "worth", "age" } } },
-	defaults = {},   -- each file adds its own (T.defaults.x = ...)
+	defaults = {},   -- filled by each file (T.defaults.x = ...)
 	-- Applied while turned off without a reload (OnSleep).
 	rest = { bagbar = false, sellJunk = false, repair = false, tooltip = false },
 	-- One-time migration flags. These are account facts that a reset must not clear.
@@ -100,7 +100,7 @@ local PARTS = { "Scan", "Mail", "Auctions", "Ledger", "Index", "Search", "Marks"
 	"Window", "Professions", "Bank", "Vendor", "BagBar", "BankWindow", "AuctionWindow", "LedgerWindow", "Sellout", "Gear", "Tooltip", "Check" }
 
 function T:OnLoad()
-	self.db.shape = nil   -- ShyBags once had its own slot shape setting
+	self.db.shape = nil   -- a removed slot shape setting
 	ns.Store.Open()
 end
 

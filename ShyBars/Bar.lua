@@ -1,34 +1,24 @@
--- A bar: a secure frame of our buttons, standing in a piece of the screen of the core's (Shy.HUD) and wearing its
--- "when it shows" rules (Shy.Visible). The piece moves, docks and fades it like any other. The bar lays its buttons
--- out in a grid: so many a row, rows stacked the way it grows, each row stood a little further along (its stagger).
--- Dragging its edge lays the buttons in more or fewer rows; their size is a setting of its own.
+-- The bars: making them, laying out their buttons, and listing them for other addons (Shy.Bars).
 --
--- The game guards secure frames in a fight: whatever would change one waits for the fight's end (ns.Safe), and the
--- bar says so (bar.pending). Nothing locks the rest of the screen meanwhile.
+-- `bar.box` is the movable piece in Edit Mode, and `bar.frame` the secure frame inside it that holds the buttons.
+-- Addon code can't change either in combat, so changes wait for it to end. `bar.pending` is true meanwhile.
 --
---   Bar.Build()               every bar that is on and not made yet, made (after the fight, in one)
---   Bar.Get(id) / Bar.List()  a bar made, by id ("bar2") / every bar made, in order
---   Bar.Apply(bar)            a bar as its settings say: shown or not, its buttons laid, sized and dressed
---   Bar.ApplyAll()            every bar made
---   Bar.Measure(set, columns) -> width, height, columns, rows   the size a bar's settings take (columns: as asked,
---                             else the settings'), in its own units
---   Bar.Place(set, index, columns, rows) -> point, x, y   where a button stands on its bar, from that corner
---   Bar.PagerAt(set, side) -> point, relative, x, y, width, height   where one of the main bar's page capsules
---                             stands past an end of its box, and its size (side 1 forward, -1 back);
---                             Bar.Paged(set) whether it has them
---   Bar.GROW                  the ways a bar fills ("rightdown": a row to the right, rows going down; "downright":
---                             a column down, columns going right, as the game's bars down the screen's side)
---   Bar.Provide()             the family's list of bars (Shy.Bars) is ours while our bars are on, the game's else
---   Bar.Columns(set, width, height) -> columns   how many a row fit a size: the width when given, else the height
---   Bar.Flyout(bar) -> "UP" | "DOWN" | "LEFT" | "RIGHT"   which way its flyouts open: away from the nearest edge
---   Bar.HIDE                  the bar's own hard hides, as a state driver's rule
---   Bar.Art(bar)              the game's main bar art behind the main bar, where the look wears the game's buttons;
---                             and whether the bar has bar art at all (bar.row: none, its buttons wear the game's
---                             add-row art)
+-- `set` is a bar's saved settings, T.db.bars[id]. Sizes are in the bar's units, before its scale.
 --
--- A bar holds what Shy.Bars says of one: id, kind, title, name, command, rule ("shybars.<id>": the rule its piece
--- wears), frame, cells ({ button, index, command, slot, ours } each), and Shown(), Visible(), Grid(), Hides(),
--- Extras().
+--   Bar.Build()                 makes the bars that are on and don't exist yet
+--   Bar.Get(id), Bar.List()     one bar, such as "bar2", or all of them. Only bars that were made.
+--   Bar.Apply(bar)              applies its settings
+--   Bar.ApplyAll()              the same for every bar
+--   Bar.Measure(set, columns)   returns width, height, columns, rows. `columns` defaults to the setting.
+--   Bar.Place(set, index, columns, rows)   returns point, x, y for a button
+--   Bar.PagerAt(set, side)      returns point, relative point, x, y, width, height for a page arrow.
+--                               side: 1 is next, -1 is previous
+--   Bar.Paged(set)              whether the bar has page arrows
+--   Bar.Columns(set, width, height)   how many buttons per row best fit the width, or the height if width is nil
+--   Bar.Flyout(bar)             which way its flyouts open: "UP", "DOWN", "LEFT" or "RIGHT"
+--   Bar.Row(bar)                whether its buttons use the game's art for bars that have no frame
+--   Bar.Art(bar)                draws or hides the game's bar art behind the main bar
+--   Bar.Provide()               makes Shy.Bars list our bars while they're on, or the game's
 
 local ADDON, ns = ...
 local T = ns.T
@@ -38,13 +28,20 @@ local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
 local Bar = {}
 ns.Bar = Bar
 
--- The game's main bar goes away while a vehicle with its own interface or a pet battle puts up a bar of its own
--- (ActionBarController): ours too. Every other bar the game puts up for what you control, ours page to
--- (Override.lua).
+-- The game shows a different bar for these. Other vehicles and possessed units use our main bar (Override.lua).
 Bar.HIDE = "[petbattle][vehicleui] hide; show"
 
--- right: buttons go to the right (else to the left); down: downward (else upward). columns: the buttons fill a
--- column first and the columns stand side by side (the game's bars down the screen's side); else a row first.
+-- Runs when that rule or Override.Follow changes the bar's state. A plain "visibility" driver can't do both: it sets
+-- the rule's answer again several times a second, which would show the bar over the game's.
+local SEEN = [[
+	if self:GetAttribute("state-seen") == "hide" or self:GetAttribute("state-gamebar") == "shown" then
+		self:Hide()
+	else
+		self:Show()
+	end
+]]
+
+-- Which way the buttons fill. `columns` means down (or up) a column first, then on to the next column.
 local GROW = {
 	rightdown = { right = true, down = true },
 	rightup = { right = true, down = false },
@@ -72,24 +69,21 @@ local function Count(set)
 	return max(1, min(NUM_ACTIONBAR_BUTTONS, set.buttons or NUM_ACTIONBAR_BUTTONS))
 end
 
--- The main bar's page caps (Pager.lua): a steel half at each end, back at the start and forward at the end. Each lies
--- flat a little over the end button's border and reaches past it into the margin a housing keeps round the bar,
--- clear of the seam's far side, so the bar's box stays its buttons'. PAGE: a cap's thickness over a button's size;
--- PAGER: its thickness over its length, the art's; OVER: how much of it lies on the button, over a button's size.
-Bar.PAGE = 10 / 45
-Bar.PAGER = 10 / 24
-Bar.OVER = 3 / 45
+-- The main bar's page arrows (Pager.lua) hang just outside each end, so they don't add to the bar's size.
+Bar.PAGE = 10 / 45    -- thickness, as a share of the button size
+Bar.PAGER = 10 / 24   -- thickness over length
+Bar.OVER = 3 / 45     -- overlap onto the end button, as a share of its size
 local function Paged(set) return set.pager == true and set.switch == true end
 Bar.Paged = Paged
 
--- A cap's thickness, length and the part of it on the button, for buttons of `size`.
+-- Returns an arrow's thickness, length and overlap for a button size.
 local function Capsule(size)
 	local thick = max(1, floor(size * Bar.PAGE + 0.5))
 	return thick, floor(thick / Bar.PAGER + 0.5), floor(size * Bar.OVER + 0.5)
 end
 
--- (Filled a column first, as many rows as `columns` asks for, and as many columns as those rows take: the game's
--- own count for a bar down the side.)
+-- A bar that fills by columns works out its rows from `columns` first, then how many columns those rows need. It can
+-- end up with fewer than asked for, as the game's side bars do.
 function Bar.Measure(set, columns)
 	local n = Count(set)
 	columns = max(1, min(n, columns or set.columns or n))
@@ -99,14 +93,12 @@ function Bar.Measure(set, columns)
 	local size, gap, pad = set.size, set.spacing, set.padding
 	local width = 2 * pad + columns * size + (columns - 1) * gap
 	local height = 2 * pad + rows * size + (rows - 1) * gap
-	-- (Each row stands a little further along; filled by columns, each column a little further down.)
+	-- Each row (or column) starts `stagger` further along than the last.
 	if down then height = height + (columns - 1) * set.stagger else width = width + (rows - 1) * set.stagger end
 	return width, height, columns, rows
 end
 
--- Where a page cap stands by its bar and its size: point, the bar's point it hangs from, x, y, width, height. side 1
--- is the forward one (at a row's right end, a column's top), -1 the back one. Each is in the middle of its end,
--- across the bar, its OVER on the end button.
+-- "Next" is on the right, or at the top of a bar that fills by columns.
 function Bar.PagerAt(set, side)
 	local thick, long, over = Capsule(set.size)
 	if (GROW[set.grow] or GROW.rightdown).columns then
@@ -133,7 +125,6 @@ function Bar.Place(set, index, columns, rows)
 	return point, grow.right and x or -x, grow.down and -y or y
 end
 
--- The most a row that fits the width (to the nearest button), else the rows that fit the height.
 function Bar.Columns(set, width, height)
 	local n = Count(set)
 	local half = (set.size + set.spacing) / 2
@@ -151,7 +142,7 @@ function Bar.Columns(set, width, height)
 end
 
 ---------------------------------------------------------------------------
--- What the family reads of a bar (Shy.Bars' shape)
+-- The methods Shy.Bars expects on a bar
 ---------------------------------------------------------------------------
 
 local Shape = {}
@@ -168,28 +159,28 @@ end
 function Shape:Visible()
 	return Known(self.frame:IsVisible())
 end
+-- Returns: fills by rows, how many rows (or columns), button count, grows right, grows up.
 function Shape:Grid()
 	local set = Set(self)
 	local _, _, columns, rows = Bar.Measure(set)
 	local grow = GROW[set.grow] or GROW.rightdown
-	-- (Filled by rows, its lines are rows; by columns, columns.)
 	local across = not grow.columns
 	return across, across and rows or columns, Count(set), grow.right, not grow.down
 end
 function Shape:Hides()
 	return Shy.Visible ~= nil and Shy.Visible.Choice(self.box.id) ~= "always"
 end
--- (The main bar's page capsules, while they show.)
+-- Other buttons that count as part of the bar for hover: the page arrows.
 function Shape:Extras()
 	if self.id == "bar1" and ns.Pager then return ns.Pager.Extras() end
 	return NONE
 end
 
 ---------------------------------------------------------------------------
--- Laying it out
+-- Layout
 ---------------------------------------------------------------------------
 
--- Away from the nearest edge: a bar one button wide opens sideways, any other up or down.
+-- Away from the nearest screen edge. A bar one button wide opens sideways, any other up or down.
 function Bar.Flyout(bar)
 	local left, bottom, right, top = UI.ScreenRect(bar.box, true)
 	local width, height = UIParent:GetWidth(), UIParent:GetHeight()
@@ -201,15 +192,13 @@ function Bar.Flyout(bar)
 	return (bottom + top) / 2 > height / 2 and "DOWN" or "UP"
 end
 
--- The game's own "Lock Action Bars" and its pickup key (Options, Action Bars): locked, a button comes off its bar
--- only with that key held. false for no key.
+-- Returns the game's "Lock Action Bars" option, and the key that lets you drag off a locked bar (false for none).
 local PICKUP = { SHIFT = "shift", CTRL = "ctrl", ALT = "alt" }
 local function Lock()
 	return GetCVarBool("lockActionBars") and true or false, PICKUP[GetModifiedClick("PICKUPACTION")] or false
 end
 
--- What a button wears: the addon's text and range settings, one table for all of them. (Empty buttons are each
--- bar's own: Lay sets them.)
+-- The options for Button.Apply. One table, reused for every bar. Lay adds `empty`, which each bar sets for itself.
 local dress = {}
 local function Dress()
 	local db = T.db
@@ -221,6 +210,7 @@ local function Dress()
 	return dress
 end
 
+-- Lets the buttons take clicks, or not. bar.mouse is false while a "when it shows" rule hides the bar.
 local function Mouse(bar)
 	local takes = bar.mouse ~= false and not Set(bar).through
 	if bar.mouseTakes == takes then return end
@@ -232,11 +222,8 @@ end
 -- The game's bar art
 ---------------------------------------------------------------------------
 
--- Where the buttons wear the game's own art (Shy.Slot.GameBar), the main bar wears the game's main bar art as its own
--- bar has it: its frame round the buttons, and a divider between two buttons in one row standing close. On the game's
--- own layouts only (the housing stands round the bars on the console's), and not while the layout in use hides the
--- game's bar art (its main bar keeps that setting: hideBarArt). The frame and dividers wear the game's metal, as the
--- game's bars do in the look.
+-- With a theme that uses the game's button art, the main bar gets the game's frame and dividers too. Only on the
+-- game's layouts, since ours draw a frame around the bars already, and not if Edit Mode's "Hide Bar Art" is on.
 local ART = { main = "bar1" }
 
 local function Divider(bar, i)
@@ -250,23 +237,23 @@ local function Divider(bar, i)
 	return d
 end
 
--- (The game's frames beside it, the menu's and the bags', wear the same metal.)
+-- Metal colors a texture to match the theme. GameWay returns whether bar art is hidden, and whether the layout is one
+-- of the game's.
 local Metal, GameWay = Shy.Slot.BarMetal, Shy.Slot.GameWay
 
--- Whether the bar has no bar art, as the game says it of its own bars (bar.row). On the game's layouts: every bar but
--- the main one, and the main one too where the layout hides its art; its buttons wear the add-row art (Button.Row).
--- On any other layout every bar's buttons wear the main bar's.
+-- True for every bar but the main one on the game's layouts, or for all of them if the bar art is hidden. Always false
+-- on ours.
 function Bar.Row(bar)
 	local hidden, where = GameWay()
 	return where and not (bar.id == ART.main and not hidden)
 end
 
--- (A look's own bar frame, in nine pieces: put away.)
+-- Hides the theme's version of the frame, which is nine textures.
 local function NineAway(bar)
 	for _, t in ipairs(bar.art and bar.art.nine or NONE) do t:Hide() end
 end
 
--- (Out of a fight only: anchored on the secure bar.)
+-- Out of combat only: it anchors to secure frames.
 function Bar.Art(bar)
 	local game = bar.id == ART.main and Shy.Slot.GameBar() or nil
 	local hidden, where = GameWay()
@@ -291,11 +278,11 @@ function Bar.Art(bar)
 		bar.art = { frame = bar.frame:CreateTexture(nil, "BACKGROUND", nil, -3), holder = holder, dividers = {} }
 	end
 	local art = bar.art
-	-- (The game's art is drawn for its 45-unit button: here at the bar's own size.)
+	-- The art is made for the game's button size, so scale it to ours.
 	local k = set.size / game.button
 	local pad, out = set.padding, game.out
 	local frame = art.frame
-	-- (The look's own frame where it has one: by its file, which the game can't cut in nine for us.)
+	-- A theme's frame is a plain file, so it's cut into nine textures here. The game does that only for atlases.
 	local own = UI.GamePiece and UI.GamePiece(game.frame)
 	if own and own.slice then
 		frame:Hide()
@@ -312,7 +299,7 @@ function Bar.Art(bar)
 		Metal(frame)
 		frame:Show()
 	end
-	-- The dividers: above the buttons, under their words.
+	-- Dividers go above the buttons, under their text. Only for a single row of buttons close together.
 	art.holder:SetFrameLevel(bar.frame:GetFrameLevel() + 2)
 	local d = game.divider
 	local n = max(1, min(NUM_ACTIONBAR_BUTTONS, set.buttons or NUM_ACTIONBAR_BUTTONS))
@@ -321,12 +308,11 @@ function Bar.Art(bar)
 	local used = 0
 	if split then
 		local width = d.width * k
-		-- (Each cap as tall as its art: the look's own where it has one.)
 		local capTop = UI.GamePiece and UI.GamePiece(d.top) or C_Texture.GetAtlasInfo(d.top)
 		local capBottom = UI.GamePiece and UI.GamePiece(d.bottom) or C_Texture.GetAtlasInfo(d.bottom)
 		local topTall = (capTop and capTop.height or d.width) * k
 		local bottomTall = (capBottom and capBottom.height or d.width) * k
-		-- (Each between two buttons, at the left edge of the one further right.)
+		-- Each hangs on the left edge of the button to its right. Which one that is depends on the fill direction.
 		local right = (GROW[set.grow] or GROW.rightdown).right
 		for i = 2, n do
 			local button = bar.cells[right and i or i - 1].button
@@ -345,7 +331,7 @@ function Bar.Art(bar)
 			one.center:SetPoint("TOPLEFT", one.top, "BOTTOMLEFT", 0, 0)
 			one.center:SetPoint("BOTTOMRIGHT", one.bottom, "TOPRIGHT", 0, 0)
 			for _, t in pairs(one) do
-				Metal(t)
+				Metal(t, bar.frame)
 				t:Show()
 			end
 		end
@@ -356,7 +342,7 @@ function Bar.Art(bar)
 	art.holder:Show()
 end
 
--- (Out of a fight only: every call here touches a secure frame.)
+-- Out of combat only. deferTouch: the caller will call Shy.Bars.Touch itself.
 local function Lay(bar, deferTouch)
 	bar.pending = nil
 	local set = Set(bar)
@@ -391,8 +377,7 @@ local function Lay(bar, deferTouch)
 end
 
 function Bar.Apply(bar, deferTouch)
-	-- In combat, HUD.Update handles box visibility now and Lay waits for combat end.
-	-- Out of combat, Lay runs immediately and calls HUD.Update itself.
+	-- Lay calls HUD.Update itself. If it has to wait, update the box now.
 	if not ns.Safe(bar, function() Lay(bar, deferTouch) end) then
 		HUD.Update(bar.box)
 		bar.pending = true
@@ -404,16 +389,16 @@ function Bar.ApplyAll()
 	Shy.Bars.Touch()
 end
 
--- The game's bar art again as the look, the layout or the console changes.
 local function ArtAgain()
 	for _, bar in ipairs(list) do ns.Safe("art:" .. bar.id, function() Bar.Art(bar) end) end
+	if ns.Pager then ns.Pager.Apply() end
 end
 for _, name in ipairs({ "SHY_THEME", "SHY_LAYOUTS", "SHY_CONSOLE", "SHY_HUD_THEIRS", "SHY_SLOT_STYLE", "SHY_SLEPT",
 	"SHY_JOINED" }) do
 	Shy:On(name, Shy.Clocked("ShyBars: the game's bar art", ArtAgain))
 end
 
--- The game's lock or its pickup key changed: every button follows.
+-- Copies the game's lock and pickup key to every button when they change.
 local function Relock()
 	local lock, pickup = Lock()
 	for _, bar in ipairs(list) do
@@ -423,14 +408,14 @@ end
 Relock = Shy.Clocked("ShyBars: the game's lock", Relock)
 local locks = CreateFrame("Frame")
 locks:RegisterEvent("CVAR_UPDATE")
-locks:RegisterEvent("UPDATE_BINDINGS")   -- (the pickup key is kept with the key binds)
+locks:RegisterEvent("UPDATE_BINDINGS")   -- the pickup key is saved with the key binds
 locks:SetScript("OnEvent", function(_, event, name)
 	if event == "CVAR_UPDATE" and name ~= "lockActionBars" then return end
 	Relock()
 end)
 Settings.SetOnValueChangedCallback("PICKUPACTION", function() Relock() end)
 
--- Only the way its flyouts open, as the bar is moved.
+-- Updates which way the flyouts open after the bar moves.
 local function Turn(bar)
 	local flyout = Bar.Flyout(bar)
 	for _, cell in ipairs(bar.cells) do
@@ -439,18 +424,18 @@ local function Turn(bar)
 end
 
 ---------------------------------------------------------------------------
--- Its edge, dragged
+-- Resizing
 ---------------------------------------------------------------------------
 
--- Its edges take hold only while you hold Shift, so a press meant for a button never reshapes the bar. Edit Mode
--- holds them as it holds every piece, and a drag under way keeps its handle as Shift is let go.
+-- Outside Edit Mode the resize handles need Shift, so you can't catch one by accident. Returns nil for all handles, or
+-- an empty list for none. bar.held keeps them during a drag, even if you let go of Shift.
 local NO_HANDLES = {}
 local function Handles(bar)
 	if HUD.IsUnlocked() or IsShiftKeyDown() or bar.held then return nil end
 	return NO_HANDLES
 end
 
--- Shift pressed or let go: the bars' handles come or go.
+-- grip:Follow() calls Handles again.
 local shift = CreateFrame("Frame")
 shift:RegisterEvent("MODIFIER_STATE_CHANGED")
 shift:SetScript("OnEvent", Shy.Clocked("ShyBars: handles on Shift", function(_, _, key)
@@ -461,8 +446,10 @@ shift:SetScript("OnEvent", Shy.Clocked("ShyBars: handles on Shift", function(_, 
 	end
 end))
 
--- The grip asks for a bar wider or taller (its own units, since it was taken hold of): the buttons are laid again
--- in as many a row as fit, live. What lies opposite the handle stays where it was.
+-- Changes how many buttons fit in a row while you drag a handle. Does nothing in combat.
+--   wider, taller   growth since the drag started; nil if the handle doesn't change it
+--   phase           "start", "drag" or "stop"
+--   point           the handle, such as "TOPRIGHT". The opposite side stays put.
 local function Reshape(bar, wider, taller, phase, point)
 	if phase == "start" then
 		bar.held = true
@@ -474,7 +461,7 @@ local function Reshape(bar, wider, taller, phase, point)
 	end
 	if phase == "stop" then
 		bar.held = nil
-		-- (Shift let go during the drag: its handles go once it's over.)
+		-- You may have let go of Shift during the drag.
 		C_Timer.After(0, function()
 			local grip = HUD.Grip(bar.box)
 			if grip then grip:Follow() end
@@ -496,7 +483,7 @@ local function Reshape(bar, wider, taller, phase, point)
 end
 
 ---------------------------------------------------------------------------
--- Making one
+-- Making the bars
 ---------------------------------------------------------------------------
 
 local function Make(id)
@@ -518,27 +505,28 @@ local function Make(id)
 		bars = true,
 		addon = ADDON,
 		shown = function() return ns.Up() and Set(bar).on == true end,
-		-- (In the gamepad's mode it is no piece of the screen: Edit Mode leaves it out too, and nothing makes way for it.)
+		-- Keeps it out of Edit Mode too.
 		away = function() return InputUtil.IsGamepadUIEnabled() end,
-		-- (Its "Shown" setting: the panel's On.)
 		switch = {
 			get = function() return Set(bar).on == true end,
 			set = function(on) Shy.Settings.Change("Bars", "bars." .. id .. ".on", on and true or false) end,
-			hint = "The bar is on your screen.",
+			hint = "Shows this bar.",
 		},
 		grip = { shape = function(...) return Reshape(bar, ...) end, points = function() return Handles(bar) end,
-			tip = "Drag to lay the buttons in more or fewer rows." },
+			tip = "Drag to fit more or fewer buttons in a row." },
 		shows = { mouse = function(on)
 			bar.mouse = on
 			if not InCombatLockdown() then Mouse(bar) end
 		end },
 	})
-	bar.box.ownSize = true
+	bar.box.ownSize = true   -- no scale option: the button size setting does that
 	local frame = CreateFrame("Frame", bar.name, bar.box, "SecureHandlerStateTemplate")
 	frame:SetAllPoints(bar.box)
 	bar.frame = frame
-	RegisterStateDriver(frame, "visibility", Bar.HIDE)
-	-- Build buttons at the bar's configured size so Apply/Lay does not rebuild each slot.
+	frame:SetAttribute("_onstate-seen", SEEN)
+	frame:SetAttribute("_onstate-gamebar", SEEN)
+	RegisterStateDriver(frame, "seen", Bar.HIDE)
+	-- Make the buttons at their final size and art, so Lay doesn't have to redo each one.
 	bar.row = Bar.Row(bar)
 	for i = 1, NUM_ACTIONBAR_BUTTONS do
 		local button = ns.Button.New(bar, i, set.size)
@@ -555,7 +543,8 @@ end
 
 local function ById(a, b) return a.id < b.id end
 
--- (Made now, the caller lays them next, T:Apply. Made at a fight's end, they are laid here.)
+-- T:Apply lays the bars out right after this. If making them had to wait for combat to end, that already ran, so it's
+-- done here.
 function Bar.Build()
 	local later = InCombatLockdown()
 	ns.Safe("build", function()
@@ -577,7 +566,6 @@ end
 function Bar.Get(id) return made[id] end
 function Bar.List() return list end
 
--- (Moved, docked or put back: its flyouts open away from the edge it now stands by.)
 local function Moved(box)
 	for _, bar in ipairs(list) do
 		if bar.box == box then ns.Safe(bar.box, function() Turn(bar) end) end
@@ -589,11 +577,10 @@ Shy:On("SHY_HUD_PLACES", function()
 end)
 
 ---------------------------------------------------------------------------
--- The family's list of bars (Shy.Bars), while ours are on
+-- Our bars in Shy.Bars
 ---------------------------------------------------------------------------
 
--- Our eight bars in the game's numbering, then the game's own stance, pet and possess bars. A bar of ours not made
--- yet stands in it as a game bar the client has no frame for: no frame, no buttons.
+-- Stands in for a bar that hasn't been made. It has no frame and no buttons.
 local Unmade = {}
 Unmade.__index = Unmade
 function Unmade:Shown() return false end
@@ -602,6 +589,7 @@ Unmade.Grid = Shape.Grid
 function Unmade:Hides() return false end
 function Unmade:Extras() return NONE end
 
+-- Returns our eight bars, then the game's stance, pet and possess bars.
 local listed, unmade = {}, {}
 local function Listed()
 	wipe(listed)
@@ -624,7 +612,7 @@ local function Listed()
 	return listed
 end
 
--- (What asked for bars hears once they are laid: after the fight, when asked in one.)
+-- Callbacks from Want, run once the bars are laid out.
 local wanted = {}
 local function Done()
 	local fns = wanted
@@ -637,8 +625,7 @@ end
 
 local provider = {
 	List = Listed,
-	-- (A cell of ours holds the slot its button's action says now; the game's stance and pet cells are the core's.)
-	-- (The hub keeps each button's slot as its attribute changes: read there, not asked of the button.)
+	-- Returning nil lets Shy.Bars read the cell as the game's.
 	Slot = function(cell)
 		if not cell.ours then return nil end
 		local st = ns.Events and ns.Events.S[cell.button]
@@ -651,7 +638,7 @@ local provider = {
 		if not set then return nil end
 		return set.on == true
 	end,
-	-- Another part asks for bars on or off (the console, the keys): ours, as it asks. done(true) once they are laid.
+	-- Another addon turns bars on or off: set = { bar2 = true, bar4 = false }. Calls opts.done(true) when it's done.
 	Want = function(set, opts)
 		for id, on in pairs(set) do
 			local mine = T.db.bars[id]
@@ -659,17 +646,20 @@ local provider = {
 		end
 		T:Apply()
 		if ns.RefreshOptions then ns.RefreshOptions() end
+		-- Updates the On box in Edit Mode.
+		for id in pairs(set) do
+			if T.db.bars[id] then Shy:Fire("SHY_SWITCH", "shybars." .. id) end
+		end
 		if opts and opts.done then wanted[#wanted + 1] = opts.done end
 		return ns.Safe("want", Done)
 	end,
 }
 
--- The family reads our bars while ours are on, the game's while they're off (standing in till the reload too).
 function Bar.Provide()
 	Shy.Bars.Provide(T:IsOn() and provider or nil)
 end
 
--- Ours up in the game's place, on or standing in till the reload: the game's stacks clear them (Shy.HUD).
+-- Tells Shy.HUD which bars of ours replace the game's, so the frames the game stacks above its bars clear ours.
 Shy.Bars.Standing(function(id)
 	local bar = made[id]
 	return bar and ns.Up() and bar.frame or nil

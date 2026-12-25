@@ -1,23 +1,23 @@
--- Shy.Leave: the way back to the game's own UI. The game keeps what was changed in it (its layout, its options,
--- its size) after the addons are switched off or deleted, so they must give it back first. One window says what
--- goes back. One button does it and turns the addons off for this character.
+-- Shy.Leave: goes back to the game's UI. The game keeps its layout, options and UI size even after the addons that
+-- changed them are gone. So the old values have to be restored before the addons are turned off.
 --
---   Shy.Leave.Part{ id, order, title,   something of the game's an addon changed, told by that addon
---       has(),                          true while it has something to give back
---       back() }                        give it back, out of a fight, and change it no more this session
---                                       title: what goes back, in a few words. Parts with one title share a line
---   Shy.Leave.Parts()                   those with something to give back now, in order
---   Shy.Leave.Go()                      every part back, the addons off for this character, the reload asked for.
---                                       -> true, or false and why ("combat")
---   Shy.Leave.StartOver()               every part back and setup forgotten, the addons kept: after the reload the
---                                       game is as it was before setup, and setup is offered again. -> as Go
---   Shy.Leave.Natural()                 everything kept, in the game's own look: the starter theme, the game's windows
---                                       unrestyled, no housing behind the bars. Live, no reload
---   Shy.Leave.Open() / IsOpen()         the window (/shy off, the menu, the Settings room)
+--   Shy.Leave.Part{ id, order, title,   something in the game that an addon changed. title: a few words for the
+--                                       window. Parts with the same title share a line
+--       has(),                          true if there is something to restore
+--       back() }                        restores it, and stops changing it this session. Not called in combat
+--   Shy.Leave.Parts()                   the parts with something to restore
+--   Shy.Leave.Says()                    their titles
+--   Shy.Leave.Go()                      restores everything, turns the addons off for this character, and asks for a
+--                                       reload. Returns true, or false and "combat"
+--   Shy.Leave.StartOver()               the same, but keeps the addons on and forgets setup, so it's offered again
+--   Shy.Leave.Natural()                 keeps everything on, but with the game's look: the starter theme, no restyled
+--                                       windows, and no art behind the bars. No reload
+--   Shy.Leave.Open() / IsOpen()         the window with these three choices (/shy off)
+--   Shy.Leave.OPTIONS, PLACES           titles that several parts share
 --
--- Your settings stay saved. Turn the core back on in the game's AddOns list and the rest come back with it, and
--- the welcome sets the character up again.
--- Account-wide, by character: ShyCoreDB.left[character] = { at, addons = { folder, ... } switched off here }.
+-- Settings stay saved. If the player turns ShyCore on again in the AddOns list, the others are turned on too.
+--
+-- Saved for the account: ShyCoreDB.left[character] = { at, addons = the folders that were turned off }
 
 local Shy = Shy
 local B, P, UI = Shy.Brand, Shy.Profiles, Shy.UI
@@ -49,7 +49,7 @@ function Leave.Parts()
 	return out
 end
 
--- The family's addons, by folder: the core, and every one of its group.
+-- Whether a folder is one of the Shy addons. They all have ShyCore as their group in the TOC.
 local function Ours(name)
 	return name == core.name or C_AddOns.GetAddOnMetadata(name, "Group") == core.name
 end
@@ -60,7 +60,7 @@ local function Book()
 end
 
 local function GiveBack()
-	-- (Each part off first, as setup turns one off: what it changed in the game goes back live. Then what's left.)
+	-- Turning an addon off already restores most of what it changed. The parts are for the rest.
 	Shy.RestAll()
 	for _, part in ipairs(Leave.Parts()) do
 		local ok, err = pcall(part.back)
@@ -71,11 +71,10 @@ end
 function Leave.StartOver()
 	if InCombatLockdown() then return false, "combat" end
 	GiveBack()
-	-- (Every piece of ours back at its home: where the game's own stand, next time it is set up. And the theme a new
-	-- player starts in: the game's own look.)
+	-- Reset the positions of all HUD pieces, and the theme a new player has.
 	Shy.HUD.PutPlaces({})
 	if Shy.Theme and Shy.Theme.SetPreset then Shy.Theme.SetPreset(Shy.Theme.STARTER) end
-	-- (Counted as never started: only the core loads at the next login, and the invitation is offered.)
+	-- After this, only ShyCore loads at the next login, and shows the invitation to setup.
 	if Shy.Setup and Shy.Setup.Forget then Shy.Setup.Forget() end
 	Shy.Reload("Your screen is back how the game had it. Reload to start over.")
 	return true
@@ -94,7 +93,7 @@ end
 function Leave.Go()
 	if InCombatLockdown() then return false, "combat" end
 	GiveBack()
-	-- Off for this character alone: another character keeps its screen until it leaves too.
+	-- Only for this character. The others still have their changed layouts, so they need the addons to restore them.
 	local guid, off = UnitGUID("player"), {}
 	for i = 1, C_AddOns.GetNumAddOns() do
 		local name = C_AddOns.GetAddOnInfo(i)
@@ -106,14 +105,14 @@ function Leave.Go()
 	C_AddOns.SaveAddOns()
 	local me = P.Character()
 	Book()[me] = { at = time(), addons = off }
-	-- (Your class's addon is switched on once for a character: it will be again.)
+	-- woken: the class addon was turned on once for this character. Without it, that happens again.
 	if ShyCoreDB.woken then ShyCoreDB.woken[me] = nil end
 	if Shy.Setup and Shy.Setup.Forget then Shy.Setup.Forget() end
 	Shy.Reload("Your screen is back how the game had it. Reload to finish.")
 	return true
 end
 
--- Back again: the core is on for a character that left. The rest come back on with it.
+-- ShyCore was turned on again for a character that left. Turn the others on too.
 Shy:On("SHY_LOGIN", function()
 	local book, me = Book(), P.Character()
 	local left = book[me]
@@ -128,12 +127,12 @@ Shy:On("SHY_LOGIN", function()
 	end
 	if back == 0 then return end
 	C_AddOns.SaveAddOns()
-	-- (The welcome waits for them: it sets up what is loaded.)
+	-- Setup has to wait for the reload, because it only covers loaded addons.
 	if Shy.Setup and Shy.Setup.Close then Shy.Setup.Close() end
 	Shy.Reload("The rest of your addons are back on. Reload to load them.")
 end)
 
--- What the core itself changed.
+-- The parts for what ShyCore changed
 
 local OPTIONS = "The game options that were changed"
 
@@ -149,9 +148,9 @@ Leave.Part({ id = "held", order = 31, title = OPTIONS,
 	has = function() return Shy.Holding() end,
 	back = function() Shy.Unhold() end })
 
--- The family's Edit Mode layout (the console's, made by ShyDock) left in use while ShyDock isn't here to give it back
--- (off in the addon list): the core gives it back itself, to the game's default layout, as ShyDock's own part would.
--- (The game keeps layouts itself: without this, one outlives our settings and the console comes back with ShyDock.)
+-- ShyDock makes an Edit Mode layout, and restores the old one itself. This is for when ShyDock is turned off in the
+-- AddOns list and its layout is still active. Otherwise the layout would stay after the addons are gone. Returns the
+-- game's layouts and the index of ours, or nil.
 local function OurLayout()
 	if C_AddOns.IsAddOnLoaded("ShyDock") or not (C_EditMode and C_EditMode.GetLayouts) then return nil end
 	local info = C_EditMode.GetLayouts()
@@ -188,12 +187,13 @@ Leave.PLACES = "Your bars, chat and frames, where they were"
 
 -- The window
 --
--- W: its width; LINE: a line of what goes back, its mark in a WELL; BAND: the foot.
+-- W: width. LINE: height of a line in the list. WELL: the box around its icon. BAND: height of the foot. GO, LATER:
+-- the buttons' widths.
 local K = { W = 560, PAD = 16, GAP = 8, LINE = 32, WELL = 22, BAND = 48, GO = 112, LATER = 86 }
 local win, open
 local lines = {}
 
--- Other characters set up here that haven't left: each has a screen of its own to put back.
+-- The player's other characters that are set up. Each has to do this too.
 local function Others()
 	local out, me = {}, P.Character()
 	local chars = ShyCoreDB.setup and ShyCoreDB.setup.chars or {}
@@ -211,7 +211,6 @@ local function Listed(items)
 	return table.concat(items, ", ", 1, #items - 1) .. " and " .. items[#items]
 end
 
--- What goes back, a title a line (parts that share one share its line).
 function Leave.Says()
 	local out, said = {}, {}
 	for _, part in ipairs(Leave.Parts()) do
@@ -252,7 +251,6 @@ local function Create()
 	UI.Skin(win.box, C.row, C.border)
 	win.notes = {}
 
-	-- (inside the look's frame and its work round the edge, its top where the words' room ends: UI.PlaceFoot)
 	win.band = CreateFrame("Frame", nil, body)
 	UI.PlaceFoot(win.band, win, 0, K.BAND)
 	local fill = win.band:CreateTexture(nil, "BACKGROUND")
@@ -274,8 +272,7 @@ local function Create()
 			Close()
 		end
 	end
-	-- (Start over and Turn it off end in a reload: it comes in the same press, Shy.ReloadButton. False from the work
-	-- and nothing reloads.)
+	-- For Shy.ReloadButton, which reloads in the same click unless the function returns false.
 	local function Reloads(fn)
 		return function()
 			if not fn() then
@@ -285,7 +282,6 @@ local function Create()
 			Close()
 		end
 	end
-	-- Three ways back, the gentlest first: the game's look, the game as it was before setup, every addon off.
 	win.go = Shy.ReloadButton(win.band, "Turn it off", K.GO, Reloads(Leave.Go))
 	win.go:SetPrimary(false)
 	win.go:SetPoint("RIGHT", -K.PAD, 0)
@@ -324,8 +320,7 @@ local function Line(i)
 	return line
 end
 
--- A sentence, what goes back a line each, what stays and how to come back, then the foot.
--- A note of the window's: a line of its own, its words wrapped, `y` units down. Returns how far down the next goes.
+-- Puts wrapped text number n at y. Returns the y for the next one.
 local function Note(n, words, y)
 	local note = win.notes[n]
 	if not note then
@@ -343,8 +338,6 @@ local function Note(n, words, y)
 	return y + math.ceil(note:GetStringHeight()) + 4
 end
 
--- A sentence; the three ways back, each in a line, the box of what goes back under the one that gives it back; then
--- what stays, and the foot.
 local function Lay()
 	local y = UI.HEAD.window.line + UI.LINE + K.PAD
 	local name = (UnitName("player")) or "this character"
@@ -353,7 +346,7 @@ local function Lay()
 	win.say:SetPoint("TOPLEFT", K.PAD, -y)
 	y = y + math.ceil(win.say:GetStringHeight()) + K.GAP + 4
 	local n = 1
-	y = Note(n, "Game's look: you keep every feature, in the game's own frame and colors.", y)
+	y = Note(n, "Game's look: you keep every feature, in the game's frame and colors.", y)
 	n = n + 1
 	y = Note(n, "Start over: the game as it was before setup, with setup offered again. These go back:", y) + 2
 	local says = Leave.Says()
@@ -384,7 +377,7 @@ local function Lay()
 end
 
 function Leave.Open()
-	-- (Setup is up, its window or the welcome: put away first, what it had on the screen back as it was.)
+	-- Close setup first, which undoes the picks it's showing on the screen.
 	if Shy.Setup and Shy.Setup.Holding and Shy.Setup.Holding() then Shy.Setup.Close() end
 	if not win then Create() end
 	Lay()
@@ -397,15 +390,14 @@ end
 function Leave.IsOpen() return open == true end
 function Leave.Window() return win, lines end
 
-Shy.Command("off", "go back to the game's own UI", function() Leave.Open() end)
--- (The same, as it gets asked for.)
+Shy.Command("off", "go back to the standard UI", function() Leave.Open() end)
 for _, word in ipairs({ "uninstall", "leave", "disable", "default" }) do
 	Shy.Command(word, nil, function() Leave.Open() end)
 end
 
 core:Settings({
 	{ section = "Leaving" },
-	{ id = "leave", label = "The game's own UI", button = "Go back", words = "uninstall remove disable turn off reset default leave",
+	{ id = "leave", label = "The standard UI", button = "Go back", words = "uninstall remove disable turn off reset default leave",
 		run = function() Leave.Open() end,
-		desc = "Puts your screen back how the game had it and turns these addons off. Your settings stay saved." },
+		desc = "Keep the game's look, start setup over, or turn these addons off. Your settings stay saved." },
 })

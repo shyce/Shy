@@ -1,53 +1,52 @@
--- Shy.Tips: what addons add to the game's tooltips, as sections of a card. Each addon tells once what it adds; what it
--- builds for a thing is kept until it says it changed, so a tooltip the game redraws five times a second asks nothing
--- again. ShyTip draws the sections on its cards as they are (Shy.Tips.For); where no card of ShyTip's stands in for a
--- tooltip, one hook here writes them on it as lines.
+-- Shy.Tips: sections that addons add to the game's tooltips. Each addon registers a build function, and its result is
+-- cached because the game redraws a tooltip about five times a second. ShyTip draws the sections on its cards
+-- (Tips.For). A tooltip without a card gets them as plain lines (Write).
 --
 --   Shy.Tips.Add({ id, order, kind, on, build, stamp, fresh, per })
---     id      a name for it (the monitor's clock: "tip sections: <id>")
---     order   where its sections stand among the others, lowest first (the game's own lines always lead)
---     kind    "item" (the default), "unit" or "object"
---     on      function() -> whether it adds anything now (its setting); asked each time, never kept
---     build   function(about, out): about = { tip, data, id, link, owner }; out takes what it adds (below)
---     stamp   function(about) -> a value; what it built for that thing is kept while this is the same. Give one wherever
---             you can: without it what was built is asked again every `fresh` seconds, the one way left to see it
---             change. Asked at every look: cheap, and of the thing alone where it can (an item's own count, its price)
---     fresh   seconds what it built is kept without a stamp (default 0.5)
---     per     function(about) -> a key, where what it builds depends on more than the thing (a bag slot's stack; the
---             item's link, for a build that reads its stats: sections are kept by item id, and two rolls share one);
---             its `about` has a link only where the tooltip's data gives one
---   Built again and the same (a stamp moved, or `fresh` ran out, with nothing new to say), a section keeps what it was:
---   its blocks and its sig, so a card that holds it stands as it is.
---   out, as a tooltip takes lines (read once into a card's rows, the way ShyTip reads a tooltip's: a heading made
---   with Shy.Hover.Heading starts a section, a leading picture or a mark is the row's lead, "3/5" its count):
+--     id      a unique name. Adding the same id again replaces it. Shy Monitor lists it as "tip sections: <id>"
+--     order   lowest first, below the game's lines (default 50)
+--     kind    "item" (default), "unit" or "object"
+--     on      function() -> whether to show it now. Never cached
+--     build   function(about, out). about = { tip, data, id, link, owner }. Add to `out`, described below
+--     stamp   function(about) -> any value. The cached result is used while this stays the same. It runs on every
+--             redraw, so keep it cheap and specific to this item. Without a stamp, it builds again every `fresh` seconds
+--     fresh   default 0.5
+--     per     function(about) -> an extra cache key. The cache goes by item id, so give a `per` if the result also
+--             depends on the stack, or on the link (two rolls of an item share an id). about.link can be nil here
+--   If a new build comes out the same, the old blocks and their sig are kept, so a card that shows them isn't redrawn.
+--
+--   `out` takes tooltip lines. They become card rows: Shy.Hover.Heading text starts a section, a leading icon becomes
+--   the row's icon, and "3/5" becomes its count.
 --     out:AddLine(text, r, g, b)   out:AddDoubleLine(left, right, lr, lg, lb, rr, rg, rb)
---   or as a card's rows, as they are (Shy.Hover's row fields: text, color, right, rightColor, icon, seat, count...):
---     out:Section(title)   out:Row(row)   out:Text(words, color) a line of its own, wrapped (a note)
---   Shy.Tips.For(tip, data)   the sections for that tooltip's thing, a card's body blocks (each with its .sig), or nil;
---                             the list is the tooltip's own and is filled again at the next ask: read it, don't keep it
---   Shy.Tips.Lines(tip, data) the same as the lines written where no card stands in: { { left, right, color, rightColor } }
---   Shy.Tips.Drawn(fn)        fn(tip) true where a card draws the tooltip (ShyTip's): the lines aren't written there
---   Shy.Tips.Changed()        what was kept goes (a setting changed what a section says)
+--   Or card rows directly, with Shy.Hover's row fields (text, color, right, rightColor, icon, seat, count...):
+--     out:Section(title)   out:Row(row)   out:Text(words, color) for a wrapped note
+--
+--   Shy.Tips.For(tip, data)   the sections as card body blocks, each with a `sig` that changes with its content, or nil.
+--                             The next call for this tooltip refills the same list, so don't keep it
+--   Shy.Tips.Lines(tip, data) the same as tooltip lines: { { left, right, color, rightColor } }, or nil
+--   Shy.Tips.Drawn(fn)        fn(tip) returns true if a card draws this tooltip, so no lines are added to it
+--   Shy.Tips.Changed()        empties the cache, for when a setting changes what sections say
 
 local Shy = Shy
 
 local Tips = {}
 Shy.Tips = Tips
 
-local KINDS = {}       -- the game's kind of tooltip -> ours
+local KINDS = {}       -- Enum.TooltipDataType value -> "item", "unit" or "object"
 for kind, ours in pairs({ Item = "item", Unit = "unit", Object = "object" }) do
 	local value = Enum.TooltipDataType[kind]
 	if value ~= nil then KINDS[value] = ours end
 end
-local FRESH = 0.5      -- seconds a section without a stamp is kept
-local MOST = 256       -- sections kept at once, before all are let go
+local FRESH = 0.5      -- seconds
+local MOST = 256       -- the cache is emptied past this many entries
 
 local providers = { item = {}, unit = {}, object = {} }
-local kept, count = {}, 0   -- provider id -> the thing (its id or link) -> per -> { at, stamp, sig, blocks, lines }
-local made = 0              -- what was built anew, counted: each new build's sig is its own
-local drawn                 -- ShyTip's: whether its card stands in for a tooltip
-local NONE = false          -- the key for a thing or a per that is nil
-local EMPTY = {}            -- shared empty list for providers that emit nothing
+-- kept[provider id][id, link or GUID] is an entry { at, stamp, blocks, lines }, or a table of entries by `per` key.
+local kept, count = {}, 0
+local made = 0              -- counts new builds, to make each sig unique
+local drawn                 -- ShyTip's function from Tips.Drawn
+local NONE = false          -- stands for nil as a table key
+local EMPTY = {}            -- shared by builds that add nothing. Never write to it
 
 local function Ordered(a, b)
 	if (a.order or 50) ~= (b.order or 50) then return (a.order or 50) < (b.order or 50) end
@@ -64,7 +63,7 @@ function Tips.Add(def)
 		end
 	end
 	def.build = Shy.Clocked("tip sections: " .. def.id, def.build)
-	def.owner = def.owner or Shy.AddonOf(2)   -- (the addon whose file added it: none of it while that one sleeps)
+	def.owner = def.owner or Shy.AddonOf(2)   -- the addon that called this, so Wanted can skip it while it's off
 	list[#list + 1] = def
 	table.sort(list, Ordered)
 end
@@ -76,7 +75,7 @@ function Tips.Changed()
 	count = 0
 end
 
--- What a provider writes: kept as lines (for a tooltip without a card) and as a card's blocks.
+-- The `out` that build functions add to. It collects card blocks, and tooltip lines too when wantLines is set.
 local Out = {}
 Out.__index = Out
 
@@ -114,8 +113,8 @@ local function Rows(out)
 	return rows
 end
 
--- A line read as ShyTip reads another addon's: a blank ends a section, a heading starts one, a leading picture or
--- a mark is the row's lead, "3/5" its count.
+-- Turns a tooltip line into a card row. A blank line ends the section and a heading starts one. ShyTip reads other
+-- addons' lines the same way.
 local function Read(out, left, right, color, rightColor)
 	if type(left) ~= "string" or issecretvalue(left) then return end
 	local Hover = Shy.Hover
@@ -191,11 +190,10 @@ function Out:Text(words, color)
 	end
 end
 
--- The thing a tooltip shows: { tip, data, id, link, owner, kind }, or nil for one we don't add to. Asked at every
--- look at a tooltip, so it is read into one table used again; a provider's build is given a copy of its own (Given).
+-- Returns what a tooltip shows as { tip, data, id, link, owner, guid, kind }, or nil if sections don't go on it.
+-- Every call returns the same table, since this runs on every redraw.
 local scratch = {}
 local function About(tip, data)
-	-- (The tooltips sections are added to: the mouse's, and a clicked link's.)
 	if not (tip == GameTooltip or tip == ItemRefTooltip) or issecretvalue(data) or type(data) ~= "table" then return nil end
 	local kind = data.type
 	if issecretvalue(kind) or not KINDS[kind] then return nil end
@@ -204,7 +202,7 @@ local function About(tip, data)
 	local link = data.hyperlink
 	if issecretvalue(link) then link = nil end
 	local guid = data.guid
-	if issecretvalue(guid) then return nil end   -- (the game keeps the thing itself back: nothing is said of it)
+	if issecretvalue(guid) then return nil end
 	if id == nil and not link and kind == Enum.TooltipDataType.Item and type(guid) == "string" then
 		link = C_Item.GetItemLinkByGUID(guid)
 	end
@@ -214,12 +212,12 @@ local function About(tip, data)
 	return scratch
 end
 
--- What a provider's build is given: the thing, an item's link found by its GUID where the data has none.
--- Reuses a single scratch table for non-nested builds so providers that emit nothing allocate zero tables.
+-- Builds share one `about` and one `out`. A build that runs inside another gets new ones (`building`).
 local givenScratch = {}
 local scratchOut = setmetatable({}, Out)
 local building = false
 
+-- Fills in the `about` for a build. Unlike the one stamp and per get, it finds a missing item link by GUID.
 local function Given(about, target)
 	local link = about.link
 	if not link and about.kind == "item" and type(about.guid) == "string" then link = C_Item.GetItemLinkByGUID(about.guid) end
@@ -227,9 +225,9 @@ local function Given(about, target)
 	return target
 end
 
--- Whether two builds say the same: their tables alike all through, functions taken as alike, a block's sig left out.
--- A secret anywhere is a change.
-local DEEP = 8
+-- Whether two builds have the same content. Any two functions count as equal, `sig` is ignored, and a secret value
+-- counts as different.
+local DEEP = 8   -- levels of tables. Deeper ones count as different
 local function Same(a, b, depth)
 	if issecretvalue(a) or issecretvalue(b) then return false end
 	if type(a) ~= "table" or type(b) ~= "table" then
@@ -251,7 +249,7 @@ local function Same(a, b, depth)
 	return n == 0
 end
 
--- One provider's sections for a thing, from what was kept or built now.
+-- Returns a provider's cache entry for `about`, building it if needed. entry.lines is nil unless wantLines was set.
 local function Built(def, about, wantLines)
 	local hasPer = def.per ~= nil
 	local per
@@ -259,7 +257,7 @@ local function Built(def, about, wantLines)
 		per = def.per(about)
 		if per == nil then per = NONE end
 	end
-	local thing = about.id or about.link
+	local thing = about.id or about.link or about.guid   -- a unit has only a GUID
 	if thing == nil then thing = NONE end
 	local stamp = def.stamp and def.stamp(about)
 	local mine = kept[def.id]
@@ -296,7 +294,7 @@ local function Built(def, about, wantLines)
 		arg.tip, arg.data, arg.id, arg.link, arg.owner, arg.kind = nil, nil, nil, nil, nil, nil
 	end
 	if not ok then geterrorhandler()(err) end
-	-- (The same as before: what was kept stands, its sig and all.)
+	-- Same content: keep the old entry, so the sig doesn't change.
 	if entry and (not wantLines or (entry.lines ~= nil and Same(builtLines, entry.lines, 1)))
 		and Same(builtBlocks, entry.blocks, 1) then
 		entry.at, entry.stamp = now, stamp
@@ -312,7 +310,7 @@ local function Built(def, about, wantLines)
 			pers = nil
 		end
 	end
-	-- (A block says what it is by its provider and build: a card that holds it signs it so, not by its rows.)
+	-- Cards compare this instead of every row.
 	if #builtBlocks > 0 then
 		made = made + 1
 		local sig = def.id .. "\031" .. made
@@ -331,7 +329,7 @@ local function Built(def, about, wantLines)
 	return entry
 end
 
--- The addon a section is of, by its folder's name (nil: the core's, or one not in the family's order).
+-- Returns the addon with this folder name, or nil if it isn't in Shy.order.
 local owners = {}
 local function Owner(name)
 	if owners[name] == nil then
@@ -343,7 +341,6 @@ local function Owner(name)
 	return owners[name] or nil
 end
 
--- Whether a provider adds anything now: its addon awake, its setting on.
 local function Wanted(def)
 	local a = def.owner and def.owner ~= "ShyCore" and Owner(def.owner)
 	return not (a and Shy.Asleep(a)) and (def.on == nil or def.on())
@@ -355,7 +352,7 @@ local function Each(about, fn, wantLines)
 	end
 end
 
--- (Asked at every look at a card: filled in place, one list a tooltip.)
+-- Runs on every redraw, so each tooltip has one list that is refilled.
 local listed = setmetatable({}, { __mode = "k" })
 function Tips.For(tip, data)
 	local about = About(tip, data)
@@ -389,7 +386,7 @@ function Tips.Lines(tip, data)
 	return lines
 end
 
--- Where no card stands in for the tooltip (ShyTip off, or a tooltip it leaves the game's): the sections as lines.
+-- Adds the sections as lines to a tooltip that has no ShyTip card.
 local function Write(tip, data)
 	if tip:IsForbidden() or tip:GetPrimaryTooltipData() ~= data then return end
 	if drawn and drawn(tip) then return end

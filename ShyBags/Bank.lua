@@ -3,7 +3,7 @@
 -- Reparented, it runs no OnShow/OnHide, so the visit is opened and closed (C_Bank.CloseBankFrame) here.
 -- Its UIPanel area is removed while hidden. Blizzard's bag layout still reads its right edge, so it is
 -- anchored left of the screen and the bags give it no room.
--- Tabs are bought only through BankPanelPurchaseButtonScriptTemplate, which shows the game's own prompt.
+-- Tabs are bought only through BankPanelPurchaseButtonScriptTemplate, which shows the game's prompt.
 --   Bank.OnSlots(fn)   during a visit: a bag slot was bought, a bag moved, or your gold changed
 
 local ADDON, ns = ...
@@ -97,7 +97,7 @@ function Bank.Next()
 	return data.tabCost, data.canAfford
 end
 
--- Its click shows the game's own price prompt for the tab its attribute names. Never give it an OnClick of ours.
+-- Its click shows the game's price prompt for the tab its attribute names. Never give it an OnClick of ours.
 Bank.PURCHASE = "BankPanelPurchaseButtonScriptTemplate"
 
 function Bank.Arm(button)

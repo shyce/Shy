@@ -1,34 +1,43 @@
--- ShyBars: action bars of our own. Secure bars of secure buttons, each a piece of the screen (Shy.HUD) that wears
--- the family's "when it shows" rules (Shy.Visible), in the game's numbering so binds, the keys and saved setups match.
--- Registration, defaults, the fight's queue and the switch.
+-- Action bars that replace the game's. Bar N uses the same slots and key binds as the game's bar N.
 --
---   T:IsOn()          true while our bars are on
---   ns.Stand()        true while ours stand for the game's: on, or off while the game's are still put away (they
---                     come back only by a reload, Retire.lua)
---   ns.Up()           true while they are on the screen: standing, and not in the gamepad's mode
---   ns.Safe(key, fn)  fn() now, or once the fight ends when the game guards protected frames. One fn a key: asked
---                     again in a fight, the last one runs. Returns true when it ran now
---   ns.Waiting(key)   whether a fn waits for the fight's end under that key
+-- The buttons are secure, so addon code can't move, size, show or bind them in combat. Such changes go through
+-- ns.Safe, which waits for combat to end. What has to change in combat (pages, vehicles, flyouts) runs in secure
+-- snippets.
 --
--- Files: Slots.lua (the address map), Events.lua and Button.lua (a button and the one hub that feeds them), Bar.lua
--- (a bar as a piece, and the family's list of bars), Paging.lua (a bar's pages: forms, modifiers, the page switch,
--- and whom a right-click casts on), Override.lua (vehicles, overrides and possesses, and the leave button),
--- Pager.lua (the main bar's page arrows and number), Retire.lua (the game's bars put away), Keys.lua (the game's
--- binding commands on our buttons), Import.lua (each bar takes the game bar's place the first time), Options.lua
--- (settings).
+-- The game's bars are hidden (Retire.lua), and only a reload brings them back. Turn ours off and they stay up until
+-- that reload, so you're never without bars.
+--
+--   T:IsOn()          whether the addon is on
+--   ns.Stand()        on, or off but waiting for the reload
+--   ns.Up()           the same, and not in gamepad mode
+--   ns.Safe(key, fn)  runs fn now, or after combat. A second call with the same key replaces the first. Returns true
+--                     if it ran now.
+--   ns.Waiting(key)   whether that key is waiting for combat to end
+--
+-- Files:
+--   Slots.lua      the action slots and binding command of each bar
+--   Events.lua     listens to the game and tells buttons what to redraw
+--   Button.lua     one button: its look, clicks, drags and flyouts
+--   Bar.lua        a bar and its grid, and the list other addons read (Shy.Bars)
+--   Paging.lua     which page a bar shows, and right-click self-cast
+--   Override.lua   vehicle and possess pages, and the leave button
+--   Pager.lua      the main bar's page arrows
+--   Retire.lua     hides the game's bars
+--   Keys.lua       points the game's key binds at our buttons
+--   Import.lua     copies the game's bars the first time
+--   Options.lua    settings
 
 local ADDON, ns = ...
 
--- size: the game's own button at 100%. spacing: the game's least icon padding. foot: the main bar's room off the
--- screen's foot. side: a side bar's room off the screen's edge.
+-- foot: gap under the main bar. side: gap beside the right-hand bars.
 local K = { size = Shy.Slot.SIZES.button, spacing = 2, foot = 16, side = 4 }
 ns.K = K
 
 local IDS = { "bar1", "bar2", "bar3", "bar4", "bar5", "bar6", "bar7", "bar8" }
 ns.IDS = IDS
 
--- Where each bar stands with nothing imported: three rows over the foot's middle, two columns by the right edge,
--- the rest off. A point is box point, screen point, x, y.
+-- Used when the game's bars can't be imported: 1 to 3 in rows at the bottom, the rest off. Bars 4 and 5 are columns
+-- on the right.
 local function Defaults()
 	local bars = {}
 	local step = K.size + K.spacing
@@ -51,9 +60,8 @@ local function Defaults()
 			grow = "rightdown",
 			stagger = 0,
 			through = false,
-			point = point,
-			-- Paging as the game's: the main bar turns with forms, the page switch and what you control; the
-			-- rest keep their page. A modifier's page is 0 while it has none.
+			point = point,   -- box point, screen point, x, y
+			-- As in the game, only the main bar changes page. shift, ctrl and alt are page numbers, 0 for none.
 			forms = i == 1,
 			switch = i == 1,
 			override = i == 1,
@@ -63,7 +71,6 @@ local function Defaults()
 			selfcast = false,
 			empty = "show",
 		}
-		-- The page arrows and number at the main bar's end, as the game has them.
 		if i == 1 then bars[id].pager = true end
 	end
 	return bars
@@ -72,7 +79,7 @@ end
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Bars",
 	category = "interface",
-	rest = { on = false },   -- off with no reload: the game's bars as they were
+	rest = { on = false },   -- set when the addon is turned off
 	icon = "Interface\\AddOns\\ShyBars\\Media\\ShyBars",
 	smallIcon = "Interface\\AddOns\\ShyBars\\Media\\ShyBarsSmall",
 	savedVariables = "ShyBarsDB",
@@ -80,22 +87,22 @@ local T = Shy:NewAddon(ADDON, {
 		mine = "imported unread" },
 	defaults = {
 		on = true,
-		imported = false,   -- each bar took the game bar's place, once
-		unread = false,     -- why they are taken again: "hidden" (a game bar couldn't be read), "setup" (not finished yet)
-		leave = true,       -- the leave button, while you can get out of what you ride
+		imported = false,   -- the game's bars were copied
+		unread = false,     -- why to copy them again: "hidden" (one couldn't be read) or "setup" (setup wasn't finished)
+		leave = true,       -- the leave vehicle button
 		keys = true,
 		macros = true,
 		counts = true,
 		numbers = true,
-		range = "icon",     -- icon: the picture and the key red; key: the key alone; off
+		range = "icon",     -- turns red out of range: "icon" (and the key), "key" or "off"
 		gloss = true,
-		frames = "auto",    -- the slot's frames: slim but in the console (auto), slim, full
-		active = "gold",    -- queued, casting or on repeat: the gold frame, or your light and the red blink
-		afford = "fill",    -- short of power: the picture fills, a bar under it, or the game's blue (off)
+		frames = "auto",    -- "slim", "full" or "auto": full with one of our layouts, else slim
+		active = "gold",    -- queued, casting or repeating: "gold" or "light"
+		afford = "fill",    -- not enough power: "fill" (the icon), "bar" (under it) or "off" (the game's blue)
 		affordColor = "theme",
-		fit = true,         -- the heal fit, while your heals' sizes are known
-		casts = true,       -- the button you cast from fills as the cast goes
-		tips = "always",    -- tooltips: always, out of a fight (calm), never
+		fit = true,         -- shows how much of a heal would be wasted
+		casts = true,       -- the button fills as you cast
+		tips = "always",    -- tooltips: "always", "calm" (out of combat) or "never"
 		bars = Defaults(),
 	},
 })
@@ -105,20 +112,17 @@ function T:IsOn()
 	return self.db ~= nil and self.db.on == true and not self.asleep
 end
 
--- Turned off with the game's bars put away, ours stay where they are, keys and all, until the reload brings the
--- game's back. Else you would have no bars at all.
 function ns.Stand()
 	return T:IsOn() or (T.db ~= nil and ns.Retire.Any())
 end
 
--- Our bars on the screen: standing, and not in the game's gamepad mode, where the game shows its gamepad bars and
--- no keyboard bar (MainActionBar_InitializeGamepad). Ours stand down there, keys and all.
+-- In gamepad mode the game shows its gamepad bars instead.
 function ns.Up()
 	return ns.Stand() and not InputUtil.IsGamepadUIEnabled()
 end
 
 ---------------------------------------------------------------------------
--- What waits for a fight's end
+-- Waiting for combat to end
 ---------------------------------------------------------------------------
 
 local queued, order = {}, {}
@@ -155,16 +159,14 @@ fight:SetScript("OnEvent", Shy.Clocked("ShyBars: after a fight", function(self)
 end))
 
 ---------------------------------------------------------------------------
--- The switch
+-- On and off
 ---------------------------------------------------------------------------
 
--- Every bar as its settings say, the game's put away, the family told, and the keys on ours. Off: the reload that
--- brings the game's bars back asked for (Retire.lua). Ours stay up till then (ns.Stand); none put away, they go now
--- and the keys go back with the game's bars.
+-- Applies every setting. Turning off asks for the reload if the game's bars are hidden.
 function T:Apply()
 	if not self.db then return end
 	if self:IsOn() then
-		if not self.db.imported then ns.Import.Run() end
+		if not self.db.imported then ns.Import.Run(ns.Import.again) end
 		ns.Retire.Hold()
 		ns.Bar.Build()
 	else
@@ -174,19 +176,20 @@ function T:Apply()
 	ns.Bar.ApplyAll()
 	ns.Override.Apply()
 	local main = ns.Bar.Get("bar1")
+	-- Laying out the main bar already applied its arrows, unless that's waiting for combat to end.
 	if ns.Pager and not (main and not main.pending) then ns.Pager.Apply() end
 	ns.Keys.Bind()
 end
 
--- Settings kept by an older build: empty buttons were one choice for every bar, and the pickup key our own. Each bar
--- has its own now, and the pickup key is the game's.
+-- Converts older settings. "Empty buttons" was one choice for every bar, and the lock and pickup key were ours, not
+-- the game's.
 local function Migrate(db)
 	db.lock = nil
 	if db.empty == "hide" then
 		for _, set in pairs(db.bars) do set.empty = "hide" end
 	end
 	db.empty, db.pickup = nil, nil
-	-- (A test build kept the page arrows as a word: on unless it said never.)
+	-- The page arrows were once a word instead of true or false.
 	local main = db.bars.bar1
 	if main and type(main.pager) == "string" then main.pager = main.pager ~= "never" end
 end
@@ -197,7 +200,7 @@ function T:OnLogin()
 	local on = self:IsOn()
 	if on then self:Apply() end
 	ns.Keys.Start(on)
-	-- (The game's bars are laid out by the time the loading screen comes down.)
+	-- The game's bars aren't laid out until the loading screen ends.
 	Shy.AfterLoading(ns.Import.Again)
 end
 
@@ -209,15 +212,14 @@ function T:OnWake()
 	self:Apply()
 end
 
--- Going back to the game's UI (Shy.Leave): the bars forget they took the game's. Set up again, they take the game's
--- bars as they stand then.
+-- After going back to the game's UI, the next setup copies the game's bars again.
 if Shy.Leave then
 	Shy.Leave.Part({ id = "bars", order = 11, title = Shy.Leave.PLACES,
 		has = function() return T.db ~= nil and T.db.imported == true end,
 		back = function() T.db.imported = false end })
 end
 
--- (Into or out of the gamepad's mode: our bars and keys stand down or come back.)
+-- Fires when gamepad mode turns on or off.
 local pad = CreateFrame("Frame")
 pad:RegisterEvent("INPUT_DEVICE_INTERFACE_TRANSITION")
 pad:SetScript("OnEvent", Shy.Clocked("ShyBars: gamepad mode", function()
@@ -229,11 +231,10 @@ pad:SetScript("OnEvent", Shy.Clocked("ShyBars: gamepad mode", function()
 end))
 
 ---------------------------------------------------------------------------
--- The game's own switches for bars 2 to 8
+-- The game's switches for bars 2 to 8
 ---------------------------------------------------------------------------
 
--- A bar switched on or off in the game's own Action Bars settings: ours follows. (Its proxy setting says so through
--- the game's settings callbacks, which run each in a protected call.)
+-- Turning a bar on or off in the game's Action Bars options does the same to ours.
 local TOGGLES = { "PROXY_SHOW_ACTIONBAR_2", "PROXY_SHOW_ACTIONBAR_3", "PROXY_SHOW_ACTIONBAR_4", "PROXY_SHOW_ACTIONBAR_5",
 	"PROXY_SHOW_ACTIONBAR_6", "PROXY_SHOW_ACTIONBAR_7", "PROXY_SHOW_ACTIONBAR_8" }
 for i, variable in ipairs(TOGGLES) do

@@ -1,6 +1,5 @@
--- Shy.UI's fields and switches: UI.Settle (what is typed, told once the keys rest), UI.Input,
--- UI.Typeahead, UI.Segmented, UI.Switch and UI.SwitchRow.
--- (A part of Shy.UI: what it shares with the others comes and goes through ns.ui. UI.lua says what each holds.)
+-- Shy.UI's fields and switches: UI.Settle, UI.Input, UI.Typeahead, UI.Segmented, UI.SegmentedNeeds, UI.Switch and
+-- UI.SwitchRow.
 
 local _, ns = ...
 local P = ns.ui
@@ -8,17 +7,18 @@ local UI, Theme, C, floor, max, min = Shy.UI, Shy.Theme, Shy.UI.colors, math.flo
 local AttachHelp, Blend, IsEnabled, SLIDER, SetDimmed = P.AttachHelp, P.Blend, P.IsEnabled, P.SLIDER, P.SetDimmed
 local Sound, keyed = P.Sound, P.keyed
 
--- What is typed into an edit box, told once the keys rest (REST seconds), not at every key. One look a frame
--- serves every field, and only while one waits; a field keeps one due time, nothing is made per key. A click
--- anywhere tells what waits first: a button pressed right after typing reads what you typed.
+-- Calls tell(text) once the player stops typing, not at every key.
 --   local Typed, Now, Waits = UI.Settle(edit, tell[, seconds][, current])
---       Typed()   a key changed the text: told once the keys rest (emptied: at once; seconds 0: at once)
---       Now()     told at once if it differs;   Waits() -> whether a text waits
---       tell(text): never twice the same running;  current() -> what was last told, where the field keeps it itself
+--       Typed()    call it when a key changes the text. Runs `tell` after `seconds` (REST), or right away if the box was
+--                  emptied or `seconds` is 0.
+--       Now()      runs `tell` right away, unless the text is the same as last time
+--       Waits()    true while a change is waiting
+--       current()  returns the value to compare with, if it can also change some other way
+-- Any mouse click runs what's waiting first, so a button pressed right after typing sees the new text.
 local settle = { REST = 0.2, at = setmetatable({}, { __mode = "k" }), waiting = {}, heard = false,
 	ears = CreateFrame("Frame") }
 UI.settling = CreateFrame("Frame")
-UI.settling.ears = settle.ears   -- (its own frame: the driver's has no events)
+UI.settling.ears = settle.ears
 settle.driver = Shy.Driver(UI.settling, "search: what you type settles", function()
 	local now, any = GetTime(), false
 	for edit, tell in pairs(settle.waiting) do
@@ -58,10 +58,10 @@ function UI.Settle(edit, tell, seconds, current)
 	return Typed, Now, Waits
 end
 
--- Text input. Commits on Enter or when focus leaves; Escape reverts. label may be nil.
+-- A text field. Calls set(text) on Enter or when it loses focus. Escape puts the old text back. `label` can be nil.
 -- opts.placeholder = function() -> text shown while empty
--- opts.live = true -> call set as you type, once your keys rest (UI.Settle; opts.settle = 0: at every key)
--- opts.maxLetters
+-- opts.live = true: also calls set while typing (UI.Settle). opts.settle = 0: at every key.
+-- opts.maxLetters (200)
 
 function UI.Input(parent, label, get, set, opts)
 	opts = opts or {}
@@ -74,7 +74,6 @@ function UI.Input(parent, label, get, set, opts)
 		f.label:SetPoint("TOPLEFT")
 	end
 
-	-- (As wide as the frame: it flows when the frame does.)
 	local box = CreateFrame("EditBox", nil, f)
 	box:SetHeight(24)
 	box:SetPoint("BOTTOMLEFT")
@@ -93,14 +92,12 @@ function UI.Input(parent, label, get, set, opts)
 	placeholder:SetJustifyH("LEFT")
 	placeholder:SetWordWrap(false)
 	f.placeholder = placeholder
-	-- (Said from the first, not only once the field is refreshed: a filter box nobody refreshes still says what it's for.)
 	local function Hint()
 		placeholder:SetText(opts.placeholder and opts.placeholder() or "")
 		placeholder:SetShown(box:GetText() == "")
 	end
 	Hint()
 
-	-- (Live: what you type is told once your keys rest, and at once on Enter, Esc, a click or the field put away.)
 	local Typed, Now, Waits
 	if opts.live then
 		Typed, Now, Waits = UI.Settle(box, set, opts.settle, get)
@@ -111,7 +108,7 @@ function UI.Input(parent, label, get, set, opts)
 		if self:GetText() ~= (get() or "") then set(self:GetText()) end
 	end
 	box:SetScript("OnEnterPressed", function(self) Commit(self); self:ClearFocus() end)
-	-- Esc puts back what was there when editing began, which a live box has long since overwritten.
+	-- `was` is the text from before editing. In a live field, get() already returns the new one.
 	box:SetScript("OnEscapePressed", function(self)
 		local was = self.was or get() or ""
 		self:SetText(was)
@@ -141,21 +138,18 @@ function UI.Input(parent, label, get, set, opts)
 	return f
 end
 
--- A field that offers what you might mean as you type: UI.Input's, with a list under it (UI.Menu) as wide as the
--- field. A click anywhere on it opens the whole list; its caret closes it again. The top row is lit as the list opens
--- or narrows, so Enter or Tab takes it; Up and Down light another, a click takes any. Esc closes the list, then the field.
--- Once something is written, a cross beside the caret clears it and offers everything again.
---   UI.Typeahead(parent, get, set, opts) -> f (f.box: its edit box; f:Refresh(); f:Close())
---   opts.list(text) -> UI.Menu items for what is typed ("" for all of them). A row's `value` is what it writes.
---   opts.picked(value)   after a row is taken (the next field takes the focus)
---   opts.tab()           Tab with no row lit
---   opts.placeholder, opts.maxLetters, opts.width as UI.Input's; opts.rows before the list scrolls (8)
--- caret, cross: each glyph's square to click, from the field's right end; art: the glyphs' size (drawn for it, whole
--- pixels on screen: UI.GlyphFit)
+-- A text field with a list of suggestions under it. Clicking the field lists everything, and typing narrows it. Enter or
+-- Tab takes the lit row (the top one at first), Up and Down move it. Esc closes the list, then leaves the field.
+--   UI.Typeahead(parent, get, set, opts) -> f   f.box: the edit box. f:Refresh(), f:Close() (the list).
+--   opts.list(text) -> UI.Menu items matching `text` ("" for all). Each item's `value` is the text it fills in.
+--   opts.picked(value)   called after a row is taken
+--   opts.tab()           called on Tab when the list has nothing to take
+--   opts.rows            rows shown before the list scrolls (8)
+--   opts.placeholder, opts.maxLetters, opts.width   as in UI.Input
+-- caret, cross: the widths of the two buttons at the right end. art: their glyphs' size.
 local TYPEAHEAD = { caret = 24, cross = 20, art = 16, inset = 8 }
 function UI.Typeahead(parent, get, set, opts)
 	opts = opts or {}
-	-- (At every key: its list follows what is written, and what you write is the value taken.)
 	local f = UI.Input(parent, nil, get, set, {
 		live = true, settle = 0, maxLetters = opts.maxLetters, placeholder = opts.placeholder, width = opts.width,
 	})
@@ -163,7 +157,7 @@ function UI.Typeahead(parent, get, set, opts)
 	box:ClearAllPoints()
 	box:SetAllPoints()
 	local shape = { fit = true, rows = opts.rows or 8, refill = true }
-	-- Typed since the last pick: only then does what is written narrow the list. A name taken offers everyone.
+	-- Whether the text was typed since the last pick. Only then does it narrow the list.
 	local typing = false
 
 	local caret = CreateFrame("Button", nil, f)
@@ -187,7 +181,7 @@ function UI.Typeahead(parent, get, set, opts)
 	cross:SetScript("OnEnter", function(self) UI.FieldGlyphLit(self.glyph, true) end)
 	cross:SetScript("OnLeave", function(self) UI.FieldGlyphLit(self.glyph, false) end)
 	f.cross = cross
-	-- The cross only while something is written; the words stop short of it.
+	-- Shows the clear button if there's text, and keeps the text clear of it.
 	local function Crossed()
 		local any = box:GetText() ~= ""
 		cross:SetShown(any)
@@ -196,14 +190,13 @@ function UI.Typeahead(parent, get, set, opts)
 	local refresh = f.Refresh
 	function f:Refresh()
 		refresh(self)
-		-- (Written from outside, as a reply's name is: picked, not typed.)
+		-- The text was set by code, not typed.
 		if not box:HasFocus() then typing = false end
 		Crossed()
 	end
 	local function Look()
 		local open = UI.MenuOwner() == f
 		Theme.Tint(caret.glyph, (open or caret:IsMouseOver()) and C.text or C.dim)
-		-- Open: the caret flips, as a dropdown's does.
 		if open then caret.glyph:SetTexCoord(0, 1, 1, 0) else caret.glyph:SetTexCoord(0, 1, 0, 1) end
 	end
 	shape.onShow, shape.onHide = Look, Look
@@ -217,7 +210,8 @@ function UI.Typeahead(parent, get, set, opts)
 		f:Refresh()
 		if opts.picked then opts.picked(value) end
 	end
-	-- text: what to match; nil for what is typed. The name already written is checked and lit, else the top row.
+	-- Opens or updates the list for `text`, or for what was typed if nil. Lights the row matching the current text, or
+	-- else the top one.
 	local function Offer(text)
 		local items = opts.list(text or (typing and box:GetText()) or "")
 		local now, at = (box:GetText() or ""):lower(), nil
@@ -257,7 +251,6 @@ function UI.Typeahead(parent, get, set, opts)
 		box:SetFocus()
 		Offer("")
 	end)
-	-- The whole field is the dropdown's button: a click on it offers everything, whatever is written.
 	box:HookScript("OnMouseDown", function()
 		if UI.MenuOwner() ~= f then Offer("") end
 	end)
@@ -268,8 +261,7 @@ function UI.Typeahead(parent, get, set, opts)
 			Offer()
 		end
 	end)
-	-- An empty field opens its list as you come to it. In one already filled the name is chosen, so typing
-	-- writes over it.
+	-- On focus, an empty field opens its list. A filled one selects its text, so typing replaces it.
 	box:HookScript("OnEditFocusGained", function(self)
 		if self:GetText() == "" then return Offer("") end
 		if not typing then self:HighlightText() end
@@ -299,30 +291,24 @@ function UI.Typeahead(parent, get, set, opts)
 	return f
 end
 
--- Segmented: a pill of two or more choices, one lit by a pill of the accent that glides to whichever is
--- picked. Rests on a dark groove with a steel rim; the lit choice's words take the ink that reads on the accent,
--- the others are quiet until the mouse is over them.
--- The choices share the width evenly while every word fits with room either side. A longer word takes what it
--- needs and the rest stay even. Where even that is short, the whole pill grows: words never touch an edge.
--- It measures them again when the font changes.
--- In a look with art of its own for one, the choices wear it and the groove, the rim and the pill go, the words in
--- the look's inks. A value picked in a row wears its `picks`: a small button a choice, edge to edge, the picked
--- one lit. Choices that each open a page under the row (opts.pages) wear its `tabs`: a tab a choice, standing on
--- the pill's foot at the art's own size. The same widths and clicks either way. Worn again as the look changes.
---   UI.Segmented(parent, labels, get, set, opts) -> frame
---   opts.pages = true: each choice opens a page that stands under the row
---   get() -> the lit choice's index (false: none lit, the pill put away); set(index) when another is clicked;
---   f:Refresh() reads get again
---   opts.width (120: the least it takes), opts.height (22), opts.tips = { [index] = "hover text" }
---   opts.again(index) -> true: the lit choice takes a click too, and set(index) runs again (one that opens something)
---   UI.SegmentedNeeds(labels) -> the least width at which the choices are all one width and every word fits: a
---   pill given that much never grows. A word is measured once for a font. By the font on screen: ask again when
---   that changes (SHY_FONT)
-UI.SEGMENTED = { inset = 2, air = 6, text = UI.TYPE.note }   -- the groove's margin round the lit pill; the least room either side of a choice's words
+-- UI.Segmented: a row of choices, with the picked one on a sliding highlight.
+--   UI.Segmented(parent, labels, get, set, opts) -> f
+--   get() -> the picked index, or false for none. set(index) runs when another is clicked. f:Refresh() reads get again.
+--   opts.width     the least it takes (120). It grows if the text needs more.
+--   opts.height    22
+--   opts.tips      { [index] = tooltip }
+--   opts.pages     true if each choice opens a page under the row. A look with art for tabs then uses it (its `tabs`).
+--                  Otherwise it uses its small buttons (`picks`), if it has any.
+--   opts.sized()   called when a font change altered f.needs, the least width for its text
+--   opts.again(index) -> true to run set(index) for a click on the picked one too
+--   f:SetLeast(width)   changes opts.width
+-- UI.SegmentedNeeds(labels) -> the width at which all choices are equally wide and every one fits. Ask again when the
+-- font changes (SHY_FONT).
+UI.SEGMENTED = { inset = 2, air = 6, text = UI.TYPE.note }   -- inset: around the highlight. air: least room on each side of the text.
 
 do
 	local ruler
-	local words = {}   -- a choice's word -> its width in the font on screen
+	local words = {}   -- label -> its width in the current font
 	function UI.SegmentedNeeds(labels)
 		local S, widest = UI.SEGMENTED, 0
 		for i = 1, #labels do
@@ -343,7 +329,7 @@ do
 	end
 	Shy:On("SHY_FONT", function() wipe(words) end)
 
-	-- A choice's tab art: three states (STATES), each a left end, a middle and a right end.
+	-- The textures for a choice drawn as a tab: a left end, a middle and a right end for each state.
 	local S = UI.SEGMENTED
 	S.all = setmetatable({}, { __mode = "k" })
 	S.STATES = { { "rest", "BACKGROUND" }, { "lit", "BACKGROUND" }, { "over", "HIGHLIGHT" } }
@@ -356,8 +342,8 @@ do
 		end
 		return art
 	end
-	-- One state's parts over a tab `w` wide that starts `x` from its choice's left edge, as `spec` lays them (the look's
-	-- `rest` or `lit`). Ends that would cross are each cut back to where they meet.
+	-- Lays out one state's textures for a tab `w` wide, `x` from the left edge of button `b`. T: the look's `tabs`.
+	-- spec: T.rest or T.lit. If the two ends would overlap, both are cropped to meet.
 	function S.LayTab(b, parts, spec, T, x, w)
 		local from, to = x + spec.LEFT, x + w + spec.RIGHT
 		local lw, rw = spec.ends[1], spec.ends[2]
@@ -379,8 +365,8 @@ do
 		parts[2]:SetPoint("BOTTOMRIGHT", parts[3], "BOTTOMLEFT")
 		parts[2]:SetHeight(tall)
 	end
-	-- A choice `w` wide in the look's small button (its `picks`) for a state: three parts over the whole choice, the
-	-- ends as wide as the art has them, half the choice at most. Set again only for another state or width.
+	-- Draws button `b`, `w` wide, with the look's small button art. P: the look's `picks`. state: "lit", "down", "over" or
+	-- "rest". Does nothing if neither the state nor the width changed.
 	function S.Pick(b, P, state, w)
 		local parts = b.shyPick
 		if not parts then
@@ -403,7 +389,7 @@ do
 		parts[1]:SetWidth(math.min(l, w / 2))
 		parts[3]:SetWidth(math.min(r, w / 2))
 	end
-	-- That button put away.
+	-- Hides that art.
 	function S.Unpick(b)
 		local parts = b.shyPick
 		if not (parts and parts.state) then return end
@@ -418,7 +404,7 @@ function UI.Segmented(parent, labels, get, set, opts)
 	opts = opts or {}
 	local n = #labels
 	local width, height = opts.width or 120, opts.height or 22
-	local inset, ease = UI.SEGMENTED.inset, 16   -- how fast the lit pill glides (per second)
+	local inset, ease = UI.SEGMENTED.inset, 16   -- ease: the highlight's speed, as in UI.MOTION.slide
 	local air = UI.SEGMENTED.air
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width, height)
@@ -428,25 +414,26 @@ function UI.Segmented(parent, labels, get, set, opts)
 	UI.Skin(f)
 	UI.SetBorder(f, Theme.skin.metal)
 	f.pill = f:CreateTexture(nil, "ARTWORK")
-	f.pill:SetHeight(height - inset * 2)
 	Theme.Paint(f.pill, Theme.Accent)
-	f.at = nil                                -- where the pill stands now, in choices from the first (nil: not placed)
-	local over = nil                          -- the choice under the mouse
-	local left, wide = {}, {}                 -- each choice's left edge in the pill, and its width (Lay)
-	local held = nil                          -- the choice held down
-	local wears = opts.pages and "tabs" or "picks"   -- which of a look's art the choices wear
-	local tabs, picks = nil, nil              -- that art, while the look worn has it
+	f.at = nil                                -- the highlight's position: 0 is the first choice, 1.5 halfway from second to third
+	local over = nil                          -- the hovered choice
+	local left, wide = {}, {}                 -- each choice's left edge and width (Lay)
+	local held = nil                          -- the pressed choice
+	local wears = opts.pages and "tabs" or "picks"
+	local tabs, picks = nil, nil              -- the look's art, if it has any. Only one is ever set.
 
-	-- Between two choices the lit pill takes the width of each in turn, as it glides.
 	local function Place(at)
 		f.at = at
 		local k = math.floor(at) + 1
 		local j, t = math.min(k + 1, n), at - (k - 1)
 		f.pill:ClearAllPoints()
-		f.pill:SetPoint("LEFT", f, "LEFT", left[k] + (left[j] - left[k]) * t, 0)
+		-- Whole pixels, so the gap above it is as high as the one below.
+		local x, gap = left[k] + (left[j] - left[k]) * t, UI.Px(inset, UI.Per(f), 1)
+		f.pill:SetPoint("TOPLEFT", f, "TOPLEFT", x, -gap)
+		f.pill:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", x, gap)
 		f.pill:SetWidth(wide[k] + (wide[j] - wide[k]) * t)
 	end
-	-- The lit choice; nil when none is (get() said false).
+	-- The picked choice, or nil for none.
 	local function Lit()
 		local at = get()
 		if at == false then return nil end
@@ -475,7 +462,7 @@ function UI.Segmented(parent, labels, get, set, opts)
 			end
 		end
 	end
-	-- Each choice as the tab it is now: the picked tab's art on the lit one, its words where that tab holds them.
+	-- Shows each tab's art for its state. A picked tab's text sits at another height.
 	local function Tabs()
 		local lit = Lit()
 		for i, b in ipairs(buttons) do
@@ -489,7 +476,7 @@ function UI.Segmented(parent, labels, get, set, opts)
 			b.text:SetPoint("CENTER", b, "BOTTOM", 0, (on and tabs.lit or tabs.rest).WORDS)
 		end
 	end
-	-- Every choice's tab laid over its width, less the room between two tabs.
+	-- tabs.APART: the gap between two tabs.
 	local function LayTabs()
 		local S = UI.SEGMENTED
 		for i, b in ipairs(buttons) do
@@ -499,7 +486,6 @@ function UI.Segmented(parent, labels, get, set, opts)
 			S.LayTab(b, art.over, tabs.rest, tabs, x, w)
 		end
 	end
-	-- Each choice in the look's button for its state: picked, held, under the mouse or at rest.
 	local function Picks()
 		local lit = Lit()
 		for i, b in ipairs(buttons) do
@@ -541,8 +527,8 @@ function UI.Segmented(parent, labels, get, set, opts)
 	end
 	f.buttons = buttons
 
-	-- Each choice's width. Choices whose words don't fit an even share take what they need. The rest share
-	-- what is left, so a long word costs the others no more than it must.
+	-- Works out each choice's width. They're equal, except that a label too long for that gets what it needs and the
+	-- rest share what's left.
 	local function Lay()
 		local need, total = {}, 0
 		for i, b in ipairs(buttons) do
@@ -550,6 +536,7 @@ function UI.Segmented(parent, labels, get, set, opts)
 			total = total + need[i]
 		end
 		local room = math.max(width - inset * 2, total)
+		f.needs = total + inset * 2
 		local own, spare, free = {}, room, n
 		local share = spare / free
 		local again = true
@@ -576,8 +563,12 @@ function UI.Segmented(parent, labels, get, set, opts)
 		if picks then Picks() end
 	end
 	Lay()
-	UI.KeyWords(f, Lay)
-	-- The look's art on the choices, or the groove, the rim and the pill back.
+	UI.KeyWords(f, function()
+		local was = f.needs
+		Lay()
+		if opts.sized and f.needs ~= was then opts.sized() end
+	end)
+	-- Switches between the look's art and ours when the look changes.
 	function f:Wear()
 		local T = UI.LookSays(wears) or nil
 		local was = tabs or picks
@@ -606,7 +597,6 @@ function UI.Segmented(parent, labels, get, set, opts)
 		if T or was then self:Refresh() end
 	end
 	UI.SEGMENTED.all[f] = true
-	-- (Another least width: the choices share it again. A narrow card's switch takes its whole row.)
 	function f:SetLeast(w)
 		if math.abs(w - width) < 0.5 then return end
 		width = w
@@ -616,12 +606,14 @@ function UI.Segmented(parent, labels, get, set, opts)
 	function f:Refresh()
 		local lit = Lit()
 		local goal = (lit or 1) - 1
-		-- (None lit: the pill goes, and comes back at the one picked next without gliding from where it stood.)
+		-- With none picked the highlight hides, and it won't slide to the next one picked.
 		self.pill:SetShown(lit ~= nil and not (tabs or picks))
 		if tabs then Tabs() end
 		if picks then Picks() end
-		if not lit then self.at = nil end
-		if not self.at or tabs or picks or not self:IsVisible() then
+		if not lit then
+			self.at = nil
+			self:SetScript("OnUpdate", nil)
+		elseif not self.at or tabs or picks or not self:IsVisible() then
 			Place(goal)
 			self:SetScript("OnUpdate", nil)
 		elseif self.at ~= goal then
@@ -634,19 +626,16 @@ function UI.Segmented(parent, labels, get, set, opts)
 	return f
 end
 
--- Switch: an on/off pill made of the slider's pieces. Its groove fills with the accent as the steel knob
--- slides across, the knob carries the accent's dot while on, and it lights and glows under the mouse as the
--- slider's does. Off, it is grey all through: groove, knob and glow carry none of the accent's hue. Dimmed (not
--- to be changed now) it carries none either way: on is a pale grey fill, so it reads as locked in any accent,
--- a ramp's too. The label is only used as the hover title.
--- The pill, and the knob's diameter; SPEED: it runs across in a seventh of a second.
+-- UI.Switch: an on/off switch made from the slider's art. The label is only its tooltip's title.
+-- The accent color shows only while it's on and can be changed. Off is grey, and so is a dimmed one, even when on.
+-- KNOB: its width. SPEED: crossings per second.
 local SWITCH = { W = 36, H = 18, KNOB = 14, SPEED = 7 }
 
 function UI.Switch(parent, label, get, set, opts)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(SWITCH.W, SWITCH.H)
 	local cap = SWITCH.H / 2
-	-- The slider's groove in three pieces, its ends round.
+	-- Returns the left end, right end and middle, in that order.
 	local function Groove(sub, color)
 		local parts = {}
 		for i, u in ipairs({ { 0, 0.25 }, { 0.75, 1 }, { 0.25, 0.75 } }) do
@@ -667,8 +656,7 @@ function UI.Switch(parent, label, get, set, opts)
 		middle:SetPoint("BOTTOMRIGHT", right, "BOTTOMLEFT")
 		return parts
 	end
-	-- Off, the pill is the theme's steel with the accent's hue taken out, so it reads as off in any accent.
-	-- run: the hue comes back as the knob runs across (the groove is under the fill by then, and stays grey).
+	-- A color function for `color` in grey. With `run`, its hue comes back as the switch moves to on.
 	local function Hueless(color, run)
 		return function()
 			local r, g, bl = color[1], color[2], color[3]
@@ -683,7 +671,7 @@ function UI.Switch(parent, label, get, set, opts)
 	}
 	local groove = Groove(0, tone.inset)
 	local fill = Groove(1, Theme.Accent)
-	-- The knob, its glow and its dot, at the slider's proportions.
+	-- `size` is for the slider's knob, scaled to this one.
 	local function Piece(file, size, layer)
 		local t = b:CreateTexture(nil, layer)
 		UI.Mipped(t, Shy.MEDIA .. file)
@@ -700,12 +688,12 @@ function UI.Switch(parent, label, get, set, opts)
 	UI.Concentric(knob, dot)
 	b.groove, b.fill, b.knob, b.halo = groove[3], fill[3], knob, halo
 
-	-- glow: the side the glow is tinted for (the accent once the knob is past the middle, grey light before).
+	-- glow: whether the glow has the accent color now, or grey. It changes when the knob passes the middle.
 	local over, held, glow = false, false, nil
 	local function Look()
 		local lit = (over or held) and not b.dimmed
 		Theme.Tint(knob, lit and tone.lit or tone.metal, 1)
-		-- (A tint sets the glow's alpha: tinted before it, and only when its side changes.)
+		-- Tinting sets alpha too, so do it before SetAlpha.
 		local on = b.pos >= 0.5
 		if on ~= glow then
 			glow = on
@@ -713,7 +701,7 @@ function UI.Switch(parent, label, get, set, opts)
 		end
 		halo:SetAlpha(not lit and 0 or (held and 0.7 or 0.45))
 	end
-	-- The fill and the dot: the accent, or the pale grey while dimmed. (A tint sets the alpha: Place sets it after.)
+	-- Colors the fill and dot: the accent, or grey while dimmed. Place sets their alpha after.
 	local worn
 	local function Wear()
 		local locked = b.dimmed and true or false
@@ -723,6 +711,7 @@ function UI.Switch(parent, label, get, set, opts)
 		for _, t in ipairs(fill) do Theme.Tint(t, color, 1) end
 		Theme.Tint(dot, color, 1)
 	end
+	-- pos: 0 off, 1 on.
 	local function Place(pos)
 		Wear()
 		b.pos = pos
@@ -734,7 +723,6 @@ function UI.Switch(parent, label, get, set, opts)
 	Place(get() and 1 or 0)
 	keyed[b] = function(self) Place(self.pos) end
 
-	-- Run across to where get() says, then stop.
 	local Run = Shy.Clocked("ui: a switch running", function(self, dt)
 		local target = self.target
 		local step = dt * SWITCH.SPEED
@@ -751,7 +739,6 @@ function UI.Switch(parent, label, get, set, opts)
 		if (self.dimmed and true or false) ~= worn then Place(self.pos) end
 		Look()
 	end
-	-- Turned: the setting set the other way, then the switch drawn from what get() says now.
 	function b:Toggle()
 		if self.dimmed then return end
 		set(not get())
@@ -763,7 +750,7 @@ function UI.Switch(parent, label, get, set, opts)
 	b:SetScript("OnLeave", function() over = false; Look() end)
 	b:SetScript("OnMouseDown", function() held = true; Look() end)
 	b:SetScript("OnMouseUp", function() held = false; Look() end)
-	-- Hidden while held, or while running: no OnMouseUp follows, and it stands where it was going.
+	-- Hiding a pressed button sends no OnMouseUp. Hiding one mid-slide finishes the slide.
 	b:SetScript("OnHide", function(self)
 		held = false
 		self:SetScript("OnUpdate", nil)
@@ -775,14 +762,13 @@ function UI.Switch(parent, label, get, set, opts)
 end
 UI.SWITCH = SWITCH
 
--- A switch row: its words at the left, the switch at the right end, and the whole row a click that turns it. Every
--- on/off row outside the Settings room is one (the Settings room lays its own row round the same switch, as does a
--- menu). Under the mouse anywhere on the row, the switch lights.
+-- UI.SwitchRow: a label with a switch at the right end. Clicking anywhere on the row flips it. Use it for every on/off
+-- row outside Settings and menus, which use other row widgets.
 --   UI.SwitchRow(parent, label, get, set, opts) -> row
---     opts.width: the row's (default: its words, GAP and the switch, kept so as the font changes); opts.height
---     (SWITCH_ROW.H); opts.inset: from each end (0); opts.size: the words' type; opts.enabled() -> bool; opts.desc:
---     a hover's line under the label.
---   row.text, row.switch; row:Refresh(); row:Least() -> the least width that keeps its words whole
+--     opts.width: default fits the text and the switch    opts.height: SWITCH_ROW.H
+--     opts.inset: room at each end (0)                    opts.size: the font size
+--     opts.enabled() -> bool                              opts.desc: a tooltip line under the label
+--   row.text, row.switch, row:Refresh(), row:Least() -> the least width that doesn't cut the text
 local SWITCH_ROW = { H = 22, GAP = 8 }
 UI.SWITCH_ROW = SWITCH_ROW
 function UI.SwitchRow(parent, label, get, set, opts)
@@ -792,8 +778,7 @@ function UI.SwitchRow(parent, label, get, set, opts)
 	row:SetHeight(opts.height or SWITCH_ROW.H)
 	row.switch = UI.Switch(row, label, get, set, { enabled = opts.enabled })
 	row.switch:SetPoint("RIGHT", -inset, 0)
-	-- (The row takes the mouse for it: one target, one hover.)
-	row.switch:EnableMouse(false)
+	row.switch:EnableMouse(false)   -- the row takes the mouse
 	row.text = UI.Text(row, label or "", opts.size)
 	row.text:SetJustifyH("LEFT")
 	row.text:SetWordWrap(false)
@@ -810,11 +795,9 @@ function UI.SwitchRow(parent, label, get, set, opts)
 	end
 	function row:Refresh()
 		self.switch:Refresh()
-		-- (Dimmed as the switch is: the words fade with it.)
 		self.text:SetAlpha(self.switch.dimmed and 0.4 or 1)
 	end
-	-- The row stands for its switch: a click turns it, the mouse anywhere on it lights it.
-	-- (Turned straight through its switch: a button that takes no mouse is no target for a click of its own.)
+	-- Call Toggle, not Click: the switch has its mouse turned off.
 	row:RegisterForClicks("LeftButtonUp")
 	row:SetScript("OnClick", function(self) self.switch:Toggle() end)
 	row:SetScript("OnEnter", function(self) self.switch:GetScript("OnEnter")(self.switch) end)

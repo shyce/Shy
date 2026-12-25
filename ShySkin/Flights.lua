@@ -1,27 +1,16 @@
--- The flight master: where to fly. A window of our own in place of the game's (TaxiFrame, the flight master's map),
--- built for the one choice a flight master asks of you: the flight your guide wants, or somewhere else. It is a desk
--- (Shop.Desk): the game's window stays the panel the game opens and closes, emptied and taking no mouse; ours is its
--- child, in the make of the quest giver's window, so the talk that opens the map turns into it where it stands; it
--- flows to any size.
+-- The flight master's window: a list of flights on the left, the flight map on the right, a Fly button below. It's a
+-- Shop.Desk: our window lies over the game's TaxiFrame, which stays open but empty.
 --
--- The band: the flight master's face with a wing at its corner, who they are, and pills: where your guide (or your
--- route) flies you, and how many flights there are from here.
--- Left, the choice. Your guide's flight under its own name, a taller row, picked as the window opens; under it every
--- other flight, the quickest first, each with its zone, its cost and its time in the air (dim and "~" while it is an
--- estimate: never flown). With no flight asked for, the list alone.
--- Right, the game's flight map in a frame of the theme's look (a housing of its own: the look's border, and what it
--- lays round a content it holds, a well or rivets, L.frame wide), the whole of it as the game draws it, its points as the
--- family's marks: where you are in the color for yes, the rest in steel; the one picked lit, the way it flies drawn
--- hop by hop (the way of the one under the mouse while it is there) with the points it passes. A mark's hover names
--- it with its time, cost and stops.
--- The foot: your gold, and Fly to the one picked. A click on a flight or its mark picks it; a second click takes it.
--- Nothing is ever taken for you: your guide's flight is one press of Fly away as the window opens.
--- Your guide's flight wears a color of its own (GUIDE, the gold of what a quest asks for) wherever it is the one
--- shown: its row's wash and wing, its mark, its way, and Fly itself. Pick another and all of those are the plain
--- ones again (your color in the list and on Fly, the travel color on the map), your guide's mark steel like the rest.
--- While on, the module claims "flights" (ns.Claim) so ShyQuest leaves the flight to it.
+-- Names used here:
+--   lead         the flight your guide or route wants. It has a taller row at the top, and is picked as the window opens.
+--   visit.want   that flight's slot, from ShyQuest
+--   slot         the game's number for a point on the flight map
+--   hop          one leg of a flight, from one point to the next
+--   mark         a point on our map
+--   band, foot   the window's top and bottom strips
 --
--- The game makes its map's buttons as the map opens, on the window itself: they are put away at each opening.
+-- One click picks a flight, a second click or Fly takes it. Never take a flight without a click, not even the lead.
+-- ns.Claim("flights") tells ShyQuest that this window handles the flight.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -38,22 +27,22 @@ local L = {
 	list = 280,                            -- the list's width
 	gap = 18,                              -- between the list and the map
 	right = 14,                            -- the map's right margin
-	kick = 24,                             -- a section's name over its hairline, and the room under it
-	row = 30, rowGap = 2,                  -- a flight's row
-	lead = 46, sign = 22,                  -- your guide's row, and the wing in it
-	between = 10,                          -- from your guide's row to the others' name
-	clock = 42,                            -- a row's time, right-aligned in this much
+	kick = 24,                             -- a section heading's height, with the gap below it
+	row = 30, rowGap = 2,
+	lead = 46, sign = 22,                  -- the lead's row height, and its icon's size
+	between = 10,                          -- from the lead's row to the next heading
+	clock = 42,                            -- width of a row's time
 	key = 22,                              -- a button's height
-	pills = -44,                           -- the band's second line, under who the flight master is
-	mark = 18, picked = 24, hovered = 22, stop = 12,   -- the map's marks: a flight, the one picked, under the mouse, passed on the way
-	apart = 18 / 580,                      -- marks nearer than this share of the map shown stand apart (as the game's map has them)
-	frame = 7,                             -- the map's frame: this much of its housing shows round it, inside the look's border
-	route = 3,                             -- the way's width, in pixels
-	again = 0.5,                           -- seconds within which a second click on the one picked takes it
+	pills = -44,                           -- y of the band's second line
+	mark = 18, picked = 24, hovered = 22, stop = 12,   -- mark sizes. stop: a point the flight only passes
+	apart = 18 / 580,                      -- closest two marks can be, as a fraction of the map. The same as the game's.
+	frame = 7,                             -- the map's margin inside its frame's border
+	route = 3,                             -- the route line's width, in pixels
+	again = 0.5,                           -- longest time between two clicks that take a flight, in seconds
 }
 local STEEL = Theme.MARK.steel
 local TRAVEL = Theme.TRAVEL.flight
-local GUIDE = C.alert                      -- your guide's flight, wherever it is the one shown
+local GUIDE = C.alert                      -- the lead's color, while it's picked or under the mouse
 local NONE = {}
 
 local WORDS = {
@@ -61,19 +50,21 @@ local WORDS = {
 	flights = "%d flights", one = "1 flight", none = "No flights from here",
 	fly = "Fly to %s", pick = "Pick a flight", noGold = "Not enough gold",
 	air = "%s in the air", about = "About %s in the air", stops = "Stops at %s", here = "You are here",
-	choose = "Choose", flyKey = "Fly",   -- (the gamepad's)
+	choose = "Choose", flyKey = "Fly",   -- gamepad button names
 }
 
 local M              -- the module
 local desk           -- our window (Shop.Desk)
-local own = { rows = {}, marks = {} }   -- our frames, made once
-local visit = {}     -- this visit: role, want (the slot your guide asks for), whose ("guide" or "route")
-local spots = {}     -- slot -> { slot, kind, full, name, zone, x, y, cost, seconds, timed }: the map's points as last read
-local order = {}     -- ... in the map's order
-local flights = {}   -- ... the ones you can fly to but your guide's, the quickest first
-local picked         -- the slot picked
-local hovered        -- the slot under the mouse (its row or its mark)
-local clicked        -- the last click on the one picked: { slot, at }
+local own = { rows = {}, marks = {} }   -- our frames
+local visit = {}     -- { want, whose }. whose: "guide" or "route". desk:Meet adds the flight master's name and role.
+-- slot -> { slot, kind, full, name, zone, x, y, cost, seconds, timed }. kind: the game's node type. seconds: the time in
+-- the air. timed: you've flown it, so the time isn't an estimate.
+local spots = {}
+local order = {}     -- the same tables, in the game's order
+local flights = {}   -- the ones you can fly to without the lead, quickest first
+local picked         -- slot
+local hovered        -- slot. The mouse is on its row or mark
+local clicked        -- the last click: { slot, at }
 local Refresh, Stale, Draw, DrawMap, DrawFoot
 
 local function Text(parent, font, color)
@@ -89,9 +80,7 @@ local function Wide(text)
 	return (issecretvalue(wide) or not wide) and 0 or math.ceil(wide)
 end
 
--- Reading the map
-
--- Marks nearer each other than L.apart move apart, the later from the earlier, as the game's own map places them.
+-- Moves marks that are closer than L.apart away from each other, the way the game does on its map.
 local function Apart()
 	local near = L.apart
 	local placed = {}
@@ -142,13 +131,13 @@ local function Read()
 	Apart()
 end
 
--- A flight you can take: the point at a slot, where it is one.
+-- Returns the point at a slot if you can fly there, or nil.
 local function Flight(slot)
 	local f = slot and spots[slot]
 	if f and f.kind == "REACHABLE" then return f end
 end
 
--- The hops of the flight to a slot: { from slot, to slot } each.
+-- Returns the flight's hops, each as { from slot, to slot }.
 local function Hops(slot)
 	local hops = {}
 	for hop = 1, GetNumRoutes(slot) do
@@ -156,8 +145,6 @@ local function Hops(slot)
 	end
 	return hops
 end
-
--- Flying
 
 local function Fly()
 	local f = Flight(picked)
@@ -184,15 +171,12 @@ local function Hover(slot)
 	if own.side then Shop.Try(M, DrawMap) end
 end
 
--- Building
-
--- A flight's row: its name and zone, its cost, its time in the air at the right. Your guide's (lead) is taller: the
--- wing lit in your color, its zone under its name, its cost under its time.
+-- lead: make the taller row, with an icon, the zone under the name and the cost under the time.
 local function MakeRow(lead)
 	local row = CreateFrame("Button", nil, own.stock)
 	row:SetHeight(lead and L.lead or L.row)
 	row:RegisterForClicks("LeftButtonUp")
-	-- Picked: your color washed in from the left with a fine line of it at the edge. Under the mouse: a glow.
+	-- lit and edge show on the picked row, hot under the mouse.
 	row.lit = row:CreateTexture(nil, "BACKGROUND")
 	row.lit:SetAllPoints()
 	row.lit:SetColorTexture(1, 1, 1, 1)
@@ -233,8 +217,7 @@ local function MakeRow(lead)
 	row:SetScript("OnClick", function(self)
 		if not self.flight then return end
 		Pick(self.flight)
-		-- (On a gamepad, a flight picked: the pad goes on to Fly, the press that takes it; B there comes back here,
-		-- and B here closes.)
+		-- On a gamepad, move on to Fly. B there comes back to this row.
 		if picked == self.flight.slot and desk then Shop.Step(own.box, desk.def.frame(), own.fly, self) end
 	end)
 	row:SetScript("OnEnter", function(self)
@@ -257,7 +240,7 @@ local function Row(i)
 	return row
 end
 
--- What a mark's hover says: where you are, or a flight's time, its cost and where it stops on the way.
+-- Returns the text of a mark's tooltip.
 local function Say(f)
 	if f.kind == "CURRENT" then return WORDS.here end
 	local lines = {}
@@ -273,7 +256,6 @@ local function Say(f)
 	return table.concat(lines, "\n")
 end
 
--- A point on the map: the family's mark, the flight's wing in it.
 local function Mark(i)
 	local mark = own.marks[i]
 	if mark then return mark end
@@ -291,7 +273,7 @@ local function Mark(i)
 	mark:SetScript("OnMouseUp", function(self, button)
 		if not (button == "LeftButton" and self.flight) then return end
 		Pick(self.flight)
-		-- (On a gamepad, as a flight's row: on to Fly, B back to the mark.)
+		-- The same step to Fly as in MakeRow.
 		if picked == self.flight.slot and desk then Shop.Step(own.box, desk.def.frame(), own.fly, self) end
 	end)
 	own.marks[i] = mark
@@ -309,12 +291,11 @@ local function Build()
 		flow = function() if Stale then Stale() end end,
 		close = function() CloseTaxiMap() end,
 	})
-	ns.Worn("flights", desk.box)   -- (in your theme, or the game's own look: its Standard switch)
+	ns.Worn("flights", desk.box)   -- lets the player switch this window between their theme and the game's look
 	local box, shell = desk.box, desk.shell
 	own.box, own.shell, own.driver = box, shell, desk.driver
 	local left = WIN.pad - 2
 
-	-- The choice: your guide's flight under its name, the others under theirs, scrolling.
 	local list = UI.ScrollArea(box, L.list, L.h, { smooth = true, shades = C.hud })
 	list:ClearAllPoints()
 	list:SetPoint("TOPLEFT", shell.band, "BOTTOMLEFT", left, -L.top)
@@ -338,9 +319,8 @@ local function Build()
 	own.divide:SetPoint("LEFT", UI.Body(box), "LEFT", 2 + left + L.list + L.gap / 2, 0)
 	UI.Paint(own.divide, C.border, UI.RULE.line)
 
-	-- The map. Its frame is a housing of its own in the theme's look, kept in it as the theme changes; the map is a
-	-- sheet set in it (Frame, at each draw), a frame over the housing so nothing of a look lies on the map: the game's
-	-- own art inside a hairline, the way drawn over it (cut at the sheet's edge), the marks over that.
+	-- The map, from back to front: `map` is the frame in the look's style, `sheet` holds the game's map art, `lines` the
+	-- route and `pins` the marks. The sheet is a separate frame, so nothing the look draws covers the art.
 	local stage = CreateFrame("Frame", nil, box)
 	stage:SetFrameLevel(box:GetFrameLevel() + 3)
 	own.stage = stage
@@ -365,7 +345,6 @@ local function Build()
 	own.pins:SetAllPoints(own.art)
 	own.pins:SetFrameLevel(sheet:GetFrameLevel() + 2)
 
-	-- The foot: your gold at its left end, Fly at its right.
 	own.gold = Text(shell.foot, UI.NameFont(UI.TYPE.body), C.head)
 	own.gold:SetPoint("LEFT", WIN.button, 0)
 	own.fly = UI.Button(shell.foot, "", 96, Fly)
@@ -374,9 +353,9 @@ local function Build()
 	own.fly.dims = true
 	own.fly:Hide()
 
-	-- The opening: the list a line after a line, rising; the map with it; the band's and the foot's with the first.
+	-- The opening animation (see Shop.Desk): what moves up, and what fades in line by line (Pieces) or right away
+	-- (Firsts). Both run every frame of it, so they fill the table they get.
 	desk.risers = { { own.stock, list.content }, { stage, shell.band, own.stageX, -(WIN.band + L.top) } }
-	-- (Each fills the desk's emptied list in place: called every frame of the opening.)
 	desk.Pieces = function(out)
 		out[1] = stage
 		local n = 1
@@ -401,15 +380,14 @@ local function Build()
 		return out
 	end
 	desk.Draw = function() Draw() end
-	-- The gamepad starts on your guide's flight, else the first flight in the list.
+	-- Where the gamepad starts.
 	desk.First = function()
 		if own.lead:IsShown() then return own.lead end
 		for _, row in ipairs(own.rows) do
 			if row:IsShown() then return row end
 		end
 	end
-	stage.line = 2
-	-- The gamepad's words: a flight is chosen, Fly takes it.
+	stage.line = 2   -- it fades in with the second line of the list
 	Shop.Pad(box, {
 		A = { text = function(at)
 			if at == own.fly then return WORDS.flyKey end
@@ -419,10 +397,7 @@ local function Build()
 	})
 end
 
--- Drawing
-
--- The band: who the flight master is, and pills: where your guide flies you, and how many flights there are; with
--- nothing to say, where you are.
+-- The band: the flight master's role, then pills for the lead and the number of flights. Without any, the place.
 local function DrawBand(wide)
 	local shell = own.shell
 	local role, place = desk:Meet("npc", visit)
@@ -443,7 +418,6 @@ local function DrawRow(row, f)
 	row.flight = f
 	row.name:SetText(f.name)
 	row.zone:SetText(f.zone)
-	-- (A time never flown is an estimate: quiet, and said so.)
 	row.time:SetText(f.seconds and ((f.timed and "" or "~") .. Clock(f.seconds)) or "")
 	UI.Ink(row.time, f.timed and C.head or C.dim)
 	row.cost:SetText(f.cost > 0 and UI.Money(f.cost, nil, 10, row.cost) or "")
@@ -454,11 +428,10 @@ local function DrawRow(row, f)
 		local words = math.max(40, wide - row.inset - math.max(Wide(row.time), Wide(row.cost)) - 18)
 		row.name:SetWidth(words)
 		row.zone:SetWidth(words)
-		-- Its wing: lit in the guide's color while it is the one picked, steel like any other once it isn't.
 		row.mark.color, row.mark.lit = on and GUIDE or STEEL, on
 		row.mark:Set("flight", row.mark.color, on)
 	else
-		-- Its name whole where there is room, its zone after it in what is left.
+		-- The name first, then the zone if at least 30 is left.
 		local room = wide - row.inset - 14 - L.clock - Wide(row.cost) - 10
 		local name = math.max(40, math.min(Wide(row.name), room))
 		row.name:SetWidth(name)
@@ -475,7 +448,6 @@ local function DrawRow(row, f)
 	row.edge:SetShown(on)
 end
 
--- The choice: your guide's flight under its own name, then the others under theirs; with none asked for, the list alone.
 local function DrawList()
 	local stock = own.stock
 	local y, line = 0, 0
@@ -518,9 +490,8 @@ local function DrawList()
 	own.list:Update()
 end
 
--- The map's frame: the sheet set into its housing past the look's border (its widest side: the map stays square) and
--- L.frame of the housing, which is told where its content stands (a look with a well sinks it there, one with rivets
--- runs them round it). Looked at at each draw: a look's border may change with the theme or an option of the look's.
+-- Insets the map art past the look's border and L.frame. It uses the border's widest side, so the map stays square. Runs
+-- on every draw, because the border can change with the theme.
 local function Frame()
 	local h = own.map.shyLook
 	local rim = math.max(UI.LookBorder(h)) + L.frame
@@ -532,16 +503,15 @@ local function Frame()
 	UI.LookContent(h, { rim, rim, rim, rim })
 end
 
--- The color a flight wears while it is the one shown (picked, or under the mouse): the guide's own for your guide's
--- flight, the travel color for any other.
+-- The color on the map for a flight that's picked or under the mouse.
 local function Wears(f)
 	return f.slot == visit.want and GUIDE or TRAVEL
 end
 
--- The map: the whole of it; every point as a mark; the way of the one under the mouse (else the one
--- picked) drawn hop by hop, the points it passes marked small.
+-- Draws the marks, and the route of the flight under the mouse or the picked one. A point you can't fly to only shows if
+-- that route passes it.
 DrawMap = function()
-	local side = own.side - 2 * own.rim - 2   -- (the art: inside the frame, and the sheet's hairline)
+	local side = own.side - 2 * own.rim - 2   -- the art's size: inside the frame and the sheet's 1px line
 	local shown = Flight(hovered) or Flight(picked)
 	local hops = shown and Hops(shown.slot) or NONE
 	own.way = shown and Wears(shown) or nil
@@ -560,7 +530,6 @@ DrawMap = function()
 			local on = f.slot == picked
 			local over = f.slot == hovered and f.kind == "REACHABLE"
 			local size = stop and L.stop or on and L.picked or over and L.hovered or L.mark
-			-- (At rest every flight is steel, your guide's too: its color is for while it is the one shown.)
 			local color = stop and STEEL or f.kind == "CURRENT" and C.good or (on or over) and Wears(f) or STEEL
 			mark.color, mark.lit = color, on or over
 			mark:EnableMouse(not stop)
@@ -589,8 +558,6 @@ DrawMap = function()
 	Maps.Finish(pen)
 end
 
--- The foot: your gold, and Fly to the one picked: in the guide's color while that is your guide's flight, the plain
--- answer for any other.
 DrawFoot = function()
 	local gold = own.gold
 	gold:SetText(UI.Money(GetMoney(), nil, 12, gold))
@@ -614,13 +581,12 @@ Draw = function()
 	if hovered and not spots[hovered] then hovered = nil end
 
 	local box = own.box
-	local wide, tall = UI.BodySize(box)   -- (what it holds stands on its body: UI.Body)
+	local wide, tall = UI.BodySize(box)
 	if issecretvalue(wide) or not wide or wide <= 0 then wide = L.w end
 	if issecretvalue(tall) or not tall or tall <= 0 then tall = L.h end
-	-- The game's own window, empty under ours, is as wide (up to the width ours is made at): what the game opens
-	-- beside it stands clear of ours.
+	-- Make the game's empty window as wide as ours, up to L.w, so other windows it opens don't overlap ours.
 	Shop.Size(f, math.min(wide, L.w), f:GetHeight())
-	-- (The band and what stands under it stay inside the look's frame, however thick: UI.BodyFlush.)
+	-- How far the look's frame reaches into the body on each side.
 	local inL, inR = UI.BodyFlush(box)
 	local across = wide - inL - inR
 
@@ -644,7 +610,7 @@ end
 
 Stale = Shop.Later(function() Refresh() end)
 
--- The game's own buttons for the map's points: made on its window as the map opens, so put away then.
+-- Hides the game's buttons for the points. The game creates them as the map opens, so this runs every time.
 local function Away()
 	local attic = Shop.AtticOf(TaxiFrame)
 	for _, kid in ipairs({ TaxiFrame:GetChildren() }) do
@@ -652,8 +618,6 @@ local function Away()
 	end
 end
 
--- A visit begins: the game's map art, what your guide asks for (picked as it opens, never taken for you), and the
--- opening.
 local function Begin()
 	wipe(visit)
 	picked, hovered, clicked = nil, nil, nil
@@ -668,8 +632,7 @@ local function Begin()
 	own.list:SetVerticalScroll(0)
 	desk:Begin("npc")
 	Refresh()
-	-- (Again next frame: the times in the air are read from the map as it opens.)
-	Stale()
+	Stale()   -- again next frame, because ShyWay works out the flight times as the map opens
 end
 
 local function EndVisit()
@@ -677,8 +640,6 @@ local function EndVisit()
 	picked, hovered, clicked = nil, nil, nil
 	if desk and desk.motion then desk:Rest() end
 end
-
--- The module
 
 local EVENTS = { "TAXIMAP_CLOSED", "TAXI_NODE_STATUS_CHANGED", "PLAYER_MONEY" }
 
@@ -711,7 +672,7 @@ local function Paint(m, kit)
 end
 
 local function Clear(m)
-	if m.on then return end   -- a repaint: the layout stays
+	if m.on then return end   -- only repainting, so keep the layout
 	if desk then desk:Rest() end
 	Shop.Refill(TaxiFrame)
 	Shop.Unsize(TaxiFrame)
@@ -726,11 +687,11 @@ M = ns.Module({
 	group = "rebuilt",
 	words = "taxi flight path",
 	Ready = function() return TaxiFrame ~= nil and Shop ~= nil and WIN ~= nil end,
-	-- (Dressed as the map first opens, but the guide stands down for it from the start.)
+	-- Claim before the window is first built, so ShyQuest already knows on your first visit.
 	Switch = function(_, on) ns.Claim("flights", on) end,
 	opens = function() return TaxiFrame end,
 	Hook = Hook,
 	Paint = Paint,
 	Clear = Clear,
-	own = own,   -- exposed for inspection
+	own = own,   -- for tests
 })

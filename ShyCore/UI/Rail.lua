@@ -1,15 +1,13 @@
--- Shy.UI's fades (UI.FadeIn, UI.FadeOut, UI.Going, UI.StayIn) and the rail (UI.Rail).
--- (A part of Shy.UI: what it shares with the others comes and goes through ns.ui. UI.lua says what each holds.)
+-- Shy.UI's fades (UI.FadeIn, UI.FadeOut, UI.Going, UI.StayIn) and UI.Rail, the list of pages down a window's left side.
 
 local _, ns = ...
 local P = ns.ui
 local UI, Theme, B, C = Shy.UI, Shy.Theme, Shy.Brand, Shy.UI.colors
 local RAIL, Sound = P.RAIL, P.Sound
 
--- A page coming up: its alpha from none to what it had over `seconds`, in a straight line. One driver steps
--- every page fading in: one alpha set a frame on each, whatever it holds, and it rests when none is. (An
--- animation begun on a page went through all it holds, the pages out of sight too: 40 ms on a full room.)
--- frame.shyFade is its fade: { spent, span, to }, kept for the next.
+-- UI.FadeIn(frame, seconds) fades a frame in, from 0 to the alpha it has. It doesn't show the frame.
+-- It sets the alpha every frame instead of playing an animation group: starting one goes through everything inside the
+-- frame, which took 40 ms on a full settings page.
 local FADE_IN = { going = {} }
 function FADE_IN.Step(elapsed)
 	local left = false
@@ -25,7 +23,7 @@ function FADE_IN.Step(elapsed)
 	end
 	return left
 end
--- A fade cut short: the page whole at once.
+-- Ends a fade in at its full alpha.
 function FADE_IN.Done(frame)
 	local fade = FADE_IN.going[frame]
 	if not fade then return end
@@ -39,9 +37,9 @@ function UI.FadeIn(frame, seconds)
 		fade = {}
 		frame.shyFade = fade
 	end
-	-- (Begun again while it fades: to where it was going.)
+	-- If it's already fading in, its alpha now isn't the one to end at. Keep fade.to.
 	if not FADE_IN.going[frame] then
-		-- A secret alpha (a range fade on it or a parent) can't be stepped: it just shows.
+		-- The alpha is secret if it was set from a secret value, such as a range check. Then don't fade.
 		local to = frame:GetAlpha()
 		if issecretvalue(to) then return end
 		fade.to = to
@@ -55,8 +53,8 @@ function UI.FadeIn(frame, seconds)
 	FADE_IN.driver:Wake()
 end
 
--- A piece going: its alpha to none over `seconds`, then hidden, then `done()`. Shown again first (UI.FadeIn or
--- UI.StayIn), it stays. Already going, it goes on as it was.
+-- UI.FadeOut(frame, seconds, done) fades a frame out, hides it and calls done(). UI.FadeIn and UI.StayIn cancel that, and
+-- done isn't called then. `seconds` only counts the first time for each frame.
 function UI.FadeOut(frame, seconds, done)
 	frame.shyGone = done
 	FADE_IN.Done(frame)
@@ -82,12 +80,12 @@ function UI.FadeOut(frame, seconds, done)
 	if not out:IsPlaying() then out:Play() end
 end
 
--- Whether a piece is going (UI.FadeOut).
+-- Whether a frame is fading out.
 function UI.Going(frame)
 	return frame.shyOut ~= nil and frame.shyOut:IsPlaying()
 end
 
--- A piece that was going stays: whole again at once.
+-- Cancels a fade out and shows the frame, without a fade.
 function UI.StayIn(frame)
 	if frame.shyOut and frame.shyOut:IsPlaying() then
 		frame.shyGone = nil
@@ -96,21 +94,44 @@ function UI.StayIn(frame)
 	frame:Show()
 end
 
+-- UI.Rail(parent, onSelect, opts) -> rail. Rows with a glyph, a name and a short text below it, one of them open. A row
+-- can have sub-rows (the code calls them kids or lines) that unfold while it's open. Rows are placed by SetItems, not by
+-- the caller.
+--   opts: width (220), height (400)
+--         again          true: clicking the open row calls onSelect again. Rows with kids fold instead.
+--         onKid(key, kid)   a sub-row was clicked
+--   rail:SetItems({ { key = "theme", label = "Theme", sub = "Forged", glyph = "star" }, { caption = "Your screen" }, ... })
+--                              glyph: see UI.GlyphArt. step = 3: a numbered pin instead of the glyph. An item with only a
+--                              caption is a heading. gold = true: the glyph is always gold.
+--   rail:SetSubs({ theme = "Forged", ... })   changes the texts below the names. Rows not in the table lose theirs.
+--   rail:Select(key, quiet)    opens a row. quiet: don't call onSelect.
+--   rail:SetDone(key, done)    shows a check mark
+--   rail:SetFlag(key, n, color)   shows a number at the right of the row, for something that needs a look. Default color:
+--                              C.bad. nil or 0 removes it. SetItems can remove it too, if the rows change.
+--   rail:SetKids(key, { { key = "moving", label = "How you move" }, ... }, held)   sets a row's sub-rows, nil for none.
+--                              held: true if SetItems follows, which lays the rail out.
+--   rail:SetKid(kid)           marks a sub-row as the one in view
+--   rail:Fold(key, shut, now)  folds or unfolds a row's sub-rows. now: without the animation.
+--   rail:SetSlim(on, width)    lower rows without the text below the name, for narrow windows
+--   rail:Fit(height)           sets the height. If the rows need more, the mouse wheel scrolls them.
+--   rail.selected, rail.over   the keys of the open and the hovered row
+--   rail.tall                  the height all rows need
+-- The sizes are in RAIL (Tabs.lua).
 function UI.Rail(parent, onSelect, opts)
 	opts = opts or {}
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(opts.width or 220, opts.height or 400)
 	f.rows, f.captions, f.done, f.byKey, f.tall = {}, {}, {}, {}, 0
-	f.order = {}             -- what stands down the rail, top down: { row = } or { caption = }
-	f.kids, f.share, f.goal = {}, {}, {}   -- by row's key: its held lines; how far they are unfolded (0 to 1); where to
-	f.sizes = RAIL           -- a row's height and a held line's: the rail's, or a slim one's (SetSlim)
-	f.at = 0                 -- how far it is scrolled, where its rows are taller than the room it has (Fit)
+	f.order = {}             -- from top to bottom: { row = } or { caption = }
+	-- By row key: its kids, how far they're unfolded (0 to 1), and the value that's moving to.
+	f.kids, f.share, f.goal = {}, {}, {}
+	f.sizes = RAIL           -- RAIL or RAIL.SLIM, for ROW and KID
+	f.at = 0                 -- how far it's scrolled
 
 	local function Row()
 		local row = CreateFrame("Button", nil, f)
 		row:SetHeight(f.sizes.ROW)
-		-- The lift under the open row and the one under the mouse; over it the open row's wash, your color in
-		-- from its left edge, and the bar of it there.
+		-- lift: the background when open or hovered. wash, bar and glow: accent colored, only when open.
 		row.lift = row:CreateTexture(nil, "BACKGROUND")
 		row.lift:SetAllPoints()
 		row.wash = row:CreateTexture(nil, "BACKGROUND", nil, 1)
@@ -132,7 +153,6 @@ function UI.Rail(parent, onSelect, opts)
 		UI.Mipped(row.check, Shy.MEDIA .. "GlyphCheck")
 		row.check:SetSize(12, 12)
 		row.check:SetPoint("RIGHT", -12, 0)
-		-- The caret of a row that holds lines: across while they are folded, down once they hang.
 		row.caret = row:CreateTexture(nil, "OVERLAY")
 		UI.Mipped(row.caret, Shy.Skin.GLYPH.caret)
 		row.caret:SetSize(RAIL.CARET, RAIL.CARET)
@@ -145,7 +165,7 @@ function UI.Rail(parent, onSelect, opts)
 		row.sub:SetPoint("RIGHT", row, "RIGHT", -10, 0)
 		row.sub:SetJustifyH("LEFT")
 		row.sub:SetWordWrap(false)
-		-- What it holds: a frame under it that cuts its lines to how far they are unfolded.
+		-- Holds the kids. It clips them while they unfold.
 		row.hold = CreateFrame("Frame", nil, f)
 		row.hold:SetClipsChildren(true)
 		row.hold:SetPoint("TOPLEFT", row, "BOTTOMLEFT")
@@ -156,7 +176,7 @@ function UI.Rail(parent, onSelect, opts)
 		row.hold.trunk = row.hold:CreateTexture(nil, "ARTWORK")
 		row.hold.trunk:SetWidth(1)
 		row:SetScript("OnClick", function(self)
-			if f.selected == self.key and f.kids[self.key] then   -- the open row: what it holds folds or unfolds
+			if f.selected == self.key and f.kids[self.key] then
 				Sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
 				f:Fold(self.key, f.goal[self.key] == 1)
 				return
@@ -165,7 +185,7 @@ function UI.Rail(parent, onSelect, opts)
 			Sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
 			f:Select(self.key)
 		end)
-		-- (f.over: the key of the row under the mouse, for whoever does work ahead for what you may pick)
+		-- f.over lets a window load the hovered row's page ahead of the click.
 		row:SetScript("OnEnter", function(self)
 			self.hover = true
 			f.over = self.key
@@ -180,8 +200,7 @@ function UI.Rail(parent, onSelect, opts)
 		return row
 	end
 
-	-- A held line: its words where a row's begin, a tick from the branch to them, a mark on the branch while it is
-	-- the one in view.
+	-- A sub-row. tick: the short line from the trunk to its text. mark: shown on the trunk for SetKid's sub-row.
 	local function Line(row, i)
 		local line = row.hold.lines[i]
 		if line then return line end
@@ -233,10 +252,8 @@ function UI.Rail(parent, onSelect, opts)
 		return fs
 	end
 
-	-- Every row as it stands: open, done, under the mouse, or none of them; and the lines it holds.
-	-- (Asked at every coming and going of the mouse: only a row, or a line, that stands otherwise than it was
-	-- last painted is painted. Every row painted each time was some fifteen colors a row through the theme
-	-- and two color objects for its wash, for one row's change.)
+	-- Colors the rows and sub-rows for their state. This runs whenever the mouse enters or leaves a row, so it only touches
+	-- the ones that changed.
 	function f:Paint()
 		local r, g, b = Theme.Accent()
 		for _, row in ipairs(self.rows) do
@@ -274,7 +291,7 @@ function UI.Rail(parent, onSelect, opts)
 				Theme.Tint(row.bar, Theme.Accent)
 				Theme.Tint(row.glow, Theme.Accent, 0.4)
 				row.glow:SetShown(on)
-				Theme.Tint(row.glyph, on and Theme.light or row.hover and C.text or C.dim)
+				Theme.Tint(row.glyph, row.gold and C.alert or on and Theme.light or row.hover and C.text or C.dim)
 				if row.step then row.number:Set(row.step, on) end
 				Theme.Ink(row.label, on and C.head or (done or row.hover) and C.text or C.dim)
 				Theme.Ink(row.sub, on and C.text or C.dim)
@@ -287,26 +304,21 @@ function UI.Rail(parent, onSelect, opts)
 		end
 	end
 
-	-- A row's words: its name alone on the row's middle, or over the few words under it.
+	-- Sets the text below a row's name. Without one the name is centered. SetSubs can run several times a second.
 	local function Words(row, sub)
-		-- (Kept up several times a second: re-anchored only when the words change.)
 		if row.said == (sub or "") then return end
 		row.said = sub or ""
 		row.sub:SetText(sub or "")
 		row.sub:SetShown(sub ~= nil and sub ~= "" and not f.slim)
 		row.label:ClearAllPoints()
-		-- (Both sides at one height: two sides at two heights leave which one holds to the game.)
+		-- Give both points the same y. LEFT and RIGHT also set the vertical position, so different values would conflict.
 		local up = row.sub:IsShown() and 7 or 0
 		row.label:SetPoint("LEFT", row, "LEFT", RAIL.WORDS, up)
 		row.label:SetPoint("RIGHT", row, "RIGHT", -26, up)
 	end
 
-	-- Down the rail as it stands now: each row, the lines it holds as far as they are unfolded, each caption.
-	-- (Asked again by every change to the rows, several in a row as the window's rooms are told again: each row and
-	-- caption is placed only where it stands otherwise than it was last placed. laid: where; folded: how far open.)
 	local function Ease(t) return t * t * (3 - 2 * t) end
-	-- How far the rail is scrolled: nowhere while its rows fit the room it has (Fit). Until the wheel is turned the
-	-- open row is kept in sight, with as many of its lines as there is room for.
+	-- Sets f.at to a valid scroll position. Until the mouse wheel is used, it also keeps the open row and its kids in view.
 	local function Scroll()
 		local y, from, to = 0, nil, nil
 		for _, item in ipairs(f.order) do
@@ -331,6 +343,8 @@ function UI.Rail(parent, onSelect, opts)
 			f:EnableMouseWheel(f.clips)
 		end
 	end
+	-- Places the rows and captions, but only the ones that moved: several changes in a row each call this. On a row, laid is
+	-- its last y and folded its last share.
 	function f:Layout()
 		Scroll()
 		local y = -self.at
@@ -372,8 +386,6 @@ function UI.Rail(parent, onSelect, opts)
 		self.tall = y + self.at
 	end
 
-	-- The room the rail has, down the window: its rows scroll in it where they are taller.
-	-- (Rows that fit before and after stand where they were: nothing is laid again.)
 	function f:Fit(height)
 		if self.room == height then return end
 		self.room = height
@@ -387,14 +399,13 @@ function UI.Rail(parent, onSelect, opts)
 	end)
 	f:EnableMouseWheel(false)
 
-	-- The branch a row's lines hang on: from under its glyph to the middle of the last line.
+	-- Sizes the vertical line the kids are on. It ends at the middle of the last one.
 	local function Trunk(row, kids)
 		row.hold.trunk:ClearAllPoints()
 		row.hold.trunk:SetPoint("TOP", row.hold, "TOPLEFT", RAIL.MID, 0)
 		row.hold.trunk:SetHeight(math.max(1, (#(kids or {}) - 0.5) * f.sizes.KID))
 	end
 
-	-- A narrow window's rail: a row is its glyph and its name on one line. What each holds is said in its room.
 	function f:SetSlim(slim, width)
 		slim = slim and true or false
 		self:SetWidth(width)
@@ -416,7 +427,7 @@ function UI.Rail(parent, onSelect, opts)
 		self:Layout()
 	end
 
-	-- The folding: each row's share moves to its goal over RAIL.FOLD, eased; the clock stops once all arrive.
+	-- OnUpdate while anything folds or unfolds.
 	local function Step(self, elapsed)
 		local moving = false
 		for key, goal in pairs(self.goal) do
@@ -432,7 +443,6 @@ function UI.Rail(parent, onSelect, opts)
 		if not moving then self:SetScript("OnUpdate", nil) end
 	end
 
-	-- What a row holds unfolds (open) or folds; at once with `now`.
 	function f:Fold(key, shut, now)
 		if not self.kids[key] then return end
 		self.goal[key] = shut and 0 or 1
@@ -461,8 +471,7 @@ function UI.Rail(parent, onSelect, opts)
 				row.label:SetText(item.label or "")
 				local sized = UI.GlyphArt(row.glyph, item.glyph or "note")
 				if not sized then row.glyph:SetSize(RAIL.MENU, RAIL.MENU) end
-				-- A numbered row: the pin in the glyph's place (made the first time a row is one).
-				row.step = item.step
+				row.step, row.gold = item.step, item.gold
 				if row.step and not row.number then
 					row.number = UI.NumberMark(row, RAIL.PIN)
 					row.number:SetPoint("CENTER", row, "LEFT", RAIL.MID, 0)
@@ -481,7 +490,7 @@ function UI.Rail(parent, onSelect, opts)
 				self.order[#self.order + 1] = { caption = fs }
 			end
 		end
-		-- (Put away: placed and folded again as they next stand.)
+		-- Clear laid and folded on unused rows, so Layout places them again when they're reused.
 		for i = rows + 1, #self.rows do
 			local row = self.rows[i]
 			row.key, row.laid, row.folded = nil, nil, nil
@@ -502,7 +511,6 @@ function UI.Rail(parent, onSelect, opts)
 		local row = self.byKey[key]
 		if not row then return end
 		if kids and #kids == 0 then kids = nil end
-		-- (None held, and none told: nothing changes. Every row is told so as the rooms are told again.)
 		if not kids and not self.kids[key] then return end
 		self.kids[key] = kids
 		for i, kid in ipairs(kids or {}) do
@@ -536,7 +544,6 @@ function UI.Rail(parent, onSelect, opts)
 		for key, row in pairs(self.byKey) do Words(row, subs[key]) end
 	end
 
-	-- Opening a row unfolds what it holds and folds every other's.
 	function f:Select(key, quiet)
 		if self.selected ~= key then
 			self.kid = nil
@@ -545,7 +552,7 @@ function UI.Rail(parent, onSelect, opts)
 			end
 			self:Fold(key, false)
 		end
-		self.selected, self.wheeled = key, nil   -- (the row opened is brought into sight)
+		self.selected, self.wheeled = key, nil   -- wheeled nil: scroll to the row
 		if self.clips then self:Layout() end
 		self:Paint()
 		if not quiet and onSelect then onSelect(key) end
@@ -558,8 +565,6 @@ function UI.Rail(parent, onSelect, opts)
 		self:Paint()
 	end
 
-	-- A number on the family's pin at a row's right end, lit in `color` (a stuck way's red, issues' gold); nil or 0
-	-- takes it away. The mark is made the first time a row carries one.
 	function f:SetFlag(key, n, color)
 		local row = self.byKey[key]
 		if not row then return end

@@ -2,7 +2,7 @@
 
 local ADDON, ns = ...
 
--- A healer's own lasting spells, by class: each seat of the healing grid's cells, first to last, with
+-- A healer's lasting spells, by class: each seat of the healing grid's cells, first to last, with
 -- every spell its aura can be. `after`: what stops you casting it again shows in its place once it is gone,
 -- a debuff of yours lasting that many seconds at most.
 ns.Heals = {

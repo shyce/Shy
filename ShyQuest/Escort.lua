@@ -1,34 +1,20 @@
--- Escorts: quests where you walk someone somewhere (Data\ByHand.lua's `escort`; D.Escort).
--- An escort starts the moment you accept it, so you want to know about it before that:
+-- Escort quests: how long they take and which way the NPC walks (Data\ByHand.lua's `escort`, D.Escort).
+-- An escort starts as soon as you accept it, so the card and maps show both before that.
 --
---   how long it takes     timed from accepting it to finishing it, like a flight, and saved for the
---                         account (T.db.escorts.runs). Until one is timed, it is estimated from the
---                         distance between the NPC and where the walk ends, at walking speed, at
---                         the pace the timed ones kept (Pace)
---   where they walk       the way your character went beside them, thinned to a few points. Until
---                         one is walked, a straight line from the NPC to where the walk ends
+-- The path is the first of these that exists:
+--   1. the NPC's scripted path (Data\EscortWays.lua)
+--   2. a recorded one: yours, another player's, or one in Data\Escorts.lua
+--   3. a straight line from the NPC to where the escort ends
+-- The time comes from a record. Without one, it's estimated from the length of the path.
 --
--- The card's leading row gives the time under an escort to accept (ns.cardNotes). The card counts
--- down while you walk one (Running; Card.lua asks). The maps draw the way for every pin that stands
--- for one (Walker; Pins.lua draws it like anyone who walks). While you walk one, the minimap and
--- the world map show the way still ahead as a journey, like a flight's (Shy.Maps.Trip): in the
--- escort's lime under its face, with the time left at its end. Share puts the walk in the chat box.
+-- Records are saved for the account (T.db.escorts.runs) and shared with your group and guild. You send yours
+-- when you finish an escort. For an upcoming escort with no record, it asks once a session. Whoever has one
+-- answers after a short random wait, unless someone else did first. The addon messages, separated by tabs:
 --
--- The way drawn is the first of these that exists:
---   1. the path the escorted NPC is scripted to take (Data\EscortWays.lua), which is where it walks
---   2. the one walked here, told by another copy, or shipped with the addon (Data\Escorts.lua)
---   3. a straight line from the NPC to where the walk ends
--- The time is the timed one (walked, told or shipped), otherwise estimated along that same way.
+--   E1  quest  tenths of a second  runs  map  path     a record
+--   E?  quest                                          who has a record?
 --
--- What one copy has timed, every copy can have. A copy tells its group and guild a record once,
--- when it is made. A copy with nothing for an upcoming escort asks once per session. One holder
--- answers after a short random wait, unless another has answered by then. A record is one addon message:
---
---   E1 <tab> quest <tab> tenths of a second <tab> runs <tab> map <tab> the way     a record
---   E? <tab> quest                                                               who has this one?
---
--- The way: four characters per point, x then y, each as its 0-9999 in two base-71 digits (PACK).
--- Records shipped with the addon (Data\Escorts.lua, when there is one) rank behind the account's.
+-- In the message, each path point is four characters: x then y (0-9999, halved) in two base-71 digits (PACK).
 
 local ADDON, ns = ...
 local T = ns.T
@@ -38,26 +24,25 @@ local Escort = {}
 ns.Escort = Escort
 
 local UNITS = 10000
-local WALK = 2.5             -- yards a second: an escort walks
-local WINDING = 1.25         -- a way is this much longer than the straight line between its ends
-local FIGHTS = 1.4           -- seconds an escort takes per second of walking, until some are timed
-local NEAR = 150             -- yards from who is walked within which accepting it is the start of the walk
-local STEP = 12              -- yards between two points kept of the way
-local MOST = 40              -- points a kept way has at most
-local FINE = 6               -- yards a kept way may stray from the one walked (doubled until it fits MOST)
-local SHORTEST, LONGEST = 15, 3600   -- seconds: outside these it was no escort
-local RUNS = 5               -- a time kept is the mean of this many runs at most
-local LOST = 10              -- seconds after accepting within which the quest must be in the log
-local ASK_GAP = 5            -- seconds between two questions sent
-local ASKS = 20              -- questions sent in a session at most
-local ANSWER_WAIT = 4        -- an answer waits one second and up to this many more, for another's
-local TOLD_RECENTLY = 60     -- seconds a record just told on a channel is not told again
-local BEND = 6               -- yards: a journey's way is smoothed in pieces no longer than this
-local SEEK = 60              -- points of it looked over past the last one passed
-local STRAYED = 40           -- yards off the way from which the whole rest of it is looked over
--- Elites on the way (Perilous): an elite or boss whose spawn is this near it, and no more than `over` levels
--- above the quest. (Not a rare elite: it is seldom up. Nor a town's guards, far above the quest: the walk
--- isn't through their town.)
+local WALK = 2.5             -- yards a second, the NPC's walking speed
+local WINDING = 1.25         -- how much longer the real path is than a straight line
+local FIGHTS = 1.4           -- time taken / time walking, until you've timed one yourself
+local NEAR = 150             -- yards. Accept it farther from the NPC than this and the run isn't recorded
+local STEP = 12              -- yards between recorded points
+local MOST = 40              -- most points in a saved path
+local FINE = 6               -- yards a saved path may differ from the recorded one. Doubled until it fits MOST
+local SHORTEST, LONGEST = 15, 3600   -- seconds. Times outside these aren't saved
+local RUNS = 5               -- most runs a saved time is averaged over
+local LOST = 10              -- seconds for an accepted quest to reach the log
+local ASK_GAP = 5            -- seconds between questions sent
+local ASKS = 20              -- most questions sent in a session
+local ANSWER_WAIT = 4        -- an answer waits 1 second plus a random part of this
+local TOLD_RECENTLY = 60     -- seconds before the same record is sent to a channel again
+local BEND = 6               -- yards, the longest piece of a smoothed path
+local SEEK = 60              -- how many points ahead to look for your place on the path
+local STRAYED = 40           -- yards off the path before the whole rest of it is searched
+-- The elites Perilous counts: within `reach` yards of the path and at most `over` levels above the quest, which
+-- leaves out town guards. `rank` is elite and boss. Rare elites are seldom up.
 local ELITES = { reach = 60, over = 5, rank = { [1] = true, [3] = true } }
 local NONE = {}
 
@@ -70,7 +55,6 @@ local function Clock(seconds)
 	return ("%d:%02d"):format(math.floor(seconds / 60), math.floor(seconds % 60))
 end
 
--- The way as text, and back
 local function Pack(points)
 	local out = {}
 	for i, value in ipairs(points) do
@@ -80,7 +64,7 @@ local function Pack(points)
 	return table.concat(out)
 end
 
--- nil for text that is no way.
+-- nil if `text` isn't a valid path.
 local function Unpack(text)
 	if type(text) ~= "string" or #text < 8 or #text % 4 ~= 0 or #text > MOST * 4 then return nil end
 	local points = {}
@@ -92,8 +76,7 @@ local function Unpack(text)
 	return points
 end
 
--- Where one starts and ends
--- Who is walked: map, x, y, name. An escort inside a dungeon has no place on a map.
+-- Returns the escorted NPC's map, x, y and name. Nothing if it's in a dungeon.
 local function Start(id)
 	local quest = D.Quest(id)
 	for _, token in ipairs(quest and quest.starts or {}) do
@@ -103,7 +86,7 @@ local function Start(id)
 	end
 end
 
--- Where the walk ends, on `map` when given: the place the quest is done at.
+-- Returns the map, x and y where the escort ends. `map` is optional and limits it to that map.
 local function End(id, map)
 	local quest = D.Quest(id)
 	for _, place in ipairs(quest and quest.trigger or {}) do
@@ -111,7 +94,7 @@ local function End(id, map)
 	end
 end
 
--- Yards from who is walked to where the walk ends, as the crow flies; nil where the data lacks either.
+-- Straight-line yards from start to end, or nil if either is unknown.
 local function Yards(id)
 	local map, x, y = Start(id)
 	local endMap, endX, endY = End(id, map)
@@ -122,17 +105,15 @@ local function Yards(id)
 	return W.Between(north, west, endNorth, endWest)
 end
 
--- What is kept
-local shipped = {}           -- quest -> the record that came with the addon, or false
-local walkers = {}           -- quest -> who the maps draw the way of (Walker), or false
-local journeys = {}          -- quest -> the way in the world as a journey's line (Journey), or false
-local trip                   -- what the maps show of the one being walked (Shy.Maps.Trip)
-local stamp = 0              -- changes with what is kept
+-- Caches by quest ID. false means there is none.
+local shipped = {}           -- records from Data\Escorts.lua
+local walkers = {}           -- Escort.Walker's tables
+local journeys = {}          -- smoothed paths (Journey)
+local trip                   -- the active escort's path on the maps (Shy.Maps.Trip)
+local stamp = 0              -- goes up when records or paths change
 
--- The path the escorted NPC is scripted to take, in the world: { continent, flat = { north, west, ... },
--- yards, wait (seconds it stands still on the way) }; nil where none came with the addon. Its text is
--- "wait continent north west north west ...", whole yards. Other paths (ns.data.escortWays made anew)
--- forget what was made of the old ones.
+-- The NPC's scripted path, or nil: { continent, flat = { north, west, ... }, yards, wait = seconds it stops for }.
+-- The data is text, "wait continent north west north west ...", in yards.
 local scripted, scriptedFrom = {}, nil
 local function Scripted(id)
 	if ns.data.escortWays ~= scriptedFrom then
@@ -161,8 +142,7 @@ local function Scripted(id)
 	return way or nil
 end
 
--- Seconds of walking from who is walked to where the walk ends, before any fight: along the scripted
--- path with its waits, else the straight line and a quarter more for the road. nil where neither is known.
+-- Seconds of walking without any fights, or nil if unknown.
 local function Reckoned(id)
 	local way = Scripted(id)
 	if way then return way.yards / WALK + way.wait end
@@ -187,7 +167,8 @@ local function Shipped(id)
 	return record or nil
 end
 
--- A quest's record: { s seconds, n runs, m map and p the way (or neither), mine: timed on this account }.
+-- A quest's record: { s = seconds, n = runs, m = map, p = packed path, mine = timed on this account }.
+-- `m` and `p` are nil without a path.
 function Escort.Record(id)
 	local runs = Runs()
 	return runs and runs[id] or Shipped(id)
@@ -201,14 +182,14 @@ local function Changed()
 	ns.Refresh()
 end
 
--- Measured seconds per reckoned second.
+-- How much longer your timed escorts took than their walking time alone.
 local function Pace()
 	local db = T.db.escorts
 	if not db or db.reckoned <= 0 then return FIGHTS end
 	return math.min(3, math.max(0.6, db.timed / db.reckoned))
 end
 
--- Returns seconds, timed; nil where nothing is known.
+-- Returns seconds, timed (false for an estimate), or nil if unknown.
 function Escort.Seconds(id)
 	local record = Escort.Record(id)
 	if record then return record.s, true end
@@ -216,7 +197,6 @@ function Escort.Seconds(id)
 	if walking then return walking * Pace(), false end
 end
 
--- "Escort: 3:12", "Escort: about 3 min", or the word alone.
 function Escort.Says(id)
 	local seconds, timed = Escort.Seconds(id)
 	if not seconds then return "Escort" end
@@ -224,8 +204,7 @@ function Escort.Says(id)
 	return ("Escort: about %d min"):format(math.max(1, math.floor(seconds / 60 + 0.5)))
 end
 
--- The way, in the places format (Data.lua), and whether it is known: the scripted path on the map of
--- who is walked, else the one walked, else a straight line.
+-- Returns the path as places (Data.lua), and whether it's real. false is a straight-line guess.
 function Escort.Path(id)
 	local way = Scripted(id)
 	local map, x, y = Start(id)
@@ -247,9 +226,8 @@ function Escort.Path(id)
 	if map and endMap then return { { map = map, points = { x, y, endX, endY } } }, false end
 end
 
--- The worst elite your level or higher on an escort's way (Path, when known; else where who is walked
--- stands), or nil. A walk through a camp of those is no walk to take: the route and the guide leave it out
--- until you outlevel them (Route's Worth, Guide's ChainGone). Taken anyway, it stays.
+-- The highest elite on the path that's your level or above, or nil. The route and guides skip such an escort until
+-- you outlevel it. One already in your log stays.
 local perils = { level = nil, stamp = nil }
 function Escort.Perilous(id)
 	if not D.Escort(id) or not ns.Safety then return nil end
@@ -260,8 +238,7 @@ function Escort.Perilous(id)
 	local known = perils[id]
 	if known == nil then
 		known = false
-		-- (A straight line is a guess, and a guess sends nobody away: the Traitor's line to Moonbrook passes over
-		-- the mine's elites, far under his real road.)
+		-- A straight line can cross elites the real path avoids. For a guess, check only around the NPC.
 		local way, walked = Escort.Path(id)
 		local quest = D.Quest(id)
 		if not walked then
@@ -279,8 +256,7 @@ function Escort.Perilous(id)
 	return known or nil
 end
 
--- The way in the world, smoothed as a journey's line (Shy.Maps.Smooth, with its continent): the
--- scripted path as it is, else the places of Path. nil where there is none.
+-- The path as a smoothed line (Shy.Maps.Smooth) with a `continent`, or nil.
 local function Journey(id)
 	local line = journeys[id]
 	if line == nil then
@@ -311,9 +287,8 @@ local function Journey(id)
 	return line or nil
 end
 
--- An escort's way as someone who walks, for the maps (Pins.lua, Walkers): the same table until what
--- is kept changes. nil for any other quest, for an escort with no way to show, and for the one being
--- walked while the maps show it as a journey.
+-- The path for Pins.lua to draw, or nil. nil for the active escort too, because `trip` draws that one.
+-- Returns the same table until the records change.
 function Escort.Walker(id)
 	if not D.Escort(id) then return nil end
 	if trip and Escort.Walking() == id then return nil end
@@ -326,9 +301,9 @@ function Escort.Walker(id)
 	return walker or nil
 end
 
--- Keeps a run. mine: timed here (it is averaged into what this account timed before, and feeds the
--- pace once); otherwise heard or handed on, which gives way to what was timed here and to a record
--- of more runs. way: packed, or nil. Returns whether anything changed.
+-- Saves a run. `way` is packed or nil. `mine`: you timed it, so it's averaged with your earlier runs, and the first
+-- run of each quest counts toward Pace. Another player's record never replaces yours, or one with more runs.
+-- Returns whether anything changed.
 local function Keep(id, seconds, runs, map, way, mine)
 	local db = T.db.escorts
 	local record = db.runs[id]
@@ -348,7 +323,7 @@ local function Keep(id, seconds, runs, map, way, mine)
 	else
 		local had = record or Shipped(id)
 		if had and (had.mine or runs < had.n) then
-			-- Only a way where there is none.
+			-- Still take its path if there's none yet.
 			if not way or had.p or not record then return false end
 			record.m, record.p = map, way
 		else
@@ -361,11 +336,10 @@ local function Keep(id, seconds, runs, map, way, mine)
 	return true
 end
 
--- Telling and asking
-local asked, asking, asks = {}, {}, 0    -- quests asked about this session; those still to ask; how many went
+local asked, asking, asks = {}, {}, 0    -- quests asked about this session, the queue, how many were sent
 local lastAsk = 0
-local answers = {}           -- quest -> { at, channel }: an answer waiting its turn
-local told = {}              -- "quest channel" -> when a record was last told there, by anyone
+local answers = {}           -- quest -> { at, channel }, answers waiting to be sent
+local told = {}              -- "quest channel" -> when anyone last sent its record there
 
 local function Sharing()
 	return T.db.party.share ~= false and not C_ChatInfo.InChatMessagingLockdown()
@@ -388,8 +362,7 @@ local function Tell(id, channel)
 	end
 end
 
--- Ask the others about an escort there is no walked way for (or, with its scripted path, no time):
--- once a session.
+-- Asks other players for a record, once a session, if the time or the path is missing.
 function Escort.Want(id)
 	if asked[id] or not D.Escort(id) then return end
 	local record = Escort.Record(id)
@@ -398,7 +371,7 @@ function Escort.Want(id)
 	asking[#asking + 1] = id
 end
 
--- What waits to be sent, a piece a turn.
+-- Sends the answers that are due, and at most one question.
 local function Send()
 	local now = GetTime()
 	for id, answer in pairs(answers) do
@@ -410,7 +383,7 @@ local function Send()
 	if asking[1] and now - lastAsk >= ASK_GAP then
 		local channels = Channels()
 		if asks >= ASKS or not Sharing() or not channels[1] then
-			-- Nobody to ask: it may be asked again once there is.
+			-- Can't ask now, so let Want queue them again later.
 			for _, id in ipairs(asking) do asked[id] = nil end
 			wipe(asking)
 			return
@@ -436,7 +409,7 @@ Shy:On("SHY_COMM", function(addon, body, sender, channel)
 	local quest, tenths, runs, map, way = body:match("^E1\t(%d+)\t(%d+)\t(%d+)\t(%d+)\t(%S*)$")
 	id = tonumber(quest)
 	if not id or not D.Escort(id) then return end
-	-- Someone has answered: no need to.
+	-- Someone else answered first.
 	answers[id] = nil
 	told[id .. " " .. channel] = GetTime()
 	local seconds = tonumber(tenths) / 10
@@ -446,10 +419,11 @@ Shy:On("SHY_COMM", function(addon, body, sender, channel)
 	Keep(id, seconds, runs, map, way, false)
 end)
 
--- Walking one
-local run                    -- { id, who, started, seconds, timed, map, north, west, x, y, rough, died, seen, along }
-local DONE = 8               -- seconds the card keeps a walk just finished, beaming
-local done                   -- { id, who, took, at }: the walk just finished, while the card shows it
+-- The active escort: { id, who, started, seconds, timed, map, north, west, x, y (lists of recorded points),
+-- rough (won't be saved), died (its path won't be saved), seen (it was in the log), along (your point on Journey) }.
+local run
+local DONE = 8               -- seconds the card shows a finished escort
+local done                   -- the escort just finished: { id, who, took, at }
 
 local function Stop()
 	run = nil
@@ -458,7 +432,7 @@ local function Stop()
 	ns.Refresh()
 end
 
--- The character's place on the run's map as a point of the way.
+-- Records where you are now.
 local function Point()
 	if not W.Known() or not run.map then return end
 	local x, y
@@ -476,8 +450,7 @@ local function Point()
 	run.north[at], run.west[at], run.x[at], run.y[at] = W.north, W.west, x, y
 end
 
--- The way walked so far, a point every STEP yards. Dying on the way leaves it unkept: the walk back is
--- none of the escort's.
+-- Records a point every STEP yards. If you die, the path isn't saved, since you'd walk back a different way.
 local function Sample()
 	if not run or run.rough or run.died then return end
 	if UnitIsDeadOrGhost("player") then
@@ -490,7 +463,7 @@ local function Sample()
 	Point()
 end
 
--- The points of the way worth keeping: those that leave it within `fine` yards of the one walked.
+-- Adds to `keep` the points between `first` and `last` needed to stay within `fine` yards of the recorded path.
 local function Thin(first, last, fine, keep)
 	local an, aw, bn, bw = run.north[first], run.west[first], run.north[last], run.west[last]
 	local dn, dw = bn - an, bw - aw
@@ -508,7 +481,7 @@ local function Thin(first, last, fine, keep)
 	end
 end
 
--- The way walked, packed; nil for one too short to be a way.
+-- The recorded path, thinned and packed, or nil if it's too short.
 local function Walked()
 	local count = #run.north
 	if count < 2 or W.Between(run.north[1], run.west[1], run.north[count], run.west[count]) < STEP and count < 4 then return nil end
@@ -543,7 +516,7 @@ local function Finish()
 	Stop()
 end
 
--- rough: nothing is kept of this run (it began far from who is walked, or before a reload).
+-- `started` and `rough` are only given after a /reload. A rough run isn't saved.
 local function Begin(id, started, rough)
 	local map, x, y, who = Start(id)
 	local quest = D.Quest(id)
@@ -551,7 +524,7 @@ local function Begin(id, started, rough)
 	done = nil
 	run = { id = id, who = who or (quest and quest.name) or "them", started = started or GetTime(), seconds = seconds, timed = timed,
 		map = map or W.map, north = {}, west = {}, x = {}, y = {}, rough = rough }
-	-- A quest that counts something too is done when that is, which says nothing of the walk.
+	-- With kill or item goals too, the time to finish isn't just the walk.
 	if quest and #quest.goals > 0 then run.rough = true end
 	if not run.rough then
 		local yards = map and W.Distance(map, x, y)
@@ -562,7 +535,7 @@ local function Begin(id, started, rough)
 	ns.Refresh()
 end
 
--- After a route rebuild: whether the one being walked is done, failed or gone.
+-- After a route rebuild, ends the active escort if it's done, failed or gone from the log.
 local function Check()
 	if not run then return end
 	local entry = L.entries[run.id]
@@ -577,7 +550,7 @@ local function Check()
 	end
 end
 
--- The escorts coming up: the ones to accept at the route's first stops.
+-- The first escort quest you can accept at a stop, or nil.
 local function Offered(stop)
 	for _, action in ipairs(stop.actions or {}) do
 		if action.kind == "pickup" and not action.failed and not action.held and D.Escort(action.id) then return action.id end
@@ -587,7 +560,7 @@ local function Offered(stop)
 	end
 end
 
-local AHEAD = 3
+local AHEAD = 3              -- how many route stops ahead to ask about
 local function Wanted()
 	for i = 1, math.min(AHEAD, #R.stops) do
 		local id = Offered(R.stops[i])
@@ -596,10 +569,8 @@ local function Wanted()
 	if run then Escort.Want(run.id) end
 end
 
--- The card's countdown while one is walked: who is walked, seconds, share left, the words for the
--- time (GuideTimers' Running answers the same of a flight; the card's plate wears the escort's face, so
--- the name stands alone), and the face it wears (Marks.lua's cells): frazzled once past its time, and
--- beaming for a few seconds once done, with the time it took. nil when none is.
+-- For the card's countdown. Returns the NPC's name, seconds, share left (0-1), the time as text, and the icon
+-- (Marks.lua). nil when there's no escort. A finished one is returned for DONE seconds.
 function Escort.Running()
 	if not run then
 		if done and GetTime() - done.at < DONE then return done.who, done.took, 1, "took " .. Clock(done.took), "escortDone" end
@@ -612,7 +583,7 @@ function Escort.Running()
 	return label, gone, 0, Clock(gone) .. " so far", "escortLate"
 end
 
--- Something to say under the mouse on the card's plate, for the face it wears; never the same twice running.
+-- Jokes for the countdown's tooltip, by icon.
 local QUIPS = {
 	escort = {
 		"Walks at exactly the speed you don't.",
@@ -647,13 +618,12 @@ function Escort.Quip(face)
 	return quipped
 end
 
--- The quest being walked, or nil.
+-- The active escort's quest ID, or nil.
 function Escort.Walking()
 	return run and run.id or nil
 end
 
--- The journey on the maps (Shy.Maps.Trip's Line): the way from the point of it the character is beside
--- on to its end, never back to one passed.
+-- Shy.Maps.Trip's Line: the path from your place on it to the end. It never moves back.
 local function TripLine(continent, north, west)
 	if not run then return nil end
 	local line = Journey(run.id)
@@ -665,15 +635,14 @@ local function TripLine(continent, north, west)
 	return line, math.min(at + 1, line.n), line.n
 end
 
--- The journey's mark wears the face the card's plate does.
+-- Shows the card's icon on the maps too.
 local function Look()
 	if not trip or not run then return end
 	local _, _, _, _, face = Escort.Running()
 	trip:Look(ns.MarkSign(face or "escort"), ns.ToneColor("escort"), "Escort")
 end
 
--- The walk in a line for the chat box: who, for which quest, how far along the way and how long is
--- left; or, just done, how long it took. nil when none is walked.
+-- One line for the chat box, or nil when there's no escort.
 function Escort.ShareText()
 	local label, _, share, said = Escort.Running()
 	local id = run and run.id or (done and done.id)
@@ -690,14 +659,13 @@ function Escort.ShareText()
 	return ("Escorting %s for %s: %s"):format(label, quest, table.concat(parts, ", "))
 end
 
--- Puts the walk in the chat box, as ShyXP shares its progress.
 function Escort.Share()
 	local text = Escort.ShareText()
 	if not text then return end
 	Shy.UI.ChatSay(text)
 end
 
--- What it knows, for /shy quest escort.
+-- /shy quest escort.
 function Escort.Report()
 	local db = T.db.escorts
 	local out = { ("ShyQuest escorts  (%s)"):format(date("%Y-%m-%d %H:%M")) }
@@ -732,7 +700,7 @@ function Escort.Report()
 	return table.concat(out, "\n")
 end
 
--- Under the card's leading row: an escort to accept there, and how long it takes.
+-- The time of an escort you can accept, under the card's first stop.
 ns.cardNotes = ns.cardNotes or {}
 table.insert(ns.cardNotes, function(stop)
 	local id = Offered(stop)
@@ -740,7 +708,7 @@ table.insert(ns.cardNotes, function(stop)
 end)
 
 Shy:On("SHY_LOGIN", function()
-	-- Account-wide, outside the profile (`keep` in ShyQuest.lua).
+	-- Shared by every profile (`keep` in ShyQuest.lua).
 	local db = T.db.escorts or {}
 	db.runs, db.timed, db.reckoned = db.runs or {}, db.timed or 0, db.reckoned or 0
 	T.db.escorts = db
@@ -759,7 +727,9 @@ Shy:On("SHY_LOGIN", function()
 				Begin(a)
 			end
 		else
-			-- After a reload on the way: count on, but keep nothing of it. A login is a fresh start.
+			-- A loading screen during the escort: `run` is still there, so keep what's saved for a later /reload.
+			if run then return end
+			-- `b` is true after a /reload. Pick the countdown back up, but don't save the run.
 			local saved = ns.char.escort
 			ns.char.escort = nil
 			if b and saved and saved.id and saved.at and C_QuestLog.IsOnQuest(saved.id) and not C_QuestLog.IsComplete(saved.id)
@@ -771,7 +741,6 @@ Shy:On("SHY_LOGIN", function()
 		end
 	end)
 	ns.OnRoute(function(rebuilt)
-		-- The walk just finished has beamed long enough: the card lets it go.
 		if done and GetTime() - done.at >= DONE then
 			done = nil
 			ns.Refresh()

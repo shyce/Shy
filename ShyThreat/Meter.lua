@@ -41,7 +41,6 @@ local CLASSES = "Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes"
 local CROP = 0.018
 local PET_SHADE = 0.7               -- a pet's bar is its owner's class color, darker
 local NONE = { 0.55, 0.57, 0.62 }   -- bar color when the class is unknown
-local HINTS = { { "left", "Move" }, { "right", "Menu" } }
 local SEP = "  \194\183  "
 local UNSORTED = "unsorted"         -- header note while the numbers are secret
 local LOOSE = "%d loose"            -- tank view: mobs on someone who isn't a tank
@@ -241,8 +240,7 @@ end
 M.Measure = Measure
 
 -- Height(n) is the card's height with n rows. Fits(height) is the rows a card that tall shows.
--- (Where a look dresses a meter's header, UI.PieceDress "meter", the header is as tall as its dress says: Grown is
--- how much taller, and the rows start that much lower.)
+-- A look can make the header taller (UI.Dressed "meter"). Grown() is by how much, and the rows start that much lower.
 local function Grown()
 	local dress = UI.Dressed("meter")
 	return dress and dress.head and math.max(0, dress.head.tall - HEAD - UI.LINE) or 0
@@ -284,12 +282,6 @@ function ns.CreateCard(parent, box)
 	card.light:SetHeight(HEAD - 2)
 	card.light:SetAlpha(0)
 	card.trouble = nil   -- the margin lighting the header, or nil
-
-	card.quiet = UI.Text(card, "", UI.TYPE.body, true, C.dim)
-	card.quiet:SetJustifyH("CENTER")
-	card.quietLine = UI.Text(card, "", UI.TYPE.note, false, C.dim)
-	card.quietLine:SetJustifyH("CENTER")
-	card.quietLine:SetWordWrap(true)
 
 	card.track = card:CreateTexture(nil, "ARTWORK")
 	card.track:SetWidth(SCROLL)
@@ -344,17 +336,16 @@ function ns.CreateCard(parent, box)
 	end
 
 	-- `name` may be secret, so `key` (Rd.Key) tells mobs apart. `note`: UNSORTED or "last fight".
-	-- `faded`: lingering. `quiet`: { words, line } when there's nothing to show.
-	-- `loose`: Shy.Aggro.Loose() in tank view, shown in the note's place.
-	function card:Fill(rows, name, note, faded, quiet, key, loose)
+	-- `faded`: lingering. `loose`: Shy.Aggro.Loose() in tank view, shown in the note's place.
+	function card:Fill(rows, name, note, faded, key, loose)
 		local f = self.filled
 		if not f then
 			f = {}
 			self.filled = f
-		elseif f[6] ~= key then
+		elseif f[5] ~= key then
 			self.offset = 0   -- another mob starts at the top
 		end
-		f[1], f[2], f[3], f[4], f[5], f[6], f[7] = rows, name, note, faded, quiet, key, loose
+		f[1], f[2], f[3], f[4], f[5], f[6] = rows, name, note, faded, key, loose
 		self:Draw()
 	end
 
@@ -363,7 +354,7 @@ function ns.CreateCard(parent, box)
 		local f = self.filled
 		if not f then return end
 		local TOP = TOP + Grown()
-		local rows, name, note, faded, quiet, loose = f[1], f[2], f[3], f[4], f[5], f[7]
+		local rows, name, note, faded, loose = f[1], f[2], f[3], f[4], f[6]
 		local places = self.places
 		self.offset = math.max(0, math.min(self.offset, #rows - places))
 		local cut = self.cut
@@ -453,22 +444,6 @@ function ns.CreateCard(parent, box)
 			self.thumb:SetPoint("TOPRIGHT", -PAD, -(TOP + (tall - thumb) * self.offset / (#rows - places)))
 			self.thumb:SetHeight(thumb)
 		end
-		local q = #rows == 0 and quiet or nil
-		if self.quietUp ~= (q ~= nil) then
-			self.quietUp = q ~= nil
-			self.quiet:SetShown(self.quietUp)
-			self.quietLine:SetShown(self.quietUp)
-		end
-		if q then
-			local mid = TOP + (places * (ROW + GAP) - GAP) / 2
-			self.quiet:SetText(q[1])
-			self.quietLine:SetText(q[2])
-			self.quiet:ClearAllPoints()
-			self.quiet:SetPoint("BOTTOM", self, "TOP", 0, -(mid - 1))
-			self.quietLine:ClearAllPoints()
-			self.quietLine:SetPoint("TOP", self, "TOP", 0, -(mid + 2))
-			self.quietLine:SetWidth(math.max(60, self:GetWidth() - 2 * (PAD + 8)))
-		end
 		-- A secret name can't be compared with the last, so it's set every time.
 		if issecretvalue(name) then
 			self.saidMob = nil
@@ -513,7 +488,7 @@ function ns.CreateCard(parent, box)
 	-- Red on the lit header's red would vanish, so loose turns bright there.
 	function card:InkNote()
 		local f = self.filled
-		local loose = f and f[7]
+		local loose = f and f[6]
 		local ink
 		if not (loose and loose > 0) then
 			ink = C.dim
@@ -570,12 +545,12 @@ function ns.CreateCard(parent, box)
 			end
 			-- Explains why rows can look out of order.
 			local f = self.filled
-			if f and f[7] and f[7] > 0 then
+			if f and f[6] and f[6] > 0 then
 				text = text .. "\n\nLoose: mobs you're fighting that are on someone who isn't a tank."
 			elseif f and f[3] == UNSORTED then
 				text = text .. "\n\nThe game hides these numbers. Whoever has aggro comes first, then anyone close to pulling it, then the rest in group order."
 			end
-			UI.Tip(self, "Threat", text, { hints = HINTS })
+			UI.Tip(self, "Threat", text)
 		end)
 		card:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	end
@@ -590,7 +565,7 @@ end
 local function Rewear(card)
 	card:Lay()
 	for _, row in ipairs(card.rows) do row.saidClass, row.saidMargin = nil, nil end
-	-- (A header of another height leaves the rows another room.)
+	-- The new look's header may be taller or shorter, which changes how many rows fit.
 	card.places = Fits(card:GetHeight())
 	if card.filled then card:Draw() end
 	card.told, card.noteInk = false, nil
@@ -630,32 +605,24 @@ local function Sampling()
 	return trying ~= nil or (HUD.Sampling(box) and not live)
 end
 
-local QUIET = {
-	rest = { "All quiet", "Who has aggro shows here once a fight starts." },
-	fight = { "No enemy targeted", "Target one to see who has it." },
-}
-
 local NOBODY = {}   -- one empty table, reused
 local function Paint()
 	if not card then return end
 	if Sampling() then
 		local rows, name = Rd.Sample()
-		card:Fill(rows, name, nil, false, nil, "sample")
+		card:Fill(rows, name, nil, false, "sample")
 		card:Trouble(trying and 0.3 or nil)
 	elseif live then
-		card:Fill(Rd.rows, Rd.name, not Rd.sorted and UNSORTED or nil, false, nil, Rd.key, Shy.Aggro.Loose())
+		card:Fill(Rd.rows, Rd.name, not Rd.sorted and UNSORTED or nil, false, Rd.key, Shy.Aggro.Loose())
 		card:Trouble(Rd.margin)
 	elseif Lingering() then
-		card:Fill(kept[1], kept[2], not kept[3] and UNSORTED or nil, true, nil, kept[4])
+		card:Fill(kept[1], kept[2], not kept[3] and UNSORTED or nil, true, kept[4])
 		card:Trouble(nil)
-	elseif Fighting() then
-		card:Fill(NOBODY, nil, nil, false, QUIET.fight)
-		card:Trouble(nil)
-	elseif kept then
-		card:Fill(kept[1], kept[2], "last fight", false, nil, kept[4])
+	elseif kept and not Fighting() then
+		card:Fill(kept[1], kept[2], "last fight", false, kept[4])
 		card:Trouble(nil)
 	else
-		card:Fill(NOBODY, nil, nil, false, QUIET.rest)
+		card:Fill(NOBODY, nil, nil, false)
 		card:Trouble(nil)
 	end
 end
@@ -722,18 +689,29 @@ end
 -- For tests and the report.
 function M.Awake() return (driver ~= nil and driver:Awake()) or (polling == true and (live or trying ~= nil)) end
 
--- Its home's width (ShyDock) or its own, at card:Most() rows. The box keeps it until you size it (Shy.HUD.Made).
+-- The width from ShyDock or WIDTH, and the height at card:Most() rows. The box keeps both until you size it (Shy.HUD.Made).
 function M.Planned()
 	local rows = card and card:Most() or T.db.rows
 	return fitted or WIDTH, Height(rows)
 end
+local planned   -- the height Plan last gave it
+-- The smallest its grip lets it be: { width, height }. The grip keeps this table, and the height follows the row size.
+local smallest = { MIN_W, Height(LEAST) }
 local function Plan()
 	if not box then return end
 	local w, h = M.Planned()
+	planned, smallest[2] = h, Height(LEAST)
 	HUD.Made(box, w, h)
 end
 
--- The right-click menu's own row. The core adds the piece's other settings.
+-- ShyDock calls this once it has placed the meter: the room for its rows (card:Most) can change while its width doesn't.
+function T:Room()
+	if not box then return end
+	local _, h = M.Planned()
+	if h ~= planned then Plan() end
+end
+
+-- Adds "Read as" to the right-click menu. ShyCore adds the piece's other settings.
 function M.Menu(root)
 	local read = root:CreateButton("Read as")
 	read:SetValue(function()
@@ -766,7 +744,7 @@ function M.Start()
 		point = { "BOTTOMRIGHT", "BOTTOMRIGHT", -24, 260 },
 		shown = Shown,
 		sample = function() M.Look() end,
-		grip = { flow = function(_, w, h) if card then card:Flow(w, h) end end, min = { MIN_W, Height(LEAST) } },
+		grip = { flow = function(_, w, h) if card then card:Flow(w, h) end end, min = smallest },
 		-- ShyDock gives it the width of its slot.
 		fit = function(_, width)
 			fitted = width
@@ -776,7 +754,7 @@ function M.Start()
 	card = ns.CreateCard(box, box)
 	card:Flow(box:GetWidth(), box:GetHeight())
 	HUD.Manage(box, card, M.Menu)
-	-- Its controls on the layout editor's panel. Layout mode shows it whatever the setting.
+	-- Its row on the Edit Mode panel. Edit Mode shows the meter whatever the setting is.
 	box.panel = function(panel, Put, group, width)
 		local own = panel.threat
 		if not own then
@@ -843,10 +821,12 @@ function M.Parts() return box, card end
 
 -- The meter as a piece of a planned screen (ShyDock's Parts.lua). The height at n rows is head + n * row.
 -- Returns nil while off. SHY_THREAT_PIECE fires when it changes, so the screen gets planned again.
-function T:Piece()
+-- tall, gap: the damage meter's bar height and spacing in a layout you're about to use. nil: the ones it has now.
+function T:Piece(tall, gap)
 	if not On() then return nil end
 	local n = T.db.rows
-	local head, row = TOP + Grown() - GAP + FOOT, ROW + GAP
+	tall, gap = tall or ROW, gap or GAP
+	local head, row = TOP + Grown() - gap + FOOT, tall + gap
 	return { id = "shythreat", width = WIDTH, height = head + n * row, scale = box and box:GetScale() or 1,
 		head = head, row = row, rows = n }
 end

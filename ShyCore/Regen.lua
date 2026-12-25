@@ -1,22 +1,19 @@
--- Shy.Regen: the five second rule. After a spell that cost you mana, none comes back from spirit for five seconds.
--- A spark crosses your mana bar for as long. One reading and one drawing for every bar of the family.
+-- Shy.Regen: the five second rule. After you spend mana on a spell, spirit restores none for five seconds. A spark
+-- moves across your mana bars to show it.
 --
---   Shy.Regen.Since()             -> seconds since that cast while the rule runs (under five, your mana not full),
---                                 else nil. The first call starts the listening (so does a spark)
---   Shy.Regen.Spark(parent, opts) -> the spark on a mana bar, or nil for a class with no mana. parent: a frame of
---                                 ours over the bar's fill, end to end. The spark goes left to right over the five
---                                 seconds, and is away while your mana is full or kept from addons, and while the
+--   Shy.Regen.Since()             -> seconds since the spell, or nil when the rule isn't running
+--   Shy.Regen.Spark(parent, opts) -> a spark, or nil if your class has no mana. parent: a frame of ours exactly over
+--                                 the bar's fill. It hides itself when your mana is full or secret, and when the
 --                                 bar isn't showing mana.
---       opts.mana()      whether the bar shows mana now (your power is mana, unless told: a druid's own mana bar)
---       spark:SetShown(on)  the owner's own gate
---       spark:Fit(w, h)  the bar's size from the owner's plan, where it would rather not be measured
---       spark.frame      its frame, a child of parent (give it a frame level where words stand over the bar)
---   Shy.Regen.On() / Shy.Regen.SetOn(on)   the Five-second spark setting (the core's db.regen; its row is Cost.lua's)
---   Shy.Regen.Has()               whether your class has mana at all
--- Bus SHY_REGEN (running): true as the rule starts, false as it ends or your mana fills.
+--       opts.mana()      whether the bar shows mana now. Without it, whether mana is your main power.
+--       spark:SetShown(on)  shows or hides it for your own reasons
+--       spark:Fit(w, h)  sets the bar's size, instead of reading it from the parent
+--       spark.frame      its frame, a child of parent. Raise its frame level if the bar has text.
+--   Shy.Regen.On() / Shy.Regen.SetOn(on)   the "Five-second spark" setting (db.regen; its row is in Cost.lua)
+--   Shy.Regen.Has()               whether your class has mana
+-- Bus SHY_REGEN (running): true when the rule starts, false when it ends or your mana is full.
 --
--- A cast started the rule if your mana fell within half a second of it. Nothing runs each frame but while the rule
--- runs and a spark is up in sight.
+-- The game doesn't say which casts cost mana, so a cast counts if your mana drops within SPENT seconds after it.
 
 local Shy = Shy
 
@@ -25,18 +22,18 @@ Shy.Regen = Regen
 
 local SPARK = "Interface\\CastingBar\\UI-CastingBar-Spark"
 local RULE = 5        -- seconds
-local SPENT = 0.5     -- a mana drop this soon after a cast was its cost
-local LATE = 0.05     -- a timer may come this much early
-local WIDE = 20       -- the spark's width; it is twice the bar's height
+local SPENT = 0.5     -- seconds
+local LATE = 0.05     -- a timer may fire this many seconds early
+local WIDE = 20       -- the spark's width. Its height is twice the bar's.
 local ALPHA = 0.6
 local MANA = Enum.PowerType.Mana
 local NONE = { WARRIOR = true, ROGUE = true }   -- classes with no mana
 
 local sparks = {}
 local running = false
-local start, cast = 0, 0   -- when the rule's cast was; a cast whose cost hasn't shown yet
-local last                 -- your mana as last read
-local away = false         -- your mana is kept from addons: no spark
+local start, cast = 0, 0   -- when the rule started; your last cast, 0 once it has started the rule
+local last                 -- your mana at the last event
+local away = false         -- your mana is secret
 local driver = CreateFrame("Frame")
 driver:Hide()
 local Watch
@@ -56,7 +53,7 @@ end
 local Spark = {}
 Spark.__index = Spark
 
--- Whether its bar shows mana now.
+-- up: the spark should show. sight: its bar is visible. fitted: Fit gave the size. wide, high: the bar's size.
 local function Mana(spark)
 	local says = spark.mana
 	if says then return says() and true or false end
@@ -68,13 +65,13 @@ local function Move(spark, since)
 	spark.art:SetPoint("CENTER", spark.frame, "LEFT", since / RULE * (spark.wide - 1), 0)
 end
 
--- The clock runs while a spark is up on a bar in sight.
+-- Runs the OnUpdate only while a spark can be seen.
 local function Drive()
 	local any = false
 	for _, spark in ipairs(sparks) do
 		if spark.up and spark.sight then any = true end
 	end
-	-- (A plain flag of ours, never one of the game's answers. Shown by hand so it stays that way.)
+	-- Not SetShown: this frame has a script, so it must never be shown with a value that could be secret.
 	if any then driver:Show() else driver:Hide() end
 end
 
@@ -83,7 +80,6 @@ function Regen.On()
 	return not db or db.regen ~= false
 end
 
--- Up while the rule runs on a bar of mana.
 local function Show(spark)
 	local up = running and not away and spark.wide ~= nil and Regen.On() and Mana(spark)
 	if up == spark.up then return end
@@ -133,7 +129,6 @@ local Sized = Shy.Clocked("regen: a bar sized", function(frame, wide, high)
 	if not frame.spark.fitted then Size(frame.spark, wide, high) end
 end)
 
--- (A frame hears these as its bar comes into sight and leaves it.)
 local function Sighted(frame)
 	frame.spark.sight = true
 	Show(frame.spark)
@@ -144,7 +139,6 @@ local function Unsighted(frame)
 	Drive()
 end
 
--- Whether your class has mana at all.
 function Regen.Has()
 	return not NONE[UnitClassBase("player")]
 end
@@ -182,7 +176,7 @@ local function End()
 	Shy:Fire("SHY_REGEN", false)
 end
 
--- Five seconds on: over, unless a later cast began it again.
+-- Each cast starts a timer, so this one may be from before the latest.
 local Over = Shy.Clocked("regen: five seconds on", function()
 	if running and GetTime() - start >= RULE - LATE then End() end
 end)
@@ -202,7 +196,7 @@ local Heard = Shy.Clocked("regen: your mana", function(_, event, _, kind)
 		ShowAll()
 		return
 	end
-	-- (Rage and energy move far more often than mana.)
+	-- Rage and energy change far more often than mana.
 	if event ~= "UNIT_MAXPOWER" and not issecretvalue(kind) and kind ~= nil and kind ~= "MANA" then return end
 	local mana, most = UnitPower("player", MANA), UnitPowerMax("player", MANA)
 	if issecretvalue(mana) or issecretvalue(most) or mana == nil or most == nil then
@@ -228,7 +222,7 @@ local Heard = Shy.Clocked("regen: your mana", function(_, event, _, kind)
 	end
 end)
 
--- Listened for once something asks.
+-- Starts listening, on the first call of Since or Spark.
 local watch
 function Watch()
 	if watch or NONE[UnitClassBase("player")] then return end

@@ -1,53 +1,37 @@
--- ShySkin: restyles Blizzard's default UI. A module fades Blizzard's art and draws its own through a
--- Shy.Skin kit: regions only, so it is safe on protected buttons and in combat, and fully restorable.
+-- Restyles Blizzard's UI. Each part is a module that hides Blizzard's art and draws ours through a Shy.Skin kit.
+-- A kit only touches regions, so it's safe in combat and on protected buttons, and it can put everything back.
 --
--- ns.Module{...}:
---   id, title, desc                -- its switch in the settings: a label and a sentence (/shy skin <id> flips it too)
---   group, words                   -- where its switch stands there ("screen", "window" or "rebuilt"), more words to find it by
---   options = { { key =, label =, desc =, default = } }   -- switches of its own, under its switch while it is on
---   shown()         -- optional: false leaves its switch out (a piece this client doesn't have)
---   shows = { id = "hud.id", label = "The armor stand" }   -- optional: a piece on screen that wears a "when it
---                   -- shows" rule (its Shy.HUD box's id): its rows stand under its name, labelled so.
---                   -- Showable() -> false, why: the rows are dimmed and say why
---   yields()        -- optional: true while another addon of the family does its job; it stands down then
---   Ready(m)        -- optional: false while its Blizzard frames aren't loaded
---   Switch(m, on)   -- optional: on every refresh, before Ready is asked (what doesn't wait for the game's frames)
---   opens()         -- optional: the game's windows that hold all it dresses. While every one is shut it is
---                   -- dressed as one first opens, not at login, and a new theme waits for one to open too. A window
---                   -- the game lays out as it shows is dressed from a hook the game runs before that layout:
---                   -- ns.Open(m) there
---   slotStyle       -- optional: true when its paint reads the slots' finish (SHY_SLOT_STYLE paints it again), or
---                   -- function(m, kit) doing only what the finish changes
---   sized()         -- optional: the game's frames whose size or scale its paint reads. Edit Mode or a loading screen
---                   -- that changed one has it paint again; nothing else does (its hooks follow the game's redraws)
---   Hook(m)         -- once, on first switch-on: post-hooks where Blizzard redraws
---   Paint(m, kit)   -- must be safe to run again at any time
---   Recolor(m, kit) -- optional: what a new theme asks of it while it stays on, in place of a whole paint. Slots,
---                   -- their pieces and the kit's plates and keys follow the theme on their own
---   Clear(m)        -- optional: restore what the kit doesn't track (m.on is already the new state)
---   paintsOver      -- optional: true when its Paint sets again all that Clear undoes; painting over itself skips Clear
---   fills           -- optional: true when its paint lays the bars' fill (Skin.HATCH) as kit art: a fill picked alone
---                   -- (SHY_BAR) dresses it again. Regions given to Skin.Hatch take a new fill by themselves
--- m.opt.<key> reads an option; m.on is true while the module is painting.
+-- ns.Module{...}, optional fields marked with *:
+--   id, title, desc      its settings switch (/shy skin <id> flips it too)
+--   group                "screen", "window", or "rebuilt" (a window we made ourselves, in place of the game's)
+--   words *              extra search words for the settings
+--   options *            { { key, label, desc, default }, ... }, shown in the settings while the module is on
+--   shown() *            false leaves it out of the settings
+--   shows *              { id = <Shy.HUD box id>, label }: adds the "when it shows" settings for that box
+--   Showable() *         false and a reason greys those settings out
+--   yields() *           true while something else does this module's job
+--   keepsGameArt *       true, or a function: off in looks that keep the game's art
+--   made *               it reshapes the game's frame instead of just coloring it
+--   console, plate *     also on with one of our screen layouts, or our cooldown manager (`plate`), while the
+--                        restyle as a whole is off
+--   Ready(m) *           false until the Blizzard frames it needs are loaded
+--   Switch(m, on) *      runs on every refresh, even before Ready
+--   opens() *            the windows it dresses. While they're all closed, painting waits until one opens. If the
+--                        game lays the window out as it shows, hook something earlier and call ns.Open(m) there
+--   Hook(m) *            runs once, the first time it's on: post-hooks where Blizzard redraws
+--   Paint(m, kit)        can run again at any time
+--   Clear(m) *           restores what the kit doesn't track. m.on is already the new state
+--   paintsOver *         true if Paint redoes everything Clear undoes, so a repaint can skip Clear
+--   Recolor(m, kit) *    runs on a theme change instead of Paint. Slots, plates and keys update by themselves
+--   Recolors(m) *        false makes a theme change run Paint after all
+--   slotStyle *          true repaints on a new slot style, or function(m, kit) to do just that update
+--   sized() *            frames whose size Paint reads. It repaints if one changed after Edit Mode or a loading screen
+--   fills *              true if Paint uses the bar fill as kit art, so it repaints on a new fill (SHY_BAR)
+-- m.opt.<key> reads an option. m.on is true while it's painted.
 --
--- On SHY_THEME a part on paints again over what it wears (kit:Repaint): only what its paint leaves alone goes back. A
--- part out of sight does so as it comes into sight. Painters read colors as they run, never copies.
--- Each part's dressing is timed on a clock of its own ("skin: <id> dressed"): at login, on a new theme, as a window opens.
+-- Read colors while painting and never keep a copy: a theme change repaints over the old art (kit:Repaint).
 --
--- Shared helpers:
---   ns.HideDividers(kit, bar)              -- the lines between a bar's buttons
---   ns.Number(kit, fontString)             -- the rounded number font
---   ns.Lit(kit, texture, button, color)    -- pressed / active art as the slot's glow
---   ns.Close(kit, button, inset, glyph, size)   -- a window's close (or maximize, restore) as a keyed square
---   ns.Own(kit, owner, key, build)         -- our own region, made once per frame, hidden with the module
---   ns.Gloss(kit, owner, opts)             -- a highlight across the top of a strip or button
---   ns.AfterCombat(key, fn)                -- run now, or when combat ends
---   ns.Theirs(frame, ...)                  -- whether any of these game frames is on screen as the game's own
---
--- Widgets.lua has painters for Blizzard's stock controls. One module per file; Spellbook (with
--- Talents.lua) is the exception to "regions only": it lays its window out again (Shop.lua's attic; its
--- spells are secure buttons of ours). Merchant, Trainer, Mail, Professions, Social and Guild go further: a
--- window of our own in the game's emptied one.
+-- Widgets.lua has the painters for Blizzard's stock controls.
 
 local ADDON, ns = ...
 local MEDIA = "Interface\\AddOns\\ShySkin\\Media\\"
@@ -59,28 +43,26 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShySkin",
 	smallIcon = MEDIA .. "ShySkinSmall",
 	savedVariables = "ShySkinDB",
-	-- What a code of your setup carries. `mine` stays yours: the windows you picked or moved, and how you left them.
+	-- What a shared setup code includes (`settings`) and leaves out (`mine`).
 	share = { settings = "modules moveCorners moveWindows on options", mine = "alone frames guild mapShut themed" },
-	-- on: the game's own look is restyled at all; the part is turned on to restyle it, so on as it ships.
-	-- (alone: a part restyled on its own while the game as a whole isn't, by its id: the minimap, a window made new.
-	-- Setup's Add more offers them.)
-	-- (themed: a window made new, by its id: in your theme or the game's own look, its own window or ours. Unset, it
-	-- follows the restyle as a whole: ns.Themed.)
+	-- on: the restyle as a whole.
+	-- modules: each module's switch while `on` is true. alone: the same while it's false.
+	-- themed: whether a window with a rebuilt version wears your theme. Unset, it follows the restyle (ns.Themed).
 	defaults = { on = true, modules = {}, options = {}, sent = {}, alone = {}, themed = {},
-		moveWindows = true, moveCorners = true, frames = {},   -- (the game's windows moved and sized: Move.lua)
-		mapShut = false },   -- (the square minimap folded up to its strip: Minimap.lua)
-	-- sent: whom each character sends letters to (Mail.lua), the account's. picked: the reshaping parts set off once.
+		moveWindows = true, moveCorners = true, frames = {},   -- Move.lua
+		mapShut = false },   -- the square minimap is folded (Minimap.lua)
+	-- sent: who each character has mailed (Mail.lua). The rest mark one-time migrations as done.
 	keep = { sent = true, picked = true, madeBack = true, windowsBack = true, framesAdopted = true },
-	-- (A character set up before it was a switch had the game restyled.)
+	-- For characters set up before `on` existed.
 	before = { on = true },
 })
 ns.T = T
 
--- For other addons, through Shy.addons.Skin: .owns[piece] is true while a module here provides that
--- piece and the other addon should not (SHY_SKIN_OWNS fires on change).
---   trainAll   the trainer window has its own "Train all"; ShyTweaks hides its button
---   gamemenu   the game menu is dressed, with a button of its own; the core's button over the menu stands down
---   flights    the flight master's window offers the guide's flight; ShyQuest doesn't take it the moment the map opens
+-- For other addons, as Shy.addons.Skin.owns: true while a module here does that job, so they shouldn't.
+-- SHY_SKIN_OWNS fires on a change.
+--   trainAll   the trainer window's "Train all" button (ShyTweaks has one too)
+--   gamemenu   the button on the game menu (ShyCore has one too)
+--   flights    the guide's flight at the flight master. ShyQuest won't take it by itself
 T.owns = {}
 
 function ns.Claim(piece, on)
@@ -95,9 +77,9 @@ local byId = {}
 local NONE = {}   -- read only
 local started = false
 
--- Combat lockdown: frames that protected frames are anchored to can't be moved or sized in combat.
+-- Combat lockdown: a frame that a protected frame is anchored to can't be moved or resized in combat either.
 
-local jobs, order = {}, {}   -- key -> job, and the keys in request order
+local jobs, order = {}, {}   -- key -> function, and the keys in the order they came
 local combat = CreateFrame("Frame")
 combat:RegisterEvent("PLAYER_REGEN_ENABLED")
 combat:SetScript("OnEvent", function()
@@ -107,8 +89,8 @@ combat:SetScript("OnEvent", function()
 	for _, key in ipairs(keys) do todo[key]() end
 end)
 
--- Runs fn now, or when combat ends. One job per key: a newer one replaces the waiting one.
--- Returns true when it ran at once.
+-- Runs fn now, or when combat ends. A newer fn replaces a waiting one with the same key.
+-- Returns true if it ran now.
 function ns.AfterCombat(key, fn)
 	if not InCombatLockdown() then
 		fn()
@@ -119,11 +101,13 @@ function ns.AfterCombat(key, fn)
 	return false
 end
 
--- Our own regions: made once per frame, hidden when the kit is restored.
+-- Our regions
 
 local made = setmetatable({}, { __mode = "k" })   -- owner -> key -> region
-local worn = setmetatable({}, { __mode = "k" })   -- kit -> regions it is showing
+local worn = setmetatable({}, { __mode = "k" })   -- kit -> the regions it shows
 
+-- Shows and returns our region on `owner`, created with build(owner) the first time. It's hidden when the module
+-- is turned off, or when a repaint doesn't ask for it.
 function ns.Own(kit, owner, key, build)
 	local regions = made[owner]
 	if not regions then
@@ -152,8 +136,8 @@ local function HideOwn(kit)
 	wipe(showing)
 end
 
--- A paint over itself: what it showed is held, and what this paint didn't show again is hidden at its end.
-local heldOwn = setmetatable({}, { __mode = "k" })   -- kit -> regions it showed before this paint
+-- Around a repaint: hides the regions the new paint didn't use.
+local heldOwn = setmetatable({}, { __mode = "k" })   -- kit -> the regions it showed before this paint
 local function BeginOwn(kit)
 	local held = heldOwn[kit]
 	if held then
@@ -173,9 +157,10 @@ local function FinishOwn(kit)
 	end
 end
 
--- opts: key (for a second gloss on one frame), over (region to cover; defaults to owner),
+-- A highlight across the top of a strip or button.
+-- opts: key (for a second one on the same frame), over (the region to cover, `owner` by default),
 -- x, y or inset = { l, t, r, b }, layer, sublevel, alpha.
-local glossLayer, glossSub
+local glossLayer, glossSub   -- for MakeGloss, which ns.Own calls with the owner only
 local function MakeGloss(owner)
 	local t = owner:CreateTexture(nil, glossLayer or "ARTWORK", nil, glossSub or 0)
 	UI.Mipped(t, UI.GLOSS)
@@ -190,7 +175,7 @@ function ns.Gloss(kit, owner, opts)
 	local inset = opts.inset
 	local l, t, r, b = x, y, x, y
 	if inset then l, t, r, b = inset[1], inset[2], inset[3], inset[4] end
-	-- (Laid again only when asked otherwise: a bar's every button comes here at each paint.)
+	-- Every button of every bar comes through here on each paint, so skip what didn't change.
 	local at = gloss.shyAt
 	if not (at and at[1] == over and at[2] == l and at[3] == t and at[4] == r and at[5] == b) then
 		at = at or {}
@@ -212,32 +197,24 @@ end
 
 local ModuleMixin = {}
 
--- On with the game restyled and its own switch on; or, the game as it ships, restyled on its own (T.db.alone).
--- Turned off with no reload (T.asleep): none of it. In a look that keeps the game's art (UI.LookGameArt: the game's
--- own) every part that dresses the game's own stands down, so the game is exactly the game; a window made new, picked,
--- stays (it wears the look's frame). Another look restyles the rest again.
+-- Whether it should be painted. The saved switch isn't the whole answer: T.asleep (the addon is turned off), yields,
+-- the look and the screen layout count too.
 function ModuleMixin:IsOn()
 	if T.asleep then return false end
 	if self.yields and self.yields() then return false end
-	-- (Under a look that wears the game's art every part wears that look, each keeping the game's own art where it has
-	-- some, as the bars keep their band and gryphons and the menu its band; a part whose whole job is to restyle the
-	-- game's art (keepsGameArt) stands down for it.)
 	if ns.KeepsGameArt(self) then return false end
-	-- (A part of the console (`console`: the damage meter, a wing of it as chat is) is dressed while a console layout
-	-- is in use, the game restyled or not, as chat beside it always is; unless you turned it off yourself.)
-	-- (A part of the plate's, `plate`: the cast bar, the cooldown rows, is dressed with our cooldown manager alone too.)
+	-- With one of our screen layouts (or our cooldown manager, for `plate`) these are on unless you turned them off.
 	if self.console and (Shy.Console.Active() or (self.plate and Shy.Console.Plated())) then
 		if T.db.on == true then return T.db.modules[self.id] ~= false end
 		return T.db.alone[self.id] ~= false
 	end
 	if T.db.on == true then return T.db.modules[self.id] end
-	-- (A window made new stands for the game's whether the game is restyled or not, as it did from the first: on
-	-- unless you turned it off. The rest, restyled on its own, only when picked.)
+	-- With the restyle off, rebuilt windows are on unless turned off. The rest are off unless turned on.
 	if self.group == "rebuilt" then return T.db.alone[self.id] ~= false end
 	return T.db.alone[self.id] == true
 end
 
--- (The console or the plate came or went: its parts dressed or let go, and those keeping the game's art only off it.)
+-- The screen layout or cooldown manager changed, which IsOn depends on.
 local function Console()
 	for _, m in ipairs(ns.modules) do
 		local follows = m.console or type(m.keepsGameArt) == "function"
@@ -247,14 +224,15 @@ end
 Shy:On("SHY_CONSOLE", Console)
 Shy:On("SHY_COCKPIT", Console)
 
--- Whether it is restyled now, and set so: its own switch while the game is restyled, else on its own.
+-- The settings row's get and set.
 function ModuleMixin:Restyled() return self:IsOn() and true or false end
 function ModuleMixin:SetRestyled(on)
 	on = on and true or false
 	if T.db.on == true then T.db.modules[self.id] = on else T.db.alone[self.id] = on end
-	if ns.Silver then ns.Silver(true) end   -- (the silver lets go of what this part may dress, and looks again after)
+	-- Silver.lua tints some of the same art. It has to let go first, or the module saves its tint as the original.
+	if ns.Silver then ns.Silver(true) end
 	self:Refresh()
-	if self.group == "rebuilt" and ns.Framed then ns.Framed() end   -- (the game's window it stands in for, framed or let go)
+	if self.group == "rebuilt" and ns.Framed then ns.Framed() end   -- the game's window may be back, and need a frame
 	if ns.Silver then ns.Silver() end
 	Shy.Settings.Refresh()
 end
@@ -264,7 +242,6 @@ local function Paint(m)
 	m:Paint(m.kit)
 	ns.PadDress(m, true)
 end
--- (Its own pieces held too: what this paint doesn't show again is hidden at its end.)
 local function PaintOver(m)
 	BeginOwn(m.kit)
 	local ok, err = pcall(Paint, m)
@@ -272,13 +249,12 @@ local function PaintOver(m)
 	if not ok then error(err, 0) end
 end
 
--- A part out of sight waits for a window to open (Shy.WhenSeen), then paints over itself.
+-- Painting for a hidden module waits until one of its frames shows (Shy.WhenSeen). m.owed is true meanwhile.
 local function Owed(m)
 	if m.owed then m:Refresh(true) end
 end
--- (A job waits on one frame, so each frame is a job of its own: whichever shows first has the part paint. One job on
--- every frame would wait on the first alone, a page or a popup that may stay shut as the window opens.)
-local opened = {}   -- part -> the job it waits with
+-- WhenSeen waits on one frame per key, so the frame itself is the key. All frames of a module share one function.
+local opened = {}   -- module -> function
 local function Opened(m)
 	local fn = opened[m]
 	if not fn then
@@ -288,7 +264,7 @@ local function Opened(m)
 	return fn
 end
 
--- How many of these windows there are, and false when one is in sight.
+-- Returns how many of these windows exist, or false if one is visible.
 local function AllShut(...)
 	local n = 0
 	for i = 1, select("#", ...) do
@@ -308,16 +284,15 @@ local function WaitOn(job, ...)
 	end
 	return true
 end
--- Whether every window a part dresses (its `opens`) is shut and waited on: it paints as one opens. Not while one is
--- opening (ns.Open).
-local opening = {}
+-- True if all the module's windows are closed. It then paints when one opens.
+local opening = {}   -- modules inside ns.Open
 local function Closed(m)
 	if opening[m] then return false end
 	local n = AllShut(m.opens())
 	if not n or n == 0 then return false end
 	return WaitOn(Opened(m), m.opens())
 end
--- A part waiting on its windows dresses now: one is about to show, and the game lays it out after this.
+-- Paints a waiting module now. Call it from a hook that runs before the game lays out a window that's about to show.
 function ns.Open(m)
 	if not m.owed then return end
 	opening[m] = true
@@ -325,7 +300,8 @@ function ns.Open(m)
 	opening[m] = nil
 end
 
--- What a paint read of its `sized` frames: their size and scale, kept flat (frame, w, h, scale, ...).
+-- The size and scale of a module's `sized` frames when it painted, in m.marks as frame, w, h, scale, frame, ...
+-- Secret numbers are saved as false.
 local function Measure(frame)
 	local w, h = frame:GetSize()
 	local s = frame:GetEffectiveScale()
@@ -338,7 +314,7 @@ local function Note(list, ...)
 		local frame = select(i, ...)
 		if frame then
 			local w, h, s = Measure(frame)
-			list[n + 1], list[n + 2], list[n + 3], list[n + 4] = frame, w or false, h or false, s or false   -- (secret: false)
+			list[n + 1], list[n + 2], list[n + 3], list[n + 4] = frame, w or false, h or false, s or false
 			n = n + 4
 		end
 	end
@@ -349,7 +325,6 @@ local function Mark(m)
 	m.marks = m.marks or {}
 	Note(m.marks, m.sized())
 end
--- Whether one of them is another size or scale now than when it was painted.
 local function Resized(m)
 	local list = m.marks
 	if not list then return false end
@@ -360,9 +335,8 @@ local function Resized(m)
 	return false
 end
 
--- A dressed window in gamepad mode: the game's focus border round it faded (its glow's textures, the kit's own fade,
--- given back with the rest of the art), and our footer under it in place of the game's (UI.PadGame). A window made new
--- stands ours over the game's and has our footer already. The pointer is the game's and stays.
+-- Gamepad mode: hides the game's focus glow around the window, and swaps its footer for ours (UI.PadGame).
+-- Rebuilt windows already have our footer.
 local function Glows(kit, ...)
 	for i = 1, select("#", ...) do
 		local frame = select(i, ...)
@@ -387,20 +361,18 @@ local function PadDress(m, on)
 end
 ns.PadDress = PadDress
 
--- Restores Blizzard's art, then paints again if the module is on. over: a part that stays on paints over what it
--- wears instead (kit:Repaint), and only what this paint left alone goes back.
+-- Restores Blizzard's art, then paints if the module is on. With `over`, a module that stays on repaints without
+-- restoring first. Returns true if it painted or restored anything.
 local function Sync(m, over)
 	if not started then return end
-	-- Whatever a module does before its Blizzard frames are loaded (windows of its own).
 	if m.Switch then m.Switch(m, m:IsOn() and true or false) end
 	if m.Ready and not m:Ready() then return end
 	local on = m:IsOn()
-	if not on and not m.on then   -- never on: nothing to restore
+	if not on and not m.on then
 		m.owed = nil
 		return
 	end
-	-- (Its windows all shut: dressed as one first opens. The wait is asked before its hooks, so it paints before they
-	-- run as the window opens, as they would after a paint at login.)
+	-- Closed() hooks OnShow through WhenSeen. It has to come before m:Hook, so the paint runs ahead of those hooks.
 	if on and not m.on and m.opens and Closed(m) then
 		m.owed = true
 		if not m.hooked then
@@ -413,7 +385,7 @@ local function Sync(m, over)
 		m.hooked = true
 		if m.Hook then m:Hook() end
 	end
-	m.owed = nil   -- (painted now: its wait to come into sight has nothing left to do)
+	m.owed = nil
 	local was = m.on
 	if over and was and on then
 		m.kit:Repaint(PaintOver, m)
@@ -432,7 +404,7 @@ local function Sync(m, over)
 	return true
 end
 
--- A part's own clock, lapped only when it dressed or let go (a look that changed nothing is no call).
+-- Times the paint for the task manager.
 local function Lap(m, from, heap)
 	local clock = m.clock
 	if not clock then
@@ -443,11 +415,10 @@ local function Lap(m, from, heap)
 end
 local function Heap() return Shy.ClockDetail() and collectgarbage("count") or nil end
 
--- pcall: one module's error must not stop the others. A part painted whole owes a change of theme nothing (Themed),
--- nor the login (Begin).
-local themeDue, loginDue = {}, {}
+local themeDue, loginDue = {}, {}   -- what still waits for its turn after a theme change (Themed) or login (Begin)
 local SILVER_KEY = {}
-local silverOver = false
+local silverOver = false   -- the waiting Silver update can repaint instead of restoring first
+-- The pcall keeps one module's error from stopping the others.
 function ModuleMixin:Refresh(over)
 	themeDue[self], loginDue[self] = nil, nil
 	local from, heap = debugprofilestop(), Heap()
@@ -455,15 +426,7 @@ function ModuleMixin:Refresh(over)
 	if not ok then geterrorhandler()(err) elseif err then Lap(self, from, heap) end
 end
 
--- (Whoever switches it, a command too: the settings' rows read again.)
-function ModuleMixin:SetOn(on)
-	T.db.modules[self.id] = on
-	if ns.Silver then ns.Silver(true) end
-	self:Refresh()
-	if self.group == "rebuilt" and ns.Framed then ns.Framed() end   -- (the game's window it stands in for, framed or let go)
-	if ns.Silver then ns.Silver() end
-	Shy.Settings.Refresh()
-end
+ModuleMixin.SetOn = ModuleMixin.SetRestyled
 
 function ModuleMixin:SetOption(key, value)
 	T.db.options[self.id][key] = value
@@ -471,35 +434,36 @@ function ModuleMixin:SetOption(key, value)
 	Shy.Settings.Refresh()
 end
 
+local KEEPS_ART = "Your theme keeps the game's art here."
+
 function ns.Module(def)
 	local m = Mixin(def, ModuleMixin)
 	m.kit = Shy.Skin.NewKit()
 	m.on = false
 	m.opt = setmetatable({}, { __index = function(_, key) return T.db.options[m.id][key] end })
-	-- (The game restyled, every part is on with it, the windows made new and the parts that reshape the game too: each
-	-- yours to turn off. The game as it ships, a window made new is yours to pick on its own: T.db.alone.)
 	T.defaults.modules[m.id] = true
 	local optDefaults = {}
 	for _, o in ipairs(m.options or {}) do optDefaults[o.key] = o.default end
 	T.defaults.options[m.id] = optDefaults
 	table.insert(ns.modules, m)
 	byId[m.id] = m
-	-- /shy skin <id>: the module on or off.
 	T:Command(m.id, nil, function()
-		m:SetOn(not m:IsOn())
-		T:Print(m.title .. (m:IsOn() and ": restyled." or ": back to default."))
+		local on = not m:Restyled()
+		if on and ns.KeepsGameArt(m) then return T:Print(m.title .. ": " .. KEEPS_ART) end
+		Shy.Settings.Change("Skin", "modules." .. m.id, on)
+		T:Print(m.title .. (m:Restyled() and ": restyled." or ": back to default."))
 	end)
 	return m
 end
 
 function ns.Get(id) return byId[id] end
 
--- For setup's Start page (ShyCore's Features.lua), through Shy.addons.Skin: whether our look can go on a part now
--- (false and why), and whether it is on. It is switched by the part's own setting ("modules.<id>").
+-- For setup's Start page (ShyCore's Features.lua). Returns whether a module can be turned on now, or false and why.
+-- Its setting is "modules.<id>".
 function T:CanDress(id)
 	local m = byId[id]
 	if not m or (m.shown and not m.shown()) then return false, "Not in this game." end
-	if ns.KeepsGameArt(m) then return false, "The game's own look keeps the game's art here." end
+	if ns.KeepsGameArt(m) then return false, KEEPS_ART end
 	return true
 end
 function T:Dressed(id)
@@ -507,10 +471,9 @@ function T:Dressed(id)
 	return m ~= nil and m:Restyled()
 end
 
--- The game's own windows and bars as a whole: setup's Start page and the Settings room's one choice. 1: as the game
--- ships them; 2: our look on them, your theme's frame, title bar and accents; 3: and the windows we made new in the
--- game's place. Each piece's own pair stands in the table (Options.lua): this reads them, and sets them all at once.
--- (A piece of the console or our cooldown manager isn't this choice's: those have rows of their own on the Start page.)
+-- The "Windows and bars" choice, on setup's Start page and in the settings. 1: the game's look. 2: our look.
+-- 3: our look, plus our rebuilt windows. It sums up every module's switch, and sets them all at once.
+-- Modules with `console` aren't counted: they have separate rows on the Start page.
 local function Made()
 	local out = {}
 	for _, m in ipairs(ns.modules) do
@@ -525,7 +488,7 @@ function T:LookChoice()
 		if m:IsOn() then return 3 end
 	end
 	if T:Restyled() then return 2 end
-	-- (The game as it ships, a piece or a window's frame picked on its own: our look, in part.)
+	-- One module or window frame turned on by itself counts as our look.
 	for _, m in ipairs(ns.modules) do
 		if Ours(m) and m:IsOn() then return 2 end
 	end
@@ -535,14 +498,13 @@ function T:LookChoice()
 	return 1
 end
 function T:SetLookChoice(choice)
-	-- (The choice it holds already changes nothing: each piece stays as you left it.)
+	-- Picking the same choice again must not reset the modules you changed one by one.
 	if choice == T:LookChoice() then return end
-	-- (The open setup's plan follows, so its Finish keeps it.)
+	-- If setup is open, its Finish button applies the plan, so the plan has to match.
 	local plan = Shy.Setup and Shy.Setup.Current and Shy.Setup.Current()
 	if plan and plan.skin then plan.skin.on, plan.skin.chosen = choice >= 2, true end
 	Shy.Settings.Batch(function()
 		if choice == 1 then
-			-- (Every piece the game's, each window's frame too: none picked on its own stays.)
 			for _, m in ipairs(ns.modules) do
 				if Ours(m) then T.db.alone[m.id] = false end
 			end
@@ -558,8 +520,8 @@ function T:SetLookChoice(choice)
 	end
 end
 
--- Whether any of these game frames is on screen as the game's own: shown, and not stood down by its roles
--- (how another addon takes a default frame's place). A part's `shown` asks it: no switch for what you never see.
+-- Whether any of these game frames is in use. Another addon can replace one by filtering its roleset, which leaves
+-- IsShown true.
 function ns.Theirs(...)
 	for i = 1, select("#", ...) do
 		local frame = select(i, ...)
@@ -570,13 +532,14 @@ end
 
 function T:Apply()
 	themeDue[SILVER_KEY] = nil
-	if ns.Silver then ns.Silver(true) end   -- (the silver lets go first: the parts may dress what it held)
+	if ns.Silver then ns.Silver(true) end
 	for _, m in ipairs(ns.modules) do m:Refresh() end
 	if ns.Silver then ns.Silver() end
 	if ns.WearAll then ns.WearAll() end
 end
 
--- Check visibility safely when sealed scriptless frames exist during aura restriction.
+-- While auras are secret, IsVisible can fail on frames the game made for its aura display. `secret` says to expect
+-- that, and a failure counts as visible.
 local function RegionSeen(region, secret)
 	if not region then return false end
 	if secret then
@@ -587,7 +550,7 @@ local function RegionSeen(region, secret)
 	return issecretvalue(v) or v
 end
 
--- Whether any region a module dresses is visible on screen.
+-- Whether anything the kit changed or drew is visible.
 local function InSight(kit)
 	local secret = Shy.AnyScriptless and Shy.AnyScriptless() and C_Secrets.ShouldAurasBeSecret()
 	for region in pairs(kit.seen) do
@@ -602,11 +565,11 @@ local function InSight(kit)
 	return false
 end
 
--- Defer hidden module regions to Shy.WhenSeen; scriptless frames are handled by WhenSeen without adding scripts.
-local asked = {}   -- frame -> true, for the part being asked (wiped after)
+-- Puts off a hidden module's repaint until one of its frames shows. Returns false if one is showing already.
+local asked = {}   -- frames asked in this pass
 local function Ask(region, job)
 	local frame = region
-	if not frame.HookScript then
+	if not frame.RegisterEvent then   -- a texture or font string: ask its frame, as Shy.WhenSeen does
 		if not frame.GetParent then return true end
 		local ok, parent = pcall(frame.GetParent, frame)
 		if not ok then return Shy.WhenSeen(region, region, job) end
@@ -627,8 +590,9 @@ local function AskAll(m)
 	for region in pairs(worn[m.kit] or NONE) do
 		if not Ask(region, job) then return false end
 	end
-	return next(asked) ~= nil   -- (a part that dresses nothing yet paints now)
+	return next(asked) ~= nil   -- with nothing to wait on, paint now
 end
+-- Returns true if the module's repaint can wait.
 local function Wait(m)
 	if not (m.on and m.hooked) or not m:IsOn() then return false end
 	if m.opens then
@@ -643,10 +607,10 @@ local function Wait(m)
 	return waits
 end
 
--- Queue module theme updates through Shy.Turns so look swaps (including native gameArt transitions) never hitch.
--- When gameArt flips, Silver releases first, modules run at RANK.piece, and Silver re-applies at RANK.late.
-local gameArt
-local TURN = 4   -- ms of the login's dressing a frame
+-- A theme change repaints a few modules per frame, through Shy.Turns. If the new look keeps the game's art and the old
+-- one didn't (or the other way round), Silver has to restore first (RANK.first) and paint again last (RANK.late).
+local gameArt    -- whether the look the modules were painted for keeps the game's art
+local TURN = 4   -- ms per frame for painting at login
 local function Recolor(m, fn)
 	local from, heap = debugprofilestop(), Heap()
 	local ok, err = pcall(fn or m.Recolor, m, m.kit)
@@ -718,16 +682,14 @@ local function Themed()
 	end
 end
 
--- A bar fill picked alone: the regions the kit tiles take it by themselves (Skin.Hatch). Only a part that lays the
--- fill as its own art (`fills`) paints again.
+-- A new bar fill. Regions made with Skin.Hatch update by themselves.
 local function Refilled()
 	for _, m in ipairs(ns.modules) do
 		if m.fills and m.on then Due(m) end
 	end
 end
 
--- A new finish for the slots: they dress themselves, and so do the pieces the kit laid as slot pieces. Only a part
--- whose paint reads the finish paints again, or does just what the finish changes (its slotStyle, a function).
+-- A new slot style. Slots update by themselves.
 local function Finished()
 	for _, m in ipairs(ns.modules) do
 		local style = m.slotStyle
@@ -741,11 +703,9 @@ local function Finished()
 	end
 end
 
--- Into the world (a loading screen, the login's own too) or out of Edit Mode. A part not on yet looks again (the game
--- may have made its frames since; one whose windows are shut keeps waiting), and one whose switch stands otherwise
--- now (a console layout came or went) follows it. A part on paints again only if a frame it measured changed size.
--- Nothing else: its hooks follow what the game draws again, as at the login's own entering of the world.
-local SILVERED = { bars = true, minimap = true }   -- the parts whose art Silver.lua greys while they don't dress it
+-- After a loading screen or Edit Mode. A module that isn't painted tries again, since the game may have made its
+-- frames by now. One that is painted only repaints if a frame it measured changed size.
+local SILVERED = { bars = true, minimap = true }   -- modules whose art Silver.lua tints while they're off
 local function Settle()
 	if not started then return end
 	local silver = false
@@ -755,7 +715,7 @@ local function Settle()
 	if silver and ns.Silver then ns.Silver(true) end
 	for _, m in ipairs(ns.modules) do
 		if loginDue[m] then
-			-- (Its login turn is coming: Begin.)
+			-- ServeLogin will paint it.
 		elseif not m.on or not m:IsOn() then
 			m:Refresh()
 		elseif Resized(m) and not Wait(m) then
@@ -765,15 +725,14 @@ local function Settle()
 	if silver and ns.Silver then ns.Silver() end
 end
 
--- Turned off with no reload: every part lets go, the windows made new too, and the game looks as it ships. Turned
--- on, each part is as its switch says.
+-- The addon was turned off, or back on. IsOn checks T.asleep.
 function T:OnSleep()
 	self:Apply()
 	if ns.Framed then ns.Framed() end
 end
 T.OnWake = T.OnSleep
 
--- The game's own look restyled, or as the game ships it: every part at once. Each part keeps its own switch.
+-- The restyle as a whole. The modules' switches don't change.
 function T:Restyled() return self.db.on == true end
 function T:SetRestyled(on)
 	on = on and true or false
@@ -783,34 +742,28 @@ function T:SetRestyled(on)
 	Shy.Settings.Refresh()
 end
 
--- Whether the look worn keeps the game's own art (UI.LookGameArt): the parts leave it where it is (the bars' band, the
--- gryphons, the micro menu's band).
+-- Whether the current look keeps the game's art, like the bar background and the gryphons.
 function ns.GameArt() return Shy.UI.LookGameArt() end
 
--- A texture of the game's shown in the look's own art for the name it wears (UI.GamePiece), without changing it: the
--- game reads its textures back (a scroll bar's thumb asks its atlas at every resize) and cuts them again. A texture
--- of ours covers it, pinned to it, and the game's is put away by alpha with its atlas left on it. Ours keeps up as
--- the game shows and hides its own, names another state's art on it and cuts it (ns.LookCover). A piece the look has
--- none for in some state is drawn from the client's own name, on ours.
--- Only where the picture is the same: a piece the size this client's is, or one its frame sizes (pinned at two
--- points); and of a piece that repeats, only one whose tile is a texel long, since ours is stretched along its run.
--- A frame's textures are covered together or not at all: one the look draws otherwise and can't here leaves them all
--- the game's. One owner a piece: a texture any kit changes itself (a part that draws that control) loses its cover,
--- and so does the rest of its frame, until a paint in which nothing but the cover holds them.
+-- Covers: a look can have art for a Blizzard atlas (UI.GamePiece). The game reads some of its textures back
+-- (a scroll bar's thumb checks its atlas on every resize), so we never change them. We set theirs to alpha 0 and draw
+-- ours on top, and hooks copy whatever the game does to its texture.
+--
+-- A texture is only covered if the picture comes out the same (COVER.Fits). A frame's textures are covered together
+-- or not at all. If a module's kit changes one of them itself, the whole frame loses its covers until the next paint.
 local COVER = {
-	by = {},       -- game texture -> { over, kit, look, info, sx, sy, alpha, turn, taken }. A region lives as long as the game does.
-	ours = {},     -- our textures, never covered themselves
-	home = {},     -- game texture -> its frame, for every texture of a frame that wears covers
+	by = {},       -- game texture -> { over, kit, look, info, sx, sy, l, r, t, b, alpha, turn, taken }
+	ours = {},     -- our textures, so they aren't covered too
+	home = {},     -- game texture -> its frame, for frames with covers
 	set = {},      -- frame -> its covered textures
-	pieces = {},   -- a frame's textures while it is walked
-	TAKES = { "alpha", "art", "color", "crop", "mask", "blend", "sliced", "follows" },   -- what a kit changes of a texture's picture
-	size = {},     -- atlas -> { width, height } as this client has it, false for none
-	faces = {},    -- a button's own faces while it is walked
-	named = {},    -- a face we changed -> the name the game gave it
+	pieces = {},   -- reused list of one frame's textures
+	TAKES = { "alpha", "art", "color", "crop", "mask", "blend", "sliced", "follows" },   -- kit changes that affect the picture
+	size = {},     -- atlas -> this client's { width, height }, or false
+	faces = {},    -- reused set of one button's state textures
+	named = {},    -- state texture we changed -> its original atlas
 	FACES = { "GetNormalTexture", "GetPushedTexture", "GetDisabledTexture", "GetHighlightTexture", "GetCheckedTexture",
 		"GetDisabledCheckedTexture" },
 }
--- This client's size for a name.
 function COVER.Size(atlas)
 	local size = COVER.size[atlas]
 	if size == nil then
@@ -820,21 +773,30 @@ function COVER.Size(atlas)
 	end
 	return size
 end
--- The name a texture wears, nil for none.
+-- The texture's atlas, or nil.
 function COVER.Name(texture)
 	local atlas = texture:GetAtlas()
 	if issecretvalue(atlas) or type(atlas) ~= "string" or atlas == "" then return nil end
 	return atlas
 end
--- Whether the look's piece draws the same picture in the texture's place.
+-- Whether the look's art can replace this texture. Ours is stretched, so tiled art only works if its tile is 1 texel
+-- long. The size has to match too, unless the texture takes its size from two or more anchors.
 function COVER.Fits(texture, atlas, info)
 	if info.sliced or ((info.tilesHorizontally or info.tilesVertically) and info.run ~= 1) then return false end
 	local points = texture:GetNumPoints()
 	if type(points) == "number" and not issecretvalue(points) and points >= 2 then return true end
-	local size = COVER.Size(atlas)
+	return COVER.Same(COVER.Size(atlas), info) or COVER.Sized(texture, info)
+end
+function COVER.Same(size, info)
 	return size ~= false and size[1] == info.width and size[2] == info.height
 end
--- Ours cut as the game cut its own: the same length of the piece, where the two are not the same size.
+-- Whether the texture is drawn at the art's size, even if its atlas isn't (the ends of a search box).
+function COVER.Sized(texture, info)
+	local w, h = texture:GetSize()
+	if issecretvalue(w) or issecretvalue(h) or type(w) ~= "number" or type(h) ~= "number" then return false end
+	return math.abs(w - info.width) < 0.5 and math.abs(h - info.height) < 0.5
+end
+-- Copies the game's tex coords. sx and sy correct for art of another size, so the same length is cut off.
 function COVER.Cut(c)
 	local info, l, r, top, bottom = c.info, c.l, c.r, c.t, c.b
 	if not info then return c.over:SetTexCoord(l, r, top, bottom) end
@@ -843,7 +805,7 @@ function COVER.Cut(c)
 	c.over:SetTexCoord(info.leftTexCoord + math.min(l * sx, 1) * w, info.leftTexCoord + math.min(r * sx, 1) * w,
 		info.topTexCoord + math.min(top * sy, 1) * h, info.topTexCoord + math.min(bottom * sy, 1) * h)
 end
--- Ours in the art for the name the game's wears now.
+-- Sets our texture's art to match the atlas the game's texture has now.
 function COVER.Wear(c, texture)
 	local over = c.over
 	local atlas = COVER.Name(texture)
@@ -858,26 +820,31 @@ function COVER.Wear(c, texture)
 		over:SetVertTile(false)
 		COVER.Cut(c)
 	elseif atlas then
-		over:SetAtlas(atlas, false, nil, true)   -- (whole, then cut as the game's is)
+		over:SetAtlas(atlas, false, nil, true)   -- the look has no art for this one, so use the game's
 		COVER.Cut(c)
 	else
 		over:SetTexture(nil)
 	end
+	COVER.Tone(c, texture, atlas)
 	if c.turn then over:SetRotation(c.turn) end
 end
--- A cover while it is worn: its kit still holds the game's texture and is not putting it back, and no part took it.
+-- Gives our texture your color if the look is tinted, and the game's gray if not.
+function COVER.Tone(c, texture, atlas)
+	local UI = Shy.UI
+	UI.GameTint(c.over, atlas and UI.GamePieceTint(atlas) or false, c.look or Shy.Theme.Look(), texture:IsDesaturated() == true)
+end
+-- Returns the texture's cover if it's in use. `putting` is true while the kit restores the game's art.
 function COVER.On(texture)
 	local c = COVER.by[texture]
 	if c and not c.taken and not c.kit.putting and c.kit:Has(texture) then return c end
 end
--- (Turned as the game turns its own: a tab over a window's top.)
 function COVER.Turn(texture, radians)
 	local c = COVER.by[texture]
 	if not c or type(radians) ~= "number" or issecretvalue(radians) then return end
 	c.turn = radians ~= 0 and radians or nil
 	if COVER.On(texture) then c.over:SetRotation(radians) end
 end
--- Whether the kit changed what a texture draws (not only where it stands).
+-- Whether the kit changed how a texture looks, not just its position.
 function COVER.Drawn(kit, texture)
 	if not kit:Has(texture) then return false end
 	for _, prop in ipairs(COVER.TAKES) do
@@ -885,7 +852,8 @@ function COVER.Drawn(kit, texture)
 	end
 	return false
 end
--- A cover let go: ours away. back: the game's own shown again (the taker may not fade it itself).
+-- Drops a cover. With `back`, the game's texture gets its alpha back.
+-- COVER.hiding is true while we change that alpha ourselves, so COVER.Taken ignores it.
 function COVER.Free(texture, back)
 	local c = COVER.by[texture]
 	if not c or c.taken then return end
@@ -897,14 +865,13 @@ function COVER.Free(texture, back)
 		COVER.hiding = nil
 	end
 end
--- Every cover on a frame let go. but: the texture a kit is fading itself.
+-- Drops all of a frame's covers. `but` is a texture whose alpha the module is setting itself.
 function COVER.FreeAll(frame, but)
 	local set = COVER.set[frame]
 	if not set then return end
 	for i = 1, #set do COVER.Free(set[i], set[i] ~= but) end
 end
--- A kit changes what a texture of a covered frame draws (Shy.Skin.Watch): the frame is that part's now. One it only
--- moves stays covered: ours is pinned to it.
+-- Shy.Skin.Watch calls this when a kit changes a texture on a covered frame. A move is fine: ours is anchored to it.
 function COVER.Taken(_, texture, prop)
 	if COVER.hiding or prop == "points" then return end
 	local frame = COVER.home[texture]
@@ -914,14 +881,14 @@ function COVER.Shown(texture)
 	local c = COVER.On(texture)
 	if c then c.over:SetShown(texture:IsShown()) end
 end
--- (A new name shows whole: the game's cut goes with the old one. Kept while ours is away too, for when it is back.)
+-- SetAtlas resets the tex coords. Saved even while the cover isn't in use, for when it's back.
 function COVER.Named(texture)
 	local c = COVER.by[texture]
 	if not c then return end
 	c.l, c.r, c.t, c.b = 0, 1, 0, 1
 	if COVER.On(texture) then COVER.Wear(c, texture) end
 end
--- (Four numbers: a cut. Eight, a turned one, is left whole.)
+-- Only the four-number form of SetTexCoord. The eight-number one isn't copied.
 function COVER.Recut(texture, l, r, top, bottom, more)
 	local c = COVER.by[texture]
 	if not c or type(bottom) ~= "number" or more ~= nil then return end
@@ -930,7 +897,9 @@ function COVER.Recut(texture, l, r, top, bottom, more)
 end
 function COVER.Grey(texture, grey)
 	local c = COVER.On(texture)
-	if c then c.over:SetDesaturated(grey) end
+	if not c then return end
+	c.over:SetDesaturated(grey)
+	COVER.Tone(c, texture, COVER.Name(texture))
 end
 function COVER.Make(parent)
 	local over = parent:CreateTexture()
@@ -939,8 +908,7 @@ function COVER.Make(parent)
 	return over
 end
 
--- False when the look draws the client's own, has no art for the name, or its piece would not draw the same picture
--- there: the texture stays as the game has it. look: nil for the one worn.
+-- Covers one game texture. Returns false if the look has no art that fits. `look` nil means the current one.
 function ns.LookCover(kit, texture, look)
 	if type(texture) ~= "table" or not texture.GetAtlas or COVER.ours[texture] or not Shy.UI.GamePiece then return false end
 	local atlas = COVER.Name(texture)
@@ -967,7 +935,7 @@ function ns.LookCover(kit, texture, look)
 		hooksecurefunc(texture, "SetRotation", COVER.Turn)
 	end
 	local over = ns.Own(kit, parent, texture, COVER.Make)
-	-- (The game's own alpha: what the kit keeps of it once it has put it away, else as it stands.)
+	-- Once the kit has hidden the texture, only the kit still knows its original alpha.
 	c.alpha = kit:AlphaWas(texture) or texture:GetAlpha()
 	c.over, c.kit, c.look, c.taken = over, kit, look, nil
 	local turn = texture:GetRotation()
@@ -993,42 +961,43 @@ function ns.LookCover(kit, texture, look)
 	return true
 end
 
--- The texture of ours over one of the game's, once it has had one.
+-- Our texture over one of the game's, or nil if it was never covered.
 function ns.LookCoverOf(texture)
 	local c = COVER.by[texture]
 	return c and c.over or nil
 end
 
--- A button's faces in the look's own art: the picture changed on the game's own textures, as the engine alone shows
--- and hides them by the button's state. Only for a button whose faces nothing of the game's reads back or names
--- again: a window's × and its maximize pair (UIPanelCloseButton, MaximizeMinimizeButtonFrameTemplate).
+-- Puts the look's art on a button's state textures (normal, pushed, ...). The engine shows and hides those itself, so
+-- a cover can't follow them and we have to change them directly. Only use it on buttons whose textures the game never
+-- reads or sets again: a window's close button and its maximize pair.
 function ns.LookFaces(kit, button, look)
 	if type(button) ~= "table" or not button.GetNormalTexture or not Shy.UI.GamePiece then return end
+	local metal = Shy.UI.NativeMetal()
 	for _, face in ipairs(COVER.FACES) do
 		local get = button[face]
 		local texture = get and get(button)
 		if type(texture) == "table" then
-			-- (Painted again over itself, it wears no name: the one it had is kept.)
+			-- On a repaint it has our art and no atlas, so remember the original.
 			local atlas = COVER.Name(texture) or COVER.named[texture]
 			local info = atlas and Shy.UI.GamePiece(atlas, look)
 			if info then
 				COVER.named[texture] = atlas
 				kit:Art(texture, info.file, info)
+				if metal then kit:Tint(texture, metal) end
 			end
 		end
 	end
 end
 
--- A tab down a window's side (LargeSideTabButtonTemplate) in the art of a look that has its own (its `sideTabs`). That
--- art is not this client's size, so it is laid by the look's numbers on the tab's left edge, on the game's own
--- textures: the game names them once and only shows and hides them after. A picture that fills the tab becomes the
--- face's rect, cut by tex coords as if seen through it, and the game's mask is moved to cut its corners. The game
--- sets the picture's place, size and cut again on a press and a pick: ours follows each.
+-- Side tabs (LargeSideTabButtonTemplate) in a look with art for them (its `sideTabs`, S below). That art has another
+-- size than the game's, so it's placed by the look's numbers. It goes straight on the game's textures, since the game
+-- sets their atlas once and then only shows and hides them. The game does move, resize and crop the icon on every
+-- click, so hooks put it back.
 local SIDETAB = {
-	by = setmetatable({}, { __mode = "k" }),   -- tab -> { kit, spec, fill, base, x, y, busy }
+	-- tab -> { kit, spec, fill, base, x, y, busy }. fill: the icon fills the whole tab. busy: we're moving it ourselves.
+	by = setmetatable({}, { __mode = "k" }),
 	ART = { { "Background", "rest" }, { "SelectedTexture", "lit" }, { "TabGlow", "lit" }, { "HighlightTexture", "over" } },
 }
--- Whether a frame is such a tab.
 function SIDETAB.Is(tab, S)
 	if SIDETAB.by[tab] then return true end
 	if type(rawget(tab, "Icon")) ~= "table" or type(tab.GetFinalIconAnchorOffsets) ~= "function" then return false end
@@ -1038,12 +1007,13 @@ function SIDETAB.Is(tab, S)
 	local atlas = COVER.Name(tab.Background)
 	return atlas ~= nil and atlas:lower() == S.rest
 end
--- The tab's state while it wears the look's art: its kit still holds that art and is not putting the game's back.
+-- Returns the tab's entry while it has the look's art.
 function SIDETAB.On(tab)
 	local s = SIDETAB.by[tab]
 	if s and not s.busy and not s.kit.putting and s.kit:Has(tab.Background, "art") then return s end
 end
--- The picture in its place. x, y: where the game has it from the tab's middle now (nudged while the tab is held).
+-- Places the icon. x, y: the game's offset from the tab's center, which changes while the tab is held down.
+-- An icon that fills the tab gets the size of the tab's face, with tex coords that crop off the rest.
 function SIDETAB.Seat(tab, s, x, y)
 	local S, icon = s.spec, tab.Icon
 	local I, F = S.ICON, S.FACE
@@ -1061,14 +1031,14 @@ function SIDETAB.Seat(tab, s, x, y)
 	end
 	s.busy = nil
 end
--- (The game moved the picture: SetPoint("CENTER", x, y).)
+-- After the game's icon:SetPoint("CENTER", x, y).
 function SIDETAB.Moved(icon, _, x, y)
 	local tab = icon:GetParent()
 	local s = SIDETAB.On(tab)
 	if not s or type(x) ~= "number" or type(y) ~= "number" or issecretvalue(x) or issecretvalue(y) then return end
 	SIDETAB.Seat(tab, s, x, y)
 end
--- (The game sized or cut a picture that fills the tab.)
+-- After the game's SetSize or SetTexCoord.
 function SIDETAB.Cut(icon)
 	local tab = icon:GetParent()
 	local s = SIDETAB.On(tab)
@@ -1087,16 +1057,18 @@ function SIDETAB.Lay(kit, tab, look, S)
 	s.base = tab:GetIconAnchorOffsetsForTabArt()
 	local x, y = tab:GetFinalIconAnchorOffsets()
 	local middle = { "CENTER", tab, "LEFT", S.W / 2, 0 }
+	local metal = Shy.UI.NativeMetal()
 	for _, part in ipairs(SIDETAB.ART) do
 		local info = Shy.UI.GamePiece(S[part[2]], look)
 		if info then
 			kit:Art(tab[part[1]], info.file, info)
+			if metal then kit:Tint(tab[part[1]], metal) end
 			kit:Place(tab[part[1]], info.width, info.height, middle)
 		end
 	end
 	local mask = rawget(tab, "Mask")
 	if type(mask) == "table" then kit:Place(mask, nil, nil, { "CENTER", tab, "LEFT", S.W / 2 + S.MASK, 0 }) end
-	-- (Through the kit once, so it holds the game's place and cut to put back.)
+	-- Seat moves the icon without the kit. Going through the kit once first saves the original to restore.
 	s.busy = true
 	kit:Place(icon, nil, nil, middle)
 	if s.fill then kit:Crop(icon, 0, 1, 0, 1) end
@@ -1104,12 +1076,107 @@ function SIDETAB.Lay(kit, tab, look, S)
 	SIDETAB.Seat(tab, s, x, y)
 end
 
--- A window or control of the game's in the look's own art: every texture on it, and on what it holds `depth` deep,
--- that wears a name the look has art for (ns.LookCover). A button's faces are left (ns.LookFaces for those that may
--- be changed: a check box's are, where the look has a check box of its own), and a list's rows: the game makes them
--- as it scrolls. Nothing for a look that draws the client's own.
--- A frame's textures into `pieces`. Returns how many, and whether they may be covered: none is a part's (held by the
--- kit, and not by a cover of ours), and every one the look draws otherwise can wear it here.
+-- Top and bottom tabs (TabSystemButtonArtTemplate, PanelTabButtonTemplate) in a look whose tabs have another size
+-- than the game's (its `gameTabs`, S below). Ours are new textures, and the game's are hidden. When you pick a tab the
+-- game shows either its normal or its active pieces, and ours copy that.
+local GAMETAB = {
+	-- tab -> { kit, mark, words, rest, lit, over, busy }. mark: a texture of ours, visible while the tab has this art.
+	-- words: the y of the tab's text. rest, lit: three pieces each. busy: we're moving the text ourselves.
+	by = setmetatable({}, { __mode = "k" }),
+	ART = { "Left", "Middle", "Right", "LeftActive", "MiddleActive", "RightActive", "LeftHighlight", "MiddleHighlight", "RightHighlight" },
+	PLAIN = "uiframe-tab-left",
+}
+-- Whether a frame is one of these tabs, and no module has painted it itself.
+function GAMETAB.Is(kit, tab)
+	for _, key in ipairs(GAMETAB.ART) do
+		if type(rawget(tab, key)) ~= "table" then return false end
+	end
+	if GAMETAB.by[tab] then return true end
+	-- Hidden under one of our covers doesn't count as painted.
+	local atlas, c = COVER.Name(tab.Left), COVER.by[tab.Left]
+	return atlas ~= nil and atlas:lower() == GAMETAB.PLAIN and (c ~= nil and not c.taken or not COVER.Drawn(kit, tab.Left))
+end
+function GAMETAB.On(tab)
+	local s = GAMETAB.by[tab]
+	if s and not s.busy and s.mark:IsShown() and not s.kit.putting then return s end
+end
+function GAMETAB.Sync(tab)
+	local s = GAMETAB.On(tab)
+	if not s then return end
+	local rest, lit = tab.Left:IsShown(), tab.LeftActive:IsShown()
+	for i = 1, 3 do
+		s.rest[i]:SetShown(rest)
+		s.lit[i]:SetShown(lit)
+	end
+	s.over:SetShown(rest)
+end
+function GAMETAB.Picked(piece) GAMETAB.Sync(piece:GetParent()) end
+-- The game moves the text each time you pick a tab.
+function GAMETAB.Worded(text)
+	local tab = text:GetParent()
+	local s = GAMETAB.On(tab)
+	if not s or not s.words then return end
+	s.busy = true
+	text:ClearAllPoints()
+	text:SetPoint("CENTER", tab, "BOTTOM", 0, s.words)
+	s.busy = nil
+end
+function GAMETAB.Region(layer)
+	return function(tab)
+		local t = tab:CreateTexture(nil, layer)
+		COVER.ours[t] = true
+		Shy.Skin.Claim(t)
+		return t
+	end
+end
+GAMETAB.Under, GAMETAB.Over = GAMETAB.Region("BACKGROUND"), GAMETAB.Region("HIGHLIGHT")
+-- Draws one state, `key` "rest" or "lit": two ends of fixed size and a stretched middle.
+-- put(parts, spec) sets their art and returns the widths of the ends.
+function GAMETAB.State(kit, tab, key, spec, T, put)
+	local s = GAMETAB.by[tab]
+	local parts = s[key] or {}
+	s[key] = parts
+	for i = 1, 3 do parts[i] = ns.Own(kit, tab, "gameTab" .. key .. i, GAMETAB.Under) end
+	local l, r = put(parts, spec)
+	local left, right, down = T.EDGE .. "LEFT", T.EDGE .. "RIGHT", -spec.DROP
+	for i = 1, 3 do parts[i]:ClearAllPoints() end
+	parts[1]:SetPoint(left, tab, left, -T.OUT, down)
+	parts[1]:SetSize(l, spec.tall)
+	parts[3]:SetPoint(right, tab, right, T.OUT, down)
+	parts[3]:SetSize(r, spec.tall)
+	parts[2]:SetPoint("TOPLEFT", parts[1], "TOPRIGHT")
+	parts[2]:SetPoint("BOTTOMRIGHT", parts[3], "BOTTOMLEFT")
+end
+function GAMETAB.Lay(kit, tab, S)
+	local s, text = GAMETAB.by[tab], rawget(tab, "Text")
+	if not s then
+		s = {}
+		GAMETAB.by[tab] = s
+		for _, key in ipairs({ "Left", "LeftActive" }) do
+			for _, method in ipairs({ "Show", "Hide", "SetShown" }) do hooksecurefunc(tab[key], method, GAMETAB.Picked) end
+		end
+		if type(text) == "table" then hooksecurefunc(text, "SetPoint", GAMETAB.Worded) end
+	end
+	-- The two templates name this field differently.
+	local T = (rawget(tab, "isTabOnTop") == true or rawget(tab, "isTopTab") == true) and S.top or S.foot
+	s.kit, s.words, s.busy = kit, T.WORDS, true
+	s.mark = ns.Own(kit, tab, "gameTab", GAMETAB.Under)
+	GAMETAB.State(kit, tab, "rest", T.rest, T, S.Put)
+	GAMETAB.State(kit, tab, "lit", T.lit, T, S.Put)
+	s.over = ns.Own(kit, tab, "gameTabOver", GAMETAB.Over)
+	S.PutOver(s.over)
+	s.over:SetBlendMode("ADD")
+	s.over:ClearAllPoints()
+	s.over:SetPoint("TOPLEFT", tab, "TOPLEFT", T.OVER[1], -T.OVER[2])
+	s.over:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -T.OVER[3], T.OVER[4])
+	for _, key in ipairs(GAMETAB.ART) do kit:Hide(tab[key]) end
+	if T.WORDS and type(text) == "table" then kit:Place(text, nil, nil, { "CENTER", tab, "BOTTOM", 0, T.WORDS }) end
+	s.busy = nil
+	GAMETAB.Sync(tab)
+end
+
+-- Collects a frame's textures in `pieces`. Returns how many, and whether to cover them: at least one has art in the
+-- look, all that do fit, and no module has painted any of them.
 local function Weigh(kit, look, faces, pieces, ...)
 	local n, whole, any = 0, true, false
 	for i = 1, select("#", ...) do
@@ -1154,11 +1221,10 @@ local function CoverChildren(kit, look, depth, rows, ...)
 		if child ~= rows then ns.LookDress(kit, child, depth, look) end
 	end
 end
--- A list's rows: the game makes and fills them as it scrolls, so each is dressed as it is filled, and those in sight
--- now. A list stays dressed while its kit shows the mark of ours on it: put back or painted without it, its rows
--- are the game's again as they come.
+-- The game makes a list's rows as you scroll, so each is covered as it's filled. `mark` is a texture of ours that's
+-- only visible while the list is painted, which tells COVER.Row to go on.
 COVER.boxes = setmetatable({}, { __mode = "k" })   -- scroll box -> { kit, look, mark }
-COVER.ROW_DEEP = 2   -- a row, a button on it, that button's own
+COVER.ROW_DEEP = 2   -- levels of children inside a row
 function COVER.Row(s, row)
 	if s.mark:IsShown() and not s.kit.putting then ns.LookDress(s.kit, row, COVER.ROW_DEEP, s.look) end
 end
@@ -1179,6 +1245,8 @@ function COVER.Rows(kit, box, look)
 		COVER.rowsOf = was
 	end
 end
+-- Puts the look's art on a game frame and its children, `depth` levels down. Does nothing in a look without
+-- game art. Button state textures are skipped, except on check boxes the look has art for.
 function ns.LookDress(kit, frame, depth, look)
 	local UI = Shy.UI
 	if type(frame) ~= "table" or not frame.GetRegions or not (UI.GameFrameOf and UI.GameFrameOf(look).own) then return end
@@ -1191,15 +1259,17 @@ function ns.LookDress(kit, frame, depth, look)
 			local texture = get and get(frame)
 			if texture then faces[texture] = true end
 		end
-		-- (A check box in the box the look draws: its faces are its template's own, named once and never read back.)
+		-- Safe on a check box: the game sets its textures once and never reads them.
 		local check = UI.LookCheck and UI.LookCheck(look)
 		local normal = check and frame:IsObjectType("CheckButton") and frame:GetNormalTexture() or nil
 		local atlas = normal and (COVER.Name(normal) or COVER.named[normal]) or nil
 		if atlas and atlas:lower() == check.PIECES.box then ns.LookFaces(kit, frame, look) end
 	end
-	local side = UI.LookSays("sideTabs", look)
+	local side, tabs = UI.LookSays("sideTabs", look), UI.LookSays("gameTabs", look)
 	if side and SIDETAB.Is(frame, side) then
 		SIDETAB.Lay(kit, frame, look, side)
+	elseif tabs and GAMETAB.Is(kit, frame) then
+		GAMETAB.Lay(kit, frame, tabs)
 	else
 		CoverRegions(kit, look, frame, faces)
 	end
@@ -1210,26 +1280,23 @@ function ns.LookDress(kit, frame, depth, look)
 	end
 end
 
--- Whether a look draws a window's side tabs itself (ns.Window lays them): a part leaves them be. look: nil for the worn.
+-- Whether the look has art for side tabs. ns.Window draws them then, so a module shouldn't.
 function ns.LookSideTabs(look)
 	return Shy.UI.LookSays("sideTabs", look) ~= nil
 end
 
--- Whether a part stands down for the look worn: it keeps the game's art (its `keepsGameArt`: always, or a function
--- saying whether now) and the look keeps it too.
+-- Whether a module is off because the current look keeps the game's art.
 function ns.KeepsGameArt(m)
 	local keeps = m.keepsGameArt
 	if type(keeps) == "function" then keeps = keeps() end
 	return keeps == true and ns.GameArt()
 end
 
--- A window with one made new (Standard and Enhanced, Options.lua's table): in your theme or not, whichever stands, the
--- game's own window or ours. Standard: the game's window in your theme's frame (Framed.lua). Enhanced: ours, in your
--- theme, or in the game's own look with the theme off. Unset, it follows the restyle as a whole ("Other windows").
---   ns.Themed(id)       in your theme
---   ns.SetThemed(id, on)
---   ns.WindowLook(id)   the look ours wears: nil for your theme's, "native" for the game's own
---   ns.Worn(id, box)    a window of ours made for that one: it wears that look, now and as it changes
+-- Each window we rebuilt has a second switch: whether it wears your theme or the game's look. It counts for the
+-- game's window too, which gets a theme frame while our version is off (Framed.lua).
+--   ns.Themed(id), ns.SetThemed(id, on)
+--   ns.WindowLook(id)   the look for our window: nil for the theme's, or the game's
+--   ns.Worn(id, box)    registers our window, so it gets that look now and whenever it changes
 function ns.Themed(id)
 	if T.asleep then return false end
 	local own = T.db.themed[id]
@@ -1238,14 +1305,13 @@ function ns.Themed(id)
 	return T.db.modules.framed ~= false
 end
 
-local worn = {}   -- id -> { box, ... }
+local worn = {}   -- id -> { box, ... }. Not the `worn` at the top of the file.
 function ns.WindowLook(id)
 	if ns.Themed(id) then return nil end
 	return Shy.Theme.GAME_LOOK
 end
 local function Rewear(box) Shy.UI.SetLook(box, box.shyLookFixed) end
--- themed: for a change of the theme, when a window's look is its own (never the theme's, which dresses itself), and
--- one out of sight as it comes into sight.
+-- `themed` is true on a theme change. Windows in the theme's look update by themselves then, and hidden ones wait.
 local function Wear(id, themed)
 	local look = ns.WindowLook(id)
 	if themed and look == nil then return end
@@ -1272,7 +1338,6 @@ function ns.SetThemed(id, on)
 	Shy.Settings.Refresh()
 end
 
--- (The restyle as a whole switched: the windows that follow it wear their look again.)
 local function WearAll(themed)
 	for id in pairs(worn) do Wear(id, themed) end
 end
@@ -1280,7 +1345,7 @@ ns.WearAll = WearAll
 
 -- Shared painters
 
--- Dividers are pooled and created as the bar lays out.
+-- The lines between a bar's buttons. The bar makes new ones when its layout changes, so call this again then.
 local DIVIDER_POOLS = { "HorizontalDividersPool", "VerticalDividersPool" }
 function ns.HideDividers(kit, bar)
 	for _, key in ipairs(DIVIDER_POOLS) do
@@ -1295,32 +1360,43 @@ function ns.Number(kit, fontString)
 	kit:Font(fontString, Shy.FONT_ROUNDED, nil, "OUTLINE")
 end
 
--- The slot's glow in a color, following the finish.
+-- Turns a pressed or active texture into the slot's glow.
 function ns.Lit(kit, texture, button, color)
 	kit:Lit(texture, button, color)
 end
 
--- A window's close (or maximize, restore) button as the family's: a keyed square with its glyph drawn in it, the
--- size of its header's controls and their glyph (UI.HEAD: "window" unless told; a console piece's is "piece")
--- whatever the button's own. inset = { l, t, r, b }: where in the button the square stands (its middle the middle
--- of that rect). glyph: the cross unless told; size: the glyph's, the header's unless told.
+-- Resizes a button through the kit, so its size is restored. kit:Place sets anchors too, so it gets the same ones again.
+local function Resize(kit, button, size)
+	local anchors = {}
+	for i = 1, button:GetNumPoints() do
+		local point, to, relPoint, x, y = button:GetPoint(i)
+		-- An anchor that was set without a relative point returns x and y in its place.
+		if type(relPoint) == "number" then relPoint, x, y = point, relPoint, x end
+		anchors[i] = { point, to, relPoint, x, y }
+	end
+	kit:Place(button, size, size, unpack(anchors))
+end
+
+-- Restyles a window's close, maximize or restore button. kit:HeadRail resizes it when it puts it on a header.
+-- glyph: a cross by default. head: the UI.HEAD entry to match, "window" by default.
+-- alone: it isn't on a header, so it's resized here.
 local NO_INSET = { 0, 0, 0, 0 }
-function ns.Close(kit, button, inset, glyph, size, head)
+function ns.Close(kit, button, glyph, head, alone)
 	kit:Hide(button:GetNormalTexture())
 	kit:Hide(button:GetPushedTexture())
 	kit:Hide(button:GetHighlightTexture())
 	kit:Hide(button:GetDisabledTexture())
 	local make = UI.HEAD[head or "window"]
 	local slot = make.control
-	button:SetSize(slot, slot)
-	return kit:Key(button, { inset = NO_INSET, size = slot, icon = glyph or UI.CLOSE_GLYPH, iconSize = size or make.glyph, own = true })
+	if alone then Resize(kit, button, slot) end
+	return kit:Key(button, { inset = NO_INSET, size = slot, icon = glyph or UI.CLOSE_GLYPH, iconSize = make.glyph, own = true })
 end
 
 function T:OnLoad()
-	-- (The game's world map is ShyMaps' now: the module that dressed it is gone, and its settings with it.)
+	-- ShyMaps replaced this module.
 	self.db.modules.worldmap, self.db.options.worldmap = nil, nil
-	-- (A part that reshapes the game, or a window made new, came on with the rest before it was yours to pick: once,
-	-- each goes off, the theme's frames, colors and icons staying.)
+	-- One-time migrations, run for every profile. The first turned off all `rebuilt` and `made` modules. The second
+	-- took that back. The third turns rebuilt windows on whether or not the restyle is.
 	self:Once("picked", function(db)
 		for _, m in ipairs(ns.modules) do
 			if m.group == "rebuilt" or m.made then
@@ -1329,14 +1405,11 @@ function T:OnLoad()
 			end
 		end
 	end)
-	-- (That was undone: with the game restyled they are on with the rest again, as before it. Once, every profile.)
 	self:Once("madeBack", function(db)
 		for _, m in ipairs(ns.modules) do
 			if (m.group == "rebuilt" or m.made) and type(db.modules) == "table" then db.modules[m.id] = true end
 		end
 	end)
-	-- (And a window made new, the game not restyled: a tick there could land on the restyled game's switch instead, so
-	-- one ticked never showed. Once, every profile: each window made new on again, restyled or not.)
 	self:Once("windowsBack", function(db)
 		for _, m in ipairs(ns.modules) do
 			if m.group == "rebuilt" then
@@ -1347,18 +1420,16 @@ function T:OnLoad()
 	end)
 end
 
--- Every redesign on (Turn on's Everything): each window made new and each part reshaped, the game restyled.
+-- Turns every module on, for setup's Everything.
 function T:Everything()
 	Shy.Settings.Batch(function()
 		Shy.Settings.Change("Skin", "on", true)
-		-- (Every part: the windows made new and the screen's pieces, the damage meter with them. One that keeps the
-		-- game's art stands down in its look all the same: IsOn.)
-		-- (Written whole, not through each part's row: a part with no row of its own, the minimap among them, is on too.)
+		-- Written directly, since a row won't change while the current look keeps the module off.
 		for _, m in ipairs(ns.modules) do T.db.modules[m.id] = true end
-		-- (The open setup's restyle tick follows, so its Finish keeps the restyle.)
+		T.db.themed = {}   -- unset: every window gets your theme's frame (ns.Themed)
+		-- The open setup's Finish applies its plan, so the plan has to match.
 		local plan = Shy.Setup and Shy.Setup.Current and Shy.Setup.Current()
 		if plan and plan.skin then plan.skin.on, plan.skin.chosen = true, true end
-		-- (The minimap restyled and square too, in any look.)
 		T.db.options.minimap = T.db.options.minimap or {}
 		T.db.options.minimap.square = true
 	end)
@@ -1367,7 +1438,8 @@ function T:Everything()
 	Shy.Settings.Refresh()
 end
 
--- Dress action bars first during login, then slice remaining modules across frames under the loading screen.
+-- Painting at login: the action bars at once, the rest a few per frame behind the loading screen.
+-- `all` paints whatever is left right away.
 local FIRST = { bars = true }
 local login = { later = false, owed = false }
 local function ServeLogin(all)
@@ -1398,7 +1470,7 @@ login.Later = Shy.Clocked("skin: the login served", function()
 	ServeLogin()
 end)
 local function Begin()
-	if ns.Silver then ns.Silver(true) end   -- (the silver lets go first: the parts may dress what it held)
+	if ns.Silver then ns.Silver(true) end
 	for _, m in ipairs(ns.modules) do loginDue[m] = true end
 	login.owed = true
 	ServeLogin()
@@ -1406,8 +1478,8 @@ end
 
 function T:OnLogin()
 	started = true
-	if Shy.Pended("everything.ShySkin") then self:Everything() end   -- (picked before this was in)
-	-- (Setup's Start page picked before this was in: the minimap square, our look on the game's windows and bars.)
+	-- Choices made in setup before this addon was loaded.
+	if Shy.Pended("everything.ShySkin") then self:Everything() end
 	if Shy.Pended("square") then
 		self.db.options.minimap = self.db.options.minimap or {}
 		self.db.options.minimap.square = true
@@ -1415,7 +1487,7 @@ function T:OnLogin()
 	end
 	local look = Shy.Pended("look")
 	if look then C_Timer.After(0, function() self:SetLookChoice(look) end) end
-	-- (Set up before the parts were switches: every part on, as it was then. The restyle itself is `before`.)
+	-- A character set up before modules had switches gets them all, like it had then.
 	if Shy.Carrying and Shy.Carrying() then
 		for _, m in ipairs(ns.modules) do
 			self.db.modules[m.id] = true
@@ -1423,28 +1495,25 @@ function T:OnLogin()
 		end
 	end
 	Begin()
-	gameArt = ns.GameArt()   -- (what the parts were dressed for: a theme that keeps it hands nothing over)
-	-- Leaving Edit Mode: a frame may be another size or scale now.
+	gameArt = ns.GameArt()
 	EventRegistry:RegisterCallback("EditMode.Exit", function() Settle() end, T)
 end
 
--- Kits hold the colors they painted with.
 Shy:On("SHY_THEME", Themed)
 Shy:On("SHY_BAR", Refilled)
--- Slots follow a finish themselves; a part that dresses by it (where a debuff's color shows) paints again.
 Shy:On("SHY_SLOT_STYLE", Finished)
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 Shy.Entered(events)
 events:RegisterEvent("ADDON_LOADED")
--- The loading screen comes down: the login's parts still waiting are dressed now.
+-- The loading screen is gone, so paint whatever login still has waiting.
 Shy:On("SHY_LOADING", function(up)
 	if not up then ServeLogin(true) end
 end)
 events:SetScript("OnEvent", Shy.Clocked("skin: a game addon loaded, or the world entered", function(_, event)
 	if event == "PLAYER_ENTERING_WORLD" then return Settle() end
-	-- Load-on-demand Blizzard addons: a part waiting for its frames looks again; parts already on are left alone.
+	-- A Blizzard addon loaded: its frames may be what a module was waiting for.
 	for _, m in ipairs(ns.modules) do
 		if not m.on and not loginDue[m] then m:Refresh() end
 	end

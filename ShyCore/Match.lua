@@ -1,19 +1,15 @@
--- Shy.HUD.Match: one piece made as wide, as tall, or both, as another you click.
+-- Shy.HUD.Match: makes one piece the size of another you click, in Edit Mode.
 --
--- Pick a piece, choose what to match (the strip's Match), then click the piece to match. The one under the
--- mouse lights and says what it would give. A click takes it; Esc, a click on nothing or on the piece itself
--- lets go. Nothing happens by resting the mouse.
---
--- The size is given the way a handle gives it (HUD.SizeTo): a piece that flows takes it exactly, a game frame
--- the engine sizes takes it within its bounds, and one that only scales takes the nearest size and says so.
+-- After Begin, the piece under the mouse lights up with the size you'd get, and a click takes it. Esc, or a click on
+-- the piece itself or on nothing, cancels.
 --
 --   Match.Begin(box, what)   what: "w", "h" or "wh"
---   Match.End()              let go of, nothing changed
---   Match.Now() -> box, what the match in hand, or nil
---   Match.Take(target) -> width, height, how, near   as a click on `target` does: the size `box` has after, how
---                            it took it, and near: true where that isn't quite the size asked for. Nil: it can't
---   Match.Words(what)        "width", "height", "size"
--- Bus: "SHY_HUD_MATCH" (box, what) as one begins, (nil) as it ends; (nil, nil, said) with what came of it.
+--   Match.End()              cancels
+--   Match.Now() -> box, what the piece being sized, or nil
+--   Match.Take(target) -> width, height, how, near   gives the piece target's size. Returns the size it has now, `how`
+--                            from HUD.SizeTo, and near: true if it couldn't match exactly. nil if it can't be sized
+--   Match.Words(what)        "width", "height" or "size"
+-- Bus: "SHY_HUD_MATCH" (box, what) when one starts, (nil, nil, said) when it ends. said: a message for you, or nil.
 
 local Shy = Shy
 local HUD = Shy.HUD
@@ -22,8 +18,8 @@ local Act = HUD.Act
 local M = { WORDS = { w = "width", h = "height", wh = "size" } }
 HUD.Match = M
 
-local from, what   -- the piece being sized, and which way
-local lit          -- the piece lit under the mouse
+local from, what   -- Begin's box and what
+local lit          -- the piece under the mouse
 local catcher
 
 function M.Words(way) return M.WORDS[way] end
@@ -32,7 +28,7 @@ function M.Now() return from, what end
 
 local function Whole(v) return math.floor(v + 0.5) end
 
--- What a piece would give: "Width 240", "Height 60", "240 by 60".
+-- "Width 240", "Height 60" or "240 by 60"
 local function Gives(target)
 	local _, _, w, h = Act.Rect(HUD.FaceFor(target, from))
 	if not w then return nil end
@@ -60,7 +56,7 @@ function M.Begin(box, way)
 	if from then M.End() end
 	from, what = box, way
 	if not catcher then
-		-- Under every mover and over the world: a click that lands on nothing lets go.
+		-- Behind every piece, so it only gets clicks on nothing.
 		catcher = CreateFrame("Frame", nil, UIParent)
 		catcher:SetAllPoints()
 		catcher:SetFrameStrata("BACKGROUND")
@@ -82,7 +78,7 @@ function M.Take(target)
 	if not w then return nil end
 	local near = (wide ~= nil and math.abs(w - wide) >= 1) or (tall ~= nil and math.abs(h - tall) >= 1)
 	if HUD.Undo then HUD.Undo.Note(box, "matched") end
-	-- (A piece that scales changed both ways, whichever was asked: said, with the size it has now.)
+	-- Scaling changes both ways even when you asked for one, so say what it is now.
 	local said
 	if how == "scale" then
 		said = "It only scales: " .. Whole(w) .. " by " .. Whole(h)
@@ -93,7 +89,7 @@ function M.Take(target)
 	return w, h, how, near
 end
 
--- A press on a mover while a match is in hand is the click that takes it (or, on the piece itself, lets go).
+-- HUD.OnPress, OnLook and KeyDown are chains: each file calls the one that was there before.
 local Press = HUD.OnPress
 function HUD.OnPress(box)
 	if from then
@@ -103,7 +99,6 @@ function HUD.OnPress(box)
 	return Press ~= nil and Press(box) or false
 end
 
--- The piece under the mouse lights, with what it would give.
 local Looked = HUD.OnLook
 function HUD.OnLook(box)
 	if Looked then Looked(box) end

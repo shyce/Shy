@@ -1,23 +1,22 @@
--- The alert list, in the /shy window's Play room: every spell of yours that can tell you something, by what
--- you'd look for (what procs, your rotation, your defensives, your cooldowns), found as you type. A row is the
--- spell's picture, its name and what it tells you now. A click opens its choices: when, and with what. Pointing
--- at a row lights the spell's own icon on your screen, so you see where the light will be.
+-- The alert list in the /shy window's Play room: your spells that can alert you, grouped, with a search box. A click on
+-- a row opens its options. Pointing at a row lights the spell's icon on your screen.
 --
---   Shy.Alerts.Section(parent, width, at) -> frame   frame:Refresh() (read again), frame:Fresh() (only if the rules
---                                                 changed). at: made in turns in a room of the /shy window
+--   Shy.Alerts.Section(parent, width, at) -> frame   the list. at: see UI.InTurns. nil builds it all at once.
+--       frame:Refresh()   reads the spells and rules again
+--       frame:Fresh()     the same, but only if they changed since last time
 --   /shy alerts
 
 local Shy = Shy
 local UI, A = Shy.UI, Shy.Alerts
 local C = UI.colors
 
--- A spell's row, a group's name, the rows held for the list before it is read, and the least it stands (room for
--- what it says when nothing is found). The list is whole, as part of the page.
+-- ROW, HEAD: heights of a spell's row and a group's name. ROWS: the guessed row count before the spells are read. LEAST:
+-- the least height in rows, room for the "nothing found" line.
 local ROW, HEAD, ROWS, LEAST = 26, 20, 12, 3
 local ICON, PIP = 18, 5
 local WORDS, SEARCH, GAP = 18, 28, 6
 local FIND = 240                     -- the search box's width
-local CROP = 0.08                    -- a spell picture's own border, cut away
+local CROP = 0.08                    -- cut off each side of an icon, to hide its border
 
 local function Sound(key)
 	for _, sound in ipairs(A.SOUNDS) do
@@ -26,28 +25,24 @@ local function Sound(key)
 	return "None"
 end
 
--- Whether the Spell alerts setting is on.
 local function Switched()
 	return Shy.Settings.Value("Core", "alerts") == true
 end
 
-local WORDS_ON = "Click a spell to pick what tells you. Point at one to see where it lights."
-local WORDS_OFF = "Spell alerts are off. Pick what tells you for a spell and they switch on."
+local WORDS_ON = "Click a spell to choose its alert. Point at one to see where it lights."
+local WORDS_OFF = "Spell alerts are off. Choose one for a spell and they turn on."
 
--- A row's choices. Each is read again as the menu fills, so a tick follows the click that set it.
+-- A row's menu, as a function that returns the items: the menu calls it again after each click.
 local function Choices(name)
 	local function Now() return (A.Rule(name)) end
-	-- The rule as it is (or the first one a spell gets), with one thing changed.
+	-- change(new) edits a copy of the rule, which is then saved.
 	local function Change(change)
 		local rule = Now() or { when = "ready" }
 		local new = { when = rule.when, light = rule.light, sound = rule.sound, edge = rule.edge }
 		change(new)
 		A.Set(name, new)
-		-- (Picking one is asking for them.)
 		if not Switched() then Shy.Settings.Change("Core", "alerts", true) end
 	end
-	-- (Titled by the spell. When is one row whose flyout holds the choices, the one picked at its right. What
-	-- tells you are ticks under their own heading.)
 	return function()
 		local rule, own = A.Rule(name)
 		local whens, picked = {}, "Off"
@@ -78,16 +73,16 @@ local function Choices(name)
 		items[#items + 1] = { text = "Your screen's edge", keep = true, on = rule ~= nil and rule.edge == true,
 			click = function() Change(function(new) new.edge = not new.edge end) end }
 		items[#items + 1] = { divider = true }
-		local cant = (rule == nil and "Pick when it tells you first.") or (not A.On() and "Spell alerts are off.") or nil
+		local cant = (rule == nil and "First pick when it tells you.") or (not A.On() and "Spell alerts are off.") or nil
 		items[#items + 1] = { text = "Try it", keep = true, disabled = cant ~= nil, tip = cant, click = function() A.Try(name) end }
 		if rule then items[#items + 1] = { text = "Off", click = function() A.Set(name, false) end } end
-		if own then items[#items + 1] = { text = "As it came", click = function() A.Set(name, nil) end } end
+		if own then items[#items + 1] = { text = "Default", click = function() A.Set(name, nil) end } end
 		return items
 	end
 end
 
--- Every list made: the one in sight follows the rules. One out of sight reads them again as it shows, only once they
--- changed (stamp: goes up as they do, as a setting or a setup changes, or the theme or the font).
+-- Visible lists refresh at once. Hidden ones refresh when shown, if `stamp` went up since. It goes up on anything a row
+-- depends on.
 local sections = setmetatable({}, { __mode = "k" })
 local read = { stamp = 1 }
 Shy:On("SHY_ALERTS", function()
@@ -100,7 +95,6 @@ for _, word in ipairs({ "SHY_SETTING", "SHY_SHARE", "SHY_THEME", "SHY_FONT" }) d
 	Shy:On(word, function() read.stamp = read.stamp + 1 end)
 end
 
--- at: made in turns in a room of the /shy window (UI.InTurns): its words and field, then the list.
 function A.Section(parent, width, at)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width, WORDS + SEARCH + GAP + ROWS * ROW)
@@ -211,7 +205,7 @@ function A.Section(parent, width, at)
 		none:SetText(#entries == 0 and "Your spells with a cooldown show here once you have some." or "No spell of yours by that name.")
 		none:SetShown(at == 0)
 		list:SetItems(items)
-		-- Whole, as part of the page: the page alone scrolls (a list scrolling in a page holds the wheel).
+		-- As tall as all its rows, so only the page scrolls. A list that scrolls inside a page catches the mouse wheel.
 		local tall = math.max(list.tall, LEAST * ROW)
 		if list.height ~= tall then
 			list:Resize(width, tall)
@@ -232,7 +226,6 @@ function A.Section(parent, width, at)
 		list:Go(0, true)
 	end
 
-	-- (Read again whatever the stamp says; nothing to read until the list is made.)
 	function f:Refresh()
 		self.readAt = read.stamp
 		if not list then return end
@@ -250,15 +243,13 @@ function A.Section(parent, width, at)
 		end
 		Lay()
 	end
-	-- Read again as it shows, only once the rules changed.
 	function f:Fresh()
 		if self.readAt ~= read.stamp then self:Refresh() end
 	end
-	-- (For the tests: a spell's row once drawn, and its choices.)
+	-- For the tests. RowOf: nil until the row has been drawn.
 	function f:RowOf(name) return rowsOf[name] end
 	f.Choices = Choices
 
-	-- What it says, and the field to find a spell in; then the list, read as it is made.
 	local pieces = {
 		{ h = WORDS + SEARCH + GAP, make = function()
 			words = UI.Text(f, WORDS_ON, UI.TYPE.body, false, C.dim)
@@ -279,7 +270,7 @@ function A.Section(parent, width, at)
 			none:SetPoint("TOP", list.scroll, "TOP", 0, -24)
 			f.list = list
 			if later and f.readAt then f:Refresh() end
-			-- (Its height as it stands: the turns set the section to it, so the list read whole isn't cut back.)
+			-- Refresh may have resized the list. UI.InTurns sets the section's height from this.
 			return list.height
 		end },
 	}
@@ -292,12 +283,11 @@ function A.Section(parent, width, at)
 	return f
 end
 
--- In the room, folded under its head (the core's fold): the head says how many alerts are on, with the spells' own
--- pictures at its right end. Open, the list stands under it.
-local MARKS = 8   -- the most spells the folded head shows
+-- The section in the Play room. It folds: the header shows how many alerts are on and the icons of their spells.
+local MARKS = 8   -- the most icons in the header
 Shy.HubSection("play", function(page, top)
 	local head, holder, section
-	-- (The head, and the room under it, stand between it and what is above.)
+	-- Builds the list the first time the section opens.
 	local function Ensure()
 		if section then return section end
 		section = A.Section(holder, page.width,
@@ -311,7 +301,7 @@ Shy.HubSection("play", function(page, top)
 		end,
 	})
 	local saidAt
-	-- The head's count and the pictures of what is on, read again only once the rules changed.
+	-- Updates the header, if anything changed.
 	local function Say()
 		if saidAt == read.stamp then return end
 		saidAt = read.stamp
@@ -331,7 +321,6 @@ Shy.HubSection("play", function(page, top)
 		for i = 1, n do head:Light(i, true) end
 	end
 	if head.open then Ensure() end
-	-- (A rule changed while the room shows: the head says so at once.)
 	Shy:On("SHY_ALERTS", function() if head:IsVisible() then Say() end end)
 	Say()
 	return holder, function()
@@ -340,9 +329,9 @@ Shy.HubSection("play", function(page, top)
 	end
 end, 20)
 
-Shy.Command("alerts", "Pick what tells you a spell is ready", function()
+Shy.Command("alerts", "Pick which spells alert you", function()
 	Shy.Hub.OpenAt("play", "Alerts")
-	-- (The room glides down to it at once, and the window's turns wait for a glide: what it passes is made now.)
+	-- The page scrolls down to it now, and nothing is built while it scrolls. Build the rest of the page first.
 	for section in pairs(sections) do
 		if section:IsVisible() then
 			for _, turns in ipairs(section:GetParent().shyTurns or {}) do turns:Rest() end

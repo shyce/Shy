@@ -1,32 +1,10 @@
--- The guild window: a window of our own that the guild key opens in place of the game's (CommunitiesFrame, which
--- holds the guild on this client). The game's window is never emptied, reparented or drawn on: its pieces reach it
--- through GetParent, and put in another frame they raise errors in the game's own code (one of them in its OnShow,
--- which then never reaches a hook). So the game answers the key as it always does, and a post-hook on
--- ToggleGuildFrame puts its window away again in the same breath and opens or closes ours (Toggled). Ours is a window
--- like any of the family's: it flows to any size and Escape closes it.
--- Built for what you open it for: what the guild has to say, talking with it, and who is on.
+-- The guild window. The guild key opens it in place of CommunitiesFrame, which has your guild on this client.
+-- Blizzard's window still opens first. Toggled, a post-hook on ToggleGuildFrame, then closes it and opens ours.
+-- Never move or empty CommunitiesFrame's children. They find it through GetParent, so Blizzard's code errors.
 --
--- The band: the guild's tabard and name, pills (how many are on, how many there are, your rank) and its three pages.
--- Under it, on every page, the message of the day on a page inked to read in every theme, every link in it (a
--- Discord invite, a web address) a chip under it: a click lays the link out selected, ready for Ctrl+C
--- (UI.CopyField); Copy takes the whole message the same way. Those the guild lets change it write in place.
---   Chat: the guild's chat, and the officers' where your rank reads it, with what was said before you opened it
---   (the guild's own streams, C_Club), names in their class's color, a link in a line a click from copied; the
---   typing row under it. Beside it, where the window is wide enough, who is on.
---   Roster: who is on or everyone, a search, and how they are sorted and grouped (rank, class, where they are, level,
---   name, last on). A member's row: the class in a slot with a dot for on, away or busy; the name in the class's
---   color; level, class and rank; where they are (when they were last on); their note; invite. A click whispers, a
---   right-click is the game's menu with the guild's rows added (notes, rank, remove), a hover a card beside the window
---   where there is more to say. Only the rows in sight are made: a roster runs to hundreds.
---   Info: what the guild says of itself, with its links as the message's, and what happened lately (who joined,
---   left, was promoted).
--- The foot: Invite member for those who may, Guild control for its officers, and Communities: the game's own window
--- (your communities, the guild finder, recruitment), shown as it is with the way back to ours on it. Out of a guild
--- the key is the game's alone, and so is whatever else opens its window (a finder's link, an invitation).
---
--- The roster and the chat are read from the guild's club (C_Club), whose answers are withheld in some fights: the
--- window keeps what it showed until they are given again. What the game already has is drawn the moment the window
--- opens; the roster and the log are asked for then and drawn as they arrive.
+-- It has three pages: Chat, Roster and Info. The message of the day is at the top of each.
+-- The roster and chat come from C_Club, which returns secret values while chat is locked in some fights. Until that
+-- ends, the window keeps what it last read.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -39,25 +17,25 @@ local HEAD = UI.HEAD.window
 
 local L = {
 	w = 880, h = 600, least = { 400, 480 },
-	split = 700, side = 300, gap = 10,     -- who is on stands beside the chat from this width: its width, between the two
+	split = 700, side = 300, gap = 10,     -- a window this wide lists who's online at the right, `side` wide
 	pad = 12, band = 62, icon = 40, foot = 38, button = 12, between = 8, quiet = 10,
 	pill = 18, pillGap = 6, segW = 204, segH = 22,
-	inset = 12,                            -- a column's margin
-	kick = 18, kickGap = 4, section = 16,  -- a section's heading, from it to its page, between two sections
-	notice = 8,                            -- over and under the message of the day
-	page = 10, text = UI.TYPE.label, feather = 22,    -- a page's inset and its words' size
-	chip = 22, chipGap = 5,                -- a link under a page
-	log = 20, logMost = 40,                -- a line of what happened, and how many are kept
-	strip = 22, stripTop = 8, stripGap = 6, find = 90,   -- a pane's controls; the least a search is worth
+	inset = 12,                            -- the margin at the sides of a page
+	kick = 18, kickGap = 4, section = 16,  -- a section's heading, the space under it, and between sections
+	notice = 8,                            -- space above and below the message of the day
+	page = 10, text = UI.TYPE.label, feather = 22,    -- the text's inset on its paper, and its size
+	chip = 22, chipGap = 5,                -- a link's button
+	log = 20, logMost = 40,                -- a line of the guild's log, and the most we show
+	strip = 22, stripTop = 8, stripGap = 6, find = 90,   -- the controls above a list. find: the search box's least width
 	head = 26, fold = 20, rail = 17, groupGap = 4,
-	row = 44, slot = Slot.SIZES.medium, name = 46, right = 40,   -- a member: where the words begin, the invite's room
-	slim = 400, broad = 600,               -- a list narrower than the one says less a row; from the other it stands in columns
-	where = 0.38, note = 0.62,             -- where those columns begin, as shares of the list's width
-	over = 80,                             -- rows are laid this far past what is in sight
-	card = 280,                            -- the room a hover card wants beside the window
-	motd = 255, info = 499, say = 255,     -- the letters the game takes
-	typing = 24, lines = 400, first = 100, more = 50,   -- the chat: its typing row; lines kept, read at first, read further back
-	pace = 1,                              -- seconds between two readings of the roster
+	row = 44, slot = Slot.SIZES.medium, name = 46, right = 40,   -- name: the text's left. right: room for the invite button
+	slim = 400, broad = 600,               -- a list narrower than slim drops the note. From broad up it has columns.
+	where = 0.38, note = 0.62,             -- where those columns start, as shares of the list's width
+	over = 80,                             -- how far past the visible part rows are drawn
+	card = 280,                            -- the room a hover card needs beside the window
+	motd = 255, info = 499, say = 255,     -- the most letters each can have
+	typing = 24, lines = 400, first = 100, more = 50,   -- chat lines: kept, read at first, and read when you scroll up
+	pace = 1,                              -- the least seconds between two reads of the roster
 }
 L.head0 = HEAD.line + UI.LINE
 local ICON = Shop.ICON
@@ -73,8 +51,8 @@ local WORDS = {
 	ago = "%s ago", of = "%d of %d on", offline = "Offline", nowhere = "Somewhere", noRank = "No rank", noClass = "Unknown",
 	none = "No one matches", noneSay = "Search reads names, classes, ranks, places and notes.",
 	invite = "Invite member", control = "Guild control", theirs = "Communities",
-	theirsSay = "The game's own window: your communities, the guild finder and recruitment.",
-	back = "Back to your guild", held = "Updates after the fight",
+	theirsSay = "The game's window for communities, the guild finder and recruitment.",
+	back = "Back to your guild", held = "Updates after combat",
 	note = "Note", officer = "Officer note", editNote = "Edit note", editOfficer = "Edit officer note",
 	rank = "Rank", remove = "Remove from guild", mobile = "On the mobile app",
 	guildChat = "Guild", officerChat = "Officers", say = "Say something to the guild", sayOfficers = "Say something to the officers",
@@ -84,7 +62,7 @@ local WORDS = {
 local TONE = { good = C.good, bad = C.bad, alert = C.alert, hot = C.hot }
 local PAGES = { "chat", "roster", "board" }
 
--- How the roster is sorted, and whether it stands under a head a group.
+-- group: the roster gets a header for each rank, class or zone.
 local SORTS = {
 	{ key = "rank", label = "Rank", by = "By rank", group = true },
 	{ key = "class", label = "Class", by = "By class", group = true },
@@ -96,30 +74,34 @@ local SORTS = {
 local SORT = {}
 for _, sort in ipairs(SORTS) do SORT[sort.key] = sort end
 
--- What happened: the game's own sentence for each kind, how many it names, and its mark's color.
+-- The guild's log, by GetGuildEventInfo's type: Blizzard's sentence, how many names it takes, and the line's color.
 local LOG = {
 	invite = { "GUILDEVENT_TYPE_INVITE", 2, "hot" }, join = { "GUILDEVENT_TYPE_JOIN", 1, "good" },
 	promote = { "GUILDEVENT_TYPE_PROMOTE", 3, "alert" }, demote = { "GUILDEVENT_TYPE_DEMOTE", 3 },
 	remove = { "GUILDEVENT_TYPE_REMOVE", 2, "bad" }, quit = { "GUILDEVENT_TYPE_QUIT", 1, "bad" },
 }
 
--- An address written without "http": taken for a link only where it ends in one of these.
+-- An address without "http" or "www" only counts as a link if it ends in one of these.
 local ENDS = {}
 for _, tld in ipairs({ "gg", "com", "net", "org", "io", "tv", "me", "eu", "co", "uk", "de", "fr", "es", "ru", "us", "ca",
 	"app", "xyz", "info", "link", "dev", "chat", "live", "wiki" }) do ENDS[tld] = true end
-local COPY_LINK = "addon:ShySkin:copy:"   -- a link in a line of chat that a click lays out to copy
+local COPY_LINK = "addon:ShySkin:copy:"   -- the chat hyperlink that opens a web address to copy
 
 ns.T.defaults.guild = { sort = "rank", show = "online" }
 
-local M              -- the module
-local own = { pills = {}, rows = {}, heads = {}, logs = {}, sections = {} }   -- our frames, made once
+local M
+local own = { pills = {}, rows = {}, heads = {}, logs = {}, sections = {} }   -- our frames
+-- held: chat is locked, so the roster and chat can't be read. stale: read the guild again at the next draw.
 local S = { page = "chat", stream = "guild", search = "", folds = {}, open = false, stale = true, held = false, laid = 0 }
 local guild = { name = "", rank = "", motd = "", info = "" }
-local roster = {}    -- every member, as last read
+local roster = {}    -- every member, from Member
 local sum = { total = 0, online = 0 }
-local entries = {}   -- the roster as it is listed: heads and members, each with where it stands
-local lately = {}    -- what happened, newest first
-local chat = { streams = {} }   -- the guild's streams by kind; .shown the one on show, .oldest its oldest line's id
+local entries = {}   -- the list's headers and members in order, each with its y and height
+local lately = {}    -- the guild's log, newest first
+-- streams: stream ids by "guild" and "officer". shown: the one you see. oldest: the message id of its first line.
+-- asked: we're waiting for older messages. missed: some came while chat was locked, so read it again.
+-- focus: the stream passed to C_Club.FocusStream.
+local chat = { streams = {} }
 local Refresh, Stale, Open, Shut, Theirs
 
 local function Frame() return CommunitiesFrame end
@@ -133,7 +115,6 @@ local function Plain(value)
 	return value
 end
 
--- A table the game answered with, or nil where it withheld it.
 local function Given(value)
 	if issecretvalue(value) or type(value) ~= "table" then return nil end
 	return value
@@ -145,8 +126,7 @@ end
 
 -- Links
 
--- Every link in a text, in the order they stand: { from, to, text }. A scheme's ("https://..."), a "www." one, or a
--- bare address ending in a name the web uses ("discord.gg/abc"); what a sentence puts after one is left off.
+-- Returns the text's links in order, as { from, to, text }. Punctuation at the end of a link isn't part of it.
 local function Links(text)
 	local found = {}
 	local function Free(from, to)
@@ -174,7 +154,7 @@ local function Links(text)
 	return found
 end
 
--- A text with each link written by `write(link)`, the rest by `plain(words)`.
+-- Rebuilds the text with write(link) for each link and plain(words) for the rest.
 local function Woven(text, links, write, plain)
 	local out, at = {}, 1
 	for _, link in ipairs(links) do
@@ -186,13 +166,13 @@ local function Woven(text, links, write, plain)
 	return table.concat(out)
 end
 
--- A page's text as it is shown: its links in the color of what can be pressed, its own bars written out.
+-- Colors the links in the message of the day or the info text. "|" is doubled so it shows as text.
 local function Marked(text, links)
 	local hex = "|cff" .. UI.Hex(C.hot)
 	return Woven(text, links, function(link) return hex .. link .. "|r" end, function(words) return (words:gsub("|", "||")) end)
 end
 
--- A line of chat as it is shown: each link pressed lays it out to copy.
+-- Makes the web addresses in a chat message clickable.
 local function Linked(text)
 	local links = Links(text)
 	if #links == 0 then return text end
@@ -203,7 +183,7 @@ end
 
 -- Reading
 
--- How long since a member was on: hours (for the order) and the game's words, or nil while they are.
+-- Returns how long ago a member was online, in hours for sorting and as text. nil if they're online.
 local function Since(info)
 	local hour = Plain(info.lastOnlineHour)
 	if not hour then return nil end
@@ -245,7 +225,7 @@ local function ReadLog()
 	end
 end
 
--- The guild's two streams of chat, as far as your rank is given them.
+-- The officer stream is only there if your rank can read it.
 local function ReadStreams()
 	wipe(chat.streams)
 	local list = Given(C_Club.GetStreams(guild.club))
@@ -259,13 +239,12 @@ local function ReadStreams()
 	end
 end
 
--- The guild as the game has it now. Its members are withheld in some fights (and so are their names, one by one):
--- what was read before stands until they are given again.
+-- Reads everything about the guild but its chat messages. While chat is locked, the last roster stays.
 local function Read()
 	S.readAt = GetTime()
 	local name, rank = GetGuildInfo("player")
 	guild.name, guild.rank = Plain(name) or guild.name, Plain(rank) or guild.rank
-	-- (The message of the day is empty until the server has answered: what the game last told of it stands till then.)
+	-- GetMOTD is empty until the server answers, so keep the text GUILD_MOTD gave us.
 	local motd = Plain(C_GuildInfo.GetMOTD())
 	if motd and (motd ~= "" or not guild.told) then guild.motd = motd end
 	guild.info = Plain(C_GuildInfo.GetInfoText()) or guild.info
@@ -294,7 +273,7 @@ local function Read()
 	ReadStreams()
 end
 
--- The roster as it is listed
+-- Sorting and filtering the roster
 
 local BY = {
 	rank = function(a, b) if a.order ~= b.order then return a.order < b.order end end,
@@ -315,7 +294,7 @@ local function Before(a, b)
 	return a.name < b.name
 end
 
--- The group a member stands in: what tells it from the next, and its name.
+-- Returns the key and name of a member's group. "\255" is everyone offline.
 local function GroupOf(m, sort)
 	if sort == "rank" then return m.order, m.rank end
 	if sort == "class" then return m.className, m.className end
@@ -334,7 +313,7 @@ local function Listed(m, want, everyone)
 		or Reads(m.officer, want)
 end
 
--- side: the list beside the chat, which is who is on and no more.
+-- Fills `entries`. side: the short list beside the chat, with only who's online and no headers.
 local function List(side)
 	local opt = Opt()
 	local sort = SORT[opt.sort] or SORTS[1]
@@ -369,13 +348,13 @@ local function List(side)
 	S.laid = S.laid + 1
 end
 
--- What you do with a member
+-- A member's clicks, menu and hover card
 
 local function Whisper(m)
 	Shy.UI.Whisper(m.full)
 end
 
--- The game's own menu for a guild member, as its roster opens it; the guild's rows are added to it (Extend).
+-- Opens Blizzard's menu for a guild member. Extend adds our rows to it.
 local function MemberMenu(m)
 	local club = guild.club and C_Club.GetClubInfo(guild.club)
 	if not club then return end
@@ -386,8 +365,8 @@ local function MemberMenu(m)
 	})
 end
 
--- The guild's rows in that menu while ours stands: notes, the rank, removing, each as the guild lets you, through
--- the game's own dialogs and calls. Skipped in gamepad mode so MenuFooter's binding stack stays taint-free.
+-- Adds notes, rank and removing to that menu, if your rank allows them. Not in gamepad mode: our rows would taint the
+-- key bindings Blizzard's MenuFooter sets there.
 local function Extend(_, root, context)
 	if not (M and M.on and S.open) or UI.PadOn() then return end
 	local info = type(context) == "table" and context.clubMemberInfo
@@ -398,7 +377,7 @@ local function Extend(_, root, context)
 	local function Note(label, public, now)
 		rows[#rows + 1] = function()
 			root:CreateButton(label, function()
-				-- (In gamepad mode the game's own popup is never shown from here: UI.GamePopupShow. Written in ours.)
+				-- UI.GamePopupShow returns false in gamepad mode, so use our text box there.
 				local data = { guid = guid, currentNote = Plain(now) or "", isPublic = public }
 				if not UI.GamePopupShow("SET_GUILD_COMMUNITIY_NOTE", nil, nil, data) and own.box then
 					UI.WriteField(own.box, data.currentNote, function(text)
@@ -441,12 +420,11 @@ local function Extend(_, root, context)
 	for _, write in ipairs(rows) do write() end
 end
 
--- A member's card, beside the window: what the row has no room for. One with nothing more to say has none.
+-- Shows a hover card with what the row has no room for, if there's anything.
 local function Card(row)
 	local m = row.m
 	if not m then return end
 	local rows = {}
-	-- (A slim row says neither where they are nor their note.)
 	if m.note ~= "" and (row.slim or row.note:IsTruncated()) then
 		rows[#rows + 1] = { text = WORDS.note, color = C.dim, right = m.note, rightColor = C.text }
 	end
@@ -460,7 +438,11 @@ local function Card(row)
 		end
 	end
 	if m.mobile then rows[#rows + 1] = { text = WORDS.mobile, color = C.dim } end
-	if #rows == 0 then return end
+	if #rows == 0 then
+		-- After scrolling, the row may still have the last member's card.
+		Shy.Hover.Hide(row, true)
+		return
+	end
 	local color = m.class and RAID_CLASS_COLORS[m.class]
 	local race = m.race and C_CreatureInfo.GetRaceInfo(m.race)
 	local key = COMMUNITY_MEMBER_CHARACTER_INFO_FORMAT:format(m.level, race and race.raceName or "", m.className)
@@ -471,7 +453,7 @@ end
 
 -- The chat
 
--- When a line was said: the hour today, the day with it this week, the date before that.
+-- epoch is in microseconds. Shows the time, with the day if it wasn't today, or the date after six days.
 local function Stamp(epoch)
 	local at, now = epoch / 1000000, time()
 	if now - at > 6 * 86400 then return date("%b %d %H:%M", at) end
@@ -479,7 +461,7 @@ local function Stamp(epoch)
 	return date("%H:%M", at)
 end
 
--- A message as a line: when, who in their class's color (a name to click, as in the chat window), what they said.
+-- Writes a club message as a chat line: time, name and text.
 local function Line(message)
 	local author = Given(message.author)
 	local name = author and Plain(author.name)
@@ -512,7 +494,14 @@ local function ChatInk()
 	return C.text[1], C.text[2], C.text[3]
 end
 
--- The stream on show from its newest lines back; none read yet are asked for (CLUB_MESSAGE_HISTORY_RECEIVED).
+-- Read only sets S.held once a second at most, so ask again before using C_Club's chat functions.
+local function Locked()
+	if C_ChatInfo.InChatMessagingLockdown() then S.held = true end
+	return S.held
+end
+
+-- Fills the chat with the picked stream's newest messages. If the client has none yet, asks for them, and
+-- CLUB_MESSAGE_HISTORY_RECEIVED brings us back here.
 local function ShowChat()
 	local msg = own.msg
 	if S.stream == "officer" and not chat.streams.officer then S.stream = "guild" end
@@ -521,7 +510,8 @@ local function ShowChat()
 	chat.shown, chat.oldest, chat.asked, chat.focus = nil, nil, nil, nil
 	msg:Clear()
 	own.latest:Hide()
-	if S.held or not (guild.club and stream) then return end
+	if Locked() or not (guild.club and stream) then return end
+	chat.missed = nil
 	chat.shown, chat.focus = stream, stream
 	C_Club.FocusStream(guild.club, stream)
 	local ranges = Given(C_Club.GetMessageRanges(guild.club, stream))
@@ -542,7 +532,7 @@ local function SameId(a, b)
 	return a ~= nil and b ~= nil and Plain(a.epoch) == Plain(b.epoch) and Plain(a.position) == Plain(b.position)
 end
 
--- What was said before the oldest line on show, laid over it.
+-- Adds older messages above the first line. GetMessagesBefore can include that first line again, so skip it.
 local function Backfill()
 	if not (chat.shown and chat.oldest) then return end
 	local messages = Given(C_Club.GetMessagesBefore(guild.club, chat.shown, chat.oldest, L.more))
@@ -553,9 +543,9 @@ local function Backfill()
 	chat.oldest = messages[1].messageId
 end
 
--- Scrolled to its top: what came before is asked for, once at a time.
+-- Runs when you scroll up at the top. RequestMoreMessagesBefore returns true if the client already has the messages.
 local function Older()
-	if not (chat.shown and chat.oldest) or chat.asked or S.held then return end
+	if not (chat.shown and chat.oldest) or chat.asked or Locked() then return end
 	if C_Club.IsBeginningOfStream(guild.club, chat.shown, chat.oldest) == true then return end
 	if C_Club.RequestMoreMessagesBefore(guild.club, chat.shown, chat.oldest, L.more) then
 		Backfill()
@@ -564,9 +554,13 @@ local function Older()
 	end
 end
 
--- The club's news of the chat: a line said, or lines from before that were asked for.
+-- Handles a new message, or older ones we asked for.
 local function Heard(event, club, stream, id)
-	if S.held or Plain(club) ~= guild.club or Plain(stream) == nil or Plain(stream) ~= chat.shown then return end
+	if Locked() then
+		chat.missed = true
+		return
+	end
+	if Plain(club) ~= guild.club or Plain(stream) == nil or Plain(stream) ~= chat.shown then return end
 	if event == "CLUB_MESSAGE_ADDED" then
 		local message = Given(C_Club.GetMessageInfo(club, stream, id))
 		if not message then return end
@@ -615,7 +609,7 @@ local function Pill(i)
 	return pill
 end
 
--- A word to press that is no button: quiet, lit under the mouse (Copy, Edit beside a section's name).
+-- A text-only button, for Copy, Edit and Newest.
 local function Quiet(parent, word, onClick)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetHeight(14)
@@ -639,7 +633,7 @@ local function FootButton(word, onClick)
 	return b
 end
 
--- Building: what the guild says (the message of the day, its information)
+-- Building: the message of the day and the guild's info
 
 local function Editing()
 	return S.edit and own.sections[S.edit] or nil
@@ -675,7 +669,7 @@ local function Edit(key)
 	s.box:SetFocus()
 end
 
--- A link under a page: its chip, which a click turns into the link selected.
+-- A button under the text for one of its links. Clicking it opens the link to copy.
 local function Chip(s, i)
 	local chip = s.chips[i]
 	if chip then return chip end
@@ -695,7 +689,7 @@ local function Chip(s, i)
 	return chip
 end
 
--- A section on a sheet: its name with Copy and Edit at its right, its words on a page, a box to change them in.
+-- Makes a text you can copy or edit. key: "motd" or "info". word: its heading. letters: the most it can have.
 local function Section(sheet, key, word, letters)
 	local s = { sheet = sheet, key = key, word = word, letters = letters, chips = {}, raw = "" }
 	s.kick = Shop.Kicker(sheet)
@@ -721,7 +715,7 @@ local function Section(sheet, key, word, letters)
 	box:SetPoint("RIGHT", s.page, "RIGHT", -L.page, 0)
 	box:Hide()
 	box:SetScript("OnEscapePressed", StopEdit)
-	-- (The message of the day is a line: Enter sets it. The guild's information takes lines of its own.)
+	-- The info text can have line breaks, so Enter only saves the message of the day.
 	if key == "motd" then box:SetScript("OnEnterPressed", Save) end
 	box:SetScript("OnTextChanged", function(_, typed) if typed then Stale() end end)
 	s.box = box
@@ -757,7 +751,6 @@ local function Row(i)
 	row = CreateFrame("Button", nil, own.list.content)
 	row:SetHeight(L.row)
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-	-- Its shade under the mouse and its line of your color, behind the words.
 	row.hot = row:CreateTexture(nil, "BACKGROUND", nil, 1)
 	row.hot:SetAllPoints()
 	UI.Paint(row.hot, C.row, 0.95)
@@ -820,7 +813,7 @@ local function Row(i)
 	return row
 end
 
-local PRESENCE   -- a presence's dot: its color's key (made once the game's enum is read)
+local PRESENCE   -- Enum.ClubMemberPresence -> the dot's color
 local function DrawRow(row, e)
 	local m = e.m
 	local slim = (own.listW or 300) < L.slim
@@ -848,9 +841,8 @@ local function DrawRow(row, e)
 	elseif color then row.name:SetTextColor(color.r, color.g, color.b)
 	else UI.Ink(row.name, C.text) end
 	row.invite:SetShown(m.on and not m.me and not m.mobile)
-	-- Where they are, or when they were last on.
+	-- Leave out what the list's header already says.
 	local place = m.on and (sort ~= "zone" and m.zone or "") or (m.ago and WORDS.ago:format(m.ago) or WORDS.offline)
-	-- Under the name: level and class, and the rank where the heads don't say it.
 	local sub = strtrim((m.level > 0 and (m.level .. " ") or "") .. (sort ~= "class" and m.className or ""))
 	if sort ~= "rank" and not slim then sub = sub .. (sub ~= "" and DOT or "") .. m.rank end
 	row.where:SetShown(not slim)
@@ -860,12 +852,12 @@ local function DrawRow(row, e)
 	row.sub:SetPoint("TOPLEFT", L.name, -25)
 	local wide = own.listW or 300
 	if slim then
-		-- A slim row: the place after the level and class; the note is the card's.
+		-- No room for the note. It's on the hover card.
 		if place ~= "" then sub = sub .. (sub ~= "" and DOT or "") .. (m.on and UI.Wrap(C.text, place) or place) end
 		row.name:SetPoint("RIGHT", row, "RIGHT", -L.right, 0)
 		row.sub:SetPoint("RIGHT", row, "RIGHT", -L.right, 0)
 	elseif wide >= L.broad then
-		-- A broad row: where they are and their note each in a column of its own, down the list.
+		-- Zone and note each get a column.
 		local at, to = math.floor(wide * L.where), math.floor(wide * L.note)
 		row.where:SetJustifyH("LEFT")
 		row.where:SetPoint("LEFT", row, "LEFT", at, 0)
@@ -878,7 +870,7 @@ local function DrawRow(row, e)
 		row.name:SetPoint("RIGHT", row, "LEFT", at - 12, 0)
 		row.sub:SetPoint("RIGHT", row, "LEFT", at - 12, 0)
 	else
-		-- At the right: where they are, their note under it. Each gives way to the name.
+		-- Zone at the right with the note under it, each at most 44% of the row so the name fits.
 		local room = math.floor(wide * 0.44)
 		row.where:SetJustifyH("RIGHT")
 		row.where:SetWidth(0)
@@ -922,14 +914,13 @@ local function DrawHead(h, e)
 	h:SetPoint("RIGHT", own.list.content, "RIGHT", 0, 0)
 	h:Set(e.name)
 	h:SetOpen(e.open)
-	-- How many are in it; with everyone listed, how many of them are on.
 	local says = tostring(e.n)
 	if entries.everyone and e.key ~= "\255" then says = WORDS.of:format(e.on, e.n) end
 	h:SetBadges({ { text = says, color = C.dim } })
 	h:Show()
 end
 
--- The rows in sight, and a little past it: a row a member, made as the list is scrolled to them.
+-- Draws only the rows you can see, since a guild can have hundreds of members.
 local function LayList()
 	local area = own.list
 	local at, view = area:At(), area:GetHeight()
@@ -957,7 +948,7 @@ local function LayList()
 	end
 	for i = heads + 1, #own.heads do own.heads[i]:Hide() end
 	own.laid = S.laid
-	-- The row under the mouse holds another member now: its card follows.
+	-- The row under the mouse may show another member now, so update its card.
 	if S.over and S.over:IsShown() and S.over.m then Card(S.over) end
 end
 
@@ -965,7 +956,7 @@ local function BuildRoster(box)
 	local pane = CreateFrame("Frame", nil, box)
 	pane:SetFrameLevel(box:GetFrameLevel() + 3)
 	own.roster = pane
-	-- Its controls, on the roster's own page: who is listed, a search, the order.
+	-- The Roster page's controls. sideKick is the heading used beside the chat instead.
 	local strip = CreateFrame("Frame", nil, pane)
 	strip:SetHeight(L.strip)
 	strip:SetPoint("TOPLEFT", L.inset - 4, -L.stripTop)
@@ -977,7 +968,7 @@ local function BuildRoster(box)
 		Refresh()
 	end, { height = L.strip })
 	own.filter:SetPoint("LEFT")
-	own.sort = UI.MenuButton(strip, { height = L.strip, plate = true, menu = { align = "RIGHT" }, write = function(root)
+	own.sort = UI.MenuButton(strip, { height = L.strip, plate = true, drop = true, menu = { align = "RIGHT" }, write = function(root)
 		root:CreateTitle(WORDS.sortBy)
 		for _, sort in ipairs(SORTS) do
 			root:CreateRadio(sort.label, function() return Opt().sort == sort.key end, function()
@@ -995,7 +986,6 @@ local function BuildRoster(box)
 		Refresh()
 	end)
 	own.search:SetHeight(L.strip - 2)
-	-- Beside the chat: its name and how many, no more.
 	own.sideKick = Shop.Kicker(pane)
 	own.sideKick:SetPoint("TOPLEFT", L.inset - 4, -(L.stripTop + 3))
 	own.sideKick:SetPoint("TOPRIGHT", -(L.inset - 4), -(L.stripTop + 3))
@@ -1026,7 +1016,7 @@ end
 
 -- Building: the chat
 
--- The words are the chat's: its face at its size, and ShyChat's spacing where it is on.
+-- Uses your chat window's font and size, and ShyChat's line spacing if it's on.
 local function ChatFace()
 	local window = SELECTED_CHAT_FRAME or DEFAULT_CHAT_FRAME
 	local file, size, flags
@@ -1087,7 +1077,6 @@ local function BuildChat(box)
 		end
 		own.latest:SetShown(not self:AtBottom())
 	end)
-	-- A link of ours in a line is laid out to copy where the mouse is; the rest are the game's (a name whispers).
 	msg:SetScript("OnHyperlinkClick", function(self, link, text, button)
 		local url = link:sub(1, #COPY_LINK) == COPY_LINK and link:sub(#COPY_LINK + 1) or nil
 		if url then
@@ -1097,7 +1086,6 @@ local function BuildChat(box)
 		end
 	end)
 	own.msg = msg
-	-- A click on the lines puts the cursor in the typing row.
 	pane:EnableMouse(true)
 	pane:SetScript("OnMouseDown", function() if own.say:IsShown() and not own.say.off then own.say:SetFocus() end end)
 	own.empty = Text(pane, UI.TextFont(UI.TYPE.body), C.dim)
@@ -1116,7 +1104,6 @@ end
 -- Building: the window
 
 local function Build()
-	-- A window of its own (Escape closes it by its name): the game's guild window is never its parent, nor touched.
 	local box = UI.Window({
 		id = "shyskin.guild", portrait = "Interface\\Icons\\INV_Misc_TabardPVP_01", name = "ShySkinGuildWindow", title = WORDS.title, width = L.w, height = L.h,
 		is = "guild",
@@ -1126,14 +1113,11 @@ local function Build()
 		head = { size = "window", title = WORDS.title, close = function() Shut() end },
 		grip = { flow = function() if Stale then Stale() end end, min = { L.least[1], L.least[2] } },
 	})
-	ns.Worn("guild", box)   -- (in your theme, or the game's own look: its Standard switch)
+	ns.Worn("guild", box)
 	own.box = box
-
-	-- The band and the foot stand on the window's body, inside the look's frame and its work round the edge
-	-- (UI.PlaceBand, UI.PlaceFoot); the ground between them with them.
 	UI.Body(box)
 
-	-- The band: your color's wash from the left, a groove along its foot.
+	-- The band: the tabard, the guild's name, the pills and the page switch.
 	local band = CreateFrame("Frame", nil, box)
 	UI.PlaceBand(band, box, L.head0)
 	band:SetHeight(L.band)
@@ -1148,7 +1132,6 @@ local function Build()
 	end
 	own.wash = wash
 	UI.Groove(band, "BOTTOM")
-	-- The tabard: its cloth in the slot, its emblem on it.
 	own.icon = band:CreateTexture(nil, "ARTWORK")
 	own.icon:SetSize(L.icon, L.icon)
 	own.icon:SetPoint("LEFT", L.pad, 0)
@@ -1174,7 +1157,7 @@ local function Build()
 	own.title:SetPoint("TOPLEFT", own.left, -12)
 	own.title:SetPoint("RIGHT", own.switch, "LEFT", -10, 0)
 
-	-- The foot: a hover's foot, its floor under a groove and a lip of light.
+	-- The foot: the status text and the buttons.
 	local foot = CreateFrame("Frame", nil, box)
 	UI.PlaceFoot(foot, box)
 	foot:SetHeight(L.foot)
@@ -1195,17 +1178,17 @@ local function Build()
 	own.b.theirs:HookScript("OnEnter", function(self) UI.Tip(self, WORDS.theirs, WORDS.theirsSay, { side = "TOP" }) end)
 	own.b.theirs:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 
-	-- The reading ground: the look keeps the frame, the band and the foot; the rest stands on the window's plain color.
+	-- The background of the page, between the band and the foot.
 	local ground = CreateFrame("Frame", nil, box)
 	ground:SetPoint("TOPLEFT", band, "BOTTOMLEFT")
 	ground:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT")
 	ground:SetFrameLevel(box:GetFrameLevel() + 1)
 	ground.fill = ground:CreateTexture(nil, "BACKGROUND")
 	ground.fill:SetAllPoints()
-	UI.Paint(ground.fill, UI.GroundColor)   -- (the theme's ground, as every window's)
+	UI.Paint(ground.fill, UI.GroundColor)
 	own.ground = ground
 
-	-- The message of the day, on every page: a notice across the window, a hairline under it.
+	-- The message of the day. own.measure is an invisible copy that tells how tall the edit box has to be.
 	local notice = CreateFrame("Frame", nil, box)
 	notice:SetPoint("TOPLEFT", band, "BOTTOMLEFT", 0, 0)
 	notice:SetPoint("TOPRIGHT", band, "BOTTOMRIGHT", 0, 0)
@@ -1239,7 +1222,6 @@ end
 
 -- Drawing
 
--- The band's width: the body less the look's frame each side, as the band and the foot stand.
 local function Across()
 	return UI.BodyAcross(own.box)
 end
@@ -1272,10 +1254,9 @@ local function DrawBand()
 	own.switch:Refresh()
 	own.box.head.title:SetText(WORDS.title)
 	own.title:SetText(guild.name)
-	-- (The game's own painter: the cloth's color, the emblem's picture, color and width.)
+	-- Blizzard's function sets the emblem's width from its height.
 	own.emblem:SetHeight(L.icon - 6)
 	SetLargeGuildTabardTextures("player", own.emblem, own.icon, nil)
-	-- (A look that shows the tabard in the window's portrait draws it again too.)
 	UI.WindowPortrait(own.box)
 	local facts = { { text = WORDS.online:format(sum.online), tone = sum.online > 0 and "good" or nil },
 		{ text = WORDS.members:format(sum.total) } }
@@ -1284,7 +1265,7 @@ local function DrawBand()
 	Pills(facts)
 end
 
--- A section laid at `y` down its sheet, `column` wide from `x`: returns where the next begins.
+-- Draws a section and returns the y below it. raw: its text. none: shown if that's empty. can: you may edit it.
 local function DrawSection(s, raw, none, can, x, y, column)
 	local sheet = s.sheet
 	local editing = S.edit == s.key
@@ -1303,7 +1284,6 @@ local function DrawSection(s, raw, none, can, x, y, column)
 	end
 	y = y + L.kick + L.kickGap
 
-	-- The words on their page; while they are changed, the box in their place, as tall as what is written.
 	local links = (not editing and raw ~= "") and Links(raw) or {}
 	local inner = column - 2 * L.page
 	s.words:SetShown(not editing)
@@ -1329,7 +1309,6 @@ local function DrawSection(s, raw, none, can, x, y, column)
 	UI.FaceInk(s.box, s.page, face, ink)
 	y = y + tall
 
-	-- Its links, a chip each, wrapping onto the next line.
 	local at, shown = 0, 0
 	if #links > 0 then y = y + L.chipGap + 2 end
 	for i, link in ipairs(links) do
@@ -1355,7 +1334,7 @@ local function DrawSection(s, raw, none, can, x, y, column)
 	return y
 end
 
--- The message of the day across the window; with none, only for those who may write one. Returns its height.
+-- Returns the height it takes. An empty message only shows if you can write one.
 local function DrawNotice(wide)
 	local s = own.sections.motd
 	local can = CanEditMOTD() and true or false
@@ -1375,7 +1354,6 @@ local function DrawBoard(width)
 	sheet:SetWidth(width)
 	local column = width - 2 * L.inset
 	local y = DrawSection(own.sections.info, guild.info, WORDS.noInfo, CanEditGuildInfo() and true or false, L.inset, L.inset, column) + L.section
-	-- What happened lately.
 	own.latelyKick:SetShown(#lately > 0)
 	if #lately > 0 then
 		own.latelyKick:ClearAllPoints()
@@ -1400,7 +1378,7 @@ local function DrawBoard(width)
 	own.board:Update()
 end
 
--- side: beside the chat, who is on under its name; else the roster's page, with its controls.
+-- side: true for the short list beside another page, false for the Roster page.
 local function DrawRoster(width, side)
 	local opt = Opt()
 	own.listW = width - 14
@@ -1414,7 +1392,6 @@ local function DrawRoster(width, side)
 		own.filter:SetCount(1, sum.online)
 		own.filter:SetCount(2, sum.total)
 		own.sort:SetLabel((SORT[opt.sort] or SORTS[1]).by)
-		-- The search takes what the two leave, where that is worth a search.
 		local room = width - 2 * (L.inset - 4) - own.filter:GetWidth() - own.sort:GetWidth() - 2 * L.stripGap
 		own.search:SetShown(room >= L.find)
 		own.search:ClearAllPoints()
@@ -1440,8 +1417,8 @@ local function DrawChat()
 	own.msg:SetPoint("BOTTOMLEFT", own.say, "TOPLEFT", 2, 8)
 	own.msg:SetPoint("BOTTOMRIGHT", own.say, "TOPRIGHT", -2, 8)
 	own.msg:SetPoint("TOP", own.chat, "TOP", 0, -(officers and (L.stripTop + L.strip + 8) or L.stripTop))
-	-- The stream on show is the one picked, read again once it is known or given again.
-	if not S.held and chat.shown ~= chat.streams[S.stream] then ShowChat() end
+	-- The stream ids can arrive after the window opens.
+	if (chat.missed or chat.shown ~= chat.streams[S.stream]) and not Locked() then ShowChat() end
 	own.empty:SetShown(chat.shown ~= nil and own.msg:GetNumMessages() == 0)
 	local can = S.stream == "officer" or C_GuildInfo.CanSpeakInGuildChat()
 	own.say.off = not can
@@ -1451,11 +1428,10 @@ local function DrawChat()
 	own.say.hint:SetShown((own.say:GetText() or "") == "")
 end
 
--- The foot: what is under way at its left; at its right the answer filled (Save, Invite member), the rest quiet words.
 local function DrawFoot()
 	for _, b in pairs(own.b) do b:Hide() end
 	local B = own.b
-	local list, first = {}, false   -- right to left; first: the first of them is the answer
+	local list, first = {}, false   -- buttons from right to left. first: the first one is the main button
 	if Editing() then
 		list, first = { B.save, B.cancel }, true
 	else
@@ -1463,8 +1439,7 @@ local function DrawFoot()
 			list[#list + 1] = B.invite
 			first = true
 		end
-		-- (Each opens a window of the game's from our code: never in gamepad mode, where the game's own state would
-		-- run as ours. The game's key opens its own there: Toggled.)
+		-- These open Blizzard's windows from our code, which would taint its gamepad state.
 		if not UI.PadOn() then
 			if IsGuildLeader() or C_GuildInfo.IsGuildOfficer() then list[#list + 1] = B.control end
 			list[#list + 1] = B.theirs
@@ -1495,11 +1470,9 @@ local function DrawFoot()
 	end
 end
 
--- The body under the message of the day: the page picked; who is on beside the chat and the guild's information where
--- the window is wide enough, the roster's own page across it.
 local function Draw()
 	if S.stale then
-		-- (Read at most once a pace: a large guild's members come and go by the second.)
+		-- A big guild changes all the time, so read it at most once every L.pace seconds.
 		if S.readAt and GetTime() - S.readAt < L.pace then
 			if not S.waiting then
 				S.waiting = true
@@ -1514,7 +1487,7 @@ local function Draw()
 		end
 	end
 	local box = own.box
-	local wide, tall = UI.BodySize(box)   -- (what it holds stands on its body: UI.Body)
+	local wide, tall = UI.BodySize(box)
 	if issecretvalue(wide) or not wide or wide <= 0 then wide = L.w end
 	if issecretvalue(tall) or not tall or tall <= 0 then tall = L.h end
 	local page = S.page
@@ -1562,8 +1535,7 @@ Stale = Shop.Later(function() Refresh() end)
 
 -- Opening and closing
 
--- Ours goes away: by its ×, Escape, the guild key, the module switched off. What it held of the game's is let go of
--- (the stream it asked the game to follow, the keyboard).
+-- The window's OnHide, however it was closed.
 local function Closed()
 	S.open, S.edit = false, nil
 	UI.CopyFieldClose()
@@ -1578,7 +1550,7 @@ Shut = function()
 	if not S.open then return end
 	S.open = false
 	Shy.Hover.Close()
-	if own.box then Shy.HUD.Update(own.box) end   -- (hidden: Closed runs from its OnHide)
+	if own.box then Shy.HUD.Update(own.box) end   -- hides it, because its `shown` reads S.open
 end
 
 Open = function()
@@ -1590,14 +1562,14 @@ Open = function()
 		if not own.box then return end
 	end
 	S.open, S.edit, S.stale, S.readAt = true, nil, true, nil
-	-- The roster and the log are asked for; what the game already has is drawn at once, the rest as it arrives.
+	-- Ask the server for the roster and log. Until they arrive, we draw what the client already has.
 	C_GuildInfo.GuildRoster()
 	QueryGuildEventLog()
 	Shy.HUD.Update(own.box)
 	Refresh()
 end
 
--- The game's own window, asked for from ours: ours steps aside, and the way back stands on the game's until it closes.
+-- Opens Blizzard's window, with a button on it that comes back to ours.
 Theirs = function()
 	local f = Frame()
 	if not f then return end
@@ -1616,13 +1588,11 @@ Theirs = function()
 	ShowUIPanel(f)
 end
 
--- The guild key and the guild's button, after the game has answered them (a post-hook on ToggleGuildFrame): in a
--- guild, the game's window it just opened is put away again, untouched, and ours opens or closes in its place.
--- Whatever else opens the game's window (a guild finder's link, an invitation, Communities in our foot) leaves it be,
--- and so does the key that closes it.
+-- Runs after ToggleGuildFrame, so only for the guild key and the guild button. Anything else that opens Blizzard's
+-- window leaves it open. If Blizzard's window isn't shown here, the key has just closed it.
 local function Toggled()
 	if not (M and M.on) or not IsInGuild() then return end
-	-- In gamepad mode the game's window stays: put away from our code, its gamepad state would run as ours.
+	-- Hiding Blizzard's window from our code would taint its gamepad state.
 	if UI.PadOn() then return end
 	local f = Frame()
 	if not (f and f:IsShown()) then return end
@@ -1635,7 +1605,8 @@ end
 
 local EVENTS = { "GUILD_ROSTER_UPDATE", "GUILD_MOTD", "GUILD_RANKS_UPDATE", "PLAYER_GUILD_UPDATE", "GUILD_EVENT_LOG_UPDATE",
 	"CLUB_MEMBER_ADDED", "CLUB_MEMBER_REMOVED", "CLUB_MEMBER_UPDATED", "CLUB_MEMBERS_UPDATED", "CLUB_MEMBER_PRESENCE_UPDATED",
-	"CLUB_STREAMS_LOADED", "CLUB_STREAM_SUBSCRIBED", "CLUB_MESSAGE_ADDED", "CLUB_MESSAGE_HISTORY_RECEIVED", "PLAYER_REGEN_ENABLED" }
+	"CLUB_STREAMS_LOADED", "CLUB_STREAM_SUBSCRIBED", "CLUB_MESSAGE_ADDED", "CLUB_MESSAGE_HISTORY_RECEIVED", "PLAYER_REGEN_ENABLED",
+	"ADDON_RESTRICTION_STATE_CHANGED" }
 
 local function Hook()
 	hooksecurefunc("ToggleGuildFrame", Toggled)
@@ -1643,7 +1614,7 @@ local function Hook()
 	local watch = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do watch:RegisterEvent(event) end
 	watch:SetScript("OnEvent", function(_, event, ...)
-		-- (The message of the day is kept as the game tells it, open or not: it is there the moment the window is.)
+		-- Keep the message even while the window is closed. See Read.
 		if event == "GUILD_MOTD" then guild.motd, guild.told = Plain((...)) or guild.motd, true end
 		if not (M.on and S.open and own.box) then return end
 		if event == "PLAYER_GUILD_UPDATE" and not IsInGuild() then return Shut() end
@@ -1653,12 +1624,11 @@ local function Hook()
 			if own.empty then own.empty:SetShown(chat.shown ~= nil and own.msg:GetNumMessages() == 0) end
 			return
 		end
-		-- (The game's window asks for the roster again when the server says it changed; it is not up, so we do.)
+		-- true means the roster changed and has to be asked for again. Blizzard's window does it, but it isn't open.
 		if event == "GUILD_ROSTER_UPDATE" and Plain((...)) == true then C_GuildInfo.GuildRoster() end
 		S.stale = true
 		Stale()
 	end)
-	-- (Shut, the chat takes its face as the window next opens.)
 	local function Faced() ChatFace() end
 	Shy:On("SHY_THEME", function()
 		if own.msg and not Shy.WhenSeen(own.msg, own.msg, Faced) then ChatFace() end
@@ -1672,7 +1642,7 @@ local function Paint(m)
 end
 
 local function Clear(m)
-	if m.on then return end   -- a repaint: the layout stays
+	if m.on then return end   -- only a repaint
 	Shut()
 	if own.back then own.back:Hide() end
 end
@@ -1687,7 +1657,7 @@ M = ns.Module({
 	Hook = Hook,
 	Paint = Paint,
 	Clear = Clear,
-	own = own,     -- exposed for inspection
+	own = own,
 	state = S,
 	guild = guild,
 	chat = chat,

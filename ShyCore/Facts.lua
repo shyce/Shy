@@ -1,42 +1,41 @@
--- Shy.Facts: the small things you glance at, read once for the family and said only when one changes.
--- Ask here and listen on the bus, so every place that shows one shows the same.
+-- Shy.Facts: small values shown in several places (durability, bag space, mail, friends, latency). Each is cached, and
+-- SHY_FACT fires when one changes.
 --
---   Facts.Durability() -> low, all      your most worn piece and your gear as a whole, in percent. nil: nothing
---                                       you wear can wear out
---   Facts.Worn() -> { { slot, percent, cost } }   every equipped item that has durability, lowest first (for a
---                                       tooltip). cost: its repair cost in copper, or nil when the game gives none
---   Facts.BagRoom() -> free, total      free and total slots in general-purpose bags. Quivers, ammo pouches and
---                                       soul shard bags are not counted
---   Facts.TIGHT                         free slots at which your bags count as nearly full, for the whole family
---   Facts.Mail() -> true while mail waits        Facts.MailFrom() -> the senders the game names, up to three
+--   Facts.Durability() -> low, all      the lowest item and all your gear, in percent. nil if nothing has durability
+--   Facts.Worn() -> { { slot, percent, cost } }   equipped items with durability, lowest first. `cost` is the repair
+--                                       cost in copper, or nil
+--   Facts.BagRoom() -> free, total      slots in ordinary bags. Quivers, ammo pouches and soul bags don't count
+--   Facts.TIGHT                         at this many free slots, bags count as nearly full
+--   Facts.Mail() -> true if you have new mail
+--   Facts.MailFrom() -> up to three sender names
 --   Facts.Friends() -> how many friends are online in this game
---   Facts.FriendsOnline() -> { { name, level, class, file, area, note, away, tell } }   read as it is asked: for a
---                                       hover. file: the class's file name (its color); tell: the name a whisper goes to
---   Facts.Guild() -> online, total      nil: you have no guild
---   Facts.GuildOnline() -> the same rows as FriendsOnline, and rank (its name) and rankOrder (1 the highest)
---   Facts.Fps() -> whole frames a second
---   Facts.Latency() -> ms to the world (home while the world's is unknown), home, world
---   Facts.Clock(ampm) -> the time as the game's clock shows it
---   Facts.Pet() -> mood, damage, loyalty   the hunter's active pet: happiness (1 unhappy, 2 content, 3 happy), its
---                                       damage at that happiness in percent of normal, and its loyalty trend
---                                       (above 0 gaining, below 0 losing). nil without an active hunter pet
---   Facts.Session() -> seconds, at, gold   seconds since login, the login time (as time() gives it) and the
---                                       copper held at login. Kept across a reload, reset by a login
---   Facts.Watch(owner, on)   the frame rate, the latency and the clock are sampled once a second while anyone
---                            watches; nobody watching, nothing runs and each is read as it is asked
--- Bus: SHY_FACT (name, now, was) when one really changed: "durability", "bags", "mail", "friends", "guild", "pet",
--- "fps", "latency", "clock". A fact nobody has asked for is never read. SHY_PULSE () once a second while watched:
--- for what changes by the second and is no fact (where you stand on the map, a timer).
+--   Facts.FriendsOnline() -> { { name, level, class, file, area, note, away, tell } }   not cached. `file` is the class
+--                                       token ("MAGE"), `tell` the name to whisper
+--   Facts.Guild() -> online, total      nil without a guild
+--   Facts.GuildOnline() -> rows like FriendsOnline's, plus rank (its name) and rankOrder (1 is the highest)
+--   Facts.Fps() -> a whole number
+--   Facts.Latency() -> ms, home, world  `ms` is the world latency, or home while world is unknown
+--   Facts.Clock(ampm) -> the time as text, like the game's clock
+--   Facts.Pet() -> mood, damage, loyalty   a hunter's pet: mood 1 unhappy, 2 content, 3 happy; damage in percent of
+--                                       normal; loyalty above 0 rising, below 0 falling. nil without one
+--   Facts.Session() -> seconds, at, gold   time since login, when that was (as time()), and the copper you had then.
+--                                       A reload keeps it
+--   Facts.Watch(owner, on)              while anyone watches, fps, latency and clock are read once a second.
+--                                       Otherwise they're read each time you ask
+--
+-- SHY_FACT (name, now, was): "durability", "bags", "mail", "friends", "guild", "pet", "fps", "latency" or "clock"
+-- changed. It never fires for a fact nobody has asked for.
+-- SHY_PULSE (): once a second while watched, for things with no fact, like timers and coordinates.
 
 local Facts = {}
 Shy.Facts = Facts
 Facts.TIGHT = 3
 
-local kept, also = {}, {}   -- name -> what it was last read as, and its second number
-local fresh = {}            -- name -> true: read, and nothing has changed it since
-local READ = {}             -- name -> function() return now, more end
+local kept, also = {}, {}   -- by name: the last value, and its second value if it has one
+local fresh = {}            -- by name: true = cached, false = read again when asked, nil = never asked for
+local READ = {}             -- by name: function() return value, second end
 local PULSE = { "fps", "latency", "clock" }
-local COALESCE = 1          -- seconds a burst of friend or guild news is gathered over
+local COALESCE = 1          -- seconds to wait for more friend or guild events before reading
 
 local function Plain(v)
 	if issecretvalue(v) then return nil end
@@ -51,7 +50,7 @@ local function Get(name)
 	return kept[name], also[name]
 end
 
--- Read again, and said if it differs. Nothing for a fact nobody asked for yet.
+-- Reads a fact again and fires SHY_FACT if it changed. Skips facts nobody has asked for.
 local function Tell(name)
 	if fresh[name] == nil then return end
 	local was, wasMore = kept[name], also[name]
@@ -87,7 +86,7 @@ function Facts.Durability()
 	return Get("durability")
 end
 
--- The repair cost of an equipped item, read from the item's tooltip data. Works away from a merchant too.
+-- Returns an item's repair cost from its tooltip data, which works away from a merchant too.
 local function Mend(slot)
 	local data = C_TooltipInfo.GetInventoryItem("player", slot)
 	if type(data) ~= "table" or issecretvalue(data) then return nil end
@@ -160,13 +159,14 @@ local function Short(name)
 	return name:match("^([^%-]+)") or name
 end
 
--- A Battle.net friend's account in this game, in your region: the one the list leads with may be another game's.
+-- Whether a Battle.net game account is online in this version of the game, in your region.
 local function Ours(game)
 	if type(game) ~= "table" or issecretvalue(game) then return false end
 	return Plain(game.isOnline) == true and Plain(game.clientProgram) == BNET_CLIENT_WOW
 		and Plain(game.wowProjectID) == WOW_PROJECT_ID and Plain(game.isInCurrentRegion) == true
 end
 
+-- A friend can be online in several games. gameAccountInfo is only one of them, so check the rest too.
 local function GameAccount(i, account)
 	if Ours(account.gameAccountInfo) then return account.gameAccountInfo end
 	for j = 1, Plain(C_BattleNet.GetFriendNumGameAccounts(i)) or 0 do
@@ -176,7 +176,7 @@ local function GameAccount(i, account)
 	return nil
 end
 
--- A class's file name from the name the game shows (a friend's list says only that).
+-- Returns the class token ("MAGE") for a translated class name. The friends list only gives the name.
 local CLASSES
 local function ClassFile(shown)
 	if type(shown) ~= "string" then return nil end
@@ -189,7 +189,7 @@ local function ClassFile(shown)
 	return CLASSES[shown]
 end
 
--- Your friends online in this game, each once: the character list, then Battle.net friends playing here.
+-- Returns your online friends: character friends first, then Battle.net friends who aren't among them.
 local function People()
 	local list, seen = {}, {}
 	for i = 1, Plain(C_FriendList.GetNumFriends()) or 0 do
@@ -301,7 +301,7 @@ function Facts.Pet()
 	return mood, damage, type(loyalty) == "number" and loyalty or nil
 end
 
--- The login time and the gold held at login, saved per character so a reload does not reset them.
+-- Returns the login time and gold, saved per character so a reload keeps them. `login` starts a new session.
 local function Session(login)
 	ShyCoreCharDB = ShyCoreCharDB or {}
 	local kept = ShyCoreCharDB.session
@@ -318,7 +318,7 @@ function Facts.Session()
 end
 
 ---------------------------------------------------------------------------
--- The pulse: frame rate, latency, the clock
+-- Frame rate, latency and the clock
 ---------------------------------------------------------------------------
 
 READ.fps = function()
@@ -341,7 +341,7 @@ end
 
 local watchers, watched = {}, false
 
--- (Nobody watching: read as it is asked, so it is never a second old.)
+-- With nobody watching, nothing refreshes the cached value, so read it now.
 local function Now(name)
 	if not watched then fresh[name] = false end
 	return Get(name)
@@ -366,7 +366,8 @@ local Sample = Shy.Clocked("facts: the pulse", function()
 	for _, name in ipairs(PULSE) do Tell(name) end
 	Shy:Fire("SHY_PULSE")
 end)
--- Once a second while anyone watches. With nobody left, the beat after stops and asks for no other: one chain at most.
+-- Runs once a second while anyone watches. `beating` stays true until the last timer ends, so a new watcher in that
+-- second doesn't start a second chain.
 local beating = false
 local function Beat()
 	if not watched then
@@ -392,7 +393,7 @@ function Facts.Watch(owner, on)
 end
 
 ---------------------------------------------------------------------------
--- What the game says
+-- Events
 ---------------------------------------------------------------------------
 
 local waiting = {}
@@ -415,7 +416,7 @@ local EVENTS = {
 	UNIT_PET = "pet", UNIT_HAPPINESS = "pet", PET_UI_UPDATE = "pet",
 }
 local GATHERED = { friends = true, guild = true }
-local UNITS = { UNIT_PET = "player", UNIT_HAPPINESS = "pet" }   -- the unit each event is registered for
+local UNITS = { UNIT_PET = "player", UNIT_HAPPINESS = "pet" }   -- ignore these events for other units
 
 local events = CreateFrame("Frame")
 for event in pairs(EVENTS) do events:RegisterEvent(event) end
@@ -423,11 +424,11 @@ events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:SetScript("OnEvent", Shy.Clocked("facts: the glance read", function(_, event, first)
 	local name = EVENTS[event]
 	if not name then
-		-- (PLAYER_ENTERING_WORLD: a login starts a new session. A reload or a loading screen keeps the current one.)
+		-- PLAYER_ENTERING_WORLD. `first` is true at login, false after a reload or loading screen.
 		Session(first == true)
 		for each in pairs(READ) do Tell(each) end
 	elseif UNITS[event] and first ~= UNITS[event] then
-		-- (Someone else's pet.)
+		-- Someone else's pet.
 	elseif GATHERED[name] then
 		Gather(name)
 	else

@@ -1,13 +1,10 @@
--- The minimap's foot: the floor you're on, wherever ShyWay knows the ground. Ground, Underground or Upper level.
--- Plain ground is said quietly; under ground and a level up are said plainly. Where floors stand over each other (a
--- hill over a cave, a hall under a mountain) the words are dim with a "?" while it's a guess, and gold while it's
--- yours. A small dropdown: just the words until the mouse is on it. A click lists the floors there (where there
--- is more than one), why it's that floor under the one you're on, then how your ways keep to the roads (Shy.Way.Paths).
--- A floor picked holds until you leave where floors overlap, and the way starts from it.
--- Before your floor is known, the foot says the paths. The game's coordinates stand down for either; they show
--- only where this world's ground isn't installed.
--- It doesn't change while the mouse is on it or its list is open: it catches up after.
--- Read when the floor or the paths change (SHY_TERRAIN "floor", "roads"), never by the frame.
+-- The label at the bottom of the minimap: which floor you're on, from ShyWay. If your floor isn't known, it shows the
+-- Paths setting instead. Without ShyWay's ground for this world it's hidden, and the game's coordinates show there.
+--
+-- Click it for a list: the floors here if there's more than one, then the Paths choices. A floor you pick lasts until
+-- you reach a spot with only one.
+--
+-- F.Read updates it. It waits while the mouse is on the label or its list is open, so nothing changes under your mouse.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -15,22 +12,25 @@ local C = UI.colors
 
 local F = {
 	words = { [0] = "Ground", "Underground", "Upper level" },
-	auto = "Let Shy pick",     -- after you picked one: back to Shy working out which
+	auto = "Automatic",    -- undoes your pick
 	pathsHead = "Paths",
-	pad = 12,           -- the shade's reach past the words
-	shade = 0.9,        -- the soft dark behind the words, so they read on snow too
-	inset = 3,          -- from the map's bottom edge (the zoom's and the eye's)
-	above = Shy.MINIMAP_LEVEL.over,   -- frame levels over the map: above its pins
-	fade = 0.35,        -- seconds it takes to fade in or out
-	on = false,         -- the skin is on: the foot is ours
-	kinds = nil,        -- what the list was made for, so it is made again only on a change
-	shown = nil,        -- the foot while it is up (it may still be fading in)
-	held = false,       -- a read came while it was in use: done once it's let go
+	pad = 12,           -- how far the shade extends past the words
+	shade = 0.9,        -- shade opacity, so the words are readable over snow
+	inset = 3,          -- from the map's bottom edge. Minimap.lua's Place sets it
+	above = Shy.MINIMAP_LEVEL.over,   -- frame levels over the map, above its pins
+	fade = 0.35,        -- seconds
+	on = false,         -- the minimap is restyled
+	kinds = nil,        -- identifies the current list, to rebuild it only when it changes
+	shown = nil,        -- true while shown or fading in
+	held = false,       -- an update is waiting
+	quiet = false,      -- true: if there's only one floor, the label is hidden while the mouse isn't over the map. Set by
+	                    -- Minimap.lua for the default minimap, where PlayerCoords is below the map and stays visible
+	over = false,       -- the mouse is over the map (F.Point)
 }
 ns.Floor = F
 local label
 
--- Why it's that floor: under the one you're on, in its list.
+-- How we know your floor. Shown under it in the list. The `how` values come from Shy.Way.Floor.
 local function Why()
 	local how, by = F.how, F.by
 	if how == "yours" then return "You picked this one" end
@@ -42,8 +42,8 @@ local function Why()
 	return "A guess. Point at a creature nearby to be sure"
 end
 
--- The words at the foot. Your floor where it's known: dim with a "?" while a guess, gold while yours, plain ground
--- quiet where it's the only floor. Else the paths, dim.
+-- Returns the label's text and color: dim with a "?" for a guess, gold for your pick, dim for ground if it's the only
+-- floor. A nil color is the dropdown's default.
 local function Say()
 	local look = F.look
 	if look == nil and F.many then return "Which floor?", C.dim end
@@ -61,13 +61,12 @@ local function Say()
 	return words, nil
 end
 
--- In use: the mouse on it or its list open. A read waits for it.
 local function Busy()
 	if not (label and label:IsShown()) then return false end
 	return UI.MenuOwner() == label.button or label.button:IsMouseOver()
 end
 
--- Fades the foot in or out, hidden once out. Only while it fades.
+-- Runs only during a fade.
 local fader = CreateFrame("Frame")
 fader:Hide()
 fader:SetScript("OnUpdate", function(self, elapsed)
@@ -76,21 +75,20 @@ fader:SetScript("OnUpdate", function(self, elapsed)
 	local step = elapsed / F.fade
 	if alpha < goal then alpha = math.min(goal, alpha + step) elseif alpha > goal then alpha = math.max(goal, alpha - step) end
 	label:SetAlpha(alpha)
-	-- (Hidden only once it has faded out. Coming in it starts at none, and a first frame can take no time.)
+	-- Check goal too: a fade in can still be at 0 after its first frame, when elapsed is 0.
 	if alpha == 0 and goal == 0 then label:Hide() end
 	if alpha == goal then self:Hide() end
 end)
 F.fader = fader
 
--- The game's coordinates share the bottom's middle: they stand down while ours is there, and come back while it
--- isn't (no ShyWay, or no ground here). Ours keeps the foot with the game's option on too. The panel's
--- Coordinates shows them instead.
+-- The game's coordinates are in the same spot, so they're hidden while the label shows, even if the player turned them
+-- on. Our Coordinates option shows them elsewhere.
 function F.Coords()
 	local coords = MinimapCluster.MinimapContainer.PlayerCoords
-	if coords then coords:SetAlpha(F.on and F.shown and 0 or 1) end
+	if coords then coords:SetAlpha(F.on and F.shown and not F.quiet and 0 or 1) end
 end
 
--- Puts the foot up or takes it down. now: at once, no fade.
+-- Shows or hides the label. now: without a fade.
 local function Show(up, now)
 	up = up and true or nil
 	if F.shown == up and not now then
@@ -115,23 +113,22 @@ local function Show(up, now)
 	fader:Show()
 end
 
--- A floor or a path picked from the list.
+-- value: a floor (number), F.auto, or a Paths choice.
 local function Set(value)
 	if value == F.auto then
 		Shy.Way.Pick(nil)
 	elseif type(value) == "number" then
 		Shy.Way.Pick(value)
 	else
-		Shy.Way.SetPaths(value)
-		Shy.Settings.Refresh()
+		Shy.Settings.Change("Way", "paths", value)
 	end
 end
 
 local function Make()
-	-- (Its list centered on the words: down where there's room, else up over the map.)
+	-- The list opens upward if there's no room below.
 	label = UI.Dropdown(Minimap, nil, {}, function() return F.look end, Set, { small = true, bare = true, side = "below",
 		align = "CENTER", say = Say,
-		-- (nil: the list closed. What waited for it is read now.)
+		-- nil means the list closed.
 		preview = function(value) if value == nil and F.held then F.Read() end end })
 	label.text = label.button.text
 	label.shade = label:CreateTexture(nil, "BACKGROUND")
@@ -144,7 +141,7 @@ local function Make()
 	F.label = label
 end
 
--- The list: the floors here where there's more than one (why it's that one under yours), then the paths.
+-- has[level]: whether there's a floor on that level here.
 local function Items(has)
 	local items = {}
 	if F.many then
@@ -163,8 +160,7 @@ local function Items(has)
 	return items
 end
 
--- What it says: your floor, how sure in its ink; the paths until it's known. Nothing without ShyWay (or with it off),
--- nor where its ground for this world isn't installed.
+-- Updates the label and its list from ShyWay.
 function F.Read()
 	if not label then return end
 	if Busy() then
@@ -182,7 +178,7 @@ function F.Read()
 	if not F.many then look, how = Shy.Way.Level() end
 	F.look, F.how, F.by = look, how, by
 	local has = { [0] = onGround, under, above }
-	-- (Made again only when what it lists changes: which floors, the hand-back, the floor that wears the why.)
+	-- Everything that changes which rows are in the list.
 	local kinds = tostring(Shy.Way.PATHS) .. (F.many and ((onGround and 0 or "") .. (under and 1 or "") .. (above and 2 or "")
 		.. (how == "yours" and "+" or "") .. tostring(look)) or "")
 	if kinds ~= F.kinds then
@@ -191,10 +187,18 @@ function F.Read()
 	else
 		label:Refresh()
 	end
-	Show(true)
+	Show(F.many or F.over or not F.quiet)
 end
 
--- The skin put on or taken off (Minimap.lua). scale: the map's, from the cluster's, so the words keep their size.
+-- Called by Minimap.lua when the mouse enters or leaves the map.
+function F.Point(on)
+	if F.over == on then return end
+	F.over = on
+	if F.quiet then F.Read() end
+end
+
+-- Minimap.lua calls this when the minimap is restyled or restored. scale: the map's scale, which the label cancels out
+-- to keep its size.
 function F.Seat(on, scale)
 	F.on = on
 	if on and not label then Make() end
@@ -207,7 +211,7 @@ function F.Seat(on, scale)
 	F.Read()
 end
 
--- (Also when ShyWay comes or goes, and when a world's ground comes in or you go where there is none.)
+-- "way": ShyWay was turned on or off. "ground": a world's ground loaded.
 Shy:On("SHY_TERRAIN", function(why)
 	if why == "floor" or why == "roads" or why == "way" or why == "ground" then F.Read() end
 end)

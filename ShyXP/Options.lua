@@ -1,17 +1,15 @@
--- Settings: where your bars go and what they show, then each place's own (under the action bars, the stats window),
--- reputation, the hover and the pace. Where they go is also picked on tiles, in setup and in the Screen room.
+-- Settings, and the tiles that pick where your bars go: in setup, on Home, and in the Screen room of the /shy window.
 
 local ADDON, ns = ...
 local T, S = ns.T, ns.Stats
 
 ns.RefreshOptions = Shy.Settings.Refresh
 
-local HEAD = "XP bar"   -- the tiles' caption in the Screen room
+local HEAD = "XP bar"
 
 local function Under() return ns.Place() == "under" end
--- The game's own bars stand under the action bars.
 local function GameBars() return Under() and ns.Style() == "blizzard" end
--- The stats window carries the bars: picked, or standing in while your quests are hidden.
+-- True if the stats window has the bars because your quests are hidden.
 local function StandsIn() return ns.Place() == "quest" and not ns.dockedBy end
 local function Window() return ns.Place() == "box" or StandsIn() end
 local function Tipped()
@@ -19,15 +17,25 @@ local function Tipped()
 	return false, "Stats on hover is off."
 end
 
--- Where your bars go: the list, setup and the Screen room's tiles all pick it this one way.
+-- The strip under your quests uses these colors even with the bands off.
+local function Banded()
+	if T.db.questOverlay or ns.Place() == "quest" then return true end
+	return false, "Quest XP bands is off."
+end
+-- The hover card uses the whole log's color too.
+local function Logged()
+	if T.db.tooltip and T.db.lines.quests then return true end
+	return Banded()
+end
+
 local function Put(place)
 	if T.db.place ~= place then ns.SetPlace(place) end
 end
 
--- Setup and the Screen room's tiles pick it through the list, as a click there would.
+-- For the tiles. Changes it through its row in Settings.
 local function Pick(place) Shy.Settings.Change("XP", "place", place) end
 
--- A color changed: the bars are said again, nothing laid out.
+-- Redraws every bar without laying it out.
 local function Bars()
 	ns.Update()
 	for bar in pairs(ns.bars) do
@@ -46,7 +54,6 @@ local TOOLTIP_LINES = {
 	{ "splits", "Level splits" },
 }
 
--- Whose run the splits are set against: the furthest by default, nobody, or a character of the account's.
 local function Runs()
 	local items = { { value = "auto", text = "Your furthest character" }, { value = "off", text = "Nobody" } }
 	for _, other in ipairs(ns.Splits and ns.Splits.Others() or {}) do
@@ -57,7 +64,7 @@ end
 
 local list = {
 	apply = function() ns.Refresh() end,
-	-- (That an old save was carried over is not a setting: Defaults keeps it.)
+	-- box.full must stay set, or ns.CarryOver would run again.
 	reset = function()
 		local top = T.db.repAtTop
 		T:ResetDB()
@@ -67,15 +74,15 @@ local list = {
 	end,
 	{ key = "place", label = "XP and reputation bars", words = "where place quest window tracker action bars stats window move xp rep",
 		items = function() return ns.Places() end, get = function() return ns.Place() end, set = function(v) Put(v) end,
-		desc = "Where your XP and reputation bars go: under your quests, under your action bars or in the stats window." },
-	{ note = "Your quests are hidden, so they show in the stats window.", alert = true, shown = StandsIn },
+		desc = "Where your XP and reputation bars go." },
+	{ note = "Quests are hidden, so your bars are in the stats window.", alert = true, shown = StandsIn },
 	{ key = "bubbles", label = "Bubbles", words = "5% twenty segments", shown = function() return not GameBars() end,
-		desc = "Marks every 5% on your bars, 20 bubbles a level." },
+		desc = "Marks every 5% on your bars, 20 bubbles a level. A short bar gets fewer." },
 	{ key = "questOverlay", label = "Quest XP bands", words = "overlay hand in log",
-		desc = "Your bar shows where handing in your finished quests would put you, and your whole log after that." },
-	{ key = "questColor", label = "Ready to hand in", color = true, sub = true, apply = Bars,
-		desc = "The color for quests ready to hand in." },
-	{ key = "logColor", label = "Your whole log", color = true, sub = true, apply = Bars,
+		desc = "Your bar shows how far turning in your finished quests would get you, then your whole log." },
+	{ key = "questColor", label = "Ready to turn in", color = true, sub = true, apply = Bars, enabled = Banded,
+		words = "hand in", desc = "The color for quests ready to turn in." },
+	{ key = "logColor", label = "Your whole log", color = true, sub = true, apply = Bars, enabled = Logged,
 		desc = "The color for every quest in your log." },
 	{ note = "Shift-click your XP bar to put your progress in the chat box." },
 
@@ -84,9 +91,9 @@ local list = {
 		get = function() return T.db.barStyle end,
 		set = function(v) T.db.barStyle = v end,
 		items = { { value = "auto", text = "Automatic" }, { value = "shy", text = "Restyled" }, { value = "blizzard", text = "Default" } },
-		desc = "Restyled wears your theme and Default keeps the game's bar. Automatic restyles it on one of our layouts." },
+		desc = "Restyled matches your theme, Default is the game's bar. Automatic uses Restyled on our layouts." },
 	{ key = "blizzText", label = "Default XP text", sub = true, shown = GameBars,
-		desc = "Keeps the game's own XP numbers on its bar." },
+		desc = "Keeps the game's XP numbers on its bar." },
 	{ key = "barText", label = "Progress text",
 		items = { { value = "hover", text = "On hover" }, { value = "always", text = "Always" }, { value = "off", text = "Never" } },
 		desc = "Shows how far along you are and the time to level on the bars." },
@@ -122,8 +129,9 @@ if ns.Rep then
 		{ section = "Reputation, rank and Legacy" },
 		{ key = "repAtTop", label = "Track at max level", words = "reputation pvp rank honor legacy level 60",
 			set = function(v) ns.Rep.SetAtTop(v) end,
-			desc = "At max level your bar follows the next reputation, PvP rank or Legacy you gain, unless you picked one." },
-		{ label = "What it tracks", button = "Pick one", words = "reputation faction pvp rank honor legacy track",
+			desc = "At max level your bar shows your best reputation, then whichever one, PvP rank or Legacy you gain next. "
+				.. "If you pick one yourself, it stays." },
+		{ id = "track", label = "What it tracks", button = "Pick one", words = "reputation faction pvp rank honor legacy track",
 			run = function(button) T:TrackMenu(button) end,
 			says = function() return ns.Rep.Title() or "None" end,
 			desc = "A reputation, your PvP rank or your Legacy track. Right-clicking a bar picks one too." },
@@ -147,8 +155,8 @@ Add({
 	{ key = "compare", label = "Splits against", items = Runs,
 		shown = function() return ns.Splits ~= nil and #ns.Splits.Others() > 0 end,
 		desc = "Compares each level's time with another character's on this account." },
-	{ label = "Your progress", button = "Share", run = function() ns.Share() end, desc = "Puts your progress in the chat box." },
-	{ label = "This level's stats", button = "Reset", confirm = true, run = function()
+	{ id = "share", label = "Your progress", button = "Share", run = function() ns.Share() end, desc = "Puts your progress in the chat box." },
+	{ id = "resetLevel", label = "This level's stats", button = "Reset", confirm = true, run = function()
 		S.ResetLevel()
 		ns.Refresh()
 	end, desc = "Starts this level's time, kills and quests over." },
@@ -156,12 +164,10 @@ Add({
 
 T:Settings(list)
 
--- Where your bars go, as tiles: on setup's Screen page (a tab beside the layout and the cooldowns) and in the
--- /shy window's Screen room. A pick goes on at once, so you see it; setup puts back what stood when you close
--- it without Finish.
+-- The tiles.
 local PLACE = {
-	quest = { glyph = "book", brief = "Under your quests", say = "Your XP and reputation sit at the foot of your quests, whichever list you use." },
-	under = { glyph = "up", brief = "Under the bars", say = "Thin bars under your action bars, where the game puts its own." },
+	quest = { glyph = "book", brief = "Under your quests", say = "Your XP and reputation go under your quests, whichever list you use." },
+	under = { glyph = "up", brief = "Under the bars", say = "Thin bars under your action bars, in the game's usual spot." },
 	box = { glyph = "note", brief = "Stats window", say = "A small window with all your leveling stats. Move it anywhere." },
 }
 local TILE = { H = 76, GAP = 8 }
@@ -191,7 +197,7 @@ local function PlaceTiles(parent, width, get, set)
 	return f
 end
 
--- Home offers the same tiles under this part's row while it is on, as the info bars are.
+-- On Home, under ShyXP's row.
 if Shy.Pieces and Shy.Pieces.Add then
 	local function Tile(value)
 		local words = PLACE[value]
@@ -207,7 +213,7 @@ end
 if not (Shy.Setup and Shy.Setup.Step) then return end
 
 Shy.Setup.Step({
-	id = "xp", order = 21.5, title = "XP bar", glyph = "up", tab = "screen",
+	id = "xp", order = 21.5, title = "XP bar", tab = "screen",
 	ask = "Where do you want your XP bar?",
 	lead = "Pick where your XP and tracked reputation go. You'll see them move as you pick.",
 	brief = function(plan) return (PLACE[plan.xp.place] or PLACE.under).brief end,
@@ -217,10 +223,6 @@ Shy.Setup.Step({
 			plan.xp.place = v
 			Pick(v)
 		end)
-	end,
-	Lines = function(plan)
-		local words = PLACE[plan.xp.place] or PLACE.under
-		return { { text = "XP bar: " .. words.brief:lower(), sub = words.say } }
 	end,
 	Run = function(plan)
 		local answers = { place = plan.xp.place }
@@ -232,9 +234,7 @@ Shy.Setup.Step({
 	PutBack = function(kept) Pick(kept) end,
 })
 
--- The /shy window's Screen room, after the cooldown manager.
 Shy.HubSection("screen", function(page, top)
-	-- (Under the core's fold, open the first time.)
 	local head, holder = Shy.HubFold(page, top, HEAD, { open = true })
 	local tiles = PlaceTiles(holder, page.width, ns.Place, Pick)
 	head:Hold(tiles)

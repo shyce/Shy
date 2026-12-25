@@ -1,21 +1,17 @@
--- What the finder's list has picked, in a window docked at the finder's right: what it is, what you'll be doing,
--- what it gives; and at its foot what to do about it. The list stays as it is, so one thing after another can be
--- looked at.
---   a goal worth doing anywhere (Must.lua)   its glyph and name in gold, why it matters, how far along it you are;
---       then every step of it in order down a rail: done (ticked, mint), the one to do now (gold, with what it asks
---       and who gives it), those to come (quiet), each with its level and what it gives
---   a quest      its name in its difficulty's color, its level and how it stands with you; its chain, when it is
---       one of several (the same rail, this quest lit); what it asks; who gives it; what it gives; its giver's words
---   anything else   what it is, where it comes from or what it gives
--- At the foot: Follow this chain (Chain.lua: your guide steps aside for it; Back to my guide while it is followed),
--- Take me there (onto your route, so the card, the arrow and the trail lead there) and Show on the map (its place
--- on the map and nothing more: no line to it, and your route's lines out of the way while you look).
+-- The window docked at the finder's right, with the details of the row you clicked: a goal (Must.lua), a quest, or
+-- any other result. Goals and chain quests show their steps down a "rail". The buttons at the foot follow the chain
+-- (Chain.lua), put the thing on your route, or only show its place on the map.
 --
---   Detail.Open(result, goal, act)   result: the finder's; goal: Must.lua's, for a goal's row; act: { show(result),
---                                    go(result) }, the finder's own ways to the map and onto your route
---   Detail.Close()                   Detail.Is(result, goal) -> whether that is what it shows
---   Detail.Window(), Detail.Lines(), Detail.Press(label)   the window, what it says, and a press of a button of
---                                    its foot (the tests, a render)
+-- Fill draws the page. It runs on every route rebuild but does nothing unless Sig changed. The texts, item rows and
+-- textures are pooled, so each use must set everything the last one may have changed.
+--
+--   Detail.Open(result, goal, act)   result: the finder's. goal: a Must.List entry, or nil. act: { show(result),
+--                                    go(result) }, what the map and route buttons call
+--   Detail.Close()
+--   Detail.Is(result, goal)          whether it's showing that
+--   Detail.Window()                  nil until first opened
+--   Detail.Lines()                   the page's texts, in the order they were drawn
+--   Detail.Press(label)              clicks the foot button with that label. false when there is none
 
 local ADDON, ns = ...
 local T = ns.T
@@ -30,12 +26,11 @@ local P = {
 	wide = 330, pad = 14, top = 10,
 	title = UI.TYPE.card, text = UI.TYPE.note, caps = UI.TYPE.small, small = UI.TYPE.small,
 	gap = 14, after = 4, row = 26, icon = 20,
-	sign = 20,                       -- a goal's glyph beside its name
-	rail = 8, dot = 6, now = 10, tick = 12, link = 1, names = 24, step = 20,   -- the steps' rail
+	sign = 20,                       -- a goal's glyph
+	rail = 8, dot = 6, now = 10, tick = 12, link = 1, names = 24,   -- the steps' rail
 	button = 24, between = 6,
-	story = 1200,                    -- letters of a giver's words before they are cut
-	-- (A plain white picture for a rule or a line: every piece of the page is a picture from a file, so one taken up
-	-- again as another kind of piece keeps nothing of what it was.)
+	story = 1200,                    -- most letters of the description
+	-- Lines use this file rather than SetColorTexture, so a pooled texture can be reused as a glyph.
 	solid = "Interface\\Buttons\\WHITE8X8",
 }
 
@@ -44,7 +39,7 @@ local showing                    -- { result, goal, act }
 local texts, items, marks = {}, {}, {}
 local used = { texts = 0, items = 0, marks = 0 }
 
--- The page's pieces
+-- Page pieces. Those that take a y return the y below them.
 
 local function Text(parent, size, color, wrap, brand)
 	used.texts = used.texts + 1
@@ -65,7 +60,6 @@ local function Text(parent, size, color, wrap, brand)
 	return text
 end
 
--- A texture of the page's: a rule, a rail's link, a dot, a glyph.
 local function Mark(parent, layer)
 	used.marks = used.marks + 1
 	local mark = marks[used.marks]
@@ -80,7 +74,7 @@ local function Mark(parent, layer)
 	return mark
 end
 
--- Words that wrap, `wide` across from `x`. Returns the y under them.
+-- Wrapped text from `x` to `wide`, both measured from the page's left edge.
 local function Words(parent, y, x, wide, words, size, color, brand)
 	local text = Text(parent, size or P.text, color, true, brand)
 	text:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -y)
@@ -89,7 +83,6 @@ local function Words(parent, y, x, wide, words, size, color, brand)
 	return y + math.ceil(text:GetStringHeight())
 end
 
--- A heading: quiet capitals, a hairline running on to the right.
 local function Heading(parent, y, wide, words)
 	local text = Text(parent, P.caps, C.dim, false)
 	text:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -y)
@@ -98,8 +91,10 @@ local function Heading(parent, y, wide, words)
 	rule:SetTexture(P.solid)
 	UI.Paint(rule, C.border, UI.RULE.faint)
 	rule:SetHeight(1)
-	rule:SetPoint("LEFT", text, "RIGHT", 6, 0)
-	rule:SetPoint("RIGHT", parent, "TOPLEFT", wide, -(y + P.caps / 2))
+	-- Both ends hang on the page at a whole pixel. Hung on the text and the page, a 1px line can draw 0 or 2 pixels thick.
+	local middle = -math.floor(y + P.caps / 2)
+	rule:SetPoint("TOPLEFT", parent, "TOPLEFT", math.ceil(text:GetStringWidth()) + 6, middle)
+	rule:SetPoint("TOPRIGHT", parent, "TOPLEFT", wide, middle)
 	return y + P.caps + 8
 end
 
@@ -118,8 +113,7 @@ local function ItemClick(self)
 	if link and IsModifiedClick() then HandleModifiedItemClick(link) end
 end
 
--- An item or a spell it gives (Offer.lua's row): its picture in a slot, its name, what it is to you; the game's
--- tooltip under the mouse.
+-- One reward. row: from ns.Offer.ItemRow, or Gives' spell row.
 local function Item(parent, y, wide, row)
 	used.items = used.items + 1
 	local item = items[used.items]
@@ -161,12 +155,21 @@ local function Item(parent, y, wide, row)
 	return y + P.row
 end
 
--- What a quest gives, as Offer.lua's rows: the ones to choose from first, then the rest, then a spell.
+-- Items on the page whose name, color and slot the game hadn't loaded yet.
+local unloaded = {}
+
+local function Reward(each)
+	local row = ns.Offer.ItemRow(each)
+	if not row.link then unloaded[each.item] = true end
+	return row
+end
+
+-- A quest's rewards as rows, choices first, and its D.Offer.
 local function Gives(id)
-	local offer, itemRow, rows = D.Offer(id), ns.Offer and ns.Offer.ItemRow, {}
-	if not (offer and itemRow) then return rows, offer end
-	for _, each in ipairs(offer.choices) do rows[#rows + 1] = itemRow(each) end
-	for _, each in ipairs(offer.items) do rows[#rows + 1] = itemRow(each) end
+	local offer, rows = D.Offer(id), {}
+	if not offer then return rows, offer end
+	for _, each in ipairs(offer.choices) do rows[#rows + 1] = Reward(each) end
+	for _, each in ipairs(offer.items) do rows[#rows + 1] = Reward(each) end
 	if offer.spell then
 		rows[#rows + 1] = { icon = C_Spell.GetSpellTexture(offer.spell), text = C_Spell.GetSpellName(offer.spell) or "A spell",
 			spell = offer.spell, right = "You learn it", rightColor = C.dim }
@@ -174,7 +177,7 @@ local function Gives(id)
 	return rows, offer
 end
 
--- The names of what a quest gives, for a line under a step: "Old Toolbox, Flint and 1 more".
+-- The rewards' names in one line, without their color codes. nil when it gives none.
 local function GivesWords(id)
 	local rows = Gives(id)
 	local names = {}
@@ -186,7 +189,6 @@ local function GivesWords(id)
 	return table.concat(names, ", ")
 end
 
--- Who gives a quest and where: "Marshal McBride, Elwynn Forest", "From the Torn Scroll".
 local function Giver(quest)
 	local start = ns.Why and ns.Why.Starts(quest)
 	if not start then return nil end
@@ -196,9 +198,8 @@ local function Giver(quest)
 	return start.name .. (zone and (", " .. zone) or "") .. (far and far ~= "" and ("  \194\183  " .. far) or "")
 end
 
--- A chain's steps down a rail: a tick for one done, a gold dot for the one to do now (`lit`: that quest, else the
--- first not done), a quiet dot for those to come, a line joining them. Under the one to do now, what it asks and who
--- gives it; under any, what it gives.
+-- The chain's steps, with a tick or a dot each and a line joining them. The step whose id is `lit`, else the first
+-- one not done, is highlighted and also shows what the quest asks and who gives it.
 local function Steps(parent, y, wide, steps, lit)
 	local now
 	for i, step in ipairs(steps) do
@@ -228,7 +229,6 @@ local function Steps(parent, y, wide, steps, lit)
 			UI.Tint(dot, current and C.alert or C.dim, current and 1 or 0.55)
 		end
 		dot:SetPoint("CENTER", parent, "TOPLEFT", P.rail, -(y + 7))
-		-- (The line from the step before: mint while both are behind you.)
 		if last then
 			local link = Mark(parent, "ARTWORK")
 			link:SetTexture(P.solid)
@@ -298,7 +298,7 @@ local function GoalPage(body, y, wide, goal, chain)
 	if #says > 0 then y = Words(body, y, 0, wide, table.concat(says, "  \194\183  "), P.small, C.dim) end
 	y = Heading(body, y + P.gap, wide, "What you'll do")
 	if goal.weekly then
-		-- (One a week: only this week's.)
+		-- Only this week's quest.
 		local only = {}
 		for _, step in ipairs(steps) do
 			if step.id == goal.id then only[1] = step end
@@ -366,15 +366,14 @@ local function ThingPage(body, y, wide, result)
 	if result.detail and result.detail ~= "" then y = Words(body, y, 0, wide, result.detail, P.small, C.dim) end
 	local id = result.ids[1]
 	if result.kind == "items" then
-		local item = D.Item(id)
-		if item and item.sources[1] then
-			y = Heading(body, y + P.gap, wide, "Where it comes from")
-			for i, source in ipairs(item.sources) do
-				local thing = i <= 8 and D.Thing(source.kind, source.id)
-				if thing then
-					local words = (SOURCE[source.kind] or "%s"):format(thing.name) .. (source.chance and ("  \194\183  " .. source.chance .. "%") or "")
-					y = Words(body, y, 0, wide, words, P.text, C.text) + 2
-				end
+		local item, n = D.Item(id), 0
+		for _, source in ipairs(item and item.sources or {}) do
+			local thing = n < 8 and ns.Find.Source(source, id)
+			if thing then
+				n = n + 1
+				if n == 1 then y = Heading(body, y + P.gap, wide, "Where it comes from") end
+				local words = (SOURCE[source.kind] or "%s"):format(thing.name) .. (source.chance and ("  \194\183  " .. source.chance .. "%") or "")
+				y = Words(body, y, 0, wide, words, P.text, C.text) + 2
 			end
 		end
 	elseif result.kind == "npcs" then
@@ -390,7 +389,7 @@ local function ThingPage(body, y, wide, result)
 end
 
 local Fill
-local Flow                       -- the window's size changed: its page and its foot laid for it (Make)
+local Flow                       -- (width, height): lays everything out for the body's new size. Set in Make
 
 local function Following(chain)
 	return chain ~= nil and ns.Chain ~= nil and ns.Chain.Doing() == chain.words
@@ -408,30 +407,27 @@ local function Make()
 			return showing ~= nil and finder ~= nil and finder:IsShown()
 		end,
 		strata = "HIGH",
-		-- (It flows: told its body's size as it is sized, by hand or by the finder it stands beside.)
 		grip = { flow = function(_, width, height)
 			if Flow then Flow(width, height) end
 		end, min = { 260, 300 } },
 		head = { size = "window", icon = T.mark, title = "Details" },
-		-- (Docked at the finder's right, as tall as it is.)
+		-- tall: takes the finder's height.
 		dock = { to = "shyquest.find", side = "RIGHT", label = "Beside the finder", tall = true },
 		close = function() Detail.Close() end,
 	})
 	local body = UI.Body(win)
 	local top = UI.HEAD.window.line + UI.HEAD.window.lip + P.top
-	-- The gold wash down from the head while it shows a goal, or a chain being followed.
+	-- A gold tint under the head, for a goal or the chain you're following. Fill sets its sides.
 	win.wash = body:CreateTexture(nil, "BACKGROUND")
-	win.washTop = top - P.top   -- (its sides inside the look's frame, laid as it is drawn)
+	win.washTop = top - P.top
 	win.wash:SetHeight(110)
 	win.wash:SetColorTexture(1, 1, 1, 1)
 	win.wash:Hide()
 	win.scroll = UI.ScrollArea(body, P.wide - P.pad * 2, 300, { smooth = true })
 	win.scroll:SetPoint("TOPLEFT", body, "TOPLEFT", P.pad, -top)
-	-- The foot: what to do about it, the first the one most likely wanted. Three buttons, each with its one job, made
-	-- once: what a page changes of them is only what differs (a button hidden and shown again under the mouse would
-	-- lose its light and take it up anew).
+	-- The foot's three buttons, made once. Pages change them through Set, only where they differ: hiding and showing
+	-- a button under the mouse would restart its highlight.
 	local function Foot(act)
-		-- (Made as wide as it stands, so its words have their room.)
 		local button = UI.Button(body, "", P.wide - P.pad * 2, act)
 		button:SetHeight(P.button)
 		button:Hide()
@@ -452,21 +448,20 @@ local function Make()
 	win.map:SetLabel("Show on the map")
 	win.go.says, win.map.says = "Take me there", "Show on the map"
 	win.buttons = { win.follow, win.go, win.map }
-	-- On the gamepad the pad starts on the first thing to do about it.
+	-- The gamepad cursor starts on the first button.
 	UI.PadFirst(win, function()
 		for _, button in ipairs(win.buttons) do
 			if button:IsVisible() then return button end
 		end
 	end)
-	-- The buttons from the foot up, and the page in the room over them. Laid when the window's size or how many
-	-- buttons show changes, not at every page.
+	-- Stacks the shown buttons from the bottom up and gives the page the rest. Runs only when the window's size or
+	-- the number of buttons changes.
 	local function Lay()
 		local at = 0
 		for i = #win.buttons, 1, -1 do
 			local button = win.buttons[i]
 			if button:IsShown() then
-				-- (Sized, not stretched between two points: its words are fitted to the width it is told, and are
-				-- fitted again here for the width it now has.)
+				-- SetLabel fits the text to the width set here, so don't anchor both sides instead.
 				button:ClearAllPoints()
 				button:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", P.pad, P.pad + at * (P.button + P.between))
 				button:SetWidth(math.max(60, win.across - P.pad * 2))
@@ -485,10 +480,7 @@ local function Make()
 		Lay()
 		if showing then Fill() end
 	end
-	-- (As it is made: its body's size now.)
 	Flow(UI.BodySize(win))
-	-- What it shows changes as you play (a quest taken, a level gained, a chain begun or over): Fill looks, and lays
-	-- the page again only when it would say something else.
 	ns.OnRoute(function(rebuilt)
 		if rebuilt and showing and win:IsShown() then Fill() end
 	end)
@@ -498,10 +490,20 @@ local function Make()
 	Shy:On("SHYQUEST_FINDER", function(open)
 		if not open then Detail.Close() end
 	end)
+	-- Items often load several to a frame, so draw the page again in the next one.
+	local again = Shy.Clocked("ShyQuest details: items loaded", Fill)
+	local loads = CreateFrame("Frame")
+	loads:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+	loads:SetScript("OnEvent", function(_, _, item, success)
+		if not (success and unloaded[item] and showing) then return end
+		unloaded[item] = nil
+		showing.sig = nil
+		C_Timer.After(0, again)
+	end)
 	return win
 end
 
--- A button of the foot shown or not, with its words: only what differs is set. Returns whether it shows.
+-- Updates a foot button. A nil label or primary leaves that alone. Returns `shown`.
 local function Set(button, shown, label, primary)
 	if label and button.says ~= label then
 		button.says = label
@@ -515,8 +517,7 @@ local function Set(button, shown, label, primary)
 	return shown
 end
 
--- What the page would say, as one string: the thing, how the log and your level stand, the chain followed, the
--- page's width. The same string: the same page, and nothing is laid.
+-- Everything the page depends on, as one string. Fill skips the work while it's unchanged.
 local sigParts = {}
 local function Sig(wide)
 	local result, goal = showing.result, showing.goal
@@ -526,12 +527,32 @@ local function Sig(wide)
 	return table.concat(sigParts, ":", 1, 9)
 end
 
+-- Must.List makes new entries whenever the log changes. Takes the new one for the goal showing, with its next quest.
+local function Renew()
+	local goal = showing.goal
+	if not goal then return end
+	local now, later = ns.Must.List()
+	for i = 1, #now + #later do
+		local each = now[i] or later[i - #now]
+		if each.chain == goal.chain then
+			showing.goal = each
+			if each.id ~= goal.id then
+				showing.result = { kind = "quests", name = D.Name("quests", each.id), ids = { each.id }, browse = true }
+				if ns.Find.Picked then ns.Find.Picked() end
+			end
+			return
+		end
+	end
+end
+
 Fill = function()
 	if not (win and showing) then return end
+	Renew()
 	local wide = math.max(60, win.scroll:GetWidth() - 14)
 	local sig = Sig(wide)
 	if showing.sig == sig then return end
 	showing.sig = sig
+	wipe(unloaded)
 	local result, goal, act = showing.result, showing.goal, showing.act
 	local chain = ChainOf(showing)
 	showing.chain = chain
@@ -550,7 +571,6 @@ Fill = function()
 	for i = used.items + 1, #items do items[i]:Hide() end
 	for i = used.marks + 1, #marks do marks[i]:Hide() end
 	body:SetHeight(math.max(1, y + P.gap))
-	-- The wash: gold for a goal, stronger while its chain is the one you follow.
 	local following = Following(chain)
 	local wash = (goal or following) and (following and 0.26 or 0.13) or 0
 	if win.washed ~= wash then
@@ -559,7 +579,7 @@ Fill = function()
 		Shy.Gradient(win.wash, "VERTICAL", gold[1], gold[2], gold[3], 0, gold[1], gold[2], gold[3], wash)
 		win.wash:SetShown(wash > 0)
 	end
-	-- (Its sides inside the look's frame and its work round the edge: UI.BodyFlush.)
+	-- Keep it clear of the look's frame art at the sides. The look can change, so set it every time.
 	if wash > 0 then
 		local l, r = UI.BodyFlush(win)
 		local face = UI.Body(win)
@@ -567,7 +587,7 @@ Fill = function()
 		win.wash:SetPoint("TOPLEFT", face, "TOPLEFT", math.max(1, l), -win.washTop)
 		win.wash:SetPoint("RIGHT", face, "RIGHT", -math.max(1, r), 0)
 	end
-	-- The foot: following a chain leads where there is one; else going there.
+	-- With a chain, "Follow" is the primary button. Otherwise "Take me there" is.
 	local count = 0
 	local follows = chain ~= nil and ns.Chain ~= nil
 	if Set(win.follow, follows, following and "Back to my guide" or goal and goal.weekly and "Follow this quest" or "Follow this chain",
@@ -587,14 +607,12 @@ end
 function Detail.Open(result, goal, act)
 	showing = { result = result, goal = goal, act = act }
 	Make()
-	win.made = true
 	win:Show()
 	win:Raise()
 	win.scroll:SetVerticalScroll(0)
 	Fill()
 end
 
--- A press of the foot's button that says `label` (whoever drives it: the tests). Returns whether there was one.
 function Detail.Press(label)
 	for _, button in ipairs(win and win.buttons or {}) do
 		if button:IsShown() and button.says == label then
@@ -612,7 +630,6 @@ function Detail.Close()
 	if ns.Find and ns.Find.Picked then ns.Find.Picked() end
 end
 
--- Whether that is what it shows: the same kind of thing by the same ID, the same goal.
 function Detail.Is(result, goal)
 	if not (showing and result and win and win:IsShown()) then return false end
 	local mine = showing.result
@@ -622,7 +639,6 @@ end
 
 function Detail.Window() return win end
 
--- What it says, top to bottom as it was laid (whoever reads it: the tests, a render).
 function Detail.Lines()
 	local out = {}
 	for i = 1, used.texts do out[i] = texts[i]:GetText() or "" end

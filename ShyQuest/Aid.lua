@@ -1,17 +1,12 @@
--- First Aid as your way to healing potions. Adds stops to learn it and train its recipes, a row to
--- make the potions once your bags hold the materials, and the herb from a nearby auction house.
--- Cloth in your bags goes to the bandages that raise the skill most per cloth, while a skill-up is
--- likely. Cloth that a trainer's next recipe or rank would use far better is saved for that.
---   Recipes: Data/Supplies.lua (ns.data.aid). Only the server knows what a trainer charges, so the
---     cost is read from a first aid trainer's window and saved per account (T.db.aid). Until one
---     has been seen, the trainer is a stop while no potion recipe is known.
---   Known: from the spellbook, a trainer's list, and the game saying a recipe was learned
---     (ns.char.aid). The skill is read the way the game's skills window reads it (C_SkillInfo).
---   Vials and spices are vendor goods. Supplies.lua buys them (Supplies.Mats).
---   Everything follows the healing potions amount (Supplies.lua). Set to Off, none of this shows.
---   Making: the row's count follows the bags, and a batch begun keeps its row until it's made. "Do this now"
---     makes them (Card.lua, ns.MakeNow).
--- Nothing is trained or bought for you, and nothing is made until you ask.
+-- First Aid errands. On Forever, First Aid makes healing potions as well as bandages.
+--   aid      visit a trainer, to learn First Aid or its next recipes
+--   aidmake  make potions, or use up cloth on bandages that raise the skill
+--   aidherb  buy the potions' herb at a nearby auction house
+-- All three are off when the healing potions amount is Off (Supplies.lua). Supplies.lua also buys the vials and
+-- spices, from the list Supplies.Mats gives it.
+--
+-- Recipes are in ns.data.aid (Data/Supplies.lua). The client doesn't know what trainers charge, so the prices are
+-- saved from the trainer's window.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -21,26 +16,29 @@ local UI = Shy.UI
 local Aid = {}
 ns.Aid = Aid
 
--- A trainer's list: ["Name"] or ["Name|rank"] = { skill, level, copper }; and who showed one, by NPC.
-T.defaults.aid = { list = {}, trainers = {} }
-T.keep.aid = true            -- read from the game: per account, not per profile
+-- list: what trainers teach, ["Name"] or ["Name|rank"] = { skill, level, copper }. trainers: [npc] = true.
+-- taught: [npc] = { [key] = true }, what that trainer has listed.
+T.defaults.aid = { list = {}, trainers = {}, taught = {} }
+T.keep.aid = true            -- shared by the account, not part of a profile
 
-local LEARN = 5              -- level from which learning it is a stop
-local LISTED = 800           -- yards: a trainer or an auctioneer this near gets a row on the card
-local TRAINER_WORTH = 900    -- yards of walk the trainer is worth, off the way (R.Passing)
-local WORTH = 3              -- points of skill the cloth must be good for to get a row; less waits for more cloth
-local SLIM = 0.3             -- a bandage less likely than this to raise the skill is no use of cloth
-local MOST = 400             -- bandages thought ahead
-local NEXT_RANK = 25         -- a rank is taught this far under the cap of the one before
-local RANK = 75              -- what a rank adds to the cap
-local TITLES = { "First Aid Trainer", "Physician" }   -- what its trainers are called (Data/Town.lua)
+local LEARN = 5              -- level at which you're sent to learn First Aid
+local LISTED = 800           -- yards: a trainer or auctioneer this close gets a row even if it isn't on your way
+local TRAINER_WORTH = 900    -- how far off your way the trainer may be, in yards (R.Passing)
+local WORTH = 3              -- the cloth row needs at least this many expected skill points
+local SLIM = 0.3             -- bandages with a lower chance of a skill point are skipped
+local MOST = 400             -- the most bandages to plan ahead
+local NEXT_RANK = 25         -- the next rank is taught this many points below your cap
+local RANK = 75              -- how much a rank raises the cap
+local TITLES = { "First Aid Trainer", "Physician" }   -- the trainers' titles in Data/Town.lua
 
-local recipes                -- { spell, kind, item, count, yellow, grey, auto, needs = { { id, count }, ... } }, highest first
-local line = {}              -- skill lines: aid, tailor, herbs
-local state, from            -- last result of Work, and the supplies it went by
+-- { spell, kind, item, count, yellow, grey, auto, needs = { { id, count }, ... }, takes }, highest skill first.
+-- kind: "p" potion, "b" bandage. auto: comes with the skill. takes: how many materials one uses.
+local recipes
+local line = {}              -- skill line ids: aid, tailor, herbs
+local state, from            -- the last result of Work, and the supplies table it used
 local stale = true
-local put                    -- "Not now": the row to make this, this many, stays away
-local begun                  -- the recipe you're making a batch of: its row stays until the batch is made
+local put                    -- "Not now" hides this recipe and count ("spell:count")
+local begun                  -- the recipe you're making. Its row stays until the materials run out
 
 local function Load()
 	if recipes then return end
@@ -60,7 +58,7 @@ local function Load()
 		if a.yellow ~= b.yellow then return a.yellow > b.yellow end
 		return a.spell < b.spell
 	end)
-	-- (What the potions are made of, counted with the supplies: Supplies.Mats reads it.)
+	-- Supplies.lua has to notice when these change in your bags.
 	for _, recipe in ipairs(recipes) do
 		for _, need in ipairs(recipe.needs) do Supplies.Counted(need[1]) end
 	end
@@ -68,14 +66,13 @@ local function Load()
 	line.aid, line.tailor, line.herbs = tonumber(aid), tonumber(tailor), tonumber(herbs)
 end
 
--- A skill's points and their cap, as the game's skills window has them; 0 and 0 for one the
--- character has not learned.
+-- A skill's points and cap. 0 and 0 if you haven't learned it.
 local function Skill(id)
 	local info = id and C_SkillInfo.GetSkillLineInfoByID(id)
 	return info and info.rank or 0, info and info.maxRank or 0
 end
 
--- This character's: { known = { [a trainer's entry] = true }, skip }.
+-- Saved per character. known: the keys of T.db.aid.list you've learned. skip: the level you pressed "Not now" at.
 local function Mine()
 	local mine = ns.char.aid
 	if not mine then
@@ -95,13 +92,13 @@ local function Name(id)
 	return C_Item.GetItemNameByID(id) or D.Name("items", id) or "them"
 end
 
--- Whether vendors sell this: the rest is found, or bought from other players.
+-- Whether vendors sell this material.
 local function Sold(id)
 	local item = Supplies.Item(id)
 	return item ~= nil and item.mat == true
 end
 
--- How many of a recipe the bags hold the makings of.
+-- How many times you can make a recipe from your bags.
 local function Can(recipe)
 	local most
 	for _, need in ipairs(recipe.needs) do
@@ -111,18 +108,17 @@ local function Can(recipe)
 	return most or 0
 end
 
--- The chance that making it raises the skill: sure until it turns yellow, none once it is grey.
+-- The chance of a skill point: certain until the recipe turns yellow, then falling to 0 at grey.
 local function Chance(recipe, skill)
 	if skill < recipe.yellow then return 1 end
 	if skill >= recipe.grey then return 0 end
 	return (recipe.grey - skill) / (recipe.grey - recipe.yellow)
 end
-Aid.Chance = Chance          -- any recipe with `yellow` and `grey` (Camp.lua's cooking)
+Aid.Chance = Chance          -- Camp.lua uses it for cooking
 
--- The cloth in the bags made into bandages one at a time, each the one likeliest to raise the skill
--- for the cloth it takes, as far as that is still likely. `more`: recipes to count as known, `cap`:
--- the cap to count on (what a trainer would teach now). Returns the bandages in the order they come
--- up, { { recipe, count, points }, ... }, and the points of skill all of it should bring.
+-- Plans the bandages to make from your cloth, one at a time. Each is the one with the best chance of a skill point
+-- per cloth. `more` ([recipe] = true) and `cap` plan as if you'd already been to the trainer.
+-- Returns { { recipe, count, points }, ... } in the order to make them, and the total points to expect.
 local function Cloth(now, more, cap)
 	local known, left, legs, points, skill = {}, {}, {}, 0, now.skill
 	cap = cap or now.cap
@@ -166,13 +162,12 @@ local function Work()
 	from = supplies
 	if not supplies or not T.db.supplies.on or T.db.supplies.carry.heal == 0 then return end
 	local skill, cap = Skill(line.aid)
-	-- Learned: the skills window has it, or a trainer was seen to have taught something of it.
 	state = { level = supplies.level, skill = skill, cap = cap, has = skill > 0 or cap > 0 or next(Mine().known) ~= nil,
 		tailor = Skill(line.tailor) > 0, herbalist = Skill(line.herbs) > 0 }
 	for _, plan in ipairs(supplies.plans) do
 		if plan.key == "heal" then state.plan = plan end
 	end
-	-- The potion to make: the strongest known that counts at this level. And one stronger still to learn.
+	-- The strongest potion you can make and use at your level, and the strongest one you haven't learned.
 	for _, recipe in ipairs(recipes) do
 		local item = recipe.kind == "p" and Supplies.Item(recipe.item)
 		if item and item.level <= state.level and not state.potion then
@@ -185,16 +180,20 @@ local function Work()
 	end
 end
 
--- Where first aid stands: { level, skill, cap, has, tailor, herbalist, plan (the healing potions'),
--- potion (the recipe to make them by), learn (a better one not known yet) }, or nil when it is off.
+-- Your First Aid, or nil when it's off:
+--   level, skill, cap
+--   has                 you've learned First Aid
+--   tailor, herbalist   you have that profession
+--   plan                the healing potions' plan from Supplies.lua
+--   potion, learn       the recipe to make potions with, and one still to learn
 function Aid.Now()
 	if not ns.char then return nil end
 	if stale or Supplies.Now() ~= from then Work() end
 	return state
 end
 
--- What the potion's vendor goods come to: enough for every potion short, and worth a stop once
--- the bags hold the rest of one.
+-- The vendor materials for the potions you're short of: [item] = { carry, urgent }. `urgent` ones are worth a stop,
+-- because you already have the rest for at least one potion.
 function Supplies.Mats()
 	local now = Aid.Now()
 	local recipe, plan = now and now.potion, now and now.plan
@@ -217,10 +216,11 @@ function Supplies.Mats()
 	return out
 end
 
--- The herb the potions short still take: { { id, count }, ... }.
+-- The herbs to buy for the potions you're short of: { { id, count }, ... }. Empty if you play without the auction
+-- house.
 local function Herbs(now)
 	local recipe, plan, buy = now.potion, now.plan, {}
-	if not recipe or not plan then return buy end
+	if not recipe or not plan or not ns.Stock.UsesAuctions() then return buy end
 	for _, need in ipairs(recipe.needs) do
 		local missing = need[2] * (plan.carry - plan.have) - C_Item.GetItemCount(need[1])
 		if not Sold(need[1]) and missing > 0 then buy[#buy + 1] = { id = need[1], count = missing } end
@@ -230,7 +230,8 @@ end
 
 -- The trainer
 
--- What a trainer would teach now that is worth having: { { name, cost }, ... } and the gold for it.
+-- What a trainer can teach you now that's worth learning: { { name, cost, recipe, rank }, ... } and the total in
+-- copper. Potions, ranks, and bandages unless you're a tailor.
 local function Due(now)
 	local want, mine = {}, Mine()
 	for _, recipe in ipairs(recipes) do
@@ -243,7 +244,7 @@ local function Due(now)
 	local due, cost = {}, 0
 	for key, entry in pairs(T.db.aid.list) do
 		local name = key:match("^(.-)|") or key
-		-- A rank is named for the skill ("Journeyman First Aid"); the next one is taught just under the cap.
+		-- Ranks are named after the skill, like "Journeyman First Aid".
 		local rank = own ~= nil and (name == own or name:sub(-#own - 1) == " " .. own) and now.cap > 0 and entry[1] >= now.cap - NEXT_RANK
 		if not mine.known[key] and entry[1] <= now.skill and entry[2] <= now.level and (want[name] or rank) then
 			due[#due + 1] = { name = name, cost = entry[3], recipe = want[name] or nil, rank = rank == true }
@@ -254,15 +255,15 @@ local function Due(now)
 	return due, cost
 end
 
--- What to do with the cloth, worked out once for each look at the bags: { legs, points } as Cloth
--- gives them, and `waits` when what a trainer would teach now makes the cloth worth that many
--- points instead. Then the cloth is kept for it, but for what would be made first either way.
--- The plan let go, to be worked out again: the gold crossed what a trainer asks.
+-- Runs when your gold crosses the trainer's price.
 function Aid.Recount()
 	stale = true
 	Supplies.Stale()
 end
 
+-- What to do with your cloth: { legs, points } from Cloth, kept until `now` is rebuilt.
+-- If training first would get at least WORTH more points from it, `waits` is the points you'd get then, and `legs`
+-- has only the bandages you'd make first either way.
 local function Plans(now)
 	local plan = now.cloth
 	if plan then return plan end
@@ -271,7 +272,6 @@ local function Plans(now)
 	if now.tailor or not now.has then return plan end
 	plan.legs, plan.points = Cloth(now)
 	local due, cost = Due(now)
-	-- (Gold that crosses what the trainer asks changes the plan: it is worked out again then.)
 	local weighs = ns.Weighed("aid", Aid.Recount)
 	if #due > 0 and cost > 0 then weighs[1] = cost end
 	if #due == 0 or cost > Shy.Money() or (Mine().skip or 0) >= now.level then return plan end
@@ -327,7 +327,7 @@ local function Points(points)
 	return whole == 1 and "1 point" or whole .. " points"
 end
 
--- The trainer as a route errand (R.AddErrand), or nil.
+-- The "aid" errand.
 local function Train(lead)
 	local weighs = ns.Weighed("aidtrain")
 	local now = Aid.Now()
@@ -343,7 +343,7 @@ local function Train(lead)
 			title = #due == 1 and ("Train: " .. due[1].name) or ("Train: %d First Aid recipes"):format(#due)
 			why = cost > 0 and ("Costs " .. Coins(cost)) or nil
 		elseif next(T.db.aid.list) == nil and not now.potion then
-			-- No trainer's list was read yet: what there is to learn shows there.
+			-- You haven't opened a trainer's window yet, so the recipes and prices aren't known.
 			title, why = "First Aid: see the trainer", "For a potion recipe"
 		else
 			return nil
@@ -351,7 +351,7 @@ local function Train(lead)
 	end
 	local at = Trainer()
 	if not at then return nil end
-	-- Cloth kept for what there is to learn: the trainer has a row however far off.
+	-- While your cloth is saved for the trainer, the row shows at any distance.
 	local waits = due and Plans(now).waits
 	local passing = not Busy() and R.Passing("aid", at.map, at.x, at.y, lead, nil, TRAINER_WORTH)
 	if not passing and at.yards > LISTED and not waits then return nil end
@@ -363,7 +363,6 @@ local function Train(lead)
 		map = at.map, x = at.x, y = at.y, thing = at.npc, who = at.npc.name,
 		mark = "aid",
 		first = passing or nil,
-		-- (Short of it: grey, and its menu says so. Route.lua.)
 		cost = cost and cost > 0 and cost or nil,
 		hover = function()
 			local rows = {}
@@ -387,9 +386,8 @@ end
 
 -- Making
 
--- What to make from the bags now: the potions short, else the bandages the cloth is best made
--- into (Plans). Returns the recipe, how many, and for the skill the points they should bring.
--- Bandages begun stay however few points the rest is worth: the row counts down to the last one.
+-- What to make from your bags: potions you're short of, or else bandages. Returns the recipe, how many, and for
+-- bandages the skill points to expect. Bandages you've already started don't have to reach WORTH.
 local function Makes(now)
 	local plan, recipe = now.plan, now.potion
 	if recipe and plan and plan.have < plan.carry then
@@ -402,8 +400,7 @@ local function Makes(now)
 	if leg and (cloth.points >= WORTH or begun) then return leg.recipe, leg.count, leg.points end
 end
 
--- The row to make them, as a route errand with nowhere to go (R.AddErrand), or nil. Its count follows the bags
--- as they're made. A click opens the recipe with that many to make; "Do this now" makes them (ns.MakeNow).
+-- The "aidmake" errand. It has no place on the map.
 local function Make()
 	local now = Aid.Now()
 	if not now or not now.has then return nil end
@@ -422,7 +419,6 @@ local function Make()
 		mark = forSkill and "aid" or "potion",
 		first = (not forSkill and not Busy() and plan.have <= plan.low) or nil,
 		make = make,
-		hint = "Open the recipe",
 		over = function(row) ns.MakeOver(row, make, "aidmake") end,
 		click = function() ns.MakeNow(make) end,
 		hover = function()
@@ -438,7 +434,7 @@ local function Make()
 			tip:AddLine("Click to open the recipe in First Aid.", 0.6, 0.6, 0.6, true)
 		end,
 		menu = function(root)
-			ns.NotNow(root, "until you have more cloth", function()
+			ns.NotNow(root, "until you can make more", function()
 				put = key
 				ns.Refresh()
 			end)
@@ -448,7 +444,7 @@ end
 
 -- The herb
 
--- An auctioneer near by as a route errand (R.AddErrand) while the potions' herb is short, or nil.
+-- The "aidherb" errand. Herbalists don't get it.
 local function Herb(lead)
 	local now = Aid.Now()
 	local plan = now and now.plan
@@ -484,9 +480,9 @@ local function Herb(lead)
 	}
 end
 
--- What the game shows
+-- Events
 
--- A first aid trainer's window: what each thing on its list asks, and what this character has of it.
+-- Saves what an open first aid trainer teaches, what it costs, and what you already know.
 local function Read()
 	if not IsTradeskillTrainer() then return end
 	Load()
@@ -498,23 +494,28 @@ local function Read()
 		if name and (kind == "available" or kind == "unavailable" or kind == "used")
 			and (skill == own or GetTrainerServiceSkillLine(index) == own) then
 			local key = (rank and rank ~= "") and (name .. "|" .. rank) or name
-			-- Something learned may report no price: keep the saved one.
+			-- A recipe you know may have no price, so keep the saved one.
 			if kind ~= "used" or not list[key] then list[key] = { points or 0, level or 0, GetTrainerServiceCost(index) or 0 } end
 			mine.known[key] = kind == "used" or nil
 			ours, shown[key] = true, true
 		end
 	end
-	-- What a first aid trainer listed before and lists no more was learned: a rank goes off the list,
-	-- and so does a recipe while the window hides what is known.
-	if ours and GetTrainerServiceTypeFilter("available") and GetTrainerServiceTypeFilter("unavailable") then
-		for key in pairs(list) do
-			if not shown[key] then mine.known[key] = true end
-		end
-	end
 	local guid = ours and UnitGUID("npc")
 	local kind, id = nil, nil
 	if guid and not issecretvalue(guid) then kind, id = guid:match("^(%a+)%-.-%-.-%-.-%-.-%-(%d+)") end
-	if kind == "Creature" then T.db.aid.trainers[tonumber(id)] = true end
+	if kind ~= "Creature" then return end
+	id = tonumber(id)
+	T.db.aid.trainers[id] = true
+	local taught = T.db.aid.taught[id] or {}
+	T.db.aid.taught[id] = taught
+	-- An entry this trainer used to list has been learned: the window drops ranks you have, and hides known recipes
+	-- unless you ask for them. Trainers don't all teach the same, so what others list says nothing here.
+	if GetTrainerServiceTypeFilter("available") and GetTrainerServiceTypeFilter("unavailable") then
+		for key in pairs(taught) do
+			if not shown[key] then mine.known[key] = true end
+		end
+	end
+	for key in pairs(shown) do taught[key] = true end
 end
 
 local events = CreateFrame("Frame")
@@ -526,7 +527,6 @@ Shy.Entered(events)
 events:SetScript("OnEvent", function(_, event, id, _, spell)
 	if not ns.char then return end
 	if event == "UNIT_SPELLCAST_SUCCEEDED" then
-		-- One made: a batch of it is begun. (The bags tell the row how many are left.)
 		if issecretvalue(spell) or spell == begun or not (ns.data.aid and ns.data.aid[spell]) then return end
 		begun = spell
 		ns.RefreshErrands()
@@ -541,7 +541,6 @@ events:SetScript("OnEvent", function(_, event, id, _, spell)
 			if name then Mine().known[name] = true end
 		end
 	elseif event == "AUCTION_HOUSE_SHOW" then
-		-- At the auction house: what the potions still take, said once in chat.
 		local now = Aid.Now()
 		if now and not now.herbalist then
 			for _, each in ipairs(Herbs(now)) do
@@ -551,18 +550,15 @@ events:SetScript("OnEvent", function(_, event, id, _, spell)
 		return
 	end
 	stale = true
-	-- (A change in the bags builds the route again already, ShyQuest.lua: the guide is asked only when it reads them.
-	-- The supplies are worked out again where what they count changed.)
+	-- ShyQuest.lua already rebuilds the route when your bags change.
 	if event == "BAG_UPDATE_DELAYED" then
 		Load()
 		Supplies.Recount()
 		return
 	end
 	Supplies.Stale()
-	-- (Gold, a trainer's list, a recipe: the first-aid errand's alone. The errands are fitted again, not the route.)
 	ns.RefreshErrands()
 end)
--- The spellbook, told by ShyCore when it changes: the same. (Gold: ns.Weighed above.)
 Shy:On("SHY_SPELLS", function()
 	if not ns.char then return end
 	stale = true

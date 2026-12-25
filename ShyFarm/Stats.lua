@@ -1,8 +1,6 @@
--- Your favorites and what your farming of each came to. A favorite (T.db.favorites[item] = { goal, added }) is a
--- thing you farm again and again: the finder lists them with their stats and a graph, a click farms one again at the
--- goal you last farmed it to. Its stats come from your past sessions (this character's history) and the one going
--- on: how many sessions, how many looted, how many an hour on average and at best, the gold an hour those sessions
--- made, your odds from what you looted yourself, and what one is worth.
+-- Favorite items and how farming them went. ShyQuest's finder and ShyAuction's Farm page list them.
+--
+-- Favorites are shared by the account, but stats come from this character's past sessions and the current one.
 
 local ADDON, ns = ...
 local T, S, P = ns.T, ns.Session, ns.Prices
@@ -11,15 +9,15 @@ local St = {}
 ns.Stats = St
 
 local K = {
-	SERIES = 12,   -- sessions a graph shows, the latest last
-	LEAST = 60,    -- seconds a session must have run to say an hour of it
+	SERIES = 12,   -- sessions in a graph
+	LEAST = 60,    -- seconds. Shorter sessions are left out, their hourly rates would be wild
 }
 
 function St.IsFavorite(item)
 	return item ~= nil and T.db.favorites[item] ~= nil
 end
 
--- Kept or let go; kept, it remembers the goal it is farmed to (the session's, if it is farmed now).
+-- on: nil toggles. A new favorite takes the current session's goal.
 function St.Favorite(item, on)
 	if not item then return end
 	if on == nil then on = not St.IsFavorite(item) end
@@ -34,15 +32,18 @@ function St.Favorite(item, on)
 	ns.Changed("favorite")
 end
 
--- A favorite farmed to a goal remembers it for the next time.
+-- Remembers a favorite's goal for next time.
 function St.Farmed(item, goal)
 	local fav = T.db.favorites[item]
 	if fav and goal then fav.goal = goal end
 end
 
--- What your farming of an item came to: { sessions, looted, hours, rate, best, gold, series, golds, live, odds,
--- oddsFrom, worth, from }. series and golds: an hour of it and gold an hour, a value a session (the latest last;
--- live: the last is the session going on).
+-- Returns an item's stats: { sessions, looted, hours, worth, from }, and
+--   rate, best       how many an hour, on average and in your best session
+--   gold             average gold an hour of those sessions, all loot included
+--   series, golds    how many and how much gold an hour, per session, newest last
+--   live             whether the newest is the current session
+--   odds, oddsFrom   how often the creature you looted most of drops it, as text, and its name
 function St.Of(item)
 	local out = { sessions = 0, looted = 0, hours = 0, best = 0, series = {}, golds = {}, live = false }
 	local seconds, value = 0, 0
@@ -76,7 +77,7 @@ function St.Of(item)
 	return out
 end
 
--- Every favorite with its stats, by name.
+-- Sorted by name. Items the game hasn't loaded have none yet and go last.
 function St.Favorites()
 	local list = {}
 	for item, fav in pairs(T.db.favorites) do
@@ -90,7 +91,7 @@ function St.Favorites()
 	return list
 end
 
--- A favorite's stats as a hover's rows (Shy.Hover's row form).
+-- The stats as tooltip rows, for UI.Tip.
 function St.Rows(item)
 	local st = St.Of(item)
 	local rows = {}

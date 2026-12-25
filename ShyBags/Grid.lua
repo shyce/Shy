@@ -12,7 +12,7 @@
 --   grid:Filter(test), grid:Room() (free, total), grid:Shape() (columns, rows), grid.onChange
 --   grid:Down(columns) the rows the slots take at that many columns. grid.gap is the height the run names
 --     add on top of the rows
--- A live slot is the game's own button (Tile.lua), one per bag slot for good (grid.where). It's made, assigned and
+-- A live slot is a game item button (Tile.lua), one per bag slot for good (grid.where). It's made, assigned and
 -- seated out of combat only. Doing any of that in combat taints the click or clears it off the window, so combat
 -- only paints. What combat stopped catches up on PLAYER_REGEN_ENABLED (grid.pending).
 -- While closed, a live grid only keeps its seats, so nothing is read for a window nobody sees.
@@ -103,7 +103,7 @@ function Grid.Columns(n)
 	return LEAST, math.max(LEAST, math.ceil(n / LEAST))
 end
 
--- The rows n slots take with `columns` across. A separate run starts a row of its own.
+-- The rows n slots take with `columns` across. A separate run starts on a new row.
 local function Down(self, n, columns)
 	local spans, rows = self.spans, 0
 	if spans and #spans > 1 then
@@ -132,7 +132,7 @@ local function Fit(self, n)
 	return columns, rows
 end
 
--- Returns columns and rows for n slots: on its own, or as close to `prefer` columns as n slots allow.
+-- Returns columns and rows for n slots: as close to `prefer` columns as n slots allow, or the default shape when nil.
 function Grid.Fit(n, prefer)
 	return Fit({ prefer = prefer }, n)
 end
@@ -196,7 +196,7 @@ local function HideCaptions(self, from)
 	end
 end
 
--- Puts every slot in place from the top left. A separate run starts its own row under its name. Sets grid.gap.
+-- Puts every slot in place from the top left. A separate run starts a new row under its name. Sets grid.gap.
 local function Stand(self, columns, rows, slide)
 	local spans = self.spans
 	local runs = spans and #spans or 1
@@ -320,9 +320,9 @@ function Methods:Down(columns)
 	return Down(self, self.count, columns)
 end
 
--- Gives every bag slot a button of its own, kept for good. A gone slot's button waits aside, hidden. Only out of
--- combat. The end of combat seats what it missed. Returns the slots seated and whether the seating changed, or nil
--- when the bags can't be read, or when nothing was ever seated and combat is on.
+-- Assigns one permanent button to every bag slot. When a slot is gone its button is hidden and kept. Only out of
+-- combat; slots missed in combat are assigned when it ends. Returns the slots assigned and whether any changed, or
+-- nil when the bags can't be read, or when nothing was ever seated and combat is on.
 local function Seat(self)
 	local sizes, total = {}, 0
 	for _, bag in ipairs(self.bags) do

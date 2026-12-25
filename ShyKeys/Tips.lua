@@ -1,5 +1,5 @@
--- ShyKeys: A key's tooltip on the bars, the chat commands, and the bindings' log
--- (Shy.Keys is written across this folder's files, in the order the TOC lists them.)
+-- The lines about a key on its button's tooltip, what runs at login, the /shy commands, and a log of changes to
+-- your bindings.
 
 local ADDON, ns = ...
 
@@ -10,20 +10,20 @@ local Action, Bags, C, Does = ns.Action, ns.Bags, ns.C, ns.Does
 local EMPTY, HOT, Hot, KeyAt = ns.EMPTY, ns.HOT, ns.Hot, ns.KeyAt
 local Learns, MakeCard, Owns, Pressable = ns.Learns, ns.MakeCard, ns.Owns, ns.Pressable
 local SOON, SUPPLIES, Scheme, Seat = ns.SOON, ns.SUPPLIES, ns.Scheme, ns.Seat
-local soon, watch, watched = ns.soon, ns.watch, ns.watched
+local watched = ns.watched
 
--- A key's tooltip on the bars
+---------------------------------------------------------------------------
+-- Tooltips on the bars
 ---------------------------------------------------------------------------
 
--- The bars cut a macro's name short ("Bles..."), so a key's button leads its tooltip with the key: the key that
--- presses it and the key's name whole, what the key is for, and what it comes to cast next. Only on a button a
--- job of the layout stands on: its macro by name, or the item or spell it stands as.
---   Keys.On(slot)       -> { name, key ("Shift + 4"; nil with none), what (nil when the name says it), next } or nil
---   Keys.Carded()       whether the game's tooltip is shown as a card that leads with it (ShyTip's says so); the
---                       game's own tooltip gets the same as lines under what the game says (Keys.Tip)
-local tipped = {}            -- the jobs by name, for the state they were read in
-local leadCache = {}         -- slot -> { ver, bars, who, level, made, text, kind, id, lead }
-local oneSlot = { 0 }        -- scratch single-slot list for KeyAt
+-- The bars cut macro names short ("Bles..."), so a button from your key layout gets extra tooltip lines.
+--   Keys.On(slot)       returns { name, key, what, next }, or nil if the button isn't part of the layout.
+--                       `key` is nil if no key presses it, `what` if it would repeat the name. `key` is a button on
+--                       the gamepad's bars.
+--   Keys.Carded()       ShyTip replaces this to show Keys.On itself. While it's true, Keys.Tip adds nothing.
+local tipped = {}            -- the jobs by name, with the state they were read in
+local leadCache = {}         -- slot -> what Keys.On returned, with the state it was made in
+local oneSlot = { 0 }        -- reused, so KeyAt gets a list without making one
 
 local function Named()
 	local mine = watched[1]
@@ -48,7 +48,8 @@ local function HasSlot(slots, slot)
 	return false
 end
 
--- What this single job comes to cast next past `level`, without computing every job's full story.
+-- Returns the next ability this job will cast after `level`, and the level it comes at. Much cheaper than
+-- Keys.Story, which works out every job.
 local function NextFor(job, opts, build, level)
 	if job.supply or #job == 0 then return nil end
 	local top = GetMaxLevelForPlayerExpansion()
@@ -89,7 +90,7 @@ local function NextFor(job, opts, build, level)
 	return nil
 end
 
--- (ShyTip asks for this on every re-read of a button's card, five times a second: its cost is ShyKeys' own.)
+-- ShyTip calls Keys.On about five times a second while a tooltip is up, hence the cache and the timing.
 local LEAD = Shy.Clock("keys: what a button's card leads with")
 
 function Keys.On(slot)
@@ -112,13 +113,17 @@ function Keys.On(slot)
 		return cached.lead
 	end
 	local name = actionText
+	local pad = ns.OnPad(slot)
 	if not (name and made[name]) then
 		name = nil
 		local before = mine.addon.db.keysBefore and mine.addon.db.keysBefore[who]
-		-- (on a button it was put on, or you moved it to: the same spell on a button of your own is yours)
+		-- Where the jobs are. The gamepad's buttons are saved apart from the keyboard's.
+		local book = before and (pad and before.pad or before) or EMPTY
+		local placed, pinned = book.placed or EMPTY, book.pinned or EMPTY
+		-- Some jobs are a plain spell or item, not a macro. The same spell on another button is one you put there.
 		for held in pairs(before and before.last or EMPTY) do
 			if made[held] and Owns(held, before, kind, id)
-				and (HasSlot(before.placed[held], slot) or HasSlot(before.pinned[held], slot)) then
+				and (HasSlot(placed[held], slot) or HasSlot(pinned[held], slot)) then
 				name = held
 				break
 			end
@@ -127,10 +132,10 @@ function Keys.On(slot)
 	local job = name and jobs[name]
 	local lead
 	if job then
-		-- What it comes to cast next: the first ability of its story past your level.
 		local nextName, nextLevel = NextFor(job, mine.opts, build, level)
 		oneSlot[1] = slot
-		lead = { name = job.name, key = KeyAt(oneSlot, mine.opts), what = job.what ~= job.name and job.what or nil,
+		local spot = pad and ns.SURFACE.pad.KeyOf(oneSlot)
+		lead = { name = job.name, key = spot and Keys.Key(spot) or KeyAt(oneSlot, mine.opts), what = job.what ~= job.name and job.what or nil,
 			next = nextName and ("Next: %s at level %d"):format(nextName, nextLevel) or nil }
 	end
 	if not cached then
@@ -167,13 +172,15 @@ Shy:On("SHY_LOGIN", function()
 		HOT.entered = true
 		local mine = watched[1]
 		if mine and Keys.Old(mine.addon) then
-			mine.addon:Print("there's a new key layout. Look at it in /shy keys. Your keys stay as they are until you take it.")
+			mine.addon:Print("there's a new key layout. Look at it in /shy keys. Your keys stay as they are until you update them.")
+		end
+		if mine and Keys.Viewing() == "pad" and Keys.Old(mine.addon, "pad") then
+			mine.addon:Print("there's a new gamepad layout, with food and water on page 1. Look at it in /shy keys. Your buttons stay as they are until you update them.")
 		end
 	end)
-	-- A flyout's bar may stand another way: the number row follows it the next frame, once the game has laid the
-	-- bar, however often it said so. (Another layout says so as it is applied, with the bars already in their new
-	-- shape. A bar you turn in Edit Mode is looked at again as Edit Mode closes. As you log in it waits as the
-	-- first look does.)
+	-- The number row's bindings depend on the shape of the two side bars, so a layout change rechecks them. The game
+	-- can send the event several times in one frame. HOT.laying makes that one check on the next frame, or after
+	-- SOON seconds while still logging in.
 	local Follow = Shy.Clocked("keys: the number row follows its bar", function()
 		HOT.laying = nil
 		Hot.Follow()
@@ -186,14 +193,13 @@ Shy:On("SHY_LOGIN", function()
 	end
 	local keyboard = CreateFrame("Frame")
 	EventRegistry:RegisterCallback("EditMode.Exit", Turned, keyboard)
-	-- A layout on trial waits for your answer, and so do your keys. One tried in the Screen room is kept or let go.
-	-- One worn in Edit Mode is saved or not as it closes. Then the row follows its bars once. Let go, the bars are
-	-- as they were, and nothing moves.
+	-- While you try out a layout or are in Edit Mode, the bars may still change back. Follow does nothing until then.
 	Shy:On("SHY_TRYING", function(on)
 		HOT.trying = on or nil
 		if not on then Turned() end
 	end)
 	Shy:On("SHY_HUD_LAYOUT", function(on)
+		if on == nil then return end   -- fired without a value when a piece only wants the others to line up again
 		HOT.arranging = on or nil
 		if not on then Turned() end
 	end)
@@ -203,10 +209,9 @@ Shy:On("SHY_LOGIN", function()
 	keyboard:RegisterEvent("UPDATE_SHAPESHIFT_FORMS")
 	keyboard:SetScript("OnEvent", function(_, event)
 		if event == "UPDATE_BINDINGS" then
-			Keys.gen = Keys.gen + 1   -- (a key bound in the game's own window: what the keys show is worked out again)
+			Keys.gen = Keys.gen + 1
 		elseif event == "UPDATE_SHAPESHIFT_FORMS" then
-			-- (a form, an aura or a stance learned: 1 2 3 press what you stay in wherever the bar now has it, and a
-			-- macro that asks for a form by its place is written again)
+			-- A new form can change the numbers of the others, and some macros use those numbers.
 			Keys.gen = Keys.gen + 1
 			for _, entry in ipairs(watched) do entry.stale = true end
 			Keys.Later()
@@ -218,10 +223,8 @@ Shy:On("SHY_LOGIN", function()
 		end
 	end)
 	MakeCard()
-	-- It follows your level, your build and how you move.
-	-- (and what you can afford at your trainer: your gold, and what you've learned there)
+	-- Everything below redraws the guide.
 	local watch, soon = CreateFrame("Frame"), false
-	-- (and your aura, stance or form going on or off)
 	for _, event in ipairs({ "PLAYER_LEVEL_UP", "LEARNED_SPELL_IN_SKILL_LINE", "TRAINER_CLOSED",
 		"UPDATE_SHAPESHIFT_FORM", "UPDATE_SHAPESHIFT_FORMS" }) do
 		watch:RegisterEvent(event)
@@ -236,18 +239,18 @@ Shy:On("SHY_LOGIN", function()
 		end)
 	end
 	watch:SetScript("OnEvent", Soon)
-	-- Gold only while the training is weighed against it: at or past the most it costs, coins change no words.
+	-- Keys.goldMost is what all your training would cost. With more gold than that, the guide can't change.
 	Shy:On("SHY_MONEY", function(now, was)
 		local most = Keys.goldMost
 		if not most or (now >= most and (was or 0) >= most) then return end
 		Soon()
 	end)
-	for _, event in ipairs({ "SHY_BUILD", "SHY_TALENTS", "SHY_KEYS_SCHEME" }) do
+	for _, event in ipairs({ "SHY_BUILD", "SHY_KEYS_SCHEME" }) do
 		Shy:On(event, function() ns.cardBox:Fill() end)
 	end
 end)
 
-Shy.Command("guide", "how to play at your level, on screen or put away", function()
+Shy.Command("guide", "show or hide the how-to-play guide", function()
 	Keys.ShowGuide(not Keys.GuideShown())
 end)
 
@@ -255,8 +258,7 @@ Shy.Command("keys", "your keys, and what comes to them as you level", function()
 	Shy.Hub.Open("keys")
 end)
 
--- Why your keys are as they are, as text: every job, the key it stands on or what it waits for, and what in your
--- bags each of the bags' keys found. For a copy box: a question about a key is answered by reading it.
+-- The text for /shy why: every job with its key or what it's waiting for, then the bag items the layout found.
 function Keys.Report()
 	local mine = watched[1]
 	if not mine then return "No keys for this class." end
@@ -272,9 +274,9 @@ function Keys.Report()
 	local seats = Seat(jobs, opts, made, best, Learns(opts.knows), known, pinned, before and before.last)
 	local lines = {
 		("Level %d %s, %s, moving with %s."):format(UnitLevel("player"), (UnitClass("player")), buildName or "no build", Scheme().name),
-		Keys.Has(mine.addon) and (Keys.Old(mine.addon) and "Laid out by an earlier layout: nothing changes until you take the new one."
-			or ("Laid out, on %s."):format(Keys.Mode() == "shy" and "the hotkeys set up for you" or "your own hotkeys"))
-			or "Not laid out: this is what a layout would do.",
+		Keys.Has(mine.addon) and (Keys.Old(mine.addon) and "Set up with an older layout. Nothing changes until you update your keys."
+			or ("Set up, on %s."):format(Keys.Mode() == "shy" and "the hotkeys set up for you" or "your own hotkeys"))
+			or "Not set up. This is what setting up would do.",
 		"",
 	}
 	for _, job in ipairs(jobs) do
@@ -286,10 +288,12 @@ function Keys.Report()
 			says = (KeyAt(pinned[job.name], opts) or "no key") .. "  (where you put it)"
 		elseif seat then
 			local busy = not Pressable(seat, opts, seat == job.key and job.spare or nil) and Action(seat)
-			says = Keys.Key(seat) .. (seat ~= job.key and ("  (its own key is %s: it stands here until that key's ability is learned)"):format(Keys.Key(job.key)) or "")
-				.. (busy and busy ~= "" and ("  BUT that key does %s now, so it can't stand there"):format(GetBindingName(busy)) or "")
+			says = Keys.Key(seat) .. (seat ~= job.key and ("  (its usual key is %s. It's here until you learn that key's ability)"):format(Keys.Key(job.key)) or "")
+				.. (busy and busy ~= "" and ("  (that key does %s now, so it doesn't work)"):format(GetBindingName(busy)) or "")
 		elseif job.supply then
 			says = ("waits on %s: none in your bags (%s)"):format(Keys.Key(job.key), table.concat(job.supply, " or "))
+		elseif job.make then   -- only the mount has one
+			says = ("waits on %s: you have no mount you can ride yet"):format(Keys.Key(job.key))
 		else
 			local does = Does(job, known, opts.shifts)
 			says = ("waits on %s: %s"):format(Keys.Key(job.key), does and #does > 0 and "another key already casts what it would" or "not learned yet")
@@ -313,26 +317,22 @@ Shy.Command("why", "why each of your keys is where it is, or what it waits for",
 end)
 
 ---------------------------------------------------------------------------
--- Every change to your key bindings, whoever makes it
+-- The binding log
 ---------------------------------------------------------------------------
 
--- What changed your keys, and when: every binding set or let go, every set of them loaded or saved, by this
--- addon, the game's own window or anything else, with the file that asked (ShyKeysDB.keysLog, the last 80, kept
--- through a reload). At each log-in, which key bindings are in use and what a few keys do. /shy bindings shows it.
+-- Records every change to your bindings and the addon file that made it, in ShyKeysDB.keysLog. For finding out
+-- what changed someone's keys. /shy bindings shows it.
 HOT.logMost = 80
 local function Noted(what)
 	local db = DB()
 	if not db then return end
 	db.keysLog = db.keysLog or {}
 	local log = db.keysLog
-	-- (the file that asked: the first line of the stack past this one)
+	-- "?" means the change didn't come from an addon.
 	local who = "?"
 	for line in (debugstack(3) or ""):gmatch("[^\n]+") do
 		local file, at = line:match("Interface/AddOns/([^%]\"]+%.lua)[^:]*:(%d+)")
-		if file and not file:find("ShyCore/Keys.lua", 1, true) then
-			who = file .. ":" .. at
-			break
-		elseif file then
+		if file then
 			who = file .. ":" .. at
 			break
 		end
@@ -356,7 +356,7 @@ do
 	local login = CreateFrame("Frame")
 	login:RegisterEvent("PLAYER_LOGIN")
 	Shy.Entered(login)
-	login:RegisterEvent("NOTIFY_TURN_STRAFE_CHANGE")   -- (the game moving turning and strafing, out of the hooks' sight)
+	login:RegisterEvent("NOTIFY_TURN_STRAFE_CHANGE")   -- the game rebinds these keys itself, which the hooks can't see
 	login:SetScript("OnEvent", function(_, event)
 		if event == "NOTIFY_TURN_STRAFE_CHANGE" then
 			Noted(("the game moved turning and strafing: Q = %s, E = %s, A = %s, D = %s"):format(GetBindingAction("Q"),
@@ -368,7 +368,7 @@ do
 	end)
 end
 
--- (For finding faults: every change to your key bindings lately, and who made it. Not listed.)
+-- No help text (nil), so the command isn't listed.
 Shy.Command("bindings", nil, function()
 	local log = DB() and DB().keysLog
 	UI.ShowCopyBox("Your key bindings, as they changed", log and #log > 0 and table.concat(log, "\n") or "No change to your key bindings yet.")

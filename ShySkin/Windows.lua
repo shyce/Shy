@@ -1,16 +1,20 @@
--- Game windows that only need dressing: the theme's frame, title bar and ×, and their stock controls in the
--- family's make. Each is a part of its own, told as a row of WINDOWS; what a window shows stays where the game
--- lays it. Regions only, but for a window's side tabs (ns.SideTabs sizes them).
+-- Restyles the game windows that need nothing special: the frame, title bar and stock controls. Each entry in WINDOWS
+-- becomes a module.
 --
--- A row: id, title, desc, words; frame (the game's name for it); shown() where a client may not have it;
---   window = ns.Window's opts, or pages = the frames that each wear the window's frame (a window made of pages)
---   x = its × where that isn't the frame's CloseButton
---   stone = frames whose own textures all go; hide = single regions put away
---   insets, buttons, primary (a button that is the window's one action), tabs, side (side tabs), scrolls,
---   searches, dropdowns, checks, wells (a boxed field: its edge away, a plain well in its place)
---   lists = { { the scroll box, how one of its rows is dressed } }
---   extra(kit, frame) = whatever is the window's alone
--- A path is a global's name, then keys: "MacroFrame.Inset". One starting with a dot starts at the window.
+--   id, title, desc, words, shown   as in ns.Module
+--   frame      the window's global name
+--   window     options for ns.Window
+--   pages      for a window made of several pages: the frames that each get a window frame
+--   x          the close button, if it isn't frame.CloseButton
+--   is, stands   see ns.Window. Only used with `pages`
+--   stone      frames that lose all their textures
+--   hide       single regions to hide
+--   insets, buttons, tabs, side (side tabs), scrolls, searches, dropdowns, checks   controls to restyle
+--   primary    the window's main button
+--   wells      text fields with a border
+--   lists      { { scroll box, function(kit, row) }, ... }
+--   extra      function(kit, frame) for anything else
+-- Frames are given as paths: a global's name, then keys, like "MacroFrame.Inset". A leading dot means the window.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -20,7 +24,7 @@ local C = Skin.colors
 local NONE = {}
 local WASH = { hover = 0.14, picked = 0.22 }
 local weak = { __mode = "k" }
-local stone = setmetatable({}, weak)   -- frame -> the game's textures on it, listed the first time it is seen
+local stone = setmetatable({}, weak)   -- frame -> the game's textures on it
 
 local function At(frame, path)
 	local node, rest
@@ -44,7 +48,7 @@ local function Each(frame, paths, fn)
 	end
 end
 
--- Listed before anything of ours is drawn there, so only the game's own art is ever put away.
+-- Returns the game's textures on a frame. Call it before drawing anything of ours there, since the list is cached.
 local function Stone(frame)
 	local list = stone[frame]
 	if not list then
@@ -64,7 +68,7 @@ end
 
 local function Wash(color, alpha) return { color[1], color[2], color[3], alpha } end
 
--- A list's row: no plate, a hairline under it, a wash under the mouse and on the one picked.
+-- List rows: a thin line under each, and a tint for hovered and selected ones.
 local function Line(kit, row)
 	local rule = ns.Hairline(kit, row, "rule", "BACKGROUND")
 	rule:ClearAllPoints()
@@ -97,7 +101,7 @@ local function WhoRow(kit, row)
 	end)
 	hot:SetColorTexture(C.hover[1], C.hover[2], C.hover[3], WASH.hover)
 	kit:Text(Part(row, "Name"), C.text)
-	-- (Class keeps the class's color, as the game gives it.)
+	-- The class text keeps its class color.
 	for _, key in ipairs({ "Level", "Race", "Variable", "GuildName" }) do kit:Text(Part(row, key), UI.colors.dim) end
 end
 
@@ -115,7 +119,7 @@ local WINDOWS = {
 	{
 		id = "dressup",
 		title = "Dressing room",
-		desc = "The dressing room goes dark in your theme's frame, with its buttons in the same make as the rest.",
+		desc = "The dressing room matches your theme, its buttons too.",
 		words = "try on preview wardrobe model",
 		frame = "DressUpFrame",
 		window = { portrait = false },
@@ -126,7 +130,7 @@ local WINDOWS = {
 	{
 		id = "macros",
 		title = "Macros",
-		desc = "The macro window goes dark, with your macros in slots and its tabs and buttons in your theme.",
+		desc = "The macro window matches your theme, with a frame around each macro's icon.",
 		words = "macro commands icons",
 		frame = "MacroFrame",
 		window = { portrait = false },
@@ -147,7 +151,7 @@ local WINDOWS = {
 	{
 		id = "addonlist",
 		title = "Addons list",
-		desc = "The game's list of your addons goes dark, with plain rows and its boxes and buttons in your theme.",
+		desc = "The game's list of your addons matches your theme, with plain rows.",
 		words = "addons enable disable load",
 		frame = "AddonList",
 		window = { portrait = false },
@@ -164,7 +168,7 @@ local WINDOWS = {
 	{
 		id = "finder",
 		title = "Group finder",
-		desc = "The game's group finder and its Who list go dark, with plain rows and its pages as slots down the edge.",
+		desc = "The game's group finder and its Who list match your theme, with their tabs down the side.",
 		words = "lfg looking for group who list dungeon",
 		frame = "LFGParentFrame",
 		pages = { "LFGListingFrame", "LFGBrowseFrame", "LFGWhoListFrame" },
@@ -174,7 +178,7 @@ local WINDOWS = {
 		tabs = { ".Tab1", ".Tab2", ".Tab3" },
 		stone = { "LFGListingFrame.RolesSection" },
 		hide = {
-			"LFGParentFramePortrait",   -- the eye in the corner, where the title bar is now
+			"LFGParentFramePortrait",   -- the eye, which would cover our title bar
 			"LFGListingFrame.Inset.CustomBG", "LFGListingFrame.Inset.Border", "LFGListingFrame.DividerFrame.Divider",
 			"LFGListingFrame.ActivityView.BarTop", "LFGListingFrame.ActivityView.BarMiddle",
 			"LFGBrowseFrame.BackgroundArt", "LFGBrowseFrame.BarTop", "LFGBrowseFrame.BarMiddle",
@@ -198,14 +202,13 @@ local WINDOWS = {
 
 local function Paint(m, kit, def)
 	local frame = At(nil, def.frame)
-	-- (Before the window's frame is drawn: what is on these now is the game's.)
+	-- Has to come before ns.Window draws on them (see Stone).
 	local stones = {}
 	Each(frame, def.stone, function(holder) stones[#stones + 1] = Stone(holder) end)
 	local x = def.x and At(frame, def.x) or nil
 	local native = false
 	if def.pages then
 		Each(frame, def.pages, function(page)
-			-- (def.is, def.stands: what the window is, and the piece of the game's that stands in its portrait ring.)
 			local opts = { portrait = false, game = true, x = x, is = def.is, stands = def.stands and At(nil, def.stands) or nil }
 			if ns.Window(kit, page, opts).native then native = true end
 		end)

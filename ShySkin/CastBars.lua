@@ -1,39 +1,81 @@
--- Cast bars: player, gamepad, pet, and the spell bars under target, focus and boss frames (CastingBarMixin).
--- Blizzard swaps the fill's art by state in UpdateBarFillTexture (bar.barType); the hatch goes on after it.
--- barType is secret for other units in instances: then the fill is left as Blizzard set it.
--- Nothing is moved or measured: the target's spell bar is anchored to its aura row, whose size is restricted.
--- In ShyDock's cockpit the player's bar gets no panel and its icon is shown (Dock:CockpitHolds, Dock:CockpitCast).
--- Your own bar can mark where the next press is taken (the `queue` option): see "The next cast's mark".
+-- The game's cast bars (CastingBarMixin): yours, your pet's, and the ones under the target, focus and boss frames.
+--
+-- Blizzard sets the fill's texture in UpdateBarFillTexture, from bar.barType. A post-hook replaces it. barType can be
+-- secret for other units: then the type comes from UnitCastingInfo or UnitChannelInfo, and secret booleans are only
+-- passed to setters.
+-- Don't move or measure a target's bar: it's anchored to the aura row, whose size is restricted. Its regions can be
+-- moved.
+-- The bars use the same overlays as the nameplate cast bars (ShyCore's CastGuard.lua): UI.CastCoat over the fill,
+-- UI.CastGuard for a cast that can't be interrupted, and UI.CastStop's color for one you can interrupt. In a look with
+-- the game's art, Blizzard's fill is unchanged unless the look's tint option is on.
+-- ShyDock's cockpit (its plate under your character) can hold your cast bar. There it has no panel, and its icon shows.
 
 local ADDON, ns = ...
 local B, UI, Skin, Theme = Shy.Brand, Shy.UI, Shy.Skin, Shy.Theme
 local C = Skin.colors
 
--- Panel insets by bar.look: { left, top, right, bottom }.
+-- Panel insets { left, top, right, bottom }. LOOKS picks one by bar.look, which SetLook sets.
 local PANELS = {
 	below = { -5, -5, -5, -17 },        -- "CLASSIC": name under the bar
 	withIcon = { -29, -6, -5, -20 },    -- no look: name under the bar, 20 px icon and shield at the left
-	beside = { -26, -6, -5, -6 },       -- "UNITFRAME": name on the bar, 16 px icon beside it
+	beside = { -26, -8, -6, -8 },       -- "UNITFRAME": name on the bar, 16 px icon beside it
 }
 local LOOKS = { CLASSIC = "below", UNITFRAME = "beside" }
+local ICONS = { below = 16, withIcon = 20, beside = 16 }   -- icon size for each panel
+-- Sizes of the target, focus and boss bars in Blizzard's XML. Measuring those bars is restricted.
+local FOE_WIDTH, BOSS_WIDTH, FOE_TALL = 150, 120, 10
 
--- Blizzard's spark and glow textures, tinted to the accent.
-local LIGHTS = {
-	"Spark", "Flash", "StandardGlow", "CraftGlow", "EnergyGlow", "Flakes01", "Flakes02", "Flakes03",
-	"Shine", "BaseGlow", "WispGlow", "Sparkles01", "Sparkles02",
+-- Name and time. Sizes and distances are in units.
+--   least       minimum font size of a long name, which is truncated below it
+--   under, on   font size for text under the bar, and on it
+--   share       font size on a docked bar, as a share of the bar's height. most: its maximum
+--   time        width reserved for the time, as a multiple of the font size
+--   down        from the bar's bottom edge to the middle of the row under it. foe: the same on a bar with an icon, whose
+--               panel is taller
+--   row         height of that row
+--   side        inset at both ends of that row
+local WORDS = { least = 9, under = 11, on = 10, share = 0.78, most = 13, time = 3.4, down = 8, foe = 10, row = 12, side = 2 }
+
+local WAIT = 0.5      -- multiplies the fill's color while your interrupt is on cooldown
+local SHIELD = 1.5    -- maximum height of the guard's shield, as a multiple of the icon size
+
+-- Our spark: a line on the fill's end with a trail behind it
+local SPARK = { line = 2, trail = 14, alpha = 0.95, glow = 0.55 }
+
+-- Blizzard's glows for a finished cast, which we tint. They only fit a bar of the default size.
+local FINISH = {
+	"EnergyGlow", "Flakes01", "Flakes02", "Flakes03", "Shine", "BaseGlow", "WispGlow", "Sparkles01", "Sparkles02",
 }
+-- Blizzard's lights around the spark. Ours replaces them.
+local AROUND = { "StandardGlow", "CraftGlow", "ChannelShadow" }
+-- Glows in the outline of Blizzard's bar, which our panel doesn't have. Animations set their alpha, so they lose their
+-- art instead.
+local OUTER = { "InterruptGlow", "ChargeGlow" }
+local NOTHING = { 0, 0, 0, 0 }
 
-local hooked = {}   -- bars already hooked
+local hooked = {}
 local tiles = {}    -- bar -> its icon's slot
-local full = setmetatable({}, { __mode = "k" })   -- bar -> Blizzard last set the finished-cast art
-local hatched = setmetatable({}, { __mode = "k" })   -- fills with the tiling hatch on them
-local docked = setmetatable({}, { __mode = "k" })    -- bar -> in ShyDock's cockpit, where we show its icon
-local worn = setmetatable({}, { __mode = "k" })      -- bar -> wearing our frame, fill and words (not the game's art)
+local full = setmetatable({}, { __mode = "k" })   -- bar -> true while it shows the art of a finished cast
+local stopped = setmetatable({}, { __mode = "k" })   -- bar -> true while that cast was interrupted or failed
+local hatched = setmetatable({}, { __mode = "k" })   -- fills we set to tile
+local docked = setmetatable({}, { __mode = "k" })    -- bar -> true while name, time and icon are laid out in one row
+local worn = setmetatable({}, { __mode = "k" })      -- bar -> true while it's painted with our art, nil with the game's
+local tinted = setmetatable({}, { __mode = "k" })    -- bar -> true while GameFill has recolored Blizzard's fill
+local locks = setmetatable({}, { __mode = "k" })     -- bar -> true if its last cast can't be interrupted. Can be secret
+local sizes = setmetatable({}, { __mode = "k" })     -- bar -> font size of the name before Fit shrinks it
+-- bar -> its overlay frames and their state:
+--   coat, guard   UI.CastCoat and UI.CastGuard. guard is nil until the first cast that needs it
+--   over          parent of the text, one frame level above the guard
+--   k             the bar's height / UI.GUARD.TALL, the scale both overlays take
+--   side          icon size
+--   shut          true while the guard is shown, also if a secret boolean sets its alpha to 0
+--   shaded        true while Shade controls the icon's alpha
+local dress = {}
 local wasGameArt
 local TEXT_IN = 4    -- text inset on a docked bar
-local ICON_GAP = 2   -- the spell's picture off a bar's left end, out of the cockpit (in it, the cockpit's own gap)
+local ICON_GAP = 2   -- between icon and bar outside the cockpit, which uses a different gap
 
--- Returns the icon size and its gap from the bar while ShyDock's cockpit holds the bar, else nil.
+-- Returns the icon size and its gap to the bar while the cockpit holds this bar, else nil.
 local function Docked(bar)
 	if bar ~= PlayerCastingBarFrame then return nil end
 	if not Shy.Console.CockpitHolds("cast") then return nil end
@@ -41,36 +83,164 @@ local function Docked(bar)
 end
 
 local function Bars()
-	local list = { PlayerCastingBarFrame, GamepadPlayerCastingBarFrame, PetCastingBarFrame, TargetFrameSpellBar, FocusFrameSpellBar }
+	local list = { PlayerCastingBarFrame, PetCastingBarFrame, TargetFrameSpellBar, FocusFrameSpellBar }
 	for _, frame in ipairs(BossTargetFrameContainer.BossTargetFrames) do list[#list + 1] = frame.spellbar end
 	return list
 end
 
--- Spell names are localized: a font family.
 local function LabelFont(size)
 	return UI.TitleFont(size, "OUTLINE")
 end
 
--- Cast times carry a localized letter ("2.4 s"): a font family.
+-- NameFont because the time has a localized letter ("2.4 s").
 local function TimeFont(size)
 	return UI.NameFont(size, "OUTLINE")
 end
 
-local function PaintText(kit, fontString, font, color)
-	if not fontString then return end
-	local _, size = fontString:GetFont()
-	kit:FontObject(fontString, font(math.floor(size + 0.5)))
-	kit:Text(fontString, color)
+-- Whether the time shows on this bar. Only the bars from Blizzard's big template have one.
+local function Timed(bar)
+	return bar.CastTimeText and bar.showCastTimeSetting and true or false
 end
 
--- The bar's state, or nil when it is secret.
+-- The bar's height, or nil when it can't be measured.
+local function Tall(bar)
+	if bar.showShield then return FOE_TALL end
+	local tall = bar:GetHeight()
+	if issecretvalue(tall) or not tall or tall <= 0 then return nil end
+	return tall
+end
+
+-- Returns the y offset that centers a font string's digits in a row `room` units tall (Theme.InkRise).
+-- capitals: center capital letters instead. Reads the string's font, so set the font first.
+local function Rise(bar, fontString, room, capitals)
+	local per, screen = Shy.Per(bar), UIParent:GetEffectiveScale()
+	local file, size, flags = fontString:GetFont()
+	return Theme.InkRise(file, size, flags, per and screen * per / (UI.Per(UIParent) or per), room, per, capitals)
+end
+
+-- The room for the name, or nil when the bar can't be measured.
+local function Room(bar, size)
+	local width
+	if bar.showShield then width = bar.boss and BOSS_WIDTH or FOE_WIDTH else width = bar:GetWidth() end
+	if issecretvalue(width) or not width or width <= 0 then return nil end
+	local time = Timed(bar) and size * WORDS.time or 0
+	if docked[bar] or bar.look == "UNITFRAME" then return width - 2 * TEXT_IN - time end
+	return width - 2 * (WORDS.side + time)
+end
+
+-- Makes a long name smaller until it fits. A secret name keeps its size and is cut by the game.
+local function Fit(bar)
+	local size = sizes[bar]
+	if not size then return end
+	local text, room = bar.Text, Room(bar, size)
+	text:SetFontObject(LabelFont(size))
+	while room and size > WORDS.least do
+		local ok, width = pcall(text.GetUnboundedStringWidth, text)
+		if not ok or issecretvalue(width) or type(width) ~= "number" or width <= room then break end
+		size = size - 1
+		text:SetFontObject(LabelFont(size))
+	end
+	text:SetTextColor(C.text[1], C.text[2], C.text[3])   -- SetFontObject also sets the font's color
+end
+
+-- Places name and time in one row on the bar. A long name ends where the time starts.
+local function InRow(kit, bar)
+	local text, time = bar.Text, bar.CastTimeText
+	local tall = Tall(bar) or FOE_TALL
+	local up, timeUp = Rise(bar, text, tall, true), time and Rise(bar, time, tall) or 0
+	kit:Justify(text, "LEFT")
+	if Timed(bar) then
+		kit:Place(text, 0, nil, { "LEFT", bar, "LEFT", TEXT_IN, up }, { "RIGHT", time, "LEFT", -TEXT_IN, up - timeUp })
+	else
+		kit:Place(text, 0, nil, { "LEFT", bar, "LEFT", TEXT_IN, up }, { "RIGHT", bar, "RIGHT", -TEXT_IN, up })
+	end
+	-- Width and height 0: as big as its text. The kit puts back the size it measured, which would cut a longer time.
+	if time then kit:Place(time, 0, 0, { "RIGHT", bar, "RIGHT", -TEXT_IN, timeUp }) end
+end
+
+-- Sets the font and place of the name and time: in one row on the bar, or in a row under it.
+local function Letter(kit, bar)
+	local text, time = bar.Text, bar.CastTimeText
+	local on = docked[bar] or bar.look == "UNITFRAME"
+	local size = on and WORDS.on or WORDS.under
+	if docked[bar] then
+		local tall = bar:GetHeight()
+		if not issecretvalue(tall) and tall then
+			size = math.min(WORDS.most, math.max(size, math.floor(tall * WORDS.share)))
+		end
+	end
+	sizes[bar] = size
+	kit:FontObject(text, LabelFont(size))
+	kit:Text(text, C.text)
+	if time then
+		kit:FontObject(time, TimeFont(size))
+		kit:Text(time, UI.colors.text)
+	end
+	if on then
+		InRow(kit, bar)
+	else
+		-- The same room is left at both ends, so the name stays in the middle.
+		local side = WORDS.side + (Timed(bar) and size * WORDS.time or 0)
+		local y = -(bar.look and WORDS.down or WORDS.foe)
+		local up = y + Rise(bar, text, WORDS.row, true)
+		kit:Place(text, 0, nil, { "LEFT", bar, "BOTTOMLEFT", side, up }, { "RIGHT", bar, "BOTTOMRIGHT", -side, up })
+		if time then
+			kit:Place(time, 0, 0, { "RIGHT", bar, "BOTTOMRIGHT", -WORDS.side, y + Rise(bar, time, WORDS.row) })
+		end
+	end
+	Fit(bar)
+end
+
+-- Returns a CastingBarType, or nil when it's secret.
 local function State(bar)
 	local state = bar.barType
 	if issecretvalue(state) then return nil end
 	return state or CastingBarType.Standard
 end
 
-local function FillColor(state, finished)
+local function There(value)
+	return issecretvalue(value) or value ~= nil
+end
+
+-- For a secret barType: the running cast's CastingBarType, and whether it can't be interrupted, which can be secret or
+-- nil. Returns nothing when no cast is running.
+local function Running(bar)
+	if not bar.unit then return end
+	local name, _, _, _, _, _, _, locked = UnitCastingInfo(bar.unit)
+	if There(name) then return CastingBarType.Standard, locked end
+	local empowered
+	name, _, _, _, _, _, locked, _, empowered = UnitChannelInfo(bar.unit)
+	if There(name) then return empowered and CastingBarType.Empowered or CastingBarType.Channel, locked end
+end
+
+-- Returns the cast's CastingBarType, and true if it can't be interrupted. The second value can be secret. UnitCastingInfo
+-- returns nothing for a finished cast, so with a secret barType the value cached at its start is used.
+local function Kind(bar)
+	local state, locked = State(bar), nil
+	if state == CastingBarType.Interrupted or stopped[bar] then return CastingBarType.Interrupted, false end
+	if state then
+		locked = state == CastingBarType.Uninterruptable
+	else
+		state, locked = Running(bar)
+		if full[bar] then locked = locks[bar] end
+		if not There(locked) then locked = false end
+	end
+	locks[bar] = locked
+	return state, locked
+end
+
+-- Returns the state of your interrupt for this bar's cast: "now" (ready), "wait" (on cooldown), or nil if you have none,
+-- can't attack the unit, or the cast has finished. Doesn't check whether the cast can be interrupted, because that can
+-- be secret: the callers handle it.
+local function Stand(bar)
+	if not bar.showShield or not bar.unit or full[bar] then return nil end
+	local can = UnitCanAttack("player", bar.unit)
+	if issecretvalue(can) or not can then return nil end
+	return (Shy.Stops.State())
+end
+
+-- Returns r, g, b. finished: the bar shows a finished cast. stand: the result of Stand.
+local function FillColor(state, finished, stand)
 	local c
 	if state == CastingBarType.Interrupted then
 		c = UI.colors.bad
@@ -78,66 +248,222 @@ local function FillColor(state, finished)
 		c = C.idle
 	elseif finished then
 		c = Theme.light
-	elseif state == CastingBarType.Channel then
-		return B.Ramp(0.8)
+	elseif stand == "now" then
+		c = UI.CastStop().fill
 	else
-		return Theme.Accent()
+		local r, g, b
+		if state == CastingBarType.Channel then r, g, b = B.Ramp(0.8) else r, g, b = Theme.Accent() end
+		local k = stand == "wait" and WAIT or 1
+		return r * k, g * k, b * k
 	end
 	return c[1], c[2], c[3]
 end
 
--- The hatch tiles; Blizzard's fill art must not, so tiling is switched off before handing a fill back.
+-- Blizzard's glows, in the theme's light.
+local function PaintLights(kit, bar)
+	kit:Tint(bar.Flash, Theme.light)
+	if docked[bar] then return end
+	for _, key in ipairs(FINISH) do kit:Tint(bar[key], Theme.light) end
+end
+
+-- Our spark. It's anchored to the fill, so it's on the fill's end even when the cast's times are secret. Blizzard's is
+-- hidden by alpha and still says when one shows.
+local sparks = {}   -- bar -> { line, trail, fill: the fill it's anchored to }
+
+local function RestSpark(bar)
+	local spark = sparks[bar]
+	if not spark then return end
+	spark.line:Hide()
+	spark.trail:Hide()
+end
+
+local function Spark(bar)
+	-- An empowered cast has no fill of ours to follow.
+	if not worn[bar] or State(bar) == CastingBarType.Empowered then return RestSpark(bar) end
+	bar.Spark:SetAlpha(0)   -- an interrupt's animation sets it to 1
+	if full[bar] or not bar.Spark:IsShown() then return RestSpark(bar) end
+	local fill = bar:GetStatusBarTexture()
+	if not fill then return end
+	local spark = sparks[bar]
+	if not spark then
+		spark = { line = bar:CreateTexture(nil, "OVERLAY", nil, -1), trail = bar:CreateTexture(nil, "ARTWORK", nil, 3) }
+		-- The trail is cut at the bar's left end while the fill is shorter than it.
+		local mask = bar:CreateMaskTexture()
+		mask:SetTexture("Interface\\Buttons\\WHITE8X8", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+		mask:SetAllPoints(bar)
+		spark.trail:SetTexture("Interface\\Buttons\\WHITE8X8")
+		spark.trail:AddMaskTexture(mask)
+		spark.trail:SetWidth(SPARK.trail)
+		sparks[bar] = spark
+	end
+	if spark.fill ~= fill then
+		spark.fill = fill
+		for _, piece in ipairs({ spark.line, spark.trail }) do
+			piece:ClearAllPoints()
+			piece:SetPoint("TOPRIGHT", fill, "TOPRIGHT", 0, 0)
+			piece:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", 0, 0)
+		end
+	end
+	local light = Theme.light
+	spark.line:SetWidth(UI.Px(SPARK.line, Shy.Per(bar), 1))
+	spark.line:SetColorTexture(light[1], light[2], light[3], SPARK.alpha)
+	Shy.Gradient(spark.trail, "HORIZONTAL", light[1], light[2], light[3], 0, light[1], light[2], light[3], SPARK.glow)
+	spark.line:Show()
+	spark.trail:Show()
+end
+
+-- Call it before Blizzard's art goes back on: our fill tiles, and theirs must not.
 local function Unhatch(bar)
 	local fill = bar:GetStatusBarTexture()
 	if fill and hatched[fill] then
 		hatched[fill] = nil
+		Skin.Unhatch(bar)   -- or a new bar fill would put ours back on
 		fill:SetHorizTile(false)
 	end
 end
 
--- An empowered cast has no fill (Blizzard draws its stages), so it is left alone.
+-- Whether this bar's look has an icon. Icon:IsShown() isn't usable here: in HandleCastStart, UpdateBarFillTexture runs
+-- before UpdateIconShown.
+local function Iconed(bar)
+	return docked[bar] or bar.showIcon and (bar.look == nil or bar.look == "UNITFRAME") or false
+end
+
+-- Hides the icon and its frame while the guard's shield covers them. Uses alpha, because locks[bar] can be secret.
+local function Shade(bar)
+	local d, tile = dress[bar], tiles[bar]
+	local shut = d ~= nil and d.shut and Iconed(bar)
+	if not shut and not (d and d.shaded) then return end
+	d.shaded = shut
+	-- Not `shut and locks[bar] or false`: that truth-tests the secret.
+	local locked = false
+	if shut and There(locks[bar]) then locked = locks[bar] end
+	bar.Icon:SetAlphaFromBoolean(locked, 0, 1)
+	if tile then tile.frame:SetAlphaFromBoolean(locked, 0, 1) end
+end
+
+-- Shows the guard if the cast can't be interrupted, else the coat. With a secret `locked` both frames are shown, and
+-- SetAlphaFromBoolean makes one of them transparent.
+local function Protect(bar, locked)
+	local d = dress[bar]
+	local shut = issecretvalue(locked) or locked
+	if not shut and not d.shut then return end
+	d.shut = shut and true or nil
+	if shut then
+		local guard, k = d.guard, d.k
+		if not guard then
+			guard = UI.CastGuard(bar, true)
+			d.guard = guard
+		end
+		guard:Lay(k, Iconed(bar) and bar.Icon, math.min(UI.GUARD.SHIELD * k, d.side * SHIELD))
+		guard:Paint()
+		guard:SetAlphaFromBoolean(locked, 1, 0)
+		guard:Show()
+		d.coat:SetAlphaFromBoolean(locked, 0, 1)
+	else
+		d.guard:Hide()
+		d.coat:SetAlpha(1)
+	end
+	Shade(bar)
+end
+
+-- Sets the fill's texture and color, and shows the coat or the guard. An empowered cast is skipped: Blizzard draws its
+-- stages instead of a fill.
 local function PaintFill(bar)
-	local state = State(bar)
-	if not state or state == CastingBarType.Empowered then
+	local state, locked = Kind(bar)
+	local d = dress[bar]
+	-- The coat and the guard both draw a rim, so the steel border is hidden unless neither is shown. On a docked bar the
+	-- kit has hidden it already.
+	if d and not docked[bar] then bar.Border:SetAlpha(state == CastingBarType.Empowered and 1 or 0) end
+	if state == CastingBarType.Empowered then
 		Unhatch(bar)
+		if d then
+			Protect(bar, false)
+			d.coat:Hide()
+		end
 		return
 	end
 	Skin.HatchBar(bar)
-	local fill = bar:GetStatusBarTexture()
-	Skin.Hatch(fill)
-	hatched[fill] = true
-	bar:SetStatusBarColor(FillColor(state, full[bar]))
+	hatched[bar:GetStatusBarTexture()] = true
+	local stand = Stand(bar)
+	local r, g, b = FillColor(state, full[bar], stand)
+	if issecretvalue(locked) and not full[bar] then
+		local idle, Pick = C.idle, C_CurveUtil.EvaluateColorValueFromBoolean
+		r, g, b = Pick(locked, idle[1], r), Pick(locked, idle[2], g), Pick(locked, idle[3], b)
+	end
+	bar:SetStatusBarColor(r, g, b)
+	if not d then return end
+	d.coat:Lay(d.k, false)
+	d.coat:Paint(stand == "now" and UI.CastStop().line or nil)
+	d.coat:Show()
+	Protect(bar, locked)
 end
 
--- Sets what UpdateBarFillTexture would for the bar's current state.
+-- Colors Blizzard's fill in a look with the game's art. Does nothing unless the look's tint option is on (UI.GameTone
+-- returns nil when it's off). With it on, the fill is desaturated and tinted. An interrupted cast keeps Blizzard's red.
+local function GameFill(bar)
+	local tone, fill = UI.GameTone(1), bar:GetStatusBarTexture()
+	if not fill or not (tone or tinted[bar]) then return end
+	tinted[bar] = tone and true or nil
+	local state, locked = Kind(bar)
+	if state == CastingBarType.Empowered then return end
+	local plain = not tone or state == CastingBarType.Interrupted
+	fill:SetDesaturated(not plain)
+	local r, g, b = 1, 1, 1
+	if not plain and state ~= CastingBarType.Uninterruptable then
+		local stand = Stand(bar)
+		if stand == "now" then
+			local c = UI.CastStop().fill
+			r, g, b = c[1], c[2], c[3]
+		else
+			local k = stand == "wait" and WAIT or 1
+			r, g, b = tone()
+			r, g, b = r * k, g * k, b * k
+		end
+		if issecretvalue(locked) then
+			local Pick = C_CurveUtil.EvaluateColorValueFromBoolean
+			r, g, b = Pick(locked, 1, r), Pick(locked, 1, g), Pick(locked, 1, b)
+		end
+	end
+	bar:SetStatusBarColor(r, g, b)
+end
+
+-- Updates the fill after Blizzard changed it. Checks `worn` instead of ns.GameArt(), because after a theme change the bar
+-- keeps the previous look's art until Paint runs.
+local function Refill(bar)
+	if worn[bar] then PaintFill(bar) elseif tinted[bar] then GameFill(bar) end
+end
+
+-- Does what Blizzard's UpdateBarFillTexture would. A secret kind gets the ordinary fill until its next cast.
 local function BlizzardFill(bar)
 	Unhatch(bar)
-	local state = State(bar)
-	if not state or state == CastingBarType.Empowered then return end
+	local state = State(bar) or stopped[bar] and CastingBarType.Interrupted or CastingBarType.Standard
+	if state == CastingBarType.Empowered then return end
 	local info = CastingBarTypeInfo[state]
 	bar:SetStatusBarTexture(full[bar] and info.full or info.filling)
 	bar:SetStatusBarColor(1, 1, 1)
 end
 
--- The slot's frame follows the icon's visibility.
 local function ShowIcon(bar)
-	-- Blizzard hides the player bar's icon; the cockpit shows it.
+	-- Blizzard hides the icon on your bar.
 	if docked[bar] then bar.Icon:Show() end
 	local tile = tiles[bar]
-	if not tile then return end
-	local shown = bar.Icon:IsShown()
-	tile:Bare(issecretvalue(shown) or not shown)
+	if tile then
+		local shown = bar.Icon:IsShown()
+		tile:Bare(issecretvalue(shown) or not shown)
+	end
+	Shade(bar)
 end
 
--- The next cast's mark, on your own bar: at the end the cast runs to, the stretch in which a press is taken for the
--- moment this cast ends (the game's spell queue window), and inside it your latency, a little stronger.
--- Two unseen status bars over the cast bar measure them. Each is given the cast's length as the bar holds it, which
--- may be secret and is never read here, and is filled with our own seconds from the end the cast runs to: a cast
--- from the right, a channel, which drains, from the left. What shows is ours on the bar's own layers, over its fill
--- and under its frame and words, held to those fills.
--- Laid when a cast starts or is pushed back, with the latency read then. Nothing runs between.
-local MARK = { wash = 0.2, tip = 0.25, line = 0.85, sub = 2 }   -- alphas; the sublevel in ARTWORK (the bar's frame is 4)
-local marks = {}   -- bar -> { queue, lag (the measures), queueFill, lagFill, wash, tip, line, way }
+-- The next cast mark (the `queue` option)
+--
+-- Lights the last part of your cast bar, where the game already accepts your next spell (its spell queue window). Your
+-- latency is lit brighter inside it.
+-- The cast's length can be secret, so we can't work out how wide that is. Instead two invisible status bars on top get
+-- the cast's length as their maximum and our seconds as their value. The visible textures are anchored to their fills.
+-- It's set when a cast starts or is pushed back. Nothing runs in between.
+local MARK = { wash = 0.2, tip = 0.25, line = 0.85, sub = 2 }   -- sub: the ARTWORK sublevel (Blizzard's frame is 4)
+-- bar -> { queue, lag: the invisible bars, queueFill, lagFill: their fills, wash, tip, line: what shows, way: see Aim }
+local marks = {}
 
 local function Rest(mark)
 	mark.wash:Hide()
@@ -145,7 +471,7 @@ local function Rest(mark)
 	mark.line:Hide()
 end
 
--- Milliseconds as the game gives them, or 0 where it gives none we can read.
+-- 0 for anything secret or missing.
 local function Ms(value)
 	if issecretvalue(value) or type(value) ~= "number" or value <= 0 then return 0 end
 	return value
@@ -155,15 +481,15 @@ local function Set(flag)
 	return not issecretvalue(flag) and flag == true
 end
 
--- Which way the bar runs while another spell can follow this one: "cast" or "channel". None for a trade skill (the
--- game starts the next itself) or an empowered cast (letting go is the press).
+-- Returns "cast", "channel", or nil when there's no next spell to press: crafting (the game starts the next one) and
+-- empowered casts (you let go of the key instead).
 local function Follows(bar)
 	if Set(bar.reverseChanneling) or State(bar) == CastingBarType.ApplyingCrafting then return nil end
 	if Set(bar.casting) then return "cast" end
 	if Set(bar.channeling) then return "channel" end
 end
 
--- The measures fill from the end the cast runs to, and the line stands where the stretch begins.
+-- Puts the mark at the end the bar runs to: the right for a cast, the left for a channel, which drains.
 local function Aim(mark, way)
 	if mark.way == way then return end
 	mark.way = way
@@ -176,8 +502,8 @@ local function Aim(mark, way)
 	mark.line:SetPoint("BOTTOM" .. side, mark.queueFill, "BOTTOM" .. side, 0, 0)
 end
 
--- False when there is nothing to mark: no cast's length yet, or no queue window (the game's setting at 0).
--- A window longer than the cast fills the bar whole, which is true: every press is taken.
+-- Returns false when there's nothing to mark: no cast yet, or the game's queue window is set to 0.
+-- A window longer than the cast lights the whole bar, which is right: any press counts.
 local function Lay(mark, bar, way)
 	local length = bar.maxValue
 	if not issecretvalue(length) and (type(length) ~= "number" or length <= 0) then return false end
@@ -223,8 +549,8 @@ local function Band(bar, over, sublevel)
 	return band
 end
 
--- Made the first time the setting is on, and the bar followed from then: a cast started, pushed back, or a channel
--- changed. Every way a cast ends goes through UpdateBarFillTexture(true), which HookBar follows.
+-- Runs the first time the setting is on. The end of a cast isn't hooked here: it always calls
+-- UpdateBarFillTexture(true), which HookBar has.
 local function MakeMark(m, bar)
 	local mark = {}
 	mark.queue, mark.queueFill = Measure(bar)
@@ -241,11 +567,26 @@ local function MakeMark(m, bar)
 	return mark
 end
 
--- With the bars: lit in the look's light as it is now, and laid on a cast already running. Clear has put it away.
+-- Reparents the text and the next cast mark: to dress[bar].over, so the coat and guard don't cover them, or to the bar.
+local function Lift(bar, parent)
+	bar.Text:SetParent(parent)
+	if bar.CastTimeText then bar.CastTimeText:SetParent(parent) end
+	local mark = marks[bar]
+	if not mark then return end
+	mark.wash:SetParent(parent)
+	mark.tip:SetParent(parent)
+	mark.line:SetParent(parent)
+end
+
+-- Colors the mark, and shows it if a cast is already running.
 local function PaintMark(m)
 	if not m.opt.queue then return end
 	local bar = PlayerCastingBarFrame
-	local mark = marks[bar] or MakeMark(m, bar)
+	local mark = marks[bar]
+	if not mark then
+		mark = MakeMark(m, bar)
+		if worn[bar] and dress[bar] then Lift(bar, dress[bar].over) end
+	end
 	local light = Theme.light
 	mark.wash:SetColorTexture(light[1], light[2], light[3], MARK.wash)
 	mark.tip:SetColorTexture(light[1], light[2], light[3], MARK.tip)
@@ -253,19 +594,97 @@ local function PaintMark(m)
 	Remark(m, bar)
 end
 
+-- Creates and sizes the coat and the text's parent frame. PaintFill shows them. side: icon size. Does nothing if the
+-- bar's height can't be read.
+local function Dress(bar, side)
+	local tall = Tall(bar)
+	if not tall then return end
+	local d, level = dress[bar], bar:GetFrameLevel()
+	if not d then
+		d = { coat = UI.CastCoat(bar), over = CreateFrame("Frame", nil, bar) }
+		d.over:SetAllPoints(bar)
+		d.over:EnableMouse(false)
+		dress[bar] = d
+	end
+	d.coat:SetFrameLevel(level + 1)
+	if d.guard then d.guard:SetFrameLevel(level + 2) end
+	d.over:SetFrameLevel(level + 3)
+	d.k, d.side = tall / UI.GUARD.TALL, side
+	Lift(bar, d.over)
+end
+
+local function Undress(bar)
+	local d = dress[bar]
+	if not d then return end
+	Protect(bar, false)
+	d.coat:Hide()
+	bar.Border:SetAlpha(1)
+	Lift(bar, bar)
+end
+
+-- Shy.Stops only fires SHY_STOPS while it has a watcher, so it's watched while a target, focus or boss bar is visible.
+-- Visibility comes from the OnShow and OnHide of a child frame, so no script is added to Blizzard's bar.
+local up = {}      -- bar -> true while it's visible
+local eyes = {}    -- bar -> its child frame
+local function Watch()
+	local on = false
+	for bar in pairs(up) do on = on or worn[bar] or tinted[bar] or false end
+	Shy.Stops.Watch("castbars", on)
+end
+local function Eye(bar)
+	if eyes[bar] or not bar.showShield then return end
+	local eye = CreateFrame("Frame", nil, bar)
+	eyes[bar] = eye
+	local shown = bar:IsVisible()
+	up[bar] = not issecretvalue(shown) and shown or nil
+	eye:SetScript("OnShow", Shy.Clocked("skin: a target's cast bar shows", function()
+		up[bar] = true
+		Watch()
+	end))
+	eye:SetScript("OnHide", Shy.Clocked("skin: a target's cast bar hides", function()
+		up[bar] = nil
+		Watch()
+	end))
+end
+
 local function HookBar(m, bar)
 	if hooked[bar] then return end
 	hooked[bar] = true
 	hooksecurefunc(bar, "UpdateBarFillTexture", function(self, finished)
 		full[self] = finished and true or nil
+		stopped[self] = nil
 		if finished and marks[self] then Rest(marks[self]) end
-		if m.on and not ns.GameArt() then PaintFill(self) end
+		if m.on then Refill(self) end
+	end)
+	-- Blizzard shows the spark for a new cast, and on a full bar only for an interrupted one. That's how we know when
+	-- barType is secret.
+	hooksecurefunc(bar, "ShowSpark", function(self)
+		if full[self] then
+			stopped[self] = true
+			if m.on then Refill(self) end
+		end
+		if m.on then Spark(self) end
+	end)
+	hooksecurefunc(bar, "HideSpark", RestSpark)
+	hooksecurefunc(bar.Text, "SetText", function()
+		if m.on and worn[bar] then Fit(bar) end
 	end)
 	hooksecurefunc(bar, "UpdateIconShown", function(self)
 		if m.on then ShowIcon(self) end
 	end)
-	-- SetLook changes the layout and resets the name's font.
-	hooksecurefunc(bar, "SetLook", function()
+	-- SetLook moves the name and resets its font. Those are what to put back from now on, not the last look's.
+	hooksecurefunc(bar, "SetLook", function(self)
+		if not m.on then return end
+		local kept = m.kit.seen[self.Text]
+		if kept then kept.points, kept.size, kept.font = nil, nil, nil end
+		m:Refresh()
+	end)
+	-- The name makes room for the time.
+	local timed = Timed(bar)
+	hooksecurefunc(bar, "SetCastTimeTextShown", function(self)
+		local now = Timed(self)
+		if now == timed then return end
+		timed = now
 		if m.on then m:Refresh() end
 	end)
 end
@@ -273,12 +692,13 @@ end
 local function PaintBar(m, kit, bar)
 	HookBar(m, bar)
 	local side, gap = Docked(bar)
-	-- In a look that wears the game's art the bar is the game's: its frame, fill, spark and letters. Your own is laid
-	-- out as the cockpit's row wherever it stands (held by the cockpit or not, as with one row of bars): its name and
-	-- time written on the bar, not on a plate under it, and its spell's picture at its left, a square of the bar's
-	-- height (the cockpit's size for it, when it holds it). Every other bar is the game's whole.
+	-- In a look with the game's art, Blizzard's bars are unchanged except for the player's: name and time are placed on
+	-- the bar and the icon left of it, with or without the cockpit.
 	worn[bar] = nil
 	if ns.GameArt() then
+		UI.GameTint(bar.Border)
+		Eye(bar)
+		GameFill(bar)
 		if bar ~= PlayerCastingBarFrame then
 			docked[bar] = nil
 			return
@@ -292,12 +712,15 @@ local function PaintBar(m, kit, bar)
 		kit:Hide(bar.TextBorder)
 		kit:Place(bar.Icon, side, side, { "RIGHT", bar, "LEFT", -gap, 0 })
 		kit:Crop(bar.Icon, unpack(UI.ICON_TRIM))
-		kit:Place(bar.Text, 0, nil, { "LEFT", bar, "LEFT", TEXT_IN, 0 })
-		kit:Place(bar.CastTimeText, nil, nil, { "RIGHT", bar, "RIGHT", -TEXT_IN, 0 })
+		-- The time's default font is bigger than the name's.
+		local font = bar.Text:GetFontObject()
+		if font then kit:FontObject(bar.CastTimeText, font) end
+		InRow(kit, bar)
 		tiles[bar] = nil
 		ShowIcon(bar)
 		return
 	end
+	UI.GameTint(bar.Border, false)
 	local look = bar.look
 	local panel = look == nil and "withIcon" or LOOKS[look]
 	if not side and not panel then return end   -- unknown look
@@ -305,19 +728,15 @@ local function PaintBar(m, kit, bar)
 	worn[bar] = true
 	kit:Hide(bar.TextBorder)
 	if side then
-		-- In the cockpit the bar is a row of the display's block: the cockpit frames the row (its steel round
-		-- the picture and the bar, a hairline between), so the bar has no border and the picture no slot of
-		-- its own; the picture is a square of the row's height, its dark rim cropped away.
+		-- The cockpit draws a frame around the icon and the bar, so neither gets one here.
 		docked[bar] = true
 		kit:Place(bar.Icon, side, side, { "RIGHT", bar, "LEFT", -gap, 0 })
 		kit:Crop(bar.Icon, unpack(UI.ICON_TRIM))
-		kit:Place(bar.Text, 0, nil, { "LEFT", bar, "LEFT", TEXT_IN, 0 })
-		kit:Place(bar.CastTimeText, nil, nil, { "RIGHT", bar, "RIGHT", -TEXT_IN, 0 })
 	else
 		docked[bar] = nil
 		kit:Plate(bar, { key = panel, panel = true, brackets = false, inset = PANELS[panel], hud = true })
 	end
-	-- Blizzard's background reaches a pixel past some bars; the track is exactly the bar.
+	-- Both, because Blizzard's background reaches a pixel past some bars and the track doesn't.
 	kit:Art(bar.Background, C.well)
 	kit:Track(bar)
 	if side then
@@ -325,10 +744,20 @@ local function PaintBar(m, kit, bar)
 	else
 		kit:Art(bar.Border, Skin.FRAME, { slice = Skin.FRAME_SLICE, color = C.metal })
 	end
+	kit:Hide(bar.Spark)
+	for _, key in ipairs(AROUND) do kit:Hide(bar[key]) end
+	for _, key in ipairs(OUTER) do kit:Art(bar[key], NOTHING) end
+	-- A docked bar can be any size, so Blizzard's glows wouldn't fit it.
+	if side then
+		for _, key in ipairs(FINISH) do kit:Art(bar[key], NOTHING) end
+	end
+	PaintLights(kit, bar)
+	kit:Hide(bar.BorderShield)
+	Eye(bar)
+	Dress(bar, side or ICONS[panel])
 	PaintFill(bar)
-
-	PaintText(kit, bar.Text, LabelFont, C.text)
-	PaintText(kit, bar.CastTimeText, TimeFont, UI.colors.text)
+	Spark(bar)
+	Letter(kit, bar)
 
 	if side then
 		tiles[bar] = nil
@@ -336,21 +765,13 @@ local function PaintBar(m, kit, bar)
 		tiles[bar] = kit:Tile(bar, { to = bar.Icon, x = -1, y = -1, well = false, hover = false, icon = bar.Icon })
 	end
 	ShowIcon(bar)
-
-	for _, key in ipairs(LIGHTS) do
-		local light = bar[key]
-		if light then kit:Tint(light, Theme.light) end
-	end
 end
 
 local m = ns.Module({
 	id = "castbars",
 	title = "Cast bars",
-	desc = "The game's cast bars fill in your color. A cast you can't interrupt is gray, and an interrupted one is red.",
+	desc = "Cast bars fill in your color. Casts you can interrupt get another color, and ones you can't get a shield.",
 	group = "screen",
-	-- (A piece of the console while ShyDock's cockpit holds your cast bar: laid out there whenever the console or our
-	-- cooldown manager alone is in use, its words in the bar and its icon beside it. In the game's own look only laid
-	-- out, its art the game's: PaintBar.)
 	console = true, plate = true,
 	words = "casting spell",
 	options = {
@@ -358,51 +779,70 @@ local m = ns.Module({
 			desc = "A light at the end of your cast bar marks where you can press your next spell, brighter at the tip for your lag." },
 	},
 
-	-- (Your bar's height sets its spell's picture in the game's own look.)
+	-- The bar's height sets the icon's size in a look with the game's art.
 	sized = function() return PlayerCastingBarFrame end,
 
 	Paint = function(m, kit)
 		wasGameArt = ns.GameArt()
 		for _, bar in ipairs(Bars()) do PaintBar(m, kit, bar) end
 		PaintMark(m)
+		Watch()
 	end,
 
-	-- Color and font updates only when staying on the same side of GameArt (native vs styled bars).
+	-- Changing to or from a look with the game's art needs a full Paint.
 	Recolors = function()
 		return wasGameArt == ns.GameArt()
 	end,
 	Recolor = function(m, kit)
+		if wasGameArt then
+			for _, bar in ipairs(Bars()) do GameFill(bar) end
+			Watch()
+		end
 		for bar in pairs(worn) do
 			kit:Art(bar.Background, C.well)
 			kit:Track(bar)
 			if not docked[bar] then kit:Tint(bar.Border, C.metal, true) end
+			PaintLights(kit, bar)
 			PaintFill(bar)
-			PaintText(kit, bar.Text, LabelFont, C.text)
-			PaintText(kit, bar.CastTimeText, TimeFont, UI.colors.text)
-			for _, key in ipairs(LIGHTS) do
-				local light = bar[key]
-				if light then kit:Tint(light, Theme.light) end
-			end
+			Spark(bar)
+			Letter(kit, bar)
 		end
 		PaintMark(m)
 	end,
 
-	-- The kit doesn't track the fill, a docked bar's icon or the next cast's mark: all are put back here.
+	-- Resets what the kit doesn't restore: the overlays, the fill, the spark, a docked bar's icon and the next cast mark.
 	Clear = function(m)
 		if not m.on then wipe(worn) end
 		for _, bar in ipairs(Bars()) do
+			Undress(bar)
+			if tinted[bar] then
+				tinted[bar] = nil
+				bar:GetStatusBarTexture():SetDesaturated(false)
+			end
+			UI.GameTint(bar.Border, false)
 			BlizzardFill(bar)
+			RestSpark(bar)
+			sizes[bar] = nil
+			if bar.CastTimeText then bar.CastTimeText:SetSize(0, 0) end   -- Blizzard gives it no size
 			if docked[bar] then
 				docked[bar] = nil
 				bar.Icon:SetShown(bar:ShouldIconBeShown() == true)
 			end
 		end
 		for _, mark in pairs(marks) do Rest(mark) end
+		if not m.on then Watch() end
 	end,
 })
 
--- The cockpit moved or changed shape: the bars are dressed again only if it took the cast bar in or let it go,
--- or the icon's size there changed. Its moving alone changes nothing they wear.
+-- Fires when your interrupt goes on cooldown or becomes ready. Only visible bars with a running cast use its state.
+Shy:On("SHY_STOPS", Shy.Clocked("skin: your interrupt, on the cast bars", function()
+	if not m.on then return end
+	for bar in pairs(up) do
+		if not full[bar] then Refill(bar) end
+	end
+end))
+
+-- This fires whenever the cockpit moves. Only repaint when it takes or lets go of the bar, or the icon's size changes.
 local held
 Shy:On("SHY_COCKPIT", function()
 	if not m.on then return end

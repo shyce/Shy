@@ -1,46 +1,46 @@
--- Shy.UI's menu buttons and pickers: UI.MenuButton, UI.SplitButton, UI.Dropdown, UI.FontPicker, the
--- swatches and the color picker.
--- (A part of Shy.UI: what it shares with the others comes and goes through ns.ui. UI.lua says what each holds.)
+-- Shy.UI's menu buttons and pickers: UI.MenuButton, UI.SplitButton, UI.Dropdown, UI.FontPicker, UI.FillSwatch,
+-- UI.SlotSwatch, UI.ColorSwatch, UI.OpenColorPicker.
 
 local _, ns = ...
 local P = ns.ui
 local UI, Theme, C, max = Shy.UI, Shy.Theme, Shy.UI.colors, math.max
 local AttachHelp, Entries, IsEnabled, SetDimmed = P.AttachHelp, P.Entries, P.IsEnabled, P.SetDimmed
 
--- UI.MenuButton: a button that opens a UI.Menu and stays on while it is open: plated, a button of the
--- family's make (UI.KeyPress) whose menu opens just under it; else a quiet UI.Press one, its menu joined.
+-- UI.MenuButton: a button that opens a UI.Menu and stays lit while it's open.
 --
 --   local b = UI.MenuButton(parent, {
---       items = list or function(button) return list end,   -- as UI.Menu's
+--       items = list or function(button) return list end,   -- as in UI.Menu
+--       write = function(root) end,   -- or build the menu on each opening, as in UI.DropMenu
 --       menu = { ... },      -- UI.Menu's opts
---       plate = true,        -- background always shown (default: only hovered or open)
---       width = 260,         -- fixed width with the caret at the right end (default: fits its text)
---       font = fontObject,   -- default UI.TextFont(12)
+--       plate = true,        -- a raised button (UI.KeyPress). Default: flat, with no background until hovered or open.
+--       width = 260,         -- fixed, with the caret at the right end (default: fits its text)
+--       font = fontObject,   -- default UI.TextFont(UI.TYPE.body)
+--       drop = true,         -- with plate: use the look's dropdown art, if it has any
 --       height = 18, tip = "Choose a character",
---       inset = 9,           -- where its words begin (default 9: clear of the accent line on the left)
---       caretY = -1,         -- the caret's place against the middle of the words' line (default -1, for UI.TextFont)
---       drag = box,          -- it stands on that Shy.HUD box's title bar: pressed and moved a few pixels it
---                            -- drags the window and opens nothing (Shy.HUD.Carry)
+--       inset = 9,           -- from the left edge to the text
+--       caretY = -1,         -- moves the caret up or down to line up with the text. -1 suits UI.TextFont.
+--       caretGap = 4,        -- between the text and the caret
+--       drag = box,          -- for a button on that Shy.HUD box's title bar: dragging it moves the box
 --   })
---   b:SetLabel(text, color, most)   -- sizes the button to the text, up to `most`
---   b:SetIcon(file)                 -- a 12 unit glyph before the words (nil: none), counted in its width
---   b:SetChoices(false)             -- nothing to choose: no caret, no mouse
---   b:SetGlyph(file)                -- a glyph and its caret, no words (a settings cog), evenly spaced
---   b:Open()                        -- opens its menu (or closes it, when it is up)
+--   b:SetLabel(text, color, most)   -- also sizes the button to the text, up to `most`
+--   b:SetIcon(file)                 -- a 12 unit icon before the text (nil: none)
+--   b:SetChoices(false)             -- for a menu with nothing in it: no caret, no mouse
+--   b:SetGlyph(file)                -- an icon and a caret, no text
+--   b:Open()                        -- opens its menu, or closes it if it's open
 
 local MENU_ROOM = {
-	icon = 12,  -- a menu button's icon, and the room it takes before the words
-	pad = 5,
-	gap = 3,  -- a glyph-only menu button (SetGlyph): room at each end; glyph to caret
-	split = 8,  -- words to caret on a split button: the hairline stands halfway, room either side
+	icon = 12,  -- an icon's size
+	pad = 5,    -- with SetGlyph: room at each end
+	gap = 3,    -- with SetGlyph: icon to caret
+	split = 8,  -- on a split button: text to caret, with the dividing line halfway
 }
--- A menu button's measures, for a dropdown of the game's dressed as one (ShySkin's ns.Dropdown, "chooser"): room at
--- each end, the glyph, glyph (or words) to caret, the caret, and the caret's place against the words' middle.
+-- The same sizes for ShySkin, which dresses the game's dropdowns to match.
 UI.MENU_BUTTON = { pad = MENU_ROOM.pad, glyph = MENU_ROOM.icon, gap = MENU_ROOM.gap, caret = 10, caretY = -1 }
 
--- A chooser in a look's own art (the look's `drop`, D): the holder on three textures OUT past the button, cut by
--- D.Put, and the arrow button on its right end, D.Arrow's by state. They stand in the plate's place: the key shows
--- none, and the caret is away. Words in the look's ink, D.ROOM short of the right end.
+-- Draws a dropdown with the look's art, if it has some (its `drop`, D here), in place of our background and caret:
+--   D.Put(textures) -> the widths of the left and right ends    D.OUT = how far the art reaches past each edge
+--   D.Arrow(texture, state)    D.AT = the arrow's offset from the right edge
+--   D.ROOM = room kept for the arrow    D.TEXT = where the text starts    D.font, D.inks = the text's font and colors
 MENU_ROOM.drops = setmetatable({}, { __mode = "k" })
 function MENU_ROOM.Drop(b)
 	local D = UI.LookSays("drop") or nil
@@ -68,9 +68,6 @@ function MENU_ROOM.Drop(b)
 		art[2]:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", out[3] - right, -out[4])
 		art.arrow:ClearAllPoints()
 		art.arrow:SetPoint("RIGHT", b, "RIGHT", D.AT[1], D.AT[2])
-		b.text:SetWidth(b:GetWidth() - D.TEXT - D.ROOM)
-	else
-		b.text:SetWidth(b.shyDropWidth)
 	end
 	if art then
 		for _, t in ipairs(art) do t:SetShown(D ~= nil) end
@@ -78,9 +75,17 @@ function MENU_ROOM.Drop(b)
 	end
 	b.caret:SetShown(D == nil and b.shyChoices ~= false)
 	b.shyUnplated = D ~= nil or nil
+	-- shyDropFace: UI.Dropdown sets the font itself, since a font list shows each name in that font.
+	if b.shyDropFace then b:shyDropFace() else b.text:SetFontObject(D and D.font and _G[D.font] or b.shyDropFont) end
+	-- The font and the arrow's room changed, so fit the text again.
+	if b.shyDropWidth then
+		b.text:SetWidth(D and b:GetWidth() - D.TEXT - D.ROOM or b.shyDropWidth)
+	elseif b.SetLabel then
+		b:SetLabel(b.text:GetText(), nil, b.shyDropMost)
+	end
 	P.KeyLook(b, true)
 end
--- The arrow for the button's state, and the words' ink: the look's, or its grey out of use. A meaning's color stays.
+-- Sets the arrow and the text color for the button's state. A color set with SetMark is kept.
 function MENU_ROOM.DropLook(b, state)
 	local D = b.shyDrop
 	local live = b:IsEnabled() and not b.dimmed
@@ -90,7 +95,7 @@ function MENU_ROOM.DropLook(b, state)
 		b.shyDropState = key
 		D.Arrow(b.shyDropArt.arrow, key)
 	end
-	if not state.mark then Theme.Ink(b.text, live and D.inks.rest or D.inks.off) end
+	if not state.mark then Theme.Ink(b.text, live and (b.shyDropInk or D.inks.rest) or D.inks.off) end
 end
 Shy:On("SHY_THEME", function() Shy.EachSeen(MENU_ROOM.drops, MENU_ROOM.Drop) end)
 
@@ -104,10 +109,9 @@ function UI.MenuButton(parent, opts)
 	b.caret = b:CreateTexture(nil, "ARTWORK")
 	UI.Mipped(b.caret, Shy.MEDIA .. "GlyphCaret")
 	b.caret:SetSize(10, 10)
-	-- The caret stands on the middle of the words' small letters, which is not the middle of their line:
-	-- a face with tall lines (one with every alphabet) has its letters high in it, and takes opts.caretY.
+	-- Lowercase letters aren't centered in their line, and how far off depends on the font.
 	local caretY = opts.caretY or -1
-	local gap = opts.caretGap or 4   -- between the words and the caret (a split button's hairline stands in it)
+	local gap = opts.caretGap or 4
 	if opts.width then
 		b:SetWidth(opts.width)
 		b.text:SetWidth(opts.width - 27 - gap)
@@ -115,7 +119,7 @@ function UI.MenuButton(parent, opts)
 	else
 		b.caret:SetPoint("LEFT", b.text, "RIGHT", gap, caretY)
 	end
-	-- Plated: a button of the family's make (UI.KeyPress); else the quiet one (UI.Press).
+	-- Without a width the caret is anchored to the text, so it moves with it.
 	local sink = opts.width and { b.text, b.caret } or { b.text }
 	if opts.plate then
 		UI.KeyPress(b, { words = b.text, sink = sink, plain = true })
@@ -124,28 +128,26 @@ function UI.MenuButton(parent, opts)
 	end
 	function b:OnLook(state)
 		Theme.Tint(self.caret, (state.over or state.on) and C.text or C.dim)
-		-- Open: the caret flips.
 		if state.on then self.caret:SetTexCoord(0, 1, 1, 0) else self.caret:SetTexCoord(0, 1, 0, 1) end
 		if self.shyDrop then MENU_ROOM.DropLook(self, state) end
 	end
 	b:OnLook(b.shyPress)
-	-- A chooser of a set width wears a look's own (the look's `drop`), where it has one.
-	if opts.drop and opts.plate and opts.width then
-		b.shyDropWidth = opts.width - 27 - gap
+	if opts.drop and opts.plate then
+		b.shyDropWidth = opts.width and opts.width - 27 - gap or nil
+		b.shyDropFont = b.text:GetFontObject()
 		MENU_ROOM.drops[b] = true
 		MENU_ROOM.Drop(b)
 	end
 
 	local menuOpts = {}
 	for key, value in pairs(opts.menu or {}) do menuOpts[key] = value end
-	-- A quiet button's menu joins it, one outline; a plated one's rounded make opens it just under.
+	-- A flat button and its menu share one outline. A raised one's menu opens just under it.
 	menuOpts.join = not opts.plate
 	local shown, hidden = menuOpts.onShow, menuOpts.onHide
 	menuOpts.onShow = function(self) self:SetOpen(true); if shown then shown(self) end end
 	menuOpts.onHide = function(self) self:SetOpen(false); if hidden then hidden(self) end end
 	function b:Open()
 		local items = opts.items
-		-- opts.write builds the menu entry by entry each time, as UI.DropMenu's writer does.
 		if opts.write then
 			items = {}
 			opts.write(setmetatable({ list = items }, Entries))
@@ -154,9 +156,9 @@ function UI.MenuButton(parent, opts)
 	end
 	b:SetScript("OnClick", function(self)
 		if self.dimmed then return end
-		-- The press dragged the window it stands on: no click.
+		-- That press dragged the window instead.
 		if opts.drag and Shy.HUD.WasDragged(opts.drag) then return end
-		-- (self.act: a split button's words have a click of their own, UI.SplitButton. Its menu, if up, goes.)
+		-- self.act: the text's click on a split button.
 		if self.act then
 			if UI.MenuOwner() == self then UI.CloseMenu() end
 			self.act(self)
@@ -174,34 +176,37 @@ function UI.MenuButton(parent, opts)
 	end
 	if opts.drag then Shy.HUD.Carry(opts.drag, b) end
 
-	local lead, most = inset, nil   -- where the words begin (past the icon, if any); SetLabel's last `most`
+	local lead, most = inset, nil   -- where the text starts (after any icon), and SetLabel's last `most`
 	function b:SetLabel(text, color, widest)
 		most = widest
-		if color then Theme.Ink(self.text, color) end
+		self.shyDropMost = widest
+		if color then
+			Theme.Ink(self.text, color)
+			self.shyDropInk = color ~= C.text and color or nil
+			if self.shyDrop then MENU_ROOM.DropLook(self, self.shyPress) end
+		end
 		if opts.width then
 			self.text:SetText(text or "")
 			return
 		end
 		self.text:SetWidth(0)
 		self.text:SetText(text or "")
-		local tail = self.caret:IsShown() and gap + 16 or 6
-		local width = math.ceil(self.text:GetStringWidth())   -- whole units: what is laid after it stays on them
-		-- The words are only held to a width when they must be cut. Held to the width they measure, a face
-		-- not loaded yet when they were measured (or a pixel's rounding) cuts them short ("Lay...").
+		local tail = self.shyDrop and self.shyDrop.ROOM or self.caret:IsShown() and gap + 16 or 6
+		local width = math.ceil(self.text:GetStringWidth())
+		-- Only set a width when the text must be cut. Set to its measured width, it can still get cut ("Lay...") if the
+		-- font hadn't loaded yet or by rounding.
 		if most and width > most - lead - tail then
 			width = max(10, most - lead - tail)
 			self.text:SetWidth(width)
 		end
 		self:SetWidth(lead + width + tail)
 	end
-	-- Sized to its words: measured again in another font (one of a set width is cut to it as before).
 	if not opts.width then
 		UI.KeyWords(b, function(self) self:SetLabel(self.text:GetText(), nil, most) end)
 	end
-	-- A glyph before its words (nil: none). The words move past it and the button grows to hold both, so
-	-- the caret and anything laid after the button keep their room. The caller tints b.icon with the words.
+	-- The caller tints b.icon if the text has another color.
 	function b:SetIcon(file)
-		local step = self.shyPress.step   -- pressed: the sunk regions are a unit down and right
+		local step = self.shyPress.step   -- 1 while pressed, which has moved the text and icon down and right
 		if file and not self.icon then
 			self.icon = self:CreateTexture(nil, "OVERLAY")
 			self.icon:SetSize(MENU_ROOM.icon, MENU_ROOM.icon)
@@ -222,8 +227,6 @@ function UI.MenuButton(parent, opts)
 		self.caret:SetShown(any and not self.shyDrop)
 		self:EnableMouse(any)
 	end
-	-- A glyph and its caret without words (a settings cog): the same room each side of the pair, a little
-	-- between the two, and the button just as wide as that.
 	function b:SetGlyph(file)
 		self:SetIcon(file)
 		self.text:SetText("")
@@ -238,27 +241,22 @@ function UI.MenuButton(parent, opts)
 	return b
 end
 
--- UI.SplitButton: a UI.MenuButton in two parts. Its words do something of their own; its caret opens
--- the menu. One button to the eye: one plate under the mouse, a hairline between the two parts, and the
--- caret answering the mouse only on its own part.
+-- UI.SplitButton: a UI.MenuButton whose text has a separate click action. Only the caret opens the menu.
 --
 --   local b = UI.SplitButton(parent, {
---       click = function(button) end,   -- the words' own click. nil: they open the menu too
+--       click = function(button) end,   -- clicking the text. nil: it opens the menu too.
 --       ...                             -- UI.MenuButton's opts
 --   })
---   b:SetAction(fn)        -- the words' click from now on (nil: they open the menu, as a menu button's)
---   b:SetChoices(false)    -- nothing to choose: no caret; the words still click while they have an action
---   b.drop                 -- the caret's own button
---   b:OnLook(state)        -- as UI.Press's, with state.tail: the mouse is on the caret's part
-
-
+--   b:SetAction(fn)        -- changes that click
+--   b:SetChoices(false)    -- no caret. The text can still be clicked.
+--   b.drop                 -- the button over the caret
+--   b:OnLook(state)        -- as in UI.Press. state.tail: the mouse is on the caret.
 function UI.SplitButton(parent, opts)
 	opts = opts or {}
 	local b = UI.MenuButton(parent, setmetatable({ caretGap = MENU_ROOM.split }, { __index = opts }))
 	local state = b.shyPress
 	b.act = opts.click
 
-	-- The caret's part: the button's tail, from the hairline halfway between the words and the caret.
 	local drop = CreateFrame("Button", nil, b)
 	b.drop = drop
 	drop:SetPoint("TOPRIGHT")
@@ -277,8 +275,7 @@ function UI.SplitButton(parent, opts)
 		if both then Theme.Tint(self.caret, (s.tail or s.on) and C.text or C.dim) end
 	end
 
-	-- The mouse on the caret's part has left the button, to the game: the button is told it is still on
-	-- it, so its plate stays, and which part it is on.
+	-- `drop` takes the mouse, so the button gets an OnLeave. Pass drop's mouse scripts on to it to keep it lit.
 	local telling = false
 	local function Tell(script, tail)
 		return function()
@@ -316,22 +313,22 @@ function UI.SplitButton(parent, opts)
 	return b
 end
 
--- Dropdown. items = { { value = v, text = "Label", font = optionalFontPath, icon = optionalIcon, sub = optionalLine }, ... }; f:SetItems(items)
--- (icon: a picture beside the words in the open list, as UI.Menu's item.icon. sub: what the choice does, a dim
--- line under it, as UI.Menu's; or a function giving it, read as the list opens)
--- off = function() ... end: why the choice can't be picked now, or nil. Its row is dimmed, the reason its line.
--- { heading = "Paths" } and { divider = true } stand in the list as UI.Menu's. on = function() ... end: the row's own
--- check, for a list that holds more than one choice (else the row whose value is the pick is checked).
--- opts.preview(value): the value the mouse is on in the open list, shown before it is picked; nil as the list
--- closes (a pick has been set by then). label may be nil: the button alone, for a row that has the label itself.
--- The small one, for a corner of the HUD (the floor you're on, at the minimap's foot):
---   opts.small = true    shorter, and as wide as its words
---   opts.bare = true     just its words until the mouse is on it or its list is open; then the whole control
---   opts.side            where its list opens (UI.Menu's)
---   opts.align           UI.Menu's ("CENTER": the list centered over its words)
---   opts.foot            a last line under the list (UI.Menu's)
---   opts.say(value, item) -> text, color   the words shown for the pick, in a meaning color (nil: the text's)
-local DROP = { tall = 24, small = 18, labelled = 22 }
+-- UI.Dropdown: a button showing the current choice, with the choices in a menu. `label` can be nil.
+-- items is a list of:
+--   { value, text,
+--     font = path,          the text's font
+--     icon = file,          shown in the list
+--     sub = text or function returning it,   a dim line under the choice
+--     off = function() -> reason or nil,     why it can't be picked now. Dims it and shows the reason.
+--     on = function() -> bool }              whether it's checked. Default: when its value is the current one.
+--   { heading = "Paths" } or { divider = true }, as in UI.Menu
+-- f:SetItems(items) replaces them. opts:
+--   preview(value)         called as the mouse moves over the list, and with nil when it closes
+--   say(value, item) -> text, color   what the button shows for the current choice. color nil: the usual one.
+--   small = true           shorter, and as wide as its text
+--   bare = true            no background until hovered or open
+--   side, align, foot      as in UI.Menu
+local DROP = { tall = 24, small = 18, labelled = 22 }   -- the button's height, a small one's, and what a label adds
 
 function UI.Dropdown(parent, label, items, get, set, opts)
 	opts = opts or {}
@@ -349,7 +346,7 @@ function UI.Dropdown(parent, label, items, get, set, opts)
 
 	local preview = opts.preview
 	local btn = UI.MenuButton(f, {
-		plate = true, width = width, height = tall, font = font, drop = not opts.bare,
+		plate = true, width = width, height = tall, font = font, drop = not opts.bare and not small,
 		menu = { fit = true, font = font, side = opts.side, align = opts.align, foot = opts.foot, onHide = preview and function() preview(nil) end },
 		items = function()
 			local current, list = get(), {}
@@ -372,12 +369,11 @@ function UI.Dropdown(parent, label, items, get, set, opts)
 	})
 	btn:SetPoint("BOTTOMLEFT")
 	if small then
-		-- As wide as its words: the frame follows the button (measured again in another font too).
 		btn:HookScript("OnSizeChanged", function(self) f:SetWidth(self:GetWidth()) end)
 	end
 	if opts.bare then
 		btn:SetBare(true)
-		-- Bare, the caret alone says it opens: at rest it wears the words' ink, not the dim one.
+		-- With no background, only the caret shows that it opens, so it isn't dimmed.
 		local look = btn.OnLook
 		function btn:OnLook(s)
 			look(self, s)
@@ -385,11 +381,16 @@ function UI.Dropdown(parent, label, items, get, set, opts)
 		end
 	end
 
+	local shown   -- the item whose text is showing
+	-- An item's font (item.font) is set 2 larger than the usual text.
 	local function ApplyFont(fs, item)
+		shown = item
 		if small then return end
-		local base, size = GameFontHighlight:GetFont()
+		local worn = btn.shyDrop and btn.shyDrop.font and _G[btn.shyDrop.font] or GameFontHighlight
+		local base, size = worn:GetFont()
 		fs:SetFont(item and item.font or base, item and item.font and size + 2 or size, "")
 	end
+	function btn:shyDropFace() ApplyFont(self.text, shown) end
 
 	function f:Refresh()
 		local current, found = get(), nil
@@ -402,8 +403,7 @@ function UI.Dropdown(parent, label, items, get, set, opts)
 		elseif found then
 			text = found.text
 		end
-		btn:SetChoices(#items > 0)   -- nothing to pick from: no caret, no empty menu
-		-- (nothing picked, or the pick is no longer in the list: no words)
+		btn:SetChoices(#items > 0)
 		btn:SetLabel(text or "")
 		if btn.shyPress.mark ~= color then btn:SetMark(color) end
 		ApplyFont(btn.text, found)
@@ -416,17 +416,14 @@ function UI.Dropdown(parent, label, items, get, set, opts)
 		if UI.MenuOwner() == btn then UI.CloseMenu() end
 		self:Refresh()
 	end
-	-- A dropdown is picked by clicking alone: it takes no keys (the arrow keys are chat's history) and no wheel
-	-- (the wheel scrolls the page it stands on).
+	-- No arrow keys (chat history uses them) and no mouse wheel (it scrolls the page).
 	AttachHelp(btn, label or "", opts)
 	f.button = btn
 	return f
 end
 
--- The theme's font (Theme.FONTS), each named in its own face. The font the mouse is on in the open list is on
--- screen at once (Theme.PreviewFont); the list closed without a pick puts the worn one back. It shows the font
--- worn whenever a preset or anything else changes it.
---   UI.FontPicker(parent, opts)   -- opts: UI.Dropdown's (width, desc, disabled), label ("Font"), onPick(key)
+-- UI.FontPicker(parent, opts): a dropdown of Theme.FONTS, each name in that font. Hovering one previews it everywhere.
+-- opts: UI.Dropdown's, and onPick(key).
 local pickers = setmetatable({}, { __mode = "k" })
 
 function UI.FontPicker(parent, opts)
@@ -450,7 +447,7 @@ Shy:On("SHY_THEME", function()
 	for picker in pairs(pickers) do picker:Refresh() end
 end)
 
--- A swatch of a bar's fill: a bar as the HUD's, filled with `file` in your color (the Bar fill pick's preview).
+-- A sample bar, 72% full, for previewing a bar texture in the accent color.
 --   local swatch = UI.FillSwatch(parent, width, height); swatch:SetFill(file)
 function UI.FillSwatch(parent, width, height)
 	local f = CreateFrame("Frame", nil, parent)
@@ -469,8 +466,8 @@ function UI.FillSwatch(parent, width, height)
 	return f
 end
 
--- Two slots at their true size, one empty and one holding a picture (your attack's), in a finish and a look
--- of their own: the pick seen before it is made. f:SetStyle(key, look); nil: the pick's, the theme's.
+-- Two sample action slots, one empty and one with an icon. f:SetStyle(key, look) sets their slot style and look. nil:
+-- the player's current one.
 local SWATCH_SPELL = 6603   -- Attack
 function UI.SlotSwatch(parent)
 	local Slot = Shy.Slot
@@ -482,7 +479,7 @@ function UI.SlotSwatch(parent)
 		local tile = CreateFrame("Frame", nil, f)
 		tile:SetSize(Slot.SIZE, Slot.SIZE)
 		tile:SetPoint("LEFT", (i - 1) * (Slot.SIZE + Slot.GAP), 0)
-		tile:EnableMouse(true)   -- a finish's light under the mouse shows here too
+		tile:EnableMouse(true)   -- for the slot's hover effect
 		local icon = tile:CreateTexture(nil, "BORDER")
 		icon:SetAllPoints()
 		if i == 2 then icon:SetTexture(picture) end
@@ -496,8 +493,7 @@ function UI.SlotSwatch(parent)
 	return f
 end
 
--- Color swatch. get() -> r, g, b ; set(r, g, b)
-
+-- Opens the game's color picker. callback(r, g, b) runs on every change, and with the starting color on Cancel.
 function UI.OpenColorPicker(r, g, b, callback)
 	local function picked() callback(ColorPickerFrame:GetColorRGB()) end
 	local function cancel() callback(r, g, b) end
@@ -507,6 +503,7 @@ function UI.OpenColorPicker(r, g, b, callback)
 	})
 end
 
+-- get() -> r, g, b   set(r, g, b)
 function UI.ColorSwatch(parent, label, get, set, opts)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetHeight(20)
@@ -521,12 +518,13 @@ function UI.ColorSwatch(parent, label, get, set, opts)
 
 	function b:Refresh()
 		local r, g, bb = get()
-		UI.SetFill(swatch, { r, g, bb, 1 })
+		Theme.Paint(swatch.shyBg, { r, g, bb, 1 })   -- not UI.SetFill: the look would tint it
 		SetDimmed(self, not IsEnabled(opts))
 	end
 	b:SetScript("OnClick", function(self)
 		if self.dimmed then return end
-		UI.OpenColorPicker(get(), function(r, g, bb) set(r, g, bb); self:Refresh() end)
+		local red, green, blue = get()
+		UI.OpenColorPicker(red, green, blue, function(r, g, bb) set(r, g, bb); self:Refresh() end)
 	end)
 	b:SetScript("OnEnter", function() UI.SetBorder(swatch, C.hot) end)
 	b:SetScript("OnLeave", function() UI.SetBorder(swatch, C.border) end)

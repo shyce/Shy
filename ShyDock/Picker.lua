@@ -1,12 +1,14 @@
--- Picking the cooldown manager's size and the tracked bars' side: one section for the setup window's
--- Cooldowns step, and the /shy window's Screen room. The vessel is drawn from the same plan and
--- art as the HUD, and the size and the bars' side are chips that draw their choice: beside the drawing on
--- the setup window's wide page, under it on the narrower ones. Pointing at
--- a choice draws it; a click applies at once (in setup it goes into the plan as well). The housings
--- wear the theme's look (the setup's Theme page picks it, and a setup page draws in that pick). Also the
--- drawing of the vessel itself,
--- which Preview.lua's stage asks for (ns.Vessel.DrawOn): the icons are your own (the viewers' and
--- the stance bar's pictures, when they can be read), else plain tiles.
+-- Picks the cooldown manager's size, the tracked bars' side and which rows show. Used by setup's Cooldowns step and
+-- the /shy window's Screen room. Also draws the cooldown manager for Preview.lua (V.DrawOn).
+--
+-- Hovering a choice previews it in the drawing. A click applies at once, in setup too.
+--
+-- Names used here and in Layout.lua:
+--   vessel   our cooldown manager. Its background is the "box" or "plate".
+--   gems     the main cooldowns' row
+--   flap     the tracked bars' panel, on one side of the box. A "rib" joins the two.
+--   hand     the row the cast bar and swing timer share
+--   bare     a plan with no cooldown rows and no health and power
 
 local ADDON, ns = ...
 local T = ns.T
@@ -18,21 +20,21 @@ local V = ns.Vessel or {}
 ns.Vessel = V
 
 local GAP, STAGE_H = 8, 180
-local ROW_X = 48                       -- the chips start here, after the row's label
-local SIZE_W, SIZE_H = 92, 46          -- a size chip
-local SIDE_W = 74                      -- a bars' side chip
--- A page this wide or wider (the setup window's) has two columns: the choices, then the drawing beside them.
+local ROW_X = 48                       -- where the chips start, after their label
+local SIZE_W, SIZE_H = 92, 46
+local SIDE_W = 74
+-- Pages at least COLUMNS wide put the choices left of the drawing.
 local COLUMNS, COLUMN_H, COLUMN_GAP = 700, 170, 24
-local CHOICES_W = 3 * SIZE_W + 2 * GAP -- the choices' column: the size's chips
-local LABEL_H, ROW_GAP = 20, 16        -- a label over its chips; between the two
-local SWITCH_ACROSS, SWITCH_ROW = 3, 24 -- what shows: boxes to a row, and a row's height
-local HAND = 2.5                       -- seconds the drawing shows the cast bar, then the swing timer, in turn
+local CHOICES_W = 3 * SIZE_W + 2 * GAP
+local LABEL_H, ROW_GAP = 20, 16
+local SWITCH_ACROSS, SWITCH_ROW = 3, 24 -- checkboxes per row, and a row's height
+local HAND = 2.5                       -- seconds before the drawing swaps the cast bar and swing timer
 local LIT = 3                          -- combo points drawn lit
-local CAST_SHARE = 0.6                 -- how far the drawn cast is
+local CAST_SHARE = 0.6                 -- how full the cast bar is drawn
 local sections = {}
 
--- Your class's own cooldowns for a row, from the game's list of every one the class gets, learned or not: the
--- drawing's pictures where the row's own can't be read (nothing learned yet, or out of sight until a fight).
+-- Returns icons for a row from the game's list of your class's cooldowns, learned or not. Used when the row's
+-- icons can't be read. `out` is an optional table to append to.
 local CATEGORY = { gems = "Essential", utility = "Utility", buffs = "TrackedBuff", bars = "TrackedBar" }
 function V.ClassPictures(key, limit, out)
 	out = out or {}
@@ -53,8 +55,7 @@ function V.ClassPictures(key, limit, out)
 	return out
 end
 
--- Your own pictures: the icons the viewers and the stance bar hold, by row, when they can be read; else your
--- class's for the row.
+-- Returns the icons you have in a row now, topped up with your class's (V.ClassPictures).
 local function Pictures(key, limit)
 	local out = {}
 	local function Take(texture)
@@ -62,7 +63,7 @@ local function Pictures(key, limit)
 	end
 	local function Of(region)
 		if type(region) ~= "table" then return nil end
-		if type(region.Icon) == "table" then region = region.Icon end   -- a bar item's picture is a frame holding it
+		if type(region.Icon) == "table" then region = region.Icon end   -- a tracked bar keeps it in a frame
 		if type(region.GetTexture) == "function" then return region:GetTexture() end
 		return nil
 	end
@@ -78,7 +79,7 @@ local function Pictures(key, limit)
 	for item in viewer.itemFramePool:EnumerateActive() do
 		Take(Of(item.Icon))
 	end
-	-- An item whose aura isn't up (or hidden in a fight) has no picture to give: your class's fill the rest.
+	-- Items with no active aura have no texture.
 	if #out < limit then
 		local seen = {}
 		for _, texture in ipairs(out) do seen[texture] = true end
@@ -95,13 +96,12 @@ end
 
 -- The drawing
 
--- Draws the vessel from plan `c` on stage S (Preview.lua) with its tools, and returns the group's
--- rectangle (left, bottom, right, top) in plan units.
+-- Draws the vessel on stage S (Preview.lua). `c` is the plan (Layout.Cockpit) and `now` what it was made from.
+-- Returns left, bottom, right, top of everything drawn, in plan units.
 function V.DrawOn(S, c, now)
 	local t, L, P = S.tools, ns.Layout, ns.Preview
 	local colors = P.COLORS
-	-- The plan's own measures (its grid): every icon, gap and pad as planned, on the drawing's pixels.
-	local m = c.m
+	local m = c.m   -- the plan's sizes and gaps
 	local present = c.present or L.Present(now)
 	local ACCENT = Theme.Accent
 	local l, b, r, top
@@ -112,20 +112,18 @@ function V.DrawOn(S, c, now)
 	end
 	local box = c.rects.box
 
-	-- A housing of the vessel's make (Cockpit.lua's: the bar housing's), in the drawing's look.
 	local function Housing(key, rect)
 		Add(rect)
 		return t.Panel(key, 4, ns.Cockpit.HOUSING, rect[1], rect[2], rect[3], rect[4], ns.CockpitGraphite)
 	end
-	-- A row's area: nothing is drawn round a row.
+	-- An invisible frame to put a row's icons in.
 	local function Socket(key, rect)
 		local f = t.Piece(key, 5)
 		t.Put(f, rect[1], rect[2], rect[3], rect[4])
 		Add(rect)
 		return f
 	end
-	-- An icon: your own picture when there is one (the ones there are, again, when a row has more places than
-	-- pictures), else a plain tile.
+	-- Repeats `pictures` when a row has more places. With none, draws a plain tile.
 	local function Icon(f, pictures, i, x, y, size)
 		local picture = pictures and (pictures[i] or (#pictures > 0 and pictures[(i - 1) % #pictures + 1]))
 		if picture then t.Picture(f, picture, x, y, size) else t.Icon(f, x, y, size) end
@@ -135,29 +133,28 @@ function V.DrawOn(S, c, now)
 	local buffPad = m.slot
 	local count = now.tracked or 0
 	local buffsUp = present.buffs and count > 0 and buff ~= nil
-	-- Only what the plan has showing is drawn: a row that waits stands in no plate.
 	local gemsUp = present.gems and c.shows.gems
 	local buffSocket = buffsUp and { c.buffsRight - c.buffsSpan - buffPad, buff[2] - buffPad, c.buffsRight + buffPad, buff[4] + buffPad } or nil
-	-- The tracked bars' home beside the plate, then the plate. By role it stands by your frames, off this drawing:
-	-- drawn a gap off the plate's side you picked instead, unjoined, so they are seen with the rest.
+	-- In role layouts (Console.ROLES) the tracked bars go by your unit frames, outside this drawing. Draw them beside
+	-- the box anyway, on the picked side.
 	local wing = c.rects.barsWing
 	if wing and ns.Console.ROLES[now.style] then
 		local w, h = wing[3] - wing[1], wing[4] - wing[2]
 		local x = c.barsSide == "right" and (box[3] + m.rib) or (box[1] - m.rib - w)
 		wing = { x, box[2], x + w, box[2] + h }
 	end
-	local flapUp = wing and present.bars and S.focus and not S.mini
+	local flapUp = wing and present.bars and S.focus
 	if flapUp then
 		local flap = Housing("flap", wing)
 		local rib = not ns.Console.ROLES[now.style] and c.rects.rib
 		if rib and flap then t.Art(flap, UI.RIB, Theme.skin.metal, 1, 2, rib[1], rib[2], rib[3], rib[4], nil, true) end
 	end
-	-- (A bare plan has nothing of the plate's own: it is drawn only round what still stands in it. Layout.lua's Bare.)
+	-- A bare plan only needs the box if something is still in it.
 	if not c.bare or buffsUp or c.rects.blades or flapUp then Housing("box", box) end
 
-	-- The display's block: one frame round its bars (and the hand row while it is open), the gaps its dividers.
+	-- The health and power bars, in one frame. The hand row joins it when c.castIn is "block".
 	local d = c.rects.display
-	-- The row holds a cast, or your weapons swinging: the picker asks for the swing (now.vessel.hand) to show it.
+	-- "swing" from the picker below, to show the swing timer in the hand row.
 	local hand = now.vessel and now.vessel.hand
 	local swingWanted = hand == "swing" and present.swing and c.hand ~= nil and c.rects.cast ~= nil
 	local castUp = not swingWanted and present.cast and c.casting and c.rects.cast ~= nil
@@ -165,7 +162,6 @@ function V.DrawOn(S, c, now)
 	local rowUp = castUp or swingUp
 	local castJoined = rowUp and c.castIn == "block"
 	local seam = m.seam
-	-- The hand row: the spell's picture, a seam, the bar; or your weapons' (the off hand's mirrored at the right end).
 	local function CastRow(f)
 		local y = c.cast
 		if swingUp then
@@ -174,7 +170,6 @@ function V.DrawOn(S, c, now)
 			for _, r in ipairs(c.hand.bars) do t.Bar(f, Theme.SCHOOL[1], 1, r[1], r[2], r[3], r[4], 0.6) end
 			return
 		end
-		-- A cast under way: one of your class's spells, the bar filling from its picture's side.
 		local spell = V.ClassPictures("gems", 1)[1] or V.ClassPictures("utility", 1)[1]
 		Icon(f, { spell }, 1, c.castLeft - c.castGap - c.castSide, y, c.castSide)
 		t.Flat(f, Theme.skin.metal, 0.85, 2, c.castLeft - c.castGap, y, c.castLeft, y + c.castHeight)
@@ -186,7 +181,7 @@ function V.DrawOn(S, c, now)
 		if castJoined then foot = c.cast end
 		local block = t.Piece("block", 6)
 		t.Put(block, d[1] - F, foot - F, d[3] + F, d[4] + F)
-		-- The bars a seam apart, each seam a hairline of the frame's steel (Cockpit.lua's Block).
+		-- Matches Block in Cockpit.lua.
 		t.Art(block, Skin.FRAME, Theme.skin.metal, 1, 4, d[1] - F, foot - F, d[3] + F, d[4] + F, Skin.FRAME_SLICE)
 		t.Bar(block, colors.HEALTH, 1, d[1], d[4] - m.health, d[3], d[4])
 		local power = colors.POWER[now.class] or colors.MANA
@@ -203,8 +198,7 @@ function V.DrawOn(S, c, now)
 			CastRow(block)
 		end
 	end
-	-- With no block, the hand row in a frame of its own where the block would be.
-	if rowUp and not castJoined and S.focus and not S.mini then
+	if rowUp and not castJoined and S.focus then
 		local rect = c.rects.cast
 		local own = t.Piece("cast", 6)
 		t.Put(own, rect[1], rect[2], rect[3], rect[4])
@@ -212,7 +206,7 @@ function V.DrawOn(S, c, now)
 		CastRow(own)
 	end
 
-	-- The small tiles: the utility cooldowns from the foot's left end, the stances at its right end.
+	-- Utility cooldowns and stances share the bottom row.
 	if present.tiles then
 		local under = c.rects.tiles
 		local foot = Socket("tiles", under)
@@ -229,7 +223,7 @@ function V.DrawOn(S, c, now)
 			for i = 1, n do Icon(foot, pictures, i, utility[1] + (i - 1) * step, c.row, size) end
 		end
 	end
-	-- A bare plan's stance bar on the bars' block (Layout.lua's Bare.Lip): no part of the vessel's group.
+	-- A bare plan puts the stances on the action bars instead (Bare.Lip in Layout.lua). Not part of the returned rect.
 	local onBlock = c.bare and c.rects.stances
 	if onBlock then
 		local f = t.Piece("stances", 5)
@@ -239,7 +233,7 @@ function V.DrawOn(S, c, now)
 		for i = 1, now.forms or 0 do Icon(f, pictures, i, onBlock[1] + (i - 1) * step, onBlock[2], size) end
 	end
 
-	-- The gems: as many as there are, the first row on top, the last maybe not full.
+	-- Rows fill from the top.
 	if gemsUp then
 		local slot = Socket("gems", gems)
 		local size, step = m.gem, m.gem + m.gemGap
@@ -252,7 +246,6 @@ function V.DrawOn(S, c, now)
 		end
 	end
 
-	-- Tracked buffs in their socket.
 	if buffsUp then
 		local size = buff[4] - buff[2]
 		local tracked = Socket("buffs", buffSocket)
@@ -264,12 +257,10 @@ function V.DrawOn(S, c, now)
 		end
 	end
 
-	-- The tracked bars in the flap.
 	if flapUp then
 		local flap = t.Piece("flap", 4)
 		local pad, barH = m.pad, m.barH
 		local left = wing[1] + pad
-		-- As many bars as the flap has room for.
 		local up = max(1, floor((wing[4] - wing[2] - 2 * pad + m.barGap) / (barH + m.barGap) + 0.5))
 		local pictures = Pictures("bars", up)
 		for i = 1, up do
@@ -279,12 +270,12 @@ function V.DrawOn(S, c, now)
 		end
 	end
 
-	-- Combo blades, drawn from ShyRogue's own art and numbers (Shy.addons.Rogue.Blades).
+	-- Combo points, with the art and sizes from ShyRogue.
 	local blades, D = c.rects.blades, Shy.addons.Rogue and Shy.addons.Rogue.Blades
 	if blades and D then
 		local cut = t.Piece("blades", 5)
 		t.Put(cut, blades[1], blades[2], blades[3], blades[4])
-		-- The blades' own scale: their art is drawn for D.w by D.h.
+		-- The art is made for D.w by D.h.
 		local scale = (blades[3] - blades[1]) / D.w
 		cut:SetScale(scale)
 		Add(blades)
@@ -304,13 +295,11 @@ function V.DrawOn(S, c, now)
 	return l or box[1], b or box[2], r or box[3], top or box[4]
 end
 
--- The vessel drawn alone, large: a stage of Preview.lua's focused on it; `mini` for a thumbnail; `look`
--- a function giving the look its housings wear (a setup plan's pick), nil for the theme's.
-function V.Stage(parent, width, height, mini, look)
-	return ns.Preview.Stage(parent, width, { focus = "vessel", height = height or STAGE_H, mini = mini, look = look })
+-- Makes a drawing of the vessel alone. `look` is a function that returns the look to draw in; nil uses the theme's.
+local function VesselStage(parent, width, height, look)
+	return ns.Preview.Stage(parent, width, { focus = "vessel", height = height, look = look })
 end
-
--- The size as a word: a chip's name, or the percent.
+-- Returns "small", "medium" or "large", or a percent for sizes in between.
 local function SizeWords(scale)
 	local key = V.SizeOf(scale)
 	if key then return V.NAMES[key]:lower() end
@@ -319,8 +308,7 @@ end
 
 -- The section
 
--- A chip: a small button lit when picked; pointed at, the drawing shows that choice. `draw` adds its drawing:
--- a size chip draws the box at its size, a bars chip the flap at its side.
+-- A button for one choice. `field` is "size" or "side", `draw(button)` adds its picture.
 local function Chip(section, field, key, width, height, draw)
 	local b = UI.Button(section, V.NAMES[key], width, function()
 		if InCombatLockdown() then return end
@@ -341,7 +329,6 @@ local function Chip(section, field, key, width, height, draw)
 	return b
 end
 
--- A little box of the vessel's make, for a chip's drawing.
 local function Little(parent, w, h)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(w, h)
@@ -366,8 +353,8 @@ local function SideDrawing(side)
 	end
 end
 
--- parent, width; plan: the setup window's plan (picks go into plan.cooldowns, and the drawings wear the
--- look its theme page picked), or nil to apply at once.
+-- The drawing and its choices. `plan` is setup's plan: picks are also kept in plan.cooldowns, and the drawing uses the
+-- look picked on its Theme page. nil outside setup.
 function V.Section(parent, width, plan)
 	local L = ns.Layout
 	local f = CreateFrame("Frame", nil, parent)
@@ -395,8 +382,7 @@ function V.Section(parent, width, plan)
 	end
 	local stage
 	if width >= COLUMNS then
-		-- Two columns: the choices at the left, each under its label, in the middle of the drawing's height;
-		-- the drawing beside them, the rest of the width.
+		-- Two columns, the choices centered on the drawing's height.
 		local choices = 2 * (LABEL_H + SIZE_H) + ROW_GAP
 		local y = -floor((COLUMN_H - choices) / 2)
 		Label("Size", 0, y)
@@ -404,13 +390,12 @@ function V.Section(parent, width, plan)
 		y = y - LABEL_H - SIZE_H - ROW_GAP
 		Label("Bars side", 0, y)
 		Sides(0, y - LABEL_H)
-		stage = V.Stage(f, width - CHOICES_W - COLUMN_GAP, COLUMN_H, nil, look)
+		stage = VesselStage(f, width - CHOICES_W - COLUMN_GAP, COLUMN_H, look)
 		stage.holder:SetPoint("TOPLEFT", CHOICES_W + COLUMN_GAP, 0)
 		f:SetSize(width, COLUMN_H)
 	else
-		-- Narrower: the drawing, then the size's chips after their label and the bars' side's after theirs on one row.
-		-- Narrower still: a row each, their chips starting on the same line.
-		stage = V.Stage(f, width, STAGE_H, nil, look)
+		-- The choices go under the drawing: on one row if they fit, else a row each.
+		stage = VesselStage(f, width, STAGE_H, look)
 		stage.holder:SetPoint("TOPLEFT")
 		local y = -STAGE_H - GAP - 16
 		local sideX, sideLabel = ROW_X + 3 * (SIZE_W + GAP) + 18, 92
@@ -424,13 +409,12 @@ function V.Section(parent, width, plan)
 	end
 	f.stage, f.sizes, f.sides = stage, sizes, sides
 
-	-- What is picked: the plan's, or the settings in use.
 	local function Picks()
 		if plan then return plan.cooldowns end
 		return V.Picked({ scale = L.Scale(), side = L.BarsSide() })
 	end
 
-	-- What shows under your character, in rows of three under the rest: the same switches as Settings'.
+	-- The same switches as in Settings.
 	local switches = {}
 	local top = f:GetHeight() + GAP + 4
 	local column = floor(width / SWITCH_ACROSS)
@@ -442,11 +426,13 @@ function V.Section(parent, width, plan)
 	end
 	f:SetHeight(top + math.ceil(#V.SWITCHES / SWITCH_ACROSS) * SWITCH_ROW)
 
-	-- The cast bar and the swing timer share a row: while the timer is on, the drawing shows each in turn (HAND
-	-- seconds), the swing first when it was just switched on.
+	-- With the swing timer on, the drawing swaps between it and the cast bar every HAND seconds.
 	local hand, since = "cast", 0
 	f:SetScript("OnUpdate", function(self, elapsed)
-		if not Picks().swing then
+		-- Read directly: Picks() makes new tables on every call.
+		local swing
+		if plan then swing = plan.cooldowns.swing else swing = T.db.swing end
+		if not swing then
 			if hand ~= "cast" then
 				hand = "cast"
 				self:Refresh(true)
@@ -461,17 +447,17 @@ function V.Section(parent, width, plan)
 	end)
 
 	function f:Choose(field, key)
+		if InCombatLockdown() then return end
 		local picks = Picks()
 		if field == "swing" then hand, since = key and "swing" or "cast", 0 end
 		if field == "size" then picks.scale = V.SCALES[key] else picks[field] = key end
-		-- At once, in setup too (its window puts back what stood when it closes without Finish).
+		-- Setup undoes this if you close it without Finish.
 		V.Wear(picks)
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		self:Refresh()
 	end
 
-	-- Pointed at, a choice is drawn: only where the drawing would show something else (a chip of what is picked
-	-- already draws nothing); a leave waits a frame, so passing from one chip to the next draws once.
+	-- Previews a hovered choice. nil ends the preview a frame later, so moving between two chips draws only once.
 	function f:Look(field, key)
 		self.leaving = nil
 		if field == nil and looking ~= nil then
@@ -488,7 +474,7 @@ function V.Section(parent, width, plan)
 		self:Refresh(true)
 	end
 
-	-- looked: asked only because the mouse moved (the drawing kept where it would show the same).
+	-- `looked` skips the drawing if it would come out the same.
 	local drew
 	function f:Refresh(looked)
 		local picks = Picks()
@@ -496,7 +482,7 @@ function V.Section(parent, width, plan)
 		if looking then
 			if looking.field == "size" then shown.scale = V.SCALES[looking.key] else shown[looking.field] = looking.key end
 		end
-		-- (What shows is in the plan itself, from the settings: a switch changes the sign through it.)
+		-- Everything the drawing depends on.
 		local sign = tostring(shown.scale) .. "|" .. tostring(shown.side) .. "|" .. hand
 		for _, def in ipairs(V.SWITCHES) do sign = sign .. "|" .. tostring(picks[def.key]) end
 		sign = sign .. "|" .. ns.Preview.From()
@@ -509,7 +495,7 @@ function V.Section(parent, width, plan)
 		self:Dim()
 	end
 
-	-- Nothing can be picked in a fight: a fight beginning or ending dims the chips, and the drawing stays.
+	-- Nothing can be picked in combat.
 	function f:Dim()
 		local alpha = InCombatLockdown() and 0.4 or 1
 		for _, chip in pairs(sizes) do chip:SetAlpha(alpha) end
@@ -530,8 +516,8 @@ function V.Section(parent, width, plan)
 	return f
 end
 
--- A size and a side put on through the settings list (Options.lua), as a click there would. A size dragged in
--- layout mode is none of the list's: it is written as layout mode writes it.
+-- Applies picks through Settings. `p` has scale, side and a true or false for each of V.SWITCHES; nil leaves one alone.
+-- A size dragged in Edit Mode isn't one of the setting's choices, so it's written directly.
 function V.Wear(p)
 	local Change = Shy.Settings.Change
 	local size = p.scale and V.SizeOf(p.scale)
@@ -547,26 +533,25 @@ function V.Wear(p)
 	end
 end
 
--- `p` with what shows as the settings have it now.
+-- Fills `p` with the current state of each of V.SWITCHES.
 function V.Picked(p)
 	for key, on in pairs(V.Switched()) do p[key] = on end
 	return p
 end
 
--- Settings changed (T:Apply): every section on show draws again.
+-- T:Apply calls this.
 function V.Refresh()
 	for _, section in ipairs(sections) do
 		if section:IsVisible() then section:Refresh() end
 	end
 end
 
--- The picks are profile settings: written now when the character stays on its profile, else kept by
--- the setup until the profile it switches to (or starts afresh) has loaded after the reload.
+-- The picks belong to a profile. If setup switches profile, Run hands them to Setup.Wait and Later applies them after
+-- the reload.
 local function Keep(p) V.Wear(p) end
 
--- The setup window's step, after the screen's: no reload of its own.
 Shy.Setup.Step({
-	id = "cooldowns", order = 21, title = "Cooldowns", glyph = "clock", tab = "screen",
+	id = "cooldowns", order = 21, title = "Cooldowns", tab = "screen",
 	ask = "How big should your cooldowns be?",
 	lead = "They sit under your character. Untick what you don't want. In Edit Mode you can take them apart and move each piece.",
 	brief = function(plan)
@@ -578,17 +563,6 @@ Shy.Setup.Step({
 		plan.cooldowns = V.Picked({ scale = L.Scale(), side = L.BarsSide() })
 	end,
 	Build = function(parent, width, plan) return V.Section(parent, width, plan) end,
-	Lines = function(plan)
-		local p = plan.cooldowns
-		local off = {}
-		for _, def in ipairs(V.SWITCHES) do
-			if p[def.key] == false then off[#off + 1] = def.label end
-		end
-		local shows = #off == 0 and { text = "Every piece shows" }
-			or { text = table.concat(off, ", ") .. " off", sub = "the rest show" }
-		return { { text = ("Cooldown manager: %s"):format(SizeWords(p.scale)),
-			sub = "under your character. You can move it or take it apart in Edit Mode" }, shows }
-	end,
 	Run = function(plan)
 		local p = plan.cooldowns
 		local answers = { scale = p.scale, side = p.side }
@@ -597,17 +571,14 @@ Shy.Setup.Step({
 		return false
 	end,
 	Later = Keep,
-	Wear = function(plan) V.Wear(plan.cooldowns) end,   -- (the welcome's Undo)
-	-- Live: each pick goes on at once (V.Section); closing without Finish puts back what stood.
 	Worn = function()
 		return V.Picked({ scale = T.db.cockpitScale, side = T.db.barsSide })
 	end,
 	PutBack = function(kept) V.Wear(kept) end,
 })
 
--- The /shy window's Screen room, under the console.
+-- The Screen room's Cooldowns tab.
 Shy.HubSection("screen", function(page, top)
-	-- (Under the core's fold, open the first time: its words, then the choices, held as one.)
 	local head, holder = Shy.HubFold(page, top, "Cooldown manager", { open = true })
 	local box = CreateFrame("Frame", nil, holder)
 	local words = UI.Text(box, "Pick its size, which side the bars go on and what shows. To move it, use Edit Mode.", UI.TYPE.body, false, C.dim)

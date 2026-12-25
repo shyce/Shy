@@ -1,11 +1,11 @@
--- Unit tooltips as a plate (level tab, name on a health bar) over a card with what the tooltip says,
--- there at once. A PvP flag is a crest before the name and an enemy player's name is red, so the tooltip's own
--- lines saying so are dropped. And what you can do to someone:
--- A right-click on a unit frame opens the game's menu for them; a thanks, a wave and the other emotes are added
--- to it (Menu.ModifyMenu, the game's own way for addons to add rows). A right-click in the world is the game's alone.
--- The same rows and more make a menu of our own for someone known by name (T:PersonItems). It uses unprotected
--- calls only; raid markers and pings are secure rows. InspectUnit is left out: it is Blizzard Lua that would run
--- tainted from an addon's click.
+-- Unit cards, and the menus for a unit.
+--
+-- A unit's card has a "plate" at the top: the level on a tab, and the name on a health bar. One line about the unit
+-- goes under it. The rest of the tooltip goes on the card below, or there's no card if nothing is left to say.
+--
+-- There are two menus. Extend adds emotes to the game's right-click menu on unit frames. T:PersonItems returns the
+-- rows for a full menu, for other addons to show. Raid markers and pings are blocked for addons, so those rows are
+-- secure buttons. Inspect is left out because Blizzard's InspectUnit would run tainted.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -18,7 +18,7 @@ ns.Unit = Unit
 local DOT = " \194\183 "
 local RAID_ICONS = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
 
--- nil for a secret value.
+-- Returns the value, or nil if it's secret.
 local function Open(value)
 	if issecretvalue(value) then return nil end
 	return value
@@ -26,7 +26,7 @@ end
 
 -- The plate
 
--- The class as a word in its color: { text, color }, or nil.
+-- Returns { text, color } for the class and its token ("ROGUE"), or nil.
 local function ClassWord(unit)
 	local class, token = UnitClass(unit)
 	class, token = Open(class), Open(token)
@@ -34,15 +34,14 @@ local function ClassWord(unit)
 	return { text = class, color = token and ns.ClassColor(token) or nil }, token
 end
 
--- Whether an ally player's class is already said: their bar is in its color (ShyTip colors them by class) and their
--- name is white. An enemy player's name is red over the same bar (Flag), so theirs is said in words, as ShyPlates
--- tells an enemy druid from a friendly one.
+-- True when a friendly player's health bar is already in their class color, so the class doesn't need words. Enemy
+-- players always get the words.
 local function ClassShown(unit, look)
 	if not (look and look.class and look.health) then return false end
 	return Open(UnitCanAttack("player", unit)) == false
 end
 
--- "Night Elf Rogue · Olympus Veterans"; "Night Elf · Olympus Veterans" when their bar says the class (`shown`).
+-- "Night Elf Rogue · Olympus Veterans". `shown` (from ClassShown) leaves out the class.
 local function PlayerLine(unit, shown)
 	local parts = {}
 	local race = Open(UnitRace(unit))
@@ -57,18 +56,16 @@ local function PlayerLine(unit, shown)
 	return #parts > 0 and parts or nil
 end
 
--- The card's rows that the plate says better are dropped, so a unit with nothing more to say has no card at all, only
--- its plate and the line under it: their faction and PvP flag (the crest, an enemy's red name), a corpse (the plate
--- is grey and says Dead), the level line (the tab holds the level, its mark the rank), and what the line under the
--- plate says (a creature's kind, family and class, an NPC's title, a player's race, class and guild, each also as a
--- line of its own, as this client's tooltip may write them).
-local LEVEL = TOOLTIP_UNIT_LEVEL:match("^(.-)%%s")
+local LEVEL = TOOLTIP_UNIT_LEVEL:match("^(.-)%%s")   -- "Level "
 local DROP_GLOBALS = { "FACTION_ALLIANCE", "FACTION_HORDE", "PVP_ENABLED", "CORPSE" }
 local dropScratch = { said = {}, whole = {}, words = {} }
+-- Removes color codes.
 local function Plain(text)
 	if not text:find("|", 1, true) then return text end
 	return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 end
+-- Removes the card's rows that repeat the plate or the line under it. The game may write a unit's class, race, guild
+-- or creature type on separate lines, so each is also matched alone.
 local function Drop(content, plate, unit, player)
 	local said = dropScratch.said
 	wipe(said)
@@ -105,7 +102,7 @@ local function Drop(content, plate, unit, player)
 			for i = #rows, 1, -1 do
 				local row = rows[i]
 				local text = type(row.text) == "string" and Plain(row.text) or nil
-				-- The level line goes with the gap ShyTip.lua wrote at its right: the plate's danger tab says that.
+				-- The level line may have "+5" at the right (LevelLine in ShyTip.lua). The plate shows that too.
 				local level = text and unit and LEVEL and LEVEL ~= "" and text:find(LEVEL, 1, true) == 1
 				if text and ((not row.right and said[text]) or level) then
 					table.remove(rows, i)
@@ -116,8 +113,8 @@ local function Drop(content, plate, unit, player)
 	end
 end
 
--- An enemy player's name in the enemy's red, their level's tab in their class color, and their PvP crest; a rank's
--- mark on the level's tab.
+-- Sets the plate's PvP crest, elite or rare mark, and dead state. Enemy players get a name in the Enemy color and a
+-- level tab in their class color.
 local function Flag(plate, unit, player)
 	plate.crest = UI.PvPCrest(unit)
 	plate.rank = UI.UnitRank(unit)
@@ -130,18 +127,18 @@ local function Flag(plate, unit, player)
 	end
 end
 
--- Marks: what their nameplate carries, standing past the plaque's point
+-- Marks at the right end of the plate, the same ones the unit's nameplate has
 
+-- `coords` picks part of the file, like SetTexCoord. nil shows all of it.
 local function Picture(art, file, coords, color)
 	UI.Mipped(art, file)
 	if coords then art:SetTexCoord(unpack(coords)) else art:SetTexCoord(0, 1, 0, 1) end
 	art:SetVertexColor(color[1], color[2], color[3])
 end
 
--- A tag's textures besides its picture: under it (back, then face) and over it.
-local LAYERS = { "back", "face", "over" }
+local LAYERS = { "back", "face", "over" }   -- a tag's optional extra textures: two behind its picture, one over it
 
--- Another addon's mark for them (ShyQuest's), in the form ShyPlates takes a tag.
+-- A mark another addon set with Shy.Tip.Glance, such as ShyQuest's quest mark.
 local function TagSeat(tag)
 	return { key = "shytip-tag", tag = tag, set = function(seat)
 		if not seat.art then
@@ -152,7 +149,6 @@ local function TagSeat(tag)
 			for _, key in ipairs(LAYERS) do seat[key]:SetAllPoints() end
 			seat.art:SetAllPoints()
 			seat.count = UI.Words(seat, UI.NameFont(UI.TYPE.tiny), { 1, 1, 1 })
-			-- Beside the mark, on its middle (as a nameplate's count is): the plaque's compartment makes room for it.
 			seat.count:SetPoint("LEFT", seat, "RIGHT", 2, UI.NameLift(9))
 		end
 		Picture(seat.art, tag.texture, tag.coords, tag.color or C.hot)
@@ -162,11 +158,11 @@ local function TagSeat(tag)
 			if layer then Picture(seat[key], layer.texture or tag.texture, layer.coords, layer.color or C.hot) end
 		end
 		seat.count:SetText(tag.count and tostring(tag.count) or "")
-		seat.after = tag.count and (2 + math.ceil(seat.count:GetStringWidth())) or nil
+		seat.after = tag.count and (2 + math.ceil(seat.count:GetStringWidth())) or nil   -- extra width for the count
 	end }
 end
 
--- A unit token for a GUID. hint: the tooltip's own token, which the game may not give back for it.
+-- Returns a unit token for a GUID, or nil. `hint` is a token to try when the game doesn't return one.
 local function TokenOf(guid, hint)
 	local unit = UnitTokenFromGUID(guid)
 	if not issecretvalue(unit) and unit then return unit end
@@ -174,8 +170,6 @@ local function TokenOf(guid, hint)
 	if theirs and not issecretvalue(theirs) and theirs == guid then return hint end
 end
 
--- Their raid mark, read by GUID as the plate stands, so one set from the pin's menu shows too.
--- shown: the marker a tag already pictures.
 local function RaidSeatSet(seat)
 	if not seat.art then
 		seat.art = seat:CreateTexture(nil, "ARTWORK")
@@ -185,11 +179,13 @@ local function RaidSeatSet(seat)
 	seat.there = false
 end
 
+-- The unit's raid marker. `live` runs while the card is up, so a marker set in the meantime appears. It returns
+-- whether to show one. `shown` is a marker the tag already shows, so it isn't shown twice.
 local function RaidSeat(guid, hint, shown)
 	return { key = "shytip-raid", guid = guid, set = RaidSeatSet, live = function(seat)
 		local unit = TokenOf(guid, hint)
 		if not unit then return seat.there end
-		-- The index can be secret; the game's own function takes it as it is.
+		-- The index can be secret. SetRaidTargetIconTexture accepts that.
 		local index = GetRaidTargetIndex(unit)
 		seat.there = issecretvalue(index) or (index ~= nil and index ~= shown)
 		if seat.there then SetRaidTargetIconTexture(seat.art, index) end
@@ -197,10 +193,11 @@ local function RaidSeat(guid, hint, shown)
 	end }
 end
 
--- A ping on them can't be shown: the game refuses addons its ping events (UNIT_PING_PIN_ADDED).
+-- Pings can't be shown here. The game doesn't let addons use its ping events (UNIT_PING_PIN_ADDED).
 
--- An NPC's title ("Innkeeper") when the second line isn't the level line, else its creature type and its class
--- ("Humanoid · Mage"). Every plain creature is a warrior to the game, so that class says nothing and is left out.
+-- An NPC's title ("Innkeeper") if it has one, otherwise its creature type and class ("Humanoid · Mage"). The title is
+-- the tooltip's second line, where other creatures have their level. Warrior is left out because it's the class the
+-- game gives ordinary creatures.
 local function CreatureLine(about, unit)
 	local second = about.lines[2]
 	if second and second.text ~= "" and not second.right and not (LEVEL and LEVEL ~= "" and second.text:find(LEVEL, 1, true) == 1) then
@@ -218,14 +215,12 @@ local function CreatureLine(about, unit)
 	return #parts > 0 and parts or nil
 end
 
--- What the plate reads of the unit, each under its own pcall in Unit.Plate (named, so a re-read makes no
--- closures).
 local function TipUnit(tip)
 	local _, token = tip:GetUnit()
 	return Open(token)
 end
 
--- Cached per-unit closures and target tokens so repeated hovers on "mouseover" allocate no closures or strings.
+-- Functions and target tokens kept for each unit token, so a tooltip that keeps being rewritten makes no garbage.
 local unitClosures = {
 	percent = {}, hurt = {}, power = {}, target = {},
 	bar = setmetatable({}, { __mode = "k" }),
@@ -267,17 +262,15 @@ local function BarLiveFn(bar)
 	return fn
 end
 
--- The plate's level and percent; returns whether they are a player.
+-- Sets the plate's level, health percent and power. Returns whether the unit is a player.
 local function Rank(plate, unit)
 	local level = Open(UnitLevel(unit))
 	if type(level) == "number" then plate.level = level > 0 and tostring(level) or "??" end
 	local player = Open(UnitIsPlayer(unit)) == true
 	if CurveConstants and CurveConstants.ScaleTo100 then
 		plate.percent = PercentFn(unit)
-		-- The percent shows only once they are hurt.
-		plate.hurt = HurtFn(unit)
+		plate.hurt = HurtFn(unit)   -- the percent's opacity: 0 at full health
 	end
-	-- A player's resource, as their form has it now (a druid's energy in cat form, rage as a bear, mana otherwise).
 	if player then
 		plate.power = PowerFn(unit)
 	end
@@ -288,8 +281,7 @@ local function OneLine(player, unit, about, shown)
 	return (player and unit and PlayerLine(unit, shown)) or (not player and CreatureLine(about, unit)) or nil
 end
 
--- A card that drops anyway (their target, lines the plate doesn't say) covers the line under the plate: the line
--- leads the card instead, a caption over the rest, its colored words kept, so nothing it says is lost.
+-- The card would cover the line under the plate, so if there is a card, the line becomes its first row.
 local function LineFirst(content, plate)
 	local line, body = plate.line, content.body
 	if not line or #body == 0 then return end
@@ -303,8 +295,7 @@ local function LineFirst(content, plate)
 	plate.line = nil
 end
 
--- What a profession takes from their body (the game's line: "Skinnable", "Requires Mining") is left off the card:
--- the quest or the corpse tells you whether you want it.
+-- Lines like "Skinnable" and "Requires Mining" are left off the card.
 local GATHER = { "UNIT_SKINNABLE_LEATHER", "UNIT_SKINNABLE_HERB", "UNIT_SKINNABLE_ROCK", "UNIT_SKINNABLE_BOLTS" }
 local function Gathering(text)
 	for _, key in ipairs(GATHER) do
@@ -327,7 +318,7 @@ local function Ungather(content)
 	end
 end
 
--- Their target, as the card's last row.
+-- Adds the unit's target as the last row.
 local function Targeting(content, unit)
 	local theirs = unitClosures.target[unit]
 	if not theirs then
@@ -346,12 +337,14 @@ local function Targeting(content, unit)
 	last.rows[#last.rows + 1] = { text = "Targeting", color = C.dim, right = name }
 end
 
--- Turns the card content Wing.lua built for a unit into a plate over a card.
---   about = { tip, name, look (colors from ShyTip.lua), lines, kinds, data, open }
+-- Adds a plate to the card content Wing.lua built, and removes what the plate shows from it.
+--   about.look    the unit's colors (ns.LookOf)
+--   about.lines   the tooltip's lines
+--   about.data    the game's data for the tooltip
 function Unit.Plate(content, about)
 	local tip, look = about.tip, about.look
 	local plate = { title = about.name }
-	-- Unit functions can error on a unit the tooltip still names, hence the pcalls.
+	-- pcall, because unit functions can error on the tooltip's unit.
 	local got, unit = pcall(TipUnit, tip)
 	if not got then unit = nil end
 	local player = false
@@ -359,7 +352,7 @@ function Unit.Plate(content, about)
 		local ok, is = pcall(Rank, plate, unit)
 		if ok then player = is end
 	end
-	-- Health can be secret: the tooltip bar's value is passed straight to ours, never read.
+	-- Health can be secret, so the tooltip bar's value goes straight to ours and is never compared.
 	local color = look and look.health or C.good
 	local bar = tip.StatusBar
 	local shown = type(bar) == "table" and bar:IsShown()
@@ -377,7 +370,6 @@ function Unit.Plate(content, about)
 		local got, is = pcall(ClassShown, unit, look)
 		shown = got and is
 	end
-	-- One line under the plate, for a unit whose tooltip says nothing more (no card drops then).
 	local ok, line = pcall(OneLine, player, unit, about, shown)
 	if ok then plate.line = line end
 	pcall(Drop, content, plate, unit, player)
@@ -397,13 +389,12 @@ function Unit.Plate(content, about)
 	content.plate = plate
 	content.title, content.titleColor, content.kind, content.key = nil, nil, nil, nil
 	content.light, content.pulse, content.wash = nil, nil, nil
-	-- The card is there at once; only the foot waits for a rest.
 	content.open = nil
 end
 
--- What you can do to someone
+-- Menus
 
--- Who a menu is about: { guid, name, kind }; nil for yourself or when anything is secret.
+-- Returns { guid, name, kind } for a unit, or nil for yourself and when anything is secret.
 --   "friend"  a player you can't attack       "foe"    a player you can
 --   "npc"     anyone else you can't attack    "enemy"  a creature you can
 local function Who(unit)
@@ -420,7 +411,7 @@ local function Who(unit)
 	return { guid = guid, name = name, kind = kind }
 end
 
--- A unit token for them: "target" while they are yours, or whatever the GUID resolves to.
+-- Returns "target" if it's them, otherwise any unit token the game has for them, or nil.
 local function Token(who)
 	local target = UnitGUID("target")
 	if not issecretvalue(target) and target == who.guid then return "target" end
@@ -429,11 +420,11 @@ local function Token(who)
 	return unit
 end
 
--- Emote submenu: greetings first, then Blizzard's EmoteList minus the ones with no target.
-local GREETINGS = { "WAVE", "HELLO", "CHEER", "HUG", "CONGRATULATE" }
+local GREETINGS = { "WAVE", "HELLO", "CHEER", "HUG", "CONGRATULATE" }   -- first in the emote list
+-- Left out, because they aren't aimed at anyone.
 local ALONE = { STAND = true, SIT = true, SLEEP = true, KNEEL = true, LEAN = true, EAT = true, TALK = true }
 
--- Emote icons: a white 8 by 4 sprite sheet, tinted. EMOTE_CELLS must match the sheet's cell order.
+-- The emote icons are one white sheet of 8 by 4 cells. EMOTE_CELLS must match its order.
 local EMOTE_ART = "Interface\\AddOns\\ShyTip\\Media\\Emotes"
 local EMOTE_COLS, EMOTE_ROWS = 8, 4
 local EMOTE_CELLS = { "THANK", "WAVE", "HELLO", "CHEER", "HUG", "CONGRATULATE", "BOW", "DANCE",
@@ -448,7 +439,7 @@ local function EmoteIcon(token)
 	return { { EMOTE_ART, C.head, coords = { col / EMOTE_COLS, (col + 1) / EMOTE_COLS, row / EMOTE_ROWS, (row + 1) / EMOTE_ROWS } } }
 end
 
--- Players are emoted at by name; others as the current target (an emote with no name goes to the target).
+-- Without a name, an emote goes to your target. That's used for an NPC or mob you have targeted.
 local function Emote(who, token)
 	if who.kind ~= "friend" and who.kind ~= "foe" and Token(who) == "target" then
 		C_ChatInfo.PerformEmote(token)
@@ -469,8 +460,6 @@ local function Emotes(who)
 	return list
 end
 
--- Raid markers. SetRaidTarget is blocked for addons, so each row is a secure button (type "raidtarget")
--- acting on your target.
 local MARKS = 8
 
 local function Marks()
@@ -478,7 +467,6 @@ local function Marks()
 	for index = 1, MARKS do
 		list[index] = { text = _G["RAID_TARGET_" .. index] or ("Mark " .. index),
 			icon = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_" .. index,
-			-- "toggle": clicking the marker they already have removes it.
 			secure = { type = "raidtarget", action = "toggle", marker = index, unit = "target" } }
 	end
 	list[#list + 1] = { divider = true }
@@ -486,8 +474,7 @@ local function Marks()
 	return list
 end
 
--- Pings are blocked for addons too: secure macro rows running /ping with the command's own numbers
--- (1 attack, 2 warning, 3 on my way, 4 assist). Listed only while the ping system is enabled.
+-- `number` is what /ping calls it.
 local PINGS = {
 	{ name = "PING_TYPE_ATTACK", word = "Attack", number = 1 },
 	{ name = "PING_TYPE_ASSIST", word = "Assist", number = 4 },
@@ -504,7 +491,7 @@ local function Pings()
 	return list
 end
 
--- Invites can arrive late, so an invite or a request is also said in /say, never the same line twice running.
+-- What you say in /say when you invite someone or ask to join them, since the invite itself can arrive late.
 local OFFER = {
 	"hey %s, want to group up? sent you an invite",
 	"%s, invite's on its way if you want to team up",
@@ -517,6 +504,7 @@ local ASK = {
 }
 local saidLast = {}
 
+-- Never says the same line twice in a row.
 local function Say(lines, who)
 	local first = who.name:match("^(%S+)") or who.name
 	local pick = math.random(#lines)
@@ -525,7 +513,7 @@ local function Say(lines, who)
 	C_ChatInfo.SendChatMessage(lines[pick]:format(first), "SAY")
 end
 
--- Rows every menu ends with: marker, ping, copy name.
+-- Adds the last rows of OtherItems. A friendly player's menu has them in another order (Items).
 local function Common(items, who)
 	items[#items + 1] = { text = "Mark", tip = "Puts a raid marker on them.", items = Marks() }
 	local pings = Pings()
@@ -535,10 +523,9 @@ local function Common(items, who)
 	return items
 end
 
--- One-click rows at the top. Attackable: attack ping, skull, and a wave for an enemy player.
--- Anyone else: thank, wave, skull, attack ping.
-local SKULL, ATTACK = 8, 1
+local SKULL, ATTACK = 8, 1   -- the raid marker, and /ping's number
 
+-- Adds the one-click rows at the top of a menu.
 local function Quick(items, who)
 	local foe = who.kind == "enemy" or who.kind == "foe"
 	local thank = { text = "Thank", detail = "emote", icon = EmoteIcon("THANK"), click = function() Emote(who, "THANK") end }
@@ -566,7 +553,7 @@ local function Quick(items, who)
 	return items
 end
 
--- Menu for an NPC, a mob or an enemy player. `heading`: over the rows (default: their name).
+-- The menu for an NPC, a mob or an enemy player.
 local function OtherItems(who, heading)
 	local items = Quick({ { heading = heading or who.name } }, who)
 	items[#items + 1] = { text = who.kind == "npc" and "More emotes" or "Emote", items = Emotes(who) }
@@ -598,7 +585,6 @@ local function Items(who, heading)
 		{ text = "Mark", tip = "Puts a raid marker on them.", items = Marks() },
 	}) do items[#items + 1] = item end
 	if pings then items[#items + 1] = { text = "Ping", tip = "Pings them for your group.", items = pings } end
-	-- (Ignore hides them from you at once, so it is marked, last, and asked again.)
 	items[#items + 1] = { divider = true }
 	items[#items + 1] = { text = "Add friend", click = function() C_FriendList.AddFriend(who.name) end }
 	items[#items + 1] = { text = "Copy their name", click = function() UI.ShowCopyBox("Their name", who.name) end }
@@ -606,7 +592,7 @@ local function Items(who, heading)
 	return items
 end
 
--- Secure rows can't be set up during combat lockdown: they are greyed, submenus included, the hover saying why.
+-- Secure buttons can't be set up in combat, so those rows are disabled then.
 local function Fought(items)
 	if not InCombatLockdown() then return items end
 	for _, item in ipairs(items) do
@@ -616,29 +602,27 @@ local function Fought(items)
 	return items
 end
 
--- For other addons (Shy.addons.Tip:PersonItems): the menu's rows for someone known by name,
--- who = { name, guid, kind = "friend" | "foe" | "npc" | "enemy" }, under `heading` (default: their name).
+-- For other addons (Shy.addons.Tip:PersonItems). Returns menu rows for someone. The marker and ping rows act on your
+-- target, whoever that is.
+--   who       { name, guid, kind }, with the kinds from Who
+--   heading   their name if nil
 function T:PersonItems(who, heading)
 	return Fought(Items(who, heading))
 end
 
 -- The game's unit menu
 
--- The game's menus for someone in a unit frame, by the name it tags each with ("MENU_UNIT_" and this). Yours and
--- your pet's are left as they are.
+-- The menus that get our rows, by the game's tag without "MENU_UNIT_". Yours and your pet's are left alone.
 local MENUS = { "PLAYER", "ENEMY_PLAYER", "PARTY", "RAID_PLAYER", "RAID", "TARGET", "FOCUS", "OTHERPET", "BOSS" }
--- The ones that copy a name themselves.
+-- These already have a row that copies the name.
 local NAMED = { PLAYER = true, ENEMY_PLAYER = true, PARTY = true, RAID_PLAYER = true }
 
--- Our rows, added under the game's as the menu opens: a thanks and a wave, one click each (no thanks for what
--- you can attack, no wave for a creature you can), then the rest of the emotes a list away. Whisper, invite,
--- trade, marks and the rest are the game's own rows above. `context`: the game's, { unit, which }.
+-- Adds emotes below the game's rows when a menu opens. `context` is the game's: { unit, which }.
 local function Extend(_, root, context)
-	-- Skip adding rows while gamepad UI is active so Blizzard's MenuFooter binding stack stays untainted.
+	-- With the gamepad interface on, added rows would taint the bindings in Blizzard's MenuFooter.
 	if not T.db.emotes or (UI.PadOn and UI.PadOn()) then return end
 	local unit = type(context) == "table" and context.unit
 	if type(unit) ~= "string" then return end
-	-- Unit functions can error on a unit the frame still names, hence the pcall.
 	local known, who = pcall(Who, unit)
 	if not (known and who) then return end
 	if not NAMED[context.which] then

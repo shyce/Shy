@@ -1,62 +1,39 @@
--- Choosing what the guide does next
--- A far trip that pays poorly waits. Each time the route is built for a change, the place the guide leads to is
--- weighed (Weigh.lua) against fighting where you stand. A poor one is set aside (Aside.lua) and the next step
--- leads. Nothing is said: what waits is listed under the guide's steps, each with a way to do it now.
---   A place is a hub: the guide's leading step and the steps after it at the same spot, up to the first step
---     somewhere else. Steps that only travel there are looked past, and done with it when it is set aside.
---   Only a far trip is weighed (WEIGHTS.far), and only on travel that is known for sure. A journey still being
---     worked out decides nothing: it is weighed when it is known.
---   Never set aside: a timed quest, an escort you are walking, a class quest, a must-do, a dungeon's steps,
---     anything you took, pinned or asked for, the last thing the guide has.
---   A quest that opens others is weighed with the rest of its chain, at your level now: what the quests it opens
---     pay and what they take, the way from each hand-in to the next giver among it (Chain). One counts while it
---     could be yours, pays its full XP and is no more than WEIGHTS.chain_ahead levels above you; one above your
---     reach is reckoned as you will do it then. So a first quest that pays little is worth its trip for what
---     comes after it, and a chain you have outgrown (after a dungeon run, say) is set aside like any other trip.
---   It comes back when you are near it, when the guide leads near it, when it is worth the trip after all,
---     when the log is nearly full and it is a hand-in, or when the guide has nothing else left. At a level to
---     reach first, the best of them comes back at the ordinary bar. It is let go when its quest is lost,
---     outgrown or on another guide.
---   Then the guide's order is weighed too (WEIGHTS.ahead: how many places ahead are read; 0: none of this).
---     A place ahead is free when everything there can be done now: its quests are offered to you, its work and
---     hand-ins are for quests you hold. The place the guide leads to, the free ones ahead and the ones that
---     wait for later are ranked together. The lead keeps its place unless a free one ahead pays
---     WEIGHTS.switch_over times its share or more. Then the lead waits ("later"), with every free place
---     between that isn't on the way. One that waits for later comes back when it ranks best, when you or the
---     guide come near it, at a level to reach first, or when nothing else is left.
---   A guide joined with no place saved is read whole that once, so it opens on the best free place near you.
---   Each is ranked by what it pays over the way there from where you stand and its work. The straight line
---     says which could win; journeys are asked for the best three of those: six new ones a decision at most.
---   A fight three or more levels above you is never led to (Route.lua's rule, R.SteepOf). Its quest waits for
---     the level it is in reach from ("level"), whatever the setting says of trips, a class quest too. Only what
---     you took, pinned or asked for stays, and a dungeon's steps, a timed quest and an escort you are walking.
---     It is back at that level and not before. While one waits the guide ends on a step of ours: fight on to
---     the lowest level that brings something back. So the rest of the guide comes first and the guide never
---     ends with something waiting. That step borrows a place to fight from the guide's own, when one is near.
+-- Decides what the guide does next, once per route build (Choice.Decide). Weigh.lua scores, Aside.lua records.
+-- Terms: a hub is the steps the guide has at one spot. The lead is the hub the guide leads to now.
 --
---   Choice.Me() -> me                          who you are, as Weigh reads it: { level, floor }
---   Choice.Hub(whole) -> hub | nil, why        the place the guide leads to. nil: nothing to weigh (why: "other",
---                                              "gate", or nil for no guide step). whole: read past a near one too.
---                                              hub.next: the first place after it; hub.after: the first step
---                                              left to lead with its quests set aside
---   Choice.Of(hub, to) -> choice | nil, why    the hub as Weigh reads it. to: where you go after it (a place);
---                                              false: back where you stand; true: nowhere, the way there
---                                              alone; nil: where the guide goes next.
---                                              nil: not known (why: "pay", "travel")
+-- Three rules, in this order:
+--   1. "level": a fight out of your reach (R.SteepOf) waits until the level where it isn't. This runs even with
+--      the setting off, and for class quests. While one waits, a grind step is added at the end of the guide.
+--   2. "poor": a lead further than WEIGHTS.far that pays less than fighting where you are is set aside. A quest's
+--      pay includes the chain it opens (Chain). It comes back when you or the guide get near, when it pays after
+--      all, when the log is nearly full and it's a turn-in, or when the guide has nothing else.
+--   3. "later": the lead is ranked with the hubs ahead you could do now and those already waiting for later. One
+--      ahead has to pay WEIGHTS.switch_over times the lead's share to replace it. WEIGHTS.ahead is how many hubs
+--      are read; 0 turns this rule off.
+-- Choice.Fixed lists what rules 2 and 3 never set aside. Travel that isn't final decides nothing: the next build
+-- tries again (Choice.Pending).
+--
+--   Choice.Me() -> me                          you, as Weigh reads it: { level, floor }
+--   Choice.Hub(whole) -> hub | nil, why        the lead. why: "other" or "gate" (a step that isn't weighed), or nil
+--                                              when there is no step. whole: read on even if the hub is near.
+--                                              hub.next: the next place after it. hub.after: the first step left
+--                                              to lead if the hub's quests are set aside
+--   Choice.Of(hub, to) -> choice | nil, why    the hub as Weigh reads it. to: the place you go to afterwards.
+--                                              nil: the guide's next place, false: back here, true: don't count it.
+--                                              why: "pay" or "travel" isn't known
 --   Choice.Fixed(hub) -> why | nil             why a hub is never set aside
 --   Choice.Travel(c, n, w, toC, toN, toW) -> seconds, final, working
---   Choice.Ahead(count, span) -> hubs          the places after the lead, in the guide's order, up to `count` free
---                                              ones within `span` steps. hub.free: all of it can be done now
---   Choice.Decide(held) -> changed             weighs once. held: only a walk changed (decides nothing new)
---   Choice.Pending() -> bool                   the last choosing waits on a journey: the next build chooses again
---   Choice.Before(guide)                       before the guide is read: what waited for a level you have
---                                              reached is back, and the step to fight on at is kept
---   Choice.Joined(guide)                       a guide was joined with no place saved
---   Choice.Now(quest)                          "Do it now": it is back, and stays
+--   Choice.Ahead(count, span) -> hubs          the hubs after the lead, until `count` can be done now (hub.free) or
+--                                              `span` steps are read
+--   Choice.Decide(held, over, d) -> changed    held: you only moved, so only retry a pending decision
+--   Choice.Pending() -> bool                   the last decision waits on a journey
+--   Choice.Before(guide)                       call before reading the guide: ends the waits whose level you have
+--                                              reached and updates the grind step
+--   Choice.Joined(guide)                       a guide was joined with no saved position: it is read to its end once
+--   Choice.Now(quest)                          "Do it now": the quest comes back and is never set aside again
 --   Choice.List(all) -> rows                   what waits on this guide: { quest, why, index, level, title, words }.
---                                              Without `all`, a quest you never took that waits for later or for
---                                              a level is left out
---   Choice.Switched()                          the setting changed
+--                                              Without `all`, "later" and "level" rows only for quests in your log
+--   Choice.Switched()                          call after the setting changes
 
 local _, ns = ...
 local T = ns.T
@@ -66,56 +43,57 @@ local Weigh, Aside = ns.Weigh, ns.Aside
 local Choice = {}
 ns.Choice = Choice
 
--- (Read each time: the numbers may be changed after the addon loads.)
+-- Don't cache this: the weights can be replaced after load.
 local function Weights() return ns.data.weights end
 
 local NONE = {}
 local K = {
-	same = 150,      -- yards: steps this near each other are one place
-	ahead = 12,      -- steps read for a hub and where the guide goes after it
-	span = 60,       -- steps read past the lead for the places ahead
-	whole = 600,     -- ... and for a guide just joined
-	finals = 3,      -- places asked their journeys in one decision: the best by the straight line
-	waits = 6,       -- places that wait for later weighed in one decision: the nearest
-	journeys = 6,    -- new journeys asked in one decision's choosing, at most
-	slack = 0.8,     -- of what a place must pay: under this by the straight line, it isn't asked its journeys
+	same = 150,      -- yards: steps within this are one hub
+	ahead = 12,      -- steps read to gather a hub and what follows it
+	span = 60,       -- steps read past the lead for the hubs ahead
+	whole = 600,     -- the same for a guide just joined
+	finals = 3,      -- hubs per decision that get a real journey, picked by straight line
+	waits = 6,       -- hubs waiting for later that are weighed per decision, nearest first
+	journeys = 6,    -- most new journeys asked while choosing
+	slack = 0.8,     -- a hub under this share of the lead's by straight line is dropped
 	works = { "complete", "collect" },
-	near = 0.5,      -- of WEIGHTS.far as the crow flies: this near is a short trip whatever the ground says
-	handle = 20,     -- seconds to take a quest or hand it in
-	cell = 60,       -- yards: a kept journey is found again from this near
-	most = 60,       -- journeys kept
-	chains = 60,     -- places whose chains are kept
-	rounds = 4,      -- hubs set aside in one go, at most
-	turns = 2,       -- times one quest is set aside in a session, at most
-	room = 2,        -- free places in the quest log, or fewer: a hand-in set aside comes back
-	holds = 16,      -- steps that wait for a level in one go, at most
-	gate = "level-wait",   -- the id of the step that fights on to a level
-	camp = 2,        -- of WEIGHTS.far as the crow flies: a place to fight on at is borrowed from this near
-	-- What a kill pays: a creature of your level, a little more for each level above, less below.
+	near = 0.5,      -- times WEIGHTS.far in a straight line: closer than this always counts as near
+	handle = 20,     -- seconds to accept or turn in a quest
+	cell = 60,       -- yards: size of the grid cells journeys are cached by
+	most = 60,       -- journeys cached
+	chains = 60,     -- hubs whose chains are cached
+	rounds = 4,      -- most hubs set aside as poor per decision
+	turns = 2,       -- times a quest can be set aside per session
+	room = 2,        -- free quest log slots: at this many or fewer, turn-ins come back
+	holds = 16,      -- most rounds of Hold per decision
+	gate = "level-wait",   -- id of the grind step added while something waits for a level
+	camp = 2,        -- times WEIGHTS.far in a straight line: how far the grind step's place can be
+	-- Kill XP: base + level * yours for a mob of your level. above: more per level over you, up to `most` levels.
+	-- spread: { your level below this, levels under you where a kill pays nothing }. wide: the same past the last.
 	kill = { base = 45, level = 5, above = 0.05, most = 4, elite = 2,
 		spread = { { 8, 5 }, { 10, 6 }, { 12, 7 }, { 16, 8 }, { 20, 9 }, { 30, 11 } }, wide = 12 },
 	asks = { "accept", "complete", "turnin", "collect" },
 }
--- A quest's work, and which number of the line is the quest. Lines that only go somewhere.
+-- Commands that work on a quest, and which of the line's ids is the quest.
 local WORK = { accept = 1, turnin = 1, complete = 1, collect = 3 }
 local WAY = { ["goto"] = true, zone = true, subzone = true, fly = true }
 local WORDS = { poor = "Far for what it pays", later = "Better later", stock = "The vendor was out", other = "Waiting for now",
 	level = "From level %d" }
--- Why a quest waits by this file's doing.
+-- The reasons Returns handles. "level" ends in Choice.Before, "stock" belongs to Stock.lua.
 local OURS = { poor = true, later = true }
 
 local was = {}               -- quest -> "near" or "taken": how it came back this session
 local turns = {}             -- quest -> times set aside this session
-local just = {}              -- quest -> true: set aside in this very weighing
-local barred = {}            -- a hub's key -> true: it couldn't be made to lead this session
-local led                    -- the hub taken last, by its key
-local aim                    -- the hub chosen over the guide's order last, by its key
-local pending = false        -- a journey was still being worked out: weigh again when it is known
-local budget                 -- new journeys left to ask, while choosing. nil: as many as are needed
-local legs = { gen = -1, n = 0 }
-local must                   -- quest -> true: on the way to a must-do
-local gates = {}             -- guide -> { index, level, step, tried }: the step added at its end to fight on at
-local camps = {}             -- guide -> its own places to fight on at: { to, at, elements } each
+local just = {}              -- quest -> true: set aside in this decision
+local barred = {}            -- hub key -> true: couldn't be made to lead this session
+local led                    -- key of the last hub taken
+local aim                    -- key of the last hub chosen over the guide's order
+local pending = false        -- a journey was still being worked out
+local budget                 -- new journeys left while choosing. nil: no limit
+local legs = { gen = -1, n = 0 }   -- cached journeys: key -> seconds
+local must                   -- quest -> true: part of a must-do chain
+local gates = {}             -- guide -> { index, level, step, tried }: the grind step added at its end
+local camps = {}             -- guide -> its grind steps with a place: { to, at, elements } each
 
 function Choice.On()
 	return T.db ~= nil and T.db.guide.aside ~= false
@@ -123,14 +101,14 @@ end
 
 function Choice.Me()
 	local level = L.Level()
-	-- (What fighting on pays at your level, where the data says. Without it Weigh guesses by level.)
+	-- floor: what grinding pays at your level. nil: Weigh guesses it.
 	return { level = level, floor = D.Fighting and D.Fighting(level, L.Class()) or nil }
 end
 
 -- Travel
 
 local function Known()
-	-- (Told of one asked again and known since, nothing waits: no new build.)
+	-- Nothing waits on this journey any more: no new build.
 	if not K.waiting then return end
 	K.waiting = false
 	pending = true
@@ -138,8 +116,7 @@ local function Known()
 end
 K.opts = { done = Known }
 
--- Seconds from one place to another, whether that is final, and whether it is still being worked out.
--- Without ShyWay: the straight line at your pace, on one continent.
+-- Returns seconds, final, working (still being worked out). Without ShyWay: a straight line, one continent only.
 function Choice.Travel(continent, north, west, toContinent, toNorth, toWest)
 	local Way = Shy.Way
 	if Way.missing then
@@ -151,7 +128,7 @@ function Choice.Travel(continent, north, west, toContinent, toNorth, toWest)
 		toContinent, math.floor(toNorth / K.cell), math.floor(toWest / K.cell))
 	local kept = legs[key]
 	if kept then return kept, true, false end
-	-- Stop before starting a second journey in the same turn once the turn budget is spent.
+	-- The turn is spent. K.asked allows one journey per turn, so there is always progress.
 	if K.over and K.asked and K.over() then
 		K.stopped = true
 		return nil, false, true
@@ -163,9 +140,8 @@ function Choice.Travel(continent, north, west, toContinent, toNorth, toWest)
 	end
 	local from, to = Way.Place(continent, north, west), Way.Place(toContinent, toNorth, toWest)
 	local journey, state, paused = Way.Journey(from, to, K.opts)
-	-- (Stopped on its own time, it goes on when asked again. One that waits on the ground is told of: Known.)
-	-- (In a build in turns, not past the turn: K.stopped, and the choosing asks it again in the next one. Choose. The
-	-- asks it took count over the turns: legs.tries.)
+	-- paused: it ran out of time and goes on when asked again. Otherwise it waits on ground data and calls Known.
+	-- When the turn is spent, K.stopped makes Choose ask again next turn. legs.tries counts the asks across turns.
 	local again = legs.tries and legs.tries[key] or 0
 	while state == "working" and paused and again < R.JOURNEY_PAUSES do
 		if K.over and K.over() then
@@ -187,12 +163,11 @@ function Choice.Travel(continent, north, west, toContinent, toNorth, toWest)
 	return journey and journey.seconds or nil, false, state == "working"
 end
 
--- From where you stand.
 local function From(place)
 	return Choice.Travel(W.continent, W.north, W.west, place.continent, place.north, place.west)
 end
 
--- Seconds as the crow flies between two places of one continent. nil across the sea.
+-- Straight-line seconds between two places. nil on different continents.
 local function Crow(a, b)
 	if a.continent ~= b.continent then return nil end
 	return W.Between(a.north, a.west, b.north, b.west) / Shy.Way.Pace()
@@ -206,7 +181,7 @@ local function Here()
 	return { continent = W.continent, north = W.north, west = W.west }
 end
 
--- Whether a place is on the way somewhere: near you, near where you go, or little out of the way between.
+-- Whether a place is on the way to `to`: near either end, or only a short detour.
 local function Along(place, here, to)
 	local first, last = Crow(here, place), Crow(to, place)
 	if Near(first) or Near(last) then return true end
@@ -228,15 +203,14 @@ local function Same(hub, at)
 	return at.continent == hub.continent and W.Between(hub.north, hub.west, at.north, at.west) <= K.same
 end
 
--- The quest a part of a step works on.
 local function QuestOf(part)
 	local at = WORK[part.element.command]
 	local quest = at and G.lib.Ids(part.element)[at]
 	return quest and quest > 0 and quest or nil
 end
 
--- What a step still to do is: "work" (quests' work alone, at a place), "way" (only the way somewhere), "gate" (a
--- level to reach), "other" (anything else). Then its place and its work: { quest, command, element } each.
+-- What an open step is: "work" (only quest work, with a place), "way" (only travel), "gate" (a level to reach) or
+-- "other". Then its place and its work as { quest, command, element }. nil: the step isn't open.
 local function Read(guide, index)
 	local step = G.Step(guide, index)
 	if not step or not G.Wanted(step) or G.lib.Side(step) then return nil end
@@ -267,13 +241,12 @@ local function Read(guide, index)
 	return nil
 end
 
--- What you asked for by hand ("Do it now"), by quest.
+-- Quests you pressed "Do it now" on: quest -> true. nil: none.
 local function Marks()
 	return ns.char and type(ns.char.doNow) == "table" and ns.char.doNow or nil
 end
 
--- The level a line of a step waits for: what it has you fight is out of your reach until then (Route.lua,
--- Steep). nil: nothing of it is, or it is no fight.
+-- The level from which this work's fight is in your reach. nil: it already is, or there is no fight.
 local function High(each)
 	if not R.SteepOf then return nil end
 	local steep, from
@@ -282,15 +255,14 @@ local function High(each)
 	elseif each.command == "collect" then
 		steep, from = R.SteepFor(G.lib.Ids(each.element)[1], each.quest)
 	elseif each.command == "turnin" then
-		-- (A hand-in of one still open: what is left of it to fight.)
+		-- Not complete yet: what is left of it to fight counts.
 		local entry = L.entries[each.quest]
 		if entry and not entry.complete then steep, from = R.SteepOf(each.quest) end
 	end
 	return steep and from > L.Level() and from or nil
 end
 
--- Whether a quest at a step is yours to judge, or can't wait: you took it, pinned it or asked for it, it runs
--- on a clock, or you are walking its escort.
+-- Whether a quest is never held for a level: you picked it yourself, it's timed, or you're on its escort.
 local function Chosen(guide, index, quest)
 	if R.TakenAt(index, guide) or quest == R.Singled() then return true end
 	local marks = Marks()
@@ -299,7 +271,7 @@ local function Chosen(guide, index, quest)
 	return ns.Escort ~= nil and ns.Escort.Walking() == quest
 end
 
--- The level a line waits for, where it is one the guide holds back: not a dungeon's, not one of yours.
+-- Like High, but nil for dungeon steps and quests you chose.
 local function Waits(guide, index, each)
 	if G.Dungeon(index, guide) or Chosen(guide, index, each.quest) then return nil end
 	return High(each)
@@ -325,14 +297,14 @@ local function NewHub(guide, index, at)
 		continent = at.continent, north = at.north, west = at.west }
 end
 
--- The step the guide itself is on.
+-- Index of the step the guide is on. main.first: a step pulled ahead of the guide's position leads.
 local function Place(guide)
 	local main = G.active[1]
 	if not main or main.side or (main.guide and main.guide ~= guide) then return nil end
 	return main.first and G.lib.Saved(guide).floor or main.step.index
 end
 
--- Whether a step past the hub is left to lead with the hub's quests set aside.
+-- Whether a step after the hub can still lead once the hub's quests are set aside.
 local function Other(hub, kind, work)
 	if kind ~= "work" then return true end
 	for _, each in ipairs(work) do
@@ -341,7 +313,7 @@ local function Other(hub, kind, work)
 	return false
 end
 
--- The hub from a step on. quick: a near one is given back as soon as it is found (hub.near).
+-- The first hub from a step on. quick: return a near one at once, incomplete (hub.near).
 local function Gather(guide, from, quick)
 	local hub, closed, past
 	local way = {}
@@ -366,7 +338,7 @@ local function Gather(guide, from, quick)
 		elseif kind then
 			closed = true
 			if kind == "way" then
-				-- (The way on from it: nowhere the guide stays.)
+				-- Travel steps right after the hub are finished along with it.
 				if not past then hub.way[#hub.way + 1] = index end
 			else
 				past = true
@@ -388,7 +360,7 @@ function Choice.Hub(whole)
 	return Gather(guide, from, not whole)
 end
 
--- A place's work that is set aside: the steps there, from one on, with work of the quests `waits`.
+-- The hub at `at` made of set-aside work: steps from `from` on whose quest is in `waits`.
 local function Waiting(guide, from, at, waits)
 	local hub = NewHub(guide, from, at)
 	for index = from, math.min(#guide.raw, from + K.ahead) do
@@ -410,8 +382,7 @@ local function Waiting(guide, from, at, waits)
 	return hub.steps[1] and hub or nil
 end
 
--- Whether a quest is offered to you now: what it asks first is done, your level fits, and it isn't too high.
--- (A giver the data doesn't know is no reason: the guide knows where it is taken.)
+-- Whether you can take a quest now and it's worth it. An unknown giver is fine: the guide has the place.
 local function Offered(data)
 	for _, miss in ipairs(L.Missing(data)) do
 		if miss.what ~= "giver" then return false end
@@ -419,7 +390,7 @@ local function Offered(data)
 	return (R.Worth(data)) == true
 end
 
--- Whether a line of a place's work can be done now. A quest the place gives first counts as held.
+-- Whether a hub's work can be done now. A quest accepted earlier at the hub (hub.gives) counts as held.
 local function Free(hub, each, index)
 	local quest, command = each.quest, each.command
 	if command == "accept" then
@@ -430,7 +401,7 @@ local function Free(hub, each, index)
 	if not entry and not hub.gives[quest] then return false end
 	if command ~= "turnin" then return true end
 	if entry and entry.complete then return true end
-	-- A hand-in of one not finished: everything it still asks is done at this very place first.
+	-- An unfinished quest can only be turned in if all its open steps are in this hub.
 	local asks = G.Asks(hub.guide)
 	local here = false
 	for _, name in ipairs(K.works) do
@@ -446,8 +417,8 @@ local function Free(hub, each, index)
 	return here
 end
 
--- Whether a line that can't be done now would wait with the quests passed by: one of them, or a quest that
--- only opens once one of them is handed in.
+-- Whether work that can't be done now depends on the quests passed by: it's one of them, or one they open.
+-- Such work drops out with them, so it doesn't block the hubs behind it.
 local function Falls(each, passed)
 	if passed[each.quest] then return true end
 	local data = each.command == "accept" and D.Quest(each.quest)
@@ -462,10 +433,9 @@ local function Falls(each, passed)
 	return all
 end
 
--- The places after a hub, in the guide's order: up to `count` free ones within `span` steps. hub.free: all of
--- it can be done now. hub.frees: the quests whose lines there can. hub.highs: the quests there that would wait
--- for a level, and which. It ends at a step that is no quest's work, and at a place that can't be done now and
--- wouldn't wait with what is passed by.
+-- The hubs after the lead, until `count` free ones or `span` steps. hub.free: all of it can be done now.
+-- hub.frees: the quests that can. hub.highs: quest -> the level it would wait for.
+-- Reading stops at a step that isn't quest work, and at work that would block the guide (Falls).
 local function Ahead(guide, lead, count, span)
 	local out, found = {}, 0
 	local passed = {}
@@ -479,7 +449,7 @@ local function Ahead(guide, lead, count, span)
 		end
 	end
 	for index = from, math.min(#guide.raw, from + span) do
-		-- (In a build in turns it stops here when the turn is spent: Choose.)
+		-- Yields here when the turn is spent (ns.Turned, called from Choose).
 		if index > from then ns.Pause("ahead") end
 		local kind, at, work = Read(guide, index)
 		if kind == "way" then
@@ -501,7 +471,6 @@ local function Ahead(guide, lead, count, span)
 				local free = Free(hub, each, index)
 				local high = free and Waits(guide, index, each)
 				if high then
-					-- (It would wait for its level when it led: hub.highs. Nothing ends here.)
 					hub.free = false
 					hub.highs = hub.highs or {}
 					hub.highs[each.quest] = math.max(hub.highs[each.quest] or 0, high)
@@ -512,7 +481,7 @@ local function Ahead(guide, lead, count, span)
 				else
 					hub.free = false
 					if not Falls(each, passed) then
-						-- (It would lead and couldn't be done: nothing past it can come first.)
+						-- The guide would get stuck here, so nothing after it can lead.
 						out[#out] = nil
 						return out
 					end
@@ -535,7 +504,7 @@ end
 
 -- Weighing
 
--- How many of a quest's steps are still to do, from a step on.
+-- How many of a quest's steps are open from a step on. A set-aside quest's steps read as "skipped".
 local function Left(guide, quest, from)
 	local asks = G.Asks(guide)
 	local seen, count = {}, 0
@@ -552,7 +521,7 @@ local function Left(guide, quest, from)
 	return count
 end
 
--- XP for a kill. mine: your level then (now if left out).
+-- XP for a kill. mine: your level at the time. nil: now.
 local function KillXP(level, elite, mine)
 	mine = mine or L.Level()
 	if not level or level <= 0 then return 0 end
@@ -575,12 +544,12 @@ local function KillXP(level, elite, mine)
 	return math.floor(xp * (elite and kill.elite or 1))
 end
 
--- What an objective has you fight: its level, and whether it is elite. The quest's level where that isn't told.
+-- Level and elite of the mob an objective needs. Falls back to the quest's level. nil: nothing to fight.
 local function Foe(quest, objective, data)
 	local goal = L.Has(quest) and L.Goals(quest)[objective]
 	local token = goal and goal.tokens[1] or data.goals[objective]
 	local id = token and (token.kind == "c" or token.kind == "k") and token.id
-	-- (Someone the quest only sends you to is no fight.)
+	-- Someone you only talk to.
 	if id and D.Visits and D.Visits(quest, id) then return nil end
 	local npc = id and D.Npc(id)
 	if npc and (npc.maxLevel or 0) > 0 then
@@ -589,8 +558,8 @@ local function Foe(quest, objective, data)
 	return data.level, false
 end
 
--- The nearest place of a quest's givers or takers (data.starts, data.ends) to a place on its continent, and how
--- far it is in yards. nil where none of them stands there.
+-- The nearest quest giver or taker (data.starts, data.ends) to a place, and the yards to it. nil: none on that
+-- continent.
 local function Nearest(tokens, near)
 	local best, least
 	for _, token in ipairs(tokens or NONE) do
@@ -608,11 +577,10 @@ local function Nearest(tokens, near)
 	return best, least
 end
 
--- What the quests a quest opens will pay, and what they take: XP and seconds. from: where the quest before is
--- handed in. seen: quests counted already, the hub's own among them. Only one that could be yours counts (L.Next),
--- that pays its full XP, and no more than WEIGHTS.chain_ahead levels above you. One above your reach is reckoned
--- as you will do it, at its level less WEIGHTS.chain_above. Its work is reckoned as a part's, with the straight
--- line from the hand-in before it to its giver at your pace. A giver with no place on that continent: not counted.
+-- XP and seconds of the quests a quest opens, followed WEIGHTS.chain_depth deep. from: where the quest before is
+-- turned in. seen: quests already counted. Counts only quests that pay full XP, are at most WEIGHTS.chain_ahead
+-- levels above you and have a giver on this continent. A higher one is worked out at the level you'd do it at:
+-- the quest's level less WEIGHTS.chain_above.
 local function Chain(data, from, depth, seen)
 	local weights = Weights()
 	local mine = L.Level()
@@ -643,8 +611,8 @@ local function Chain(data, from, depth, seen)
 	return xp, seconds
 end
 
--- The rest of each chain a hub's quests begin, by quest: { xp, seconds }. Kept while the log, your level, your
--- pace and the drops are the same.
+-- What each of a hub's quests leads on to: quest -> { xp, seconds }. Cached until the log, your level, your pace
+-- or the learned drops change.
 local chains = { n = 0 }
 local function Chains(hub)
 	local pace = Shy.Way.Pace()
@@ -670,11 +638,11 @@ local function Chains(hub)
 	return kept
 end
 
--- A quest's part of a hub, as Weigh reads it. nil: what it pays isn't known.
+-- One quest's part of a hub, as Weigh reads it. nil: its pay isn't known.
 local function Part(hub, quest)
 	local data = D.Quest(quest)
 	local pays = data and L.Pays(data)
-	-- (One with no XP number of its own: what it is reckoned to pay, at your level.)
+	-- No XP in the data: use the estimate for its level.
 	local reckoned = data and not pays and D.Reckoned and D.Reckoned(quest)
 	if reckoned then pays = math.floor(reckoned * L.Share(data.level) + 0.5) end
 	if not pays then return nil end
@@ -696,7 +664,7 @@ local function Part(hub, quest)
 	end
 	local left = math.max(mine.steps, Left(hub.guide, quest, hub.index))
 	local share = mine.steps / left
-	-- (The rest of its chain, by the same share: this place is that much of the way to it.)
+	-- This hub does `share` of the quest's open steps, so it earns that much of the pay and of the chain.
 	local chain = Chains(hub)[quest]
 	return { quest = quest, pays = pays * share, kills = kills, work = work,
 		later = chain and chain[1] * share or 0, later_work = chain and chain[2] * share or 0 }
@@ -713,7 +681,7 @@ local function Pinned(hub)
 	return false
 end
 
--- A part each quest of a hub. nil: what one of them pays isn't known.
+-- nil: the pay of one of the quests isn't known.
 local function Parts(hub)
 	local parts = {}
 	for i, quest in ipairs(hub.list) do
@@ -723,8 +691,8 @@ local function Parts(hub)
 	return parts
 end
 
--- A hub weighed along straight lines, at your pace: nothing is asked of the ground. `to` as Choice.Of has it.
--- nil across the sea, or with a pay that isn't known.
+-- Choice.Of with straight lines instead of journeys: a cheap first pass. nil on another continent or when the pay
+-- isn't known.
 local function Straight(hub, to)
 	local here = Here()
 	local there = Crow(here, hub)
@@ -786,7 +754,7 @@ function Choice.Fixed(hub)
 		if (turns[quest] or 0) >= K.turns or was[quest] == "near" then return "back" end
 	end
 	if Pinned(hub) then return "pinned" end
-	-- (Nothing else to lead: a trip is only set aside for something better.)
+	-- Nothing else is left to lead.
 	if not hub.after then return "last" end
 	return nil
 end
@@ -797,7 +765,7 @@ local function Key(hub)
 	return G.KeyOf(hub.guide) .. ":" .. hub.index
 end
 
--- The place the guide leads to, weighed. True when it was set aside.
+-- Weighs the lead. True when it was set aside.
 local function Lead(guide, me)
 	local hub = Choice.Hub()
 	if not hub then return false end
@@ -805,7 +773,7 @@ local function Lead(guide, me)
 		led = Key(hub)
 		return false
 	end
-	-- (The place chosen over the guide's order was weighed then: it isn't weighed away now.)
+	-- Pass chose this hub, so don't set it aside again.
 	if aim == Key(hub) then return false end
 	if Choice.Fixed(hub) then return false end
 	local choice = Choice.Of(hub)
@@ -822,7 +790,7 @@ local function Lead(guide, me)
 			just[quest] = true
 		end
 	end
-	-- (The steps that only went there are done with it: nothing sends you the way for nothing.)
+	-- Tick off the travel steps to it as well.
 	local saved = G.lib.Saved(guide)
 	for _, index in ipairs(hub.way) do
 		saved.done[index] = true
@@ -835,7 +803,7 @@ end
 -- Coming back
 
 local function Back(hub, how)
-	-- (The last step first: each step reopened before the place becomes the place, so the earliest ends as it.)
+	-- Last step first: each reopened step becomes the guide's position, so it ends on the earliest.
 	local order = {}
 	for i, quest in ipairs(hub.list) do order[i] = quest end
 	table.sort(order, function(a, b)
@@ -850,7 +818,7 @@ local function Back(hub, how)
 	return true
 end
 
--- Whether a hub would lead a quest too high for now, or a fight out of your reach.
+-- Whether a hub has a quest that is too high for you or a fight out of your reach.
 local function Steep(hub)
 	for _, quest in ipairs(hub.list) do
 		local data = D.Quest(quest)
@@ -862,7 +830,7 @@ local function Steep(hub)
 	return false
 end
 
--- Where the guide leads now, and whether that is a level to reach first.
+-- The place the guide leads to, and whether its next step is a level to reach.
 local function Leading(guide)
 	local from = Place(guide)
 	if not from then return nil, false end
@@ -874,7 +842,7 @@ local function Leading(guide)
 	return nil, false
 end
 
--- Whether the guide has no step of its own left to lead.
+-- Whether the guide has no active step left. Side steps and other guides' steps don't count.
 local function Spent(guide)
 	for _, entry in ipairs(G.active) do
 		if not entry.side and (not entry.guide or entry.guide == guide) then return false end
@@ -882,7 +850,6 @@ local function Spent(guide)
 	return true
 end
 
--- A hand-in the log holds: handing it in makes room.
 local function HandsIn(hub)
 	for _, quest in ipairs(hub.list) do
 		if L.Has(quest) then
@@ -894,9 +861,8 @@ local function HandsIn(hub)
 	return false
 end
 
--- What is set aside here is looked at again. True when something came back or was let go. later: given the
--- places that wait for later and stay waiting ({ continent, north, west, index, waits, hub }): they are ranked
--- with the lead (Choose).
+-- Brings back or drops what waits as "poor" or "later". True when something changed. later: an output list, filled
+-- with the "later" groups that keep waiting ({ continent, north, west, index, waits, hub }) for Choose to rank.
 local function Returns(guide, me, later)
 	local list = Aside.List()
 	if not list[1] then return false end
@@ -933,13 +899,11 @@ local function Returns(guide, me, later)
 	local ranked = {}
 	for _, group in ipairs(groups) do
 		local near = Near(Crow(here, group)) or (to and Near(Crow(to, group)))
-		-- (One that waits for later was worth the trip, only less than another: it is ranked with the lead, Choose.
-		-- Its hub is read only when it is needed.)
+		-- Reading the hub is slow, so a "later" group's is left to Choose unless it may come back here.
 		local hub = (group.why ~= "later" or spent or full or near) and Waiting(guide, group.index, group, group.waits)
 		if hub then
 			hub.waits = true
 			group.hub = hub
-			-- (Nothing else left to lead: what waits is all there is.)
 			if spent or (full and HandsIn(hub)) then
 				changed = Back(hub, "near")
 			elseif near then
@@ -960,7 +924,7 @@ local function Returns(guide, me, later)
 			later[#later + 1] = group
 		end
 	end
-	-- A level to reach first: the best of what waits, if it clears the bar and isn't too high for you.
+	-- The guide wants a level first: do the best waiting hub that pays and isn't too high.
 	for _, rank in ipairs(Weigh.Rank(ranked, me)) do
 		if rank.take and not Steep(rank.choice.hub) then
 			return Back(rank.choice.hub, "taken")
@@ -969,7 +933,6 @@ local function Returns(guide, me, later)
 	return changed
 end
 
--- Lets go of what is over: a quest done since.
 local function Tidy()
 	Aside.Tidy()
 	local marks = Marks()
@@ -980,11 +943,11 @@ local function Tidy()
 	if next(marks) == nil then ns.char.doNow = nil end
 end
 
--- Everything this file set aside is back.
+-- Brings back everything "poor" or "later" and forgets the session's choices.
 local function Release()
 	local changed = false
 	local list = Aside.List()
-	-- (The last step first, as Back has it.)
+	-- Last step first, see Back.
 	table.sort(list, function(a, b)
 		if a.index ~= b.index then return a.index > b.index end
 		return a.quest > b.quest
@@ -1003,8 +966,8 @@ end
 
 -- Waiting for a level
 
--- A guide's own places to fight on at: each grind step that has a place, with the level it fights to, its
--- place, and its lines for the place and the creatures. Read once a guide.
+-- The guide's grind steps that have a place, up to step `last`: { to = level, at = place, elements = its goto and
+-- mob lines }. Cached per guide.
 local function Camps(guide, last)
 	local list = camps[guide]
 	if list then return list end
@@ -1033,7 +996,7 @@ local function Camps(guide, last)
 	return list
 end
 
--- The nearest of them that fights to your level or over, on your continent, with nothing out of your reach.
+-- The nearest of them that goes to your level or higher and has no mob out of your reach.
 local function Camp(guide, last)
 	local here, mine = Here(), L.Level()
 	local best, least
@@ -1052,7 +1015,8 @@ local function Camp(guide, last)
 	return best
 end
 
--- The step at a guide's end that fights on to a level, kept while something waits for one. No level: it is gone.
+-- Adds or updates the grind step at the end of a guide. level nil: removes it.
+-- gate.tried: built with your position known. Built without it, it has no camp, so it is built again.
 local function Gate(guide, level)
 	local gate = gates[guide]
 	if not level then
@@ -1071,7 +1035,7 @@ local function Gate(guide, level)
 	step.run = guide.run
 	local camp = known and R.SteepKill and Camp(guide, index - 1)
 	if camp then
-		-- (The place first, as a step of the guide's own has it.)
+		-- The goto lines have to come first.
 		local own = step.elements
 		step.elements = {}
 		for _, element in ipairs(camp.elements) do
@@ -1112,7 +1076,7 @@ function Choice.Before(guide)
 			end
 		end
 		if back then
-			-- (The last step first: the earliest ends as the place.)
+			-- Last step first, see Back.
 			table.sort(back, function(a, b)
 				if a.index ~= b.index then return a.index > b.index end
 				return a.quest > b.quest
@@ -1123,11 +1087,11 @@ function Choice.Before(guide)
 	Gate(guide, low)
 end
 
--- A fight out of your reach at the place the guide leads to waits for its level, and the steps that only went
--- there are done with it. True when something was set aside or let go.
+-- Sets aside fights out of your reach at the lead until their level, and ticks off the travel steps there.
+-- True when something changed.
 local function Hold(guide)
 	local changed = false
-	-- What is over: a quest lost or outgrown since.
+	-- Drop waits whose quest is lost or outgrown.
 	for _, record in ipairs(Aside.List()) do
 		if record.why == "level" and record.here then
 			local data = D.Quest(record.quest)
@@ -1164,7 +1128,7 @@ local function Hold(guide)
 			for _, each in ipairs(work or NONE) do whole = whole and waits[each.quest] ~= nil end
 			return kind, at, whole
 		end
-		-- (A step put before the place leads too.)
+		-- A step pulled ahead of the guide's position counts too (see Place).
 		local main = G.active[1]
 		if main and main.first and not main.side and (not main.guide or main.guide == guide) then Look(main.step.index) end
 		for index = from, math.min(#guide.raw, from + K.ahead) do
@@ -1176,7 +1140,7 @@ local function Hold(guide)
 				break
 			end
 		end
-		-- The steps that only went to a place that waits now: done with it, unless the guide still leads there.
+		-- gone: the hub set aside in the last round. Tick off its travel steps unless the guide still leads there.
 		local stays = gone and (lead == gone.index or (spot and gone.at and Same(gone.at, spot)))
 		if gone and not stays and gone.ways[1] then
 			for _, index in ipairs(gone.ways) do
@@ -1190,7 +1154,6 @@ local function Hold(guide)
 			gone = nil
 			if next(waits) == nil then break end
 			for quest, wait in pairs(waits) do Aside.Set(quest, "level", wait.index, wait.level) end
-			-- (Everything it led to waits: where it was, and the steps that only went there.)
 			if all then gone = { index = lead, at = spot, ways = ways } end
 			changed = true
 			G.Refresh()
@@ -1201,19 +1164,19 @@ end
 
 -- Choosing among the places
 
--- The lead and the places between wait for later, so `chosen` leads. between: the hubs ahead, in order.
--- False when the lead is on the way there, or when it couldn't be made to lead: then all is as it was.
+-- Makes `chosen` lead: the lead and the hubs in between wait for later. between: the hubs ahead, in order.
+-- False when the lead is on the way anyway, or when something else still leads. Then everything is undone.
 local function Pass(guide, lead, between, chosen)
 	local here = Here()
 	if Along(lead, here, chosen) then return false end
-	-- (A place between that is never set aside and isn't on the way would lead first: nothing is gained.)
+	-- A fixed hub in between would lead first, unless it's on the way.
 	for _, hub in ipairs(between) do
 		if hub == chosen then break end
 		if next(hub.frees) ~= nil and not Along(hub, here, chosen) and Choice.Fixed(hub) then return false end
 	end
 	local made, ticked, stays = {}, {}, {}
 	local saved = G.lib.Saved(guide)
-	-- (levels: the quests wait for a level each, not for later.)
+	-- quests: which of the hub's quests to set aside, nil for all. levels: `quests` holds the level each waits for.
 	local function Wait(hub, quests, levels)
 		for _, quest in ipairs(hub.list) do
 			local level = levels and quests[quest] or nil
@@ -1247,7 +1210,7 @@ local function Pass(guide, lead, between, chosen)
 		if hub == chosen then break end
 		if hub.highs then Wait(hub, hub.highs, true) end
 		if next(hub.frees) ~= nil then
-			-- (One on the way comes first, as the guide has it.)
+			-- One on the way is done first.
 			if Along(hub, here, chosen) then Stay(hub) else Wait(hub, hub.frees) end
 		end
 	end
@@ -1258,7 +1221,7 @@ local function Pass(guide, lead, between, chosen)
 		led, aim = Key(chosen), Key(chosen)
 		return true
 	end
-	-- Something else leads: back as it was, and this place isn't tried again.
+	-- Something else leads: undo it all, and don't try this hub again this session.
 	barred[Key(chosen)] = true
 	for _, index in ipairs(ticked) do saved.done[index] = nil end
 	G.lib.Marked()
@@ -1277,7 +1240,7 @@ local function Pass(guide, lead, between, chosen)
 	return false
 end
 
--- The nearest of the places that wait for later, each as a hub.
+-- The nearest of the "later" groups, as hubs. Chain uses the other Nearest, above.
 local function Nearest(guide, later, here)
 	local near = {}
 	for i, group in ipairs(later) do
@@ -1300,11 +1263,11 @@ local function Nearest(guide, later, here)
 	return out
 end
 
--- The lead, the free places ahead and the ones that wait for later, ranked: each by what it pays over the way
--- there from where you stand and its work. True when another leads now, then whether everything it needed was
--- known. whole: the guide was just joined, and is read to its end.
--- In a build in turns (c: where it is; over: whether the turn is spent): the lead, the places ahead, each by the
--- straight line, then each of the best few by the ground, a turn at a time. nil until done.
+-- Ranks the lead, the free hubs ahead and the "later" groups. Returns whether another hub leads now, and whether
+-- everything needed was known. whole: read the guide to its end.
+-- Runs over several turns: over() is true when the turn is spent, c keeps the state between calls, and nil means
+-- not done yet. c.at is the stage: "ahead" reads the hubs, "could" compares them by straight line, "finals" asks
+-- real journeys for the best few.
 local function Choose(guide, me, later, whole, c, over)
 	c = c or {}
 	local weights = Weights()
@@ -1324,12 +1287,12 @@ local function Choose(guide, me, later, whole, c, over)
 			pending = working or c.asked
 			if not c.first then return false, not working end
 			c.share = Weigh.Share(c.first, me)
-			-- The lead can be passed by when it is a far trip that nothing keeps. The places ahead are ranked either
-			-- way: what waits for later comes back only when it is the best of them all.
+			-- open: the lead may be passed by. The hubs ahead are ranked even when it may not: a "later" group only
+			-- comes back when it beats them all.
 			c.open = c.first.there > weights.far and not c.first.pinned and not Choice.Fixed(lead)
 			c.at = "ahead"
 		elseif not later[1] or not select(2, Leading(guide)) then
-			-- (No place leads. Only at a level to reach first is what waits for later weighed, against fighting on.)
+			-- With no lead, "later" groups are only weighed when the guide wants a level first.
 			return false, true
 		else
 			c.at = "could"
@@ -1337,7 +1300,7 @@ local function Choose(guide, me, later, whole, c, over)
 		if over and over() then return nil end
 	end
 	if c.at == "ahead" then
-		-- (Read a few steps a turn: ns.Turned.)
+		-- ns.Turned reads these: `every` is how many steps pass between looks at the clock.
 		c.tag, c.every = "ahead", 3
 		local done, ahead = ns.Turned(c, over, Ahead, guide, c.lead, whole and math.huge or weights.ahead, whole and K.whole or K.span)
 		if not done then return nil end
@@ -1346,9 +1309,7 @@ local function Choose(guide, me, later, whole, c, over)
 	end
 	local first, share, lead = c.first, c.share, c.lead
 	if c.at == "could" then
-		-- By the straight line first: what could win. (A hub at a time while the turn lasts: c.ci, then the places
-		-- that wait for later, c.near.)
-		-- (No lead: nothing was read ahead, c.ahead is empty.)
+		-- c.ci counts through c.ahead, then on through c.near (the "later" groups, read once c.ahead is through).
 		c.ci, c.could = c.ci or 0, c.could or {}
 		local could, ahead = c.could, c.ahead
 		while c.ci < #ahead + (c.near and #c.near or 0) or not c.near do
@@ -1373,7 +1334,7 @@ local function Choose(guide, me, later, whole, c, over)
 			if a.by ~= b.by then return a.by > b.by end
 			return a.at < b.at
 		end)
-		-- Then by the ground, the best few. (pending, budget: the decision's own while it is in turns.)
+		-- c.pending and c.budget carry the file's `pending` and `budget` from turn to turn.
 		c.could, c.list, c.known, c.i, c.pending, c.budget, c.at = could, { first }, true, 0, false, K.journeys, "finals"
 		if over and over() then return nil end
 	end
@@ -1385,7 +1346,7 @@ local function Choose(guide, me, later, whole, c, over)
 		if not stopped then c.pending = pending end
 		c.budget = budget
 		pending, budget = outer, nil
-		-- (A journey stopped as the turn ran out: this place is asked again in the next one.)
+		-- The turn ran out during a journey: ask for this hub again next turn.
 		if stopped then return nil end
 		c.i = c.i + 1
 		if choice then c.list[#c.list + 1] = choice else c.known = false end
@@ -1393,7 +1354,7 @@ local function Choose(guide, me, later, whole, c, over)
 	end
 	local known = c.known and not c.pending
 	pending = c.pending or c.asked
-	-- (One of them not known yet: nothing is chosen on half of it.)
+	-- Don't choose while one of them is unknown.
 	if not known then return false, false end
 	local list, ahead, open = c.list, c.ahead, c.open
 	local ranked = Weigh.Rank(list, me)
@@ -1412,8 +1373,8 @@ local function Choose(guide, me, later, whole, c, over)
 	return open and best.share >= weights.switch_over * share and Pass(guide, lead, ahead, hub), true
 end
 
--- In a build in turns (over: whether the turn is spent; d: where it is, the build's own) the choosing goes on over
--- turns (Choose): nil until done.
+-- Can run over several turns: over() is true when the turn is spent, d keeps the state between calls, and nil means
+-- not done yet. Without `over` it finishes in one call.
 function Choice.Decide(held, over, d)
 	d = d or {}
 	if not d.me then
@@ -1424,13 +1385,13 @@ function Choice.Decide(held, over, d)
 		local guide = ns.Following() and G.current
 		if not guide or guide.run then return changed end
 		if held and not pending then return changed end
-		-- A fight out of your reach waits for its level, whatever the setting says of trips.
+		-- Hold runs even with the setting off.
 		if Hold(guide) then changed = true end
 		if not on then return changed end
 		pending = false
 		if not W.Known() or ns.Carried() then return changed end
 		local me = Choice.Me()
-		-- What leads is settled first: what waits is then weighed against where the guide really goes.
+		-- Settle the lead before Returns, which compares what waits with where the guide goes.
 		wipe(just)
 		for _ = 1, K.rounds do
 			if not Lead(guide, me) then break end
@@ -1444,7 +1405,7 @@ function Choice.Decide(held, over, d)
 			if ahead > 0 then G.Refresh() end
 		end
 		if ahead <= 0 then
-			-- (Nothing is ranked: whatever waited for that is back.)
+			-- Ranking is off: bring back everything that waited for later.
 			for _, group in ipairs(later) do
 				local hub = group.hub or Waiting(guide, group.index, group, group.waits)
 				if hub then changed = Back(hub, "taken") end
@@ -1456,7 +1417,7 @@ function Choice.Decide(held, over, d)
 		if over and over() then return nil end
 	end
 	local guide = d.guide
-	-- Reset K.asked each turn so Travel allows at least one journey per turn even with a hoisted `over`.
+	-- K.asked is reset every turn so Travel can start at least one journey in it.
 	K.over, K.asked = over, false
 	local ok, chose, settled = pcall(Choose, guide, d.me, d.later, ns.char.joining == G.KeyOf(guide), d.choosing, over)
 	K.over = nil
@@ -1466,7 +1427,6 @@ function Choice.Decide(held, over, d)
 	return chose or d.changed
 end
 
--- Whether the last choosing waits on a journey still worked out: the next build chooses again.
 function Choice.Pending()
 	return pending
 end
@@ -1481,7 +1441,7 @@ function Choice.Now(quest)
 	if not ns.char or not Aside.Of(quest) then return false end
 	ns.char.doNow = Marks() or {}
 	ns.char.doNow[quest] = true
-	-- (Skipped with it, at a vendor who was out: wanted again.)
+	-- A quest set aside because the vendor was out was also skipped on the route: undo that.
 	if R.Aside(quest) then R.Include({ actions = { { id = quest } } }) end
 	Aside.End(quest, true)
 	ns.Refresh()
@@ -1492,7 +1452,6 @@ function Choice.List(all)
 	local out = {}
 	for _, record in ipairs(Aside.List()) do
 		local quest = record.quest
-		-- (A quest you never took that waits for later is the guide's own order: nothing of yours waits.)
 		local order = record.why == "later" or record.why == "level"
 		if record.here and not L.Done(quest) and (all or not order or L.Has(quest)) then
 			local entry = L.entries[quest]

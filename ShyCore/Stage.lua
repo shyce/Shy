@@ -1,26 +1,20 @@
--- Shy.Stage: immersive mode worn in the theme's look. The quest dialog's stage (Talk.lua) and the away board's floor
--- (Away.lua) are drawn in the family's own make under Forged; in any other look the stage itself is dressed in that
--- look, never a window set over it: a talk under Heritage stands on the game's own bronze, under Comic on an inked page:
---   the floor   the stage's ground is a housing of the look across the whole foot of the screen, its top edge on the
---               stage's line and the rest run past the screen's sides and foot, so the look's ground, its art and its
---               light span the stage and the words stand on it as they do on the family's own
---   the name    no plate: the ring pinned solid on the stage's line and the name lettered on the line beside it, in the
---               look's title ink over a soft shadow; a look that letters captions (Comic) sets it in a solid caption
---               box of the look in your color instead, the name in the ink that reads on it
---   the lines   the stage's line along the screen and the rule between the words and the answers are the look's own
---               header line (UI.LookLine: a seam, a trim of metal, the game's bronze bar, a burnt seam, chipped paint)
---   the board   the away board's floor is the same housing, its top edge on the board's line
--- Every piece follows the theme live: a change of look, color, gradient or look option re-dresses a talk that is up.
+-- Shy.Stage: draws the immersive quest dialog (Talk.lua) and the away screen (Away.lua) in the theme's look.
 --
---   Shy.Stage.Talk(box, ui, m)   Talk.lua, once its dialog is built: its pieces (ui) and measures (m: line, nameX,
---                                the plaque's end)
---   Shy.Stage.Floor(board, p)    Away.lua, once its floor is built: p = { floor, lit, line, ground, frost, shade,
---                                glow, light, dressed }; dressed() is called each time the floor is dressed
---   Shy.Stage.FloorTop()         how far down from the board's line the look's floor keeps its frame (0 with none):
---                                the footer stands below it
---   Shy.Stage.Dressed()          the look the stage is worn in now ("forged": the family's own make), for tests
---   Shy.Stage.talk / .away       the pieces made, once made: floor, plaque, caption, line, rule / floor
--- (The speaker stands in no frame in any look: head and chest rise out of the line, Talk.lua's.)
+-- Both files draw Forged themselves. For any other look, this file hides that art and shows:
+--   floor      A panel of the look along the bottom of the screen. It runs past the screen's edges, so only its top
+--              edge shows. Both screens have one.
+--   name       The speaker's name sits on the line beside the ring, over a soft shadow. Looks with `caption` (Comic)
+--              put it in a solid box in the theme color instead.
+--   lines      The line across the screen, and the rule between text and answers, use the look's header line.
+-- All of it follows a theme change while it's showing.
+--
+--   Shy.Stage.Talk(box, ui, m)   Talk.lua calls it once its dialog is built. ui: its regions. m: its measurements.
+--   Shy.Stage.Floor(board, p)    Away.lua calls it once its floor is built. p: its regions, and dressed(), which is
+--                                called after every change of look.
+--   Shy.Stage.FloorTop()         Height of the frame along the away floor's top edge, so text can start below it. 0
+--                                for Forged.
+--   Shy.Stage.Dressed()          The look in use ("forged" for none of the above).
+--   Shy.Stage.talk / .away       What was made: floor, plaque, caption, line, rule / floor. Nil until made.
 local Shy = Shy
 local UI, Theme = Shy.UI, Shy.Theme
 local C = UI.colors
@@ -29,25 +23,23 @@ local max = math.max
 local Stage = {}
 Shy.Stage = Stage
 
--- The plaque's housing round its strip (left, top, right, bottom).
+-- The caption box's margin around the name strip: left, top, right, bottom.
 local PLAQUE_PAD = { 4, 3, 4, 3 }
--- The room over the rule for a look's light off its line (the eclipse's flare).
+-- Space above the rule for the glow some looks add to their line.
 local RULE_ROOM = 10
--- A floor runs past the screen's sides and foot by this, so only its top edge is seen.
+-- How far a floor runs past the screen's sides and bottom.
 local OVER = 60
--- What a look does beyond the housings, by look: caption = the name in a caption box in your color.
--- The name on the line: this far past the ring, its middle this far over the line; the shadow under it this much wider
--- and this tall, this dark.
+-- The name on the line: `gap` right of the ring and `up` above its middle. pool: the shadow's alpha; poolWide is how
+-- much wider than the name it is.
 local NAME = { gap = 7, up = 11, size = UI.TYPE.figure, poolWide = 90, poolTall = 56, pool = 0.55 }
 
 local talk, away
 
--- The look the stage wears: the family's own make under Forged, the theme's look otherwise.
 local function Worn()
 	return Theme.Look()
 end
 
--- A look of frosted glass (it lays the core's frost): the stage keeps its own frost under it.
+-- Whether the look is frosted glass. The stage keeps its frost under those.
 local function Frosted(look)
 	local parts = UI.LookSays("parts", look)
 	return parts ~= nil and parts.frost ~= nil
@@ -57,21 +49,20 @@ function Stage.Dressed()
 	return Worn()
 end
 
--- A housing's fill: the panel's color as dense as the stage's own ground (a dialog's, whatever the Background setting),
--- so the words read on it as they do on the stage.
+-- The floor's fill. Its alpha matches the Forged stage and ignores the Background setting, so text stays readable.
 local GROUND = 0.88
 local function Ground()
 	local c = C.panel
 	return c[1], c[2], c[3], GROUND
 end
 
--- A caption's fill: solid, nothing seen through it.
+-- The caption box's fill.
 local function Solid()
 	local c = C.panel
 	return c[1], c[2], c[3], 1
 end
 
--- A housing of the theme's look on `parent` at `level`: a window's make (its look worn whole, never faded with the HUD).
+-- Makes a panel in the theme's look. `window` keeps it from fading with the HUD.
 local function Housing(parent, level, fill)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetFrameLevel(level)
@@ -79,7 +70,7 @@ local function Housing(parent, level, fill)
 	return f
 end
 
--- A floor of the look: across the screen from `line` down, past the sides and foot so only its top edge shows.
+-- Makes a floor: its top edge on `line`, its bottom past that of `foot`.
 local function Floor(parent, level, line, foot)
 	local f = Housing(parent, level)
 	f:SetPoint("TOPLEFT", line, "TOPLEFT", -OVER, 0)
@@ -87,13 +78,12 @@ local function Floor(parent, level, line, foot)
 	return f
 end
 
--- The family's own pieces: seen under Forged, put away under a look that dresses the stage. (Their owners never show
--- or hide them, only fade them, so their own alphas and breaths are left as they are.)
+-- Shows or hides the art Talk.lua and Away.lua drew. Safe because they only ever change its alpha.
 local function Own(list, on)
 	for _, region in ipairs(list) do region:SetShown(on) end
 end
 
--- One of the stage's lines, worn as the look's header line; `room` the region over it a look's light may reach up to.
+-- Makes a header line along the top of `to`. `room` is the region above it that the line's glow may fill.
 local function Line(owner, to, room)
 	local line = UI.HeadLine(owner)
 	line:SetPoint("TOPLEFT", to, "TOPLEFT")
@@ -116,9 +106,8 @@ local function DressTalk()
 	t.floor:SetShown(not plain)
 	t.plaque:SetShown(caption and t.ui.plaque:IsShown())
 	t.plaque.on = caption
-	-- The family's own: the stage's frost under Forged and Frosted alone; its ground (the wash's fade and the floor: left
-	-- under a look's floor they would darken a band below the line), the dark band under the line and its light, the
-	-- plaque's metal, the rule's hairline under Forged alone. The dusk over the world stays, easing it into the floor.
+	-- The Forged art. Left on, the wash and floor would darken a band below the line. The dusk over the world isn't
+	-- hidden: it blends the world into any floor.
 	local stage = t.ui.stage
 	local art = stage.art
 	Own({ art.frost }, plain or Frosted(look))
@@ -127,7 +116,7 @@ local function DressTalk()
 	Own({ t.ui.rule }, plain)
 	DressLine(t.line, look, plain)
 	DressLine(t.rule, look, plain)
-	-- The name: on the plaque (Forged's metal, or a caption box), or on the line beside the ring.
+	-- seam: the name sits on the line instead of on a plate or caption box.
 	local seam = not plain and not caption
 	local name = t.ui.name
 	name:ClearAllPoints()
@@ -139,8 +128,7 @@ local function DressTalk()
 		name:SetPoint("LEFT", t.ui.strip, "LEFT", t.m.nameAt[1], t.m.nameAt[2])
 	end
 	t.pool:SetShown(seam)
-	-- The caption: your color under the name, lettered for it (Theme.Letter with its ground: the ink that reads on it,
-	-- dark words plain, light ones outlined).
+	-- Theme.Letter picks dark or light text to suit the ground color it's given.
 	t.caption:SetShown(caption)
 	if caption then
 		Theme.Letter(name, { ground = UI.colors.face })
@@ -176,12 +164,11 @@ function Stage.Talk(box, ui, m)
 	if talk then return end
 	talk = { box = box, ui = ui, m = m }
 	Stage.talk = talk
-	-- The floor: on the stage's own frame, over its wash (whose fade over the line still eases the world into it) and
-	-- under the dialog, which stands a strata above; it comes and goes with the stage.
+	-- Parented to the stage, so it shows with it and stays below the dialog, which is a strata higher.
 	local stage = ui.stage
 	local floor = Floor(stage, stage:GetFrameLevel() + 1, ui.line, stage)
 	talk.floor = floor
-	-- The caption box: under the name, the ring at its head standing over its start; solid.
+	-- The caption box, behind the name.
 	local plaque = Housing(box, ui.plaque:GetFrameLevel() - 1, Solid)
 	plaque:SetPoint("TOPLEFT", ui.strip, "TOPLEFT", -PLAQUE_PAD[1], PLAQUE_PAD[2])
 	plaque:SetPoint("BOTTOMRIGHT", ui.strip, "BOTTOMRIGHT", m.plaqueEnd + PLAQUE_PAD[3], -PLAQUE_PAD[4])
@@ -192,13 +179,13 @@ function Stage.Talk(box, ui, m)
 	Theme.Paint(caption, UI.colors.face)
 	caption:Hide()
 	talk.caption = caption
-	-- Shown with the dialog's plaque (no name, no plaque), and only under a look that dresses it.
+	-- Shows and fades with the dialog's plaque (ui.plaque), which is hidden when there's no name.
 	local function Follow()
 		plaque:SetShown(plaque.on == true and ui.plaque:IsShown())
 		plaque:SetAlpha(ui.plaque:GetAlpha())
 	end
 	for _, method in ipairs({ "Show", "Hide", "SetShown", "SetAlpha" }) do hooksecurefunc(ui.plaque, method, Follow) end
-	-- The soft shadow under the name on the line, so it reads over any world: on the dialog's plaque, going with it.
+	-- The shadow behind the name, so it reads over any background.
 	local pool = ui.plaque:CreateTexture(nil, "BACKGROUND", nil, -8)
 	pool:SetTexture(Shy.MEDIA .. "Glow")
 	pool:SetVertexColor(0, 0, 0, NAME.pool)
@@ -206,7 +193,7 @@ function Stage.Talk(box, ui, m)
 	pool:SetPoint("BOTTOMRIGHT", ui.name, "RIGHT", NAME.poolWide / 2, -NAME.poolTall / 2)
 	pool:Hide()
 	talk.pool = pool
-	-- The stage's line along the floor's top edge (the wash's rise over it is the room for a look's light), and the rule.
+	-- The wash reaches above the line, which gives the line's glow its room.
 	talk.line = Line(floor, ui.line, stage.wash)
 	local room = box:CreateTexture(nil, "ARTWORK")
 	room:SetPoint("BOTTOMLEFT", ui.rule, "TOPLEFT")
@@ -220,8 +207,8 @@ function Stage.Floor(board, p)
 	if away then return end
 	away = { p = p }
 	Stage.away = away
-	-- On the floor's own frame (its alpha rises with the board), at its level: drawn before the figure and the words,
-	-- which stand at the same level and were made after.
+	-- Parented to the board's floor so it fades in with it. The figure and text share its level but are made later, so
+	-- they draw on top.
 	away.floor = Floor(p.floor, p.floor:GetFrameLevel(), p.line, board)
 	DressAway()
 end

@@ -103,7 +103,7 @@ local function SetupLockboxes()
 	button.icon = button:CreateTexture(nil, "ARTWORK")
 	button.icon:SetSize(ROW.icon, ROW.icon)
 	button.icon:SetPoint("LEFT", 6, 0)
-	-- The whole row is the button and has its own highlight, so the slot gets none.
+	-- The whole row is the button and has a highlight, so the slot gets none.
 	Shy.Slot.New(button, { to = button.icon, icon = button.icon, hover = false })
 	local action = UI.Text(button, "Pick lock", UI.TYPE.label, true, C.good)
 	action:SetPoint("RIGHT", -8, 0)

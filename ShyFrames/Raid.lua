@@ -50,7 +50,7 @@ local groups, flow, pets = {}, nil, nil
 local cellOf = {}                 -- a button -> its cell
 local testing = 0                 -- the test raid's size asked for; 0: none
 local sampling = 0                -- the size it shows at now, as last laid
-local worn                        -- the cells' own size the box was last laid with ("w h"), or false
+local worn                        -- the cell size you set, as the box was last laid with it ("w h"), or false
 local held                        -- a handle's drag (Reshape)
 local housed = false              -- the raid sits in its box (House)
 local gone = false                -- away by its "when it shows" rule: hidden outright
@@ -328,7 +328,7 @@ local function Room()
 	return nil
 end
 
--- How many are in each group and in all: the test raid's `size`, else the raid's own. A raid the game won't report
+-- How many are in each group and in all: the test raid's `size`, else the real raid's. A raid the game won't report
 -- counts as full.
 local counts = {}
 local function Count(size)
@@ -420,7 +420,7 @@ end
 -- How a raid of `size` sits (the test raid's; 0: the real raid) with `petCount` pets under it. Fit lays out by it.
 --   plan, room     the game's layout, the console's room
 --   rows           each group a row
---   each, all      count per group and in all (Count's own table: read it before the next Count)
+--   each, all      count per group and in all (Count reuses the table: read it before the next Count)
 --   across, down   cells across and down;  lines: lines of pets
 --   width, height  a cell;  own: the size is yours
 --   home           where the box hangs from
@@ -696,9 +696,10 @@ local function Build()
 		},
 	})
 	box.panel = function(...) return Panel(...) end
+	box.parts = function() return faded end
 	local immersion = Shy.Immersion
 	if immersion and immersion.Watch then immersion.Watch("group", box) end
-	-- Layout mode sizes a box by its scale, and the cells follow. Our own placing doesn't count.
+	-- Edit Mode sizes a box by its scale, and the cells follow. Scales set by our layout code are ignored.
 	hooksecurefunc(box, "SetScale", function()
 		if not fitting and box:GetScale() ~= scaled then R.Apply() end
 	end)
@@ -744,7 +745,7 @@ local function StandsAsFitted(r)
 		and f[4] == home[4] and f.scale == box:GetScale()
 end
 
--- Fit's own tables, refilled each time: a header's layout attributes, each group's spot, the pets' line.
+-- Tables Fit refills each time: a header's layout attributes, each group's spot, the pets' line.
 local along, slot, petsAlong = {}, {}, {}
 local PREFIX = {}
 for g = 1, RAID.groups do PREFIX[g] = "g" .. g .. "-" end
@@ -928,7 +929,7 @@ function R.Reseat()
 end
 
 -- Redraws every live cell, now if visible, else when it shows. Forty unseen cells would be most of a look change's
--- cost. Only our own regions change, so it's safe at any time.
+-- cost. Only our regions change, so it's safe at any time.
 function R.Redraw()
 	for i = 1, #R.cells do
 		local cell = R.cells[i]
@@ -959,8 +960,8 @@ function R.Testing()
 	return testing
 end
 
--- Keeps a size for the raid's cells. The plan's own size is kept as no size, so another layout's plan is followed
--- again.
+-- Saves a size for the raid's cells. A size equal to the plan's is saved as nil, so another layout's plan still
+-- applies.
 local function Keep(width, height)
 	local kept = HUD.Act.Keep(box)
 	local pw, ph = Planned(GamePlan())
@@ -980,7 +981,7 @@ function R.SetCell(width, height)
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
--- The block of cells at that size, in the box's own units.
+-- The block of cells at that size, in the box's units.
 local function Block(width, height)
 	local seam = RAID.seam
 	return block.across * width + (block.across - 1) * seam, block.down * height + (block.down - 1) * seam
@@ -1074,7 +1075,7 @@ function Reshape(wider, taller, phase, point)
 	if s.placed then s.hold(true) else HUD.Apply(box) end
 end
 
--- The box's own controls on the layout editor's panel: cell width and height, each applied on slider release, and
+-- The raid box's controls on the Edit Mode panel: cell width and height, each applied on slider release, and
 -- the arrangements.
 function Panel(panel, Put, group, width)
 	local own = panel.raidCells
@@ -1270,7 +1271,7 @@ function R.Picker(parent)
 	return f
 end
 
--- The cards in their own window. While you're in no raid the test raid shows behind it, so your pick shows on the
+-- The cards in a separate window. While you're in no raid the test raid shows behind it, so your pick shows on the
 -- real frames.
 local win, picking, testedBefore = nil, false, 0
 function R.Pick()

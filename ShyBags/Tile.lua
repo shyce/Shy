@@ -29,7 +29,8 @@ local holders = setmetatable({}, { __mode = "k" })   -- grid -> { [bag] = its ho
 local GOLD = { frame = Shy.UI.colors.alert, well = { 0.20, 0.14, 0.05 }, finish = "band" }
 Tile.GOLD = GOLD
 
--- One table for every slot. Set reads it and keeps nothing.
+-- One table for every slot, since Set doesn't keep it. `bag` gives slots the game's bag art in looks that use the
+-- game's art.
 local dress = { glazed = true, bag = true }
 local function FillDress(s)
 	dress.icon, dress.flat, dress.hover = s.icon, not s.live and not s.gold, s.live
@@ -60,7 +61,6 @@ end
 local function Make(tile, grid, live, icon, count)
 	local s = { grid = grid, live = live, icon = icon, count = count, marks = {}, gold = grid.gold == true, unlaid = true }
 	tiles[tile] = s
-	-- Forever's well and frame are the game's bags' own.
 	s.slot = Slot.New(tile, FillDress(s))
 	s.slot:Count(count)
 	return s
@@ -149,12 +149,12 @@ function Tile.Plain(parent)
 	local icon = tile:CreateTexture(nil, "BORDER")
 	icon:SetAllPoints(tile)
 	local count = tile:CreateFontString(nil, "ARTWORK")
-	-- (A live tile's icon wears the template's own mask. This one wears the look's.)
+	-- A live tile's icon has the template's mask. This one needs the look's.
 	Make(tile, parent, false, icon, count).slot:Icon(icon)
 	tile:EnableMouse(true)
 	tile:SetScript("OnEnter", PlainEnter)
 	tile:SetScript("OnLeave", PlainLeave)
-	-- Its own click handler: shift puts its link in the chat you're typing, as a live slot's does. It also makes the
+	-- The click handler: shift puts the item's link in the chat you're typing, as a live slot's does. It also makes the
 	-- slot a stop for the game's gamepad navigation, so you can look over a remembered bag on a pad.
 	tile:SetScript("OnMouseUp", PlainMouseUp)
 	return tile
@@ -179,7 +179,7 @@ function Tile.Assign(tile, bag, slot)
 	return true
 end
 
--- The bag and slot this button was given. Kept here so combat reads a plain number, not the button's own bag field
+-- The bag and slot this button was given. Kept here so combat reads a plain number, not the button's bag field
 -- (that one is for the click). Returns nothing for a stored slot, since a plain frame has no bag.
 function Tile.At(tile)
 	local s = tiles[tile]
@@ -263,7 +263,7 @@ local function Draw(tile, s, item)
 		favPin.texture:SetShown(fav)
 	end
 
-	-- Marks with their own art (def.make), created on first use.
+	-- Marks with custom art (def.make), created on first use.
 	for _, channel in ipairs({ "tl", "top", "tint" }) do
 		local hit = found[channel]
 		local def = hit and hit.def
@@ -318,7 +318,7 @@ local function Painted(s, info, new)
 	end
 end
 
--- The slot's cooldown swipe, set on its own region. The game's UpdateCooldown would write fields on the button.
+-- The slot's cooldown swipe, set directly on tile.Cooldown. The game's UpdateCooldown would write fields on the button.
 local function Swipe(tile, s, filled)
 	local cooldown = tile.Cooldown
 	if not filled then

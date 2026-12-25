@@ -1,8 +1,14 @@
--- Tracks the levelling stats (XP per hour, time to level, quest XP, kills, rested). Bar.lua and Box.lua show them.
+-- Settings, and the leveling stats: XP per hour, time to level, quest XP, kills and rested XP.
+--
+-- The bars can be in one of three places (T.db.place):
+--   "quest"   under your quests, drawn by ShyQuest
+--   "under"   under the action bars: the game's bars (Bar.lua) or ours (Under.lua)
+--   "box"     the stats window (Box.lua)
+-- Read it with ns.Place(), which allows for ShyQuest being off.
 
 local ADDON, ns = ...
 
--- The two quest bands' colors as they ship: quests ready to hand in, and the whole log. Their settings start here.
+-- Default colors of the quest bands: XP from quests ready to turn in, and from the whole log.
 ns.BANDS = { quest = { 1, 0.78, 0.25 }, log = { 0.82, 0.46, 0.22 } }
 
 local T = Shy:NewAddon(ADDON, {
@@ -11,33 +17,29 @@ local T = Shy:NewAddon(ADDON, {
 	icon = "Interface\\AddOns\\ShyXP\\Media\\ShyXP",
 	smallIcon = "Interface\\AddOns\\ShyXP\\Media\\ShyXPSmall",
 	savedVariables = "ShyXPDB",
-	-- What a code of your setup carries. `mine` stays yours: the run you race.
+	-- Which settings a setup code carries. `mine` never goes in one.
 	share = { settings = "barStyle barText blizzText box bubbles levelSummary lines logColor paceWindow place questColor questOverlay repAtTop tooltip",
 		mine = "compare" },
-	-- Off with no reload: the game's own XP and reputation bars under the action bars, with its own numbers; nothing
-	-- of ours on them, on a tooltip or in chat.
+	-- The settings while the addon is off: the game's bars, untouched.
 	rest = { place = "under", barStyle = "blizzard", blizzText = true, questOverlay = false, barText = "off", tooltip = false,
 		levelSummary = false },
-	keep = { runs = true },                -- every character's levels belong to the account (Splits.lua)
+	keep = { runs = true, styleAuto = true },
 	defaults = {
-		runs = {},                         -- by character GUID: name, class, realm, levels
-		compare = "auto",                  -- the run splits are set against: auto (the furthest) | off | a GUID
-		-- (As it ships the game's own bar stays where the game puts it, with our bands and stats on it; under the
-		-- console's layout, a piece of the console as chat and the meter are, ours in your theme: ns.Style.)
-		barStyle = "auto",                 -- auto (ours with the console, the game's without) | shy (ours) | blizzard
-		place = "under",                -- where the bars go: quest (under your quests, with ShyQuest) | under (the
-		                                   -- game's own bars under the action bars, restyled) | box (the stats window)
+		runs = {},                         -- level times by character GUID (Splits.lua)
+		compare = "auto",                  -- whose level times to compare with: auto (the highest) | off | a GUID
+		barStyle = "auto",                 -- auto (see ns.Style) | shy (ours) | blizzard (the game's)
+		place = "under",                   -- quest | under | box
 		bubbles = true,
-		blizzText = false,                 -- the default "XP: 1234 / 5000" text (blizzard style only)
+		blizzText = false,                 -- the game's "XP: 1234 / 5000" text, on the game's bar only
 		questOverlay = true,
-		questColor = ns.BANDS.quest,       -- the band for quests ready to hand in
-		logColor = ns.BANDS.log,           -- the band for every quest in the log
+		questColor = ns.BANDS.quest,
+		logColor = ns.BANDS.log,
 		barText = "hover",                 -- hover | always | off
 		tooltip = true,
 		lines = { pace = true, eta = true, bubbles = true, quests = true, kills = true, rested = true, level = true, splits = true },
 		paceWindow = 20,                   -- minutes
 		levelSummary = true,
-		repAtTop = true,                   -- at the top level the bar shows the reputation you watch (Rep.lua)
+		repAtTop = true,                   -- show reputation at max level (Rep.lua)
 		box = {
 			style = "card",                -- card | compact
 			hideInCombat = false,
@@ -48,19 +50,22 @@ local T = Shy:NewAddon(ADDON, {
 })
 ns.T = T
 
--- The stats as they came before every one was on (T:OnLoad tells them from ones you switched).
+-- Old defaults, so ns.CarryOver can tell whether you changed any.
 local FIRST_TILES = { eta = true, bubbles = false, pace = true, quests = true, log = false, kills = true, rested = false, level = false }
 
 local S = {}
 ns.Stats = S
 
--- Gains over the pace window, oldest first, with their sum kept as they come and go: a rate is read off the sum,
--- and asking for it makes nothing.
+-- A queue of gains, oldest first, with a running sum so that reading a rate creates no garbage. `head` to `tail` are
+-- the gains that count. Those from `first` up to `head` are too old for paceWindow, but count again if you make it
+-- longer.
 local Window = {}
 Window.__index = Window
 
+local KEPT = 60 * 60   -- seconds gains are kept: the longest paceWindow in Options.lua
+
 function S.Window()
-	return setmetatable({ times = {}, amounts = {}, head = 1, tail = 0, sum = 0 }, Window)
+	return setmetatable({ times = {}, amounts = {}, first = 1, head = 1, tail = 0, sum = 0 }, Window)
 end
 
 function Window:Add(amount)
@@ -69,17 +74,25 @@ function Window:Add(amount)
 	self.sum = self.sum + amount
 end
 
--- Gains older than `cutoff` let go.
+-- Makes Count and sum cover the gains since `cutoff`.
 function Window:Prune(cutoff)
 	local times, amounts = self.times, self.amounts
-	local head = self.head
+	local first, head = self.first, self.head
+	while head > first and times[head - 1] >= cutoff do
+		head = head - 1
+		self.sum = self.sum + amounts[head]
+	end
 	while head <= self.tail and times[head] < cutoff do
 		self.sum = self.sum - amounts[head]
-		times[head], amounts[head] = nil, nil
 		head = head + 1
 	end
-	self.head = head
-	if head > self.tail then self:Clear() end
+	local oldest = GetTime() - KEPT
+	while first < head and times[first] < oldest do
+		times[first], amounts[first] = nil, nil
+		first = first + 1
+	end
+	self.first, self.head = first, head
+	if first > self.tail then self:Clear() end
 end
 
 function Window:Count()
@@ -89,16 +102,16 @@ end
 function Window:Clear()
 	wipe(self.times)
 	wipe(self.amounts)
-	self.head, self.tail, self.sum = 1, 0, 0
+	self.first, self.head, self.tail, self.sum = 1, 1, 0, 0
 end
 
-local char                 -- per-character: time, kills and quests on this level
+local char                 -- ShyXPCharDB: this level's time, kills and quests, and Rep.lua's records
 local gains = S.Window()
 local kills = {}           -- XP of the last 10 kills
 local lastXP, lastMax, lastLevel
 local sessionStart = GetTime()
-local questXP, questCount = 0, 0   -- the quests ready to hand in
-local logXP, logCount = 0, 0       -- every quest in the log, those among them
+local questXP, questCount = 0, 0   -- quests ready to turn in
+local logXP, logCount = 0, 0       -- the whole log, including those
 
 function S.Duration(seconds)
 	if not seconds or seconds ~= seconds or seconds == math.huge then return "?" end
@@ -129,21 +142,43 @@ function S.Active()
 	return not GameRulesUtil.IsPlayerAtEffectiveMaxLevel() and not IsXPUserDisabled()
 end
 
--- Where the bars go (T.db.place). The quest window is offered only with ShyQuest loaded; without it the
--- bars go under the action bars.
+-- The place in use. "quest" needs ShyQuest, and falls back to "under".
 function ns.Place()
 	if T.db.place == "quest" and not Shy.addons.Quest then return "under" end
 	return T.db.place
 end
 
--- The bars' style as it stands now: "shy" (ours, in your theme) or "blizzard" (the game's). Automatic is ours while
--- the console's layout is in use (ShyDock), the game's without it.
+-- True if you moved or docked our bars (Under.lua) yourself.
+local STRIP = { id = "shyxp-under" }
+local function Placed()
+	local saved = Shy.HUD.Entry(STRIP)
+	return saved ~= nil and (saved.x ~= nil or saved.dockTo ~= nil)
+end
+
+-- The style in use, "shy" or "blizzard". Automatic is "shy" on a ShyDock layout, or when the look draws the action
+-- bars on one slab with a rail for the XP bar (ShyCore's Slab.lua), because the game's bar can't be drawn in the rail.
 function ns.Style()
 	local style = T.db.barStyle
 	if style == "auto" then
-		return Shy.Console.Active() and "shy" or "blizzard"
+		if Shy.Console.Active() then return "shy" end
+		local Housings = Shy.Housings
+		local railed = Housings and Housings.SlabRailed and Housings.SlabRailed()
+		return railed and not Placed() and "shy" or "blizzard"
 	end
 	return style
+end
+
+-- True when our style is drawn over the game's bars (Bar.lua) instead of in our frame (Under.lua). That's how it
+-- works on the game's layouts, where the bottom of the screen has no room for ours, unless you placed ours yourself.
+function ns.OverGame()
+	if ns.Style() ~= "shy" or Shy.Console.GameLayout() ~= true then return false end
+	return not Placed()
+end
+
+-- True when the game's bars are in use under the action bars, in either style.
+function ns.OnGameBars()
+	if ns.Place() ~= "under" then return false end
+	return ns.OverGame() or (ns.Style() == "blizzard" and ns.GameFits())
 end
 
 function ns.Places()
@@ -159,15 +194,14 @@ function ns.SetPlace(place)
 	ns.Refresh()
 end
 
--- What the bar shows: "rep" (the faction you track, Rep.lua), "xp", or nil (nothing: the top level with
--- no reputation watched).
+-- What the bar shows: "rep" (a faction or other track, Rep.lua), "xp", or nil (max level and nothing tracked).
 function S.Mode()
 	if ns.Rep and ns.Rep.On() then return "rep" end
 	if S.Active() then return "xp" end
 	return nil
 end
 
--- While zoning the client can briefly report 0 max XP or level 0; reuse the last good reading.
+-- The last good reading. While zoning, the game can briefly report 0 max XP or level 0.
 local lastGood = { 0, 1, 1 }
 
 function S.Progress()
@@ -179,7 +213,7 @@ function S.Progress()
 	return cur, max, level
 end
 
--- XP per hour over the last paceWindow minutes; nil for the first two minutes of a session.
+-- XP per hour over the last paceWindow minutes. nil without a gain in it, and for a session's first two minutes.
 function S.Pace()
 	local window = T.db.paceWindow * 60
 	gains:Prune(GetTime() - window)
@@ -195,27 +229,28 @@ function S.TimeToLevel()
 	return (max - cur) / pace * 3600
 end
 
--- 20 bubbles a level, 5% each.
+-- Bubbles left. There are 20 a level.
 function S.Bubbles()
 	local cur, max = S.Progress()
 	return (max - cur) / max * 20
 end
 
--- What the quests ready to hand in are worth, and how many they are.
+-- XP from quests ready to turn in, and how many there are.
 function S.QuestXP()
 	return questXP, questCount
 end
 
--- What the whole log would be worth with every quest in it done (the ready ones among them), and how many.
+-- The same for every quest in the log, ready or not.
 function S.LogXP()
 	return logXP, logCount
 end
 
--- The two quest bands' colors: ready to hand in, the whole log.
+-- The bands' colors: quests ready to turn in, then the whole log.
 function S.QuestColors()
 	return T.db.questColor, T.db.logColor
 end
 
+-- Kills left, and the average XP of the recent ones. nil before your first kill.
 function S.KillsToLevel()
 	if #kills == 0 then return nil end
 	local total = 0
@@ -225,8 +260,8 @@ function S.KillsToLevel()
 	return math.ceil((max - cur) / average), average
 end
 
--- Returns rested XP, its share of a level, and seconds until full while resting (5% per 8 hours, cap 1.5
--- levels; more of both with Well Rested: Rest.lua).
+-- Returns rested XP, its share of a level, and seconds until it's full (nil unless you're in an inn or city). You gain
+-- 5% of a level every 8 hours, up to 1.5 levels. Well Rested raises both (Rest.lua).
 function S.Rested()
 	local rested = GetXPExhaustion() or 0
 	local _, max = S.Progress()
@@ -240,8 +275,8 @@ function S.Rested()
 	return rested, rested / max, full
 end
 
--- Time played: no event says it, so the seconds since the last count are added as anything reads or changes them, and
--- as you log out. One count for the level's time, the standing's (Rep.lua) and the split's (Splits.lua).
+-- Adds the time since the last call to this level's time, Rep.lua's and Splits.lua's. There's no timer: call it before
+-- reading or resetting any of them.
 local countedAt
 function ns.CountTime()
 	local now = GetTime()
@@ -253,6 +288,7 @@ function ns.CountTime()
 	if ns.Splits and ns.Splits.Count then ns.Splits.Count(seconds) end
 end
 
+-- Seconds, kills and quests on this level.
 function S.ThisLevel()
 	ns.CountTime()
 	return char.time, char.kills, char.quests
@@ -262,8 +298,9 @@ function S.ResetLevel()
 	char.level, char.time, char.kills, char.quests = select(3, S.Progress()), 0, 0, 0
 end
 
--- "Level 23 at 64% · ~1h 12m to 24 · 3 quests ready (+2,350 XP)"
+-- "Level 23 at 64% · ~1h 12m to 24 · 3 quests ready (+2,350 XP)". Only the level if you can't gain XP.
 function S.ShareText()
+	if not S.Active() then return "Level " .. UnitLevel("player") end
 	local cur, max, level = S.Progress()
 	local parts = { ("Level %d at %d%%"):format(level, math.floor(cur / max * 100)) }
 	local eta = S.TimeToLevel()
@@ -273,7 +310,7 @@ function S.ShareText()
 	return table.concat(parts, " \194\183 ")
 end
 
--- Only the quests the log shows you count: none the game keeps out of sight, and none that failed.
+-- Skips failed quests and entries the log doesn't show.
 local function ScanQuests()
 	questXP, questCount, logXP, logCount = 0, 0, 0, 0
 	for i = 1, C_QuestLog.GetNumQuestLogEntries() do
@@ -289,14 +326,14 @@ local function ScanQuests()
 	end
 end
 
--- Matches "Kobold Vermin dies, you gain 45 experience."; unanchored at the end because a rested bonus may follow.
+-- Matches "Kobold Vermin dies, you gain 45 experience.", plus any rested or group bonus after it.
 local KILL_PATTERN = "^" .. COMBATLOG_XPGAIN_FIRSTPERSON
 	:gsub("%.$", "")
 	:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
 	:gsub("%%%%s", ".-")
 	:gsub("%%%%d", "(%%d+)")
 
--- The experience a kill's chat line names, or nil for any other line (Splits.lua reads it too).
+-- The XP in a kill's chat line. nil for any other line.
 function S.KillXP(text)
 	if type(text) ~= "string" or issecretvalue(text) then return nil end
 	return tonumber(text:match(KILL_PATTERN))
@@ -312,7 +349,7 @@ local function OnXPUpdate()
 	ns.Soon()
 end
 
--- The quest log tells of a change many times over (a kill, a loot): read once, the frame after.
+-- QUEST_LOG_UPDATE fires several times for one change, so the log is read once, a frame later.
 local scanning = false
 local function QuestsChanged()
 	if scanning then return end
@@ -326,7 +363,7 @@ end
 
 local events = CreateFrame("Frame")
 events:SetScript("OnEvent", function(_, event, ...)
-	-- (Counted up to now first: a level ends here, and the time so far is the old one's.)
+	-- First, so that time before a level-up counts for the old level.
 	ns.CountTime()
 	if event == "PLAYER_LOGOUT" then return end
 	if event == "PLAYER_XP_UPDATE" or event == "UPDATE_EXHAUSTION" or event == "PLAYER_UPDATE_RESTING" then
@@ -352,14 +389,12 @@ events:SetScript("OnEvent", function(_, event, ...)
 		S.ResetLevel()
 		char.level = newLevel
 		wipe(kills)
-		QuestsChanged()   -- a quest pays by your level: what the log is worth has changed
+		QuestsChanged()   -- quest XP depends on your level
 	end
 end)
 
--- Settings saved before the bars had a place (box.full unset), carried over once. fresh: nothing was saved.
---   The stats window turned off, or the game's bar kept beside the quest window: the bars go under the
---   action bars (shown and hideWhenDocked are read here alone).
---   Stats never switched from how they came: every one on, the card has room for them all now.
+-- Updates settings saved before `place` existed. Runs once: box.full marks it done. `fresh`: nothing was saved yet.
+-- box.shown and hideWhenDocked are old settings that only this reads.
 function ns.CarryOver(db, fresh)
 	local box = db.box
 	if box.full then return end
@@ -382,9 +417,9 @@ function T:OnLoad()
 	char = ShyXPCharDB
 	ns.char = char
 	ns.CarryOver(self.db, self.isNew)
-	-- (The game's bar was its default for a while, never picked: Automatic now.)
+	-- "blizzard" used to be the default, so nobody had picked it.
 	self:Once("styleAuto", function(db) if db.barStyle == "blizzard" then db.barStyle = "auto" end end)
-	-- A reputation stat new since the switches were saved starts on.
+	-- Stats added since the settings were saved start on.
 	local box = self.db.box
 	box.repTiles = box.repTiles or {}
 	for _, def in ipairs(ns.REP_TILES or {}) do
@@ -393,7 +428,7 @@ function T:OnLoad()
 end
 
 function T:OnLogin()
-	-- Levelled while the addon was off: this level's counts are stale.
+	-- You leveled while the addon was off, so the saved counts are for an old level.
 	if char.level ~= select(3, S.Progress()) or not char.time then S.ResetLevel() end
 	lastXP, lastMax, lastLevel = S.Progress()
 	ScanQuests()
@@ -401,28 +436,28 @@ function T:OnLogin()
 		"QUEST_TURNED_IN", "CHAT_MSG_COMBAT_XP_GAIN", "PLAYER_LEVEL_UP", "PLAYER_LOGOUT" }) do
 		events:RegisterEvent(event)
 	end
-	ns.CountTime()   -- (time is counted from here)
+	ns.CountTime()   -- starts the clock
 	if ns.Rep then ns.Rep.Start() end
 	if ns.Rest then ns.Rest.Start() end
 	ns.SetupBar()
 	ns.SetupBox()
-	-- ShyPanel's bar came to stand under the action bars, or left: the piece there stands again.
+	-- ShyPanel's info bar can share our frame under the action bars.
 	Shy:On("SHY_PANEL_PLACE", function() if not T.asleep then ns.Refresh() end end)
 	if ns.Under then ns.Under.Start() end
 	if ns.Splits then ns.Splits.Start() end
-	-- A part turned off or on (the quest window, the console): the bars stand again. Off, ours give the game's back.
+	-- An addon was turned off or on. When it's this one, Refresh gives the game its bars back.
 	Shy:On("SHY_SLEPT", function(a) if a == T or not T.asleep then ns.Refresh() end end)
 	Shy:On("SHY_JOINED", function() if not T.asleep then ns.Refresh() end end)
 end
 
--- source: "xp" or "rep"; else what the bar shows.
+-- source: "xp" or "rep". nil: whichever the bar shows.
 function ns.Share(source)
 	local text = (source or S.Mode()) == "rep" and ns.BarText("rep") or S.ShareText()
 	Shy.UI.ChatSay(text)
 end
 
 T:Command("share", "put your progress in the chat box", function() ns.Share() end)
-T:Command("reset", "start this level's time, kills and quests from nothing", function()
+T:Command("reset", "start this level's time, kills and quests over", function()
 	S.ResetLevel()
 	ns.Refresh()
 	T:Print("this level's time, kills and quests start over.")

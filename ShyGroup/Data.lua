@@ -1,12 +1,14 @@
--- Dungeons, raids and quest zones (ids, levels and sizes from the Group Finder's
--- activities) and their chat words. `words` are lower case with no punctuation,
--- as Parse flattens text.
+-- Every place a run can be for: dungeons, raids and quest zones, and the words players use for them in chat.
+--
+-- D.Init updates names and levels from the Group Finder at login, and adds quest zones and anything missing here.
+-- One entry can cover several Group Finder activities (`ids`). `words` must be lower case with no punctuation, to
+-- match what Parse.Flatten returns.
 
 local ADDON, ns = ...
 local D = {}
 ns.Data = D
 
--- kind: dungeon | raid | zone (a Quests & Zones listing) | custom (the Group Finder's one custom activity)
+-- A `zone` is a Quests & Zones listing. `custom` is the Group Finder's one custom activity.
 local KIND_ORDER = { dungeon = 1, raid = 2, zone = 3, custom = 4 }
 
 local function Dungeon(key, ids, name, min, max, words, size, raid)
@@ -53,7 +55,8 @@ D.list = {
 	Dungeon("AQ40",   { 843 },  "Ahn'Qiraj Temple",          60, 60, { "aq40", "aq 40", "taq", "temple of ahnqiraj" }, 40, true),
 	Dungeon("NAXX",   { 841 },  "Naxxramas",                 60, 60, { "naxx", "nax", "naxxramas" }, 40, true),
 }
--- A group word means every wing unless the line names one.
+
+-- Words for a place with several entries. They mean all of them, unless the message also names one.
 D.GROUPS = {
 	{ words = { "sm", "scarlet", "monastery" }, keys = { "SMG", "SML", "SMA", "SMC" } },
 	{ words = { "dire maul", "diremaul" },      keys = { "DME", "DMW", "DMN" } },
@@ -61,36 +64,38 @@ D.GROUPS = {
 	{ words = { "aq", "ahnqiraj" },             keys = { "AQ20", "AQ40" } },
 }
 
--- "DM" is Deadmines below `split`, Dire Maul from there up.
+-- "DM" is Deadmines below level `split`, and Dire Maul from there up.
 D.DM = { low = "VC", high = { "DME", "DMW", "DMN" }, split = 40 }
 
 D.ROLES = { "tank", "healer", "dps" }
 D.ROLE_NAME = { tank = "Tank", healer = "Healer", dps = "Damage" }
 D.ROLE_WORD = { tank = "tank", healer = "healer", dps = "DPS" }
 
--- Whether a class can play a role: the core's answer, the same for everything that reads a role.
+-- True for any role if the class is unknown.
 function D.CanFill(class, role)
 	return Shy.CanFill(class, role)
 end
 
+-- Returns how many of each role a group this size usually wants.
 function D.DefaultNeed(size)
 	local tank = size <= 5 and 1 or size <= 10 and 2 or size <= 25 and 3 or 4
 	local healer = math.max(1, math.floor(size * 0.22 + 0.5))
 	return { tank = tank, healer = healer, dps = size - tank - healer }
 end
 
--- The Group Finder's custom listing: one activity, described in words only. Not
--- in D.list: a custom run of your own has the key "custom" and no entry.
+-- Other players' custom listings. It isn't in D.list, and it isn't used for your own custom run, whose key is
+-- "custom" in lower case.
 D.CUSTOM = { key = "CUSTOM", ids = {}, name = "Custom", min = 1, max = 60, words = {}, size = 5, raid = false, kind = "custom" }
 
--- Fallback names; the game's own category names replace them at login.
+-- Fallbacks for D.KindName.
 D.KIND_NAME = { dungeon = "Dungeons", raid = "Raids", zone = "Quests & Zones", custom = "Custom" }
 
 D.byKey = {}
-D.byActivity = {}   -- Group Finder activity id -> dungeon
-D.category = {}     -- kind -> Group Finder category id
-D.kinds = {}        -- { { kind, id, name }, ... } in the Group Finder's order; filled at login
-D.byMap = {}        -- instance map -> dungeon (lowest wing where several share a map); filled at login
+D.byActivity = {}   -- by Group Finder activity ID
+-- Filled by D.Init:
+D.category = {}     -- kind -> Group Finder category ID
+D.kinds = {}        -- { { kind, id, name }, ... } in the Group Finder's order
+D.byMap = {}        -- instance map ID -> dungeon. Wings that share a map give the lowest-level one
 
 local function Index()
 	table.sort(D.list, function(a, b)
@@ -110,30 +115,28 @@ local function Index()
 	for _, id in ipairs(D.CUSTOM.ids) do D.byActivity[id] = D.CUSTOM end
 end
 Index()
--- Stratholme has two activities; the localized name would be one entrance's.
+-- Each of Stratholme's two activities is named after one entrance, so keep the plain name.
 D.byKey.STRAT.keepName = true
 
 local function Plain(name)
 	return strtrim((name:lower():gsub("'", ""):gsub("[%p%c]", " "):gsub("%s+", " ")))
 end
 
--- The level range the game suggests for an activity, as its own "at your level" uses.
+-- Returns the level range to show for an activity: the suggested one, or the required level if it has none.
 local function Range(info)
 	local min = (info.minLevelSuggestion or 0) > 0 and info.minLevelSuggestion or info.minLevel or 0
 	local max = (info.maxLevelSuggestion or 0) > 0 and info.maxLevelSuggestion or min
 	return min, math.max(max, min)
 end
 
--- What the game knows of an activity beyond its name: the short name where it
--- has one, and the suggested bounds its own level filter uses (0: no bound).
+-- Adds the short name, if the game has one, and the level limits D.Fits uses. 0 means no limit.
 local function Learn(d, info)
 	local short = info.shortName
 	d.short = short and short ~= "" and short ~= info.fullName and short or nil
 	d.low, d.high = info.minLevelSuggestion or 0, info.maxLevelSuggestion or 0
 end
 
--- Whether an activity is for this level, or for anyone from `level` to `top`, as the game's own filter decides:
--- a bound it doesn't set doesn't apply. A zone's quests take a level either side; a custom listing has no range.
+-- Returns whether a place suits `level`, or any level from there to `top`. Raids and zones allow one level either side.
 function D.Fits(d, level, top)
 	if d.kind == "custom" then return true end
 	local slack = d.kind == "dungeon" and 0 or 1
@@ -144,7 +147,7 @@ function D.Fits(d, level, top)
 	return true
 end
 
--- A zone listing has no size: a party of five for its group quests.
+-- Makes an entry for a quest zone. The game gives zones no group size, so it's 5.
 local function Zone(id, info)
 	local groupID = info.groupFinderActivityGroupID
 	local groupName = groupID and groupID > 0 and C_LFGList.GetActivityGroupInfo(groupID) or nil
@@ -159,7 +162,8 @@ local function Zone(id, info)
 	return d
 end
 
--- What a category the known dungeons don't name holds: the custom listing, zones, or something else (PvP).
+-- Works out the kind of a Group Finder category that has none of our dungeons or raids. Returns nil for ones we don't
+-- use, like PvP.
 local function KindOf(category, ids)
 	if category.autoChooseActivity then return "custom" end
 	local info = ids[1] and C_LFGList.GetActivityInfoTable(ids[1])
@@ -167,15 +171,13 @@ local function KindOf(category, ids)
 	return nil
 end
 
--- Localizes names and level ranges, learns the Group Finder's categories and
--- adds any dungeon, raid or zone not listed above.
--- Two activities are one place's doors when they share its map, its category and its size. The same map in another
--- category or size is another thing: a dungeon's raid version (Gnomeregan, Blackfathom Deeps, Sunken Temple), a raid
--- for fewer players.
+-- Activities with the same key are entrances to one place, and share an entry. The map isn't enough, because a dungeon
+-- can also have a raid version (Gnomeregan, Blackfathom Deeps, Sunken Temple).
 local function Twin(info)
 	return info.mapID .. ":" .. info.categoryID .. ":" .. (info.maxNumPlayers or 0)
 end
 
+-- Reads the Group Finder's activities. Runs at login, and again when the game changes what's available.
 function D.Init()
 	local byMap, kinds = {}, {}
 	for _, d in ipairs(D.list) do
@@ -241,7 +243,6 @@ function D.Init()
 	end
 end
 
--- The name the game gives a kind's category, else our own.
 function D.KindName(kind)
 	for _, k in ipairs(D.kinds) do
 		if k.kind == kind then return k.name end
@@ -249,7 +250,7 @@ function D.KindName(kind)
 	return D.KIND_NAME[kind] or kind
 end
 
--- The Quests & Zones listing for a zone, by its name; the first of `names` the Group Finder lists. nil for none.
+-- Returns the first of these zone names that has an entry, or nil.
 function D.ZoneNamed(names)
 	for _, name in ipairs(names or {}) do
 		local plain = type(name) == "string" and Plain(name)
@@ -259,7 +260,7 @@ function D.ZoneNamed(names)
 	end
 end
 
--- Everything of one kind, in level order.
+-- In level order, like D.list.
 function D.OfKind(kind)
 	local out = {}
 	for _, d in ipairs(D.list) do
@@ -276,21 +277,20 @@ function D.ForLevel(level, kind)
 	return out
 end
 
--- "13-18", "40 players" for a raid, nothing for a custom listing.
+-- Returns "13-18", "40 players" for a raid, or "" for a custom listing.
 function D.RangeText(d)
 	if d.kind == "custom" then return "" end
 	if d.kind == "raid" then return d.size .. " players" end
 	return d.min .. "-" .. d.max
 end
 
--- True when a place's name is inside an instance: one the game's own data calls an instance, or that names a listed
--- dungeon or raid. A zone of the open world never is.
+-- Returns whether an area name is inside a dungeon or raid.
 function D.IsInstanceArea(area)
 	if area == nil or issecretvalue(area) or area == "" then return false end
 	local Zone = Shy.Zone
 	local inside = Zone and Zone.Inside(area)
 	if inside then return true end
-	if Zone and inside == nil then return false end
+	if Zone and inside == nil then return false end   -- nil is an outdoor zone, false is a name it doesn't know
 	local plain = Plain(area)
 	for _, d in ipairs(D.list) do
 		if d.kind ~= "zone" then

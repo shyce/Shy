@@ -1,32 +1,28 @@
--- ShyKeys: Kept up: new abilities, the bags, the build
--- (Shy.Keys is written across this folder's files, in the order the TOC lists them.)
+-- Keeps your keys up to date when you learn an ability, your bags change, or your talents change.
+-- Class addons call Keys.Watch(addon, jobs, opts) to use it. Changes that come up in combat wait until it ends,
+-- because macros and keys can't change then.
 
 local ADDON, ns = ...
 
-local Shy, UI = Shy, Shy.UI
+local Shy = Shy
 local Keys = Shy.Keys
-local DB = ns.DB
 local Bags, Before, Macro, Pick, Several = ns.Bags, ns.Before, ns.Macro, ns.Pick, ns.Several
 local SOON, loading, watched, HOT = ns.SOON, ns.loading, ns.watched, ns.HOT
 
----------------------------------------------------------------------------
--- Kept up: new abilities, the bags, the build
----------------------------------------------------------------------------
-
+-- waiting, turning, growing: Follow, Turn or Grow is due once combat ends.
+-- soon: Grow is already scheduled.
 local watch, waiting, turning, growing, soon
 
--- The class's keys for this character, when its addon is here: { addon, jobs, opts }.
+-- Your class's entry { addon, jobs, opts }, or nil without its addon.
 function Keys.Mine()
 	return watched[1]
 end
 
--- What to say with no keys to lay out: this class has none of ours. (A class's own addon hands its keys over
--- whenever this one comes in, so there is nothing to wait for.)
 function Keys.NoneSaid()
 	return "No keys for this class yet."
 end
 
--- A job's spell by the game's name: the first it names (the best it comes to), else the job's own name.
+-- The name of the first spell in a job's macro, or the job's name if it has none.
 local function Spoken(job)
 	for _, line in ipairs(job) do
 		local id = line:match("{(%d+)}")
@@ -35,8 +31,8 @@ local function Spoken(job)
 	return job.name
 end
 
--- Not following your talents, a layout made on its own keeps the build your keys were laid out for (one you ask
--- for, or follow, takes the build you play now). The options for it, kept by the entry.
+-- The options to update your keys with. With "Follow my talents" off, they keep the build your keys were set up
+-- for, even if your talents have changed.
 local function Kept(entry)
 	local db, who = entry.addon.db, UnitGUID("player")
 	local kept = db.keysBuild and db.keysBuild[who]
@@ -51,15 +47,13 @@ local function Kept(entry)
 	return entry.keptOpts
 end
 
--- Whether a character's keys are kept up, and which: true for every surface laid out, "pad" for the gamepad alone
--- (the keyboard waits for your hotkeys: Keys.Paused), false for none (none laid out, or an older layout's).
+-- Which keys to keep up to date. true: all that are set up. "pad": only the gamepad, while the keyboard is paused
+-- (Keys.Paused) or has an older layout. false: none. Keys.Apply leaves out a gamepad with an older layout.
 local function Laid(addon)
-	if not Keys.Has(addon, "any") or Keys.Old(addon) then return false end
-	if Keys.Has(addon) and Keys.Paused(addon) then return Keys.Has(addon, "pad") and "pad" end
-	return true
+	if Keys.Has(addon) and not Keys.Old(addon) and not Keys.Paused(addon) then return true end
+	return Keys.Has(addon, "pad") and not Keys.Old(addon, "pad") and "pad"
 end
 
--- What came to a key or moved, said (the gamepad's said as its own).
 local function SayMoves(entry, result, pad)
 	local where = pad and " on your gamepad" or ""
 	for _, job in ipairs(result.new) do
@@ -70,8 +64,8 @@ local function SayMoves(entry, result, pad)
 	end
 end
 
--- Jobs that had nothing to do may have now (a spell trained, food bought): they come to their keys, each said.
--- One whose spells you've lost (a talent dropped) leaves its key, said once for all of them.
+-- Puts abilities you just gained on their keys and takes off the ones you lost, and tells you in chat.
+-- entry.waiting is how many jobs had nothing to do at the last layout. entry.stale forces a new layout.
 local function Grow()
 	soon = false
 	if ns.T.asleep then return end
@@ -107,32 +101,74 @@ local function Later()
 end
 Keys.Later = Later
 
--- Every watched job from the bags whose macro was made here is written again where the bags hold better (or
--- another) now; one not yet on its key comes to it when the bags first hold what it uses. Macros can't be
--- written in a fight: it waits for the end of one.
+-- Rewrites the mount's macro for the mount you'd get now, on every surface that has it, even one with an older layout.
+-- Returns false if you have no mount key yet or can't ride anything.
+local function Remount(entry, made, before)
+	if not (made.Mount and HOT.Riding()) then return false end
+	for _, job in ipairs(entry.jobs) do
+		if job.name == "Mount" then
+			Macro(job, made, nil, before)
+			return true
+		end
+	end
+	return false
+end
+
+-- Your mounts changed: a new favorite, or a place where you can ride something else.
+-- "Can't ride" is ignored here, because the game also says so while it's still loading your mounts.
+local function Rode()
+	if InCombatLockdown() then return end   -- HOT.riding stays set, so it runs after the fight
+	HOT.riding = nil
+	if ns.T.asleep then return end
+	local now
+	for _, entry in ipairs(watched) do
+		local made = entry.addon.db and entry.addon.db.keysMade
+		made = made and made[UnitGUID("player")]
+		if made and next(made) then
+			now = now or HOT.Riding()
+			if not now then return end
+			if entry.rode ~= now then
+				entry.rode = now   -- one try for each mount, in case there's no button for it
+				if not Remount(entry, made, Before(entry.addon)) then
+					entry.stale = true
+					Later()
+				end
+			end
+		end
+	end
+end
+
+-- Updates the keys that use something from your bags, such as food or potions, after your bags change.
 local function Follow()
-	if ns.T.asleep then return end   -- (turned off with no reload: your keys are left as they are)
+	if ns.T.asleep then return end
 	if InCombatLockdown() then
 		waiting = true
 		return
 	end
 	waiting = false
-	local best               -- the bags, read once and only when a job needs them
+	local best   -- what Bags() found, read only if a job needs it
 	for _, entry in ipairs(watched) do
 		local made = entry.addon.db and entry.addon.db.keysMade
 		made = made and made[UnitGUID("player")]
-		-- (Once a session: the character's macros made here are known by its own file too, ns.Owned.)
+		-- Once a session.
 		if made and next(made) and not entry.owned then
 			entry.owned = true
-			ns.Owned(made, Before(entry.addon))
+			local before = Before(entry.addon)
+			if ns.Owned(made, before) then
+				-- The mount's macro was taken back, and it can have a mount you can't ride. Don't wait for the next
+				-- layout, because keys from an older version don't get one.
+				if not Remount(entry, made, before) then ns.Remove("Mount", made, before) end
+				entry.stale = true
+				Later()
+			end
 		end
 		if made and next(made) and not Keys.Old(entry.addon) then
-			local before = Before(entry.addon)
-			for _, job in ipairs(Keys.Jobs(entry.jobs, entry.opts.build and (entry.opts.build()))) do
+			local before, opts = Before(entry.addon), Kept(entry)
+			for _, job in ipairs(Keys.Jobs(entry.jobs, opts.build and (opts.build()))) do
 				if job.supply and job.key then
 					best = best or Bags()
 					if made[job.name] and job.item then
-						-- (the item itself: another goes on its button, which only a layout may do)
+						-- The item is on the button itself, so changing it takes a new layout, not a new macro.
 						if Pick(job, best, before) ~= before.last[job.name] then
 							entry.stale = true
 							Later()
@@ -140,15 +176,18 @@ local function Follow()
 					elseif made[job.name] then
 						Macro(job, made, best, before)
 					else
-						for _, kind in ipairs(job.supply) do
-							if best[kind] then
-								entry.waiting = nil
-								Later()
-							end
+						-- One layout per item found. If the job still has no button after that, another won't help.
+						local item
+						for _, kind in ipairs(job.supply) do item = item or best[kind] end
+						entry.tried = entry.tried or {}
+						if item and entry.tried[job.name] ~= item then
+							entry.waiting = nil
+							Later()
 						end
+						entry.tried[job.name] = item
 					end
 				elseif job.live and job.key and made[job.name] then
-					Macro(job, made, nil, before)   -- (its lines follow what's going on: a hunter's dead pet)
+					Macro(job, made, nil, before)   -- its macro changes with the situation, such as a dead pet
 				end
 			end
 		end
@@ -156,8 +195,7 @@ local function Follow()
 end
 Keys.Follow = Follow
 
--- The build changed (another was picked, or the talents now fit another): a character whose keys were laid
--- out here has them laid out again for it, and is told. In a fight it waits for the end of it.
+-- Your talents now fit another build. Sets your keys up again for it with "Follow my talents" on, or else says so.
 local function Turn()
 	if ns.T.asleep then return end
 	if InCombatLockdown() then
@@ -178,9 +216,9 @@ local function Turn()
 						entry.addon:Print(("your keys are set up for %s now."):format(name or "your talents"))
 					end
 				elseif entry.told ~= (build or "") then
-					-- (said once a change: your keys stay as they are until you lay them out)
+					-- Once per change.
 					entry.told = build or ""
-					entry.addon:Print(("your talents are %s now. Set up your keys again to match, or turn on Follow my talents in /shy Keys."):format(
+					entry.addon:Print(("your talents are %s now. Set up your keys again to match, or turn on Follow my talents in /shy keys."):format(
 						name or "another build"))
 				end
 			end
@@ -189,8 +227,8 @@ local function Turn()
 end
 Keys.Turn = Turn
 
+-- Calling it again for the same addon replaces its jobs and options.
 function Keys.Watch(addon, jobs, opts)
-	-- (One entry an addon: told again, it keeps the one it has, with what it gives now.)
 	local entry
 	for _, one in ipairs(watched) do
 		if one.addon == addon then entry = one end
@@ -200,18 +238,18 @@ function Keys.Watch(addon, jobs, opts)
 	else
 		watched[#watched + 1] = { addon = addon, jobs = jobs, opts = opts or {} }
 	end
-	Keys.gen = Keys.gen + 1   -- (whose keys are drawn has changed)
+	Keys.gen = Keys.gen + 1
 	if watch then return end
 	watch = CreateFrame("Frame")
-	-- (The spellbook from ShyCore, said only when it really changed: what the keys show is worked out again, and
-	-- laid out again, as a spell lost leaves its key even when nothing waits for one.)
+	-- ShyCore sends this only when the spellbook really changed. A lost spell has to come off its key, so mark
+	-- every entry stale.
 	Shy:On("SHY_SPELLS", function()
 		Keys.gen = Keys.gen + 1
 		for _, entry in ipairs(watched) do entry.stale = true end
 		Later()
 	end)
 	for _, event in ipairs({ "BAG_UPDATE_DELAYED", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED", "LEARNED_SPELL_IN_SKILL_LINE",
-		"ITEM_DATA_LOAD_RESULT", "NEW_MOUNT_ADDED" }) do
+		"ITEM_DATA_LOAD_RESULT", "NEW_MOUNT_ADDED", "MOUNT_JOURNAL_SEARCH_UPDATED", "MOUNT_JOURNAL_USABILITY_CHANGED" }) do
 		watch:RegisterEvent(event)
 	end
 	watch:RegisterUnitEvent("UNIT_PET", "player")
@@ -220,17 +258,24 @@ function Keys.Watch(addon, jobs, opts)
 			if waiting then Follow() end
 			if turning then Turn() end
 			if growing then Later() end
+			if HOT.riding then Rode() end
 		elseif event == "ITEM_DATA_LOAD_RESULT" then
-			-- (something in the bags the game hadn't loaded when they were read: it may be food)
+			-- An item Bags() couldn't read earlier because the game hadn't loaded it.
 			if loading[item] then
 				loading[item] = nil
 				Follow()
 			end
 		elseif event == "BAG_UPDATE_DELAYED" or event == "UNIT_PET" then
-			Follow()   -- (another pet eats other things)
+			Follow()   -- pets eat different foods
+		elseif event == "MOUNT_JOURNAL_SEARCH_UPDATED" or event == "MOUNT_JOURNAL_USABILITY_CHANGED" then
+			-- These come in bursts, such as one for each letter typed in the mount journal's search box.
+			if HOT.riding or #watched == 0 then return end
+			HOT.riding = true
+			C_Timer.After(SOON, Rode)
 		else
-			Keys.gen = Keys.gen + 1   -- (what you know changed: what the keys show is worked out again)
-			if event == "PLAYER_LEVEL_UP" or event == "NEW_MOUNT_ADDED" then   -- (and what in your bags you can use, what you can ride)
+			Keys.gen = Keys.gen + 1
+			-- These also change which items you can use and what you can ride.
+			if event == "PLAYER_LEVEL_UP" or event == "NEW_MOUNT_ADDED" then
 				for _, entry in ipairs(watched) do entry.stale = true end
 			end
 			Later()
@@ -239,6 +284,5 @@ function Keys.Watch(addon, jobs, opts)
 	Shy:On("SHY_BUILD", Turn)
 end
 
--- What the files after this one use.
-ns.Follow, ns.Turn, ns.soon, ns.waiting = Follow, Turn, soon, waiting
-ns.watch = watch
+-- For the files after this one.
+ns.Follow, ns.Turn = Follow, Turn

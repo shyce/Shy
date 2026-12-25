@@ -67,7 +67,7 @@ function K.InTime(fs, cell, size, gap)
 	local most = ns.T.db.frameText or 11
 	local text = math.min(Slot.NumberSize(size, "90s", most, per), Slot.NumberSize(size + gap - px, Slot.WIDEST.time, most, per))
 	fs:SetFontObject(UI.NumberFont(text, "OUTLINE"))
-	UI.Ink(fs, INK)   -- a font object brings its own color
+	UI.Ink(fs, INK)   -- SetFontObject also sets the color
 	Slot.SeatNumber(fs, cell, "BOTTOM", px, text, nil, Slot.Face(size) * 0.5 + px)
 	local was = inTimes[fs]
 	if was then
@@ -91,17 +91,26 @@ local function Level(fs)
 end
 
 -- Things on an icon are colored directly, not through the theme. The theme reads a region's color back on a
--- change, and a button's own regions refuse that in combat.
+-- change, which fails in combat on a button's regions.
 local housed = setmetatable({}, { __mode = "k" })   -- texture -> its piece (Wear)
 
 -- Read once per pass over the icons (Paint).
 local paint = { ring = { color = {} } }
 local function Paint()
 	local p = paint
-	-- Matches ShyFrames' own risers (UI.PieceTone).
+	-- Matches ShyFrames' risers (UI.PieceTone).
 	p.er, p.eg, p.eb = UI.PieceTone.edge()()
 	local c = p.ring.color
 	c[1], c[2], c[3] = Theme.Accent()
+end
+
+-- Crops the border baked into an icon, unless its slot has no frame to replace it. aura: it's in an `aura` slot.
+function K.Crop(icon, aura)
+	if aura and Slot.AuraFrameless() then
+		icon:SetTexCoord(0, 1, 0, 1)
+	else
+		icon:SetTexCoord(unpack(UI.ICON_TRIM))
+	end
 end
 
 -- `painted`: Paint was already read for this pass.
@@ -131,6 +140,8 @@ local function Wear(texture, piece, painted)
 		-- A deep shade of your color, so an empty bar still matches the rest.
 		local c, k = UI.colors.fill, K.TROUGH.deep
 		texture:SetVertexColor(c[1] * k, c[2] * k, c[3] * k, K.TROUGH.alpha)
+	elseif piece == "icon" then
+		K.Crop(texture, true)
 	end
 end
 
@@ -138,15 +149,20 @@ end
 local trimmed = setmetatable({}, { __mode = "k" })
 local Trim
 
--- Recolors what's on the icons once the buttons can be touched.
+-- Recolors what's on the icons, and crops them again.
 local function Rehouse()
 	Paint()
 	for texture, piece in pairs(housed) do Wear(texture, piece, true) end
 	for e in pairs(trimmed) do Trim(e) end
 end
-Shy:On("SHY_THEME", function()
-	ns.WhenFree("housing", Rehouse)
-end)
+local function Recrop()
+	for texture, piece in pairs(housed) do
+		if piece == "icon" then K.Crop(texture, true) end
+	end
+end
+-- WhenFree waits for the end of combat. A theme change can send both events, and colors only depend on the first.
+Shy:On("SHY_THEME", function() ns.WhenFree("housing", Rehouse) end)
+Shy:On("SHY_SLOT_STYLE", function() ns.WhenFree("housing crop", Recrop) end)
 
 local SOLID = "Interface\\Buttons\\WHITE8X8"
 K.DRAIN = 4                          -- space a drain line takes under an icon: its gap and the line
@@ -207,8 +223,8 @@ end
 
 K.PILL_PAD = 2   -- padding around the icon inside a pill
 
--- A debuff's edge uses its type's color, a weapon enchant's your color. The icon inside has no border of its own.
--- It sits on its own frame under the icon, because the game won't draw a texture made on its button.
+-- A debuff's edge uses its type's color, a weapon enchant's your color. The icon inside has no border.
+-- The plate is a separate frame under the icon, because the game won't draw a texture made on its button.
 local function Pill(button, debuff, steel)
 	local plate = CreateFrame("Frame", nil, button)
 	Shy.Scriptless(plate)
@@ -316,20 +332,21 @@ rebuilds:RegisterEvent("PLAYER_REGEN_ENABLED")
 rebuilds:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
 rebuilds:SetScript("OnEvent", function() K.Hush() end)
 
--- A button belongs to the game: it runs none of our scripts, and its own tooltip takes no lines (see K.Tip).
+-- A button belongs to the game: it runs none of our scripts, and lines can't be added to its tooltip (see K.Tip).
 -- spec:
 --   size      the icon, square
 --   time      "in" (over the icon's bottom), "foot" (in the icon's bottom on a fade), "under" (below it),
 --             "beside" (right of a pill's icon) or nil. All but "in" turn gold when nearly out
 --   drain     a thin draining line in your color under the icon (under the timer, if "under")
---   pill      a pill this wide: its own plate, the icon on the left, its bottom draining
+--   pill      a pill this wide: a plate, the icon on the left, its bottom draining
 --   watch     a bezel border, its band lit in your color for the time left
 --   plain     no shade over the icon
 --   arrive    fades in with a light sweep
 --   shelf     the shelf row it sits in ("buffs", "harm"), so it arrives from that row's start (K.ArriveFrom)
 --   harm      a debuff: its border takes its type's color
 --   cancel    right click removes it
---   steel     its own border color
+--   steel     a custom border color
+--   aura      uses the look's `auraSlot` finish, which may have no frame
 --   mine      a thin line in your color under it (`foot` high), draining with the time
 --   through   a mark inside a clickable frame. It ignores the mouse and has no tooltip
 function K.Maker(spec)
@@ -350,8 +367,12 @@ function K.Maker(spec)
 		local icon = cell:CreateTexture(nil, "ARTWORK")
 		icon:SetAllPoints()
 		icon:SetTexCoord(unpack(UI.ICON_TRIM))   -- crops the border baked into the icon
-		local slot = Slot.New(button, { to = spec.pill and cell or nil, icon = icon, size = size, color = spec.steel })
-		if spec.pill then slot:Bare(true) end   -- a pill has one edge: its own
+		if spec.aura then
+			housed[icon] = "icon"
+			Wear(icon, "icon")
+		end
+		local slot = Slot.New(button, { to = spec.pill and cell or nil, icon = icon, size = size, color = spec.steel, aura = spec.aura })
+		if spec.pill then slot:Bare(true) end   -- only the pill's plate has an edge
 		local cooldown
 		if not spec.plain then
 			cooldown = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
@@ -359,7 +380,7 @@ function K.Maker(spec)
 			cooldown:SetAllPoints(icon)
 			cooldown:SetDrawBling(false)
 			cooldown:SetDrawEdge(false)
-			cooldown:SetHideCountdownNumbers(true)   -- we draw our own timer
+			cooldown:SetHideCountdownNumbers(true)   -- we draw the timer
 			if spec.watch then
 				-- A debuff's band is in the text color: its border shows its type, and a swipe can't recolor it.
 				cooldown:SetReverse(false)
@@ -434,14 +455,14 @@ function K.Maker(spec)
 	end
 end
 
--- For recipes that add their own piece to a button.
+-- For recipes that add another piece to a button.
 K.Kind = Kind
 
--- An icon's own tooltip is the game's forbidden one: it takes no lines and we can't hook it. Out of combat,
--- Caster.lua shows the normal tooltip instead and the icon's own is left unanchored, so it never draws.
--- In combat it gets its anchor back (K.Tips).
-local tips = {}        -- button -> where its own tooltip goes when it has an anchor
-local owning = false   -- whether we own the tooltip, so the icons' own have no anchor
+-- An icon's built-in tooltip is a forbidden frame: lines can't be added to it and it can't be hooked. Out of combat,
+-- Caster.lua shows GameTooltip instead and the built-in one is left unanchored, so it never draws.
+-- In combat its anchor is restored (K.Tips).
+local tips = {}        -- button -> its built-in tooltip's anchor point
+local owning = false   -- whether GameTooltip is used, so the built-in tooltips have no anchor
 local whole = true     -- whether every icon gave up its anchor last time (none refused)
 
 function K.Tip(button, anchor)
@@ -449,7 +470,7 @@ function K.Tip(button, anchor)
 	button:SetTooltipAnchorPoint(owning and "ANCHOR_NONE" or anchor)
 end
 
--- Takes the icons' own tooltip away (true) or gives it back (false). Returns how many icons refused.
+-- Turns the icons' built-in tooltip off (true) or on (false). Returns how many icons couldn't be changed.
 function K.Tips(own)
 	owning = own and true or false
 	local refused = 0
@@ -467,7 +488,8 @@ function K.Owning()
 	return owning
 end
 
--- Whether ours stands in for every icon's tooltip now: none refused its anchor or kept the mouse it should pass.
+-- Whether every icon's built-in tooltip is off, so GameTooltip can replace it. `whole` is false when an icon refused,
+-- and K.leaky is true when one kept the mouse instead of letting it through.
 function K.Hidden()
 	return owning and whole and not K.leaky
 end
@@ -506,7 +528,7 @@ end
 --   width     the bar's width. height (default K.BAR) is its height and the icon's size
 --   time      true: the bar and a timer drain. Otherwise the bar stays full
 --   cancel    right click removes it
---   steel     its own border and fill color
+--   steel     a custom border and fill color
 --   harm      a debuff: its fill and icon border use its type's color
 --   arrive    fades in with a light sweep across its icon
 --   shelf     the shelf row it sits in, so it arrives from that row's start (K.ArriveFrom)
@@ -608,8 +630,8 @@ function K.BarGroup(spec)
 	return options
 end
 
--- What sits past the buffs, in the shelf's look: an icon, an icon on a pill plate, or a bar. Ours only, never the
--- game's, so it can change any time out of combat.
+-- An icon past the buffs (missing, give, offer), in the shelf's style: an icon, an icon on a pill plate, or a bar.
+-- It's an addon frame and not an aura button, so it can change any time out of combat.
 --   local e = K.Entry(parent, inset)   -- inset: picture inset by that share of the icon (a glyph)
 --   K.Shape(e, shape)                  -- the shelf's shape (Shelf.Shape). Call again when the look changes
 --   K.Say(e, name, note, timed, k)     -- its name (e.label) and a count or timer. k: text brightness, 0 to 1
@@ -619,7 +641,7 @@ end
 --   e.cell                             -- the icon's square, with e.picture and e.slot
 --   e.width, e.height                  -- the space it takes, as shaped
 
--- Centered in the icon's bottom on a fade, like the shelf's own buffs.
+-- Centered in the icon's bottom on a fade, like the shelf's buffs.
 local function Foot(e, size)
 	if not e.time then
 		e.shade = e.cell:CreateTexture(nil, "OVERLAY", nil, 1)
@@ -636,7 +658,7 @@ local function Foot(e, size)
 	local text = Slot.NumberSize(size - 2 * face, Slot.WIDEST.time, math.max(10, math.floor(size * 0.42 + 0.5)), per)
 	if e.time then
 		e.time:SetFontObject(UI.NumberFont(text, "OUTLINE"))
-		UI.Ink(e.time, INK)   -- a font object brings its own color
+		UI.Ink(e.time, INK)   -- SetFontObject also sets the color
 	else
 		e.time = Label(e.over, text)
 	end
@@ -793,7 +815,7 @@ function K.Shape(e, shape)
 	e.picture:SetPoint("TOPLEFT", inset, -inset)
 	e.picture:SetPoint("BOTTOMRIGHT", -inset, inset)
 	e.slot:Set({ icon = e.picture, size = size, hover = false })
-	e.slot:Bare(shape.kind == "pill")   -- a pill has one edge: its own
+	e.slot:Bare(shape.kind == "pill")   -- only the pill's plate has an edge
 	Trim(e)
 	e.slot:Count(e.count)
 	Lay(e)
@@ -811,8 +833,8 @@ function K.Say(e, name, note, timed, k)
 	if e.time then e.time:SetAlpha(k) end
 end
 
--- A frame over `frame` at the screen's own scale. A menu takes its anchor's scale (UI.Menu), and the Size setting
--- should make the row bigger, not what opens from it.
+-- A frame over `frame` at UIParent's scale. A menu takes its anchor's scale (UI.Menu), and the Size setting
+-- should make the row bigger, not the menu.
 function K.MenuAt(frame)
 	local at = frame.menuAt
 	if not at then
@@ -837,8 +859,8 @@ function K.Run(e, value, color)
 	end
 end
 
--- What each container was told. The game never says where an icon sits or which aura it shows, but it places them
--- by rules we can follow (Caster.lua):
+-- The settings each container was given. The game never says where an icon sits or which aura it shows, but it places
+-- them by rules, so Caster.lua works both out from these:
 --   plan = { parent, flow, at = { frame, corner, x, y }, scale, unit, on,
 --            groups = { { key, filter, options, filters, hit, on }, ... },
 --            coating = { order = { slot, ... }, on = { [slot] = bool }, hit, layout }, made }
@@ -855,7 +877,7 @@ end
 
 -- Every button a container hands us is flagged as taking none of our scripts. The game shows and hides it based on
 -- a secret value, and a script on it makes that fail (Shy.Scriptless). Every recipe passes through here.
--- Weak both ways: the wrapper holds its recipe, and the game's Lua keeps a weak key alive through its own value.
+-- Weak both ways: the wrapper holds its recipe, and the game's Lua keeps a weak key alive through its value.
 local handed = setmetatable({}, { __mode = "kv" })   -- recipe -> wrapped recipe that flags the button first
 local function Handed(make)
 	local wrapped = handed[make]
@@ -868,7 +890,7 @@ local function Handed(make)
 	return wrapped
 end
 
--- Not watching anyone yet.
+-- A new container, hidden and off until K.Watch gives it a unit.
 -- flow: { point (where the first icon sits), across, up ("Left" | "Right", "Up" | "Down"), line (a row's width) }
 function K.Container(parent, flow)
 	local c = CreateFrame("AuraContainer", nil, parent, "CustomAuraContainerTemplate")
@@ -889,7 +911,8 @@ function K.Place(c, frame, corner, x, y)
 	plans[c].at = { frame = frame, corner = corner, x = x or 0, y = y or 0 }
 end
 
--- The first icon at `point`, rows running `across` ("Left" | "Right") and wrapping `up` ("Down" | "Up"). Call Place again after.
+-- The first icon at `point`, rows running `across` ("Left" | "Right") and wrapping `up` ("Down" | "Up"). Call Place
+-- again after.
 function K.Flow(c, point, across, up)
 	local flow = plans[c].flow
 	up = up or flow.up
@@ -948,7 +971,7 @@ function K.Most(c, key, most)
 	Remade(c)
 end
 
--- One aura in its own fixed spot (the first the filter and `filters` match). The game makes its button right away
+-- One aura in a fixed spot (the first the filter and `filters` match). The game makes its button right away
 -- and passes it to `make`, which must place it, since the container doesn't lay out slots. Returns the button.
 function K.AddSlot(c, key, filter, make, filters)
 	local button = c:AddAuraSlot(key, filter, { initializeFrame = Handed(make), candidateFilters = filters })

@@ -1,54 +1,47 @@
--- Talent suggestions as a route errand: with a point to spend, a card row names the next talent
--- of the character's leveling build, read against the tree by ShyCore (Shy.Build).
---   A class has several builds: one for each way to play it (a tree, a healer or tank for dungeons,
---     PvP), the first the one for questing alone. The build followed is the one the player picked (the
---     setup window's step, the card's menu, the options), else the one the talents already bought fit
---     best. A build that is a hard way to level says so (`note`), and what to do about it.
---   The next talent is the first in the build's order not yet bought that far. A character with
---     more than STRAYED points outside the build is told so, and to pick another or reset.
---   The row leads the card briefly after a point arrives and while resting; never in combat,
---     on a flight or dead.
---   Nothing is spent unasked. The row's menu learns the next talent in one click (Learn: a rank bought
---     and committed on the active config, as the window's own Apply does; C_Traits and C_ClassTalents'
---     commit are open to addons). A click on the row opens the game's talent window, by a
---     secure click on TalentMicroButton: opening it from addon code taints it and the spellbook
---     sharing its frame, and spells clicked there are then blocked. In a fight the row can't.
---   In that window (or ShySkin's own, while it stands in for it) the build's next talents wear the map's
---     numbered pins, the next one a white ring, and their tooltips say so. A talent you hold past the build wears a
---     crimson ring (Shy.Build.OverRing), and its tooltip says so too. They are frames of ours standing
---     on the talent buttons: the game's own glow and search mark are fields written on its buttons, which
---     addon code must not do.
+-- Talent suggestions. With a point to spend, a row on the card names the next talent of the leveling build
+-- (Shy.Build in ShyCore), and the game's talent window marks the next few.
+--   The build is the one the player picked, or else the one their talents fit best. With more than STRAYED points
+--     outside it, the row says so instead of naming a talent.
+--   Points are only spent from the row's menu (Spec.Learn).
+--   The game's talent window must be opened by a secure click on TalentMicroButton (Spec.KeyOver). Opening it from
+--     addon code taints it and the spellbook in the same frame, and spells clicked there are blocked.
+--   The marks are our frames on top of the talent buttons. The game's glow is a field on its buttons, and
+--     writing that would taint them. With ShySkin, its TalentBuild.lua draws the marks instead.
 
 local ADDON, ns = ...
 local T = ns.T
 local R = ns.Route
 local UI = Shy.UI
 local C = UI.colors
-local Build = Shy.Build      -- (none until the client restarts with the ShyCore that has it: no suggestions)
+local Build = Shy.Build
 
 local Spec = {}
 ns.Spec = Spec
 
-T.defaults.spec = { on = true }      -- unspent talent points as a row on the card
+T.defaults.spec = { on = true }
 
-local LEAD_FOR = 30          -- seconds a new point leads the card, from the first moment out of combat
+local LEAD_FOR = 30          -- seconds a new point keeps the row first, counted from the end of combat
 local FIRST_FOR = 120        -- the same for the character's first point
-local STRAYED = Build and Build.STRAYED or 5   -- more points than this outside the build: stop naming talents
+local STRAYED = Build and Build.STRAYED or 5   -- with more points than this outside the build, stop naming talents
 local AHEAD = Build and Build.AHEAD or 3       -- talents listed after the next one
-local PIN = 20               -- a numbered pin on a talent, standing on the talent's top left corner
-local RING = 5               -- how far the next talent's ring stands out from it
-local OVER = 3               -- how far a crimson ring stands out from a talent past the build
-local PLACE = { "next", "2nd", "3rd", "4th" }    -- a marked talent's turn, in its tooltip (AHEAD + 1 of them)
+local PIN = 20               -- size of a numbered pin
+local RING = 5               -- how far the ring on the next talent sticks out
+local OVER = 3               -- the same for the red ring on a talent with more ranks than the build wants
+local PLACE = { "next", "2nd", "3rd", "4th" }    -- for tooltips. Needs AHEAD + 1 entries
 
-local ready = false          -- spell or trait data has loaded
-local fresh                  -- a point just arrived: { span, calmAt }
+local ready = false          -- set by the first spell or trait event; talents can't be read before that
+local fresh                  -- a point just arrived: { span = seconds, calmAt = when combat was over }
 
--- This class's tree and builds: { tree, tabs, from, nodes, builds }, or nil.
+-- { tree, tabs, from, nodes, builds } for the player's class, or nil.
 local function Class()
 	return Build and Build.Class() or nil
 end
 
--- This character's talent state: { seen, skip, first, greeted }. (The pick is ShyCore's.)
+-- Saved per character, counted in talent points earned:
+--   seen      at the last look, to notice a new one
+--   skip      when the player chose "not now"
+--   first     when the first point was announced
+--   greeted   true once that was done
 local function Mine()
 	if not ns.char then return nil end
 	local mine = ns.char.spec
@@ -56,7 +49,7 @@ local function Mine()
 		mine = {}
 		ns.char.spec = mine
 	end
-	-- A pick made before ShyCore kept them: ShyCore's now.
+	-- The picked build used to be saved here. Move it to ShyCore.
 	if mine.build ~= nil and Build then
 		if Build.Picked() == nil then Build.Choose(mine.build) end
 		mine.build = nil
@@ -73,13 +66,13 @@ local function Points(count)
 	return count == 1 and "1 point to spend" or ("%d points to spend"):format(count)
 end
 
--- The current reading (Shy.Build.Now), or nil.
+-- Shy.Build.Now, or nil while the talents can't be read. See ShyCore/Build.lua for its fields.
 function Spec.Now()
 	if not ready or not Build or not Mine() then return nil end
 	return Build.Now()
 end
 
--- A new point since the last look: it leads the card for a while.
+-- Notices a new point, see Leads.
 local function Fresh()
 	local now, mine = Spec.Now(), Mine()
 	if not now or not mine then return end
@@ -88,8 +81,7 @@ local function Fresh()
 	if now.unspent <= 0 then fresh = nil end
 end
 
--- Where a talent stands, and how many points it takes in a row. The tab is named only when it isn't
--- the build's own tree.
+-- "x2 · row 3". The tree is named only when it isn't the build's main one.
 local function Where(talent, tree)
 	local where = talent.tab == tree and ("row %d"):format(talent.row) or ("%s, row %d"):format(talent.tab, talent.row)
 	return talent.count > 1 and ("x%d  \194\183  %s"):format(talent.count, where) or where
@@ -97,38 +89,23 @@ end
 
 -- In the talent window
 
-local marks = {}             -- our frames on the window's talent buttons: [1] the next talent, then what follows it
+local marks = {}             -- our frames on the talent buttons, in the order to take the talents
 local flag                   -- "LEVELING BUILD" under the heading of the build's tree
-local trouble                -- the last error from marking the window; said in chat once
+local trouble                -- the last error from marking the window
 
--- The game's talent window while it is showing, or nil. It is loaded on its first use.
+-- The game's talent window while it's showing, or nil. The game loads it on first use.
 local function Window()
 	local spells = PlayerSpellsFrame
 	local window = spells and spells.TalentsFrame
 	return window and window:IsVisible() and window or nil
 end
 
--- Whether the window shows the talents the build was read against: not another player's, and not
--- the other set of a dual spec.
+-- False while the window shows an inspected player, or the other spec of a dual spec.
 local function Ours(window, now)
 	return not window:IsInspecting() and window:GetConfigID() == now.config and window:GetTalentTreeID() == now.treeID
 end
 
--- ShySkin's own talent window while it stands in for the game's and is open, or nil. It shows a talent's
--- frame by its node (.Button) and says after every lay (SHY_TALENTS).
-local function Skinned()
-	local skin = Shy.addons.Skin
-	local own = skin and skin.Talents and skin:Talents()
-	return own and own.IsOn and own.IsOn() and own.IsOpen and own.IsOpen() and own or nil
-end
-
--- A talent's button in whichever window is marked.
-local function ButtonOf(own, window, node)
-	if own then return own.Button(node) end
-	return window and window:GetTalentButtonByNodeID(node) or nil
-end
-
--- A crimson ring for the nth talent past the build.
+-- The nth red ring, for a talent with more ranks than the build wants.
 local overs = {}
 local function Over(n)
 	local ring = overs[n]
@@ -140,8 +117,7 @@ local function Over(n)
 	return ring
 end
 
--- A numbered pin on a talent; the first also has the ring round the talent, which breathes while
--- there is a point to spend.
+-- The numbered pin for a talent. The first one also has a pulsing ring.
 local function Mark(index)
 	local mark = marks[index]
 	if mark then return mark end
@@ -154,7 +130,7 @@ local function Mark(index)
 		ring:SetTextureSliceMargins(slice, slice, slice, slice)
 		ring:SetPoint("TOPLEFT", -RING, RING)
 		ring:SetPoint("BOTTOMRIGHT", RING, -RING)
-		-- The route's white, as the lit pin: never the accent a talent you hold wears.
+		-- Not the accent color, which already marks talents you have.
 		UI.Tint(ring, ns.MARK.route)
 		local breathe = ring:CreateAnimationGroup()
 		breathe:SetLooping("BOUNCE")
@@ -180,25 +156,20 @@ local function Flag()
 	return flag
 end
 
--- Stands the marks on the window's talent buttons and the flag under the heading of the build's tree.
--- The buttons and headings are pooled, so every mark is placed again each time. ShySkin's window, when it is
--- the one open, is marked the same way; it names the build under the tree itself, so it takes no flag.
+-- Places every mark again. The window reuses its buttons and headings for other talents, so none can stay put.
 local function Lay()
 	for index = 1, AHEAD + 1 do
 		if marks[index] then marks[index]:Hide() end
 	end
 	if flag then flag:Hide() end
 	for _, ring in pairs(overs) do ring:Hide() end
-	-- ShySkin marks your build itself: on its own window, and on the game's while it keeps that one the game's own.
+	-- ShySkin marks the window itself while owns.talentMarks is set.
 	local skin = Shy.addons.Skin
-	if Skinned() or (skin and skin.owns and skin.owns.talentMarks) then return end
-	local own = nil
+	if skin and skin.owns and skin.owns.talentMarks then return end
 	local window = Window()
-	local now = (own or window) and T.db.spec.on and Spec.Now() or nil
-	if not now then return end
-	if own and own.Config() ~= now.config then return end
-	if window and not Ours(window, now) then return end
-	for _, header in ipairs(window and window.treeHeaders or {}) do
+	local now = window and T.db.spec.on and Spec.Now() or nil
+	if not now or not Ours(window, now) then return end
+	for _, header in ipairs(window.treeHeaders or {}) do
 		local shown = header.displayInfo
 		if shown and shown.groupID == now.group then
 			local f = Flag()
@@ -212,7 +183,7 @@ local function Lay()
 	if now.strayed then return end
 	local n = 0
 	for node in pairs(now.over or {}) do
-		local button = ButtonOf(own, window, node)
+		local button = window:GetTalentButtonByNodeID(node)
 		if button then
 			n = n + 1
 			local ring = Over(n)
@@ -223,10 +194,10 @@ local function Lay()
 			ring:Show()
 		end
 	end
-	-- A talent the order comes back to wears the number of its first turn only.
+	-- The plan can name a talent twice. Only the first gets a mark.
 	local worn = {}
 	for index, talent in ipairs(now.plan) do
-		local button = not worn[talent.node] and ButtonOf(own, window, talent.node)
+		local button = not worn[talent.node] and window:GetTalentButtonByNodeID(talent.node)
 		worn[talent.node] = true
 		if button then
 			local mark = Mark(index)
@@ -238,7 +209,7 @@ local function Lay()
 			if mark.ring then
 				local lit = now.unspent > 0
 				mark.ring:SetShown(lit)
-				-- Laid again on every lay of the window: a breath already going is left to go on.
+				-- Don't restart a pulse that's already playing.
 				if not lit then mark.breathe:Stop() elseif not mark.breathe:IsPlaying() then mark.breathe:Play() end
 			end
 			mark:Show()
@@ -246,7 +217,7 @@ local function Lay()
 	end
 end
 
--- The talent a button of the window is marked as: its place among the build's next, and the talent.
+-- The index in now.plan and the talent of a button in the window, or nil.
 local function Marked(window, now, button)
 	if now.strayed then return nil end
 	for index, talent in ipairs(now.plan) do
@@ -254,7 +225,7 @@ local function Marked(window, now, button)
 	end
 end
 
--- A marked talent's tooltip says its turn.
+-- Adds a line to the tooltip of a marked talent.
 local function Tell(button, tip)
 	local skin = Shy.addons.Skin
 	if skin and skin.owns and skin.owns.talentMarks then return end
@@ -277,13 +248,15 @@ local function Tell(button, tip)
 	tip:Show()
 end
 
--- The game hides errors: a failure here is said once in chat and kept for the report.
+-- Wraps an EventRegistry callback, dropping its first argument (the owner).
 local function Guarded(fn)
 	return function(_, ...)
 		local ok, err = pcall(fn, ...)
 		if ok then return end
-		if not trouble then T:Print("couldn't mark the talent window: " .. tostring(err)) end
-		trouble = tostring(err)
+		err = tostring(err)
+		-- The window updates often, so report the same error only once.
+		if err ~= trouble then geterrorhandler()(err) end
+		trouble = err
 	end
 end
 local Dress = Guarded(Lay)
@@ -291,10 +264,9 @@ local Dress = Guarded(Lay)
 EventRegistry:RegisterCallback("TalentFrameBase.ButtonsUpdated", Dress, Spec)
 EventRegistry:RegisterCallback("PlayerSpellsFrame.TalentTab.Show", Dress, Spec)
 EventRegistry:RegisterCallback("TalentDisplay.TooltipCreated", Guarded(Tell), Spec)
-Shy:On("SHY_TALENTS", Dress)
 Shy:On("SHY_SKIN_OWNS", function(piece) if piece == "talentMarks" then Dress() end end)
 
--- What was found of the talent window, as text: for a look when a talent goes unmarked.
+-- For finding out why a talent isn't marked: what was read, as text.
 function Spec.Report()
 	local now = Spec.Now()
 	local out = { ("Suggestions %s, talent data %s."):format(T.db.spec.on and "on" or "off", ready and "loaded" or "not loaded yet") }
@@ -307,26 +279,18 @@ function Spec.Report()
 	end
 	local spells = PlayerSpellsFrame
 	local window = spells and spells.TalentsFrame
-	local own = Skinned()
-	-- Each of the build's next talents: its button in the window, and whether it wears its mark.
-	local function Listed()
+	if not window then
+		out[#out + 1] = "Talent window: not loaded yet. Open it once."
+	else
+		out[#out + 1] = ("Talent window: %s, config %s, tree %s%s."):format(window:IsVisible() and "showing" or "closed",
+			tostring(window:GetConfigID()), tostring(window:GetTalentTreeID()), window:IsInspecting() and ", inspecting" or "")
 		for index, talent in ipairs(now and not now.strayed and now.plan or {}) do
-			local button = ButtonOf(own, window, talent.node)
+			local button = window:GetTalentButtonByNodeID(talent.node)
 			local mark = marks[index]
 			local on = button and mark and mark:IsShown() and mark:GetParent() == button
 			out[#out + 1] = ("%d. %s (%d): %s"):format(index, talent.name, talent.node, not button and "no button"
 				or not on and "button found, not marked" or mark.ring and mark.ring:IsShown() and "marked, ringed" or "marked")
 		end
-	end
-	if own then
-		out[#out + 1] = ("ShySkin's talent window: open, config %s."):format(tostring(own.Config()))
-		Listed()
-	elseif not window then
-		out[#out + 1] = "Talent window: not loaded yet. Open it once."
-	else
-		out[#out + 1] = ("Talent window: %s, config %s, tree %s%s."):format(window:IsVisible() and "showing" or "closed",
-			tostring(window:GetConfigID()), tostring(window:GetTalentTreeID()), window:IsInspecting() and ", inspecting" or "")
-		Listed()
 		out[#out + 1] = ("Tree headings: %d, flag %s."):format(#(window.treeHeaders or {}), flag and flag:IsShown() and "shown" or "not shown")
 	end
 	if trouble then out[#out + 1] = "Last error: " .. trouble end
@@ -335,17 +299,16 @@ end
 
 -- Opening the window
 
-local key                    -- the secure button laid over the card's row
-local over                   -- the row the mouse was last on
+local key                    -- the secure button over the card's row
+local over                   -- the last row it was wanted on
 
 local function Away()
 	key.row, key.after = nil, nil
 	key:Hide()
 end
 
--- A secure click on one of the micro menu's buttons (see the file header). The button is a child of
--- UIParent placed by absolute coordinates, never anchored or parented to the row (that would make the
--- card protected), and is put away as a fight begins. The row keeps its hover and its menu through it.
+-- The one secure button. Never anchor or parent it to the row: that would make the card protected, so it couldn't
+-- move in combat. It passes hover and right-clicks on to the row.
 local function Key()
 	if key then return key end
 	key = CreateFrame("Button", "ShyQuestTalentsKey", UIParent, "SecureActionButtonTemplate")
@@ -368,14 +331,14 @@ local function Key()
 	key:HookScript("OnMouseUp", function(self, button)
 		if button == "RightButton" then menu(self, button) end
 	end)
-	-- Once open, a second click would close it again. (A cast acts on the release: `after` follows it.)
+	-- Hide it after a click, because a second one would close the window again.
 	key:SetScript("PostClick", function(self, button, down)
 		if button ~= "LeftButton" or down or InCombatLockdown() then return end
 		local after = self.after
 		Away()
 		if after then after() end
 	end)
-	-- The card may fill its rows anew under the mouse.
+	-- The card can give the row to another stop while the mouse is on it.
 	key:SetScript("OnUpdate", Shy.Clocked("frame: spec key", function(self)
 		local row = self.row
 		if row and row.stop and row.stop.errand == self.errand and row:IsVisible() then return end
@@ -384,11 +347,12 @@ local function Key()
 	return key
 end
 
--- Lays the key over a card's row while the mouse is on it, to click `button` of the micro menu, or
--- with `spell` to cast that spell (Pets.lua: Beast Training opens the pet's training window).
--- errand: the row's stop's (the key goes when the row is given to another). open: the window is up
--- already, where a click would close it. after: run once the key's click is done (Card.lua's ns.MakeOver
--- tells the professions window the recipe). Legacy.lua's errand uses it too.
+-- Puts the secure button over a card row, called while the mouse is on it. Does nothing in combat.
+--   button   the frame to click, or nil with `spell`
+--   errand   the row's errand id. The button hides when the row gets another one
+--   open     true: the window is already open, and a click would close it, so do nothing
+--   spell    a spell to cast instead
+--   after    called once the click is done
 function Spec.KeyOver(row, button, errand, open, spell, after)
 	over = row
 	if InCombatLockdown() or open then return end
@@ -411,31 +375,17 @@ function Spec.KeyOver(row, button, errand, open, spell, after)
 	k:Show()
 end
 
--- ShySkin's own talent window, while it stands in for the game's: it opens from any code, in a fight too.
-local function Own()
-	local skin = Shy.addons.Skin
-	local own = skin and skin.Talents and skin:Talents()
-	return own and own.IsOn and own.IsOn() and own or nil
-end
+local function Cover(row) Spec.KeyOver(row, TalentMicroButton, "spec", Window() ~= nil) end
 
--- The talent row's `over`: the secure key to the game's window; none for ShySkin's, which the row's click opens.
-local function Cover(row)
-	if Own() then return end
-	Spec.KeyOver(row, TalentMicroButton, "spec", Window() ~= nil)
-end
-
--- The row's own click, which the key takes while it is up: so this is ShySkin's window, a fight, or the window is open.
+-- Runs only when the secure button isn't there: in combat, or with the window open.
 local function Click()
-	local own = Own()
-	if own then
-		own.Open()
-	elseif InCombatLockdown() and not Window() then
+	if InCombatLockdown() and not Window() then
 		T:Print("can't open talents from the card in combat.")
 	end
 end
 
--- Learns the build's next talent: one rank, bought on the active config and committed. Never over changes
--- the player has made in the talent window and not applied, and never in a fight. True when it went in.
+-- Buys one rank of the next talent and commits it, as the window's Apply does. Returns whether it worked.
+-- Refuses while the talent window has unapplied changes, because committing would apply those too.
 function Spec.Learn()
 	local now = Spec.Now()
 	local talent = now and not now.strayed and now.next
@@ -456,22 +406,21 @@ end
 
 -- The build
 
--- The build the suggestions follow: your pick, else the one your talents fit best. nil for a class with none.
+-- The build being followed, or nil for a class without any.
 function Spec.Build()
 	return Build and Build.Followed() or nil
 end
 
--- The class's builds for a picker (Shy.Build.Builds): { { build, tag, on, reset } }.
+-- The class's builds for a picker: { { build, tag, on, reset (needs a talent reset) }, ... }.
 function Spec.Builds()
 	return Build and Build.Builds() or {}
 end
 
--- Follows a build from now on (by id; nil: whichever the talents fit best again).
+-- id nil: go back to whichever build the talents fit best.
 function Spec.Choose(id)
 	if Build then Build.Choose(id) end
 end
 
--- A build picked, here or anywhere: the row asks again, and the window and the card show it.
 Shy:On("SHY_BUILD", function(why)
 	if why ~= "picked" then return end
 	local mine = Mine()
@@ -480,14 +429,14 @@ Shy:On("SHY_BUILD", function(why)
 	ns.Refresh()
 end)
 
--- When the talent points start, for ShyCore's setup step: level 10, or sooner with the account's Talented.
+-- For ShyCore: the level of the first talent point. 10, or less with the Legacy talent Talented.
 function T:TalentsFrom()
 	return ns.Legacy and ns.Legacy.TalentsFrom and ns.Legacy.TalentsFrom() or nil
 end
 
--- For other addons (ShySkin's own talent window marks them): the build's next talents while suggestions are on and
--- the talents still follow it: { name, config, tree, group (the build's tree), unspent, nodes = { { node, count }, ... }
--- } in the order to buy them, each talent once. nil when there is nothing to suggest.
+-- For other addons: the next talents to take, or nil when there is nothing to suggest.
+--   { name, config, tree (trait tree ID), group (the build's main tree), unspent, nodes = { { node, count }, ... } }
+-- nodes is in the order to buy them, each talent once.
 function T:TalentPlan()
 	local now = T.db.spec.on and Spec.Now() or nil
 	if not now or now.strayed then return nil end
@@ -501,7 +450,7 @@ function T:TalentPlan()
 	return { name = now.name, config = now.config, tree = now.treeID, group = now.group, unspent = now.unspent, nodes = nodes }
 end
 
--- The builds as a list in a menu (the card's). Picking one is ShyCore's (Shy.Build.Pick).
+-- Adds the "Leveling build" list to a menu.
 function Spec.Menu(root)
 	local builds = Spec.Builds()
 	if #builds < 2 then return end
@@ -524,7 +473,7 @@ end
 
 -- On the card
 
--- Whether the row goes before the guide's step right now.
+-- Whether the row goes before the guide's step: while resting, or for a while after a new point.
 local function Leads()
 	if not Calm() then return false end
 	if IsResting() then return true end
@@ -539,22 +488,19 @@ local function Leads()
 	return false
 end
 
--- The talent point as a route errand (R.AddErrand), or nil.
+-- The errand for a point to spend (R.AddErrand), or nil.
 local function Find()
 	if not T.db.spec.on then return nil end
 	local now, mine = Spec.Now(), Mine()
 	if not now or not mine or now.unspent <= 0 or (mine.skip or 0) >= now.earned then return nil end
 	local level = UnitLevel("player")
-	-- Why this build, and its caution where it is a hard way to level.
 	local why = { title = "Why " .. now.name, rows = { { glyph = "note", quiet = true, text = now.why } } }
+	-- note: a warning, for a build that is a hard way to level.
 	if now.note then why.rows[2] = { glyph = "note", tint = C.alert, color = C.alert, text = now.note } end
-	-- Talent points sooner: the account's Talented, while it has ranks left to buy (Legacy.lua).
 	local sooner = ns.Legacy and ns.Legacy.Sooner and ns.Legacy.Sooner() or nil
 	local stop = {
 		caption = (mine.first == now.earned and "LEVEL %d  \194\183  YOUR FIRST TALENT" or "LEVEL %d  \194\183  TALENTS"):format(level),
 		mark = "talent",
-		-- Its rows in the quest window's menu: putting it off until the next point, and the build you play. The
-		-- build is here because this row is where you notice it is the wrong one.
 		menu = function(root)
 			ns.NotNow(root, "until your next point", function()
 				Mine().skip = now.earned
@@ -565,17 +511,14 @@ local function Find()
 		end,
 		click = Click,
 		over = Cover,
-		hint = "Open talents",
 	}
 	local talent = now.next
 	if now.strayed or not talent then
 		stop.title = now.unspent == 1 and "A talent point to spend" or ("%d talent points to spend"):format(now.unspent)
 		if now.ended and now.off <= STRAYED then
-			-- Every talent of the build is bought.
 			stop.lines = { ("%s has no more talents planned yet"):format(now.name) }
 			stop.hover = function() return { why } end
 		else
-			-- Off the build: say so, and what can be done.
 			local away = { title = "Not on this build", rows = { { glyph = "note", quiet = true,
 				text = (now.chosen and "%d of your points aren't in %s. Reset your talents at a class trainer (it's on your card), or pick the build you play from this row's menu."
 					or "%d of your points aren't in %s. Pick the build you play from this row's menu, or reset your talents at a class trainer."):format(now.off, now.name) } } }
@@ -587,7 +530,7 @@ local function Find()
 		end
 		return stop
 	end
-	-- A long name fills the row without the prefix.
+	-- With the prefix, a longer name wouldn't fit the row.
 	stop.title = #talent.name <= 22 and ("Talent: " .. talent.name) or talent.name
 	local later = stop.menu
 	stop.menu = function(root)
@@ -601,7 +544,6 @@ local function Find()
 		Points(now.unspent),
 	}
 	stop.first = Leads() or nil
-	-- Hover content (CardHover.lua): the build's next talents, the one to take lit, then why this build.
 	stop.hover = function()
 		local rows = {}
 		for index, other in ipairs(now.plan) do
@@ -623,12 +565,9 @@ local function Find()
 	return stop
 end
 
--- A build was picked that the talents bought don't fit: talents are unlearned at a class trainer (the
--- trainer's own dialogue, which names its price), so the nearest one is a stop, at any distance, with a
--- sign of its own. It leads when it is worth the walk now (R.Passing: on the way, or no more than
--- RESET_WORTH yards off it with no nearer chance before the guide's next fight) or asked for ("Take
--- me to"). Gone once the talents fit, or the pick is taken back. The route errand (R.AddErrand), or nil.
-local RESET_WORTH = 1200
+-- The errand to reset talents at a class trainer, at any distance, or nil. For a player who picked a build their
+-- talents don't fit.
+local RESET_WORTH = 1200     -- yards of detour it's worth (R.Passing)
 local function Reset(lead)
 	if not T.db.spec.on then return nil end
 	local now = Spec.Now()
@@ -647,7 +586,6 @@ local function Reset(lead)
 		menu = function(root)
 			root:CreateButton("Keep my talents", function() Spec.Choose(nil) end):SetDetail("follow the build they fit")
 		end,
-		-- Hover content (CardHover.lua): what to do there, and why.
 		hover = function()
 			return { { title = "To do", rows = {
 				{ glyph = "talk", text = ("Ask %s to unlearn your talents. You'll see the price before you agree."):format(at.npc.name) },
@@ -667,7 +605,6 @@ end
 local function Greet()
 	local now, mine = Spec.Now(), Mine()
 	if not now or not mine or mine.greeted or not T.db.spec.on then return end
-	-- Not for a character that has already spent points.
 	if now.spent > 0 then
 		mine.greeted = true
 		return
@@ -683,11 +620,11 @@ local function Greet()
 	end
 end
 
--- Talent and spellbook events come in bursts: one deferred refresh covers them.
-local looking = false
-local routing = false   -- the look coming asks again: "route" (the card's row moved), "all" (the talents changed)
-local told = nil        -- the talents as the guide was last told of them (Said)
--- What the guide reads of your talents, in a line. Only a change in it rebuilds the guide.
+-- Talent and spellbook events come in bursts, so one Look shortly after covers them all.
+local looking = false   -- a Look is coming
+local routing = false   -- what it refreshes: "route" (just the errands) or "all" (the guide, if the talents changed)
+local told = nil        -- Said() at the last rebuild
+-- What the guide depends on, as text. It's only rebuilt when this changes.
 local function Said()
 	local now = Spec.Now()
 	if not now then return "" end
@@ -706,7 +643,6 @@ local function Look()
 		told = said
 		ns.Refresh(nil, "talents")
 	elseif route then
-		-- (The card's row alone moved: a fight, a rest, the same talents told again. The errands are fitted again.)
 		ns.RefreshErrands()
 	end
 end
@@ -717,7 +653,7 @@ local function Soon(route)
 	C_Timer.After(0.3, Look)
 end
 
--- A point to spend: the card's row, which a fight or a rest moves (Leads).
+-- Whether the row is up. Combat and resting move it (Leads).
 local function Spending()
 	local now = T.db.spec.on and Spec.Now()
 	return now and now.unspent > 0 or false
@@ -734,7 +670,7 @@ for _, event in ipairs({ "TRAIT_CONFIG_LIST_UPDATED", "PLAYER_TALENT_UPDATE", "T
 end
 local function Seen(_, event)
 	if event == "PLAYER_LEVEL_UP" then
-		-- The new point may be counted a moment after the level-up event.
+		-- The game can count the new point a moment after this event.
 		if Build then Build.Stale() end
 		C_Timer.After(1.5, function()
 			if Build then Build.Stale() end
@@ -742,39 +678,34 @@ local function Seen(_, event)
 			Look()
 		end)
 	elseif event == "PLAYER_REGEN_DISABLED" then
-		-- Last chance to put the key away before combat lockdown.
+		-- The last moment a protected button can be hidden.
 		if key and key:IsShown() then Away() end
 	elseif event == "PLAYER_REGEN_ENABLED" then
-		-- The mouse may have rested on the row through the fight.
+		-- The mouse may still be on the row, so put the button back.
 		if over and over:IsVisible() and over:IsMouseOver() and over.stop and over.stop.over then over.stop.over(over) end
 	elseif not QUIET[event] then
-		ready = true          -- (ShyCore reads the talents again on the same events)
+		ready = true
 	end
 	if not QUIET[event] then Soon("all") else Soon(Spending() and "route") end
 end
 events:SetScript("OnEvent", Seen)
--- The spellbook read or changed (ShyCore, only when it really did): the talents can be read now.
 Shy:On("SHY_SPELLS", function() Seen(nil, "SHY_SPELLS") end)
 
 ns.OnApply(function() Dress() end)
 
 ns.CardSwitch("advice", function(root)
 	root:CreateCheckbox("Talents", function() return T.db.spec.on end, function()
-		T.db.spec.on = not T.db.spec.on
-		ns.Apply()
+		Shy.Settings.Change("Quest", "spec.on", not T.db.spec.on)
 	end):SetDetail("which to take at each point")
 	Spec.Menu(root)
 end)
 
--- Settings: whether talents are suggested. (Which build is ShyCore's: Leveling build, in its settings.)
+-- Which build to follow is in ShyCore's settings.
 T:Settings({
 	{ section = "Talents" },
 	{ key = "spec.on", label = "Suggest talents",
 		desc = "With a point to spend, the quest window names your build's next talent. The talent window numbers the next few." },
 })
 
--- Guarded: the loaded Route.lua may predate R.AddErrand until the client restarts.
-if R and R.AddErrand then
-	R.AddErrand("spec", Find, "Talent points", { bags = false })
-	R.AddErrand("reset", Reset, "Talent resets", { bags = false })
-end
+R.AddErrand("spec", Find, "Talent points", { bags = false })
+R.AddErrand("reset", Reset, "Talent resets", { bags = false })

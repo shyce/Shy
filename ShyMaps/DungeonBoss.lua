@@ -1,16 +1,10 @@
--- The journal's boss: the creature whole on a stage (Shy.Model, by the display the data knows it wears), and what
--- it does as rows. A row is a spell's picture in a slot and, beside it, lines that never share their room: its
--- name with when it comes at the line's end (under the name where the row is too narrow for both), then what it
--- asks of a group as pills (the part your class can answer first, in your color), then what it does in words:
--- the game's own, or the data's sentence for a spell the game says nothing of (J.Says).
--- A row is as tall as what it holds.
---   Boss.Stage(parent, bare) -> stage   stage:Set(look) -> whether there is anything to show (J.Look's: a display,
---                                    or a creature you have met). bare: no plate of its own (it stands on a band)
---   Boss.Lay(parent, y, width, spells, x) -> y  lays rows (J.Spells') down a page from y (x in from its left), a
---                                               pool per parent; a spell cast at several points of a fight (its
---                                               ranks, one a share of health) is one row saying each
---   Boss.Clear(parent)
---   Boss.OnLate(fn)                  fn() when a spell's words have come in since its row was laid
+-- The journal's 3D boss model and ability rows. A row has the spell's icon and name, when it's cast, tags like
+-- "Interrupt it" (J.Cues), and a description. Its height depends on the text.
+--   Boss.Stage(parent, bare) -> stage   the model. stage:Set(look) takes a J.Look and returns whether there's
+--                                       anything to show. bare: no background
+--   Boss.Lay(parent, y, width, spells, x) -> y   adds rows from J.Spells at y and returns the y below them
+--   Boss.Clear(parent)                  hides every row on a page
+--   Boss.OnLate(fn)                     fn runs when a missing description has loaded. The rows need laying out again
 
 local ADDON, ns = ...
 local J = ns.Dungeons
@@ -23,15 +17,15 @@ local Boss = {}
 ns.Journal.Boss = Boss
 
 local L = {
-	icon = 24, pad = 4, words = 8,    -- the picture, its margin, and from it to the words
-	top = 4, foot = 5,                -- over the first line and under the last
-	name = 14, line = 13,             -- the name's line, and a line of when it comes under it
-	pillGap = 4, pillRow = 19,        -- between two pills, and a line of them
-	says = 12,                        -- the game's words: a line of them at the least (they wrap, the row grows)
-	least = 32,                       -- a row's height at the least: the picture and its margins
+	icon = 24, pad = 4, words = 8,    -- words: from the icon to the text
+	top = 4, foot = 5,                -- space above the first line and below the last
+	name = 14, line = 13,             -- height of the name, and of the timing when it's on a separate line
+	pillGap = 4, pillRow = 19,        -- space between tags, and the height of a line of them
+	says = 12,                        -- smallest height of the description
+	least = 32,                       -- smallest height of a row
 	gap = 0,
-	apart = 12,                       -- between the name and when it comes, on one line
-	turn = 0.35,                      -- the stage turns this many radians a second
+	apart = 12,                       -- space between the name and the timing on one line
+	turn = 0.35,                      -- how fast the model turns, in radians a second
 }
 
 local pools = {}
@@ -51,7 +45,7 @@ function Boss.Stage(parent, bare)
 	return stage
 end
 
--- Lays a row out for what it holds at `width`; returns its height, and whether the game's words for it are in.
+-- Lays out one row. Returns its height, and whether it has a description.
 local function Lay(row, width)
 	local data = row.data
 	local info = C_Spell.GetSpellInfo(data.spell)
@@ -63,7 +57,7 @@ local function Lay(row, width)
 	local x = L.pad + L.icon + L.words
 	local y = L.top
 
-	-- The name, with when it comes at the line's end; under the name where both don't fit.
+	-- The timing goes at the end of the name's line, or below it if both don't fit.
 	row.when:SetText(when)
 	local nameW, whenW = row.name:GetUnboundedStringWidth(), row.when:GetUnboundedStringWidth()
 	local beside = when ~= "" and nameW + L.apart + whenW <= room
@@ -84,7 +78,7 @@ local function Lay(row, width)
 	end
 	row.when:SetShown(when ~= "")
 
-	-- What it asks of a group: pills, a line of them, another where a line is full.
+	-- Tags, wrapped over as many lines as they need.
 	local cues = J.Cues(data)
 	local px, lines = 0, #cues > 0 and 1 or 0
 	for i, cue in ipairs(cues) do
@@ -106,7 +100,6 @@ local function Lay(row, width)
 	for i = #cues + 1, #row.pills do row.pills[i]:Hide() end
 	y = y + lines * L.pillRow
 
-	-- The game's own words for it.
 	local said = says ~= ""
 	row.says:SetShown(said)
 	if said then
@@ -117,7 +110,7 @@ local function Lay(row, width)
 		y = y + 3 + math.max(L.says, math.ceil(row.says:GetStringHeight() or 0))
 	end
 	local tall = math.max(L.least, y + L.foot)
-	-- (A row of its name alone: the name on the picture's middle.)
+	-- A single line is centered on the icon.
 	if lines == 0 and not said and (beside or when == "") then
 		row.name:ClearAllPoints()
 		row.name:SetPoint("LEFT", x, 0)
@@ -170,7 +163,8 @@ function Boss.Clear(parent)
 	pool.used = 0
 end
 
--- Spells of one name and one asking are one row: when each comes, said together ("Below 60%, 40% and 20% health").
+-- Merges spells with the same name and cues, like ranks used at different health, into one row that lists each
+-- timing: "Below 60%, 40% and 20% health".
 local function Together(spells)
 	local out, by = {}, {}
 	for _, data in ipairs(spells) do
@@ -224,7 +218,7 @@ function Boss.Lay(parent, y, width, spells, x)
 		row:SetWidth(width)
 		local tall, said = Lay(row, width)
 		if not said then
-			-- (The game hasn't the spell's words in yet: the page is laid again once it has, the row grown for them.)
+			-- Still loading. The row will be taller, so the whole page is laid out again.
 			Shy.Load.Spell(data.spell, function()
 				if row.data == data and J.Says(data.spell) ~= "" and Boss.late then Boss.late() end
 			end)

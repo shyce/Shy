@@ -1,7 +1,7 @@
--- The talents you have taken that change a spell, for its hover's "Modified by" (Wing.lua): each with its
--- picture, its name, the ranks taken and what it does at that rank. Which talent changes which spell is
--- the client's own tables' (Data/Talents.lua); which talents you have is your active tree's (C_Traits).
---   Talents.For(spellID)   -> rows for a card, or nil when none of yours change it
+-- Finds your talents that change a spell, for "Modified by" on the spell's card (Wing.lua).
+--
+-- Data/Talents.lua says which spells each talent changes. A talent is known by its rank 1 spell ID, both there and
+-- here.
 
 local ADDON, ns = ...
 local C = Shy.UI.colors
@@ -9,13 +9,14 @@ local C = Shy.UI.colors
 local Talents = {}
 ns.Talents = Talents
 
-local changes = {}           -- spell -> the talents (their definition's spell) that change it, or false; kept as asked
-local taken                  -- talent spell -> { rank, ranks, definition }: the tree as it stands, read again on a change
-local found = {}             -- reusable scratch list for sorting matching talents
+local changes = {}           -- spell -> list of talents that change it, or false for none
+local taken                  -- talent -> { rank, ranks (the most it has), definition }. nil when it needs reading again
+local found = {}             -- reused by Talents.For
 
 local function ByName(a, b) return a.name < b.name end
 
--- True when comma-delimited string `text` contains exact token `want` (no substring copies).
+-- True if the comma-separated IDs in `text` include `want`. A plain find isn't enough: "133" is also in "1133".
+-- 44 is the byte for a comma.
 local function HasId(text, want)
 	local len, pos = #text, 1
 	while true do
@@ -26,7 +27,7 @@ local function HasId(text, want)
 	end
 end
 
--- Looks up which talents modify `spell` directly against Data/Talents.lua strings on first query.
+-- Returns the talents that change a spell, whether you have them or not. nil for none.
 local function Changes(spell)
 	local list = changes[spell]
 	if list ~= nil then return list or nil end
@@ -41,7 +42,8 @@ local function Changes(spell)
 	return list
 end
 
--- The talents bought in the active tree. Empty, and asked again next time, while the tree isn't loaded.
+-- Returns `taken`, reading it from your active talents if needed. If those aren't loaded yet, the result is empty and
+-- isn't kept.
 local function Taken()
 	if taken then return taken end
 	local config = C_SpecializationInfo.GetCombatConfigIDForSpecGroup(C_SpecializationInfo.GetActiveSpecGroup())
@@ -65,7 +67,7 @@ local function Taken()
 	return taken
 end
 
--- A count that goes up as your talents may have changed: a card that says them stands while it is the same.
+-- Goes up when your talents may have changed, so Wing.lua knows to rebuild a card.
 local stamp = 0
 local function Changed()
 	taken = nil
@@ -83,6 +85,7 @@ end
 events:SetScript("OnEvent", Shy.Clocked("tip: your talents changed", Changed))
 Shy:On("SHY_SPELLS", Changed)
 
+-- Returns card rows for your talents that change a spell ID, sorted by name. nil if none do.
 function Talents.For(spell)
 	local list = type(spell) == "number" and Changes(spell)
 	if not list then return nil end
@@ -92,7 +95,7 @@ function Talents.For(spell)
 		local have = mine[talent]
 		if have then
 			local definition = have.definition
-			-- What it does at the rank taken: that rank's own spell where the data has the ranks.
+			-- Each rank is a separate spell with a separate description. The data lists them after the changed spells.
 			local at = ns.talents[talent][1 + have.rank] or talent
 			local says = definition.overrideDescription
 			if not says or says == "" then says = C_Spell.GetSpellDescription(at) end
@@ -108,7 +111,7 @@ function Talents.For(spell)
 		end
 	end
 	if n == 0 then return nil end
-	for i = #found, n + 1, -1 do found[i] = nil end
+	for i = #found, n + 1, -1 do found[i] = nil end   -- left from a longer list, or they'd be sorted in
 	table.sort(found, ByName)
 	local rows = {}
 	for i = 1, n do

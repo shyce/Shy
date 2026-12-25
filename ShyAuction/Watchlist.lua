@@ -1,6 +1,6 @@
--- Buy and sell watchlist for the auction house: tracks items with optional target prices, quantities and notes.
--- Backward-compatible with T.db.favorites: existing favorites are exposed as "buy" entries, and "buy" entries
--- stay mirrored into T.db.favorites so Buy's Saved filter works identically.
+-- The buy and sell watchlist: items you track, each with an optional target price, quantity and note.
+-- Items starred on Buy (T.db.favorites) are its "buy" entries. Each is kept in both tables, so Buy's Saved filter
+-- shows them too.
 --
 -- Public (ns.Watchlist):
 --   Watchlist.ParseItem(input)         item ID from a number, item link, or "#id" string, or nil
@@ -10,10 +10,10 @@
 --   Watchlist.Get(id)                  entry { mode, target, qty, note, at } or nil
 --   Watchlist.Has(id[, mode])          true while tracked (in that mode if given)
 --   Watchlist.Toggle(id[, mode])       toggles tracking (or switches mode); returns tracked, entry
---   Watchlist.Stamp(id)                0 if untracked, else monotonically bumped integer on entry changes
+--   Watchlist.Stamp(id)                0 if untracked, else a number that goes up when the entry changes
 --   Watchlist.Owned(id)                count held in bags/bank (plus account total when ShyBags is active)
---   Watchlist.Evaluate(id, entry, out) fills out scratch table with live price, owned count, hit flag and status
---   Watchlist.ReadyCount()             cached count of tracked items currently hitting their target
+--   Watchlist.Evaluate(id, entry, out) fills `out` with the live price, how many you have, hit and the status text
+--   Watchlist.ReadyCount()             how many tracked items are at their target now (cached)
 --   Watchlist.Count([mode])            number of tracked items (overall or for "buy" | "sell")
 --   Watchlist.Ids([mode, out])         fills out with tracked item IDs matching mode
 
@@ -30,20 +30,20 @@ Watchlist.MAX = MAX_ITEMS
 local floor, max, type, tonumber, pairs, next, pcall, wipe =
 	math.floor, math.max, type, tonumber, pairs, next, pcall, wipe
 
--- Per-item change stamps for tooltip cache invalidation (0 when untracked).
+-- [id] = the item's stamp, for caches such as the tooltip's.
 local stamps = {}
 local rev = 0
 
--- Cached ready and total counts (invalidated on price, bag, or watchlist changes).
+-- Counted again when a price, your bags or the watchlist changes.
 local readyCount, totalCount = 0, 0
 local readyDirty, totalDirty = true, true
 
--- Cached account-wide counts from ShyBags (invalidated on bag or ShyBags scans).
+-- ShyBags' counts over all your characters, cleared when your bags change or ShyBags reads them.
 local bagsCache = {}
 local bagsCached = 0
 local MAX_BAGS_CACHE = 400
 
--- Cached percent-formatted status strings so Evaluate stays allocation-free on steady redraws.
+-- Status texts by their percent, so redraws make no new strings.
 local fmtBelow, fmtAbove, fmtDeal, fmtAboveMkt, fmtSellReady, fmtSellNone = {}, {}, {}, {}, {}, {}
 local fmtCount = 0
 local MAX_FMT = 500
@@ -107,7 +107,7 @@ local function TotalCount(wl)
 	return n
 end
 
--- Pulls any unmigrated T.db.favorites entries into T.db.watchlist as "buy" items.
+-- Adds favorites the watchlist doesn't have yet, as "buy" items.
 local function SyncFavorites()
 	local wl, fav = Store()
 	if not (wl and fav) then return wl, fav end
@@ -146,6 +146,7 @@ local function CleanMode(mode, fallback)
 	return fallback or "buy"
 end
 
+-- These two return nil for false, which clears the field.
 local function CleanPositiveInt(v)
 	if type(v) ~= "number" or issecretvalue(v) then return nil end
 	local n = floor(v + 0.5)
@@ -211,15 +212,9 @@ function Watchlist.Add(input, opts)
 	local entry = existing or { at = time() }
 	entry.mode = CleanMode(opts and opts.mode, existing and existing.mode or "buy")
 	if opts then
-		if opts.target ~= nil then
-			entry.target = opts.target == false and nil or CleanPositiveInt(opts.target)
-		end
-		if opts.qty ~= nil then
-			entry.qty = opts.qty == false and nil or CleanPositiveInt(opts.qty)
-		end
-		if opts.note ~= nil then
-			entry.note = opts.note == false and nil or CleanNote(opts.note)
-		end
+		if opts.target ~= nil then entry.target = CleanPositiveInt(opts.target) end
+		if opts.qty ~= nil then entry.qty = CleanPositiveInt(opts.qty) end
+		if opts.note ~= nil then entry.note = CleanNote(opts.note) end
 	end
 	if not entry.at then entry.at = time() end
 	wl[id] = entry
@@ -237,15 +232,9 @@ function Watchlist.Set(input, patch)
 	local entry = wl[id]
 	if not entry then return Watchlist.Add(id, patch) end
 	if patch.mode ~= nil then entry.mode = CleanMode(patch.mode, entry.mode) end
-	if patch.target ~= nil then
-		entry.target = patch.target == false and nil or CleanPositiveInt(patch.target)
-	end
-	if patch.qty ~= nil then
-		entry.qty = patch.qty == false and nil or CleanPositiveInt(patch.qty)
-	end
-	if patch.note ~= nil then
-		entry.note = patch.note == false and nil or CleanNote(patch.note)
-	end
+	if patch.target ~= nil then entry.target = CleanPositiveInt(patch.target) end
+	if patch.qty ~= nil then entry.qty = CleanPositiveInt(patch.qty) end
+	if patch.note ~= nil then entry.note = CleanNote(patch.note) end
 	MirrorFavorite(fav, id, entry)
 	Bump(id)
 	Notify(id)
@@ -284,7 +273,6 @@ function Watchlist.Toggle(input, mode)
 	return added ~= nil, added
 end
 
--- Returns 0 if untracked, else a positive integer that bumps whenever id's entry changes.
 function Watchlist.Stamp(id)
 	if type(id) ~= "number" or issecretvalue(id) then return 0 end
 	local wl, fav = Store()
@@ -316,7 +304,7 @@ function Watchlist.Owned(id)
 	return count
 end
 
--- Zero-allocation hit predicate used by ReadyCount.
+-- Whether the item is at its target, as Evaluate says it, without filling a table. For ReadyCount.
 local function IsHit(id, entry)
 	local price = ns.Book.Price(id)
 	local unit = price and price.unit or nil

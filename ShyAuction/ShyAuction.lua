@@ -1,4 +1,4 @@
--- The auction house: our own window in place of the game's (Window.lua) and one price book for the family (Book.lua).
+-- The auction house: a window that replaces the game's (Window.lua) and one price book for the family (Book.lua).
 -- The book is filled by whole scans (Scan.lua), every search there, and other players' scans (Data/Shared.lua).
 -- A market is a region, a ruleset and a side, since Forever has no realms.
 --

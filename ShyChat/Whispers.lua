@@ -1,4 +1,4 @@
--- Whisper conversations. Each person's window is the game's own whisper window (its whisperMode, set in ShyChat.lua).
+-- Whisper conversations. Each person's window is the game's whisper window (its whisperMode, set in ShyChat.lua).
 -- Row.lua, Shells.lua and Tells.lua place and dress it. This file keeps the people:
 --   - a few lines per person across reloads, written into their window as the game opens it.
 --   - who whispered you and isn't read yet. That feeds the header notice and the info bar count. A whisper no window
@@ -96,7 +96,7 @@ local function Ago(t)
 	return date("%H:%M", t)
 end
 
--- No time here. The window writes it (Format.lua).
+-- Leaves out the time. Format.lua adds it as the line is shown.
 local function Written(talk, line)
 	return (line.me and "You" or talk.shown) .. ": " .. line.m
 end
@@ -193,7 +193,7 @@ if Shy.Panel then Shy.Panel.Add({ id = "whispers", group = "people", priority = 
 		if news > 0 then return news .. " new", C.alert end
 	end,
 	tip = function(owner)
-		UI.Tip(owner, "Whispers", nil, { side = "TOP", sections = { { rows = Rows() } }, hints = { { "left", "Answer the newest" } } })
+		UI.Tip(owner, "Whispers", nil, { side = "TOP", sections = { { rows = Rows() } } })
 	end,
 	click = function()
 		local newest
@@ -277,7 +277,7 @@ function Wh.PersonRows(root, frame)
 	if not frame.isTemporary or issecretvalue(who) or issecretvalue(kind) then return false end
 	if kind ~= "WHISPER" or type(who) ~= "string" or who == "" then return false end
 	local name = Ambiguate(who, "none")
-	-- Someone your group run reached: their conversation there, with their seat and your replies.
+	-- Someone ShyGroup contacted for your group: a row opens their conversation there.
 	local group = Shy.addons.Group
 	if group and group.Standing and group:Standing(who) then
 		root:CreateButton("Open in ShyGroup", function() group:ShowPerson(who) end):SetSub((group:Standing(who)))
@@ -357,7 +357,7 @@ function Wh.Apply()
 	Post()
 end
 
--- Each kept conversation cut to the lines asked for now.
+-- Cuts each kept conversation to the number of lines set now.
 function Wh.Trim()
 	if not db then return end
 	for _, talk in pairs(talks) do

@@ -1,23 +1,27 @@
--- Per-piece chrome opacity: independent Header background, Header border, Content background,
--- and Content border opacity (0-100%) for every HUD piece in Edit Mode.
+-- The four opacity sliders each piece has in Edit Mode: header background, header border, content background and
+-- content border ("chrome" is all of these).
 --
--- Saved per piece in ShyCoreDB.hud[id].chrome = { headBg, headBorder, bodyBg, bodyBorder }
--- (only non-100 values are stored; when all four are 100 the table is dropped). Because settings
--- live inside ShyCoreDB.hud, Edit Mode layouts, Revert, and HUD.Undo carry them automatically.
+-- Saved in ShyCoreDB.hud[id].chrome = { headBg, headBorder, bodyBg, bodyBorder }, each 0 to 100. A missing value is
+-- 100. Being part of the hud entry, they follow layouts, Revert and undo without code here.
 --
--- Docked action bar groups share one housing (Shy.Housings): selecting any bar in a joined group
--- edits the group's root piece and updates the shared housing frame. Pulling a bar out or setting
--- Backgrounds to Separate gives it its own opacity settings.
+-- Joined action bars share one background (Shy.Housings), so they share one setting, saved on the group's first
+-- bar (Chrome.Owner).
 --
---   Shy.Chrome.Get(box, part) -> 0..100
---   Shy.Chrome.Set(box, part, value, preview)
---   Shy.Chrome.Reset(box, part)
---   Shy.Chrome.Changed(box, part) -> bool
---   Shy.Chrome.Bind(boxOrId, frame, role, extra)   -- role: nil/"body" | "header"
+-- `part` is one of the four names above.
+--   Shy.Chrome.Get(box, part)                      0 to 100
+--   Shy.Chrome.Set(box, part, value, preview)      preview: shows the value without saving it (a slider being dragged)
+--   Shy.Chrome.Reset(box, part)                    part nil: all four
+--   Shy.Chrome.Changed(box, part)                  true if not 100; part nil: any of the four
+--   Shy.Chrome.Bind(boxOrId, frame, role, extra)   adds a background frame that Targets can't find. role: "header" if
+--                                                  the frame is only a header, else nil. extra(ch) runs after each
+--                                                  change to repaint more; ch holds the four as 0 to 1, or is nil when
+--                                                  all are at 100%.
 --   Shy.Chrome.Unbind(boxOrId, frame)
---   Shy.Chrome.Info(box) -> hasChrome, hasHeader, hasBody
---   Shy.Chrome.Apply(box) / Shy.Chrome.ApplyAll()
---   Shy.Chrome.Rows(box) -> { row }
+--   Shy.Chrome.Info(box)                           has any background, has a header, has a content area
+--   Shy.Chrome.Apply(box), Shy.Chrome.ApplyAll()   repaints from the saved values
+--   Shy.Chrome.Rows(box)                           the piece's slider rows for its panel in Edit Mode
+--
+-- Fires "SHY_HUD_CHROME" (owner, part, value) after a change. part and value are nil for a full reset.
 
 local Shy = Shy
 local HUD, UI = Shy.HUD, Shy.UI
@@ -39,8 +43,7 @@ local LABELS = {
 }
 local function Pct(v) return floor(v + 0.5) .. "%" end
 
--- Explicit bindings: boxId -> { list = { entry, ... }, byFrame = { [frame] = entry } }.
--- Frames live for the session; re-binding the same (id, frame) updates role/extra in place.
+-- Frames added with Bind: box id -> { list = { entry, ... }, byFrame = { [frame] = entry } }.
 local bound = {}
 
 local function BoxId(boxOrId)
@@ -48,7 +51,7 @@ local function BoxId(boxOrId)
 	return type(boxOrId) == "table" and boxOrId.id or nil
 end
 
--- The box that owns the chrome settings: for a docked bar group, its root; otherwise the box itself.
+-- Returns the box the settings are saved on: the first bar of a joined group, else `box`.
 function Chrome.Owner(box)
 	if not box then return nil end
 	local H = Shy.Housings
@@ -94,9 +97,10 @@ function Chrome.Changed(box, part)
 end
 
 ---------------------------------------------------------------------------
--- Surface discovery
+-- Finding a piece's backgrounds
 ---------------------------------------------------------------------------
 
+-- Panels are drawn by UI.Panel, plates by Skin's Kit:Plate (on the game's frames).
 local function IsPanel(f)
 	if not f or (f.IsForbidden and f:IsForbidden()) then return false end
 	if f.shyControl or f.shyButton then return false end
@@ -141,8 +145,8 @@ local function WalkChildren(root, box, add, depth)
 	end
 end
 
--- Discovers every chrome surface belonging to `box` (and its group housing if housed).
--- Returns a list of entries: { frame, role, extra, housing }.
+-- Returns a list of { frame, role, extra, housing }, one for each background frame of `box`. `housing` is set for one
+-- made by Shy.Housings.
 function Chrome.Targets(box)
 	local out = {}
 	if not box then return out end
@@ -163,7 +167,7 @@ function Chrome.Targets(box)
 
 	local owner = Chrome.Owner(box)
 
-	-- 1. Explicit bindings (box and its group owner).
+	-- 1. Frames added with Bind.
 	local function AddBound(id)
 		local set = id and bound[id]
 		if not set then return end
@@ -172,7 +176,7 @@ function Chrome.Targets(box)
 	AddBound(owner and owner.id)
 	if owner ~= box then AddBound(box.id) end
 
-	-- 2. Shy.Housings (docked groups, followed housings, keyed housings).
+	-- 2. Backgrounds from Shy.Housings: its docked group's, the one drawn around it, and any kept under its id.
 	local H = Shy.Housings
 	if H then
 		local g = H.Groups and H.Groups.Of and H.Groups.Of(box)
@@ -188,7 +192,7 @@ function Chrome.Targets(box)
 	-- 3. The box itself.
 	if IsPanel(box) or IsPlate(box) then Add(box) end
 
-	-- 4. Adopted Blizzard frame and its registered housing (Chat Under(), Meter MinimizeContainer, Minimap whole).
+	-- 4. For a piece that wraps one of the game's frames: that frame, and the panel registered with HUD.SetHousing.
 	local foreign = box.foreign
 	if foreign and not (foreign.IsForbidden and foreign:IsForbidden()) then
 		if IsPlate(foreign) then Add(foreign) end
@@ -203,7 +207,7 @@ function Chrome.Targets(box)
 		if foreign ~= UIParent then WalkChildren(foreign, box, Add, 1) end
 	end
 
-	-- 5. Shallow children of box (and box.cover if distinct).
+	-- 5. Its children, and the frame it covers.
 	if not foreign then
 		WalkChildren(box, box, Add, 1)
 	end
@@ -223,7 +227,6 @@ local function FrameHasHeader(frame)
 	return false
 end
 
--- Returns whether `box` has any chrome surface, a header surface, and/or a content body surface.
 function Chrome.Info(box)
 	local targets = Chrome.Targets(box)
 	if #targets == 0 then return false, false, false end
@@ -240,9 +243,10 @@ function Chrome.Info(box)
 end
 
 ---------------------------------------------------------------------------
--- Applying multipliers
+-- Applying
 ---------------------------------------------------------------------------
 
+-- hb, he, bb, be: header background, header border, content background, content border, each 0 to 1.
 local function ApplySurface(target, hb, he, bb, be)
 	local frame = target.frame
 	if not frame or (frame.IsForbidden and frame:IsForbidden()) then return end
@@ -275,8 +279,7 @@ local function ReadMultipliers(box, overridePart, overrideVal)
 	return hb / 100, he / 100, bb / 100, be / 100
 end
 
--- Boxes that currently have non-default chrome applied on their frames, so reverting to 100%
--- (or switching to a layout with no saved chrome) restores them while untouched boxes cost zero.
+-- Boxes painted below 100% now. Going back to 100% repaints only these.
 local applied = setmetatable({}, { __mode = "k" })
 
 local function AnySavedChrome()
@@ -307,7 +310,7 @@ function Chrome.ApplyAll()
 	end)
 end
 
--- Explicitly bind a chrome surface frame to a HUD box (or its id string).
+-- The box doesn't have to exist yet when you give its id.
 function Chrome.Bind(boxOrId, frame, role, extra)
 	local id = BoxId(boxOrId)
 	if not (id and frame) then return end
@@ -415,7 +418,7 @@ function Chrome.Reset(box, part)
 end
 
 ---------------------------------------------------------------------------
--- Edit Mode PiecePanel rows
+-- Slider rows (what a row holds: PiecePanel.lua)
 ---------------------------------------------------------------------------
 
 local function MakeRow(box, part)
@@ -453,9 +456,10 @@ function Chrome.Rows(box)
 end
 
 ---------------------------------------------------------------------------
--- Lifecycle hooks
+-- When to apply
 ---------------------------------------------------------------------------
 
+-- `what` names the one thing being reset. Nil means the whole piece.
 Shy:On("SHY_HUD_RESET", function(box, what)
 	if box and what == nil then Chrome.Reset(box) end
 end)
@@ -477,7 +481,7 @@ if HUD.ResetAll then
 	hooksecurefunc(HUD, "ResetAll", Chrome.ApplyAll)
 end
 
--- Apply any saved chrome settings once pieces have built and after combat ends (for protected header splits).
+-- Again after combat: a change made in combat can't move the fill below the header of a protected frame.
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")

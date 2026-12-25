@@ -1,42 +1,34 @@
--- The map's own controls, each where it belongs, so the map's top is left to the names:
---   the look (the drawn map or the terrain) on the black row at the top right, between the breadcrumb
---   and the window's menu button (T:MapMenu: what shows on the map, all in one place);
---   the corner plate in the bottom right, beside the quests' toggle (Window.lua), the quests' key having the
---   left one and the same panel. Its row at the foot: your coordinates at its left, a press on them bringing the map
---   to where you are (dim when you're on another map, whose name their hover gives); and at its right how the
---   map follows you, Off | Follow | Smart: the map stays wherever you put it; you in its middle as you move; or
---   you in sight with a little of your way ahead (View.lua). Over it, only while there is something to say:
---     "Keep it here", offered while the following view was moved by hand far enough that you're out of
---       sight: a press turns the following off, so the map stays where you put it;
---     the mouse's coordinates, opening at the top while the mouse is on the map.
---   Coordinates in tenths as the game's setting asks.
--- Other addons' buttons stand on the bar too, left of the look switch, each a square plate of its own:
---   T:BarButton(key, { art = file, size = 12, order = 0, tip = "Find" (none: no hover, for a button plain to anyone), text = "...", hints = {...},
---                      click = function(button) end, lit = function() return on end, made = function(button) end })
---   Asked again with the same key, nothing changes. The button is made when the bar is, the first time the
---   view is used; it shows and hides with the bar. With `menu = function(root) end` it is no button: the bar
---   keeps to what is reached for most (the finder, the look), and it writes its rows into the map's menu
---   instead (ns.MenuTools, T:MapMenu). `hints` may be a function giving them as the hover opens;
---   `lit` wears the switch's picked fill while true (asked again as the settings change); `made` is told the
---   button once it is made. `shown`: on the bar (or in the menu) only while true, asked again as a part of the
---   family is turned off or on (its owner's, so it goes while that one sleeps).
+-- The bar at the top right of the map window, and the panel in the map's bottom right corner.
+--
+-- The bar switches between the drawn map and the terrain, and holds buttons from other files and addons.
+-- The panel shows your coordinates, the Off / Follow / Smart switch, and two rows that appear when needed: the
+-- mouse's coordinates, and "Keep it here" after you drag a following map away from yourself.
+--
+--   T:BarButton(key, opts)   adds a button left of the switch, or a menu entry. Does nothing if the key exists.
+--     art, size              icon texture and size (12)
+--     order                  lower is closer to the switch (0)
+--     tip, text              tooltip. No tip means no tooltip.
+--     click(button)
+--     lit()                  true to highlight the button. Checked when settings change.
+--     made(button)           called when the button is created, which is when the map is first used
+--     shown()                false hides it. Checked when one of our addons is turned on or off.
+--     menu(root)             adds rows to the map menu instead of making a button
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
 local UI = Shy.UI
 local C = UI.colors
 
--- The look switch, on the row: hung BAR_X, BAR_Y past the top right of the window's strip (Window.lua stands the
--- strip so the switch is in the row's middle, a gap short of the menu's plate).
+-- TALL, BAR_X, BAR_Y and SLOT_GAP are repeated in Window.lua (L.plate, L.bar, L.apart).
 local TALL = 22
-local LOOK_W = 56           -- each half
-local BAR_X, BAR_Y = 11, -11
-local SLOT_GAP = 4          -- between the plates on the bar
-local slots = {}            -- other addons' buttons on the bar: { key, order, opts, button }, by order
+local LOOK_W = 56           -- each half of the switch
+local BAR_X, BAR_Y = 11, -11   -- from the top right of the window's strip
+local SLOT_GAP = 4
+local slots = {}            -- buttons added with T:BarButton: { key, order, opts, plate, button }
 
 local function Up(slot) return not slot.opts.shown or slot.opts.shown() == true end
 
--- The room kept clear at the right of the breadcrumb (Nav.lua): the look switch and the buttons before it.
+-- Returns the width the breadcrumb (Nav.lua) has to leave free for the bar.
 function ns.BarRoom()
 	local plated = 0
 	for _, slot in ipairs(slots) do
@@ -45,29 +37,28 @@ function ns.BarRoom()
 	return LOOK_W * 2 - BAR_X + 8 + plated * (TALL + SLOT_GAP)
 end
 
--- The corner plate, as the quests' key's.
+-- The corner panel (`plate`).
 local PAD, ROW = 9, 18      -- padding and row height
-local HOVER = 3             -- a row's hover, in from the panel's edge
-local INSET = 10            -- from the map's corner
-local BESIDE = 4            -- gap to the quest log's toggle
-local SPACE = 8             -- between the arrow and the numbers
+local HOVER = 3             -- how far a row's highlight extends past its text
+local INSET = 10            -- from the map's corner. Same as L.corner in Window.lua.
+local BESIDE = 4            -- gap to the quest list button
+local SPACE = 8             -- between the coordinates and the follow switch
 local COMMA = 5             -- between x and y
-local NUMBER = 13
-local FOLLOW = { wide = 150 } -- the follow switch (Off | Follow | Smart)
-local GLIDE = 0.08          -- seconds for a row to open or close, near enough
-local READ = 0.05           -- seconds between readings
+local NUMBER = 13           -- font size
+local FOLLOW = { wide = 150 } -- the Off / Follow / Smart switch
+local GLIDE = 0.08          -- roughly how many seconds a row takes to open or close
+local READ = 0.05           -- seconds between updates
 
+-- Rows of the panel: `you` and `mouse` are coordinates, `keep` is "Keep it here".
 local bar, looks, plate, follow, you, keep, mouse
-local readIn = 0
-local elsewhere             -- the name of your map while it isn't the one shown
--- What was read last: your map while it isn't the one shown, and its name; mouse: the view moved since the mouse's row
--- was read; x, y: where the cursor was then.
+local readIn = 0            -- seconds until the next update
+local elsewhere             -- your map's name when it isn't the one shown, else nil
+-- From the last update. mine, name: your map when it isn't the one shown. x, y: the cursor. mouse: true if the view
+-- moved since, so the mouse row needs updating even if the cursor didn't move.
 local looked = { mine = nil, name = nil, mouse = true }
 
 local function Look(style)
-	if T.db.style == style then return end
-	T.db.style = style
-	ns.Apply()
+	Shy.Settings.Change("Maps", "style", style)
 end
 
 local function Coord(v)
@@ -75,14 +66,14 @@ local function Coord(v)
 	return tostring(math.floor(v * 100 + 0.5))
 end
 
--- Eases now toward want: most of the way in GLIDE seconds, landing once close.
+-- Moves `now` toward `want`, and returns `want` once it's within `close`.
 local function Ease(now, want, dt, close)
 	local left = (want - now) * math.exp(-dt * 3 / GLIDE)
 	if math.abs(left) < close then return want end
 	return want - left
 end
 
--- One half of the look switch. The picked half wears the theme's selected fill.
+-- One half of the Map / Terrain switch.
 local function Half(style, label)
 	local b = CreateFrame("Button", nil, bar)
 	b:SetSize(LOOK_W, TALL)
@@ -99,7 +90,7 @@ local function Half(style, label)
 	return b
 end
 
--- Other addons' buttons on the bar: a plate like the switch's, the picture pressed in it as a half is.
+-- Creates a T:BarButton button.
 local function Slot(slot)
 	local opts = slot.opts
 	local plate = CreateFrame("Frame", nil, View.Window())
@@ -121,11 +112,9 @@ local function Slot(slot)
 		b:SetOn(opts.lit() == true)
 	end
 	b:SetScript("OnClick", function(self) opts.click(self) end)
-	-- Its hover under it, by the mouse: the bar is the map's top edge. (None for a button plain to anyone: no tip.)
 	if opts.tip then
 		b:SetScript("OnEnter", function(self)
-			local hints = type(opts.hints) == "function" and opts.hints() or opts.hints
-			UI.Tip(self, opts.tip, opts.text, { side = "BOTTOM", hints = hints })
+			UI.Tip(self, opts.tip, opts.text, { side = "BOTTOM" })
 		end)
 		b:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	end
@@ -134,19 +123,17 @@ local function Slot(slot)
 	if opts.made then opts.made(b) end
 end
 
--- Lays the buttons right to left from the switch, the lowest order nearest it.
+-- Creates and places the buttons, right to left from the switch.
 local function Slots()
 	table.sort(slots, function(a, b) return a.order < b.order end)
 	local to = bar
 	local window = View.Window()
 	for _, slot in ipairs(slots) do
-		-- (One in the map's menu has no plate on the bar: ns.MenuTools. One not shown now has none either.)
 		if not slot.opts.menu and not Up(slot) then
 			if slot.plate then slot.plate:Hide() end
 		elseif not slot.opts.menu then
 			if not slot.plate then Slot(slot) end
 			slot.plate:SetShown(bar:IsShown())
-			-- (On the window holding the view, or out of sight with it.)
 			slot.plate:SetParent(window)
 			slot.plate:SetFrameStrata(window:GetFrameStrata())
 			slot.plate:SetFrameLevel(bar:GetFrameLevel())
@@ -157,7 +144,7 @@ local function Slots()
 	end
 end
 
--- The tools that write their rows into the map's menu (T:BarButton's `menu`), in their order.
+-- Returns the `menu` functions to show in the map menu, in order.
 function ns.MenuTools()
 	table.sort(slots, function(a, b) return a.order < b.order end)
 	local out = {}
@@ -176,7 +163,7 @@ function T:BarButton(key, opts)
 	if ns.BarRoomChanged then ns.BarRoomChanged() end
 end
 
--- A part of the family turned off or on: the buttons it owns go or come.
+-- One of our addons was turned on or off, so `shown` may have changed.
 local function Again()
 	if bar then Slots() end
 	if ns.BarRoomChanged then ns.BarRoomChanged() end
@@ -184,7 +171,7 @@ end
 Shy:On("SHY_SLEPT", Again)
 Shy:On("SHY_JOINED", Again)
 
--- The view moved into the window or out of it: the bar goes with it, to the strip of the window holding it.
+-- The view moved to or from the map window. The bar goes with it.
 View.OnHost(function()
 	if not bar then return end
 	local window = View.Window()
@@ -196,16 +183,16 @@ View.OnHost(function()
 	Slots()
 end)
 
--- The plate's rows
+-- The panel's rows
 
--- x and y in columns of their own, so the digits stand still as they change.
+-- x and y are separate, right-aligned texts, so the digits don't shift as they change.
 local function Numbers(row, color, right)
 	row.x = UI.Words(row, NUMBER, color, { justify = "RIGHT" })
 	row.y = UI.Words(row, NUMBER, color, { justify = "RIGHT" })
 	row.y:SetPoint("RIGHT", -right, 0)
 end
 
--- (Read many times a second: the words are made again only when the numbers shown change.)
+-- Shows coordinates in a row. Runs often, so it only builds text when the rounded numbers change.
 local function Say(row, x, y)
 	local tenths = C_CVar.GetCVarBool("coordsByTenths")
 	local k = tenths and 1000 or 100
@@ -221,7 +208,6 @@ local function Say(row, x, y)
 	end
 end
 
--- A row's numbers taken away.
 local function Unsay(row)
 	if row.sx == nil then return end
 	row.sx, row.sy = nil, nil
@@ -229,7 +215,6 @@ local function Unsay(row)
 	row.y:SetText("")
 end
 
--- A row's ink, set as it changes.
 local function Dim(row, dim)
 	dim = dim == true
 	if row.dim == dim then return end
@@ -238,21 +223,19 @@ local function Dim(row, dim)
 	UI.Ink(row.y, dim and C.dim or C.text)
 end
 
--- A row stands this far up the plate, `inset` in from its sides.
+-- Places a row `y` above the panel's bottom, `inset` from its sides.
 local function Lift(row, y, inset)
 	row:ClearAllPoints()
 	row:SetPoint("BOTTOMLEFT", inset or 0, y)
 	row:SetPoint("BOTTOMRIGHT", -(inset or 0), y)
 end
 
--- The mouse's numbers stand over yours, `y` up the plate.
 local function MouseAt(y)
 	mouse:ClearAllPoints()
 	mouse:SetPoint("BOTTOMLEFT", PAD - HOVER, y)
 end
 
--- The plate's width: your numbers at their widest, so they stay put as they change (none while the coordinates
--- are off), then the follow switch; never less than the offer needs.
+-- Sizes the panel for the widest coordinates, so it doesn't change width as you move.
 local function Width()
 	local on = T.db.coords == true
 	you:SetShown(on)
@@ -278,18 +261,19 @@ local function Width()
 	looked.mouse = true
 end
 
--- Beside the quests' toggle while there is one (it stands as far in from the corner as the coordinates), else in
--- the corner.
+-- Places the panel in the corner, or beside the quest list button if that's shown.
 local function Stand()
 	if not plate then return end
 	local toggle = ns.Window and ns.Window.Toggle and ns.Window.Toggle()
 	local right = INSET
 	if toggle and toggle:IsShown() then right = INSET + toggle:GetWidth() + BESIDE end
-	-- (Offsets are the plate's own, smaller, units: kept in screen terms.)
+	-- Anchor offsets are scaled by the panel's scale (Maps.OVER), so divide it out.
 	local k = Shy.Maps.OVER
 	plate:ClearAllPoints()
 	plate:SetPoint("BOTTOMRIGHT", View.Port(), "BOTTOMRIGHT", -right / k, INSET / k)
 end
+-- Window.Dock calls this when the quest list button appears or goes away.
+ns.PlacePanel = Stand
 
 local function Paint()
 	if not bar then return end
@@ -301,20 +285,18 @@ local function Paint()
 	Width()
 end
 
--- To where you are, in the very middle: on the map shown if you're on it, else on your zone.
+-- Centers the map on you. Switches to your zone if you're not on the map shown.
 local function FindMe()
 	if not View.PlayerAt(View.Map()) and not View.Show(MapUtil.GetDisplayableMapForPlayer(), "here") then return end
 	View.Seek(math.max(View.Scale() / View.Fit(), 1.5))
 end
 ns.FindMe = FindMe
 
--- Over the row, by the mouse: the plate stands in the map's bottom corner.
 local function Tip(self)
-	UI.Tip(self, elsewhere and ("In " .. elsewhere) or "Where you are", nil, { side = "TOP", hints = { { "left", "Show it" } } })
+	UI.Tip(self, elsewhere and ("In " .. elsewhere) or "Where you are", nil, { side = "TOP" })
 end
 
--- What the rows say, 20 times a second; whether the mouse's and the offer show is eased every frame. The mouse's
--- row is read again only once the cursor or the view has moved.
+-- Updates the rows every READ seconds, and sets keep.on and mouse.on. Tick opens and closes those two rows.
 local function Read()
 	local map = View.Map()
 	elsewhere = nil
@@ -322,7 +304,7 @@ local function Read()
 	if map then
 		x, y = View.PlayerAt(map)
 		if not x then
-			-- On another map: where you are on it, dim, and its name in the hover (asked once a map).
+			-- You're on another map. Show your coordinates there, dimmed, with that map's name in the tooltip.
 			local mine = C_Map.GetBestMapForUnit("player")
 			local mx, my = View.PlayerAt(mine)
 			if mx and looked.mine ~= mine then
@@ -335,7 +317,7 @@ local function Read()
 	if x then Say(you, x, y) else Unsay(you) end
 	Dim(you, dim)
 
-	-- The offer: the following view was moved by hand and has come to rest with you out of sight.
+	-- "Keep it here" shows when you've dragged a following map until you're out of view.
 	keep.on = map ~= nil and T.db.follow == true and View.Astray() and x ~= nil and not dim
 		and not View.SeesYou() and not View.Busy()
 
@@ -353,7 +335,6 @@ local function Read()
 end
 
 local function Build()
-	-- The look switch: one plate on the bar, its two halves inside it.
 	bar = CreateFrame("Frame", nil, View.Window())
 	bar:SetFrameLevel(View.Level("PIN_FRAME_LEVEL_TOPMOST") + 200)
 	bar:SetSize(LOOK_W * 2, TALL)
@@ -365,23 +346,21 @@ local function Build()
 	looks[2]:SetPoint("LEFT", looks[1], "RIGHT", 0, 0)
 	Slots()
 
-	-- The corner plate, over the window (never on the overlay). A row comes into view as the plate opens over it.
+	-- The panel clips its rows, so they come into view as it grows.
 	plate = CreateFrame("Frame", nil, View.Chrome())
 	plate:SetFrameLevel(View.Level("PIN_FRAME_LEVEL_TOPMOST") + 150)
 	plate:EnableMouse(true)
 	plate:SetClipsChildren(true)
-	plate:SetScale(Shy.Maps.OVER)   -- (as everything laid over the map: the map gets the room)
+	plate:SetScale(Shy.Maps.OVER)
 	UI.Panel(plate, { brackets = false })
 	plate.height = PAD * 2 + ROW
 	plate:SetHeight(plate.height)
 
-	-- How the map follows you, at the foot: not at all, you in the very middle, or smart (a little ahead along your way,
-	-- View.lua). Following, the map comes to you at once.
 	follow = UI.Segmented(plate, { "Off", "Follow", "Smart" },
 		function() return not T.db.follow and 1 or T.db.followSmart and 3 or 2 end,
 		function(index)
-			T.db.follow, T.db.followSmart = index > 1, index == 3
-			ns.Apply()
+			Shy.Settings.Change("Maps", "followYou", index == 1 and "off" or index == 3 and "smart" or "me")
+			-- Change does nothing if it's already set to this, but a map you dragged away should still come back.
 			if index > 1 then FindMe() end
 		end,
 		{ width = FOLLOW.wide, height = ROW, tips = {
@@ -391,7 +370,6 @@ local function Build()
 	follow:ClearAllPoints()
 	follow:SetPoint("BOTTOMRIGHT", -PAD, PAD)
 
-	-- Your numbers at the row's left: the button, its hover just round them (HOVER).
 	you = CreateFrame("Button", nil, plate)
 	you:SetHeight(ROW)
 	you:SetPoint("BOTTOMLEFT", PAD - HOVER, PAD)
@@ -401,22 +379,17 @@ local function Build()
 	you:SetScript("OnEnter", Tip)
 	you:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 
-	-- The offer, over your row: a press keeps the map where you put it (the following goes off).
 	keep = CreateFrame("Button", nil, plate)
 	keep:SetHeight(ROW)
 	Lift(keep, PAD + ROW, HOVER)
 	keep.text = UI.Text(keep, "Keep it here", NUMBER, true, C.head)
 	keep.text:SetPoint("CENTER")
 	UI.KeyPress(keep, { fill = C.fill, words = keep.text, sink = { keep.text } })
-	keep:SetScript("OnClick", function()
-		T.db.follow = false
-		ns.Apply()
-	end)
+	keep:SetScript("OnClick", function() Shy.Settings.Change("Maps", "followYou", "off") end)
 	keep:SetAlpha(0)
 	keep:Hide()
-	keep.on, keep.h = false, 0
+	keep.on, keep.h = false, 0   -- h: how far the row is open
 
-	-- The mouse's row, at the top.
 	mouse = CreateFrame("Frame", nil, plate)
 	mouse:SetHeight(ROW)
 	Numbers(mouse, C.hot, HOVER)
@@ -447,20 +420,19 @@ ns.Layer({
 		Stand()
 		Paint()
 	end,
-	-- (The map moved under the mouse: what it points at is another place.)
+	-- The map moved, so the mouse is over a different spot.
 	Map = function() looked.mouse = true end,
 	Scale = function() looked.mouse = true end,
 	Pan = function() looked.mouse = true end,
 	Tick = function(dt)
-		-- (On the overlay the plate stays with the closed window.)
+		-- The overlay doesn't show the panel.
 		if View.Overlaid() then return end
 		readIn = readIn - dt
 		if readIn <= 0 then
 			readIn = READ
 			Read()
 		end
-		-- The plate opens to hold the offer and the mouse's row, and closes after them; the mouse's row
-		-- rides up over the offer as it comes.
+		-- Open or close the two extra rows. The mouse row sits above "Keep it here" and moves up with it.
 		local keepH = keep.on and ROW or 0
 		if keep.h ~= keepH then
 			keep.h = Ease(keep.h, keepH, dt, 0.5)
@@ -480,7 +452,7 @@ ns.Layer({
 			mouse.alpha = Ease(mouse.alpha, want, dt, 0.02)
 			mouse:SetAlpha(mouse.alpha)
 		end
-		-- (Still opening or closing.)
+		-- True keeps this running every frame.
 		return keep.h ~= keepH or mouse.h ~= mouseH or mouse.alpha ~= want
 	end,
 })

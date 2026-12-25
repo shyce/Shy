@@ -1,42 +1,41 @@
--- The micro menu (Edit Mode's "Menu"): each button becomes a slot.
--- Blizzard shows PushedBackground while a button's window is open, so that texture carries the glow.
--- The game menu button keeps its color: Blizzard turns it green, yellow or red while downloading.
+-- Restyles the micro menu and its alerts.
 --
--- A button's alert (the game's help tip saying you have unopened items in your collection, a talent to
--- spend, ...) is said on the family's card beside the menu, or beside the drawer's pull while a drawer
--- holds the menu (tucked, its buttons stand far too small to point at). The game's tip still decides
--- when an alert shows and goes; while the card speaks for it, it is only faded and deaf, and it gets both
--- back as it closes. The card's face and its x are secure clicks on the game's own buttons (the micro
--- button, the tip's close), so the game hears them as yours and nothing of its own is written by us:
--- two buttons of ours laid over the card by coordinates out of a fight, put away as one begins.
+-- An alert is one of the game's help tips on a micro button, like "You have unspent talent points". We show it on a
+-- card beside the menu. The game's tip still decides when the alert starts and ends. It's only made invisible
+-- and unclickable meanwhile.
+--
+-- Clicks on the card have to reach the game's buttons securely. So two invisible secure buttons (`keys`) lie over it:
+-- one clicks the micro button, the other clicks the tip's close button. They can't be moved in combat, so they're hidden
+-- then.
 
 local ADDON, ns = ...
 local UI = Shy.UI
 local C = Shy.Skin.colors
 
-local INSET = 3     -- buttons overlap their neighbours by a few pixels
-local OPEN = 0.6    -- alpha of an open window's glow; Blizzard only shows and hides that texture
+local INSET = 3     -- the micro buttons overlap each other by a few pixels
+local OPEN = 0.6    -- alpha of the light on a button whose window is open
 
--- A glyph of ours where the game's doesn't read in one color (the Shop's is a gold "W"): a button's name -> its file.
--- A file holds the button's four states side by side, each a button's 32 x 40 units in the top of its quarter.
+-- Our icons, for buttons whose Blizzard icon doesn't work in one color: button name -> texture. The Shop's is a gold
+-- W. The texture has the button's four states side by side (CELL).
 local OURS = { StoreMicroButton = "Interface\\AddOns\\ShySkin\\Media\\MenuShop" }
 local CELL = {
 	rest = { coords = { 0, 0.25, 0, 0.625 } }, over = { coords = { 0.25, 0.5, 0, 0.625 } },
 	down = { coords = { 0.5, 0.75, 0, 0.625 } }, off = { coords = { 0.75, 1, 0, 0.625 } },
 }
 
--- Ours goes on the textures the button already shows by state, so the game still picks the state.
+-- Puts our icon on a button.
 local function Wear(kit, button, art)
 	kit:Art(button:GetNormalTexture(), art, CELL.rest)
 	kit:Art(button:GetPushedTexture(), art, CELL.down)
 	kit:Art(button:GetDisabledTexture(), art, CELL.off)
-	-- (Pressed, the game lights the button with its pressed art.)
+	-- While the button is pressed, the game uses the pressed art for the highlight too.
 	kit:Art(button:GetHighlightTexture(), art, button:GetButtonState() == "PUSHED" and CELL.down or CELL.over)
-	-- The glyph an alert flashes.
+	-- The icon that flashes during an alert.
 	kit:Art(button.FlashContent, art, CELL.over)
 	kit:Tint(button.FlashContent, C.hover)
 end
 
+-- The game menu button keeps its color, because the game turns it green, yellow or red while downloading.
 local function PaintGlyph(kit, button)
 	local art = OURS[button:GetName()]
 	if art then Wear(kit, button, art) end
@@ -49,12 +48,13 @@ local wasGameArt, wasSlotStyle
 local function PaintButton(kit, button)
 	kit:Hide(button.Background)
 	kit:Tile(button, TILE_OPTS)
+	-- Blizzard shows this texture while the button's window is open.
 	kit:Lit(button.PushedBackground, button, UI.colors.fill, INSET, INSET)
 	kit:Fade(button.PushedBackground, OPEN)
 	PaintGlyph(kit, button)
 end
 
--- Theme-only recolor: kit:Tile already tracks SHY_THEME via Skin.lua; only glow and button glyphs re-tint here.
+-- New theme colors. What kit:Tile drew isn't here, because it follows SHY_THEME itself.
 local slotStyleChanged
 local function RecolorButton(kit, button)
 	if slotStyleChanged then
@@ -66,7 +66,7 @@ local function RecolorButton(kit, button)
 	kit:Button(button, C.glyph, C.lit, C.hover, button == MainMenuMicroButton)
 end
 
--- Blizzard parents every micro button it uses to the menu.
+-- ...: the menu's children. The micro buttons that the game uses are among them.
 local function EachButton(fn, kit, ...)
 	for i = 1, select("#", ...) do
 		local child = select(i, ...)
@@ -78,21 +78,21 @@ local function PaintButtons(kit)
 	EachButton(PaintButton, kit, MicroMenu:GetChildren())
 end
 
--- The alerts
+-- Alerts
 
-local SYSTEM = "MicroButtons"   -- the help tips the micro menu's alerts are shown as
-local CARD = "shyskin.alert"    -- the card's Shy.Hover.Stay id
-local GAP = 6                   -- between the card and what it stands beside
+local SYSTEM = "MicroButtons"   -- the `system` of these help tips
+local CARD = "shyskin.alert"    -- the card's id for Shy.Hover.Stay
+local GAP = 6                   -- between the card and the menu
 
-local alert = {}                -- tip (the game's help tip), button (its micro button), text
-local deaf = {}                 -- tip -> what it had before it was faded and deafened
-local hooked = {}               -- tips whose OnHide is followed (they are pooled and reused)
-local keys                      -- { face, close }: the secure buttons over the card
--- How long the keys' watch looks after the cursor moves (a drag moves the menu), and after they are laid (the card's
--- hints slide down as it opens).
+local alert = {}                -- the current one: { tip = the game's help tip, button = its micro button, text }
+local deaf = {}                 -- tip -> its alpha and mouse settings from before Deafen
+local hooked = {}               -- tips whose OnHide we've hooked. The game reuses them
+local keys                      -- { face, close, watch, driver, at = the card's rect when they were placed }
+-- How many seconds to keep checking whether the card moved: after the mouse moves, since you may be dragging the menu,
+-- and after placing the keys, since the card still grows while it opens.
 local WATCH = { cursor = 0.25, laid = 1 }
 
--- The button's name as its tooltip says it, without the key bound to it.
+-- The button's name from its tooltip, without the key binding in brackets.
 local function Name(button)
 	local words = button and button.tooltipText
 	if type(words) ~= "string" then return nil end
@@ -100,9 +100,9 @@ local function Name(button)
 	return words ~= "" and words or nil
 end
 
--- Beside the menu, toward the middle of the screen: on the left of a menu in the right half, hung from its
--- top in the upper half and stood on its foot in the lower. over = true: the anchor for above the menu instead
--- (below it when the menu is in the upper half), with the card's outer edge aligned to the menu's.
+-- Returns the card's anchor: beside the menu, on the side toward the middle of the screen.
+-- over: above the menu instead, or below it if the menu is in the upper half of the screen.
+-- If the menu is in a drawer, its buttons are tiny, so the card goes beside the drawer's handle ("pull").
 local function Where(button, over)
 	local anchor = button:GetParent() or button
 	local _, pull = Shy.Drawer.Holding(button)
@@ -123,8 +123,8 @@ local function Where(button, over)
 	return { edge .. "LEFT", anchor, edge .. "RIGHT", GAP, 0 }
 end
 
--- True if the card, where it is anchored now, overlaps no HUD piece other than the micro menu's own. Also true
--- if the card's rect can't be read.
+-- Whether the card covers none of the frames in Shy.HUD, apart from the micro menu. Also true if the card's position is
+-- secret.
 local function Clear(card, button)
 	local left, bottom, width, height = card:GetRect()
 	if not (left and bottom and width and height) or issecretvalue(left) or issecretvalue(bottom)
@@ -138,6 +138,7 @@ local function Clear(card, button)
 	return Shy.HUD.Clear(left * s, bottom * s, (left + width) * s, (bottom + height) * s, own)
 end
 
+-- Makes the game's tip invisible and unclickable. Hear undoes it.
 local function Deafen(tip)
 	if deaf[tip] then return end
 	deaf[tip] = { alpha = tip:GetAlpha(), mouse = tip:IsMouseEnabled(),
@@ -165,7 +166,7 @@ local function PutKeysAway()
 	keys.at = nil
 end
 
--- The card goes and the game's tip is its own again.
+-- Closes the card and restores the game's tip.
 local function Let()
 	local tip = alert.tip
 	alert.tip, alert.button, alert.text = nil, nil, nil
@@ -174,7 +175,8 @@ local function Let()
 	PutKeysAway()
 end
 
--- A key over a region of the card, in UIParent's units.
+-- Places a key exactly over a region of the card. It isn't anchored to the card, because then the card would become
+-- protected in combat.
 local function Cover(key, card, region, level)
 	local left, bottom, width, height = region:GetRect()
 	if not (left and bottom and width and height) or issecretvalue(left) then
@@ -191,7 +193,7 @@ local function Cover(key, card, region, level)
 	return true
 end
 
--- The keys over the card where it stands now (out of a fight only: they are the game's secure buttons).
+-- Places both keys over the card.
 local function Lay()
 	if not keys or InCombatLockdown() then return end
 	local card, tip = Shy.Hover.Staying(CARD), alert.tip
@@ -213,7 +215,7 @@ local function Lay()
 	keys.driver:Wake(WATCH.laid)
 end
 
--- The card moved or grew (its hints slid down, the menu was dragged): the keys follow.
+-- Whether the card moved or changed size since the keys were placed.
 local function Moved(card)
 	local at = keys.at
 	if not at then return true end
@@ -231,7 +233,7 @@ local function Keys()
 		return key
 	end
 	keys = { face = Key("ShySkinAlertKey"), close = Key("ShySkinAlertClose") }
-	-- The x lights under the mouse as it does when nothing lies over it.
+	-- Passes hovers on to the card's close button, so it still lights up.
 	local function Pass(script)
 		return function()
 			local card = Shy.Hover.Staying(CARD)
@@ -242,8 +244,7 @@ local function Keys()
 	end
 	keys.close:SetScript("OnEnter", Pass("OnEnter"))
 	keys.close:SetScript("OnLeave", Pass("OnLeave"))
-	-- The keys follow the card while it moves or grows, and rest once it stands. The watch is a plain frame on the face:
-	-- the face is secure, and nothing of ours is set on it in a fight.
+	-- The driver needs a frame that isn't secure, so it doesn't use the face itself.
 	keys.watch = CreateFrame("Frame", nil, keys.face)
 	keys.driver = Shy.Driver(keys.watch, "frame: menu alert keys", function()
 		if InCombatLockdown() then return false end
@@ -262,17 +263,18 @@ local function Keys()
 	return keys
 end
 
--- The game's tip closed (its own x, its window opened, another alert came first): so does the card.
+-- OnHide of the game's tip.
 local function Closed(tip)
 	if alert.tip == tip then Let() end
 end
 
--- x on the card in a fight, where the keys can't be laid: the card goes, and the game's tip stays quiet
--- until the game closes it.
+-- The card's close button, which you can only reach in combat. The game's tip stays invisible until the game closes
+-- it.
 local function Dismiss()
 	Shy.Hover.Stay(CARD, nil)
 end
 
+-- Shows a help tip on our card.
 local function Take(tip)
 	local info = tip.info
 	local button = tip.relativeRegion
@@ -284,11 +286,9 @@ local function Take(tip)
 	end
 	alert.tip, alert.button, alert.text = tip, button, info.text
 	Deafen(tip)
-	local name = Name(button)
-	local content = { title = name, text = info.text, hints = { { "left", name and ("Open " .. name) or "Open" } } }
+	local content = { title = Name(button), text = info.text }
 	local card = Shy.Hover.Stay(CARD, content, { at = Where(button), onClose = Dismiss })
-	-- If the spot beside the menu overlaps another HUD piece (the damage meter), try above the menu. If that
-	-- overlaps too, go back to beside.
+	-- If it covers something beside the menu, try above it. If it covers something there too, go back.
 	if not Clear(card, button) then
 		Shy.Hover.Stay(CARD, content, { at = Where(button, true), onClose = Dismiss })
 		if not Clear(card, button) then Shy.Hover.Stay(CARD, content, { at = Where(button), onClose = Dismiss }) end
@@ -297,7 +297,7 @@ local function Take(tip)
 	Lay()
 end
 
--- The micro menu's alert showing now, if any.
+-- The help tip that's showing on a micro button, or nil.
 local function Showing()
 	for tip in HelpTip.framePool:EnumerateActive() do
 		if tip.info and tip.info.system == SYSTEM then return tip end
@@ -309,17 +309,17 @@ ns.MenuAlert = { Parts = function() return alert, keys, deaf end, Name = Name, W
 ns.Module({
 	id = "menu",
 	title = "Micro menu",
-	desc = "The small menu buttons get steel frames, and their alerts show on a card beside them.",
+	desc = "The small menu buttons match your theme, and their alerts show on a card beside them.",
 	group = "screen",
 	words = "micro buttons",
-	keepsGameArt = true,   -- (under the game's own look the buttons and their frame stay the game's: Silver.lua tints them)
+	keepsGameArt = true,   -- Silver.lua tints the game's art then
 
 	Hook = function(m)
-		-- Blizzard swaps the icons' art whenever a window opens or closes.
+		-- Runs whenever a window opens or closes, and sets the icons' art again.
 		hooksecurefunc("UpdateMicroButtons", function()
 			if m.on then PaintButtons(m.kit) end
 		end)
-		-- A press lays the game's art on the button's lit texture again, with no word to the menu: ours goes back on.
+		-- Pressing a button also puts the game's art back on its highlight.
 		for name in pairs(OURS) do
 			local button = _G[name]
 			if button and button.SetPushed and button.SetNormal then
@@ -339,7 +339,7 @@ ns.Module({
 				end
 			end
 		end)
-		-- The keys are secure: away as a fight begins, back over the card once it ends.
+		-- Secure frames can still be hidden in PLAYER_REGEN_DISABLED, but not after.
 		local fight = CreateFrame("Frame")
 		fight:RegisterEvent("PLAYER_REGEN_DISABLED")
 		fight:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -358,7 +358,6 @@ ns.Module({
 	Paint = function(m, kit)
 		wasGameArt = ns.GameArt()
 		wasSlotStyle = Shy.Slot and Shy.Slot.Style and Shy.Slot.Style() or nil
-		-- (In a look that keeps the game's art its band stays behind the buttons, as the game draws it.)
 		if not wasGameArt then
 			kit:Hide(MicroMenu.BorderArt)
 			kit:Hide(MicroMenu.BackgroundArt)
@@ -372,7 +371,6 @@ ns.Module({
 		return wasGameArt == ns.GameArt()
 	end,
 
-	-- A change of theme: the buttons' colors (an alert's card and tiles wear the theme themselves).
 	Recolor = function(m, kit)
 		local style = Shy.Slot and Shy.Slot.Style and Shy.Slot.Style() or nil
 		slotStyleChanged = style ~= wasSlotStyle

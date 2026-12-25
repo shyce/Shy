@@ -1,14 +1,9 @@
--- Legacy points as a route errand. With a Legacy point to spend, a card row names the next Legacy
--- talent in an order made for leveling (Data/Legacy.lua, ns.data.legacy). It is read through C_Traits
--- the way the game's Legacy window reads it: one pool of points for the whole account, three trees,
--- one config per tree.
---   Talented comes first in the order. Each of its ranks starts a character's class talent points a
---     level sooner (level 5 at five ranks), and it needs Well Rested in full. Spec.lua asks here when
---     talents start (TalentsFrom) and, while Talented has ranks left, how to get them (Sooner).
---   A point comes from a challenge (an achievement). While the account has fewer than it can hold,
---     the challenges nearest done on this character are listed.
---   Nothing is spent automatically. A click on the row opens the Legacy window, through the secure
---     click Spec.lua lays over a row (Spec.KeyOver) on LegacyMicroButton.
+-- Unspent Legacy points as a row on the card, naming the next talent in ns.data.legacy's leveling order.
+-- The player spends the points. The row only opens the Legacy window.
+--   Legacy has one pool of points for the whole account, and three trees with a C_Traits config each.
+--   Points come from challenges, which are achievements.
+--   Each rank of the Talented talent starts class talent points a level sooner. Spec.lua uses that through
+--     TalentsFrom and Sooner.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -19,17 +14,17 @@ local C = UI.colors
 local Legacy = {}
 ns.Legacy = Legacy
 
-T.defaults.legacy = { on = true }    -- unspent Legacy points as a row on the card
+T.defaults.legacy = { on = true }
 
 local AHEAD = 3              -- talents listed after the next one
 local NEAR = 2               -- challenges listed
 
-local ready = false          -- spell or trait data has loaded
+local ready = false          -- set by the first spell or trait event; the trees can't be read before that
 local stale = true
 local state                  -- last result of Work, or nil
 local names = {}             -- node -> { name, icon }
 
--- This character's Legacy state: { skip }.
+-- { skip = points earned when the player chose "not now" }
 local function Mine()
 	if not ns.char then return nil end
 	local mine = ns.char.legacy
@@ -59,12 +54,12 @@ local function Named(config, node)
 	return name, icon
 end
 
--- Reads the trees: points unspent and earned, Talented's ranks, and the order's next talents.
+-- Fills `state`, or leaves it nil when the trees can't be read or don't match the data.
 local function Work()
 	stale, state = false, nil
 	local data = ns.data.legacy
 	if not data then return end
-	-- A config a tree. None yet: the account hasn't Legacy, or it isn't loaded. Asked again next time.
+	-- No config: Legacy isn't unlocked or hasn't loaded. Staying stale tries again on the next call.
 	local configs = {}
 	for index, tree in ipairs(data.trees) do
 		configs[index] = C_Traits.GetConfigIDByTreeID(tree[1])
@@ -80,12 +75,12 @@ local function Work()
 	local have = {}
 	for node, about in pairs(data.nodes) do
 		local at = C_Traits.GetNodeInfo(configs[about[1]], node)
-		-- A talent whose rank count differs from the data: the trees have changed, say nothing.
+		-- A different rank count means a patch changed the trees, so the order can't be trusted.
 		if not at or at.maxRanks ~= about[2] or issecretvalue(at.ranksPurchased) then return end
 		have[node] = at.ranksPurchased
 	end
 
-	-- The first talent of the order still to buy, and the next few.
+	-- data.order repeats a node once per rank. Ranks in a row become one entry of the plan.
 	local plan, count = {}, {}
 	for _, node in ipairs(data.order) do
 		count[node] = (count[node] or 0) + 1
@@ -114,15 +109,15 @@ local function Work()
 	}
 end
 
--- The current state, or nil: { unspent, earned, cap, talented, ranks, next, plan }.
--- next and each of plan: { node, name, icon, tree, rank, ranks, count, why }.
+-- { unspent, earned, cap, talented, ranks, next, plan }, or nil. talented and ranks: Talented's ranks bought and
+-- in all. next is plan[1]. Each of plan: { node, name, icon, tree, rank, ranks, count, why }.
 function Legacy.Now()
 	if not ready then return nil end
 	if stale then Work() end
 	return state
 end
 
--- The level a character's talent points start at: the game's own, less a level a rank of Talented.
+-- The level this account's characters get their first talent point.
 function Legacy.TalentsFrom()
 	local now = Legacy.Now()
 	return math.max(1, Constants.LevelConstsExposed.MIN_TALENT_LEVEL - (now and now.talented or 0))
@@ -130,8 +125,8 @@ end
 
 -- Challenges
 
--- The challenges that give a point and aren't done, the nearest done first: { name, have, need }.
--- A challenge counts by its one criterion (a level reached, a skill): what this character has of it.
+-- The unfinished challenges this character is closest to finishing: { name, have, need }.
+-- Only those with a single criterion, since their progress is one number.
 local function Nearest(most)
 	local out, seen = {}, {}
 	for _, id in ipairs(ns.data.legacy.challenges) do
@@ -154,15 +149,15 @@ local function Nearest(most)
 	return out
 end
 
--- For the talent row's hover (Spec.lua): how to get talent points sooner, while Talented has ranks
--- left to buy. A hover section, or nil.
+-- A hover section for Spec.lua's talent row: how to get talent points sooner. nil once Talented is full.
 function Legacy.Sooner()
 	local now = Legacy.Now()
 	if not now or now.talented >= now.ranks then return nil end
 	local rows = { { glyph = "up", text = "Talented: talent points start at level " ..(Constants.LevelConstsExposed.MIN_TALENT_LEVEL - now.ranks),
 		right = ("%d of %d"):format(now.talented, now.ranks), rightColor = C.dim } }
 	if now.unspent > 0 then
-		rows[2] = { glyph = "note", quiet = true, text = ("You have %s. Talented is in the Legacy window's Adventure tree, after Well Rested."):format(Points(now.unspent):lower()) }
+		rows[2] = { glyph = "note", quiet = true, text = ("You have %s. Talented is in the Legacy window's %s tree, after Well Rested.")
+			:format(Points(now.unspent), LEGACY_TREE_ADVENTURE) }
 	elseif now.earned < now.cap then
 		local near = Nearest(NEAR)
 		rows[2] = { glyph = "note", quiet = true, text = #near > 0 and "It costs Legacy points, which all your characters earn together. Closest ones for you:"
@@ -182,18 +177,18 @@ local function Window()
 	return LegacySystemFrame ~= nil and LegacySystemFrame:IsShown()
 end
 
--- The row's own click, which the key takes while it is up: so this is a fight, or the window is open.
+-- The secure button from Cover normally takes the click. This runs in combat, or while the window is open.
 local function Click()
 	if InCombatLockdown() and not Window() then T:Print("can't open Legacy from the card in combat.") end
 end
 
--- Lays Spec.lua's key over the card's row while the mouse is on it (the errand's `over`).
+-- Puts a secure button over the row while the mouse is on it. It clicks LegacyMicroButton.
 local function Cover(row)
 	local spec = ns.Spec
 	if spec and spec.KeyOver then spec.KeyOver(row, LegacyMicroButton, "legacy", Window()) end
 end
 
--- A Legacy point to spend as a route errand (R.AddErrand), or nil.
+-- The errand (R.AddErrand), or nil.
 local function Find()
 	if not T.db.legacy.on then return nil end
 	local now, mine = Legacy.Now(), Mine()
@@ -215,8 +210,6 @@ local function Find()
 		end,
 		click = Click,
 		over = Cover,
-		hint = "Open Legacy",
-		-- Hover content (CardHover.lua): the order's next talents, the one to take lit, then why it.
 		hover = function()
 			local rows = {}
 			for index, other in ipairs(now.plan) do
@@ -233,7 +226,7 @@ local function Find()
 	}
 end
 
--- What was read of the Legacy trees, as text.
+-- For finding faults: what was read, as text.
 function Legacy.Report()
 	local now = Legacy.Now()
 	local out = { ("Legacy suggestions %s, trait data %s."):format(T.db.legacy.on and "on" or "off", ready and "loaded" or "not loaded yet") }
@@ -256,14 +249,13 @@ end
 
 -- Events
 
--- Trait events come in bursts: one deferred refresh covers them.
+-- Trait events come in bursts, so one refresh covers them all.
 local looking = false
 local function Soon()
 	if looking then return end
 	looking = true
 	C_Timer.After(0.3, function()
 		looking = false
-		-- (Legacy points are an errand's: the errands are fitted again, not the route.)
 		if ready and ns.char then ns.RefreshErrands() end
 	end)
 end
@@ -282,9 +274,8 @@ Shy:On("SHY_SPELLS", Changed)
 
 ns.CardSwitch("advice", function(root)
 	root:CreateCheckbox("Legacy talents", function() return T.db.legacy.on end, function()
-		T.db.legacy.on = not T.db.legacy.on
-		ns.Apply()
+		Shy.Settings.Change("Quest", "legacy.on", not T.db.legacy.on)
 	end):SetDetail("which to take next")
 end)
 
-if R and R.AddErrand then R.AddErrand("legacy", Find, "Legacy talents", { bags = false }) end
+R.AddErrand("legacy", Find, "Legacy talents", { bags = false })

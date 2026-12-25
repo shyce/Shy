@@ -122,16 +122,16 @@ end
 -- Wings: each is a list panel beside the bags. Window.lua builds and shows them.
 --   wing.Build(parent)
 --   wing.Show(c, guid, isMe, rows) returns width, title, detail, right, least
--- least: { width, height } the wing can't be sized under, measured from what it shows now: every number, name and
--- heading whole, none over another. A line marked `shortens` may end in "..." there; it keeps room for its first word.
+-- least is { width, height }, the smallest the wing can be sized with what it shows now. Everything must fit uncut,
+-- except lines marked `shortens`, which keep room for their first word and "...".
 
 local UI = Shy.UI
 local C = UI.colors
 local WIDTH = 256
 local GAP = 10        -- between two things on one line
-local LIST_L, LIST_R = 6, 9   -- a listed row's insets in its plate (Shell; the right one holds the scroll thumb)
+local LIST_L, LIST_R = 6, 9   -- a row's insets in its panel (Shell). The right one holds the scroll thumb
 
--- How wide a text is in the font a font string wears (its own text is put back).
+-- Returns the width of `text` in the font string's font. The font string's text is restored.
 local function Wide(fs, text)
 	local was = fs:GetText()
 	fs:SetText(text or "")
@@ -152,8 +152,7 @@ local function Widest(fs, texts)
 	return most
 end
 
--- How a wrapping line of text sits in `width`, wrapped a word at a time as the game wraps it: its longest word,
--- and how tall it is.
+-- Returns the width of the longest word, and the height of the text wrapped at `width`.
 local function Wrapped(fs, text, width)
 	text = text or ""
 	if not text:find("%S") then return 0, 0 end
@@ -234,7 +233,7 @@ local function Shell(parent, rowHeight, make, fill)
 	plate.list:SetPoint("TOPLEFT", 6, -3)
 	plate.list:SetPoint("RIGHT", plate, "RIGHT", -3, 0)
 	plate.rowHeight = rowHeight
-	-- Rulers: hidden font strings, one for each kind of line the rows show, to measure what isn't drawn yet.
+	-- Hidden font strings, one per kind of line in a row, to measure rows that aren't drawn yet.
 	plate.rulers = {}
 	function plate:Ruler(name, make)
 		local fs = self.rulers[name]
@@ -245,20 +244,20 @@ local function Shell(parent, rowHeight, make, fill)
 		end
 		return fs
 	end
-	-- none is the empty-state text. head is the height reserved above the list.
-	-- The least it can be for the empty-state words, wrapped (they stand 10 in from each side, 8 under `head`):
-	-- as wide as their longest word, and as tall as they wrap at `width`, the plate's.
+	-- Returns the least width for the empty-state text (10 of margin each side), and its height wrapped in a panel
+	-- `width` wide.
 	function plate:Empty(width)
 		local w, h = Wrapped(self.none, self.none:GetText(), width - 20)
 		if h == 0 then return 0, 0 end
 		return w + 20, h
 	end
-	-- A wing's least (wing.Show) with room for the empty-state words too. (The plate stands a tile's gap short of the
-	-- rows' height: Window.lua's LayWing.)
+	-- Returns wing.Show's `least`, with room for the empty-state text too. The tile gap is there because LayWing in
+	-- Window.lua ends the panel that much above its foot.
 	function plate:Least(width, height)
 		local w, h = self:Empty(width)
 		return { math.max(width, w), math.max(height, (self.noneTop or 8) + h + 4 + ns.Tile.GAP) }
 	end
+	-- none is the empty-state text. head is the height reserved above the list.
 	function plate:List(things, none, rows, head)
 		self.none:SetText(#things == 0 and none or "")
 		self.list:SetShownRows(math.max(1, (rows * STEP - 5 - 6 - (head or 0)) / self.rowHeight))
@@ -350,7 +349,7 @@ do
 		row.subject = UI.Text(row, "", UI.TYPE.detail, false, C.dim)
 		row.subject:SetPoint("BOTTOMLEFT", row.lead, "BOTTOMRIGHT", 7, -1)
 		row.subject:SetWordWrap(false)
-		row.subject.shortens = true   -- (a sender's words: it may end in "...")
+		row.subject.shortens = true
 		row:SetScript("OnEnter", function(self) self.fill:Show() end)
 		row:SetScript("OnLeave", function(self) self.fill:Hide() end)
 	end
@@ -399,7 +398,7 @@ do
 			pic.pin:Set(one and one.id and Shy.Slot.PINS[one.mark] and one.mark or nil)
 			if one and one.id then last = pic end
 		end
-		-- The subject reaches to the last picture beside the gold, or the gold, whichever is there.
+		-- The subject ends at the last picture, else at the gold, else at the row's edge.
 		row.subject:SetPoint("RIGHT", last or (row.gold:GetText() ~= "" and row.gold) or row, last and "LEFT"
 			or (row.gold:GetText() ~= "" and "LEFT") or "RIGHT", last and -6 or (row.gold:GetText() ~= "" and -GAP or 0), 0)
 		row:SetAlpha(Misses(mail.items, owner.guid, "mail") and 0.3 or 1)
@@ -454,7 +453,7 @@ do
 		local none = c.mail and "The mailbox was empty."
 			or ("You haven't opened a mailbox on " .. ns.Store.Name(c) .. " yet.")
 		plate:List(list, none, rows, HEAD)
-		-- Least: the head's lines, and each letter's: sender and time left over its subject, pictures and gold.
+		-- The least width: the lines above the list, then each letter's two lines.
 		local need = 8 + Wide(plate.gold, plate.gold:GetText()) + (items > 0 and (GAP + Wide(plate.things, plate.things:GetText())) or 0) + 8
 		need = math.max(need, 8 + Wide(plate.soon, plate.soon:GetText()) + 8)
 		local from = plate:Ruler("from", function(p) return Name(p, 12) end)
@@ -489,7 +488,7 @@ do
 		row.name.shortens = true
 	end
 
-	-- What became of it, and whether it's gone back.
+	-- Returns the text for its state, and whether it expired and went back to the mailbox.
 	local function State(auction)
 		local price = auction.buyout or auction.bid or 0
 		local gone = not auction.sold and auction.exp ~= nil and auction.exp <= ns.Now()
@@ -531,7 +530,6 @@ do
 			or ("You haven't visited an auctioneer on " .. ns.Store.Name(c) .. " yet.")
 		plate:List(list, none, rows)
 		local detail = up .. " up" .. (sold > 0 and (", " .. Shy.Theme.Wrap(C.alert, sold .. " sold")) or "")
-		-- Least: each auction's name (it may shorten) beside what became of it.
 		local name = plate:Ruler("name", function(p) return UI.Text(p, "", UI.TYPE.body, true) end)
 		local money = plate:Ruler("money", function(p) return Rounded(p, 10.5) end)
 		local need = 0
@@ -547,14 +545,14 @@ do
 	local wing, plate = {}, nil
 	Views.Wings.gold = wing
 
-	local GOLD = 360                       -- width it's made at, when what it shows fits
+	local GOLD = 360                       -- the wing's width, unless what it shows needs more
 	local CUR, CURHEAD = 17, 22            -- a currency's line, and its heading's height (rule included)
 	local HEAD = 44                        -- height above the rows (total, headings)
 	local FOOT = 6 + CUR + CURHEAD         -- below the rows: the auctions made, one line under its heading
 	local ROW_H = 18
 
-	-- The money columns, from the right: in hand, sold but unpaid, in mail. Each is as wide as the widest it holds
-	-- (its headings too), GAP apart. cols[i] lists every font string in column i, to place them all again.
+	-- The money columns, from the right: in hand, sold but unpaid, in mail. Measure makes each as wide as its widest text.
+	-- cols[i] lists every font string in column i, so Columns can move them when a width changes.
 	local cols = { {}, {}, {} }
 	local widths = { 86, 80, 70 }
 
@@ -572,6 +570,7 @@ do
 		fs:SetWidth(width)
 	end
 
+	-- `span` makes it cover the next column to the left too.
 	local function Column(parent, size, color, i, span)
 		local fs = Rounded(parent, size, color)
 		fs.col, fs.on, fs.span = i, parent, span
@@ -599,7 +598,7 @@ do
 		row.sold = Column(row, 10.5, C.alert, 2)
 		row.mail = Column(row, 10.5, C.alert, 3)
 		row.note = Column(row, 10, C.dim, 2, true)
-		row.note:SetJustifyH("CENTER")   -- spans both columns
+		row.note:SetJustifyH("CENTER")
 		row.name = Name(row, 12)
 		row.name:SetPoint("LEFT", 2, 0)
 		row.name:SetPoint("RIGHT", row.mail, "LEFT", -6, 0)
@@ -609,7 +608,7 @@ do
 			local c = Store.Char(self.guid)
 			UI.Tip(self, c and Store.Name(c) or "A character", self.unseen
 				and "Mail and auctions show after this character opens a mailbox and visits an auctioneer." or nil,
-				{ side = "RIGHT", hints = { { "left", "Show bags" } } })
+				{ side = "RIGHT" })
 		end)
 		row:SetScript("OnLeave", function(self)
 			self.fill:Hide()
@@ -693,7 +692,7 @@ do
 		plate.ever = Column(sums, 10.5, C.text, 1)
 		plate.week = Column(sums, 10.5, C.text, 2)
 		plate.today = Column(sums, 10.5, C.text, 3)
-		plate.names = Name(plate, 12)   -- measures names: the rows' own come and go as the list scrolls
+		plate.names = Name(plate, 12)   -- hidden, to measure names in rows that aren't drawn
 		plate.names:Hide()
 
 		plate.curRule = plate:CreateTexture(nil, "ARTWORK")
@@ -736,7 +735,7 @@ do
 			self.fill:Hide()
 			UI.TipHide(self)
 		end)
-		UI.PadStop(line)   -- its hover says who holds it
+		UI.PadStop(line)   -- so a gamepad can reach its hover
 		plate.curLines[i] = line
 		return line
 	end
@@ -772,7 +771,7 @@ do
 		return n * CUR + CURHEAD
 	end
 
-	-- Each money column as wide as the most it holds; returns the least width and height the plate can be.
+	-- Sets each money column's width from its widest text. Returns the least width and height of the panel.
 	local function Measure(gold, currencies)
 		local money = plate.today
 		local held = { {}, {}, {} }
@@ -793,24 +792,21 @@ do
 				Wide(plate.sumHeads[i], plate.sumHeads[i]:GetText()))
 			across = across + widths[i] + (i > 1 and GAP or 0)
 		end
-		-- (The note spans the two columns left of in hand.)
+		-- The note spans columns 2 and 3, so together they must hold it.
 		widths[2] = math.max(widths[2], Wide(money, "not seen yet") - GAP - widths[3])
 		across = widths[1] + GAP + widths[2] + GAP + widths[3]
 		Columns()
 		local cols = 2 + across + LIST_R
-		-- A row: its name, then the columns.
+		-- The rows, then the head, the auctions made at the bottom, and the currencies.
 		local need = LIST_L + 2 + Widest(plate.names, names) + 6 + cols
-		-- The head: the realm's gold, and what waits beside it.
 		need = math.max(need, 8 + Wide(plate.realm, plate.realm:GetText()) + 8 + Wide(plate.total, plate.total:GetText())
 			+ (plate.waiting:GetText() ~= "" and (GAP + Wide(plate.waiting, plate.waiting:GetText())) or 0) + 8)
-		-- The foot: its title, then the sums under the columns.
 		need = math.max(need, LIST_L + 2 + Wide(plate.sumTitle, plate.sumTitle:GetText()) + 6 + cols)
-		-- A currency: its icon and name, then its total under in hand.
 		for _, cur in ipairs(currencies) do
 			local line = CurrencyLine(1)
 			need = math.max(need, LIST_L + 2 + 12 + 6 + Wide(line.name, cur.name) + 6 + 2 + widths[1] + LIST_R)
 		end
-		-- One row at least between the head and what's under the rows (as the plate lists them: Shell's List).
+		-- Room for at least one row (see plate:List).
 		local tall = 11 + HEAD + FOOT + (#currencies > 0 and (#currencies * CUR + CURHEAD) or 0) - 3 + ROW_H
 		return need, tall
 	end
@@ -883,7 +879,6 @@ do
 			for _, chip in ipairs(row.chips) do lines[#lines + 1] = { chip = chip } end
 		end
 		plate:List(lines, Views.query == "" and "Type to search every character." or "No matches.", rows)
-		-- Least: an item's name (it may shorten) beside how many there are; under it, who holds them and where.
 		local name = plate:Ruler("name", function(p) return UI.Text(p, "", UI.TYPE.body, true) end)
 		local small = plate:Ruler("small", function(p) return Rounded(p, 10.5) end)
 		local who = plate:Ruler("who", function(p) return Name(p, 11) end)
@@ -990,7 +985,6 @@ do
 			local entry = self.entry
 			if not entry then return end
 			self.fill:Show()
-			-- Anchor the tooltip off the slot's corner so the list and the bags stay in view.
 			if ns.Window.Point then ns.Window.Point(entry.bag, entry.slot) end
 			ns.Window.TipAt(self, entry.bag, entry.slot)
 		end)
@@ -1078,8 +1072,8 @@ do
 			local entry = Picked()
 			if not entry then return end
 			local what = entry.count > 1 and ("%s \195\151%d"):format(entry.name or "it", entry.count) or (entry.name or "it")
-			UI.Tip(self, Vendor() and "Sell" or "Drop", (Vendor() and "Sells %s for %s." or "Destroys %s, worth %s."):format(what,
-				ns.Room.Coins(entry.value)), { side = "TOP" })
+			local says = Vendor() and "Sells %s for %s." or entry.value > 0 and "Destroys %s, worth %s." or "Destroys %s."
+			UI.Tip(self, Vendor() and "Sell" or "Drop", says:format(what, ns.Room.Coins(entry.value)), { side = "TOP" })
 		end)
 		plate.key:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 		-- One line each, never wrapped. Another addon's reason gets cut at the wing's edge.
@@ -1128,7 +1122,7 @@ do
 			return WIDTH, "Make room", "", "", { 0, 11 + HEAD + ROW }
 		end
 		local things, why, how, pressing = room.Told()
-		-- Room.lua ranks the kinds.
+		-- Told lists the items by tier, so a caption goes in wherever the tier changes.
 		shown = {}
 		local total, head = 0, nil
 		for _, entry in ipairs(things) do
@@ -1148,8 +1142,7 @@ do
 		local now = Picked()
 		if ns.Window.Point then ns.Window.Point(now and now.bag, now and now.slot) end
 		local count = #things
-		-- Least: the head's lines (the reason may shorten) beside the key; each item's name (it may too) beside its
-		-- worth, and the line under it; each kind's caption beside its sum.
+		-- The least width: the lines above the list beside the Drop button, then each row or caption.
 		local need = 8 + math.max(Lead(plate.why, why), Wide(plate.how, plate.how:GetText())) + 6 + KEY.w + 6
 		local name = plate:Ruler("name", function(p) return UI.Text(p, "", UI.TYPE.body, true) end)
 		local worth = plate:Ruler("worth", function(p) return Rounded(p, 11) end)

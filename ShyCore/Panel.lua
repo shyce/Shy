@@ -1,81 +1,70 @@
--- Plugins for ShyPanel's info bars: the small things you glance at, published by any part of the family. ShyPanel
--- hosts them on one bar or two, and publishes the base ones itself (gold, friends, the clock). A part that knows more
--- about one of those tells it again by id, and what it tells stands over the base one's (ShyBags' gold opens your gold
--- page). A part may publish new ones too (ShyChat's whispers). The list lives here so a part can publish whether
--- ShyPanel is on or not, and in whatever order the parts load.
+-- Shy.Panel: the plugins shown on ShyPanel's info bars (gold, friends, the clock). Any addon can add one, or add to
+-- one by using its id: ShyBags gives ShyPanel's gold plugin a click. The list is here so the load order doesn't
+-- matter, nor whether ShyPanel is on.
 --
--- A plugin can't break the bars: every function of one is called guarded (Shy.Panel.Call). One that fails says
--- nothing until it works again, and its error is told once, to the family's error list.
+-- Plugin functions run through Shy.Panel.Call. One that fails returns nothing, and its error is reported once.
 --
---   Shy.Panel.Add(def)       a plugin, or more of one already told (by id). Nil when def can't be one
---     id                     (needed) its name in saved settings
---     label, desc            its name in menus and settings, and a sentence on what it says
---     say() -> text, color   what it says now: nil leaves it out until it has something to say; "" shows its
---                            picture alone. The text may carry color codes of its own
---     short() -> text, color what it says in brief: its picture and a number. A bar short of room for its words
---                            shows this instead
---     sample                 words as wide as the most it says on a level 60 character, a list of what it can say
---                            (each state: "100%", "Muted"), or function() -> either. Every bar keeps that much room
---                            for it, so a change of its words never moves the others. Unset: what it says now, or
---                            its label while it says nothing
---     repeats                the fact it tells that a piece of the screen may show too ("zone", "clock", "coords").
---                            No bar picks it for you while one does (Shy.Panel.Seen)
---     glyph                  a hover glyph before its words (Hover.GLYPHS), or function() -> one: it may change
---     icon                   a picture in place of a glyph (a file or an id), or function() -> one
---     mark                   a hover glyph for lists and menus only, for a plugin that shows no glyph on its bar
---     tip(owner)             its hover
---     click(owner, button)   what a left click does; hint: that click in a few words (or function() -> them)
---     secure                 a left click that opens a game window, in the game's hands: what Shy.GameClick.Attrs
---                            takes ("character", a game button, its attributes), or function() -> one. It presses
---                            the game's button out of a fight; click then is what the click does where it can't
---                            (in a fight, or without the button). A part's own click or list stands over the
---                            base's secure one
---                            (never call a game window's toggle from click: its scripts would run in our taint)
---     list(owner) -> items   a left click opens these as a menu at it (UI.Menu's items): who is online
---     actions = { { text, click(owner), order, key, secure } }   rows a right click on it lists over the bar's own.
---                            Each part adds its own: told again by key (else text), one stands over the last. secure:
---                            the row opens a game window as a plugin's secure does (click: what it does in a fight)
---                            An action with on() is a checkbox: on() gives its state, click toggles it. One with
---                            slider = { min, max, step, get(), set(value), format(value) } is a slider row
---     more() -> { row }      rows a part adds under a base plugin's hover (UI.Tip's rows)
---     events = { name }      game events after which it is said again, heard while a bar shows it
---     fact                   the Shy.Facts reading that wakes it
---     pulse                  true: it changes every second (the clock); function() -> true while it does (a timer)
---     bar                    the bar it starts on when there are two: "left" (under chat) or "right"
---     at                     where on that bar: "left", "mid" or "right". side: where on the one bar
---     order                  where it stands among the others on its side (outermost first). Unset: after the
---                            told ones, in the order told
---     priority               how much a bar wants it. A bar that picks what it shows takes the highest first, as
---                            long as there is room. On a bar of your own the lowest is hidden first when it is too
---                            narrow (into the "+N" list). 50 when unset
---     on = false             off until you tick it: no bar picks it for you
---     group                  the heading it is listed under in the bars' "Show" menu: "people", "character",
---                            "goods", "world" or "system". Without one it is listed under "More"
---     fits() -> false        the plugin doesn't apply to this character (ammo on a mage): it is left out of
---                            every menu and setting and is never shown
---     base = true            ShyPanel's own: what a part tells stands over it, whichever comes first
---   Shy.Panel.List()         every plugin, by order
+--   Shy.Panel.Add(def)       adds a plugin, or more fields to one. Returns it, or nil if def has no id
+--     id                     required. Saved in settings
+--     label, desc            its name in menus and settings, and one sentence about it
+--     say() -> text, color   its text now. nil hides it, "" shows only its icon. Color codes are allowed
+--     short() -> text, color a shorter version for when the bar is out of room
+--     sample                 the widest text it shows by level 60, a list of everything it can show, or a function that
+--                            returns either. The bar reserves that width, so changes don't move the others. Without
+--                            it: the text now, or the label
+--     repeats                "zone", "clock" or "coords" if the minimap may already show it. While it does, no bar
+--                            picks this plugin for you (Shy.Panel.Seen)
+--     glyph                  a Hover.GLYPHS name before its text, or a function that returns one
+--     icon                   a texture file or id instead of a glyph, or a function that returns one
+--     mark                   a glyph for menus only, for a plugin without one on the bar
+--     tip(owner)             shows its tooltip
+--     more() -> rows         rows to add to another addon's plugin tooltip (UI.Tip's rows)
+--     click(owner, button)   left click. Never open a game window from it: its code would run tainted. Use secure
+--     secure                 opens a game window with a left click, by pressing the game's button: what
+--                            Shy.GameClick.Attrs takes, or a function that returns that. In combat, or without the
+--                            button, `click` runs instead. Another addon's click or list replaces it
+--     list(owner) -> items   a left click opens these as a menu (UI.Menu's items)
+--     actions                right-click menu rows, above the bar's rows: { text, click(owner), order, key, secure }.
+--                            The same key (or text) replaces a row. secure works as above. With on(), which returns its
+--                            state, it's a checkbox. With slider = { min, max, step, get(), set(value), format(value) }
+--                            it's a slider
+--     events = { name }      game events that update it, registered only while a bar shows it
+--     fact                   the Shy.Facts reading that updates it
+--     pulse                  true to update every second, or a function that returns true while it should
+--     bar                    with two bars, the one it starts on: "left" (under chat) or "right"
+--     at                     its place on that bar: "left", "mid" or "right"
+--     side                   the same for a single bar
+--     order                  its order on that side, outermost first. Without one it goes last
+--     priority               which plugins a bar picks first, and hides last when it's too narrow. 50 without one
+--     on = false             never picked for you. You turn it on
+--     group                  its heading in the bars' Show menu: "people", "character", "goods", "world", "system", or
+--                            "More" without one
+--     fits() -> false        doesn't apply to this character (ammo on a mage), so it's left out everywhere
+--     base = true            ShyPanel's version. Fields from other addons replace its fields, in any load order
+--   Shy.Panel.List()         every plugin, in order
 --   Shy.Panel.Get(id)
---   Shy.Panel.Fits(plugin)   false if the plugin's fits() returns false; true otherwise
---   Shy.Panel.Changed(id)    what it says changed: said again wherever it stands
---   Shy.Panel.Call(plugin, key, ...)   its function at key, guarded (a value that isn't one comes back as it is)
---   Shy.Panel.Actions(plugin)          its right-click rows, by order
---   Shy.Panel.Shows(frame, fn)         a piece that shows facts itself: fn(fact) -> true for each it shows now. Asked
---                                      only while the frame is on the screen. The core tells the game's minimap
---   Shy.Panel.Seen(fact)               whether a piece on the screen shows that fact now
--- Bus: "SHY_PANEL_PLUGIN" (id) as one is told; "SHY_PANEL_SAY" (id) from Changed; "SHY_PANEL_SEEN" as a piece that
--- shows a fact shows or hides.
+--   Shy.Panel.Fits(plugin)   false if its fits() returns false
+--   Shy.Panel.Changed(id)    its text changed, so bars read it again
+--   Shy.Panel.Call(plugin, key, ...)   calls plugin[key] safely. If it isn't a function, returns the value
+--   Shy.Panel.Actions(plugin)          its actions, in order
+--   Shy.Panel.Before(a, b)             sort function: whether plugin a comes before b
+--   Shy.Panel.Shows(frame, fn)         registers a frame that already shows some facts. fn(fact) returns true for those
+--                                      it shows now, and is called only while the frame is visible
+--   Shy.Panel.Seen(fact)               whether such a frame shows that fact now
+--   Shy.Panel.Tone(...)                a color by meaning (see below)
+-- Bus: SHY_PANEL_PLUGIN (id) from Add, SHY_PANEL_SAY (id) from Changed, SHY_PANEL_SEEN when a frame from Shows
+-- appears or hides.
 
 local P = { list = {}, byId = {}, told = 0 }
 Shy.Panel = P
 
--- What each field must be. A field of the wrong kind is told and left out; the rest of the plugin stands.
+-- The type of each field. A field of the wrong type is reported and skipped.
 local KINDS = {
 	label = "string", desc = "string", say = "function", short = "function", tip = "function", click = "function", list = "function",
 	sample = { string = true, table = true, ["function"] = true }, repeats = "string",
 	more = "function", fits = "function", actions = "table", events = "table", fact = "string", bar = "string", at = "string",
 	side = "string", order = "number", group = "string", priority = "number", mark = "string",
-	glyph = { string = true, ["function"] = true }, hint = { string = true, ["function"] = true },
+	glyph = { string = true, ["function"] = true },
 	icon = { string = true, number = true, ["function"] = true },
 	pulse = { boolean = true, ["function"] = true },
 	secure = { string = true, table = true, ["function"] = true },
@@ -93,13 +82,13 @@ local function Fits(key, value)
 	return type(value) == want
 end
 
--- Whether a slider action has what a slider row needs: its range, its step, and get and set functions.
+-- Whether an action's slider is complete.
 local function Slides(slider)
 	return type(slider) == "table" and type(slider.min) == "number" and type(slider.max) == "number"
 		and type(slider.step) == "number" and type(slider.get) == "function" and type(slider.set) == "function"
 end
 
--- A part's actions join the ones told before, each by its key. An action needs a text, and a click or a slider.
+-- Adds actions to a plugin, replacing those with the same key.
 local function Join(have, actions)
 	local list = have.actions or {}
 	have.actions = list
@@ -132,7 +121,7 @@ function P.Add(def)
 	end
 	for key, value in pairs(def) do
 		if key == "id" or key == "base" then
-			-- (named, not told)
+			-- not a field of the plugin
 		elseif not Fits(key, value) then
 			Tell(("Shy.Panel: plugin %s's %s is a %s"):format(def.id, key, type(value)))
 		elseif key == "actions" then
@@ -142,18 +131,16 @@ function P.Add(def)
 			have.from[key] = def.base and "base" or "part"
 		end
 	end
-	-- A part's own click opens something of its own: the base's game window goes with it.
+	-- Another addon's click replaces the game window the base one opens.
 	if not def.base and (def.click or def.list) and def.secure == nil then
 		have.secure, have.from.secure = nil, "part"
 	end
-	-- (Told again: what failed may work now.)
-	have.failed = nil
+	have.failed = nil   -- report errors again, since the functions may be new
 	table.sort(P.list, P.Before)
 	Shy:Fire("SHY_PANEL_PLUGIN", def.id)
 	return have
 end
 
--- Which of two stands first: by order, then as told.
 function P.Before(a, b)
 	local x, y = a.order or 1000, b.order or 1000
 	if x ~= y then return x < y end
@@ -171,7 +158,7 @@ function P.Actions(plugin)
 	return plugin and plugin.actions or {}
 end
 
--- A function of a plugin, called so that its failing harms nothing: told once, and nothing comes back.
+-- Takes a pcall's results. Reports the first error of each function.
 local function Back(plugin, key, ok, ...)
 	if ok then return ... end
 	plugin.failed = plugin.failed or {}
@@ -188,19 +175,17 @@ function P.Call(plugin, key, ...)
 	return Back(plugin, key, pcall(fn, ...))
 end
 
--- A plugin applies to this character unless its fits() returns false.
 function P.Fits(plugin)
 	return P.Call(plugin, "fits") ~= false
 end
 
--- Pieces that show facts themselves: frame -> fn(fact).
-P.shows = {}
+P.shows = {}   -- frame -> fn
 function P.Shows(frame, fn)
 	if frame and type(fn) == "function" then P.shows[frame] = fn end
 end
 
--- (A region counts while it is on the screen and not faded out: a look may fade the game's own. The first time one
--- is asked, its showing and hiding is heard: "SHY_PANEL_SEEN" says the facts on the screen may have changed.)
+-- Whether a region is visible and not faded out, since a look may fade the game's. Hooks it the first time, so
+-- SHY_PANEL_SEEN fires when it appears or hides.
 P.heard = {}
 local function Heard() Shy:Fire("SHY_PANEL_SEEN") end
 local function Up(region)
@@ -227,22 +212,19 @@ function P.Seen(fact)
 	return false
 end
 
--- What a value means, as the color a plugin says it in. One list for every plugin, made from the theme's palette and
--- the game's own level colors, so every look and accent stays right. Each is a color kept from call to call, made
--- again in place as the theme changes: a bar sets a color only when the meaning changes. A bar in grey or the
--- accent shows none of them; the palette's alert and bad colors are no meaning but a warning, shown in every mode.
---   Shy.Panel.Tone("good" | "fair" | "poor")   how well it stands: the palette's good, its gold, its bad
---   Shy.Panel.Tone("scale", x)                 x from 0 to 1, in TONE.steps steps from quiet to bright ink
---   Shy.Panel.Tone("level", level)             a level against yours, in the game's colors for it
--- nil (plain ink) for a meaning it doesn't know or a value it can't read.
+-- Colors for a plugin's text, by meaning. A bar set to grey or the accent ignores them.
+--   Shy.Panel.Tone("good" | "fair" | "poor")   the theme's green, gold or red
+--   Shy.Panel.Tone("scale", x)                 x from 0 to 1, from dim to bright in TONE.steps steps
+--   Shy.Panel.Tone("level", level)             the game's difficulty color for that level
+-- Returns nil for an unknown meaning, or a missing or secret value. The same table comes back each time and is updated
+-- in place when the theme changes, so a bar can compare tables to see if the color changed.
 local TONE = { steps = 4, good = {}, fair = {}, poor = {}, scale = {}, level = {} }
 P.TONE = TONE
 local function Mix(out, a, b, t)
 	for i = 1, 3 do out[i] = a[i] + (b[i] - a[i]) * t end
 	return out
 end
--- (Made again in place, so a bar that holds one holds the new one. The theme calls it as it makes a new palette,
--- before it paints what wears one.)
+-- Theme.lua calls this with each new palette, before it repaints anything.
 function P.Retone()
 	local ui = Shy.Theme and Shy.Theme.ui
 	if not ui then return end
@@ -261,7 +243,7 @@ function P.Tone(meaning, value)
 		return TONE.scale[step]
 	elseif meaning == "level" then
 		if type(value) ~= "number" or issecretvalue(value) or value <= 0 then return nil end
-		-- (The game gives one of a few colors of its own: each is kept as ours the first time.)
+		-- The game returns one of a few shared color tables. Each gets one table of ours.
 		local game = GetCreatureDifficultyColor(value)
 		if not game then return nil end
 		local kept = TONE.level[game]
@@ -275,7 +257,7 @@ function P.Tone(meaning, value)
 	return type(color) == "table" and meaning ~= "scale" and meaning ~= "level" and color or nil
 end
 
--- The game's minimap: the zone over it, its clock, and your coordinates on it while the game's option has them.
+-- The game's minimap shows the zone, the clock, and coordinates if that game option is on.
 if MinimapCluster then
 	P.Shows(MinimapCluster, function(fact)
 		if fact == "zone" then return Up(MinimapCluster.ZoneTextButton) end

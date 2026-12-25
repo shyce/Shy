@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffDock|r
 ## Notes: Your bars, chat and meter laid out as one along the bottom |cff888888/shy dock|r
 ## Author: Shyce Cream
-## Version: 6.1.10
-## X-Date: 2026-12-22
+## Version: 6.2.6
+## X-Date: 2026-12-24
 ## IconTexture: Interface\AddOns\ShyDock\Media\ShyDockMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
@@ -21,6 +21,7 @@ ShyDock.lua
 Console.lua
 Bars.lua
 Housing.lua
+Slab.lua
 Rack.lua
 PetBar.lua
 Fight.lua

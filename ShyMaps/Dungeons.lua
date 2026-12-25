@@ -1,35 +1,31 @@
--- The dungeon journal's book: every dungeon and raid the Group Finder lists (Shy.Instances), its bosses in
--- order, what each does and what drops, read out of Data/Dungeons.lua and Data/DungeonLoot.lua as it is asked
--- for, with what you have seen yourself (DungeonSeen.lua). The window (DungeonWindow.lua) and other addons read it here.
---   J.List()                 the instances with a boss list: Shy.Instances' records
---   J.Book(map)              { map, one (the instance), bosses = { { index, encounter, name, npc, display } } }
---   J.Order(map)             the bosses' places in the game's list, in the order they are met: the game's own
---                            order, or for a dungeon the game lists otherwise the order its way meets them in.
---                            The number a boss wears everywhere is its place in this
---   J.Step(map, index)       that number: which boss of the run it is
---   J.Spells(map, index)     { { spell, when, a, b, cues, seen } }: what a boss casts; seen: noted in your own
---                            fights (DungeonSeen.lua), not in the data
---   J.Look(map, index)       what a boss's stage shows: { display } where its look is known, { creature } for one
---                            you have met that the data knows by name alone, nil where neither
---   J.When(row)              "Every 15 to 25 seconds", or nil where nothing is known of when
---   J.Says(spell)            what a spell does, in words: the game's own where it has any, else the sentence the
---                            data carries for it (made from the game's spell numbers), else ""
---   J.Rewards(quest, carried)   what a quest pays: { { item, note ("Choose one" | "You get"), source = "quest" } },
---                            the game's own word for a quest in your log, else Classic's
---   J.Cues(row)              { { key, words, color, mine } }: what a spell asks of a group (mine: of you)
---   J.Loot(map, key)         key a boss's index or "trash": { { item, chance, source, kills, mine } }, the likeliest
---                            first. source: "forever" (recorded in this game by the players of another addon's
---                            database), "seen" (by you or in the making of this data), "classic" (the Classic game's,
---                            which this one may differ from)
---   J.Others(map)            bosses the recorded drops name that the game's own list doesn't: { { name, loot } }
---   J.Door(map)              where you came into the dungeon, as you last did by a loading screen: { north, west,
---                            up }, or nil (DungeonSeen.lua notes it)
---   J.Drops(item)            where an item drops (T:Drops)
---   J.Search(text)           { { map, boss (index or nil), name, under } } for a dungeon's or a boss's name
---   J.ByName(name)           the instance map of the dungeon of that name ("The Deadmines" is "Deadmines")
---   J.Can(kind)              whether you know a spell that answers: "kick", "purge", "M", "C", "D", "P"
---   J.Wanted(item) / J.Want(item, on)   the drops you starred
---   J.CREDIT                 the credit the recorded drops are shown under
+-- Dungeon and raid data for the journal (DungeonWindow.lua): bosses, abilities, loot, sets and quest rewards.
+-- Parsed from Data/ on request and merged with what you've recorded yourself (DungeonSeen.lua).
+--
+-- `map` is an instance map ID. A boss's index is its place in the game's list. The number players see is J.Step.
+--   J.List()                 records from Shy.Instances that have boss data
+--   J.Book(map)              { map, one = its Shy.Instances record, bosses } or nil. Each boss is
+--                            { index, encounter, name, npc, display }, with 0 for an unknown npc or display
+--   J.Order(map)             boss indexes in the order you meet them
+--   J.Step(map, index)       a boss's number in that order
+--   J.Spells(map, index)     { { spell, when, a, b, cues, seen } }. seen: known only from your own fights
+--   J.Met(map, index)        where you met a boss: { north, west, up } if you looted it, and the subzone's name
+--   J.Look(map, index)       { display } or { creature } for the 3D model, or nil
+--   J.When(row)              when a spell is cast, as text, or nil
+--   J.Says(spell)            a spell's description: the game's, else the data's, else ""
+--   J.Cues(row)              { { key, words, color, mine } }: how to deal with a spell. mine: your class can do it
+--   J.Can(kind)              whether you know a spell that answers "kick", "purge", "M", "C", "D" or "P"
+--   J.Loot(map, key)         { { item, chance, source, kills, mine } }, most likely first. key: a boss index or
+--                            "trash". source: "forever" (recorded in this game), "seen" (by you, or by the data's
+--                            maker) or "classic" (may differ here). mine: you've seen it drop
+--   J.Others(map)            { { name, loot } } for creatures with recorded drops that aren't in the boss list
+--   J.Sets(map)              item sets with a piece that drops there
+--   J.Rewards(quest, carried)   { { item, note, source = "quest" } }. carried: it's in your log, so ask the game first
+--   J.Drops(item)            { { map, name, boss, index, chance, source } } or nil. Also T:Drops
+--   J.Door(map)              where you last entered: { north, west, up }, or nil
+--   J.Search(text)           { { map, boss = index or nil, name, under } }
+--   J.ByName(name)           an instance map from its name, with or without "The"
+--   J.Wanted(item), J.Want(item, on), J.WantedIn(map)   starred drops
+--   J.CREDIT                 the credit to show with recorded drops
 
 local ADDON, ns = ...
 local T = ns.T
@@ -39,14 +35,14 @@ local C = UI.colors
 local J = {}
 ns.Dungeons = J
 
--- (Shown wherever the journal lists its sources, as that data's license asks.)
+-- The data's license requires this credit wherever the journal lists its sources. Don't reword it.
 J.CREDIT = "Data from ForeverDB.net (https://foreverdb.net)"
 
 local NONE = {}
 local books = {}
 local data = ns.data or NONE
 
--- A record's fields, by the one character between them.
+-- Splits a record. `sep` is one punctuation character.
 local function Fields(text, sep)
 	local out = {}
 	for field in (text .. sep):gmatch("([^%" .. sep .. "]*)%" .. sep) do out[#out + 1] = field end
@@ -101,8 +97,7 @@ function J.Step(map, index)
 	return book and book.step[index] or index
 end
 
--- (Those the data has bosses for, as J.Book would find them: no book is read for it. The map's places ask it as
--- they are laid, and every book read at once was hundreds of KB.)
+-- Doesn't call J.Book: map pins need this list early, and parsing every book takes hundreds of KB.
 local list
 function J.List()
 	if list then return list end
@@ -117,8 +112,7 @@ end
 ---------------------------------------------------------------------------
 -- What a boss does
 ---------------------------------------------------------------------------
--- A boss's notes from play on this account, and the creature they are under: its creature's, or by its name
--- where the data knows no creature (a boss only this game has, met in play).
+-- Returns your saved record of a boss (DungeonSeen.lua) and its creature ID. Matches by name when the data has no ID.
 local function Noted(map, boss)
 	local notes = T.db and T.db.seen and T.db.seen[map]
 	if not notes then return nil end
@@ -128,8 +122,6 @@ local function Noted(map, boss)
 	end
 end
 
--- Where a boss was met in play: the place you stood as you looted it (north, west, up: where the game says it in
--- there), and the name of the ground you were on. Nil for each that was never noted.
 function J.Met(map, index)
 	local book = J.Book(map)
 	local boss = book and book.bosses[index]
@@ -138,9 +130,8 @@ function J.Met(map, index)
 	return record.w, record.z
 end
 
--- The item sets with a piece among a dungeon's drops: { { set, pieces = { item }, here = { { row, from } } } },
--- the set with the most of its pieces here first. `from`: the boss that drops a piece (its name), or nil for
--- the rest of the dungeon.
+-- Returns { { set, pieces = { item }, here = { { row, from } } } }, the set with the most pieces here first.
+-- from: the boss's name, or nil for trash.
 function J.Sets(map)
 	local book = J.Book(map)
 	if not (book and data.dungeonSets) then return {} end
@@ -169,6 +160,8 @@ function J.Sets(map)
 	return out
 end
 
+-- when: "t" is every a to b seconds, "h" is below a% health, others are in WHEN.
+-- cues: a string of letters, read by J.Cues.
 function J.Spells(map, index)
 	local text = data.dungeonSpells and data.dungeonSpells[map] and data.dungeonSpells[map][index]
 	local out, have = {}, {}
@@ -180,7 +173,7 @@ function J.Spells(map, index)
 			have[spell] = true
 		end
 	end
-	-- What you saw it cast yourself, that the data hasn't: the oftenest first.
+	-- Then casts you've seen that the data doesn't have, most frequent first.
 	local book = J.Book(map)
 	local record = book and book.bosses[index] and Noted(map, book.bosses[index])
 	local seen = {}
@@ -207,12 +200,13 @@ end
 
 local WHEN = {
 	p = "On the pull", d = "As it dies", s = "From the start", k = "When you cast",
-	l = "When one of its own is hurt", b = "Kept up",
+	l = "When an ally is hurt", b = "Kept up",
 }
 function J.When(row)
 	if row.when == "t" then
 		if row.b > row.a and row.a > 0 then return ("Every %d to %d seconds"):format(row.a, row.b) end
 		local every = math.max(row.a, row.b)
+		if every == 1 then return "Every second" end
 		return every > 0 and ("Every %d seconds"):format(every) or "Through the fight"
 	elseif row.when == "h" then
 		return row.a > 0 and ("Below %d%% health"):format(row.a) or "When it's hurt"
@@ -226,9 +220,7 @@ function J.Says(spell)
 	return data.dungeonSays and data.dungeonSays[spell] or ""
 end
 
--- Whether you know a spell of a kind (Data/Dungeons.lua's dungeonAnswers), asked once a session and again
--- when your spells change.
-local can = {}
+local can = {}   -- J.Can's cache, cleared when your spells change
 function J.Can(kind)
 	local known = can[kind]
 	if known ~= nil then return known end
@@ -245,7 +237,8 @@ end
 
 local DISPEL = { M = "Magic", C = "Curse", D = "Disease", P = "Poison" }
 local HOLDS = { f = "Fears", r = "Roots", x = "Silences", z = "Takes someone out", t = "Stuns", m = "Charms" }
--- What a spell asks of a group, the part that is yours to answer first.
+-- What your class can do comes first. "u" means the boss casts it on itself, so a magic effect is purged, not
+-- dispelled, and it doesn't hit the group.
 function J.Cues(row)
 	local out = {}
 	local cues = row.cues
@@ -286,7 +279,7 @@ end
 ---------------------------------------------------------------------------
 -- What drops
 ---------------------------------------------------------------------------
-local RANK = { forever = 3, seen = 2, classic = 1 }
+local RANK = { forever = 3, seen = 2, classic = 1 }   -- which source's drop chance to show when several have one
 function J.Loot(map, key)
 	local rows, by = {}, {}
 	local function Add(item, chance, source, kills)
@@ -315,7 +308,7 @@ function J.Loot(map, key)
 		local item = tonumber(f[1])
 		if item then Add(item, tonumber(f[2]), f[3] == "s" and "seen" or "classic", tonumber(f[4])) end
 	end
-	-- What you have seen yourself: its own row where nothing else has the item, a mark on the row where something does.
+	-- Your own loot adds a row only for an item no source has. Otherwise it just marks the row.
 	local book = J.Book(map)
 	local boss = book and type(key) == "number" and book.bosses[key]
 	local record = boss and Noted(map, boss)
@@ -336,7 +329,6 @@ function J.Loot(map, key)
 	return rows
 end
 
--- What a quest pays. One in your log is asked of the game; another is as Classic had it.
 function J.Rewards(quest, carried)
 	local out = {}
 	local function Add(item, note)
@@ -353,6 +345,7 @@ function J.Rewards(quest, carried)
 		end
 		if #out > 0 then return out end
 	end
+	-- Classic's rewards: "c" for a choice, "g" for given, each followed by the item ID.
 	local text = data.dungeonRewards and data.dungeonRewards[quest]
 	for kind, item in (text or ""):gmatch("([cg])(%d+)") do
 		Add(tonumber(item), kind == "c" and "Choose one" or "You get")
@@ -380,14 +373,13 @@ function J.Door(map)
 	return doors and doors[map]
 end
 
--- Where an item drops, looked up on first request: scan the drop strings for the item ID directly
--- and parse only the matching record without materializing full boss or trash loot tables.
-local where, whereCount = {}, 0
+-- J.Drops runs for every item tooltip, so it searches the raw drop strings instead of building loot tables.
+local where, whereCount = {}, 0   -- item -> its drops, or false for none
 local WHERE_MOST = 1024      -- items kept before the cache resets
 local SEMICOLON, COLON, BYTE_S = 59, 58, 115
 
--- Finds one item's record in a semicolon-delimited drop string without allocating tables.
--- Returns hit, chance, source (source is "forever" when isSeen is true, else "seen"/"classic").
+-- Finds an item in a drop string (item:chance:source;...) without creating tables. isSeen: the string is from
+-- dungeonSeen, where the third field is kills instead of a source. Returns found, chance, source.
 local function FindDrop(text, idStr, isSeen)
 	if not text then return false end
 	local at = 1
@@ -417,7 +409,6 @@ local function FindDrop(text, idStr, isSeen)
 	end
 end
 
--- Whether any noted boss record in map notes has the given item.
 local function NotesHaveItem(mapNotes, item)
 	if not mapNotes then return false end
 	for _, record in pairs(mapNotes) do
@@ -426,7 +417,7 @@ local function NotesHaveItem(mapNotes, item)
 	return false
 end
 
--- Extracts the boss name (second ^-delimited field) from a raw dungeon boss record without building J.Book.
+-- Reads the name from a raw boss record (encounter^name^...).
 local function BossName(record)
 	if not record then return nil end
 	local a = record:find("^", 1, true)
@@ -435,7 +426,7 @@ local function BossName(record)
 	return b and record:sub(a + 1, b - 1) or record:sub(a + 1)
 end
 
--- Resolves an instance's display name without forcing Shy.Instances.List() to parse all 45+ instances on cold lookup.
+-- An instance's name. Before the list is built, it's read from the raw data so a tooltip doesn't parse every instance.
 local instNames = {}
 local function InstanceName(map)
 	if list then
@@ -466,7 +457,7 @@ local function InstanceName(map)
 	return cached or nil
 end
 
--- Reads one item's drop info from a boss or trash key without building J.Loot's full table or J.List().
+-- Every place an item drops, or nil. Picks a source the same way as J.Loot.
 local function Lookup(item)
 	local idStr, found = tostring(item), nil
 	local seen, ours, records = data.dungeonSeen or NONE, data.dungeonLoot or NONE, data.dungeons or NONE
@@ -530,20 +521,18 @@ local function Forget()
 	wipe(where)
 	whereCount = 0
 end
--- What you looted yourself is among the answers.
+-- The cached answers include your own loot.
 Shy:On("SHY_MAPS_SEEN", Forget)
 if Shy.Memory then Shy.Memory.Cache("dungeons: where items drop", Forget, function() return whereCount end) end
 
 ---------------------------------------------------------------------------
--- Finding, and what you want
+-- Search and starred drops
 ---------------------------------------------------------------------------
--- A name as it is compared: small letters, without a leading "the".
 local function Plain(name)
 	return (name or ""):lower():gsub("^the%s+", "")
 end
 
--- The instance map of the dungeon a name is (an entrance's on the world map), or nil.
-local named
+local named   -- plain name -> instance map
 function J.ByName(name)
 	if not named then
 		named = {}
@@ -578,7 +567,7 @@ function J.Want(item, on)
 	Shy:Fire("SHY_MAPS_WANT", item, on and true or false)
 end
 
--- The drops you starred that a dungeon has: { { item, boss (its name or nil) } }.
+-- Returns { { item, boss, index } } for one dungeon. boss (a name) and index are nil when it drops from trash.
 function J.WantedIn(map)
 	local out = {}
 	if not (T.db and next(T.db.want)) then return out end
@@ -594,5 +583,4 @@ function J.WantedIn(map)
 	return out
 end
 
--- Your spells changed: what you can answer is asked again.
 Shy:On("SHY_SPELLS", function() wipe(can) end)

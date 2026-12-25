@@ -1,5 +1,5 @@
 -- The game's resting zzz on your frame (ns.Rest, T.db.rest), off the portrait or on the top edge without one.
--- Only our own regions change, so it works in combat. The frame under it takes the clicks.
+-- Only our regions change, so it works in combat. The frame under it takes the clicks.
 
 local ADDON, ns = ...
 local T = ns.T

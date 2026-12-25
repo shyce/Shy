@@ -1,5 +1,5 @@
 -- Buying a commodity by count: the game quotes the price, then a second press pays it. One purchase runs at a time,
--- shared by the Buy page and other addons (T:Quote, T:Pay). Each step needs its own click, so nothing is paid unasked.
+-- shared by the Buy page and other addons (T:Quote, T:Pay). Each step needs a click, so nothing is paid unasked.
 --   ns.Purchase.Quote(item, count)   asks the price. Returns true, or false while a payment is under way.
 --   ns.Purchase.Pay()                pays the current quote. Returns true, or false with no quote.
 --   ns.Purchase.Quoted()             returns item, count, total, paying for the current quote, or nil. total is nil

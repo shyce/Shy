@@ -1,20 +1,14 @@
--- The journal's loot: a row an item. Its picture in a slot; its name in its quality's color, which has its line
--- to itself; under it what it is, and at that line's end what ShyGear makes of it for you (an arrow and what you
--- gain: said whole, what the item is giving way where the row is narrow); at the right how often it drops over a
--- fine bar of that share, and a star for one you want. Whose count a chance is stands once, in the head of the rows it is
--- true of (the window lays a list by source: Loot.BySource), never on every row.
---   Loot.Lay(parent, y, width, rows, x) -> y  lays rows (J.Loot's, or a quest's rewards) down a page from y, x in
---                                             from its left, a pool per parent. A row's `note` leads the line
---                                             under its name ("Choose one")
---   Loot.Clear(parent)                        puts a page's rows away
---   Loot.Pick(rows) -> rows, left out         the rows to show, by the two choices. "For me" keeps what ShyGear
---                                             calls an upgrade, now or later, and what it says nothing of (a
---                                             recipe, a bag, what starts a quest); "Everything" keeps all
---   Loot.BySource(rows) -> { { key, rows, kills } }   "here" (recorded in this game, or seen by you), then "classic"
---   Loot.Bar(parent, onChange) -> frame       the choices themselves (nil without ShyGear: nothing to choose by)
---   Loot.Verdict(item) -> verdict             ShyGear's, or nil
---   Loot.OnLate(fn)                           fn() when something a list was picked by has come in since (an
---                                             item the game hadn't told of): the list is to be picked again
+-- Item rows for the journal: icon, name, item type, ShyGear's verdict, drop chance, and a star to get told when it
+-- drops. Also adds "Drops from" lines to item tooltips.
+--   Loot.Lay(parent, y, width, rows, x) -> y   adds rows from J.Loot or J.Rewards at y and returns the y below them.
+--                                       A row's `note` goes before its item type ("Choose one")
+--   Loot.Clear(parent)                  hides every row on a page
+--   Loot.Pick(rows) -> rows, hidden     filters and sorts by the player's choices. hidden: how many were left out.
+--                                       "For me" keeps items ShyGear has no verdict for, like recipes and bags
+--   Loot.BySource(rows) -> { { key, rows, kills } }   splits into "here" (this game) and "classic"
+--   Loot.Bar(parent, onChange) -> frame   the buttons for those choices, or nil without ShyGear
+--   Loot.Verdict(item) -> verdict       ShyGear's, or nil when there's none or the item is still loading
+--   Loot.OnLate(fn)                     fn runs when an item finishes loading, so the list can be picked again
 
 local ADDON, ns = ...
 local T = ns.T
@@ -28,24 +22,21 @@ local Loot = {}
 ns.Journal.Loot = Loot
 
 local L = {
-	row = 32, gap = 0, icon = 24, pad = 4, words = 8,    -- words: from the picture to the name
-	line = 3,                  -- its two lines stand this far inside the row's top and foot
-	star = 11, starRoom = 22,  -- the star, and the room it stands in at the row's right end
-	chance = 44,               -- the chance's column: the number over its bar
-	bar = 2,                   -- that bar's height
-	least = 56,                -- what an item is keeps this much of its line at the least
-	arrow = 9,                 -- its arrow
-	choices = 20,
-	late = 0.2,                -- seconds from an item coming in to the list being picked again
-	most = 2,                  -- the places an item's hover names
+	row = 32, gap = 0, icon = 24, pad = 4, words = 8,    -- words: from the icon to the name
+	line = 3,                  -- from the row's top to the name, and from its bottom to the second line
+	star = 11, starRoom = 22,  -- the star, and its clickable width
+	chance = 44,               -- width of the drop chance bar
+	bar = 2,                   -- height of that bar
+	least = 56,                -- smallest width for the item type
+	arrow = 9,                 -- upgrade arrow
+	choices = 20,              -- height of the "For me" and sort buttons
+	late = 0.2,                -- seconds to wait for more items before running OnLate
+	most = 2,                  -- places listed in a tooltip
 }
 local VERDICT = { later = "Later", same = "About the same", worse = "Worse than yours", cant = "Can't use" }
 local NOT_MINE = { same = true, worse = true, cant = true }   -- what "For me" leaves out
 
--- A line of the journal's page (a drop, a spell, a boss, a quest): no box round it, the page being one surface
--- and not a grid of them: a hairline under it; under the mouse a wash of your color in from its left edge and a
--- bar of it on that edge.
---   Journal.Line(row)   row:Glow(on)
+-- Styles any journal row: a line below it, and row:Glow(on) for the mouseover highlight.
 function ns.Journal.Line(row)
 	row.rule = row:CreateTexture(nil, "BACKGROUND", nil, 1)
 	row.rule:SetPoint("BOTTOMLEFT", 0, 0)
@@ -77,10 +68,10 @@ function ns.Journal.Line(row)
 	return row
 end
 
-local pools = {}             -- parent -> its rows
-local shown = {}             -- item -> rows showing it now (painted again as the game tells of the item)
-local verdicts = {}          -- item -> ShyGear's verdict (false: none), until the gear changes
-local late = {}              -- who is told when a list is to be picked again
+local pools = {}             -- parent -> its rows, reused
+local shown = {}             -- item -> { [row] = true }, repainted when the item loads
+local verdicts = {}          -- item -> ShyGear's verdict or false, cleared when your gear changes
+local late = {}              -- OnLate callbacks
 local waiting = false
 
 local function Gear()
@@ -92,7 +83,6 @@ function Loot.OnLate(fn)
 	late[#late + 1] = fn
 end
 
--- Tells, once a moment, that what a list was picked by has changed.
 local function Late()
 	if waiting then return end
 	waiting = true
@@ -148,7 +138,6 @@ function Loot.Pick(rows)
 	return out, left
 end
 
--- A list by whose count it is: what was recorded in this game (or seen by you) first, then Classic's.
 function Loot.BySource(rows)
 	local here, classic = { key = "here", rows = {}, kills = 0 }, { key = "classic", rows = {}, kills = 0 }
 	for _, row in ipairs(rows) do
@@ -173,8 +162,7 @@ local function Hex(color)
 	return ("|cff%02x%02x%02x"):format(math.floor(color[1] * 255 + 0.5), math.floor(color[2] * 255 + 0.5), math.floor(color[3] * 255 + 0.5))
 end
 
--- What an item is, in a line: where it is worn and its kind ("Chest  ·  Mail"), or its kind alone; and the
--- least of it, for a row with no room for both.
+-- Returns "Chest  ·  Mail", and a shorter version for narrow rows. `where` is an INVTYPE_ name.
 local function What(kind, subKind, where)
 	local slot = where and where ~= "" and _G[where] or nil
 	if slot == "" then slot = nil end
@@ -191,7 +179,7 @@ local function Paint(row)
 	row.link = link
 	local what, short = "", ""
 	if not name then
-		-- (Not told of yet: asked for, and painted again as the answer comes.)
+		-- Still loading. GET_ITEM_INFO_RECEIVED repaints the row.
 		C_Item.RequestLoadItemDataByID(item)
 		row.icon:SetTexture(C_Item.GetItemIconByID(item))
 		row.name:SetText("")
@@ -210,7 +198,6 @@ local function Paint(row)
 	end
 	if data.mine then what = (what ~= "" and (what .. "  \194\183  ") or "") .. Hex(C.good) .. "You've seen it drop|r" end
 	row.sub:SetText(what)
-	-- What it is to you: an arrow and what you gain for an upgrade, a quiet word for the rest.
 	local v = name and Loot.Verdict(item)
 	local cant = v and v.kind == "cant"
 	local words, color, arrow = "", C.dim, false
@@ -229,7 +216,6 @@ local function Paint(row)
 	row.arrow:SetShown(arrow)
 	row.icon:SetDesaturated(cant and true or false)
 	row:SetAlpha(cant and 0.5 or 1)
-	-- How often: the number over a bar of that share.
 	local chance = data.chance
 	row.chance:SetText(Percent(chance))
 	row.track:SetShown(chance ~= nil)
@@ -237,7 +223,7 @@ local function Paint(row)
 	if chance then row.fill:SetWidth(math.max(1, L.chance * math.min(chance, 100) / 100)) end
 	local want = J.Wanted(item)
 	UI.Tint(row.star.glyph, want and C.alert or C.dim, want and 1 or 0.3)
-	-- The words' room: the name has its line; under it the verdict is said whole, what the item is in what is left.
+	-- On the second line the verdict gets its full width, and the item type gets the rest.
 	local room = row.room or 200
 	local mark = arrow and L.arrow + 5 or 0
 	local said = words ~= "" and math.min(row.verdict:GetUnboundedStringWidth() + 2, room - mark - L.least) or 0
@@ -245,11 +231,10 @@ local function Paint(row)
 	row.name:SetWidth(room)
 	local left = math.max(L.least - 12, room - said - mark - (said > 0 and 12 or 0))
 	row.sub:SetWidth(left)
-	-- (No room for all it is beside the verdict: the least of it said whole, its note or where it is worn.)
 	if not data.mine and row.sub:GetUnboundedStringWidth() > left then row.sub:SetText(short) end
 end
 
--- (A row of these says where it drops already: its hover leaves that out, row.saysWhere.)
+-- saysWhere: the journal already shows where it drops, so its tooltip leaves out "Drops from".
 local function Tip(row)
 	row.saysWhere = true
 	UI.GameTipAt(row):SetItemByID(row.data.item)
@@ -272,7 +257,7 @@ local function Make(parent)
 	row.sub:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", L.pad + L.icon + L.words, L.line)
 	row.sub:SetJustifyH("LEFT")
 	row.sub:SetWordWrap(false)
-	-- From the right: the star, the chance over its bar, what ShyGear says with its arrow before it.
+	-- The rest is anchored from the right: star, chance, verdict, arrow.
 	row.star = CreateFrame("Button", nil, row)
 	row.star:SetSize(L.starRoom, L.row)
 	row.star:SetPoint("RIGHT", 0, 0)
@@ -321,7 +306,7 @@ local function Make(parent)
 		self:Glow(false)
 		GameTooltip:Hide()
 	end)
-	-- A held key links it in chat or tries it on, as the game's own item buttons do.
+	-- Shift-click links it in chat and Ctrl-click tries it on, by default.
 	row:SetScript("OnClick", function(self)
 		if self.link and IsModifiedClick() then HandleModifiedItemClick(self.link) end
 	end)
@@ -369,11 +354,10 @@ function Loot.Lay(parent, y, width, rows, x)
 	return y
 end
 
--- The list's choices. Nothing to choose by without ShyGear.
 function Loot.Bar(parent, onChange)
 	if not Gear() then return nil end
 	local bar = CreateFrame("Frame", nil, parent)
-	local telling = false    -- the choices being set to what is kept, not made
+	local telling = false    -- true while Refresh selects buttons, so it isn't taken for a click
 	bar.mine = UI.Segments(bar, { "For me", "Everything" }, function(i)
 		if telling then return end
 		T.db.journal.forMe = i == 1
@@ -397,7 +381,7 @@ function Loot.Bar(parent, onChange)
 	return bar
 end
 
--- Any item's hover says where it drops (T.db.drops): the likeliest two, and how many more.
+-- "Drops from" lines in item tooltips, for the "Where items drop" setting (T.db.drops).
 local function ByChance(x, y)
 	return (x.chance or -1) > (y.chance or -1)
 end
@@ -414,19 +398,24 @@ local function Where(about, tip)
 		tip:AddDoubleLine("Drops from " .. from, chance ~= "" and (chance .. (drop.source == "classic" and " in Classic" or "")) or "",
 			C.text[1], C.text[2], C.text[3], C.dim[1], C.dim[2], C.dim[3])
 	end
-	if #drops > L.most then tip:AddLine(("and %d more places"):format(#drops - L.most), C.dim[1], C.dim[2], C.dim[3]) end
+	local more = #drops - L.most
+	if more > 0 then tip:AddLine(more == 1 and "and 1 more place" or ("and %d more places"):format(more), C.dim[1], C.dim[2], C.dim[3]) end
 end
+-- Tooltips keep the lines until the stamp changes. What you loot yourself can add to them.
+local stamp = 0
+Shy:On("SHY_MAPS_SEEN", function() stamp = stamp + 1 end)
 Shy.Tips.Add({ id = "where it drops", order = 30, on = function() return T.db ~= nil and T.db.drops == true and not T.asleep end,
-	stamp = function() return 1 end, build = function(about, out)
+	stamp = function() return stamp end, build = function(about, out)
 		if not (type(about.owner) == "table" and about.owner.saysWhere) then Where(about, out) end
 	end,
 	per = function(about) return type(about.owner) == "table" and about.owner.saysWhere and 1 or 0 end })
 
--- The game told of an item a row asked for: the rows showing it say so, and a list picked without it is picked again.
+-- An item finished loading. If its verdict was missing, the list may have been filtered wrong, so pick it again.
 local events = CreateFrame("Frame")
 events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-events:SetScript("OnEvent", function(_, _, item)
-	if not item then return end
+events:SetScript("OnEvent", function(_, _, item, success)
+	-- Painting the row of an item that failed would request it again, and again.
+	if not (item and success) then return end
 	local asked = verdicts[item] == nil and Gear() ~= nil
 	verdicts[item] = nil
 	local any = false

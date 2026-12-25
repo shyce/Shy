@@ -10,7 +10,7 @@
 -- are off.
 --
 -- One plan (Marks) builds both the game's slots (Build) and the stand-ins on ShyFrames' test party (Stand).
--- Sample members have no auras for the game to draw, so the same recipes run on our own buttons.
+-- Sample members have no auras for the game to draw, so the same recipes run on our buttons.
 
 local ADDON, ns = ...
 local T, K = ns.T, ns.Kit
@@ -88,7 +88,7 @@ local function Marks(room, seats)
 		marks[#marks + 1] = { key = seat.key, filter = "HELPFUL|PLAYER", spec = heal, corner = "BOTTOMLEFT", x = x, lift = OVER,
 			filters = { includeSpellIDs = seat.spells }, seat = i }
 	end
-	-- Any debuff. Above it, one you can remove (the game's own check: "RAID" in the debuff filter).
+	-- Any debuff. Above it, one you can remove (the game checks that: "RAID" in the filter).
 	marks[#marks + 1] = { key = "harm", filter = "HARMFUL", spec = harm, corner = "BOTTOMRIGHT", x = -room.ends, lift = 0 }
 	marks[#marks + 1] = { key = "cure", filter = "HARMFUL|RAID", spec = harm, corner = "BOTTOMRIGHT", x = -room.ends, lift = OVER,
 		light = true }
@@ -123,7 +123,7 @@ local function BuildAll()
 	end)
 end
 
--- What a sample member has on, from the party's own numbers: which of your seats are lit (fraction of time left;
+-- What a sample member has on, by party index: which of your seats are lit (fraction of time left;
 -- `count` on a seat is its stack size), a debuff's type, and whether you could remove it.
 local SAMPLE = {
 	{ seats = { 0.8, 0.35, 0.6 }, count = { [3] = 3 }, harm = "None" },
@@ -132,7 +132,7 @@ local SAMPLE = {
 	{ seats = { 0.25, false, false, 0.9 } },
 }
 
--- Our own button that records what the game's aura button would be told, so the recipe builds exactly what it
+-- A stand-in that records what the game's aura button would be given, so the recipe builds exactly what it
 -- builds on the game's.
 local function Button(parent)
 	local b = CreateFrame("Frame", nil, parent)
@@ -150,8 +150,9 @@ local function Button(parent)
 end
 
 -- A debuff icon for a stand-in: an enemy spell from your spellbook (real debuff art, any class), or none, so the
--- type's own icon shows.
+-- type's icon shows.
 local harmIcon
+local BANDAGED = 11196   -- Recently Bandaged, a debuff without a dispel type
 local function HarmIcon()
 	if harmIcon == nil then
 		harmIcon = false
@@ -172,7 +173,8 @@ local function HarmIcon()
 	return harmIcon
 end
 
--- Tells a stand-in what the game would tell the real mark, and starts its on-show animation.
+-- Gives a stand-in what the game would give the real mark: its icon, time left (0 to 1), count and debuff type
+-- (`kind`). Then plays its on-show animation.
 local function Tell(b, picture, left, count, kind)
 	if b.icon and picture then b.icon:SetTexture(picture) end
 	if b.bar then b.bar:SetValue(left or 1) end
@@ -186,7 +188,7 @@ local function Tell(b, picture, left, count, kind)
 	for _, group in ipairs(b.shown) do group:Play() end
 end
 
--- One stand-in on `holder` for `mark` of `plan`, if combat would have lit it.
+-- One stand-in on `holder` for `mark`, if the sample member's `plan` has a buff or debuff for it.
 local function StandIn(holder, level, mark, plan, cell, room, seats)
 	local left = mark.seat and plan.seats[mark.seat]
 	local harm = plan.harm and ((mark.key == "cure" and plan.cure) or (mark.key == "harm" and not plan.cure))
@@ -200,14 +202,15 @@ local function StandIn(holder, level, mark, plan, cell, room, seats)
 		end
 		Tell(b, C_Spell.GetSpellTexture(first), left, plan.count and plan.count[mark.seat])
 	else
-		local picture = HarmIcon()
-		Tell(b, picture or nil, nil, nil, plan.harm)
+		-- "None" has no icon, and SetAuraDispelTypeIcon errors on it.
+		local picture = HarmIcon() or plan.harm == "None" and C_Spell.GetSpellTexture(BANDAGED) or nil
+		Tell(b, picture, nil, nil, plan.harm)
 		if not picture and b.icon then AuraUtil.SetAuraDispelTypeIcon(b.icon, plan.harm) end
 	end
 end
 
--- A sample member's stand-ins: the plan's marks that combat would light. Each is made on its own, so one failing
--- leaves the rest. The holder is kept either way and never rebuilt.
+-- A sample member's stand-ins, one for each mark in its plan. Each is made separately, so an error in one doesn't
+-- stop the rest. The holder is kept either way and never rebuilt.
 local function Stand(cell, room, seats)
 	local plan = cell.plan or SAMPLE[cell.index] or SAMPLE[2]
 	local button = cell.button
@@ -240,8 +243,8 @@ local function Sample()
 	end
 end
 
--- ShyFrames' raid cells get the same marks. A cell holds whoever the game puts in it, so its marks are told again
--- whenever that changes, and after combat.
+-- ShyFrames' raid cells get the same marks. The game decides who is in a cell, so its marks are set again whenever
+-- that changes, and after combat.
 local raid = {}            -- key -> { c, unit, button, bar, live, plan, sample, stands = { plan -> holder } }
 local raidDue = false
 

@@ -1,20 +1,19 @@
--- The bars' addresses in the game's numbering. Bar N here is the game's bar N: its action slots and the binding
--- command each button answers, so key binds, the keys a class addon lays out and saved setups all match.
+-- Which action slots and binding command each bar uses. They match the game's bars, so key binds and saved setups
+-- keep working.
 --
---   Slots.List()               every bar's address, bar1 to bar8: { id, page, command, key, title }
---   Slots.Get(id)              one ("bar2"); nil for none
---   Slots.Slot(id, index)      the action slot that button holds on the bar's own page
---   Slots.Command(id, index)   the binding command of that button ("MULTIACTIONBAR1BUTTON3")
---   Slots.ByCommand(command)   id, index for a binding command; nil for one of no bar here
---   Slots.Name(id, index)      the button's global name ("ShyBarsBar2Button3")
+--   Slots.List()               bar1 to bar8, each { id, page, command, key, title }
+--   Slots.Get(id)              one of them, such as "bar2", or nil
+--   Slots.Slot(id, index)      the action slot of a button on the bar's default page
+--   Slots.Command(id, index)   its binding command ("MULTIACTIONBAR1BUTTON3")
+--   Slots.ByCommand(command)   the bar id and button index for a command, or nil
+--   Slots.Name(id, index)      its global name ("ShyBarsBar2Button3")
 
 local ADDON, ns = ...
 
 local Slots = {}
 ns.Slots = Slots
 
--- page: the game's action page for the bar (Blizzard_ActionBar's MultiActionBars.lua). command: the binding
--- commands of its buttons, the number left off (Bindings.xml). The main bar's page is the first.
+-- page: the action page the bar shows. command: its binding commands, without the button number.
 local LIST = {
 	{ id = "bar1", page = 1, command = "ACTIONBUTTON" },
 	{ id = "bar2", page = BOTTOMLEFT_ACTIONBAR_PAGE, command = "MULTIACTIONBAR1BUTTON" },
@@ -28,7 +27,7 @@ local LIST = {
 local BY_ID, BY_COMMAND = {}, {}
 for n, slot in ipairs(LIST) do
 	slot.key = "Bar" .. n
-	-- (The words the family lists the bar by, from the one list of bars.)
+	-- "Main bar", "Bar 2" and so on.
 	local known = Shy.Bars and Shy.Bars.Get(slot.id)
 	slot.title = known and known.title or slot.key
 	BY_ID[slot.id] = slot

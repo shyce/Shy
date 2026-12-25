@@ -1,39 +1,39 @@
--- Things stood in a row and carried from place to place in it. The one carried follows the mouse, the others glide
--- aside to open its room, and it glides home where it is let go. Something from outside is shown its room the same
--- way. The owner draws its things, says where the mouse is and steps the lane; the lane keeps the places and the motion.
+-- Shy.UI.Lane: a row of things you can drag into a new order. The others slide aside to open a gap for the dragged one.
+-- The lane only does the positions and the motion. You draw the things, read the mouse and call Step.
+--
+-- A thing is a table of yours with .w, its width. The lane sets .x (where it is) and .to (where it's going). A `place`
+-- is its number in the list.
 --
 --   local lane = Shy.UI.Lane(opts)
---     list             the owner's own table of things, in order (one is made without it)
---     gap              between two things
---     slide            how fast a thing glides: the share of what is left, a second (16)
---     put(thing, x)    stand a thing at x from the lane's start
---     cursor() -> x    where the mouse is along the lane; nil while that can't be told: the carried thing waits
---     hold(x, w) -> x  where a carried thing may stand (without it: inside the lane's length)
---     lift(thing, on)  taken up; and home again, once it has glided there
+--     list             your table of things, in order. The lane keeps it up to date
+--     gap              space between two things
+--     slide            speed: the share of what's left covered per second (default UI.MOTION.slide)
+--     put(thing, x)    draw a thing at x from the lane's start. Required
+--     cursor() -> x    where the mouse is along the lane. nil leaves the dragged thing where it is
+--     hold(x, w) -> x  limits where the dragged thing can go. Default: within the lane
+--     lift(thing, on)  true when picked up, false once it has slid into place after the drop
 --     length(total)    the lane's length changed
---     wake()           something moves: step the lane until Step says it is still
---     rest(lane)       everything is where it goes
---     hand             a name: while a thing is carried the core is told (Shy.HUD.Hand), so no hover opens and no
---                      handle lights under the mouse. Leave it out if the owner calls Shy.HUD.Hand itself
---   A lane whose things don't stand one after another (two ends and a middle) gives its own places:
---     lay(lane) -> length     sets every thing's .to but the carried one's, with room lane.wide wide left at lane.room
---     find(lane, x, w) -> place   where a thing w wide, its left at x, would land: any value, nil for nowhere
---     land(lane, thing, place)    puts a thing let go of in its place: the list in its new order
---   A thing is a table of the owner's. The owner sets .w, how wide it is. The lane keeps .x, where it stands, and
---   .to, where it is going.
+--     wake()           start calling Step, until it returns false
+--     rest(lane)       everything has stopped moving
+--     hand             a name for Shy.HUD.Hand, which turns tooltips and handles off during the drag. Leave it out if
+--                      you call that yourself
+--   For another arrangement than a plain row, give all three (a `place` can then be any value):
+--     lay(lane) -> length     sets .to for everything but lane.carried, leaving a gap lane.wide wide at lane.room
+--     find(lane, x, w) -> place   where a thing w wide with its left at x would land. nil for nowhere
+--     land(lane, thing, place)    puts a dropped thing at its place in the list
 --
---   lane:Set(list)     the things, in order (nil: the list as it is). One with no .x stands where it goes
---   lane:Lay()         a thing's width changed: every place again
---   lane:Lift(thing, grab)    taken up, held `grab` from its left. False when it can't be
---   lane:Drop() -> thing, place    let go of: it is in the list there
---   lane:Cancel(gone)  put down where it was. gone: it left the lane meanwhile
---   lane:Aim(w, x) -> place   room w wide shown for something from outside, its middle at x
---   lane:Unaim() -> place     the room closes: where it was
---   lane:Move(thing, place)   to another place in the list, gliding. False when it can't be
---   lane:Place(thing) -> its place in the list, how many there are
---   lane:Step(elapsed) -> true while anything moves
---   lane:Snap()        everything where it goes, at once; a carried thing is let go of
---   lane.list, lane.carried, lane.room (a place), lane.wide (its width), lane.total (the lane's length)
+--   lane:Set(list)     replaces the things. nil keeps the list. New ones (no .x) appear in place without sliding
+--   lane:Lay()         call after changing a thing's width
+--   lane:Lift(thing, grab)    starts a drag. grab: the mouse's distance from its left. false if it can't
+--   lane:Drop() -> thing, place    ends the drag and puts it in the list there
+--   lane:Cancel(gone)  ends the drag and puts it back. gone: it isn't in the lane anymore
+--   lane:Aim(w, x) -> place   opens a gap for something dragged in from outside, w wide with its middle at x
+--   lane:Unaim() -> place     closes that gap, and returns where it was
+--   lane:Move(thing, place)   slides it to another place. false if it can't
+--   lane:Place(thing) -> place, count    nil if it isn't in the lane
+--   lane:Step(elapsed) -> moving
+--   lane:Snap()        ends any drag, and puts everything in place at once
+--   lane.list, lane.carried, lane.room (the gap's place), lane.wide (its width), lane.total (the lane's length)
 
 local UI = Shy.UI
 local abs, max, min = math.abs, math.max, math.min
@@ -41,20 +41,20 @@ local abs, max, min = math.abs, math.max, math.min
 local Lane = {}
 Lane.__index = Lane
 
-local SLIDE = UI.MOTION.slide    -- how fast a thing glides, when the owner doesn't say
-local NEAR = 0.5    -- nearer its place than this, a thing is there
+local SLIDE = UI.MOTION.slide
+local NEAR = 0.5    -- this close to its place, a thing is put there
 
 local function Wake(self)
 	local wake = self.o.wake
 	if wake then wake() end
 end
 
--- Tells the core that a thing is carried, or let go, for a lane made with `hand`.
 local function Hand(self, on)
 	local who, HUD = self.o.hand, Shy.HUD
 	if who and HUD and HUD.Hand then HUD.Hand(who, on) end
 end
 
+-- Calls lift(thing, false) for a dropped thing.
 local function Lower(self)
 	local thing = self.homing
 	if not thing then return end
@@ -63,7 +63,7 @@ local function Lower(self)
 	if lift then lift(thing, false) end
 end
 
--- One after another, room left at lane.room among the others.
+-- The default `lay`.
 local function InLine(self)
 	local x, i, gap = 0, 0, self.gap
 	local room, carried = self.room, self.carried
@@ -79,7 +79,7 @@ local function InLine(self)
 	return max(0, x - gap)
 end
 
--- Where among the others a thing whose left is at x would land: the place nearest it.
+-- The default `find`: the place whose left is nearest to x, not counting the dragged thing.
 local function Nearest(self, x)
 	local at, best, off, i = 0, 1, abs(x), 0
 	local carried, gap = self.carried, self.gap
@@ -145,7 +145,7 @@ function Lane:Lift(thing, grab)
 	return true
 end
 
--- The carried thing under the mouse, and its room where it would land.
+-- Moves the dragged thing with the mouse, and the gap to where it would land.
 local function Follow(self)
 	local o, thing = self.o, self.carried
 	local at = o.cursor and o.cursor()

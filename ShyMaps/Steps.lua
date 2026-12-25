@@ -1,13 +1,11 @@
--- One world: the map shown follows the zoom and the place in the middle. Zoomed out past a city it
--- becomes the zone the city stands in, then the continent; zoomed in over a zone or a city it becomes that
--- one once it would fill the window; panned off a zone, it becomes the zone now in the middle. Each step is
--- View.Rebase, so nothing on screen moves. Out past a continent, on the terrain look, the world's map takes
--- over the same way (its continents' ground side by side, Terrain.Joined) and gives way to the continent
--- under the middle as that comes to fill the window; on the drawn look the wheel opens the world's map. A
--- flight (a click into a zone, a right click out) passes through the same maps on its way.
+-- Switches the map as you zoom and pan: out from a city to its zone, then the continent, then the world, and back in.
+-- Panning off a zone switches to the zone in the middle of the view. It's done with View.Rebase, so nothing moves on
+-- screen. Only the drawn look's world map isn't part of this: the wheel opens it with View.Show.
 --
--- A city's zone is not its map's parent (Orgrimmar's is Kalimdor): it is the zone most of the ground just
--- round the city belongs to. Maps of one world are "free": the view pans past their edges into the world.
+-- "Up" is the map around another. The game says a city's parent is the continent (Orgrimmar's is Kalimdor), so Steps.Up
+-- finds its zone from the ground around it.
+--
+-- Zooms are compared as "k", screen units per yard, because maps differ in size.
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
@@ -15,26 +13,27 @@ local T, View = ns.T, ns.View
 local Steps = {}
 ns.Steps = Steps
 
-local CLIMB = 0.6           -- a map gives way to the one round it below this share of its whole size
-local DIVE = 1.0            -- one inside it takes over from this share of its own whole size
--- On the drawn look a continent's own art is coarse (a whole continent in 1002 pixels): drawn past DRAWN.DIVE times its
--- size it blurs, so a zone on it takes over sooner (its own art, its neighbours' round it: Art.lua), and gives way back
--- to it only once the continent would be drawn under DRAWN.CLIMB times its size (apart, so the two never flicker).
+-- Both are shares of the zoom that shows a whole map.
+local CLIMB = 0.6           -- zoomed out below this, step up to the map around
+local DIVE = 1.0            -- zoomed in to this on a map inside, step into it
+-- On the drawn look a continent is only 1002 pixels wide and soon blurs. So a zone takes over once the continent is
+-- stretched to DIVE times its size, and gives way below CLIMB. The gap between them stops flickering back and forth.
 local DRAWN = { DIVE = 1.5, CLIMB = 1.1 }
-local CROSS = 0.15          -- seconds between looks at what the middle is in
-local RING = 0.85           -- how far out a city's ground is sampled, in its half sizes past its middle
-local BIGGER = 4            -- the zone round a city is at least this many times its ground
-local AROUND = 5            -- ... has at least this many of the eight samples round it (a zone's neighbours share them)
--- A capital is known for a city (ns.cities), so its zone needs neither: only to be the larger, with the most samples.
--- Stormwind with its harbor is a quarter of Elwynn, and the sea takes half the samples round it.
+local CROSS = 0.15          -- seconds between checks of what's in the middle
+-- Steps.Up samples 8 points around a map to find the zone it's in.
+local RING = 0.85           -- their distance from its middle, as a share of its width and height
+local BIGGER = 4            -- the zone must be this many times larger
+local AROUND = 5            -- and have this many of the points. Neighboring zones get fewer
+-- Easier rules for maps known to be cities (ns.cities). Elwynn is only 4 times as large as Stormwind with its harbor,
+-- and half the points around that are in the sea.
 local CITY = { BIGGER = 1, AROUND = 2 }
 
 local ZONE, CONTINENT = Enum.UIMapType.Zone, Enum.UIMapType.Continent
 
-local yards = {}            -- map -> { width, height } in yards (false: lies in no world)
-local ups = {}              -- map -> the map round it (false: none)
-local fits = {}             -- map -> port units a yard with the whole map in the window
-local fitsW, fitsH          -- port size `fits` was computed for
+local yards = {}            -- map -> { width, height } in yards, or false if it has no world position
+local ups = {}              -- map -> the map around it, or false
+local fits = {}             -- map -> k with the whole map shown
+local fitsW, fitsH          -- the view's size when `fits` was filled
 
 local function Yards(id)
 	local known = yards[id]
@@ -46,7 +45,6 @@ local function Yards(id)
 	return known or nil
 end
 
--- A map's own facts don't change in a session: read through ShyCore's cached map info.
 local function Info(id)
 	return id and Shy.MapInfo(id) or nil
 end
@@ -60,10 +58,8 @@ local function Continent(id)
 end
 Steps.Continent = Continent
 
--- The zone a world point is in, as the continent's own map has it (where a click on it would go), out of
--- any cave or building; nil off its zones (the sea).
--- (The game answers with a new table each time: the last answer is kept for the same point, asked again while
--- the middle stands still.)
+-- The zone at a world position, or nil at sea. Caches the last answer, because GetMapInfoAtPosition makes a new table
+-- each time and the middle of the view is often the same.
 local last = { continent = nil, x = nil, y = nil, zone = nil }
 local function At(continent, north, west)
 	local _, n0, w0, n1, w1 = View.World(continent)
@@ -80,8 +76,8 @@ local function At(continent, north, west)
 	return zone
 end
 
--- The map round one: a city's zone (the one most of the ground round it is in, much larger than it), a
--- zone's continent; nil for a continent or a map in no world.
+-- The map around another: a city's zone, or a zone's continent. nil for a continent and for maps without a world
+-- position.
 function Steps.Up(id)
 	local known = ups[id]
 	if known ~= nil then return known or nil end
@@ -106,7 +102,7 @@ function Steps.Up(id)
 				if votes[found] > most then best, most = found, votes[found] end
 			end
 		end
-		-- The zone round a city has it all round and holds its middle.
+		-- The zone must also contain the city's middle.
 		if best and most >= least then
 			local _, b0, v0, b1, v1 = View.World(best)
 			local x, y = (west - v0) / (v1 - v0), (north - b0) / (b1 - b0)
@@ -121,7 +117,7 @@ function Steps.Up(id)
 	return known or nil
 end
 
--- Static first-layer art dimensions per map ID, cached to avoid repeated GetMapArtLayers tables.
+-- The size in pixels of a map's art, cached because GetMapArtLayers makes new tables.
 local artW, artH = {}, {}
 local function ArtSize(id)
 	local aw = artW[id]
@@ -140,7 +136,7 @@ local function ArtSize(id)
 	return aw, artH[id]
 end
 
--- Port units a yard: with the whole of a map in the window, and now.
+-- k with the whole map shown.
 local function FitK(id)
 	local port = View.Port()
 	local pw, ph = port:GetWidth(), port:GetHeight()
@@ -161,7 +157,7 @@ local function FitK(id)
 	return known or nil
 end
 
--- Port units a yard where a map's art is drawn at its own size.
+-- k with the map's art at one screen unit per pixel.
 local artKs = {}
 local function ArtK(id)
 	local known = artKs[id]
@@ -174,7 +170,7 @@ local function ArtK(id)
 	return known or nil
 end
 
--- A zone on a continent drawn on the drawn look: the continent's ArtK, by which DRAWN goes; nil otherwise.
+-- The continent's ArtK if the DRAWN rule applies between this zone and continent, else nil.
 local function Coarse(zone, continent)
 	if not (zone and continent) or (ns.Terrain and (ns.Terrain.Draws(continent) or ns.Terrain.Draws(zone))) then return nil end
 	local a, b = Info(zone), Info(continent)
@@ -182,18 +178,19 @@ local function Coarse(zone, continent)
 	return ArtK(continent)
 end
 
--- The zoom (port units a yard) below which map `id` gives way to `up`, the map round it.
+-- The k below which map `id` steps up to `up`. fit: FitK(id).
 local function ClimbAt(id, up, fit)
 	local coarse = Coarse(id, up)
 	return coarse and math.min(CLIMB * fit, DRAWN.CLIMB * coarse) or CLIMB * fit
 end
 
--- ... and above which map `id`, inside `over`, takes over from it.
+-- The k from which map `over` steps into `id`.
 local function DiveAt(id, over, fit)
 	local coarse = Coarse(id, over)
 	return coarse and math.min(DIVE * fit, DRAWN.DIVE * coarse) or DIVE * fit
 end
 
+-- The current k.
 local function Now()
 	local map = View.Map()
 	local size = map and Yards(map)
@@ -202,12 +199,12 @@ local function Now()
 	return View.Scale() * w / size[1]
 end
 
--- The terrain look's world's map: its continents side by side.
+-- Whether this is the terrain look's world map, which shows the ground of every continent side by side.
 local function Joined(id)
 	return ns.Terrain ~= nil and ns.Terrain.Joined(id) ~= nil
 end
 
--- The world's map round a continent, where it lays the continent's ground beside the others.
+-- That world map, if `id` is a continent on it.
 local function Beside(id)
 	local info = Info(id)
 	if not (info and info.mapType == CONTINENT and ns.Terrain and ns.Terrain.Covers(id)) then return nil end
@@ -216,7 +213,7 @@ local function Beside(id)
 	return nil
 end
 
--- Port units a yard of `world` now, on the map shown (the world's map lays each world at its own scale).
+-- The current k for one continent on the world map, where their scales differ. world: its instance ID.
 local function NowIn(world)
 	local n0, w0, n1, w1 = View.Corners(View.Map(), world)
 	if not n0 then return nil end
@@ -224,7 +221,6 @@ local function NowIn(world)
 	return View.Scale() * w / (w0 - w1)
 end
 
--- The zones of a continent, cached once per continent to avoid repeated GetMapChildrenInfo tables.
 local continentZones = {}
 local NONE = {}
 local function ContinentZones(continent)
@@ -237,8 +233,8 @@ local function ContinentZones(continent)
 	return list
 end
 
--- The cities of a zone: the continent's zones whose zone it is.
--- Pre-filters by world match, smaller area, and midpoint inside the zone's world box before calling Steps.Up.
+-- The cities in a zone. The game counts cities as zones of the continent. The checks on size and position are only
+-- there to call Steps.Up less, because it's slow.
 local cities = {}
 local function Cities(zone)
 	local known = cities[zone]
@@ -272,8 +268,7 @@ local function Cities(zone)
 end
 Steps.Cities = Cities
 
--- The maps a world point is in, the most detailed first: its zone (or a city of the zone whose ground
--- holds it), then each map round that. (One list, filled again at each ask: read it before the next.)
+-- The maps at a world position, smallest first: city, zone, continent. The same table is reused by the next call.
 local CHAIN = {}
 local function Chain(continent, north, west)
 	local chain, id, guard = CHAIN, At(continent, north, west), 0
@@ -296,9 +291,8 @@ local function Chain(continent, north, west)
 	return chain
 end
 
--- The most detailed map at x, y of map `id` (shares, past its edges too): the zone there, or a city of
--- it, as its continent has it; also the continent, the point in its shares, and whether the zone itself
--- (not a city inside it) was found. nil off its zones.
+-- The smallest map at x, y on map `id`. x and y are map shares and can be outside 0 to 1. Returns the map, its
+-- continent, the position in the continent's shares, and true if it's a zone and not a city. nil at sea.
 function Steps.At(id, x, y)
 	local continent = Continent(id)
 	if not continent then return nil end
@@ -312,9 +306,8 @@ function Steps.At(id, x, y)
 	return found, continent, (west - v0) / (v1 - v0), (north - c0) / (c1 - c0), found == base
 end
 
--- The continent of the map shown, and the world point the map shown goes by: the one in the view's middle.
--- While the view looks ahead of you (View.Leaning: led somewhere, it keeps you back from its middle) that
--- is where you are: its middle may lie over a map you aren't on yet, and the map shown is yours until you are.
+-- The world position that decides which map to show: the middle of the view. While the view looks ahead of you
+-- (View.Leaning) it's your own position, because the middle may be over a zone you haven't reached.
 local function Middle()
 	local map = View.Map()
 	local continent = Continent(map)
@@ -328,17 +321,17 @@ local function Middle()
 	return continent, n0 + cy * (n1 - n0), w0 + cx * (w1 - w0)
 end
 
--- What the zoom and the middle ask for now; nil to stay.
+-- The map to switch to, or nil to stay. crossing: the view moved, so also check for a different zone in the middle.
 local function Wanted(crossing)
 	local map = View.Map()
 	local k, fitHere = Now(), map and FitK(map)
 	if not (k and fitHere) then return nil end
-	-- Zoomed out past a continent the world's map lays beside the others: that map, whatever the middle is over.
+	-- From a continent to the world map.
 	if k < CLIMB * fitHere then
 		local up = Beside(map)
 		if up then return up end
 	end
-	-- When not crossing borders, skip GetMapInfoAtPosition whenever neither climbing nor diving can fire.
+	-- Just a zoom: leave early if no step up or down is possible, before the slower lookups.
 	if not crossing then
 		local up = Steps.Up(map)
 		local canClimb = up ~= nil and k < ClimbAt(map, up, fitHere)
@@ -351,12 +344,11 @@ local function Wanted(crossing)
 	local continent, north, west = Middle()
 	if not continent then return nil end
 	local chain = Chain(continent, north, west)
-	-- Nothing known in the middle (the sea): the map stays as it is.
-	if #chain == 0 then return nil end
+	if #chain == 0 then return nil end   -- at sea
 	local here
 	for i, id in ipairs(chain) do if id == map then here = i end end
 	if not here then
-		-- Off this map's ground: on a look round, the most detailed map there the zoom allows.
+		-- The middle is off this map. Take the smallest map there that the zoom allows.
 		if not crossing then return nil end
 		for _, id in ipairs(chain) do
 			local fit = FitK(id)
@@ -364,11 +356,9 @@ local function Wanted(crossing)
 		end
 		return chain[#chain] ~= map and chain[#chain] or nil
 	end
-	-- Zoomed out past this map: the one round it.
 	local up = Steps.Up(map)
 	if up and k < ClimbAt(map, up, fitHere) then return up end
-	-- Zoomed in on one inside it, as far as its whole size (never on the way out: a step out of a city
-	-- starts with the zone at the city's size).
+	-- Never step in while zooming out. Right after stepping out of a city, the zoom would still allow it.
 	if View.Outward() then return nil end
 	for i = 1, here - 1 do
 		local fit = FitK(chain[i])
@@ -378,15 +368,15 @@ local function Wanted(crossing)
 end
 
 local crossIn = 0
-local zoomed = false        -- the zoom moved: look again on the next frame (not from inside the view's telling)
-local moved = true          -- the view moved since the last look round: what the middle is over may be another map
+local zoomed = false        -- check on the next frame. Rebase can't be called from inside the view's events
+local moved = true          -- the view moved since the last crossing check
 
 local function Step(crossing)
 	local want = Wanted(crossing)
 	if want and want ~= View.Map() then View.Rebase(want) end
 end
 
--- The view's rules for each map.
+-- Whether you can pan past a map's edges.
 local function Free(id)
 	if Joined(id) then return true end
 	local info = Info(id)
@@ -394,7 +384,7 @@ local function Free(id)
 	if info.mapType == ZONE then return true end
 	return info.mapType == CONTINENT and ns.Terrain ~= nil and ns.Terrain.Covers(id)
 end
--- (Asked twice a frame while the map is open; a map's answer changes only with the look.)
+-- Cached, as it's called twice a frame. The answer only changes with the look.
 local freeOf, freeLook = {}, nil
 View.SetFree(function(id)
 	local look = ns.T.db.style
@@ -410,16 +400,15 @@ View.SetFree(function(id)
 	return known
 end)
 View.SetFloor(function(id)
-	-- With a map round it the zoom runs on down; this file steps out to that map first.
+	-- We step up to the map around long before this.
 	if Steps.Up(id) or Beside(id) then return 0.05 end
 	return nil
 end)
--- The world's map with its continents side by side is the ground alone: nothing stands on it.
-View.SetBare(Joined)
--- As deep as the maps inside one take over: a continent's zones and cities, a zone's cities. And on every
--- look as close as the minimap goes (NEAR port units a yard: its own pictures of the ground bear that).
-local NEAR = 1.25
-local inner = {}            -- map -> its deepest zoom, times its whole size (false: its art's own)
+View.SetBare(Joined)        -- no pins on that world map
+
+-- How far you can zoom in: far enough to step into the smallest map inside, and as close as the minimap goes.
+local NEAR = 1.25           -- the least that closest k can be
+local inner = {}            -- map -> the zoom needed for the smallest map inside (1 shows the whole map), or false
 local function Inner(id)
 	local known = inner[id]
 	if known ~= nil then return known or nil end
@@ -446,10 +435,9 @@ local function Inner(id)
 	inner[id] = known
 	return known or nil
 end
--- How close the minimap goes, in port units a yard: its width over the yards it shows at its deepest. The game
--- tells only the level it is at. Its deepest outdoors reaches DEEPEST yards on this client, whatever the minimap's
--- size; a reach seen there that differs is noted (T.db.miniDeepest) and kept.
-local DEEPEST = 25
+-- The k of the minimap at its closest zoom outdoors. The game only gives the radius of the current zoom level, so we
+-- start from DEEPEST and save the real one (T.db.miniDeepest) when you zoom the minimap all the way in.
+local DEEPEST = 25          -- yards
 local function MiniNear()
 	local reach = T.db.miniDeepest or DEEPEST
 	local port = View.Port()
@@ -472,12 +460,13 @@ miniWatch:SetScript("OnEvent", NoteMiniDeepest)
 
 View.SetCeiling(function(id)
 	local most = Inner(id)
-	-- (Port units a yard at the view's own fit: it fits the map to its room, which may be less than the port.)
+	-- View.Fit and not FitK: panels can leave the map less room than the whole view.
 	local k = ArtK(id)
 	if k and View.Fit() then most = math.max(most or 0, MiniNear() / (View.Fit() * k)) end
 	return most
 end)
 
+-- The wheel turned out with the zoom at its limit.
 View.SetBeyond(function()
 	local map = View.Map()
 	local info = Info(map)
@@ -485,9 +474,8 @@ View.SetBeyond(function()
 	if parent and parent > 0 and C_Map.MapHasArt(parent) and View.Show(parent, "out") then View.Fly(parent) end
 end)
 
--- Over the world's own map, a continent takes over as it comes to fill the window. With the continents
--- side by side, in place, and only while the middle is over that continent's piece of the world's map
--- (over the sea between, the world's map stays); `crossing`: only then, on a look round as the view pans.
+-- Steps from the world map into the continent in the middle once it fills the window. Panning (crossing) only does this
+-- on the terrain look.
 local function IntoContinent(crossing)
 	local map = View.Map()
 	local info = Info(map)
@@ -495,7 +483,7 @@ local function IntoContinent(crossing)
 	local x, y = View.Center()
 	local joined = ns.Terrain and ns.Terrain.Joined(map)
 	if joined then
-		-- (The world under the middle: asked of the game only where the middle moved.)
+		-- Only look up the continent again if the middle moved, and reuse the vector.
 		local under = last.under
 		if not (under and under.map == map and under.x == x and under.y == y) then
 			under = under or {}
@@ -533,9 +521,8 @@ local function IntoContinent(crossing)
 	if shown >= whole * DIVE then View.Show(under.mapID, "into") end
 end
 
--- A flight to `target` (View.Fly) passes through the maps between, as the wheel would: in, each map on the
--- way down to it as the zoom reaches its whole size; out, the map round the one shown as the zoom passes
--- below its share of it. What the middle passes over on the way is not asked.
+-- During View.Fly: steps through the maps between here and `target` as the zoom reaches each. Zones passed over on the
+-- way are ignored.
 local function Fly(target)
 	local map, k = View.Map(), Now()
 	if map ~= target and Joined(map) then
@@ -562,7 +549,7 @@ ns.Layer({
 	Scale = function() zoomed, moved = true, true end,
 	Pan = function() moved = true end,
 	Tick = function(dt)
-		-- (One thing looked at alone: the map stays the map it is.)
+		-- A focus (a dock's trip in Loop.lua) sets the map itself.
 		if View.Focused() then
 			zoomed = false
 			return
@@ -573,7 +560,7 @@ ns.Layer({
 			Fly(flying)
 			return
 		end
-		-- (On its way of its own, the view is not where the player went: no look round.)
+		-- The view is moving by itself, so what's in the middle isn't your choice. No crossing check.
 		if View.Moving() then
 			if zoomed then
 				zoomed = false
@@ -588,10 +575,10 @@ ns.Layer({
 			IntoContinent()
 		end
 		crossIn = crossIn - dt
-		-- (A move still to be looked at wakes when crossIn expires, not every frame meanwhile.)
+		-- Returns the seconds until we need another Tick, or nil for none.
 		if crossIn > 0 then return moved and crossIn or nil end
 		crossIn = CROSS
-		-- (Nothing moved: the middle is over what it was. Looking ahead of you, it goes by where you are.)
+		-- While the view leans, your own position counts, so moving is enough.
 		if not (moved or (View.Leaning() and Shy.Moving and Shy.Moving())) then return end
 		moved = false
 		Step(true)
@@ -611,7 +598,7 @@ ns.Layer({
 })
 
 ns.OnApply(function()
-	-- A look that changes what is free changes the floors too, and how deep the zoom goes.
+	-- The look also decides how far you can zoom in and out.
 	fitsW, fitsH = nil, nil
 	if View.IsOpen() then View.Relimit() end
 end)

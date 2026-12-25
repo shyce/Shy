@@ -1,40 +1,39 @@
--- Shy.Zone: which zone a place's name says, and how near it is to you. The names come from the game in your
--- language (Who, a Group Finder leader, a chat channel, the friends list), and a zone goes by two of them: its map's
--- and its area's, which differ in some languages. Both are known here.
+-- Shy.Zone: finds a zone by its name, and how far away it is.
 --
---   Shy.Zone.Named(name) -> map | nil      a zone of the world map, by either name; nil for anything else
---   Shy.Zone.Near(name) -> tier, gap, place | nil
---       tier   Shy.Zone.HERE (your zone), NEXT (a zone reaching within NEXT_DOOR yards of you), LAND (elsewhere on
---              your continent), AWAY (another continent), INSIDE (an instance the data knows by that name); nil for a
---              name that is neither a zone nor a known instance (a place between zones, a sea): nothing is claimed
---       gap    yards from you to the nearest edge of their zone: 0 in yours, math.huge where it can't be told.
---              For ordering only, never shown
+-- The names come from the game (/who, group leaders, chat channels, friends) in your language. A zone has two, its
+-- map's and its area's, which differ in some languages. Either works here.
+--
+--   Shy.Zone.Named(name) -> map            nil if it isn't a zone
+--   Shy.Zone.Near(name) -> tier, gap, place
+--       tier   HERE (your zone), NEXT (its map comes within NEXT_DOOR yards of you), LAND (your continent), AWAY
+--              (another continent) or INSIDE (an instance), all on Shy.Zone. nil if the name is unknown.
+--       gap    yards to the edge of its map: 0 in your zone, math.huge if unknown. For sorting, not for showing.
 --       place  { tier, gap, name, map, zone (its map's name), land (the continent's name, AWAY only), kind
---              ("dungeon", "raid", "pvp": INSIDE only) }: shared, read only
---   An empty or secret name says nothing (nil).
---   Shy.Zone.Inside(name) -> kind | false | nil    an instance's kind, false for a name not known, nil for a zone
---   bus SHY_ZONE_NEAR   the answers were let go (a new zone, or you walked WALK yards): ask again
+--              ("dungeon", "raid" or "pvp", INSIDE only) }. Cached: don't change it.
+--   Shy.Zone.Inside(name) -> kind          an instance's kind, false if the name is unknown, nil if it's a zone
+--   All three return nil for an empty or secret name.
+--   Shy.Zone.Forget([quiet])               drops the cached distances. quiet: without firing SHY_ZONE_NEAR.
 --
--- The names are read once a session. The answers are kept until you change zone or walk WALK yards from where they
--- were measured. Where you stand is looked at no more than once a LOOK: as an answer is asked for, and while you move.
+-- Event: SHY_ZONE_NEAR when the cached distances are dropped, because you changed zone or moved WALK yards from where
+-- they were measured. Call Near again.
 
 local Shy = Shy
 
 local Z = { HERE = 1, NEXT = 2, LAND = 3, AWAY = 4, INSIDE = 5 }
 Shy.Zone = Z
-Z.NEXT_DOOR = 400   -- yards: a zone whose map reaches this near you is next door
-Z.MOST = 300        -- names kept at once; past it the answers start again
-Z.WALK = 150        -- yards walked from where the answers were measured before they are let go
-Z.LOOK = 2          -- seconds between two looks at where you stand
+Z.NEXT_DOOR = 400   -- yards
+Z.MOST = 300        -- places cached. One more empties the cache.
+Z.WALK = 150        -- yards
+Z.LOOK = 2          -- seconds between checks of how far you've moved
 
 local FAR = math.huge
 local ZONE, CONTINENT = Enum.UIMapType.Zone, Enum.UIMapType.Continent
-local CLIMB = 8     -- maps climbed from where you stand to its zone, at most
+local CLIMB = 8     -- parent maps tried when looking for your zone
 
-local named, inside   -- name -> zone map; name -> instance kind (read once a session)
-local near, kept = {}, 0
-local mine            -- your zone and where you stood as the answers were measured
-local looked = -math.huge   -- when where you stand was last looked at
+local named, inside   -- name -> zone map, name -> instance kind
+local near, kept = {}, 0    -- the cache (name -> place), and its size
+local mine            -- your zone and position when the cache was filled
+local looked = -math.huge   -- when Walked was last checked
 
 local function Readable(name)
 	return name ~= nil and not issecretvalue(name) and type(name) == "string" and name ~= ""
@@ -47,7 +46,7 @@ local function Index()
 	local function Add(name, map)
 		if Readable(name) and not named[name] then named[name] = map end
 	end
-	-- (In order, so a name two maps share goes to the same one every session.)
+	-- Sorted, so a name that two maps share always finds the same one.
 	local maps, lands, landSeen = {}, {}, {}
 	for map in pairs(zones) do maps[#maps + 1] = map end
 	table.sort(maps)
@@ -63,7 +62,7 @@ local function Index()
 		end
 	end
 	for _, map in ipairs(maps) do Add(C_Map.GetAreaInfo(zones[map]), map) end
-	-- A zone the client has that the data doesn't yet: its continent's own children.
+	-- Zones the game has and our data doesn't.
 	table.sort(lands)
 	for _, land in ipairs(lands) do
 		for _, child in ipairs(C_Map.GetMapChildrenInfo(land, ZONE) or {}) do
@@ -89,7 +88,7 @@ function Z.Inside(name)
 	return inside[name] or false
 end
 
--- The zone a map lies in: the map itself, or the first zone above it.
+-- The zone a map is in: itself, or the first parent that's a zone.
 local function ZoneOf(map)
 	for _ = 1, CLIMB do
 		local info = map and Shy.MapInfo(map)
@@ -99,7 +98,7 @@ local function ZoneOf(map)
 	end
 end
 
--- The continent a zone lies on, by name.
+-- The name of a zone's continent.
 local function LandOf(map)
 	local info = Shy.MapInfo(map)
 	local parent = info and Shy.MapInfo(info.parentMapID)
@@ -108,7 +107,7 @@ end
 
 local function Mine()
 	if not mine then
-		-- (Read fresh: once a measuring, and a reading kept from earlier this frame may be the zone left.)
+		-- true: not this frame's cached position, which may still be in the zone you left.
 		local map = Shy.HereOn(true)
 		local continent, north, west = Shy.Here()
 		mine = { map = ZoneOf(map), continent = continent, north = north, west = west }
@@ -116,7 +115,7 @@ local function Mine()
 	return mine
 end
 
--- How far `at` lies outside the run from `from` going `span` (either way): 0 inside it.
+-- How far `at` is outside the range that starts at `from` and is `span` long (it can be negative). 0 if it's inside.
 local function Outside(from, span, at)
 	local lo, hi = from, from + span
 	if lo > hi then lo, hi = hi, lo end
@@ -128,7 +127,6 @@ end
 local function Measure(name)
 	local map = Z.Named(name)
 	if not map then
-		-- (Only a name the data knows is called an instance. Anything else is told as it came, claiming nothing.)
 		local kind = inside[name]
 		return { tier = kind and Z.INSIDE or nil, gap = FAR, name = name, kind = kind }
 	end
@@ -151,7 +149,6 @@ local function Measure(name)
 	return place
 end
 
--- Every answer let go. quiet: whoever asks is measuring anew right now, so nobody needs telling.
 local function Forget(quiet)
 	local had = kept > 0
 	wipe(near)
@@ -160,20 +157,39 @@ local function Forget(quiet)
 end
 Z.Forget = Forget
 
--- Whether you stand far enough from where the answers were measured that they are stale: another continent, or WALK
--- yards on. Where the game says nothing (an instance), nothing can be seen to have moved.
+-- Whether you've moved far enough to measure again: WALK yards, or to another continent. Shy.Here gives nothing in an
+-- instance, so moving inside one doesn't count.
 local function Walked()
 	if not mine then return false end
 	local continent, north, west = Shy.Here()
-	if continent ~= mine.continent then return continent ~= nil or mine.continent ~= nil end
+	if continent ~= mine.continent then return true end
 	if not (north and mine.north) then return false end
 	local dn, dw = north - mine.north, west - mine.west
 	return dn * dn + dw * dw > Z.WALK * Z.WALK
 end
 
+-- Checks again in LOOK seconds, while you're moving and something is cached.
+local looking = false
+local Look
+local function Watch()
+	if looking or kept == 0 or not Shy.Moving() then return end
+	looking = true
+	C_Timer.After(Z.LOOK, Look)
+end
+Look = Shy.Clocked("zone: a look at how far you walked", function()
+	looking = false
+	if kept == 0 then return end
+	looked = GetTime()
+	if Walked() then Forget() end
+	Watch()   -- a SHY_ZONE_NEAR listener may have filled the cache again
+end)
+Shy:On("SHY_MOVING", function(moving)
+	if moving then Watch() else Look() end
+end)
+
 function Z.Near(name)
 	if not Readable(name) then return nil end
-	-- (At most once a LOOK; GetTime stands still through a frame, so a whole list is measured from one place.)
+	-- GetTime doesn't change within a frame, so a whole list is measured from one position.
 	local now = GetTime()
 	if kept > 0 and now - looked >= Z.LOOK then
 		looked = now
@@ -189,33 +205,10 @@ function Z.Near(name)
 		place = Measure(name)
 		near[name] = place
 		kept = kept + 1
+		Watch()
 	end
 	return place.tier, place.gap, place
 end
-
--- While you move and answers are kept, a look every LOOK seconds; one more as you stop. Nothing while you stand, or
--- while nothing is kept.
-local looking = false
-local Look
-Look = Shy.Clocked("zone: a look at how far you walked", function()
-	looking = false
-	if kept == 0 then return end
-	looked = GetTime()
-	if Walked() then Forget() return end
-	if Shy.Moving and Shy.Moving() then
-		looking = true
-		C_Timer.After(Z.LOOK, Look)
-	end
-end)
-Shy:On("SHY_MOVING", function(moving)
-	if kept == 0 then return end
-	if not moving then
-		Look()
-	elseif not looking then
-		looking = true
-		C_Timer.After(Z.LOOK, Look)
-	end
-end)
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("ZONE_CHANGED_NEW_AREA")

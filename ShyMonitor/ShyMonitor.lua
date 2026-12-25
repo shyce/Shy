@@ -112,7 +112,7 @@ function T:OpenWindow()
 	ns.Window.OpenHome()
 end
 
--- Adds another addon's view (the def W.View takes, see Window.lua). Returns the kit our own views use.
+-- Adds another addon's view (the def W.View takes, see Window.lua). Returns the kit the built-in views use.
 function T:AddView(name, def)
 	ns.Window.View(name, def)
 	return ns.Kit

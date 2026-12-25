@@ -125,7 +125,7 @@ local function Make(row)
 		if not self.guid then return end
 		self.fill:Show()
 		local c = Store.Char(self.guid)
-		UI.Tip(self, c and Store.Name(c) or "A character", nil, { side = "RIGHT", hints = { { "left", "Show bags" } } })
+		UI.Tip(self, c and Store.Name(c) or "A character", nil, { side = "RIGHT" })
 	end)
 	row:SetScript("OnLeave", function(self)
 		self.fill:Hide()
@@ -170,7 +170,7 @@ local function Fill(row, thing)
 	end
 end
 
--- How wide a text is in the font a font string wears (its own text is put back).
+-- Returns the width of `text` in the font string's font. The font string's text is restored.
 local function Wide(fs, text)
 	local was = fs:GetText()
 	fs:SetText(text or "")
@@ -179,8 +179,8 @@ local function Wide(fs, text)
 	return math.ceil(w)
 end
 
--- The least the wing can be: every row's words whole, none over another. (Rows insets in the plate: 6, and 9 with
--- the scroll thumb.)
+-- Returns the least width that shows every row uncut. A row's insets are 6 on the left and 9 on the right, where the
+-- scroll thumb is.
 local function Least(things)
 	local need = 0
 	for _, thing in ipairs(things) do
@@ -209,7 +209,7 @@ function wing.Build(parent)
 	plate.list = ns.Rows.New(plate, ROW, Make, Fill)
 	plate.list:SetPoint("TOPLEFT", 6, -3)
 	plate.list:SetPoint("RIGHT", plate, "RIGHT", -3, 0)
-	-- Rulers, hidden: the rows' fonts, to measure what isn't drawn yet.
+	-- Hidden font strings in the rows' fonts, to measure rows that aren't drawn yet.
 	plate.name = UI.Words(plate, UI.NameFont(UI.TYPE.body), nil, { wrap = false })
 	plate.seen = UI.Words(plate, 9.5, C.dim)
 	plate.detail = UI.Words(plate, UI.TYPE.detail, C.text)

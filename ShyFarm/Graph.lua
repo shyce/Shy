@@ -1,12 +1,12 @@
--- A favorite's graph: a bar a session, the latest at the right (lit while it is the session going on), over a
--- hairline; its caption and latest figure over it. A click turns it between how many an hour and the gold an hour
--- (T.db.graph, shared by every graph). Built for the finder's favorites (T:Graph); it draws nothing a frame.
+-- A bar graph of an item's sessions, newest on the right, for ShyQuest's finder (T:Graph).
+-- A click switches between items and gold an hour, for every graph (T.db.graph).
 
 local ADDON, ns = ...
 local T, P, St = ns.T, ns.Prices, ns.Stats
 local UI, Theme, Skin = Shy.UI, Shy.Theme, Shy.Skin
 local C = UI.colors
 
+-- Pixels between bars, over the bars and for the shortest bar. REST: the alpha of the lowest bar.
 local K = { GAP = 2, HEAD = 14, LEAST = 2, REST = 0.45 }
 local CAPTION = { items = "AN HOUR", gold = "GOLD AN HOUR" }
 
@@ -41,7 +41,6 @@ function ns.Graph(parent, width, height)
 	g.empty = UI.Text(g, "No sessions yet", UI.TYPE.small, false, C.dim)
 	g.empty:SetPoint("CENTER", 0, -K.HEAD / 2)
 
-	-- Draws an item's sessions in the graph's mode.
 	function g:Show(item)
 		self.item = item
 		local mode = T.db.graph == "gold" and "gold" or "items"
@@ -81,7 +80,7 @@ function ns.Graph(parent, width, height)
 	end)
 	g:SetScript("OnEnter", function(self)
 		UI.Tip(self, T.db.graph == "gold" and "Gold an hour" or "How many an hour",
-			"One bar per session, newest on the right. It's lit while you're farming it.", { hints = { { "left", "Show the other" } }, side = "CURSOR" })
+			"One bar per session, newest on the right. The one you're in is lit.", { side = "CURSOR" })
 	end)
 	g:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	return g

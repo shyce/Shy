@@ -1,8 +1,7 @@
--- On a continent, each zone's name over its middle with its levels under it, the levels in the color
--- they are against yours; on the terrain look, the seas' and the continents' names too. Names never sit on one another: where two would touch at this zoom, the larger
--- zone's stands (yours before any) and the other waits, fading in once the zoom makes room. The zone
--- under the mouse lights its own name and the rest dim. Labels take no mouse: a click still goes into
--- the zone.
+-- Zone names and levels on a continent map. The terrain look also gets sea and continent names.
+--
+-- Names never overlap. Your zone goes first, then larger zones; the rest stay hidden until you zoom in far enough.
+-- Pointing at a zone lights its name and dims the others.
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
@@ -14,16 +13,16 @@ ns.Labels = Labels
 
 local WIDE, TALL = 150, 30
 local NAME, LEVELS = 12, 10     -- font sizes
-local ROOM = 4                  -- port units kept clear round each name
-local HALO_W, HALO_H = 34, 20   -- the dark halo past the words
+local ROOM = 4                  -- space around each name, in screen units
+local HALO_W, HALO_H = 34, 20   -- added to the text size
 local HALO = 0.5
-local REST = 0.92               -- a name's light at rest
-local DIM = 0.4                 -- ... while another zone is under the mouse
+local REST = 0.92               -- normal opacity
+local DIM = 0.4                 -- multiplies REST while you point at another zone
 local SPEED = 10
 
 local labels = {}
 local shown = 0
-local lit                       -- the zone whose name is lit
+local lit                       -- map ID of the zone under the mouse
 
 local function Label(i)
 	local label = labels[i]
@@ -46,7 +45,8 @@ local function Label(i)
 	return label
 end
 
--- The zones of a continent: { mapID, name, x, y (its middle, shares), area (shares), low, high }.
+-- Returns a continent's zones as { mapID, name, x, y, area, low, high }. x and y are the center. Positions and areas
+-- are fractions of the continent map.
 local zones = {}
 function Labels.Zones(map)
 	local known = zones[map]
@@ -67,7 +67,7 @@ function Labels.Zones(map)
 	return known
 end
 
--- The zone of the map shown that you are in (a city counts as itself), or nil.
+-- Returns the zone in `list` that you're in, or nil. Your map can be a cave or a floor, so it checks the parents too.
 local function Yours(list)
 	local id, guard = C_Map.GetBestMapForUnit("player"), 0
 	while id and id > 0 and guard < 8 do
@@ -78,15 +78,14 @@ local function Yours(list)
 	return nil
 end
 
--- A zone of the map shown has its name on it.
+-- True if the zone has a label, even one hidden for lack of space.
 function Labels.Has(id)
 	for i = 1, shown do if labels[i].mapID == id then return true end end
 	return false
 end
 
--- Which names have room at this zoom: in order (yours, then the larger zones), each that touches none
--- already standing.
-local boxes = {}
+-- Picks the names that fit at this zoom. `labels` is already in priority order.
+local boxes = {}   -- left, right, top, bottom of each name kept so far
 local function Room()
 	local grow = View.Grow()
 	local n = 0
@@ -135,7 +134,7 @@ local function Refresh()
 		label.levels:SetText(levels or "")
 		if color then label.levels:SetTextColor(color.r, color.g, color.b) end
 		local wide = math.max(label.name:GetStringWidth(), label.levels:GetStringWidth())
-		-- (Measured once here: Room asks it at every step of a zoom.)
+		-- Measured here because Room runs on every zoom step.
 		label.wide, label.leveled = wide, levels ~= nil
 		label.halo:ClearAllPoints()
 		label.halo:SetPoint("CENTER", label, "CENTER", 0, levels and -2 or NAME / 2)
@@ -147,10 +146,8 @@ local function Refresh()
 	Room()
 end
 
--- The open water's names on the terrain look, whose ground has no lettering of its own: on a continent each sea
--- off it (Data/Seas.lua: where it is furthest from land, nearest its own coast), on the world's map each continent
--- over its middle. A continent's name stands on the ground's own frame, which stays while the bare world fades
--- everything else.
+-- Names for the terrain look, which has none in its art: seas on a continent map (Data/Seas.lua), continents on the
+-- world map. Continent names are parented to View.Land, because the world map fades out everything on the canvas.
 local WATER = { sea = 13, continent = 20, alpha = 0.85 }
 local waters, wet = {}, 0
 
@@ -177,7 +174,7 @@ local function PutWater(text, x, y, continent)
 	label:SetParent(continent and View.Land() or View.Canvas())
 	label:SetFrameLevel(View.Level("PIN_FRAME_LEVEL_ZONE_NAMES"))
 	label.name:SetFontObject(UI.NameFont(continent and WATER.continent or WATER.sea))
-	Shy.Theme.Wear(label.name)   -- (a font object brings its own shadow: the text effect again)
+	Shy.Theme.Wear(label.name)   -- SetFontObject replaced the theme's shadow
 	label.name:SetText(text)
 	UI.Ink(label.name, continent and C.text or C.dim)
 	label.halo:SetSize(label.name:GetStringWidth() + HALO_W, (continent and WATER.continent or WATER.sea) + HALO_H)
@@ -207,7 +204,7 @@ local function Waters()
 	end
 end
 
--- The open water's names standing: their frames.
+-- Returns the sea and continent labels in use.
 function Labels.Waters()
 	local list = {}
 	for i = 1, wet do list[i] = waters[i] end
@@ -272,6 +269,6 @@ end)
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LEVEL_UP")
 events:SetScript("OnEvent", function()
-	-- (The level comes with the event; the colors are read from the unit a moment later.)
+	-- UnitLevel can still return the old level when this event fires.
 	C_Timer.After(0.2, function() if View.IsOpen() then Refresh() end end)
 end)

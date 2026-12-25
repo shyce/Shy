@@ -1,22 +1,22 @@
--- The info bar in the row under the action bars, taken off with the mouse.
--- There the bar is the last row of ShyXP's piece. "shypanel.row" is a piece over that row with nothing drawn in it: it
--- gives the row its outline in Edit Mode, and a press on the row's background something to drag. As the drag starts
--- the first bar ("shypanel.right") comes up where the row was and is what you carry. It is a bar like any other then.
--- Reset, let go where the row was, or "Under your action bars" picked again: the row is back.
+-- Lets you drag the info bar out of the row under the action bars.
+--
+-- That row belongs to ShyXP's bars, so it can't be dragged. An invisible HUD piece, "shypanel.row", covers it and
+-- takes the drag. When you start dragging, the first bar ("shypanel.right") appears there and you carry that
+-- instead. The row comes back if you drop the bar where it was, reset it, or pick "Under your action bars" again.
 
 local ADDON, ns = ...
 local T, B = ns.T, ns.Bars
 local HUD = Shy.HUD
 
-local R = { NEAR = 1 }   -- NEAR: let go this close to where the row was, it goes back (UIParent units)
+local R = { NEAR = 1 }   -- dropped this close to the row, the bar goes back into it (UIParent units)
 ns.Row = R
 
-local row, line   -- the piece, and ShyXP's line under it
-local from        -- where the row stood as it was taken off: left, bottom
+local row, line   -- "shypanel.row", and the frame in ShyXP's row
+local from        -- left and bottom of the row when the bar was dragged off
 
-local function Lines() return true end
+local function Lines() return true end   -- lets the dragged bar snap to things
 
--- A frame's left, bottom, width and height in UIParent units.
+-- Returns left, bottom, width and height in UIParent units.
 local function Rect(frame)
 	local l, b, w, h = frame:GetLeft(), frame:GetBottom(), frame:GetWidth(), frame:GetHeight()
 	if not (l and b) then return nil end
@@ -24,7 +24,7 @@ local function Rect(frame)
 	return l * s, b * s, w * s, h * s
 end
 
--- Takes the row off: the first bar, as wide, where the row stands. Returns its piece.
+-- Replaces the row with the first bar, at the same position and width. Returns the bar's HUD piece.
 function R.Off()
 	local bar = HUD.Find("shypanel.right")
 	if not (bar and line and B.Under()) then return nil end
@@ -39,7 +39,8 @@ function R.Off()
 	return bar
 end
 
--- The first step of the drag: the bar goes in hand by the point pressed. px, py: that point, UIParent units.
+-- Runs as "shypanel.row" is dragged, and hands the drag over to the bar. dx, dy: how far the mouse has moved.
+-- how: true when released, "nudge" for an arrow key. px, py: where you pressed, in UIParent units.
 local function Carry(_, dx, dy, how, px, py)
 	if how == true or (dx == 0 and dy == 0) then return end
 	local bar = R.Off()
@@ -54,7 +55,7 @@ local function Carry(_, dx, dy, how, px, py)
 	if not HUD.TakeUp(bar, px * ui, py * ui, Lines) then from = nil end
 end
 
--- ShyXP has made its line: the piece over it.
+-- Puts "shypanel.row" over the frame ShyXP just made.
 function R.Over(made)
 	line = made
 	if row then
@@ -76,13 +77,12 @@ function R.Over(made)
 	HUD.Manage(row, line, false)
 end
 
--- The bars' place changed.
 function R.Stand()
 	if row then HUD.Update(row) end
 end
 
 function R.Start()
-	-- Let go where the row was: the row again. Reset or undone: the bar has no place of its own any more.
+	-- Checks whether the bar was dropped back on the row. A reset or undo can also change the place.
 	local was = B.Place()
 	local function Look(box)
 		if from and box and box.id == "shypanel.right" and not HUD.IsDragging(box) then

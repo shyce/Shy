@@ -1,33 +1,36 @@
--- Buffs and debuffs: the player's rows (Blizzard_BuffFrame) and the ones under target and focus
--- (Blizzard_AuraContainer), each in a slot (kit:Tile). Debuff frames use Shy.Theme.HARM by type.
--- The debuff type is read from the border's atlas, which Blizzard sets in the button's Update, never from the aura.
--- Edit Mode fills rows with samples without Update, so rows are repainted after UpdateAuraButtons while it is open.
--- Target/focus: the container's methods can't be hooked and its auras can't be read. New buttons are found
--- after AnchorAuraContainer; Blizzard colors the dispel border itself (AuraUtil.SetAuraBorderColor).
--- Nothing is drawn on the rows themselves: they measure their buttons to lay out.
+-- The game's buff and debuff icons: your own rows (Blizzard_BuffFrame) and the ones under the target and focus frames
+-- (Blizzard_AuraContainer). Debuff colors come from Shy.Theme.HARM.
+--
+-- Your rows: auras can be secret, so we read a debuff's type from its border's atlas, which Blizzard sets in the
+-- button's Update. Edit Mode's example auras don't go through Update. We repaint after UpdateAuraButtons for those.
+-- Target and focus: we can't hook the container or read its auras. We look for new buttons after AnchorAuraContainer,
+-- and Blizzard colors the dispel border.
 
 local ADDON, ns = ...
 local UI, Skin, Theme = Shy.UI, Shy.Skin, Shy.Theme
 local C = Skin.colors
 
-local MARK = 13            -- dispel type icon size on a 30 px aura
+local MARK = 13            -- size of the dispel type icon, on a 30 px aura
 local HARM_LIGHT = 0.9     -- alpha of the glow inside a debuff's frame
-local FOLD = { 5, 0, 0, 0 }   -- plate inset on the 15 x 30 collapse button: { left, top, right, bottom }
+local FOLD = { 5, 0, 0, 0 }   -- insets of our button on the 15 x 30 collapse button: { left, top, right, bottom }
 
-local hooked = {}       -- buttons with an Update hook
-local tiles = {}        -- player aura button -> its slot
-local marks = {}        -- ... -> its dispel type icon
-local lights = {}       -- ... -> its debuff glow
-local borders           -- border atlas -> { kind =, icon = }
-local arrow             -- our keyed plate on the collapse button (kit:Key's set: :Turn turns its glyph)
-local dressed = {}      -- target and focus buttons skinned since the last restore
-local refused = setmetatable({}, { __mode = "k" })   -- ... and those that errored
-local apart = setmetatable({}, { __mode = "k" })     -- ... those whose dispel border is the slot's mark -> the slot
-local bared = setmetatable({}, { __mode = "k" })     -- ... -> the finish their slot was last bared for
-local finish = 0                                     -- the slots' finishes so far
+-- Your own auras
+local hooked = {}
+local tiles = {}        -- button -> its slot
+local marks = {}        -- button -> its dispel type icon
+local lights = {}       -- button -> its debuff glow
+local borders           -- border atlas, lower case -> { kind = "Magic", icon = dispel type atlas or nil }
+local arrow             -- our button on the collapse button, from kit:Key
+
+-- The target's and focus's
+local dressed = {}      -- button -> true once painted, until Clear
+local refused = setmetatable({}, { __mode = "k" })   -- buttons that errored; not tried again
+local apart = setmetatable({}, { __mode = "k" })     -- debuff button -> its slot
+local bared = setmetatable({}, { __mode = "k" })     -- debuff button -> the `finish` its slot is up to date with
+local finish = 0                                     -- goes up by one on every change of slot style
 local told = false
 
--- The aura container's refusals can't be predicted from its source: catch them, report once.
+-- The game can refuse calls on the aura container's buttons, and its source doesn't show when. We report the first.
 local function Try(fn, ...)
 	local ok, err = pcall(fn, ...)
 	if not ok and not told then
@@ -43,7 +46,7 @@ local function Buttons()
 	local list = {}
 	local function Add(frames)
 		for _, frame in ipairs(frames) do
-			-- Private aura anchors are drawn by the game.
+			-- The game draws private auras itself.
 			if not frame.isAuraAnchor then list[#list + 1] = frame end
 		end
 	end
@@ -56,12 +59,13 @@ local function Buttons()
 	return list
 end
 
--- Durations carry a localized letter ("5 m"), so they need a font family.
+-- NameFont because the time has a localized letter ("5 m").
 local function TimeFont(fontString)
 	local _, size = fontString:GetFont()
 	return UI.NameFont(math.floor(size + 0.5), "OUTLINE")
 end
 
+-- Returns an entry of `borders`, or nil when the atlas is secret or unknown. Then Blizzard's border stays.
 local function Reading(border)
 	local atlas = border:GetAtlas()
 	if issecretvalue(atlas) or type(atlas) ~= "string" then return nil end
@@ -105,7 +109,7 @@ local function ShowKind(kit, button)
 	if not tile then return end
 	local kind = button.auraType
 	local known, mark, harm = true, nil, false
-	local r, g, b   -- nil for a buff: plain steel
+	local r, g, b   -- nil for a buff, which gets the plain frame
 	if kind == "TempEnchant" then
 		r, g, b = C.on[1], C.on[2], C.on[3]
 	elseif kind == "Debuff" or kind == "DeadlyDebuff" then
@@ -132,7 +136,7 @@ local function PaintButton(m, kit, button)
 			if m.on then ShowKind(m.kit, self) end
 		end)
 	end
-	-- The button is taller than its icon: the duration is under it.
+	-- The button also covers the duration under its icon.
 	tiles[button] = kit:Tile(button, { to = button.Icon, icon = button.Icon })
 	kit:Hide(button.TempEnchantBorder)
 	ns.Number(kit, button.Count)
@@ -144,7 +148,7 @@ local function PaintButton(m, kit, button)
 	ShowKind(kit, button)
 end
 
--- Blizzard's arrow points right at rotation 0; our caret points down.
+-- At rotation 0 Blizzard's arrow points right and ours points down.
 local function TurnArrow(button)
 	local turned = button:GetNormalTexture():GetRotation()
 	if arrow and not issecretvalue(turned) then arrow:Turn(turned + math.pi / 2) end
@@ -167,8 +171,8 @@ local function Allowed(button)
 	return button.GetCount ~= nil   -- only aura buttons
 end
 
--- 17 or 21 px buttons. A debuff's dispel border, which Blizzard colors, becomes the slot's colored
--- piece; where that piece is the frame itself, the slot's steel frame is hidden.
+-- The buttons are 17 or 21 px. A debuff's dispel border gets our slot art and keeps Blizzard's color. In most slot
+-- styles that art is a frame, so the slot's plain frame is hidden (Shy.Slot.MarkApart is false).
 local function DressUnitAura(kit, button)
 	Shy.Scriptless(button)
 	local cd = button:GetCooldown()
@@ -183,9 +187,9 @@ local function DressUnitAura(kit, button)
 	kit:Swipe(cd)
 end
 
--- A new finish: a dispel border's slot goes bare or not, as the finish says (Shy.Slot.MarkApart). Those in sight now;
--- the rest as a target or focus is taken, or their row is laid out again, whichever is first.
-local stale = false   -- some wait for the finish
+-- After a change of slot style, a debuff's slot may need to show or hide its plain frame. Visible buttons are updated
+-- right away. The others wait for a new target or focus, or for the next AnchorAuraContainer.
+local stale = false   -- true while some buttons wait
 local function Bare(button)
 	local tile = apart[button]
 	bared[button] = finish
@@ -231,12 +235,10 @@ end
 ns.Module({
 	id = "auras",
 	title = "Buffs and debuffs",
-	desc = "The game's buff and debuff icons wear your icon frames. A debuff's frame is the color of its type.",
+	desc = "The game's buff and debuff icons get your icon frames. A debuff's frame is the color of its type.",
 	group = "screen",
 	words = "auras target focus",
 	shown = function() return ns.Theirs(BuffFrame, DebuffFrame, TargetFrame, FocusFrame) end,
-	-- (A debuff's frame under the target goes bare or not by the finish, Shy.Slot.MarkApart: the rest of each slot
-	-- dresses itself.)
 	slotStyle = Refinished,
 
 	Hook = function(m)
@@ -250,7 +252,7 @@ ns.Module({
 				borders[info.dispelAtlas:lower()] = { kind = kind, icon = info.dispelIconAtlas }
 			end
 		end
-		-- Edit Mode's samples skip Update and reset the duration font.
+		-- Edit Mode's examples also reset the duration font.
 		for _, frame in ipairs({ BuffFrame, DebuffFrame, ExternalDefensivesFrame }) do
 			hooksecurefunc(frame, "UpdateAuraButtons", function(self)
 				if not (m.on and self.hasInitializedForEditMode) then return end
@@ -267,7 +269,6 @@ ns.Module({
 				if m.on then PaintUnitAuras(m.kit, self) end
 			end)
 		end
-		-- A target or focus taken: debuffs that missed a new finish out of sight take it now, before the frame is drawn.
 		local taken = CreateFrame("Frame")
 		taken:RegisterEvent("PLAYER_TARGET_CHANGED")
 		taken:RegisterEvent("PLAYER_FOCUS_CHANGED")
@@ -276,8 +277,7 @@ ns.Module({
 		end))
 	end,
 
-	-- A new theme: a buff's and debuff's colors and the time's face and ink. The slots, the dispel borders and the
-	-- fold's key follow it on their own.
+	-- The slots, dispel borders and collapse button update by themselves.
 	Recolor = function(_, kit)
 		for button in pairs(tiles) do
 			ShowKind(kit, button)
@@ -295,7 +295,7 @@ ns.Module({
 		PaintUnitAuras(kit, FocusFrame)
 	end,
 
-	-- After a restore the target and focus buttons need skinning again.
+	-- Clear undid the target and focus buttons too, so paint them again next time.
 	Clear = function()
 		wipe(dressed)
 	end,

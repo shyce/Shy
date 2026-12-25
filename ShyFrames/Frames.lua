@@ -40,9 +40,11 @@ local function SyncHover()
 	end
 	local plate = button.shyPlate
 	if not plate and button.shyFrame then plate = button.shyFrame.plate end
+	-- A party pet's plate (Plate.CreateSliver) has no hover methods, so it counts as no plate here.
+	if plate and not plate.SyncHover then plate = nil end
 	if F.hoveredPlate and F.hoveredPlate ~= plate then F.hoveredPlate:SetHoveredBar(nil) end
 	F.hoveredPlate = plate
-	if plate and plate.SyncHover then plate:SyncHover() end
+	if plate then plate:SyncHover() end
 end
 F.SyncHover = SyncHover
 
@@ -297,7 +299,7 @@ function F.Seats(grid, sample, into)
 	return held, count
 end
 
--- Lays out one plate again: now if it's shown, else when it shows (Plate:Seen). Only our own regions move, so it's
+-- Lays out one plate again: now if it's shown, else when it shows (Plate:Seen). Only our regions move, so it's
 -- safe in combat.
 function F.Draw(frame)
 	local plate = F.Built(frame)

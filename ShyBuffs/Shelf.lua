@@ -8,11 +8,11 @@
 -- Buffs and debuffs are two HUD windows, each with a handle at its row's start. A click slides the row in or out,
 -- in combat too. A drag moves the window. Debuffs dock under the buffs through ShyCore's dock.
 -- Buffs dock beside the minimap's panel. Rows shorten to stay clear of nearby HUD pieces (Line, HUD.DockRoom), and
--- the slots past their end fold onto more lines (BEYOND, S.Fold). A row runs away from what it rests against.
+-- the slots past their end fold onto more lines (BEYOND, S.Fold). A row grows away from the piece it's docked to.
 -- Each row is an aura container in a sliding frame (the lay) inside a frame that clips while it moves (the veil).
 -- A tucked-away row is hidden so the game stops laying it out.
--- The game can make the buff rows' height secret in combat. A status bar still accepts it, so the debuffs hang from
--- one. The windows and movers use our own sizes, so their positions stay readable.
+-- The game can make the buff rows' height secret in combat. A status bar still accepts it, so the debuffs are
+-- anchored to one. The windows and movers use sizes worked out here, so their positions stay readable.
 -- Exports S.End, S.Side, S.OnSide, S.Beyond, S.Place, S.Fold, S.Lines, S.Shape, S.Seat and S.After for what sits
 -- past the buffs, and S.Under, S.Apply, S.Start.
 
@@ -80,8 +80,8 @@ local SLOTS = { AuraContainerItemEnchantmentSlot.MainHand, AuraContainerItemEnch
 local LOOKS = {
 	run = {
 		coating = { size = ICON, time = "under", drain = true, plain = true, cancel = true, arrive = true, shelf = "buffs" },
-		long = { size = ICON, time = "under", drain = true, plain = true, cancel = true, arrive = true, shelf = "buffs" },
-		forever = { size = ICON, plain = true, cancel = true, arrive = true, shelf = "buffs" },
+		long = { size = ICON, time = "under", drain = true, plain = true, cancel = true, arrive = true, shelf = "buffs", aura = true },
+		forever = { size = ICON, plain = true, cancel = true, arrive = true, shelf = "buffs", aura = true },
 		harm = { size = ICON, time = "under", drain = true, plain = true, harm = true, arrive = true, shelf = "harm" },
 		row = ICON + K.DRAIN + K.TIME_UNDER + GAP, rows = 3, harms = 2, step = ICON + GAP, fewest = 4,
 		body = ICON + K.DRAIN,
@@ -112,7 +112,8 @@ local LOOKS = {
 	},
 }
 
--- What sits past the buffs, in the same style (Kit.Entry). out: gap past the buffs. between: between give and missing.
+-- The give, missing and offer icons past the buffs, in the same style (Kit.Entry). out: gap past the buffs.
+-- between: gap between give and missing.
 local SIDE = 180   -- bar width past the bars: fits a full name and its time
 local SHAPES = {
 	run = { kind = "icon", size = ICON, gap = GAP, out = 8, between = 4 },
@@ -127,9 +128,10 @@ local box, hbox, rbox            -- the buffs', debuffs', and missing/request bu
 local sided = {}                 -- S.OnSide callbacks
 local made = {}                  -- style -> { buffs = container, harm = debuff container }, built on first use
 local set = setmetatable({}, { __mode = "k" })   -- frame -> the width Refit gave it
-local depth                      -- the status bar the debuffs hang from under the buffs
-local apart                      -- below it, the gap above the debuffs (none under an empty row)
--- Each row: hidden flag, window, veil, lay, handle (pull), the mover's frame (area), side, wrap, and out (1 out, 0 tucked).
+local depth                      -- a status bar as tall as the buff rows, which places the debuffs
+local apart                      -- the gap bar below it, just above the debuffs (no gap under an empty row)
+-- Each row. key: its saved "tucked away" flag. out: 1 out, 0 tucked. Start adds the window (box), veil, lay, handle
+-- (pull) and mover's frame (area).
 local parts = {
 	buffs = { key = "buffsTucked", growKey = "buffsGrow", wrapKey = "buffsWrap", out = 1, side = "LEFT", wrap = "DOWN" },
 	harm = { key = "debuffsTucked", growKey = "debuffsGrow", wrapKey = "debuffsWrap", out = 1, side = "LEFT", wrap = "DOWN", harm = true },
@@ -156,32 +158,32 @@ local function Across(L)
 	return math.floor(((L.line or WIDTH) + GAP) / L.step + 0.5)
 end
 
--- In ShyCore's dock, dockedBy is what a docked box hangs from. Only BOTTOM combines the two rows.
+-- Whether the debuffs are docked right under the buffs. `dockedBy` (ShyCore's dock) is the window a box is docked to.
 local function Under()
 	return hbox ~= nil and HUD.Docked(hbox) == "BOTTOM" and hbox.dockedBy == box
 end
 
--- Debuffs standing on their own: placed, docked beside/above the buffs or to another piece, or being dragged.
+-- Whether the debuffs are anywhere but under the buffs: placed, docked elsewhere, or being dragged.
 local function Loose()
 	return hbox ~= nil and (HUD.IsDragging(hbox) or not Under())
 end
 
--- Whether debuffs ride dynamically under the buffs' rows via the depth bar with joined handles.
+-- Whether the debuffs follow the buff rows' height through the depth bar, with the two handles joined.
 local function Riding()
 	local buffs, harm = parts.buffs, parts.harm
 	return not Loose() and buffs.side == harm.side and buffs.wrap == "DOWN" and harm.wrap == "DOWN"
 end
 
--- Missing/request buffs docked right past the buffs' far end at their default width (not resized by hand).
+-- Whether the missing buffs are docked beside the buffs at their default place and width.
 local function AskBeside()
 	return rbox ~= nil and not HUD.IsDragging(rbox) and rbox.dockedBy == box
 		and not HUD.IsPlaced(rbox) and not HUD.DockedByHand(rbox)
 		and not (T.db.fit and T.db.fit.askAcross) and not HUD.HasSize(rbox)
 end
 
--- Default row count in Edit Mode: compact (1 row) for horizontal looks when buffs and debuffs are separate,
--- full multi-row reserve when combined one over the other (Under) or stacked vertically (bars).
--- Frozen while dragging so grabbing Debuffs off Buffs never changes height or teleports the cursor grab point.
+-- A window's default number of lines. With the debuffs away from the buffs it's 1. With the debuffs under them (Under)
+-- and in the bars style it's the style's full count. While you drag, the count from before the drag (wasLoose) stays,
+-- so the window keeps its height under the mouse.
 local wasLoose
 local function DefaultLines(part, L)
 	if L.bars then return part.ask and BEYOND.keep or (part.harm and L.harms or L.rows) end
@@ -196,7 +198,8 @@ local function DefaultLines(part, L)
 	return part.harm and L.harms or L.rows
 end
 
--- Returns buffs per line, buff lines, debuff lines, loose debuffs per line, missing slots per line, and missing lines.
+-- Returns, in this order: a buff line's width, buff lines, debuff lines, a loose debuff line's width, missing slots per
+-- line, and missing lines.
 local function Fitted()
 	local L = LOOKS[Look()]
 	local fit = T.db.fit or NONE_FIT
@@ -210,7 +213,7 @@ local function Fitted()
 		fit.askAcross or BEYOND.keep, fit.askLines or DefaultLines(ask, L)
 end
 
--- Never read back: the debuffs hang from a size the game may make secret.
+-- A window's height, worked out from its lines. Reading it back from the rows could give a secret value.
 local function Tall(part)
 	local _, lines, harms, _, _, askLines = Fitted()
 	return (part.ask and askLines or part.harm and harms or lines) * LOOKS[Look()].row * Scale()
@@ -231,7 +234,7 @@ local function Away(part)
 	return part.key ~= nil and T.db[part.key] == true or false
 end
 
--- Placed with nothing holding it, so its handle is its anchor. Defaults to the debuffs.
+-- Whether a row's window is docked to nothing, so its handle is its anchor. No `part` means the debuffs.
 local function Free(part)
 	if part and part.ask then
 		return rbox ~= nil and not HUD.IsDragging(rbox) and HUD.Docked(rbox) == nil and HUD.IsPlaced(rbox)
@@ -426,8 +429,8 @@ local function Set(pair, on)
 	K.Watch(pair.harm, "player", on and debuffs)
 end
 
--- The game hides the rows' height from us, so two status bars place the debuffs: the depth bar as tall as the
--- rows, and the gap bar below it. In layout mode they go below the whole buff window so the windows never overlap.
+-- The rows' height can be secret, so two status bars place the debuffs: the depth bar as tall as the rows, and the gap
+-- bar below it. In Edit Mode they go below the whole buff window so the windows never overlap.
 local hung   -- whether the debuffs' veil is anchored to the gap bar yet
 local function Tell()
 	if not depth then return end
@@ -454,7 +457,7 @@ local function Tell()
 	end
 	if not Riding() or hung then return end
 	hung = true
-	-- The depth fill starts one unit long so it's never zero; that unit comes off here. The row starts a handle in.
+	-- The depth fill starts one unit long so it's never zero, and that unit comes off here. Room() is the handle's.
 	local scale, way = Scale(), Way(parts.harm)
 	local veil = parts.harm.veil
 	veil:ClearAllPoints()
@@ -684,8 +687,7 @@ local function Settle(part)
 	Ink(part.pull, true)
 end
 
--- The empty pulled-away debuff row: a fading line from the handle with a label, showing which way it grows.
--- Never while there are debuffs.
+-- Whether a row has no icons. A secret height counts as not empty.
 local function Empty(part)
 	if part.ask then
 		local given = ns.Give and ns.Give.Shown and ns.Give.Shown() or 0
@@ -701,6 +703,8 @@ local function Empty(part)
 	return tall <= NONE
 end
 
+-- The ghost marks the debuffs' row while it's empty and away from the buffs: a fading line from the handle with a
+-- label, showing which way the row grows. It shows while you drag the row, for a moment after, and under the mouse.
 local function Haunts()
 	local part = parts.harm
 	if not (hbox and hbox:IsShown() and Loose() and Wanted(part)) or HUD.IsUnlocked() then return false end
@@ -765,7 +769,8 @@ local function MakeGhost(part)
 	part.ghost = ghost
 end
 
--- A click slides the row. A press that moves drags the window. Joined, it shows its half of the shared bar.
+-- A row's handle. A click slides the row in or out, a drag moves the window. When the two handles are joined, each
+-- draws half of one bar.
 local function MakePull(part)
 	local pull = CreateFrame("Button", nil, part.box)
 	pull.part = part
@@ -841,7 +846,8 @@ local function Cover(part, over, tall)
 	area:SetHeight(tall)
 end
 
--- Under the buffs, the debuffs' handle sits right below the buffs' handle, so the two form one bar.
+-- Places the handles and the movers' frames. With the debuffs under the buffs, their handle sits right below the
+-- buffs' handle, so the two form one bar.
 local function Stand()
 	local L = LOOKS[Look()]
 	local tall = math.max(SPINE.least, L.body * Scale())
@@ -864,7 +870,7 @@ local function Stand()
 	end
 	Fit(buffs.pull, tall, joined and "top" or nil)
 	Fit(harm.pull, tall, joined and "foot" or nil)
-	-- Movers use our own sizes, never anything hung from the game's secret ones.
+	-- The movers use worked-out heights, since the rows' real height can be secret.
 	Cover(buffs, box, Tall(buffs))
 	Cover(harm, hbox, Tall(harm))
 	if rbox and ask.pull then
@@ -882,7 +888,8 @@ local function Stand()
 	end
 end
 
--- Reaches past the window's bottom/top and far end to cover what sits beyond the row.
+-- Anchors a row's clipping frame to its window. It reaches past the window's far end and last line, so icons there
+-- aren't clipped.
 local function Veil(part)
 	local way, veil = Way(part), part.veil
 	veil:ClearAllPoints()
@@ -890,12 +897,12 @@ local function Veil(part)
 	veil:SetPoint(way.foot, part.box, way.far, -way.toward * PULL.spill, -way.vdir * PULL.spill)
 end
 
--- Returns a slot past the rows and the step to the next one, in the style's units.
+-- The size of one slot past the rows, in the style's units.
 local function Slot(shape)
 	return shape.size + (shape.kind == "pill" and 2 * K.PILL_PAD or 0)
 end
 
--- Layout-mode samples: made-up auras in an empty row. They live in the row's lay, so they hide with it.
+-- Edit Mode samples: made-up auras in an empty row. They're in the row's lay, so they hide with it.
 -- Entry: spell, seconds left (none: permanent), debuff type. of: the longest duration, which timers measure against.
 -- text, hair, under: the timer below an icon, the thin bar above it, their gap.
 local EXAMPLE = {
@@ -946,7 +953,7 @@ local function ExampleEntry(ex, i)
 	return e, true
 end
 
--- Built out of sight as the loading screen ends, so the first layout mode only has to lay them out.
+-- Builds the samples hidden as the loading screen ends, so opening Edit Mode only has to lay them out.
 local function ExamplesAhead()
 	for _, part in ipairs({ parts.buffs, parts.harm, ask }) do
 		if part.lay and not Exampled(part) then
@@ -1037,7 +1044,9 @@ local function Example(part)
 			else
 				local spell, seconds, kind = def[1], def[2], def[3]
 				local color = kind and Theme.HARM[kind] or nil
-				e.slot:Set({ icon = e.picture, size = shape.size, hover = false, color = color })
+				local aura = not kind and L.long.aura
+				e.slot:Set({ icon = e.picture, size = shape.size, hover = false, color = color, aura = aura })
+				K.Crop(e.picture, aura)
 				e.picture:SetTexture(C_Spell.GetSpellTexture(spell))
 				e.picture:SetVertexColor(1, 1, 1)
 				e.picture:SetAlpha(1)
@@ -1080,17 +1089,17 @@ ask.pad = { can = function()
 end }
 function S.AskReachable() return ask.pad.can() end
 
--- Called by Missing, Give, Offer when their icons change so the missing piece's Edit Mode sample stays current,
--- and the gamepad's View walk with it.
+-- Missing, Give and Offer call this when their icons change. It updates the missing piece's Edit Mode sample and
+-- whether the gamepad's View button can reach the piece.
 function S.AskChanged()
 	if ask.box then Example(ask) end
 	if ask.box and UI.PadPiece then UI.PadPiece(ask.box, ask.pad) end
 end
 
--- From their own window when loose or unjoined, else from the depth bar under the buffs.
+-- Anchors the debuffs: to the depth bar while they follow the buffs' height (Riding), else to their window.
 local function Hang()
 	if not Riding() then Veil(parts.harm) else hung = nil end
-	Tell()   -- the debuffs hang from the buffs' depth when riding
+	Tell()   -- anchors the riding debuffs
 	Stand()
 	Examples()
 end
@@ -1123,7 +1132,7 @@ end
 -- across: slots per line. room: the width they have. nil means unlimited.
 local fold = { across = nil, room = nil }
 
--- A row's length in its own units: the style's line, cut in whole icons where another piece sits closer unless the
+-- A row's length in its scaled units: the style's line, cut in whole icons where another piece sits closer unless the
 -- user set an explicit width. Never below the style's fewest. Bars keep their length.
 local function Line()
 	local L = LOOKS[Look()]
@@ -1132,7 +1141,9 @@ local function Line()
 	local beside = AskBeside()
 	local shape = SHAPES[Look()]
 	local step = Slot(shape) + shape.gap
-	local room = L.step and not fit.across and HUD.DockRoom(box, nil, hbox)
+	-- The missing buffs' row is laid out inside this room (`keep`), so it only counts where you moved it yourself.
+	local missing = rbox and not HUD.IsPlaced(rbox) and not HUD.DockedByHand(rbox) and rbox or nil
+	local room = L.step and not fit.across and HUD.DockRoom(box, nil, hbox, missing)
 	if not room then
 		if fit.askAcross and not shape.down then
 			fold.across = fit.askAcross
@@ -1660,12 +1671,12 @@ function S.Start()
 		width = wide + Room(), height = lines * L.row * Scale(),
 		point = { "TOPRIGHT", "TOPRIGHT", -260, -6 },
 		dock = { to = MapBox, side = "LEFT", label = "Beside the map" },
-		-- Also up with only the debuffs on: they hang from it and the ask button sits in it.
+		-- Also up with only the debuffs on, since the debuffs and the missing buffs dock to it.
 		shown = function() return (T.db.shelf or T.db.debuffs) and true or false end,
 		empty = function() return Empty(parts.buffs) end,
 		host = true,   -- the debuffs dock under it
 		seat = false,  -- nothing else docks to it
-		-- In layout mode the debuffs hang below the whole buff window, and an empty row shows its sample.
+		-- In Edit Mode the debuffs go below the whole buff window, and an empty row shows its sample.
 		sample = function()
 			hung = nil
 			Hang()
@@ -1687,8 +1698,7 @@ function S.Start()
 	depth:SetHeight((PULL.deep + 1) * Scale())
 	depth:SetMinMaxValues(-1, PULL.deep)
 	depth:SetValue(0)
-	-- The game hides the rows' height, so this bar derives the gap: just under full for an empty row, full for any
-	-- real row.
+	-- The gap bar gets the rows' height too: almost empty for an empty row, full for any real row (ROWS).
 	apart = CreateFrame("StatusBar", nil, box)
 	apart:SetOrientation("VERTICAL")
 	apart:SetReverseFill(true)
@@ -1699,7 +1709,7 @@ function S.Start()
 	apart:SetHeight(APART * Scale())
 	apart:SetMinMaxValues(ROWS.floor, ROWS.least)
 	apart:SetValue(ROWS.empty)
-	-- Debuffs can dock anywhere from its top to its bottom, so they hang under the rows wherever those end.
+	-- The debuffs can dock anywhere from its top to its bottom, so they sit right under the last row.
 	box.dockSlack = true
 	parts.buffs.lay:SetSize(wide, Tall(parts.buffs))
 	Lay(parts.buffs)
@@ -1750,10 +1760,11 @@ function S.Start()
 	ask.side = (not GROW[T.db.missingGrow] and Free(ask) and SIDES[T.db.missingSide or ""] and T.db.missingSide) or SideOf(ask)
 	Lay(ask)
 	Plan(L, Scale())
-	-- View walks the pad to the missing buffs' ask button and icons. The buff rows' icons are the game's, and the
-	-- game won't let its pad cursor rest on them in a frame of ours. With nothing missing it is left out.
+	-- The gamepad's View button reaches the missing buffs' ask button and icons, when there are any. It can't reach the
+	-- buff rows: the pad cursor can't select the game's aura buttons inside an addon's frame.
 	if UI.PadPiece then UI.PadPiece(rbox, ask.pad) end
-	-- Each row's direction, wrap and fit are saved here, not with its position, so undoing a layout step restores them too.
+	-- Each row's direction, wrap and fit are saved in this addon, not with its position, so Edit Mode's undo needs
+	-- these to restore them.
 	if HUD.Undo then
 		HUD.Undo.Keeper({ id = "shybuffs-shelf", title = "Buffs",
 			take = function() return TakeState("buffsSide", "buffsGrow", "buffsWrap", "across", "lines") end,
@@ -1788,8 +1799,8 @@ function S.Start()
 	screen:RegisterEvent("UI_SCALE_CHANGED")
 	screen:RegisterEvent("DISPLAY_SIZE_CHANGED")
 	screen:SetScript("OnEvent", Turn)
-	-- Pulled out from under the buffs, the debuffs stand on their own from where you grabbed them.
-	-- In Edit Mode hbox is already at its mover rect, so never reposition or resize it mid-drag (keeps the grab point exact).
+	-- Dragged out from under the buffs, the debuffs' window moves to where the row was drawn, so nothing jumps.
+	-- In Edit Mode the window is already there, so it isn't moved or resized mid-drag.
 	Shy:OnFor("SHY_HUD_MOVING", hbox, function()
 		local wasRiding = Under() and parts.buffs.side == parts.harm.side and parts.buffs.wrap == "DOWN" and parts.harm.wrap == "DOWN"
 		if HUD.IsUnlocked() or not wasRiding then

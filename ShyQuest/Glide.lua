@@ -1,53 +1,50 @@
--- Dropping down a cliff with a slowed fall, and walking across water. Where the way to a place does
--- either (Shy.Way's way.drop, way.fall and way.water), this gives the spell to cast first and the
--- time it saves.
---   Glide.Ahead(continent, north, west [, level, up]) -> the first drop or water still ahead on the trail the
---     maps draw to that place (level, up: W.Prefer's for its stop, as they ask): { kind = "fall" | "water",
---     spell, yards (to where it begins) }, or nil
---   Glide.Cue(continent, north, west [, level, up]) -> while one is close: { kind, spell, name, icon, text, on,
---     saves }
---   Glide.Coming(continent, north, west [, level, up]) -> one anywhere ahead that saves WORTH: { kind, spell,
---     name, icon, text, saves }
---   Glide.Saves(continent, north, west) -> seconds the way saves over one with neither, or nil
---   Glide.Swim(continent, north, west [, level, up]) -> seconds of swimming still ahead on that trail, and
---     the share of what is left of it they are; nil while water is walked on (then Ahead says it)
--- A jump down off an edge with no spell (Shy.Way.Jumps), the hop from where the line ends down onto a
--- ledge (Shy.Way.Ledge), and the climb where the ground knows no way up (the trail's foot) are said too, close
--- to them: kind "jump", "ledge" or "climb", with no spell.
--- The card's leading row says it (ns.cardNotes), and so do the arrow and the row's hover. A long swim
--- ahead is said there too: a line over the sea reads as a boat otherwise.
--- A known spell with no reagent in any bag can't be counted on. Then the auction house is an errand
--- when it is on the way (no vendor in the data sells either reagent), unless the bank holds some,
--- in which case the bank's row says so.
+-- Tips for the tricky parts of the trail to a place: slow your fall off a cliff, walk on water, jump down, or find a
+-- way up. Shown under the first step on the card, on the arrow and in the step's hover. A long swim also gets a note,
+-- because a line over the sea looks like a boat ride.
+--
+-- When a spell you know is out of its reagent, an auction house on your way becomes a stop.
+--
+-- All of these take (continent, north, west [, level, up]). Get level and up from W.Prefer(stop), or you'll read a
+-- different trail than the maps draw.
+--   Glide.Ahead   -> the next drop, jump or water: { kind = "fall" | "water" | "jump", spell, yards }, or nil.
+--                    yards: how far to where it starts
+--   Glide.End     -> "climb" or "ledge", and the yards to it, near the end of the trail
+--   Glide.Cue     -> what to do now, when one is close: { kind, text, yards, spell, name, icon, on, saves }, or nil.
+--                    on: nothing left to cast. "climb" and "ledge" have no spell.
+--   Glide.Coming  -> a spell further ahead that saves at least WORTH: the same fields, or nil
+--   Glide.Saves   -> seconds those spells save on the way there, or nil (no level or up)
+--   Glide.Swim    -> seconds of swimming left, and its share of the time left. nil if you can walk on water.
 
 local ADDON, ns = ...
 local T = ns.T
-local D, W, L, R = ns.Data, ns.World, ns.Log, ns.Route
+local D, W, R = ns.Data, ns.World, ns.Route
 local UI = Shy.UI
 local C = UI.colors
 
 local Glide = {}
 ns.Glide = Glide
 
-local NEAR = 60              -- yards from where a drop or the water begins: time to cast
-local JUMP_NEAR = 30         -- yards from an edge to jump down, or from where the line ends, to say it
-local CLIMB_NEAR = 20        -- yards from the foot of a way up the ground doesn't know, to say where to look
-local HERE = 8               -- yards: at the edge
-local RUN = 7                -- yards a second running
-local SWIM = 4.7222          -- yards a second swimming
-local SWIM_SAID = 90         -- seconds of swimming ahead, at the least, for the card to say it
-local SWIM_MOST = 0.5        -- share of the way left that is swum, at the least, for it to be how you get there
-local LASTS = 0.4            -- a spell that lasts less is cast nearer: no more than this share of it spent running there
-local WORTH = 30             -- seconds: a saving under this is not said
-local AGAIN = 10             -- seconds before a saving not worked out is asked again
-local KEPT = 40              -- places whose saving is kept
+-- How close you must be, in yards.
+local NEAR = 60              -- to a drop or water, to cast
+local JUMP_NEAR = 30         -- to an edge or a ledge, to jump
+local CLIMB_NEAR = 20        -- to where the trail ends below a place it can't reach
+local HERE = 8               -- "Jump down here" instead of "ahead"
 
-local saved, savedCount = {}, 0   -- [place] = { seconds or false, at }
-local ledges, ledgeCount = {}, 0  -- [place] = whether it is on a ledge under an edge (Shy.Way.Ledge)
-local moves                  -- what Shy.Way.Moves said when the savings were worked out
-local put                    -- "Not now": the reagent whose errand stays away until the bags hold one
+local RUN = 7                -- yards a second
+local SWIM = 4.7222          -- yards a second
+local SWIM_SAID = 90         -- shortest swim worth a note, in seconds
+local SWIM_MOST = 0.5        -- share of the time left that makes it "to get there" instead of "on the way"
+local LASTS = 0.4            -- most of a spell's duration you may spend running to the edge
+local WORTH = 30             -- smallest saving worth showing, in seconds
+local AGAIN = 10             -- seconds before asking again about a place that saved nothing
+local KEPT = 40              -- places cached
 
--- A spell's row in Shy.Way.data.falls: { spell, seconds, level, reagent, cooldown, waivers }.
+local saved, savedCount = {}, 0   -- [place] = { seconds or false, time }
+local ledges, ledgeCount = {}, 0  -- [place] = result of Shy.Way.Ledge
+local moves                  -- the abilities `saved` was worked out with
+local put                    -- the reagent you clicked "Not now" for
+
+-- Returns { spell, seconds it lasts, level, reagent (0: none), cooldown, waivers, 1 if it's a glide } or nil.
 local function Row(spell)
 	local falls = Shy.Way.data.falls
 	if not (falls and spell) then return nil end
@@ -59,13 +56,14 @@ local function Row(spell)
 	return nil
 end
 
+-- A way is flat: north, west and swum for each point, so point i is at i * 3 - 2, i * 3 - 1 and i * 3.
 local function Wet(way, point)
 	local swum = way[point * 3]
 	return swum ~= nil and swum ~= false and swum ~= 0
 end
 
--- The first drop or water on a way from its point `at` on, and the yards from the player to where it
--- begins (0: on its stretch already).
+-- Returns the kind, spell and yards of the first drop, jump or water from point `at` on. 0 yards: you're on that
+-- stretch already.
 local function Find(way, at, north, west)
 	local jump = Shy.Way.Jumps and Shy.Way.Jumps(way)
 	if not (way.drop or way.water or jump) then return nil end
@@ -86,8 +84,8 @@ local function Find(way, at, north, west)
 	return nil
 end
 
--- The trail the maps draw to a place, the point of it walked toward and where the player is; nil while
--- it isn't known, aboard something or dead. (ShyWay keeps it, so asking again costs nothing.)
+-- Returns the trail, the point you're walking toward, and your position. nil if there's no trail yet, or you're dead or
+-- on a ride. ShyWay caches the trail, so this is cheap.
 local function Trail(continent, north, west, level, up)
 	if not (north and W.Known()) or continent ~= W.continent then return nil end
 	if ns.Carried() or UnitIsDeadOrGhost("player") then return nil end
@@ -97,7 +95,7 @@ local function Trail(continent, north, west, level, up)
 	return way, at, hereNorth, hereWest
 end
 
--- Yards from the player along a way to its end.
+-- Yards left along the way from your position.
 local function ToEnd(way, at, north, west)
 	local yards, fromNorth, fromWest = 0, north, west
 	for i = math.max(2, at), way.n do
@@ -115,16 +113,15 @@ function Glide.Ahead(continent, north, west, level, up)
 	return nil
 end
 
--- What is left at the line's end, close to it: "climb" where the ground knows no way up to the place (the line
--- ends at the foot of the way up, the trail's `short`), "ledge" where the place is on a ledge under the edge
--- the line ends at (Shy.Way.Ledge). Then the yards to the end. Nil otherwise.
+-- "climb": the trail ends below the place because ShyWay knows no way up. "ledge": the place is on a ledge below the
+-- trail's end.
 function Glide.End(continent, north, west, level, up)
 	if not (north and W.Known()) or continent ~= W.continent then return nil end
 	if ns.Carried() or UnitIsDeadOrGhost("player") then return nil end
 	local way, at, short = W.Way(continent, north, west, level, up)
 	if short and short.stop then return nil end
 	local hereNorth, hereWest = W.Here()
-	-- (At the foot already: no way left to walk, only the foot.)
+	-- With no way but a `short`, you're already below the climb.
 	local yards
 	if way and type(at) == "number" then
 		yards = ToEnd(way, at, hereNorth, hereWest)
@@ -139,7 +136,6 @@ function Glide.End(continent, north, west, level, up)
 	end
 	if yards > JUMP_NEAR then return nil end
 	if not Shy.Way.Ledge then return nil end
-	-- (Asked at every frame near the end: kept by place.)
 	local key = continent .. ":" .. math.floor(north) .. ":" .. math.floor(west)
 	local ledge = ledges[key]
 	if ledge == nil then
@@ -154,7 +150,7 @@ function Glide.End(continent, north, west, level, up)
 	return nil
 end
 
--- A stretch is swum where both its ends are in water, half where one is (as the maps draw it).
+-- A stretch with only one end in water counts as half swum, the same as the maps draw it.
 function Glide.Swim(continent, north, west, level, up)
 	local way, at, hereNorth, hereWest = Trail(continent, north, west, level, up)
 	if not way or way.water then return nil end
@@ -173,8 +169,7 @@ function Glide.Swim(continent, north, west, level, up)
 	return seconds, seconds / whole
 end
 
--- Seconds the way to a place saves over one that neither falls slowed nor walks on water, worked out once
--- per place (and again when what the player can do changes); nil when nothing is saved or it isn't known.
+-- Cached per place until your fall or water abilities change.
 function Glide.Saves(continent, north, west)
 	local ground = Shy.Way
 	if not (north and W.Known()) or continent ~= W.continent then return nil end
@@ -192,8 +187,7 @@ function Glide.Saves(continent, north, west)
 		wipe(saved)
 		savedCount = 0
 	end
-	-- (Out of a frame's share of the ground: a way not yet known is asked again next time, kept once it is.
-	-- Worked out on the spot, a new lead's two searches held the game still for seconds.)
+	-- Both searches are spread over frames. Finishing them here would freeze the game for seconds.
 	local with, state = ground.Ask(continent, W.north, W.west, north, west)
 	if state == "working" then return nil end
 	local without
@@ -207,33 +201,31 @@ function Glide.Saves(continent, north, west)
 	return seconds or nil
 end
 
--- "Saves 45 sec", "Saves 3 min".
 function Glide.SavesText(seconds)
 	if seconds < 90 then return ("Saves %d sec"):format(math.floor(seconds / 5 + 0.5) * 5) end
 	return ("Saves %d min"):format(math.floor(seconds / 60 + 0.5))
 end
 
--- Whether the spell's aura is on the player now (not known in a fight: no).
+-- Whether the spell is on you. False in combat, where auras are secret.
 local function On(spell)
 	local aura = C_UnitAuras.GetPlayerAuraBySpellID(spell)
 	if issecretvalue(aura) then return false end
 	return aura ~= nil
 end
 
--- What a spell is called and its picture; the verb for it: cast where it takes a reagent, use otherwise.
+-- Returns its name, icon, verb and row. One with no reagent is a racial, which you "use".
 local function Spell(spell)
 	local row = Row(spell)
 	return C_Spell.GetSpellName(spell), C_Spell.GetSpellTexture(spell), (row and row[4] > 0) and "Cast" or "Use", row
 end
 
--- How near the edge or the shore it is cast: a spell that lasts a short while, nearer.
+-- How many yards from the edge to cast it. Closer for a short spell, so it's still up when you land.
 local function Reach(row)
 	return math.min(NEAR, (row and row[2] or NEAR) * RUN * LASTS)
 end
 
 function Glide.Cue(continent, north, west, level, up)
 	local ahead = Glide.Ahead(continent, north, west, level, up)
-	-- A jump with no spell: said only close to the edge.
 	if ahead and ahead.kind == "jump" then
 		if ahead.yards > JUMP_NEAR then ahead = nil
 		else return { kind = "jump", text = ahead.yards <= HERE and "Jump down here" or "Jump down ahead", on = true, yards = ahead.yards } end
@@ -271,14 +263,13 @@ function Glide.Coming(continent, north, west, level, up)
 	return { kind = ahead.kind, spell = ahead.spell, name = name, icon = icon, text = text, saves = saves, yards = ahead.yards }
 end
 
--- The picture as a line of text shows it, its rim trimmed.
+-- An icon for a line of text, with its border cropped off.
 function Glide.IconText(icon, size)
 	if not icon then return "" end
 	return ("|T%s:%d:%d:0:0:64:64:5:59:5:59|t"):format(tostring(icon), size, size)
 end
 
--- The card's leading row: the word to cast while the edge or the shore is close, else how much the way
--- saves by it.
+-- The card's note: what to do now, else what's coming, else a long swim.
 local function Note(stop)
 	if stop.sample or not stop.north then return nil end
 	local level, up = W.Prefer(stop)
@@ -299,7 +290,7 @@ local function Note(stop)
 	return nil
 end
 
--- The leading row's hover: a section of its own.
+-- A section for the step's hover, or nil.
 function Glide.Section(stop)
 	if not (stop and stop.north) or stop.sample then return nil end
 	local level, up = W.Prefer(stop)
@@ -311,7 +302,7 @@ end
 
 -- Reagents
 
--- Whether a spell's reagent is done away with (Reagent Economy's passives, as Shy.Way.data.falls lists them).
+-- Whether you have a passive that lets you cast without the reagent.
 local function Waived(waivers)
 	for _, waiver in ipairs(waivers or {}) do
 		if C_SpellBook.IsSpellKnown(waiver) then return true end
@@ -321,8 +312,7 @@ local function Waived(waivers)
 	return false
 end
 
--- The first spell known that slows a fall or walks on water and can't be cast for want of its reagent:
--- { spell, reagent, seconds, glides, water }, or nil.
+-- The first spell you know but have no reagent for: { spell, reagent, seconds, glides, water }, or nil.
 function Glide.Lacking()
 	local falls = Shy.Way.data.falls
 	if not falls then return nil end
@@ -337,9 +327,9 @@ function Glide.Lacking()
 	return nil
 end
 
--- Whether the reagent would be worth having for the way to what leads: the ground's way there as though
--- the spell could be cast saves WORTH_IT seconds or more (or is the only way). Asked once a lead and a
--- spell, kept for KEEP_WORTH seconds. With nothing to ask: worth it.
+-- Whether the reagent is worth buying for the way to `lead`: the spell saves WORTH_IT seconds or is the only way there.
+-- Cached for KEEP_WORTH seconds. While it's being worked out, returns the last answer, or true without one.
+--   lack   from Glide.Lacking
 local WORTH_IT, KEEP_WORTH = 60, 120
 local worth, worthCount = {}, 0
 function Glide.Worth(lack, lead)
@@ -350,14 +340,15 @@ function Glide.Worth(lack, lead)
 	local key = ("%d:%d:%d"):format(lack.spell, math.floor(lead.north), math.floor(lead.west))
 	local kept = worth[key]
 	if kept and GetTime() - kept.at < KEEP_WORTH then return kept.yes end
+	-- Yards you can drop: what the spell covers, with 10% to spare, plus a fall that doesn't hurt.
 	local deep = math.floor(falls.speed * lack.seconds * 0.9 + falls.safe)
-	-- (Out of a frame's share, as Saves: worth it, as with nothing to ask, until both are known.)
+	-- Spread over frames, like Saves.
 	local now, state = ground.Ask(lead.continent, W.north, W.west, lead.north, lead.west)
-	if state == "working" then return kept and kept.yes or true end
+	if state == "working" then return kept == nil or kept.yes end
 	local with
 	with, state = ground.With(lead.continent, W.north, W.west, lead.north, lead.west, lack.water and 0 or deep, (lack.glides and not lack.water) and deep or 0,
 		lack.water, true)
-	if state == "working" then return kept and kept.yes or true end
+	if state == "working" then return kept == nil or kept.yes end
 	local yes = with ~= nil and (now == nil or now - with >= WORTH_IT)
 	if not kept then
 		if worthCount >= 40 then
@@ -370,8 +361,8 @@ function Glide.Worth(lack, lead)
 	return yes
 end
 
--- What else holds a reagent: this character's bank (the game's count, else what the bags window last
--- saw of it), and the other characters, by name: { name, count, where }.
+-- Returns how many are in your bank (from the game or ShyBags, whichever is more), and your other characters' as a list
+-- of { name, count, where }.
 function Glide.Held(reagent)
 	local bank = math.max(0, C_Item.GetItemCount(reagent, true) - C_Item.GetItemCount(reagent))
 	local others = {}
@@ -396,37 +387,22 @@ local function ItemName(id)
 	return C_Item.GetItemNameByID(id) or D.Name("items", id) or "reagent"
 end
 
--- The nearest friendly auctioneer: { npc, map, x, y, yards }, or nil.
-local function Auctioneer()
-	local best
-	for _, id in ipairs(D.Town("auction")) do
-		local npc = D.Npc(id)
-		if npc and L.Friendly(npc) then
-			local map, x, y, yards, dungeon = W.Nearest(npc.places)
-			if map and yards and not dungeon and (not best or yards < best.yards) then
-				best = { npc = npc, map = map, x = x, y = y, yards = yards }
-			end
-		end
-	end
-	return best
-end
-
 -- Whether restocking reagents is on (Supplies.lua's settings).
 local function Stocking()
 	local supplies = T.db.supplies
 	return supplies ~= nil and supplies.on and supplies.carry.reagents ~= 0
 end
 
--- The auction house as a route errand (R.AddErrand) while on the way, or nil.
+-- The errand for R.AddErrand (see there for the fields), or nil. No vendor sells these reagents, so it's always an
+-- auction house, and only one you'd pass anyway.
 local function Errand(lead)
-	if not Stocking() then return nil end
+	if not Stocking() or not ns.Stock.UsesAuctions() then return nil end
 	local lack = Glide.Lacking()
 	if not lack or put == lack.reagent then return nil end
 	local bank, others = Glide.Held(lack.reagent)
 	if bank > 0 then return nil end
-	-- (Only where the spell would save a good deal on the way to what leads.)
 	if not Glide.Worth(lack, lead) then return nil end
-	local at = Auctioneer()
+	local at = ns.Stock.Auctioneer()
 	if not at or not R.Passing("glide", at.map, at.x, at.y, lead) then return nil end
 	local item, spell = ItemName(lack.reagent), C_Spell.GetSpellName(lack.spell) or ""
 	return {
@@ -471,7 +447,6 @@ local function Seen(_, event)
 	if not ns.char then return end
 	local lack = Glide.Lacking()
 	if event == "BANKFRAME_OPENED" then
-		-- At the bank: the reagent a spell is short of, said once in chat.
 		local bank = lack and C_Item.GetItemCount(lack.reagent, true) - C_Item.GetItemCount(lack.reagent) or 0
 		if bank > 0 then
 			T:Print(("you have |cffffffff%d %s|r in your bank for %s."):format(bank, ItemName(lack.reagent), C_Spell.GetSpellName(lack.spell) or ""))
@@ -479,9 +454,8 @@ local function Seen(_, event)
 		return
 	end
 	if put and (not lack or lack.reagent ~= put) then put = nil end
-	-- (A change in the bags builds the route again already, ShyQuest.lua: the guide is asked only when it reads them.)
+	-- ShyQuest.lua already updates the route when your bags change.
 	if event == "BAG_UPDATE_DELAYED" then return end
-	-- (A spell learned: the reagent errand's alone. The errands are fitted again, not the route.)
 	ns.RefreshErrands()
 end
 events:SetScript("OnEvent", Seen)

@@ -193,7 +193,7 @@ function W.Start()
 		id = "shyhits-you", title = "Hits on you",
 		group = "alerts",
 		width = YOU.width, height = YOU.height, point = YOU.point,
-		shown = function() return false end,   -- visible in layout mode only
+		shown = function() return false end,   -- visible in Edit Mode only
 		-- Edit Mode's switch for "On you". Turning it on also turns the numbers on.
 		-- Through the list, so the rows' apply runs and the rest of the family hears it.
 		switch = {

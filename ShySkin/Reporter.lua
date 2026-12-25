@@ -1,13 +1,7 @@
--- The game's issue reporter (this client's bug button, "Issue Reporter") as one of the family's minimap
--- buttons: it moves with the minimap, so it stands right in every layout a setup chooses, and wears the
--- family's look. Its hover says what a click reports (the game's own words for it, which change with what
--- is in play); a click presses the game's own button through a secure action, so the game's survey comes
--- up as ever and is the game's own: pressed from our code, the survey would be ours and could not send.
+-- Replaces the game's bug reporter (PTR_IssueReporter) with a minimap button.
 --
--- The game's frame floats where the player last dragged it. While this is on it is faded and seated under
--- our button, small enough to be wholly under it, so no stray click ever lands on it.
---
---   ns.Reporter.Button()   -- our button
+-- A click goes to the game's button through a secure action. If our code opened the survey, it couldn't be sent.
+-- The game's frame stays shown at alpha 0, shrunk to fit under our button so you can't click it by accident.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -18,11 +12,10 @@ ns.Reporter = R
 
 local GLYPH = Shy.MEDIA .. "GlyphBug"
 local ICON = "Interface\\HelpFrame\\HelpIcon-Bug"
-local FIT = 0.2          -- the game's frame at this share fits under our button
+local FIT = 0.2          -- scale at which the game's frame fits under our button
 local button
-local parking = false
+local parking = false    -- Park is hooked on the SetPoint it calls
 
--- The game's frame under ours.
 local function Park()
 	if parking or not (R.on and button) then return end
 	parking = true
@@ -33,7 +26,7 @@ local function Park()
 	parking = false
 end
 
--- What a click reports now, in the game's words ("Zone Bug" and the like).
+-- What a click reports right now, like "Zone Bug", or nil. The text is the game's.
 local function Context()
 	local data = PTR_IssueReporter.Data
 	local context = data and data.CurrentBugButtonContext
@@ -57,7 +50,7 @@ local function Build()
 			UI.TipHide(self, true)
 		end,
 		onEnter = function(self)
-			UI.Tip(self, "Report a bug", Context(), { side = self:TipSide(), hints = { { "left", "Report" } } })
+			UI.Tip(self, "Report a bug", Context(), { side = self:TipSide() })
 		end,
 		onLeave = function(self) UI.TipHide(self) end,
 	})
@@ -73,7 +66,7 @@ ns.Module({
 	desc = "The game's bug reporter becomes a small button by your minimap.",
 	group = "screen",
 	words = "bug report",
-	-- (The reporter comes with test builds of the game alone.)
+	-- Only test builds of the game have it.
 	shown = function() return PTR_IssueReporter ~= nil end,
 
 	Ready =function() return PTR_IssueReporter ~= nil and PTR_IssueReporter.ReportBug ~= nil end,
@@ -92,7 +85,7 @@ ns.Module({
 		if m.on then return end
 		R.on = false
 		if button then button:SetShown(false) end
-		-- The game's frame back where the game puts it, at its own size.
+		-- The game's OnShow puts its frame back in place.
 		PTR_IssueReporter:SetScale(1)
 		local place = PTR_IssueReporter:GetScript("OnShow")
 		if place then place(PTR_IssueReporter) end

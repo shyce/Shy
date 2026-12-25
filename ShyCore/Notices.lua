@@ -1,108 +1,86 @@
--- Shy.Notices: the head of the column at the top's middle. One row: a steel circle at the left end of a
--- plate. The circle is the head's voice (your level by default, a guide's arrow while it points, and for a
--- moment whatever just happened); the plate says what that is; the notices live at the plate's right end,
--- the errors' alarm running into its point. It fits what it says: the plate glides wider or narrower and
--- its words stand on the same baselines whatever is written.
+-- Shy.Notices: the "head", the first piece of the column at the top of the screen (Shy.Top). It's a circle with a wide
+-- "plate" behind it.
 --
---   Shy.Notices.Post(id, {
---       order = 10,                         -- lower stands further left
+-- A "voice" is what the circle and the plate's text show. Normally that's your level and zone. Others take over by
+-- priority: the quest arrow, an error, a zone's name.
+-- A "notice" is a small icon at the plate's right end that waits for you, like errors or whispers.
+--
+-- Notices
+--   Shy.Notices.Post(id, {                  -- posting the same id again replaces it. A higher count makes it flash.
+--       order = 10,                         -- lower is further left (default 50)
 --       icon = "Interface\\...\\Glyph",     -- white art, tinted with `color`
---       glyph = "note",                     -- or one of Shy.Hover.GLYPHS in its place
+--       glyph = "note",                     -- or a name from Shy.Hover.GLYPHS
 --       color = Shy.UI.colors.bad,          -- a palette table, { r, g, b } or a function
---       fill = { r, g, b },                 -- optional: an alarm. Its sign stands in a ring and its stretch of
---                                           -- the plate is the hatch in this color, running into its point
---       count = 3,                          -- or text = "Full": what stands after the sign
---       title = "Errors",                   -- the hover's head, and its heading in the list
---       says = "Click opens ...",           -- the hover's line: what a click and a right-click do (or a function)
---       note = "12 in all",                 -- optional: the hover's note (or a function)
---       sections = { { rows = { ... } } },  -- optional: Shy.Hover's sections under the line (or a function)
---       rows = { ... },                     -- optional: what it is about, one row each (or a function), under its
---                                           -- heading in the list
---       click = function(button) end,       -- left click; without one a click opens the list (see "The list")
---       menu = function(root) end,          -- right click: entries written as UI.ContextMenu's, Dismiss after them
---       dismiss = function() end,           -- optional: what dismissing it does (marks it read); it goes either way.
---                                           -- false: it can't be dismissed (it says so itself)
---       dismissText = "Mark all read",      -- optional: the words for that, "Dismiss" without
---       hold = 12,                          -- optional: it stands this many seconds after it was last posted, then
---                                           -- slides up out of the plate and is cleared (the mouse on the head, or
---                                           -- its list open, keeps it meanwhile); without it, it stays until cleared
---       gone = function() end,              -- optional: it left without its owner clearing it (time up, or
---                                           -- dismissed): its owner forgets what it counted
---   })                                      -- posted again, it replaces the notice; a higher count lights it once
---   Shy.Notices.Clear(id)                   -- its owner takes it down
---   Shy.Notices.Dismiss(id)                 -- the player does: its `dismiss`, then it goes
---   Shy.Notices.DismissAll()                -- every one that can be
---   Shy.Notices.Get(id)                     -- the notice as posted, or nil
---   Shy.Notices.List()                      -- ids, in the order they stand
---   Shy.Notices.Open(id) / Close() / IsOpen()   -- the list
---   Shy.Notices.Shown()                     -- the list as laid: { { id, label = text, rows = { row, ... } }, ... }
+--       fill = { r, g, b },                 -- makes it an alarm: a ring around the icon and this color behind it, at
+--                                           -- the plate's end. Only one notice can be shown that way.
+--       count = 3,                          -- or text = "Full". Goes after the icon.
+--       title = "Errors",                   -- for the tooltip, the list and the menu
+--       says = "Click opens ...",           -- the tooltip's text, or a function that returns it
+--       note = "12 in all",                 -- the tooltip's note, or a function
+--       sections = { { rows = { ... } } },  -- Shy.Hover sections for the tooltip, or a function
+--       rows = { ... },                     -- its rows in the list (see below), or a function
+--       click = function(button) end,       -- left click. Without it, a click opens the list.
+--       menu = function(root) end,          -- adds entries to the right-click menu, before Dismiss
+--       dismiss = function() end,           -- runs when you dismiss it, before it's cleared. false: can't be dismissed
+--       dismissText = "Mark all read",      -- default "Dismiss"
+--       hold = 12,                          -- clears it after this many seconds, but not while the mouse is on the
+--                                           -- head or the list is open. Without it, it stays until cleared.
+--       gone = function() end,              -- runs after it was dismissed or its time ran out, not after Clear
+--   })
+--   Shy.Notices.Clear(id)                   -- removes it
+--   Shy.Notices.Dismiss(id)                 -- removes it as if you had dismissed it
+--   Shy.Notices.DismissAll()
+--   Shy.Notices.Get(id)                     -- a copy of the table that was posted, or nil
+--   Shy.Notices.List()                      -- the ids in order. Don't change the table.
 --
---   Shy.Notices.Voice(id, {                 -- the circle and the plate's words, while this is the voice up
---       priority = 10,                      -- the highest speaks (your level, the head's own, is 0)
---       hold = 3,                           -- optional: it speaks this many seconds, then goes by itself
---       seat = function(frame, over) end,   -- optional: draws its own in the circle, on a frame of the
---                                           -- circle's size made for it once (shown only while it speaks);
---                                           -- over: one of the same size above the ring and the level's arc,
---                                           -- for a mark that stands on the rim
---       icon = file, glyph = name | file,   -- or a picture (round) or a sign in the circle, in the arrow's
---                                           -- make: ring, weave, the light in its middle and the sign in the
---                                           -- voice's color's light. A head sign (Shy.Top.Make.SIGNS: news, go,
---                                           -- talk, full, level, alert, bug) fills the face; a hover glyph's
---                                           -- name or a file drawn for 24 units stands at that size
---       lamp = color,                       -- optional: the circle in this color's light instead
---       fill = color, share = 0.6,          -- optional: the plate is this color's weave, drained to `share`;
---                                           -- a bar, as long as its own words, never a line's said before it
---       pulse = true,                       -- optional: the circle's glow and the plate's light beat
---       color = { r, g, b },                -- the sign's, its glow's and the plate's light
---       count = "2",                        -- optional: small under the sign
---       arc = true,                         -- your level's progress round the circle while it speaks
---       title = "...", titleColor = color,  -- the plate's words (a function returning text is read four times a
---       under = "...", underColor = color,  -- second while you move, twice while you stand)
---       told = true,                        -- optional: its functions are read only when its owner says they
---                                           -- changed (Shy.Notices.Said), never on a timer
---       right = "38s",                      -- optional: at the end of the title's line, in its make (a time left)
---       busy = true,                        -- optional (or a function, read as the words are): what it says is still being
---                                           -- worked out. A comet of its light runs round the circle's ring, a glow
---                                           -- breathes behind it, and what is in the circle and the line under the
---                                           -- title go quiet, as a guess. Once done, the whole ring flares and all
---                                           -- comes back. Done within a moment, nothing shows. A line in place of
---                                           -- true ("Finding the path"): the voice's `under` says what is worked
---                                           -- out, and that line stays clear
---       click = function(button) end,       -- optional: a click on the circle or the plate
---       menu = function(root) end,          -- optional: its right click
---       hover = function(owner) end,        -- optional: its hover
---   })                                      -- posted again it is updated in place; nil puts it away
---   Shy.Notices.Share(id, share)            -- a voice's weave at another share, its words as they stand: nothing
---                                           -- is laid again (for what counts many times a second)
---   Shy.Notices.Said(id)                    -- a voice's functions say something else now: read at the next frame
---   Shy.Notices.Speaking()                  -- the id of the voice up now
---   Shy.Notices.Plate()                     -- the head's plate (a frame), for what floats beside it
---   Shy.Notices.Fits(under)                 -- whether a line, as a voice's `under`, fits the plate's words
---                                           -- whole (past WIDEST the game cuts it short)
---   Shy.Notices.Headline(def)               -- { name, land, area, color, alpha, side }: a zone's name takes
---                                           -- the plate's words for a while (larger); nil gives them back
+-- The list shows every notice with its rows under the head, in Shy.Top's drawer.
+--   Shy.Notices.Open(id) / Close() / IsOpen()
+--   Shy.Notices.Shown()                     -- what's in it: { { id, label, rows = { row, ... } }, ... }
+--   A row: { icon = file, glyph = name, tint = the glyph's color, text, color, quality, right = "x2", rightColor,
+--            indent = 1, link = hyperlink, spell = spellID, click = function(row) end }
+--   Everything is optional. With a link or a spell it has the game's tooltip, and Shift-click links it in chat.
 --
---   A row: { icon = file, glyph = name, tint = color (a glyph's), text, color (its words; an item's
---   quality), quality, right = "x2", rightColor, indent = 1, link = hyperlink, spell = spellID,
---   click = function(row) end }.
---   Hovered, a row with a link or a spell shows the game's own tooltip for it (the item's or spell's card);
---   Shift-click puts it in the chat line; right-click is its notice's menu; a click runs its `click`,
---   the list closing first.
+-- Voices
+--   Shy.Notices.Voice(id, {                 -- the same id again updates it. nil removes it.
+--       priority = 10,                      -- the highest one is shown (your level's is 0)
+--       hold = 3,                           -- removes it after this many seconds
+--       -- The circle. One of these:
+--       seat = function(frame, over) end,   -- draws your own. Runs once. `frame` is shown while this voice is.
+--                                           -- `over` is above the ring, for something on the edge.
+--       icon = file,                        -- a picture, cut round
+--       glyph = name or file,               -- a sign: a name from Shy.Top.Make.SIGNS fills the circle, and a
+--                                           -- Shy.Hover glyph or a file is drawn smaller
+--       lamp = color,                       -- the circle's color, if it isn't `color`
+--       count = "2",                        -- a small number under the sign
+--       arc = true,                         -- your XP around the circle
+--       pulse = true,                       -- makes the glow beat
+--       -- The plate:
+--       color = { r, g, b },                -- of the sign, the glow and the light on the plate
+--       title = "...", titleColor = color,  -- title and under can be functions. They're called a few times a second.
+--       under = "...", underColor = color,  -- the smaller line below
+--       right = "38s",                      -- text at the end of the title's line
+--       told = true,                        -- calls the functions only after Shy.Notices.Said, never on a timer
+--       fill = color, share = 0.6,          -- turns the plate into a bar, filled to `share` (0 to 1)
+--       busy = true,                        -- or a function. Shows that it's still working something out: a light runs
+--                                           -- around the circle, and the text is dimmer. Not shown if it's done within
+--                                           -- BUSY.wait seconds. A string instead of true keeps `under` bright: use it
+--                                           -- when `under` says what's happening.
+--       click = function(button) end, menu = function(root) end, hover = function(owner) end,
+--   })
+--   Shy.Notices.Share(id, share)            -- changes only the bar. Cheap enough for every frame.
+--   Shy.Notices.Said(id)                    -- calls the voice's functions again on the next frame
+--   Shy.Notices.Speaking()                  -- the id of the voice that's shown
+--   Shy.Notices.Headline(def)               -- shows a zone's name on the plate in place of the voice's text, bigger:
+--                                           -- { name, land, area, color, alpha, side }. side: the lower line's alpha,
+--                                           -- as a share of `alpha`. nil ends it.
+--   Shy.Notices.Headlined()                 -- the headline that's shown, or nil
+--   Shy.Notices.Fits(under)                 -- whether the text fits in a voice's `under` without being cut
+--   Shy.Notices.Plate()                     -- the plate's frame, for placing things next to it. nil before setup.
+--   Shy.Notices.Picture(parent, def)        -- a still picture of the head (see below)
 --
--- Bus: SHY_NOTICES (how many) when a notice is posted or cleared; SHY_HEAD once the head is made (what
--- floats beside it, Shy.Top.Graveyard, is seated then).
+-- Events: SHY_NOTICES (count) when a notice is posted or cleared. SHY_HEAD once the head exists.
 --
--- The look is the column's own (Shy.Top.Make): the plaque on its soft shadow at the hovers' strength,
--- pointed at its right end and begun under the circle; a light along its top; the steel ring; the weave.
--- The box is as wide as the plate and the circle's half either side, so the plate stands on the axis and the
--- circle hangs off its left end. Every measure is a whole number of screen pixels at the box's size. In a
--- fight nothing glides or fades: the head is put as it should be at once.
---
--- The list: a click on a notice with no click of its own opens every notice in the head's drawer (Shy.Top), cells
--- of its tray as the game's messages are. Each stands under a heading in its color, a × at its end that dismisses
--- it; with two or more a last cell dismisses them all. A heading's click is its notice's, its right-click the menu.
--- The list stays until a click on that notice again or anywhere off the head, or until nothing is left in it.
--- Every notice can be dismissed: from its menu or its ×. None waits on its time running out.
+-- Everything is laid out on whole screen pixels. In combat nothing slides or fades.
 
 local Shy = Shy
 local HUD, UI, B, Theme = Shy.HUD, Shy.UI, Shy.Brand, Shy.Theme
@@ -112,85 +90,77 @@ local MEDIA = Shy.MEDIA
 local N = {}
 Shy.Notices = N
 
--- The head
-local CIRCLE = 46           -- the circle across: the box's height
-local FACE = 56             -- Dial's art, drawn 46 across in a 56 canvas
-local TALL = 40             -- the plate, centred on the circle: room round its two lines inside any look's line
+-- Sizes
+local CIRCLE = 46           -- the circle, and the box's height
+local FACE = 56             -- the size of the Dial texture: its circle is 46 wide
+local TALL = 40             -- the plate's height
 local PLATE_Y = (CIRCLE - TALL) / 2
 local R = CIRCLE / 2
-local INSET = 6             -- from the circle's edge to the words
-local LIFT = 1              -- the words' block over the plate's middle: its line's shadow falls under it
+local INSET = 6             -- between the circle and the text
+local LIFT = 1              -- moves the text up a little, to make up for its shadow
 local LIGHT = 12            -- the light along the plate's top
-local END = 12              -- from the last words or sign to the plate's end
+local END = 12              -- space at the plate's end
 local TITLE, UNDER, BIG = UI.TYPE.title, UI.TYPE.small, UI.TYPE.figure
-local SMALL, LEADING = UI.TYPE.body, 1.2  -- the words of a long line with nothing under them: their size, and a line's step as a share of it
-local WIDEST = 300          -- the most room the plate's words take; longer are cut short
-local LEAST = 120           -- the plate's words never narrower
--- Baselines. The game makes a line as tall as its size and puts the baseline at the face's ascender share of it;
--- capitals stand their own share of the size over it (Theme.FontLine, from the face each line is set in: LineOf).
--- The two lines are a block centred on the plate.
-local BETWEEN = 5           -- from the title's baseline to the top of the line under it
-local BESIDE = 12           -- from the title to what stands at the end of its line, at the least
--- Notices at the right end
+local SMALL, LEADING = UI.TYPE.body, 1.2  -- for a long title without a second line: its font size and line height
+local WIDEST = 300          -- the text's maximum width. Longer text is cut off.
+local LEAST = 120           -- its minimum
+local BETWEEN = 5           -- from the title's baseline to the top of the line below
+local BESIDE = 12           -- the smallest space between the title and `right`
+-- Notices
 local GLYPH, SPACE, FONT = 12, 4, UI.TYPE.body
 local GAP = 14              -- between two notices
-local SEP = 9               -- from the words to the hairline before the notices, and from it on
+local SEP = 9               -- on each side of the line before the notices
 local RING, RING_FACE = 24, 29
--- The arc: SpinnerTrack (128 texels) at its own two texels a unit; its ring, 0.727 of it across, then lies
--- on the circle's steel ring, which lights along the share of your level done.
+-- The SpinnerTrack texture's size. At 64 its ring lies exactly on the circle's.
 local ARC = 64
--- A sign in the circle is in the arrow's make, whatever it says (a word of news, an error, breath running
--- out), so the circle reads the same from one voice to the next: the head's own signs fill its face
--- (Shy.Top.Make.SeatSign: HeadSigns), anything else stands at Make.SIGN (Hover's large glyphs are
--- drawn for it). The light in its middle is the arrow's: BEAM of the circle across, at BEAM_ALPHA; a count
--- under an emblem stands on the ring, COUNT_AT right of and under the middle.
+-- For a sign: the light in the circle's middle (as a share of CIRCLE, and its alpha). COUNT_AT: how far right of and
+-- below the middle a count goes when the sign fills the circle.
 local BEAM, BEAM_ALPHA = 0.8, 0.35
 local COUNT_AT = 15
--- A picture in the circle fills its face (41 across, inside the ring's dark line), an icon's square frame
--- cut away on each side so its art fills the round.
+-- For an icon: its size, and how much is cut off each side to hide the icon's border.
 local PICTURE, ZOOM = 40, 0.08
--- Motion
-local GLIDE, FADE, SPEAK = 0.18, 0.15, 0.15
-local FLARE = 0.7           -- seconds a new notice's light takes, up and down
-local PULSE, SWELL = 1.1, 0.4   -- a beating voice: seconds a beat, and the share of it its swell takes
-local REST, HOT = 0.7, 1    -- a light's alpha at rest and under the mouse
-local EVERY, RESTING = 0.25, 0.5   -- seconds between readings of a voice's words while you move, and while you stand
--- A voice's `busy` in the circle: the spinner's comet at the arc's size, so it runs on the steel ring. Seconds
--- before it shows, to come and go, a turn, a breath of the glow behind it, and the flare once done; what is in the
--- circle and the line under the title meanwhile (their alpha). state: nil, "wait", "spin" or "flare"; at: when it
--- came to that; k: how far in it stands (0 to 1), as last put.
-local BUSY = { wait = 0.3, fade = 0.3, turn = 1.4, breath = 2.2, flare = 0.7, inside = 0.55, guess = 0.5, at = 0, k = 0, lit = 0 }
--- A notice whose time is up: seconds its slide up out of the plate takes, how far it rises (the plate cuts it off
--- at its top), and how much longer the mouse on the head keeps it.
+-- Times are in seconds.
+local GLIDE, SPEAK = 0.18, 0.15   -- the plate's width, and a new voice's fade
+local FLARE = 0.7           -- a notice's flash
+local PULSE, SWELL = 1.1, 0.4   -- `pulse`: a beat, and the share of it the glow is up
+local REST, HOT = 0.7, 1    -- a light's alpha without and with the mouse on it
+local EVERY, RESTING = 0.25, 0.5   -- how often a voice's functions are called while you move and stand still
+-- `busy`. wait: how long before it shows. fade, turn, breath, flare: how long each takes. inside, guess: the alpha of
+-- what's in the circle and of the lower line meanwhile.
+-- state: nil, "wait", "spin" or "flare" (it just finished). at: when that started. k: how visible it is, 0 to 1.
+local BUSY = { wait = 0.3, fade = 0.3, turn = 1.4, breath = 2.2, flare = 0.7, inside = 0.55, guess = 0.5, at = 0, k = 0 }
+-- When a notice's `hold` is over: how long it slides up, how far, and how much longer it stays while the mouse is on
+-- the head.
 local LEAVE, RISE, GRACE = 0.3, 14, 2
-local BUG = "bug"                               -- the errors' sign in the circle (a head sign)
-local BUG_ART = MEDIA .. "GlyphBug"            -- ... and as a notice
+local BUG = "bug"                               -- the sign for the circle
+local BUG_ART = MEDIA .. "GlyphBug"            -- the icon for the notice
 local CRIMSON = Theme.COMBO[#Theme.COMBO]
 local WHITE = { 1, 1, 1 }
--- The list: the least and the most its rows' words are given; seconds it takes to come up; a heading's ×, and the
--- cross drawn in it
+-- The list: its minimum and maximum width, its fade, and the size of a heading's close button and its glyph.
 local LIST_LEAST, LIST_MOST = 200, 300
 local OPEN = 0.12
 local CROSS, CROSS_GLYPH = 16, 8
 
 local notices, order = {}, {}
-local parts = false          -- a part of the family is on (Parts): the head stands
+local parts = false          -- see Parts
+-- box: the whole head. strip: the plate and everything on it. plaque: its background, on `housing`. medal: the circle.
 local box, housing, plaque, strip, medal
-local cells = {}             -- id -> its button
+local cells = {}             -- id -> a notice's button
 local voices = {}            -- id -> def
-local speaking               -- the id of the voice up now
-local glide = { from = 0, to = 0, at = 0, w = 0 }   -- the plate's width, gliding (see "The plate")
--- The head's frames (Tick), run by a driver while something of it moves. due: when it next reads what it says;
--- still: nothing of it moves (no glide, fade, comet, beat or light), so the driver rests until a time runs out or a
--- voice's words are read again (wakeAt, one timer for the soonest).
+local speaking               -- the id of the voice that's shown
+local glide = { from = 0, to = 0, at = 0, w = 0 }   -- the plate's width: w now, on its way to `to` since `at`
+-- Tick runs every frame while something moves. Otherwise the driver sleeps, and one timer wakes it.
+--   due      when to call the voice's functions next
+--   still    nothing moved in the last frame
+--   wakeAt   when the timer fires
 local beat = { due = 0, still = false, wakeAt = math.huge, items = {}, wide = {} }
-local headline               -- { name, land, area, color } while a zone's name has the plate's words
-local list, opened
-local laid = {}
+local headline               -- Headline's { name, land, area, color }, or nil
+local list, opened           -- the list's frame, and the notice that was clicked to open it
+local laid = {}              -- N.Shown
 
 local function Quiet() return InCombatLockdown() end
 
--- Something of the head is set moving, or a time changed: its frames run again.
+-- Call it after changing anything that moves or runs out.
 function beat.Stir()
 	beat.still = false
 	if beat.driver then beat.driver:Wake() end
@@ -208,12 +178,13 @@ local function Sort()
 	table.sort(order, Before)
 end
 
--- Screen pixels per box unit, and a measure put on whole pixels (one at least: UI.Px).
+-- Screen pixels per unit of the box.
 local function PerPixel()
 	local _, high = GetPhysicalScreenSize()
 	return high / UIParent:GetHeight() * (box and box:GetScale() or 1)
 end
 
+-- Rounds to whole pixels, at least one.
 local function Px(v, ppu)
 	return UI.Px(v, ppu, 1)
 end
@@ -238,22 +209,21 @@ local function Words(parent, font)
 	return UI.Words(parent, font, nil, { wrap = false })
 end
 
--- Where a string's words stand on their line, by the face it is set in now: base, cap (Theme.FontLine).
+-- Theme.FontLine for a string's current font: where its baseline is and how tall its capitals are, as shares of `size`.
 local function LineOf(fs, size)
 	local file = fs:GetFont()
 	if issecretvalue(file) or type(file) ~= "string" then return Theme.FontLine(size) end
 	return Theme.FontLine(size, file)
 end
 
--- A width the string needs, or `none` where the game keeps it secret.
+-- none: what to return if the width is secret.
 local function Width(fs, none)
 	local w = fs:GetStringWidth()
 	if w == nil or issecretvalue(w) then return none end
 	return w
 end
 
--- The same words with every digit a 0 (pictures and atlases in them kept as they are), so a number that
--- changes as you walk ("56.6, 67.3") measures the same each time.
+-- Replaces every digit with 0, so "12 yards" and "38 yards" measure the same. Leaves |T and |A codes alone.
 local function Zeroed(text)
 	if not text:find("|", 1, true) then return (text:gsub("%d", "0")) end
 	local keep = {}
@@ -269,10 +239,9 @@ local function Zeroed(text)
 	end))
 end
 
--- How wide the plate's words stand: measured with their digits as 0s, given FIT, then up to a whole STEP,
--- so the plate (and every row of the column laid at its width) stays put while a number in it counts.
--- FIT: the game cuts a line short with an ellipsis when its box is no wider than its own measure (the
--- shadow and the pixel grid take a little), so a line is always given this much past it.
+-- The width to give a string. It's measured with its digits as 0 and rounded up to a multiple of STEP, so the plate
+-- doesn't change size while a number counts.
+-- FIT: extra space. In a box exactly as wide as GetStringWidth says, the game can still cut the text off with "...".
 local STEP, FIT = 8, 4
 local function Steady(fs, none)
 	local text = fs:GetText()
@@ -282,8 +251,8 @@ local function Steady(fs, none)
 	ruler:Hide()
 	local object = fs:GetFontObject()
 	ruler:SetFontObject(object)
-	-- (A look that letters our words its own way sets their face, not their font object: measure in that face. A
-	-- family's face is only one of its alphabets', maybe a narrower one: the family itself measures right.)
+	-- A look can change the font file without changing the font object, and then the ruler needs that file too. Otherwise
+	-- the font object is better: a font family's GetFont returns only one alphabet's file, which can be narrower.
 	local file, height, flags = fs:GetFont()
 	local ownFile, ownHeight, ownFlags
 	if type(object) == "table" and object.GetFont then ownFile, ownHeight, ownFlags = object:GetFont() end
@@ -292,19 +261,19 @@ local function Steady(fs, none)
 	end
 	ruler:SetText(Zeroed(text))
 	local w = Width(ruler, none)
-	-- (Never narrower than the words as they stand now.)
+	-- A digit can be wider than 0.
 	if w then w = math.max(w, Width(fs, 0)) end
 	return w and math.ceil((w + FIT) / STEP) * STEP or w
 end
 
--- Words that can't be compared (the game keeps them secret) are taken as new.
+-- Secret text can't be compared, so it counts as different.
 local function Same(a, b)
 	if issecretvalue(a) or issecretvalue(b) then return false end
 	return a == b
 end
 
--- Whether two lines are the same but for their digits (Zeroed alike), told with no string made: as long, every
--- byte the same or a digit in both, a picture's code the same whole. (A field: the main chunk keeps its locals few.)
+-- The same as Zeroed(a) == Zeroed(b), but creates no strings, because this runs a few times a second. It's on `beat` to
+-- save a local: the file is close to Lua's limit of 200.
 function beat.Shaped(a, b)
 	local n = #a
 	if n ~= #b then return false end
@@ -315,7 +284,7 @@ function beat.Shaped(a, b)
 		if x ~= y then
 			if inside or x < 48 or x > 57 or y < 48 or y > 57 then return false end
 		elseif x == 124 then
-			-- "|T" or "|A" opens a picture's code, "|t" or "|a" closes it.
+			-- "|T" or "|A" starts an icon's code, "|t" or "|a" ends it. Digits in there must match.
 			local after = byte(a, i + 1)
 			if not inside and (after == 84 or after == 65) then
 				inside = true
@@ -330,7 +299,7 @@ end
 local Make = Shy.Top.Make
 local Plaque, Shape, Look, Hatch, Ring = Make.Plaque, Make.Shape, Make.Look, Make.Hatch, Make.Ring
 
--- Puts a line of `size` so its baseline is `base` under the plate's top, starting `x` in from its left.
+-- Places a string with its baseline `base` below the plate's top. share: LineOf's first value.
 local function Seat(fs, size, share, x, base)
 	fs:SetHeight(size)
 	fs:ClearAllPoints()
@@ -341,8 +310,7 @@ end
 
 local Toggle
 
--- A notice's right-click: its title, its owner's entries, then the way to dismiss it, apart and last. The menu
--- hangs from what was clicked: the notice on the plate, or its heading or a row in the list.
+-- A notice's right-click menu. owner: the frame that was clicked, on the plate or in the list.
 local function Menu(owner, id)
 	local def = notices[id]
 	if not def then return end
@@ -355,7 +323,7 @@ local function Menu(owner, id)
 	end, { row = owner })
 end
 
--- One notice's button: a sign (in a ring for an alarm), a count; its stretch of the light and of the hatch.
+-- Creates a notice's button. Its light and hatch (an alarm's background) are on the strip, under it.
 local function Cell(id)
 	local b = CreateFrame("Button", nil, strip)
 	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -363,8 +331,7 @@ local function Cell(id)
 	UI.Mipped(b.light, MEDIA .. "HoverLight")
 	b.light:SetHeight(LIGHT)
 	b.light:SetAlpha(REST)
-	UI.LookLight(b.light)   -- (put away in a look that lights nothing of ours: the game's own)
-	-- (Over the plate's own textures, its weave among them: its ring, sign and count stand on the weave.)
+	UI.LookLight(b.light)   -- hides it in looks without lights
 	b:SetFrameLevel(strip:GetFrameLevel() + 1)
 	b.hatch = Hatch(strip, strip.mask, true)
 	b.hatch:Hide()
@@ -397,7 +364,7 @@ local function Cell(id)
 		self.hot = true
 		self.light:SetAlpha(HOT)
 		self.glow:SetAlpha(self.lit and self.glow:GetAlpha() or 0.3)
-		-- (The list says it all while it is open; nothing pops up while the column is in hand.)
+		-- No tooltip while the list is open or something is being dragged.
 		if (list and list:IsShown()) or HUD.InHand() then return end
 		UI.Tip(self, def.title or "", Value(def.says, def), { side = "BOTTOM", note = Value(def.note, def),
 			sections = Value(def.sections, def) })
@@ -411,7 +378,7 @@ local function Cell(id)
 	return b
 end
 
--- How wide a notice stands: its sign (or ring) and the words after it.
+-- Fills a notice's button. Returns its width.
 local function Dress(b, def, ppu)
 	local fill = def.fill
 	local glyph = Px(GLYPH, ppu)
@@ -425,7 +392,6 @@ local function Dress(b, def, ppu)
 	UI.Tint(b.glyph, fill and C.text or def.color or C.text)
 	UI.Tint(b.glow, def.color or C.text)
 	UI.Tint(b.light, fill or def.color or C.text)
-	-- (An alarm's count stands on its weave: white, as the alert's words are.)
 	UI.Ink(b.words, fill and WHITE or C.text)
 	b.ring:SetShown(fill ~= nil)
 	b.hatch:SetShown(fill ~= nil)
@@ -442,7 +408,8 @@ end
 
 -- The circle
 
--- The circle's own pieces: the steel ring, the level's arc, and what a voice puts in it.
+-- Creates the circle. From bottom to top: face, track and arc (your XP), inside (what a voice shows), rim (the look's
+-- border), over (what a voice puts on the edge).
 local function Medal()
 	local m = CreateFrame("Button", nil, box)
 	m:SetSize(CIRCLE, CIRCLE)
@@ -457,7 +424,7 @@ local function Medal()
 	m.face:SetSize(FACE, FACE)
 	m.face:SetPoint("CENTER")
 	UI.Tint(m.face, Theme.skin.metal)
-	-- The level's arc: the spinner's faint ring as its track, and a paused swipe of it lit to the share done.
+	-- The arc is a Cooldown that's paused at your XP (see Arc).
 	m.track = m:CreateTexture(nil, "ARTWORK", nil, 1)
 	UI.Mipped(m.track, MEDIA .. "SpinnerTrack")
 	m.track:SetSize(ARC, ARC)
@@ -471,11 +438,10 @@ local function Medal()
 	m.arc:SetDrawBling(false)
 	m.arc:SetHideCountdownNumbers(true)
 	m.arc:SetReverse(true)
-	-- What a voice puts in it: everything over the face, faded in together as a voice begins.
 	m.inside = CreateFrame("Frame", nil, m)
 	m.inside:SetAllPoints()
 	m.inside:SetFrameLevel(m.arc:GetFrameLevel() + 2)
-	-- (Its letters on the circle's middle: seated by Theme.Centre whenever they or what they wear change.)
+	-- Call Theme.Centre on it when its text or font changes.
 	m.level = Words(m.inside, UI.TitleFont(UI.TYPE.badge))
 	m.level:SetPoint("CENTER", 0, 0)
 	m.sign = m.inside:CreateTexture(nil, "OVERLAY")
@@ -487,8 +453,7 @@ local function Medal()
 	m.round:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 	m.round:SetAllPoints(m.picture)
 	m.picture:AddMaskTexture(m.round)
-	-- Under a sign, the arrow's make: the bars' weave as a disc of the face's size (PICTURE) on the dark face,
-	-- and a soft light in its middle.
+	-- Behind a sign: a woven pattern and a soft light, the same as behind the quest arrow.
 	m.weave = m.inside:CreateTexture(nil, "ARTWORK", nil, 1)
 	UI.Mipped(m.weave, MEDIA .. "HatchDisc")
 	m.weave:SetAllPoints(m.picture)
@@ -502,24 +467,21 @@ local function Medal()
 	m.count:SetJustifyH("CENTER")
 	UI.Concentric(m.glow, m.face, m.track, m.sign, m.picture, m.weave, m.beam)
 	m.seats = {}
-	-- The look's border round the circle, over whatever a voice seats in it (a seat draws its own rim).
 	m.rim = CreateFrame("Frame", nil, m)
 	m.rim:SetAllPoints()
 	m.rim:SetFrameLevel(m.inside:GetFrameLevel() + 2)
 	m.look = UI.LookRing(m.face, CIRCLE, m.rim)
-	-- The level's arc runs along the circle's rim: over the look's ring where the look has one, so it still reads.
+	-- A look's border would cover the arc, so the arc goes above it.
 	local arcLevel = m.arc:GetFrameLevel()
 	function m:Arc()
 		self.arc:SetFrameLevel(UI.LookRingArt(Theme.Look(), CIRCLE) and self.rim:GetFrameLevel() + 1 or arcLevel)
 	end
 	m:Arc()
-	-- Over the rim and the arc both: what a seat stands on the ring (its `over`), faded in with the inside.
 	m.over = CreateFrame("Frame", nil, m)
 	m.over:SetAllPoints()
 	m.over:SetFrameLevel(m.rim:GetFrameLevel() + 2)
 	m.overs = {}
-	-- A voice's busy (BUSY): a comet on the ring, over the look's rim as the arc is; the ring lit whole for the
-	-- flare; a glow behind the circle.
+	-- For `busy`: a comet that runs around the ring, the whole ring for the flare, and a glow behind the circle.
 	local b = CreateFrame("Frame", nil, m)
 	b:SetAllPoints()
 	b:SetFrameLevel(m.rim:GetFrameLevel() + 1)
@@ -550,7 +512,7 @@ local function Medal()
 		group:SetLooping("REPEAT")
 		turning[i] = group
 	end
-	-- (Both started together, of one length: the spark stays on the head.)
+	-- Started together, so the comet's head stays on its tail.
 	b:SetScript("OnShow", function()
 		for _, group in ipairs(turning) do group:Play() end
 	end)
@@ -562,7 +524,7 @@ local function Medal()
 	return m
 end
 
--- Your level's progress round the circle: a paused swipe lit to the share done (none at the top level).
+-- Shows your XP around the circle, except at the maximum level.
 local function Arc(on)
 	local m = medal
 	local max = UnitXPMax("player")
@@ -573,13 +535,14 @@ local function Arc(on)
 	m.arc:SetShown(show)
 	if not show then return end
 	m.arc:SetSwipeColor(Theme.Accent())
-	-- (A swipe over a thousand seconds, the share of them gone, held there.)
+	-- A 1000 second cooldown that started `share` of that time ago, then paused.
 	m.arc:SetCooldown(GetTime() - share * 1000, 1000)
 	m.arc:Pause()
 end
 
 -- The voices
 
+-- Removes voices whose time is up, and returns the id with the highest priority.
 local function Current()
 	local best, at = nil, -math.huge
 	local now = GetTime()
@@ -595,7 +558,7 @@ end
 
 local Lay, Show
 
--- What the circle holds for this voice.
+-- Sets the circle, the plate's fill and the glow for a voice.
 local function Fill(m, id, def)
 	for sid, seat in pairs(m.seats) do seat:SetShown(sid == id) end
 	for sid, over in pairs(m.overs) do over:SetShown(sid == id) end
@@ -607,7 +570,6 @@ local function Fill(m, id, def)
 	UI.Tint(m.face, Theme.skin.metal)
 	m.look:Plain(true)
 	strip.light:SetAlpha(1)
-	-- The plate's weave: a voice's fill, drained to its share.
 	strip.drain:SetShown(def.fill ~= nil)
 	if def.fill then
 		UI.Tint(strip.drain.fill, def.fill, 1)
@@ -638,21 +600,18 @@ local function Fill(m, id, def)
 		m.picture:SetTexCoord(ZOOM, 1 - ZOOM, ZOOM, 1 - ZOOM)
 		m.picture:Show()
 	elseif def.glyph then
-		-- Every sign in the arrow's make: the ring, the weave and the light in its middle in the voice's
-		-- color's light (or the `lamp` it names), the sign in it too. One make for news, an error, an alarm.
 		local light = Make.Light(def.lamp or def.color or Theme.Accent)
 		local fills = Make.SeatSign(m.sign, def.glyph, CIRCLE, m.inside, def.count and 6 or 0)
 		UI.Tint(m.sign, light)
 		m.sign:Show()
 		UI.Tint(m.face, light)
-		-- (A meaning's color is the rim's to carry: the look's ring stands down for it.)
+		-- If the color means something, like red for an error, the look's border is hidden so the colored ring shows.
 		local meant = def.lamp or def.color
 		m.look:Plain(meant == nil or meant == Theme.Accent or meant == C.hot)
 		Shy.Skin.WeaveTint(m.weave, light)
 		m.weave:Show()
 		UI.Tint(m.beam, light, BEAM_ALPHA)
 		m.beam:Show()
-		-- (An emblem fills the face: the count stands on the ring at its lower right.)
 		if fills then
 			Theme.Centre(m.count, m.inside, COUNT_AT, -COUNT_AT)
 		end
@@ -662,13 +621,14 @@ local function Fill(m, id, def)
 	Arc(def.arc == true)
 end
 
--- The voice up now takes the circle and, unless a headline has them, the plate's words.
+local function Rests() return Shy.core.db.headRest ~= false end
+
+-- Shows the current voice, if it changed.
 local function Speak(force)
 	if not medal then return end
 	local id = Current()
 	local def = id and voices[id]
 	if id ~= speaking or force then
-		-- (Another voice: nothing of the last one's busy stays.)
 		if id ~= speaking then
 			BUSY.state = nil
 			BUSY.Put(0, 0, GetTime())
@@ -676,14 +636,23 @@ local function Speak(force)
 		speaking = id
 		beat.Stir()
 		if def then Fill(medal, id, def) end
-		medal.inside.at = Quiet() and nil or GetTime()
-		medal.inside:SetAlpha(Quiet() and 1 or 0)
-		medal.over:SetAlpha(Quiet() and 1 or 0)
+		local quiet = Quiet()
+		medal.inside.at = not quiet and GetTime() or nil
+		medal.inside:SetAlpha(quiet and 1 or 0)
+		medal.over:SetAlpha(quiet and 1 or 0)
+		-- The last voice may have left the text half faded.
+		if quiet and not headline then
+			strip.title:SetAlpha(1)
+			strip.under:SetAlpha(1)
+			strip.right:SetAlpha(1)
+		end
+		if box and not Rests() then HUD.Update(box) end
 		if Lay then Lay() end
 	end
 end
 
--- The plate's words now: a headline's, else the voice's (and what stands at the end of its title's line).
+-- What the plate says now, from the headline or the voice.
+-- Returns title, lower line, their colors, the light's color, whether it's a headline (bigger), and `right`.
 local function Said()
 	if headline then
 		local under = headline.land and headline.area and (headline.land .. "  ·  " .. headline.area) or headline.land or headline.area or ""
@@ -697,11 +666,8 @@ end
 
 -- The plate
 
--- The plate's words and notices laid out, the box sized to them: the plate as wide as its words (never
--- under LEAST, never over WIDEST for the words) and its notices, on whole pixels, an even count of them so
--- its middle is on one. Everything in the plate is set from its left end (the words) or its right end (the
--- notices and the alarm), so it stands still while the width glides, and a plate laid wider than its own
--- words need (the column's width, cells in its drawer) keeps its notices together at its end.
+-- Lay sets the text and the notices and works out the plate's width. The text is anchored to the plate's left end and
+-- the notices to its right, so nothing jumps while the width glides or when the column makes the plate wider.
 
 local function Ease(u) return 1 - (1 - u) ^ 3 end
 
@@ -710,7 +676,7 @@ local function Settle()
 	strip:SetWidth(glide.w)
 end
 
--- Laid at the width it already has or is gliding to: the glide is not restarted, so the frame stays at rest.
+-- Starts the glide to a width. Does nothing if it's already going there.
 local function Aim(width)
 	if width == glide.to then
 		if glide.w ~= width and (Quiet() or not box:IsShown()) then Settle() end
@@ -721,8 +687,7 @@ local function Aim(width)
 	if Quiet() or not box:IsShown() or glide.w <= 1 then Settle() end
 end
 
--- The box sits where the column puts it, which is seldom on a pixel: the plate is set off a fraction so
--- its top and its middle are.
+-- Moves the plate by a part of a pixel, so its top and its middle are on whole ones wherever the column puts the box.
 local function Snap()
 	if not strip then return end
 	local ppu = PerPixel()
@@ -740,8 +705,7 @@ function Lay()
 	local title, under, ink, underInk, light, big, right = Said()
 	local size = big and BIG or TITLE
 	UI.TitleFace(strip.title, size)
-	-- (A look that letters our words its own way, the game's: its face, a name in its gold and the line in white,
-	-- where the words say nothing by their color.)
+	-- Some looks set a font and colors. The colors only replace our default ones, not ones that mean something.
 	local letters = UI.LookLetters()
 	if letters then
 		strip.title:SetFont(letters.file, size, "")
@@ -757,8 +721,6 @@ function Lay()
 	strip.title:SetJustifyV("TOP")
 	strip.title:SetWidth(0)
 	strip.under:SetWidth(0)
-	-- What stands at the end of the title's line (a time left): in the title's make and ink, the title given
-	-- the room before it.
 	local beside, taken = right ~= "", 0
 	strip.right:SetShown(beside)
 	if beside then
@@ -769,8 +731,7 @@ function Lay()
 	end
 	local titleWide = Steady(strip.title, WIDEST) + taken
 	local words = math.max(titleWide, Steady(strip.under, 0))
-	-- Words too long for the plate with nothing under them (an error, a server's line) step down a size
-	-- and, if still too long, stand on two lines: the game would cut them short with an ellipsis.
+	-- A title that's too long and has nothing under it, like an error, gets a smaller font, and then two lines.
 	local lines = 1
 	if words > WIDEST and under == "" and not big and not beside then
 		size = SMALL
@@ -784,23 +745,20 @@ function Lay()
 		end
 	end
 	words = math.ceil(math.min(WIDEST, math.max(LEAST, words)) * ppu) / ppu
-	-- (What a line under a one-line title, said anew, is measured against: Under.)
+	-- For beat.Under. titleWide is nil when it can't be used.
 	beat.titleWide, beat.words, beat.ppu = under ~= "" and not big and titleWide or nil, words, ppu
-	-- (Cut short past WIDEST: the game ends a line too long with an ellipsis.)
 	strip.title:SetWidth(words - taken)
 	strip.under:SetWidth(words)
-	-- The two lines as a block centred on the plate, each on its baseline.
+	-- Center both lines on the plate together, by the height of their capitals.
 	local x = Px(R + INSET, ppu)
 	local titleShare, titleCap = LineOf(strip.title, size)
 	local underShare, underCap = LineOf(strip.under, UNDER)
 	local titleCaps, underCaps = titleCap * size + (lines - 1) * size * LEADING, (under ~= "") and underCap * UNDER or 0
 	local block = titleCaps + (under ~= "" and BETWEEN + underCaps or 0)
 	local base = math.floor(((TALL - block) / 2 - LIFT + titleCap * size) * ppu + 0.5) / ppu
-	-- (An outlined title's letters begin its lead in from its left: set that much to the left, they begin where the
-	-- plain line under them does.)
+	-- An outlined font starts a little further right (Theme.Lead). Moving it left lines both rows up.
 	Seat(strip.title, size, titleShare, x - Theme.Lead(strip.title), base)
 	if lines > 1 then strip.title:SetHeight(size * LEADING * lines + 2) end
-	-- (On the title's baseline, ending where the words do: it stands still as it counts and as the plate glides.)
 	if beside then
 		strip.right:SetHeight(size)
 		strip.right:ClearAllPoints()
@@ -808,9 +766,7 @@ function Lay()
 	end
 	Seat(strip.under, UNDER, underShare, x, math.floor((base + BETWEEN + underCaps) * ppu + 0.5) / ppu)
 	strip.under:SetShown(under ~= "")
-	-- The plate's frame on each side in the look worn (Top.Make.FillIn): what lies over the plate stands inside it,
-	-- its end keeps END's room from the frame's inner face and its lights hang from that face, as they do from the
-	-- forged make's hairline.
+	-- How thick the look's border is on the top, right and bottom. Lights and fills stay inside it.
 	local _, it, ir, ib = Make.FillIn(plaque)
 	it, ir, ib = Px(it, ppu), Px(ir, ppu), Px(ib, ppu)
 	local hair = Px(UI.LookArt.FILL_IN, ppu)
@@ -819,21 +775,17 @@ function Lay()
 	strip.light:SetPoint("TOPLEFT", strip, "TOPLEFT", Px(R, ppu), lit)
 	strip.light:SetPoint("TOPRIGHT", strip, "TOPLEFT", x + words + Px(6, ppu), lit)
 	UI.Tint(strip.light, light or Theme.Accent, 0.85)
-	-- The notices at the plate's right end, a hairline before them; the alarm last, at its end.
+	-- The notices, with a thin line before them, and the alarm last. `at` adds up the width from the left.
 	local gap, sep = Px(GAP, ppu), Px(SEP, ppu)
 	local at = x + words
-	-- (Filled in place each time: nothing made.)
 	local items, wide, alarm = beat.items, beat.wide, nil
 	for i = #items, 1, -1 do items[i] = nil end
 	for _, id in ipairs(order) do
 		if notices[id].fill and not alarm then alarm = id else items[#items + 1] = id end
 	end
-	-- The notices stand at the plate's right end (before the alarm), set from that end as the alarm is: however wide
-	-- the plate is laid (the column's width, what hangs in its drawer), they keep together there, the words at its
-	-- left and the plate's own room between. How wide each stands is measured first; then each is put `off` in from
-	-- the plate's right end, the last nearest it.
+	-- Measure them all first (`run` is their total width), then place each one `off` from the plate's right end.
 	local high = Px(TALL, ppu)
-	strip.mask:SetHeight(high)   -- (the weave's mask as tall as the plate: the frame alone says where it ends)
+	strip.mask:SetHeight(high)
 	local run = 0
 	for _, b in pairs(cells) do b.used = false end
 	for i, id in ipairs(items) do
@@ -849,8 +801,7 @@ function Lay()
 		cells[alarm].used = true
 		alarmWide = Dress(cells[alarm], notices[alarm], ppu)
 	end
-	-- (From the plate's right end to the last notice's: the end's room; with an alarm, which is the plate's end
-	-- itself, its stretch and the room before it.)
+	-- From the plate's right end to the last notice.
 	local tail = endIn
 	if alarm then tail = alarmWide + endIn + Px(END, ppu) - Px(4, ppu) end
 	strip.sep:SetShown(#items > 0)
@@ -864,7 +815,7 @@ function Lay()
 	for i, id in ipairs(items) do
 		local b, w = cells[id], wide[i]
 		off = off - w
-		b.off = off   -- (where it stands, for its slide up as it leaves)
+		b.off = off   -- for Leave
 		b:SetAlpha(1)
 		b:ClearAllPoints()
 		b:SetPoint("TOPRIGHT", strip, "TOPRIGHT", -off, 0)
@@ -900,9 +851,7 @@ function Lay()
 		b.glyph:SetPoint("CENTER", b.ring, "CENTER")
 		b.words:ClearAllPoints()
 		b.words:SetPoint("LEFT", b, "LEFT", ring + Px(SPACE, ppu), 0)
-		-- The weave from behind the ring to the plate's end: the plate's end cap, flush inside the plate's own frame
-		-- as every fill of a plaque is (the frame stands round it whole, in every look), its light along its top
-		-- inside the frame too.
+		-- The color runs from behind the ring to the plate's end.
 		b.hatch:ClearAllPoints()
 		b.hatch:SetPoint("TOPLEFT", b, "TOPLEFT", ring / 2, -it)
 		b.hatch:SetPoint("BOTTOMRIGHT", strip, "BOTTOMRIGHT", -ir, ib)
@@ -923,16 +872,12 @@ function Lay()
 			b.hatch:Hide()
 		end
 	end
-	-- As wide as the column's widest plate (Shy.Top.Width), so every plate under it ends where it does; an
-	-- even count of pixels, so the middle of the plate is on a pixel too. A voice with a weave (breath running
-	-- out) is a bar, and a bar is as long as its own words: it takes neither a long line's width said just
-	-- before it nor the column's, and asks the column for none, so it reads as a meter and not as a plate
-	-- left over, never the length of the note said before it.
-	-- With cells hanging in its drawer it is as wide as they need all the same: the drawer is the plate's.
+	-- The plate is as wide as the column's widest piece (Shy.Top.Width), and an even number of pixels, so its middle is on
+	-- one. A bar (`fill`) is only as wide as its text, so it looks like a meter, unless something is in the drawer.
 	local voice = speaking and voices[speaking]
 	local bar = voice ~= nil and voice.fill ~= nil and not headline and not Shy.Top.Hanging()
 	local hung = list ~= nil and list:IsShown()
-	-- (The drawer's bay is asked only with the list in it: asking dresses the drawer for the look.)
+	-- Only while the list is open, because Shy.Top.Bay also sets the drawer up for the look.
 	local left, right, lip
 	if hung then
 		left, right, lip = Shy.Top.Bay()
@@ -942,27 +887,20 @@ function Lay()
 	local own = width
 	if not bar then width = math.max(width, Shy.Top.Width()) end
 	width = math.ceil(width * ppu / 2) * 2 / ppu
-	-- A voice with a weave (breath running out): what stands at the end of its line (the time left) hangs from the
-	-- bar's right end, right-aligned, so it rides the end as the plate glides wider or narrower (the drawer under it)
-	-- and a count growing shorter keeps its last digit where it was.
+	-- On a bar, `right` is anchored to the right end, so it moves with it while the width glides.
 	if voice ~= nil and voice.fill ~= nil and beside then
 		strip.right:ClearAllPoints()
 		strip.right:SetPoint("TOPRIGHT", strip, "TOPRIGHT", -(own - x - words), -(base - size * titleShare))
 	end
 	Look(plaque)
 	strip:SetHeight(high)
-	-- (The box: the plate and the circle's half either side, so the plate stands on the axis; anchored by the
-	-- user's chosen horizontal growth direction, defaulting to center outwards.)
+	-- The box has half a circle's width on each side of the plate, so the plate is centered. It grows in the direction you
+	-- chose (Shy.Top.HeadAlign).
 	local targetW, targetH = width + 2 * Px(R, ppu), Px(CIRCLE, ppu)
-	if Shy.Top and Shy.Top.ResizeAnchored then
-		Shy.Top.ResizeAnchored(box, targetW, targetH, Shy.Top.HeadAlign(box), false)
-	else
-		HUD.Resize(box, targetW, targetH)
-	end
+	Shy.Top.ResizeAnchored(box, targetW, targetH, Shy.Top.HeadAlign(box), false)
 	Aim(width)
 	Snap()
-	-- The list in the drawer's bay: from its inner face to its inner face under the plate (the column turned, over it),
-	-- flowing with the plate.
+	-- The list goes inside the drawer, below the plate, or above it when the column is upside down (Shy.Top.Up).
 	if hung then
 		list:ClearAllPoints()
 		if Shy.Top.Up() then
@@ -975,9 +913,8 @@ function Lay()
 	end
 end
 
--- Only the line under the title is said anew (how far, where you are): its words set, and true when the plate
--- stands as wide for them, so nothing else is laid. Only a number changed: as wide (Steady measures the words with
--- every digit a 0), and nothing is measured. Else, measured as Lay would.
+-- Sets only the lower line, which changes often (a distance). Returns false if the plate's width would change, and then
+-- the caller has to call Lay. If only digits changed, it doesn't even measure.
 function beat.Under(under, was)
 	if issecretvalue(under) or issecretvalue(was) or under == "" or was == "" then return false end
 	local fs = strip.under
@@ -995,16 +932,14 @@ function beat.Under(under, was)
 	return words == beat.words
 end
 
--- Shown while anything is posted or a voice speaks (your level always does); faded in as it comes.
 function Show()
 	if not box then return end
 	HUD.Update(box)
 	Lay()
 end
 
--- A notice posted with `hold` leaves by itself: once its time is up it slides up out of the plate, fading, and is
--- cleared (at once in a fight); the rest close up to the plate's end.
-local leaving = false        -- some notice is on its way out
+-- Slides out the notices whose `hold` is over, and clears them.
+local leaving = false        -- whether any notice is sliding out
 local function Leave(now)
 	leaving = false
 	local done
@@ -1033,7 +968,7 @@ local function Leave(now)
 	end
 end
 
--- Whose time is up: it leaves, unless the mouse is on the head or the list is open, which keep it a little longer.
+-- Checks every `hold`. The mouse on the head or an open list gives a notice GRACE more seconds.
 local function Expire(now)
 	local held
 	for _, def in pairs(notices) do
@@ -1049,15 +984,13 @@ local function Expire(now)
 	end
 end
 
--- A voice's busy, each frame: read, then the circle as it stands. (Fields, not locals: the file's main chunk
--- keeps its locals few.)
+-- `busy`: Step runs every frame and works out k (how visible the comet is) and lit (the flare). Put shows them.
 function BUSY.Put(k, lit, now)
 	local m = medal
 	local b = m.busy
 	if k > 0 or lit > 0 then
 		if not b:IsShown() then b:Show() end
 		b.comet:SetAlpha(k)
-		-- (The glow behind breathes while it turns: its swell and its fall.)
 		local breath = 0.5 + 0.5 * math.sin(2 * math.pi * now / BUSY.breath)
 		b.glow:SetAlpha(k * (0.2 + 0.3 * breath) + lit * 0.8)
 		b.ring:SetAlpha(lit)
@@ -1067,10 +1000,10 @@ function BUSY.Put(k, lit, now)
 	end
 	if k == BUSY.k and BUSY.says == BUSY.said then return end
 	BUSY.k, BUSY.said = k, BUSY.says
-	-- (The level's arc steps aside for the comet on the same ring.)
+	-- The XP arc is on the same ring as the comet.
 	m.track:SetAlpha(1 - k)
 	m.arc:SetAlpha(1 - k)
-	-- (After a new voice's fade, which sets these. A line that says what is worked out is no guess: it stays.)
+	-- While a new voice fades in (inside.at), Tick sets these.
 	if not m.inside.at then
 		m.inside:SetAlpha(1 - (1 - BUSY.inside) * k)
 		strip.under:SetAlpha(BUSY.says and 1 or 1 - (1 - BUSY.guess) * k)
@@ -1080,7 +1013,7 @@ function BUSY.Step(now, elapsed)
 	local def = speaking and voices[speaking]
 	local busy = def ~= nil and def.busy ~= nil and not headline and Value(def.busy, def)
 	local on = busy and true or false
-	-- (A line in place of true: what is being worked out, which the voice's line under the title says.)
+	-- A string: `under` says what's happening, so it isn't dimmed.
 	BUSY.says = type(busy) == "string" or nil
 	local state = BUSY.state
 	if on then
@@ -1091,7 +1024,6 @@ function BUSY.Step(now, elapsed)
 		end
 		if BUSY.state == "wait" and now - BUSY.at >= BUSY.wait then
 			BUSY.state, BUSY.at = "spin", now
-			-- (In the voice's light, as its sign and the plate's light are.)
 			local r, g, b = Hue(def.color or Theme.Accent)
 			UI.Tint(medal.busy.arc, { r, g, b })
 			UI.Tint(medal.busy.glow, { r, g, b })
@@ -1103,7 +1035,6 @@ function BUSY.Step(now, elapsed)
 		BUSY.state, BUSY.at = "flare", now
 	end
 	state = BUSY.state
-	-- The comet comes in while it turns and goes as the ring flares; the flare swells and falls.
 	local want = state == "spin" and 1 or 0
 	local k = BUSY.k
 	if Quiet() then
@@ -1124,18 +1055,17 @@ function BUSY.Step(now, elapsed)
 end
 
 local function Tick(elapsed)
-	-- (Still, unless something moves below or is set moving meanwhile: a voice changed, the plate laid wider.)
+	-- beat.Stir, called by anything below, sets it back to false.
 	beat.still = true
 	local now = GetTime()
 	if leaving then Leave(now) end
 	local u = GLIDE > 0 and math.min(1, (now - glide.at) / GLIDE) or 1
 	local w = glide.from + (glide.to - glide.from) * Ease(u)
-	-- (Set only while it glides.)
 	if w ~= glide.w then
 		glide.w = w
 		strip:SetWidth(math.max(w, 1))
 	end
-	-- A new voice fades in; one whose time is up goes.
+	-- A new voice fades in.
 	local inside = medal.inside
 	if inside.at then
 		local a = math.min(1, (now - inside.at) / SPEAK)
@@ -1147,7 +1077,6 @@ local function Tick(elapsed)
 		if a >= 1 then inside.at = nil end
 	end
 	BUSY.Step(now, elapsed)
-	-- A voice that beats: its glow and light swell at the start of each beat.
 	local voice = speaking and voices[speaking]
 	if voice and voice.pulse then
 		local u = (now % PULSE) / PULSE
@@ -1164,7 +1093,7 @@ local function Tick(elapsed)
 			Speak()
 		else
 			local def = speaking and voices[speaking]
-			-- Words that are read each time (where you are) are laid again only when they change.
+			-- Call the voice's functions, and lay the plate out again only if the text changed.
 			if def and not headline and (type(def.title) == "function" or type(def.under) == "function") then
 				local title, under = Value(def.title, def) or "", Value(def.under, def) or ""
 				local was = strip.under:GetText() or ""
@@ -1191,7 +1120,7 @@ local function Tick(elapsed)
 	if moving then beat.still = false end
 end
 
--- A voice whose words are functions read on a timer (none that says itself when they change).
+-- Whether the current voice has functions that must be called on a timer.
 local function Polled()
 	local def = speaking and voices[speaking]
 	return def ~= nil and not def.told and not headline
@@ -1199,15 +1128,15 @@ local function Polled()
 end
 
 local function Ring()
-	-- (A timer overtaken by a sooner one finds nothing due, and does nothing.)
+	-- C_Timer.After can't be cancelled, so older timers still fire. They find wakeAt changed and do nothing.
 	if GetTime() >= beat.wakeAt - 0.01 then
 		beat.wakeAt = math.huge
 		beat.driver:Wake()
 	end
 end
 
--- The head's driver: a frame of it while something moves; then off until the soonest of a time running out (a
--- notice's or a voice's hold) and the next reading of a voice's words.
+-- The driver's function. Returns true to run again next frame. Otherwise it sets a timer for when the next `hold` runs
+-- out, or for the next call of the voice's functions.
 local function Run(elapsed)
 	Tick(elapsed)
 	if not beat.still then return true end
@@ -1229,15 +1158,14 @@ local function Run(elapsed)
 	return false
 end
 
--- Your level, and where you are: the head's own voice. The area and the zone, no coordinates: the guide says
--- where to go.
+-- The default voice: your level, your area and your zone
 
 local function Caps(text)
 	if text == nil or issecretvalue(text) then return text end
 	return text:upper()
 end
 
--- (Told: the zone's events lay the plate again, so its words are never read on a timer.)
+-- told: zone events call Lay (see Build), so it needs no timer.
 local LEVEL = {
 	priority = 0, arc = true, told = true,
 	title = function()
@@ -1247,7 +1175,6 @@ local LEVEL = {
 	end,
 	under = function()
 		local zone, area = GetZoneText(), GetMinimapZoneText()
-		-- (In a place with one name the zone's isn't said twice.)
 		if not issecretvalue(zone) and not issecretvalue(area) and zone == area then return "" end
 		return Caps(zone) or ""
 	end,
@@ -1262,14 +1189,14 @@ local function Level()
 	end
 end
 
--- A picture of the head speaking one voice, for drawings of the screen and for pickers: the plate with
--- the voice's words on their baselines as Lay seats them, the light along its top in the voice's color,
--- and the circle at its left end with what the voice puts there. Nothing of it takes the mouse.
---   Shy.Notices.Picture(parent, { seat = function(frame, over) end,   -- draws the circle's inside (as Voice takes it);
---                                                               -- without it your level stands there
---       title, under, color, underColor, widest }) -> frame     -- widest: the most room the words take (WIDEST)
---   frame:Say(title, under, underColor)   -- the words again; the plate fits them (LEAST to widest)
---   frame.circle (the frame `seat` drew on), frame.title, frame.under
+-- A picture of the head, for previews and pickers. It doesn't take the mouse.
+--   Shy.Notices.Picture(parent, {
+--       seat = function(frame, over) end,    -- as for Voice. Without it, it shows your level.
+--       title, under, color, titleColor, underColor,
+--       widest = 300,                        -- the text's maximum width
+--   }) -> frame
+--   frame:Say(title, under, underColor)      -- changes the text and the width
+--   frame.circle, frame.title, frame.under
 function N.Picture(parent, def)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetHeight(CIRCLE)
@@ -1286,7 +1213,6 @@ function N.Picture(parent, def)
 	f.title:SetJustifyV("TOP")
 	f.under = Words(f, UI.NameFont(UNDER))
 	UI.Ink(f.title, def.titleColor or C.text)
-	-- The circle: the steel ring on its face, and the voice's own drawing inside it.
 	f.circle = CreateFrame("Frame", nil, f)
 	f.circle:SetSize(CIRCLE, CIRCLE)
 	f.circle:SetPoint("CENTER", f, "LEFT", CIRCLE, 0)
@@ -1313,8 +1239,7 @@ function N.Picture(parent, def)
 		Theme.Centre(level, f.circle)
 	end
 
-	-- The words seated as Lay seats the head's: a block of the two lines centred on the plate, each on
-	-- its baseline; the plate as wide as the longer, in whole STEPs so a counting number holds it still.
+	-- The same layout as Lay.
 	local x = R + INSET
 	function f:Say(title, under, underColor)
 		under = under or ""
@@ -1348,21 +1273,16 @@ function N.Picture(parent, def)
 	return f
 end
 
--- A picture of the head for drawings of the screen: your level and where you are.
 local function Sample(parent)
 	return N.Picture(parent, { title = GetZoneText() or "Your zone", under = "52.3, 41.8", color = C.good })
 end
 
 -- The list
--- It hangs in the head's drawer (Shy.Top): cells of the tray, from the drawer's inner face to its inner face, the
--- first under the plate's foot (over its top, the column turned). The column lays the drawer round it and stands what
--- else hangs there past it.
 
 local rowPool, labelPool = {}, {}
 local CELL = Make.CELL
 
--- A notice's heading: its sign and title in its color, a hairline fading out either side, and a × at its right end
--- that dismisses it. Its click is its notice's own (the list closing first), its right-click the notice's menu.
+-- Returns heading i of the list, creating it if needed. It has the notice's icon, title, click and an × to dismiss it.
 local function Label(i)
 	local l = labelPool[i]
 	if l then return l end
@@ -1405,8 +1325,7 @@ local function Label(i)
 	return l
 end
 
--- Dresses a heading for notice `id`; returns the width it needs. Its words stay on the tray's middle, so the ×
--- takes its room on both sides.
+-- Fills a heading. Returns the width it needs. The title is centered, so the × counts twice.
 local function DressLabel(l, id, def)
 	l.id = id
 	l.clicks = def.click ~= nil
@@ -1436,7 +1355,7 @@ local function RowTip(r)
 	end
 end
 
--- A row: a cell of the tray (its picture in the tab's slot, or a sign on the tab), lit under the mouse.
+-- Returns row i of the list, creating it if needed.
 local function Row(i)
 	local r = rowPool[i]
 	if r then return r end
@@ -1467,7 +1386,7 @@ local function Row(i)
 	return r
 end
 
--- Dresses a row for `row` of notice `def`; returns the width it needs.
+-- Fills a row. Returns the width it needs.
 local function DressRow(r, row, def)
 	r.row = row
 	r:Hot(false)
@@ -1477,7 +1396,7 @@ local function DressRow(r, row, def)
 		right = row.right or "", rightColor = row.rightColor or C.head, indent = row.indent }) or LIST_MOST
 end
 
--- The list's last cell, with two or more to dismiss: one click dismisses them all.
+-- The last row, "Dismiss all".
 local function Foot()
 	if list.foot then return list.foot end
 	local f = Make.Cell(list, "Button")
@@ -1492,8 +1411,7 @@ local function Foot()
 	return f
 end
 
--- Every notice, its heading then its rows, one right on the next across the list's whole width (they flow with it
--- as the plate glides), then the foot. list.need: the width its words need.
+-- Fills the list and sets list.need, the width its text needs. Returns false if there are no notices.
 local function Lines()
 	wipe(laid)
 	local sections, dismissable = {}, 0
@@ -1547,8 +1465,7 @@ local function Lines()
 	return true
 end
 
--- The plate is laid for it (as wide as its rows need) and the column stood again: the drawer round it, what hangs
--- under it moved.
+-- Call it after the list changed: the plate may need another width, and the column has to make room.
 local function Hung()
 	Lay()
 	Shy.Top.Apply()
@@ -1566,15 +1483,14 @@ local function Close()
 	Hung()
 end
 
--- It comes up over a moment, and is still after.
+-- Fades the list in.
 local function Watch(self, elapsed)
 	self.shown = math.min(1, self.shown + elapsed / OPEN)
 	self:SetAlpha(self.shown)
 	if self.shown >= 1 then self:SetScript("OnUpdate", nil) end
 end
 
--- What a click opened stays until a click lets it go: a press anywhere off the head and its list closes it. A press
--- on a menu one of its notices opened is the menu's (it closes itself).
+-- Closes the list on a click outside the head, but not on a click in a menu.
 local function Away(self)
 	if not self:IsShown() then return end
 	if UI.MenuOwner() ~= nil then return end
@@ -1616,13 +1532,13 @@ function Toggle(id)
 	if list and list:IsShown() and opened == id then Close() else Open(id) end
 end
 
--- Posted or cleared while the list is open: it is laid again, or goes with the last of its rows.
+-- Updates the list if it's open, and closes it when it's empty.
 local function Refresh()
 	if not list or not list:IsShown() then return end
 	if Lines() then Hung() else Close() end
 end
 
--- The head's own mouse: the voice up now has the circle's and the words' click, menu and hover.
+-- Passes clicks and hovers on the circle and the plate to the current voice.
 local function Mouse(frame)
 	frame:EnableMouse(true)
 	HUD.Manage(box, frame, false)
@@ -1631,7 +1547,7 @@ local function Mouse(frame)
 		local def = speaking and voices[speaking]
 		if not def then return end
 		if button == "RightButton" and def.menu then
-			-- Headed by what the voice says. With no row of the voice's own there is no menu.
+			-- If the voice added nothing, the title is removed again, and no menu opens.
 			UI.ContextMenu(self, function(root)
 				local title = Value(def.title, def)
 				if type(title) == "string" and not issecretvalue(title) and title ~= "" then root:CreateTitle(title) end
@@ -1649,12 +1565,20 @@ local function Mouse(frame)
 	frame:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 end
 
--- Whether a part of the family is on (one you turn on: not the ones always there). Read again as one comes or goes.
+-- Whether any addon you can turn off is on. If none is, the head only shows while there's a notice, so the game looks
+-- untouched.
 local function Parts()
 	for _, part in ipairs(Shy.Features()) do
 		if part.on and part.loaded and not part.always then return true end
 	end
 	return false
+end
+
+-- Whether the head shows. With `headRest` off it stays away while all it has to say is your level and zone.
+local function Wanted()
+	if next(notices) ~= nil then return true end
+	if not parts then return false end
+	return Rests() or headline ~= nil or (speaking ~= nil and speaking ~= "level")
 end
 
 local function Build()
@@ -1665,20 +1589,19 @@ local function Build()
 		width = 200, height = CIRCLE,
 		point = { "TOP", "TOP", 0, -4 }, group = "screen",
 		host = true,
-		-- (With nothing of the family on, the game as it is: it comes only to say something.)
-		shown = function() return parts or next(notices) ~= nil end,
+		shown = Wanted,
 		grip = false,
-		-- The column's head: what hangs under it hangs in its drawer, from its plate's foot (the circle's foot
-		-- stands that much lower), or turned over it from its plate's top; its own list hangs there first.
+		-- foot, crown: from the box's top to the plate's bottom and top, where the drawer is attached. hangs: what goes first
+		-- in the drawer.
 		top = { order = 5, sample = Sample, wrap = true, head = true,
 			foot = function() return box:GetHeight() - PLATE_Y - strip:GetHeight() end,
 			crown = function() return PLATE_Y end,
 			hangs = function() return list end },
 	})
-	-- Notifications can re-dock anywhere from the bottom of the column cover up to the Notices header itself.
+	-- Other pieces can dock under it anywhere between the plate and the bottom of the drawer.
 	box.dockSlack = true
-	-- The plaque on a frame of its own, so its shadow is never cut; the words and notices on one that cuts
-	-- what stands past its edges, so they come into sight as the plate glides wider.
+	-- strip clips its children, so the text appears as the plate gets wider. The plaque needs a separate frame (housing),
+	-- or its shadow would be clipped too.
 	strip = CreateFrame("Frame", nil, box)
 	strip:SetPoint("TOP", 0, -PLATE_Y)
 	strip:SetSize(1, TALL)
@@ -1688,8 +1611,8 @@ local function Build()
 	housing:SetFrameLevel(strip:GetFrameLevel() - 1)
 	plaque = Plaque(housing, true)
 	Shape(housing, plaque, 0, 0, true, TALL)
-	-- A voice's weave (`fill`): over the plaque, under the words (the drain's window is a level over it, so
-	-- the words stand two over that: at one level the game drew either first).
+	-- The bar for a voice's `fill`, between the plaque and the text. The drain uses its frame level and the next one, so the
+	-- text goes higher than that: on the same level the draw order would be random.
 	strip.drain = Make.Drain(housing, true)
 	Make.Fill(plaque, strip.drain)
 	strip.drain:SetFrameLevel(housing:GetFrameLevel() + 1)
@@ -1723,7 +1646,7 @@ local function Build()
 	medal:SetFrameLevel(strip:GetFrameLevel() + 6)
 	Mouse(medal)
 	beat.driver = Shy.Driver(strip, "notices: the head's frame", Run)
-	-- (Set off walking: a voice whose words are read is read at the walking pace.)
+	-- The timer may still be set to the slower pace for standing still.
 	Shy:On("SHY_MOVING", function(moving)
 		if moving and Polled() then beat.driver:Wake() end
 	end)
@@ -1743,19 +1666,19 @@ local function Build()
 	end)
 	box:SetScript("OnShow", Snap)
 	box:HookScript("OnHide", Close)
-	-- Picked up (by the head or any piece of the column it leads): the hover it had up goes at once, and none
-	-- comes while it is dragged (Mouse).
+	-- Hides the tooltip when you start dragging the head.
 	Shy:On("SHY_HUD_MOVING", function(moving)
 		if moving == box then UI.TipHide(nil, true) end
 	end)
 	local events = CreateFrame("Frame")
-	for _, event in ipairs({ "DISPLAY_SIZE_CHANGED", "UI_SCALE_CHANGED", "PLAYER_LEVEL_UP", "PLAYER_XP_UPDATE",
+	-- Not PLAYER_LEVEL_UP, because UnitLevel still returns the old level then.
+	for _, event in ipairs({ "DISPLAY_SIZE_CHANGED", "UI_SCALE_CHANGED", "PLAYER_LEVEL_CHANGED", "PLAYER_XP_UPDATE",
 		"ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD" }) do
 		events:RegisterEvent(event)
 	end
 	events:SetScript("OnEvent", function(_, event)
-		if event == "PLAYER_LEVEL_UP" or event == "PLAYER_XP_UPDATE" or event == "PLAYER_ENTERING_WORLD" then Level() end
-		-- Experience (every kill) moves the circle's arc alone, which Level draws: the plate's words don't change.
+		if event == "PLAYER_LEVEL_CHANGED" or event == "PLAYER_XP_UPDATE" or event == "PLAYER_ENTERING_WORLD" then Level() end
+		-- XP only changes the arc, which Level has just updated.
 		if event == "PLAYER_XP_UPDATE" then return end
 		Lay()
 	end)
@@ -1763,7 +1686,7 @@ local function Build()
 		Close()
 		Show()
 	end)
-	-- A theme change: the circle and the plate in its colors and look, as the head shows (Top dresses the plaque).
+	-- After a theme change. Shy.Top updates the plaque.
 	local function Redress()
 		medal:Arc()
 		local was = speaking
@@ -1778,13 +1701,9 @@ local function Build()
 	Shy:On("SHY_THEME", function()
 		if not Shy.WhenSeen(box, "theme", Redress) then Redress() end
 	end)
-	-- The column's width changed (a row under the head wants more, or less): laid at it.
 	Shy:On("SHY_TOP_WIDTH", function() Lay() end)
-	-- Something hangs in the drawer, or nothing does any more: a bar is as wide as the drawer needs meanwhile.
-	Shy:On("SHY_TOP_HUNG", function() Lay() end)
-	-- The column turned over the head (or back): its list hangs the other way.
-	Shy:On("SHY_TOP_TURNED", function() Lay() end)
-	-- The words changed font: measured again, the level's among them.
+	Shy:On("SHY_TOP_HUNG", function() Lay() end)     -- something went into the drawer, or it's empty now
+	Shy:On("SHY_TOP_TURNED", function() Lay() end)   -- the column was turned upside down, or back
 	Shy:On("SHY_FONT", function()
 		if medal.level:IsShown() then Theme.Centre(medal.level, medal.inside) end
 		Lay()
@@ -1792,7 +1711,6 @@ local function Build()
 	Level()
 	N.Voice("level", LEVEL)
 	Show()
-	-- (Up from the start: the column makes room for it now, not when something else moves it.)
 	Shy.Top.Apply()
 	Shy:Fire("SHY_HEAD")
 end
@@ -1801,16 +1719,15 @@ function N.Post(id, def)
 	local old = notices[id]
 	local copy = {}
 	for k, v in pairs(def) do copy[k] = v end
-	-- (Posted again, its time begins again; one on its way out is back.)
+	-- The copy has no `leaving`, so a notice that was sliding out comes back.
 	if copy.hold then copy.untilAt = GetTime() + copy.hold end
 	notices[id] = copy
 	Sort()
 	Show()
-	-- New, or more than there was: the notice lights once, out of a fight.
+	-- Flash if it's new or its count went up, but not in combat.
 	local cell = cells[id]
 	local more = old and type(def.count) == "number" and type(old.count) == "number" and def.count > old.count
 	if cell and (not old or more) and not Quiet() then cell.lit = GetTime() end
-	-- (Its time, if it has one, is counted from now.)
 	beat.Stir()
 	Refresh()
 	Shy:Fire("SHY_NOTICES", #order)
@@ -1827,8 +1744,7 @@ function N.Clear(id)
 	Shy:Fire("SHY_NOTICES", #order)
 end
 
--- The player sends it away: its owner's `dismiss` runs, and it goes even if that left it up. An owner that posted it
--- afresh meanwhile keeps the new one.
+-- If `dismiss` posts a new notice with the same id, that one stays.
 function N.Dismiss(id)
 	local def = notices[id]
 	if not def or def.dismiss == false then return end
@@ -1854,6 +1770,11 @@ end
 
 N.Open, N.Close = Open, Close
 
+-- Call it after changing `headRest`.
+function N.Rest()
+	if box then Show() end
+end
+
 function N.Voice(id, def)
 	if def then
 		if def.hold then def.untilAt = GetTime() + def.hold end
@@ -1862,9 +1783,8 @@ function N.Voice(id, def)
 		voices[id] = nil
 	end
 	if not medal then return end
-	-- (Its time, if it has one, is counted from now.)
 	beat.Stir()
-	-- (The same voice posted again: its words and circle are laid afresh, with no fade.)
+	-- An update of the current voice doesn't fade in.
 	if id == speaking and def then
 		Fill(medal, id, def)
 		Lay()
@@ -1890,9 +1810,7 @@ function N.Speaking()
 	return speaking
 end
 
--- Whether a line, as a voice's `under`, fits the plate's words whole: measured in the line's own font, on
--- a ruler of its own (the plate needn't be up), a little under WIDEST, as the game's measure and the
--- font's can differ by a hair.
+-- Works before the head exists. The 4 is for text the game cuts although it measures as fitting.
 local ruler
 function N.Fits(under)
 	if type(under) ~= "string" or issecretvalue(under) then return true end
@@ -1905,27 +1823,26 @@ function N.Fits(under)
 	return w <= WIDEST - 4
 end
 
--- The head's plate (its frame, as wide as the plate glides to), for what floats beside it.
 function N.Plate()
 	return strip
 end
 
--- The headline: def = { name, land, area, color, alpha, side } takes the plate's words (alpha: their
--- strength as it comes and goes); nil gives them back to the voice.
+-- Call it every frame to fade it: only the alpha is set if the text is the same.
 function N.Headline(def)
 	if not def then
 		if not headline then return end
 		headline = nil
 		strip.title:SetAlpha(1)
 		strip.under:SetAlpha(1)
-		Lay()
+		if not Rests() then HUD.Update(box) end
+		if list and list:IsShown() then Hung() else Lay() end
 		return
 	end
 	local was = headline
 	if not (was and Same(was.name, def.name) and Same(was.land, def.land) and Same(was.area, def.area) and was.color == def.color) then
 		headline = { name = def.name, land = def.land, area = def.area, color = def.color }
-		Close()
-		Lay()
+		if box and not was and not Rests() then HUD.Update(box) end
+		if list and list:IsShown() then Hung() else Lay() end
 	end
 	if strip then
 		strip.title:SetAlpha(def.alpha or 1)
@@ -1945,9 +1862,11 @@ function N.Shown()
 	return laid
 end
 
--- The errors the bag caught and nobody has read yet: an alarm at the plate's point; a new one also takes
--- the circle for a moment, the bug and how many, its gist on the plate.
-local told = 0
+-- Errors
+--
+-- Unread errors are an alarm at the plate's end. A new one is also a voice for a few seconds.
+local told = 0   -- how many unread errors there were last time
+-- An error's first line, without the path in front of the file's name.
 local function Gist(entry)
 	local first = (entry.message or ""):match("^[^\n]*") or ""
 	local file, line, rest = first:match("([%w_%-%.]+%.lua):(%d+):%s*(.*)")
@@ -1955,7 +1874,7 @@ local function Gist(entry)
 	return first
 end
 
--- The notice and the voice, made once: each new count changes their words alone.
+-- The notice, and in `voice` the voice. Errors changes their text.
 local BUGS = {
 	order = 90, icon = BUG_ART, color = C.bad, fill = CRIMSON,
 	says = "Click opens the errors. Right-click to copy or clear them.",
@@ -1965,7 +1884,7 @@ local BUGS = {
 		return times == 1 and "Once" or (times .. " times in all")
 	end,
 	click = function() Shy.Errors.Open() end,
-	-- (Dismissed, they are read: still in the bag, no longer new.)
+	-- Marks them read. They stay in the list of errors.
 	dismiss = function()
 		local E = Shy.Errors
 		for _, entry in ipairs(E.List()) do
@@ -1975,7 +1894,6 @@ local BUGS = {
 	dismissText = "Mark them read",
 	menu = function(root)
 		local E = Shy.Errors
-		-- (Opening them is what a click does: the main row. Clearing is marked and asks twice.)
 		root:CreateButton("Open the errors", function() E.Open() end):SetPrimary()
 		if E.CopyAll then root:CreateButton("Copy the report", function() E.CopyAll() end) end
 		local clear = root:CreateButton("Clear the errors", function() E.Clear() end)
@@ -1986,7 +1904,7 @@ local BUGS = {
 	voice = { priority = 20, hold = 3, glyph = BUG, color = CRIMSON, click = function() Shy.Errors.Open() end },
 }
 
--- The error caught last: the latest, and of two at once the one put in the bag later.
+-- The last error. If two happened at the same time, the later one in the list.
 local function Newest(list)
 	local newest, at = nil, -1
 	for _, entry in ipairs(list) do
@@ -1998,14 +1916,13 @@ end
 
 local function Errors()
 	local E = Shy.Errors
-	if not E or Shy.Bare() then return end   -- (no head before setup: /shy errors has them)
+	if not E or Shy.Bare() then return end   -- before setup there's no head, only /shy errors
 	local fresh = E.Fresh()
 	if fresh == 0 then
 		told = 0
 		N.Clear("errors")
 		return
 	end
-	-- (The same count up and said already: nothing new.)
 	local up = notices.errors
 	if up and up.count == fresh and told == fresh then return end
 	BUGS.count = fresh
@@ -2031,7 +1948,6 @@ local function Recount()
 end
 Shy:On("SHY_JOINED", Recount)
 Shy:On("SHY_SLEPT", Recount)
--- (The head is the core's own piece at the top: only once setup has started.)
 Shy.OnStarted(function()
 	Build()
 	Errors()

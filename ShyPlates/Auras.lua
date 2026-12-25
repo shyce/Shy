@@ -1,38 +1,35 @@
--- The aura row above the name: your debuffs, the debuffs you always want to see whoever cast them, stealable buffs.
--- Crowd control from anyone stands apart, larger, left of the bar (plate.auraSide), as the game's own plates have it.
--- Auras can be secret, so the game's aura container (Blizzard_AuraContainer) filters, sorts and lays them out.
--- The container can't be reconfigured in combat or while auras are secret: changes wait (Auras.waiting).
+-- Auras on enemy nameplates. The row above the plate (plate.auras) shows your debuffs, debuffs on your Always show
+-- list from anyone, and buffs you can remove. Crowd control from anyone is larger, left of the bar (plate.auraSide).
 --
--- Your two lists (db.always, db.never: a debuff's first rank -> true) are handed to the container as spells to
--- let in or keep out. The game matches a spell by its ID only for a debuff on something you can't help: an
--- enemy's debuffs can be picked, its buffs can't.
+-- Auras can be secret, so Blizzard's aura container filters, sorts and lays them out. It can't be reconfigured in
+-- combat or while auras are secret, so changes wait for Auras.CatchUp (Auras.waiting, Auras.pending).
+-- Its buttons can't take scripts, and calls into them fail while auras are secret (Shy.Scriptless, Shy.Sealed).
+-- The container matches spell IDs only for debuffs on units you can't assist and buffs on units you can. So you can
+-- pick an enemy's debuffs, but not its buffs.
 --
--- A plate gets its row the first time it needs one (Auras.Attach). Friendly plates never need one, so most plates in
--- a town have none. A row is the most expensive part of a plate: the game creates ten buttons per group when the
--- group is added. So a row only gets groups for the kinds that are switched on; a kind switched on later is added
--- then. Groups are added one at a time within the frame's time budget (ns.Plate.Fits). What doesn't fit waits for
--- later frames, your target's row first. The row is hidden until all its groups are in.
--- Rows are never built ahead of time. The game once created the buttons without their private mixin there, and the
--- row broke.
--- The game's buttons take no script of ours, and are shut to us while auras are secret (Shy.Scriptless, Shy.Sealed).
+-- Rows are expensive: each group added creates ten buttons. So a plate gets its row when it first needs one, with
+-- groups only for the kinds switched on. Groups are added one at a time within the frame's time budget
+-- (ns.Plate.Fits), your target's row first. The row stays hidden until it has them all.
+-- Don't build rows ahead of time: the container's buttons can come out broken, without their private mixin.
 
 local ADDON, ns = ...
 local L = ns.Layout
 local UI, Skin = Shy.UI, Shy.Skin
 
 local Auras = {}
--- How long adding one group takes, in ms: the slowest recent add, decaying by `forget` on each new one. Another group
--- is only added when the frame has at least this much time left. Starts at 1.5 ms so the first enemy plate of a
--- session does not stack a full debuff group onto a frame that already spent its budget building a housing.
+-- `group` is the expected time to add one group, in ms: the slowest recent add, decaying by `forget` each time.
+-- Another is added only when the frame has that much time left. It starts high, so the first row of a session
+-- doesn't overrun a frame that just built a plate.
 local COST = { group = 1.5, forget = 0.9 }
 ns.Auras = Auras
 
--- What every button of one size shares, worked out once a size and number size (db.auraText): its icon's crop, its
--- numbers' font and seats. (The game copies the time's options: one table for all.)
+-- A kit is what buttons of one size share: icon crop, number fonts and number positions. One per icon scale and
+-- number size (db.auraText).
 local kits = {}
+local kitTurn = 0   -- goes up when the kits are made again (Auras.Rescaled)
 local WORDS = { world = true, justify = "CENTER" }
-local TIME = {}
--- The number face at the usual size, made now: a row first made in a fight then pays for no font of its own.
+local TIME = {}   -- duration text options, shared because the game copies them
+-- Create the usual fonts now, so the first row in combat doesn't have to.
 UI.NumberFont(L.AURA_TIME, "OUTLINE")
 UI.NumberFont(Shy.Slot.NumberSize(L.AURA_W - 2 * Shy.Slot.Face(L.AURA_W), Shy.Slot.WIDEST.stack, Shy.Slot.CountSize(L.AURA_W), Shy.Per(UIParent)), "OUTLINE")
 local function Kit(scale)
@@ -42,11 +39,11 @@ local function Kit(scale)
 	if kit then return kit end
 	local w, h = L.AURA_W * scale, L.AURA_H * scale
 	local trim, Slot = UI.ICON_TRIM, Shy.Slot
-	-- A square icon cropped to the button's aspect, inside the icon's own border.
+	-- Crops the square icon to the button's shape, on top of the usual border trim.
 	local crop = (1 - h / w) / 2 * (trim[2] - trim[1])
 	local per = Shy.Per(UIParent)
 	local px = per and 1 / per or 1
-	-- Match ShyBuffs' in-icon time and count sizing so nameplate and unit-frame auras read identically.
+	-- Sized as in ShyBuffs, so auras look the same on nameplates and unit frames.
 	local size = math.min(Slot.NumberSize(w, "90s", most, per), Slot.NumberSize(w + L.AURA_GAP - px, Slot.WIDEST.time, most, per))
 	local countSize = Slot.NumberSize(w - 2 * Slot.Face(w), Slot.WIDEST.stack, Slot.CountSize(w), per)
 	local timeSide, timeX, timeY = Slot.NumberSeat("BOTTOM", px, size, nil, Slot.Face(w) * 0.5 + px)
@@ -59,7 +56,13 @@ local function Kit(scale)
 	return kit
 end
 
--- A button's time and count in its kit's font, at its seats: as it is made, and again when the number size changes.
+-- Call after a change of UI scale or resolution, then arrange the plates. Kits are measured in screen pixels.
+function Auras.Rescaled()
+	wipe(kits)
+	kitTurn = kitTurn + 1
+end
+
+-- Applies a kit's fonts and number positions to a button that already exists.
 function Auras.Numbers(p, kit)
 	p.time:SetFontObject(kit.font)
 	p.count:SetFontObject(kit.countFont)
@@ -71,9 +74,9 @@ function Auras.Numbers(p, kit)
 	p.count:SetPoint(at[1], p.icon, "TOPRIGHT", at[2], at[3])
 end
 
--- rim: the border's color table (kept by reference so it follows the theme).
--- scriptless: true for buttons inside Blizzard's aura container; mark cooldown and overlay frames scriptless
--- immediately after creation, before UI.Words or any helper can attach a script handler.
+-- `rim` is the border's color table, kept by reference because theme changes update it.
+-- `scriptless` is true for the container's buttons. Child frames are marked right after they're created, before a
+-- helper can give them a script.
 local function Pieces(frame, kit, rim, scriptless)
 	frame:SetSize(kit.w, kit.h)
 	local icon = frame:CreateTexture(nil, "ARTWORK")
@@ -83,10 +86,10 @@ local function Pieces(frame, kit, rim, scriptless)
 	local cooldown = CreateFrame("Cooldown", nil, frame, "CooldownFrameTemplate")
 	if scriptless then Shy.Scriptless(cooldown) end
 	cooldown:SetAllPoints(icon)
-	cooldown:SetReverse(true)             -- the shade grows as time runs out
+	cooldown:SetReverse(true)                -- the shade grows as time runs out
 	cooldown:SetDrawEdge(true)
 	cooldown:SetDrawBling(false)
-	cooldown:SetHideCountdownNumbers(true)   -- the time is our own text
+	cooldown:SetHideCountdownNumbers(true)   -- `time` shows it instead
 	local swipe = Shy.Theme.SWIPE
 	cooldown:SetSwipeColor(swipe[1], swipe[2], swipe[3], swipe[4])
 	local over = CreateFrame("Frame", nil, frame)
@@ -107,12 +110,10 @@ local function Pieces(frame, kit, rim, scriptless)
 	return { icon = icon, cooldown = cooldown, over = over, edge = edge, time = time, count = count, rim = rim }
 end
 
--- Container -> plate map used by the shared per-group initializeFrame callbacks (avoids per-plate closures).
+-- Container -> plate, so all plates can share one init function per group.
 local containers = setmetatable({}, { __mode = "kv" })
 
--- initializeFrame for a group. The button and its child frames are controlled by Blizzard's aura container:
--- mark them scriptless before touching anything that might hook OnShow. EnableMouse goes last so the button
--- is still initialized if the client refuses mouse changes.
+-- Returns a group's initializeFrame. EnableMouse goes last, so the button is complete even if the game refuses it.
 local function MakeInit(scale, rim)
 	return function(button)
 		Shy.Scriptless(button)
@@ -131,27 +132,30 @@ local function MakeInit(scale, rim)
 	end
 end
 
--- A group, the setting that switches it, the one that says how many it shows at most, its filter, where it stands in
--- the row whenever it was added, how large its icons are, and whether it stands beside the bar (side).
+-- on     the setting that switches the group on (nil for "always", on while that list has anything)
+-- most   the setting for how many it shows
+-- told   the field in plate.auraSetting that remembers the `most` last applied
+-- index  its order in the row, whenever it was added
+-- big    icons enlarged by L.CONTROL
+-- side   goes left of the bar instead of in the row
 local GROUPS = {
 	{ key = "control", on = "control", most = "controlMost", told = "controlTold", filter = "HARMFUL|CROWD_CONTROL", index = 1,
 		big = true, side = true },
 	{ key = "mine", on = "auras", most = "auraMost", told = "mineTold", filter = "HARMFUL|PLAYER|!CROWD_CONTROL", index = 2 },
-	-- (On while your Always show list holds anything.)
 	{ key = "always", most = "auraMost", told = "alwaysTold", filter = "HARMFUL|!CROWD_CONTROL", index = 3 },
 	{ key = "steal", on = "steal", most = "stealMost", told = "stealTold", filter = "HELPFUL", index = 4 },
 }
 local RIMS = { control = Skin.colors.lit, mine = Skin.colors.metal, always = Skin.colors.idle, steal = UI.colors.alert }
 local FILTER_KEYS = { "mine", "control", "always" }
 
--- Your lists, as the container takes them: every rank of each debuff picked. Built again when a list changes
--- (Auras.Lists), one set for every plate: the container keeps its own copy.
+-- Your Always show and Never show lists, with every rank of each debuff, as filters for the container. Shared by all
+-- plates and rebuilt by Auras.Lists. `serial` goes up on each change.
 local lists = { serial = 0, any = false, always = {}, hidden = {}, never = {},
 	filters = { mine = {}, control = UI.ControlFilters(), always = {}, steal = { isStealable = true } } }
 lists.filters.mine.excludeSpellIDs = lists.hidden
 lists.filters.control.excludeSpellIDs = lists.never
 lists.filters.always.includeSpellIDs = lists.always
--- Per-group options tables reused across plates (AddAuraGroup copies its options synchronously).
+-- Options for AddAuraGroup, shared by all plates because it copies them.
 local GROUP_OPTS = {}
 for _, group in ipairs(GROUPS) do
 	local key = group.key
@@ -168,7 +172,7 @@ for _, group in ipairs(GROUPS) do
 		},
 	}
 end
-local ranks   -- any rank -> every rank of that debuff (the generated list)
+local ranks   -- spell ID -> all ranks of that debuff, built from ns.debuffs on first use
 
 function Auras.Ranks(id)
 	if not ranks then
@@ -184,10 +188,11 @@ function Auras.Ranks(id)
 	return ranks[id]
 end
 
+-- Adds every rank of the picked debuffs to `out`.
 local function Spread(out, picked)
 	if not picked then return end
 	for id, on in pairs(picked) do
-		-- Only pass numeric spell IDs to the container (lists may arrive from shared settings).
+		-- The lists can come from someone else's shared settings, so check the types.
 		if on == true and type(id) == "number" then
 			out[id] = true
 			local all = Auras.Ranks(id)
@@ -208,7 +213,7 @@ local function Same(a, b)
 	return true
 end
 
--- Read again from what you picked. The plates are told (their next Arrange) only when a list really changed.
+-- Rebuilds `lists` from your settings. Rows pick up a new serial in Auras.Arrange.
 function Auras.Lists()
 	local db = ns.T.db
 	local always, never, hidden = {}, {}, {}
@@ -216,8 +221,8 @@ function Auras.Lists()
 	Spread(never, db.never)
 	Spread(hidden, db.never)
 	for id in pairs(always) do
-		never[id] = nil      -- (picked for both: shown)
-		hidden[id] = true    -- yours stands in the Always group, not twice
+		never[id] = nil      -- on both lists: show it
+		hidden[id] = true    -- yours is already in the "always" group, so leave it out of "mine"
 	end
 	if lists.serial > 0 and Same(always, lists.always) and Same(never, lists.never) then return end
 	lists.always, lists.never, lists.hidden = always, never, hidden
@@ -227,14 +232,13 @@ function Auras.Lists()
 	lists.any = next(always) ~= nil
 	lists.serial = lists.serial + 1
 end
--- (Another profile, or the lists reset: read before the plates are laid out again.)
+-- Registered at load, so it runs before the plates are laid out.
 ns.OnApply(Auras.Lists)
 
 local function Filters(key)
 	return lists.filters[key]
 end
 
--- Whether a group is switched on.
 local function On(group, db)
 	if group.on then return db[group.on] and true or false end
 	return lists.any
@@ -245,15 +249,14 @@ local function Restricted()
 end
 Auras.Restricted = Restricted
 
--- The row stands `rise` over the name. While the name is in the bar (a nameplate style's) it stands over the plate
--- itself, and over a guild's line on it (plate.nameLift).
--- A style's row (L.AURA_ROW) starts over the bar's left end there, on the bar's own top.
--- True when it stands as `kept` (a table with its last `rise`, `inside`, `lift` and `own`) has it.
+-- Your size setting, times the nameplate style's icon size if it has one (L.AURA_ROW).
 local function Scale()
 	local own = L.AURA_ROW
 	return ns.T.db.auraSize * (own and own.size / L.AURA_W or 1)
 end
 Auras.Scale = Scale
+
+-- Returns true when the row's position hasn't changed since the last call. `kept` holds the values it depends on.
 local function Stood(plate, kept, rise)
 	local inside, lift, own = plate.nameInside or false, plate.nameLift or 0, L.AURA_ROW or false
 	local scale = own and Scale() or 1
@@ -261,10 +264,12 @@ local function Stood(plate, kept, rise)
 	kept.rise, kept.inside, kept.lift, kept.own, kept.stoodAt = rise, inside, lift, own, scale
 	return false
 end
+-- Anchors the row `rise` above the name. When the name is inside the bar, it goes above the plate instead, or above
+-- the bar's left end (AURA_ROW.left). `nameLift` clears a guild line on top of the plate.
 local function Stand(plate, row, rise)
 	local own = L.AURA_ROW
 	if plate.nameInside and own and own.left then
-		-- (An offset is in the row's own scale.)
+		-- Offsets are in the row's scale, hence the division.
 		row:SetPoint("BOTTOMLEFT", plate.health, "TOPLEFT", 0, (rise + (plate.nameLift or 0)) / Scale())
 	elseif plate.nameInside then
 		row:SetPoint("BOTTOM", plate.root, "TOP", 0, rise + (plate.nameLift or 0))
@@ -273,7 +278,6 @@ local function Stand(plate, row, rise)
 	end
 end
 
--- An empty container of the game's, hidden and off until the plate's row is whole.
 local function Container(plate)
 	local c = CreateFrame("AuraContainer", nil, plate.root, "CustomAuraContainerTemplate")
 	Shy.Scriptless(c)
@@ -283,42 +287,40 @@ local function Container(plate)
 	return c
 end
 
--- Crowd control's spot: left of the bar, clear of the seal's dragon and the target's corners, on the bar's middle.
--- Told again when that reach changes (a unit with another rank) or the icons' size does. A sample's pictures too.
+-- Places crowd control left of the bar, past whatever else is there (plate:Reach). Call it when that reach or the
+-- icon size changes.
 function Auras.Side(plate)
 	local side, have, sample = plate.auraSide, plate.auraSetting, plate.auraSampleSide
 	if not side and not sample then return end
-	local x = -(plate:Reach() + L.AURA_GAP) / Scale()   -- (in the row's own scale)
-	if sample and sample.x ~= x then
-		sample.x = x
+	local x, y = -(plate:Reach() + L.AURA_GAP) / Scale(), -plate:SideDrop() / Scale()   -- in the row's scale
+	if sample and (sample.x ~= x or sample.y ~= y) then
+		sample.x, sample.y = x, y
 		sample:ClearAllPoints()
-		sample:SetPoint("RIGHT", plate.root, "LEFT", x, 0)
+		sample:SetPoint("RIGHT", plate.root, "LEFT", x, y)
 	end
-	if not side or have.side == x then return end
+	if not side or have.side == x and have.sideDrop == y then return end
 	if InCombatLockdown() and side:IsProtected() then
 		Auras.waiting, Auras.pending[plate] = true, true
 		return
 	end
-	have.side = x
+	have.side, have.sideDrop = x, y
 	side:ClearAllPoints()
-	side:SetPoint("RIGHT", plate.root, "LEFT", x, 0)
+	side:SetPoint("RIGHT", plate.root, "LEFT", x, y)
 end
 
--- Creates the row's empty containers: the row over the name, and crowd control's beside the bar. They stay hidden
--- (the row in plate.auraMaking) until every group is added.
--- plate.auraSetting records what each group was last set to; `made` marks the groups already added.
+-- Creates both containers, empty and hidden. The row is in plate.auraMaking until Whole moves it to plate.auras.
+-- plate.auraSetting remembers what was last applied to them. Its `made` lists the groups added so far.
 local function Begin(plate)
 	if lists.serial == 0 then Auras.Lists() end
 	plate.auraPieces = {}
-	plate.auraSetting = { lists = lists.serial, made = {}, text = ns.T.db.auraText }
+	plate.auraSetting = { lists = lists.serial, made = {}, text = ns.T.db.auraText, kits = kitTurn }
 	local c = Container(plate)
 	local rise = ns.Game.Rise()
 	Stand(plate, c, rise)
 	Stood(plate, plate.auraSetting, rise)
-	-- The container sizes to its contents, so a single BOTTOM anchor centers the row.
+	-- The container fits its size to the icons, so its BOTTOM anchor keeps the row centered.
 	c:SetFlowLayoutAnchorPoint("BOTTOMLEFT")
 	c:SetFlowLayoutGrowthDirection(AnchorUtil.FlowDirection.Right, AnchorUtil.FlowDirection.Up)
-	-- Crowd control grows leftward from its RIGHT anchor.
 	local side = Container(plate)
 	side:SetFlowLayoutAnchorPoint("BOTTOMRIGHT")
 	side:SetFlowLayoutGrowthDirection(AnchorUtil.FlowDirection.Left, AnchorUtil.FlowDirection.Up)
@@ -328,7 +330,6 @@ local function Begin(plate)
 	return c
 end
 
--- Adds one group with the current settings and spell lists, to the row or beside the bar.
 local function Add(plate, c, group)
 	local db, key = ns.T.db, group.key
 	local most = db[group.most]
@@ -342,7 +343,7 @@ local function Add(plate, c, group)
 	have.made[key], have[key], have[group.told] = true, true, most
 end
 
--- The next switched-on group the row doesn't have yet, or nil.
+-- Returns the next switched-on group the row doesn't have yet, or nil.
 local function Lacks(plate)
 	local made, db = plate.auraSetting.made, ns.T.db
 	for _, group in ipairs(GROUPS) do
@@ -350,15 +351,13 @@ local function Lacks(plate)
 	end
 end
 
--- The row is complete: hand it to the plate, set its frame level and lay it out.
 local function Whole(plate)
 	plate.auras, plate.auraMaking = plate.auraMaking, nil
 	plate:Levels()
 	Auras.Arrange(plate)
 end
 
--- Adds groups while the frame has time for one more (always at least one) and updates COST as it goes.
--- Returns true when the row is complete.
+-- Adds groups while the frame has time, but at least one. Returns true when the row has them all.
 local function Grow(plate)
 	local start, left = debugprofilestop(), ns.Plate.Left()
 	local c = plate.auraMaking or Begin(plate)
@@ -376,15 +375,15 @@ local function Grow(plate)
 end
 local Build = Shy.Clocked("plates: a debuff row made", Grow)
 
--- One building step. If the game refuses (in a fight), the error is reported once and no row is tried again until
--- the fight ends (Auras.refused, Auras.CatchUp). Returns true when the row is complete.
+-- Grow, but safe if the game refuses in combat. Then the error is reported once (Auras.said) and no row is built
+-- until combat ends (Auras.refused). Returns true when the row has all its groups.
 local function Make(plate)
 	if Auras.refused then return false end
 	local from = debugprofilestop()
 	local ok, whole = pcall(Build, plate)
 	ns.Plate.Spend(from)
 	if ok then return whole end
-	-- Drop the half-built row. The next try after the fight starts a fresh one.
+	-- Drop the half-built row. The next try starts over.
 	local c = plate.auraMaking or plate.auras
 	if c then c:Hide() end
 	if plate.auraSide then plate.auraSide:Hide() end
@@ -394,17 +393,16 @@ local function Make(plate)
 	return false
 end
 
--- Whether any group is switched on, so enemy plates need a row.
+-- Returns true if any group is switched on.
 function Auras.Any()
 	local db = ns.T.db
 	if lists.serial == 0 then Auras.Lists() end
 	return (db.auras or db.control or db.steal or lists.any) and true or false
 end
 
--- Plates on screen waiting for a row, in order. `queued` is the set of plates still waiting; a plate removed from
--- it is skipped.
+-- Plates waiting for a row. `queue` keeps the order and may hold stale entries; `queued` is the set that counts.
 local queue, queued, kept = {}, {}, {}
-local serving = false
+local serving = false   -- a Serve is scheduled
 local Serve
 local function Queue(plate)
 	if queued[plate] then return end
@@ -417,12 +415,12 @@ local function Queue(plate)
 end
 local function Unqueue(plate) queued[plate] = nil end
 
--- True while debuff rows are queued to build across frames (used by Driver.lua so spare building yields to rows).
+-- Returns true while rows are waiting to be built. Spare plates aren't built meanwhile.
 function Auras.Busy()
 	return serving or next(queued) ~= nil
 end
 
--- Whether your target's or focus's row is still queued. No other row is built before it.
+-- Returns true if your target or focus is still waiting. Its row is built before any other.
 local function AimedWaits()
 	local aimed = ns.Plate.aimed
 	for _, plate in ipairs(queue) do
@@ -431,16 +429,16 @@ local function AimedWaits()
 	return false
 end
 
--- One frame's work on the queue: target and focus first, then the rest in order, while the frame has time. What is
--- left runs on the next frames. After a refusal it waits for the fight to end.
 local function Take(plate)
 	queued[plate] = nil
 	Auras.Attach(plate)
 end
+
+-- Builds queued rows while the frame has time, your target and focus first. The rest continue next frame.
 Serve = Shy.Clocked("plates: debuff rows made, a turn", function()
 	serving = false
 	local P = ns.Plate
-	-- Stops at a refusal. A plate re-queued during this pass waits for the next one.
+	-- Take can put a plate back in the queue. `n` is read once, so that plate waits for the next pass.
 	local n = #queue
 	for i = 1, n do
 		local plate = queue[i]
@@ -452,7 +450,7 @@ Serve = Shy.Clocked("plates: debuff rows made, a turn", function()
 		if Auras.refused then break end
 		if queued[plate] and P.Fits(COST.group) then Take(plate) end
 	end
-	-- Compact the queue in order, each plate once. Built or removed plates drop out.
+	-- Remove stale and duplicate entries in place.
 	local count = 0
 	wipe(kept)
 	for i = 1, #queue do
@@ -464,16 +462,16 @@ Serve = Shy.Clocked("plates: debuff rows made, a turn", function()
 			queue[count] = plate
 		end
 	end
-	-- After a refusal the rest wait for the fight to end (Auras.CatchUp).
 	if count > 0 and not Auras.refused then
 		serving = true
 		C_Timer.After(0, Serve)
 	end
 end)
 
-Auras.pending = setmetatable({}, { __mode = "k" })   -- plates whose groups wait for the fight to end
+Auras.pending = setmetatable({}, { __mode = "k" })   -- plates whose Arrange had to wait
 
--- After a fight: apply the group settings that waited, repaint borders if needed, and build the queued rows.
+-- Does the work that waited: pending settings, border colors and queued rows. Driver.lua calls it once
+-- Auras.Restricted() is false.
 function Auras.CatchUp()
 	Auras.waiting, Auras.refused = false, nil
 	for plate in pairs(Auras.pending) do Auras.Arrange(plate) end
@@ -487,8 +485,7 @@ function Auras.CatchUp()
 	end
 end
 
--- Applies settings: groups switched on (one the row lacks added), how many each shows, your lists, the scale. Only
--- what changed is told.
+-- Applies the current settings to the plate's row, touching only what changed.
 function Auras.Arrange(plate)
 	local c, db = plate.auras, ns.T.db
 	if plate.auraSample then
@@ -502,13 +499,10 @@ function Auras.Arrange(plate)
 		end
 	end
 	if not c then
-		-- (A row the fight refused waits for its end: Auras.CatchUp.)
 		if queued[plate] and Auras.refused then Auras.waiting = true end
 		return
 	end
 	if Restricted() then
-		-- Retried by Driver.lua once allowed, for this plate alone (Auras.CatchUp): a plate built in a fight
-		-- needs its own groups set, not every plate laid out again.
 		ns.Auras.waiting = true
 		Auras.pending[plate] = true
 		return
@@ -547,22 +541,21 @@ function Auras.Arrange(plate)
 		have.scale = scale
 	end
 	Auras.Side(plate)
-	-- The room under the row: ours and the game's Debuff Padding.
 	local rise = ns.Game.Rise()
 	if not Stood(plate, have, rise) then
 		c:ClearAllPoints()
 		Stand(plate, c, rise)
 	end
-	-- The number size: every button made so far takes its kit's new font (the game's ones to come take it as made).
-	-- (Crowd control's are told by their rim: no more on each button.)
-	if have.text ~= db.auraText then
-		have.text = db.auraText
+	-- Existing buttons get the new number size here, later ones when they're created. Only crowd control has its rim
+	-- color, so that tells which scale a button has.
+	if have.text ~= db.auraText or have.kits ~= kitTurn then
+		have.text, have.kits = db.auraText, kitTurn
 		for _, p in ipairs(plate.auraPieces) do Auras.Numbers(p, Kit(p.rim == RIMS.control and L.CONTROL or 1)) end
 	end
 end
 
--- A sample's row (Test.lua): pictures of our own where the game's rows stand, since the game draws only real auras.
--- The row over the name holds yours and buffs to remove; crowd control stands beside the bar.
+-- Sample plates (Test.lua) have no real auras for the container to show, so they get plain frames that look the same.
+-- These map an aura's kind to the setting that shows it, for the row and for the side.
 local SAMPLE_TOP = { mine = "auras", steal = "steal" }
 local SAMPLE_SIDE = { control = "control" }
 local SampleCells
@@ -587,7 +580,7 @@ local function Sample(plate)
 	SampleCells(side, wanted, SAMPLE_SIDE)
 end
 
--- One sample row's cells: the auras of the kinds `kinds` takes (kind -> the setting that shows it), left to right.
+-- `kinds` is SAMPLE_TOP or SAMPLE_SIDE.
 function SampleCells(row, wanted, kinds)
 	local db = ns.T.db
 	local x, tall, n = 0, 0, 0
@@ -625,8 +618,8 @@ function SampleCells(row, wanted, kinds)
 	row:SetShown(n > 0)
 end
 
--- Auras show only for a non-friendly unit on a full plate. A plate with no row yet makes it now while the frame has
--- time (none before your target's, when that waits); the rest waits a frame or more (Serve).
+-- Shows the plate's auras, or hides them if it shouldn't have any. A missing row is built now if the frame has time,
+-- otherwise queued.
 function Auras.Attach(plate)
 	local unit = plate.unit
 	if plate.sample then
@@ -665,7 +658,6 @@ function Auras.Attach(plate)
 	end
 end
 
--- The game's row switched on or off, under its own clock: every plate that comes or goes does it.
 Auras.On = Shy.Clocked("plates: a debuff row switched on", function(c)
 	c:SetEnabled(true)
 	c:Show()
@@ -684,8 +676,7 @@ function Auras.Detach(plate)
 	Auras.Off(plate.auraSide)
 end
 
--- Repaints borders on a theme change. A button the game keeps shut while auras are secret is painted once they are
--- told again (Auras.CatchUp).
+-- Repaints the borders after a theme change. Waits for Auras.CatchUp while the buttons are sealed.
 function Auras.Paint(plate)
 	local pieces = plate.auraPieces
 	if not pieces then return end

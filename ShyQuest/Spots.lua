@@ -1,12 +1,9 @@
--- Tricky spots with a picture: a jump, a leap into the sea, a ledge to walk off (Data/Spots.lua, each
--- with a picture in Media/Spots drawn from the game's own map art). Within a spot's reach the card
--- says so under the leading stop, and that row's hover carries the picture: the way over the art,
--- and a ring at the jump. Nothing is said about a spot the player isn't near, because the map
--- pictures need no pointer.
+-- Pictures for tricky spots, like a cliff to jump off (Data/Spots.lua, Media/Spots). Near one, the first step on the
+-- card gets a note, and hovering the step shows the picture.
 --
---   ns.Spots.Near() -> spot or nil          the spot the player stands within reach of: { key, name, caption,
---                                            kind, world, north, west, radius, file, yards }
---   ns.Spots.Block(stop) -> block or nil     Shy.Hover's picture block for a stop's hover, where a spot is near
+--   ns.Spots.Near() -> spot or nil        the closest spot in range: { key, name, caption, kind, world, north, west,
+--                                         radius, file, yards }
+--   ns.Spots.Block(stop) -> block or nil  the picture for the step's hover (a Shy.Hover block)
 
 local ADDON, ns = ...
 local W = ns.World
@@ -51,7 +48,6 @@ function Spots.Near()
 	return best
 end
 
--- The card's note under the stop that leads: the spot's name, for its row's hover.
 ns.cardNotes = ns.cardNotes or {}
 table.insert(ns.cardNotes, function(stop)
 	if stop.kind == "errand" or stop.kind == "fly" then return nil end

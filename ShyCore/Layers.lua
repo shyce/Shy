@@ -1,87 +1,94 @@
--- Shy.Layers: what stands in front of what. The one place the family's frames get a strata and a level.
+-- Shy.Layers: which frame is in front of which. The one place that sets the strata and level of our frames.
 --
--- A unit is a piece of the screen: a slot of frame levels in a band. Its members are frames kept at set steps into
--- the slot; what hangs from a member goes with it, as the game moves a frame's children. So nothing of a lower piece
--- shows through an upper one. Once a unit stands, only its level is ever set.
+-- Each HUD piece is a "unit", which owns a range of frame levels. The unit's "members" are frames kept at a fixed
+-- offset inside that range, and their children move with them. So no part of one piece shows through another. Raising
+-- a unit moves it to the range on top; the others stay.
 --
--- Bands, low to high (L.BANDS):
---   floor     under the game's bars: grounds, the console's housing. Never ordered
---   screen    every piece of the screen, chat with them. The one touched last is on top
---   (hand)    the piece being carried, with what rides on it: over every other piece, under every window
---   window    our windows and the game's, in the game's own order: the one opened or pressed last is on top
---   toast, dialog, menu, tip   what comes up over all of that
+-- L.BANDS, from back to front:
+--   floor     below the game's bars: screen-wide backgrounds and bar housings. Not ordered.
+--   screen    every HUD piece and the chat windows. The one clicked last is on top.
+--   (hand)    the top levels of `screen`, for pieces being dragged: above other pieces, below windows
+--   window    our windows and the game's. The one opened or clicked last is on top; the game orders these.
+--   toast, dialog, menu, tip   above all that
 --
---   L.Piece(root, opts) -> unit   a piece of the screen. root: its frame (nil: one made of members alone)
---       id            its name in the saved order
---       order         where it starts before it was ever touched: lower is further under (50)
---       span          the least levels it takes (L.SLOT)
---       raiseOnPress  false: a press doesn't raise it, a carry still does (unit frames)
---       theirs        root is the game's: what it had is kept and given back (unit:Free)
---       top           a game frame the game raises on a press of its own (toplevel): never while it is kept, whatever
---                     the game says of it when asked. Given back
---       strata        true: root takes the band's strata. Unless told, a root found on another strata when it is
---                     first stood (the game's, or put there by its owner) keeps it and stands apart from the order
---       hit          the region a press on it is told by (root), or function(unit) -> true while the mouse is on it
---       through      true: a press on it that the world took is its own too (a chat window lets clicks through)
---       hold         true: a fight holds it where it is whatever it has (what takes its clicks is laid by its
---                    owner, and may not be there yet)
---   unit:Keep(frame, at, opts)    a frame stands `at` levels into the slot. One that hangs from another member (a
---                                 panel under its window's lines) is stood after it, whichever was kept first.
---                                 opts: fixed (its level and strata are held: let go, set, held again), theirs,
---                                 top, strata, after(frame, level) once its level changed, back(frame): how a game
---                                 frame is given back when what it had is not where it belongs any more.
---                                 One kept by another unit comes over as it stands
---   unit:Forget(frame)            kept no longer; a game frame gets back what it had
---   unit:Named(id)                its name in the saved order from now on
---   unit:Level(at)                the level `at` into its slot now
---   unit:Free()                   no unit any more: every game frame of it is as the game had it
---   L.Follow(cover, target, over) a frame on the screen that lies over `target` stands `over` levels above it,
---                                 wherever target's unit goes (a secure cover, a handle). L.Unfollow(cover)
---   L.Join(x, lead, over)         x is one in the order with lead: raised and carried together (lead nil: its own).
---                                 over: x stands over its lead, the two brought up as one
---   L.Raise(x)                    comes over its band. A press does it by itself
---   L.Bring(x) / L.Back(x)        over every piece for a while, its turn in the order kept (a drop offered on it),
---                                 and back where it stood
---   L.Carry(x, riders)            taken in hand, with what rides on it (a list)
---   L.Land(x)                     let go: back in its band, on top
---   L.Again(x)                    stood again where it belongs (something else set its level)
---   L.Window(box, band)           a window: raised as it shows, and by the game when it is pressed. band: "window"
---                                 unless told ("dialog"). One put on another strata after is raised there
---   L.Put(frame, band, at)        a frame that is no piece, on a band by name: its strata, and `at` its level
---   L.Of(x) -> unit               x: a unit, a frame of one or under one, or a HUD box
---   L.Above(a, b)                 whether a's unit stands over b's
---   L.Knows(id)                   whether the order has a place for that name: one it doesn't know is new
---   L.Settle()                    everything asked for is stood now, not next frame
+-- Where a function takes x, it can be a unit, a unit's frame or anything inside it, or a HUD box.
+--   L.Piece(root, opts) -> unit   make root a unit, or return the one it already is. root nil: only members, added
+--                                 with unit:Keep.
+--       id            the name its order is saved under
+--       order         where it starts until it's first raised (default 50, lower is further back)
+--       span          the least levels to reserve (default L.SLOT)
+--       raiseOnPress  false: a click doesn't raise it, a drag still does
+--       hit           what counts as a click on it: a region (default root), or function(unit) -> whether the mouse is
+--                     on it
+--       through       true: also raise it when the click went through to the world, as on a chat window
+--       hold          true: never move it in combat, even if no member is protected (yet)
+--       and Keep's opts for root. Without `strata`, a root on another strata than the band's keeps it and is left out
+--       of the order ("apart").
+--   unit:Keep(frame, at, opts)    make a frame a member, `at` levels into the range. Takes it from another unit.
+--       fixed         keep its level and strata fixed, so its parent can't move it
+--       theirs        it's a game frame: remember its level, strata and toplevel, and give them back in unit:Forget
+--       top           with theirs: the frame is toplevel (raised by a click), even if IsToplevel can't say so
+--       strata        true: change the frame's strata to the band's
+--       after         function(frame, level), called after its level changed
+--       back          function(frame), used to give a game frame back in place of restoring what it had
+--   unit:Forget(frame)            stop keeping a member
+--   unit:Named(id)                change its id
+--   unit:Level(at)                the frame level `at` into its range now
+--   unit:Free()                   end the unit and give every game frame back
+--   L.Follow(cover, target, over) keep a frame `over` levels above target, whichever unit target is in. For frames
+--                                 that lie on a piece without being its child, such as a secure button.
+--   L.Unfollow(cover)
+--   L.Join(x, lead, over)         raise and drag x together with lead. over: also keep x above it. lead nil: separate.
+--   L.Raise(x)                    put it on top of its band. Returns false if nothing changed.
+--   L.Bring(x)                    show it above all other pieces for now, without changing the order
+--   L.Back(x)                     undo L.Bring
+--   L.Carry(x, riders)            a drag started: lift x and the list of pieces that move with it
+--   L.Land(x)                     the drag ended: put them on top of the band
+--   L.Again(x)                    set its levels again, after something else changed them
+--   L.Window(box, band)           a window. It's raised when shown and when clicked. band: "window" (default) or
+--                                 "dialog". If its owner changes its strata later, it's raised there.
+--   L.Put(frame, band, at)        put any other frame on a band, at level `at`
+--   L.Of(x) -> unit or nil
+--   L.Above(a, b)                 whether a's unit is above b's. nil: one of them isn't in a unit
+--   L.Knows(id)                   whether the saved order has that id
+--   L.Settle()                    do the pending work now, not next frame
+-- Bus: SHY_LAYERS(unit) when the order changed.
 --
--- x is anything L.Of takes. Bus: SHY_LAYERS (unit) when the order changed.
+-- The order of pieces is saved in the core's `layers` at logout. A freed unit's place is kept for the next one with
+-- the same id. Windows aren't saved.
 --
--- The order is kept over a reload (the core's `layers`, written as you log out): a place is saved, so what lies
--- over what there is too. A unit freed keeps its turn for one made by its name again. Windows are not: one opened
--- is on top.
--- In a fight a unit holding anything protected moves whole or not at all, so a cover never ends up under what it
--- covers. What was asked is remembered and stood as the fight ends. A game frame's strata is never set in a fight.
--- In Edit Mode the picked piece is the screen's own to lift: its unit is stood as it is let go.
--- At rest nothing runs. A raise sets one level a member.
+-- In combat, a unit with a protected member moves as a whole or not at all, so its frames keep their order. What was
+-- asked for happens after combat. A game frame's strata is never changed in combat.
+-- In Edit Mode, HUD sets the levels of the picked piece itself; its unit catches up when another one is picked.
+--
+-- Fields of a unit:
+--   base, span      the first level and the size of its range
+--   held            its first level while dragged or brought up; it replaces base
+--   rank, start     its place in the order, and the one it has until it's first raised
+--   owed            its levels are out of date: combat or Edit Mode was in the way
+--   lead, led       the unit it's joined to, and how many are joined to it
+--   covers          the L.Follow frames above its members
 
 local Shy = Shy
 local max, min, sort = math.max, math.min, table.sort
 
 local L = {
-	SLOT = 64,       -- the least levels a unit takes
-	PAD = 4,         -- levels kept clear over a unit's highest frame
-	REACH = 500,     -- further over its frame than this, a child is not the unit's to carry
-	DEPTH = 16,      -- how far up its parents a frame's unit is looked for
+	SLOT = 64,       -- the least levels a unit gets
+	PAD = 4,         -- levels left free above a unit's highest frame
+	REACH = 500,     -- a child further than this above its parent has a fixed level and isn't counted
+	DEPTH = 16,      -- how many parents to check for a frame's unit
 	ORDER = 50,
-	MOST = 10000,    -- the highest level a frame takes
-	-- What a frame's children do when its strata changes. "follow": each takes the new one, so what was stood apart
-	-- under it (L.Put) is stood again. "keep": one given a strata of its own keeps it, so those on the old one are moved.
+	MOST = 10000,    -- the highest level a frame can have
+	-- What SetFrameStrata does to children in this client. "follow": they all change with it, so frames placed by L.Put
+	-- must be put back. "keep": a child whose strata was set keeps it, so the children have to be moved too.
 	CHILDREN = "follow",
 	BANDS = {
 		floor = { strata = "LOW" },
-		-- floor: its first level. ceil: the first past its slots. hand to roof: the carried.
-		screen = { strata = "MEDIUM", floor = 200, ceil = 6000, hand = 6000, roof = 6499 },
-		-- sill: a frame of ours there, so whatever the game raises on this strata lands over it.
-		-- ceil: past it, our windows are stood again from the floor.
+		-- Ranges are handed out from floor up to ceil. hand to roof is for pieces being dragged.
+		-- The floor is above the levels the game fixes in its XML: tracked buff bars go up to 520, button text is 500.
+		screen = { strata = "MEDIUM", floor = 600, ceil = 6000, hand = 6000, roof = 6499 },
+		-- sill: the level of an empty frame that makes the game's Raise() land above every HUD piece.
+		-- ceil: once a window gets past it, our windows are numbered from the floor again.
 		window = { strata = "MEDIUM", sill = 6499, floor = 6500, ceil = 9000 },
 		toast = { strata = "HIGH", level = 2 },
 		dialog = { strata = "DIALOG" },
@@ -97,18 +104,19 @@ screen.units, screen.top, screen.handTop, screen.dirty = {}, screen.floor, scree
 local Unit = {}
 Unit.__index = Unit
 
-local byFrame = setmetatable({}, { __mode = "k" })   -- frame -> its unit (members and covers)
+local byFrame = setmetatable({}, { __mode = "k" })   -- member or cover -> its unit
 local follows = setmetatable({}, { __mode = "k" })   -- cover -> { cover, target, over, unit }
-local had = setmetatable({}, { __mode = "k" })       -- a game frame -> { level, strata, top } as the game had it
-local backs = setmetatable({}, { __mode = "k" })     -- a game frame a fight kept from being given back -> what it had
-local stood = setmetatable({}, { __mode = "k" })     -- frame -> { band, at } (L.Put)
+local had = setmetatable({}, { __mode = "k" })       -- game frame -> what it had: { level, over, strata, top, back }
+local backs = setmetatable({}, { __mode = "k" })     -- the same, for frames to give back after combat
+local stood = setmetatable({}, { __mode = "k" })     -- frame -> { band, at }, from L.Put
 local wins = setmetatable({}, { __mode = "k" })      -- window -> its band
-local waiting = setmetatable({}, { __mode = "k" })   -- a frame or window a fight held where it was -> true
-local S = { group = {}, hand = {} }
-local touch, made = 0, 0
+local waiting = setmetatable({}, { __mode = "k" })   -- frames and windows to do after combat
+local S = { group = {}, hand = {} }                  -- lists reused between calls
+local touch, made = 0, 0                             -- the last rank given out; how many units were made
+-- asked: Settle is scheduled. late: something waits for the end of combat. awake: the events are registered.
 local asked, late, awake = false, false, false
-local saved        -- id -> its turn in the saved order, once read
-local picked       -- the unit picked in Edit Mode
+local saved        -- id -> its rank in the saved order. nil until it's read
+local picked       -- the unit of the piece picked in Edit Mode
 local sill
 local watch = CreateFrame("Frame")
 local Settle, Stand
@@ -148,10 +156,10 @@ local function Within(frame, from)
 end
 
 ---------------------------------------------------------------------------
--- What the game does, asked in one place each
+-- Levels, strata and raising
 ---------------------------------------------------------------------------
 
--- The highest level among a frame and all that hangs from it. Nil where the game won't say.
+-- The highest level among a frame and everything inside it, or nil if it's secret.
 function L.Deep(frame)
 	local ask = frame.GetHighestFrameLevel
 	if not ask then return nil end
@@ -160,11 +168,12 @@ function L.Deep(frame)
 	return top
 end
 
--- The highest level among `top` and a frame's children, one of them left out. Nil where the game won't say.
+-- The highest of `top` and the levels of the given children, except `skip` and those that can't be read (Shy.CanReach).
+-- nil: one of them is secret.
 local function Without(skip, top, ...)
 	for i = 1, select("#", ...) do
 		local child = select(i, ...)
-		if child ~= skip and not child:IsForbidden() then
+		if child ~= skip and Shy.CanReach(child) then
 			local deep = L.Deep(child)
 			if not deep then return nil end
 			if deep > top then top = deep end
@@ -173,9 +182,8 @@ local function Without(skip, top, ...)
 	return top
 end
 
--- How far over its own level what hangs from a frame goes. Nil when the game won't say, or when something there is
--- held at a level of its own far off: that is not carried with it. Edit Mode's outline (frame.Selection) is held a
--- thousand over every frame the game's Edit Mode lays, and is never counted.
+-- How far a frame's children reach above the frame's level. nil: secret, or a child with a fixed level is over L.REACH
+-- away. The game's Edit Mode outline (frame.Selection) is about 1000 levels up and isn't counted.
 local function Reach(frame)
 	local level = LevelOf(frame)
 	if not level then return nil end
@@ -204,7 +212,7 @@ local function Down(was, strata, ...)
 	end
 end
 
--- A frame's strata, set only when it changes. True when it did.
+-- Sets a frame's strata if it's different. Returns whether it changed.
 function L.Stratum(frame, strata, fixed)
 	local was = frame:GetFrameStrata()
 	if issecretvalue(was) or was == strata then return false end
@@ -221,7 +229,8 @@ function L.Stratum(frame, strata, fixed)
 	return true
 end
 
--- The frame on the windows' strata that anything the game raises there lands over.
+-- An empty frame above every HUD piece. frame:Raise() goes above the highest frame on its strata, so anything the
+-- game raises lands above this one.
 function L.Sill()
 	if sill then return sill end
 	local W = L.BANDS.window
@@ -239,13 +248,13 @@ local function Seen(frame)
 	return not issecretvalue(shown) and shown == true
 end
 
--- (A window its owner put on another strata, a maximized one, is the game's to raise there.)
+-- False for a window whose owner changed its strata, such as a maximized one.
 local function OnBand(frame, band)
 	local strata = frame:GetFrameStrata()
 	return not issecretvalue(strata) and strata == band.strata
 end
 
--- The first level over every window of ours that shows on a band, but one.
+-- The first level above our visible windows on a band, not counting `but`.
 local function Clear(band, but)
 	local level = band.floor
 	for win, of in pairs(wins) do
@@ -261,8 +270,8 @@ local function Under(a, b)
 	return (LevelOf(a) or 0) < (LevelOf(b) or 0)
 end
 
--- Our windows that show, stood again from their band's floor in the order they have. Not in a fight: one that
--- can't move would be left among those that did.
+-- Numbers our visible windows from the band's floor again, in their current order. Not in combat, where a protected
+-- one couldn't move and would end up among the others.
 local function Ebb(band)
 	if InCombatLockdown() then return false end
 	local list, n = S.group, 0
@@ -284,15 +293,14 @@ local function Ebb(band)
 	return true
 end
 
--- The game's raise. It moves only a frame the game raises itself on a press, a toplevel one: a plain frame stays
--- where it is. A window of ours is made toplevel as it is told (Open), and again here should it be so no longer.
+-- Raise() only moves toplevel frames in this client, so toplevel is set again if something cleared it.
 local function Raised(frame)
 	local top = frame:IsToplevel()
 	if not issecretvalue(top) and top ~= true then frame:SetToplevel(true) end
 	frame:Raise()
 end
 
--- The game's raise, then over every window of ours that shows. Its level after.
+-- Raises a frame above our visible windows. Returns its new level, or nil if it's secret.
 local function Up(frame, band)
 	Raised(frame)
 	local level = LevelOf(frame)
@@ -305,8 +313,8 @@ local function Up(frame, band)
 	return level
 end
 
--- A window comes over the others on its strata, the game's way, and never under its band's floor or a window of
--- ours that shows. Where the game's raise goes when the levels run out is its own: this is the place to meet it.
+-- Raises a window above the others on its strata. A protected one waits for the end of combat (returns false). Every
+-- raise goes a little higher, so past band.ceil our windows are numbered from the floor again.
 function L.Lift(frame)
 	if InCombatLockdown() and frame:IsProtected() then
 		waiting[frame], late = true, true
@@ -326,12 +334,12 @@ end
 -- A unit's frames
 ---------------------------------------------------------------------------
 
--- A member's first time: ours takes the band's strata. The game's keeps what it had, to give back, and a press of
--- its own raises it no longer.
+-- Prepares a member before its level is set for the first time. `e` is an entry of unit.members. For a game frame it
+-- remembers what the frame had, and clears toplevel so a click doesn't raise it.
 local function Ready(e, strata)
 	e.ready = true
 	local frame = e.frame
-	-- (Held from the first: one that stood right already would go with what it hangs from.)
+	-- Fixed even if its level is already right, or its parent would still move it.
 	if e.fixed then
 		frame:SetFixedFrameStrata(true)
 		frame:SetFixedFrameLevel(true)
@@ -342,18 +350,17 @@ local function Ready(e, strata)
 	end
 	local h = had[frame]
 	if not h and backs[frame] then
-		-- (A fight kept it from being given back: what the game had of it is still that.)
+		-- Still waiting to be given back, so what the game had is already known.
 		h, backs[frame] = backs[frame], nil
 		had[frame] = h
 	end
 	if not h then
-		-- (Its level over what it hangs from: that may be a member too, moved before it or given back after.)
+		-- over: its level above its parent, which is what GiveBack restores, since the parent may have moved.
 		local parent = frame:GetParent()
 		local under = parent and LevelOf(parent)
 		h = { level = LevelOf(frame) }
 		h.over = under and h.level and h.level - under or nil
 		had[frame] = h
-		-- (One its keeper says the game raises is never left to what the game answers here.)
 		local top = e.top
 		if not top then
 			top = frame:IsToplevel()
@@ -374,7 +381,7 @@ local function Ready(e, strata)
 	end
 end
 
--- Whether a fight holds it where it is.
+-- Whether the unit can't be moved in combat.
 local function Guarded(unit)
 	if unit.hold then return true end
 	local m = unit.members
@@ -397,7 +404,7 @@ local function StandCover(c)
 	SetLevel(c.cover, level + c.over)
 end
 
--- Every frame of a unit at its level. False when it must wait.
+-- Sets the level of every member and cover. Returns false if the unit is apart, has no range yet, or must wait (owed).
 local function Put(unit)
 	local base = unit.held or unit.base
 	if unit.apart or not base then return false end
@@ -411,7 +418,7 @@ local function Put(unit)
 	end
 	unit.owed = nil
 	local strata, m = unit.band.strata, unit.members
-	-- (What each had is read before any is moved: one may hang from another.)
+	-- Ready reads what each frame had, so it runs for all of them before a parent moves its children.
 	for i = 1, #m do
 		if not m[i].ready then Ready(m[i], strata) end
 	end
@@ -424,8 +431,7 @@ local function Put(unit)
 	return true
 end
 
--- The levels it needs: its least, or as deep as its frames go now. (A frame whose reach can't be told still has its
--- own level in the slot.)
+-- How many levels the unit needs now, for its members, their children and its covers.
 local function Span(unit)
 	local need, m = unit.least, unit.members
 	for i = 1, #m do
@@ -447,7 +453,7 @@ end
 -- The order
 ---------------------------------------------------------------------------
 
--- The saved order, read once the core's settings are there. What was touched before that comes after it.
+-- Reads the saved order, once the core's settings are loaded. Units raised before that stay above it.
 local function Ranks()
 	if saved then return end
 	local db = Shy.core and Shy.core.db
@@ -478,8 +484,8 @@ local function Lower(a, b)
 	return (a.rank or a.start) < (b.rank or b.start)
 end
 
--- A piece whose frame stands on another strata than the band's was put there on purpose, by the game or by its
--- owner: it stands apart from the order, unless it was told to take the band's. Asked once, as it is first stood.
+-- Decides once whether the unit is left out of the order (`apart`): its root is on another strata on purpose, and
+-- opts.strata didn't say to change it.
 local function Judge(unit)
 	unit.judged = true
 	local e = unit.members[1]
@@ -488,8 +494,8 @@ local function Judge(unit)
 	unit.apart = (issecretvalue(strata) or strata ~= unit.band.strata) or nil
 end
 
--- Every unit of a band stood again from its floor, in order. Never in a fight, which would leave what can't move
--- among what did.
+-- Gives every unit of a band a new range, in order from the floor. Not in combat, where protected ones couldn't move
+-- and would end up among the others. band.last is the unit on top, band.dirty means this is needed.
 local function Repack(band)
 	if InCombatLockdown() then
 		late = true
@@ -514,7 +520,7 @@ local function Repack(band)
 	return true
 end
 
--- Whether it is over its band already, with all that is one with it.
+-- Whether the unit is already on top, with everything joined to it. band.group is the lead of the group raised last.
 local function OnTop(unit)
 	local band = unit.band
 	if band.dirty or unit.owed then return false end
@@ -522,17 +528,17 @@ local function OnTop(unit)
 	return band.last == unit
 end
 
--- One unit takes the slot on top. Nothing else moves, unless the slots ran out.
+-- Gives one unit the range on top. The others only move if the levels ran out. Returns false if it has to wait.
 local function Rise(unit)
 	local band = unit.band
 	band.group = nil
 	touch = touch + 1
 	unit.rank = touch
 	local last = band.last
-	-- (On top already: its frames are stood there, should anything have moved them.)
+	-- Already on top. Set its levels anyway, in case something changed them.
 	if last == unit and unit.base and not band.dirty then return Put(unit) end
 	if last and last.base then
-		-- (The one on top may have grown since it was measured.)
+		-- The unit on top may have got more children since it was measured.
 		local span = Span(last)
 		if span > last.span then
 			last.span = span
@@ -551,7 +557,7 @@ local function Rise(unit)
 	return Put(unit)
 end
 
--- A unit and what is one in the order with it, lowest first, into S.group.
+-- The unit and those joined with it, lowest first. Returns S.group, which the next call overwrites, and its length.
 local function Group(unit)
 	local group, n = S.group, 0
 	for i = #group, 1, -1 do group[i] = nil end
@@ -614,14 +620,14 @@ function L.Again(x)
 end
 
 ---------------------------------------------------------------------------
--- In hand
+-- Dragging
 ---------------------------------------------------------------------------
 
 local function Hold(unit)
 	if unit.inHand or unit.apart then return end
 	unit.inHand = true
 	local band = unit.band
-	-- (Edit Mode lifts the piece it picked itself.)
+	-- In Edit Mode, HUD lifts the picked piece itself.
 	if Arranging() or not unit.base then return end
 	local span = Span(unit)
 	if band.handTop + span > band.roof then return end
@@ -630,7 +636,7 @@ local function Hold(unit)
 	Put(unit)
 end
 
--- A unit and what is one with it, added to S.hand once each.
+-- Adds the unit and those joined with it to S.hand, each once. n: how many are in it. Returns the new count.
 local function Take(unit, n)
 	local group, count = Group(unit)
 	local hand = S.hand
@@ -645,7 +651,7 @@ local function Take(unit, n)
 	return n
 end
 
--- In hand they stand as they stood among themselves.
+-- The lifted units keep their order among themselves, here and in L.Land.
 function L.Carry(x, riders)
 	local unit = L.Of(x)
 	if not unit then return false end
@@ -666,7 +672,7 @@ function L.Carry(x, riders)
 	return true
 end
 
--- Everything in hand is let go: each back in its band, over the rest, as they stood among themselves.
+-- Puts down everything that was lifted, not only x. Returns false if nothing was.
 function L.Land(x)
 	local unit = L.Of(x)
 	local band = unit and unit.band or screen
@@ -681,7 +687,7 @@ function L.Land(x)
 		end
 	end
 	band.handTop = band.hand
-	-- (One brought up for a while is there still: the next taken in hand goes over it.)
+	-- A unit from L.Bring is still up there; the next drag goes above it.
 	for i = 1, #units do
 		local u = units[i]
 		if u.held then band.handTop = max(band.handTop, u.held + Span(u)) end
@@ -693,7 +699,7 @@ function L.Land(x)
 	return true
 end
 
--- Over every piece for a while, where the carried stand: its turn in the order is not touched.
+-- Returns false if it can't: no unit, already up, no levels left, or Edit Mode is open.
 function L.Bring(x)
 	local unit = L.Of(x)
 	if not unit or unit.apart or unit.held or not unit.base or Arranging() then return false end
@@ -706,7 +712,6 @@ function L.Bring(x)
 	return true
 end
 
--- ... and back where it stood.
 function L.Back(x)
 	local unit = L.Of(x)
 	if not (unit and unit.brought) then return false end
@@ -722,9 +727,10 @@ function L.Back(x)
 end
 
 ---------------------------------------------------------------------------
--- A press
+-- Raising a piece by clicking it
 ---------------------------------------------------------------------------
 
+-- Whether the mouse is over the unit. Something else may still cover it (Took).
 local function On(unit)
 	local hit = unit.hit
 	if type(hit) == "function" then return hit(unit) == true end
@@ -735,7 +741,7 @@ local function On(unit)
 	return not issecretvalue(over) and over == true
 end
 
--- Whether what took the mouse is the unit's.
+-- Whether the frame that got the click belongs to the unit.
 local function Took(unit)
 	local foci = GetMouseFoci()
 	local frame, n = foci and foci[1], 0
@@ -743,7 +749,7 @@ local function Took(unit)
 	while frame and n < L.DEPTH do
 		if frame == WorldFrame or frame:IsForbidden() then return false end
 		local of = byFrame[frame]
-		-- (A handle of the screen's on a piece's edge names its piece: a press on it is the piece's.)
+		-- A resize handle is no child of its piece, but has it in `box`.
 		if not of and type(frame.box) == "table" then of = L.Of(frame.box) end
 		if of then return of == unit end
 		frame, n = frame:GetParent(), n + 1
@@ -755,7 +761,7 @@ local function Pressed()
 	local band = screen
 	local units = band.units
 	if #units < 2 or Arranging() then return end
-	-- (On the one on top, nothing can change.)
+	-- Quick way out: the click is on the unit that's already on top.
 	local last = band.last
 	if last and not last.held and OnTop(last) and On(last) then return end
 	local over
@@ -805,7 +811,7 @@ function L.Piece(root, opts)
 	return unit
 end
 
--- A member taken out of a unit as it stands: nothing of it is given back.
+-- Removes a member without giving anything back, for a move to another unit. Returns its entry, or nil.
 local function Leave(unit, frame)
 	local m = unit.members
 	for i = #m, 1, -1 do
@@ -822,7 +828,7 @@ function Unit:Keep(frame, at, opts)
 	if not e then
 		local was = byFrame[frame]
 		e = was and was ~= self and Leave(was, frame) or { frame = frame }
-		-- (Before any member that hangs from it: the game moves those with it, then each is stood where it is kept.)
+		-- Parents go before their children in the list: setting a parent's level moves its children too.
 		local turn = #m + 1
 		for i = #m, 1, -1 do
 			if Within(m[i].frame, frame) then turn = i end
@@ -840,14 +846,14 @@ function Unit:Keep(frame, at, opts)
 	local h = had[frame]
 	if h then
 		h.back = e.back
-		-- (Stood before it was said to be one the game raises.)
+		-- Ready already ran, before the caller passed `top`.
 		if e.top and not h.top and not (InCombatLockdown() and frame:IsProtected()) then
 			h.top = true
 			frame:SetToplevel(false)
 		end
 	end
 	if self.base and not self.band.dirty then
-		-- (It may reach past the slot: the one on top has room, any other waits for the band to be stood again.)
+		-- If the unit outgrew its range, the band needs new ranges, unless it's on top and has free levels above it.
 		if self.band.last ~= self and Span(self) > self.span then
 			self.band.dirty = true
 			Ask()
@@ -859,7 +865,7 @@ function Unit:Keep(frame, at, opts)
 	return e
 end
 
--- A game frame as the game had it. In a fight, as the fight ends.
+-- Gives a game frame its level, strata and toplevel back. In combat it may have to wait in `backs`.
 local function GiveBack(frame)
 	local h = had[frame] or backs[frame]
 	if not h then return end
@@ -905,12 +911,12 @@ end
 
 function Unit:Free()
 	local m, c = self.members, self.covers
-	-- (Its turn is kept for one made by its name again.)
+	-- Keep its rank for the next unit with this id.
 	if self.id and self.rank then
 		Ranks()
 		if saved then saved[self.id] = self.rank end
 	end
-	-- (In the order they were kept: what hangs from another is given back after it.)
+	-- From the front, so parents are given back before their children.
 	while m[1] do self:Forget(m[1].frame) end
 	for i = #c, 1, -1 do
 		local cover = c[i].cover
@@ -945,7 +951,7 @@ function L.Join(x, lead, over)
 		unit.lead = to
 		if to then to.led = (to.led or 0) + 1 end
 	end
-	-- Over its lead: its turn comes after the lead's, and the two come up as one. They keep that order as they rise.
+	-- A higher rank than the lead's. Raising them together keeps that order.
 	if over and to and Lower(unit, to) then
 		touch = touch + 1
 		unit.rank = touch
@@ -997,13 +1003,12 @@ function L.Unfollow(cover)
 end
 
 ---------------------------------------------------------------------------
--- Windows, and what is no piece
+-- Windows and other frames
 ---------------------------------------------------------------------------
 
 function Stand(frame, p)
 	if InCombatLockdown() and frame:IsProtected() then
-		-- (Heard from as the fight ends.)
-		Wake()
+		Wake()   -- registers PLAYER_REGEN_ENABLED
 		waiting[frame], late = true, true
 		return false
 	end
@@ -1044,15 +1049,16 @@ function L.Window(box, band)
 	Wake()
 	wins[box] = to
 	box:HookScript("OnShow", Shown)
-	-- (Its band's strata once, as it is told. Put on another after, it is left there.)
+	-- Only once, so the owner can change the strata later.
 	if not (InCombatLockdown() and box:IsProtected()) then L.Stratum(box, to.strata) end
 	Open(box)
 end
 
 ---------------------------------------------------------------------------
--- When
+-- Pending work, saving and events
 ---------------------------------------------------------------------------
 
+-- Does what was asked for since the last frame, and after combat what combat held back.
 Settle = Shy.Clocked("layers: stood again", function()
 	asked, late = false, false
 	local band = screen
@@ -1078,8 +1084,7 @@ L.Settle = Settle
 
 Shown = Shy.Clocked("layers: a window shown", function(box) L.Lift(box) end)
 
--- The order as it stands, written as you log out: the pieces touched, lowest first. One that wasn't here this time
--- keeps its turn.
+-- Saves the ids of all raised pieces, lowest first. Pieces that weren't there this session keep their place.
 local function Save()
 	local db = Shy.core and Shy.core.db
 	if not db then return end
@@ -1096,6 +1101,7 @@ local function Save()
 	db.layers = list
 end
 
+-- /shy layers: prints every unit from top to bottom.
 local function Say()
 	local core, band = Shy.core, screen
 	local units = band.units
@@ -1108,7 +1114,7 @@ local function Say()
 	end
 end
 
--- (The hub's words come after this file: told once they are there.)
+-- Shy.Command is defined in a file loaded after this one, so the command is registered later.
 local worded = false
 function Word()
 	if worded or not Shy.Command then return end
@@ -1121,11 +1127,12 @@ watch:SetScript("OnEvent", Shy.Clocked("layers: a press, a fight, a login", func
 	if event == "PLAYER_REGEN_ENABLED" then
 		if late or screen.dirty then Ask() end
 	elseif event == "PLAYER_REGEN_DISABLED" then
-		-- (Room for a fight's raises, while everything can still move.)
+		-- Frames can still move in this event. Ranges can't be handed out again in combat, so do it now if over half
+		-- the levels are used.
 		local band = screen
 		if not InCombatLockdown() and not Arranging() and band.top > (band.floor + band.ceil) / 2 then Repack(band) end
 	elseif event == "PLAYER_LOGIN" then
-		-- (The saved order is there now.)
+		-- The saved order can be read now.
 		screen.dirty = true
 		Ask()
 		Word()
@@ -1134,7 +1141,7 @@ watch:SetScript("OnEvent", Shy.Clocked("layers: a press, a fight, a login", func
 	end
 end))
 
--- Edit Mode lets go of the piece it picked, or closes: what waited on it is stood.
+-- Edit Mode picked another piece: the last one gets its unit's levels again.
 Shy:On("SHY_HUD_PICKED", function(box)
 	local was = picked
 	picked = box and L.Of(box) or nil
@@ -1142,7 +1149,7 @@ Shy:On("SHY_HUD_PICKED", function(box)
 end)
 Shy:On("SHY_HUD_LAYOUT", function(on)
 	if not on then
-		-- (Every piece is stood again: Edit Mode puts back the levels it found.)
+		-- On closing, Edit Mode restores the levels it found, which may be out of date.
 		picked, screen.dirty = nil, true
 		Ask()
 	end

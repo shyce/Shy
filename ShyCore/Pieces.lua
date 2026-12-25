@@ -1,8 +1,10 @@
--- What to add: a page of setup's walk, after the theme. The extras of the parts you turned on (Features.lua: the
--- swing timer, your bag slots), a few
--- words each. A pick puts it on your screen at once, so you see what it is; Finish keeps it, and anything else puts
--- back what stood. Each is a setting of its addon's own (Shy.Settings), so the Settings room holds it too, and you
--- can come back for more or less at any time. With nothing of it turned on, the page isn't walked.
+-- Shy.Pieces: setup's extras, such as the swing timer and your bag slots.
+--
+-- Each is an existing setting of an addon (Shy.Settings). Picking one turns it on right away. Finish keeps it, and
+-- leaving setup any other way puts it back.
+--
+-- An addon's extras show under its row on setup's first page (Features.lua). ShyCore's extras, unless they have `under`,
+-- get the "Add more" page at the bottom of this file. It's skipped while there are none.
 local Shy = Shy
 local UI = Shy.UI
 local C = UI.colors
@@ -10,30 +12,29 @@ local C = UI.colors
 local Pieces = {}
 Shy.Pieces = Pieces
 
--- The pieces, in the order they are offered, each under its group. A switch: its addon and setting. A choice: one of
--- a few ways (`ask`: the question they answer, said over them where the choice stands alone), each a tile (glyph,
--- title, what you get; `brief`: its name in a list of what is added; `shown`: offered only while true), read and set
--- through settings of its addon's (`get`, `set`).
+-- In the order they're shown. A piece is a switch, or one choice out of `choices`.
+--   id, group, title      group: the caption it goes under
+--   addon, key            its setting: the addon's suffix, and the setting's key. keys: a list, if it needs several
+--   say, desc             a few words, and a full sentence
+--   shown()               offered only while true
+--   get(), set(value)     instead of addon and key. Needed with `choices`
+--   choices               list of { value, title, say, glyph, brief, shown }. The first one is the game's. brief: a
+--                         shorter title for the rail
+--   core                  belongs to ShyCore, not to an addon
+--   under                 shows with this addon's (or group's) extras
+--   mirror                a switch that isn't saved with setup's plan, only passed to get and set
 Pieces.LIST = {
-	-- (Your quests are the Start page's Quests row. The minimap, square or not, and every piece of the game's own in our
-	-- look or redesigned, are the Windows and bars page's table: not here.)
-	-- (The game's own look's metal, bronze or silver, is the theme's: two presets, Native Bronze and Native Silver.)
-	-- (Every piece is yours to tick: none comes ticked but with Everything, whose list says which, Features.lua. Where
-	-- a bar goes is never a start's to say. The bar frame is the theme's: every look dresses the bars, so a theme
-	-- picked brings it, Chooser.lua.)
-	-- (The gryphons are the Screen page's: on, and off with a layout of ours, one choice there. Not here as well.)
 	{ id = "Dock.swing", group = "Your bars", addon = "Dock", key = "swing", title = "Swing timer",
 		say = "A bar for each weapon while you swing.",
 		desc = "A bar for each weapon takes your cast bar's spot while you swing." },
 	{ id = "Bags.bagRow", group = "Your bags", addon = "Bags", key = "bagRow", title = "Bag slots",
 		say = "Your bags beside your items.",
-		desc = "Each bag you carry and your key ring get a slot beside your items in your bags." },
+		desc = "Each bag you carry and your key ring get a slot beside your items." },
 }
--- (The groups in this order; one another part brings, after them, as they come.)
+-- These come first. Groups that other addons add follow in the order they're added.
 local GROUPS = { "Your bars", "Your bags" }
 
--- An addon's own piece, offered with the rest (ShySkin's windows made new): in its group, after those there.
--- Told once; told again by id, it takes the old one's place.
+-- Adds an addon's piece, or replaces the one with the same id.
 function Pieces.Add(piece)
 	for i, had in ipairs(Pieces.LIST) do
 		if had.id == piece.id then
@@ -43,13 +44,12 @@ function Pieces.Add(piece)
 	end
 	Pieces.LIST[#Pieces.LIST + 1] = piece
 end
--- GAP: between two rows or tiles; CAPTION: a group's caption and the room under it; BREAK: under a group.
+-- GAP: between rows and tiles. CAPTION: a caption's height, with the space below it. BREAK: after a group.
 local PAGE = { GAP = 8, CAPTION = 22, BREAK = 14 }
 
--- A piece's addon, by its folder's name.
 local function Folder(piece) return "Shy" .. piece.addon end
 
--- Its addon is here, on, and tells its settings now (the core's own: always).
+-- Whether its addon is running and has its settings registered.
 local function Ready(piece)
 	if piece.core then return true end
 	if not Shy.addons[piece.addon] then return false end
@@ -61,8 +61,7 @@ local function Ready(piece)
 	return true
 end
 
--- The pieces this character can have: those of a part turned on (Turn on, setup's first page), whose addon tells the
--- setting. One whose addon is off waits for it to be turned on.
+-- The pieces you can pick right now.
 function Pieces.Offered()
 	local out = {}
 	for _, piece in ipairs(Pieces.LIST) do
@@ -71,13 +70,13 @@ function Pieces.Offered()
 	return out
 end
 
--- What stands now (its addon off: as the game ships, off).
+-- Its current value. If its addon isn't running, off or the first choice.
 local function Now(piece)
 	if not Ready(piece) then return piece.choices and piece.choices[1].value or false end
 	if piece.get then return piece.get() end
 	return Shy.Settings.Value(piece.addon, piece.key) == true
 end
--- Put on the screen; its addon brought online first, should it be off. False while it waits on a reload.
+-- Sets it, turning its addon on first if needed. Returns false if that needs a reload.
 local function Put(piece, value)
 	if Now(piece) == value then return true end
 	if not Ready(piece) and not (Shy.Bring(Folder(piece)) and Ready(piece)) then return false end
@@ -85,12 +84,12 @@ local function Put(piece, value)
 	return true
 end
 
--- One picked by hand on a page: told to Home, whose starts leave alone what is yours (Pieces.Picked, Features.lua).
+-- Features.lua sets Pieces.Picked, so that Recommended and Everything don't change what you picked yourself.
 local function Picked(piece)
 	if Pieces.Picked then Pieces.Picked(piece.id) end
 end
 
--- Every pick worn on the screen as `picks` holds it.
+-- Applies `picks` (id -> value). Returns false if some need a reload, after offering one.
 local function Wear(picks)
 	local waits = {}
 	Shy.Settings.Batch(function()
@@ -103,7 +102,7 @@ local function Wear(picks)
 	return #waits == 0
 end
 
--- What the plan adds to the game as it ships, in the order offered: a switch on, a choice other than the game's.
+-- The titles of what's turned on, for the step's brief.
 local function Added(picks)
 	local names = {}
 	for _, piece in ipairs(Pieces.Offered()) do
@@ -119,7 +118,7 @@ local function Added(picks)
 	return names
 end
 
--- The plan holds a pick for every piece offered now (one brought online since starts as it stands).
+-- Adds the current value of any piece the plan doesn't have yet.
 local function Fill(plan)
 	plan.pieces = plan.pieces or {}
 	for _, piece in ipairs(Pieces.Offered()) do
@@ -127,9 +126,9 @@ local function Fill(plan)
 	end
 end
 
--- Pieces laid out in a frame: a choice as tiles in a row, switches two to a row (the whole row the tick), or
--- `across` to a row. captions: a caption over each group. f.rows, f.tiles; f:Refresh() paints them as the plan holds.
--- Its height is what they take.
+-- Returns a frame with the pieces of `list`, as tall as they need. Picks go into `plan`, and onto the screen.
+-- captions: show the group names. across: switches in a row, 2 by default.
+-- The frame has .rows (switches), .tiles (choices), :Refresh(), and calls .changed() after a pick if you set it.
 function Pieces.Panel(parent, width, plan, list, captions, across)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetWidth(width)
@@ -146,7 +145,6 @@ function Pieces.Panel(parent, width, plan, list, captions, across)
 					column = 0
 					y = y + tall + PAGE.GAP
 				end
-				-- One of a few ways: a tile each, in as many rows as their names need (Setup's TileRows).
 				local mine = {}
 				for _, choice in ipairs(piece.choices) do
 					if not choice.shown or choice.shown() then
@@ -224,8 +222,7 @@ function Pieces.Panel(parent, width, plan, list, captions, across)
 	return f
 end
 
--- An addon's own pieces offered now (by its suffix): shown under its part on the first page, Turn on.
--- (A piece of the core's that a part draws, `under` it, stands with that part's: the look's metal, ShySkin's.)
+-- The pieces you can pick now that belong to an addon, by its suffix.
 function Pieces.Of(suffix)
 	local out = {}
 	for _, piece in ipairs(Pieces.Offered()) do
@@ -234,7 +231,7 @@ function Pieces.Of(suffix)
 	return out
 end
 
--- The pieces this page holds: those of no part (the core's own). The rest stand under their part on Turn on.
+-- The pieces for the "Add more" page.
 local function Loose()
 	local out = {}
 	for _, piece in ipairs(Pieces.Offered()) do
@@ -243,7 +240,7 @@ local function Loose()
 	return out
 end
 
--- The page: a caption a group, its pieces under it. Laid out again when what it holds changes.
+-- The page itself. Built again when its pieces change.
 local function Page(parent, width, plan)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetWidth(width)
@@ -272,33 +269,25 @@ end
 if not (Shy.Setup and Shy.Setup.Step) then return end
 
 Shy.Setup.Step({
-	id = "pieces", order = 16, title = "Add more", glyph = "shows",
+	id = "pieces", order = 16, title = "Add more",
 	ask = "What else would you like?",
 	lead = "A few extras for what you turned on. Each shows on your screen right away. Come back for more or less any time.",
-	-- (Its page holds what is no part's: the rest stand under their part on Turn on. It plans, keeps and puts back
-	-- every piece either way.)
+	-- Even when the page is skipped, this step plans, keeps and puts back all pieces, the addons' included.
 	offered = function() return #Loose() > 0 end,
 	brief = function(plan)
 		local names = Added(plan.pieces)
 		if #names == 0 then return "Nothing added" end
 		return #names == 1 and names[1] or (#names .. " added")
 	end,
-	-- (What stands now: a piece already on stays on.)
 	Plan = function(plan)
 		plan.pieces = {}
 		Fill(plan)
 	end,
 	Build = function(parent, width, plan) return Page(parent, width, plan) end,
-	Lines = function(plan)
-		local names = Added(plan.pieces)
-		if #names == 0 then return { { text = "Nothing added", sub = "The game's own, as it is. Add any of them later in Settings." } } end
-		return { { text = "Added: " .. table.concat(names, ", "):lower() } }
-	end,
 	Shown = function(plan) Wear(plan.pieces) end,
-	Wear = function(plan) Wear(plan.pieces) end,
 	Run = function(plan)
 		local answers = Shy.CopyTable(plan.pieces)
-		-- (One whose addon waits on the reload is put on after it, as a new profile's are.)
+		-- Whatever needs a reload is applied after it, by Later.
 		if Shy.Setup.Act(plan) ~= "stay" or not Wear(answers) then Shy.Setup.Wait("pieces", answers) end
 		return false
 	end,
@@ -310,7 +299,7 @@ Shy.Setup.Step({
 		end
 		return kept
 	end,
-	-- (A piece of a part turned on since the window opened stood as the game has it: off.)
+	-- A piece that isn't in `kept` belongs to an addon you turned on during setup, so it was off.
 	PutBack = function(kept)
 		local back = Shy.CopyTable(kept)
 		for _, piece in ipairs(Pieces.Offered()) do

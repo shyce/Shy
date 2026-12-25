@@ -1,5 +1,5 @@
 -- All addons, the home view: three gauges (frame, memory, errors) over a table of every loaded Shy addon, sorted
--- by the lit column, with the costliest addons of all at its foot. Rows are pooled and written only in view.
+-- by the column you click. Under it, the costliest addons from anyone. Rows are pooled and written only in view.
 
 local _, ns = ...
 local UI, C, Theme, Skin = Shy.UI, Shy.UI.colors, Shy.Theme, Shy.Skin
@@ -237,7 +237,7 @@ local function SetIcon(texture, name)
 end
 
 -- KB a second the addon's clocks allocated while the window was open since the last reset. It's a lower bound,
--- because the clocks only see their own runs.
+-- because only code run inside a clock is measured.
 local openSeconds, openAt = 0, nil
 local function Churn()
 	for name in pairs(churn) do churn[name] = 0 end
@@ -284,7 +284,7 @@ function view.build(frame)
 	gauges.errors.value:ClearAllPoints()
 	gauges.errors.value:SetPoint("TOPLEFT", IN + 26, VALUE_Y)
 	gauges.errors:SetScript("OnClick", function() if Shy.Errors then Shy.Errors.Open() end end)
-	gauges.errors:SetScript("OnEnter", function(self) UI.Tip(self, "Errors", "Every error caught, with its stack.", { side = "BOTTOM", hints = { { "left", "Open" } } }) end)
+	gauges.errors:SetScript("OnEnter", function(self) UI.Tip(self, "Errors", "Every error caught, with its stack.", { side = "BOTTOM" }) end)
 	gauges.errors:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	gauges.frame:SetScript("OnEnter", function(self) UI.Tip(self, "Frame", "How long each frame takes, averaged over the last 60, and how much of it the addons take.", { side = "BOTTOM" }) end)
 	gauges.frame:SetScript("OnLeave", function(self) UI.TipHide(self) end)

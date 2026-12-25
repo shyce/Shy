@@ -1,29 +1,26 @@
--- The way in from the game menu (Esc): its first button, over Options, in the menu's own make (its button template).
--- It is a button of ours, a child of the menu that the menu's layout stands first (its layoutIndex under the game's,
--- which start at 1) with a section's gap under it. Nothing of the menu's own is touched: a button the menu adds after
--- addon code has written its state is tainted, and the game then refuses what it does (Exit Game, Logout). Its
--- buttons only get a post-hook on hover, for Edit Mode while that waits for a reload.
--- A split button. Its words, in the middle with the family's mark at the left end, open the family's window, as /shy
--- does (the walk through it until the character is set up). Its caret's part
--- at the right end is a button of its own (the tail): it lights and presses alone, in the template's own art cut to it,
--- and drops the Shy menu (Shy.WriteMenu, the minimap button's: Settings at its top) from under itself. While the menu
--- hangs there the tail stays pressed and lit, its caret turned up, and the menu's tab stands under it. A right click
--- on the words drops it too, and a pick from it closes the game menu. ShySkin's game menu has a button of its own
--- while it dresses the menu (it says so: its `owns.gamemenu`), and this one stands down.
+-- Our button at the top of the game menu (Esc), above Options.
+--
+-- It's a split button. The main part opens our window, as /shy does. The part with the caret on the right (the
+-- "tail") opens the same menu as the minimap button, and so does a right click. Hidden while ShySkin restyles the
+-- game menu, because that adds a button too (`owns.gamemenu`).
+--
+-- Never write to the menu or its buttons. The game then blocks Exit Game and Logout. Our button is a child of the
+-- menu that the menu's layout puts first (layoutIndex 0; the game's start at 1). The game's buttons only get a hover
+-- hook, for Edit Mode.
 
 local Shy = Shy
 local B = Shy.Brand
 
--- FIRST: its place among the menu's buttons. GAP: the room under it (the menu's own section gap, AddSection's).
--- TAIL: the caret's part at its right end, the split at its left edge; CARET: the caret's size. MARK: the family's
--- mark at the left end, the caret's mirror.
+-- FIRST is our layoutIndex. GAP is the space under the button, the same as between the menu's sections. TAIL is the
+-- tail's width. CARET and MARK are the sizes of the caret and of the fox at the left end.
 local MENU = { FIRST = 0, GAP = 20, TEMPLATE = "GameMenuFrameButtonTemplate", TAIL = 40, CARET = 12, MARK = 16 }
 
--- The split: a bar of the button's own steel rim down its face, the face's red bevel along each side, so the words
--- and the caret stand in two panels of one frame. Cut from the button's left end as the template draws it: texels
--- FROM to TO across (the rim's inner half, its keyline, the bevel inside) and ROWS down (no corner in them). The
--- bar's right half is that cut, its left half the cut mirrored. FACE: where the face starts inside the rim. EDGE:
--- the bar runs from the top rim's keyline to the foot's, this far in from each.
+-- The bar between the two parts, cut from the left end of the button's art so it looks like the button's rim.
+-- The right half is that cut, the left half the same cut mirrored. In texels of the art:
+--   FROM, TO   the columns to cut: the inner half of the rim and the bevel inside it
+--   ROWS       the rows to cut, clear of the corners
+--   FACE       the column where the button's face starts
+--   EDGE       how far the bar stops from the button's top and bottom
 local SPLIT = { FROM = 14, TO = 30, ROWS = { 30, 100 }, FACE = 20, EDGE = 18 }
 
 local function Theirs()
@@ -31,15 +28,13 @@ local function Theirs()
 	return skin ~= nil and skin.owns ~= nil and skin.owns.gamemenu == true
 end
 
--- Leaving the menu for something of ours: the one way, for this button and ShySkin's (Shy.GameMenu).
---   Shy.GameMenu.Leave()             the menu put away, where our code may: never in a fight (the panel manager
---                                    refuses it; Esc closes it), never while the pad's A is held in gamepad mode
---                                    (put away from our code under a press of A, the game's gamepad state would run
---                                    as ours after: no jumping, no talking to anyone). A mouse click in gamepad mode
---                                    puts it away as it would anywhere: measured in game, the pad works after.
---   Shy.GameMenu.Pad(button, open)   a button of ours on the menu. In gamepad mode A on it runs the game's own Toggle
---                                    Game Menu binding: the game closes its menu its own way, and open() runs the
---                                    moment it has gone. With the mouse, its click calls Leave() then open().
+-- Shy.GameMenu: closing the game menu to open something of ours. ShySkin's button uses it too.
+--   Shy.GameMenu.Leave()             closes the menu. Does nothing in combat, where the game blocks it, or while the
+--                                    gamepad's A is held: closing it from our code then taints the gamepad's state,
+--                                    and you can't jump or talk to anyone after. A mouse click in gamepad mode is fine.
+--   Shy.GameMenu.Pad(button, open)   makes A work on our button. A runs the game's Toggle Game Menu binding, so the
+--                                    game closes the menu itself, then open() runs. A mouse click needs an
+--                                    OnClick that calls Leave() and opens.
 local GO = { opens = setmetatable({}, { __mode = "k" }) }
 Shy.GameMenu = GO
 function GO.Leave()
@@ -47,9 +42,8 @@ function GO.Leave()
 	if Shy.UI.PadOn() and IsKeyDown("PAD1") then return end
 	HideUIPanel(GameMenuFrame)
 end
--- The game walks the menu's buttons itself, its ends joined (up from the first: the last). Ours stands over them
--- all, outside that walk: the ends are joined through ours instead, so the pad comes back to it from either end.
--- Whichever button of ours is up (this one or ShySkin's). Its marks are taken only out of a fight.
+-- Puts our button (this one or ShySkin's) in the gamepad's path. The game wraps from its last button to its first and
+-- skips ours, so both ends are linked to ours instead. Out of combat only.
 function GO.Wrap()
 	local list = GameMenuFrame.buttons
 	if InCombatLockdown() or not (list and #list > 0 and SmartNavigation_AddBidirectionalJumpNavigationOverride) then return end
@@ -69,10 +63,9 @@ function GO.Pad(button, open)
 	Shy.UI.PadPress(button, "TOGGLEGAMEMENU")
 	if GO.heard then return end
 	GO.heard = true
-	-- (The menu makes its buttons again on every show: joined again each time, once every button of ours has been
-	-- shown or put away for it.)
+	-- The menu rebuilds its buttons every time it shows. A frame later, ours have been shown or hidden.
 	hooksecurefunc(GameMenuFrame, "InitButtons", function() C_Timer.After(0, GO.Wrap) end)
-	-- (The pad's A is down while the game runs the binding: a B or Esc that closes the menu opens nothing.)
+	-- A is still down when its binding closes the menu. Closing it with B or Esc must not open anything.
 	GameMenuFrame:HookScript("OnHide", function()
 		for each, fn in pairs(GO.opens) do
 			if Shy.UI.PadPressing(each) and IsKeyDown("PAD1") then
@@ -89,13 +82,13 @@ local function Open()
 	Shy.Hub.Open()
 end
 
--- The art's state from a button state: pressed or out of use, as the template names its pieces.
+-- Returns the template's atlas suffix for a button state.
 local function Postfix(self, state)
 	if not self:IsEnabled() then return "-Disabled" end
 	return state == "PUSHED" and "-Pressed" or ""
 end
 
--- The split cut from the art the button wears now.
+-- Cuts the bar from the art for the button's current state. `state` is nil to ask the button.
 local function CutSplit(self, state)
 	local art = self:GetLeftAtlasName() .. Postfix(self, state or self:GetButtonState())
 	local info = C_Texture.GetAtlasInfo(art)
@@ -106,18 +99,18 @@ local function CutSplit(self, state)
 	Shy.UI.AtlasCut(self.split[2], art, u0, u1, v0, v1)
 end
 
--- The template's art under the tail alone, in the state given. The right end is wider than the tail (82 on a button
--- 36 tall), so the tail gets its last part, cut at the split. Should the end ever be narrower, the face fills the rest.
+-- Draws the button's art over the tail only, in the state `post` (an atlas suffix). The art's right end is usually
+-- wider than the tail (82 on a button 36 tall), so it's cut. If it's narrower, the center art fills the rest.
 local function TailArt(self, post)
 	local face, stop = self.tail.art[1], self.tail.art[2]
 	local left = C_Texture.GetAtlasInfo(self:GetLeftAtlasName())
 	local right = C_Texture.GetAtlasInfo(self:GetRightAtlasName())
 	local h = self:GetHeight()
 	if not (left and right) or left.height <= 0 or right.width <= 0 or h <= 0 then return end
-	-- The end at the button's height, and as much of it as the template shows (it trims the ends on a short button).
+	-- full: the right end's width at this height. cap: how much of it shows (the template trims it on a short button).
 	local full = right.width * h / left.height
 	local cap = math.min(self.Right:GetWidth() * self.Right:GetScale(), full)
-	local over = math.min(cap, MENU.TAIL)   -- the end's share of the tail, at its right
+	local over = math.min(cap, MENU.TAIL)
 	if over > 0 and Shy.UI.AtlasCut(stop, self:GetRightAtlasName() .. post, 1 - over / full, 1, 0, 1) then
 		stop:ClearAllPoints()
 		stop:SetPoint("TOPLEFT", self, "TOPRIGHT", -over, 0)
@@ -133,9 +126,8 @@ local function TailArt(self, post)
 	end
 end
 
--- The tail as it is now. Sunk while held or while its menu hangs: the template's pressed art over its part alone.
--- While the words are held it keeps the art at rest, so only the part you press goes down. Open, its light stays on
--- and its caret turns up.
+-- Draws the tail for its state, so only the part you press looks pressed. While its menu is open the tail stays
+-- pressed and lit, with the caret pointing up. `state` is the button's, nil to ask it.
 local function TailLook(self, state)
 	local tail = self.tail
 	local open = tail.open == true
@@ -146,7 +138,7 @@ local function TailLook(self, state)
 	local step = sunk and 1 or 0
 	self.caret:ClearAllPoints()
 	self.caret:SetPoint("CENTER", tail, "CENTER", tail.mid + step, -step)
-	-- The mark mirrors the caret at the left end, and goes down with the words.
+	-- The fox sits as far from the left end as the caret from the right.
 	local push = main and 1 or 0
 	self.mark:ClearAllPoints()
 	self.mark:SetPoint("CENTER", self, "LEFT", MENU.TAIL / 2 - tail.mid + push, -push)
@@ -159,14 +151,13 @@ local function TailLook(self, state)
 	end
 end
 
--- Its texels at the button's scale, as the template scales its art (the button's height over the art's). The caret
--- in the middle of its panel, from the bar's keyline to the right rim's. The template's light cut in two at the split:
--- the words' share on the button, the tail's on the tail, so each lights alone.
+-- Places the bar and the caret (tail.mid: its offset from the tail's middle), and cuts the hover light in two so each
+-- part lights separately.
 local function LaySplit(self)
 	local info = C_Texture.GetAtlasInfo(self:GetLeftAtlasName())
 	local h, w = self:GetHeight(), self:GetWidth()
 	if not info or info.height <= 0 or h <= 0 or w <= MENU.TAIL then return end
-	local k = h / info.height
+	local k = h / info.height   -- units per texel: the template scales its art to the button's height
 	local wide, edge = (SPLIT.TO - SPLIT.FROM) * k, SPLIT.EDGE * k
 	local left, right = self.split[1], self.split[2]
 	left:ClearAllPoints()
@@ -189,7 +180,7 @@ local function LaySplit(self)
 		Shy.UI.AtlasCut(words, light, 0, cut, 0, 1)
 	end
 	Shy.UI.AtlasCut(self.tail.light, light, cut, 1, 0, 1)
-	-- The words in the middle of the button, in line with the menu's own.
+	-- Centered on the whole button, to line up with the menu's others.
 	local text = self:GetFontString()
 	if text then
 		text:ClearAllPoints()
@@ -198,7 +189,7 @@ local function LaySplit(self)
 	TailLook(self)
 end
 
--- The tail: over the button's right end, its art drawn by the button (under the split and the caret).
+-- The tail's art belongs to the main button, so it stays under the bar and the caret.
 local function MakeTail(button)
 	local tail = CreateFrame("Button", nil, button)
 	tail:SetPoint("TOPRIGHT")
@@ -210,7 +201,7 @@ local function MakeTail(button)
 	tail.light = tail:CreateTexture(nil, "HIGHLIGHT")
 	tail.light:SetAllPoints()
 	tail.light:SetBlendMode("ADD")
-	-- Its own art over the template's (TailArt lays it): the face, then the right end.
+	-- The center art and the right end (TailArt).
 	local face = button:CreateTexture(nil, "BACKGROUND", nil, 1)
 	local stop = button:CreateTexture(nil, "BACKGROUND", nil, 1)
 	tail.art = { face, stop }
@@ -231,19 +222,17 @@ local function Drop(button)
 	})
 end
 
--- Edit Mode is ours (Shy.HUD.Ours): the menu's Edit Mode button opens ours. The game's button is never touched.
--- A frame of ours with nothing to see (the catch) stands over it for as long as the menu is up, anchored to it and
--- no part of the menu's layout. It takes the click and lets the mouse's hover through, so the game's own button
--- lights under it exactly as the menu's others do, in whatever dress the menu wears.
--- In a fight ours can't open: the catch is away, and the game's button is left to the game.
+-- The menu's Edit Mode button opens our Edit Mode when that's the one in use (Shy.HUD.Ours). The game's button can't
+-- be changed, so an invisible button of ours (the "catch") covers it. The catch takes the click and lets hover
+-- through, so the button still lights up. It's hidden in combat, when ours can't open.
 local catch
 local function OpenOurs()
 	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION)
 	Leave()
 	Shy.HUD.SetUnlocked(true)
 end
--- The catch as the menu stands now: there under "Ours" out of a fight, else away.
--- `fighting`: a fight is starting (the game says so a moment before it locks down).
+-- Shows or hides the catch. `fighting` is true when combat is starting: PLAYER_REGEN_DISABLED fires just before
+-- InCombatLockdown turns true.
 local function Catch(fighting)
 	local hud = Shy.HUD
 	local over
@@ -269,11 +258,11 @@ local function Catch(fighting)
 	catch:SetAllPoints(over)
 	catch:SetFrameLevel(over:GetFrameLevel() + 5)
 	catch:Show()
-	-- (Ours opens whatever was written into the game's: no reload key over the button.)
+	-- Our Edit Mode never needs the reload that HUD.ReloadForEditMode offers.
 	if hud.key and hud.key.owner == over then hud.key:Hide() end
 end
 
--- The menu may load after you log in: made once it is there, shown each time the menu fills itself.
+-- Makes the button. Tried again after each addon loads, since the menu can load after login.
 local button
 local function Hook()
 	if button or not GameMenuFrame then return end
@@ -288,7 +277,7 @@ local function Hook()
 	button.mark = button:CreateTexture(nil, "OVERLAY")
 	Shy.UI.Mipped(button.mark, Shy.MEDIA .. "ShyGlyph")
 	button.mark:SetSize(MENU.MARK, MENU.MARK)
-	-- (Over the face and the tail's art, under the words and the lights.)
+	-- BORDER: over the face and the tail's art, under the text and the hover light.
 	button.split = { button:CreateTexture(nil, "BORDER"), button:CreateTexture(nil, "BORDER") }
 	LaySplit(button)
 	CutSplit(button)
@@ -325,8 +314,7 @@ local function Hook()
 	end)
 	button:SetShown(not Theirs())
 	GO.Pad(button, function() Shy.Hub.Open() end)
-	-- Its Edit Mode while that waits for a reload (Shy.HUD.ReloadForEditMode). The menu sets every button's hover
-	-- script again on each fill, which drops a hook made on the last one: each button is hooked on every fill.
+	-- The menu sets its buttons' hover scripts again each time, which drops our hooks, so they're hooked again here.
 	hooksecurefunc(GameMenuFrame, "InitButtons", function()
 		button:SetShown(not Theirs())
 		for _, each in ipairs(GameMenuFrame.buttons or {}) do
@@ -334,7 +322,6 @@ local function Hook()
 		end
 		Catch()
 	end)
-	-- (The menu can be up as a fight starts or ends.)
 	local fight = CreateFrame("Frame")
 	fight:RegisterEvent("PLAYER_REGEN_DISABLED")
 	fight:RegisterEvent("PLAYER_REGEN_ENABLED")

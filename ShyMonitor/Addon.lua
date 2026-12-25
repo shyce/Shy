@@ -434,7 +434,7 @@ function view.build(frame)
 	card.line = UI.Text(card, "", UI.TYPE.note, false, C.dim)
 	card.line:SetPoint("BOTTOMLEFT", card.icon, "BOTTOMRIGHT", 10, -2)
 	card.line:SetWordWrap(false)
-	-- Under the name, when the stats take their own row.
+	-- Under the name, when the stats are on a separate row.
 	card.rule = card:CreateTexture(nil, "ARTWORK")
 	card.rule:SetHeight(1)
 	UI.Paint(card.rule, C.border, UI.RULE.line)
@@ -464,9 +464,9 @@ function view.build(frame)
 	scroll = UI.ScrollArea(frame, 100, 100, { onScroll = function(_, at) view.scrolled(at) end })
 	scroll:SetPoint("TOPLEFT", 0, -cardHeight - 8)
 	content = scroll.content
-	-- Frame time over the last two minutes, memory over the last ten.
+	-- Time is sampled every second and drawn every other. Memory is read about once a minute (S.MemoryDue).
 	lines = { ms = ns.Spark(content, BARS, Theme.Accent, "Milliseconds a frame, the last two minutes"),
-		mem = ns.Spark(content, BARS, C.dim, "Memory in use, the last ten minutes") }
+		mem = ns.Spark(content, BARS, C.dim, "Memory in use, the last hour") }
 	empty = UI.Text(content, "", UI.TYPE.body, false, C.dim)
 	empty:SetWordWrap(true)
 	empty:SetJustifyH("LEFT")
@@ -581,7 +581,7 @@ local function Lines()
 	if not a then return end
 	lines.ms:Draw(a.msRing, 2)
 	ns.Num(lines.ms.note, a.msRing:Max(), "up to %.2f ms", 100)
-	lines.mem:Draw(a.memRing, 2)
+	lines.mem:Draw(a.memRing)
 	ns.Num(lines.mem.note, a.memRing:Max() / 1024, "up to %.1f MB", 10)
 end
 
@@ -627,7 +627,7 @@ function view.refresh(fast)
 	if none then
 		ns.At(empty, 2, y + 6)
 		local a = S.by[addon]
-		ns.Text(empty, a and a.data and "A data addon. It does no work of its own."
+		ns.Text(empty, a and a.data and "This addon only holds data. It runs no code."
 			or "It registers no clocks, counters or caches. Its cost is the game's count above.")
 		y = y + 44
 	end
@@ -667,9 +667,9 @@ function view.copy()
 	return ns.Copy.Addon(addon)
 end
 
--- For tests: the card and the row pools.
+-- For tests: the card, the row pools and the charts.
 function view.Pieces()
-	return card, pools, addon
+	return card, pools, addon, lines
 end
 
 W.View("addon", view)

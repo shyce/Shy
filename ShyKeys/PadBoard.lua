@@ -1,5 +1,7 @@
--- ShyKeys: The gamepad drawn: its buttons page by page, what of yours changes there, and the choice to set it up
--- (Shy.Keys is written across this folder's files, in the order the TOC lists them.)
+-- The gamepad part of the Keys room: the choice to set it up, a drawing of its buttons, and the list of what changes.
+--
+-- A "spot" names one gamepad button with its page and triggers (Move.lua). "laid" and "layout" mean your class's
+-- abilities are on the buttons. "plan" is setup's record of your choices. It's nil in the /shy window.
 
 local ADDON, ns = ...
 
@@ -8,50 +10,51 @@ local Keys = Shy.Keys
 local C, EMPTY, ICON, Theme = ns.C, ns.EMPTY, ns.ICON, ns.Theme
 local PAD = Keys.PAD
 
--- The board: a row a layer (none, LT, RT, LT + RT, the game's top, left, right and bottom bars). In its middle a little
--- gamepad with the triggers you hold lit; the d-pad's four on its left and the face's four on its right, as they are
--- in your hands, each with its name beside it on the outside. A narrow page has no room for the gamepad: what you hold
--- is a line over each row.
+-- The board has one row per layer: no trigger, LT, RT, then both. Each row has the d-pad on the left, the face buttons
+-- on the right, and a small gamepad between them with the held triggers lit. Names go on the outside. A narrow page
+-- drops the small gamepad and writes what you hold above each row.
 local PADVIEW = {
-	-- (cell, head: the line over a row; beside: from the board's middle to the first names)
+	-- from: page width that gets the wide version. head: height of the line above a row. beside: from the middle of
+	-- the board to the nearest names.
 	roomy = { from = 620, cell = Shy.Slot.SIZES.medium, head = 0, beside = 59 },
 	slim = { cell = Shy.Slot.SIZES.compact, head = 20, beside = 8 },
-	names = 116,              -- a column of names, at its widest
+	names = 116,              -- the widest a column of names gets
 	gap = 2,                  -- between two cells of a diamond
-	rowGap = 20,              -- between two rows, a hairline in its middle
-	glyph = 18,               -- a button's glyph, where no picture stands
+	rowGap = 20,
+	glyph = 18,
 	nameGap = 6,              -- between a cell and its name
 	tabs = 24, tabWords = UI.TYPE.body, tabsWide = 210, under = 14,
-	line = 18, lineGap = 4, linesOff = 14,   -- a line under the board, glyphs inline; from the last row to the first
+	line = 18, lineGap = 4, linesOff = 14,   -- the help lines under the board. linesOff: space above the first one
 	inline = 14, inlineGap = 3,
 	mark = 5,
-	faint = 0.35,             -- a job standing elsewhere meanwhile: its picture
-	soon = 0.5,               -- a job still to come: its picture, grey, its level on it
-	free = 0.3,               -- a button nothing stands on: its glyph
-	reserved = 0.6,           -- one of the game's four: its glyph and word
-	-- The tiles of the choice, and the little pad on How you play's.
-	tall = 62, tilePad = 14, tileGap = 12, choose = 96, caution = 18, cautionSign = 14, cautionGap = 6,
-	-- (canvas: the shell's picture across, in its own units, `unit` of ours each; middle: its middle under the pad's
-	-- top; left, right, dpadAt, faceAt: where each stands from that middle, in the picture's units, up being more)
+	-- Opacity of a cell's icon or glyph.
+	faint = 0.35,             -- the job is on another button for now
+	soon = 0.5,               -- you don't have the ability yet
+	free = 0.3,               -- nothing goes here
+	reserved = 0.6,           -- one of the four buttons the game keeps
+	-- The two choice buttons.
+	tilePad = 14, tileGap = 12, choose = 96, caution = 18, cautionSign = 14, cautionGap = 6,
+	-- The small gamepad. Positions (left, right, dpadAt, faceAt) are in the picture's units from its center, y up.
+	-- canvas: the picture's width in those units. unit: pixels per unit. middle: from the frame's top to the center.
 	mini = { wide = 98, tall = 78, middle = 46, canvas = 128, unit = 98 / 94, left = { -27, 11.5 }, right = { 12.5, -2.5 },
 		dpadAt = { -12.5, -2.5 }, faceAt = { 25.5, 11.5 }, spread = 9, face = 11, stick = 17, dpad = 15, trigger = 18, triggerAt = 25,
 		light = { 1, 1, 1, 1 }, dark = { 0, 0, 0, 1 }, shine = 0.42, shade = 0.65, gloss = 0.35,
-		rest = 0.45 },   -- (a trigger not held)
-	-- What changes, a row each: the button, the picture and name, where it goes.
+		rest = 0.45 },   -- opacity of a trigger you aren't holding
+	-- Column widths of the list of changes: button, icon and name, where it goes.
 	list = { row = 26, plate = 110, name = 220, slot = Shy.Slot.SIZES.small, tick = 14, gap = 8 },
 	bar = { tall = 46, under = 14, shade = 16, button = 170 },
 }
--- (d-pad left, up, right, down; face left, top, right, bottom: a cell's column and row in its diamond)
+-- Column and row in the diamond for left, up, right, down. The same for the d-pad and the face buttons.
 local DIR = { { 0, 1 }, { 1, 0 }, { 2, 1 }, { 1, 2 } }
--- The plain face four are the game's: their words, as the game names them.
+-- The game keeps the four face buttons for itself when no trigger is held. These are its names for what they do.
 local RESERVED = { "UNIT_FRAME_DROPDOWN_SUBSECTION_TITLE_INTERACT", "INSPECT", "BACK", "BINDING_NAME_JUMP" }
 local SHOULDER = { LB = "PADLSHOULDER", RB = "PADRSHOULDER", LT = "PADLTRIGGER", RT = "PADRTRIGGER" }
 local SAY = {
-	pages = { "What you press in a fight.", "What you use now and then.", "Yours. Never changed." },
-	press = "Just press", hold = "Hold",   -- (a row with no trigger held; one with: its triggers after it)
-	preview = "Preview", inUse = "In use", had = "As you have it",
+	pages = { "What you need most.", "What you use now and then.", "Yours to fill." },
+	press = "Just press", hold = "Hold",   -- the held triggers come after "Hold"
+	preview = "Preview", inUse = "In use", had = "As you have it", new = "Preview: the new layout",
 	warn = "This changes your gamepad's buttons and makes macros.",
-	set = "Set up my gamepad", back = "Put back my gamepad",
+	set = "Set up my gamepad", back = "Put back my gamepad", update = "Update my gamepad",
 	tiles = {
 		shy = { title = "Set it up for me", say = "Your class on your gamepad's buttons. Anything of yours moves to page 3." },
 		off = { title = "How I had it", say = "Your gamepad buttons stay as they are." },
@@ -61,14 +64,21 @@ local SAY = {
 local function Global(name) return _G[name] or "" end
 
 ---------------------------------------------------------------------------
--- The choice: set up or as you had it
+-- The choice: set up, or as you had it
 ---------------------------------------------------------------------------
 
--- What is looked at in the /shy window: the tile clicked, else the set-up (what you'd get, drawn before it is made).
+-- pick.viewing is the choice clicked in the /shy window: "shy", "off" or nil. Clicking only previews it.
+-- State is what's in use. Lit is the choice shown, with "shy" as the default so you see what you'd get.
+-- Pending is the choice the button would apply, or nil if it's already in use. "new": it's in use, but in an older
+-- version of the layout.
 local pick = {}
 local function State()
 	local mine = Keys.Mine()
 	return mine ~= nil and Keys.Has(mine.addon, "pad") and "shy" or "off"
+end
+local function Old(plan)
+	local mine = plan == nil and Keys.Mine()
+	return mine and Keys.Old(mine.addon, "pad") or false
 end
 local function Lit(plan)
 	if plan then return plan.keys and plan.keys.pick == "off" and "off" or "shy" end
@@ -78,10 +88,11 @@ local function Pending(plan)
 	if plan then return nil end
 	local lit = Lit()
 	if lit ~= State() then return lit end
+	return lit == "shy" and Old() and "new" or nil
 end
-ns.PadLit, ns.PadState, ns.PadPending = Lit, State, Pending
+ns.PadLit, ns.PadState, ns.PadOld = Lit, State, Old
 
--- The pieces that draw the gamepad: drawn again as a pick changes what they show.
+-- Frames to refresh when the choice changes.
 local pieces = setmetatable({}, { __mode = "k" })
 function ns.PadWatch(piece) pieces[piece] = true end
 local function Again()
@@ -91,7 +102,7 @@ local function Again()
 	end
 	if Shy.Hub and Shy.Hub.Grew then Shy.Hub.Grew() end
 end
--- An item of yours the client hasn't loaded yet: drawn again once it has, with its name and picture.
+-- An item's name and icon can be missing until the game loads it. Asks for it and redraws when it arrives.
 local loading = {}
 local function Unloaded(kind, id)
 	if kind ~= "item" or not id or loading[id] or C_Item.IsItemDataCachedByID(id) then return end
@@ -112,7 +123,7 @@ local function Pick(plan, want)
 	Again()
 end
 
--- Makes the choice looked at: your class laid on the gamepad's buttons, or them put back.  -> false in a fight
+-- Applies the choice shown. Returns false in combat, when action bars can't be changed.
 function ns.PadUse()
 	local mine = Keys.Mine()
 	local want = Pending()
@@ -131,7 +142,6 @@ function ns.PadUse()
 	return true
 end
 
--- A choice: its name, its tag, the tick and Now on the one in use, its sentence.
 local function Tile(parent, width, which, onPick)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(width, PADVIEW.choose)
@@ -158,9 +168,8 @@ local function Tile(parent, width, which, onPick)
 	return b
 end
 
--- The gamepad's two choices side by side (no "keep my hotkeys": nothing is bound on a gamepad), and under them what
--- the lit one does. The one button that makes it is at the window's foot (the list of what changes holds it).
---   ns.PadChoose(parent, width, plan) -> f: f:Refresh(), f.tiles
+-- The two choices side by side, with a line under them about the one shown. The keyboard's third choice, keeping your
+-- hotkeys, isn't here because a gamepad has no bindings. The button that applies the choice is in ns.PadChanges.
 function ns.PadChoose(parent, width, plan)
 	local f = CreateFrame("Frame", nil, parent)
 	local each = math.floor((width - PADVIEW.tileGap) / 2)
@@ -170,7 +179,7 @@ function ns.PadChoose(parent, width, plan)
 		tile:SetPoint("TOPLEFT", (i - 1) * (each + PADVIEW.tileGap), 0)
 		f.tiles[which] = tile
 	end
-	-- The warning, while the set-up is looked at and not what you have.
+	-- The red warning. Shown while you look at the set-up and don't have it yet.
 	f.caution = CreateFrame("Frame", nil, f)
 	f.caution:SetSize(width, PADVIEW.caution)
 	f.caution:SetPoint("TOPLEFT", 0, -(PADVIEW.choose + 16))
@@ -204,7 +213,9 @@ function ns.PadChoose(parent, width, plan)
 		self.chosen:ClearAllPoints()
 		self.chosen:SetPoint("TOPLEFT", 0, -down)
 		local words
-		if lit == "shy" and laid then
+		if lit == "shy" and Old(plan) then
+			words = "There's a new layout, shown below: food, water and what you can't do without are on page 1. Your buttons stay as they are until you press Update my gamepad."
+		elseif lit == "shy" and laid then
 			words = "Your gamepad is set up. Move anything and it stays where you put it."
 		elseif lit == "shy" then
 			words = "Your class goes on pages 1 and 2. Your keyboard and hotkeys don't change."
@@ -221,11 +232,11 @@ function ns.PadChoose(parent, width, plan)
 end
 
 ---------------------------------------------------------------------------
--- What of yours a layout would move
+-- Which of your own things would move
 ---------------------------------------------------------------------------
 
--- Every thing of yours on a button your class would take: Keys.Displaces' rows, each with `to`, the spot it moves to
--- (none when a key casts it then: it is taken off). Asked once a frame and state, as Displaces is.
+-- Returns Keys.Displaces' rows with `to` added: the spot each thing moves to. It's nil if the layout already casts
+-- it, because then it's taken off. Displaces caches its rows, and `told` marks the ones done.
 local function Moves(mine)
 	if not mine then return EMPTY end
 	local _, rows = Keys.Displaces(mine.addon, mine.jobs, mine.opts, "pad")
@@ -245,7 +256,7 @@ local function Moves(mine)
 	end
 	return rows
 end
--- (by the spot each stands on)
+-- The same rows, keyed by the spot each thing is on now.
 local function MovesAt(mine)
 	local at = {}
 	for _, row in ipairs(Moves(mine)) do at[row.key] = at[row.key] or row end
@@ -253,17 +264,16 @@ local function MovesAt(mine)
 end
 ns.PadMovesAt = MovesAt
 
--- What a row of it says will happen.
 local function Goes(row)
 	if row.covered then return "A key casts it now. Taken off." end
 	return row.to and ("Moves to " .. Keys.PadSaid(row.to)) or "Moves to a free button."
 end
 
 ---------------------------------------------------------------------------
--- A line with the gamepad's own buttons in it
+-- A line of text with button glyphs in it
 ---------------------------------------------------------------------------
 
--- f:Say(parts): parts are words, or { padKey } for a button's glyph. A line said again only when its words change.
+-- f:Say(parts, sig): each part is a string, or { padKey } for a glyph. The line is only redrawn when sig changes.
 local function GlyphLine(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width, PADVIEW.line)
@@ -282,7 +292,7 @@ local function GlyphLine(parent, width)
 				end
 				text:SetText(part)
 				text:ClearAllPoints()
-				-- (a stop or comma closes up on the glyph before it)
+				-- No space between a glyph and a period or comma.
 				if g > 0 and part:find("^[%.,]") then x = x - PADVIEW.inlineGap end
 				text:SetPoint("LEFT", x, 0)
 				text:Show()
@@ -307,11 +317,13 @@ local function GlyphLine(parent, width)
 	return f
 end
 
--- The lines under the board: the class wheel, and how a healer picks who to heal.
---   -> { { parts, sig }, ... }
+-- The help lines under the board: how to change page, the game's class wheel, and how to target a friend if you can
+-- heal.
+-- Returns { { parts, sig }, ... }.
 local function Lines(mine)
 	local out = {}
 	if not mine then return out end
+	out[1] = { { "Hold", { "PADLSHOULDER" }, "+", { "PADRSHOULDER" }, "and press", { "PADDRIGHT" }, "for the next page,", { "PADDLEFT" }, "to go back." }, "pages" }
 	local class = select(2, UnitClass("player"))
 	local wheel = Keys.WHEEL and Keys.WHEEL[class]
 	if wheel then
@@ -333,8 +345,7 @@ end
 -- The board
 ---------------------------------------------------------------------------
 
--- A cell: the button's picture in a slot, its glyph over an empty one, a level still to come, the gold mark where
--- something of yours changes.
+-- One button. "soon" is the level its ability comes at. "mark" is the gold square where something of yours moves.
 local function Cell(parent, size)
 	local cell = CreateFrame("Frame", nil, parent)
 	cell:SetSize(size, size)
@@ -356,13 +367,13 @@ local function Cell(parent, size)
 	Theme.Tint(cell.mark, C.alert, 1)
 	cell.mark:Hide()
 	cell.name = UI.Text(parent, "", UI.TYPE.note)
-	cell.name:SetWordWrap(true)   -- (a long name takes two lines: never cut)
+	cell.name:SetWordWrap(true)
 	cell.name:SetMaxLines(2)
 	cell:EnableMouse(true)
 	return cell
 end
 
--- What is on a button of yours now: its picture and name, or nil.
+-- Returns the icon and name of what's on a button now, or nil if it's empty.
 local function Yours(spot)
 	local page, layer, button = PAD.Parse(spot)
 	local slot = page and Keys.PadReady() and UI.PadStorage(page, layer, button)
@@ -375,11 +386,11 @@ local function Yours(spot)
 	return C_ActionBar.GetActionTexture(slot) or ICON, name or ""
 end
 
---   ns.PadBoard(parent, width) -> f: f:Paint(at, view) draws the page shown at a level (Board's reading of it);
---   f.page, f.tabs; f.paged() when a tab is picked
+-- The drawing of the gamepad's buttons, one page at a time. Board.lua calls f:Paint, and sets f.paged to hear when a
+-- page tab is picked.
 function ns.PadBoard(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
-	-- The measures at this width, the same either side of the middle: names, diamond, names.
+	-- Both sides of the middle are the same width: names, diamond, names.
 	local roomy = width >= PADVIEW.roomy.from
 	local V = roomy and PADVIEW.roomy or PADVIEW.slim
 	local step = V.cell + PADVIEW.gap
@@ -403,7 +414,6 @@ function ns.PadBoard(parent, width)
 	f.pageSays:SetPoint("LEFT", f.tabs, "LEFT", PADVIEW.tabsWide, 0)
 	f.whose = UI.Text(f, "", UI.TYPE.note, true, C.head)
 	f.whose:SetPoint("RIGHT", f, "TOPLEFT", x0 + wide, -PADVIEW.tabs / 2)
-	-- The four rows.
 	local dpadX = middle - V.beside - names - diamond
 	local faceX = middle + V.beside + names
 	f.cells, f.heads = {}, {}
@@ -417,7 +427,6 @@ function ns.PadBoard(parent, width)
 			rule:SetSize(wide, 1)
 			rule:SetPoint("TOPLEFT", x0, y + PADVIEW.rowGap / 2)
 		end
-		-- What you hold: the gamepad with its triggers lit, its words under it; or the words and the triggers.
 		local held = Keys.PAD_GLYPH.HELD[layer]
 		local head = { glyphs = {}, words = UI.Text(f, layer > 1 and SAY.hold or SAY.press, UI.TYPE.small, true, layer > 1 and C.head or C.dim) }
 		if roomy then
@@ -441,7 +450,7 @@ function ns.PadBoard(parent, width)
 			local cell = Cell(f, V.cell)
 			cell.layer, cell.button = layer, button
 			cell:SetPoint("TOPLEFT", x + at[1] * step, y - V.head - at[2] * step)
-			-- (up and down: on the outside, the room beside their cell theirs too)
+			-- Up and down have an empty space beside them, so their names can be wider.
 			local name = cell.name
 			name:SetWidth(names + (at[1] == 1 and step or 0) - PADVIEW.nameGap)
 			if at[1] == 0 or (at[1] == 1 and not face) then
@@ -466,8 +475,6 @@ function ns.PadBoard(parent, width)
 	end
 	local rows = top + #PAD.LAYERS * row + (#PAD.LAYERS - 1) * PADVIEW.rowGap
 
-	-- A cell's hover: what its job does and how it grows; and where something of yours goes, the one thing on it
-	-- that can't be seen.
 	local function Hover(cell)
 		local job, row = cell.job, cell.moves
 		if not job and not row then return end
@@ -490,7 +497,7 @@ function ns.PadBoard(parent, width)
 		cell:SetScript("OnLeave", Unhover)
 	end
 
-	-- Paints one cell: what is set is set only where it differs from before.
+	-- Sets only what changed since the last draw. The level slider redraws every cell as you drag it.
 	local function Put(cell, s)
 		local was = cell.was or {}
 		cell.was = was
@@ -504,10 +511,9 @@ function ns.PadBoard(parent, width)
 			was.glyph = s.glyph
 			cell.glyph:SetShown(s.glyph ~= nil)
 			if s.glyph then
-				local seen, inset = cell.glyph:Set(s.glyph)
+				cell.glyph:Set(s.glyph)
 				cell.glyph:ClearAllPoints()
 				cell.glyph:SetPoint("CENTER", cell.top, "CENTER", 0, 0)
-				cell.glyph.seen, cell.glyph.inset = seen, inset
 			end
 		end
 		if was.glyphAlpha ~= s.glyphAlpha then cell.glyph:SetAlpha(s.glyphAlpha) was.glyphAlpha = s.glyphAlpha end
@@ -523,7 +529,10 @@ function ns.PadBoard(parent, width)
 		return paint
 	end
 
-	-- at: Board's reading of the level (on, home, fresh, jobs, level, current, keep); view: { story, bare, marks }.
+	-- at: what Board.lua worked out for one level.
+	--   at.on[spot], at.home[spot]   the job on a spot at that level, and the job whose usual spot it is
+	--   at.fresh[spot]               true if it's new at that level
+	-- view.bare: show what's on your buttons now. view.marks[spot]: a row from Moves.
 	function f:Paint(at, view)
 		self.at, self.view = at, view
 		local page = self.page
@@ -535,7 +544,7 @@ function ns.PadBoard(parent, width)
 			local s = Blank()
 			cell.spot, cell.job, cell.moves = spot, nil, nil
 			if not spot then
-				-- (one of the game's four: its glyph and its word, dim; no picture)
+				-- One of the four buttons the game keeps.
 				s.well, s.glyph, s.glyphAlpha = false, glyphKey, PADVIEW.reserved
 				s.name, s.ink = Global(RESERVED[button - PAD.FACE + 1]), C.dim
 			elseif page > PAD.LAID or (view and view.bare) then
@@ -555,8 +564,8 @@ function ns.PadBoard(parent, width)
 					s.icon, s.empty, s.fresh, s.name = info.icon or ICON, false, at.fresh[spot] == true, job.name
 					if job.spell and at.keep and info.name == at.keep.name then s.ink = C.good end
 				elseif own then
-					-- (standing on another button meanwhile: its picture faint; still to come: its picture grey, its level
-					-- on it; nothing known of it yet, as a mount you don't own: the button's glyph)
+					-- The job isn't on its usual button. It's on another one for now (faint icon), comes at a later level
+					-- (grey icon with the level), or has no ability to show, like a mount you don't own (just the glyph).
 					local now = at.jobs[own]
 					if now and not now.key then now = nil end
 					local first = view and view.story and view.story[own] and view.story[own][1]
@@ -577,7 +586,7 @@ function ns.PadBoard(parent, width)
 			Put(cell, s)
 			if i % 4 == 0 and Shy.HubTurn then Shy.HubTurn() end
 		end
-		-- (what each row holds, once: its art follows the pad in your hands)
+		-- Glyphs follow the gamepad you're using. Another style changes their art and width, so place them again.
 		local style = UI.PadStyle()
 		if self.style ~= style then
 			self.style = style
@@ -587,7 +596,7 @@ function ns.PadBoard(parent, width)
 					local said = head.pad:Held()
 					if said ~= "" then head.words:SetText(SAY.hold .. " " .. said) end
 				else
-					-- The words and the triggers after them, on the middle together.
+					-- "Hold" and its triggers, centered as one.
 					local hx = math.ceil(head.words:GetStringWidth())
 					for _, glyph in ipairs(head.glyphs) do
 						local seen, inset = glyph:Set(glyph.key)
@@ -604,7 +613,6 @@ function ns.PadBoard(parent, width)
 				if glyph then cell.glyph:Set(glyph) end
 			end
 		end
-		-- The lines under the board.
 		local said = Lines(at and at.mine)
 		local y = rows + PADVIEW.linesOff
 		for i, line in ipairs(said) do
@@ -627,7 +635,6 @@ end
 -- What changes on the gamepad
 ---------------------------------------------------------------------------
 
--- A row: the button, the thing of yours on it (picture and name), where it goes.
 local function ListRow(parent)
 	local L = PADVIEW.list
 	local row = CreateFrame("Frame", nil, parent)
@@ -653,7 +660,7 @@ local function ListRow(parent)
 	return row
 end
 
--- The foot's bar: what waits, and the one button that does it.
+-- The bar with the button that applies your choice. bar:Inset sets the margins for the window it's put in.
 local function FootBar(parent)
 	local B = PADVIEW.bar
 	local bar = CreateFrame("Frame", nil, parent)
@@ -685,10 +692,9 @@ local function FootBar(parent)
 	return bar
 end
 
--- Everything of yours on the buttons your class would take, a row each, and where it goes; a tick line first (nothing
--- of yours is lost). The foot's bar makes the choice looked at (f.foot: the window that holds it; plan: setup's,
--- with no bar).
---   ns.PadChanges(parent, width, plan) -> f: f:Refresh()
+-- The list of your own things that would move, and the bar that applies the choice. If f.foot is set, the bar goes to
+-- the window: f.foot(bar) shows it at the bottom, f.foot(nil) hides it. No bar with `plan`,
+-- because setup has a button for it.
 function ns.PadChanges(parent, width, plan)
 	local L = PADVIEW.list
 	local f = CreateFrame("Frame", nil, parent)
@@ -721,9 +727,9 @@ function ns.PadChanges(parent, width, plan)
 		end
 		self.safe:SetText(safe)
 		local y = math.max(L.tick, math.ceil(self.safe:GetStringHeight())) + L.gap
-		-- (no room for the macros: said in gold, and nothing can be set up)
+		-- The game limits how many macros you can have. Too few left means it can't be set up.
 		local space = mine and lit == "shy" and not laid and Keys.Space(mine.addon, mine.jobs, mine.opts, "pad")
-		local block = space and space.short > 0 and ("Your gamepad needs %d more macros than there's room for. Delete %d you don't use."):format(space.short, space.short) or nil
+		local block = space and space.short > 0 and ("There's no room for %d of your gamepad's macros. Delete %d you don't use."):format(space.short, space.short) or nil
 		self.warn:SetText(block or "")
 		self.warn:ClearAllPoints()
 		self.warn:SetPoint("TOPLEFT", 0, -y)
@@ -750,7 +756,7 @@ function ns.PadChanges(parent, width, plan)
 		for i = #list + 1, #self.rows do self.rows[i]:Hide() end
 		if self.bar then
 			local want = Pending()
-			self.bar.go:SetLabel(want == "off" and SAY.back or SAY.set)
+			self.bar.go:SetLabel(want == "off" and SAY.back or want == "new" and SAY.update or SAY.set)
 			self.bar.go:SetUsable(block == nil, block)
 			if self.foot then
 				self.foot(want and self.bar or nil)
@@ -771,22 +777,20 @@ function ns.PadChanges(parent, width, plan)
 end
 
 ---------------------------------------------------------------------------
--- The gamepad's tile on How you play
+-- The small gamepad picture
 ---------------------------------------------------------------------------
 
--- A little gamepad, drawn whole: its shell, the triggers behind it, and on it the sticks (the left one, which moves
--- you, lit in your color), the d-pad and the face four with the letters of the pad in your hands.
---   ns.MiniPad(parent, held) -> f: f:Draw() (again as the pad in your hands changes its glyphs)
---   held: the triggers held ({ "PADLTRIGGER" }, or none), lit in place of the stick, the others faint
---   f:Held(): their names on the pad in your hands ("LT", "L2 + R2")
+-- held: the triggers to light, like { "PADLTRIGGER" }. Leave it out to light the left stick, which moves you.
+--   f:Draw()   call it when the gamepad style may have changed
+--   f:Held()   the lit triggers' names on your gamepad: "LT", "L2 + R2"
 function ns.MiniPad(parent, held)
 	local M = PADVIEW.mini
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(M.wide, M.tall)
-	local shell = CreateFrame("Frame", nil, f)   -- (over the triggers: it hides their feet)
+	local shell = CreateFrame("Frame", nil, f)   -- drawn over the triggers to hide their lower edge
 	shell:SetAllPoints()
 	shell:SetFrameLevel(f:GetFrameLevel() + 3)
-	-- Pictures laid one over the other, x and y from the middle of the shell.
+	-- x and y are from the middle of the shell.
 	local function Art(on, name, sub, color, alpha, wide, tall, x, y)
 		local t = on:CreateTexture(nil, "ARTWORK", nil, sub)
 		UI.Mipped(t, Shy.MEDIA .. name)
@@ -853,5 +857,5 @@ function ns.MiniPad(parent, held)
 	return f
 end
 
--- What the files after this one use.
-ns.PADVIEW, ns.PadLines, ns.PAD_SAY = PADVIEW, Lines, SAY
+-- Used by later files.
+ns.PADVIEW, ns.PAD_SAY = PADVIEW, SAY

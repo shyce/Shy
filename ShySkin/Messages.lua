@@ -1,20 +1,15 @@
--- The game's messages at the top of the screen: quest progress, "Inventory is full", what the server says.
--- Blizzard's line (UIErrorsFrame) is faded and still decides what is said, what repeats and what sounds;
--- every message it takes is drawn here, a cell a line of the column's tray (Shy.Top.Make.Cell), in the drawer
--- under the head at the top's middle.
+-- Shows the game's messages (UIErrorsFrame) our way: quest progress, "Inventory is full", server messages.
+-- UIErrorsFrame is only hidden. It still decides what is shown and plays the sounds, and we hook its AddMessage.
 --
--- Quest progress is a cell whose tab holds what the objective asks for (a bag, crossed swords) and whose body
--- is the meter: its weave fills as the count grows; the same objective again updates its cell where it stands,
--- and once done the tab, the count and the fill turn mint and a gleam crosses it. Anything else is its words
--- alone, a strip down its left edge in the message's meaning: the accent for news, soft red for an error, the
--- server's own color for what it says. New lines come in under the others; a line that goes leaves the others
--- to close up. Nothing is read from a message the game keeps secret: it is drawn as said, as news.
+-- Quest progress gets a row here with an icon and a bar that fills up, in a list at the top of the screen (Shy.Top).
+-- Everything else goes to the notice at the top (Shy.Notices.Voice, see Head). Without that it gets a row too.
 --
---   ns.Messages.Sample(parent)   -- the piece as a picture, the box's size (the screen's preview)
---   ns.Messages.Live()           -- what is up: { { key, text, tone, glyph, have, need, done, sample, row }, ... }
+-- Rows go through these states: "in" (fading in), "hold", "out" (fading out). "leave": pushed out by a newer row.
+--
+--   ns.Messages.Sample(parent)   -- a frame with example rows
+--   ns.Messages.Live()           -- { { key, text, tone, glyph, have, need, done, sample, row }, ... }
 
 local ADDON, ns = ...
-local T = ns.T
 local UI, Theme, HUD = Shy.UI, Shy.Theme, Shy.HUD
 local C = UI.colors
 
@@ -24,22 +19,23 @@ ns.Messages = M
 local ROWS = 3
 local CELL = Shy.Top.Make.CELL
 local ROW, RULE = CELL.ROW, CELL.RULE
-local WIDTH = 340                           -- the most a line's words are given (a line the game keeps secret has it)
-local LEAST = 160                           -- the narrowest its cells stand
-local HOLD = { progress = 4, done = 5, info = 3, error = 2.5, system = 3.5 }
-local IN, OUT, QUICK = UI.MOTION.fade, 0.5, UI.MOTION.fade   -- fade in, fade out, the fade of a line pushed out by a fourth
-local SETTLE = 14                           -- how quickly a line glides to its place (per second)
-local FILL, PULSE, GLEAM = 0.3, 0.6, 0.8    -- seconds: the fill growing, a light's flare dying, the gleam's crossing
+local WIDTH = 340                           -- widest a row gets. Rows with secret text always have this width
+local LEAST = 160                           -- narrowest
+local HOLD = { progress = 4, done = 5, info = 3, error = 2.5, system = 3.5 }   -- seconds a row stays
+local IN, OUT, QUICK = UI.MOTION.fade, 0.5, UI.MOTION.fade   -- seconds to fade in, out, and out when pushed out
+local SETTLE = 14                           -- how fast a row moves to its place, per second
+local FILL, PULSE, GLEAM = 0.3, 0.6, 0.8    -- seconds: filling the bar, the flash of a new message, the shine when done
 local SAMPLE = { { "ERR_QUEST_ADD_ITEM_SII", "Linen Cloth", 5, 8 }, { "ERR_QUEST_ADD_KILL_SII", "Kobold Vermin", 8, 8 }, { "ERR_INV_FULL" } }
 
 local box, tray
 local live, leaving = {}, {}
 local pool = {}
-local failed                                -- the first failure, said once in chat
+local failed                                -- only the first error is reported
 
 -- Reading a message
 
--- A format of the game's (ERR_QUEST_ADD_ITEM_SII "%s: %d/%d") as a pattern, and the order of its values.
+-- Turns a format string of the game's, like "%s: %d/%d", into a Lua pattern. Also returns its values' types in order,
+-- as "s" or "d".
 local function Pattern(format)
 	local order = {}
 	local p = format:gsub("%%%d+%$([sd])", "\1%1"):gsub("%%([sd])", "\1%1")
@@ -49,7 +45,7 @@ local function Pattern(format)
 	return "^" .. p .. "$", order
 end
 
--- Kill before items: "%s slain: %d/%d" would read as an item called "... slain".
+-- Kills go before items, because "%s slain: %d/%d" would also match the item pattern.
 local FORMS = {
 	{ key = "ERR_QUEST_ADD_KILL_SII", glyph = "kill" },
 	{ key = "ERR_QUEST_ADD_PLAYER_KILL_SII", glyph = "kill" },
@@ -72,14 +68,14 @@ local function Forms()
 	return forms
 end
 
--- What an objective is called, without its count.
+-- Removes the count: "Linen Cloth: 5/8" becomes "Linen Cloth".
 local function Label(text)
 	local label = text:gsub("%s*%d+%s*/%s*%d+%s*$", ""):gsub("[%s:]+$", "")
 	return label ~= "" and label or text
 end
 
--- Quest progress: { label, glyph, have, need, done }, or nil for any other message. `unnamed`: the game's
--- "Objective Complete.", which names no objective.
+-- Returns { label, glyph, have, need, done } for quest progress, nil for other messages.
+-- unnamed: it's the plain "Objective Complete.", which doesn't say which one.
 function M.Read(text)
 	if text == _G.ERR_QUEST_UNKNOWN_COMPLETE then return { label = text, done = true, unnamed = true } end
 	for _, form in ipairs(Forms()) do
@@ -100,7 +96,7 @@ end
 
 local function Near(a, b) return math.abs(a - b) < 0.02 end
 
--- The game's red is an error, its yellow news; any other color is the server's own.
+-- What kind of message it is, judged by its color: red is "error", yellow is "info", others are "system".
 local function Tone(r, g, b)
 	if type(r) ~= "number" or issecretvalue(r) or issecretvalue(g) or issecretvalue(b) then return "info" end
 	local rr, rg, rb = RED_FONT_COLOR:GetRGB()
@@ -110,35 +106,34 @@ local function Tone(r, g, b)
 	return "system"
 end
 
--- Drawing a line
+-- Drawing a row
 
--- A line is a cell of the column's tray (Shy.Top.Make.Cell), with what it is doing now.
+-- share: how full the bar is. pulse: strength of the flash. gleam: progress of the shine. All 0 to 1.
 local function NewRow(parent)
 	local row = Shy.Top.Make.Cell(parent)
 	row.alpha, row.share, row.pulse = 0, 0, 0
 	return row
 end
 
--- An error's words: its red, most of the way to white.
+-- A lighter red, for text.
 local function ErrorInk()
 	local r, g, b = C.bad[1], C.bad[2], C.bad[3]
 	return r + (1 - r) * 0.55, g + (1 - g) * 0.55, b + (1 - b) * 0.55
 end
 
--- Colors and pieces for what the row says now. d: { text, tone, color, glyph, have, need, done, progress }.
--- row.need: the width its words need (WIDTH at most, and for words the game keeps secret).
+-- Sets a row's text, icon and colors.
+--   d          { text, tone, color, glyph, have, need, done, progress }. progress: it's quest progress
+--   row.need   (set here) the width it needs
 local function Dress(row, d)
 	local need
 	if d.progress then
-		-- The objective's kind has a color of its own (ShyQuest's, shared as Shy.Kinds): kill, loot, explore. Its
-		-- tab wears it; the meter fills in your color, and all of it turns mint once done.
+		-- Shy.Kinds: ShyQuest's icons and colors for kill, loot and so on. nil without ShyQuest.
 		local kind = Shy.Kinds and d.glyph and Shy.Kinds[d.glyph]
 		need = row:Set({ sign = d.done and "check" or (d.glyph or "loot"),
 			color = d.done and C.good or kind and kind.color or Theme.Accent, name = d.text,
 			right = d.need and (d.have .. "/" .. d.need) or "", rightColor = d.done and C.good or C.head,
 			fill = d.done and C.good or Theme.Accent })
 	else
-		-- Anything else is its words alone, a strip down its left edge in the message's meaning.
 		local tone = d.tone
 		need = row:Set({ tab = false, said = d.text,
 			saidColor = tone == "error" and ErrorInk or tone == "system" and d.color or C.text,
@@ -147,7 +142,6 @@ local function Dress(row, d)
 	row.need = math.min(WIDTH, need or WIDTH)
 end
 
--- The fill, the flare and the gleam as they stand.
 local function Draw(row)
 	row:SetAlpha(row.alpha)
 	row:Share(row.share)
@@ -155,8 +149,7 @@ local function Draw(row)
 	row:Gleam(row.gleam)
 end
 
--- A line `y` under the first line's place (row.x, row.top: how far in the tray's cells stand from the box's left and
--- top).
+-- Places a row `y` below the first one. row.x, row.top: the first row's offset from the box's top left.
 local function Stand(row, y)
 	row.y = y
 	local x = row.x or 0
@@ -166,7 +159,7 @@ end
 
 local function Slot(i) return (i - 1) * (ROW + RULE) end
 
--- The piece as a picture: three lines of what it says, one of each kind.
+-- The example rows, for Edit Mode and M.Sample.
 local function SampleData()
 	local list = {}
 	for _, s in ipairs(SAMPLE) do
@@ -198,9 +191,9 @@ function M.Sample(parent)
 	return Shy.Top.Make.Still(f, WIDTH, cells)
 end
 
--- The lines on screen
+-- The rows on screen
 
-local function Ticker() end   -- set below
+local function Ticker() end   -- replaced below
 local ticking = false
 
 local function Wake()
@@ -211,7 +204,7 @@ end
 
 local function Release(row)
 	row:Hide()
-	-- (A sample's mark goes too: a line taken again after layout mode would never leave.)
+	-- `sample` has to go, or the reused row would never fade out.
 	row.key, row.id, row.data, row.gleam, row.sample = nil, nil, nil, nil, nil
 	pool[#pool + 1] = row
 end
@@ -235,10 +228,8 @@ local function Hold(row)
 	return HOLD[d.progress and (d.done and "done" or "progress") or (d.tone or "info")]
 end
 
--- The lines stood in the tray: each the tray's width (the drawer's while it hangs there, as wide as the widest
--- line's words need), one right on the next; every one wears the hairline along its top but the first of a tray
--- standing by itself, which stands under its own border. The box hugs them and takes no room in the column with
--- none: the column is arranged again as their number changes.
+-- Sizes the list to its rows. When the number of rows changes, Shy.Top places everything in its column again.
+-- hung: the list is attached under the notice at the top, so its first row needs a line above it too.
 local function Room()
 	if not box then return end
 	local need, n = LEAST, #live
@@ -258,13 +249,16 @@ local function Room()
 	end
 end
 
--- A message the game showed: a new line, or one already up said again.
+-- Shows a message.
+--   d     see Dress
+--   key   a row with the same key is updated. nil: always a new row
+--   id    the game's message id, for Again
 local function Say(d, key, id)
 	local row = Find(key)
 	if row then
 		local was = row.data
 		if d.progress and was.progress then
-			-- "(Complete)" says no count: the one the line had is kept, made whole.
+			-- The "complete" message has no count, so keep the old one and fill it up.
 			if d.have == nil and was.need then d.have, d.need = was.need, was.need end
 			d.glyph = d.glyph or was.glyph
 		end
@@ -299,21 +293,18 @@ end
 local function Safe(fn, ...)
 	local ok, err = pcall(fn, ...)
 	if not ok and not failed then
-		failed = tostring(err)
-		T:Print("messages: " .. failed)
+		failed = true
+		geterrorhandler()(err)
 	end
 end
 
--- Where ShyCore has the column's head, a word of the game's that is no quest's count is said there: its
--- sign in the head's circle, its words on the plate, for as long as a line of it would stand here; what
--- counts stays here, a plate a line.
+-- Messages that say your bags are full. Head gives them a separate icon.
 local BAGS = {}
 for _, name in ipairs({ "ERR_INV_FULL", "ERR_BAG_FULL", "INVENTORY_FULL" }) do
 	if type(_G[name]) == "string" then BAGS[_G[name]] = true end
 end
 
--- A place discovered ("Discovered: %s", and with the experience it gave): the banner a place to go to wears,
--- in its ice blue (ShyQuest's, shared as Shy.Kinds; this one while ShyQuest is off).
+-- Patterns for "Discovered: Goldshire", with and without the XP. EXPLORE is their color without ShyQuest.
 local FOUND = {}
 for _, name in ipairs({ "ERR_ZONE_EXPLORED", "ERR_ZONE_EXPLORED_XP" }) do
 	if type(_G[name]) == "string" then FOUND[#FOUND + 1] = (Pattern(_G[name])) end
@@ -328,17 +319,16 @@ local function Discovered(text)
 	return false
 end
 
+-- Shows a message in the notice at the top of the screen. Returns false if that isn't available.
 local function Head(text, tone, r, g, b)
 	local N = Shy.Notices
 	if not (N and N.Voice) then return false end
 	local bags = not issecretvalue(text) and BAGS[text]
 	local found = tone ~= "error" and Discovered(text)
 	local kind = Shy.Kinds and Shy.Kinds.go
-	-- An error is the red of the head's caught errors (the last of the combo colors), not the palette's.
+	-- The last combo point color is the red that this notice uses for errors.
 	local color = tone == "error" and Theme.COMBO[#Theme.COMBO] or found and (kind and kind.color or EXPLORE)
 		or tone == "system" and { r, g, b } or { Theme.Accent() }
-	-- Each its head sign, in the circle in its color's light: an error the alarm's exclamation mark, the bags
-	-- full a satchel, a place discovered the banner, the server's word a bubble, any other news an i.
 	local sign = tone == "error" and (bags and "full" or "alert") or found and "go" or tone == "system" and "talk" or "news"
 	N.Voice("said", {
 		priority = 20, hold = HOLD[tone] or HOLD.info, glyph = sign, color = color,
@@ -347,7 +337,7 @@ local function Head(text, tone, r, g, b)
 	return true
 end
 
--- Whether a quest's count that has come whole is up.
+-- Whether a finished count like "8/8" is on screen.
 local function Counted()
 	for _, row in ipairs(live) do
 		local d = row.data
@@ -359,7 +349,7 @@ end
 local function Message(text, r, g, b, id)
 	if not M.on then return end
 	if issecretvalue(id) then id = nil end
-	-- A secret is handed to the font string unread, as news.
+	-- Secret text can still be shown, but not read.
 	if issecretvalue(text) then
 		if Head(text, "info") then return end
 		Say({ text = text, tone = "info" }, nil, id)
@@ -369,8 +359,7 @@ local function Message(text, r, g, b, id)
 	local tone = Tone(r, g, b)
 	local read = tone ~= "error" and M.Read(text) or nil
 	if read then
-		-- "Objective Complete." after a count that came whole says nothing the count's line hasn't: its cell turned
-		-- mint with its check, and the game's sound played. It is a line only where no such count is up to say it.
+		-- "Objective Complete." right after "8/8" adds nothing.
 		if read.unnamed and Counted() then return end
 		Say({ text = read.label, progress = true, glyph = read.glyph, have = read.have, need = read.need, done = read.done }, "q:" .. read.label, id)
 		return
@@ -379,7 +368,7 @@ local function Message(text, r, g, b, id)
 	Say({ text = text, tone = tone, color = tone == "system" and { r, g, b } or nil }, "m:" .. text, id)
 end
 
--- The game flashes a line it would say again instead of adding one: the line here flares and stays.
+-- When a message repeats, the game doesn't add it again but calls ResetMessageFadeByID. We flash the row and keep it.
 local function Again(id)
 	if not M.on or issecretvalue(id) or id == nil then return end
 	for _, row in ipairs(live) do
@@ -397,7 +386,8 @@ local function Approach(now, to, rate)
 	return moved
 end
 
--- Two lists in turn, so nothing is made a frame while lines move.
+-- The OnUpdate, on while anything moves or counts down. `live` and `spare` are swapped every frame, so no new table is
+-- needed.
 local spare = {}
 Ticker = function(_, elapsed)
 	local busy = false
@@ -436,7 +426,6 @@ Ticker = function(_, elapsed)
 		end
 	end
 	live, spare = kept, live
-	-- The room changes only as a line goes (a new one asks for it as it comes, and the column's width has its event).
 	if #live ~= before then Room() end
 	for i = #leaving, 1, -1 do
 		local row = leaving[i]
@@ -465,7 +454,7 @@ local function Drop(samplesOnly)
 	wipe(leaving)
 end
 
--- Layout mode: with nothing up, the piece shows what it would say, so there is something to place.
+-- Shows or removes the example rows, for Edit Mode.
 local function Samples(on)
 	if not (box and M.on) then return end
 	if on then
@@ -501,16 +490,15 @@ local function Build()
 		shown = function() return M.on == true end,
 		away = function() return M.on ~= true end,
 		sample = function(on) Safe(Samples, on) end,
-		-- In the drawer under the head, after breath and fatigue.
+		-- See Shy.Top. order: below the breath and fatigue bars.
 		top = { order = 32, sample = M.Sample, passing = true, wrap = true,
 			empty = function() return #live == 0 and not HUD.Sampling(box) end },
 	})
 	box:EnableMouse(false)
-	-- The column lays the lines again as its width, who hangs in the drawer or the look changes.
+	-- lay: called when the width or the look changed.
 	tray = Shy.Top.Tray(box, { least = LEAST, lay = function() Safe(Room) end })
-	-- The lines are made now, hidden: the first kill's count makes nothing.
+	-- Make the rows now instead of in the middle of a fight.
 	for _ = 1, ROWS + 1 do Release(NewRow(box)) end
-	-- (A tab's wash and a sign's light are the theme's to color.)
 	Shy:On("SHY_THEME", function()
 		for _, row in ipairs(live) do Dress(row, row.data) end
 	end)

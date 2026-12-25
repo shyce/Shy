@@ -1,51 +1,61 @@
--- Home: how much of the family is on, and the one list of it. The window's first room, and all there is to setup: a
---   character not set up yet lands here with a foot under it (Start playing), one set up finds the same page.
---   Who you are playing, then three starts across: Choose your own, Recommended (X-Shy-Default) or Everything, the
---   one you stand on lit. Recommended and Everything set every row at once. Choose your own changes nothing: it
---   opens the list. A start under the mouse shows on the groups' marks what it would turn on.
---   Under them a line a group (Shy.CATEGORIES): how many of it are on, and a mark for each, lit for one that is.
---   A click opens the group: a row for each part of the family, the game's own cooldown manager and damage meter,
---   and spell alerts (a piece of the core's). A row has one control: the game's or ours (a part that stands in for a
---   piece of the game's), off or on (one that adds something), off, the game's or ours (the game's own pieces).
---   On, a part comes in at once (Shy.Bring) and opens out under its row with its extras (Pieces.Of). Off, most go at
---   once (Shy.Drop puts them to sleep); one that can't says it goes at the next reload. A part always there (the
---   console, our action bars) has no row: it is ours, on whatever the start.
--- Not set up yet, nothing is kept until Start playing, and closing puts each back. Set up, a row is kept as you pick
--- it, and "As it was" marks where it stood when the window opened. A start changes a lot at once, so a character
--- set up tries it: the walk opens on this page (Shy.Setup.Again), and Save changes keeps it or Put it back undoes it.
---   Shy.Parts.Keys()                    every row offered now: { key, title, words }
---   Shy.Parts.Has(key)                  whether it is offered still
---   Shy.Parts.Row(parent, width, key)   its row, for whoever shows one elsewhere (what the window's field found)
+-- The Home page: turns the Shy addons on and off. It's the first room of the /shy window, and the first page of setup.
+--
+-- Words used here:
+--   part        a Shy addon, as an entry of Shy.Features()
+--   start       one of the three tiles at the top: "Choose your own", "Recommended" (parts with X-Shy-Default) and
+--               "Everything". The last two set every row. "Choose your own" only opens the list
+--   group       a heading that folds (Shy.CATEGORIES), with a row for each of its parts
+--   game piece  a row for something that isn't a part: the game's cooldown manager, its damage meter, or spell alerts
+--   choice      a number: which button of a row is picked. 1 is always "off" or "the game's"
+--   extras      a part's optional settings, shown under its row while it's on (Pieces.Of)
+--   plan        setup's picks. Outside setup, `now` takes its place
+--
+-- Turning a part on works at once (Shy.Bring). Turning it off does too for most (Shy.Drop). The others say they need
+-- a reload. Parts with X-Shy-Always have no row.
+--
+-- In setup, nothing is saved until the finish button, and closing undoes it all. After setup, the page saves each pick
+-- at once, and "As it was" marks the choice from when the window opened. A start changes a lot, so there it opens setup
+-- (Shy.Setup.Again), where it can be saved or put back.
+--
+--   Shy.Parts.Keys()                    all rows: { { key, title, words }, ... }
+--   Shy.Parts.Has(key)                  whether that row exists now
+--   Shy.Parts.Row(parent, width, key)   makes the row, for the search and other places. nil if it doesn't exist
+--   Shy.Parts.Turn(key, on)             turns a part on or off, like its row does. false if it can't
 --   Shy.Parts.H                         a row's height
+--   Shy.Setup.Defaults()                turns on "Recommended" before a first setup opens
 local Shy = Shy
 local UI = Shy.UI
 local C = UI.colors
 local Theme = Shy.Theme
 
--- GAP: between the starts; CAPTION: a group's line; BREAK: under an open group; START: a start's tile; OPEN: the room
--- round what opens under a row; HEAD: its heading. BAND: under the band that names you; ASK: the question's line;
--- STATE: the line under the starts that says where you stand; FOOT: the room over and under the page's last line;
--- LINK: a quiet button's height. NARROW: a page under that wide has its starts one under the other, each STACKED tall.
-local PAGE = { NARROW = 600, STACKED = 58, GAP = 8, CAPTION = 30, BREAK = 10, START = 74, OPEN = 12, HEAD = 22, CODE = 22,
+-- Sizes. NARROW: below this page width the starts are stacked, each STACKED high.
+--   GAP, BREAK, BAND, FOOT   space between starts, below an open group, below the character band, above the last line
+--   CAPTION, START, ASK, STATE, LINK   heights of a group's heading, a start, the question, the "n on" line and a small
+--                            button
+--   OPEN, HEAD               padding around a part's extras, and the height of their heading
+local PAGE = { NARROW = 600, STACKED = 58, GAP = 8, CAPTION = 30, BREAK = 10, START = 74, OPEN = 12, HEAD = 22,
 	BAND = 20, ASK = 28, STATE = 34, FOOT = 18, LINK = 22 }
 local GONE = "Off after you reload"
 
--- Where you can start from. pick(part): on or off in it. quests: how the quest window works in it (your quests by
--- zone; or the guide, its page then asking zone or guide). own: no set of its own, what you picked row by row.
+-- The starts. What they set besides the parts is in BRINGS.
+--   pick(part)   whether it turns that part on
+--   own          "Choose your own": it sets nothing
+--   native       applies the preset that looks like the game (Look)
+--   game         turns on the game settings in S.BROUGHT (Claim)
+--   look         the choice for windows and bars, see SPECIAL.ShySkin
+--   quests       the quest window's style: "zone" or "guide". nil: leave it
+--   everything   also turns on each part's extras (Redesign)
 local STARTS = {
 	{ key = "game", glyph = "options", title = "Choose your own", say = "Open the list and turn on only what you want.",
 		own = true, pick = function() return false end },
-	-- (Which parts: each one's own word, X-Shy-Default. What this one and Everything set beyond them: BRINGS.)
 	{ key = "default", glyph = "star", title = "Recommended", say = "The game restyled, quests, directions, rare alerts, DoTs, HoTs and more.",
 		pick = function(part) return part.default end, native = true, game = true, look = 2 },
 	{ key = "all", glyph = "up", title = "Everything", say = "Everything on, with the leveling guide.",
 		pick = function() return true end, quests = "guide", everything = true, game = true, look = 3 },
 }
 
--- The game settings a start brings (`game`, Setup's S.BROUGHT). Set at Finish whatever the Game page's switch says
--- (plan.claimed, as a console layout brings its damage meter). Choose your own brings none. The start is kept with the
--- character at Finish (plan.start), whatever rows you change after it: a setting added to the list later comes on once
--- for one that brings it.
+-- Marks the game settings that a start turns on (S.BROUGHT). Finish applies those in plan.claimed even if the Game page
+-- has them off. plan.start is saved with the character, so Bring.Login knows which later additions it should get.
 local function Claim(start, plan)
 	if not plan then return end
 	plan.claimed = plan.claimed or {}
@@ -53,28 +63,22 @@ local function Claim(start, plan)
 	for _, key in ipairs(Shy.Setup.BROUGHT) do plan.claimed[key] = start.game and true or nil end
 end
 
--- The game's own look, as a start puts it on (Theme.STARTER: its frames, its bronze, its gryphons and bar art): worn
--- now, and the theme's page planned from it, so Finish keeps it.
+-- Applies the preset that looks like the game (Theme.STARTER), and updates the Theme page's plan so Finish keeps it.
 local function Look(start, plan)
 	if not (start.native and Shy.Theme and Shy.Theme.SetPreset) then return end
 	Shy.Theme.SetPreset(Shy.Theme.STARTER)
-	-- (Our look on the game's windows and bars is the start's own pick, Windows and bars: `look`. The game's own theme
-	-- keeps the game's art where our look would cover it.)
+	-- With this preset ShySkin keeps the game's art. The start's `look` decides whether its windows are changed.
 	if plan and plan.skin then plan.skin.look = Shy.Theme.GAME_LOOK end
 	local chooser = Shy.Chooser
-	if plan and plan.theme and chooser and chooser.Snapshot then
-		local was = plan.theme
-		plan.theme = chooser.Snapshot()
-		plan.theme.wasStrength, plan.theme.wasWells = was.wasStrength, was.wasWells
-	end
+	if plan and plan.theme and chooser and chooser.Snapshot then plan.theme = chooser.Snapshot() end
 end
 
--- The quest window as a start has it: shown, listing your quests by zone or led by the guide (zones where no guide
--- fits). The Play page's pick follows, for Finish to keep.
+-- Shows the quest window in the start's style, or by zone if there's no guide for the character. Also updates the plan
+-- of the Play page.
 local function Quests(start, plan)
 	local quest = Shy.addons.Quest
 	if not start.quests then return end
-	-- (Not in yet, on until a reload: it takes the start's way as it logs in.)
+	-- ShyQuest isn't loaded: it applies the pending pick when it logs in.
 	if not (quest and quest.SetQuestStyle) then
 		Shy.Pend("quests", start.quests)
 		if plan and plan.immersion then plan.immersion.questing = start.quests end
@@ -88,20 +92,17 @@ local function Quests(start, plan)
 	if plan and plan.immersion then plan.immersion.questing = style end
 end
 
--- A part turned on by its own switch, with the settings that make it what it is for: Quests, its leveling guide (as
--- the Everything start has it, ShyWay leading the way with it).
+-- What Quests gets for a part that's turned on by itself.
 local OWN = { ShyQuest = { quests = "guide" } }
 
--- A part with a switch of its own in its settings (ShyBars' "Our action bars"): turned on with a start, so the start
--- brings it in working. Set through the settings, never its saves.
+-- Parts that also have an on/off setting. It's turned on together with the part.
 local SWITCHED = { ShyBars = { "Bars", "on" } }
 local function Switched(name)
 	local s = SWITCHED[name]
 	if s and Shy.Settings.Entry(s[1], s[2]) and Shy.Settings.Value(s[1], s[2]) ~= true then Shy.Settings.Change(s[1], s[2], true) end
 end
 
--- The parts as the game last said them: asked again once one may have come or gone (Forget). Reading them asks the
--- game a dozen things a part, and a page asks for them in every row.
+-- Shy.Features(), cached until Forget. It's slow, and every row needs it.
 local listed
 local function List()
 	if not listed then listed = Shy.Features and Shy.Features() or {} end
@@ -118,27 +119,25 @@ do
 end
 if Shy.Memory then Shy.Memory.Cache("parts: what is on", Forget, function() return listed and #listed or 0 end) end
 
--- The game's own pieces the page offers beside our parts: the cooldown manager (its swing timer built in, one piece) and
--- the damage meter, each one choice of three. Off; the game's, as the game draws it; or ours. Ours for cooldowns: our
--- cooldown manager under your character, the plate with your cooldowns, your health and power and the cast bar's and
--- swing timer's row, in your theme (ShyDock's plate alone, L.PlateUp, with the rest of your screen as you have it; the
--- console's, when you use one), our swing timer in it and your theme on its rows (ShySkin). Ours for the meter: your
--- theme on it, beside chat at chat's size (ShyDock's Meter.lua). Each is game settings of setup's (Setup.lua's GAME,
--- `start`) and settings of the parts', put on as picked and back as they were when the window closes without Finish.
--- As you have them until you pick: clicking Recommended or Everything turns on ours for one that's off. Nothing of it
--- changes as setup starts. They stand with the family's parts, in their group (Shy.CATEGORIES).
-local Find, Put, Stale   -- (the parts': made below)
+-- The game pieces. The first two have three choices: off, the game's, and ours. Ours is several switches together: the
+-- game's settings, ShySkin's look on them, and what ShyDock does.
+--   games         keys of setup's GAME list. The first one decides whether it's on
+--   looks         ShySkin modules
+--   swing         ours includes our cooldown manager (Console.Plate) and our swing timer (Console.OwnSwing)
+--   place         ours includes placing the meter opposite chat (Console.PlaceMeter)
+--   says          the row's text for each choice
+--   piece         it's a setting instead, off or on, that belongs to setup's extras (Pieces.lua)
+local Find, Put, Stale   -- defined below
 local GAMES = {
 	{ key = "cooldowns", title = "Cooldowns", glyph = "clock", group = "fight", games = { "cooldowns", "swingTimer" },
 		looks = { "cooldowns" }, swing = true,
-		says = { "Nothing shows. Forever's own cooldown manager and swing timer stay off.",
-			"Forever's own rows and swing bars, as it draws them.",
+		says = { "Nothing shows. Forever's cooldown manager and swing timer stay off.",
+			"Forever's cooldown manager and swing timer, unchanged.",
 			"Our cooldown manager under your character: your cooldowns, health and power, cast bar and swing timer." } },
 	{ key = "meter", title = "Damage meter", glyph = "up", group = "fight", games = { "damageMeter" }, looks = { "meter" },
 		place = true,
 		says = { "No meter.", "Forever's meter, where it puts it.", "Your theme on the meter, beside chat at chat's size." } },
-	-- (A piece of the core's, no part and none of the game's: off or on, a setting of the core's. `piece`: setup's own
-	-- piece for it, so it is planned, kept and put back with the rest, Pieces.lua. `under` keeps it off the Add more page.)
+	-- `under` keeps it off the "Add more" page.
 	{ key = "alerts", title = "Spell alerts", glyph = "star", group = "fight", games = {}, looks = {},
 		piece = { id = "Core.alerts", core = true, under = "fight", addon = "Core", key = "alerts", title = "Spell alerts",
 			say = "A light when a spell is ready.",
@@ -146,31 +145,27 @@ local GAMES = {
 		says = { "Nothing tells you a spell is ready.",
 			"Your cooldowns light up when they're ready. Pick which and how under Play." } },
 }
-local CHOICES = { "Off", "Forever", Shy.Brand.FAMILY }   -- (off, the game's own, the family's)
+local CHOICES = { "Off", "Forever", Shy.Brand.FAMILY }
 local PLAIN = { "Off", "On" }
 if Shy.Pieces then
 	for _, game in ipairs(GAMES) do
 		if game.piece then Shy.Pieces.Add(game.piece) end
 	end
 end
--- Two parts are more than on or off: a row of three each, the part in for either of ours.
---   Windows and bars (ShySkin): the game's own as it ships them; our look on them (your theme's frame, title bar and
---   accents: Standard); or redesigned (the windows we made new as well: Enhanced). Chat, the head and your unit frames
---   are parts with rows of their own: this row is the game's windows and bars alone. `keeps`: its first choice keeps
---   the part in, its look off, so each window's own pair (the windows' page) stays as you left it.
---   Quests (ShyQuest): the game's objectives list; our tracker (the list redesigned, your route's quests at its top, no
---   quest window); or our quest window (your quests by zone, or the leveling guide, as its own switch has it).
--- Now(): where it stands while the part is in (nil: the part isn't here to say). Set(choice): put on, the part in; one
--- not in yet takes it as it logs in (Shy.Pend).
+-- Parts with three choices. The part is on for the second and third.
+--   Now()         the current choice, or nil if the part isn't loaded
+--   Set(choice)   applies it. If the part isn't loaded, it does so when it logs in (Shy.Pend)
+--   keeps         choice 1 leaves the part on too, so ShySkin keeps what you picked for single windows
+-- Value: a setting's value, or nil if its addon isn't loaded.
 local function Value(suffix, key)
 	if not Shy.Settings.Entry(suffix, key) then return nil end
 	return Shy.Settings.Value(suffix, key)
 end
-local raidPicked   -- the raid's frames picked ours while ShyFrames isn't in yet
+local raidPicked   -- our raid frames were picked, but ShyFrames isn't loaded yet
 local SPECIAL = {
 	ShySkin = { title = "Windows and bars", keeps = true, choices = { "Forever", "Our look", "Redesigned" },
-		says = { "Forever's own windows and bars, as it ships them.",
-			"Your theme's frame, title bar and accents on the game's own windows and bars.",
+		says = { "Forever's windows and bars, unchanged.",
+			"Your theme's frame, title bar and accents on the game's windows and bars.",
 			"Your theme on them, and the windows we made new in place of the game's." },
 		Now = function()
 			local skin = Shy.addons.Skin
@@ -181,9 +176,9 @@ local SPECIAL = {
 			if skin and skin.SetLookChoice then skin:SetLookChoice(choice) else Shy.Pend("look", choice) end
 		end },
 	ShyQuest = { title = "Quests", choices = { "Forever", "Simple", "Guided" },
-		says = { "Forever's own objectives list, as it ships.",
+		says = { "Forever's objectives list, unchanged.",
 			"Your quests by zone, in a tracker in your theme.",
-			"Your route by zone, or a leveling guide, in its own window." },
+			"Your route by zone, or a leveling guide, in a separate window." },
 		Now = function()
 			local shown = Value("Quest", "card.shown")
 			if shown == nil then return nil end
@@ -202,13 +197,10 @@ local SPECIAL = {
 				Shy.Settings.Change("Quest", "look.on", true)
 			end
 		end },
-	-- Unit frames (ShyFrames): the game's own; ours for you, your target and your party, the raid still the game's;
-	-- or ours for the raid too.
 	ShyFrames = { title = "Unit frames", choices = { "Forever", Shy.Brand.FAMILY, "Raid too" },
-		says = { "Forever's own unit, party and raid frames, as it ships them.",
+		says = { "Forever's unit, party and raid frames, unchanged.",
 			"Our frames for you, your target and your party. Forever's raid frames stay.",
-			"Our frames for your raid too, where Forever's raid frames stood." },
-		-- (Not in yet: as picked here, which it takes as it logs in.)
+			"Our frames for your raid too, in place of Forever's." },
 		Now = function()
 			local raid = Value("Frames", "raid.on")
 			if raid == nil then return raidPicked and 3 or nil end
@@ -224,7 +216,7 @@ local SPECIAL = {
 			end
 		end },
 }
--- Our parts that stand in for a piece of the game's: the game's, or ours. Every other part adds something: off, or on.
+-- Parts that replace something of the game. Their rows say "Forever" and "Shy" instead of "Off" and "On".
 local INSTEAD = { ShyAuction = true, ShyBags = true, ShyBuffs = true, ShyChat = true, ShyFrames = true, ShyMaps = true,
 	ShyPlates = true, ShySkin = true, ShyTip = true, ShyXP = true }
 
@@ -239,8 +231,8 @@ local function Offered(game)
 	return def ~= nil and Shy.Setup.Can(def)
 end
 
--- The switches a game piece's choice is made of: the game's settings, our look on its part, our swing timer, the
--- meter's place.
+-- Read and change the switches of a game piece: IsOn/Switch a game setting, Dressed/Dress ShySkin's look, Owned/Own our
+-- swing timer, Placed/Place the meter's position, Plated/Plate our cooldown manager.
 local function IsOn(key)
 	local def = GameDef(key)
 	return def ~= nil and Shy.Setup.Is(def) == true
@@ -271,18 +263,20 @@ local function Plate(on)
 	if Console.Present() and Console.Plated() ~= on then Console.Plate(on) end
 end
 
--- What the starts set beyond which parts are on: a line a setting, the one list of them. Used by a start picked, the
--- first setup and each login.
---   default, all   its value on Recommended, on Everything (none: that start leaves it as you have it)
---   extra          Everything's alone: another start picked after puts back what stood before (Bring.Back)
---   login, since   added to the start at `since` (a time()): one set up before gets it once, as it logs in. Never a
---                  theme, a layout, a place, a key, or the game's own cooldowns, swing timer and meter
---   says           its name in the line that tells you so
---   piece          one of setup's extras (Pieces.lua), whose plan follows
---   account        kept with the account, not the profile
---   row            the Home row it shows on
---   Now()          its value now, where Settings can't say it
---   Wait(value)    its part isn't in yet: kept until it logs in (nil: let go)
+-- The settings that the starts change. Used when you pick a start, at a first setup, and at each login.
+--   default, all   the value for "Recommended" and for "Everything". nil: that start doesn't change it
+--   first, loud    a first setup sets `first`, so little on your screen changes at once. loud: the addon's default.
+--                  "Everything" sets that again. A value you picked yourself is left alone by both
+--   extra          only "Everything" sets it. Picking another start puts the old value back (Bring.Back)
+--   login          characters that already did setup get it too, once, at login. Don't use it for a theme, a layout, a
+--                  position, a key, or the game's cooldown manager, swing timer or meter
+--   since          time() of when it was added to the list. Characters that finished setup later already have it
+--   says           its name in the message about that
+--   piece          it's one of setup's extras (Pieces.lua), so plan.pieces is updated too
+--   account        it's saved for the account, not in the profile
+--   row            the key of its row on Home, if it has one
+--   Now()          returns its value, if Shy.Settings can't
+--   Wait(value)    called while its addon isn't loaded, to save the value for later. nil: forget it
 local BRINGS = {
 	{ id = "Core.alerts", addon = "Core", key = "alerts", all = true, extra = true, login = true, since = 1796601483,
 		says = "spell alerts", piece = true, row = "alerts" },
@@ -296,32 +290,42 @@ local BRINGS = {
 			local voice = Shy.Voice
 			if voice and voice.Here() then return voice.Joined() == true end
 		end },
-	-- (Turned on by the guide, Quests.)
+	-- No value: turning on the guide sets it (Quests). It's here so Bring.Back can undo it.
 	{ id = "Quest.levelling", addon = "Quest", key = "levelling", extra = true, row = "ShyQuest" },
 	{ id = "Skin.minimap", addon = "Skin", key = "minimapLook", default = "square", all = "square",
 		Wait = function(value) Shy.Pend("square", value == "square" or nil) end },
 	{ id = "Quest.window", addon = "Quest", key = "card.shown", default = false,
 		Wait = function(value) Shy.Pend("objectives", value == false or nil) end },
 	{ id = "Quest.tracker", addon = "Quest", key = "look.on", default = true },
+	{ id = "Core.head", addon = "Core", key = "headRest", first = false, loud = true, extra = true },
+	{ id = "Panel.place", addon = "Panel", key = "place", first = "off", loud = "auto", extra = true },
+	{ id = "Buffs.missing", addon = "Buffs", key = "missing", first = false, loud = true, extra = true },
+	{ id = "Chat.timestamps", addon = "Chat", key = "timestamps", first = "none", loud = "24", extra = true },
+	{ id = "Chat.channels", addon = "Chat", key = "channelStyle", first = "blizzard", loud = "short", extra = true },
+	{ id = "Chat.font", addon = "Chat", key = "font", first = "game", loud = "default", extra = true },
+	{ id = "Chat.sidebar", addon = "Chat", key = "sidebar", first = "show", loud = "hide", extra = true },
+	{ id = "Frames.health", addon = "Frames", key = "healthText", first = "none", loud = "percent", extra = true },
+	{ id = "Frames.power", addon = "Frames", key = "powerText", first = "none", loud = "percent", extra = true },
 }
 local Bring = {}
 function Bring.Now(entry)
 	if entry.Now then return entry.Now() end
 	return Value(entry.addon, entry.key)
 end
--- One set, its part in. False: the part isn't here to take it.
+-- Returns false if its addon isn't loaded.
 function Bring.Set(entry, value, plan)
 	if Bring.Now(entry) == nil then return false end
 	Shy.Settings.Change(entry.addon, entry.key, value)
 	if entry.piece and plan and plan.pieces then plan.pieces[entry.id] = value end
 	return true
 end
--- All a start sets.
+-- Sets everything for a start.
 function Bring.Start(start, plan)
 	Shy.Settings.Batch(function()
 		for _, entry in ipairs(BRINGS) do
-			local value = entry[start.key]
-			if Bring.Now(entry) == nil then
+			local value, now = entry[start.key], Bring.Now(entry)
+			if start.everything and entry.loud ~= nil and now == entry.first then value = entry.loud end
+			if now == nil then
 				if entry.Wait then entry.Wait(value) end
 			elseif value ~= nil then
 				Bring.Set(entry, value, plan)
@@ -329,20 +333,28 @@ function Bring.Start(start, plan)
 		end
 	end)
 end
--- Each as a snapshot has it. moving: only what a profile keeps.
+-- For a first setup: hides or tones down what the game itself doesn't show.
+function Bring.First()
+	Shy.Settings.Batch(function()
+		for _, entry in ipairs(BRINGS) do
+			if entry.loud ~= nil and Bring.Now(entry) == entry.loud then Bring.Set(entry, entry.first) end
+		end
+	end)
+end
+-- kept: { [id] = value }. moving: the profile changed, so leave out what's saved for the account.
 function Bring.Restore(kept, moving)
 	for _, entry in ipairs(BRINGS) do
 		local value = kept[entry.id]
 		if value ~= nil and not (moving and entry.account) and Bring.Now(entry) ~= value then Bring.Set(entry, value) end
 	end
 end
--- What a snapshot couldn't say, its part not in yet: as it stands now that it is.
+-- Adds the values that are missing from a snapshot because their addon wasn't loaded then.
 function Bring.Fill(raw)
 	for _, entry in ipairs(BRINGS) do
 		if raw.brings[entry.id] == nil then raw.brings[entry.id] = Bring.Now(entry) end
 	end
 end
--- The plans of setup's other pages that hold one of these too, told what stands, so none sets it back.
+-- Copies the current values into the plans of other pages, so those don't set old ones at Finish.
 function Bring.Tell(plan)
 	for _, entry in ipairs(BRINGS) do
 		local now = Bring.Now(entry)
@@ -350,7 +362,7 @@ function Bring.Tell(plan)
 		if entry.id == "Dock.swing" and plan.cooldowns and now ~= nil then plan.cooldowns.swing = now end
 	end
 end
--- Picks kept for a part that isn't in yet, let go.
+-- Forgets the picks that were saved for addons that aren't loaded.
 function Bring.LetGo()
 	for _, entry in ipairs(BRINGS) do
 		if entry.Wait and Bring.Now(entry) == nil then entry.Wait(nil) end
@@ -358,7 +370,7 @@ function Bring.LetGo()
 	for _, name in ipairs({ "look", "quests" }) do Shy.Pend(name, nil) end
 	for _, part in ipairs(List()) do Shy.Pend("everything." .. part.name, nil) end
 end
--- Whether two snapshots differ. (A part that wasn't in has nothing to compare: its own switch says it.)
+-- Whether two snapshots differ. Skips values that `b` doesn't have, because their addon wasn't loaded.
 function Bring.Differ(a, b)
 	for _, key in ipairs({ "owned", "placed", "plated" }) do
 		if a[key] ~= b[key] then return true end
@@ -372,8 +384,7 @@ function Bring.Differ(a, b)
 	return false
 end
 
--- Everything the page switches, as it stands: the game pieces' switches and every part. Put back so (the parts by the
--- page's own Wear, with the rest).
+-- Returns a snapshot of everything this page can change. Restore puts it back, except for the parts: Wear does those.
 local function Raw()
 	local raw = { games = {}, looks = {}, parts = {}, special = {}, pieces = {}, brings = {}, owned = Owned(), placed = Placed(),
 		plated = Plated() }
@@ -389,15 +400,12 @@ local function Raw()
 end
 local function Restore(raw)
 	if type(raw) ~= "table" then return end
-	-- (First the plate, which puts back whole what stood before it when it was tried here; then our swing timer, which
-	-- switches the game's own as it comes and goes.)
+	-- The order matters: our cooldown manager restores what it changed, and our swing timer switches the game's.
 	Plate(raw.plated == true)
 	Own(raw.owned == true)
 	for key, on in pairs(raw.games or {}) do Switch(key, on) end
 	for id, on in pairs(raw.looks or {}) do Dress(id, on) end
 	Place(raw.placed == true)
-	-- (The two rows of three as they stood, while their parts are here to say: the windows' own page puts its pairs
-	-- back too, with the rest of the restyle.)
 	for name, choice in pairs(raw.special or {}) do
 		local special = SPECIAL[name]
 		local now = special.Now()
@@ -405,7 +413,7 @@ local function Restore(raw)
 	end
 	Bring.Restore(raw.brings or {})
 end
--- One of the game's pieces alone as a snapshot has it, in the same order.
+-- Restores a single game piece from a snapshot, in the same order.
 local function Stand(game, raw)
 	if game.swing then
 		Plate(raw.plated == true)
@@ -416,7 +424,7 @@ local function Stand(game, raw)
 	if game.place then Place(raw.placed == true) end
 end
 
--- Whether we have anything of ours for a game piece now: our swing timer, our look on its part, the meter's place.
+-- Whether a game piece has an "ours" choice now. That needs ShyDock or ShySkin.
 local function Ours(game)
 	local skin = Shy.addons.Skin
 	if (game.swing or game.place) and Console.Present() then return true end
@@ -426,11 +434,11 @@ local function Ours(game)
 	return false
 end
 
--- A row of the page: a game piece (`game`) or a part of the family (`part`). Each has its choices, the one it stands at,
--- and a way to pick another, the same for both.
---   item.choices        the words on its control
---   ChoiceOf(item, raw) where it stands in a snapshot (Raw); Choice(item, plan) where it stands now
---   Pick(item, i, plan) at once
+-- An item is what a row is for: { key, game } or { key, part }.
+--   Choices(item)               the texts of its buttons
+--   ChoiceOf(item, raw)         its choice in a snapshot
+--   Choice(item, plan)          its choice now
+--   Pick(item, choice, plan)    applies a choice at once
 local function Choices(item)
 	if item.part and SPECIAL[item.part.name] then return SPECIAL[item.part.name].choices end
 	if item.part then return INSTEAD[item.part.name] and { "Forever", Shy.Brand.FAMILY } or { "Off", "On" } end
@@ -446,8 +454,8 @@ local function ChoiceOf(item, raw)
 	local game = item.game
 	if game.piece then return raw.pieces and raw.pieces[game.key] and 2 or 1 end
 	if not raw.games[game.games[1]] then return 1 end
-	-- Ours only while all of ours it stands for is on (each that can be here now): one of them alone (our look on the
-	-- game's rows, the skin's default) is the game's piece with a touch of ours, and picking ours puts on the rest.
+	-- It only counts as ours if everything of ours that's available is on. ShySkin's look is on by default, so that alone
+	-- still counts as the game's.
 	local skin, console = Shy.addons.Skin, Console.Present()
 	local any, all = false, true
 	local function Has(on) any = any or on; all = all and on end
@@ -461,7 +469,7 @@ local function ChoiceOf(item, raw)
 	end
 	return (any and all) and 3 or 2
 end
--- (A part's as the page's plan has it: it comes in a moment after its pick.)
+-- Reads parts from the plan, because a part may still be loading after it was picked.
 local function Choice(item, plan)
 	if item.part and SPECIAL[item.part.name] then
 		if not plan.features[item.part.name] then return 1 end
@@ -471,12 +479,11 @@ local function Choice(item, plan)
 	return ChoiceOf(item, Raw())
 end
 
--- A part on or off at once, with what comes with it, and what makes it what it is for (OWN: Quests, its guide; a row
--- of three says that itself, `plain`).
+-- Turns a part on or off, and the parts that come with it. plain: skip OWN, because the row sets that itself.
 local function PickPart(part, on, plan, plain)
 	plan.features[part.name] = on
 	Put(part.name, on)
-	if not on then Shy.Refuse(part.name) end   -- (off by your hand: no start switches it on again by itself)
+	if not on then Shy.Refuse(part.name) end   -- so an update doesn't turn it on again
 	if on then Switched(part.name) end
 	if on and OWN[part.name] and not plain then Quests(OWN[part.name], plan) end
 	if on then
@@ -496,7 +503,6 @@ local function Pick(item, choice, plan)
 	end
 	if item.part then return PickPart(item.part, choice == 2, plan) end
 	local game = item.game
-	-- (A piece: its setting at once, and the plan told, which keeps it at Finish and puts it back without.)
 	if game.piece then
 		local on = choice == 2
 		if plan and plan.pieces then plan.pieces[game.piece.id] = on end
@@ -505,10 +511,10 @@ local function Pick(item, choice, plan)
 	end
 	if choice == 3 then
 		for _, key in ipairs(game.games) do
-			-- (Our swing timer switches the game's own itself; with no swing timer of ours, the game's.)
+			-- Our swing timer switches the game's by itself. Without ShyDock, use the game's.
 			if key ~= "swingTimer" or not Console.Present() then Switch(key, true) end
 		end
-		-- (Our cooldown manager first, then our swing timer seated in it.)
+		-- Our cooldown manager has to come first, because the swing timer goes into it.
 		if game.swing then Plate(true) end
 		for _, id in ipairs(game.looks) do Dress(id, true) end
 		if game.swing then Own(true) end
@@ -524,16 +530,12 @@ local function Pick(item, choice, plan)
 	for _, key in ipairs(game.games) do Switch(key, choice == 2) end
 end
 
--- What stood as the window opened (taken anew each time, Worn): what closing without Finish puts back, and where a row
--- you changed shows "As it was".
--- (Set it up puts Recommended on before the window opens: what stood before it is taken then, `before`, and is what the
--- window keeps. Else what stands as the window opens.)
--- own: a row changed since a start was picked; the start lit is then Choose your own, and picking Recommended again
--- puts every row back as it has them.
--- chosen: the start last picked, lit while it still holds (two starts may hold the same parts).
+-- first    the snapshot from when the window opened, for "As it was" and for closing without Finish
+-- before   the snapshot from before Shy.Setup.Defaults. If set, it becomes `first`
+-- own      true once a row was changed by hand. "Choose your own" is highlighted then
+-- chosen   the last start that was picked. Highlighted as long as the picks still match it
 local first, before, own, chosen
--- stamp: goes up whenever what a row shows may have changed (Stale): a room shown again with none reads nothing.
--- ink: goes up with the theme and the font.
+-- Counters that tell a page to update. stamp: something a row shows may have changed. ink: the theme or font did.
 local read = { stamp = 0, ink = 0 }
 local function First()
 	if not first then first = Raw() end
@@ -548,45 +550,45 @@ local function Afresh()
 	return first
 end
 
--- (Recommended: ours for every game piece that's off; one you have on stays as you have it. Everything (`all`): ours
--- for every one that isn't ours whole.)
+-- Sets the game pieces to ours: those that are off, or with `all`, every one.
 local function OursWhereOff(all)
 	First()
 	for _, game in ipairs(GAMES) do
 		local item = { game = game }
-		-- (A piece is Everything's alone, with setup's other pieces: Redesign.)
+		-- Leave out spell alerts. BRINGS sets those.
 		local now = not game.piece and Offered(game) and Choice(item)
 		local want = Ours(game) and 3 or 2
 		if now and (now == 1 or (all and now ~= want)) then Pick(item, want) end
 	end
 end
 
--- What Everything put on beyond your own (the list's `extra`, and the game's pieces in our look), with what stood
--- before: { [id] = { was, to } }, kept with the character (its record's `extras`). Another start puts each back while
--- it still stands as Everything left it. One you change by hand is yours: it leaves the book.
--- extras: the walk's own copy, kept as setup is saved and dropped as it is put back.
+-- "The book" remembers what "Everything" changed: the entries with `extra`, and the game pieces. Another start then
+-- puts the old values back, except those you changed by hand since.
+-- { [id or game piece key] = { was = the old value, to = the new one } }, saved in the character's record as `extras`.
+-- extras: a copy to work on while setup is open. Finish saves it, closing drops it.
 local extras
 function Bring.Book()
 	if extras then return extras end
 	local mine = Shy.Setup.Record()
 	extras = Shy.CopyTable(mine.extras or {})
-	-- (On Everything since before the book: the raid's frames are its doing. The rest can't be told from your own.)
+	-- Characters that picked "Everything" before there was a book. Only the raid frames are known to come from it.
 	if mine.start == "all" and not mine.extras then extras["Frames.raid"] = { was = "game", to = "ours" } end
 	return extras
 end
--- One changed by hand, by its id.
+-- Changed by hand: take it out of the book.
 function Bring.Yours(id)
 	local book = (extras or Shy.Setup.IsOpen()) and Bring.Book() or Shy.Setup.Record().extras
 	if book then book[id] = nil end
 end
--- A Home row picked by hand: what it stands for.
+-- The same for everything a row stands for.
 function Bring.Picked(item)
 	Bring.Yours(item.key)
 	for _, entry in ipairs(BRINGS) do
 		if entry.row == item.key then Bring.Yours(entry.id) end
 	end
 end
--- What stands now, to compare with after Everything is on.
+-- Stood: a snapshot from before "Everything" is applied. Keep: compares it with now and fills the book. Back: undoes
+-- what's in the book.
 function Bring.Stood()
 	local raw = Raw()
 	local stood = { raw = raw, at = {} }
@@ -621,14 +623,14 @@ function Bring.Back(plan)
 	for _, entry in ipairs(BRINGS) do
 		local kept = book[entry.id]
 		local now = Bring.Now(entry)
-		-- (Its part off: left in the book until it is here to put back.)
+		-- If its addon isn't loaded, it stays in the book for later.
 		if kept and now ~= nil then
 			if now == kept.to then Bring.Set(entry, kept.was, plan) end
 			book[entry.id] = nil
 		end
 	end
 end
-if Shy.Pieces then Shy.Pieces.Picked = Bring.Yours end   -- (an extra ticked under its part's row)
+if Shy.Pieces then Shy.Pieces.Picked = Bring.Yours end   -- called when an extra is ticked
 Shy:On("SHY_SETTING", function(addon, key)
 	if not addon or Shy.Settings.ByCode() then return end
 	for _, entry in ipairs(BRINGS) do
@@ -636,7 +638,7 @@ Shy:On("SHY_SETTING", function(addon, key)
 	end
 end)
 
--- Setup saved: the book kept, and what the start picked has set told as had (`had`), so a login never sets it again.
+-- Saves the book after Finish. `had`: the entries the character already got, so Bring.Login doesn't set them again.
 Shy:On("SHY_SETUP_SAVED", function(plan)
 	local mine = Shy.Setup.Record()
 	if extras then mine.extras, extras = extras, nil end
@@ -644,14 +646,14 @@ Shy:On("SHY_SETUP_SAVED", function(plan)
 	if not start then return end
 	mine.had = {}
 	for _, entry in ipairs(BRINGS) do
-		-- (One whose part wasn't in to take it waits for a login that has it.)
+		-- If its addon wasn't loaded and it has no Wait, a later login sets it.
 		if entry[start] ~= nil and (Bring.Now(entry) ~= nil or entry.Wait or not entry.login) then mine.had[entry.id] = true end
 	end
 end)
 
--- As you log in: what was added to your start's list since you had it, once each (`login`). Turned off after, it
--- stays off. A character with no list yet has had what was there when it was set up.
-Bring.WAIT = 7   -- (seconds after login: with setup's own word on what is new)
+-- Sets the entries with `login` that were added to the character's start since setup, each only once, and prints what
+-- was turned on. Characters without a `had` list already have everything from before they finished setup (`since`).
+Bring.WAIT = 7   -- seconds after login
 function Bring.Login()
 	local S = Shy.Setup
 	if not S.Done() or Shy.Bare() or S.IsOpen() then return end
@@ -695,7 +697,7 @@ Shy:On("SHY_LOGIN", function()
 	if Shy.Setup and Shy.Setup.Done and Shy.Setup.Done() then C_Timer.After(Bring.WAIT, Bring.Login) end
 end)
 
--- The parts the page shows: all but those always there (X-Shy-Always), which have no switch.
+-- The parts that have a row.
 local function Shown()
 	local out = {}
 	for _, part in ipairs(List()) do
@@ -704,9 +706,8 @@ local function Shown()
 	return out
 end
 
--- Each part's own extras as the Everything start has them (a part's :Everything(): ShySkin's redesigns, each window
--- made new and each part reshaped, in the look you wear; ShyPlates' plate for your pet); none for the other starts.
--- A part not in yet takes them as it logs in (Shy.Pended("everything." .. its folder)).
+-- For "Everything": calls each part's Everything method, if it has one. Parts that aren't loaded do it when they log
+-- in, from Shy.Pended("everything." .. folder).
 local function Redesign(start)
 	for _, part in ipairs(List()) do
 		local a = part.addon
@@ -721,8 +722,7 @@ function Find(name)
 	end
 end
 
--- On now, or off: brought in at once, put to sleep, or switched off for the next reload. True while one stays until
--- a reload.
+-- Turns a part on or off. Returns true if it was turned off but needs a reload to go away.
 function Put(name, on)
 	local part = Find(name)
 	if not part or part.on == on then return part ~= nil and part.loaded and not part.asleep and not on end
@@ -734,8 +734,8 @@ function Put(name, on)
 	return Shy.Drop(name)
 end
 
--- Every part as `picks` has it ({ [name] = on }). True while one turned off is still here (the reload takes it).
--- switch: a part on gets its own switch on too (a start); putting back leaves the switches as they stand.
+-- Turns all parts on or off. picks: { [name] = on }. switch: also turn on their on/off settings (SWITCHED).
+-- Returns true if one needs a reload to go away.
 local function Wear(picks, switch)
 	local stays = false
 	for _, part in ipairs(List()) do
@@ -746,7 +746,7 @@ local function Wear(picks, switch)
 	return stays
 end
 
--- Each part as a start has it, with what comes with one that's on.
+-- Returns { [name] = on } for a start, including the parts that come with others.
 local function Start(start)
 	local picks = {}
 	for _, part in ipairs(List()) do
@@ -758,7 +758,8 @@ local function Start(start)
 	return picks
 end
 
--- The start the picks are, or nil: your own mix. One that puts the game's look on is it only while that look is worn.
+-- Holds: whether the picks match a start. With `native`, the game's look has to be on too.
+-- Which: the start that matches the picks, or nil if it's your own mix.
 local function Holds(start, picks)
 	local same = not start.native or (Shy.UI.LookGameArt ~= nil and Shy.UI.LookGameArt())
 	for name, on in pairs(Start(start)) do
@@ -769,25 +770,25 @@ end
 local function Which(picks)
 	if own then return nil end
 	if chosen and Holds(chosen, picks) then return chosen end
-	-- (Set up on Choose your own: your own mix, whatever it happens to match.)
+	-- If you picked "Choose your own" in setup, it's your own mix even if it matches a start.
 	if not chosen and Shy.Setup and Shy.Setup.Done() and Shy.Setup.Preset() == "game" then return nil end
 	for _, start in ipairs(STARTS) do
 		if not start.own and Holds(start, picks) then return start end
 	end
 end
 
--- What is on, by name, in the page's order.
-local function Named(picks)
-	local out = {}
+-- How many of the parts on the page are on.
+local function CountOn(picks)
+	local n = 0
 	for _, group in ipairs(Shy.CATEGORIES) do
 		for _, part in ipairs(Shown()) do
-			if part.group == group.key and picks[part.name] then out[#out + 1] = part.title end
+			if part.group == group.key and picks[part.name] then n = n + 1 end
 		end
 	end
-	return out
+	return n
 end
 
--- What opens under a part that's on: its extras.
+-- The extras to show under a part's row, or nil.
 local function Opens(part, plan)
 	if not plan.features[part.name] then return nil end
 	local pieces = Shy.Pieces and part.loaded and not part.asleep and Shy.Pieces.Of(part.name:gsub("^Shy", "")) or {}
@@ -795,7 +796,7 @@ local function Opens(part, plan)
 	return pieces
 end
 
--- What opens under a part that's on: its extras, inset under its row on the accent's edge.
+-- Makes the box with a part's extras.
 local function Open(parent, width, part, plan, pieces, changed)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetWidth(width)
@@ -806,7 +807,6 @@ local function Open(parent, width, part, plan, pieces, changed)
 	edge:SetWidth(3)
 	UI.Paint(edge, Theme.Accent)
 	local inner = width - 2 * PAGE.OPEN - 3
-	-- (One choice alone is headed by its own question.)
 	local ask = #pieces == 1 and pieces[1].ask
 	local head = UI.Text(f, ask or ("More for %s"):format(part.title:lower()), 11, true, C.dim)
 	head:SetPoint("TOPLEFT", PAGE.OPEN + 3, -PAGE.OPEN)
@@ -823,17 +823,8 @@ local function Open(parent, width, part, plan, pieces, changed)
 	return f
 end
 
--- A row: its mark, its name, what it gives you now in a sentence, and at its right its choices on one control (the lit
--- one gliding to your pick, UI.Segmented), every row's the same width so they stand in one column down the page. A pick
--- goes on at once. Changed since the window opened, "As it was" stands under where it was. The rows are a list, not
--- boxes: a hairline between them, the accent's edge and a lift where ours is on, and a wash under the mouse.
--- (h: a row; seg, segH: its control, `top` under the row's top, level with the name and its sentence; had: "As it was",
--- `under` the control, with room kept under it above the row's foot.)
--- (tight: the control in a narrow row (narrow or less), whose sentence may take two lines.)
--- NEW: a part waiting for you (Shy.IsNew): the mark after its row's name, the gap before it, and what its group's
--- line adds.
+-- The mark for a part that's new and still off (Shy.IsNew), and the count on its group's heading.
 local NEW = { word = "New", gap = 6, count = " · %d new" }
--- How many of a group's rows are parts new to you.
 local function Fresh(items)
 	local n = 0
 	for _, item in ipairs(items) do
@@ -841,8 +832,12 @@ local function Fresh(items)
 	end
 	return n
 end
+-- h, mark     sizes of the row and its icon
+-- seg, segH   the buttons' width and height. tight: their width if the row isn't wider than `narrow`
+-- top         space above the buttons
+-- had, under  the font size of "As it was", and the space above it
 local ROW = { h = 54, seg = 252, tight = 204, narrow = 510, segH = 24, top = 8, had = 10, under = 3, mark = 28 }
--- (A part comes and goes out of a fight only: said, and the pick left as it was.)
+-- Parts can't be turned on or off in combat. Prints that, and returns true.
 local function Fighting()
 	if not InCombatLockdown() then return false end
 	Shy.core:Print("you can turn that on or off once the fight is over.")
@@ -893,7 +888,6 @@ local function Row(parent, width, item, plan, changed)
 	b.name:SetPoint("TOPLEFT", x, -(ROW.top + 2))
 	b.name:SetWidth(words)
 	b.name:SetWordWrap(false)
-	-- (A part new to you that your start left off, Shy.IsNew: marked after its name until you turn it on or off.)
 	b.new = UI.Badge(b)
 	b.new:Hide()
 	b.say = UI.Text(b, "", UI.TYPE.note, false, C.dim)
@@ -902,13 +896,13 @@ local function Row(parent, width, item, plan, changed)
 	b.say:SetJustifyH("LEFT")
 	b.say:SetWordWrap(tight)
 	b.say:SetMaxLines(tight and 2 or 1)
-	-- (Under where it stood as you opened setup, once you've changed it: where closing without Finish puts it back.)
+	-- Shown under the choice from when the window opened, if you changed it.
 	b.had = UI.Text(b, "As it was", ROW.had, false, C.good)
 	b.had:SetJustifyH("CENTER")
 	b:EnableMouse(true)
 	b:SetScript("OnEnter", function(self) self.over = true self:Refresh() end)
 	b:SetScript("OnLeave", function(self) self.over = nil self:Refresh() end)
-	-- (The name gives up room to the mark, which stands just after it.)
+	-- Shows the "New" mark after the name, and shortens the name to make room.
 	function b:Mark()
 		local new = self.fresh
 		self.new:SetShown(new ~= false)
@@ -921,22 +915,14 @@ local function Row(parent, width, item, plan, changed)
 		self.new:ClearAllPoints()
 		self.new:SetPoint("LEFT", self.name, "LEFT", wide + NEW.gap, 0)
 	end
-	function b:Fit(wide)
-		words = wide - x - control - 12 - 16
-		self:SetWidth(wide)
-		self.say:SetWidth(words)
-		self:Mark()
-	end
 	function b:Refresh()
 		local at = Choice(item, plan)
-		-- (Ours: the last choice; on a row of three of a part's, either of ours.)
 		local ours = at > 1 and (special ~= nil or at == #choices)
 		local off = at == 1
-		-- (Turned off while it is here: it goes at the next reload, and says so.)
+		-- going: it's off, but only goes away at the next reload.
 		local part = item.part and (Find(item.part.name) or item.part)
 		local going = part ~= nil and part.loaded and not part.asleep and off and not part.on or false
 		local had = ChoiceOf(item, First())
-		-- (Set again only when something it shows changed: every row is asked as the room is read again.)
 		local lit = self.over or false
 		local new = part ~= nil and Shy.IsNew ~= nil and Shy.IsNew(part.name) or false
 		if self.at == at and self.going == going and self.was == had and self.lit == lit and self.inked == read.ink
@@ -967,15 +953,14 @@ local function Row(parent, width, item, plan, changed)
 	return b
 end
 
--- A start put on: every part as it has it, then what comes with it (the look, the quest window, each part's extras,
--- the game's own pieces).
+-- Applies a start at once: first the parts, then everything else it sets.
 local function Begin(start, plan)
-	-- (The start you are on, picked again: the game's look worn already stays as you made it.)
+	-- If you pick the start you already have, and the game's look is on, your changes to the look are kept.
 	local again = (chosen == nil and Shy.Setup.Done() and Shy.Setup.Preset() == start.key) or chosen == start
 	First()
 	own, chosen = nil, start
-	Shy.Refuse()   -- (a start picked: what you had switched off before is its to have)
-	if not start.everything then Bring.Back(plan) end   -- (what Everything had put on goes first, its parts still here)
+	Shy.Refuse()   -- forgets which parts you turned off by hand
+	if not start.everything then Bring.Back(plan) end   -- before Wear, while the addons are still loaded
 	local picks = Start(start)
 	for name, on in pairs(picks) do plan.features[name] = on end
 	Wear(picks, true)
@@ -984,7 +969,6 @@ local function Begin(start, plan)
 	if not (again and UI.LookGameArt ~= nil and UI.LookGameArt()) then Look(start, plan) end
 	Quests(start, plan)
 	Redesign(start)
-	-- (Windows and bars as the start has them: our look, or redesigned too.)
 	if start.look and plan.features.ShySkin then SPECIAL.ShySkin.Set(start.look) end
 	Bring.Start(start, plan)
 	Claim(start, plan)
@@ -992,11 +976,11 @@ local function Begin(start, plan)
 	if stood then Bring.Keep(stood) end
 end
 
--- Whether a row stands at one of ours: its last choice, or on a row of three of a part's, either of ours.
+-- Whether a choice counts as on: the last one, or for a part with three, also the second.
 local function Lit(item, at)
 	return at > 1 and ((item.part ~= nil and SPECIAL[item.part.name] ~= nil) or at == #Choices(item))
 end
--- Whether it would with a start picked (picks: the start's parts, Start): what a start under the mouse shows.
+-- Whether a row would be on with a start, for the preview while the mouse is over it. picks: from Start(start).
 local function Would(item, start, picks, plan)
 	local at = Choice(item, plan)
 	if start.own then return Lit(item, at) end
@@ -1005,7 +989,6 @@ local function Would(item, start, picks, plan)
 	return start.everything == true or (start.game == true and at == 1) or Lit(item, at)
 end
 
--- A hover on a quiet button that says what a press does.
 local function Help(frame, title, text)
 	frame:HookScript("OnEnter", function(self) UI.Tip(self, title, text) end)
 	frame:HookScript("OnLeave", function(self) UI.TipHide(self) end)
@@ -1017,13 +1000,12 @@ local function Quiet(parent, text, width, onClick)
 	return b
 end
 
--- The groups standing open, by key: the same on every page that lists them, until a reload.
+-- [group key] = true if it's open. Shared by all pages, until a reload.
 local folds = {}
--- A start, or everything off, picked on Home by a character set up waits here ("off", or the start's key): the walk
--- opens on its own Home (Shy.Setup.Again) and that page does it as it comes up, so nothing is kept until Save changes.
+-- The key of a start that was picked on Home after setup. Setup's page applies it once it's open (Refresh).
 local pending
--- A group with a part new to you stands open the first time a page lists it this session, so the part is in sight.
-local unfolded = {}   -- part name -> its group opened for it once
+-- [part name] = true once Unfold opened its group. A group with a new part opens by itself once per session.
+local unfolded = {}
 local function Unfold(key, items)
 	for _, item in ipairs(items) do
 		local name = item.part and item.part.name
@@ -1033,16 +1015,14 @@ local function Unfold(key, items)
 	end
 end
 
--- A group's line (UI.FoldHead): a caret, its name, how many of it are on, and at its right end a mark for each of its
--- rows, lit for one that's on. Open, its rows stand under it and say that themselves: the marks give way to the button that turns
--- all of it on (ours, where there's ours) or, once it's all on, all off (the game's, where the game has one).
+-- A group's heading. Closed, it has an icon for each row, bright if it's on. Open, it has a button to turn all of them
+-- on or off instead.
 local function Head(parent, width, group, onFold, onAll)
-	-- (Its caret hangs left of the rows, as every fold's does: the name lines up with them.)
+	-- The arrow is left of the rows, so the name lines up with them.
 	local b = UI.FoldHead(parent, width + UI.FoldHang(), group.title, function() onFold() end, { tall = PAGE.CAPTION })
 	b.items = {}
 	b.all = Quiet(b, "Turn all on", 104, onAll)
 	b:SetTool(b.all)
-	-- Its rows, a mark each, the last at its right end.
 	function b:Set(items)
 		self.items = items
 		for i, item in ipairs(items) do
@@ -1062,7 +1042,7 @@ local function Head(parent, width, group, onFold, onAll)
 		for i = #items + 1, #self.marks do self.marks[i].key = nil end
 		self:Lay(self.open, nil, #items)
 	end
-	-- on(item): whether its mark is lit. open: its rows stand under it. full: all of it is on.
+	-- on(item): whether its icon is bright. open: the group is open. full: all of it is on.
 	function b:Tell(on, open, full)
 		local n = 0
 		for i, item in ipairs(self.items) do
@@ -1083,13 +1063,11 @@ local function Head(parent, width, group, onFold, onAll)
 	return b
 end
 
--- The page: who you are playing, the three starts, where you stand in a line, then a line a group (Shy.CATEGORIES)
--- with its rows under it while it is open, a part's extras under its row while it's on. Laid out again when the rows,
--- what is open or what opens under a row change.
--- bare: the window's Home, for a character set up already: each row kept as it is picked, a start tried in the walk
--- (`pending`), and the room told when it grows. Its rows are laid from the top: those in sight (the room's height) as
--- it shows, the rest a few a frame in the window's spare frames. A row, a group's line and what opens under a row are
--- kept and laid again, never made twice.
+-- Makes the page, for setup or for the /shy window.
+-- bare: for the /shy window. What fits on the screen is laid out first, the rest over the next frames (Shy.HubWarm).
+--
+-- The headings, rows and extras are made once and reused: f.captions by group key, f.pool by item key and number of
+-- choices, f.unders by UnderKey. f.rows and f.opens are the ones in use.
 local function Page(parent, width, plan, bare)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetWidth(width)
@@ -1100,7 +1078,6 @@ local function Page(parent, width, plan, bare)
 	local laid
 	local Changed, Act
 
-	-- Who you are playing. Set up, Edit Mode at its right end.
 	f.band = Shy.Hub.Band(f, width)
 	f.band:SetPoint("TOPLEFT")
 	if bare and Shy.HUD and Shy.HUD.LayoutButton then
@@ -1108,7 +1085,7 @@ local function Page(parent, width, plan, bare)
 		f.arrange:SetHeight(30)
 		f.arrange:SetPoint("RIGHT", -16, 0)
 		f.arrange:SetPrimary(true)
-		Help(f.arrange, "Edit Mode", "Move the game's pieces and the addons' in one editor. Click a piece for its settings.")
+		Help(f.arrange, "Edit Mode", "Move anything on your screen, the game's frames too. Click a piece for its settings.")
 		f.band:EndAt(f.arrange)
 	end
 	local head = Shy.Hub.HOME.BANNER + PAGE.BAND
@@ -1117,17 +1094,15 @@ local function Page(parent, width, plan, bare)
 	f.ask:SetPoint("TOPLEFT", 0, -head)
 	head = head + PAGE.ASK
 	local tiles = head
-	-- (A narrow page: the starts one under the other, each its words whole beside its picture.)
 	local stacked = width < PAGE.NARROW
 	head = head + (stacked and #STARTS * (PAGE.STACKED + PAGE.GAP) - PAGE.GAP or PAGE.START)
-	-- Where you stand, in a line: the start and how many are on. At its right end, the quiet ways to all of it at once.
 	f.mix = UI.Text(f, "", UI.TYPE.note, false, C.dim)
 	f.mix:SetPoint("LEFT", f, "TOPLEFT", 0, -(head + PAGE.STATE / 2))
 	f.mix:SetWordWrap(false)
 	f.off = Quiet(f, "Turn everything off", 150, function() Act("game") end)
 	f.off:SetPoint("RIGHT", f, "TOPRIGHT", 0, -(head + PAGE.STATE / 2))
-	-- A friend's setup is another way to start. A code goes into a profile of its own, so the walk ends first: what
-	-- you picked here goes back, as closing does. (Set up, the page's last line shares yours and takes theirs.)
+	-- A friend's code makes a new profile, so this closes setup first, which undoes the picks. After setup, the button at
+	-- the bottom of the page does this instead.
 	if share and not bare then
 		f.code = Quiet(f, "Have a code from a friend?", 190, function()
 			if InCombatLockdown() then return Shy.core:Print("you can take a code once the fight is over.") end
@@ -1138,7 +1113,7 @@ local function Page(parent, width, plan, bare)
 	end
 	head = head + PAGE.STATE
 
-	-- Each group's rows: its game pieces first (what you see in a fight), then its parts.
+	-- A group's items: game pieces first, then parts.
 	local function Items(group)
 		local out = {}
 		for _, game in ipairs(GAMES) do
@@ -1150,7 +1125,7 @@ local function Page(parent, width, plan, bare)
 		return out
 	end
 
-	-- (Laid for which rows there are, their choices, what each opens, and which groups stand open.)
+	-- A string with everything that the layout depends on. If it changes, Refresh calls Lay.
 	local function Signature()
 		local words = {}
 		for _, group in ipairs(Shy.CATEGORIES) do
@@ -1171,14 +1146,13 @@ local function Page(parent, width, plan, bare)
 		if bare then Shy.Hub.Grew() end
 	end
 
-	-- All of it at once: a start by its key ("game": every part of ours off, the game's own pieces as they are). A
-	-- character set up tries it in the walk, where one press puts it back: asked for from here, done on that page.
+	-- Applies a start. "game" turns off every part. After setup, this opens setup, whose page applies it (`pending`).
 	function Act(key)
 		if Fighting() then return end
 		if bare then
 			pending = key
 			Shy.Setup.Again()
-			-- (Not up after all: the start is let go, not done whenever a walk next opens.)
+			-- If setup didn't open, forget it, or the next setup would apply it.
 			if not Shy.Setup.Holding() then pending = nil end
 			return
 		end
@@ -1188,14 +1162,12 @@ local function Page(parent, width, plan, bare)
 		Changed()
 	end
 
-	-- The starts: three tiles across. Recommended and Everything set every row. Choose your own sets none: it opens
-	-- the list, and what you pick there is your own mix. One under the mouse shows on the groups' marks what it holds.
 	local each = stacked and width or (width - (#STARTS - 1) * PAGE.GAP) / #STARTS
 	for i, start in ipairs(STARTS) do
 		local tile = Shy.Setup.Tile(f, each, nil, start.title, function()
 			if not start.own then return Act(start.key) end
 			own = true
-			-- (Your own from here: Home keeps it at once, as it does a row, and the walk with the rest.)
+			-- Home saves this at once. In setup it's part of the plan.
 			if not bare then Claim(start, plan) elseif Shy.Setup.Done() then Shy.Setup.Chose(start.key) end
 			for _, group in ipairs(Shy.CATEGORIES) do folds[group.key] = true end
 			Changed()
@@ -1217,11 +1189,10 @@ local function Page(parent, width, plan, bare)
 		f.starts[i] = tile
 		if bare then Shy.HubTurn() end
 	end
-	-- (Gamepad: the pad starts on the start that is lit.)
+	-- With a gamepad, the cursor begins on the highlighted start.
 	UI.PadFirst(f, function() return f.lit end)
 
-	-- Set up, the page's last line: your setup as a code for a friend, and the way back to the game's own UI. At its
-	-- right end, whether the addons' data was made for this game (Client.lua): quiet when it was.
+	-- The last line. f.data says so if the addons' data is for another game version (Client.lua).
 	if bare then
 		f.foot = CreateFrame("Frame", nil, f)
 		f.foot:SetSize(width, PAGE.LINK)
@@ -1243,7 +1214,7 @@ local function Page(parent, width, plan, bare)
 				Shy.Leave.Open()
 			end)
 			if last then f.leave:SetPoint("LEFT", last, "RIGHT", PAGE.GAP, 0) else f.leave:SetPoint("LEFT") end
-			Help(f.leave, "Back to the game's UI", "Shows what gets put back, then turns everything of ours off for this character.")
+			Help(f.leave, "Back to the game's UI", "Keep the game's look, start setup over, or turn these addons off.")
 		end
 		f.data = UI.Text(f.foot, "", UI.TYPE.note, false, C.dim)
 		f.data:SetPoint("RIGHT")
@@ -1251,7 +1222,7 @@ local function Page(parent, width, plan, bare)
 		Shy.HubTurn()
 	end
 
-	-- A group at once: every row to its last choice (ours, or on), or, once all are there, to its first (the game's, or off).
+	-- "Turn all on" sets every row of a group to its last choice, "Turn all off" to its first.
 	local function All(line)
 		if Fighting() then return end
 		own = true
@@ -1264,8 +1235,7 @@ local function Page(parent, width, plan, bare)
 		end
 		Changed()
 	end
-	-- A group's line told what stands: each mark, its count, and whether all of it is on. With a start under the
-	-- mouse (f.peek), what that start would turn on.
+	-- Updates a group's heading. f.peek: the start the mouse is over. The headings then show what it would turn on.
 	local function On(item)
 		if f.peek then return Would(item, f.peek, f.peeked, plan) end
 		return Lit(item, Choice(item, plan))
@@ -1283,7 +1253,7 @@ local function Page(parent, width, plan, bare)
 			if line.listed then Tell(key, line) end
 		end
 	end
-	-- A group opened or shut, here and on every page that lists it.
+	-- Opens or closes a group. open nil: the opposite of now.
 	function f:Fold(key, open)
 		if open == nil then open = not folds[key] end
 		folds[key] = open and true or nil
@@ -1295,11 +1265,12 @@ local function Page(parent, width, plan, bare)
 		if bare then Shy.Hub.Grew() end
 	end
 
-	-- What is laid, in order: a group's line, its rows while it stands open, the room under them. `upto`: the next to
-	-- lay; `y`: where.
-	-- (laying: Lay's own pass, which the page's Refresh follows; a kept row laid in a later turn is read then.)
+	-- queue    what to lay out, in order: { group, items } a heading, { item } a row, { gap } the space below a group
+	-- upto, y  the next entry, and its position
+	-- laying   true during Lay. Refresh runs after it, so reused rows don't have to update themselves
+	-- spined, spinedAt, spinedKey   the heading of the open group, where its rows start, and its key
 	local queue, upto, y, laying = {}, 1, 0, false
-	local spined, spinedAt, spinedKey   -- the open group being laid, where its rows start, its key
+	local spined, spinedAt, spinedKey
 	local function Queue()
 		wipe(queue)
 		for _, group in ipairs(Shy.CATEGORIES) do
@@ -1314,16 +1285,15 @@ local function Page(parent, width, plan, bare)
 			end
 		end
 	end
-	-- (What opens under a row, kept for the same extras.)
 	local function UnderKey(part, pieces)
 		local key = part.name
 		for _, piece in ipairs(pieces) do key = key .. " " .. tostring(piece) end
 		return key
 	end
-	-- One laid. False, laying nothing, where it would make something and `may` is false.
+	-- Lays out one entry. may: whether it's allowed to make new frames. Returns false if it would have to but isn't.
 	local function One(e, may)
 		if e.gap then
-			-- (An open group ends here: its spine runs down beside its rows to this point.)
+			-- The end of an open group: draw the line next to its rows down to here.
 			if spined then spined:Spine(y - spinedAt) end
 			spined = nil
 			y = y + PAGE.BREAK
@@ -1349,7 +1319,7 @@ local function Page(parent, width, plan, bare)
 			return true
 		end
 		local item = e.item
-		-- (A row an item, and anew when its choices change: ours for it came or went.)
+		-- The number of choices is in the key, so the item gets another row if that changes.
 		local key = item.key .. #Choices(item)
 		local row = f.pool[key]
 		local pieces = item.part and Opens(item.part, plan)
@@ -1365,7 +1335,6 @@ local function Page(parent, width, plan, bare)
 		row:ClearAllPoints()
 		row:SetPoint("TOPLEFT", 0, -y)
 		row:Show()
-		-- (A group just clicked open: its rows come in gently, as every fold's do.)
 		if f.opening and f.opening == spinedKey then UI.FadeIn(row, UI.FOLD_HEAD.fade) end
 		f.rows[#f.rows + 1] = row
 		y = y + ROW.h
@@ -1384,9 +1353,10 @@ local function Page(parent, width, plan, bare)
 		end
 		return true
 	end
-	-- Laid on from where it stopped: what is kept, and what is new until `stop` (debugprofilestop) passes; with
-	-- `seen`, all that stands in sight whatever the time. No stop: all of it. True once it is all laid.
-	-- cut: laid by the room's own build, which may end its turn between two rows (Shy.HubTurn).
+	-- Continues the layout. Returns true when it's finished.
+	--   stop   make no new frames after this debugprofilestop() time. nil: no limit
+	--   seen   the page is visible, so finish the part that fits on the screen in any case
+	--   cut    called while the /shy window builds the page, so it may pause between rows (Shy.HubTurn)
 	local function Step(stop, seen, cut)
 		while upto <= #queue do
 			if cut then Shy.HubTurn() end
@@ -1395,7 +1365,6 @@ local function Page(parent, width, plan, bare)
 			upto = upto + 1
 		end
 		local tall = math.max(1, y)
-		-- (The page's last line stands under all of it, wherever that has come to.)
 		if f.foot then
 			if f.foot.at ~= y then
 				f.foot.at = y
@@ -1405,21 +1374,19 @@ local function Page(parent, width, plan, bare)
 		end
 		if math.abs(f:GetHeight() - tall) > 0.5 then f:SetHeight(tall) end
 		if upto <= #queue then return false end
-		-- (Laid whole in a later turn: the window measures the room again.)
 		if bare and not f.whole and not laying then Shy.Hub.Grew() end
 		f.whole = true
 		return true
 	end
-	-- The rest in the /shy window's spare frames, a few a frame: first in line while the room shows.
 	local function Warm(deadline) return Step(deadline) end
-	-- (In sight as it first shows, if the turns haven't laid it yet.)
+	-- Runs when the page is first shown.
 	local function InSight()
 		if upto > #queue then return end
 		Step(debugprofilestop(), true)
 		if upto <= #queue then Shy.HubWarm(Warm, true) end
 	end
 
-	-- cut: the page's own first laying, in the room's build (Step).
+	-- cut: see Step.
 	Lay = function(cut)
 		laid = Signature()
 		for _, line in pairs(f.captions) do
@@ -1432,7 +1399,7 @@ local function Page(parent, width, plan, bare)
 		Queue()
 		upto, y, f.whole = 1, head, false
 		laying = true
-		-- (In sight: what can be seen at once. Out of sight, made ahead: only what is kept; the rest in turns.)
+		-- With the current time as the limit, it only makes new frames for what's visible.
 		local seen = f:IsVisible()
 		if sight then Step(debugprofilestop(), seen, cut) else Step(nil, nil, cut) end
 		laying = false
@@ -1443,19 +1410,18 @@ local function Page(parent, width, plan, bare)
 	end
 
 	function f:Refresh()
-		-- (A start picked on a set-up character's Home, tried here: Act, with `pending` let go first.)
+		-- A start that was picked on Home. Clear `pending` first, because Act calls Refresh again.
 		if pending and not bare then
 			local key = pending
 			pending = nil
 			return Act(key)
 		end
-		Forget()   -- (the game's list read once for the whole page)
+		Forget()
 		self.readAt = read.stamp
 		if Signature() ~= laid then Lay() end
 		for _, row in ipairs(self.rows) do row:Refresh() end
 		for _, open in ipairs(self.opens) do open:Refresh() end
 		self:Glance()
-		-- (None of the starts as it stands: your own.)
 		local at = Which(plan.features)
 		for _, tile in ipairs(self.starts) do
 			local lit = (at or STARTS[1]) == tile.start
@@ -1470,12 +1436,12 @@ local function Page(parent, width, plan, bare)
 		end
 		local mix = at and not at.own and ("%s: %d on"):format(at.title, n)
 			or n == 0 and "Nothing of ours is on."
-			or ("Your own mix: %d on"):format(n)
+			or ("Your picks: %d on"):format(n)
 		if self.mixed ~= mix then
 			self.mixed = mix
 			self.mix:SetText(mix)
 		end
-		local any = #Named(plan.features) > 0
+		local any = CountOn(plan.features) > 0
 		if self.anyOn ~= any then
 			self.anyOn = any
 			self.off:SetShown(any)
@@ -1495,9 +1461,8 @@ end
 
 if not (Shy.Setup and Shy.Setup.Step) then return end
 
--- Outside a walk there is no plan: the rows read what stands. `live` holds it as a plan does (each part on or off,
--- each extra as it is), read again when a part came or went. `now` is the plan of whoever asks: the walk's while one
--- is open, else that.
+-- `now` works like a plan: it's setup's plan while setup is open, and otherwise `live`, which has the current values.
+-- live.fresh: features and pieces are up to date. live.tally: live.said is.
 local live = { features = {}, pieces = {} }
 function Stale()
 	live.fresh, live.tally = nil, nil
@@ -1505,8 +1470,7 @@ function Stale()
 	Forget()
 	if Shy.HubBriefStale then Shy.HubBriefStale("home") end
 end
--- (What a row shows may change with no part coming or going: a game option (a game piece's switches), a setting (a
--- part's extras, its look), the theme. Read again then; how many are on stays.)
+-- A game option, a setting or the theme changed. Rows may have to update, but not the number of parts that are on.
 do
 	local function Reread()
 		live.fresh = nil
@@ -1544,7 +1508,7 @@ local now = setmetatable({}, {
 Shy:On("SHY_JOINED", Stale)
 Shy:On("SHY_SLEPT", Stale)
 
--- A row for whoever shows one elsewhere: the same row, picked the same way.
+-- The item for a row's key, or nil if there's no such row now.
 local function Item(key)
 	for _, game in ipairs(GAMES) do
 		if game.key == key then return Offered(game) and { key = key, game = game } or nil end
@@ -1557,7 +1521,7 @@ function Shy.Parts.Keys()
 	local out = {}
 	for _, group in ipairs(Shy.CATEGORIES) do
 		for _, game in ipairs(GAMES) do
-			-- (A piece is a setting, found as one: not told twice.)
+			-- Leave out spell alerts: the search already finds them as a setting.
 			if game.group == group.key and Offered(game) and not game.piece then
 				out[#out + 1] = { key = game.key, title = game.title, words = table.concat(game.says, " ") }
 			end
@@ -1573,8 +1537,6 @@ function Shy.Parts.Keys()
 	return out
 end
 function Shy.Parts.Has(key) return Item(key) ~= nil end
--- A part turned on or off from elsewhere, as its row's pick does: in a walk through the walk's plan. False when it
--- can't be (no such part, or a fight).
 function Shy.Parts.Turn(key, on)
 	local item = Item(key)
 	if not (item and item.part) or Fighting() then return false end
@@ -1594,28 +1556,25 @@ function Shy.Parts.Row(parent, width, key)
 	end)
 end
 
--- The window's Home, for a character set up: the page itself, each row kept as it is picked.
+-- Home in the /shy window.
 Shy.HubSection("home", function(page, top)
 	local f = Page(page, page.width, now, true)
 	Shy.HubPlace(page, f, top)
 	if Shy.HubSized then Shy.HubSized(f) end
-	-- (Read again only once something it shows may have changed: Stale. Who you are playing, each time: a level
-	-- gained or the profile changed since.)
+	-- When it's shown again, only the character band always updates, for a new level or profile.
 	return f, function()
 		if f.readAt ~= read.stamp then f:Refresh() else f.band:Tell(false) end
 	end
 end)
--- (Made while the window is open, its rows a few a turn: it comes up at once.)
 if Shy.HubAhead then Shy.HubAhead("home") end
 
--- Where you stand, under Home's name on the rail: the start you are on, else how many of ours are on.
+-- The text below "Home" on the rail: the start, or how many parts are on.
 local function Standing(plan)
 	local start = Which(plan.features)
 	if start and not start.own then return start.title end
-	local n = #Named(plan.features)
+	local n = CountOn(plan.features)
 	return n == 0 and "Nothing of ours on" or (n .. " on")
 end
--- (Asked again once stale (Stale), as a part loads, comes or goes.)
 Shy.HubBrief("home", function()
 	if Walk() then return nil end
 	if not live.tally then
@@ -1626,26 +1585,24 @@ Shy.HubBrief("home", function()
 end, true)
 Shy:On("SHY_ADDON_LOADED", function() Stale() end)
 
--- (The window closed: where each row stands when it next opens is its "As it was". A walk keeps its own.)
+-- Forget "As it was" when the window closes, except during setup.
 Shy:On("SHY_HUB_CLOSED", function()
 	if not Shy.Setup.IsOpen() then first, own, chosen = nil, nil, nil end
 	Stale()
 end)
 
--- Home's page in setup's walk, the walk's first: the same page, nothing kept until the foot's button. (bare: it
--- draws its own top, the band and the question.)
+-- Home in setup. The fields are explained in Setup.lua.
 Shy.Setup.Step({
-	id = "features", order = 2, title = "Home", glyph = "home", guided = true, bare = true,
+	id = "features", order = 2, title = "Home", guided = true, bare = true,
 	brief = Standing,
-	-- (One always there comes in as setup opens if it isn't yet: the console, our action bars.)
+	-- Also turns on the X-Shy-Always parts that aren't on yet.
 	Plan = function(plan)
 		plan.features = {}
 		for _, part in ipairs(List()) do
 			if part.always and not part.on and not Shy.Bare() then Put(part.name, true) end
 			plan.features[part.name] = part.always or part.on
 		end
-		-- (A first setup starts where its start stands, the game settings it brings with it: the one picked, or your own.
-		-- Set up already: yours since are left alone, and no start is picked until you pick one.)
+		-- A first setup begins with a start already picked. After that there's none until you pick one.
 		extras, plan.start = nil, nil
 		for _, key in ipairs(Shy.Setup.BROUGHT) do
 			if plan.claimed then plan.claimed[key] = nil end
@@ -1653,46 +1610,24 @@ Shy.Setup.Step({
 		if not Shy.Setup.Done() then Claim(Which(plan.features) or chosen or STARTS[1], plan) end
 	end,
 	Build = function(parent, width, plan) return Page(parent, width, plan) end,
-	Lines = function(plan)
-		local names = Named(plan.features)
-		local lines = {}
-		if #names == 0 then
-			lines[1] = { text = "Nothing of ours on yet", sub = "The game as it is. Turn any of it on later at Home." }
-		else
-			lines[1] = { text = "On: " .. table.concat(names, ", "):lower() }
-		end
-		-- (The game's own pieces: each one's choice.)
-		local said = {}
-		for _, game in ipairs(GAMES) do
-			if Offered(game) then
-				local item = { game = game }
-				-- (A name keeps its capital: Forever, the family's.)
-				local word = Choices(item)[Choice(item, plan)]
-				if word ~= "Forever" and word ~= Shy.Brand.FAMILY then word = word:lower() end
-				said[#said + 1] = game.title .. ": " .. word
-			end
-		end
-		if #said > 0 then lines[#lines + 1] = { text = table.concat(said, ", ") } end
-		return lines
-	end,
-	-- (Each went on or off as it was ticked: Finish keeps it, with the reload one turned off waits for.)
+	-- A part that's off but still loaded needs a reload.
 	owes = function(plan)
 		for _, part in ipairs(List()) do
 			if part.loaded and not part.asleep and plan.features[part.name] == false then return true end
 		end
 		return false
 	end,
-	-- (Set up already: another start picked, or a pick that stands in a setting and not in the plan.)
+	-- Most of this page's changes aren't in the plan, so compare snapshots.
 	stirred = function(plan)
 		if not (first and Shy.Setup.Done()) then return false end
 		return (plan.start ~= nil and plan.start ~= Shy.Setup.Preset()) or Bring.Differ(first, Raw())
 	end,
 	whole = true,
 	Run = function(plan)
-		first, own, chosen = nil, nil, nil   -- (kept: the next setup takes what stands then)
+		first, own, chosen = nil, nil, nil
 		Bring.Tell(plan)
-		-- (What the starts set is the profile's. A first Finish goes to a profile of its own, and it follows as it
-		-- stands now. A profile you join keeps its own, but for the row of the core's.)
+		-- These settings are in the profile. If Finish makes a new one, set them there too (Later). If it switches to an
+		-- existing one, only set the spell alerts, because they have a row on this page.
 		local act = plan.profile and Shy.Setup.Act(plan) or "stay"
 		if act ~= "stay" then
 			local rows = {}
@@ -1703,19 +1638,17 @@ Shy.Setup.Step({
 		end
 		return Wear(plan.features)
 	end,
-	-- (An older setup kept the alerts alone, by their row.)
+	-- rows.alerts: the format of an older version.
 	Later = function(rows)
 		if rows.alerts ~= nil and rows["Core.alerts"] == nil then rows["Core.alerts"] = rows.alerts end
 		Shy.Settings.Batch(function() Bring.Restore(rows) end)
 	end,
-	Wear = function(plan) Wear(plan.features) end,
 	Worn = function()
 		local kept = {}
 		for _, part in ipairs(List()) do kept[part.name] = part.on end
-		-- (Everything as it stood before setup put anything on this time, taken anew: closing without Finish puts it back,
-		-- the parts Set it up brought in with the rest.)
 		kept.fight = Afresh()
-		-- (One always there stays. A first setup closed without Finish puts back one that can leave at once: our bars.)
+		-- For the parts, use the snapshot from before Shy.Setup.Defaults. X-Shy-Always parts stay on, but if a first setup
+		-- is closed, those that can turn off without a reload do.
 		local trying = not Shy.Setup.Done()
 		for _, part in ipairs(List()) do
 			local stays = part.always and not (trying and part.live)
@@ -1725,24 +1658,22 @@ Shy.Setup.Step({
 		kept.off = off and Shy.CopyTable(off) or nil
 		return kept
 	end,
-	-- (One brought in can't leave until a reload: the reload is asked for. moving: Finish switched profile. What is
-	-- on is the character's, not the profile's: it stays as picked.)
-	-- (What the starts set is: the profile left gets its own back.)
+	-- moving: Finish switches to another profile. The old one gets its settings back, but the parts stay as picked,
+	-- because they're saved for the character.
 	PutBack = function(kept, moving)
 		if moving then return Bring.Restore(kept.fight.brings, true) end
 		Restore(kept.fight)
 		first, own, chosen, extras = nil, nil, nil, nil
 		Bring.LetGo()
 		if Wear(kept) then Shy.Reload("A quick reload puts the rest of your game back.", true) end
-		-- (What you had switched off by hand: a start picked forgets it, and putting that back remembers.)
+		-- The parts you had turned off by hand. Picking a start cleared the list.
 		Shy.Setup.Record().off = kept.off
 	end,
 })
 
--- The parts the recommended start holds (X-Shy-Default), brought in as a character starts setup: on by default,
--- yours to turn off on this page.
+-- Leaves the game pieces alone. Those only change if you pick something on the page.
 function Shy.Setup.Defaults()
-	before, own, chosen = Raw(), nil, STARTS[2]   -- (what stood before Set it up: "As it was", and what closing without Finish puts back)
+	before, own, chosen = Raw(), nil, STARTS[2]
 	local picks = Start(STARTS[2])
 	for name, on in pairs(picks) do
 		if on then
@@ -1755,25 +1686,22 @@ function Shy.Setup.Defaults()
 	Quests(STARTS[2], nil)
 	SPECIAL.ShySkin.Set(STARTS[2].look)
 	Bring.Start(STARTS[2])
-	-- (What you see in a fight is left as you have it: it changes only as you pick on the page, or a start there.)
+	Bring.First()
 end
 
--- Parts on the family's change card (Shy.Changes), each with what it does.
--- Off and waiting for you (Shy.NewParts): new to you and left off by your start.
--- Ticked to begin with: "Turn on" brings in the ticked ones and the rest stay off; "Not now" leaves them all off.
--- Either way they're answered, and never asked about again. One alone is the card's question, with no box.
--- Switched on for you by your start (Shy.Added): shown once, ticked. An unticked one goes off and stays off.
+-- Two jobs for the change card (Shy.Changes).
+--   parts   new parts that are off (Shy.NewParts). Asked once. A single one is shown as a question, without a box
+--   added   new parts that were turned on, because your start includes them (Shy.Added). Unticking one turns it off
 local OFFER = { title = "New in Shy", yes = "Turn on", keep = "Not now",
 	one = "%s is new. It's off for you for now.",
 	many = "These are new, and off for you for now. Untick any you'd rather skip.",
 	added = "On for you now", untick = "Untick any you don't want." }
--- A part's line on the card: what it does, as a sentence.
+-- What a part does, with a period at the end.
 local function Does(part)
 	local words = part.words or ""
 	if words == "" then return nil end
 	return words:find("[%.!?]$") and words or (words .. ".")
 end
--- (Where the family has no change card, Home marks them alone.)
 if Shy.Changes then Shy.Changes.Add({
 	id = "parts", order = 20, title = OFFER.title, yes = OFFER.yes, keep = OFFER.keep,
 	words = function(rows)

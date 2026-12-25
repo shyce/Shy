@@ -1,9 +1,11 @@
--- The debuffs you pick: one long list to search, under headings by whose they are, each row a picture, a name and
--- what it does. Two lists are filled from it: Always show (on every enemy's plate, whoever cast it) and Never show.
+-- The window where you pick which debuffs nameplates always or never show.
+--
 --   ns.Picker.Open(list)   "always" or "never"
--- What is on your target stands first, out of a fight, so a debuff can be added from the mob it is on. In a fight
--- the game keeps what a mob wears, so that part is empty then.
--- Only debuffs: the game lets a debuff on an enemy be picked by its spell, never an enemy's buff (Auras.lua).
+--
+-- Your target's debuffs are listed first, except in combat, when the game hides them. Then each class's, from Data.
+-- Buffs aren't here because the game can't filter an enemy's buffs by spell (see Auras.lua).
+--
+-- A debuff is saved by the spell ID of its first rank, called its key here.
 
 local ADDON, ns = ...
 local UI, Theme, Skin = Shy.UI, Shy.Theme, Shy.Skin
@@ -17,10 +19,10 @@ local PICK = { W = 380, H = 540, PAD = 12, TABS = 30, SAYS = 20, SEARCH = 26, GA
 local LISTS = { "always", "never" }
 local TITLES = { always = "Always show", never = "Never show" }
 local SAYS = {
-	always = "On every enemy's plate, whoever cast them.",
-	never = "Never on a plate, yours included.",
+	always = "Shown on every enemy, whoever cast them.",
+	never = "Never shown, yours included.",
 }
--- What a debuff does, as its row says it.
+-- What a debuff does, by the kind it has in Data.
 local KINDS = {
 	dot = "Damage over time", stun = "Stun", fear = "Fear", daze = "Disorient", root = "Root", silence = "Silence",
 	slow = "Slow", armor = "Lowers armor or resistance", hurt = "It takes more damage", heal = "Cuts healing",
@@ -30,12 +32,13 @@ local KINDS = {
 local box, tabs, says, search, list, count, none
 local which = "always"
 local typed = ""
-local entries, groups, index   -- key -> entry; { title, keys }; the search's
+-- Filled by Learn: entries[key], a list of { title, keys } per class, and the search index.
+local entries, groups, index
 local ranges = {}
 
 local function Top() return UI.HEAD.window.line + UI.LINE + 6 end
 
--- Every debuff of the generated list, once: its first rank is its key.
+-- Reads the debuffs from Data the first time they're needed. Each has the kind first, then all its ranks.
 local function Learn()
 	if entries then return end
 	entries, groups, index = {}, {}, Shy.Search.New()
@@ -44,7 +47,7 @@ local function Learn()
 	for class in pairs(ns.debuffs) do order[#order + 1] = class end
 	local function Title(class) return LOCALIZED_CLASS_NAMES_MALE[class] or class end
 	table.sort(order, function(a, b)
-		if (a == mine) ~= (b == mine) then return a == mine end   -- yours first
+		if (a == mine) ~= (b == mine) then return a == mine end   -- your class first
 		return Title(a) < Title(b)
 	end)
 	for _, class in ipairs(order) do
@@ -64,7 +67,8 @@ local function Learn()
 	end
 end
 
--- A debuff the list doesn't hold (a mob's own, a trinket's): made the first time it is met.
+-- The entry for any rank of a debuff. One that isn't in Data, like a trinket's, gets a new entry. nil if the game has
+-- no name for it.
 local function Entry(spell)
 	Learn()
 	local all = ns.Auras.Ranks(spell)
@@ -80,7 +84,7 @@ local function Entry(spell)
 	return entry
 end
 
--- What your target wears now. In a fight the game keeps it: nothing then.
+-- Keys of the debuffs on your target. Empty while the game hides them.
 local function OnTarget()
 	local out = {}
 	if InCombatLockdown() or C_Secrets.ShouldAurasBeSecret() or not UnitExists("target") then return out end
@@ -123,7 +127,7 @@ end
 
 local Draw
 
--- Picked or let go: in this list, and out of the other. The plates follow at once, or after the fight.
+-- Adds or removes a debuff in the open list. A debuff can only be in one of the two. In combat, plates update after it.
 local function Toggle(entry)
 	local db = ns.T.db
 	local other = which == "always" and "never" or "always"
@@ -196,21 +200,31 @@ local function Head(title)
 	return head.item
 end
 
--- What is listed: your target's debuffs, then each class's, then any others you picked; with words typed, only
--- what they find.
+-- Returns the items for UI.List (headings included) and the number of debuffs among them.
 local function Listed()
 	Learn()
+	-- Both of these add debuffs that aren't in Data to the search index, so they come before the search.
+	local worn, others = OnTarget(), {}
+	for _, name in ipairs(LISTS) do
+		for key, on in pairs(ns.T.db[name]) do
+			local entry = on and Entry(key)
+			if entry and entry.other then others[#others + 1] = entry.key end
+		end
+	end
+	table.sort(others, function(a, b) return entries[a].name < entries[b].name end)
 	local found
 	if typed ~= "" then
 		found = {}
 		local ids, n = index:Find(typed)
 		for i = 1, n do found[ids[i]] = true end
 	end
-	local items, rows = {}, 0
+	-- UI.List writes each item's position into the item, so a debuff can only be in the list once.
+	local items, rows, listed = {}, 0, {}
 	local function Add(title, keys)
 		local head = false
 		for _, key in ipairs(keys) do
-			if not found or found[key] then
+			if (not found or found[key]) and not listed[key] then
+				listed[key] = true
 				if not head then
 					items[#items + 1] = Head(title)
 					head = true
@@ -220,19 +234,14 @@ local function Listed()
 			end
 		end
 	end
-	Add("On your target", OnTarget())
+	Add("On your target", worn)
 	for _, group in ipairs(groups) do Add(group.title, group.keys) end
-	local others = {}
-	for key, entry in pairs(entries) do
-		if entry.other and (ns.T.db.always[key] or ns.T.db.never[key]) then others[#others + 1] = key end
-	end
-	table.sort(others, function(a, b) return entries[a].name < entries[b].name end)
 	Add("Others you picked", others)
 	return items, rows
 end
 
 function Draw()
-	if not (box and count and box:IsVisible()) then return end   -- (count: built whole)
+	if not (box and count and box:IsVisible()) then return end   -- `count` is made last, so Build is done
 	local w, h = UI.BodySize(box)
 	if issecretvalue(w) or issecretvalue(h) then return end
 	local wide = math.floor(w) - PICK.PAD * 2
@@ -254,11 +263,11 @@ end
 local open = false
 local function Build()
 	box = UI.Window({
-		id = "shyplatesdebuffs", name = "ShyPlatesDebuffs", title = "Debuffs on plates", width = PICK.W, height = PICK.H,
+		id = "shyplatesdebuffs", name = "ShyPlatesDebuffs", title = "Nameplate debuffs", width = PICK.W, height = PICK.H,
 		point = { "CENTER", "CENTER", 0, 40 },
 		shown = function() return open end,
 		onClose = function() open = false end,
-		head = { size = "window", title = "Debuffs on plates", icon = ns.T.mark },
+		head = { size = "window", title = "Nameplate debuffs", icon = ns.T.mark },
 		grip = { flow = function() Draw() end, min = { 300, 320 } },
 	})
 	local body = UI.Body(box)
@@ -301,7 +310,7 @@ local function Build()
 	count = UI.Text(page, "", 11, false, C.dim)
 	count:SetPoint("BOTTOMLEFT", 2, 0)
 	box:HookScript("OnShow", Draw)
-	-- (Your target changed, or a fight ended: what it wears is listed again.)
+	-- Both change the debuffs listed for your target.
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("PLAYER_TARGET_CHANGED")
 	events:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -318,7 +327,7 @@ function Picker.Open(name)
 end
 
 function Picker.Shown() return box ~= nil and box:IsShown() end
--- For whoever drives it without a mouse (the tests): what is listed, and a row picked.
+-- For using the picker from code. `name` is "always" or "never", or nil for the open list.
 function Picker.Listed() return Listed() end
 function Picker.Toggle(key, name)
 	if name then which = name == "never" and "never" or "always" end

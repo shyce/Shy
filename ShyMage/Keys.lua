@@ -18,8 +18,8 @@ ns.Keys = K
 local SHOW = "#showtooltip"
 local FRIEND, Either = Shy.Keys.FRIEND, Shy.Keys.Either
 
--- Every build has its main bolt on R, Fire Blast on E, its own spell on Q and its area attack on T. No build gets a
--- key for a school it never casts, so a Frost mage has no Fireball.
+-- Every build has its main bolt on R, Fire Blast on E, its signature spell on Q and its area attack on T. No build gets
+-- a key for a school it never casts, so a Frost mage has no Fireball.
 -- With ASDF the ring finger holds S to run. What you press on the run sits under your other fingers and thumb.
 
 -- Frost builds get nothing on this key unless by names a job for them. Returns by.
@@ -76,7 +76,7 @@ local JOBS = {
 		by = { arcane = { name = "Cone", what = "Cone of Cold", SHOW, "/cast {120}" },
 			frostaoe = { name = "Ice Lance", what = "Ice Lance", SHOW, "/cast {1312002}" },
 			fire = { name = "Frostfire", what = "Frostfire Bolt, the bolt that slows", SHOW, "/cast {401502}" } } },
-	-- These stay on their own keys. A spell shouldn't sit on an easy key for a few levels and then move again.
+	-- `stay`: never on an easier key first. A spell shouldn't be on an easy key for a few levels and then move again.
 	{ name = "Scorch", key = "SHIFT-R", asdf = "SHIFT-R", stay = true, what = "Scorch",
 		SHOW, "/cast {2948}",
 		by = Frost({ arcane = { name = "Missiles", what = "Arcane Missiles", SHOW, "/cast {5143}" },
@@ -109,7 +109,7 @@ local JOBS = {
 Shy.Keys.People(JOBS)   -- racials, on Shift + 1 and 2
 Shy.Keys.Carried(JOBS, { drink = true, stone = true, potion = Shy.Keys.MANA })
 
--- Shift + 6 to =, most used first. Sided jobs pick the spell by race, so each side gets its own cities.
+-- Shift + 6 to =, most used first. Sided jobs pick the spell by race, so each side gets its cities.
 local SIDES = { alliance = { 1, 3, 4, 7, 95 }, horde = { 2, 5, 6, 8, 96 } }
 local function Sided(what, alliance, horde)
 	local race = {}
@@ -146,6 +146,10 @@ for _, job in ipairs({
 }) do
 	JOBS[#JOBS + 1] = job
 end
+-- On a gamepad you make your water beside the button you drink it with.
+Shy.Keys.Pages(JOBS, { down = "Water",
+	near = { "Wall", "Arcane Power", "Combustion", "Intellect", "Armor" },
+	far = { "Uncurse", "Evocation" } })
 K.JOBS = JOBS
 
 -- How to play by level and build. Each step names a job above, in the order you press them. single is one enemy,

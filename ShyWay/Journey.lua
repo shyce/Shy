@@ -1,112 +1,84 @@
--- Shy.Way journeys: the quickest way from one place to another by every way there is. On foot over
--- the ground itself (Ground.lua: stairs, lifts, drops, the floor that high), and by every ride the game
--- has: a flight between flight points the character knows, a boat, a zeppelin, the Skyborne's airboat, the
--- tram, a portal. One question, one answer, the same for every addon: the card, the arrow, the maps and
--- the guides never disagree about the way.
+-- Finds the quickest way between two places, on foot and by flight, boat, zeppelin, airboat, tram and portal.
+--
+-- Data\Transit.lua has every "stop" (flight point, dock, tower, tram door, portal), the "rides" between them, and
+-- how long the walks between nearby stops take. That's a graph, and searching it is fast. Only the walks at both
+-- ends need Ground.lua, which is slow. So:
+--   1. Each of those walks starts at the least it can take: a straight line.
+--   2. The quickest way is found, and Ground.lua is asked about the walks on it.
+--   3. That repeats until every walk on the quickest way is known.
+-- Walks over T.REACH yards are only asked about when they're the first one you'd walk. Far places on the same
+-- ground are walked from stop to stop.
 --
 --   local T = Shy.Way
---   T.Place(world, north, west [, opts]) -> place      a place: { world, north, west, up, level, name }
---        opts.up: the height the place stands at (the top of a tower, not the hall at its foot);
---        opts.level: T.GROUND, T.UNDER or T.ABOVE; opts.name: what it is called. Make a place once and
---        ask with it as often as wanted.
---   T.OnMap(map, x, y [, opts]) -> place or nil        the same from a map position (x, y: 0 to 1)
---   T.Here() -> place or nil                           where the player stands; aboard a flight, a boat, a
---                                                      zeppelin or the tram, where it lands (place.aboard: how)
+--   T.Place(world, north, west [, opts]) -> place      { world, north, west, up, level, name }
+--        opts.up: its height, to tell the top of a tower from its foot. opts.level: T.GROUND, T.UNDER or T.ABOVE.
+--   T.OnMap(map, x, y [, opts]) -> place or nil        x and y are 0 to 1
+--   T.Here() -> place or nil                           your position, or where your ride or flight lands
+--                                                      (place.aboard says which kind)
 --   T.Journey(from, to [, opts]) -> journey, state, paused
---   T.Journey(from, { place, place, ... } [, opts])    to the quickest reached of several (journey.goal)
---        journey = { seconds =, goal =, key =, n =, [1..n] = leg }; a walk's seconds are as the character
---        goes (Shy.Way.Pace: ridden where they ride)
+--   T.Journey(from, { place, place, ... } [, opts])    to whichever is reached first (journey.goal)
+--        journey = { seconds, goal, key, n, [1..n] = leg }
 --        leg = { by = "walk" | "flight" | "boat" | "zeppelin" | "airboat" | "tram" | "portal",
---                from = place, to = place, seconds = the whole leg (a ride's wait and talk in it),
---                aboard = seconds riding, wait = seconds waited on average, every = seconds between two
---                departures, sure = the time was kept from riding it (not reckoned), ride = its key,
---                far = a walk too long to work out, reckoned at least this long }
---        A ride's ends are stops: places with by, name, whose ("A", "H", "" anyone's) and, for a flight
---        point, node.
---        state: nil, known. "working": being worked out; journey is the quickest found so far (or nil; a
---        walk that is known rather than a ride whose walks are not yet), a reckoning and not yet the way:
---        journey.doing = { from = place, to = place } is the walk on it the ground is working out, and
---        SHY_TERRAIN is sent when there is more. SHY_JOURNEY (to, journey, state) is sent when the walk being
---        timed or the best so far changes, and once it is known: what shows the way can say so at once. "far": a walk on it is too long to work out, and no
---        other way reaches. A nil
---        journey with a nil state: no way at all is known (a place the ground doesn't reach).
---        paused: true with "working" where the journey stopped on its own time (PLAN): asked again, at once or
---        on the next turn, it goes on from there. nil with "working": it waits on the ground, and is told by
---        `done` or SHY_TERRAIN; asking again before then finds the same.
---        opts.lead: the journey being followed; it is kept until another is clearly quicker (STAY)
---        opts.by: { flight = false, boat = false, ... }: ways not to take
---        opts.now: worked out on the spot (a test, a generator), never "working"
---        Under a loading screen or in a dungeon (T.Held, Way.lua) every journey is nil and "working", one asked
---        on the spot too: SHY_TERRAIN says when to ask again.
---        opts.done: called once when a walk this journey waits on is known (Shy.Way.Ask's `done`): whoever
---        asked asks again then, in that frame, and need not wait for the news, which comes a second apart
---   T.Follow(journey), T.Following() -> journey        the journey the player follows now, as whoever leads them
---                                                      says (one at a time; nil: none)
---   T.Flights() -> { [node] = true }                   the flight points the character knows
---   T.KnowsFlight(name) -> bool                        ... one by its name or a part of it ("Crossroads")
---   T.FlightsRead([world]) -> bool                     whether those are known at all in that world (default: here):
---                                                      a flight master's map opened there, or they began at level 1
---   T.FlightNew(node) -> bool                          a point they lack is surely new: a known point flies to it
---                                                      straight, so it would have shown (a map shows only what it reaches)
---   T.CanFly(from, to) -> bool or nil                  whether the character can take a flight to the point named
---        `to` (its name or a part of it): one of their side they know, reached over points they know from the
---        point at the place `from` (the one beside it, theirs by talking to its master); from nil: from anywhere.
---        nil where that can't be told: `to` is no flight point of their side
---   T.Learn(node [, quiet])                            ... one more (the flight master's map teaches them);
---                                                      quiet: no SHY_TERRAIN (many at once)
---   T.Kept(ride, seconds [, aboard])                   a ride timed from its stop to where it lands (aboard: from
---                                                      setting off); each the mean of the last few (Ride.lua times them)
---   T.Rides(), T.Stops()                               every ride ({ from, to, by, aboard, wait, whose, key, line,
---                                                      boat }) and every stop
---   T.Boats(), T.Legs()                                every boat (the stops it calls at, in order) and every leg
---                                                      of one (its way from a stop to the next)
---   T.Via(ride) -> { stop, ... }                       the stops its boat calls at on the way
---   T.RideSeconds(ride [, aboard]) -> seconds, sure    a ride as the character takes it, its wait in it (aboard: none)
+--                from, to = places. For a ride they're stops, which also have by, name, whose ("A", "H" or "" for
+--                     both) and node (flight points)
+--                seconds = the whole leg, waiting included
+--                aboard = seconds riding, wait = average seconds waiting, every = seconds between departures
+--                sure = the time comes from riding it before, ride = its key
+--                far = true: a walk too long to work out. seconds is the least it can take. }
+--        state: nil when done. nil without a journey: there's no way.
+--               "far": it has a walk too long to work out, and there's no other way.
+--               "working": not done. journey is the best so far, or nil. journey.doing = { from, to } is the walk
+--               being worked out. SHY_TERRAIN fires when there's more.
+--        paused: with "working", it only ran out of time (PLAN) and continues when you call again. Without paused,
+--               calling again before SHY_TERRAIN or opts.done changes nothing.
+--        opts.lead: the journey you're following. It's kept until another is clearly quicker (STAY).
+--        opts.by: { flight = false, boat = false, ... }: rides not to use
+--        opts.now: don't return until it's done. Slow, for tools only.
+--        opts.done: called once when a walk it's waiting for is known, so you can call again without waiting for
+--               SHY_TERRAIN
+--        While T.Held() (Way.lua) it's always nil, "working".
+--   T.Follow(journey), T.Following() -> journey        the journey you're being led along, or nil
+--   T.Flights() -> { [node] = true }                   the flight points this character knows
+--   T.KnowsFlight(name) -> bool                        name can be a part of it ("Crossroads")
+--   T.FlightsRead([world]) -> bool                     whether we know which ones they know in that world (default:
+--                                                      here). True after opening a flight master's map there.
+--   T.FlightNew(node) -> bool                          true if we're sure they don't know it
+--   T.CanFly(from, to) -> bool or nil                  whether they can fly to the point named `to` (or a part of its
+--                                                      name) from the flight master near the place `from`, or from
+--                                                      anywhere if that's nil. nil if their side has no such point.
+--   T.Learn(node [, quiet])                            adds a flight point. quiet: don't fire SHY_TERRAIN.
+--   T.Kept(ride, seconds [, aboard])                   saves how long a ride took, with the wait, or without it if
+--                                                      aboard is true. Averages the last few.
+--   T.Rides(), T.Stops()                               rides: { from, to, by, aboard, wait, whose, key, line, boat }
+--   T.Boats(), T.Legs()                                see their definitions
+--   T.Via(ride) -> { stop, ... }                       the stops on the way
+--   T.RideSeconds(ride [, aboard]) -> seconds, sure    how long it takes, with the wait, or without it if aboard is
+--                                                      true
 --
--- How: two levels. The stops (every flight point, dock, zeppelin tower, airboat landing, tram door and
--- portal) are a graph, shipped (Data\Transit.lua): the rides between them, and the seconds on foot between
--- two stops of one ground up to REACH yards apart, worked out over its floors when the ground was made. That
--- graph carries every long way, by ride, flight or foot, and costs nothing to look up. The ground itself
--- (Ground.lua) is asked only for the short walks at the ends: from the place a journey starts to the stops
--- within REACH of it, from those within REACH of where it ends, and straight there where the two are that
--- near. A place with no stop so near is joined to its NEAREST few. Each of those walks starts as the
--- straight line at a runner's best pace, which no walk beats; the quickest way is found, each walk on it is
--- asked of the ground, and the way is found again, until the quickest is walked all over ground known. Only
--- the few walks that could have been quicker are asked. A walk the ground can't work out (too far, round
--- a mountain) is a last resort: taken only where no other way reaches at all. One longer than REACH is
--- searched only where it is the walk from where someone stands, straight to the goal or to a stop of theirs:
--- the next one walked. Any other is reckoned at its least and never searched (it would run across the
--- continent for a walk nobody takes yet), and searched once it is the next. A walk from where someone
--- stands to a stop is searched from the stop, and a walk to the goal from the goal, so each search is kept
--- however the player moves, and shared by every journey to that goal.
---
--- Far apart on foot, a journey walks from stop to stop (journey legs of walks one after another): each a
--- chunk the ground finds quickly, and a trail leads along them one at a time (Trail.lua).
+-- Event: SHY_JOURNEY (to, journey, state) when a journey being worked out changes, and when it's done.
 
 local _, ns = ...
 local T = Shy.Way
 local Flight = T.Flight
 
-local FOOT = 7               -- yards a second: a runner's pace, as the ground reckons every walk
-local BOUND = 1.05           -- no walk is quicker than the character's pace times this (a little over it: a lower bound)
-local PACE = FOOT            -- yards a second: the character's pace (T.Pace: a runner's, or their mount's), read as a
-local RUN = PACE * BOUND     -- journey is asked for; and what no walk is quicker than
-local TALK = 10              -- seconds at a flight master before a flight
-local STAY = 1.2             -- the journey being followed is kept until another takes less than its time over this
-local LEAD_NEAR = 40         -- yards: ... while it ends this near the place asked for (a camp's middle moves a little)
-local GAIN = 0.9             -- a ride is taken where it takes no more than this share of the walk ...
-local SPARE = 45             -- ... and spares this many seconds of it
-local LONGEST = 1800         -- seconds: a ride timed longer than this was something else
-local RUNS = 5               -- rides a kept time is the mean of
+local FOOT = 7               -- running speed, yards a second
+local BOUND = 1.05           -- nobody walks a straight line faster than your speed times this
+local PACE = FOOT            -- your speed (T.Pace), updated by T.Journey
+local RUN = PACE * BOUND
+local TALK = 10              -- seconds spent at the flight master
+local STAY = 1.2             -- a new journey must be this many times quicker to replace the one you follow
+local LEAD_NEAR = 40         -- that one still counts if it ends within this many yards of the new destination
+-- A ride is only used if it takes at most GAIN times as long as walking, and saves SPARE seconds.
+local GAIN = 0.9
+local SPARE = 45
+local LONGEST = 1800         -- seconds. A longer time wasn't just the ride, so it isn't saved.
+local RUNS = 5               -- saved times average this many rides
 local BIG = 1e12
--- Yards: the longest walk asked of the ground. The shipped walks between stops reach as far, and the ground
--- finds most walks this long in a few thousand nodes. Further goes from stop to stop.
+-- The longest walk Ground.lua is asked about, in yards. The walks in Transit.lua go up to the same distance.
 T.REACH = 4000
-local NEAREST = 3            -- stops a place is joined to on foot where none is within REACH
-local LANDMARK = 1500        -- yards: ends further apart than this have the walk to their nearest stop asked first
--- Milliseconds a journey goes on asking the walks on its way, finding it again after each. Past them it is the
--- quickest found so far, "working": what was asked stays known, and the next ask goes on from there.
-local PLAN = 1
+local NEAREST = 3            -- how many stops to use if none is within REACH
+local LANDMARK = 1500        -- if the ends are further apart than this, ask about the walk to the nearest stop first
+local PLAN = 1               -- milliseconds T.Journey may take per call
 
 local SIDE = { Alliance = "A", Horde = "H" }
 
@@ -136,7 +108,6 @@ function T.OnMap(map, x, y, opts)
 end
 
 function T.Here()
-	-- (Aboard a boat, a zeppelin or the tram: where you get off, else where it lands next, Ride.lua.)
 	local ride = T.Riding and T.Riding()
 	if ride then
 		local to = ride.goal or ride.to
@@ -148,7 +119,7 @@ function T.Here()
 	if UnitOnTaxi("player") and Flight then
 		local world, north, west = Flight.Landing()
 		if world then
-			-- You'll land beside the flight master, at his height.
+			-- The height of the flight master you'll land next to.
 			local up = T.Tier.LandedAt(world, north, west)
 			local place = T.Place(world, north, west, { up = type(up) == "number" and up or nil })
 			place.aboard = "flight"
@@ -166,22 +137,21 @@ local function Straight(a, b)
 end
 
 -- The stops ---------------------------------------------------------------------------------------
--- Shy.Way.data.transit (Data\Transit.lua): stops { by, world, north, west, up, whose, name, id, node, map, x, y }
--- (x, y in hundredths of a percent; a stop's place has them 0 to 1, as T.OnMap's), rides { from,
--- to, by, seconds aboard, seconds waited, whose }, walks [stop] = { stop, seconds, ... }. A ride's key (its
--- kept time) is by its stops' ids, the same from one build to the next.
+-- Shy.Way.data.transit (Data\Transit.lua). `from`, `to` and `stop` are indexes into stops.
+--   stops   { by, world, north, west, up, whose, name, id, node, map, x, y }. x and y go to 10000.
+--   rides   { from, to, by, seconds aboard, seconds waiting, whose, boat }
+--   boats   { by, whose, stop, seconds stopped, seconds to the next, stop, ... }. legs has their lines.
+--   walks   [from] = { stop, seconds, stop, seconds, ... }
 
-local made                   -- the stops and rides as places, made from Shy.Way.data.transit once
-local version = 0            -- what is known has changed: flight points learned, a ride timed
+local made                   -- that data as stops, rides, boats and legs (Made)
+local version = 0            -- goes up when a flight point or a ride's time is learned
 
--- The walks between stops as the data has them, less those that can't be walks: an end that is no stop or is
--- on another world, further apart than any is worked out (WALK.far), or quicker than a runner over the
--- straight line (less the world's longest lift: a portal carries you most of the way). Such a walk is a
--- fault in the data. Left out it costs a link; left in it sends you the wrong way round. Counted in
--- made.dropped.
-local WALK = { far = 4000, slack = 5 }
+-- Adds the walks between stops to `made`, without the ones that can't be right: too far apart, or faster than
+-- running in a straight line (allowing for the world's longest lift). One bad walk could send you the wrong way.
+-- made.dropped counts them. made.walkTo[from][to] has the same seconds for looking one up.
+local WALK = { far = 4000, slack = 5 }   -- yards, seconds
 local function Walks(made, data)
-	local reach = {}
+	local reach = {}   -- world -> yards covered by its longest lift
 	local function Reach(world)
 		local far = reach[world]
 		if not far then
@@ -211,7 +181,6 @@ local function Walks(made, data)
 		end
 		if n > 0 then walks[index], walkTo[index] = out, to_ end
 	end
-	-- (walkTo[from][to]: the same walks looked up by their ends, a runner's seconds.)
 	made.walks, made.walkTo, made.dropped = walks, walkTo, dropped
 end
 
@@ -255,8 +224,7 @@ local function Made()
 		local out = made.out[raw[1]]
 		out[#out + 1] = ride
 	end
-	-- Each boat's legs, from each stop it calls at to the next: the ride there where one is on that boat. With
-	-- no boats known, each ride with a line is a leg of its own.
+	-- A leg goes from one of a boat's stops to the next. If the data has no boats, every ride with a line is a leg.
 	for _, boat in ipairs(made.boats) do
 		local count = #boat.calls
 		boat.legs = {}
@@ -284,7 +252,7 @@ local function Made()
 	return made
 end
 
--- What the character has: their side, the flight points they know.
+-- "A", "H", or "" for a character that hasn't picked one.
 local function Side()
 	return SIDE[UnitFactionGroup("player") or ""] or ""
 end
@@ -293,9 +261,8 @@ local function Mine(whose, side)
 	return whose == "" or side == "" or whose:find(side, 1, true) ~= nil
 end
 
--- The flight points this character knows (ShyWayDB.flightPoints, by character: [node] = true). Lists kept before
--- they were learned from the flight master's map alone held points nobody had found (the world map calls every
--- point found): they are dropped once (flightPointsKept), and the next flight map teaches them again.
+-- The flight points this character knows (ShyWayDB.flightPoints[guid] = { [node] = true }). Lists saved before
+-- version 2 had points they didn't know, so they're cleared.
 local KEPT = 2
 local function Known()
 	local saved = T.Saved()
@@ -316,9 +283,10 @@ function T.Flights()
 	return Known()
 end
 
--- Where this character's flight points have been read (ShyWayDB.flightsRead[guid]: { [world] = true, seen =
--- { [node] = true }: the points a map showed }, or born = true: met at level 1, so nothing was missed). A flight
--- master's map reads its own world only. Until then an empty list means "not known yet", not "none".
+-- What we've read of this character's flight points (ShyWayDB.flightsRead[guid]):
+--   [world] = true           a flight master's map was open there. It only shows that world.
+--   seen = { [node] = true } points a map showed
+--   born = true              we've had them since level 1, so we haven't missed any
 local function Read()
 	local saved = T.Saved()
 	saved.flightsRead = saved.flightsRead or {}
@@ -341,10 +309,8 @@ function T.FlightsRead(world)
 	return world ~= nil and read[world] == true
 end
 
--- Whether a flight point the character lacks is surely theirs to find. A map shows every point you know that it
--- can reach from where you stand, and only those, so one cut off from them may be known all the same. One that a
--- point a map showed flies to straight would have shown too: that one is surely new. (A point learned with no map
--- open says nothing of its neighbours.)
+-- A flight master's map only shows the points you know and can reach from there, so one it didn't show may still be
+-- known. But if it has a direct flight to a point the map did show, it would have been shown too.
 function T.FlightNew(node)
 	if Known()[node] then return false end
 	local read = Read()
@@ -356,8 +322,6 @@ function T.FlightNew(node)
 	return false
 end
 
--- Whether the character knows a flight point by its name or a part of it, any case ("Crossroads" is
--- "The Crossroads, The Barrens").
 function T.KnowsFlight(name)
 	local m = Made()
 	if not (m and name and name:find("%w")) then return false end
@@ -368,9 +332,7 @@ function T.KnowsFlight(name)
 	return false
 end
 
--- Whether a flight can be taken, as the journeys take them (Graph): to a point the character knows, from any point
--- of their side (talking to its master gives it), over the points they know between (Shy.Way.Flight.Route).
-local BESIDE = 150           -- yards: a flight point this near a place is the one its flight master gives
+local BESIDE = 150           -- a flight master is within this many yards of their flight point
 local function Beside(m, place, side)
 	local best, least
 	for _, stop in ipairs(m.flights) do
@@ -382,6 +344,7 @@ local function Beside(m, place, side)
 	return best
 end
 
+-- They don't have to know the point they start at: talking to its flight master teaches it.
 function T.CanFly(from, to)
 	local m = Made()
 	if not (m and type(to) == "string" and to:find("%w")) then return nil end
@@ -401,22 +364,22 @@ function T.CanFly(from, to)
 	return false
 end
 
--- Every ride there is: { from, to (stops), by, aboard, wait, whose, key, line }; and every stop.
 function T.Rides()
 	local m = Made()
 	return m and m.rides or {}
 end
 
--- (And how many of the data's walks were left out as none anyone could walk: Walks. 0 in a sound file.)
+-- Also returns how many bad walks the data has (Walks).
 function T.Stops()
 	local m = Made()
 	if not m then return {}, 0 end
 	return m.stops, m.dropped
 end
 
--- Every boat, zeppelin and airboat ({ by, whose, calls = { { stop, halted, sailed, line }, ... }, legs, index }),
--- the stops it calls at in the order it sails them; and every leg ({ from, to, by, whose, line, boat, call,
--- aboard, ride, key }), a boat's way from one stop to the next (boat.legs[n] leaves from boat.calls[n]).
+-- Boats, zeppelins and airboats: { by, whose, calls, legs, index }.
+--   calls   its stops in order: { stop, halted = seconds it waits there, sailed = seconds to the next, line }
+--   legs    boat.legs[n] leaves from boat.calls[n]: { from, to, by, whose, line, boat, call = n, aboard = seconds,
+--           ride, key }
 function T.Boats()
 	local m = Made()
 	return m and m.boats or {}
@@ -427,8 +390,6 @@ function T.Legs()
 	return m and m.legs or {}
 end
 
--- The stops a ride's boat calls at on the way, after where it leaves and before where it lands: { stop, ... }
--- (none for a boat that goes straight there).
 local NONE = {}
 function T.Via(ride)
 	local boat = ride and ride.boat
@@ -449,7 +410,6 @@ end
 
 function T.Learn(node, quiet)
 	local known, m = Known(), Made()
-	-- The other side's points are never the character's.
 	local stop = node and m and m.byNode[node]
 	if stop and not Mine(stop.whose, Side()) then return end
 	if node and not known[node] then
@@ -459,7 +419,7 @@ function T.Learn(node, quiet)
 	end
 end
 
--- Only invalidate cached graphs when a landing actually recorded a new flight time.
+-- Only rebuild the graphs if the landing saved a new flight time.
 local lastFlightTimed = ns and ns.flightTimedVersion or 0
 Shy:On("SHY_FLIGHT", function(flight)
 	if flight then return end
@@ -470,8 +430,8 @@ Shy:On("SHY_FLIGHT", function(flight)
 	end
 end)
 
--- The rides timed on this account (ShyWayDB.air.rides: [ride's key] = { s = seconds from its stop to where it
--- lands, the wait in them, n = runs; a = seconds aboard, from setting off, an = runs }).
+-- Saved ride times (ShyWayDB.air.rides): [ride key] = { s, n, a, an }. s: seconds with the wait. a: without it.
+-- n and an: how many rides each averages.
 local function Timed()
 	local saved = T.Saved()
 	saved.air = saved.air or {}
@@ -479,21 +439,18 @@ local function Timed()
 	return saved.air.rides
 end
 
--- No ride takes less than this share of its line at a transport's speed (ride.aboard): a time under it was
--- no ride's (a ride joined short of its end). Nor more than RIDE.most times the ride and a whole round of
--- waiting: a time over that had something else in it (a stand in the tram's hall, a logout aboard). Neither
--- is kept or used.
-local SHORTEST = 0.4
+-- Times that can't be right aren't saved or used: you joined late, stood around in the tram station, or logged out
+-- on the way.
+local SHORTEST = 0.4         -- of ride.aboard
 local RIDE = {
-	most = 2,                -- times the ride and a round of waiting
-	least = 60,              -- seconds any ride may take: a portal's loading screen
+	most = 2,                -- times the ride plus the longest wait
+	least = 60,              -- seconds. Any ride may take this long: a portal has a loading screen.
 }
 local function Plausible(ride, seconds)
 	if seconds == nil or seconds < (ride.aboard or 0) * SHORTEST then return false end
 	return not ride.aboard or seconds <= math.max(RIDE.least, (ride.aboard + 2 * (ride.wait or 0)) * RIDE.most)
 end
 
--- A ride's seconds, its wait in them (aboard: from setting off), and whether that was timed.
 local function RideSeconds(ride, aboard)
 	local kept = Timed()[ride.key]
 	if kept and kept.a and not Plausible(ride, kept.a) then kept.a, kept.an = nil, nil end
@@ -517,28 +474,26 @@ function T.Kept(ride, seconds, aboard)
 	version = version + 1
 end
 
--- A ride's seconds as the character will take it (kept, else reckoned with the wait; aboard: from setting off,
--- no wait), and whether timed.
 function T.RideSeconds(ride, aboard)
 	return RideSeconds(ride, aboard)
 end
 
 -- The graph ---------------------------------------------------------------------------------------
--- Made again when what is known changes (side, flight points, kept times, what may be ridden): the links
--- out of each stop, { to, seconds, kind, ride } where kind is "walk", "ride" or "flight".
+-- graph.links[stop index] = every "link" out of that stop: { from, to, seconds, kind = "walk", "ride" or "flight" }.
+-- A graph is rebuilt when your side, speed, flight points or saved times change.
 
--- (One kept for each way of travelling asked, GRAPHS at most: a route asks both on foot alone and by every ride,
--- turn about.)
-local graphs, graphCount, GRAPHS = {}, 0, 4
-local walked = {}   -- the walks between stops, by stop: { m, key, lists }
+local graphs, graphCount, GRAPHS = {}, 0, 4   -- one for each opts.by asked for (ByBits), at most GRAPHS
+local walked = {}   -- the walks between stops, shared by the graphs: { m, key, lists }
 local baseCache = {}
+-- Tables reused between calls.
 local scratch = {
 	single = {}, ends = {}, direct = {}, directTo = {}, straightTo = {}, firsts = {}, path = {}, parts = {}, oweParts = {}, nearSpare = {},
 	walkLink = { kind = "walk", exact = true }, walkPath = {},
 }
 scratch.walkPath[1] = scratch.walkLink
 
--- Cache the base and walks keys until side, pace, version, or known-flight count changes.
+-- Returns a key that changes when the graphs have to be rebuilt, the flight points you know, and the same kind of key
+-- for just the walks.
 local function Base()
 	local known = Known()
 	local count = 0
@@ -566,13 +521,13 @@ end
 
 local trees, Tree
 
+-- Returns the graph for opts.by, and true if it was just built.
 local function Graph(by)
 	local m = Made()
 	if not m then return nil end
 	local base, known, walksKey = Base()
 	local side = Side()
 	local byBits = ByBits(by)
-	-- Drop graphs built for an older base so stale graphs and their trees are freed together.
 	if graphs.base ~= base then
 		wipe(graphs)
 		if trees then wipe(trees) end
@@ -591,7 +546,6 @@ local function Graph(by)
 	graph = { m = m, stamp = byBits, walks = walksKey, links = {} }
 	graphs[byBits] = graph
 	local links = graph.links
-	-- (Made once for every graph they are the same in: each graph lists them.)
 	local walks = walked.m == m and walked.key == walksKey and walked.lists
 	if not walks then
 		walks = {}
@@ -625,10 +579,9 @@ local function Graph(by)
 			out[#out + 1] = { from = ride.from, to = ride.to, seconds = seconds, kind = "ride", ride = ride, sure = sure }
 		end
 	end
-	-- Flights: from any flight point of the character's side (they learn it there, talking to its master)
-	-- to every one they know.
+	-- You can fly from any point of your side, because talking to the flight master teaches it, but only to one you
+	-- already know.
 	if Flight and not (by and by.flight == false) then
-		-- (Those known and theirs first: few, where every flight point is many.)
 		local ends = {}
 		for _, to in ipairs(m.flights) do
 			if known[to.node] and Mine(to.whose, side) then ends[#ends + 1] = to end
@@ -650,8 +603,8 @@ local function Graph(by)
 	return graph, true
 end
 
--- A heap of { seconds, node } pairs kept in two arrays. (Of two as quick, the lower node first: what is reached
--- first never hangs on the order things were found in.)
+-- A binary heap of { seconds, node }, in two arrays. Ties go to the lower node, so the result doesn't depend on the
+-- order things were added.
 local heapS, heapN, heapCount = {}, {}, 0
 local function Push(seconds, node)
 	heapCount = heapCount + 1
@@ -689,21 +642,20 @@ local function Pop()
 	return seconds, node
 end
 
--- Of two ways to node `to` as quick, whether the one of `links` links on from node `from` is taken over the one it
--- has (legs, back: the search's tables): the one of fewer links, then the one on from the lower node. The same way
--- however the search came to them. (Asked only on a tie: a way quicker is taken, one slower isn't.)
+-- Breaks a tie between two equally quick ways to `to`: whether a new one, with `links` links and coming from `from`,
+-- replaces the one found. Fewer links win, then the lower node, so the same search always gives the same way.
 local function Wins(legs, back, links, from, to)
 	local was = legs[to]
 	return links < was or (links == was and from < back[to])
 end
 
--- Walks asked of the ground ---------------------------------------------------------------------------
+-- Walks -------------------------------------------------------------------------------------------------
 
--- Seconds over the ground from one place to another, as the character goes (T.Paced: ridden where they ride):
--- seconds; or nil and "working"; or the least it can be and "far"; or nil (no way).
+-- Asks Ground.lua how long a walk takes you. Returns seconds; nil, "working"; the least it can take, "far"; or nil if
+-- there's no way. now and done: see T.Journey.
 local function Walk(from, to, now, done)
 	if from.world ~= to.world then return nil end
-	-- A walk from a stop starts at the stop's height (from.up). Where you stand has none.
+	-- from.up is only known for stops, not for your position.
 	local seconds, state, least
 	if now then
 		seconds, state, least = T.Seconds(from.world, from.north, from.west, to.north, to.west, to.level, to.up, from.up)
@@ -713,28 +665,32 @@ local function Walk(from, to, now, done)
 	if seconds then return T.Paced(seconds) end
 	if state == "far" then return least and T.Paced(least) or Straight(from, to) / RUN, "far" end
 	if state == "working" then return nil, "working" end
-	-- No ground kept for that world: the straight line at a runner's pace, as anyone would reckon it.
+	-- No ground data: use a straight line.
 	if not T.Has(from.world) then return T.Paced(Straight(from, to) / FOOT) end
 	return nil
 end
 
 -- The journey ---------------------------------------------------------------------------------------
 
--- The ends' links: from the start to the stops near it (Near), from the stops near each goal to that goal, and
--- from the start straight to each goal of its world: { kind = "walk", from, to, seconds, exact, state }. A
--- walk longer than REACH (beyond) is never asked of the ground while another way reaches.
--- Found over the graph with every walk not yet asked at its least; each walk on the quickest way is asked;
--- again, until the quickest is all known (or what is left on it is being worked out).
--- The links out of a start and into a goal are kept, on the graph they were made on: a route asks a journey to
--- each of its stops at once, all from where the player stands, and the same journeys again at every build, so
--- each walk on them is asked of the ground once, and nothing is made again for every stop or every build. A
--- walk the ground knows (its seconds, or that it is too far to work out) stays as it was told until the ground
--- says what ways there are changed (SHY_TERRAIN for anything but ways found); one it said has no way is asked
--- again once it tells anything at all (link.told: ways found may open one). A search refused room answers
--- "working", never "no way". STARTS and ENDS places are kept at the most: someone walking asks from a new place
--- at every look.
+-- Besides the graph's links there are walks from the start to the stops near it, from the stops near each goal to that
+-- goal, and straight from the start to each goal. Those links have more fields:
+--   seconds    the least it can take, until exact. nil if there's no way.
+--   exact      true: Ground.lua has answered, or won't be asked
+--   state      "far" if it's too long to work out
+--   told       linked.told when it was answered
+--   beyond     longer than T.REACH
+--   ahead      it leaves from the start, so it may be worked out even if it's beyond
+--   spared     not worth asking about (Bound)
+--   boundAt, boundPace, boundBase   what its last Bound was worked out with
+--   open, turn   the frame and the state of Ground.lua's work when it last answered "working"
+--
+-- They're cached by place, because a route asks for many journeys from the same spot. Fields of `linked`:
+--   starts, ends   by place, at most STARTS and ENDS of them, with their counts nStarts and nEnds
+--   feet, nFeet    see Footed. footed: how many places have a foot.
+--   told           goes up with every SHY_TERRAIN
+--   stale          the ways changed: clear everything
 local linked = { starts = {}, ends = {}, feet = {}, nStarts = 0, nEnds = 0, nFeet = 0, footed = 0, STARTS = 96, ENDS = 384, told = 0 }
--- (Shared by every graph of the same walks: whatever rides are left out or known.)
+-- Returns `linked`, cleared if it's outdated or too large.
 local function Linked(g)
 	local m, walks = g and g.m, g and g.walks
 	if linked.m ~= m or linked.walks ~= walks or linked.stale then
@@ -760,19 +716,17 @@ local function Linked(g)
 end
 Shy:On("SHY_TERRAIN", function(why)
 	linked.told = linked.told + 1
-	-- (Taken for another floor where you stand: the links between places are the same.)
+	-- "found" adds ways without changing any. "floor" is only about where you are.
 	if why ~= "found" and why ~= "floor" then linked.stale = true end
 end)
 
--- (One search at a time: what it reached, by what link, from where and in how many links, in tables kept for it.
--- A kept search over the stops, Grow, has its own: cold, the ones a search asked anew has.)
+-- The search's tables, by node (Solve numbers them): the seconds to reach it, the link that did, the node before it,
+-- and how many links it took. These and the heap point at either `cold`, or a tree's tables (see Tree).
 local best, via, back, legs = {}, {}, {}, {}
 local cold = { best = best, via = via, back = back, legs = legs, heapS = heapS, heapN = heapN }
-local NONE = {}
 
--- A walk the ground said has no way, with news from it since: to be asked again, at its least. Asked again every
--- frame instead, a goal no stop can walk to never settles: each frame learns a few of its walks in its time and
--- forgets them by the next.
+-- If a walk had no way but the ground has changed since, resets it so it's asked about again. Doing that every frame
+-- instead would never finish.
 local function Fresh(link)
 	if link.exact and not link.seconds and link.told ~= linked.told then
 		link.exact, link.state, link.seconds, link.boundAt = nil, nil, Straight(link.from, link.to) / RUN, nil
@@ -780,32 +734,28 @@ local function Fresh(link)
 	return link
 end
 
--- Whether a walk is longer than the ground is asked for (REACH), on a world whose ground is kept. (With no ground
--- every walk is the straight line, and costs nothing.)
+-- Too long to ask Ground.lua about. Without ground data every walk is a straight line, which is never too long.
 local function Beyond(a, b)
 	return Straight(a, b) > T.REACH and T.Has(a.world)
 end
 
--- A walk taken only where no other way reaches: beyond REACH, or asked and too far to work out.
+-- A last resort: a walk only used if there's no other way.
 local function Last(link)
 	return link.beyond or link.state == "far" or (link.spared and not link.exact) or false
 end
 
--- Whether a walk is asked of the ground at all: within REACH, or beyond it where it is the one walked next
--- (link.ahead: from the start, straight to a goal or to a stop). Else it is known at once at its least, too
--- far to work out.
+-- Whether to ask Ground.lua about a walk. If not, Reckoned marks it as "far" with the least it can take.
 local function Searched(link)
 	return not link.beyond or link.ahead == true
 end
--- (Each walk learned moves bounds.learned on: a bound worked out before is kept until then. Bound, below.)
-local bounds = { learned = 0 }
+local bounds = { learned = 0 }   -- learned: goes up with each answered walk, so Bounded knows when to recalculate
 local function Reckoned(link)
 	link.exact, link.state, link.told = true, "far", linked.told
 	bounds.learned = bounds.learned + 1
 end
 
--- Stops of the player's faction joined to `place` on foot (within REACH, or the NEAREST nearest).
--- needSet / needEvery control whether the lookup set or full same-world stop list are built.
+-- Returns your side's stops within REACH of a place, or the NEAREST ones if there are none. needSet: also return them
+-- as a set by index. needEvery: also return all stops in that world.
 local nearTarget
 local function NearOrder(a, b) return Straight(a, nearTarget) < Straight(b, nearTarget) end
 local function Near(m, place, side, needSet, needEvery)
@@ -836,7 +786,6 @@ local function Near(m, place, side, needSet, needEvery)
 	return out, near, every
 end
 
--- The nearest of a place's stops (Near): its walk is asked first, and is the place's landmark (Bound).
 local function Nearest(list, place)
 	local best, least
 	for _, stop in ipairs(list) do
@@ -846,26 +795,25 @@ local function Nearest(list, place)
 	return best
 end
 
--- The least a walk not yet asked of the ground can take, from the shipped walks. A walk from S to X is no
--- longer than S to the start and on from there, so the start to X takes at least S to X less S to the start; and
--- the start to S no longer than the start to X and on to S, so at least the start to S less X to S. Each stop near
--- the start whose walk from it is known is such an S; and so for a goal, by the stops near it whose walk to it is
--- known. (A walk one way is taken for the walk back: SURE of a shipped walk is counted, for the slopes.) These
--- bounds sit far closer than the straight line: a stop round a mountain is known to be, and isn't asked.
-local SURE = 0.9
+-- Works out a better minimum for a walk than its straight line, so fewer have to be asked about. If the walk from the
+-- start to stop S is known, and the data has the walk between S and stop X, then the start to X takes at least the
+-- difference between the two. The same goes for walks into a goal.
+local SURE = 0.9             -- the walk back can be a little quicker (slopes), so only count this much of one
 local function Shipped(m, a, b)
 	local row = m.walkTo[a]
 	local seconds = row and row[b]
 	return seconds and T.Paced(seconds) * SURE
 end
--- least: what the walk is known to take at least so far; side: the links known at one end (starts, or a goal's into); out: whether the walk leaves that
--- end (from the start) or comes into it (into a goal). other: the stop at the walk's other end, if it is one.
--- Returns the least, and whether the walk is spared: the way by such a stop (the shipped walk and the known one)
--- takes no more than SPARED seconds, or SPARED_SHARE of it, over that least. Asking the ground could gain no more:
--- the way goes by the stop, and the ground is never asked.
+-- If going through S takes at most this many seconds, or this share, longer than the minimum, the walk is "spared":
+-- asking about it can't gain much.
 local SPARED, SPARED_SHARE = 60, 0.15
+-- Returns the minimum, and true if the walk is spared.
+--   least   the minimum so far
+--   side    the links at one end of the walk (starts or into, see Solve)
+--   out     true if that end is the start, false if it's a goal
+--   other   the stop at the walk's other end
 local function Bound(m, least, side, out, other)
-	-- (No ground kept there: every walk is the straight line, known at once.)
+	-- Without ground data a straight line is already the answer.
 	if not (m and other and T.Has(other.world)) then return least end
 	local most
 	for _, landmark in ipairs(side.list) do
@@ -873,8 +821,6 @@ local function Bound(m, least, side, out, other)
 		local w = known and known.exact and known.seconds
 		if w and landmark ~= other then
 			local a, b = landmark.index, other.index
-			-- (Out of the start: start to X >= S to X - S to start, and >= start to S - X to S. Into a goal: X to goal
-			-- >= X to G - goal to G, and >= G to goal - G to X.)
 			local through = out and Shipped(m, a, b) or Shipped(m, b, a)
 			local back = out and Shipped(m, b, a) or Shipped(m, a, b)
 			if through and through - w > least then least = through - w end
@@ -884,9 +830,8 @@ local function Bound(m, least, side, out, other)
 	end
 	return least, most ~= nil and most - least <= math.max(SPARED, SPARED_SHARE * most) or nil
 end
--- A link's own bound, its seconds and spared: worked out again only once a walk is learned or the pace changes.
--- (A route asks a journey from the same place to one goal after another: each bounded every stop round it anew.)
--- base: the least it is bounded from, where that isn't its seconds (a stop with no link yet: the straight line).
+-- Bound for a link, cached until another walk is answered or your speed changes. base: the minimum to start from, if
+-- that isn't link.seconds.
 local function Bounded(m, link, side, out, other, base)
 	if link.boundAt ~= bounds.learned or link.boundPace ~= PACE or (base and link.boundBase ~= base) then
 		link.seconds, link.spared = Bound(m, base or link.seconds, side, out, other)
@@ -895,16 +840,15 @@ local function Bounded(m, link, side, out, other, base)
 	return link.seconds, link.spared
 end
 
--- A journey whose time was spent, for someone who waits to be told (opts.done), goes on by itself in the ground's
--- frame work (Tier.GoOn), a turn a frame, and done is called once it has gone as far as planning takes it: known, or
--- waiting on a walk on the ground. (No walk was left on the ground for it, so no news would come.) Kept by where it
--- goes, whoever asked: one done may wait on many journeys asked over many frames. Each is told: none is let go
--- untold. Past MOST, or WAIT seconds on, one is told as it is and let go: its asker asks again if it still cares.
+-- A journey that ran out of time (PLAN) isn't waiting for any walk, so nothing would ever call its opts.done. Those are
+-- continued here, a little each frame in Ground.lua's share (Tier.GoOn), until they're finished or wait for a walk.
+-- Then done is called. That also happens after WAIT seconds, or if there are more than MOST: the caller can ask again.
+--   list   the journeys by their ends (Owe's key). told: the done functions to call. going: the one being continued.
 local owed = { list = {}, told = {}, queue = {}, n = 0, seq = 0, MOST = 32, WAIT = 30 }
 local function OwedOrder(a, b) return a.order < b.order end
 local function Owe(done, from, goals, opts)
 	if not done then return end
-	-- (Going on by itself: still paused, it stays.)
+	-- owed.Work is calling, and it ran out of time again.
 	local going = owed.going
 	if going then
 		going.paused = true
@@ -938,7 +882,7 @@ local function Owe(done, from, goals, opts)
 	list[key] = { key = key, order = order, from = from, goals = storedGoals, since = GetTime(), opts = { by = opts.by, lead = opts.lead, done = done } }
 	if T.Tier then T.Tier.GoOn(owed.Work) end
 end
--- On with each, for up to `ms`: one at the least. True while any is still paused.
+-- Continues them, oldest first, for up to `ms`, but at least one. Returns true if any are left.
 owed.Work = Shy.Clocked("journey: asked again", function(ms)
 	local began, now, told, list, queue = debugprofilestop(), GetTime(), owed.told, owed.list, owed.queue
 	local count = 0
@@ -978,24 +922,20 @@ owed.Work = Shy.Clocked("journey: asked again", function(ms)
 	return owed.n > 0
 end)
 
--- The search over the stops from a start, kept. A route asks a journey to each of its stops, a farm weighing one
--- to each farm, all from where you stand: each searched the stops anew, and for goals far apart nearly all of
--- them. Kept, it is searched once and whole (no goal ends it), and each asking reads its goals off it: straight
--- there from the start, or by a stop near each. One for each way of travelling (a graph: GRAPHS at most), from one
--- start: while the walks out of that start are as it had them (one learned: it is searched again). It is grown in
--- what each asking leaves of its PLAN, and goes on at the next; meanwhile each asking is searched anew, as ever.
--- Begun at the second asking from a start (asked once from each step of a way, a hop's search ends early: cheaper
--- anew), once the walks out of it are as they were at the asking before; never with last resorts (rare, and asked
--- anew).
--- (For a test to compare the two: Tree.cold, every asking searched anew; Tree.eager, the kept search taken at every
--- asking, begun and grown whole there and then. Counted: Tree.planted, searches begun; Tree.grown, grown whole;
--- Tree.read, rounds read off one; Tree.anew, rounds searched anew.)
+-- Many journeys are asked for from the same spot, and each would search the whole graph. A "tree" is that search,
+-- saved: the quickest way from one start to every stop, so a journey only has to look up its goals. There's one per
+-- graph. It's started at the second journey from the same start, built with whatever time is left over (Tree.Work),
+-- and started again when a walk from the start changes. Until it's done, journeys search the graph themselves (`cold`).
+-- Last resorts aren't in it.
+--
+-- For testing: Tree.cold turns trees off, and Tree.eager builds one completely for every journey. planted, grown, read
+-- and anew count trees started, trees finished, searches that used one, and searches that didn't.
 Tree = { cold = false, eager = false, planted = 0, grown = 0, read = 0, anew = 0 }
 if T.Tier then T.Tier.Tree = Tree end
-trees = setmetatable({}, { __mode = "k" })   -- [graph] = { starts, sig, best, via, back, heapS, heapN, heapCount, done, goals }
+-- graph -> { starts, sig (the walks it was started with), best, via, back, legs, heapS, heapN, heapCount, done, goals }
+trees = setmetatable({}, { __mode = "k" })
 
--- A walk out of the start to a stop near it, as the search over the stops takes it: its link (made where there is
--- none), and what it is reckoned at.
+-- Returns the link from the start to a stop near it, creating it if needed, and its seconds.
 local function StartWalk(m, starts, from, at, frame)
 	local link = starts[at.index]
 	if link then
@@ -1022,7 +962,7 @@ local function StartWalk(m, starts, from, at, frame)
 	return link, walk
 end
 
--- Begun anew from the start: its walks out to the stops near it, each as it is reckoned now (t.sig).
+-- Starts a tree with the walks to the stops near the start. Nodes are numbered as in Solve.
 local function Plant(t, m, starts, from, frame, count)
 	local START, WALKED = 3 * count + 1, 2 * count
 	local near, sig = starts.near, t.sig
@@ -1051,7 +991,7 @@ local function Plant(t, m, starts, from, frame, count)
 	heapS, heapN, heapCount = cold.heapS, cold.heapN, 0
 end
 
--- Whether the walks out of the start are as the kept search had them.
+-- Whether the walks from the start are still the ones the tree was started with.
 local function Same(t, m, starts, from, frame)
 	if t.starts ~= starts then return false end
 	local near, sig = starts.near, t.sig
@@ -1063,8 +1003,8 @@ local function Same(t, m, starts, from, frame)
 	return true
 end
 
--- On with the search over the stops, as Solve's (with no goal to end it), until `till`. True once it is whole.
--- (t.spent: its milliseconds so far. Tree.whole: what the last grown whole took in all.)
+-- Continues a tree until the time `till`. Returns true once it's finished. It's the same search as Solve's, without
+-- goals. t.spent: milliseconds spent on it. Tree.whole: what the last finished one took.
 local function Grow(t, links, count, till)
 	local began = debugprofilestop()
 	if till and began >= till then return false end
@@ -1101,7 +1041,7 @@ local function Grow(t, links, count, till)
 	return true
 end
 
--- The kept searches still growing, grown in the ground's frame work for up to `ms`: true while any is left.
+-- Continues the unfinished trees for up to `ms`. Returns true if any are left. Runs in Ground.lua's share (Tier.GoOn).
 Tree.waiting = setmetatable({}, { __mode = "k" })
 Tree.Work = Shy.Clocked("journey: searches kept", function(ms)
 	local till = debugprofilestop() + ms
@@ -1111,13 +1051,9 @@ Tree.Work = Shy.Clocked("journey: searches kept", function(ms)
 	return false
 end)
 
--- The kept search for this graph and start, whole; nil where it isn't yet (searched anew meanwhile). Begun once the
--- walks out of the start are as they were at the asking before (while they are learned, it would begin again at
--- every asking). Grown whole in place of an asking's first search where that search last took as long (whole), or
--- where it is asked on the spot; else a SLICE in each asking's first round, and in what an asking leaves
--- (Tree.growing) and the ground's frame work (Tree.Work). An asking never waits on it: till it is whole, it is
--- searched anew.
-Tree.SLICE = 0.2               -- milliseconds
+-- Returns the finished tree for this graph and start, or nil if it isn't finished. Works on it for SLICE milliseconds
+-- in each journey's first round (first). whole: finish it now, because it takes no longer than searching without it.
+Tree.SLICE = 0.2
 local function Grown(g, m, starts, from, frame, count, till, first, whole)
 	local t = trees[g]
 	if not t then
@@ -1142,8 +1078,8 @@ local function Grown(g, m, starts, from, frame, count, till, first, whole)
 	return t
 end
 
--- The goals read off a kept search (as Solve's would reach them: straight there, or from a stop near each), into
--- its own tables. Returns the goal reached first, if any.
+-- Finds the goals in a finished tree, going straight there or through a stop near each, and stores them in its tables.
+-- Returns the node of the quickest one, or nil. Must give the same result as the search in Solve.
 local function Reached(t, goals, ends, direct, directTo, straightTo, starts, frame, m, count)
 	local START, WALKED = 3 * count + 1, 2 * count
 	local best, via, back, legs = t.best, t.via, t.back, t.legs
@@ -1155,7 +1091,7 @@ local function Reached(t, goals, ends, direct, directTo, straightTo, starts, fra
 	local near = starts.near
 	for at, link in ipairs(direct) do
 		if link.seconds and not link.exact then
-			-- (No quicker than a stop near the start to the goal, less the start to that stop.)
+			-- Raise the minimum with the known walks through each stop, like Bound.
 			local into = ends[directTo[at]]
 			for _, s in ipairs(near) do
 				local a, b = starts[s.index], into[s.index]
@@ -1172,8 +1108,7 @@ local function Reached(t, goals, ends, direct, directTo, straightTo, starts, fra
 			end
 		end
 	end
-	-- (Only the goal reached first is wanted: a stop from which a goal can't be reached sooner than one already is,
-	-- by the least its walk can take, is passed by. A walk's bound only ever rises.)
+	-- `most` is the quickest goal so far. Skip anything that can't beat it.
 	local reached, most = nil, BIG
 	for index = 1, #goals do
 		local each = best[START + index]
@@ -1185,7 +1120,7 @@ local function Reached(t, goals, ends, direct, directTo, straightTo, starts, fra
 			local stop = at.index
 			for node = stop, WALKED + stop, count do
 				local seconds = best[node]
-				-- (Walked here with no ride yet: on to a goal only where the walk straight there is a last resort.)
+				-- If you only walked here, walking straight to the goal is quicker, unless that's a last resort.
 				if seconds and seconds <= most and not (node > WALKED and straight and not Last(straight)) then
 					local link = into[stop]
 					if link == nil then
@@ -1213,8 +1148,14 @@ local function Reached(t, goals, ends, direct, directTo, straightTo, starts, fra
 	return reached
 end
 
--- Returns the path (links), its seconds, which goal, whether a walk on it is still worked out, whether one is
--- too far to work out, and the first walk being worked out (a link).
+-- Finds the quickest way. Returns:
+--   path      its links, in a reused table. nil: no way.
+--   seconds
+--   goal      the index of the goal it reaches
+--   working   a walk on it is still being worked out
+--   far       a walk on it is too long to work out
+--   doing     the walk being worked out (a link)
+--   paused    it ran out of time (PLAN)
 local function Solve(from, goals, opts)
 	local now, done = opts and opts.now, opts and opts.done
 	local till = not now and debugprofilestop() + PLAN
@@ -1222,7 +1163,7 @@ local function Solve(from, goals, opts)
 	heapS, heapN, heapCount = cold.heapS, cold.heapN, 0
 	Tree.till, Tree.growing = till, nil
 	local g, fresh = Graph(opts and opts.by)
-	-- (Made now and the time spent on it: found on the next ask.)
+	-- Building the graph may have used up all the time.
 	if fresh and till and debugprofilestop() >= till then
 		Owe(done, from, goals, opts)
 		return nil, nil, nil, true, nil, nil, true
@@ -1242,12 +1183,16 @@ local function Solve(from, goals, opts)
 		if not from.up then fromKey = fromKey .. "^" .. tostring(fromUp or nil) end
 		scratch.fromWorld, scratch.fromNorth, scratch.fromWest, scratch.fromUp, scratch.fromKey = from.world, from.north, from.west, fromUp, fromKey
 	end
-	-- The links out of the start, by stop, and into each goal: each made when a search first takes it (a hop
-	-- between two places near each other takes few of them, and a journey is asked for every place of a way).
+	-- starts: the links from the start, by stop index. They're only created when a search needs them. Plus:
+	--   direct      the walk straight to each goal, by the goal's key
+	--   near, list  the stops near it (Near). every: all stops in that world.
+	--   least       the straight line to each stop, in seconds
+	--   lower       better minimums for stops without a link yet (Bounded)
+	--   asked       how many journeys started here
+	--   anew        milliseconds the last search without a tree took
+	-- into: the same for the links to a goal, by stop index, with only list and near (a set).
 	local starts = kept.starts[fromKey]
 	if not starts then
-		-- least: the straight line to each stop, in seconds, kept for the ones not taken. near: the stops it is
-		-- joined to on foot. asked: journeys asked from it.
 		local list, _, every = Near(m, from, side, false, true)
 		starts = { least = {}, lower = {}, direct = {}, near = list, list = list, every = every, asked = 0 }
 		kept.starts[fromKey] = starts
@@ -1288,17 +1233,17 @@ local function Solve(from, goals, opts)
 	local links = g and g.links or NONE
 	local all = m and m.stops or NONE
 	local count = #all
-	-- Node numbers: stops 1..count; the same stops count + 1..2 * count as landed at by a flight (from which
-	-- no flight leads on: the flight there would have flown on through it, with no landing and no word with
-	-- the flight master between); and 2 * count + 1..3 * count as walked to from the start with no ride yet
-	-- (from which a walk leads to a goal only where the walk straight there is a last resort: else a walk
-	-- there and a walk on is no quicker, and each would be a search of its own over the ground); the start
-	-- 3 * count + 1; goal i 3 * count + 1 + i.
+	-- Each stop is three nodes, by how you got there:
+	--   1 to count                    any other way
+	--   count + 1 to 2 * count        by flight. You can't fly on from here: that would have been one flight.
+	--   2 * count + 1 to 3 * count    only on foot so far. Walking on to a goal is pointless, unless walking straight
+	--                                 there is a last resort.
+	-- Then the start (START), and the goals after it (START + index).
 	local START = 3 * count + 1
 	local WALKED = 2 * count
 	local working, far = false, false
-	-- The walks to the nearest stop at each end first, where the ends are far apart: each is short, and once known
-	-- it bounds every other walk at that end (Bound). Until they are, no other walk is asked.
+	-- If the ends are far apart, ask about the walk to the nearest stop at each end before anything else. It's short,
+	-- and gives all other walks there a better minimum (Bound).
 	local firsts = scratch.firsts
 	for i = #firsts, 1, -1 do firsts[i] = nil end
 	local farApart = false
@@ -1344,14 +1289,11 @@ local function Solve(from, goals, opts)
 			end
 		end
 	end
-	-- (Last resorts are left out until nothing else reaches: lastly, they are taken too.)
-	local lastly = false
-	-- (The search over the stops kept, where it is taken: Grown.)
-	local keep = g and count > 0 and not Tree.cold and (starts.asked > 1 or Tree.eager)
+	local lastly = false   -- nothing else reaches a goal, so use last resorts too
+	local keep = g and count > 0 and not Tree.cold and (starts.asked > 1 or Tree.eager)   -- use a tree
+	-- Each round finds the quickest way and asks about the walks on it that aren't known.
 	for round = 1, 64 do
 		local reached
-		-- (In the first round, which is searched whatever the time: grown whole where this start's search anew took
-		-- as long the last time, starts.anew. Grown.)
 		local t = keep and not lastly and Grown(g, m, starts, from, frame, count, till, round == 1,
 			round == 1 and Tree.whole and starts.anew and Tree.whole <= starts.anew)
 		local began = not t and round == 1 and debugprofilestop()
@@ -1379,12 +1321,11 @@ local function Solve(from, goals, opts)
 				local stop = count > 0 and (node - 1) % count + 1 or node
 				local walked, on = node > WALKED, legs[node] + 1
 				if node == START then
-					-- From the start: straight to each goal, and to every stop nearer than the nearest of them (a
-					-- way by a stop no nearer than a goal is no quicker than the straight line to that goal).
+					-- Straight to each goal, and to every stop that's nearer than the nearest goal (bound).
 					local bound = BIG
 					for at, link in ipairs(direct) do
 						if link.seconds and not link.exact then
-							-- (No quicker than a stop near the start to the goal, less the start to that stop.)
+							-- The same as in Reached.
 							local into = ends[directTo[at]]
 							for _, s in ipairs(near) do
 								local a, b = starts[s.index], into[s.index]
@@ -1405,7 +1346,6 @@ local function Solve(from, goals, opts)
 							end
 						end
 					end
-					-- (Lastly, every stop of its world: beyond REACH, each a last resort.)
 					for _, at in ipairs(lastly and starts.every or near) do
 						local link = starts[at.index]
 						local walk
@@ -1413,7 +1353,6 @@ local function Solve(from, goals, opts)
 							walk = Fresh(link).seconds
 							if walk and not link.exact then walk = Bounded(m, link, starts, true, at) end
 						else
-							-- (Its bound kept as a link's is, Bounded: on its own record until one is made.)
 							local lower = starts.lower[at.index]
 							if not lower then
 								lower = {}
@@ -1450,12 +1389,11 @@ local function Solve(from, goals, opts)
 						end
 					end
 					for index, into in ipairs(ends) do
-						-- (Walked here with no ride yet: on to a goal only where the walk straight there is a last resort.)
 						local straight = straightTo[index]
 						if not walked or not straight or Last(straight) then
 							local link = into[stop]
 							if link == nil then
-								-- (A stop it isn't joined to is lastly, as a last resort: until then, none, and not kept.)
+								-- false: never possible. A stop that isn't near the goal is only a last resort.
 								local at, goal = all[stop], goals[index]
 								if at.world ~= goal.world then
 									link = false
@@ -1495,14 +1433,13 @@ local function Solve(from, goals, opts)
 		end
 		if began then starts.anew = debugprofilestop() - began end
 		if not reached then
-			-- (Nothing reached without the last resorts: once more with them.)
 			if lastly then return nil end
 			lastly = true
 		else
-			-- The walks on it not yet asked of the ground: ask them; found again when any was longer.
+			-- Ask about the walks on it. asked: one was answered, so search again. open: one is still being worked
+			-- out. held: one wasn't asked about, because the time is up (spent). The first round always asks, so
+			-- every call gets further.
 			local asked, open, held = false, false, false
-			-- (Its time spent: what isn't asked yet waits for the next ask. The first round always asks, so each
-			-- ask gets further.)
 			local spent = till and round > 1 and not waiting and debugprofilestop() >= till
 			local node = reached
 			while node ~= START do
@@ -1513,8 +1450,7 @@ local function Solve(from, goals, opts)
 					open, held = link, true
 				elseif link.kind == "walk" and not link.exact then
 					local seconds, state
-					-- (Being worked out when last asked, in this frame and with no work done on the ground since:
-					-- still so. A route's journeys cross the same few walks dozens of times a build.)
+					-- Already asked this frame, and Ground.lua hasn't worked since: it's still "working".
 					if (link.open == frame and link.turn == turn) or (waiting and not link.beyond) then
 						state = "working"
 					else
@@ -1532,7 +1468,7 @@ local function Solve(from, goals, opts)
 				node = back[node]
 			end
 			if asked and till and debugprofilestop() >= till then
-				-- Time budget reached before re-solving: return the path as found so far.
+				-- No time to search again. Return the way as it is.
 				Owe(done, from, goals, opts)
 				local path, pn, total = scratch.path, 0, 0
 				for i = #path, 1, -1 do path[i] = nil end
@@ -1550,7 +1486,7 @@ local function Solve(from, goals, opts)
 				return path, total, reached - START, true, far, nil, true
 			end
 			if not asked then
-				-- All known except walks still working: return the fastest path found so far.
+				-- Nothing new to search with, so this is the quickest way.
 				working = open ~= false
 				if held then Owe(done, from, goals, opts) end
 				local path, pn = scratch.path, 0
@@ -1564,8 +1500,8 @@ local function Solve(from, goals, opts)
 					node = back[node]
 				end
 				for i = 1, math.floor(pn / 2) do path[i], path[pn - i + 1] = path[pn - i + 1], path[i] end
-				-- (Too far to work out from here, while a stop nearer is known to have no way to it at all: the
-				-- ground has them nowhere real. No way, not one by a far town and back.)
+				-- The first walk is too far to work out, but a nearer stop can't be reached at all. Then you're
+				-- somewhere the ground data doesn't cover, so say there's no way.
 				local first = path[1]
 				if first.from == from and first.state == "far" then
 					local reach = Straight(from, first.to)
@@ -1574,8 +1510,7 @@ local function Solve(from, goals, opts)
 						if link and link.exact and not link.seconds and not link.state and Straight(from, at) < reach then return nil end
 					end
 				end
-				-- (The walk being worked out nearest the start: what the journey waits on first. The walks to the
-				-- nearest stops come before any.)
+				-- What it's waiting for: one of `firsts`, or the first such walk on the way.
 				local doing
 				for _, link in ipairs(firsts) do
 					if link.open == frame and link.turn == turn and not link.exact then
@@ -1596,7 +1531,7 @@ local function Solve(from, goals, opts)
 	return nil
 end
 
--- The seconds a path of links takes, and a key that says which way it is.
+-- A key made of the rides and flights a path uses, or "walk".
 local function Keyed(path)
 	local parts, pn = scratch.parts, 0
 	for _, link in ipairs(path) do
@@ -1618,9 +1553,8 @@ local function Keyed(path)
 	return table.concat(parts, ",", 1, pn)
 end
 
--- Walks one after another are one leg while it is no longer than REACH, straight: the stops between are only
--- places on the way. Further, each is a leg of its own, a chunk to be led along in turn (leg.chain: one of a
--- walk's chunks; leg.via: the stops a leg of several walks goes by, leg.parts: each walk's seconds).
+-- Turns a path into a journey. Walks in a row become one leg, up to T.REACH yards. Such a leg has via (the stops
+-- between) and parts (each walk's seconds). If it's longer, the walk stays in several legs with chain = true.
 local function Legs(path, seconds, goal)
 	local journey = { seconds = seconds, goal = goal, key = Keyed(path), n = 0 }
 	local last
@@ -1648,13 +1582,12 @@ local function Legs(path, seconds, goal)
 			else
 				local ride = link.ride
 				leg.by, leg.ride, leg.sure = ride.by, ride.key, link.sure
-				leg.wait = link.sure and nil or ride.wait
+				leg.wait = not link.sure and ride.wait or nil
 				leg.aboard = link.sure and link.seconds or ride.aboard
 				leg.every = ride.wait > 0 and ride.wait * 2 or nil
 			end
 		end
 	end
-	-- (Walks one after another left as chunks: each is one of a long walk's.)
 	for index = 1, journey.n do
 		local leg, after = journey[index], journey[index + 1]
 		if leg.by == "walk" and after and after.by == "walk" then leg.chain, after.chain = true, true end
@@ -1662,14 +1595,13 @@ local function Legs(path, seconds, goal)
 	return journey
 end
 
--- A journey as it is now from `from` to `goal`: the same legs, each timed again (its first walk from here,
--- its last to the goal as it stands now, a ride as it is now kept); nil where it ended elsewhere (the place
--- moved: LEAD_NEAR), or one of its legs is gone, not known now, or no longer to be taken (another side's, or
--- a way left out). Then whether a walk on it is too long to work out: its seconds are the least it can take.
+-- Walk for Again. next: it's the next walk you'd take, so it may be over T.REACH.
 local function Ahead(a, b, next, opts)
 	if not next and Beyond(a, b) then return Straight(a, b) / RUN, "far" end
 	return Walk(a, b, opts and opts.now, opts and opts.done)
 end
+-- Times a journey again from your position. Returns the new one, and true if it has a walk too long to work out. nil if
+-- it can't be used: it ends elsewhere, a walk isn't known, or you can't take one of its rides.
 local function Again(from, goal, journey, opts)
 	local last = journey[journey.n]
 	if not goal or not last or last.to.world ~= goal.world or Straight(last.to, goal) > LEAD_NEAR then return nil end
@@ -1684,13 +1616,12 @@ local function Again(from, goal, journey, opts)
 			if index == 1 then leg.from = from end
 			if index == journey.n then leg.to = goal end
 			if index == 1 or index == journey.n then
-				-- (Only the walk of it whose end moved: one by stops goes by them as it did.)
+				-- Only the first and last walk can have changed, not the ones between stops.
 				local via, parts = leg.via, leg.parts
 				local count = parts and #parts or 1
 				local at = index == 1 and 1 or count
 				local a = at == 1 and leg.from or via[at - 1]
 				local b = at == count and leg.to or via[at]
-				-- (Past REACH, only the walk from here is searched, and only where it was found before. Solve.)
 				local seconds, state = Ahead(a, b, index == 1 and at == 1 and not leg.far, opts)
 				if not seconds then return nil end
 				if parts and count > 1 then
@@ -1731,7 +1662,6 @@ local function Again(from, goal, journey, opts)
 	return out, least
 end
 
--- A path that takes a ride, against walking all the way: the walk wins unless the ride is clearly quicker.
 local function Ridden(path)
 	for _, link in ipairs(path) do
 		if link.kind ~= "walk" then return true end
@@ -1739,14 +1669,12 @@ local function Ridden(path)
 	return false
 end
 
--- The goals as a journey goes to them: a place nobody can walk to (a ledge) by the foot of the way up instead
--- (T.Sealed), the foot's place.sealed the place itself. Asking every walk into a ledge only learns, a stop at a
--- time, that none reaches it, and a walk too far to ask is counted as if it did. Then which goal each is
--- ([index] = the goal's index), or nil where none is sealed; and true where a foot was found just now.
--- look: asked of the ground, for a journey that came out too far or with no way; "idle": asked too, but no step
--- of the ground's search, for one still working (each call would step it); else only feet known already.
--- What it said is kept by the goal (linked.feet) until the ground has news. (The foot is the one nearest the
--- start it was first looked for from: a ledge's feet are near each other.)
+-- Replaces the goals you can't walk to, like a ledge, with their "foot": where the climb up to them starts (T.Sealed).
+-- The foot's `sealed` is the real goal. Returns the goals, a table from their new indexes to the old ones (nil if none
+-- was replaced), and true if a foot was found just now.
+--   look   false: only use the feet we know. true: ask Ground.lua. "idle": ask, but don't make it do any work.
+-- Results are cached by goal in linked.feet: { foot = place or false, sure, told }. One that isn't sure is checked
+-- again after the next SHY_TERRAIN.
 local function Footed(from, goals, look)
 	if not look and linked.footed == 0 then return goals end
 	local feet = linked.feet
@@ -1775,7 +1703,6 @@ local function Footed(from, goals, look)
 			else
 				known = nil
 			end
-			-- (Sealed, its foot not found yet: nothing kept, looked for again.)
 			if known and feet[key] ~= known then
 				if not feet[key] then linked.nFeet = linked.nFeet + 1 end
 				feet[key] = known
@@ -1791,10 +1718,9 @@ local function Footed(from, goals, look)
 	return out or goals, back, found
 end
 
--- Whoever shows the way hears how its working out goes: SHY_JOURNEY (to, journey, state) each time the walk being
--- timed or the best so far changes, and once when it is known. Told by the place it goes to, so the same news isn't
--- sent twice. (TOLD: places kept before the list starts again.)
-local told, toldCount, TOLD = {}, 0, 200
+-- Fires SHY_JOURNEY, but only if the state, the time (in steps of 10 seconds) or the walk being worked out changed
+-- since the last time for that destination.
+local told, toldCount, TOLD = {}, 0, 200   -- destination -> what was last fired. Cleared after TOLD of them.
 local function Tell(to, journey, state)
 	if not (to and to.world) then return end
 	local key = to._tk
@@ -1846,9 +1772,8 @@ function T.Journey(from, to, opts)
 	end
 	local goals, back = Footed(from, asked, false)
 	local path, seconds, goal, working, far, doing, paused = Solve(from, goals, opts)
-	-- (Too far, no way, or still working: a walk into a goal may have shown it sealed. Then once more, to its foot.
-	-- Not only once all is asked: the other walks of a journey to a knob kept it working for minutes, and the walk
-	-- into the knob itself was counted by its straight line.)
+	-- Maybe you can't walk to the goal. If we just learned that, search again to its foot. Don't wait until nothing is
+	-- "working": that can take minutes.
 	if far or not path or working then
 		local footed, footedBack, found = Footed(from, asked, (far or not path) or "idle")
 		if found then
@@ -1856,21 +1781,19 @@ function T.Journey(from, to, opts)
 			path, seconds, goal, working, far, doing, paused = Solve(from, goals, opts)
 		end
 	end
-	-- (The search kept for the next asking grown in what is left of this one's time.)
+	-- Use the rest of the time for the tree.
 	local growing = Tree.growing
 	if growing then
 		Tree.growing = nil
 		if not growing.done and Grow(growing, growing.links, growing.count, Tree.till) then Tree.waiting[growing] = nil end
 	end
 	if not path then return nil, working and "working" or nil, working and paused or nil end
-	-- Walking all the way, where that is known and the ride spares too little of it.
+	-- Walk all the way if the ride doesn't save enough (GAIN, SPARE).
 	if Ridden(path) then
-		-- (A way by a ride with a walk on it still being worked out, or too long to work out, takes at least its
-		-- seconds: the least it can be is no time to hold against a walk that is known.)
+		-- `seconds` is only a minimum then, so a walk we know wins.
 		local least = working or far
 		local walked, which
-		-- (Only a walk that could win is asked of the ground: one whose straight line, at a pace no walk beats,
-		-- already takes too long would be a search across the continent for nothing.)
+		-- Don't ask about a walk whose straight line already takes longer than this.
 		local worth = math.max(seconds / GAIN, seconds + SPARE)
 		for index, place in ipairs(goals) do
 			if place.world == from.world and Straight(from, place) / RUN < worth and not Beyond(from, place) then
@@ -1887,12 +1810,12 @@ function T.Journey(from, to, opts)
 		end
 	end
 	local journey = Legs(path, seconds, goal)
-	-- (Which of the goals asked it reached, and the place it stands short of where that is a ledge.)
+	-- journey.sealed: the goal you can't walk to. The journey ends at its foot.
 	if back and goal then
 		journey.goal = back[goal]
 		if goals[goal].sealed then journey.sealed = asked[back[goal]] end
 	end
-	-- The journey being followed, while it is about as quick.
+	-- Keep the journey you're following if it's about as quick.
 	local lead = opts and opts.lead
 	if lead and lead.key ~= journey.key and lead.n and lead.n > 0 then
 		local at = lead.goal or 1
@@ -1904,7 +1827,7 @@ function T.Journey(from, to, opts)
 		end
 		local held, least
 		if at then held, least = Again(from, goals[at], lead, opts) end
-		-- (The least a walk can take is no time to hold against a journey that is known.)
+		-- With `least`, its time is only a minimum, so it can't be compared to a known one.
 		if held and held.seconds <= journey.seconds * STAY and (far or not least) then
 			journey = held
 			if back and goals[at].sealed then journey.sealed = asked[back[at]] end
@@ -1916,9 +1839,7 @@ function T.Journey(from, to, opts)
 	return journey, state, working and paused or nil
 end
 
--- The journey the player follows now, as whoever leads them says (ShyQuest's lead stop): which way a ride
--- with no other sign of it goes (the tram, gone into with no door seen: Ride.lua).
-local followed
+local followed   -- Ride.lua uses it to tell where you'll get off
 
 function T.Follow(journey)
 	followed = journey
@@ -1928,16 +1849,16 @@ function T.Following()
 	return followed
 end
 
--- Flight points learned: every one the flight master's map shows that can be flown to; and the one beside
--- the player (BESIDE yards) when that map opens (it opens only at a flight master, whose point talking to
--- them gives, whatever the map calls it) or the game says a flight path was found.
+-- Flight points come from the flight master's map, not the world map: that shows all of them as known, also the other
+-- side's.
+
+-- Learns the flight point you're at.
 local function LearnBeside()
 	local here, m = T.Here(), Made()
 	for _, stop in ipairs(here and m and m.flights or {}) do
 		if stop.world == here.world and Straight(stop, here) <= BESIDE then T.Learn(stop.node) end
 	end
 end
--- The world map is not asked: it shows every point, both sides', as found.
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("TAXIMAP_OPENED")
@@ -1946,7 +1867,6 @@ events:RegisterEvent("PLAYER_ENTERING_WORLD")
 Shy.Entered(events)
 events:SetScript("OnEvent", function(_, event, _, message)
 	if event == "PLAYER_ENTERING_WORLD" then
-		-- A character met at level 1 knows only what they start with: nothing is missing.
 		local read = Read()
 		if UnitLevel("player") == 1 and not read.born and next(Known()) == nil then
 			read.born = true
@@ -1955,7 +1875,6 @@ events:SetScript("OnEvent", function(_, event, _, message)
 		return
 	end
 	if event == "TAXIMAP_OPENED" then
-		-- The map reads the world of the master you stand at.
 		local here = T.Here()
 		local read, first = Read(), false
 		if here and here.world ~= nil and not read[here.world] then

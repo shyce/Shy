@@ -1,8 +1,7 @@
--- The auction house, while you stand at it, only if you let it (T.db.auction) and only while the auction addon is
--- off (its scans price everything, and it keeps the book ShyFarm asks): every search you make there
--- leaves its lowest price in the book, and a click (or, set so, the auction house opening) looks up what you
--- farm, one item at a time as the game allows. An item you asked to check there (the card's "Auction house")
--- is looked up as soon as it opens.
+-- Reads prices at the auction house, if T.db.auction is on. Off while ShyAuction is on: it prices everything itself.
+--
+-- Prices come from two places: the lowest result of any search you make, and lookups made here (A.Check). Lookups
+-- run one at a time, because the game limits how often addons may search.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -12,26 +11,25 @@ local A = {}
 ns.Auction = A
 
 local K = {
-	LOOK = 25,       -- results looked through for the lowest price
-	WAIT = 6,        -- seconds a lookup may take before it is given up
+	LOOK = 25,       -- most results read per search
+	WAIT = 6,        -- seconds to wait for an answer
 }
 local SORTS = { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }
 
 local open = false
-local queue, asking, askedAt = {}, nil, 0
-local remind = {}    -- items you asked to check at the auction house: [item] = true
+local queue, asking, askedAt = {}, nil, 0   -- items to look up, and the one being looked up
+local remind = {}                           -- [item] = true: look up when the auction house next opens
 
--- (Read here only while the auction addon is off: asked live, since either may be turned off and on.)
+-- Checked every time, because either addon can be turned on or off without a reload.
 local function Ours() return not T.asleep and Shy.addons.Auction == nil end
 
 function A.IsOpen() return open and Ours() end
 function A.Busy() return asking ~= nil or #queue > 0 end
 
--- To check at the auction house when you next open it.
 function A.Remind(item) remind[item] = true end
 function A.Reminded(item) return remind[item] == true end
 
--- What wants a price there: the item farmed, then what the session looted, then what you asked to check.
+-- Returns the items to look up: the one you farm, then reminders, then your loot.
 function A.Wanting()
 	local out, seen = {}, {}
 	local function Add(item)
@@ -52,8 +50,8 @@ function A.Wanting()
 	return out
 end
 
--- The lowest price in what the game has for an item now: commodities by the unit, items by the buyout over
--- their count. nil when nobody sells one.
+-- Returns the lowest price for one in the current search results, or nil when nobody sells it. The game keeps
+-- commodities and other items in separate results. key: the item key, for the second kind.
 local function Lowest(item, key)
 	local least
 	local function Take(copper)
@@ -77,10 +75,9 @@ local function Lowest(item, key)
 end
 
 local Next
-local said = 0   -- lookups of this batch said in chat
+local said = 0   -- lookups done since the queue was last empty
 
--- What a lookup of ours found, in chat (T.db.tell): the item's link, the lowest price each and what it was before,
--- or that nobody sells one. A search of your own says nothing: you see its results.
+-- Prints a lookup's result. least: nil when nobody sells it. was: the last price known.
 local function Tell(item, least, was)
 	said = said + 1
 	if not T.db.tell then return end
@@ -94,7 +91,6 @@ local function Tell(item, least, was)
 	T:Print(("%s: %s each at the auction house%s."):format(link, P.Text(least), before))
 end
 
--- A lookup of ours answered (least nil: nobody sells one): kept, said, and the next one asked.
 local function Answered(item, least)
 	local was = P.Auction(item)
 	P.SetAuction(item, least)
@@ -104,7 +100,7 @@ local function Answered(item, least)
 	Next()
 end
 
--- What the game said of an item: kept, and the next one asked.
+-- Search results came in, from a lookup or a search of yours.
 local function Heard(item, key)
 	if not T.db.auction or not Ours() then return end
 	local least = Lowest(item, key)
@@ -115,12 +111,12 @@ local function Heard(item, key)
 	end
 end
 
+-- Looks up the next item in the queue.
 function Next()
 	if not A.IsOpen() or asking then return end
-	if not C_AuctionHouse.IsThrottledMessageSystemReady() then return end   -- AUCTION_HOUSE_THROTTLED_SYSTEM_READY asks again
+	if not C_AuctionHouse.IsThrottledMessageSystemReady() then return end   -- the throttle's READY event tries again
 	local item = table.remove(queue, 1)
 	if not item then
-		-- (A batch of more than one ends with a word on how many.)
 		if said > 1 and T.db.tell then T:Print(("checked %d prices."):format(said)) end
 		said = 0
 		ns.Changed("checked")
@@ -129,14 +125,14 @@ function Next()
 	asking, askedAt = item, GetTime()
 	local at = askedAt
 	C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(item), SORTS, false)
-	-- Nobody answered in time: taken as nobody selling one, and the next one asked.
+	-- No answer in time counts as nobody selling it.
 	C_Timer.After(K.WAIT, function()
 		if asking == item and askedAt == at then Answered(item, nil) end
 	end)
 	ns.Changed("checking")
 end
 
--- Looks up every item that wants a price (or those given), one after another.
+-- Queues items to look up. items: nil for everything in A.Wanting.
 function A.Check(items)
 	if not A.IsOpen() then return false end
 	for _, item in ipairs(items or A.Wanting()) do
@@ -150,13 +146,12 @@ function A.Check(items)
 	return true
 end
 
--- How the lookups stand: how many are left, counting the one asked.
 function A.Left()
 	return #queue + (asking and 1 or 0)
 end
 
--- You stopped letting it read: what stood in line is dropped, and the one asked is forgotten (its answer would
--- go unheard, and count as nobody selling one).
+-- Stops the lookups when the setting is turned off. The current one has to go too: Heard would ignore its answer, and
+-- the timeout would then save it as nobody selling it.
 function A.Rest()
 	if T.db.auction then return end
 	wipe(queue)
@@ -188,8 +183,7 @@ local handlers = {
 	end,
 }
 
--- (With the auction addon on, the auction house is its own to read: it keeps the one price book. Heard always, so
--- reading here starts as soon as it is turned off.)
+-- Registered even while ShyAuction is on, so this takes over as soon as it's turned off.
 function A.Start()
 	for event in pairs(handlers) do events:RegisterEvent(event) end
 	events:SetScript("OnEvent", Shy.Clocked("farm: the auction house", function(_, event, ...)

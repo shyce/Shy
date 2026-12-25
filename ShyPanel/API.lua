@@ -1,4 +1,4 @@
--- The public methods of Shy.addons.Panel, used by ShyXP and ShyDock. ShyPanel.lua's header documents each one.
+-- Functions for other addons (ShyXP and ShyDock use them). ShyPanel.lua's header explains each one.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -14,6 +14,10 @@ function T:Line(parent)
 end
 
 function T:Room()
+	-- ShyDock can ask before SHY_CONSOLE has fired for a layout change. Until then the bars still use the last layout's
+	-- set and docks.
+	ns.Bars.Retarget()
+	ns.Bars.Stand()
 	return ns.Bars.Room()
 end
 

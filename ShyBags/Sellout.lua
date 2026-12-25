@@ -24,7 +24,6 @@ ns.Sellout = Sellout
 
 T.defaults.keptFromSale = {}   -- [itemID] = the level it was kept at, or true: kept for good (at the highest level)
 
--- The family's prices (Shy.Price). None until the client restarts with the ShyCore that has them.
 local Price = Shy.Price
 
 local AGAIN = 10                 -- levels before something kept is asked about again
@@ -39,7 +38,7 @@ local ticked = {}                -- this visit: [id] = true / false as ticked by
 local sale                       -- { queue, at, done, of, value } while selling
 local NONE = {}
 
--- Reusable scratch tables and pools for Sellout.List() so vendor open / bag updates avoid table & closure churn.
+-- Reused by Sellout.List, which runs at every bag change at a vendor.
 local rowsScratch = {}
 local takenScratch = {}
 local rowPool, rowPoolN = {}, 0
@@ -79,7 +78,7 @@ local function AcquireRow(id, name, quality, icon, link)
 		rowPool[rowPoolN] = r
 	else
 		wipe(r.slots)
-		Shy.Pool.Touch(r)   -- (another item's row now: a list drawn from it draws it again)
+		Shy.Pool.Touch(r)   -- it's another item's row now, so lists showing it redraw
 	end
 	r.id, r.name, r.quality, r.icon, r.link = id, name, quality, icon, link
 	r.count, r.value = 0, 0
@@ -123,8 +122,7 @@ local function Add(rows, info, bag, slot, sell, kind, gear, auctionable)
 	return r
 end
 
--- Single pass over carried bags for unbound gear ShyGear calls no use to you and everything else a vendor buys.
--- Skips items already added from Room.List() (`taken`) so GetContainerItemInfo runs once per slot instead of twice.
+-- Adds everything else a vendor buys, unbound gear included. `taken` holds the item IDs already added from Room.List().
 local function ScanRest(rows, taken)
 	for bag = BAGS[1], BAGS[2] do
 		local slots = C_Container.GetContainerNumSlots(bag)

@@ -1,5 +1,5 @@
--- Settings, grouped by the question you bring: what's on you, what you're missing, who you ask, what's on your
--- target, and what you never want to see.
+-- The settings, in groups: your buffs and debuffs, missing buffs, curing your party, asking for buffs, your
+-- target's, and the spells never shown.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -8,17 +8,17 @@ ns.RefreshOptions = Shy.Settings.Refresh
 
 local function Beside()
 	if T.db.shelf or T.db.debuffs then return true end
-	return false, "Your buffs and debuffs are both in the game's own rows."
+	return false, "Your buffs and debuffs are both in the game's rows."
 end
 
 local function Buffed()
 	if T.db.shelf then return true end
-	return false, "Your buffs are in the game's own row."
+	return false, "Your buffs are in the game's row."
 end
 
 local function Debuffed()
 	if T.db.debuffs then return true end
-	return false, "Your debuffs are in the game's own row."
+	return false, "Your debuffs are in the game's row."
 end
 
 local function NotBars()
@@ -36,12 +36,12 @@ local function DebuffsWidth()
 	local ok, why = Debuffed()
 	if not ok then return false, why end
 	if ns.Shelf and ns.Shelf.UnderBuffs and ns.Shelf.UnderBuffs() then
-		return false, "Move debuffs off your buffs to set their own width."
+		return false, "Move debuffs away from your buffs to set a width for them."
 	end
 	return NotBars()
 end
 
--- Your reminders sit in their own piece beside the buffs. A party member's sit on their frame.
+-- Your reminders are a separate piece beside the buffs. A party member's sit on their frame.
 local function Reminded()
 	if Beside() then return true end
 	local frames = Shy.addons.Frames
@@ -93,6 +93,15 @@ local function Reminder(key, label, who, desc, words)
 			if type(who) == "function" then return who(class) end
 			return who == nil or who == class
 		end }
+end
+
+local function Cures()
+	return ns.Cure ~= nil and ns.Cure.Any()
+end
+
+local function Curing()
+	if T.db.cure then return true end
+	return false, "Needs Cure buttons on."
 end
 
 local position = Shy.Settings.Layout("Move your buffs and debuffs.", "shybuffs-shelf")
@@ -148,7 +157,7 @@ local list = {
 		get = function() return ns.Shelf and ns.Shelf.GetAcross and ns.Shelf.GetAcross("harm") or 8 end,
 		set = function(v) if ns.Shelf and ns.Shelf.SetAcross then ns.Shelf.SetAcross("harm", v) end end,
 		default = function() return ns.Shelf and ns.Shelf.DefaultAcross and ns.Shelf.DefaultAcross("harm") or 8 end,
-		desc = "How many debuffs fit on one line when placed on their own." },
+		desc = "How many debuffs fit on one line when they're away from your buffs." },
 	{ id = "icons", piece = { "shybuffs-shelf", "shybuffs-debuffs", "shybuffs-missing" }, label = "Icon size", min = 20, max = 44, step = 2, settle = true,
 		enabled = Beside, words = "size big small scale",
 		get = function() return T.db.size end,
@@ -208,6 +217,19 @@ local list = {
 		run = function(button) ns.Assign.Open(button) end,
 		desc = "Pick the buff each class gets from you. Other paladins' blessings show beside each class." },
 	{ note = "Give \"Buff the next friend\" a key in the game's Key Bindings, under ShyBuffs." },
+
+	{ section = "Curing your party", shown = Cures },
+	{ key = "cure", piece = "shybuffs-cure", label = "Cure buttons", shown = Cures,
+		words = "dispel decurse curse magic poison disease cleanse remove party click healer",
+		desc = "A button for everyone in your party. It lights up when you can cure them, and a click does it." },
+	{ key = "cureRun", piece = "shybuffs-cure", label = "Lined up", sub = true, shown = Cures, enabled = Curing,
+		words = "cure row column direction across down",
+		items = {
+			{ value = "across", text = "In a row" },
+			{ value = "down", text = "In a column" },
+		},
+		desc = "Whether your cure buttons stand side by side or on top of each other." },
+	{ id = "cureClicks", note = "Two cures? The left half is your left click, the right half your right click. Middle-click targets them.", shown = Cures },
 
 	{ section = "Asking for buffs" },
 	{ key = "askNear", label = "People near you", enabled = Asks, words = "strangers city nearby plates whisper",
@@ -348,6 +370,7 @@ if Shy.Settings.Shows and at then
 	Shy.Settings.Shows(shows, "shybuffs-shelf", "Your buffs", { enabled = Beside, words = "buffs shelf minimap hide fade" })
 	Shy.Settings.Shows(shows, "shybuffs-debuffs", "Your debuffs", { enabled = Beside, words = "debuffs hide fade" })
 	Shy.Settings.Shows(shows, "shybuffs-missing", "Buff requests", { enabled = Beside, words = "missing ask request remind hide fade" })
+	Shy.Settings.Shows(shows, "shybuffs-cure", "Cure buttons", { shown = Cures, enabled = Curing, words = "dispel decurse cure hide fade" })
 	for n, entry in ipairs(shows) do table.insert(list, at + n, entry) end
 end
 

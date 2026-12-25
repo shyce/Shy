@@ -1,53 +1,49 @@
--- Homes for the HUD boxes while the console layout is active. A home is a
--- box's default position; a box the player moved is never touched.
+-- Gives every HUD box its default position while one of our layouts is in use. Boxes you've moved stay where they are.
 --
--- DECK boxes stack on the deck's base (Deck.lua) in the system column at the
--- top right: the map, the deck docked under it (Shy.HUD.Docks), the menu docked
--- under the deck and the objectives under them, down to the console. The map is
--- the column's host: a size in the deck stacks the deck again, never moves the map.
--- With no minimap panel the deck stands on the stack over chat's outer end.
--- HOMES places the rest.
--- Everything applies live, and every state matches what a reload would give.
--- Homes aren't saved by the HUD, so they are set again at login, on layout
--- events and for boxes created later. Secure boxes wait for combat to end.
+-- A box's default position is its "home" (HUD.SetHome). Homes aren't saved, so they're set again at login, after layout
+-- changes and for boxes made later. Protected boxes wait until combat ends.
+--
+-- The column at the top right is, from the top: the minimap, the deck, the menu and the objectives. Without a minimap
+-- to line up with, the deck goes by the chat instead. HOMES lists the boxes outside the column.
+--
+-- Names used here:
+--   g, now    the layout's plan, and the measurements it was made from (Layout.Plan)
+--   deck      the panel holding the guide and group boxes (Deck.lua). They stack up from its "base", header on top.
+--   menu      the box with the micro menu and bag bar. Its "tray" can hide in a drawer opened by the "pull".
+--   cockpit   the cooldown manager under your character. "Plate" is its background.
+--   rack      the housing round a side bar (Rack.lua)
+--   by role   layouts that place your unit frames too (g.role is set). The others are "classic".
+--   low map   a layout that puts the minimap somewhere other than the top right
+--   again     A.Apply reuses the last plan. Making a new one is most of the work.
 
 local ADDON, ns = ...
 local T = ns.T
 local HUD = Shy.HUD
-local Placed = ns.Placed   -- (placed, or docked by hand: left where you put it)
+local Placed = ns.Placed   -- whether you moved or docked a box yourself
 
 local A = {}
 ns.Arrange = A
-A.DECK_LEAST = ns.Parts.DECK_LEAST   -- the least height a box docked in the deck is given
 
 local GAP = ns.Console.SEAM
 
--- Box ids stacked in the deck, floor up (the deck stands under the minimap).
+-- Boxes in the deck, bottom to top.
 local DECK = { "shyquest", "shy.party" }
--- Box ids the deck holds by their switch: the folding one's is its header, each other's an entry in the header's
--- menu. ShyXP's stats stand in no deck: their switch is the level a deck box shows for them (ShyQuest's strip).
+-- Boxes with a switch in the deck's header or its menu. ShyXP has a switch there but no box in the deck.
 local TABS = { "shyquest", "shyxp", "shy.party" }
 
--- The top left's column: a farming session (ShyFarm) tight in the corner where how to play stands, and how to
--- play (ShyCore's keys guide) under it while the session shows; with none, how to play has the corner (its own
--- home). In a raid on a classic layout the raid's frames hang from the corner (Layout.lua's GroupAt; the game's
--- party frames too, while they are the ones in use): how to play stands under them, and the session doesn't show.
+-- The top left corner: the farming session, with the keys guide below it.
 local FARM, HOW = "shyfarm", "shy.keys.guide"
-local TOP_LEFT = ns.Parts.TOP_LEFT   -- how to play's own home, the corner both share
+local TOP_LEFT = ns.Parts.TOP_LEFT
 
--- ShyThreat's meter while it is on: its piece for the plan (Parts.lua), else nil.
 local ThreatPiece = ns.Parts.ThreatPiece
 
--- The column's top (an offset from the screen's top): the corner, or under the group's frames hanging from it. The
--- corner starts under the bars stacked on the screen's top edge (now.topStack).
+-- Returns where the top left corner starts, as an offset from the top of the screen. It goes below bars docked to the
+-- top edge (now.topStack) and below raid frames.
 local function ColumnTop(g, now)
-	-- A layout with your frames or your group in the corner (Console.ROLE): under your frames there, and under
-	-- your group while you are in one.
 	local corner = TOP_LEFT.y - (now and now.topStack or 0)
 	if g and now and g.role then return ns.Parts.CornerTop(g, now, ns.Layout.Fighting(now), IsInGroup()) end
 	if not (now and now.raiding) then return corner end
 	local frame = IsInRaid() and _G.CompactRaidFrameContainer or _G.PartyFrame
-	-- (ShyFrames' own raid stands in the game's place.)
 	local frames = Shy.addons.Frames
 	if IsInRaid() and frames and frames.RaidOn and frames:RaidOn() then frame = HUD.Find("shyframes-raid") end
 	if not frame then return corner end
@@ -65,14 +61,12 @@ local function HowAt(g, now)
 	if farm and farm:IsShown() and not Placed(farm) then
 		top = top - farm:GetHeight() * farm:GetScale() - GAP
 	elseif top == TOP_LEFT.y then
-		return nil   -- its own home, the corner (with nothing stacked on the screen's top edge)
+		return nil   -- the piece's addon already puts it here
 	end
 	return "TOPLEFT", "TOPLEFT", TOP_LEFT.x, top
 end
 
--- The threat meter's slot in the layout in use, and the most rows it shows there: a meter window standing on the
--- damage meter in a classic layout (Parts.lua, P.Threat), by your target in one by role (P.Role). Returns
--- l, b, r, t, rows; nil while ShyThreat is off.
+-- Returns the threat meter's left, bottom, right, top and most rows. nil while ShyThreat is off.
 local function ThreatSlot(g, now)
 	local piece = ThreatPiece()
 	if not piece then return nil end
@@ -84,9 +78,8 @@ local function ThreatSlot(g, now)
 	return ns.Parts.Threat(g, now, piece)
 end
 
--- The pings and markers' home, a piece of their own: by role, by your target's frames (Parts.lua, P.StripHome);
--- in a classic layout a seam off the cooldown manager's plate on the side the tracked bars aren't (Layout.lua's
--- c.barsSide), standing on its foot. Returns a point, or nil.
+-- Returns the home of the pings and markers strip: by your target's frames in role layouts, else beside the cooldown
+-- manager on the side without tracked bars.
 local function StripAt(g, now)
 	g = g or ns.Console.Build(now)
 	local c = ns.Layout.Cockpit(now)
@@ -102,23 +95,18 @@ local function StripAt(g, now)
 	return "BOTTOMLEFT", "BOTTOM", plate[3] + ns.Console.SEAM, foot
 end
 
--- The minimap column: the deck under the panel (and the rows under it: the micro
--- menu and the bag bar) at the panel's width, the objectives tracker under that.
--- ShyQuest adopts the tracker into the HUD; its art's overhang is Shy.wings.tracker.
 local COLUMN_GAP = ns.Console.SEAM
-local TRACKER = "shyquest-tracker"
-local LIST = "shyquest-objectives"   -- ShyQuest's own tracker: it hangs where the game's would
+local TRACKER = "shyquest-tracker"   -- the game's objectives tracker. Shy.wings.tracker is how far its art sticks out.
+local LIST = "shyquest-objectives"   -- ShyQuest's tracker, in the same place
 local List
 
--- Loot: the loot rolls' piece (ShyCore's Frames.lua stands the game's rolls in it) and the game's loot window,
--- beside your character's room (Parts.lua, P.Loot). The window is seated only while it comes up where the game's
--- layout keeps it: never at the cursor (the game's own setting) or with a gamepad, nor once you moved it in the
--- game's Edit Mode. Sizes in UIParent units, kept tables filled again.
+-- The loot rolls and the game's loot window. Sizes are in UIParent units. The tables are reused.
 local LOOT = { rolls = {}, loot = {}, top = {}, s = {}, setting = "lootundermouse" }
-A.Loot = LOOT   -- exposed for inspection
+A.Loot = LOOT
 
 function LOOT.Frame() return rawget(_G, "LootFrame") end
 
+-- Whether we may move the loot window. Not if it opens at the cursor, on a gamepad, or if you moved it in Edit Mode.
 function LOOT.Seatable()
 	local frame = LOOT.Frame()
 	if not (frame and HUD.Adopted(frame)) then return false end
@@ -126,7 +114,7 @@ function LOOT.Seatable()
 	return frame:IsInDefaultPosition()
 end
 
--- How far the window's header stands up past the frame's top (ShySkin's window head, the look's growth).
+-- How far ShySkin's header sticks out above the window.
 function LOOT.Rise()
 	return Shy.UI.HeadGrowFor(Shy.UI.HEAD.window)
 end
@@ -155,7 +143,6 @@ function LOOT.Plan(g, now)
 	return ns.Parts.Loot(g, now, ns.Layout.Fighting(now), s, rolls, loot)
 end
 
--- The rolls' piece: beside your character, standing on its foot. Returns a point, or nil.
 function LOOT.RollsAt(g, now)
 	local plan = LOOT.Plan(g, now)
 	local r = plan and plan.rolls
@@ -163,7 +150,7 @@ function LOOT.RollsAt(g, now)
 	return nil
 end
 
--- The loot window at its place in the plan (nil: given back to the game).
+-- Moves the loot window to its place in `plan` (LOOT.Plan). nil gives it back to the game.
 function LOOT.Seat(plan)
 	local frame = LOOT.Frame()
 	local box = frame and HUD.Adopted(frame)
@@ -182,35 +169,32 @@ function LOOT.Seat(plan)
 	end
 end
 
--- By box id, in stacking order from the wing up:
---   at(g, now)   position: box point, screen point, x, y
---   piece        part of the cockpit while `at` returns a slot: docked there with no mover of
---                its own (HUD.SetStill), so it only moves with the cockpit. With no slot the
---                box goes back to its own addon's home, or to `home(g)` when it has one.
---   follows      a piece of its own by the cockpit (not in it): a mover of its own, its home `at` following
---                the cockpit as it moves (Free); while `joins()` says so, a piece of the cockpit at `bay`
---   stack        height reserved in the stack above the chat wing
---   alone        box id that must exist for `stack`; else `at` is used
+-- Homes for boxes outside the column. Boxes with `stack` are piled up over the chat in this order.
+--   at(g, now)   returns box point, screen point, x, y and an optional scale. nil: back to the place its addon gave it.
+--   width(g, now)  the width to give it there
+--   piece        part of the cooldown manager while `at` returns something: you can't move it separately
+--   follows      stays by the cooldown manager as that moves, but you can move it separately
+--   joins, bay   while joins() is true, a `follows` box is treated as a `piece` placed by bay.at
+--   stack        height to keep for it over the chat
+--   alone        only stack it if this box exists. Otherwise use `at`.
 local HOMES = {
-	{ id = "shyrogue-combo",   -- 112 x 14, half out of the cockpit's top edge, at the vessel's size
+	{ id = "shyrogue-combo",
 		piece = true,
 		at = function(_, now)
 			local c = ns.Layout.Cockpit(now)
 			local slot = c.rects.blades
 			if slot then return "BOTTOMLEFT", "BOTTOM", slot[1], slot[2], c.scales.blades end
 		end },
-	{ id = ns.Parts.STRIP_ID,   -- the pings and markers: a piece of their own, never in the cooldown manager (StripAt)
+	{ id = ns.Parts.STRIP_ID,   -- pings and markers
 		follows = true,
 		at = function(g, now) return StripAt(g, now) end,
-		-- Joined to the plate (a setting): in its bay at the plate's end, which grows under it while it is up
-		-- (Layout.lua's Bay), a piece of the cockpit.
 		joins = function() return T.db.joined end,
 		bay = { at = function(_, now)
 			if not ns.Cockpit.rect then return nil end
 			local bay = ns.Layout.Cockpit(now).strip
 			return "BOTTOMLEFT", "BOTTOM", bay.left, bay.bottom
 		end } },
-	{ id = "shyskin.durability",   -- the armor stand: a seam left of the minimap column's head (Parts.lua, P.Stand)
+	{ id = "shyskin.durability",   -- the armor figure
 		at = function(g, now)
 			local box = HUD.Find("shyskin.durability")
 			local scale = box:GetScale()
@@ -218,13 +202,13 @@ local HOMES = {
 				g and g.role and ns.Layout.Fighting(now) or nil)
 			return "TOPRIGHT", "BOTTOM", r, t
 		end },
-	{ id = "shywarrior-shout",   -- a shout that stands on no button: centered over the cockpit's plate
+	{ id = "shywarrior-shout",   -- the shout reminder, when the shout isn't on your bars
 		at = function(_, now)
 			if not ns.Cockpit.rect then return "CENTER", "CENTER", 0, -140 end
 			local plate = ns.Layout.Cockpit(now).rects.box
 			return "BOTTOM", "BOTTOM", (plate[1] + plate[3]) / 2, plate[4] + 3 * GAP
 		end },
-	{ id = "shythreat",   -- a meter window on the damage meter at its width, growing up; by role, by your target
+	{ id = "shythreat",
 		at = function(g, now)
 			local l, b, r, t = ThreatSlot(g, now)
 			if not l then return nil end
@@ -234,32 +218,35 @@ local HOMES = {
 		width = function(g, now)
 			local l, _, r = ThreatSlot(g, now)
 			return l and r - l or nil
+		end,
+		placed = function()
+			local threat = Shy.addons.Threat
+			if threat and threat.Room then threat:Room() end
 		end },
-	{ id = "shybuffs-shelf",   -- ShyBuffs' rows: by the column's head while the map stands low (else they dock to the map)
+	{ id = "shybuffs-shelf",   -- normally docked to the map
 		at = function(_, now)
 			if not (now and now.low and T:MapLow()) then return nil end
 			local C = ns.Console
 			return "TOPRIGHT", "TOPRIGHT", -(C.CORNER + now.map.width + C.SEAM), -C.CORNER - (now.topStack or 0)
 		end },
-	{ id = "game.GroupLootContainer", at = function(g, now) return LOOT.RollsAt(g, now) end },   -- the loot rolls (LOOT)
-	{ id = FARM, at = FarmAt },   -- the top left's corner (ShyFarm's session)
-	{ id = HOW, at = HowAt },     -- how to play: under the session while it shows, else its own corner
+	{ id = "game.GroupLootContainer", at = function(g, now) return LOOT.RollsAt(g, now) end },
+	{ id = FARM, at = FarmAt },
+	{ id = HOW, at = HowAt },
 	{ id = "shyrogue-poisons", stack = 134 },
 	{ id = "shyrogue-lockboxes", stack = 90 },
-	{ id = "shyxp", stack = 150,                   -- last, so its reserved height costs nothing while hidden
+	{ id = "shyxp", stack = 150,   -- keep last, so its room doesn't push anything up while it's hidden
 		alone = "shyquest", at = function() return "TOPRIGHT", "TOPRIGHT", -310, -230 end },
 }
 
-local original = setmetatable({}, { __mode = "k" })   -- box -> the home its own addon gave it
+local original = setmetatable({}, { __mode = "k" })   -- box -> the home its addon gave it
 local watched = setmetatable({}, { __mode = "k" })    -- deck boxes hooked for OnShow/OnHide/OnSizeChanged
--- box -> its height in the deck as the last pass stacked it, false while it showed none (Deck). Only the deck's boxes.
+-- For each box in the deck: its height when it was last stacked, or false if it was hidden.
 local summed = setmetatable({}, { __mode = "k" })
--- box -> { the width it asked for of its own (HUD.OwnWidth, false for none), its width } as the last pass stacked it.
--- The deck's boxes.
+-- The same for widths: { HUD.OwnWidth or false, actual width }.
 local summedWide = setmetatable({}, { __mode = "k" })
+-- waiting: true if A.Apply has to run after combat, "pieces" if only Pieces has to. soon: A.Apply runs next frame.
 local waiting, soon
--- The last arranges, for finding faults (/shy dock arranges): what asked, whether the plan was made new and by what it
--- read, what it made and how long it took. Its rows are kept and written over.
+-- The last MOST runs of A.Apply: who asked, why a new plan was made, garbage and time. For /shy dock arranges.
 local Log = { MOST = 40, n = 0, rows = {} }
 A.log = Log
 function Log.Put(why, plan, kb, ms)
@@ -270,32 +257,29 @@ function Log.Put(why, plan, kb, ms)
 	row.at, row.why, row.plan, row.kb, row.ms, row.what = GetTime(), why, plan, math.max(0, kb), ms, Log.what
 	Log.what = nil
 end
--- A closure that asks with a reason: for hooks and callbacks that hand Soon their own arguments.
+-- Returns a callback for A.Soon that ignores the arguments a hook or event passes.
 function Log.Asks(why)
 	return function() A.Soon(why) end
 end
-local room   -- tracker height last set here (see Tracker); nil while Blizzard owns its height
-local theirs -- tracker height Blizzard last set, restored by LetGo
+local room   -- the tracker height we set. nil while the game controls it.
+local theirs -- the tracker height the game last set, for LetGo to restore
 local fitted = setmetatable({}, { __mode = "k" })     -- box -> its width before the column resized it
-local loose  -- the tracker's screen clamp is off (see Clamp)
+local loose  -- the tracker isn't clamped to the screen (see Clamp)
 
--- Blizzard keeps resetting the tracker to its Edit Mode height, in combat too
--- (see Tracker). Clamped to the screen, a tracker too tall for its room is
--- pushed up over the deck. So while its height is set here the clamp is off:
--- too tall, it runs off the bottom of the screen instead. Never call while Held.
+-- The game keeps resetting the tracker to its full height, even in combat. If it was clamped to the screen then, it
+-- would be pushed up over the deck. Unclamped, it runs off the bottom instead. Don't call this while Held.
 local function Clamp(tracker, on)
 	if on == not loose then return end
 	loose = not on
 	tracker:SetClampedToScreen(on)
 end
 
--- The tracker can't be touched in combat while it is protected, which it is
--- only while something secure is parented to it (its own quest item buttons aren't).
+-- The tracker is only protected while something secure is parented to it. Its quest item buttons aren't.
 local function Held(tracker)
 	return InCombatLockdown() and tracker:IsProtected()
 end
 
--- Hand the tracker back to Blizzard: its own anchors and its own height. Waits while Held.
+-- Gives the tracker back to the game.
 local function LetGo()
 	local tracker = HUD.Find(TRACKER)
 	if not tracker or not (room or tracker.given) then
@@ -312,7 +296,7 @@ local function LetGo()
 	Clamp(tracker, true)
 end
 
--- Give deck boxes and the deck their own widths back.
+-- Restores the widths of the deck and its boxes.
 local function Unfit()
 	for box, width in pairs(fitted) do
 		fitted[box] = nil
@@ -325,15 +309,14 @@ local function Same(a, b)
 	return a[1] == b[1] and a[2] == b[2] and a[3] == b[3] and a[4] == b[4]
 end
 
--- Whether a box's home is already point, to, x, y (nothing made to ask).
+-- Whether that's already the box's home. Takes plain values so callers don't build a table just to ask.
 local function Has(box, point, to, x, y)
 	local p = box.defaultPoint
 	return p ~= nil and p[1] == point and p[2] == to and p[3] == x and p[4] == y
 end
 
--- Returns false when the player has placed the box. scale: the size the home comes at (a cockpit piece's).
--- A placed box is given its home all the same (it stays where the player has it): let go of within
--- reach of it, Shy.HUD puts it back, and it is arranged again. A home is made only when it moves.
+-- Sets a box's home, with an optional scale. Returns false if you've moved the box. It still gets the home then, so it
+-- snaps back when you drop it close by.
 local function Home(box, scale, point, to, x, y)
 	if box.foreign then return false end
 	original[box] = original[box] or box.defaultPoint
@@ -341,7 +324,7 @@ local function Home(box, scale, point, to, x, y)
 	return not Placed(box)
 end
 
--- Restore the home the box's own addon gave it.
+-- Restores the home the box's addon gave it.
 local function GiveBack(box)
 	local point = original[box]
 	if not point then return end
@@ -349,37 +332,24 @@ local function GiveBack(box)
 	HUD.SetDocked(box, false)
 	HUD.SetCarried(box, false)
 	HUD.SetStill(box, false)
-	-- (A box that follows what it stands by takes its own home again, as that stands now.)
+	-- A box with followFn works out its home again. `point` may be out of date.
 	if box.followFn then HUD.SetHome(box, nil)
 	elseif not Same(box.defaultPoint, point) then HUD.SetHome(box, point) end
 end
 
--- A cockpit piece (see HOMES). g: the console's plan, for a piece with a home outside the cockpit.
--- While the cockpit is taken apart (Pieces.lua) a piece keeps a mover of its own.
-local function Piece(box, def, now, g)
+-- Places a `piece` from HOMES. If you've taken the cooldown manager apart (Pieces.lua), you can move it separately.
+local function Piece(box, def, now)
 	local point, screenPoint, x, y, scale = def.at(nil, now)
-	if not point then
-		if def.home and g then
-			HUD.SetDocked(box, false)
-			HUD.SetStill(box, false)
-			Home(box, nil, def.home(g))
-		else
-			GiveBack(box)
-		end
-		return
-	end
+	if not point then return GiveBack(box) end
 	local apart = ns.Pieces ~= nil and ns.Pieces.Apart()
-	HUD.SetStill(box, not apart)   -- still: also drops any saved position
+	HUD.SetStill(box, not apart)   -- also forgets any saved position
 	Home(box, scale, point, screenPoint, x, y)
 	HUD.SetDocked(box, true)
 end
 
--- A piece of its own that stands by the cockpit (`follows`, see HOMES): never docked in it, a mover of its own, its
--- home following the cockpit as it moves or changes shape; a place the player gave it stands. g: the console's
--- plan, or nil to make it.
+-- Places a `follows` box from HOMES.
 local function Free(box, def, now, g)
-	-- Joined, in the plate's bay while the plate is up; with the plate down, at its own home meanwhile.
-	if def.joins and def.joins() and def.bay.at(g, now) then return Piece(box, def.bay, now, g) end
+	if def.joins and def.joins() and def.bay.at(g, now) then return Piece(box, def.bay, now) end
 	HUD.SetDocked(box, false)
 	HUD.SetStill(box, false)
 	local point, to, x, y = def.at(g, now)
@@ -387,28 +357,19 @@ local function Free(box, def, now, g)
 	Home(box, nil, point, to, x, y)
 end
 
--- The rows of the system column (the micro menu's frame and the bag bar): each is the game's frame adopted
--- into the HUD (ShyCore's Frames.lua), unless the player placed it. They stand in the menu, one HUD box
--- of their own (Drawers.lua's, MENU) holding the drawer's pull and the tray: its home is a seam under
--- `under` (the deck's foot, or nil for the map's), sized to the column where Edit Mode's sliders leave a
--- row wider (Console.Column). The player can drag the menu like any other piece, snapping to what is on
--- the screen; let go of near its home it docks there again. The rows are given homes in the box wherever
--- it stands (anchored to it while it is dragged), and carried by it: no mover of their own. While the
--- drawer is tucked the box is the pull alone and the rows are parked: at their place but PARKED small,
--- so nothing nobody can see takes a click over what the tray slides out over; the drawer's coming out
--- brings them back (Drawers.lua asks, through A.Apply). Returns the plan's column while the menu is
--- docked, else nil (none, or the player has it elsewhere: the column keeps no room for it). A.menu: the
--- menu's box with the bay (the tray under the pull) and the pull, as { left, bottom, right, top } from the box's
--- top right in its own units (A.Live reads them on the screen), and whether the player placed it;
--- A.parked: whether the rows are parked.
+-- The menu box. Its rows are the game's micro menu and bag bar.
+--   A.menu     { box, placed, pull, bay }. pull and bay (the tray) are { left, bottom, right, top } from the box's top
+--              right corner in its units. A.Live turns them into screen positions.
+--   A.parked   the drawer is closed and the rows are "parked": scaled down to PARKED, so they don't take clicks while
+--              you can't see them
 local ROWS = { { "MicroMenuContainer", "menu" }, { "BagsBar", "bags" } }
 local PARKED = 0.05
 local MENU = "shydock-menu"
-local rowsGiven = setmetatable({}, { __mode = "k" })   -- box -> given a home here
--- What a pass over the rows writes into: A.menu and its rects, a row's rect for the moment, the rows homed.
+local rowsGiven = setmetatable({}, { __mode = "k" })   -- rows with a home set here
+-- Tables reused by every pass, so an unchanged one makes no garbage.
 local rowsHeld = { menu = {}, pull = {}, bay = {}, rel = {}, kept = setmetatable({}, { __mode = "k" }), full = {}, column = {},
 	ask = {}, rows = {}, boxes = {}, panel = { map = {} }, PANEL = {}, stack = {}, foot = {} }
--- What Console.Column is asked of the rows: the plan's own measures, `column` for the rows (kept, written afresh).
+-- Returns the arguments for Console.Column, with `column` as the rows.
 function rowsHeld.Ask(now, column)
 	local ask = rowsHeld.ask
 	ask.screen, ask.height, ask.map, ask.column = now.screen, now.height, now.map, column
@@ -417,8 +378,8 @@ function rowsHeld.Ask(now, column)
 end
 rowsHeld.PANEL.__index = function(_, key) return rowsHeld.under[key] end
 setmetatable(rowsHeld.panel, rowsHeld.PANEL)
--- What hangs on the piece in your hand (hang.Pick, below), and where each follower stood off what it hangs on as the
--- last pass left it: a row off the menu's top right, a box of the deck off the deck's foot.
+-- Boxes anchored to the one you're dragging (hang.Pick). rowX and rowY are each row's offset from the menu's top right
+-- after the last pass, deck is each deck box's offset from the deck's bottom.
 local hang = { n = 0, rowX = setmetatable({}, { __mode = "k" }), rowY = setmetatable({}, { __mode = "k" }),
 	deck = setmetatable({}, { __mode = "k" }) }
 
@@ -428,12 +389,10 @@ local function RowBox(name)
 	if box and not Placed(box) then return box end
 end
 
--- No menu box: it goes from the screen (layout mode too).
 local function MenuGone()
 	local had = A.menu ~= nil
 	A.menu, A.parked = nil, false
 	local box = HUD.Find(MENU)
-	-- (Gone already: nothing to tell.)
 	if box and (had or box:IsShown()) then HUD.Update(box) end
 end
 
@@ -446,16 +405,14 @@ local function RowsBack()
 	MenuGone()
 end
 
--- A rect kept from the menu box's top right in its own units, on the screen now (UIParent units): docked,
--- from its home (exact, whenever it is asked); placed or dragged, from where the frame stands. nil while
--- the box can't be read.
+-- Turns A.menu.pull or A.menu.bay into left, bottom, right, top on screen, in UIParent units. nil if the menu hasn't
+-- been placed yet.
 function A.Live(rel)
 	local box = A.menu and A.menu.box
 	if not (box and rel) then return nil end
 	local k = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	local right, top
-	-- (At its home, or under the deck at the deck's: where the plan puts it. Under a deck you moved or hold, under the
-	-- quests, placed or in your hand: where it stands.)
+	-- If it's where the plan put it, use its home. The frame itself may not have moved there yet.
 	local by = HUD.Docked(box) and box.dockedBy
 	local planned = not by or (by == ns.Deck.base and not Placed(by) and not HUD.IsDragging(by))
 	if not A.menu.placed and not HUD.IsDragging(box) and planned then
@@ -469,9 +426,8 @@ function A.Live(rel)
 	return right + rel[1] * k, top + rel[2] * k, right + rel[3] * k, top + rel[4] * k
 end
 
--- A row the player has elsewhere keeps its home, where it would stand with the others: let go of within
--- reach of it (Shy.HUD), it is a row of the tray again. kept: box -> true for the rows homed in the tray;
--- every other row's home is dropped.
+-- Gives rows you've moved out of the menu their home in it, so they snap back when dropped close by. Clears the home of
+-- every other row not in `kept`.
 local function RowsAway(now, under, kept)
 	local half, H = now.screen / 2, now.height
 	local full
@@ -500,12 +456,9 @@ local function RowsAway(now, under, kept)
 	end
 end
 
--- The column's plan on the minimap's panel (ShySkin's): the rows' tray as wide as the panel and its right edge on the
--- panel's, as the deck and the objectives stand. (A copy of `now`: the plan itself stays the layout's.)
+-- Returns `now` with the column lined up with the minimap's right edge. It's one shared table that reads the rest from
+-- `now` (rowsHeld.PANEL).
 local function OnPanel(now, left, right)
-	-- (By how far in from the screen's right edge it stands: the same whatever width the plan was taken at. The rest
-	-- read through to the plan itself, what it works out as asked included.)
-	-- (One table, kept: asked again, it is written afresh.)
 	local panel = rowsHeld.panel
 	rowsHeld.under = now
 	panel.map.width, panel.map.height = ns.Console.DECK, now.map.height
@@ -519,6 +472,8 @@ local function RelRect(rect, right, top, into)
 	return into
 end
 
+-- Places the menu and its rows below `under`, or below the map if nil. Returns the column's plan (Console.Column).
+-- Returns nil if there's no menu or you moved it, so the column needs no room for it.
 local function Rows(now, under)
 	local menu = HUD.Find(MENU)
 	local rows, boxes = wipe(rowsHeld.rows), wipe(rowsHeld.boxes)
@@ -534,25 +489,21 @@ local function Rows(now, under)
 	local column = ns.Console.Column(rowsHeld.Ask(now, rows), under, true, rowsHeld.column)
 	local parked = ns.Drawers ~= nil and ns.Drawers.Parked() == true
 	local half, H = now.screen / 2, now.height
-	-- The menu's home: the tray's top right (the pull's top with a drawer). Tucked it is the pull alone, so
-	-- what is arranged round it lines up with what shows; out (or being arranged) the pull and the tray.
+	-- With the drawer closed, the box is only as tall as the pull.
 	local right, top = column.right, column.pull and column.pull[4] or column.tray[4]
 	local tall = (column.pull and now.tucked and not HUD.IsUnlocked()) and ns.Console.PULL or top - column.tray[2]
-	-- Not while it is dragged, or carried under the quests you hold: given its home then, it would jump back to it
-	-- under the mouse. Its rows hang on it for the drag, so the engine moves them as one.
+	-- Setting a home while the menu is dragged makes it jump back. Its rows are anchored to it until you drop it.
 	local towing = HUD.IsDragging(menu) or (HUD.Riding and HUD.Riding(menu))
 	if not towing then
 		HUD.Resize(menu, right - column.tray[1], tall)
 		Home(menu, nil, "TOPRIGHT", "TOPRIGHT", right - half, top - H)
 	end
-	-- One table kept for the menu, updated in place so an unchanged pass allocates nothing.
 	local had = A.menu
 	local held = rowsHeld.menu
 	held.box, held.placed = menu, Placed(menu)
 	held.pull = column.pull and RelRect(column.pull, right, top, rowsHeld.pull) or nil
 	A.menu = held
 	if not had or not menu:IsShown() then HUD.Update(menu) end
-	-- The rows in the box as it stands: their homes follow it; while it is dragged they hang on it.
 	local k = menu:GetScale()
 	local uiW, uiH = UIParent:GetWidth(), UIParent:GetHeight()
 	wipe(A.rowFit)
@@ -574,10 +525,10 @@ local function Rows(now, under)
 				or box.givenScale ~= scale then
 				HUD.SetHome(box, { "TOPRIGHT", "TOPRIGHT", px, py }, scale)
 			else
-				HUD.Apply(box)   -- off the box it hung on while dragged, back on its home
+				HUD.Apply(box)   -- undoes HUD.Attach
 			end
 		end
-		HUD.SetCarried(box, true)   -- the menu's mover moves it
+		HUD.SetCarried(box, true)   -- moves with the menu, not separately
 		rowsGiven[box] = true
 	end
 	held.bay = RelRect(column.tray, right, top, rowsHeld.bay)
@@ -590,9 +541,8 @@ local function Rows(now, under)
 	return column
 end
 
--- The rows parked or brought back where they stand, as a fight begins or ends: their scale alone changes, so
--- that is all that is set. Nothing else on the screen is arranged again. (Anything more: A.Apply.)
-A.rowFit = setmetatable({}, { __mode = "k" })   -- row box -> its scale in the column, unparked (false: none)
+A.rowFit = setmetatable({}, { __mode = "k" })   -- row -> its scale when not parked, or false for none
+-- Parks the rows or brings them back. Only changes their scale, so it's much cheaper than A.Apply.
 function A.Park()
 	local menu = A.menu and A.menu.box
 	if not menu or HUD.IsDragging(menu) then return A.Apply("menu parked") end
@@ -609,11 +559,9 @@ function A.MenuPlaced()
 	return menu ~= nil and Placed(menu)
 end
 
--- The racks' bars follow their docks (Rack.lua's Dock): one whose wing the player has moved out of its place
--- gets a home beside the action bars, through Shy.HUD (the bar is the game's, adopted by ShyCore's
--- Frames.lua; it is protected, so in a fight the move waits for the fight to end); back in its place, the
--- home is dropped and the bar is where the layout has it again. A bar the player placed is left alone.
-local racksGiven = setmetatable({}, { __mode = "k" })   -- box -> given a home here
+-- The side bars sit outside the chat and damage meter. If you move one of those away, its side bar gets a home by the
+-- action bars instead (Rack.Dock).
+local racksGiven = setmetatable({}, { __mode = "k" })   -- side bars with a home set here
 
 local function RacksBack(keep)
 	local moved = false
@@ -653,14 +601,12 @@ local function Racks(g)
 	if moved then ns.Rack.Touch() end
 end
 
--- Outside a layout of ours the game's layout, or yours, places the minimap and the side bars, and the game's own puts
--- them on the screen's edges. Where they touch an edge they step in to stand the console's corner inset off it (its
--- top, under the bars stacked there, and its right), as they do beside the objectives in a layout of ours: the
--- minimap's panel, and the side bars' racks (Rack.lua) round them, so nothing is cut by the screen. One you placed yourself stays; in Edit Mode they go
--- back to the game's anchors, to be moved as it has them, and step in again once it closes.
--- near: a side bar this close to the edge is one of its stack; least: a step any smaller isn't taken
+-- When none of our layouts is in use, the game puts the minimap and side bars right at the edge of the screen. That
+-- cuts off our frames round them, so Margins moves them in a little. They go back while Edit Mode is open.
+--   near    a side bar this close to the right edge gets moved
+--   least   ignore moves smaller than this
 local MARGIN = { bars = { "MultiBarRight", "MultiBarLeft" }, near = 60, least = 0.5, list = {} }
-local marginGiven = setmetatable({}, { __mode = "k" })   -- box -> stepped in here
+local marginGiven = setmetatable({}, { __mode = "k" })   -- boxes moved in
 local function MarginsBack()
 	local moved = false
 	for box in pairs(marginGiven) do
@@ -670,9 +616,8 @@ local function MarginsBack()
 	end
 	return moved
 end
--- How far the game's own anchors have `frame` from where it stands (UIParent units), and whether that can be told.
--- Measured from there, not from where a step put it, so it steps back out as well as in: the bars on the screen's
--- top taken away, the map comes back up.
+-- Returns how far the frame is from where the game would put it, and whether that's known. Margins measures from there,
+-- so a frame also moves back out when there's room again.
 local function FromHome(frame)
 	local box = HUD.Adopted(frame)
 	if not box then return 0, 0, false end
@@ -680,14 +625,11 @@ local function FromHome(frame)
 	if not dx then return 0, 0, false end
 	return dx, dy, true
 end
--- `frame` stood dx, dy off where the game's own anchors have it (UIParent units), by its top right corner (where they
--- can't be told: off where it stands). No step: back on its anchors. Never while it is in hand itself, or something
--- is sized: it stands where the mouse has it for now, and a home given from there would pull it back each frame
--- against the mouse (the column shook, looking for its place). Another piece carried (a bar tried on the screen's
--- top) is no matter: the map makes room as the bar is tried.
+-- Moves a frame dx, dy from where the game would put it. Close to 0 puts it back.
 local function Step(frame, dx, dy)
 	local box = HUD.Adopted(frame)
 	if not box or Placed(box) then return end
+	-- A home set while you drag or resize it would fight the mouse. Dragging something else is fine.
 	if HUD.IsDragging(box) or (HUD.InHand() and HUD.IsDragging(nil)) then return end
 	local hx, hy, known = FromHome(frame)
 	if math.abs(dx) < MARGIN.least and math.abs(dy) < MARGIN.least then
@@ -712,7 +654,6 @@ local function Margins()
 		return
 	end
 	local sw, sh, inset = UIParent:GetWidth(), UIParent:GetHeight(), ns.Console.CORNER
-	-- The minimap: its panel (ShySkin's) or the game's cluster.
 	local cluster = MinimapCluster
 	if cluster then
 		local skin = Shy.addons.Skin
@@ -722,12 +663,13 @@ local function Margins()
 		if right then
 			local hx, hy = FromHome(cluster)
 			right, top = right + hx, top + hy
-			-- (Under the bars stacked on the screen's top too, as the map stands in a layout of ours.)
 			local stack = HUD.Stacked(HUD.ScreenEdge("top"), "BOTTOM")
-			Step(cluster, math.min(0, sw - inset - right), math.min(0, sh - inset - stack - top))
+			-- The default minimap has no panel of ours, so it needs no gap from the screen's edge.
+			local gap = skin and skin.MinimapBare and skin:MinimapBare() and 0 or inset
+			Step(cluster, math.min(0, sw - gap - right), math.min(0, sh - gap - stack - top))
 		end
 	end
-	-- The side bars at the right edge, together: as far in as the outermost needs, its rack's reach with it.
+	-- Both side bars move by the same amount.
 	local reach = ns.Racked() and ns.Console.PAD or 0
 	local edge, near, n = nil, MARGIN.list, 0
 	for _, name in ipairs(MARGIN.bars) do
@@ -748,10 +690,39 @@ local function Margins()
 	end
 end
 
--- The deck's boxes their own again (no deck, or no layout of ours): undocked, so each wears its own panel, no longer
--- carried, and at the home their addon gave them.
+-- Limits the deck's boxes that can lay themselves out shorter (box.room) to what's free in the column, so they never
+-- reach the menu or the threat meter under them. `tall` is the deck's room in UIParent units. nil lifts the limits, for
+-- a deck you moved.
+local limited = setmetatable({}, { __mode = "k" })   -- boxes with a limit set here
+local function DeckRoom(boxes, tall)
+	for box in pairs(limited) do
+		local keep = false
+		for _, other in ipairs(tall and boxes or {}) do keep = keep or other == box end
+		if not keep then
+			limited[box], box.arranged = nil, nil
+			box.room(nil)
+		end
+	end
+	if not tall then return end
+	local base = ns.Deck.base
+	tall = tall - (base:GetHeight() + ns.Deck.Head(true)) * base:GetScale()
+	for _, box in ipairs(boxes) do
+		if box.room then
+			local free = tall
+			for _, other in ipairs(boxes) do
+				if other ~= box and other:IsShown() then free = free - other:GetHeight() * other:GetScale() end
+			end
+			-- `arranged` keeps ShyDock's Meter.lua from setting another limit.
+			limited[box], box.arranged = true, true
+			box.room(math.max(0, free))
+		end
+	end
+end
+
+-- Takes the boxes out of the deck and gives them back to their addons.
 local function DeckBack()
 	Unfit()
+	DeckRoom(nil)
 	for _, id in ipairs(DECK) do
 		local box = HUD.Find(id)
 		if box then
@@ -776,9 +747,7 @@ local function Restore()
 	LOOT.Seat(nil)
 end
 
--- A watched box shown or hidden: A.Stirred says when the column is arranged again. Sized: looked at the next frame,
--- once for every size it took in this one, and arranged only where a box of the deck is no longer as tall as it was
--- stacked (A.Sized). A hidden box's size changes nothing on the screen.
+-- Arranges the column again when the box shows, hides or changes size.
 local function Watch(box)
 	if watched[box] then return end
 	watched[box] = true
@@ -791,10 +760,7 @@ local function Watch(box)
 	end)
 end
 
--- ShySkin's minimap panel as left, bottom, right, top; nil without one.
--- The minimap's column: ShySkin's map panel, or the game's own minimap (its cluster: the map and its zone line) where
--- that stands, so the deck and the objectives hang under the map with either. Its left, bottom and right in UIParent
--- units; nil while neither can be told.
+-- Returns left, bottom, right, top of the game's minimap at its home, in UIParent units.
 local function GameMap()
 	local cluster = MinimapCluster
 	if not cluster then return nil end
@@ -804,18 +770,17 @@ local function GameMap()
 	return left + dx, bottom + dy, right + dx, top + dy
 end
 
--- With the map low (a layout's map = "low", Layout.lua's now.low) the column keeps the top right corner and hangs
--- under its head there: as wide as the column, as tall as what leads it (now.map: nothing, or your target's frames).
+-- With a low map, the column still starts in the top right corner. Returns the rect it hangs under there: now.map is
+-- empty or your target's frames then. nil when the map is in its usual place.
 local function Head(now)
 	if not (now and now.low) then return nil end
 	local CORNER = ns.Console.CORNER
-	-- (Under the bars stacked on the screen's top, as the corner's other pieces start: now.topStack.)
 	local right, top = UIParent:GetWidth() - CORNER, UIParent:GetHeight() - CORNER - (now.topStack or 0)
 	return right - now.map.width, top - now.map.height, right, top
 end
 
--- The column hangs from this foot. Pieces stacked under the map (HUD.Stacked: ShyPanel's info bars docked there)
--- stand between the map and the column, so the foot is lowered by their height.
+-- Returns left, bottom, right of what the column hangs under: the minimap with any info bars docked to it. nil if its
+-- position isn't known.
 local function Panel(now)
 	local left, bottom, right = Head(now)
 	if left then return left, bottom, right end
@@ -826,21 +791,21 @@ local function Panel(now)
 	return left, bottom, right
 end
 
--- The map where a layout stands it (the plan's g.low: the bottom right corner, the floor's middle, or the top left
--- corner, where it hangs under its header as at the top right). Low, it turns
--- to stand over its header there (ShySkin), so where its cluster hangs from isn't known until it has: each pass moves
--- its home by how far the panel is off, and the next finds it there. In any other layout the game's layout has it again.
--- Sized by its handle it grows from where the plan holds it (BY: its foot's middle in the floor's middle, the corner
--- it stands in elsewhere), so let go it is already where the plan has it at that size. In your hand, or put somewhere
--- of your own, it is left alone: its home is only moved from where the home itself put it.
+-- Places a low map at g.low: bottom right, bottom middle or top left.
+-- ShySkin may flip the map's header to its bottom there, which moves the panel inside the cluster. We can't know by how
+-- much beforehand, so each pass measures how far off the panel is, corrects the home and runs again, up to MOST times.
+--   BY, CORNER   the anchor point for each role.map, which is also the point the map resizes from
+--   given        the home we set
+--   at, tries    the target of the corrections, and how many were made for it
+--   held         you're dragging the map
 local lowMap = { tries = 0, MOST = 6, BY = { mid = "BOTTOM", west = "TOPLEFT" }, CORNER = "BOTTOMRIGHT" }
 local function LowMap(now, g)
 	local box = MinimapCluster and HUD.Adopted(MinimapCluster)
 	local skin = Shy.addons.Skin
-	-- (Without ShySkin's panel, the game's own cluster is read where it stands: GameMap.)
 	local at = now and now.low and g and g.low
 	if not (box and at) then
-		if skin and skin.SizeMap then skin:SizeMap(nil) end
+		-- `now` is nil on a layout that isn't ours.
+		if skin and skin.SizeMap then skin:SizeMap(now and ns.Layout.MapShare() or nil) end
 		if box and lowMap.given then
 			HUD.HeldBy(box, nil)
 			HUD.StandsUp(box, nil)
@@ -849,9 +814,7 @@ local function LowMap(now, g)
 		lowMap.given, lowMap.at, lowMap.tries = nil, nil, 0
 		return
 	end
-	-- Which side its header is on is the layout's to say (its mapHead: "foot" or "top"), yours to move it or not: a
-	-- map let go of a little off its place doesn't turn over. Unsaid, a map in the screen's lower half stands over
-	-- its header.
+	-- The header goes at the bottom if the layout says so (mapHead), or if the map is in the lower half of the screen.
 	local role = ns.Console.ROLE[now.style]
 	local side = role and role.mapHead
 	local foot = side == "foot" or (side == nil and at[2] <= UIParent:GetHeight() / 2)
@@ -860,32 +823,25 @@ local function LowMap(now, g)
 	lowMap.held = nil
 	local by = lowMap.BY[role and role.map] or lowMap.CORNER
 	HUD.HeldBy(box, by)
-	-- (Its home hangs it by that point too, so a size let go of leaves it where the handle held it. Held otherwise in
-	-- this layout: guessed again.)
 	if lowMap.given and lowMap.given[1] ~= by then lowMap.given = nil end
-	-- (Sized by its handle and let go, the core moved its home to where it stands (HUD.KeepHeld): that home is the
-	-- one moved on from.)
+	-- Resizing the map changes its home (HUD.KeepHeld). Correct from that one.
 	if lowMap.given and box.given and box.given ~= lowMap.given and box.given[1] == by then lowMap.given = box.given end
-	-- (The plan's x is from the screen's middle.)
+	-- x in the plan is measured from the middle of the screen.
 	local half, HAIR = UIParent:GetWidth() / 2, ns.Console.HAIR
-	-- Its place moved (another layout, another screen): it may be tried for again. Told by how far, never as text:
-	-- the map's measured width wavers in its last bits as it moves, and the place with it. The home it has is kept
-	-- and moved on from: a first guess again each time threw the map back and forth.
+	-- Start counting again if the target moved. The measured width changes by tiny amounts as the map moves, so compare
+	-- with a tolerance. Keep `given`: guessing again would make the map jump back and forth.
 	local was = lowMap.at
 	if not was or math.abs(was[1] - at[1]) > HAIR or math.abs(was[2] - at[2]) > HAIR or math.abs(was[3] - at[3]) > HAIR then
 		lowMap.at, lowMap.tries = { at[1], at[2], at[3] }, 0
 	end
-	-- (A layout that has the map smaller (role.mapScale): ShySkin draws its land at that share of its width, its
-	-- header, tools and menu kept their size. The game's own map, with no ShySkin, is scaled whole with its home.)
+	-- ShySkin can shrink the map but keep its header's size. Without it, the whole cluster is scaled.
 	local scale = role and role.mapScale or nil
 	if skin and skin.SizeMap then
-		if skin:SizeMap(scale) then A.Soon("low map sized") end
+		if skin:SizeMap(ns.Layout.MapShare()) then A.Soon("low map sized") end
 		scale = nil
 	end
 	if not lowMap.given then
-		-- (A guess: the cluster's foot on the panel's, its right edge past the panel's as measured, or its middle on
-		-- the panel's. The moves below find the rest.)
-		-- (In the top left it hangs from its top: its left edge and its top on the panel's.)
+		-- First guess.
 		local x = by == "BOTTOM" and (at[1] + at[3]) / 2 or by == "TOPLEFT" and at[1] + half
 			or at[3] - half + now.low.pastRight
 		lowMap.given = { by, by, x, by == "TOPLEFT" and at[4] - UIParent:GetHeight() or at[2] }
@@ -901,7 +857,7 @@ local function LowMap(now, g)
 	local left, bottom, right, top
 	if skin and skin.MinimapPanel then left, bottom, right, top = skin:MinimapPanel(true) else left, bottom, right, top = GameMap() end
 	if not left then return end
-	-- (By the point it is held by: its middle in the floor's middle, so a plan a size behind doesn't push it aside.)
+	-- Measure at the anchor point, so a plan made for another map size doesn't push it aside.
 	local dx = by == "BOTTOM" and half + (at[1] + at[3]) / 2 - (left + right) / 2 or by == "TOPLEFT" and half + at[1] - left
 		or half + at[3] - right
 	local dy = by == "TOPLEFT" and at[4] - top or at[2] - bottom
@@ -917,8 +873,8 @@ local function LowMap(now, g)
 	A.Soon("low map nudged")
 end
 
--- A layout with something standing on chat's roof (your frames, the group, the threat meter): what stacks over
--- chat's outer end starts a seam over the highest of them there. y: the stack's floor; left: its left edge.
+-- Some role layouts put unit frames, the group or the threat meter on top of the chat (its "roof"). Returns `y` raised
+-- above any of those in the way of the stack, whose left edge is `left`.
 local ROOF_KEYS = { "player", "pet", "focus", "group", "partyAt", "threat" }
 local function OverRoof(g, now, y, left)
 	local role = g.role
@@ -933,14 +889,11 @@ local function OverRoof(g, now, y, left)
 	return y
 end
 
--- Tracker(right, y, floor): art top at `y`, right edge at `right`, height down to `floor`.
--- Blizzard resets the tracker to its Edit Mode height (800 by default) whenever
--- it is shown again (ObjectiveTrackerContainerMixin:OnShow, UpdateHeight) and
--- from ManageFramePositions, in combat too. So the height set here is kept in
--- `room` and re-applied after each UpdateHeight (KeepRoom, hooked in A.Start).
 local TRACKER_MIN = 120
 local ZERO_REACH = { 0, 0, 0, 0 }
 
+-- Runs after the tracker's UpdateHeight. The game resets it to its Edit Mode height each time it's shown, and in
+-- ManageFramePositions, even in combat. This sets ours again.
 local function KeepRoom(frame)
 	local height = frame:GetHeight()
 	if not issecretvalue(height) then theirs = height end
@@ -952,6 +905,7 @@ local function KeepRoom(frame)
 	if math.abs(frame:GetHeight() - room) > ns.Console.HAIR then frame:SetHeight(room) end
 end
 
+-- Places the game's tracker with its top at `y`, its right edge at `right`, and room down to `floor`.
 local function Tracker(right, y, floor)
 	local tracker = HUD.Find(TRACKER)
 	if not tracker then
@@ -959,7 +913,7 @@ local function Tracker(right, y, floor)
 		return
 	end
 	if Placed(tracker) then
-		-- Placed by the player: give it Blizzard's height back.
+		-- You moved it, so give it the game's height back.
 		if room and Held(tracker) then
 			waiting = true
 			return
@@ -967,7 +921,7 @@ local function Tracker(right, y, floor)
 		if room and theirs and math.abs(tracker:GetHeight() - theirs) > ns.Console.HAIR then tracker:SetHeight(theirs) end
 		room = nil
 		Clamp(tracker, true)
-		-- Its home in the column is kept all the same: let go of within reach of it, it is the column's again.
+		-- It keeps a home in the column, so it snaps back when dropped close by.
 		if not Held(tracker) then
 			local reach = Shy.wings.tracker or ZERO_REACH
 			local x, top = right - reach[3] - UIParent:GetWidth(), y + reach[2] - UIParent:GetHeight()
@@ -986,14 +940,13 @@ local function Tracker(right, y, floor)
 	Clamp(tracker, false)
 	if math.abs(tracker:GetHeight() - height) > ns.Console.HAIR then tracker:SetHeight(height) end
 	local x, top = right - reach[3] - UIParent:GetWidth(), y + reach[2] - UIParent:GetHeight()
-	local was = tracker.given   -- (the game's frame: its home is what it was given)
+	local was = tracker.given
 	if not (was and was[1] == "TOPRIGHT" and was[2] == "TOPRIGHT" and was[3] == x and was[4] == top) then
 		HUD.SetHome(tracker, { "TOPRIGHT", "TOPRIGHT", x, top })
 	end
 end
 
--- ShyQuest's own tracker where the game's would hang: as wide as the map's panel, its room down to `floor`. With no
--- `right` (no column), or once you placed it, it goes back to its own place.
+-- The same for ShyQuest's tracker. Without `right` there's no column, and it goes back to its default place.
 function List(right, y, floor, wide)
 	local list = HUD.Find(LIST)
 	if not (list and list.room) then return end
@@ -1012,18 +965,15 @@ local function On()
 	return T.db.arrange and ns.Layout.IsActive()
 end
 
-
--- Later files (Auras.lua) register a callback run on every Apply, so this file
--- never calls one that a reload hasn't loaded yet.
+-- Callbacks from files loaded after this one, run on every A.Apply.
 local also = {}
 A.On = On
 function A.Also(fn)
 	also[#also + 1] = fn
 end
 
--- Boxes among `ids` that exist, have a toggle, aren't secure, and pass toggle.wanted. Filled into `into` (a list
--- of the caller's, kept and filled again), or a new one.
--- free: only those you haven't docked to another piece yourself (the deck's own: one you docked elsewhere stays there).
+-- Returns the boxes in `ids` that can go in the deck now, filled into `into` if given. `free` leaves out boxes you've
+-- docked somewhere else.
 local function Boxes(ids, into, free)
 	local list, n = into or {}, 0
 	for _, id in ipairs(ids) do
@@ -1038,11 +988,10 @@ local function Boxes(ids, into, free)
 	for i = n + 1, #list do list[i] = nil end
 	return list
 end
--- The lists a pass fills (Stack): the deck's boxes, and the ones with a tab.
--- (DECK: the console's dock asked for the deck, Shy.HUD.Docks.Console.)
-local lists = { deck = {}, tabs = {}, held = {}, stacked = {}, room = {}, DECK = { deck = true } }
+-- Reused lists for Boxes. DECK is the argument for HUD.Docks.Console.
+local lists = { deck = {}, tabs = {}, held = {}, stacked = {}, DECK = { deck = true } }
 
--- Is there a box the deck could hold? Without one its switch changes nothing.
+-- Whether anything could go in the deck.
 function A.Decks()
 	for _, id in ipairs(DECK) do
 		local box = HUD.Find(id)
@@ -1051,22 +1000,21 @@ function A.Decks()
 	return false
 end
 
--- The chat wing's measured outer end (chat may have been resized in Edit Mode);
--- the plan's value if chat no longer meets the housing. In the open layout
--- chat stands alone in the corner: its own left edge.
+-- Returns the chat's left edge, past the side bar there, from the middle of the screen. Measured, since you may have
+-- resized the chat. Uses the plan's value if you've moved it away from the bars.
 local function ChatEnd(g)
-	-- In the corner layouts the deck's place is the plan's, whatever chat's width.
 	if g.line then return g.deck.left end
 	local planned = g.left
 	local left, _, right = Shy.UI.ScreenRect(ChatFrame1, true)
 	if not left then return planned end
-	local reach, middle = Shy.wings.chat, UIParent:GetWidth() / 2
+	local reach, middle = ns.Layout.ChatReach(), UIParent:GetWidth() / 2
 	if math.abs(right - middle - g.chat.right) > 2 then return planned end
 	local rack = g.rack.left and g.rack.width + ns.Console.SEAM or 0
 	return left - middle - (reach and reach[1] or 0) - rack
 end
 
--- How far the column stands over the deck's base with `boxes` in it (in the base's units), and their height on screen.
+-- Returns the height of `boxes` and the header above the deck's base, in the base's units, and the boxes' height on
+-- screen.
 local function Tall(boxes, base)
 	local rise = 0
 	for _, box in ipairs(boxes) do
@@ -1075,16 +1023,13 @@ local function Tall(boxes, base)
 	return rise / base:GetScale() + ns.Deck.Head(rise > 0), rise
 end
 
--- One of its boxes sized by a handle, the deck where you put it: it moves by as much as the side the handle doesn't
--- move drifted, so that side stays where it was, as a window standing alone keeps it (HUD.SetDocked's hold). The
--- boxes go with it at once. Its place is kept at each step, so nothing standing it again puts it back where it was.
--- (At home it stands as its home holds it, as any piece at home: hung under the map's panel, its top stays already.)
+-- The `hold` callback for HUD.SetDocked. When you resize a box in a deck you've moved, this shifts the deck so the
+-- opposite edge stays still. At its home, the deck is anchored and needs no help.
 local function Held(_, dx, dy, done)
 	local base = ns.Deck.base
 	if not base or not HUD.IsPlaced(base) then return end
 	local left, bottom = base:GetLeft(), base:GetBottom()
 	if not left then return end
-	-- (The column as tall as the box makes it now: its top stays, so its foot may have moved already.)
 	HUD.SetOver(base, Tall(Boxes(DECK, lists.deck, true), base))
 	local s = base:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	left, bottom = left + dx / s, bottom + dy / s
@@ -1095,10 +1040,10 @@ local function Held(_, dx, dy, done)
 	A.Apply("deck sized")
 end
 
--- Base at (x, y), boxes stacked on it, header above. Returns the column's top;
--- if the player moved the base, the boxes stack there and y is returned unused.
--- right, under: where its top right corner hangs under the map's panel (Deck.Stand holds its header there).
-local edges = {}   -- (where one box in the deck ends and the next begins: Deck fills it again each time)
+-- Puts the deck's base at x, y with its boxes on top and the header above them. Returns the top. If you moved or docked
+-- the deck, it's built there instead and `y` comes back unchanged.
+-- `right` and `under` are the top right corner to hang from, below the map.
+local edges = {}   -- where one box ends and the next begins
 local function Deck(x, y, right, under)
 	for box in pairs(summed) do summed[box] = nil end
 	local boxes = Boxes(DECK, lists.deck, true)
@@ -1106,18 +1051,16 @@ local function Deck(x, y, right, under)
 	if not base then return y end
 	local scale = base:GetScale()
 	local free
-	-- During a drag the boxes are anchored to the base.
+	-- While it's dragged or docked, the boxes are anchored to the base.
 	local towing = HUD.IsDragging(base)
-	-- (Docked, under the map as the console docks it or where you docked it, its host holds it: never placed here.)
 	local host = HUD.HostOf(base)
-	-- (Where you placed it, the column's top stays as it grows: HUD.SetOver.)
 	local over, rise = Tall(boxes, base)
 	HUD.SetOver(base, over)
 	if towing or host or not Home(base, nil, "BOTTOMLEFT", "BOTTOM", x, y) then
 		free = y
 		right, under = nil, nil
 		if host and not towing then
-			-- (Its column's top stays on its host: the base under it moves by what the column grew.)
+			-- The top stays at the host, so the base moves down as the boxes grow.
 			local was = ns.Deck.Over()
 			ns.Deck.Stand(rise)
 			if not was or math.abs(over - was) > 0.01 then HUD.Apply(base) end
@@ -1130,12 +1073,11 @@ local function Deck(x, y, right, under)
 	for i = #edges, 1, -1 do edges[i] = nil end
 	ns.Deck.Only(boxes)
 	for _, box in ipairs(boxes) do
-		-- (A box in the deck has no place of its own: one kept from before, when a box could be taken out, is let go.)
+		-- Drop saved positions from when boxes could be taken out of the deck.
 		if HUD.IsPlaced(box) or (box.nodock and HUD.DockedByHand(box)) then HUD.Forget(box) end
 		local docked
 		if towing or host then
 			docked = true
-			-- (Hung on the base already where it goes: nothing is set again.)
 			local at = (y - floor) / box:GetScale()
 			local p, to, rp, px, py
 			if box:GetNumPoints() == 1 then p, to, rp, px, py = box:GetPoint(1) end
@@ -1146,8 +1088,8 @@ local function Deck(x, y, right, under)
 			docked = Home(box, nil, "BOTTOMLEFT", "BOTTOM", x, y)
 		end
 		HUD.SetDocked(box, docked, Held)
-		HUD.SetCarried(box, docked)   -- docked, the deck's mover moves it; no mover of its own
-		ns.Deck.Hold(box, docked)     -- (and one with the deck in the screen's order)
+		HUD.SetCarried(box, docked)   -- moves with the deck, not separately
+		ns.Deck.Hold(box, docked)
 		summed[box] = false
 		local wide = summedWide[box] or {}
 		summedWide[box] = wide
@@ -1163,9 +1105,8 @@ local function Deck(x, y, right, under)
 	return free or y
 end
 
--- A box's switch coming on offer, or the map's panel going, says nothing to the screen as a whole: Deck.lua looks
--- with A.Watch whenever a box of the deck is told again, the group's run changes or the map shows or goes, and
--- this signature says whether it all still stands as it was arranged. Plain values, filled in place: nothing is made.
+-- What the column was last arranged for, and what it would be arranged for now. Some changes have no event, like a deck
+-- box becoming available, so Deck.lua calls A.Watch to compare the two.
 local taken, looked = {}, {}
 
 local function Taken(into)
@@ -1182,7 +1123,6 @@ local function Taken(into)
 		into[n] = toggle and not (toggle.wanted and not toggle.wanted()) and true or false
 	end
 	local base = ns.Deck.base
-	-- (Docked, where it stands is its host's to say: only a deck you placed is told by where it is.)
 	local docked = HUD.HostOf(base) ~= nil
 	local placed = Placed(base) and not docked
 	into[n + 1] = placed or docked
@@ -1205,31 +1145,21 @@ function A.Watch()
 	end
 end
 
-local columnRoom   -- the minimap column's height for the deck, under the map and over the rows; nil with the deck off
-
--- For a deck box that can lay itself out shorter (ShyQuest's quest window, ShyThreat's rows): the height it
--- may take, in its own units. The column's room less the deck's header and foot and the other boxes in
--- it. nil while the deck is off.
-function T:DeckRoom(box)
-	local base = ns.Deck.base
-	if not columnRoom or not base then return nil end
-	local room = columnRoom - (base:GetHeight() + ns.Deck.Head()) * base:GetScale()
-	for _, other in ipairs(Boxes(DECK, lists.room, true)) do
-		if other ~= box and other:IsShown() then room = room - other:GetHeight() * other:GetScale() end
-	end
-	return math.max(A.DECK_LEAST, room / box:GetScale())
+-- Whether an objectives list shows in the column under the menu.
+local function Listed()
+	local tracker, list = HUD.Find(TRACKER), HUD.Find(LIST)
+	local frame = tracker and not Placed(tracker) and (tracker.foreign or tracker)
+	return (frame and frame:IsVisible()) or (list and list.room and list:IsShown() and not Placed(list)) or false
 end
 
--- The plans the screen was last arranged by (the console's, the cockpit's, its fight's). A docked box that only
--- changed size is stacked again by them: nothing a plan reads changed, and reading it all again is most of a pass.
+-- The plans from the last pass: g, now, and the cooldown manager's (c) and its combat one (fight).
 local kept = {}
 
--- What follows the piece in your hand hangs on it as you take it, where it stands: one anchor each, so the game moves
--- them as one and nothing is worked out until you let go. The arrange as you let go puts each on its home again.
---   the deck: its boxes (the menu rides it, docked)
---   the menu, or what it rides (the deck, the quests, the map): its rows
---   the map sized by its handle: what stands under it in its column, by its panel's foot and right edge
--- (The map carried leaves its column at its home until you let go: HUD.HomeShift.)
+-- When you pick up a box, what belongs to it is anchored to it, so the game moves them together and nothing runs while
+-- you drag. A.Apply undoes this when you let go.
+--   dragging the deck       its boxes
+--   dragging the menu       its rows (also when the menu is docked to what you're dragging)
+--   resizing the map        everything in the column under it. Dragging the map leaves the column where it is.
 function hang.On(box, to, point, x, y)
 	for i = 1, hang.n do
 		if hang[i] == box then return end
@@ -1238,7 +1168,7 @@ function hang.On(box, to, point, x, y)
 	hang.n = hang.n + 1
 	hang[hang.n] = box
 end
--- By where it stands off `to`'s foot and right edge, read on the screen.
+-- Anchors `box` to the bottom right corner of `to`, at its current distance.
 function hang.Off(box, to)
 	if not (box and box:IsShown()) or Placed(box) then return end
 	local Rect = HUD.Act.Rect
@@ -1276,7 +1206,6 @@ function hang.Pick(carried)
 			end
 		end
 	end
-	-- (Arranged once as you let go, whatever else is said then. The cockpit's stand-in asks for its own, Move.lua.)
 	if hang.n > was then A.Dropped("piece let go") end
 end
 function hang.Back()
@@ -1287,8 +1216,8 @@ function hang.Back()
 	end
 	hang.n = 0
 end
--- The cockpit's stand-in taken in Edit Mode (Move.lua), its left and foot at `tl`, `tb`: what stands by the cockpit
--- hangs on it the same way. (In it, or beside the plate where the plan puts it; by your frames in a layout by role.)
+-- The same for the cooldown manager. `to` is the frame that stands in for it while you drag it in Edit Mode (Move.lua),
+-- with its left at `tl` and bottom at `tb`.
 function A.Hang(to, tl, tb)
 	if not On() then return end
 	for _, def in ipairs(HOMES) do
@@ -1304,6 +1233,7 @@ function A.Hang(to, tl, tb)
 	end
 end
 
+-- Arranges everything. `again` reuses the last plan. In combat, only what isn't protected.
 local function Stack(again)
 	if not (On() and T.db.deck) then ns.Deck.Hide() end
 	if not On() then
@@ -1317,7 +1247,7 @@ local function Stack(again)
 		LowMap(nil)
 		Restore()
 		if ns.Bars then ns.Bars.Mend() end
-		-- (The map steps in first: what lines up with its panel, the buffs, goes by where it stands now.)
+		-- Before `also`, since the buffs line up with the map.
 		Margins()
 		for _, fn in ipairs(also) do fn() end
 		return
@@ -1333,38 +1263,28 @@ local function Stack(again)
 	ns.Console.Pass(now, g)
 	ns.Console.pass.c, ns.Console.pass.fight = kept.c, kept.fight
 	Racks(g)
-	-- (Bars of ours: each laid and homed as the plan has it, the rows docked under the main bar.)
 	if ns.Bars then ns.Bars.Place(g) end
-	-- y: above the chat wing, clear of the small unit frames on it. In the corner
-	-- layouts chat's top is on the corners' line; the small frames stand on it too where the screen is too
-	-- narrow for them beside the plates.
-	local y = ns.Parts.StackFloor(g, now)
-	-- The minimap column comes down to the console (in the corner layouts to the roof, chat's and the meter's top),
-	-- and stops over the threat meter where that stands on the damage meter under it.
+	local y = ns.Parts.StackFloor(g, now)   -- where the stack over the chat starts
 	local columnFoot = y + GAP
 	local left = ChatEnd(g)
 	y = OverRoof(g, now, y, left)
 	local panelLeft, panelBottom, panelRight = Panel(now)
 	if panelLeft then
 		local half = now.screen / 2
-		columnFoot = ns.Parts.ColumnClear(g, now, ThreatPiece(), columnFoot, panelLeft - half, panelRight - half,
+		-- The quests under a narrow map reach further left than the map.
+		columnFoot = ns.Parts.ColumnClear(g, now, ThreatPiece(), columnFoot,
+			math.min(panelLeft, panelRight - ns.Console.ColumnWide(now)) - half, panelRight - half,
 			g.role and ns.Layout.Fighting(now) or nil)
 	end
-	-- The system column, flush with the minimap panel: the deck under the map, the rows (the micro menu and the
-	-- bag bar, Console.Column) under the deck while it stands there, else under the map, and the objectives under
-	-- them, down to the console. The menu the player has elsewhere keeps no room in it.
 	local column = ns.Console.Column(now, nil, true, rowsHeld.stack)
 	local rowsTall = (column.rows > 0 and not A.MenuPlaced()) and column.rows + COLUMN_GAP or 0
-	-- (The objectives under the rows keep their least: the deck lays itself out in what is left.)
-	columnRoom = T.db.deck and panelLeft and panelBottom - COLUMN_GAP - rowsTall - (TRACKER_MIN + COLUMN_GAP) - columnFoot or nil
 	if panelLeft then
-		local foot, deckFoot   -- (deckFoot: the deck's foot, where it stands in the column)
+		local foot, deckFoot   -- the bottom of the menu, and of the deck if it's in the column
 		local onPanel = OnPanel(now, panelLeft, panelRight)
 		local held = Boxes(TABS, lists.held)
 		local base = T.db.deck and ns.Deck.Show(held)
 		if base then
-			-- The deck's height is summed first, so its foot is known before it is stood (Deck stacks up from it).
-			-- It is as wide as the widest box in it that sizes itself (the quests, as you size them).
+			-- As wide as the widest box you've resized.
 			local width
 			for _, box in ipairs(held) do
 				local own = HUD.OwnWidth and HUD.OwnWidth(box)
@@ -1373,9 +1293,16 @@ local function Stack(again)
 			width = width or ns.Console.DECK
 			local scale = base:GetScale()
 			ns.Deck.Fit(width / scale)
-			-- (Its header's height depends on whether a box shows in it: the closed deck is the header alone.)
+			-- Deck() builds from the bottom up, so add up the height first.
 			local tall, open = base:GetHeight() * scale, false
-			for _, box in ipairs(Boxes(DECK, lists.stacked, true)) do
+			local boxes = Boxes(DECK, lists.stacked, true)
+			local map = MinimapCluster and HUD.Adopted(MinimapCluster)
+			local host = HUD.HostOf(base)
+			local inColumn = not HUD.IsDragging(base) and (host and host == map or not host and not Placed(base))
+			-- Leaves room for the menu, and for the shortest objectives list if there is one.
+			DeckRoom(boxes, inColumn and panelBottom - COLUMN_GAP - rowsTall - columnFoot
+				- (Listed() and TRACKER_MIN + COLUMN_GAP or 0) or nil)
+			for _, box in ipairs(boxes) do
 				if not box.docked then HUD.SetDocked(box, true, Held) end
 				fitted[box] = fitted[box] or box:GetWidth()
 				HUD.Fit(box, width / box:GetScale())
@@ -1386,14 +1313,11 @@ local function Stack(again)
 			end
 			tall = tall + ns.Deck.Head(open) * scale
 			local bottom = panelBottom - COLUMN_GAP - tall
-			-- Docked under the map, it hangs there by its anchors: the map is its host and never moves for it. (Not
-			-- where the map stands low: the column keeps the top right corner there.)
-			-- (One you placed or docked elsewhere stays where you put it.)
-			local map = MinimapCluster and HUD.Adopted(MinimapCluster)
+			-- Dock it to the map, unless the map is low or you've put the deck somewhere else.
 			if HUD.Docks and map and not now.low and not HUD.HostOf(base) and not Placed(base) then
 				HUD.Docks.Console(lists.DECK)
 			end
-			-- Where it was put (not moved by the player): the rows under it, the objectives under them.
+			-- Deck returns `bottom` unchanged if it isn't in the column.
 			local right = panelRight - now.screen / 2
 			if Deck(right - width, bottom, right, panelBottom - COLUMN_GAP) > bottom then
 				deckFoot = bottom
@@ -1401,10 +1325,7 @@ local function Stack(again)
 				deckFoot = select(2, HUD.Act.Rect(base))
 			end
 		end
-		-- ShyQuest's own tracker (the quest window off) takes the quest window's seat, over the rows: a seam under the
-		-- deck where that stands in the column, else under the map's panel. As wide as the panel, with room down to
-		-- the floor less the rows' (they hang under it, as under the deck). Laid again as it shows, goes or grows
-		-- (Watch): it shows a moment after the switch to it, once this has laid the column out.
+		-- ShyQuest's tracker goes above the menu. It shows a moment after you switch to it, so watch it.
 		local list = HUD.Find(LIST)
 		if list and list.room then Watch(list) end
 		local seated = false
@@ -1413,6 +1334,8 @@ local function Stack(again)
 			list.arranged = true
 			list.room(math.max(TRACKER_MIN, top - columnFoot - rowsTall))
 			HUD.Fit(list, (HUD.OwnWidth and HUD.OwnWidth(list) or ns.Console.DECK / list:GetScale()))
+			-- The menu hangs from the list's foot, so the list needs its new height in this pass.
+			if list.settle then list.settle() end
 			local x, at = panelRight - UIParent:GetWidth(), top - UIParent:GetHeight()
 			if not Has(list, "TOPRIGHT", "TOPRIGHT", x, at) then HUD.SetHome(list, { "TOPRIGHT", "TOPRIGHT", x, at }) end
 			local listFoot = top - list:GetHeight() * list:GetScale()
@@ -1420,12 +1343,11 @@ local function Stack(again)
 			foot = (under and under.foot or listFoot) - COLUMN_GAP
 			seated = true
 		elseif deckFoot then
-			local under = Rows(onPanel, deckFoot)   -- (a seam under it: Console.Column keeps it)
+			local under = Rows(onPanel, deckFoot)   -- Console.Column adds the gap
 			foot = (under and under.foot or deckFoot) - COLUMN_GAP
 		end
-		-- No deck and nothing in its seat (off, none to show, or the player moved it): the rows under the map.
+		-- Neither, so the menu goes straight under the map.
 		if not foot then
-			-- (Under the panel's foot where it stands, not where the plan's corner would put it: the map is sized live.)
 			local under = Rows(onPanel, panelBottom)
 			local mapFoot = A.MenuPlaced() and ns.Console.Column(rowsHeld.Ask(now, nil), panelBottom, nil, rowsHeld.foot).foot
 			foot = (under and under.foot or mapFoot or ns.Console.Column(now, panelBottom, nil, rowsHeld.foot).foot) - COLUMN_GAP
@@ -1433,14 +1355,14 @@ local function Stack(again)
 		Tracker(panelRight, foot, columnFoot)
 		if not seated then List(panelRight, foot, columnFoot, ns.Console.DECK) end
 	else
-		-- No minimap panel (ShySkin's minimap skin off, or the map round): the rows under the map, the objectives
-		-- Blizzard's, and the deck beside chat's outer end on the floor, or where there's no room for it there, on
-		-- the stack over chat (which goes on above it).
+		-- No map to hang the column from. The game places the objectives, and the deck goes left of the chat, or on top
+		-- of it if there's no room.
 		LetGo()
 		List(nil)
 		Rows(now, nil)
 		if T.db.deck then
 			Unfit()
+			DeckRoom(nil)
 			local beside = left - ns.Console.SEAM - ns.Console.DECK
 			if beside >= -now.screen / 2 then
 				Deck(beside, g.floor)
@@ -1461,7 +1383,7 @@ local function Stack(again)
 		local box = HUD.Find(def.id)
 		if box then
 			if def.piece then
-				Piece(box, def, now, g)
+				Piece(box, def, now)
 			elseif def.follows then
 				Free(box, def, now, g)
 			elseif def.stack and not (def.alone and not HUD.Find(def.alone)) then
@@ -1473,42 +1395,44 @@ local function Stack(again)
 				if not point then
 					GiveBack(box)
 				elseif Home(box, nil, point, to, x, at) and def.width then
-					-- At home, as wide as its slot (the threat meter: the damage meter's width, or its role's).
 					local width = def.width(g, now)
 					if width then HUD.Fit(box, width / box:GetScale()) end
 				end
+				if def.placed then def.placed() end
 			end
 		end
 	end
-	-- The loot window beside your character, clear of the rolls (asked once with them: the same plan).
 	LOOT.Seat(LOOT.Plan(g, now))
 end
 
--- The column's head while the map stands low (Head), by the plan the screen was last arranged by: Auras.lua stands
--- the buffs left of it. left, bottom, right, top; nil in any other layout.
+-- Head, for the plan in use. Auras.lua puts the buffs left of it.
 function A.Head()
 	return Head(kept.now)
 end
 
--- Whether the layout in use stands the map away from the top right (Console.ROLE's map: a bottom corner, the floor's
--- middle, the top left). ShyBuffs asks: its rows keep the top right then, by the column's head (HOMES), and don't go
--- with the map.
+-- Whether the layout has a low map. ShyBuffs stays in the top right corner then.
 function T:MapLow()
 	local board = ns.Layout.IsActive() and ns.Console.ROLE[ns.Layout.Style()]
 	return board and board.map ~= nil or false
 end
+function T:MapMiddle()
+	local board = ns.Layout.IsActive() and ns.Console.ROLE[ns.Layout.Style()]
+	return board and board.map == "mid" or false
+end
 
--- The threat meter's most rows in its slot (ShyThreat's card asks): fewer where the minimap column over it would
--- be left too little room, or the role asks for fewer. nil while the console isn't in use.
+-- The T: functions below are for other addons. All but T:Character and T:MeterRows return nil while none of our layouts
+-- is in use.
+
+-- The most rows the threat meter has room for. On the game's layouts Meter.lua places it.
 function T:MeterRows()
-	if not On() then return nil end
+	if not On() then return ns.Meter and ns.Meter.Rows() end
 	local g, now = ns.Layout.Plan()
 	local _, _, _, _, rows = ThreatSlot(g, now)
 	return rows
 end
 
--- The home of a second chat window in the layout in use (Console's g.second): left, bottom, width, height from the
--- screen's bottom left, the window's own rect. nil where the layout has none. ShyChat settles a window there.
+-- Where a second chat window goes: left, bottom, width, height from the bottom left of the screen. nil if the layout
+-- has no place for one.
 function T:ChatHome()
 	if not On() then return nil end
 	local g = ns.Layout.Plan()
@@ -1517,20 +1441,14 @@ function T:ChatHome()
 	return home.left + UIParent:GetWidth() / 2, home.bottom, home.width, home.height
 end
 
--- Your character's room (Console.CHARACTER), in UIParent units from the screen's bottom left: left, bottom, right,
--- top. Nothing of your group stands in it, in any layout or none.
+-- The space kept clear round your character: left, bottom, right, top from the bottom left of the screen.
 function T:Character()
 	local W = UIParent:GetWidth()
 	local z = ns.Console.Character(W, UIParent:GetHeight())
 	return z[1] + W / 2, z[2], z[3] + W / 2, z[4]
 end
 
--- Where ShyFrames' frames stand in a layout by role (Parts.lua, P.Role): by kind ("player", "target",
--- "targettarget", "focus", "pet", "party") a home { point, "BOTTOM", x, y }, with `partyShape` ("row" or
--- "column") and `partyWidth` (how wide the party's place is, in screen units: the group's, or its own by your
--- frames, the plan's partyAt). nil in a classic layout, or while the console isn't in use: ShyFrames' own homes
--- stand. The same table is handed back until the plan changes: read it, never write into it.
--- (Answers kept by what they were made from: the plan kept, and the plans by role or the cockpit's they read.)
+-- The last results of T:UnitHomes and T:PartyRoom, with the values they were made from.
 local answers = { homes = {}, room = {} }
 function answers.Same(kept, a, b, c, d)
 	return kept.out ~= nil and kept[1] == a and kept[2] == b and kept[3] == c and kept[4] == d
@@ -1548,6 +1466,9 @@ function answers.Forget()
 end
 if Shy.Memory then Shy.Memory.Cache("ShyDock: homes told", answers.Forget, function() return 2 end) end
 
+-- Where ShyFrames puts its unit frames in a role layout. nil in a classic one.
+-- Has a home { point, "BOTTOM", x, y } for player, target, targettarget, focus, pet and party. Also partyShape ("row"
+-- or "column") and partyWidth. Read only: the table is shared until the plan changes.
 function T:UnitHomes()
 	if not On() then return nil end
 	local g, now = ns.Layout.Plan()
@@ -1565,11 +1486,9 @@ function A.UnitHomes(plan)
 		local r = plan[key]
 		homes[key] = { "BOTTOM", "BOTTOM", (r[1] + r[3]) / 2, r[2] }
 	end
-	-- Your pet stands at its place's left end: a hunter's mood ring has the right end.
+	-- On the left, because a hunter's pet happiness goes on the right.
 	homes.pet = { "BOTTOMLEFT", "BOTTOM", plan.pet[1], plan.pet[2] }
-	-- The healer's party is a row along its place's foot (under your character, nearest the bars), centred there;
-	-- elsewhere a column hung from its place's top by the side nearest the middle, where your frames are, so
-	-- cells the player made narrower or wider keep their gap to them.
+	-- A column is anchored by the side facing the middle, so it keeps its distance to your frames at any width.
 	if plan.party == "row" then
 		homes.party = { "BOTTOM", "BOTTOM", (G[1] + G[3]) / 2, G[2] }
 	elseif G[1] + G[3] < 0 then
@@ -1580,16 +1499,14 @@ function A.UnitHomes(plan)
 	return homes
 end
 
--- Your party in a classic layout: on the cooldown manager while it is up, as a fight shows it (Parts.lua).
+-- Your party's place in a classic layout. `upright` asks for a column.
 local function ClassicParty(g, now, upright)
 	local up = T.Cockpit and T:Cockpit()
 	return ns.Parts.ClassicParty(g, now, up and ns.Layout.Fighting(now) or nil, upright)
 end
 
--- The raid's room in the layout in use, for ShyFrames' own raid, which fits itself into it: { left, bottom, right,
--- top } from the screen's middle and its foot, `rows` (each group a row there) and `foot` (it stands on its foot:
--- on a roof, or over the cooldown manager). By role the group's place; in a classic layout the top left's corner,
--- as wide as the game's raid frames there and down to chat's roof. nil while the console isn't in use.
+-- The space ShyFrames' raid frames fit into: { left, bottom, right, top } from the bottom middle of the screen, plus
+-- `rows` (each group is a row) and `foot` (fill it from the bottom up).
 function T:GroupRoom()
 	if not On() then return nil end
 	local g, now = ns.Layout.Plan()
@@ -1601,21 +1518,20 @@ function T:GroupRoom()
 	local C = ns.Console
 	local left = -now.screen / 2 + C.CORNER + C.RAID_TAB + C.SEAM
 	local bottom = math.max(g.chat.art[4], g.leftTop or 0) + GAP
-	-- (Over your party's column where it stands under the corner: Edit Mode shows the two together. A screen too short
-	-- for both keeps a raid of forty its room: the two never stand together in play.)
-	local top = now.height - C.CORNER
+	-- Stay above a party column in the same corner, since Edit Mode shows both. A raid of 40 still gets its full
+	-- height, because you never have both while playing.
+	local top = now.height - C.CORNER - (now.topStack or 0)   -- topStack: bars docked to the top of the screen
 	local party = not now.partyOurs and ClassicParty(g, now)
 	if party and party.shape == "column" then bottom = math.max(bottom, math.min(party[4] + GAP, top - ns.Parts.RAID_TALL)) end
 	return { left, bottom, left + C.RAID_CELLS * now.raid.w, top, rows = true, foot = false }
 end
 
--- Your party's room in the layout in use, for ShyFrames' own party, which lays itself in it: { left, bottom, right,
--- top } from the screen's middle and its foot, with `shape` (the console's: "row" or "column"), `shapes` (the ones it
--- takes as the console has it, in order: the next where the cells don't fit the room) and `home` ({ point, "BOTTOM",
--- x, y }: a row on its foot's middle, a column from its top). Never in your character's room (Console.CHARACTER).
--- A row under your character also says where a column or a grid you pick stands instead (`column`: a room the same
--- way, at the group's place). nil while the console isn't in use. The same table is handed back until the plan or
--- the cockpit changes: read it, never write into it.
+-- The space for ShyFrames' party frames: { left, bottom, right, top } from the bottom middle of the screen. Read only:
+-- the table is shared until the plan changes.
+--   shape    "row" or "column"
+--   shapes   the shapes to try, in order, until the frames fit
+--   home     { point, "BOTTOM", x, y }
+--   column   for a row, the same kind of table for when you pick a column or grid instead
 function T:PartyRoom()
 	if not On() then return nil end
 	local g, now = ns.Layout.Plan()
@@ -1642,11 +1558,11 @@ function A.PartyRoom(g, now)
 	return ns.Parts.PartyHome(room, now)
 end
 
-local stacking   -- inside A.Apply: a box it resizes is looked at again next frame, not at once
+local stacking   -- A.Apply is running, so changes it causes have to wait a frame
 
-local again   -- the next pass stacks by the plans kept (Resized)
+local again   -- the next A.Apply reuses the last plan
 
--- why: what asked, for the log (else what asked for the pass this frame).
+-- Arranges everything now. `why` is for the log.
 function A.Apply(why)
 	why = type(why) == "string" and why or Log.why or "asked"
 	Log.why = nil
@@ -1661,14 +1577,15 @@ function A.Apply(why)
 	kept.c, kept.fight = pass.c, pass.fight
 	ns.Console.Pass(nil)
 	stacking = false
-	-- The rows may have moved: their drawer's handle follows.
 	if ns.Drawers then ns.Drawers.Touch() end
 	local plan = kept.g ~= g and kept.g ~= nil and (ns.Layout.Why and ns.Layout.Why() or "new") or nil
 	Log.Put(why, plan, collectgarbage("count") - kb, debugprofilestop() - ms)
 end
 
--- Defer arrangement while a piece is in hand (HUD.InHand). Wakes on SHY_HUD_MOVED, SHY_HUD_RESIZED, or
--- GLOBAL_MOUSE_UP with a 0.5 s fallback timer rather than polling every frame.
+-- Work that waits until you let go of what you're dragging (HUD.InHand). Checked when a box moved or changed size, when
+-- the mouse button comes up, and every half second in case both were missed.
+--   A.Dropped(why)   runs A.Apply after the drop. Returns false if nothing is being dragged.
+--   A.AfterDrop(fn)  the same for any function
 local drop = { fns = {}, waiting = false, due = false }
 function drop.Owed() A.Apply(A.owed) end
 function drop.Stop()
@@ -1729,20 +1646,14 @@ function A.AfterDrop(fn)
 	return Wait()
 end
 
--- A docked box given a new size (HUD.Resize): the deck is stacked again at once, so the box
--- never shows a frame at its old foot with its new height.
+-- Restacks the deck when a box in it changes size. At once, or the box is drawn in the wrong place for a frame.
 local function Resized(box)
-	-- (The session grew as loot came: how to play under it moves down with its foot.)
 	if box.id == FARM then return A.Soon("farm sized") end
 	for _, id in ipairs(DECK) do
 		if box.id == id then
-			-- (Sized by its own handle, the deck follows at each step: the box keeps its top. Sized as another piece
-			-- is carried or sized, it waits for the drop.)
-			local own = HUD.Sizing and select(3, HUD.Sizing()) == box
-			-- (Hidden in the deck, and still hidden: nothing it holds changed. Its showing arranges it, A.Stirred.)
+			local own = HUD.Sizing and select(3, HUD.Sizing()) == box   -- you're resizing this box
 			if summed[box] == false and not box:IsShown() then return end
-			-- (The size the last pass stacked it at, asking for the width it asked for then: told again as the deck
-			-- fitted it, or a look's dress that left its size. Nothing in the column moves.)
+			-- Skip it if the size is the one it was last stacked at.
 			local was, wide = summed[box], summedWide[box]
 			if not own and was and wide and box.docked and box:IsShown()
 				and math.abs(box:GetHeight() * box:GetScale() - was) < 0.01 and math.abs(box:GetWidth() - wide[2]) < 0.01 then
@@ -1761,10 +1672,7 @@ local function Resized(box)
 	end
 end
 
--- A watched box shown or hidden (Watch). For a box in the deck, the column is arranged at once when this changes
--- whether the box shows or how tall it is. So the box never stands over the deck's header for a frame. Nothing
--- runs when the box stands as the last pass stacked it. Inside a pass, in a fight or with a piece in hand the
--- arrange waits. Any other box, or the deck switched off: the next frame.
+-- A watched box was shown or hidden. A deck box is restacked at once, or it covers the deck's header for a frame.
 function A.Stirred(box, why)
 	local was = summed[box]
 	if was == nil or not T.db.deck then return A.Soon(why) end
@@ -1776,8 +1684,7 @@ function A.Stirred(box, why)
 	A.Apply(why)
 end
 
--- A watched box sized (Watch): looked at the next frame. A box of the deck still as tall as it was stacked asks
--- for nothing; one that is not has the column stacked again by the plans kept. Any other box: arranged as before.
+-- A watched box changed size. Checked once on the next frame, because a box can resize several times in one.
 local sized = { boxes = setmetatable({}, { __mode = "k" }), due = false }
 function sized.Look()
 	sized.due = false
@@ -1805,17 +1712,25 @@ function A.Sized(box, why)
 	C_Timer.After(0, sized.Look)
 end
 
--- At setup: every box goes back to its place and its size (a piece scaled by its corner as well as the game's
--- frames, back to the console's sizes), and screen metadata resets to the layout's defaults. Windows keep theirs.
+-- Drops the opacity you gave each piece in Edit Mode, except windows'. It belongs to the layout you gave it in.
+function A.Whole()
+	HUD.Each(function(box)
+		local saved = not box.window and HUD.Entry(box)
+		if saved then saved.chrome = nil end
+	end)
+	if Shy.Chrome then Shy.Chrome.ApplyAll() end
+end
+
+-- Forgets every position, size and opacity you've changed, except windows'. Used when a layout is picked.
 function A.TakeIn()
 	if not T.db.arrange then return end
 	HUD.Each(function(box)
 		if not box.window then HUD.Forget(box, true) end
 	end)
+	A.Whole()
 	if ns.Layout and ns.Layout.Meta then ns.Layout.Meta.Reset() end
 end
 
--- Apply next frame, once: a box being filled resizes several times in a frame.
 local Sooner = Shy.Clocked("ShyDock arrange: the screen arranged", function()
 	soon = nil
 	Log.why, Log.soon = Log.soon, nil
@@ -1825,7 +1740,7 @@ local Sooner = Shy.Clocked("ShyDock arrange: the screen arranged", function()
 	end
 	A.Apply()
 end)
--- why: what asked, for the log (the first this frame is kept).
+-- Runs A.Apply once on the next frame.
 function A.Soon(why)
 	if not Log.soon then Log.soon = type(why) == "string" and why or "asked" end
 	if soon then return end
@@ -1833,17 +1748,14 @@ function A.Soon(why)
 	C_Timer.After(0, Sooner)
 end
 
--- The cockpit moved or changed shape (a fight's cooldowns came, a cast opened its row): what is docked to it
--- follows, and nothing else is arranged again, since nothing else stands by it. In a fight the pieces wait
--- for its end with the rest (a whole Apply then).
+-- The cooldown manager moved or changed shape. Only what's attached to it has to follow.
 local piecesSoon
 local function Pieces()
 	piecesSoon = nil
-	if soon then return end   -- a whole Apply is coming this frame
+	if soon then return end   -- A.Apply is about to do it all
 	for _, fn in ipairs(also) do fn() end
 	if not On() then return A.Apply("pieces") end
 	if InCombatLockdown() then
-		-- (Only the pieces wait: after the fight they follow, and the rest stays as it stands.)
 		waiting = waiting or "pieces"
 		return
 	end
@@ -1853,7 +1765,7 @@ local function Pieces()
 	ns.Console.Pass(now, g)
 	for _, def in ipairs(HOMES) do
 		local box = (def.piece or def.follows) and HUD.Find(def.id)
-		if box and def.piece then Piece(box, def, now, g) elseif box then Free(box, def, now, g) end
+		if box and def.piece then Piece(box, def, now) elseif box then Free(box, def, now, g) end
 	end
 	kept.g, kept.now, kept.c, kept.fight = g, now, pass.c, pass.fight
 	ns.Console.Pass(nil)
@@ -1864,8 +1776,8 @@ function A.PiecesSoon()
 	C_Timer.After(0, Pieces)
 end
 
--- What the news told last stood for, as plain values: the group (in one, a raid, how many), the map's panel (where it
--- stands at home and where it is now, or the game's map). Each says whether it changed since.
+-- The last known group and minimap position. Their events fire far more often than anything changes, so Grouped and
+-- Mapped return true only when it did.
 local told = { group = {}, map = {}, looking = {} }
 local function Grouped()
 	local g = told.group
@@ -1900,11 +1812,11 @@ end
 function A.Start()
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
-	events:RegisterEvent("GROUP_ROSTER_UPDATE")   -- a raid's frames come to the top left's corner, or leave it
+	events:RegisterEvent("GROUP_ROSTER_UPDATE")
 	events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	events:RegisterEvent("UI_SCALE_CHANGED")
 	events:RegisterEvent("DISPLAY_SIZE_CHANGED")
-	events:RegisterEvent("CVAR_UPDATE")   -- the loot window at the cursor, or where the layout keeps it (LOOT)
+	events:RegisterEvent("CVAR_UPDATE")   -- for "Open loot window at mouse"
 	events:SetScript("OnEvent", Shy.Clocked("ShyDock arrange: the game's news", function(_, event, setting)
 		if event == "CVAR_UPDATE" then
 			if type(setting) == "string" and setting:lower() == LOOT.setting then A.Soon(event) end
@@ -1918,55 +1830,41 @@ function A.Start()
 	told.layout = HUD.IsUnlocked() and true or false
 	Shy:On("SHY_LOGIN", function() A.Apply("login") end)
 	EventRegistry:RegisterCallback("EditMode.Exit", Log.Asks("Edit Mode closed"), A)
-	EventRegistry:RegisterCallback("EditMode.Enter", Log.Asks("Edit Mode opened"), A)   -- (what stepped in off the edges goes back for it)
-	-- The minimap panel settles a moment after login.
+	EventRegistry:RegisterCallback("EditMode.Enter", Log.Asks("Edit Mode opened"), A)
+	-- The minimap panel only settles a moment after login.
 	C_Timer.After(1, Log.Asks("login settled"))
-	-- The minimap made square or round: its panel appears or goes, and the column with it.
 	hooksecurefunc(Shy, "SetMinimapShape", Log.Asks("minimap shape"))
-	-- The map's panel folded, opened or moved, or the menu's drawer pinned or tucked: the column follows in the same
-	-- frame. (In a fight: at its end. With the map in your hand: once you let go of it.)
+	-- Arranges in the same frame when that's possible.
 	local function Now(why)
-		if stacking then return A.Soon(why) end
+		if stacking or ns.Layout.planning then return A.Soon(why) end
 		if A.Dropped(why) then return end
 		if not InCombatLockdown() then A.Apply(why) else A.Soon(why) end
 	end
-	-- (Said as the map's panel is placed again, and at every step of a drag or a sizing: the column follows only once
-	-- the panel's home or the map stands otherwise.)
 	Shy:On("SHY_MINIMAP_PLACED", function()
 		if Mapped() then Now("minimap placed") end
 	end)
-	-- (Layout mode opened or closed: told again as it stands, nothing moves.)
 	Shy:On("SHY_HUD_LAYOUT", function(on)
 		on = on and true or false
 		if told.layout == on then return end
 		told.layout = on
 		A.Soon("layout mode")
 	end)
-	Shy:On("SHY_HUD_PLACES", Log.Asks("pieces put back"))   -- every piece put back where it stood (setup closed unfinished)
-	Shy:On("SHY_COCKPIT", A.PiecesSoon)   -- a piece docked to the box follows it up and down
+	Shy:On("SHY_HUD_PLACES", Log.Asks("pieces put back"))   -- setup was closed without Finish
+	Shy:On("SHY_COCKPIT", A.PiecesSoon)
 	Shy:On("SHY_DRAWER", function() Now("drawer") end)
-	Shy:On("SHY_THREAT_PIECE", Log.Asks("threat meter"))   -- the threat meter on or off, or its rows: its slot and the column over it move
-	Shy:On("SHY_FARM_PIECE", Log.Asks("farm piece"))     -- the farming session's planned size: how to play stands under it
-	-- A session begun or ended: how to play goes under it, or back to its corner.
+	Shy:On("SHY_THREAT_PIECE", Log.Asks("threat meter"))
+	Shy:On("SHY_FARM_PIECE", Log.Asks("farm piece"))
 	Shy:On("SHY_FARM", function(why) if why == "start" or why == "stop" then A.Soon("farm session") end end)
 	Shy:On("SHY_HUD_MOVING", function(box)
-		-- (The map in your hand: its home waits for you to let go. LowMap.)
 		if box and MinimapCluster and box == HUD.Adopted(MinimapCluster) then lowMap.held = true end
-		-- What follows it hangs on it for the drag.
 		hang.Pick(box)
 	end)
-	-- (The menu carried along under the quests you hold: its rows hang on it from the drag's start, MOVING above.)
-	-- A piece let go of: the deck, one of its boxes taken out or put back, a row, a piece of the game's
-	-- dragged in layout mode (chat or the meter out of its place, or back: the racks dock by what is there).
-	-- Whatever it was, what stands with it is arranged again, in the same frame.
-	-- (A window stands in nothing of the console: its moves and its coming are its own.)
 	Shy:On("SHY_HUD_MOVED", function(box)
 		drop.Check()
 		lowMap.held = nil
 		if box and box.window then return end
-		-- (Once more a frame on: heard inside a pass, or for a frame of the game's, once the game has stood what it
-		-- takes back into its layout.)
-		-- (Not for the map: its own news says whether it stood otherwise after, SHY_MINIMAP_PLACED.)
+		-- The game may place its frames again after this, so look once more next frame. Not for the map: a separate
+		-- message covers it.
 		if stacking or not box or (box.foreign and not (MinimapCluster and box == HUD.Adopted(MinimapCluster))) then A.Soon("piece let go") end
 		if not stacking then Log.what = box and box.id end
 		Now("piece let go")
@@ -1976,11 +1874,8 @@ function A.Start()
 		drop.Check()
 		return Resized(box)
 	end)
-	-- (A stacked piece came to the map's foot, left it, showed or hid: the column under it is arranged again.)
 	Shy:On("SHY_HUD_STACK", function() A.Soon("stack under the map") end)
-	-- (A bar tried in a seat while you carry it, or let go of from there: the screen is arranged for it now, inside
-	-- the core's glide, so what moves for it glides there and back with the rest. The stacks count the bar tried,
-	-- so this is the arrange the drop would make. Out of a fight only: in one, it waits for the drop as ever.)
+	-- You're dragging an info bar over a place it can dock. Arrange now, so everything glides aside to show the result.
 	Shy:On("SHY_HUD_PREVIEW", function(box)
 		if stacking or InCombatLockdown() or not (box and box.stack) then return end
 		A.Apply("bar tried")

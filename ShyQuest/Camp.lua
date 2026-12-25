@@ -1,16 +1,12 @@
--- Forever's camp as route errands: campfire benefits while a fire burns nearby, and cooking aboard a ship.
---   By the fire: a campfire someone built nearby puts an aura on you (Data/Kit.lua, ns.data.camp.near).
---     While you have it, are out of a fight and lack the camp's benefits, the row asks you to sit.
---     A minute by a welcoming fire gives the benefits for an hour (including the tent's rested XP,
---     once an hour). The row is gone while you sit (the game's own aura counts the minute) and
---     while the benefits last.
---   Cooking aboard: on a boat, a zeppelin or the tram (Shy.Way.Riding). You need Cooking, a way to
---     build a fire (a campfire kit in your bags, or the wood for the first one) and raw food that a
---     known recipe can still gain skill from. The row names what to cook and the points it should
---     bring, its count following the bags; a batch begun keeps its row until it's cooked. Clicking it
---     opens the recipe; "Do this now" cooks them (Card.lua, ns.MakeNow).
--- Auras are read only out of a fight (they are secret in one). Nothing is built for you, and nothing is
--- cooked until you ask.
+-- Two errands: sitting by a campfire, and cooking on a boat, zeppelin or tram.
+--
+-- camp: a campfire nearby puts an aura on you. Sitting there for a minute gives Camp Benefits for an hour. The row
+-- shows while you have the first aura and not the benefits, and hides while you sit.
+--
+-- cook: shows on a ride if you can build a fire and have raw food that still raises Cooking.
+--
+-- The spell and item ids are in ns.data.camp (Data/Kit.lua). Auras are secret in combat, so they're only read
+-- outside it.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -21,16 +17,17 @@ local C = UI.colors
 local Camp = {}
 ns.Camp = Camp
 
-T.defaults.camp = { on = true }      -- the campfire and cooking aboard as rows on the card
+T.defaults.camp = { on = true }      -- both rows
 
-local SLIM = 0.3             -- a recipe less likely than this to raise the skill is not worth the food
-local WORTH = 2              -- points of skill the food must be good for
+local SLIM = 0.3             -- recipes with a lower chance of a skill point are skipped
+local WORTH = 2              -- the row needs at least this many expected skill points
 
-local recipes                -- { spell, item, count, yellow, grey, auto, needs = { { id, count } } }
-local fires = {}             -- campfire kits, by item
-local put                    -- "Not now": no fire row until the fire is gone
-local seen                   -- what the auras said last (Says)
-local begun                  -- the recipe you're cooking a batch of: its row stays until the batch is cooked
+-- { spell, item, count, yellow, grey, auto, needs = { { id, count } } }. `auto` recipes come with the skill.
+local recipes
+local fires = {}             -- [item] = true for campfire kits
+local put                    -- true after "Not now", until you leave the fire
+local seen                   -- the last result of Says
+local begun                  -- the recipe you're cooking. Its row stays until the food runs out
 
 local function Data()
 	return ns.data.camp
@@ -51,7 +48,7 @@ local function Load()
 	for id in ((Data() or {}).fires or ""):gmatch("%d+") do fires[tonumber(id)] = true end
 end
 
--- An aura of the player's, by spell, out of a fight: the aura, false for none, nil when it can't be told.
+-- Your aura from this spell, false if you don't have it, or nil if it can't be read (combat).
 local function Aura(spell)
 	if InCombatLockdown() then return nil end
 	local aura = C_UnitAuras.GetPlayerAuraBySpellID(spell)
@@ -60,9 +57,9 @@ local function Aura(spell)
 	return aura
 end
 
--- By the fire
+-- Sitting by a campfire
 
--- What three auras say, as one number; nil while any can't be told (a fight): that is no change.
+-- The three auras as one number, to spot a change. nil if any can't be read.
 local function Says(near, benefits, sitting)
 	if near == nil or benefits == nil or sitting == nil then return nil end
 	return (near and 4 or 0) + (benefits and 2 or 0) + (sitting and 1 or 0)
@@ -73,10 +70,9 @@ local function Fire()
 	if not camp or not T.db.camp.on or UnitIsDeadOrGhost("player") or UnitOnTaxi("player") then return nil end
 	local near, benefits, sitting = Aura(camp.near), Aura(camp.benefits), Aura(camp.sitting)
 	seen = Says(near, benefits, sitting) or seen
-	-- (Gone from the fire: "Not now" is over. In a fight it can't be told.)
+	-- nil means combat, not that you left the fire.
 	if near == false then put = nil end
 	if not near then return nil end
-	-- (Only once the benefits are gone: while they last, however little is left, there is no row.)
 	if put or sitting ~= false or benefits ~= false then return nil end
 	local rested = Aura(camp.rested)
 	local lines = { "Sit a minute for an hour of Camp Benefits" }
@@ -97,14 +93,14 @@ local function Fire()
 	}
 end
 
--- Cooking aboard
+-- Cooking on a ride
 
 local function Known(recipe)
 	return recipe.auto or C_SpellBook.IsSpellKnown(recipe.spell)
 end
 
--- What the bags can cook that still raises the skill: { recipe, count, points }, or nil. A batch begun stays
--- however few points the rest is worth, until it's cooked.
+-- The first recipe your bags have food for that's worth cooking: { recipe, count, points }, or nil.
+-- The one you've already started doesn't have to reach WORTH.
 local function Cooking()
 	local camp = Data()
 	if not camp then return nil end
@@ -139,8 +135,7 @@ function Camp.Cooking()
 	return cook
 end
 
--- A fire can be built: a campfire kit in the bags, or what the first one is made of (its recipe comes with
--- the skill).
+-- Whether you can build a fire: you have a campfire kit, or the wood for the basic one.
 local function Buildable()
 	Load()
 	for id in pairs(fires) do
@@ -157,8 +152,12 @@ end
 local function Aboard()
 	local camp = Data()
 	if not camp or not T.db.camp.on or InCombatLockdown() then return nil end
-	if not Shy.Way.Riding() then return nil end
-	-- (Cooking already: a fire burns, whatever is left to build one.)
+	if not Shy.Way.Riding() then
+		-- The fire is behind you, and cooking on land doesn't count.
+		begun = nil
+		return nil
+	end
+	-- If you've started cooking, there's already a fire.
 	local cook = Camp.Cooking()
 	if not cook or not (begun or Buildable()) then return nil end
 	local recipe = cook.recipe
@@ -171,7 +170,6 @@ local function Aboard()
 		mark = "train",
 		first = true,
 		make = make,
-		hint = "Open the recipe",
 		over = function(row) ns.MakeOver(row, make, "cook") end,
 		click = function() ns.MakeNow(make) end,
 		hover = function()
@@ -185,9 +183,8 @@ local function Aboard()
 	}
 end
 
--- The auras change often: the errands are fitted again only when what they say for these rows differs from
--- what the rows were last made from (Fire keeps that). The stops and the guide read none of it: they stand.
--- (The bags are the route's own to hear, ShyQuest.lua, cooking aboard among its errands.)
+-- Your auras change often, so the errands are only rebuilt when one of these three did.
+-- Bag changes are handled in ShyQuest.lua.
 local events = CreateFrame("Frame")
 events:RegisterUnitEvent("UNIT_AURA", "player")
 events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
@@ -195,7 +192,6 @@ events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:SetScript("OnEvent", Shy.Clocked("camp: your auras and casts looked at", function(_, event, _, _, spell)
 	if not ns.char then return end
 	if event == "UNIT_SPELLCAST_SUCCEEDED" then
-		-- One cooked: a batch of it is begun. (The bags tell the row how many are left.)
 		if issecretvalue(spell) or spell == begun or not (ns.data.cook and ns.data.cook[spell]) then return end
 		begun = spell
 		ns.RefreshErrands()
@@ -212,12 +208,9 @@ end))
 
 ns.CardSwitch("way", function(root)
 	root:CreateCheckbox("Campfires and cooking", function() return T.db.camp.on end, function()
-		T.db.camp.on = not T.db.camp.on
-		ns.Apply()
+		Shy.Settings.Change("Quest", "camp.on", not T.db.camp.on)
 	end):SetDetail("by a fire, or aboard a ship")
 end)
 
-if R and R.AddErrand then
-	R.AddErrand("camp", Fire, "Sitting by campfires")
-	R.AddErrand("cook", Aboard, "Cooking aboard ship")
-end
+R.AddErrand("camp", Fire, "Sitting by campfires")
+R.AddErrand("cook", Aboard, "Cooking aboard ship")

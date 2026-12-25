@@ -1,43 +1,26 @@
--- The cockpit: the art behind the HUD under the character. One plate round the personal
--- resource display and the cooldowns' rows (Layout.lua plans the rows; nothing is drawn
--- round a row: the rows stand in the plate). While a cast is up the cast bar is a row of it, and
--- while your weapons swing the swing timer is, in the same place (the hand row; a cast takes it):
--- joined to the display's block (one frame round the bars and the row, hairlines of its steel
--- between): the plate grows down round it, quickly, the foot row riding its foot down with it, and
--- shrinks back after a moment's hold. With the display out of the vessel the
--- row stands where the block would, framed alone in the same steel. Beside it, a flap of the same make
--- for the tracked bars while any is up, joined to the plate by a rib.
+-- Draws the cooldown manager's background (the plate) under your character. Layout.lua plans where the game's frames
+-- go; this file draws behind them. Names used here:
+--   display   the personal resource display (health, power, a druid's mana)
+--   gems      the essential cooldowns' row
+--   tiles     the bottom row: utility cooldowns at the left end, stances at the right
+--   hand row  one row under the display for the cast bar or the swing timer. A cast replaces the swing timer. The plate
+--             grows down for it, moves the bottom row with it, and shrinks back shortly after.
+--   flap      the panel beside the plate for the tracked bars; the rib is the piece that joins them
+--   bay       the space beside the plate for ShyTip's ping and marker buttons; the wing is the plate grown over it
 --
--- Layout.lua seats the Blizzard frames (Layout.Cockpit); this file draws behind
--- them. The art is placed by coordinates from the plan: never anchored to a
--- Blizzard frame (the stance bar is protected, the rest belong to Edit Mode) and
--- never drawn on one. Each row is measured from what currently shows in it.
--- The plate shows only while the console layout is active and the display (or the
--- essential cooldowns) is at its seat; if the player moved it in Edit Mode the plate hides.
--- Blizzard only sizes the cast bar in SetLook, so its size is set when the plate
--- is drawn and after each SetLook, and the original size is restored on release.
+-- The art is placed by coordinates from the plan, never anchored to or drawn on a Blizzard frame: the stance bar is
+-- protected and the rest belong to Edit Mode. Each row is measured from what shows in it.
 --
--- The plate and the flap are housings of the family's make (ShyCore's UI.Panel, as the bar housing is),
--- so they wear the theme's look (Theme.Look: forged, steel, clear or eclipse; ShyCore's UI\Looks.lua, "The looks") like
--- every piece on screen, and follow the Background strength unless "See-through" is off (cockpitFollow).
--- The display is one block whatever the look: one steel frame round its bars (and the hand row), with
--- nothing drawn in the gaps between them, so the plate shows through. The art eases between plans; the
--- look's light (in the top edge, or round the slab) brightens in a fight; a row lights gold for a moment
--- when an essential cooldown ends (the gems').
---
--- API (other addons ask through ShyCore's Shy.Console, which ShyDock.lua fills with these):
+-- API (other addons call these through Shy.Console, which ShyDock.lua fills):
 --   T:Cockpit() -> left, bottom, right, top   UIParent units; nil while hidden
---   T:CockpitHolds(key)   "display" | "essential" | "utility" | "stances" | "blades" | "cast" | "buffs" | "bars" | "swing"
---   T:CockpitCast() -> side, gap   spell icon size and its gap to the bar; nil unless the cockpit holds the cast bar
---   T:BarsHousing() -> frame   the housing the tracked bars stand in (the flap, or their home of their
---                              own); nil while they stand loose or no plan gives them one
---   "SHY_TRACKED_HOUSING" on the bus (frame)   that housing came or went, or the bars' scale in it changed
---   T:StripBays() -> rest, fight   the Shift strip's bay at the plate's end (Layout.lua's Bay), now and as
---                                  a fight will have it: where ShyTip's pings and markers stand
---   T:CockpitWing(out, rider)      the plate grows over the bay (false: back in), sliding like a hover's
---                                  foot; `rider` is a frame faded in as it slides out (ShyTip's pings and markers)
---   "SHY_COCKPIT" on the bus (up)       the plate showed, hid or moved, the strip's bay changed, the cast bar's numbers
---                                       changed, or the hand row passed between the swing and a cast (or its hands changed)
+--   T:CockpitHolds(key)   whether a piece is in the plate; the keys are in INSIDE
+--   T:CockpitCast() -> side, gap   the spell icon's size and its gap to the bar; nil if the cast bar isn't in the plate
+--   T:BarsHousing() -> frame       the frame behind the tracked bars; nil if they have none
+--   T:StripBays() -> rest, fight   the bay (see L.Bay in Layout.lua) now, and as it will be in combat
+--   T:CockpitWing(out, rider)      slides the plate out over the bay, or back in; `rider` is a frame that fades with it
+-- Bus:
+--   SHY_COCKPIT (up)               the plate showed, hid or moved, or the bay, cast bar size or hand row changed
+--   SHY_TRACKED_HOUSING (frame)    BarsHousing's answer or the bars' scale in it changed
 
 local ADDON, ns = ...
 local T = ns.T
@@ -46,56 +29,53 @@ local abs, max, min, floor = math.abs, math.max, math.min, math.floor
 
 local K = {}
 ns.Cockpit = K
--- The plate is dressed the first time it shows (Fade, K.Dress): a cockpit you never use makes no art.
+-- Frames whose art isn't made yet. Fade makes it the first time one shows, so an unused plate costs nothing.
 K.undressed = setmetatable({}, { __mode = "k" })
 
--- The housings' make: the bar housing's (Housing.lua), following the Background strength.
-local HOUSING = { cap = true, facets = false, line = false, brackets = UI.BRACKET_SIZE, hud = true, mini = true }   -- (the look's mini border)
+-- UI.Panel options, the same as the bar housing's (Housing.lua). `mini` is the look's thin border.
+local HOUSING = { cap = true, facets = false, line = false, brackets = UI.BRACKET_SIZE, hud = true, mini = true }
 K.HOUSING = HOUSING
 local function FillIn(frame)
 	return UI.LookFillIn(frame and frame.shyLook)
 end
 local SETTLE = 0.3
-local SLACK = 3        -- a piece within this of its seat counts as seated
-local SLIDE = 0.16     -- seconds the wing takes to slide out; a hover's foot takes the same
-local EASE = UI.MOTION.fade    -- seconds the art takes to a new plan, and a row's light to fade
+local SLACK = 3        -- how far (units) a row may be from its planned place and still count as in it
+local SLIDE = 0.16     -- seconds the wing takes to slide out
+local EASE = UI.MOTION.fade    -- seconds a full fade takes
 local PULSE = 0.4      -- seconds a row's gold light lasts
-local REST, FIGHT = 0.6, 1   -- the accent light's strength out of a fight, and in one
+local REST, FIGHT = 0.6, 1   -- the accent light's alpha out of combat and in combat
 local EVENTS = { "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED",
 	"PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED" }
--- The first of these on screen decides whether the plate shows.
+-- The plate shows while either of these is on screen.
 local HELD = { { key = "display", rect = "display" }, { key = "essential", rect = "gems" } }
 local INSIDE = { display = true, essential = true, utility = true, stances = true, blades = true, cast = true, buffs = true,
 	bars = true, swing = true }
 local box, gems, tiles, buffs, flap, driver, pending
 local plan         -- the plan the plate was last drawn from
-local flapPlan     -- the plan the flap was last drawn from (a home of the bars' own outlives the plate)
-local tilesAt, gemsAt, buffsAt, stancesAt   -- the rows' rects as last measured
-local buffsSoon
+local flapPlan     -- the plan the flap was last drawn from; tracked bars with a separate place outlive the plate
+local tilesAt, gemsAt, buffsAt, stancesAt   -- the rows' last measured rects
+local buffsSoon    -- K.Buffs is already queued for the next frame
 local pulsing = setmetatable({}, { __mode = "k" })   -- essential item -> last known isOnActualCooldown state
-local docksWas     -- last value of "blades dock in the top edge"
-local dressScale, dressSide     -- the scale and bars' side last applied
-local casting      -- the cockpit holds the cast bar
-local castWas      -- the cast bar's own size, to restore: { width, height }
-local castSaid     -- signature last fired for the cast bar
-local wing, slider -- the floor of the plate's grown part, and the frame that slides it
-local wingWant, wingNow, wingSpan = 0, 0, 0   -- the bay's width while it is out, slid out so far, and the last width
-local wingRider    -- frame faded in as the wing slides out
-local wingOut = false   -- the Shift strip is up: the plate reaches over its bay
-local bayWas, bayGen = {}, 0   -- last Shift strip bay geometry fired (side, left, bottom, width, height, cell, rows)
-local rowsWas      -- how much stood in the gems' row and the foot row's groups when the plate was last drawn
--- The plate glides to a new shape (a fight begins and the cooldowns come, one is learned, a row grows): it is
--- drawn at `drawn`, on its way to K.rect, which stays the plate as planned. The cast bar's row opens
--- quickly (the bar is there at once; the plate catches it up) and closes a little slower, and only after
--- a moment's hold: casts come back to back, and the row stays open for the next one.
+local docksWas     -- at the last K.Apply: whether combo points are set to go in the plate
+local casting      -- the cast bar is in the plate
+local castWas      -- the cast bar's original { width, height }, to restore
+local castSaid     -- signature of the cast bar's size and icon, to detect changes
+local wing, slider -- the wing's background, and the frame that runs its slide
+local wingWant, wingNow, wingSpan = 0, 0, 0   -- the wing's target width, its width now, and its last full width
+local wingRider    -- frame that fades with the wing
+local wingOut = false   -- the wing is open or opening
+local bayWas, bayGen = {}, 0   -- the bay's last geometry, and a counter that goes up when it changes
+local rowsWas      -- signature of what the gems and tiles rows showed at the last draw
+-- The plate glides to a new shape. `drawn` is its rect on screen now; K.rect is the target. The hand row opens fast,
+-- because the cast bar shows at once. It closes CAST_HOLD after a cast ends, so back-to-back casts keep it open.
 local GLIDE = 0.22
 local CAST_OPEN, CAST_CLOSE, CAST_HOLD = 0.1, 0.2, 0.35
-local castEnded   -- when the last cast ended (GetTime), while the row is held open for the next
+local castEnded   -- GetTime() when the last cast ended, while the row is still held open
 local drawn, glide, glider
-local shapedTo     -- where the plate was last sent: its plan (K.rect), or round the hand row alone
+local shapedTo     -- the rect the plate was last sent to: K.rect, or one round the hand row only
 local later        -- the layout shows the essential cooldowns only in combat
 local fighting = false
-local apart = false   -- the vessel is taken apart (Pieces.lua): the plate stays up whatever stands in it
+local apart = false   -- the cooldown manager is taken apart (Pieces.lua), so the plate stays up even when empty
 
 local rowsByKey
 local function Rows()
@@ -112,10 +92,8 @@ local function Present(c)
 	return ns.Layout.Present(now)
 end
 
--- Is a core piece on screen and seated? nil when the rect is secret or nothing shows (keep the
--- current state). A piece dragged off in Edit Mode is loose (Move.lua), so a seated one on screen
--- holds the plate up wherever the game last stood it: its seat follows a frame later. Taken apart, the
--- plate stays; with both core pieces out, whatever is left holds it up.
+-- Whether the plate should show. nil: the rect is secret or nothing shows, so keep the current state. The rect isn't
+-- compared with the plan: a piece dragged off is in ns.char.loose, and one still in place may be moved a frame later.
 local function Held(c)
 	if apart then return true end
 	local rows = Rows()
@@ -127,9 +105,8 @@ local function Held(c)
 			if l then return true end
 		end
 	end
-	-- Neither core piece can hold it up: both taken out, or neither there by design (a layout by role has no
-	-- display, and the gems wait for a fight). Then whatever is left holds it up, from the first draw on (with
-	-- nothing of it showing, Draw leaves the plate out of sight, or round the hand row alone).
+	-- Both can be missing on purpose: taken out, a role layout without the display, or gems that only show in combat.
+	-- Then any other row in the plan is enough. If none of it is on screen, Draw hides the plate anyway.
 	local noDisplay = ns.char.loose.display or not present.display
 	local noGems = ns.char.loose.essential or not present.gems or ns.Layout.CombatOnly("essential")
 	if noDisplay and noGems then
@@ -138,10 +115,10 @@ local function Held(c)
 	return nil
 end
 
--- Eases: an object's alpha drifts to a target over EASE seconds.
+-- Fades
 
 local eases = {}   -- frame -> target alpha
-local easer       -- its driver: runs while anything drifts
+local easer       -- the driver; runs only while something fades
 
 local function Easing(elapsed)
 	local any = false
@@ -160,10 +137,9 @@ local function Drift(frame, target)
 	if easer then easer:Wake() else easer = Shy.Driver(CreateFrame("Frame"), "dock: cockpit fades", Easing) end
 end
 
--- Place a frame or region at a plan rect (x from the screen's centre). Only what changed is set: a plan drawn
--- again unchanged (a fight's edge, a buff coming) moves nothing. Every frame and region placed here is ours and
--- placed only here, so what it was last given is where it stands.
-local placedAt = setmetatable({}, { __mode = "k" })   -- frame -> { x, y, w, h } last given
+-- Places a frame or region at a plan rect (x is from the screen's center). Skips the call when nothing changed, so
+-- anything placed here must not be moved anywhere else.
+local placedAt = setmetatable({}, { __mode = "k" })   -- frame -> { x, y, w, h } last set
 local function Place(frame, rect)
 	local x, y = UIParent:GetWidth() / 2 + rect[1], rect[2]
 	local w, h = max(1, rect[3] - rect[1]), max(1, rect[4] - rect[2])
@@ -179,17 +155,13 @@ local function Place(frame, rect)
 	frame:SetSize(w, h)
 end
 
--- Show a frame, fading in unless `quiet` (a drag); or hide it at once.
-local function Fade(frame, on, quiet)
+-- Fades a frame in, or hides it at once.
+local function Fade(frame, on)
 	if on then
 		if not frame:IsShown() then
 			if K.undressed[frame] then K.Dress(frame) end
-			if quiet then
-				frame:SetAlpha(1)
-			else
-				frame:SetAlpha(0)
-				Drift(frame, 1)
-			end
+			frame:SetAlpha(0)
+			Drift(frame, 1)
 			frame:Show()
 		end
 	else
@@ -199,20 +171,20 @@ local function Fade(frame, on, quiet)
 	end
 end
 
-local function Seat(frame, rect, quiet)
+local function Seat(frame, rect)
 	Place(frame, rect)
-	Fade(frame, true, quiet)
+	Fade(frame, true)
 end
 
 -- The cast bar
 
--- Size the cast bar from plan `c`, or restore its own size with nil. Skipped
--- while protected in combat; PLAYER_REGEN_ENABLED measures again.
+-- Sizes the cast bar from plan `c`, or restores its original size (nil). Blizzard sizes it only in SetLook, so this
+-- also runs after each SetLook. Skipped while the bar is protected in combat; PLAYER_REGEN_ENABLED does it then.
 local function SizeCast(c)
 	local bar = PlayerCastingBarFrame
 	if not bar or (bar:IsProtected() and InCombatLockdown()) then return end
 	if c then
-		-- The plan is in screen units; SetSize takes the frame's own.
+		-- The plan is in UIParent units; SetSize takes the bar's units.
 		local scale = bar:GetEffectiveScale() / UIParent:GetEffectiveScale()
 		local width, height = c.castWidth / scale, c.castHeight / scale
 		if not castWas then castWas = { bar:GetWidth(), bar:GetHeight() } end
@@ -220,14 +192,14 @@ local function SizeCast(c)
 	elseif castWas then
 		bar:SetSize(castWas[1], castWas[2])
 		castWas = nil
-		-- Its own size back: stood again where the game has it, by the new width.
+		-- Its place depends on its width, so place it again.
 		local adopted = Shy.HUD.Adopted(bar)
 		if adopted then Shy.HUD.Apply(adopted) end
 	end
 end
 
--- Take or release the cast bar for plan `c` (nil: the plate is hidden).
--- Returns true when CockpitCast's answer or the bar's size changed.
+-- Takes the cast bar into plan `c`, or releases it (nil: the plate is hidden). Returns true when CockpitCast's answer
+-- or the bar's size changed.
 local function Cast(c)
 	casting = c ~= nil and PlayerCastingBarFrame ~= nil and ns.Layout.WasSeated("cast") and not ns.char.loose.cast
 	SizeCast(casting and c or nil)
@@ -239,14 +211,11 @@ end
 
 -- The personal resource display
 
--- Since build 70291 the display also shows combo points (ClassFrameContainer)
--- and a druid's mana in form (AlternatePowerBar) under its two bars. The plate
--- makes room for the mana bar (the plan's altH); the class bar would stand in
--- the gems, so while the cockpit holds the display it is kept hidden, and on
--- release it follows the Edit Mode settings again. Every Blizzard path that
--- shows it ends in UpdateFrameHeight; a ticker in K.Start follows that height (never post-hook it: UNIT_AURA).
+-- Under its two bars the display can show a druid's mana in form (AlternatePowerBar) and combo points
+-- (ClassFrameContainer). The plan has room for the mana bar (altH). The combo points would cover the gems, so they
+-- stay hidden while the display is in the plate, and follow Edit Mode's settings again after.
 local EXTRAS = { "ClassFrameContainer" }
-local bare = false   -- the cockpit holds the display
+local bare = false   -- the display is in the plate
 
 local function Strip()
 	if not bare then return end
@@ -256,14 +225,12 @@ local function Strip()
 	end
 end
 
--- In the cockpit the display's bars stand a seam apart (Layout.lua's BARS_GAP), not the 4 the display keeps
--- at the least: after the display anchors its power bar (and a druid's mana bar) they are anchored again a
--- seam under the bar over them, and after it sets its height it is set to the bars' span. Hooked in
--- K.Start; nothing else of the display is touched, and released it lays itself out again.
+-- The game leaves at least 4 units between the display's bars. In the plate the gap is Layout.lua's BARS.gap, so the
+-- bars and the display's height are set again after the game does it (Redisplay).
 local function Tighten()
 	if not bare then return end
 	local display = PersonalResourceDisplayFrame
-	-- The seam is the plan's, in the display's own units: a whole pixel or two at the scale it is seated at.
+	-- The plan's gap is a whole number of pixels. Convert it to the display's units.
 	local seam = ns.Layout.BARS.gap
 	if plan and plan.scales.display then seam = plan.m.seam / plan.scales.display end
 	local health, power, alt = display.HealthBarsContainer, display.PowerBar, display.AlternatePowerBar
@@ -304,31 +271,30 @@ local function Bare(on)
 		display.ClassFrameContainer:SetShown(not display.hideClassInfo and display:GetClassFrameInfo() ~= nil)
 		display.AlternatePowerBar:SetShown(not display.hideAltPower and display:HasAlternatePowerBar() == true)
 	end
-	-- Called by hand: before the display's first setup its pieces have no scripts that would. Released, the
-	-- display's own anchors and height come back.
+	-- Before the display's first setup nothing else calls these. On release they restore the game's anchors and height.
 	display:UpdatePowerBarAnchor()
 	display:UpdateAdditionalBarAnchors()
 	display:UpdateFrameHeight()
 	Tighten()
 end
 
--- The plate, its rows, the cast piece
+-- The plate and its rows
 
--- Told only when something it announces is not as it was last told: whether the plate is up and where, the strip's
--- bay, the cast bar's numbers, the plate's size and side, and the hand row.
-local told = { n = 0 }
+-- Fires SHY_COCKPIT, but only if something listeners read differs from the last time it fired.
+local told = {}
 local function Tell(changed)
 	if not changed then return end
 	local r, p = K.rect, plan
 	local hand = p and p.hand and p.hand.bars
 	local now = told.now or {}
 	now[1], now[2], now[3], now[4] = r ~= nil, r and r[1] or 0, r and r[2] or 0, r and r[3] or 0
-	now[5], now[6], now[7], now[8] = r and r[4] or 0, bayGen, castSaid or false, dressWas or false
-	now[9], now[10], now[11] = p and p.casting or false, p and p.swinging or false, hand and #hand or 0
+	now[5], now[6], now[7] = r and r[4] or 0, bayGen, castSaid or false
+	now[8], now[9], now[10] = p and p.casting or false, p and p.swinging or false, hand and #hand or 0
+	now[11], now[12] = p and p.scale or 0, p and p.barsSide or false
 	local was = told.was
 	if was then
 		local same = true
-		for i = 1, 11 do
+		for i = 1, 12 do
 			if was[i] ~= now[i] then
 				same = false
 				break
@@ -340,8 +306,8 @@ local function Tell(changed)
 	Shy:Fire("SHY_COCKPIT", r ~= nil)
 end
 
--- The tracked bars' housing came or went (T:BarsHousing), or their pixels changed: told, so their own art is laid
--- for it on whole pixels (ShySkin).
+-- Fires SHY_TRACKED_HOUSING when T:BarsHousing's answer changes, or the bars' size in pixels does. ShySkin needs the
+-- second to draw their borders on whole pixels.
 function K.Housed()
 	local now = T:BarsHousing()
 	local c = now and flapPlan
@@ -351,7 +317,7 @@ function K.Housed()
 	Shy:Fire("SHY_TRACKED_HOUSING", now)
 end
 
--- keep: the flap stays as it is (a home of the bars' own: Apart redraws it); else it goes with the plate.
+-- Hides the plate and gives the game's frames back. `keep` leaves the flap up, for tracked bars with a separate place.
 local function Down(keep)
 	local had = K.rect ~= nil
 	K.rect, plan, drawn, glide, rowsWas, shapedTo = nil, nil, nil, nil, nil, nil
@@ -371,9 +337,8 @@ local function Down(keep)
 	if ns.Fight then ns.Fight.Lay() end
 end
 
--- One group of the foot row as it shows (the utility cooldowns at its left end, the stance bar at its
--- right), a pad round it, in plan units. nil when it doesn't show; `last` (else the plan's) when its rect is
--- secret.
+-- The rect round what shows of "utility" or "stances", in plan units with a margin. nil when nothing shows or it was
+-- moved elsewhere. When the rect is secret: `last`, or the planned rect.
 local function TileSlot(c, key, last)
 	if ns.char.loose[key] then return nil end
 	local middle, pad = UIParent:GetWidth() / 2, c.m.slot
@@ -383,15 +348,13 @@ local function TileSlot(c, key, last)
 		local planned = c.rects[key]
 		return last or (planned and { planned[1] - pad, planned[2] - pad, planned[3] + pad, planned[4] + pad })
 	end
-	-- A row moved elsewhere in Edit Mode isn't in the row.
 	if not (l and t > c.row + SLACK and b < band - SLACK) then return nil end
 	return { l - middle - pad, b - pad, r - middle + pad, t + pad }
 end
 
--- The row of tracked buffs that show, a pad round them, while their row is seated. nil with no buff up
--- or the row elsewhere (moved in Edit Mode); the last rect when secret.
+-- The same for the tracked buffs' row. When the rect is secret: the last one.
 local function BuffSlot(c)
-	if ns.char.loose.buffs or c.buffsIn == "over" then return nil end
+	if ns.char.loose.buffs then return nil end
 	local l, b, r, t = ns.Layout.RowRect(Rows().buffs)
 	if l == false then return buffsAt end
 	if not l then return nil end
@@ -403,17 +366,15 @@ end
 
 local Flap
 
--- The game keeps a place in the column for every tracked bar, up or not (CooldownViewer.xml:
--- includeAsLayoutChildWhenHidden), so a bar that is down between two that are up left a hole. The bars that show
--- are stood in the column's first places, in their own order. A place is an anchor the game gave (kept as its
--- layout hands them out), so the spacing stays the game's. Only the items' anchors are set (C API: nothing of
--- the viewer is written or hooked); the game's next layout puts every bar back in its own place, which PollBars
--- sees by `at` and has closed up again.
+-- The game reserves a place in the column for every tracked bar, shown or hidden (includeAsLayoutChildWhenHidden in
+-- CooldownViewer.xml), which leaves holes. Stack moves the shown bars into the first places, using the anchors the
+-- game gave, so the spacing doesn't change. Only the items' anchors are set: writing to or hooking the viewer taints
+-- it. The game's next layout undoes this; PollBars notices through `at` and stacks them again.
 local stack = {
-	places = {},                                  -- place -> { point, to, relativePoint, x, y } as the game laid it out
-	stood = setmetatable({}, { __mode = "k" }),   -- item -> the place it was last stood in here
-	up = {},                                      -- the bars that show, in the column's order
-	at = nil,                                     -- what the anchors of the bars that show add up to, as left here
+	places = {},                                  -- place -> { point, to, relativePoint, x, y } as the game set it
+	stood = setmetatable({}, { __mode = "k" }),   -- item -> the place Stack last put it in
+	up = {},                                      -- the shown bars, in the column's order
+	at = nil,                                     -- checksum of the shown bars' offsets after Stack
 	order = function(a, b) return a.layoutIndex < b.layoutIndex end,
 }
 
@@ -427,7 +388,7 @@ local function Stack(pool)
 		if issecretvalue(index) or issecretvalue(shown) or type(index) ~= "number" then return end
 		local point, to, relativePoint, x, y = item:GetPoint(1)
 		if issecretvalue(point) or issecretvalue(x) or issecretvalue(y) or point == nil then return end
-		-- Not where it was last stood: the game has laid the column out again, and this is its own place's anchor.
+		-- Not where Stack left it: the game has laid out the column again, and this is the game's anchor for `index`.
 		local mine = places[stood[item] or 0]
 		if not (mine and mine[1] == point and mine[2] == to and mine[3] == relativePoint
 			and abs(mine[4] - x) < 0.01 and abs(mine[5] - y) < 0.01) then
@@ -460,9 +421,9 @@ local function Stack(pool)
 	stack.at = at
 end
 
--- The 30x220 template at the health bar's height, width put back (or, in a home of their own, the home's width:
--- c.barsWidth over the plan's bar width), and the bars that show closed up (Stack). Only the items are scaled
--- and anchored (C API). Writing iconScale / barWidthScale onto BuffBarCooldownViewer taints its aura map.
+-- Scales the tracked bars (30x220 in the template) to the health bar's height and sets their width: the plan's, or
+-- c.barsWidth when they have a separate place. Only the items are scaled: writing iconScale or barWidthScale onto
+-- BuffBarCooldownViewer taints its aura map.
 local function FitItems(c)
 	local viewer = BuffBarCooldownViewer
 	local want = ns.Layout.TRACKED
@@ -480,8 +441,8 @@ local function FitItems(c)
 	Stack(pool)
 end
 
--- A buff or a tracked bar showed or hid: redo only its row or the flap, next frame. Runs throughout
--- combat, so it stays cheap.
+-- Call when a tracked buff or bar shows or hides. Redoes only the buffs' row and the flap, next frame. Runs all
+-- through combat, so it must stay cheap.
 function K.Buffs()
 	if buffsSoon then return end
 	buffsSoon = true
@@ -495,7 +456,7 @@ function K.Buffs()
 			Flap(plan)
 			if ns.Move then ns.Move.Touch() end
 		elseif flapPlan and flapPlan.barsApart then
-			-- The plate is down, the bars' home of their own isn't.
+			-- The plate is hidden, but the bars have a separate place.
 			if InCombatLockdown() then K.owed = true end
 			FitItems(flapPlan)
 			Flap(flapPlan)
@@ -504,22 +465,18 @@ function K.Buffs()
 	end)
 end
 
--- Tracked buff icons and bars show and hide without a new layout. The buff row and flap are remeasured on
--- K.Buffs (next frame). Never post-hook CooldownViewer or PersonalResourceDisplay from UNIT_AURA: that
--- taints the cooldown manager's aura map (RegisterAuraInstanceIDItemFrame).
--- How long the display and the tracked bars are looked at, every frame, once something that moves them is told: the
--- game lays them out a frame or two after.
+-- Work done inside a post-hook of the cooldown viewers can run from their UNIT_AURA code and taint their aura map
+-- (RegisterAuraInstanceIDItemFrame). So hooks and events only wake a poll (PollDisplay), which runs every frame for
+-- LOOK.seconds. That's long enough: the game lays these frames out within a frame or two.
 local LOOK = { seconds = 0.3, EVENTS = { "PLAYER_TARGET_CHANGED", "UNIT_DISPLAYPOWER", "UPDATE_SHAPESHIFT_FORM",
 	"PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD" } }
--- The display as last seen: its height (to a thousandth) and whether its mana and class bars show. Compared as
--- numbers: nothing is made for it.
+-- The display's state as last polled: `seen` and the values DisplayNow returns.
 local display = { seen = false }
 
--- The display's state now, or nil when it can't be read.
+-- The display's height (in thousandths), and whether its mana bar and class bar show. nil while hidden or secret.
 local function DisplayNow()
 	local d = PersonalResourceDisplayFrame
 	if not d then return nil end
-	-- Hidden, nothing of it is drawn: what changed meanwhile is found the first look after it shows.
 	local up = d:IsShown()
 	if issecretvalue(up) or not up then return nil end
 	local h = d:GetHeight()
@@ -537,13 +494,10 @@ local function Redisplay()
 	if ns.Move then ns.Move.Touch() end
 end
 
--- The tracked bars that show, as a bit per item, last seen. A bar comes and goes with any unit's aura (a debuff on
--- your target is one), not only yours, so the flap is told by this rather than by UNIT_AURA alone. Nothing of the
--- viewer's pool is written, and no bar is given a script: the game shows and hides a bar with a value kept from
--- us in a fight, and refuses to once a script is on it. The look wakes on what moves them (LOOK). So too when the
--- game lays the column out again with the same bars up: they are back in their own places, off where Stack left
--- them (their anchors' sum).
-local barsSeen = 0
+-- Calls K.Buffs when a different set of tracked bars shows, or when the game has laid the column out again and undone
+-- Stack. Polled because the bars can't have scripts: in combat the game shows and hides them with a secret value,
+-- which it refuses to do on a frame with an addon's script.
+local barsSeen = 0   -- the bars shown at the last poll, one bit per layoutIndex
 local function PollBars()
 	local viewer = BuffBarCooldownViewer
 	local pool = viewer and viewer.itemFramePool
@@ -554,7 +508,7 @@ local function PollBars()
 		local shown = item:IsShown()
 		if issecretvalue(shown) then return end
 		if shown then
-			-- By its place in the column (the pool's order isn't kept).
+			-- By layoutIndex, because the pool's order changes.
 			seen = seen + 2 ^ min(40, tonumber(item.layoutIndex) or 0)
 			if at then
 				local _, _, _, x, y = item:GetPoint(1)
@@ -565,7 +519,7 @@ local function PollBars()
 	local moved = at ~= nil and abs(at - stack.at) > 0.01
 	if seen ~= barsSeen or moved then
 		barsSeen = seen
-		if moved then stack.at = at end   -- told once, whether or not the bars are fitted again
+		if moved then stack.at = at end   -- so one move calls K.Buffs only once
 		K.Buffs()
 	end
 end
@@ -580,10 +534,9 @@ local function PollDisplay()
 	if was then C_Timer.After(0, Redisplay) end
 end
 
--- The wing: the plate grown rightward under a piece that comes and goes. The
--- housing grows, as a hover's does by its foot; K.rect stays the plate without it.
+-- The wing: the plate grown sideways over the bay. K.rect stays the plate without it.
 
--- The wing's floor at the plate's end the bay is at, its groove on the side that joins the plate.
+-- Puts the wing at the plate's `side` end, with its groove where it meets the plate. `pixel` is one screen pixel.
 local function WingSide(side, pixel)
 	if wing.side == side and wing.pixel == pixel then return end
 	wing.side, wing.pixel = side, pixel
@@ -623,7 +576,7 @@ end
 
 local function Gliding(self, elapsed)
 	glide.t = min(1, glide.t + elapsed / glide.span)
-	local eased = 1 - (1 - glide.t) ^ 3   -- quick off the mark, settling in
+	local eased = 1 - (1 - glide.t) ^ 3   -- fast at first, then slowing
 	for i = 1, 4 do drawn[i] = glide.from[i] + (glide.to[i] - glide.from[i]) * eased end
 	if glide.t >= 1 then
 		glide = nil
@@ -632,8 +585,7 @@ local function Gliding(self, elapsed)
 	Grow()
 end
 
--- The plate to rect `r`: gliding there from where it is drawn in `span` seconds (GLIDE unless said), or
--- there at once (`still`: it is dragged, or it was not up).
+-- Moves the plate to rect `r`: at once if `still`, else gliding over `span` seconds (nil: GLIDE).
 local function Shape(r, still, span)
 	if still or not drawn then
 		drawn, glide = { r[1], r[2], r[3], r[4] }, nil
@@ -645,7 +597,8 @@ local function Shape(r, still, span)
 	Grow()
 end
 
--- The plate reaches over the bay as the plan has it now (a fight's start can change the bay while it is out).
+-- Sets the wing's target from the current plan. Called after every draw, because combat can change the bay while the
+-- wing is out.
 local function Reach()
 	local bay = plan and plan.strip
 	wingWant = (wingOut and bay) and bay.width or 0
@@ -660,10 +613,10 @@ function T:CockpitWing(out, rider)
 	Reach()
 end
 
--- The Shift strip's bay, in UIParent units: as the plate has it now, and as a fight will have it (the rows
--- that wait for one showing), since a fight can start while the strip is up. Each is { side, left, bottom,
--- width, height, cell, at }; `at` is every button's top left corner from the resting bay's top left (x
--- rightward, y downward), the four pings and then the markers. nil while the plate is down.
+-- Returns the bay twice: as it is now, and as it will be in combat, which can start while the buttons are out. Each is
+-- { side, left, bottom, width, height, cell, at } in UIParent units. `at` lists each button's top left corner, pings
+-- first, then markers. Both lists are offsets from the first bay's top left (x to the right, y down). nil while the
+-- plate is hidden.
 function T:StripBays()
 	if not (K.rect and plan and plan.strip) then return nil end
 	local middle = UIParent:GetWidth() / 2
@@ -679,35 +632,33 @@ function T:StripBays()
 	return Out(rest), Out(ns.Layout.Fighting(now).strip)
 end
 
--- The tracked bars' flap while a bar is up: beside the plate, the plan's barsWing rect, as tall as the bars that
--- show, joined to the plate by its rib (the plan's rib rect, as tall as the shorter of the two); or, in a home of
--- their own (c.barsApart, a layout by role), from the edge the home keeps (c.barsGrow) round the bars that show,
--- up whether the plate is or not. Fades in; goes at once. Returns whether it is up (secret: taken as up).
-function Flap(c, quiet)
+-- Draws the flap at the plan's barsWing rect, as tall as the bars that show, and the rib that joins it to the plate.
+-- In role layouts the bars have a separate place (c.barsApart): no rib, and the flap grows from one fixed edge
+-- (c.barsGrow). Returns whether the flap shows; true when that's secret.
+function Flap(c)
 	local r = c.rects.barsWing
 	flapPlan = r and c or nil
 	K.Housed()
 	if not r or ns.char.loose.bars then
-		Fade(flap, false, quiet)
+		Fade(flap, false)
 		return false
 	end
 	local l, b, _, t = ns.Layout.RowRect(Rows().bars)
-	if l == false then return true end   -- secret: as it was
+	if l == false then return true end   -- secret: leave it as it is
 	if not l then
-		Fade(flap, false, quiet)
+		Fade(flap, false)
 		return false
 	end
-	-- The icon fills the row and the bar fills the icon, so the flap hugs the row. The bottom follows the
-	-- bars, and a hidden row under the one that is up leaves no empty band.
+	-- The bottom follows the shown bars, so hidden ones leave no empty space.
 	local pixel = 1 / (c.ppu or 1)
 	local function Snap(v) return floor(v / pixel + 0.5) * pixel end
-	-- (The room the plan keeps round the bars: more than the plate's padding inside a thick frame, Console.BarsPad.)
+	-- barsPad is larger than the plate's padding when the look has a thick frame (Console.BarsPad).
 	local pad = c.barsPad or c.m.pad
 	local top = Snap(t + pad)
 	local bottom = Snap(b - pad)
 	local least = c.m.barH + 2 * pad
 	if c.barsApart and c.barsGrow == "down" then
-		-- The edge the home keeps stays put, whatever shows: the bars grow away from it.
+		-- The top edge stays put and the bars grow down.
 		top = r[4]
 		bottom = min(bottom, top - least)
 	elseif c.barsApart then
@@ -716,10 +667,10 @@ function Flap(c, quiet)
 	elseif top < bottom + pad then
 		top = bottom + c.m.barH + 2 * pad
 	end
-	Seat(flap, { r[1], bottom, r[3], top }, quiet)
+	Seat(flap, { r[1], bottom, r[3], top })
 	local rib, box = c.rects.rib, c.rects.box
 	if rib and box then
-		-- The rib is the strip between plate and flap, only as tall as they overlap.
+		-- The rib is only as tall as the plate and flap overlap.
 		local foot, head = max(bottom, box[2]), min(top, box[4])
 		if head < foot then
 			foot, head = min(top, box[4]), min(top, box[4]) + c.m.barH
@@ -732,17 +683,7 @@ function Flap(c, quiet)
 	return true
 end
 
--- The look is the theme's and ShyCore dresses the housings; track scale and bars' side so changes notify listeners.
-local function Dress(c)
-	local scale, side = c.scale or 1, c.barsSide or ""
-	if dressScale ~= scale or dressSide ~= side then
-		dressScale, dressSide = scale, side
-		return true
-	end
-	return false
-end
-
--- The look's light rests out of combat and brightens in combat.
+-- The look's accent light is brighter in combat.
 local function SetFrameLight(f, strength, quiet)
 	local h = f and f.shyLook
 	if not h then return end
@@ -759,8 +700,8 @@ local function LightStrength(quiet)
 	SetFrameLight(flap, strength, quiet)
 end
 
--- A row's light, for a moment. Gold: an essential cooldown ended (the gems'), unless an alert of yours lights
--- its icon. In `color` (your own): the row came or grew.
+-- Flashes a light round a row: gold (no `color`) when an essential cooldown is ready, or `color` when the row appeared
+-- or got bigger.
 function K.Pulse(slot, color)
 	if not (K.rect and slot and slot:IsShown()) then return end
 	local lit = slot.lit
@@ -786,7 +727,8 @@ function K.Pulse(slot, color)
 	lit.fade:Play()
 end
 
--- Detect when an essential item finishes a real cooldown without attaching script handlers to Blizzard frames.
+-- Pulses the gems when an essential cooldown ends, unless an alert already lights that icon. isOnActualCooldown leaves
+-- out the global cooldown. Read on SPELL_UPDATE_COOLDOWN, because the game's items can't have an addon's scripts.
 local function CheckItemCooldown(item, notify)
 	if issecretvalue(item) then return end
 	local real = item.isOnActualCooldown
@@ -811,11 +753,10 @@ local function PulseEssential(notify)
 	end
 end
 
--- The display's block: one frame round the display's bars and the hand row, which stand a seam apart
--- (Tighten); each seam a hairline of the frame's steel, so the block reads as one piece cut by its own frame.
+-- The block: one metal frame round the display's bars and the hand row, with thin lines in the gaps between them.
 local SEAM_ALPHA = UI.RULE.line
 
--- One frame round a rect, hairlines of its steel across it (`lines`: rects; b.seams is their pool).
+-- Places frame `b` at `rect` and draws the thin lines (`lines` is a list of rects; b.seams is the texture pool).
 local function Framed(b, rect, lines)
 	Place(b, rect)
 	b:Show()
@@ -832,10 +773,8 @@ local function Framed(b, rect, lines)
 	for i = #lines + 1, #b.seams do b.seams[i]:Hide() end
 end
 
--- The block, and the hand row while it is open (a cast up, or your weapons swinging): joined to the block (a
--- seam under its last bar, in its frame) or with no block in a frame of its own where the block would be; in the
--- row a hairline between each picture and its bar (and between the two hands' bars). The grid's measures:
--- the frame, the bars and their seams are whole pixels.
+-- Draws the block, with the hand row joined to it while that's open. Without the display the row gets a separate frame
+-- (box.shyCast). In the row a line also separates the icon from its bar, and one weapon's bar from the other's.
 local function Block(c, present)
 	local b, own = box.shyBlock, box.shyCast
 	local d = c.rects.display
@@ -856,7 +795,7 @@ local function Block(c, present)
 		RowLines(lines)
 		local fresh = not own:IsShown()
 		Framed(own, c.rects.cast, lines)
-		-- It fades in as the plate glides open round it.
+		-- Fade in while the plate glides open.
 		if fresh then
 			own:SetAlpha(0)
 			Drift(own, 1)
@@ -885,8 +824,8 @@ local function Block(c, present)
 	Framed(b, { d[1] - F, foot - F, d[3] + F, d[4] + F }, lines)
 end
 
--- Where the display's power bar stands now, and a druid's own mana bar under it, as plan rects: nil while the
--- cockpit doesn't hold the display, or it shows only one of its two bars (their places aren't the plan's then).
+-- Returns the plan rects of the display's power bar and of a druid's mana bar (nil if none). nil when the display isn't
+-- in the plate, or shows only one of its two bars: they aren't at the planned places then.
 function K.PowerRects()
 	local c, display = plan, PersonalResourceDisplayFrame
 	local d = c and c.rects.display
@@ -900,8 +839,8 @@ function K.PowerRects()
 end
 K.Place = Place
 
--- Draw everything from plan `c`. quiet: don't fire SHY_COCKPIT for a move, and no easing.
-local function Draw(c, quiet)
+-- Draws everything from plan `c`.
+local function Draw(c)
 	local middle = UIParent:GetWidth() / 2
 	local r = c.rects.box
 	local was = K.rect
@@ -910,56 +849,52 @@ local function Draw(c, quiet)
 	local span
 	local opened, wasOpen = c.casting or c.swinging or false, plan ~= nil and (plan.casting or plan.swinging) or false
 	if plan ~= nil and opened ~= wasOpen then span = opened and CAST_OPEN or CAST_CLOSE end
-	-- The hand row handed from the swing to a cast or back, or the swing's hands changed: the plate keeps its shape,
-	-- so the swing timer is told all the same.
+	-- The hand row changed between swing timer and cast, or between one weapon and two. The plate's rect can stay the
+	-- same then, but listeners (Swing.lua) still need to know.
 	local handed = plan ~= nil and ((plan.casting or false) ~= (c.casting or false) or (plan.swinging or false) ~= (c.swinging or false)
 		or #(plan.hand and plan.hand.bars or "") ~= #(c.hand and c.hand.bars or ""))
+	-- Listeners place things by the plate's scale and the tracked bars' side, so tell them even if the rect is the same.
+	local dressed = plan ~= nil and (plan.scale ~= c.scale or plan.barsSide ~= c.barsSide)
 	plan = c
-	local dressed = Dress(c)
 	if changed then K.rect = { r[1], r[2], r[3], r[4] } end
-	-- The display's class bar is kept off only while the display is seated.
 	Bare(present.display)
 	Block(c, present)
 	if ns.Fight then ns.Fight.Lay() end
-	-- The gems' row is measured; the plan's rect is used until the viewer shows, unless the
-	-- viewer waits for a fight: then there is no row until it shows.
+	-- The gems' row is measured. The planned rect is used while the row is hidden (unless it only shows in combat) and
+	-- while it's taken out, to mark its empty place.
 	local rows = Rows()
 	local l, b, rr, t = nil, nil, nil, nil
-	-- A loose row stands elsewhere (taken apart, its seat waits empty): the plan's rect, not a measure.
 	if present.gems and not ns.char.loose.essential then l, b, rr, t = ns.Layout.RowRect(rows.essential) end
 	if not present.gems or (l == nil and later) then
-		Fade(gems, false, quiet)
+		Fade(gems, false)
 		gemsAt = nil
 	else
 		local slot = c.rects.gems
 		local pad = c.gems - slot[2]
 		if l then slot = { l - middle - pad, b - pad, rr - middle + pad, t + pad } end
-		Seat(gems, slot, quiet)
+		Seat(gems, slot)
 		gemsAt = slot
 	end
 	tilesAt = TileSlot(c, "utility", tilesAt)
-	if tilesAt then Seat(tiles, tilesAt, quiet) else Fade(tiles, false, quiet) end
-	-- (The stance bar has no well of its own: protected, it lags the plate round a fight, and a well would show the gap.
-	-- With nothing else showing, the plate stands round it all the same: it never floats alone. A bare plan stands it
-	-- on the bars' block instead, no part of the plate: Layout.lua's Bare.)
+	if tilesAt then Seat(tiles, tilesAt) else Fade(tiles, false) end
+	-- The stance bar gets no slot frame, because it's protected: it can't follow the plate in combat, and a slot would
+	-- show the gap. In a bare plan (Bare in Layout.lua) it sits on the action bars and isn't part of the plate.
 	stancesAt = present.stances and TileSlot(c, "stances", stancesAt) or nil
-	-- A row that came (a fight began) or grew (a cooldown or a stance learned) lights for a moment in your color.
+	-- Flash a row that appeared (combat started) or got bigger (you learned a spell).
 	local grown = { gems = gemsAt and gemsAt[3] - gemsAt[1] or 0, tall = gemsAt and gemsAt[4] - gemsAt[2] or 0,
 		tiles = tilesAt and tilesAt[3] - tilesAt[1] or 0 }
-	if rowsWas and not quiet then
+	if rowsWas then
 		if grown.gems > rowsWas.gems + 1 or grown.tall > rowsWas.tall + 1 then K.Pulse(gems, Theme.Accent) end
 		if grown.tiles > rowsWas.tiles + 1 then K.Pulse(tiles, Theme.Accent) end
 	end
 	rowsWas = grown
-	K.blades = c.rects.blades ~= nil   -- ShyRogue draws the blades and their slot
+	K.blades = c.rects.blades ~= nil   -- ShyRogue draws them
 	buffsAt = BuffSlot(c)
-	if buffsAt then Seat(buffs, buffsAt, quiet) else Fade(buffs, false, quiet) end
+	if buffsAt then Seat(buffs, buffsAt) else Fade(buffs, false) end
 	FitItems(c)
-	local flapUp = Flap(c, quiet)
-	-- Nothing of the plate's own shows (a layout by role out of a fight): no empty plate. With the hand row open
-	-- (a cast, your weapons swinging) or the stance bar up, the plate is round those alone, its padding on every
-	-- side; with neither, nothing is drawn. Not empty: taken apart (it stays up), the tracked bars' flap joined to
-	-- it, or the Shift strip out over its bay.
+	local flapUp = Flap(c)
+	-- Don't draw an empty plate, for example in a role layout out of combat. If only the hand row or the stance bar
+	-- shows, the plate shrinks to fit just those. If neither does, it's hidden.
 	local empty = not apart and not (flapUp and not c.barsApart) and not wingOut
 		and not (present.display and not ns.char.loose.display) and not gemsAt and not tilesAt
 		and not buffsAt and not K.blades
@@ -973,7 +908,7 @@ local function Draw(c, quiet)
 			local row = c.rects.cast
 			l, b, rr, t = row[1] - P, row[2] - P, row[3] + P, row[4] + P
 		end
-		-- (The stance bar's slot is its rect a slot's pad out: the plate's pad instead.)
+		-- stancesAt includes the slot margin (s). Replace it with the plate's padding (P).
 		local st = stancesAt
 		if st then
 			l, b = min(l, st[1] + s - P), min(b, st[2] + s - P)
@@ -984,10 +919,9 @@ local function Draw(c, quiet)
 	local to = shapedTo
 	if not (to and to[1] == shape[1] and to[2] == shape[2] and to[3] == shape[3] and to[4] == shape[4]) then
 		shapedTo = { shape[1], shape[2], shape[3], shape[4] }
-		Shape(shape, quiet or not box:IsShown() or (empty and not lone), span)
+		Shape(shape, not box:IsShown() or (empty and not lone), span)
 	end
-	Fade(box, not empty or lone, quiet)
-	-- The Shift strip's bay goes by the plate: notify only when its geometry changed.
+	Fade(box, not empty or lone)
 	local bay = c.strip
 	local bayChanged = bayWas[1] ~= bay.side or bayWas[2] ~= bay.left or bayWas[3] ~= bay.bottom
 		or bayWas[4] ~= bay.width or bayWas[5] ~= bay.height or bayWas[6] ~= bay.cell or bayWas[7] ~= bay.rows
@@ -998,11 +932,11 @@ local function Draw(c, quiet)
 	end
 	Reach()
 	local cast = Cast(c)
-	if cast or handed or ((changed or dressed or bayChanged) and not quiet) then Tell(true) end
+	Tell(cast or handed or changed or dressed or bayChanged)
 end
 
--- The plate is down (or not yet up): the tracked bars' home of their own (a layout by role) is drawn all the same,
--- since your bars show out of a fight too; the flap beside the plate goes with it.
+-- Draws the flap while the plate is hidden. Only for tracked bars with a separate place, which can show out of combat;
+-- a flap beside the plate hides with it.
 local function Apart(c)
 	if c and c.barsApart then
 		FitItems(c)
@@ -1014,10 +948,10 @@ local function Apart(c)
 	end
 end
 
--- `now`, `c`: the plan's inputs and the cockpit's plan, when the caller has just made them from the screen as it
--- stands (Move.Sync, when seating moved nothing); else they are made here.
+-- Measures the screen and redraws. `now` and `c` are the plan's inputs and the plan, if the caller has just made them
+-- (Move.Sync); nil makes them here.
 local function Measured(now, c)
-	-- Measured in a fight, the plate is looked at again once it ends (rects can be secret, sizes held).
+	-- In combat rects can be secret and the cast bar can't be sized, so this is done again afterwards (K.owed).
 	if InCombatLockdown() then K.owed = true end
 	if not ns.Layout.Plated() then return Down() end
 	later = ns.Layout.CombatOnly("essential")
@@ -1028,7 +962,7 @@ local function Measured(now, c)
 	end
 	local held = Held(c)
 	if held == nil then
-		if not K.rect then return Apart(c) end   -- stay hidden until the seats can be read
+		if not K.rect then return Apart(c) end   -- stay hidden until the rects can be read
 	elseif not held then
 		Down(c.barsApart)
 		return Apart(c)
@@ -1040,10 +974,9 @@ end
 function K.Measure() return Measured() end
 function K.MeasureFrom(now, c) return Measured(now, c) end
 
--- Carried in Edit Mode (Move.lua): what the plate draws hangs on what carries it, where it stands (`tl`, `tb`: that
--- one's left and foot), so the game moves it along. A region whose frame is drawn too hangs on that frame. `part`:
--- "flap" for the tracked bars' flap alone, "plate" for all but it, nil for all. Let go (K.Unhang), each stands where
--- the carry left it, and the plate glides on from there to where the plan has it.
+-- While the cooldown manager is dragged in Edit Mode (Move.lua), Hang anchors our art to the dragged frame `to`, so it
+-- moves along with no work per frame. `tl`, `tb` are that frame's left and bottom. `part` is "flap", "plate" (all but
+-- the flap) or nil for everything.
 K.hung = {}
 function K.Hang(to, tl, tb, part)
 	if #K.hung > 0 then return end
@@ -1069,7 +1002,7 @@ function K.Hang(to, tl, tb, part)
 		end
 	end
 end
--- dx, dy: how far it was carried.
+-- Ends Hang and anchors the art to UIParent again. dx, dy: how far it was dragged.
 function K.Unhang(dx, dy)
 	local hung, plate = K.hung, false
 	if #hung == 0 then return end
@@ -1085,6 +1018,7 @@ function K.Unhang(dx, dy)
 	if plate and drawn then drawn[1], drawn[2], drawn[3], drawn[4] = drawn[1] + dx, drawn[2] + dy, drawn[3] + dx, drawn[4] + dy end
 end
 
+-- Measures next frame, and again after SETTLE seconds, when the game's frames have settled.
 function K.Touch()
 	if pending then return end
 	pending = true
@@ -1097,7 +1031,7 @@ function K.Touch()
 	end)
 end
 
--- Taken apart (Pieces.lua): the plate stays up while its pieces are dragged about.
+-- Keeps the plate up while the cooldown manager is taken apart (Pieces.lua).
 function K.SetApart(on)
 	apart = on and true or false
 	K.Measure()
@@ -1107,8 +1041,7 @@ local vesselWas = {}
 function K.Apply()
 	if box and not K.undressed[box] then UI.SetFill(box, ns.CockpitGraphite) end
 	if flap and not K.undressed[flap] then UI.SetFill(flap, ns.CockpitGraphite) end
-	-- Docking or undocking the blades moves the tracked buffs to the other edge; another size or side for
-	-- the bars moves every piece.
+	-- These settings move the game's frames too, not only the art.
 	local docks = T.db.arrange and T.db.blades
 	local scale, side = T.db.cockpitScale or 1, T.db.barsSide or ""
 	local swingOn, joinedOn = T.db.swing and true or false, T.db.joined and true or false
@@ -1118,7 +1051,7 @@ function K.Apply()
 	docksWas = docks
 	vesselWas.set, vesselWas.scale, vesselWas.side, vesselWas.swing, vesselWas.joined = true, scale, side, swingOn, joinedOn
 	if changed then
-		-- Every seat moves: the pieces are seated at once (Move.Sync measures the cockpit after), not a frame on.
+		-- Move.Sync places the frames and then calls K.Measure.
 		ns.Move.Sync()
 		ns.Arrange.Soon("cockpit reshaped")
 	else
@@ -1137,11 +1070,10 @@ function T:CockpitHolds(key)
 	if K.rect == nil or not INSIDE[key] then return false end
 	if key == "blades" then return K.blades == true end
 	if key == "cast" then return casting == true end
-	if key == "buffs" then return plan ~= nil and plan.buffsIn ~= "over" and not ns.char.loose.buffs end
 	if key == "bars" then return plan ~= nil and plan.rects.barsWing ~= nil end
 	if key == "swing" then return plan ~= nil and plan.rects.swing ~= nil end
 	if key == "stances" and plan ~= nil and plan.bare then return false end
-	return not ns.char.loose[key == "essential" and "essential" or key]
+	return not ns.char.loose[key]
 end
 
 function T:BarsHousing()
@@ -1156,16 +1088,15 @@ function T:CockpitCast()
 	return plan.castSide, plan.castGap
 end
 
--- The plan the plate was last drawn from (Pieces.lua's sockets), or nil.
+-- The plan the plate was last drawn from; nil while it's hidden.
 function K.Plan() return plan end
 
--- Is the cast bar's row held open after a cast, waiting for the next one? (Layout.Casting asks.)
+-- Whether the cast bar's row is still held open after a cast (Layout.Casting).
 function K.CastHeld()
 	return castEnded ~= nil and GetTime() - castEnded < CAST_HOLD
 end
 
--- A housing of the family's make (the bar housing's), in the theme's look; its fill the HUD's graphite,
--- solid when the cockpit doesn't follow the Background setting.
+-- Dresses a frame in the theme's look. The fill is solid when cockpitFollow is off (ns.CockpitGraphite).
 local function Boxed(frame)
 	UI.Panel(frame, HOUSING)
 	UI.SetFill(frame, ns.CockpitGraphite)
@@ -1175,8 +1106,7 @@ local function Boxed(frame)
 	end
 end
 
--- The plate's housing, made as it first shows. What stood by its edge before (the wing's floor, the light) stands
--- by it again.
+-- Makes a frame's art the first time it shows. The plate's inset is only known then, so the wing is placed again.
 function K.Dress(frame)
 	K.undressed[frame] = nil
 	Boxed(frame)
@@ -1198,7 +1128,7 @@ function K.Dress(frame)
 	end
 end
 
--- A row's area: invisible, the gold light's home.
+-- An invisible frame over a row, for K.Pulse's light.
 local function Area()
 	local slot = CreateFrame("Frame", nil, box)
 	slot:SetFrameLevel(box:GetFrameLevel() + 1)
@@ -1207,13 +1137,13 @@ end
 
 function K.Start()
 	box = CreateFrame("Frame", "ShyDockCockpit", UIParent)
-	-- BACKGROUND: under every frame seated in it.
+	-- BACKGROUND keeps it under every frame that goes in it.
 	box:SetFrameStrata("BACKGROUND")
 	box:SetFrameLevel(5)
 	box:EnableMouse(false)
 	box:Hide()
 	K.undressed[box] = true
-	-- The display's block: its frame. And the cast bar's row's, for when it stands apart from the block.
+	-- A metal frame for the block or the hand row.
 	local function Steel(parent)
 		local f = CreateFrame("Frame", nil, parent or box)
 		f:SetFrameStrata(box:GetFrameStrata())
@@ -1228,7 +1158,7 @@ function K.Start()
 		return f
 	end
 	box.shyBlock = Steel()
-	-- The hand row's own frame stands beside the plate's frame, not in it: it shows while the plate is out of sight.
+	-- A child of UIParent, because it can show while the plate is hidden.
 	box.shyCast = Steel(UIParent)
 	K.frame = box
 
@@ -1241,7 +1171,7 @@ function K.Start()
 	buffs:Hide()
 	K.buffs = buffs
 
-	-- The wing's floor: as wide as has slid out, darker than the plate, with a groove where it joins.
+	-- The wing's background: darker than the plate, with a groove where they meet.
 	wing = CreateFrame("Frame", nil, box)
 	local inset = FillIn(box)
 	wing:SetPoint("TOPRIGHT", -inset, -inset)
@@ -1258,10 +1188,10 @@ function K.Start()
 	wing.lip:SetWidth(1)
 	wing.lip:SetPoint("TOPLEFT", 1, 0)
 	wing.lip:SetPoint("BOTTOMLEFT", 1, 0)
-	-- A foot's paint, though it stands on its side.
+	-- Painted like a window's footer, turned on its side.
 	local function Floor() UI.PaintFoot(wing.floor, wing.groove, wing.lip) end
 	Floor()
-	-- (Painted as it shows, if it's shut.)
+	-- A hidden wing is repainted when it next shows.
 	Shy:On("SHY_THEME", function()
 		if not Shy.WhenSeen(wing, "theme", Floor) then Floor() end
 	end)
@@ -1275,8 +1205,7 @@ function K.Start()
 	glider:SetScript("OnUpdate", Gliding)
 	K.glider = glider
 
-	-- The tracked bars' flap: the plate's make, beside it, and its rib; or their home of their own in a layout by
-	-- role, which shows with the plate down too. Its own frame, hidden with the plate where it is the plate's (Down).
+	-- The flap is a child of UIParent, because in role layouts it shows while the plate is hidden.
 	flap = CreateFrame("Frame", "ShyDockCockpitBars", UIParent)
 	flap:SetFrameStrata(box:GetFrameStrata())
 	flap:SetFrameLevel(box:GetFrameLevel())
@@ -1294,15 +1223,14 @@ function K.Start()
 	for _, event in ipairs(EVENTS) do driver:RegisterEvent(event) end
 	driver:RegisterEvent("SPELL_UPDATE_COOLDOWN")
 	Shy.Entered(driver)
-	driver:RegisterUnitEvent("UNIT_AURA", "player")   -- every nameplate and raid member would wake it otherwise
-	-- All vessel rows and totems that combat visibility settings can show or hide.
+	driver:RegisterUnitEvent("UNIT_AURA", "player")   -- not for every nameplate and raid member
+	-- Every frame in the cooldown manager that Edit Mode can show or hide by combat.
 	local rowFrames = { "MultiCastActionBarFrame" }
 	for _, def in ipairs(ns.Layout.ROWS) do
 		if def.frame then rowFrames[#rowFrames + 1] = def.frame end
 		if def.stead then rowFrames[#rowFrames + 1] = def.stead end
 	end
-	-- Move.Sync measures the plate from the plan it seats the pieces by: a sync due next frame is the plate's
-	-- measure too, and the plate isn't planned twice in a frame. With only a settle's sync to come, it is measured itself.
+	-- Move.Sync also measures the plate. If one is due next frame (Move.Touch returns true), don't plan twice.
 	local function Changed()
 		if ns.Move and ns.Move.Touch() == true and ns.Layout.Plated() then return end
 		K.Touch()
@@ -1314,12 +1242,11 @@ function K.Start()
 		elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
 			fighting = event == "PLAYER_REGEN_DISABLED"
 			LightStrength()
-			-- The plate is drawn again only where the fight's edge changes it: a row shown in fights only, or
-			-- after a fight that drew it while the game kept rects to itself and the cast bar's size could not be set.
+			-- Redraw only if combat shows or hides a row, or if something was drawn during the fight (K.owed). Changed
+			-- also moves the stance bar back into place, which can't be done in combat.
 			local owed = K.owed
 			K.owed = nil
 			if not (ns.Layout.FightShows(rowFrames) or (not fighting and owed)) then return end
-			-- (The pieces seated again with it: the stance bar, held through the fight, back at its seat after.)
 			return Changed()
 		elseif event == "UNIT_AURA" then
 			K.Buffs()
@@ -1335,7 +1262,7 @@ function K.Start()
 		driver:SetScript("OnUpdate", nil)
 		K.Touch()
 	end, K)
-	-- A look dressed anew rests its light; a fight already on brightens it again.
+	-- A theme change resets the light's alpha.
 	Shy:On("SHY_THEME", function() LightStrength(true) end)
 	EventRegistry:RegisterCallback("CooldownViewerSettings.OnDataChanged", function()
 		C_Timer.After(0, Changed)
@@ -1343,16 +1270,15 @@ function K.Start()
 	local function SoonChanged()
 		C_Timer.After(0, Changed)
 	end
-	-- Never attach HookScript/SetScript to Blizzard CooldownViewer, PersonalResourceDisplay, or CastingBar frames:
-	-- Blizzard calls Frame:SetShown(secretBool) in combat and the engine blocks it if addon script handlers exist.
-	-- Use safe method post-hooks (hooksecurefunc) and unit/game events instead.
+	-- Never use HookScript or SetScript on the cooldown viewers, the display or the cast bar. In combat Blizzard calls
+	-- SetShown on them with a secret value, which the engine blocks if the frame has an addon's script. Hook methods.
 	local function SafeHook(frame, method, fn)
 		if frame and type(frame[method]) == "function" then hooksecurefunc(frame, method, fn) end
 	end
 	for _, name in ipairs({ "EssentialCooldownViewer", "UtilityCooldownViewer" }) do
 		local viewer = rawget(_G, name)
 		if viewer then
-			-- Keep cooldown viewers above action bars (MEDIUM) out of combat.
+			-- Draw above the action bars, which are MEDIUM too.
 			local function Lift()
 				if InCombatLockdown() then return end
 				if viewer:GetFrameStrata() ~= "MEDIUM" then viewer:SetFrameStrata("MEDIUM") end
@@ -1369,7 +1295,7 @@ function K.Start()
 		end
 	end
 	PulseEssential(false)
-	-- Poll display and tracked bars briefly after relevant events or safe method calls, then rest.
+	-- Look wakes the poll (see LOOK).
 	local looker = CreateFrame("Frame", nil, UIParent)
 	local look = Shy.Driver(looker, "ShyDock cockpit: the display and the tracked bars looked at", PollDisplay)
 	local function Look() look:Wake(LOOK.seconds) end
@@ -1396,7 +1322,7 @@ function K.Start()
 		SafeHook(display.ClassFrameContainer, "Show", Look)
 		SafeHook(display.ClassFrameContainer, "Hide", Look)
 		SafeHook(display.ClassFrameContainer, "SetShown", Look)
-		PollDisplay()   -- baseline: only subsequent changes trigger Redisplay
+		PollDisplay()   -- the first poll only records the state; later changes call Redisplay
 	end
 	if BuffBarCooldownViewer then
 		SafeHook(BuffBarCooldownViewer, "Show", Look)
@@ -1404,8 +1330,8 @@ function K.Start()
 		SafeHook(BuffBarCooldownViewer, "SetShown", Look)
 		SafeHook(BuffBarCooldownViewer, "RefreshLayout", Look)
 	end
-	-- SetLook resets the cast bar's size: remember the new original, then size it again. A cast beginning
-	-- opens the bar's row in the plate at once; the cast ending closes it after a brief hold.
+	-- A cast opens the hand row at once. When it ends, the row closes after CAST_HOLD. SetLook resets the bar's size, so
+	-- the new original is kept and our size set again.
 	local bar = PlayerCastingBarFrame
 	if bar then
 		local function CastShown()
@@ -1455,7 +1381,7 @@ function K.Start()
 	end
 end
 
--- Layout mode's undo: the cockpit keeps its place and size in its own settings.
+-- Edit Mode's undo: the cooldown manager's place and size are ShyDock settings, so it needs a keeper.
 if Shy.HUD.Undo then
 	Shy.HUD.Undo.Keeper({
 		id = "shydock-cockpit", title = "Cooldown manager",
@@ -1464,7 +1390,7 @@ if Shy.HUD.Undo then
 			if type(kept) ~= "table" then return end
 			local sized = kept.scale ~= T.db.cockpitScale
 			T.db.cockpitX, T.db.cockpit, T.db.cockpitScale = kept.x, kept.top, kept.scale
-			-- (The size is a setting: every drawing of the vessel follows.)
+			-- A new size affects everything drawn from the plan, so apply all of it.
 			if sized then T:Apply() elseif ns.Move then ns.Move.Sync() end
 			if ns.Arrange then ns.Arrange.Soon("cockpit undone") end
 		end,

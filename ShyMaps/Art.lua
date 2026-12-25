@@ -1,21 +1,20 @@
--- The map's art: the base tiles of each of its detail levels (the one for the zoom shown, eased in as the
--- zoom passes between them), the background beyond its edges, and every overlay of its zones: those
--- explored as the game has them, the rest from Data/Fog.lua (faded, as explored, or not drawn). A faded one
--- keeps a little of its color, washed warm like its paper: land you know of, not yet seen.
+-- The drawn look: the game's map art.
 --
--- A zone is one piece of its continent: the continent's own drawn map lies under it, where the zone lies
--- on it, and the zone's art runs into it over a feathered edge (Media/Feather), so panning past the zone
--- shows the land round it. When the view turns into another map of the world (Steps.lua) the art it
--- leaves fades out over the new one coming in.
+-- A map is a set of base tiles, which look like blank paper, with overlays that paint each area on top. The game only
+-- gives us the overlays you've explored. The rest come from Data/Fog.lua.
 --
--- A city is a whole picture with no painting of its own, and it lies inside its zone's painting (Elwynn
--- paints old Stormwind where the city stands). So a city's art is laid over all of that, not under it.
+-- Zones are drawn as part of the world, not alone. The zones around the one shown are drawn too, with the
+-- continent's art underneath, and soft edges blend them together. Build lists the order of these layers.
 --
---   Art.New(canvas, level) -> painter   a painter lays art on a canvas of anyone's
---   Art.Paint(painter, map, fog, bare, feather)   fog: "faded" | "clear" | "hidden"; bare: draw nothing
---                                        (the terrain look draws the map); feather: its edges run out
---   Art.Detail(painter, zoom)            the detail level for a zoom (times the whole map's size)
---   Art.Loaded()                         the view's tiles have all come in
+-- In this file:
+--   painter   draws one map's art. The view has several.
+--   sheet     a frame laid over the part of the view where another map goes (View.LaySheet)
+--   bare      the terrain look draws this map, so nothing is drawn here
+--
+--   Art.New(canvas, level, over) -> painter
+--   Art.Paint(painter, map, fog, bare, feather)   fog is "faded", "clear" or "hidden". feather gives it soft edges.
+--   Art.Detail(painter, zoom)            picks the detail level. zoom is 1 when the whole map fits.
+--   Art.Loaded()                         true once all of the map's textures have loaded
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
@@ -23,31 +22,23 @@ local T, View = ns.T, ns.View
 local Art = {}
 ns.Art = Art
 
--- An unexplored overlay, under the explored ones: most of its color washed out, the rest tinted warm as the paper is.
--- (Grey all through, it stood out of the parchment round it as a hole.)
+-- Color of unexplored areas. `wash` is how much of the art's color to remove. Plain grey looked like a hole in the map.
 local FADED = { 0.74, 0.68, 0.60, wash = 0.6 }
-local SMALLEST = 16                  -- the narrowest file a cut tile is drawn from
-local UNDER = 0.8                    -- the continent under a zone: this bright, so the zone stands out
-local ROUND = 0.92                   -- the zones round it: a little dimmer than it, brighter than the continent
-local VIEW = 0.25                    -- the zones round it are those in the window and this share of it past its edges
--- The continent's art under a zone is a tenth of its detail: drawn more than UNDER_FADE.from times too large it is a
--- blur with its region names in giant letters, so by UNDER_FADE.to it has faded onto its wash (Media/Terrain/wash_<map>:
--- the same art blurred to its colour fields, no lettering), where no zone's art lies: land no map ever drew. Past the
--- continent's edge lies blank paper, the zones' own (PAPER).
+local SMALLEST = 16                  -- smallest texture size the game uses for overlays
+local UNDER = 0.8                    -- brightness of the continent under a zone
+local ROUND = 0.92                   -- brightness of the zones around it
+local VIEW = 0.25                    -- how far past the view to draw neighbors, as a fraction of the view
+-- Under a zone, the continent's art is enlarged until it's a blur with giant letters. Between these enlargements it
+-- fades to its "wash", a blurred copy without text. Past the continent's edge there's only PAPER.
 local UNDER_FADE = { from = 2.5, to = 4 }
 local PAPER = { 0.675, 0.549, 0.329 }
 local WASH = "Interface\\AddOns\\ShyMaps\\Media\\Terrain\\wash_"
--- The painted land between the zones (ns.data.gapFills, Media/GapFill, where they ship): land no zone map covers,
--- painted in the zone maps' style, laid with the continent under a zone over every zone's blank paper and under every
--- zone's painting. Only those in the window (VIEW past its edges) are shown, each one's pictures set the first time
--- it is. With none, that land fades to its own colors.
+-- "Fills" are paintings for land that no zone map covers (Data/GapFills.lua).
 local GAP = "Interface\\AddOns\\ShyMaps\\Media\\GapFill\\"
 local TILE = 256
--- Every zone in view wears its own art: with some left to the continent's, blown up and never faded, the two looks
--- lay side by side. MOST_ROUND is a continent's worth; EACH are laid a frame, the nearest the middle first.
-local MOST_ROUND = 40
-local EACH = 4
-local CROSS = 0.2                    -- seconds the art of a map left takes to give way to the new one's
+local MOST_ROUND = 40                -- most neighbors drawn. That's a whole continent.
+local EACH = 4                       -- new neighbors per frame
+local CROSS = 0.2                    -- seconds to fade between two maps
 local FEATHER = "Interface\\AddOns\\ShyMaps\\Media\\Feather"
 
 local function Texture(list, index, frame, layer, sub)
@@ -62,7 +53,14 @@ local function Texture(list, index, frame, layer, sub)
 	return t
 end
 
--- over: the level its overlays are laid at (level + 1 unless told).
+-- `over` is the frame level of the overlays (default level + 1).
+--
+-- The painter's fields:
+--   root           holds everything
+--   frames, tiles  a frame per detail layer, and its base tiles
+--   fog, bits      the overlays' frame and textures. `used` is how many are in use.
+--   ground         the background around the art
+--   key            what was last painted, to skip painting the same thing again
 function Art.New(canvas, level, over)
 	local p = { canvas = canvas, frames = {}, tiles = {}, bits = {}, levels = {}, masks = {} }
 	p.root = CreateFrame("Frame", nil, canvas)
@@ -76,7 +74,7 @@ function Art.New(canvas, level, over)
 	return p
 end
 
--- The feather on one of the painter's frames (made the first time it is asked for).
+-- Returns the soft-edge mask for one of the painter's frames.
 local function Mask(p, frame)
 	local mask = p.masks[frame]
 	if not mask then
@@ -100,7 +98,7 @@ local function Feather(p, t, frame, on)
 	end
 end
 
--- Detail levels as the game counts them: each art layer from its least to its deepest zoom, in steps.
+-- Builds the same list of zoom levels Blizzard's map uses. Each level names the art layer it shows.
 local function Levels(p, art)
 	wipe(p.levels)
 	local last = 0
@@ -115,8 +113,9 @@ local function Levels(p, art)
 	end
 end
 
--- One overlay's tiles, as the game lays out an explored one: tiles of the layer's tile size from its top
--- left, the last column and row cut to what is left of it (drawn from the smallest file that holds them).
+-- Draws one overlay, tiled the way Blizzard does it. The last column and row are partial, and their texture is the
+-- smallest power of two that fits. `files` holds the textures from index `first`. `used` is how many of p.bits are
+-- taken, and it returns the new count.
 local function Overlay(p, used, width, height, x, y, files, first, columns, tw, th, sub, faded)
 	local wide, tall = columns or math.ceil(width / tw), math.ceil(height / th)
 	for j = 1, tall do
@@ -155,12 +154,12 @@ end
 
 local NONE = {}
 local exploredScratch = {}
+-- Returns the size of the map's art, or nil if it has none.
 function Art.Paint(p, id, fog, bare, feather)
 	local art = C_Map.GetMapArtLayers(id)
 	if not (art and art[1]) then return nil end
 	local first = art[1]
 	local width, height = first.layerWidth, first.layerHeight
-	-- Laid as asked already (the map reopened, a step back onto the map just left): its pictures stay.
 	local key = id .. ":" .. tostring(C_Map.GetMapArtID(id)) .. ":" .. tostring(fog) .. ":" .. tostring(bare) .. ":" .. tostring(feather)
 	if p.key == key then return width, height end
 	p.key = key
@@ -173,8 +172,7 @@ function Art.Paint(p, id, fog, bare, feather)
 		return width, height
 	end
 
-	-- The background the game lays round its art (twice the art's size, centred); none under a feathered
-	-- map, which has the land round it instead.
+	-- Blizzard's background around the art. Maps with soft edges have their neighbors there instead.
 	local atlas = not feather and C_Map.GetMapArtBackgroundAtlas(id)
 	if atlas then
 		p.ground:SetAtlas(atlas, false)
@@ -186,7 +184,7 @@ function Art.Paint(p, id, fog, bare, feather)
 		p.ground:Hide()
 	end
 
-	-- Base tiles, a frame per detail layer so a layer fades as one.
+	-- Base tiles. Each detail layer has a frame so it can fade.
 	for index, layer in ipairs(art) do
 		local frame = p.frames[index]
 		if not frame then
@@ -206,7 +204,7 @@ function Art.Paint(p, id, fog, bare, feather)
 			for col = 1, across do
 				used = used + 1
 				local t = Texture(list, used, frame, "BACKGROUND", math.min(7, -8 + index))
-				-- A layer of finer art is drawn at the first layer's size.
+				-- More detailed layers have bigger art, so scale it down to the first layer's size.
 				local kx, ky = width / layer.layerWidth, height / layer.layerHeight
 				t:SetSize(layer.tileWidth * kx, layer.tileHeight * ky)
 				t:SetPoint("TOPLEFT", frame, "TOPLEFT", (col - 1) * layer.tileWidth * kx, -(row - 1) * layer.tileHeight * ky)
@@ -219,7 +217,7 @@ function Art.Paint(p, id, fog, bare, feather)
 	end
 	for index = #art + 1, #p.frames do p.frames[index]:Hide() end
 
-	-- Overlays: explored ones from the game, the rest from the data.
+	-- Explored overlays from the game, then the rest from ns.fog. An overlay is identified by its first texture.
 	local tw, th = first.tileWidth, first.tileHeight
 	local used, explored = 0, wipe(exploredScratch)
 	for _, piece in ipairs(C_MapExplorationInfo.GetExploredMapTextures(id) or NONE) do
@@ -242,7 +240,7 @@ function Art.Paint(p, id, fog, bare, feather)
 	return width, height
 end
 
--- The detail layer of the deepest level not past `zoom` shows; the next one in fades in towards its level.
+-- Shows the detail layer for this zoom, and fades in the next one as you zoom toward it.
 function Art.Detail(p, zoom)
 	local levels = p.levels
 	if #levels == 0 then return end
@@ -256,12 +254,13 @@ function Art.Detail(p, zoom)
 	if rising then rise = math.max(0, math.min(1, (zoom - here.zoom) / (next.zoom - here.zoom))) end
 	for index, frame in ipairs(p.frames) do
 		local a = index == shown and 1 or index == rising and rise or 0
-		-- The first layer stays under any other: no gap shows while a finer one comes in.
+		-- The first layer always stays, so there's no gap while another fades in.
 		if index == 1 then a = 1 end
 		frame:SetAlpha(a)
 	end
 end
 
+-- Sets the art's brightness to `k`, and the overlays' too if `overlays` is true.
 local function Dim(p, k, overlays)
 	for _, list in ipairs(p.tiles) do
 		for _, t in ipairs(list) do t:SetVertexColor(k, k, k, 1) end
@@ -273,7 +272,7 @@ local function Dim(p, k, overlays)
 	end
 end
 
--- A painter's art has all come in.
+-- True once all of the painter's textures have loaded.
 local function Ready(p)
 	if not p or p.bare then return true end
 	for index, list in ipairs(p.tiles) do
@@ -289,8 +288,7 @@ local function Ready(p)
 	return true
 end
 
--- Seats a painter, with the art it holds, on another canvas at another level (the map left handed to the
--- sheet it fades out on, the painter that held that handed to the map coming in).
+-- Moves a painter and its art to another parent and frame level.
 local function Seat(p, parent, level, over)
 	p.canvas = parent
 	p.root:SetParent(parent)
@@ -314,22 +312,25 @@ local function Seat(p, parent, level, over)
 	p.ground:SetPoint("CENTER", parent, "CENTER")
 end
 
--- The view's painters: the map's own, the continent under a zone, the zones round it (their own art, feathered,
--- so the land round a zone is as sharp as the zone, not its continent's art blown up), and the map just left,
--- fading. A step
--- between maps never shows a gap: the art left keeps its pictures (its painter moves to the fading sheet
--- whole), and the new art comes in only once its pictures have all loaded, the continent staying under it
--- until then.
+-- The view's painters
+--
+--   painter   the map shown
+--   under     its continent, if it's a zone
+--   round     the zones around it
+--   ghost     the map you just left, while it fades out
+--
+-- When the map changes while you zoom or pan, `painter` and `ghost` swap, so the old art stays loaded. The new art
+-- fades in once all of it has loaded.
 
 local painter, under, ghost
 local underSheet, ghostSheet
-local LayFills                         -- (below: the painted land laid)
-local wash                             -- the continent's wash under its art: { sheet, texture, map }
-local fills = { of = {} }              -- the painted land: { sheet, of = { [continent] = { fill } }, map }
-local base                             -- the port's own level
-local fadeIn, fadeOut = 1, 0           -- the map's own art coming in, the art left going out
-local waiting = false                  -- the new art's pictures are still loading
-local dropUnder = false                -- the continent under goes once the new art has come in
+local LayFills
+local wash                             -- the continent's wash: { sheet, texture, map }
+local fills = { of = {} }              -- `of` holds each continent's fills. `map` is the continent they're shown for.
+local base                             -- frame level of the lowest art layer
+local fadeIn, fadeOut = 1, 0           -- alpha of `painter` and `ghost`
+local waiting = false                  -- the new art is still loading
+local dropUnder = false                -- hide `under` once the new art is in
 
 function Art.Painter() return painter end
 function Art.Sheets() return under, underSheet, ghost, ghostSheet end
@@ -340,7 +341,7 @@ function Art.Loaded() return Ready(painter) end
 
 local function Info(id) return id and Shy.MapInfo(id) end
 
--- The continent a zone (or a city) lies on, when the two share a world.
+-- Returns the continent a zone or city is on. nil for any other map, or if they aren't in the same world.
 local function Continent(id)
 	local info = Info(id)
 	if not (info and info.mapType == Enum.UIMapType.Zone) then return nil end
@@ -352,7 +353,7 @@ local function Continent(id)
 	return nil
 end
 
--- The zones round the one shown: { { sheet, painter } } a pool, `roundUsed` of them in use.
+-- The surrounding zones: { sheet, painter }. The first `roundUsed` are in use.
 local round, roundUsed = {}, 0
 
 local function Round(i)
@@ -361,14 +362,13 @@ local function Round(i)
 	local sheet = CreateFrame("Frame", nil, View.Port())
 	sheet:SetFrameLevel(base + 2)
 	sheet:Hide()
-	-- (Their paper under the map's own; their painting, which covers their ground alone, over the map's paper and the
-	-- painted land: the land round a zone is painted where the zone's own picture has only blank paper.)
+	-- The overlays go above the shown map's base tiles, so neighbors cover its blank paper.
 	r = { sheet = sheet, painter = Art.New(sheet, base + 2, base + 5) }
 	round[i] = r
 	return r
 end
 
--- The continent's zones (asked of the game once).
+-- Returns the map IDs of a continent's zones that have art.
 local zonesOf = {}
 local function Zones(continent)
 	local list = zonesOf[continent]
@@ -381,10 +381,10 @@ local function Zones(continent)
 	return list
 end
 
--- The zones whose ground lies in the window (VIEW past its edges too) besides the map's own, those nearest its
--- middle first: as the view pans or zooms out the land in it is theirs, never the continent's art blown up.
--- (Asked at every frame of a pan: one list and its entries, filled anew each time, and nothing made for the asking.
--- laid: what the zones round were last laid for, the map, the fog and the zones in order; n -1: nothing.)
+-- Near returns the other zones in or near the view, closest to its middle first, as { id, d }. It runs on every frame
+-- of a pan, so all its tables are reused.
+--
+-- `laid` is what LayRound last did: the map, the fog setting and the zones in order. n = -1 forces it to run again.
 local NEAR = { found = {}, pool = {}, laid = { n = -1 }, want = {}, free = {}, held = {}, used = {}, order = {} }
 function NEAR.Nearer(a, b) return a.d < b.d end
 local function Near(map, continent)
@@ -423,8 +423,8 @@ local function Near(map, continent)
 	return found
 end
 
--- Each zone keeps its painter while it stays in the set (its pictures in): only a zone come into view is painted,
--- EACH of them a look (roundMore: some are still to come, on the next frame).
+-- Draws the zones around the map. Zones already drawn keep their painter. At most EACH new ones are painted per call,
+-- and roundMore is true while some are left.
 local roundMore
 local function LayRound(map, continent)
 	local list = Near(map, continent)
@@ -471,7 +471,7 @@ local function LayRound(map, continent)
 		end
 	end
 	if roundMore then laid.n = -1 end
-	-- (In use first in the list, the rest put away.)
+	-- Sort `round` so the ones in use come first.
 	local order = wipe(NEAR.order)
 	for i = 1, #round do
 		local r = round[i]
@@ -487,7 +487,7 @@ local function LayRound(map, continent)
 	for i = 1, #order do round[i] = order[i] end
 end
 
--- The zones drawn round the one shown: their map IDs, and each one's painter by its ID.
+-- Returns the map IDs of the surrounding zones drawn now, and their painters by map ID.
 function Art.Round()
 	local list, by = {}, {}
 	for i = 1, roundUsed do
@@ -500,7 +500,7 @@ function Art.Round()
 	return list, by
 end
 
--- How many times too large the continent's art under the zone shown is drawn (port units an art pixel of it).
+-- Returns how much the continent's art is enlarged under the zone shown, in screen units per art pixel.
 local function Blown()
 	local map = View.Map()
 	local _, n0, w0, n1, w1 = View.World(map)
@@ -509,13 +509,13 @@ local function Blown()
 	return View.Scale() * math.abs(cw1 - cw0) / math.abs(w1 - w0)
 end
 
--- The paper under a zone's art where the continent's art has faded: nil where it doesn't lie.
+-- Returns the color for the view's background, or nil if this map doesn't need one.
 function Art.Paper()
 	return painter and painter.feather and not painter.bare and PAPER or nil
 end
 
--- The painted land on `continent` ({ prefix, box = { left, top, right, bottom } in its shares, size, columns, tiles }),
--- those whose middle lies on it (asked of the game once).
+-- Returns a continent's fills: { prefix, box, w, h, cols, tiles }. `box` is left, top, right, bottom as fractions of
+-- the continent map. The data has them as fractions of the world map.
 local function FillsOf(continent)
 	local list = fills.of[continent]
 	if list then return list end
@@ -536,7 +536,7 @@ local function FillsOf(continent)
 	return list
 end
 
--- A fill's pictures on the sheet (its continent's art, `aw` by `ah` pixels), the last column and row cut.
+-- Creates a fill's textures. `aw` and `ah` are the size of the continent's art. The last column and row are partial.
 local function Tiles(fill, aw, ah)
 	local u0, v0, u1, v1 = unpack(fill.box)
 	local sx, sy = (u1 - u0) * aw / fill.w, (v1 - v0) * ah / fill.h
@@ -553,7 +553,7 @@ local function Tiles(fill, aw, ah)
 	end
 end
 
--- The painted land on the continent under the zone shown (nil: none), those in the window shown.
+-- Shows the continent's fills that are in or near the view. Pass nil to hide them all.
 LayFills = function(continent)
 	local list = continent and ns.data and ns.data.gapFills and FillsOf(continent)
 	if not (list and #list > 0 and View.LaySheet(fills.sheet, continent)) then
@@ -573,7 +573,7 @@ LayFills = function(continent)
 		fills.sheet:Hide()
 		return
 	end
-	-- (The window in the continent's shares, VIEW past its edges.)
+	-- The view as fractions of the continent map, extended by VIEW.
 	local left, right, top, bottom = View.Shown()
 	local x1, x2 = zx1 + left * (zx2 - zx1), zx1 + right * (zx2 - zx1)
 	local y1, y2 = zy1 + top * (zy2 - zy1), zy1 + bottom * (zy2 - zy1)
@@ -592,7 +592,7 @@ LayFills = function(continent)
 			for j = 1, #textures do textures[j]:SetShown(seen) end
 		end
 	end
-	-- (Another continent's are put away.)
+	-- Hide the previous continent's fills.
 	if fills.map ~= continent then
 		for id, other in pairs(fills.of) do
 			if id ~= continent then
@@ -609,18 +609,18 @@ LayFills = function(continent)
 	fills.sheet:Show()
 end
 
+-- Places every sheet for the current pan and zoom. Runs on each step of either.
 local function Sheets()
 	if under and under.map and underSheet:IsShown() then
 		local blown = Blown()
 		underSheet:SetAlpha(math.max(0, math.min(1, (UNDER_FADE.to - blown) / (UNDER_FADE.to - UNDER_FADE.from))))
 	end
-	-- (The zones round follow what is in view: a pan or a zoom may bring others in.)
 	if painter and painter.feather and View.Map() then LayRound(View.Map(), under and under.map) end
 	if under and under.map and underSheet:IsShown() then
 		if not View.LaySheet(underSheet, under.map) then underSheet:Hide() end
 	end
 	LayFills(under and under.map and underSheet:IsShown() and under.map or nil)
-	-- (The wash lies under the continent's art wherever that lies, and only while it fades.)
+	-- The wash only shows through once the continent's art is fading.
 	local washed = wash.map ~= nil and underSheet:IsShown() and underSheet:GetAlpha() < 1
 	if washed and not View.LaySheet(wash.sheet, wash.map) then washed = false end
 	wash.sheet:SetShown(washed)
@@ -633,13 +633,13 @@ local function Sheets()
 	end
 end
 
--- keep: a step between maps is under way; the continent under stays until the new art has come in.
+-- Draws the map shown and everything around it. `keep` leaves the old continent there until the new art is in.
 local function Repaint(keep)
 	local map = View.Map()
 	if not (painter and map) then return end
 	local bare = ns.Terrain and ns.Terrain.Draws(map) or false
 	local below = not bare and Continent(map)
-	-- (A city's art goes where a zone's painting does: over the painting of the zones round it.)
+	-- A city's map has no overlays, only base tiles. They have to go above the overlays of the zone around it.
 	local level = base + (not bare and ns.cities and ns.cities[map] and 6 or 3)
 	if painter.level ~= level then Seat(painter, View.Land(), level, base + 6) end
 	Art.Paint(painter, map, T.db.fog, bare, below and true or false)
@@ -668,10 +668,15 @@ local function Repaint(keep)
 end
 
 local function Build()
-	-- The continent's wash (base - 1) under its art (base, its overlays base + 1); every zone's paper, the zones round
-	-- (base + 2) under the map's own (base + 3); the painted land (base + 4); then every zone's painting, theirs
-	-- (base + 5) under the map's (base + 6: the exploration level); the map left fading over all (base + 7, + 8).
-	-- A city's art is seated at base + 6, paper and all (Repaint).
+	-- Frame levels, from the bottom:
+	--   base - 1        the continent's wash
+	--   base, base + 1  the continent's tiles and overlays
+	--   base + 2        base tiles of the zones around the map
+	--   base + 3        base tiles of the map
+	--   base + 4        fills
+	--   base + 5        overlays of the zones around the map
+	--   base + 6        overlays of the map, or all of a city's art (Repaint)
+	--   base + 7, + 8   the map you left, fading out
 	base = View.Level("PIN_FRAME_LEVEL_MAP_EXPLORATION") - 6
 	painter = Art.New(View.Land(), base + 3, base + 6)
 	local port = View.Port()
@@ -679,7 +684,6 @@ local function Build()
 	underSheet:SetFrameLevel(base)
 	underSheet:Hide()
 	under = Art.New(underSheet, base)
-	-- (Under the continent's art, over the port's own ground.)
 	wash = { sheet = CreateFrame("Frame", nil, port) }
 	wash.sheet:SetFrameLevel(base - 1)
 	wash.sheet:Hide()
@@ -694,8 +698,8 @@ local function Build()
 	fills.sheet:Hide()
 end
 
--- A step into another map of the world: the art left (with its pictures) goes to the fading sheet, the
--- painter that held what was there before takes the new map. Drawn only: terrain runs on unbroken.
+-- The map changed while zooming or panning. Swaps `painter` and `ghost` and starts the fade. The terrain look doesn't
+-- need this.
 local function Step(was, map)
 	local drawn = not (ns.Terrain and (ns.Terrain.Draws(was) or ns.Terrain.Draws(map)))
 	if not (drawn and was and View.World(was) and painter.map == was) then
@@ -709,7 +713,7 @@ local function Step(was, map)
 	ghost.root:SetAlpha(shown)
 	ghostSheet:SetAlpha(1)
 	ghostSheet:Show()
-	-- The new art: unseen until all of it has come in (the continent under stays meanwhile).
+	-- Tick fades it in once it has loaded.
 	painter.root:SetAlpha(0)
 	Repaint(true)
 	waiting, fadeIn, fadeOut = true, 0, 1
@@ -752,7 +756,6 @@ ns.Layer({
 		if painter then painter.root:SetAlpha(1) end
 	end,
 	Tick = function(dt)
-		-- (Zones round still to be laid: the next few.)
 		if roundMore then
 			if painter and painter.feather and View.IsOpen() and View.Map() then Sheets() else roundMore = false end
 		end
@@ -789,7 +792,7 @@ end)
 local events = CreateFrame("Frame")
 events:RegisterEvent("MAP_EXPLORATION_UPDATED")
 events:SetScript("OnEvent", function()
-	-- (What is explored changed: every painter lays its overlays again.)
+	-- You explored something. Clear the keys so every painter paints again.
 	if painter then painter.key, under.key, ghost.key = nil, nil, nil end
 	for _, r in ipairs(round) do r.painter.key, r.painter.map = nil, nil end
 	if View.IsOpen() then

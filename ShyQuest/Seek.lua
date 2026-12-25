@@ -1,27 +1,28 @@
--- Every quest looked up by its words: its name, what it gives, what it asks for, who gives and takes it, where it
--- starts and what its giver says. The words stand in a Shy.Search.Text, made when a search first wants them (a few
--- milliseconds a frame) or one asks at once. This adds what a quest is: its level, a dungeon's, how it stands with you.
--- Quests never yours (another side, race or class; not in the game) are left out unless asked for.
+-- Quest search by any text: name, rewards, objectives, giver, zone and the giver's words, plus filters such as
+-- level: and is:. The text index is a Shy.Search.Text. It's read from ShyQuest_Words, which ships it ready-made, or
+-- built from the quest data when that doesn't match this game build. Either way it's loaded in small steps when a
+-- search first needs it, and dropped again while the finder is closed.
+-- Quests that can't be yours are left out unless the search says is:any.
 --
---   Seek.Find(typed) -> ids, n         quests for what was typed, best first. The list is the index's own: read it
---                                      before the next Find. Made now if it isn't yet
---   Seek.Asks(typed) -> bool           it asks for more than a name: a field, a filter, not, either, a phrase
---   Seek.Start(typed), Seek.Go(ms)     the same Find in turns: Go -> ids, n once whole; nil, "working" while
---                                      not; nil, nil when none is under way. Seek.Stop() drops it
---   Seek.Field(id) -> field, all       where the last Find found it best: "name", "gives", "asks", "who", "zone",
---                                      "story" (nil: a filter alone found it); all: every word was found there
---   Seek.ByName() -> n                 how many of the last Find's had every word found in their name
---   Seek.Listed(id) -> bool            the last Find listed it
---   Seek.Why(id, field, most) -> text  what was found there, as written, cut to about `most` letters round the
---                                      find and lit (|cffffffff); nil where the field is its name
---   Seek.Story(id) -> text, at         its giver's words, the player written in and the finds lit in the accent,
---                                      and how far down the first find stands (0 to 1)
---   Seek.Yours(id) -> bool             a quest the search would list: offered, and for your side, race and class
---   Seek.Ready() -> bool               the index is made
---   Seek.Warm([done])                  the index made a little a frame, if it isn't yet; done() once it is
---   Seek.HELP                          what can be typed, in rows for a hover
---   Seek.Pack() -> words               the words made, written plain to ship (ShyQuest_Words); Seek.Stamp() what
---                                      they are made from
+--   Seek.Find(typed) -> ids, n         best first. Builds the index at once if needed. The list is reused by the
+--                                      next Find
+--   Seek.Asks(typed) -> bool           whether it uses more than plain words: a field, a filter, not, or, a phrase
+--   Seek.Start(typed), Seek.Go(ms)     the same search in steps. Go returns ids, n when done; nil, "working" until
+--                                      then; nil, nil when no search is running. Seek.Stop() cancels it
+--   Seek.Field(id) -> field, all       the field the last Find matched best: "name", "gives", "asks", "who", "zone",
+--                                      "story", or nil when only a filter matched. all: every word was in that field
+--   Seek.ByName() -> n                 how many results matched every word in their name
+--   Seek.Listed(id) -> bool            whether the last Find returned it
+--   Seek.Why(id, field, most) -> text  the matching text, cut to about `most` letters, the match in white. nil for
+--                                      the name field
+--   Seek.Story(id) -> text, at         the quest's description with matches colored, and how far down the first
+--                                      match is (0 to 1)
+--   Seek.Yours(id) -> bool             offered in this game, and for your side, race and class
+--   Seek.Ready() -> bool               the index is complete
+--   Seek.Warm([done])                  builds the index over several frames; done() when it's ready. done isn't
+--                                      called if it was ready already
+--   Seek.HELP                          search tips, as hover rows
+--   Seek.Pack(), Seek.Stamp()          the finished index as plain tables to ship, and what it was made from
 
 local ADDON, ns = ...
 local D, L = ns.Data, ns.Log
@@ -34,10 +35,10 @@ ns.Seek = Seek
 
 local data = ns.data
 
--- Each field and how much a find in it weighs. Who and where are looked in only when asked (from:, zone:): a name
--- typed is the person or the place first, and their quests' own words say the rest.
+-- { field, weight of a match, only when asked for }. "who" and "zone" need from: or zone:, because a plain name is
+-- meant for the person or place itself, which the finder lists too.
 local FIELDS = { { "name", 10 }, { "gives", 7 }, { "asks", 5 }, { "who", 4, true }, { "zone", 3, true }, { "story", 2 } }
--- The words typed before a colon, and the field or filter each one means.
+-- What each word before a colon means.
 local NAMES = {
 	name = "name", title = "name",
 	gives = "gives", reward = "gives", rewards = "gives", loot = "gives",
@@ -48,7 +49,7 @@ local NAMES = {
 	level = "level", lvl = "level",
 	is = "is",
 }
--- What "is:" can ask. A state is how the quest stands with you; a flag is the quest data's.
+-- What can follow "is:". state: as in Why.Standing. flag: a letter in the quest's flags.
 local IS = {
 	available = { state = "available" }, open = { state = "available" },
 	log = { state = "log" }, taken = { state = "log" },
@@ -61,13 +62,14 @@ local IS = {
 	any = { any = true },
 }
 local P = {
-	slice = 40,     -- most quests made in one turn
-	turn = 3,       -- ms a turn may take: it stops sooner when its quests are long
-	check = 8,      -- quests made between looks at the clock
-	letters = 6000, -- most letters of the maps' lists read in one turn
-	most = 44,      -- letters said round a find in a row
+	-- One step of building the index (one step a frame):
+	slice = 40,     -- most quests
+	turn = 3,       -- most ms
+	check = 8,      -- quests between checks of the clock
+	letters = 6000, -- most letters read from the maps' lists
+	most = 44,      -- letters shown around a match in a row
 	gap = " \194\183 ",
-	-- A quest record's fields (Data.lua's order) the index reads, and an offer's.
+	-- Field numbers of a quest record (Data.lua's order), then of an offer.
 	NAME = 1, LEVEL = 2, LEAST = 3, SIDE = 5, CLASSES = 6, STARTS = 7, ENDS = 8, ZONE = 9, FLAGS = 10, GOALS = 20,
 	ITEMS = 2, CHOICES = 3, SPELL = 4, SAYS = 5,
 }
@@ -79,21 +81,23 @@ Seek.HELP = {
 	{ text = '"two words"   -not   this|that', quiet = true },
 }
 
-local index                     -- the Shy.Search.Text, or nil until made
-local ids                       -- the walk over every quest, in ID order, while it is being made (D.Each)
-local made = 0                  -- how many of them are in it
-local sealing = false           -- every quest is in; the index's first Find is still to come
-local warming, ticking = false, false   -- turns wanted; one is waiting for the next frame
-local waiting = {}              -- what to tell once it is made
-local levelOf, sideOf, classOf, flagsOf, itemOf = {}, {}, {}, {}, {}
-local yours = {}                -- by quest: whether it is for your side, race and class, for Seek.Yours before index exists
--- Compact per-doc fact storage for shipped words (1 byte/doc string + dict per column) and memoized L.ForMe results.
+-- The index is unfinished while `ids`, `sealing` or `taking` is set. A "doc" is a quest's position in it.
+local index                     -- the Shy.Search.Text, or nil
+local ids                       -- iterator over the quests still to add (D.EachAt)
+local made = 0                  -- how many were added
+local sealing = false           -- all were added; index:Seal is still running
+local warming, ticking = false, false   -- steps are wanted; the next step's timer is set
+local waiting = {}              -- Warm's callbacks
+local levelOf, sideOf, classOf, flagsOf, itemOf = {}, {}, {}, {}, {}   -- by doc, for an index built here
+local yours = {}                -- Seek.Yours by quest ID, for answers given before the index is ready
+-- For a shipped index the same five facts are packed: bytes[c] has one byte per doc, a number into dict[c].
+-- byCode and byVal cache L.ForMe per side and class, for the packed and the built index.
 local facts = { bytes = {}, dict = {}, byCode = {}, byVal = {}, buf = {}, chunks = {} }
 
 -- Records
 
--- Where each of a record's first fields stands: fa[k] to fb[k] (fb before fa: empty). Nothing is made for a field
--- until it is read. The record is raw from byte a to b (all of it: none given).
+-- Finds the first `most` fields of the record in raw[a..b] (default: all of raw) without making any strings.
+-- Field k is raw[fa[k]..fb[k]], and is empty when fb[k] < fa[k]. The next Cut overwrites both.
 local fa, fb = {}, {}
 local function Cut(raw, most, a, b)
 	local from, last = a or 1, b or #raw
@@ -111,7 +115,7 @@ local function Text(raw, k)
 	return fa[k] <= fb[k] and sub(raw, fa[k], fb[k]) or ""
 end
 
--- A whole number a field holds, read off its digits (nil: empty).
+-- nil for an empty field.
 local function Number(raw, k)
 	local a, b = fa[k], fb[k]
 	if a > b then return nil end
@@ -139,7 +143,7 @@ local function ItemName(id)
 	return D.Name("items", id) or (data.given and data.given[id]) or nil
 end
 
--- Names read while the index is made, by kind and ID (false: none to say). A giver gives many quests.
+-- Name cache while the index is being built, by kind and ID (false: no name). nil at other times.
 local called
 local function NameOf(of, id)
 	local kept = called and called[of][id]
@@ -150,8 +154,8 @@ local function NameOf(of, id)
 	return name
 end
 
--- The names a list of tokens stands for ("n234,o31", "c6,k12/13,i750"), from byte a to b of raw, added to `out`.
--- A token is a letter and its ID; "k" names any of several. (A chance after a colon is no ID.)
+-- Adds the names of a token list in raw[a..b] to `out`. A token is a letter and an ID ("n234,o31"); "k" has several
+-- IDs ("k12/13"). For other letters, numbers after the ID (a drop chance) are skipped.
 local KIND = { [110] = "npcs", [99] = "npcs", [107] = "npcs", [111] = "objects", [105] = "items", [115] = "items" }
 local function Named(raw, a, b, out)
 	local at = a
@@ -178,7 +182,7 @@ local function Named(raw, a, b, out)
 	return out
 end
 
--- The names of the items in a list ("6076,60:2,3070"), from byte a to b of raw, added to `out`.
+-- Adds the names of an item list in raw[a..b] to `out`. "60:2" is item 60, twice.
 local function Items(raw, a, b, out)
 	local id, digits, counted = 0, false, false
 	for at = a, b + 1 do
@@ -195,21 +199,20 @@ local function Items(raw, a, b, out)
 	return out
 end
 
--- "$n", "$c", "$r" and "$g his:her;" as words: the two words kept, the rest gone.
+-- Removes the markers $n, $c, $r and $g. Both words of "$g his:her;" stay searchable.
 local function Unmarked(text)
 	if not find(text, "$", 1, true) then return text end
 	return (gsub(text, "%$%a", ""))
 end
--- A quest's story, read again when words side by side are looked for there: as written, its marks taken out only
--- where they stand beside a find.
+-- With a source, the index doesn't store the stories' word order. Phrase searches read the text again from here.
 FIELDS[#FIELDS][4] = function(id)
 	return data.stories and data.stories[id]
 end
 FIELDS[#FIELDS][5] = Unmarked
 
--- The maps each quest starts on, by name (Data/Starts.lua turned round): the first, and all of them said. Read a few
--- maps a turn, up to about `most` letters of their lists (nil: all of them); true once every map is read.
--- (Lowest map first: the same order in every Lua, so the words shipped made are these.)
+-- Fills firstMap and maps from Data/Starts.lua: by quest, the first map's name and all the names. Each call reads about
+-- `most` letters (nil: everything) and returns true when finished. Sorted by map ID because `pairs` order differs
+-- between Lua versions, and the shipped index has to match one built here.
 local firstMap, maps, mapAt, mapsRead
 local mapOrder = {}
 local function StartMaps(most)
@@ -254,10 +257,10 @@ local function StartMaps(most)
 end
 
 local texts = {}
-local who, asks, gives, where = {}, {}, {}, {}   -- (a quest's names as they are gathered: the same tables for every quest)
+local who, asks, gives, where = {}, {}, {}, {}   -- reused for every quest
 local function AddOne(id, raw, a, b)
 	Cut(raw, P.GOALS, a, b)
-	-- (Never offered: left out.)
+	-- "h": never offered in this game.
 	if Within(raw, P.FLAGS, LETTER.h) then return end
 	local doc = index:Size() + 1
 	local level, least = Number(raw, P.LEVEL) or 0, Number(raw, P.LEAST) or 0
@@ -284,10 +287,9 @@ local function AddOne(id, raw, a, b)
 		texts.gives = gives
 		if fa[P.SAYS] <= fb[P.SAYS] then asks[#asks + 1] = Text(offer, P.SAYS) end
 	end
-	-- (Lists: the index reads each as one text, and a name met again costs nothing new.)
 	texts.asks, texts.who = asks, who
 	local area = zone and zone > 0 and C_Map.GetAreaInfo(zone)
-	-- (The area is most often the map's own name.)
+	-- The area usually has the map's name.
 	local first = firstMap[id]
 	local also = area and area ~= "" and area ~= first
 	if also then
@@ -301,16 +303,14 @@ local function AddOne(id, raw, a, b)
 	index:Add(id, texts)
 end
 
--- Shipped made ----------------------------------------------------------------------------------------------------
--- The words ship made in a part of their own (ShyQuest_Words), loaded the first time they are wanted: what this
--- file makes from the data, written plain (Seek.Pack). They are taken only for the data and the game's build they
--- were made from; without them, or for other data, they are made here a turn a frame.
+-- The shipped index: Seek.Pack's result, in the load-on-demand addon ShyQuest_Words. It's used only when its stamp
+-- matches this quest data and game build.
 local WORDS = { addon = "ShyQuest_Words" }
-local FACTS = { levelOf, sideOf, classOf, flagsOf, itemOf }
-local shipped        -- the shipped words, kept: taken again after they are let go of
-local taking         -- the facts column to take next while the words are being taken (nil: none)
+local FACTS = { levelOf, sideOf, classOf, flagsOf, itemOf }   -- FactAt, Pack and the shipped file use these positions
+local shipped        -- stays loaded, so a dropped index can be read back
+local taking         -- the next FACTS column to read from it, or nil
 
--- What the words are made from, said short: the size of the quests' data, the game's build and the index's shape.
+-- Identifies what an index was made from: the data's sizes, the game build and the packed format.
 local STAMP_KINDS = { "quests", "npcs", "objects", "items" }
 local stampOut = {}
 local function Stamp()
@@ -339,7 +339,7 @@ local function Stamp()
 	return result
 end
 
--- The shipped words, loaded now if they aren't (nil: none, or not for this data).
+-- nil when there's no shipped index, or it's for other data.
 local function Shipped()
 	if shipped then return shipped end
 	local T, name = ns.T, WORDS.addon
@@ -350,8 +350,7 @@ local function Shipped()
 	return shipped
 end
 
--- Every quest of the data in ID order (those never offered are passed over as they come), or the shipped words. True
--- when begun now.
+-- Starts an index if there is none. Returns whether it did.
 local function Begin()
 	if index then return false end
 	index = Search.Text(FIELDS)
@@ -365,7 +364,7 @@ local function Begin()
 	return true
 end
 
--- Decodes comma-separated numeric codes (0..255) into a compact 1-byte-per-doc string without regex or string garbage.
+-- Turns comma-separated codes (0 to 255) into a string with one byte each.
 local function CodesToBytes(text)
 	local buf, chunks = facts.buf, facts.chunks
 	local n, cn, v, digits, len = 0, 0, 0, false, #text
@@ -392,7 +391,7 @@ local function CodesToBytes(text)
 	return packed
 end
 
--- Decodes comma-separated numeric codes directly into a dense array column when dict exceeds 255 entries.
+-- For a column with more than 255 different values, which one byte can't hold.
 local function CodesToColumn(text, dict, column)
 	local doc, v, digits, len = 0, 0, false, #text
 	for at = 1, len + 1 do
@@ -416,14 +415,14 @@ local function FactAt(c, doc)
 	return FACTS[c][doc]
 end
 
--- Hot-path upvalues bound by Prepared() so Keep/Rank avoid extra table/function hops per quest.
+-- Set by Prepared before each search. Keep and Rank run once per matching quest, so they read these directly.
 local idxAt, levelBytes, levelDict, sideBytes, classBytes
 local byCode, byVal = facts.byCode, facts.byVal
 
--- Decoded byte strings for shipped.facts, weak-keyed by shipped so the shipped table stays unmodified.
+-- [shipped] = its fact columns after CodesToBytes, kept so a dropped index loads faster the next time.
 local packedFacts = setmetatable({}, { __mode = "k" })
 
--- Takes one step of the shipped words (all of them when most is nil): the index steps first, then each fact column.
+-- Reads one step of the shipped index, or everything when `most` is nil. True when finished.
 local function Take(most)
 	if not index:Take(shipped.index, most) then return false end
 	local cached = packedFacts[shipped]
@@ -452,13 +451,11 @@ local function Take(most)
 	return true
 end
 
--- Adds up to `most` more quests (all: nil), for no longer than P.turn ms when `most` is given. True once every one
--- is in. (A turn that begins it, or reads maps, does no more.)
+-- One step of building the index: up to `most` quests or P.turn ms. nil does all of it now. True when finished.
 local function Make(most)
 	if Begin() and most then return false end
 	if taking then return Take(most and 1) end
 	if sealing then
-		-- (The index writes each field's words into one string: a step a turn.)
 		if not index:Seal(most and 1) then return false end
 		sealing = false
 		return true
@@ -507,8 +504,7 @@ local function Ready()
 	return index
 end
 
--- The words as made here, written plain to ship (made now if they aren't yet): what the steps of Take read back. (The
--- index's quests in its own order: its list of them.)
+-- The format Take reads.
 function Seek.Pack()
 	Ready()
 	local out, codes, quests = {}, {}, index.ids
@@ -532,15 +528,14 @@ function Seek.Pack()
 end
 Seek.Stamp = Stamp
 
--- A turn a frame, each asking for the next, until every quest is in or it is let go of. Those waiting are told in
--- the frame after the last (what they do then is a search of its own).
+-- Turn runs one step a frame. The callbacks run a frame after the last step, since they usually start a search.
 local Turn
 local function Tell()
 	ticking = false
 	if Seek.Ready() then
 		Told()
 	elseif warming then
-		-- (Let go of and wanted again meanwhile.)
+		-- The index was dropped and asked for again in between.
 		ticking = true
 		C_Timer.After(0, Turn)
 	end
@@ -572,6 +567,8 @@ function Seek.Warm(done)
 	end
 end
 
+-- words: [field][id], a field's text. marked: [typed][field][id], Seek.Why's result. parsed: [typed]. nw, nm and np
+-- count the entries; each cache is emptied when full.
 local whyCache = { words = {}, nw = 0, marked = {}, nm = 0, parsed = {}, np = 0, CAP = 128, PARSED = 32 }
 local function ClearWhy()
 	for _, t in pairs(whyCache.words) do wipe(t) end
@@ -581,8 +578,7 @@ local function ClearWhy()
 	whyCache.nm = 0
 end
 
--- Let go of while the finder is shut: made again when a search wants it. (Let go of while a search waits on it, it
--- is made again for that one.)
+-- Frees the index. Starts it again at once if someone is still waiting for it.
 local function Drop()
 	warming, sealing, taking = false, false, nil
 	index, ids, firstMap, maps, called, made = nil, nil, nil, nil, nil, 0
@@ -611,8 +607,8 @@ end
 
 -- Filters
 
-local mine = {}   -- (a quest as L.ForMe reads it: its side and classes)
--- Whose quests are yours is kept for who you are (L.Who): read as someone else, it is asked anew.
+local mine = {}   -- stands in for a quest in L.ForMe, which reads only side and classes
+-- The L.Who() (side, race and class) that `yours`, byCode and byVal were filled for.
 local keptFor
 local function Me()
 	local who = L.Who and L.Who()
@@ -624,7 +620,7 @@ local function Me()
 		ClearWhy()
 	end
 end
--- Memoizes L.ForMe by distinct (side, class) pair instead of per quest ID.
+-- L.ForMe for a doc, cached per side and class.
 local function Mine(doc)
 	if sideBytes and classBytes then
 		local sc, cc = byte(sideBytes, doc), byte(classBytes, doc)
@@ -654,7 +650,7 @@ local function Mine(doc)
 	return fits
 end
 
--- Read off the index when ready, else its raw record, so listing names asks nothing of an unbuilt index.
+-- Works without the index, and doesn't start building it.
 function Seek.Yours(id)
 	Me()
 	if Seek.Ready() then
@@ -684,7 +680,7 @@ function Seek.Yours(id)
 	return fits
 end
 
--- How a quest stands with you (Why.lua's states), kept until the log or the level changes.
+-- Why.Standing's state by quest. Prepared empties it when the log or your level changed.
 local states, statesVersion, statesStamp = {}, nil, nil
 local function State(id)
 	local state = states[id]
@@ -704,8 +700,8 @@ local function Is(id, doc, what)
 	return true
 end
 
--- The filters of the Find being made: { neg, ranges = { low, high, ... } } and { neg, list = { IS entry, ... } }.
-local OPEN = 1000   -- (a range's open end)
+-- The current search's filters. levels: { neg, ranges = { low, high, ... } }. kinds: { neg, list = { IS entry, ... } }.
+local OPEN = 1000   -- a level no quest reaches, for a range without an end
 local levels, kinds, any, hasFilters = {}, {}, false, false
 local function Keep(id)
 	local doc = idxAt[id]
@@ -744,7 +740,7 @@ local function Keep(id)
 	return true
 end
 
--- What scores the same: nearer your level first, then the lower (Shy.Search.Text's rank, 0 to 16383).
+-- Order among equal scores: closest to your level, then the lower one. Shy.Search.Text allows 0 to 16383.
 local me = 1
 local LEVELS = 127
 local function Rank(id)
@@ -771,7 +767,7 @@ local function Filters(query)
 					ranges[#ranges + 1] = high or OPEN
 				end
 			end
-			-- (A range that can't be read asks nothing.)
+			-- A range that can't be read ("level:abc") filters nothing.
 			if #ranges > 0 then levels[#levels + 1] = { neg = term.neg, ranges = ranges } end
 		elseif term.field == "is" then
 			local list = {}
@@ -789,7 +785,6 @@ local function Filters(query)
 	hasFilters = #levels > 0 or #kinds > 0
 end
 
--- Bounded cache so Asks, Start, Find, and backspacing do not re-parse the same typed string.
 local function Parse(typed)
 	local query = whyCache.parsed[typed]
 	if query then return query end
@@ -814,7 +809,7 @@ function Seek.Asks(typed)
 	return false
 end
 
--- The last whole answer, and the search under way: what each was typed as, its parsed query, and for whom.
+-- The last finished search and the running one: { text = the index searched, typed, query, who = L.Who() }.
 local last, running = {}, {}
 
 local function Prepared(typed)
@@ -833,7 +828,7 @@ local function Prepared(typed)
 	return text, query
 end
 
--- Plain words, each extending the previous term: nothing `new` finds was left out of the answer for `old`.
+-- Whether `new` only adds letters or words to `old`. Then every match for `new` is already in the last results.
 local function Extends(old, oldQuery, new, newQuery)
 	if not old or old == "" or not oldQuery or not newQuery then return false end
 	if not find(old, "^[%w ]+$") or not find(new, "^[%w ]+$") then return false end
@@ -859,8 +854,7 @@ function Seek.Find(typed)
 	return ids, n
 end
 
--- The same search made in turns: Seek.Start, then Seek.Go(ms) each frame until it answers. A search that only adds
--- to the words of the last answer looks only among it. A Find or Start meanwhile drops the one under way.
+-- Builds the index at once if needed. A Find or Start cancels a search already running.
 function Seek.Start(typed)
 	local text, query = Prepared(typed)
 	local within = last.text == text and last.who == keptFor and Extends(last.typed, last.query, typed, query)
@@ -868,7 +862,7 @@ function Seek.Start(typed)
 	running.text, running.typed, running.query = text, typed, query
 end
 
--- ids, n once whole; nil, "working" while not; nil, nil when none is under way (dropped: begin it again).
+-- nil, nil also means the index was dropped during the search: start it again.
 function Seek.Go(ms)
 	local text = running.text
 	if not text or text ~= index then return nil, nil end
@@ -882,12 +876,10 @@ function Seek.Stop()
 	running.text = nil
 end
 
--- How many of the last answer had every word found best in their name.
 function Seek.ByName()
 	return index and index:Only("name") or 0
 end
 
--- In the last answer.
 function Seek.Listed(id)
 	return index ~= nil and index:Score(id) ~= nil
 end
@@ -897,7 +889,7 @@ function Seek.Field(id)
 	return index:Field(id)
 end
 
--- Reads item names directly from a raw offer field span without allocating a parsed offer table.
+-- Like Items, but also asks the game for a name the data doesn't have.
 local function OfferItems(raw, a, b, out)
 	if a > b then return end
 	local id, digits, counted = 0, false, false
@@ -917,7 +909,7 @@ local function OfferItems(raw, a, b, out)
 	end
 end
 
--- A field's words for a quest, as written (what Seek.Why cuts and lights).
+-- A field's text for a quest, to show in a row. nil when it's empty.
 local whyA, whyB = {}, {}
 local function Words(id, field)
 	if field == "story" then

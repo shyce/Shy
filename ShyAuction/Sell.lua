@@ -733,7 +733,7 @@ local function DrawCard(width, height)
 	UI.Ink(card.why, ((busy or moving) and not state.said) and C.dim
 		or ((low or ((upgrade or otherSpec) and not state.typed)) and not (state.said or cheap or poor)) and C.alert or C.bad)
 
-	-- Fixed warning slot under Post so the live ladder never bounces up and down while listings load.
+	-- The warning under Post keeps its space, so the listings below don't move while they load.
 	card.why:SetShown(whyText ~= "")
 	local forY = showStrip and Y["for"] or (Y.many - 30)
 	local sumsY = forY - 28
@@ -941,13 +941,13 @@ Steps[#Steps + 1] = function()
 		self.hot:Show()
 		self.glyph:SetAlpha(1)
 		local tracked = state.pick and ns.Watchlist and ns.Watchlist.Has(state.pick, "sell")
-		if UI.Tip then UI.Tip(self, tracked and "Tracked to sell" or "Track to sell", "Keep on your Track list to watch for a good price to sell.") end
+		if UI.Tip then UI.Tip(self, tracked and "Tracked to sell" or "Track to sell", "Keeps it on your Track list, to sell at a good price.") end
 	end)
 	card.star:SetScript("OnLeave", function(self)
 		self.hot:Hide()
 		local tracked = state.pick and ns.Watchlist and ns.Watchlist.Has(state.pick)
 		self.glyph:SetAlpha(tracked and 1 or 0.45)
-		GameTooltip:Hide()
+		UI.TipHide(self)
 	end)
 	card.star:SetScript("OnClick", function()
 		if not (state.pick and ns.Watchlist) then return end
@@ -1056,7 +1056,7 @@ end
 Steps[#Steps + 1] = function()
 	card.forLabel = Field(card, "For", Y["for"])
 	card.duration = UI.Segments(card, { AUCTION_DURATION_ONE }, function(i)
-		-- (Through the settings, so the Post for row and anything listening hear it.)
+		-- Changed through Settings, so its Post for row and SHY_SETTING listeners follow.
 		Shy.Settings.Change("Auction", "duration", i)
 	end, { height = 22 })
 	card.duration:SetPoint("TOPLEFT", L.field, Y["for"])
@@ -1171,7 +1171,7 @@ end
 
 local function Edge(dir, at)
 	if list and list:Has(at) then
-		-- (Up and Down within the queue are the core's: past its first or last row the pad stays.)
+		-- The core handles Up and Down within the queue. Past its first or last row the pad stays.
 		if dir == "UP" or dir == "DOWN" then return true end
 		if dir == "RIGHT" then
 			pad.mem.queueIndex = at.index
@@ -1449,7 +1449,7 @@ events:SetScript("OnEvent", Shy.Clocked("auction: sell", function(_, event, arg)
 		Settled()
 		PlaySound(SOUNDKIT.AUCTION_WINDOW_OPEN)
 	elseif event == "AUCTION_HOUSE_POST_WARNING" then
-		-- We answer it ourselves, since the game's dialog can only confirm posts from its own frames.
+		-- Answered here, since the game's dialog can only confirm posts made from Blizzard's frames.
 		if state.kept then
 			Shy.UI.GamePopupHide("AUCTION_HOUSE_POST_WARNING")
 			state.sure, state.kept, state.posting = state.kept, nil, nil

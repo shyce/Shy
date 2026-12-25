@@ -1,5 +1,4 @@
--- Every view as text to paste: the to-do list, the view's rows, the older report sections, then the client and
--- the date.
+-- Each view as text to paste: the date, the to-do list, the view's numbers, then the client version.
 
 local _, ns = ...
 local CP = {}
@@ -14,7 +13,7 @@ end
 
 local TIMELINE = { "ShyCore", "ShyQuest", "ShyWay", "ShyBags" }
 
--- The last minute of samples (1 Hz), aligned with the sparklines. Marks since Reset use the same clock.
+-- The last minute of samples, then what happened (S.Mark). Both give the time in seconds since Reset.
 local function Timeline(lines)
 	local game = S.frame.game
 	local n = game.count
@@ -22,9 +21,11 @@ local function Timeline(lines)
 	lines[#lines + 1] = format("Timeline (last %d s, 1 Hz; seconds since Reset):", math.min(n, 60))
 	lines[#lines + 1] = format("%5s %7s %7s %7s  %s", "s", "game", "addons", "heap", table.concat(TIMELINE, " "))
 	local start = n - math.min(n, 60) + 1
+	-- The samples have no timestamps. The newest is from now, and they're a second apart.
+	local now = GetTime() - Shy.ClocksSince()
 	for j = start, n do
 		local heapAt = S.heap.count - n + j
-		local row = format("%5.0f %7.2f %7.2f %7.2f", j, game:Get(j) or 0, S.frame.addons:Get(j) or 0,
+		local row = format("%5.0f %7.2f %7.2f %7.2f", now - (n - j), game:Get(j) or 0, S.frame.addons:Get(j) or 0,
 			(S.heap:Get(heapAt) or 0) / 1024)
 		for _, name in ipairs(TIMELINE) do
 			local a = S.by[name]
@@ -190,7 +191,7 @@ function CP.Clock(name, results)
 			clock.calls > 0 and clock.ms / clock.calls or 0, clock.most, runs > 0 and clock.kb / runs or 0, clock.collected)
 	end
 	if results and #results > 0 then
-		lines[#lines + 1] = format("Measured, %d runs through the game's own measure (ms, bytes made, bytes freed):", #results)
+		lines[#lines + 1] = format("Measured by the game, %d runs (ms, bytes made, bytes freed):", #results)
 		for i, r in ipairs(results) do
 			lines[#lines + 1] = format("  %2d: %.3f ms, %d made, %d freed", i, r.elapsedMilliseconds or 0, r.allocatedBytes or 0, r.deallocatedBytes or 0)
 		end

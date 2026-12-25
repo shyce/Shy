@@ -1,8 +1,9 @@
--- The piece as a Shy.HUD box: shown while a session goes on (and in layout mode, at a made-up session), its menus,
--- hovers and clicks, the question of a price answered, and what it says when you have all you wanted or stop.
--- ShyDock gives it the top left's corner, how to play under it; T:Piece() is its size for the screen ShyDock plans
--- and the setup draws. What it farms (Session.lua's S.Farmed: everything, a creature, an item) is found with
--- ShyQuest's finder (Card.Find) and led to as one place on your route (ShyQuest's FarmAt), its ground the farm's key.
+-- Runs the farm window: shows it while there's a session, and handles its menus, tooltips, clicks and messages.
+--
+-- `box` is its Shy.HUD box, which handles place and size. `card` is the window in it, drawn by Card.lua.
+--
+-- ShyQuest finds what to farm (Card.Find), knows the best place for it (Spot) and leads you there. Stepping onto the
+-- ground where it lives starts the session, and stepping off pauses it (OnGround).
 
 local ADDON, ns = ...
 local T, S, P, A, Card = ns.T, ns.Session, ns.Prices, ns.Auction, ns.Card
@@ -11,22 +12,20 @@ local C = UI.colors
 local K = Card.K
 
 local box, card, ticker
-local lastValue, lastCoin   -- what the session was worth at the last paint (a rise lights the figures)
-local sources = {}          -- [item] = { at, list }: where it comes from, ShyQuest's answer, kept a while
-local SOURCES_FOR = 10      -- seconds such an answer is kept
+local lastValue, lastCoin   -- from the last Paint, to see what went up
+local sources = {}          -- [item] = { at, list }: Sources' cache
+local SOURCES_FOR = 10      -- seconds it's good for
 
 local function Session() return S.Current() end
--- (You drag it by its header at any time: Edit Mode has no mover for it, and no made-up session to place.)
+-- Edit Mode never shows an example, since you can drag the window by its header at any time.
 local function Sampling() return false end
--- (Closed by its ×, it is away for the rest of that session, which goes on counting, starting or pausing by
--- itself; only you bring it back.)
--- Not in a raid: the raid's frames have the top left's corner then, and you aren't farming.
+-- Hidden in raids, where the raid frames take its corner.
 local function Shown()
 	local s = Session()
 	return (T.db.on and s ~= nil and not IsInRaid()) or Sampling()
 end
 
--- Where an item comes from, nearest first (ShyQuest's data), or nil without it.
+-- Returns where an item comes from, or nil without ShyQuest.
 local function Sources(item)
 	local quest = Shy.addons.Quest
 	if not (quest and quest.ItemSources) then return nil end
@@ -37,16 +36,11 @@ local function Sources(item)
 	return list
 end
 
--- Where to farm: the heart of the best camp you can farm (ShyQuest's FarmSpot: its spawns, how often they drop it,
--- the walk there over the ground, your level; no vendors, guards, or elites while a plain one drops it), for as many
--- as you still want; a creature's own camps when you farm one. It weighs every camp and asks the ground for the walk
--- to the cheapest, so it is worked out when what you farm or how many are left changes, when asked to lead (fresh),
--- and otherwise at most every SPOT_FOR seconds. nil without ShyQuest, with nothing picked, or nowhere to go.
-local spots, SPOT_FOR = {}, 15
+local spots, SPOT_FOR = {}, 15   -- Spot's cache by S.Farmed's key, and the seconds it's good for
 local FarmSpot = Shy.Clocked("farm: where to farm it", function(quest, item, left, npc) return quest:FarmSpot(item, left, npc) end)
 
--- Where to farm when none of it is on your continent (FarmSpot weighs only there): a creature's thickest camp, an
--- item's nearest place it drops or is gathered. The way there, a boat or a flight, is ShyWay's to lead.
+-- FarmSpot only looks on your continent. This looks everywhere: a creature's biggest camp, or the first place an item
+-- comes from that isn't a vendor.
 local function Elsewhere(quest, target)
 	if target.npc and quest.CampsOf then
 		local camp = quest:CampsOf(target.npc)[1]
@@ -60,6 +54,9 @@ local function Elsewhere(quest, target)
 	end
 	return nil
 end
+
+-- Returns the best place to farm `target` (S.Farmed) as { map, x, y, name, id }. nil without ShyQuest, or with nowhere
+-- to go. FarmSpot is slow, so the answer is cached unless `fresh`.
 local function Spot(target, fresh)
 	local quest = Shy.addons.Quest
 	if not (quest and quest.FarmSpot and target and target.key) then return nil end
@@ -74,8 +71,8 @@ local function Spot(target, fresh)
 	return spot
 end
 
--- Room left in your bags: { free, total } of the bags anything goes in (ShyBags' count, else the game's; a
--- profession's bag holds only its own kind, so it is left out), or nil where it can't be told.
+-- Returns your free and total bag slots, or nil when unknown. Bags with a family (herbs, ammo and so on) only take some
+-- items, so they don't count.
 local function Room()
 	local bags = Shy.addons.Bags
 	if bags and bags.Room then
@@ -107,10 +104,9 @@ local function View()
 	return view
 end
 
--- The rows the box is planned at, at the most: the setting's.
 local function Most() return T.db.rows end
 
--- Planned as tall as what it holds (no fewer than K.LEAST rows, no more than Most): it grows down as loot comes.
+-- Fits the window's height to its loot, unless you've sized it yourself (HUD.Made).
 local function Plan(view)
 	if not box then return end
 	view = view or View()
@@ -125,7 +121,7 @@ local function Paint()
 	local view = View()
 	Plan(view)
 	card:Fill(view)
-	-- The worth went up: the figures light, and the row it came in.
+	-- Highlight what made the value go up.
 	local s = Session()
 	if s then
 		local value = view.value
@@ -138,15 +134,12 @@ end
 Paint = Shy.Clocked("farm: the window drawn", Paint)
 Card.Paint = Paint
 
-local Answered   -- the band's Start or Not now (below)
-
--- Finding what to farm (ShyQuest's finder, on its farm side): whether it can, and opening it as a picker that farms
--- what you pick and shuts.
 function Card.CanFind()
 	local quest = Shy.addons.Quest
 	return quest ~= nil and quest.FindFarm ~= nil
 end
 
+-- Opens ShyQuest's finder. Picking something farms it and closes the finder.
 function Card.Find()
 	if not Card.CanFind() then return false end
 	Shy.addons.Quest:FindFarm({ close = true })
@@ -155,10 +148,9 @@ end
 
 -- Prices
 
--- The question of a price, answered: check the auction house (now, or when you next open it, and the way there),
--- type your own, or go by the vendor's.
+-- One of the window's price buttons: "auction", "own" or "vendor". Away from the auction house, "auction" leads you to
+-- one and looks the price up when you open it.
 function Card.Answer(key)
-	if key == "start" or key == "later" then return Answered(key) end
 	local s = Session()
 	local item = s and s.want and s.want.item
 	if not item then return end
@@ -171,9 +163,9 @@ function Card.Answer(key)
 		local quest = Shy.addons.Quest
 		local place = quest and quest.Nearest and quest:Nearest("auction")
 		if place and quest:Go(place.map, place.x, place.y, place.name) then
-			T:Print("the nearest auctioneer is on your map. You'll get its price when you open the auction house.")
+			T:Print("the nearest auctioneer is on your map. You'll get the price when you open the auction house.")
 		else
-			T:Print("you'll get its price the next time you open the auction house.")
+			T:Print("you'll get the price when you next open the auction house.")
 		end
 		Paint()
 	elseif key == "own" then
@@ -185,7 +177,7 @@ function Card.Answer(key)
 	end
 end
 
--- Money as chat can take it: "4g 23s 10c", no coins' pictures.
+-- "4g 23s 10c". Chat messages can't have coin icons.
 local function Coins(copper)
 	copper = math.floor(copper + 0.5)
 	local g, s, c = math.floor(copper / 10000), math.floor(copper % 10000 / 100), copper % 100
@@ -196,8 +188,7 @@ local function Coins(copper)
 	return table.concat(out, " ")
 end
 
--- A finished session as a line for chat: "Farmed Westfall for 31 min: 4g 23s (8g 14s an hour), 38 kills. Best:
--- 17 Stringy Wolf Meat."
+-- "Farmed Westfall for 31 min: 4g 23s (8g 14s an hour), 38 kills. Best: 17 Stringy Wolf Meat."
 local function ShareLine(a)
 	local where = a.map and C_Map.GetMapInfo(a.map)
 	local minutes = math.max(1, math.floor(a.seconds / 60 + 0.5))
@@ -214,29 +205,16 @@ local function ShareMenu(root, a)
 	UI.TellMenu(root, "Share it in", function() return ShareLine(a) end)
 end
 
--- When it asks: start (or go on) now, or not now (it asks again once you have left and come back).
-Answered = function(key)
-	local s = Session()
-	if not s then return end
-	if key == "start" then
-		S.Go()
-	else
-		s.ask = nil
-		ns.Changed("later")
-	end
-end
-
 -- Going places (ShyQuest)
 
--- Leads to where you farm: the camp is the active waypoint, first on your route, the arrow pointing at it; its ground
--- the farm's (an item's droppers, or the creature's own).
+-- Puts the best place to farm `target` first on your route. Returns whether there was one. quiet: don't say so if not.
 local function GoToSource(target, quiet)
 	if not (target and target.key) then return false end
 	local spot = Spot(target, true)
 	local quest = Shy.addons.Quest
 	local name = target.item and C_Item.GetItemNameByID(target.item) or target.name
 	local title = name and spot and spot.name and spot.name ~= name and (name .. ", " .. spot.name) or name or (spot and spot.name)
-	-- (Led as where you farm it: its ground lit in the finder's color, the stop kept while you are there.)
+	-- FarmAt also shades the ground on the map and keeps the stop while you're there. Go is a plain stop.
 	if spot and quest.FarmAt and quest:FarmAt(target.item, spot.map, spot.x, spot.y, spot.name, target.npc) then return true end
 	if spot and quest:Go(spot.map, spot.x, spot.y, title) then return true end
 	if not quiet then T:Print("no known place to farm it.") end
@@ -245,13 +223,13 @@ end
 Card.GoToSource = GoToSource
 Card.Lead = function() return GoToSource(S.Farmed(), true) end
 
--- The toolbar: start, pause or go on; go where you farm; keep the item as a favorite; reset (the session saved).
+-- One of the window's buttons.
 function Card.Tool(key)
 	local s = Session()
 	if not s then return end
 	local item = s.want and s.want.item
 	if key == "main" then
-		-- (Waiting at rest: Start sets its clock going. Running: Pause.)
+		-- An unused session shows Start, though it's "running" (see Session.lua).
 		if s.state == "running" and not S.Running(s) and not S.Used(s) then
 			S.Clock()
 		elseif s.state == "running" then
@@ -270,6 +248,7 @@ function Card.Tool(key)
 	end
 end
 
+-- You typed a price.
 function Card.Typed(text)
 	local item = card.typing
 	if not item then return end
@@ -282,10 +261,9 @@ function Card.Typed(text)
 	P.SetOwn(item, copper)
 end
 
--- Where the price an item goes by comes from, as its row in the price menu names it.
 local PRICED = { auction = "Auction price", vendor = "Vendor price", own = "Your price" }
 
--- An item's prices as a menu: the one it goes by ticked, each with what it says.
+-- Adds an item's prices to a menu, to pick which one to use.
 local function PriceMenu(root, item)
 	local using = P.Using(item)
 	local ah, at = P.Auction(item)
@@ -301,9 +279,10 @@ local function PriceMenu(root, item)
 		local mine = root:CreateRadio("Your price", function() return using == "own" end, function() P.Use(item, "own") end)
 		mine:SetDetail(P.Text(own))
 	end
-	root:CreateRadio("As the setting says", function() return using == nil end, function() P.Use(item, nil) end)
+	root:CreateRadio("Follow the setting", function() return using == nil end, function() P.Use(item, nil) end)
 	root:CreateDivider()
 	root:CreateButton("Type a price", function()
+		-- The box to type in only shows for the item you farm, so farm it.
 		local s = Session()
 		if not (s and s.want and s.want.item == item) then S.Want(item, s and s.want and s.want.goal) end
 		card.typing = item
@@ -314,15 +293,14 @@ end
 
 -- Menus
 
--- "1 in 8", "35%", "1.4 a kill": how often a kill gives something.
+-- How often a kill gives something: "1 in 12", "35%" or "1.4 a kill".
 local function Per(per)
 	if per >= 1 then return ("%.1f a kill"):format(per) end
 	if per >= 0.1 then return ("%d%%"):format(math.floor(per * 100 + 0.5)) end
 	return ("1 in %d"):format(math.floor(1 / per + 0.5))
 end
 
--- What you farm, and how: a creature's drops to count one of (or all of them alike), another of your loot, how many,
--- its price, a favorite, the way there, something else from the finder.
+-- Adds what you farm to a menu: what, how many, its price, favorite and the way there.
 local function WantMenu(root, s)
 	local want, mob = s.want, s.mob
 	local sub = root:CreateButton("Farm")
@@ -330,7 +308,6 @@ local function WantMenu(root, s)
 	sub:SetValue(target.kind == "any" and "Everything" or (want and C_Item.GetItemNameByID(want.item)) or target.name or "")
 	sub:SetIcon(UI.MenuGlyph("point"))
 	if mob then
-		-- (A creature: all it drops alike, or one of them counted on its own.)
 		sub:CreateTitle(target.name or "This creature")
 		sub:CreateRadio("Everything it drops", function() return s.want == nil end, function() S.Want(nil) end)
 		for _, drop in ipairs(ns.Worth.Best(mob.npc, 8)) do
@@ -382,8 +359,6 @@ local function WantMenu(root, s)
 	end
 end
 
--- Past sessions, newest first: where, how long, what it made and an hour. The row's value is how many are kept.
--- With none it is greyed and says so.
 local function HistoryMenu(root)
 	local history = S.History()
 	local sub = root:CreateButton("Past sessions")
@@ -400,7 +375,6 @@ local function HistoryMenu(root)
 		entry:SetDetail(P.Text(kept.value))
 		entry:SetSub((kept.kind == "fishing" and "Fishing" or "Grinding") .. (hour and (", " .. P.Text(hour) .. " an hour") or "")
 			.. ", " .. date("%b %d", kept.began))
-		-- (Each one shared in a chat of your choice.)
 		ShareMenu(entry, { seconds = kept.seconds, value = kept.value, kills = kept.kills, catches = kept.catches,
 			kind = kept.kind, map = kept.map, best = S.Best(kept.items or {}) })
 	end
@@ -410,6 +384,7 @@ local function HistoryMenu(root)
 	forget:SetConfirm("Forget them all?")
 end
 
+-- Adds the entries for this window to its right-click menu. Shy.HUD adds the rest.
 function Card.Menu(root)
 	local s = Session()
 	if s then
@@ -431,13 +406,12 @@ function Card.Menu(root)
 			root:CreateButton("Find something to farm", function() Card.Find() end):SetIcon(UI.MenuGlyph("route"))
 		end
 	end
-	-- (Its settings and Settings itself are the piece's rows, written by the core.)
 	HistoryMenu(root)
 end
 
 -- Hovers and clicks
 
--- A loot row's hover: what one is worth by each price, which it goes by, and its odds from what you have looted.
+-- A loot row's tooltip. The price in use is lit, the others are dim.
 function Card.RowTip(row)
 	local data = row.data
 	if not data or not data.item then return end
@@ -467,7 +441,7 @@ function Card.RowTip(row)
 		sections[2] = { title = "You looted", rows = yours }
 	end
 	UI.Tip(row, data.name or "", worth and ("%d came to %s."):format(data.n or 0, P.Text((worth or 0) * (data.n or 0))) or nil,
-		{ sections = sections, hints = { { "left", "Keep count of this" }, { "right", "Its price" } }, at = UI.Beside(card, row) })
+		{ sections = sections, at = UI.Beside(card, row) })
 end
 
 function Card.RowClick(row, button)
@@ -481,7 +455,6 @@ function Card.RowClick(row, button)
 		local link = select(2, C_Item.GetItemInfo(item))
 		if link then ChatFrameUtil.InsertLink(link) end
 	elseif button == "RightButton" then
-		-- The item's menu hangs from its row: what a left click does first, then the price it is counted at.
 		UI.ContextMenu(row, function(root)
 			root:CreateTitle(data.name or "")
 			local keep = root:CreateButton("Keep count of this", function() S.Want(item) end)
@@ -495,8 +468,7 @@ function Card.RowClick(row, button)
 	end
 end
 
--- What you farm, hovered: an item, where it comes from (ShyQuest) and how it is valued; a creature, what a kill
--- brings and its drops; anything you loot, that you can pick one.
+-- The tooltip on what you farm.
 function Card.WantTip(frame)
 	local s = Session()
 	if not s then return end
@@ -510,13 +482,12 @@ function Card.WantTip(frame)
 		end
 		local worth = ns.Worth.Worth(target.npc)
 		UI.Tip(frame, target.name or "", worth and ("Each kill is worth about %s."):format(P.Text(worth)) or nil,
-			{ sections = #rows > 0 and { { title = "Best drops", rows = rows } } or nil,
-			hints = { { "left", "Keep count of one drop, or farm something else" } }, at = UI.Beside(card, frame) })
+			{ sections = #rows > 0 and { { title = "Best drops", rows = rows } } or nil, at = UI.Beside(card, frame) })
 		return
 	end
 	if not want then
 		UI.Tip(frame, "Anything you loot", "Pick an item to keep count of, or a creature to farm. Everything you loot still counts.",
-			{ hints = { { "left", Card.CanFind() and "Find something to farm" or "Keep count of something you looted" } }, at = UI.Beside(card, frame) })
+			{ at = UI.Beside(card, frame) })
 		return
 	end
 	local item = want.item
@@ -529,8 +500,8 @@ function Card.WantTip(frame)
 	local sections = {}
 	if #rows > 0 then sections[1] = { title = "Comes from", rows = rows } end
 	local worth, from = P.Value(item)
-	UI.Tip(frame, C_Item.GetItemNameByID(item) or "", worth and ("One is worth %s, by its %s price."):format(P.Text(worth), P.FROM[from]) or nil,
-		{ sections = sections, hints = { { "left", "How many, its price, farm another" } }, at = UI.Beside(card, frame) })
+	UI.Tip(frame, C_Item.GetItemNameByID(item) or "", worth and ("One is worth %s (%s)."):format(P.Text(worth), PRICED[from]:lower()) or nil,
+		{ sections = sections, at = UI.Beside(card, frame) })
 end
 
 function Card.WantClick(frame, button)
@@ -541,7 +512,6 @@ function Card.WantClick(frame, button)
 		local link = select(2, C_Item.GetItemInfo(want.item))
 		if link then ChatFrameUtil.InsertLink(link) end
 	elseif not want and not s.mob and button ~= "RightButton" and Card.CanFind() then
-		-- (Anything you loot: a click finds something to farm, as its Find does.)
 		Card.Find()
 	else
 		UI.ContextMenu(frame, function(root)
@@ -563,16 +533,15 @@ function Card.CardTip(frame)
 	elseif s.state == "paused" then
 		words = words .. ", paused."
 	elseif not S.Running(s) then
-		words = words .. ", the clock stopped while you rested."
+		words = words .. ". The clock stopped while you rested."
 	end
-	-- (Where you farm, which the window itself leaves to your map.)
 	local where = s.map and C_Map.GetMapInfo(s.map)
-	UI.Tip(frame, where and ("Farming in " .. where.name) or "Farming", words, { hints = K.HINTS })
+	UI.Tip(frame, where and ("Farming in " .. where.name) or "Farming", words)
 end
 
--- What it says
+-- Messages. N.Voice shows one for a moment at the top of the screen, N.Post adds a notice you can click.
 
--- You hold as many as you wanted: the head says so a moment, with a sound, and the tab is gold.
+-- You have as many as you wanted.
 function Card.Reached(item, goal)
 	if T.db.sound then PlaySound(SOUNDKIT.READY_CHECK) end
 	local N = Shy.Notices
@@ -585,15 +554,15 @@ function Card.Reached(item, goal)
 	end
 end
 
--- What is farmed, for a notice: its name and picture (an item's, else ShyFarm's own).
+-- Returns the name and icon of what you farm. The name is nil if you haven't picked anything.
 local function Named(s)
 	local target = S.Farmed(s)
 	local item = target.item
 	return item and C_Item.GetItemNameByID(item) or target.name, item and C_Item.GetItemIconByID(item) or T.smallIcon
 end
 
--- Asking to start (or go on): the band in the window, a sound, and a notice a click on which starts it. Said once
--- until answered; ns.Changed paints it.
+-- Asks you to start or go on. s.ask keeps it from asking again until the session starts, you pick something else to
+-- farm, or you log in again.
 local function Ask(s)
 	if s.ask then return end
 	s.ask = true
@@ -609,8 +578,7 @@ local function Ask(s)
 	ns.Changed("ask")
 end
 
--- Farming started by itself (you got there, or came back): a chime, the head says so a moment, the window shows its
--- band and the figures lit.
+-- The session started because you reached the farm. how: "back" if it was paused, else "there".
 function Card.Started(item, how)
 	local N = Shy.Notices
 	local s = Session()
@@ -619,7 +587,7 @@ function Card.Started(item, how)
 	name = name or "it"
 	if s then s.there = time() end
 	if T.db.sound then PlaySound(SOUNDKIT.UI_WORLDQUEST_START) end
-	local under = how == "back" and "You're back: counting again" or "You're there: counting now"
+	local under = how == "back" and "You're back, counting again" or "You're there, counting now"
 	if N and N.Voice then
 		N.Voice("shyfarm-started", { priority = 5, hold = 5, icon = icon, title = "Farming " .. name, under = under })
 	else
@@ -629,19 +597,19 @@ function Card.Started(item, how)
 	if card then card:Light() end
 end
 
--- Looted what you farm while it didn't count.
+-- You looted something that didn't count.
 function Card.Nudge()
 	local s = Session()
 	if s then Ask(s) end
 end
 
--- Where you farm is the ground the maps light for it (ShyQuest's FarmGround: the spawns of what you'd farm an item
--- from, or the creature's own). Stepping onto it starts the session, or goes on after you left it or reloaded;
--- stepping off pauses it, and it goes on as you come back. A pause by hand stays. ShyQuest is the one judge of it
--- (its farm stop says "Farm it here" on the same ground): it says so as it builds your route (bus SHY_FARM_GROUND,
--- with the farm's key), and as the game tells of a stop, a fight, a loot or a zone it is asked straight (Where). In
--- within IN yards of a spawn, out past OUT: its own.
+-- Your farm's ground is where the creatures or nodes for it spawn. We hear that you're on it in two ways:
+-- SHY_FARM_GROUND, which ShyQuest only fires when it rebuilds your route, and Where, on events like stopping or
+-- looting.
+-- IN, OUT: yards to the nearest spawn to count as on or off. The gap keeps it from flickering at the edge. ShyQuest's
+-- Plan.lua uses the same numbers (FARM), so change them together.
 local IN, OUT = 40, 60
+-- Starts or pauses the session. A pause of your own stays. on: true, or false for off.
 local function OnGround(s, on)
 	if on and (s.state == "ready" or (s.state == "paused" and (s.why == "left" or s.why == "reload"))) then
 		local resumed = s.state == "paused"
@@ -677,16 +645,14 @@ function Card.Where()
 	if not ok then geterrorhandler()(err) end
 end
 
--- "4g", "35s", "80c": the notice's few letters.
+-- Only the biggest coin: "4g", "35s" or "80c".
 local function Gold(copper)
 	if copper >= COPPER_PER_GOLD then return math.floor(copper / COPPER_PER_GOLD) .. "g" end
 	if copper >= COPPER_PER_SILVER then return math.floor(copper / COPPER_PER_SILVER) .. "s" end
 	return math.floor(copper) .. "c"
 end
 
--- A session ended: what it made, as a notice that stands a while.
--- A session reset: what it came to, as a notice for a moment (nothing in the window: its room is the loot's). Its
--- right-click shares it, or shows your past sessions.
+-- Shows what a saved session made. kept: its entry in the history.
 function Card.Summary(kept)
 	local N = Shy.Notices
 	local hour = kept.seconds >= 60 and (kept.value * 3600 / kept.seconds) or nil
@@ -706,8 +672,8 @@ function Card.Summary(kept)
 		end })
 end
 
--- The piece for a planned screen (ShyDock's Parts.lua): its width and its height at the setting's rows, with what you
--- farm showing; nil while it is off. Bus SHY_FARM_PIECE when that changes.
+-- Returns the window's size for ShyDock's layouts, with all its rows and something to farm. nil while it's off.
+-- SHY_FARM_PIECE fires when it changes. passing: it's not always on screen, so layout pictures draw it faint.
 function T:Piece()
 	if not T.db.on then return nil end
 	local view = { want = true }
@@ -715,24 +681,22 @@ function T:Piece()
 		passing = true }
 end
 
--- Shows the piece where it stands now (the hub's Open, /shy farm show): with none going on, a session waits for
--- you. Asked for while it is switched off, it is switched on.
+-- Opens the window, turning the setting on if it's off.
 function Card.Reveal()
 	S.Wait()
 	if T.db.on then
 		Paint()
 	else
-		T.db.on = true
-		ns.Apply()
+		Shy.Settings.Change("Farm", "on", true)
 	end
 end
 
--- Its ×: the farm ends for good, kept with your past ones, and nothing counts until you choose to farm again. Asked
--- first; one only waiting (nothing counted, nothing picked) just goes with the window.
+-- Stop leaves an empty session, which would keep the window open, so Drop removes that too.
 local function End()
 	S.Stop()
 	S.Drop()
 end
+-- The window's close button. Asks first if there's something to lose.
 function Card.Close()
 	local s = Session()
 	if not s then return end
@@ -743,17 +707,16 @@ function Card.Close()
 	UI.Confirm(box, "End this farm? It's saved with your past ones, and nothing counts until you farm again.", "End farm", End)
 end
 
--- A look a second while the window shows a running clock, and none at all otherwise.
 local Beat = Shy.Clocked("farm: the clock", function()
 	if box:IsShown() and card.view and Session() and S.Running() then
 		card.clock:SetText(Card.Clock(S.Seconds()))
 		card.view.seconds = S.Seconds()
 	end
 end)
-local where   -- the events that say you may have come to or left where you farm (Where)
+local where   -- event frame that calls Where
+-- Turns those events and the clock's timer on or off, so neither runs when there's nothing to do.
 function Card.Wake()
 	local s = Session()
-	-- (Where you are is looked at only as the game says something happened: you stopped, a fight began, a zone.)
 	local watch = s ~= nil and (s.want ~= nil or s.mob ~= nil)
 	if where and watch ~= where.on then
 		where.on = watch
@@ -775,56 +738,48 @@ function Card.Start()
 	box = HUD.Create({
 		id = "shyfarm",
 		group = "trackers",
-		title = "ShyFarm session",
+		title = "Farm session",
 		width = K.WIDTH,
 		height = Card.Height(Card.SAMPLE, T.db.rows),
-		-- The top left's corner, where how to play stands (ShyDock puts that under it while a session shows).
+		-- ShyDock moves the "How to play" guide out of this corner while the window shows.
 		point = { "TOPLEFT", "TOPLEFT", 16, -16 },
 		shown = Shown,
-		-- Its setting, "Show while you farm".
 		switch = {
 			get = function() return T.db.on ~= false end,
-			set = function(on)
-				T.db.on = on
-				ns.Apply()
-				if ns.RefreshOptions then ns.RefreshOptions() end
-			end,
+			set = function(on) Shy.Settings.Change("Farm", "on", on) end,
 			hint = "Your loot and gold an hour while you farm",
 		},
-		hang = true,
-		-- (Sized from a corner it is laid out again as it is, the rows that fit shown.)
+		hang = true,   -- grows down from its top edge
+		-- flow: resizing lays it out again rather than scaling it.
 		grip = { flow = function() if card and card.view then card:Fill(card.view) end end,
 			min = { K.MIN_W, Card.Height(Card.SAMPLE, K.LEAST) } },
 	})
 	card = ns.CreateCard(box, box)
 	HUD.Manage(box, card, Card.Menu)
-	-- On a gamepad B gives the pad back and the × is passed over: Y ends the farm as the × does. X opens its menu.
+	-- A gamepad can't reach the close button, so Y does the same.
 	if UI.PadAction then
 		UI.PadAction(card, "Y", { text = function() return Session() and "End farm" or nil end,
 			run = function() Card.Close() end })
 	end
-	-- Joining or leaving a raid shows or hides it.
+	-- For Shown's raid check.
 	local roster = CreateFrame("Frame")
 	roster:RegisterEvent("GROUP_ROSTER_UPDATE")
 	roster:SetScript("OnEvent", function() HUD.Update(box) end)
 	local immersion = Shy.Immersion
 	if immersion and immersion.Watch then immersion.Watch("farm", box) end
 
-	-- The clock: a look a second while the piece shows a session whose clock runs; nothing at rest.
-
 	table.insert(ns.appliers, Paint)
-	-- The farming ended: where you farmed leaves your route.
+	-- Take the farm off your route when it ends.
 	Shy:On("SHY_FARM", function(why)
 		if why ~= "stop" then return end
 		local quest = Shy.addons.Quest
 		if quest and quest.EndFarm then quest:EndFarm() end
 	end)
-	-- (Nothing asks any more once it runs or ends: the notice goes.)
+	-- Remove the notice from Ask once the session starts or ends.
 	table.insert(ns.appliers, function()
 		local s = Session()
 		if not (s and s.ask) and Shy.Notices and Shy.Notices.Clear then Shy.Notices.Clear("shyfarm-ask") end
 	end)
-	-- Where you are, asked only as the game tells of a stop, a fight, a loot or a zone; the clock only while it runs.
 	where = CreateFrame("Frame")
 	where.EVENTS = { "PLAYER_STOPPED_MOVING", "PLAYER_REGEN_DISABLED", "LOOT_READY", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS",
 		"ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD" }
@@ -836,8 +791,7 @@ function Card.Start()
 	Card.Wake()
 	Shy:On("SHY_HUD_LAYOUT", Paint)
 	Shy:On("SHY_THEME", Paint)
-	-- Room in your bags said again as it changes (selling, using, moving things), only its words, only while the piece
-	-- shows: ShyBags says so, and the game does.
+	-- Bag changes only update the free slots, not the whole window.
 	local Bagged = Shy.Clocked("farm: room in your bags", function()
 		if not (card and card.view and Session() and box:IsShown()) then return end
 		card.view.room = Room()
@@ -850,9 +804,10 @@ function Card.Start()
 	Paint()
 end
 
+-- For tests.
 function Card.Parts() return box, card end
 
--- The piece's size changed (a setting, the farmed item showing or not): whoever plans the screen plans again.
+-- Tells ShyDock when T:Piece changes.
 local said
 table.insert(ns.appliers, function()
 	local piece = T:Piece()

@@ -1,29 +1,26 @@
--- Shy.Load: run a function once the client has a spell's or an item's data in.
+-- Shy.Load: runs a function once spell data, item data or an art file has loaded.
 --
--- The game's own way (Spell:ContinueOnSpellLoad, Item:ContinueOnItemLoad and the listeners behind them) keeps every
--- caller's function for an id in one shared list and runs the list in one plain loop. A function of ours in that list
--- makes the game's functions after it run as ours. The gamepad bar's flyout cache waits in the same list: it then
--- stores its fields tainted, and a fight's secret test fails on them. So the family keeps its own list and listens
--- for the load events itself.
+-- Use these instead of Spell:ContinueOnSpellLoad and Item:ContinueOnItemLoad. Those keep all callbacks for an id in
+-- one shared list, so an addon function in it taints the game's callbacks that run after it. The gamepad bar's flyout
+-- cache is one of them: its fields end up tainted, and its secret value checks then fail in combat.
 --
---   Shy.Load.Spell(id, fn)   fn(id, ok) once the spell's data is in, at once when it is already
+--   Shy.Load.Spell(id, fn)   runs fn(id, ok) once, right away if the data is cached. ok is false if loading failed
 --   Shy.Load.Item(id, fn)    the same for an item
--- ok is false when the client could not load it. Each fn runs once.
 --
--- Art files. The game loads a file after it is first asked for. A mask given a file that is still loading cuts away
--- everything it covers and stays so. So a file is held by a region of ours first, and a mask gets it once it is in.
---   Shy.Load.Art(file[, wrap[, fn]]) -> true when the file is in. Else fn() runs once it is.
---                                       wrap: a mask's wrap mode. The file is held by a mask with it.
---   Shy.Load.Mask(mask, file, wrap[, left, right, top, bottom]) -> true when the file is on the mask. Else the mask is
---                                       a plain block that cuts nothing in its rect, and takes the file once it is in.
---   Shy.Load.Unmask(mask)               the mask wears something else now. It no longer waits.
+-- The game loads an art file only when it's first used. A mask that gets a file still loading hides everything under
+-- it and stays that way. So a hidden region loads the file first, and the mask gets it when it's ready.
+--   Shy.Load.Art(file[, wrap[, fn]]) -> true if it has loaded. Otherwise false, and fn(key, true) runs once it has.
+--                                       wrap: pass the wrap mode if the file is for a mask.
+--   Shy.Load.Mask(mask, file, wrap[, left, right, top, bottom]) -> true if the mask has the file. Otherwise false: the
+--                                       mask is a solid block that hides nothing, until the file has loaded.
+--   Shy.Load.Unmask(mask)               stops waiting. Call it when the mask gets something else.
 
 local Shy = Shy
 
 local Load = {}
 Shy.Load = Load
 
--- (Read through a function at each ask, so a test can stand its own in.)
+-- The API is looked up on every call, so tests can replace it.
 local KINDS = {
 	spell = { event = "SPELL_DATA_LOAD_RESULT",
 		cached = function(id) return C_Spell.IsSpellDataCached(id) end,
@@ -72,13 +69,14 @@ function Load.Item(id, fn) Ask(KINDS.item, id, fn) end
 -- Art files
 
 local SOLID = "Interface\\Buttons\\WHITE8X8"
--- held: [key] = the region that keeps a file in. done: [key] = true once it is in. waits: [key] = { [fn] = true }.
--- masks: [mask] = { file, wrap, left, right, top, bottom } while it waits. LOOK and SLOW: the pace it looks at, in
--- seconds, and the slow one once a file is LONG seconds late.
+-- held: [key] = the hidden region that loads the file. done: [key] = true once loaded. waits: [key] = { [fn] = true }.
+-- masks: [mask] = { file, wrap, left, right, top, bottom } while it waits.
+-- Seconds: files are checked every LOOK, then every SLOW once one has taken longer than LONG.
 local art = { held = {}, done = {}, waits = {}, waiting = 0, ready = {}, masks = setmetatable({}, { __mode = "k" }),
 	LOOK = 0.05, SLOW = 1, LONG = 5 }
 
--- The region that holds a file, and its key. A mask's file is held by a mask in use, with its wrap mode.
+-- Returns the hidden region that loads a file, and its key. A mask's file needs a mask that's in use, with the same
+-- wrap mode.
 local function Held(file, wrap)
 	local key = wrap and (file .. "|" .. wrap) or file
 	local region = art.held[key]
@@ -110,7 +108,7 @@ local function Held(file, wrap)
 	return region, key
 end
 
--- Looks at what waits. Whoever asked for a file that came in is told.
+-- The driver's step: runs the callbacks of files that have loaded. Returns false when nothing waits, to stop it.
 local function Look(elapsed)
 	local ready, n = art.ready, 0
 	for key in pairs(art.waits) do
@@ -148,7 +146,7 @@ function Load.Art(file, wrap, fn)
 		fns = {}
 		art.waits[key] = fns
 		art.waiting = art.waiting + 1
-		art.late = 0   -- a new file is looked for at the quick pace
+		art.late = 0   -- back to checking every LOOK
 	end
 	if fn then fns[fn] = true end
 	if art.driver then
@@ -160,7 +158,7 @@ function Load.Art(file, wrap, fn)
 	return false
 end
 
--- A file came in. Every mask that waits is asked again.
+-- Runs when a mask's file has loaded: tries every waiting mask again.
 local function Masks()
 	for mask, w in pairs(art.masks) do Load.Mask(mask, w[1], w[2], w[3], w[4], w[5], w[6]) end
 end

@@ -251,8 +251,8 @@ local function Fill()
 	if ns.Shelf.AskChanged then ns.Shelf.AskChanged() end
 end
 
--- Lays out the run past the shelf: what you give first, then what you lack. Horizontally both wrap as one
--- (Shelf.Seat). In bars mode, what you lack hangs under yours.
+-- Lays out the run past the shelf: the buffs you give first, then the ones you lack. Horizontally both wrap as one
+-- (Shelf.Seat). In bars mode the ones you lack go under the ones you give.
 function V.Place()
 	local lack = M.Tray()
 	if not (tray and lack) then return end
@@ -325,7 +325,7 @@ function V.Anchor()
 	return (ns.Shelf.AskEnd())
 end
 
--- The row while it shows, for what hangs under it in bars mode (Offer.lua).
+-- This row while it shows, else nil. In bars mode Offer.lua places its row under it.
 function V.Foot()
 	return tray and tray:IsShown() and tray or nil
 end
@@ -372,7 +372,7 @@ function V.Start()
 	events:RegisterEvent("UNIT_LEVEL")   -- a level-up changes the rank they can take
 	Shy.Entered(events)
 	events:SetScript("OnEvent", function(_, event, unit)
-		-- Only combat ending or the group's own units. Nameplates and the target fire these too.
+		-- Only combat ending or the group's units. Nameplates and the target fire these too.
 		if (event == "UNIT_AURA" or event == "UNIT_LEVEL")
 			and (InCombatLockdown() or not unit or not (unit == "player" or unit:find("^party%d") or unit:find("^raid%d"))) then
 			return

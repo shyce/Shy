@@ -1,71 +1,66 @@
--- Shy.UI's menus: UI.Menu, its rows, flyouts, secure rows and keys, the writers (UI.ContextMenu,
--- UI.DropMenu and their entries) and the housing every menu wears.
--- (A part of Shy.UI: what it shares with the others comes and goes through ns.ui. UI.lua says what each holds.)
+-- Shy.UI's menus: UI.Menu, UI.ContextMenu and UI.DropMenu, with their rows, submenus and keyboard control. The art of each
+-- theme preset is in MenuDesigns.lua. Also here: UI.Pull (click or drag), UI.SecureOver (secure buttons over our widgets),
+-- UI.MenuHousing and UI.Divider.
 
 local _, ns = ...
 local P = ns.ui
 local UI, Theme, C, abs, floor, max, min = Shy.UI, Shy.Theme, Shy.UI.colors, math.abs, math.floor, math.max, math.min
 local PAD, PressLook, Sound = P.PAD, P.PressLook, P.Sound
 
--- UI.Menu: the one list every dropdown, picker and context menu opens.
+-- UI.Menu opens a menu from a list of items. Most menus are easier to write with UI.ContextMenu or UI.DropMenu (near the
+-- end of this file).
 --
---   UI.Menu(owner, items, opts)   -- opens at `owner`; called again by the same owner, it closes
---   UI.CloseMenu()                -- also closed by a click elsewhere, Esc, or the owner hiding
---   UI.MenuOwner()                -- owner of the open menu, or nil
+--   UI.Menu(owner, items, opts) -> the menu, or nil if it's empty or was closed. owner: the button or other frame the menu
+--                         opens from. If its menu is open already, this closes it, unless opts says otherwise.
+--   UI.CloseMenu()        a click elsewhere, Esc or hiding `owner` closes it too
+--   UI.MenuOwner()        the `owner` the open menu was opened with, or nil
 --
--- A menu holds actions and choices only: never a line of help or a row that only says something. What a row does
--- that can't be seen goes in its tip; a fact about the list goes in the title's line; how the mouse and keys work
--- goes in a legend (UI.KeyLegend). An empty list says so in one greyed row.
+-- Put only actions and choices in a menu, no help text. What a row does goes in its tip, a fact about the list in the
+-- title's second line, and the mouse and key hints in UI.KeyLegend. An empty list shows one disabled row.
 --
--- `items` is a list, or a function returning one (called each time it opens):
---   { text = "Bank", click = function(item, owner) end }
---       detail = "1 free"       dim text at the row's right
---       detailColor = { r, g, b }   the detail in a meaning color instead (C.alert: something you wait on)
---       sub = "Rogue, 24"       second, dimmer line
---       icon = file             on the left. A list of files is layered; { file, color } tints one,
---                               { atlas = name } uses an atlas, { coords = { l, r, t, b } } crops.
---                               iconText is written over it (initials)
---       color = { r, g, b }     text color; iconText takes it too
---       font = file             text font (a list of fonts)
---       on = true               on (may be a function). With keep: an on/off row, the family's switch at its right
---                               end, flipped by a click on the row, the menu staying. Without: the one picked of
---                               several, a tick on the rail
+-- `items` is a list, or a function returning one, called each time the menu is laid out:
+--   { text = "Bank", click = function(item, owner, mouseButton) end }
+--       detail = "1 free"       dim text at the right
+--       detailColor = { r, g, b }   another color for it
+--       sub = "Rogue, 24"       a dimmer second line
+--       icon = file             on the left. For more forms see MENU.Art.
+--       iconText = "AB"         text over the icon
+--       color = { r, g, b }     the color of text and iconText
+--       font = file             the text's font
+--       on = true               or a function(item). With keep the row gets an on/off switch. Without, it's one of several
+--                               choices, with a tick on the left when picked.
 --       disabled = true
---       info = true             takes no click of its own: a slider row, a choice row (their parts take it)
---       keep = true             the menu stays open after the click
---       tip = "..."             hover text beside the menu
---       enter = function(item, row)   the mouse came onto the row (a pick shown before it is made)
---       items = { ... }         a submenu: it flies out beside the row as the mouse comes onto it (or a click)
+--       info = true             the row itself can't be clicked (rows with a slider or segments)
+--       keep = true             the menu stays open after a click
+--       tip = "..."             a tooltip
+--       enter = function(item, row)   called when the mouse enters the row, for previews
+--       items = { ... }         a submenu
 --       secure = { ... }        see "Secure rows"
 --   { heading = "ShyBags" }
 --   { divider = true }
 -- `opts`:
---   width    minimum width (it grows to fit its text)
---   fit      true: at least as wide as its owner
---   side     "below" (default; flips above without room), "above", "right", "cursor"
---   align    "RIGHT": right edges aligned. "CENTER": centered over or under it (a list at a piece's foot)
---   join     true: its outline merges with the owner's (a UI.Press button)
---   at       frame to anchor to instead of the owner
---   from     the part of `at` it drops from (a split button's caret): it hangs flush, an accent tab on its edge
---            under that part, so the two read as one
---   rows     rows shown before it scrolls (20)
---   font     font object for the rows (UI.NameFont(11))
---   icon     icon slot size (16); `art`: drawn icon size (the same)
---   foot     a last line under a rule; a function returns left text, right text
---   keepOn   "RightButton": presses of that button elsewhere don't close it
---   refill   true: opened again by its owner, it fills again where it stands instead of closing (a list
---            that follows what you type)
+--   width    the least width
+--   fit      true: at least as wide as the button
+--   side     "below" (default, or above if there's no room), "above", "right", "cursor"
+--   align    "RIGHT": lines up the right edges. "CENTER": centers it on the button.
+--   join     true: no space between the menu and the button
+--   at       a frame to place it at, instead of the button
+--   from     the part of `at` it opens from (a split button's caret), marked with a line in the accent color
+--   row      the row the menu is for (see UI.ContextMenu)
+--   rows     how many rows to show before it scrolls (20)
+--   font     a font object for the rows
+--   icon     the icons' size (16). art: another size to draw them at.
+--   foot     a line of text at the bottom, or a function(owner) returning the left and right text
+--   keepOn   "RightButton": pressing that button elsewhere doesn't close the menu
+--   refill   true: calling UI.Menu again updates the open menu instead of closing it
 --   onShow, onHide   function(owner)
---   padBack  a game's frame the gamepad goes back to as the menu closes, unless the pick opened another (a chat
---            window: the game's own chat menu does the same; UI.PadFocus)
--- From the keyboard (a field that keeps the focus while its list is open):
---   UI.MenuStep(step)   lights the next row down (1) or up (-1), past headings, dividers and greyed rows,
---                       round at the ends; returns its item
---   UI.MenuTake()       clicks the lit row; false when none is lit
+--   padBack  the frame that gets the gamepad focus back when the menu closes, unless the pick opened something
+-- For an edit box that keeps the keyboard focus while its list is open:
+--   UI.MenuStep(step) -> item   lights the next row down (1) or up (-1) that can be picked
+--   UI.MenuTake()       clicks the lit row. Returns false if there is none.
+--   UI.MenuKey(key)     handles a key as the menu does (MENU.Key). Returns true if it was used.
 
--- The glyphs a menu row wears on its rail (MenuGlyphs: 32px cells, eight across, drawn for a row's
--- 16 units at two texels a unit; this list is the sheet's cells, in their order).
---   UI.MenuGlyph(name, color)   the glyph as an entry's icon (entry:SetIcon): one layer, cropped, in a color
+-- UI.MenuGlyph(name, color) -> an icon for a row. The names are the cells of the MenuGlyphs file, in order, eight per row.
 UI.MENU_GLYPHS = { "route", "group", "log", "guide", "shows", "errands", "options", "window",
 	"point", "done", "skip", "back", "later", "link", "track", "share",
 	"help", "abandon", "first", "hide", "lock", "size", "center", "reset", "info", "sword", "sum", "clock",
@@ -81,62 +76,55 @@ function UI.MenuGlyph(name, color)
 		coords = { col / MENU_ACROSS, (col + 1) / MENU_ACROSS, row / MENU_ROWS, (row + 1) / MENU_ROWS } } }
 end
 
+-- Words used below: a "level" is the menu or one of its submenus (a "flyout"), always called `m`. A "style" is how menus look
+-- in the current theme: a preset's design, or the look's copy of Blizzard's menus (UI.MenuStyle).
 local MENU = {
-	pad = 3,                          -- inside the edge
-	row = 20, tall = 32,              -- row height; with a sub line
-	head = 18, rule = 11,             -- section heading; divider
-	icon = 16, inset = 8, gap = 7,    -- icon size; padding at a row's ends; between its parts
-	-- tail, the right inset (set under the table): everything at a menu's right ends this far inside its edge, as
-	-- seen: a switch, a slider, a caret, a tool's glyph, the header's value, a row's value or detail. caretPad and
-	-- toolPad are the clear margin inside the caret's art and between a tool's edge and what is drawn of its glyph.
-	caretPad = 3, toolPad = 2,
-	check = 10,                       -- the tick of a picked row
-	more = 10,                        -- the caret of a row that opens a flyout
-	faceSize = 13,                    -- a row in a font of its own (a list of fonts)
-	rows = 20, min = 120, max = 440,  -- rows a level shows before its list scrolls; a menu's least and most width
-	share = 2 / 3,                    -- the most of the screen's height a level takes
+	row = 20, tall = 32,              -- row height, and with a second line
+	icon = 16, gap = 7,               -- icon size, space between a row's parts
+	toolPad = 2,                      -- empty margin around a tool's glyph
+	faceSize = 13,                    -- text size of rows that set a font
+	rows = 20, min = 120, max = 440,  -- rows shown before scrolling, and a menu's least and most width
+	share = 2 / 3,                    -- tallest a level gets, as a share of the screen
 	fade = UI.MOTION.quick,           -- fade-in seconds
-	edge = 2,                         -- outline: a black line, then a steel one
-	tab = 3,                          -- the accent tab under the part a menu drops from (opts.from)
-	rail = 22,                        -- dark rail down the left for icons and ticks (wider for bigger icons)
-	foot = 20,                        -- the foot line of a list (opts.foot)
-	strip = 24, tool = 18,            -- the foot strip that holds tools; a tool's square button
-	header = 24, headerTall = 42,     -- the header block: a name alone; with a picture or a second line
-	portrait = 28,                    -- a header's picture (a glyph keeps the rows' icon size)
-	nameY = 5,                       -- a header's name and second line, each this far from the block's edge
-	dark = 0.38,                      -- how dark the rail, the header and the foot are over the panel
-	primary = 0.16,                   -- the accent wash a main action wears at rest
-	over = 0.20, overPicked = 0.30,   -- the accent wash under the mouse; on a picked row
-	picked = 0.12,                    -- the wash a picked row wears at rest
-	armed = 0.26,                     -- the warning wash of a confirm row waiting for its second click
-	drain = 2,                        -- height of the line that shows how long a confirm row still waits
-	seg = 7, segGap = 2,              -- a choice row: room at each end of a segment; between two segments or tools
-	typed = 1,                        -- seconds after a typed letter before the next one starts a new word
-	rowMost = 100,                    -- a right-clicked owner this tall at most is a row: the menu hangs from it
-	still = 0.1,                     -- seconds a mouse that stopped on its way to an open flyout keeps it open
-	aimStep = 4,                      -- screen pixels the mouse moves between two readings of where it is heading
-	aimSlope = 3,                     -- most it may move up or down for each pixel it moves toward the flyout
-	open = 0.10,                      -- the wash of a row whose flyout is open, when the mouse is not on it
-	margin = 6,                       -- space kept between a menu and the screen's edge
-	off = 3,                          -- space between a menu and an owner it stays clear of (opts.clear, opts.row)
-	grow = 6,                         -- how far toward its row a menu starts as it grows out of it (opts.row)
-	confirm = 3,                      -- seconds a confirm row waits for its second click
-	slider = 110,                     -- width of a slider row's slider
-	caret = 14,                       -- room a flyout row's caret takes at its right end
-	sliders = {},                     -- slider rows' sliders, by label and range: made once, used by every menu
+	edge = 2,                         -- space between a menu's frame and its rows
+	tab = 3,                          -- thickness of the accent line for opts.from
+	foot = 20,                        -- height of the line for opts.foot
+	strip = 24, tool = 18,            -- height of the bottom strip with tools, and a tool button's size
+	header = 24, headerTall = 42,     -- header height: only a name, or with a picture or second line
+	portrait = 28,                    -- size of a header's picture (glyphs use `icon`)
+	nameY = 5,                       -- from the header's top to the name, and from its bottom to the second line
+	drain = 2,                       -- height of the line that shows how much time is left to confirm
+	seg = 7, segGap = 2,              -- padding inside a segment, and the space between segments or tools
+	colGap = 16,                      -- space between columns
+	typed = 1,                        -- seconds until a typed letter starts a new word
+	rowMost = 100,                    -- a right-clicked frame up to this tall is treated as a row
+	-- Alphas in a design: of the highlight in each of a row's states, of an empty mark, and of the submenu arrow.
+	BAND = { over = 1, down = 0.75, armed = 0.8, open = 0.6, primary = 0.45, picked = 0.34 },
+	markOff = 0.9, arrow = 0.9,
+	armed = 0.26,                     -- alpha of the warning color on a row waiting to be confirmed, in Blizzard's styles
+	-- For Fly.Intent. aimStep is in screen pixels.
+	still = 0.1,                     -- seconds the mouse may pause on its way to a submenu
+	aimStep = 4,                      -- how far it moves before its direction is checked again
+	aimSlope = 3,                     -- the most it may move up or down per pixel toward the submenu
+	level = 10,                       -- the menu's frame level
+	margin = 6,                       -- space to the screen's edge
+	off = 3,                         -- space to the button or row it opens from
+	lap = 2,                          -- how far a submenu overlaps its parent, so there's no gap to cross
+	grow = 6,                         -- how far a menu slides out of its row as it opens (opts.row)
+	confirm = 3,                      -- seconds to confirm
+	slider = 110,                     -- a slider's width
+	sliders = {},                     -- label and range -> a slider, shared by all menus
 	none = {},                        -- an empty list
-	PLACES = { "row", "at", "from" }, -- the options that name something on the screen (checked as a menu is asked for)
+	PLACES = { "row", "at", "from" }, -- the options that must be frames
 }
--- (As far in from a row's right end as a row without a rail starts its words at the left.)
-MENU.tail = MENU.edge + MENU.inset
 
--- A row value that may be a function of its item (a live detail or second line).
+-- Many item fields can be a function(item) instead of a value.
 function MENU.Say(value, item)
 	if type(value) == "function" then return value(item) end
 	return value
 end
 
--- A row's hover, at its right: its words under the row's name, or a hover's whole content (a table: Shy.Hover.Show).
+-- tip: text, or a table for Shy.Hover.Show.
 function MENU.Tip(row, item, tip)
 	if type(tip) == "table" then
 		Shy.Hover.Show(row, tip, { side = "RIGHT", keep = false })
@@ -145,8 +133,8 @@ function MENU.Tip(row, item, tip)
 	end
 end
 
--- Where a list in columns starts each new column: breaks[index] = true. With headings, a column starts at the
--- heading that leaves the columns nearest to equal height. Without headings, the rows are split in equal counts.
+-- Returns breaks[index] = true for each item that starts a new column. If the list has headings, columns only start at
+-- one, picked to make them about equally tall. Tall(item) returns a height.
 function MENU.Breaks(items, cols, Tall)
 	local total, at, heads = 0, {}, {}
 	for index, item in ipairs(items) do
@@ -171,50 +159,35 @@ function MENU.Breaks(items, cols, Tall)
 	return breaks
 end
 
--- Places the rows of a list in columns, each `wide` across, and draws a rail down the left of every column after
--- the first (the housing draws the first column's). The rails run from under the header block to the foot.
+-- Finishes the rows once the width of a column is known: moves them into their columns, and fits the art that depends on the
+-- width (dividers, headings and highlights).
 function MENU.Spread(m, wide)
-	local cols, rail = m.columns or 1, m.railWidth or MENU.rail
-	local top, foot = MENU.edge + (m.headTall or 0), MENU.edge + (m.footTall or 0)
-	m.colRails = m.colRails or {}
-	for k = 1, max(cols - 1, #m.colRails) do
-		local strip = m.colRails[k]
-		local used = k < cols and rail > 0
-		if used and not strip then
-			strip = m:CreateTexture(nil, "BACKGROUND", nil, -5)
-			strip:SetColorTexture(0, 0, 0, MENU.dark)
-			strip.rule = m:CreateTexture(nil, "BACKGROUND", nil, -4)
-			strip.rule:SetWidth(1)
-			Theme.Paint(strip.rule, C.border, 1)
-			m.colRails[k] = strip
-		end
-		if strip then
-			strip:SetShown(used)
-			strip.rule:SetShown(used)
-			if used then
-				strip:ClearAllPoints()
-				strip:SetPoint("TOPLEFT", MENU.edge + k * wide, -top)
-				strip:SetPoint("BOTTOMLEFT", MENU.edge + k * wide, foot)
-				strip:SetWidth(rail)
-				strip.rule:ClearAllPoints()
-				strip.rule:SetPoint("TOPLEFT", strip, "TOPLEFT", -1, 0)
-				strip.rule:SetPoint("BOTTOMLEFT", strip, "BOTTOMLEFT", -1, 0)
-			end
-		end
-	end
-	if cols == 1 then return end
+	local cols, style = m.columns, m.style
+	local step = wide + m.colGap
 	for _, row in ipairs(m.rows) do
 		if row:IsShown() then
-			row:ClearAllPoints()
-			row:SetPoint("TOPLEFT", (row.col or 0) * wide, -row.y)
-			row:SetWidth(wide)
+			if cols > 1 then
+				row:ClearAllPoints()
+				row:SetPoint("TOPLEFT", row.col * step, -row.y)
+				row:SetWidth(wide)
+			end
+			if style.design then
+				local item = row.item
+				row.wide = wide
+				if row.band then row.band:Fit(style, wide, row.high) end
+				if item.divider then
+					row.rule:Divide(row.body, style, wide, style.SIDE)
+				elseif item.section then
+					row.rule:After(row.body, style, wide, row.ruleFrom, row.ruleTo)
+				end
+			end
 		end
 	end
 end
 
--- The slider of a slider row (root:CreateSlider). Made once for a label and range, then given the row's get and
--- set each time a menu shows it. The slider keeps no room for its value: the row writes the value at its own right
--- end, in slider.says units of room (the widest value's width).
+-- Returns the slider for a row (root:CreateSlider). Sliders are shared between menus, by label and range, and get the
+-- item's get and set each time. So two items with the same label and range must have the same `format`.
+-- slider.says: the width of its longest value.
 function MENU.Slider(item)
 	local spec = item.slider
 	local key = table.concat({ item.text or "", spec.min, spec.max, spec.step }, "|")
@@ -225,10 +198,9 @@ function MENU.Slider(item)
 			function() return hold.get() end, function(value) hold.set(value) end,
 			{ bare = true, says = 0, width = MENU.slider, format = spec.format, wheel = false })
 		slider.hold = hold
-		-- (Its value stands in a column of its own before the groove, inside the slider's frame.)
 		slider.says = UI.SliderSays(spec.min, spec.max, spec.step, spec.format)
 		slider:SetSays(slider.says)
-		-- The row it stands on wears the one hover while the mouse is on the slider: the row takes no mouse itself.
+		-- The row has its mouse turned off, so the slider lights it.
 		local function Light(over)
 			return function()
 				local row = slider.row
@@ -246,14 +218,12 @@ function MENU.Slider(item)
 	return slider
 end
 
--- An on/off row: one that keeps the menu open and says whether it is on. A pick of one of several closes the menu
--- and keeps its tick on the rail.
+-- Whether an item is an on/off row, shown with a switch instead of a tick.
 function MENU.Switched(item)
 	return item.keep == true and item.on ~= nil and not (item.choice or item.slider or item.items or item.tool)
 end
 
--- The switch of an on/off row: the row's own, made the first time, showing the row's item. It takes no click: a
--- click anywhere on the row flips it, and the row stays.
+-- Shows and returns a row's switch. The row handles the click, so its mouse is off.
 function MENU.Switch(row)
 	local switch = row.switch
 	if not switch then
@@ -263,7 +233,6 @@ function MENU.Switch(row)
 			if type(on) == "function" then on = on(item) end
 			return on and true or false
 		end
-		-- (A greyed row's switch is dimmed: it reads as locked.)
 		local function Enabled() return not (row.item and row.item.disabled) end
 		switch = UI.Switch(row.body, "", On, function() end, { enabled = Enabled })
 		switch:EnableMouse(false)
@@ -273,18 +242,17 @@ function MENU.Switch(row)
 	return switch
 end
 
--- Hides the slider a row held, unless another row has taken it since.
+-- Hides a row's slider, unless another row is using it by now.
 function MENU.Release(row)
 	local widget = row.widget
 	row.widget = nil
 	if widget and widget:GetParent() == row.body then widget:Hide() end
 end
 
--- Sorts a level's items by where they are drawn. The title that leads the list is the header block. Items marked
--- as tools are the buttons of the foot strip. The rest are rows. A divider or a section heading with no row left
--- under it is dropped, and a heading replaces a divider straight above it (a section heading draws its own rule).
--- The list itself is not changed. Returns the rows, the title (or nil) and the tools; each table is the level's
--- own and is filled again on the next call.
+-- Splits a level's items into rows, the title for the header (or nil) and the tools for the bottom strip. It drops
+-- dividers and sections with no row below them, and dividers right above a heading.
+-- `items` isn't changed, except that later headings are marked as sections. The two tables returned are reused by the next
+-- call.
 function MENU.Flow(m, items)
 	local flow, tools = m.flow or {}, m.toolItems or {}
 	m.flow, m.toolItems = flow, tools
@@ -300,8 +268,7 @@ function MENU.Flow(m, items)
 		elseif item.divider then
 			if last and not last.divider and not last.section then flow[#flow + 1] = item end
 		else
-			-- (Only the title that leads the list is the header. A title further down heads a group of rows, so
-			-- it is drawn as a section: a rule with its name.)
+			-- Only a title at the top becomes the header. Later ones are drawn as sections.
 			if item.heading and not item.section and (title or last) then item.section = true end
 			if item.heading then
 				while last and (last.divider or last.section) do
@@ -313,8 +280,7 @@ function MENU.Flow(m, items)
 		end
 	end
 	while flow[#flow] and (flow[#flow].divider or flow[#flow].section) do flow[#flow] = nil end
-	-- A menu with tools and no row of its own: the tools are written as rows, each with its glyph and its words.
-	-- A foot strip under a bare title reads as a row that lost its button.
+	-- A menu with only tools shows them as rows, because a strip without rows looks broken.
 	local rows = 0
 	for _, item in ipairs(flow) do
 		if not (item.heading or item.divider) then rows = rows + 1 end
@@ -331,21 +297,19 @@ function MENU.Flow(m, items)
 	return flow, title, tools
 end
 
-local menu   -- the one menu frame, created on first use (its flyouts hang from it: menu.child, and theirs)
-local Fly = {}   -- flyouts (after MenuBuild)
+local menu   -- the menu's frame, made on first use. Its submenu is menu.child, and so on.
+local Fly = {}   -- submenu functions (below MenuBuild)
 
--- The keyboard while a menu is open. Esc closes the menu and not the window under it. The up and down arrows are
--- the menu's. Once one has lit a row, so are Left, Right, Enter and letters (MENU.Key). Every other key goes on to
--- the game: with no row lit, Enter still opens chat and letters still move you. Key propagation can't be changed
--- in combat, so this frame hides there: Esc then closes the window, and the menu with it.
+-- Catches the keyboard while a menu is open. Keys the menu doesn't use (MENU.Key) still reach the game.
+-- SetPropagateKeyboardInput isn't allowed in combat, so this frame hides then. Esc closes the window under the menu
+-- instead, which closes the menu too.
 local menuKeys = CreateFrame("Frame", nil, UIParent)
 menuKeys:SetSize(1, 1)
 menuKeys:SetPoint("TOPLEFT")
 menuKeys:Hide()
 menuKeys:EnableKeyboard(true)
 menuKeys:EnableGamePadButton(true)
--- A pad outside the game's gamepad mode: d-pad and left stick move, A runs the lit row, B is Esc. (In its gamepad
--- mode the game's own navigation has the pad: UI.PadShow.)
+-- For a gamepad outside the game's gamepad mode. In that mode the game moves between the rows itself (UI.PadShow).
 MENU.Pad = { PADDUP = "UP", PADDDOWN = "DOWN", PADDLEFT = "LEFT", PADDRIGHT = "RIGHT", PAD1 = "ENTER", PAD2 = "ESCAPE",
 	PADLSTICKUP = "UP", PADLSTICKDOWN = "DOWN", PADLSTICKLEFT = "LEFT", PADLSTICKRIGHT = "RIGHT" }
 menuKeys:SetScript("OnKeyDown", function(self, key)
@@ -357,7 +321,6 @@ end)
 menuKeys:SetScript("OnGamePadButtonDown", menuKeys:GetScript("OnKeyDown"))
 menuKeys:RegisterEvent("PLAYER_REGEN_DISABLED")
 menuKeys:SetScript("OnEvent", function(self) self:Hide() end)
--- (In gamepad mode the pad's buttons are the game's navigation's, never this frame's.)
 menuKeys:SetScript("OnShow", function(self) self:EnableGamePadButton(not UI.PadOn()) end)
 
 local function IsOn(item)
@@ -366,8 +329,7 @@ local function IsOn(item)
 	return on and true or false
 end
 
--- The value a row shows at its right end: its own (a string, or a function of the item), else the choice that
--- is on among the radios of its flyout. nil: none.
+-- The value at a row's right end: item.value, or else the picked choice in its submenu, or nil.
 function MENU.Value(item)
 	local value = MENU.Say(item.value, item)
 	if value ~= nil then return value end
@@ -379,46 +341,38 @@ function MENU.Value(item)
 	return nil
 end
 
--- A row's look for its state.
---   Hover: a lifted fill and an accent wash fading to the right. Pressed: dark, content shifted one unit.
---   Picked (one of several): its stretch of the left line lit, a fainter wash, and a tick on the rail.
---   On or off (a row that keeps the menu open): the family's switch at its right end (UI.Switch), as Settings has it.
---   A main action (item.primary): a standing wash and full-strength words.
---   A confirm row waiting for its second click: the warning color's wash, and a line that shrinks as the wait runs out.
+-- Paints a row for its state. On the row: over (hovered), lit (by the keyboard), down (pressed), on (picked or switched
+-- on), ticks (it has a switch, despite the name).
 local function MenuRowLook(row)
 	local item = row.item
 	local live = not item.disabled
-	-- The hover band is on one row of a level: the row under the mouse, or the row the keys lit. A row whose
-	-- flyout is open has a fainter wash and no band (`open`), unless the mouse is on it.
+	-- The row whose submenu is open gets the fainter `open` wash, unless the mouse is on it.
 	local opened = row.level.opened == row
 	local over, down = (row.over or (row.lit and not opened)) and live, row.down and live
 	local open = opened and not over and live
 	local armed = item.armed ~= nil
-	-- (A look's own rows, its `menu`: its light under the mouse, its boxes and ticks, its words. MENU.Worn.)
-	local W = row.level.wears
-	if W then return MENU.Worn(row, W, live, over, armed) end
-	row.fill:SetShown(over)
-	if down then Theme.Paint(row.fill, C.pressed, 1) else Theme.Paint(row.fill, C.bgHot, 1) end
-	-- (A switch says on or off itself: its row wears no wash for it, at rest or under the mouse. Every other kind
-	-- of row has the one hover: MENU.over, a picked one's a little stronger.)
-	local picked = row.on and not row.ticks
-	local wash = (armed and MENU.armed) or (down and 0) or (over and picked and MENU.overPicked) or (over and MENU.over)
-		or (open and MENU.open) or (picked and MENU.picked) or (row.primary and MENU.primary) or 0
-	row.wash:SetShown(wash > 0)
-	if wash > 0 then
-		-- (A danger row's wash is the warning color under the mouse too.)
-		local r, g, b
-		if armed or item.danger then r, g, b = C.bad[1], C.bad[2], C.bad[3] else r, g, b = Theme.Accent() end
-		Shy.Gradient(row.wash, "HORIZONTAL", r, g, b, wash, r, g, b, 0)
-	end
-	row.light:SetShown(row.on and not row.ticks)
-	row.check:SetShown(row.on and not row.ticks)
-	if row.ticks and row.switch then row.switch:Refresh() end
+	local style = row.level.style
 	row.drain:SetShown(armed)
 	row.more:SetShown(item.items ~= nil)
+	if not style.design then return MENU.GameRowLook(row, style, live, over, armed) end
+	local picked = row.on and not row.ticks
+	local BAND = MENU.BAND
+	local alpha = (armed and BAND.armed) or (down and BAND.down) or (over and BAND.over) or (open and BAND.open)
+		or (row.primary and BAND.primary) or (picked and BAND.picked) or 0
+	local band = row.band
+	if alpha > 0 and not band then
+		band = UI.MenuBand(row, "BACKGROUND")
+		band:On(row)
+		row.band = band
+	end
+	if band then
+		if alpha > 0 then band:Fit(style, row.wide, row.high) end
+		band:Light(alpha, (armed or item.danger) and C.bad or nil)
+	end
+	MENU.Mark(row, style)
+	if row.ticks and row.switch then row.switch:Refresh() end
 	row.body:SetAlpha(live and 1 or 0.36)
 	if live and not item.heading then row.text:SetAlpha((over or open or row.on or row.primary) and 1 or 0.84) end
-	-- (The content shifts on a press. It is placed only when that changes.)
 	local step = down and 1 or 0
 	if step ~= row.step then
 		row.step = step
@@ -428,66 +382,121 @@ local function MenuRowLook(row)
 end
 MENU.RowLook = MenuRowLook
 
--- A row's tick and its flyout's caret, the family's.
-function MENU.Marks(row)
-	local check, more = row.check, row.more
-	UI.Mipped(check, Shy.MEDIA .. "GlyphCheck")
-	check:SetTexCoord(0, 1, 0, 1)
-	check:SetSize(MENU.check, MENU.check)
-	Theme.Tint(check, Theme.light)
-	UI.Mipped(more, Shy.MEDIA .. "GlyphCaret")
-	more:SetSize(MENU.more, MENU.more)
-	more:ClearAllPoints()
-	more:SetPoint("RIGHT", -(MENU.tail - MENU.caretPad), 0)
-	more:SetRotation(math.pi / 2)
-	Theme.Tint(more, C.dim)
+-- Whether an item has a box to pick or switch it with. In a design, on/off rows have a switch instead.
+function MENU.Boxes(item, style)
+	return item.on ~= nil and not (item.choice or item.slider or item.items or item.tool)
+		and not (style.design and MENU.Switched(item))
 end
 
--- A look's own rows (the look's `menu`, W). Its light under the mouse is `over`, added over the whole row. A row that
--- is on or off (SQUARE) or one picked of several (ROUND) has the look's box on the rail and its tick while on,
--- laid by W.Tick. A flyout's row has `more` at its right end. Words are whole, or the look's grey out of use:
--- nothing is faded and nothing sinks. A confirm row that waits keeps the family's warning wash.
--- Whether a row has a box there: it says on or off, and holds no control of its own.
-function MENU.Boxes(item)
-	return item.on ~= nil and not (item.choice or item.slider or item.items or item.tool)
+-- The mark at a row's left end in a design: its box, filled in when it's picked.
+function MENU.Mark(row, style)
+	local name
+	if row.on and not row.ticks then
+		name = "on"
+	elseif row.stated then
+		name = "off"
+	end
+	local check = row.check
+	check:SetShown(name ~= nil)
+	if name and (row.mark ~= name or row.markFile ~= style.file) then
+		UI.MenuCell(check, style, name, style.mark)
+		Theme.Tint(check, Theme.Accent, name == "off" and MENU.markOff or 1)
+	end
+	local own = row.checkOwn
+	local shown = style.own and name == "on" or false
+	if shown and not own then
+		own = row.body:CreateTexture(nil, "ARTWORK", nil, 1)
+		own:SetPoint("CENTER", check)
+		row.checkOwn = own
+	end
+	if own then
+		own:SetShown(shown)
+		if shown then UI.MenuCell(own, style, "onOwn", check:GetHeight()) end
+	end
+	row.mark, row.markFile = name, style.file
 end
--- As a row is laid out: its box, and the look's art on its marks the first time.
-function MENU.Wore(row, W, rail)
+
+-- Sets what doesn't change with a row's state, when it's laid out: the submenu arrow, the fonts and the mark's place.
+function MENU.ApplyStyle(row, style)
+	local changed = row.style ~= style
+	local more = row.more
+	if changed and row.style and not row.style.design then MENU.ClearGameStyle(row) end
+	row.style = style
+	if not style.design then return MENU.ApplyGameStyle(row, style, changed) end
+	row.check:ClearAllPoints()
+	row.check:SetPoint("CENTER", row.body, "LEFT", style.MARK, 0)
+	if not changed then return end
+	UI.MenuCell(more, style, "arrow", style.more.size)
+	more:ClearAllPoints()
+	more:SetPoint("CENTER", row.body, "RIGHT", -style.MARK, 0)
+	Theme.Tint(more, Theme.Accent, MENU.arrow)
+end
+
+-- Rows in a look that copies Blizzard's menus. `style` is the look's `menu` (UI.LookKind):
+--   over      the hover art, added over the row      more    { file, size } of the submenu arrow
+--   inks      text, off (disabled), title            font    a global font object's name
+--   divider   { file, tall }
+--   Tick(box, check, round)   sets a row's box and tick, square for on/off rows and round for choices
+--   Put(textures, frame)      places its background on nine textures
+--   PAD       how far that reaches past the frame: left, top, right, bottom
+--   LAP       how far a submenu overlaps its row's end
+--   MARK      from a row's left end to the middle of its box
+--   WORDS     from a row's left end to its text, in a menu with boxes
+--   HEAD      height of a section heading. What it has over MENU.row is space above the text.
+-- As in Blizzard's menus, everything starts and ends at the row's ends (m.side is 0): the title, headings, boxes, values
+-- and submenu arrows.
+-- These rows aren't faded when disabled and don't move when pressed.
+function MENU.ApplyGameStyle(row, style, changed)
 	local stated = row.stated
 	if stated and not row.box then row.box = row.body:CreateTexture(nil, "ARTWORK", nil, -1) end
 	if row.box then row.box:SetShown(stated) end
 	if stated then
 		local round = not row.ticks
-		if row.wore ~= W or row.round ~= round then
+		if changed or row.round ~= round then
 			row.round = round
-			W.Tick(row.box, row.check, round)
+			-- White first: style.Tick tints the art (UI.GameTint).
 			Theme.Tint(row.check, 1, 1, 1, 1)
+			style.Tick(row.box, row.check, round)
 		end
 		row.box:ClearAllPoints()
-		row.box:SetPoint("CENTER", row.body, "LEFT", rail / 2, 0)
+		row.box:SetPoint("CENTER", row.body, "LEFT", style.MARK, 0)
 	end
-	if row.wore == W then return end
-	row.wore = W
+	-- Before the colors: setting a font object also sets the text's color.
+	row.value:SetFontObject(_G[style.font])
+	row.detail:SetFontObject(_G[style.font])
+	local off = row.item.disabled and style.inks.off
+	Theme.Ink(row.value, off or C.text)
+	Theme.Ink(row.sub, off or C.dim)
+	if not changed then return end
+	if row.band then row.band:Light(0) end
+	if row.checkOwn then row.checkOwn:Hide() end
+	row.mark = nil
 	local more = row.more
-	more:SetTexture(W.more.file)
-	more:SetRotation(0)
-	more:SetSize(W.more.size, W.more.size)
+	more:SetTexture(style.more.file)
+	more:SetTexCoord(0, 1, 0, 1)
+	more:SetSize(style.more.size, style.more.size)
 	more:ClearAllPoints()
 	more:SetPoint("RIGHT")
 	Theme.Tint(more, 1, 1, 1, 1)
+	UI.GameTint(more, 1, Theme.Look())
 end
--- Back in the family's.
-function MENU.Unworn(row)
-	row.wore, row.round = nil, nil
+-- Removes what ApplyGameStyle set, before a design is applied.
+function MENU.ClearGameStyle(row)
+	row.round = nil
 	if row.box then row.box:Hide() end
 	if row.glow then row.glow:Hide() end
-	MENU.Marks(row)
+	row.wash:Hide()
+	UI.GameTint(row.check, false)
+	UI.GameTint(row.more, false)
+	-- The fonts and colors MenuRow gave them.
+	row.value:SetFont(Shy.FONT_ROUNDED, UI.TYPE.detail, "")
+	row.detail:SetFont(Shy.FONT_ROUNDED, UI.TYPE.detail, "")
+	Theme.Ink(row.value, C.text)
+	Theme.Ink(row.sub, C.dim)
 end
--- For its state (MenuRowLook's, in the look's dress).
-function MENU.Worn(row, W, live, over, armed)
+-- Does the work of MenuRowLook for these rows.
+function MENU.GameRowLook(row, style, live, over, armed)
 	local item = row.item
-	row.fill:Hide()
-	row.light:Hide()
 	row.wash:SetShown(armed)
 	if armed then
 		local bad = C.bad
@@ -501,21 +510,20 @@ function MENU.Worn(row, W, live, over, armed)
 		row.glow = glow
 	end
 	if glow then
-		if over and row.glowFile ~= W.over then
-			row.glowFile = W.over
-			glow:SetTexture(W.over)
+		if over and row.glowFile ~= style.over then
+			row.glowFile = style.over
+			glow:SetTexture(style.over)
+			UI.GameTint(glow)
 		end
 		glow:SetShown(over and true or false)
 	end
 	row.check:SetShown(row.on and row.stated or false)
-	row.drain:SetShown(armed)
-	row.more:SetShown(item.items ~= nil)
 	row.body:SetAlpha(1)
-	-- (Words out of use are the look's grey. Words in a color of their own keep it.)
+	-- "own": the text's color isn't changed.
 	local ink = (item.heading or item.color or armed) and "own" or (live and "text" or "off")
 	if ink ~= row.inked then
 		row.inked = ink
-		if ink ~= "own" then Theme.Ink(row.text, W.inks[ink]) end
+		if ink ~= "own" then Theme.Ink(row.text, style.inks[ink]) end
 	end
 	if row.step ~= 0 then
 		row.step = 0
@@ -524,11 +532,9 @@ function MENU.Worn(row, W, live, over, armed)
 	end
 end
 
--- Shows what a click changed in a level that stays open, without laying it out again. Only what can change is
--- looked at: each row's tick, each segment and tool, and the words that are functions (a live detail: "3 of 7").
--- A row whose state and words are the same gets no call at all.
--- Returns false when the level must be laid out again: its list is written anew each time (a function), a
--- picture or the header is a function (m.whole), or live words no longer fit where they were laid.
+-- Updates an open level after a click without laying it out again: ticks, switches, segments, tools, and text that comes
+-- from a function. Returns false if it does have to be laid out again: its list, an icon or the header is a function, or
+-- a text no longer fits.
 function MENU.Repaint(m)
 	if m.whole or type(m.source) == "function" then return false end
 	for _, row in ipairs(m.rows) do
@@ -575,9 +581,7 @@ function MENU.Repaint(m)
 	return true
 end
 
--- After a click that keeps the menu open (a checkbox, a segment, a tool): shows what changed in its level and in
--- every level it flew out of (a row there may count what was ticked). A level is laid out again only when
--- MENU.Repaint can't show the change.
+-- Updates a level and those above it after a click that keeps the menu open.
 function MENU.Again(m)
 	local level = m
 	while level and level:IsShown() do
@@ -590,8 +594,8 @@ function MENU.Again(m)
 	end
 end
 
--- A level was laid out again under a mouse that did not move. The game sends no OnEnter then, so the row under the
--- mouse is found here and given its hover band back.
+-- Lights the row under the mouse again. Call it after m:Fill(), which clears the hover: the game sends no OnEnter if the
+-- mouse didn't move.
 function MENU.Under(m)
 	for _, row in ipairs(m.rows) do
 		if not row:IsShown() then break end
@@ -609,18 +613,12 @@ local function MenuRow(m, index)
 	if row then return row end
 	row = CreateFrame("Button", nil, m.area.content)
 	row.level, row.index = m, index
-	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")   -- the right button only on rows that ask for it (SetRightClick)
-	row.fill = row:CreateTexture(nil, "BACKGROUND")
-	row.fill:SetAllPoints()
+	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")   -- OnClick ignores the right button unless SetRightClick was used
 	row.wash = row:CreateTexture(nil, "BACKGROUND", nil, 1)
 	row.wash:SetAllPoints()
 	row.wash:SetColorTexture(1, 1, 1, 1)
-	row.light = row:CreateTexture(nil, "BORDER")
-	row.light:SetPoint("TOPLEFT", 0, -3)
-	row.light:SetPoint("BOTTOMLEFT", 0, 3)
-	row.light:SetWidth(2)
-	Theme.Paint(row.light, Theme.light)
-	-- The row's content is on its own frame, which shifts on a press.
+	row.wash:Hide()
+	-- The content is on a separate frame, so it can move when the row is pressed.
 	local body = CreateFrame("Frame", nil, row)
 	row.body = body
 	row.rule = UI.MenuRule(body)
@@ -635,13 +633,10 @@ local function MenuRow(m, index)
 	row.sub = UI.Words(body, UI.NameFont(UI.TYPE.small), nil, { wrap = false })
 	Theme.Ink(row.sub, C.dim)
 	row.detail = UI.Words(body, UI.TYPE.detail, nil, { justify = "RIGHT" })
-	-- The row's value (its current choice), at its right end, brighter than a detail.
 	row.value = UI.Words(body, UI.TYPE.detail, C.text, { justify = "RIGHT", wrap = false })
-	-- A heading's context, at its right end (what the menu belongs to: see Tidy).
 	row.context = UI.Words(body, UI.NameFont(UI.TYPE.tiny), C.dim, { justify = "RIGHT", wrap = false })
 	row.check = body:CreateTexture(nil, "ARTWORK")
-	-- The line under a confirm row that shrinks as its wait runs out (MENU.Drain).
-	row.drain = row:CreateTexture(nil, "BORDER")
+	row.drain = row:CreateTexture(nil, "BORDER")   -- see MENU.Drain
 	row.drain:SetPoint("BOTTOMLEFT")
 	row.drain:SetHeight(MENU.drain)
 	Theme.Paint(row.drain, C.bad, 1)
@@ -650,7 +645,7 @@ local function MenuRow(m, index)
 	row:SetScript("OnEnter", function(self)
 		self.over = true
 		local m = self.level
-		-- The mouse takes over from the keyboard: its row is the lit one's place, and the keys follow this level.
+		-- The mouse takes over from the keyboard.
 		MENU.focus = m
 		local lit = m.lit and m.rows[m.lit]
 		if lit and lit ~= self then
@@ -659,24 +654,22 @@ local function MenuRow(m, index)
 		end
 		MenuRowLook(self)
 		local item = self.item
-		-- (A tooltip may be a function of the item: it is asked as the mouse comes onto the row, never before. Words,
-		-- or a hover's whole content: MENU.Tip.)
 		local tip = not item.items and MENU.Say(item.tip, item) or nil
 		if tip then MENU.Tip(self, item, tip) end
 		if item.enter then item.enter(item, self) end
-		-- (The gamepad's navigation coming onto it, not the mouse: its flyout waits for A or the way it opens.)
+		-- With a gamepad, submenus open on A or by moving toward them, not just by passing the row.
 		local at = UI.PadAt()
 		if not (at and (at == self or at.widget == self)) then Fly.Toward(m, self) end
 	end)
 	row:SetScript("OnLeave", function(self)
 		self.over, self.down = false, false
 		MenuRowLook(self)
-		-- The mouse left the row whose flyout is open: the way to that flyout starts at this point (Fly.Intent).
+		-- For Fly.Intent: where the mouse left the row whose submenu is open.
 		local m = self.level
 		if m.opened == self then m.aimX, m.aimY = GetCursorPosition() end
 		local item = self.item
 		if item and item.tip then UI.TipHide(self) end
-		-- A confirm row waiting for its second click: leaving it cancels, and its own words are back.
+		-- Leaving a row that waits to be confirmed cancels it.
 		if item and item.armed then
 			item.armed, self.level.armed = nil, nil
 			if self.level:IsShown() then self.level:Fill() end
@@ -684,25 +677,20 @@ local function MenuRow(m, index)
 	end)
 	row:SetScript("OnMouseDown", function(self) self.down = true; MenuRowLook(self) end)
 	row:SetScript("OnMouseUp", function(self) self.down = false; MenuRowLook(self) end)
-	-- Submenu caret at the right.
-	row.more = body:CreateTexture(nil, "ARTWORK")
-	MENU.Marks(row)
+	row.more = body:CreateTexture(nil, "ARTWORK")   -- the submenu arrow
 
 	row:SetScript("OnClick", function(self, mouseButton)
-		PAD.pressed = (PAD.pressed or 0) + 1   -- (for finding faults: UI.PadAudit)
+		PAD.pressed = (PAD.pressed or 0) + 1   -- for UI.PadAudit
 		local item, owner = self.item, menu.owner
 		if item.disabled then return end
 		if mouseButton == "RightButton" and not item.anyButton then return end
-		-- A row with entries of its own flies them out at once (a click doesn't wait, nor put them away).
 		if item.items then
 			Fly.Open(self.level, self)
 			return
 		end
 		Sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
-		-- A secure row is clicked through the secure button over it. In combat that button is hidden
-		-- and the row does nothing.
+		-- The secure button over the row takes its clicks. One only gets here in combat, when that button is hidden.
 		if item.secure and not item.click then return end
-		-- A confirm row: the first click shows its confirm words, a second click within MENU.confirm runs it.
 		if item.confirm and not (item.armed and item.armed > GetTime()) then
 			item.armed = GetTime() + MENU.confirm
 			self.level.armed = self.index
@@ -715,7 +703,7 @@ local function MenuRow(m, index)
 		if item.click then item.click(item, owner, mouseButton or "LeftButton") end
 		if item.keep and menu:IsShown() and menu.owner == owner then
 			MENU.Again(self.level)
-			-- The row under the mouse may say something else now.
+			-- The tooltip can have changed.
 			local now = self.item
 			local tip = self.over and now and MENU.Say(now.tip, now) or nil
 			if tip then
@@ -729,12 +717,14 @@ local function MenuRow(m, index)
 	return row
 end
 
--- Draws a picture: on a row's rail, in a header block, on a tool. `art` is the holder's list of textures (made on
--- `parent` as they are needed), `x` the picture's middle from the parent's left, `size` its width. An icon is one
--- layer or a list of layers. A layer is a file, { atlas = name }, { file, color }, either with coords = { l, r, t, b }
--- (a crop), or { hover = name, color } (a glyph of Shy.Hover's sheet). { file, { file, color } } is two layers.
--- A color is its numbers or what gives them (Theme.Tint). `glyph`: the size a glyph layer is drawn at instead (a
--- crop or a hover glyph: its art is drawn for the rows' icon size). `trim`: a whole file is cropped of an icon's rim.
+-- Draws an icon for a row, header or tool. An icon is one layer or a list of layers, bottom first. A layer is one of:
+--   file
+--   { file, color }                    color: { r, g, b } or a color function
+--   { atlas = name }
+--   { hover = name, color }            a glyph of Shy.Hover
+-- A layer with a file can also have coords = { left, right, top, bottom } to crop it.
+-- art: the list of textures to use, made on `parent` as needed. x: from the parent's left to the icon's middle.
+-- glyph: another size for cropped files and Shy.Hover glyphs. trim: true crops the border off whole icon files.
 function MENU.Art(art, parent, icon, x, size, glyph, trim)
 	local second = type(icon) == "table" and icon[2]
 	local colored = type(second) == "function" or type(second) == "table" and type(second[1]) == "number"
@@ -753,12 +743,11 @@ function MENU.Art(art, parent, icon, x, size, glyph, trim)
 		if set.atlas then
 			t:SetAtlas(set.atlas)
 		elseif set.hover then
-			-- (Shy.Hover's sheet: the glyph's color is the layer's first value.)
 			if Shy.Hover then Shy.Hover.Glyph(t, set.hover) end
 			color, drawn = layer[1], glyph or size
 		else
 			UI.Mipped(t, file)
-			-- Always set the coords: an atlas shown on this texture earlier leaves its crop behind.
+			-- Always set the coords: they can be left over from an atlas or an earlier crop.
 			local crop = set.coords or (trim and UI.ICON_TRIM) or nil
 			if crop then t:SetTexCoord(crop[1], crop[2], crop[3], crop[4]) else t:SetTexCoord(0, 1, 0, 1) end
 			if set.coords then drawn = glyph or size end
@@ -772,7 +761,6 @@ function MENU.Art(art, parent, icon, x, size, glyph, trim)
 	for index = #layers + 1, #art do art[index]:Hide() end
 end
 
--- A row's picture and the letters written over it (item.iconText), its middle `x` from the row's left.
 local function MenuRowArt(row, item, icon, x, drawn)
 	MENU.Art(row.art, row.body, icon, x, drawn)
 	row.iconText:SetText(item.iconText or "")
@@ -781,22 +769,19 @@ local function MenuRowArt(row, item, icon, x, drawn)
 	Theme.Ink(row.iconText, item.color or C.text)
 end
 
--- A font string's width, with a guess by its letters where the engine has none to give yet (a
--- font family not drawn before measures as nothing, and the row would be cut to the menu's least).
+-- A font string's width. A font that hasn't been drawn yet measures as 0, so then it's a guess from the letter count.
 local function StringWidth(fs)
 	local width = fs:GetStringWidth()
 	if (not width or width == 0) then
 		local text = fs:GetText()
-		-- Generous: the rounded face's capitals and bold letters run near 7.5 at 11 (a guess of 6 cut "Hide Passives").
+		-- 7.5 is about the width of a bold capital at size 11. Too much is better than cut text.
 		if text and text ~= "" then width = #text * 7.5 end
 	end
 	return width or 0
 end
 
--- Writes words that changed into a string that is already laid out (MENU.Repaint). `old` is what it said. Returns
--- false when the new words don't fit in place: they came or went (the row's other parts are laid beside them), or
--- they are wider.
--- `room`: the width kept for the string (MENU.Room). None: the width of what it said.
+-- Changes a text from `old` to `new` in a row that's already laid out. Returns false if the row must be laid out again,
+-- because the text appeared, disappeared or is wider than `room` (default: the old text's width).
 function MENU.Resay(fs, new, old, room)
 	if new == old then return true end
 	if new == nil or old == nil then return false end
@@ -805,9 +790,8 @@ function MENU.Resay(fs, new, old, room)
 	return StringWidth(fs) <= room + 0.5
 end
 
--- The width to keep for a string that says `text`. Words that change while the menu is open (`live`: they are a
--- function) get the room of their widest digits, so "11 of 22" turning into "18 of 22" moves nothing beside it.
--- (Words with a color or a picture written into them are measured as they are.)
+-- The width to reserve for a text. live: it can change while the menu is open, so its digits are measured as 8s, the
+-- widest. "11 of 22" can then become "18 of 22" without moving anything. Text with | codes is measured as it is.
 function MENU.Room(fs, text, live)
 	local wide = StringWidth(fs)
 	if live and type(text) == "string" and text:find("%d") and not text:find("|", 1, true) then
@@ -818,9 +802,8 @@ function MENU.Room(fs, text, live)
 	return wide
 end
 
--- A row's words always take a font object. A row once given a font file kept it after the font list, so every
--- later menu showed a font a row.
-local menuFaces = { made = 0 }   -- font file -> its object, at a sample's size
+-- Rows are reused, so always give them a font object. A row given a file with SetFont would keep it in later menus.
+local menuFaces = { made = 0 }   -- font file -> font object
 local function MenuFace(file)
 	local face = menuFaces[file]
 	if not face then
@@ -832,8 +815,7 @@ local function MenuFace(file)
 	return face
 end
 
--- A choice row (root:CreateChoice): its label, and at its right end a few segments side by side. A segment with an
--- `on` is one of a set of choices and shows which is picked: a fill and a lit line under it. One without is an action.
+-- The segments of a choice row (root:CreateChoice).
 function MENU.SegmentLook(seg)
 	local live = not seg.option.disabled
 	local lit = (seg.on or seg.over) and live
@@ -843,8 +825,7 @@ function MENU.SegmentLook(seg)
 	seg:SetAlpha(live and 1 or 0.36)
 end
 
--- A segment clicked. A choice keeps the menu open and shows the new pick. An action closes the menu unless it
--- asks to stay (keep = true).
+-- A segment's OnClick.
 function MENU.Pick(seg)
 	local option, owner, m = seg.option, menu.owner, seg.row.level
 	if option.disabled then return end
@@ -875,7 +856,7 @@ function MENU.Segment(row, index)
 	return seg
 end
 
--- Lays a choice row's segments from the row's right end, `tail` in from it. Returns the width they take.
+-- Places a row's segments, ending `tail` from its right end. Returns their total width.
 function MENU.Segments(row, item, tail)
 	local options = item.choice or MENU.none
 	local x = tail
@@ -897,9 +878,7 @@ function MENU.Segments(row, item, tail)
 	return max(0, x - tail - MENU.segGap)
 end
 
--- The foot strip's tools: square buttons for what belongs to the whole piece or the screen, not to the thing the
--- menu is about (its settings, the screen's lock, Edit Mode). A tool shows its glyph alone. Its name is written at
--- the strip's left while the mouse is on it. A tool that is on (a checkbox) has a lit line under it.
+-- Tools are the square buttons in the bottom strip (entry:SetTool). Hovering one shows its name on the left of the strip.
 function MENU.ToolLook(b)
 	local live = not b.item.disabled
 	local lit = (b.over or b.on) and live
@@ -913,8 +892,7 @@ function MENU.ToolLook(b)
 	b:SetAlpha(live and 1 or 0.36)
 end
 
--- The words at the left of a level's foot: the tool under the mouse, else the list's own foot text (opts.foot),
--- else what the menu belongs to (the title's context) when the foot holds tools.
+-- Sets the text at the bottom left: the hovered tool's name (m.said), opts.foot, or the title's context if there are tools.
 function MENU.Says(m)
 	local title = m.title
 	local context = m.toolItems and #m.toolItems > 0 and title and title.context or nil
@@ -922,7 +900,7 @@ function MENU.Says(m)
 	Theme.Ink(m.footLeft, m.said and C.text or C.dim)
 end
 
--- A tool clicked: a checkbox tool toggles and the menu stays, any other closes the menu and runs.
+-- A tool's OnClick.
 function MENU.Use(b)
 	local item, owner = b.item, menu.owner
 	if item.disabled then return end
@@ -959,11 +937,10 @@ function MENU.Tool(m, index)
 	return b
 end
 
--- Lays a level's tools from the strip's right end. Returns the width they take, the strip's padding included.
+-- Places a level's tools from the right. Returns their total width, with the padding.
 function MENU.Tools(m, tools)
 	m.tools = m.tools or {}
-	-- (What is drawn of the last tool's glyph ends at the right inset, under the carets.)
-	local x = MENU.edge + MENU.tail - MENU.toolPad
+	local x = MENU.edge + max(0, m.side - MENU.toolPad)
 	for index = #tools, 1, -1 do
 		local item = tools[index]
 		local b = m.tools[index] or MENU.Tool(m, index)
@@ -980,21 +957,14 @@ function MENU.Tools(m, tools)
 	return #tools > 0 and x or 0
 end
 
--- Lays a level's header block: the title that leads its list (MENU.Flow). It names what the menu is about: a
--- picture (title.icon), the name, a second line of facts (title.sub), a value at the right (title.value: a
--- distance, a count). What the menu belongs to (title.context: the piece a row is on) is written at the right too,
--- unless the foot strip says it (`strip`). Called after the rows are laid, so a glyph can stand over their rail.
--- Returns the width the block needs; 0 without a title.
-
--- Whether an icon is a glyph (a crop of a sheet, or a glyph of Shy.Hover's), not a picture of its own.
+-- Whether an icon is a small glyph (a cropped file or one of Shy.Hover's) and not a full picture.
 function MENU.IsGlyph(icon)
 	if type(icon) ~= "table" then return false end
 	local first = type(icon[1]) == "table" and icon[1] or icon
 	return (first.coords or first.hover) ~= nil
 end
 
--- The header block's height: taller with a picture or a second line. 0 without a title. Keeps the title's icon
--- and second line in m.headIcon and m.headSub for MENU.Header (either may be a function of the title).
+-- Returns the header's height, 0 without a title. It sets m.headIcon and m.headSub for MENU.Header.
 function MENU.HeadTall(m, title)
 	m.headIcon, m.headSub = nil, nil
 	if not title then return 0 end
@@ -1003,11 +973,12 @@ function MENU.HeadTall(m, title)
 	return (sub or (icon and not MENU.IsGlyph(icon))) and MENU.headerTall or MENU.header
 end
 
+-- Lays out the header: title.icon, title.heading, title.sub (a second line), title.value (at the right) and title.context
+-- (what the menu belongs to). With `strip` the context is left out, since the bottom strip shows it.
+-- Call it after MenuRows, which sets where the rows' text starts. Returns the width it needs, 0 without a title.
 function MENU.Header(m, title, strip)
 	local head = m.head
 	head:SetShown(title ~= nil)
-	m.headBand:SetShown(title ~= nil)
-	m.headWash:SetShown(title ~= nil)
 	head.item = title
 	if not title then return 0 end
 	local icon, sub = m.headIcon, m.headSub
@@ -1015,19 +986,16 @@ function MENU.Header(m, title, strip)
 	m.saidHead = value
 	local context = not strip and title.context or nil
 	local tall = m.headTall
-	-- (The value ends where the rows' values end, and is written in the name's font, at its height, so the two
-	-- are on one line.)
-	local tail = m.tail or MENU.tail
-	-- A picture is as large as the block allows. A glyph keeps the rows' icon size and stands over their rail, with
-	-- the name over the rows' words.
-	local x = MENU.edge + MENU.inset
+	local style, side = m.style, m.side
+	local tail = style.design and side or m.tail
+	-- A glyph is lined up with the rows' marks, and the name with their text.
+	local x = side
 	if icon and MENU.IsGlyph(icon) then
-		local rail = max(m.railWidth or 0, MENU.rail)
-		MENU.Art(head.art, head, icon, rail / 2, MENU.icon)
-		x = m.textX or (rail + MENU.inset)
+		MENU.Art(head.art, head, icon, side + MENU.icon / 2, MENU.icon)
+		x = max(m.textX, side + MENU.icon + MENU.gap)
 	else
-		MENU.Art(head.art, head, icon, MENU.pad + MENU.portrait / 2, MENU.portrait, nil, true)
-		if icon then x = MENU.pad + MENU.portrait + MENU.gap end
+		MENU.Art(head.art, head, icon, side + MENU.portrait / 2, MENU.portrait, nil, true)
+		if icon then x = side + MENU.portrait + MENU.gap end
 	end
 	local name, facts, worth, belongs = head.text, head.sub, head.value, head.context
 	name:SetText(title.heading)
@@ -1042,7 +1010,6 @@ function MENU.Header(m, title, strip)
 	belongs:ClearAllPoints()
 	local need
 	if sub then
-		-- Two lines: the value ends the name's line, the context ends the facts' line.
 		name:SetPoint("TOPLEFT", x, -MENU.nameY)
 		name:SetPoint("RIGHT", -(tail + valueWide), 0)
 		facts:SetPoint("BOTTOMLEFT", x, MENU.nameY)
@@ -1057,38 +1024,30 @@ function MENU.Header(m, title, strip)
 		belongs:SetPoint("RIGHT", -(tail + valueWide), 0)
 		need = StringWidth(name) + valueWide + contextWide
 	end
-	local r, g, b = Theme.Accent()
-	Shy.Gradient(head.line, "HORIZONTAL", r, g, b, 0.9, r, g, b, 0)
-	Shy.Gradient(m.headWash, "HORIZONTAL", r, g, b, MENU.primary, r, g, b, 0)
-	-- (A look's own menu: the name in its title's ink, no line of ours under it.)
-	local W = UI.LookSays("menu") or nil
-	head.line:SetShown(not W)
-	Theme.Ink(name, W and W.inks.title or C.text)
+	-- In a design the title is on the look's title bar, which can have a bright color.
+	if style.design then
+		Theme.Ink(name, UI.TitleInk(C.text))
+	else
+		Theme.Ink(name, style.inks.title)
+	end
 	head:SetHeight(tall)
-	m.headBand:SetHeight(tall)
 	return x + need + tail
 end
 
--- Lays the rows out. Returns total height, needed width, and the y of the first row that is on.
--- `items` is the level's rows (MENU.Flow); `room` the height the screen has for them, or nil when unknown.
+-- Lays out a level's rows. `items` comes from MENU.Flow. Returns the total height, the width needed, and the y of the
+-- first row that is on (or nil).
 local function MenuRows(m, items, opts)
 	local size = opts.icon or MENU.icon
-	-- What the rows put on the rail. Pictures alone, or ticks alone: the rail holds them. Some row with both a
-	-- picture and a state (a checkbox with a picture): the rail holds every tick, and every picture is drawn after
-	-- the rail, before the words. No picture and no state anywhere: the level has no rail.
-	-- (A row's icon may be a function of its item: it is asked once a layout, and kept in m.icons by row.)
+	-- If any row has a mark, all icons and texts start to the right of the marks.
 	local icons = m.icons or {}
 	m.icons = icons
 	wipe(icons)
-	local pictured, stated, both = false, false, false
-	-- (A look's own rows, its `menu`: every row that is on or off has its box on the rail.)
-	local W = UI.LookSays("menu") or nil
-	m.wears = W
-	-- The carets' slot: with a row that opens a flyout, every row keeps the caret's room at its right end, so the
-	-- level's values and details end on one line whether their row has a caret or not.
+	local pictured, stated = false, false
+	local style = m.style
+	-- If any row has a submenu, all rows leave room for the arrow, so their values line up.
 	local slot = 0
-	m.secures = 0   -- rows run by a secure button over them (PlaceSecureRows)
-	-- m.whole: a picture or the header is a function, so a change is shown by laying the level out (MENU.Repaint).
+	m.secures = 0   -- how many secure rows (PlaceSecureRows)
+	-- m.whole: MENU.Repaint can't update this level, because an icon or the header is a function.
 	local title = m.title
 	m.whole = title ~= nil and (type(title.icon) == "function" or type(title.sub) == "function")
 	for index, item in ipairs(items) do
@@ -1096,37 +1055,27 @@ local function MenuRows(m, items, opts)
 		if type(item.icon) == "function" then m.whole = true end
 		icons[index] = MENU.Say(item.icon, item) or false
 		if not (item.heading or item.divider) then
-			-- (A switch stands at the row's right end: only a pick's tick is on the rail.)
-			local picture = (icons[index] or item.iconText) and true or false
-			local state = item.on ~= nil and (not MENU.Switched(item) or (W ~= nil and MENU.Boxes(item)))
-			pictured, stated, both = pictured or picture, stated or state, both or (picture and state)
-			if item.items then slot = MENU.caret end
+			pictured = pictured or (icons[index] or item.iconText) and true or false
+			-- A design also has a mark on a picked row with a submenu, a slider or segments.
+			stated = stated or MENU.Boxes(item, style) or (style.design and item.on ~= nil and not MENU.Switched(item)) or false
+			if item.items then slot = style.more.size end
 		end
 	end
-	local rail = (both and MENU.rail) or (pictured and max(MENU.rail, size + 10)) or (stated and MENU.rail) or 0
-	-- (A header with a glyph has it over the rail. Rows with nothing for the rail keep one all the same, so the
-	-- header's name and the rows' words start at one left edge.)
-	if rail == 0 and m.headIcon and MENU.IsGlyph(m.headIcon) then rail = MENU.rail end
-	local artX = both and (rail + MENU.inset + size / 2) or rail / 2
-	local textX = (rail > 0 and rail + MENU.inset or MENU.edge + MENU.inset) + (both and size + MENU.gap or 0)
-	-- `tail`: where the level's values and details end, in from a row's right end. The header's value ends there
-	-- too (m.tail).
-	local tail = MENU.tail + slot
+	local side = style.SIDE or 0                    -- from a row's ends to its content
+	local icon = stated and style.WORDS or side     -- where the icons start
+	local artX = icon + size / 2
+	local textX = pictured and icon + size + MENU.gap or icon
+	local tail = side + slot
 	local y, wide, onY = 0, 0, nil
-	m.railWidth, m.tail, m.textX = rail, tail, textX
-	-- How tall a plain row of this level is: what its height cap is counted in.
-	m.rowTall = max(MENU.row, pictured and (size + 6) or 0)
-	-- Pixels a unit where the menu stands: it wears the scale of what it opens on (MenuPlace).
-	local per = UI.Per(opts.at or m.owner)
+	m.side, m.tail, m.textX = side, tail, textX
+	m.rowTall = max(MENU.row, pictured and (size + 6) or 0)   -- a row without a second line
 	local total = 0
 	local function Tall(item)
-		if item.divider then return W and W.divider.tall or MENU.rule end
-		if item.heading then return max(MENU.head, item.icon and (size + 4) or 0) end
+		if item.divider then return style.divider.tall end
+		if item.heading then return max(style.HEAD, item.icon and (size + 4) or 0) end
 		return max(item.sub and MENU.tall or MENU.row, pictured and (size + 6) or 0)
 	end
 	for _, item in ipairs(items) do total = total + Tall(item) end
-	-- Columns: the rows run down one column, then the next. Only a list that asks for them has them (its
-	-- `columns`, or opts.columns for the menu itself). A list too tall scrolls.
 	local list = m.list or items
 	local cols = max(1, list.columns or (not m.parent and opts.columns) or 1)
 	local breaks = cols > 1 and MENU.Breaks(items, cols, Tall) or nil
@@ -1140,53 +1089,43 @@ local function MenuRows(m, items, opts)
 		row.item, row.over, row.down = item, false, false
 		row.lit, row.y, row.col = index == m.lit, y, col
 		row.on = plain and IsOn(item)
-		-- An on/off row wears a switch. A main action is told apart at rest.
 		row.ticks = plain and MENU.Switched(item)
-		row.stated = W ~= nil and plain and MENU.Boxes(item)
+		row.stated = plain and MENU.Boxes(item, style)
 		row.primary = plain and item.primary == true and not item.disabled
 		local height = Tall(item)
+		row.high = height
 		local lift = item.sub and 6 or 0
 		row:ClearAllPoints()
 		row:SetPoint("TOPLEFT", 0, -y)
-		-- (In columns, Fill gives each row its column's place and width: MENU.Spread.)
+		-- With columns, MENU.Spread sets the place and width.
 		if cols == 1 then row:SetPoint("RIGHT") end
 		row:SetHeight(height)
 		row:EnableMouse(plain and not item.info)
-		if W then
-			MENU.Wore(row, W, rail)
-		else
-			if row.wore then MENU.Unworn(row) end
-			row.check:ClearAllPoints()
-			row.check:SetPoint("CENTER", row.body, "LEFT", rail / 2, 0)
-		end
+		MENU.ApplyStyle(row, style)
 
 		local text = row.text
 		text:ClearAllPoints()
 		text:SetAlpha(1)
-		-- A confirm row after its first click: its confirm words, in the warning color, until the second click.
+		-- item.armed: when the time to confirm runs out.
 		local armed = plain and item.confirm and item.armed and item.armed > GetTime()
+		local font = style.font and _G[style.font]
 		if item.heading then
-			-- A section heading is a rule with its name written at the rule's left end, in the dim ink. A title
-			-- further down a list (the first one is the header block) is brighter and has no rule.
-			text:SetFontObject(W and _G[W.font] or UI.NameFont(UI.TYPE.small))
-			text:SetPoint("LEFT", textX, 0)
-			Theme.Ink(text, (W and W.inks.title) or (item.section and C.dim) or C.text)
+			text:SetFontObject(font or UI.NameFont(UI.TYPE.small))
+			local x = item.icon and artX + size / 2 + MENU.gap or side
+			text:SetPoint("LEFT", x, style.design and 0 or (item.icon and 0 or (MENU.row - height) / 2))
+			Theme.Ink(text, style.design and item.section and C.dim or style.inks.title)
+			text:SetText(item.heading)
+			row.ruleFrom = x + StringWidth(text) + MENU.gap
+			row.ruleTo = side + (item.context and tail - side or 0)
 		else
-			text:SetFontObject(item.font and MenuFace(item.font) or opts.font or (W and _G[W.font]) or UI.NameFont(UI.TYPE.note))
+			text:SetFontObject(item.font and MenuFace(item.font) or opts.font or font or UI.NameFont(UI.TYPE.note))
 			text:SetPoint("LEFT", textX, lift)
-			Theme.Ink(text, armed and C.bad or item.color or (W and W.inks.text) or C.text)
+			Theme.Ink(text, armed and C.bad or item.color or style.inks.text)
+			text:SetText((armed and item.confirm) or item.text or "")
 		end
 		row.inked = nil
-		text:SetText(item.heading or (armed and item.confirm) or item.text or "")
-		-- (A look's own rule is its art across the row. It has none after a heading.)
-		if item.divider and W then
-			row.rule:Art(row.body, W.divider)
-		elseif item.divider then
-			row.rule:Lay(row.body, rail, per)
-		elseif item.section and not W then
-			row.rule:Lay(row.body, textX + StringWidth(text) + MENU.gap, per, MENU.tail)
-		end
-		row.rule:SetShown(item.divider == true or (item.section == true and not W))
+		-- A design's lines are placed in MENU.Spread, once the row's width is set.
+		if item.divider and not style.design then row.rule:Art(row.body, style.divider) else row.rule:Hide() end
 		local sub = plain and MENU.Say(item.sub, item) or nil
 		row.sub:SetText(sub or "")
 		row.sub:SetPoint("LEFT", textX, -7)
@@ -1194,6 +1133,7 @@ local function MenuRows(m, items, opts)
 		row.context:SetText(context or "")
 		row.context:ClearAllPoints()
 		row.context:SetPoint("RIGHT", -tail, 0)
+		if context then row.ruleTo = row.ruleTo + StringWidth(row.context) + MENU.gap end
 
 		if (plain or item.heading) and (icons[index] or item.iconText) then
 			MenuRowArt(row, item, icons[index] or nil, artX, opts.art or size)
@@ -1202,22 +1142,17 @@ local function MenuRows(m, items, opts)
 			row.iconText:SetText("")
 		end
 
-		-- The row's right end. Its control (a switch, a slider, a flyout's caret) ends at MENU.tail, the one right
-		-- edge every row's control shares, as far in as the words start at the left. Words (the value, what the row
-		-- is set to now, then the detail) end at `tail`, left of the carets' slot when the level has one, so they
-		-- line up whether their row has a caret or not. `right` is how far in the next part ends.
-		local right = item.items and tail or MENU.tail
+		-- From the right: a switch, slider or caret, then the value, then the detail. `right` is where the next one ends.
+		local right = item.items and tail or side
 		local switch = row.ticks and not row.stated and MENU.Switch(row) or nil
 		if row.switch then row.switch:SetShown(switch ~= nil) end
 		if switch then
 			switch:ClearAllPoints()
-			switch:SetPoint("RIGHT", row.body, "RIGHT", -MENU.tail, 0)
+			switch:SetPoint("RIGHT", row.body, "RIGHT", -side, 0)
 			switch:Refresh()
-			right = MENU.tail + switch:GetWidth() + MENU.gap
+			right = side + switch:GetWidth() + MENU.gap
 		end
-		-- Words that are functions are asked here, once a layout, and again only after a click that keeps the menu
-		-- open (MENU.Repaint). Nothing asks them on a frame. What they said is kept, to tell a change by, and the
-		-- room they were given (MENU.Room), so a change that fits moves nothing.
+		-- The said and room fields are for MENU.Repaint.
 		row.live = plain and (type(item.sub) == "function" or type(item.value) == "function"
 			or type(item.detail) == "function")
 		local value = plain and MENU.Value(item) or nil
@@ -1232,26 +1167,23 @@ local function MenuRows(m, items, opts)
 		row.detail:SetText(detail or "")
 		row.detail:ClearAllPoints()
 		row.detail:SetPoint("RIGHT", -right, lift)
-		Theme.Ink(row.detail, item.detailColor or C.dim)
+		Theme.Ink(row.detail, (item.disabled and style.inks.off) or item.detailColor or C.dim)
 		row.roomDetail = detail and MENU.Room(row.detail, detail, type(item.detail) == "function") or nil
 		if detail then right = right + row.roomDetail + MENU.gap end
 
-		-- A slider row, as Settings lays one: the row's words are its label, then the slider's value, then its
-		-- groove, which ends at the controls' edge.
 		MENU.Release(row)
 		if plain and item.slider then
 			local slider = MENU.Slider(item)
 			slider:SetParent(row.body)
 			slider:ClearAllPoints()
-			slider:SetPoint("RIGHT", -MENU.tail, 0)
+			slider:SetPoint("RIGHT", -side, 0)
 			slider:Show()
 			slider:Refresh()
 			slider.row, row.widget = row, slider
-			right = MENU.tail + MENU.slider + slider.says + MENU.gap
+			right = side + MENU.slider + slider.says + MENU.gap
 		end
-		-- A choice row: its segments at the right end.
-		-- (The last segment's words end where the level's values end: its plate goes MENU.seg past them.)
-		local segments = plain and item.choice and MENU.Segments(row, item, max(MENU.pad, tail - MENU.seg)) or 0
+		-- The last segment's text lines up with the values, so its background reaches MENU.seg past them.
+		local segments = plain and item.choice and MENU.Segments(row, item, max(0, tail - MENU.seg)) or 0
 		if segments > 0 then
 			right = right + segments + MENU.gap
 		else
@@ -1261,12 +1193,10 @@ local function MenuRows(m, items, opts)
 		local need = textX + max(StringWidth(text), StringWidth(row.sub)) + right + (right > tail and MENU.gap or 0)
 		if context then need = need + MENU.gap * 2 + StringWidth(row.context) end
 		wide = max(wide, need)
-		-- The words end before what is at the right.
 		if not item.heading then text:SetPoint("RIGHT", -right, lift) end
 
-		-- The game's gamepad navigation (UI.PadShow) stops on rows you can pick: not on a heading, a rule or a row that
-		-- only says something, nor on a row whose segments are its stops, nor in a slider (left and right move it:
-		-- MENU.PadEdge). On a secure row A presses its secure button (UI.SecureOverOf).
+		-- The gamepad stops on rows that can be picked, and on the segments of a choice row instead of the row itself. It
+		-- never goes into a slider (see UI.PadEdge below).
 		UI.PadSkip(row, not (plain and not item.info) or segments > 0)
 		if row.widget then UI.PadSkip(row.widget, true, true) end
 		if row.on and not onY then onY = y end
@@ -1280,15 +1210,13 @@ local function MenuRows(m, items, opts)
 		MENU.Release(row)
 		row:Hide()
 	end
-	return tallest, wide * cols, onY
+	-- A design's rows already have space at their ends.
+	m.colGap = max(0, MENU.colGap - side)
+	return tallest, wide * cols + m.colGap * (cols - 1), onY
 end
 
--- A row with its menu open (opts.row) is shown held down until the menu closes. One way for every kind of row:
---   a button made by UI.Press, UI.KeyPress or UI.Button wears its own pressed state (its look reads s.held)
---   a row lit by UI.RowLight wears its light pressed (light:Press)
---   any other frame gets the pressed fill behind its content: one texture, lent to the row while it is held
--- Regions listed in row.shySink (one anchor point each) move one unit down and right while such a frame is held,
--- as a pressed button's content does.
+-- Shows opts.row as pressed while its menu is open. Our buttons and UI.RowLight rows use their normal pressed look. Any other
+-- frame gets a dark background, and the regions in row.shySink move one unit down and right. Those must have one anchor.
 function MENU.Hold(row, on)
 	local s = row.shyButton or row.shyPress
 	local light = UI.rowLights[row]
@@ -1329,15 +1257,14 @@ function MENU.Hold(row, on)
 	end
 end
 
--- Plays the short grow of a menu that hangs from a row: from MENU.grow toward the row (menu.towardX, menu.towardY,
--- set as it is placed) to its place, fading in. Played backwards, so it ends as the menu is placed.
+-- Slides and fades the menu out of its row. menu.towardX and menu.towardY give the direction to the row. The animation
+-- plays backwards, so it ends with the menu in its real place.
 function MENU.Grow()
 	menu.growMove:SetOffset((menu.towardX or 0) * MENU.grow, (menu.towardY or 0) * MENU.grow)
 	menu.grow:Play(true)
 end
 
--- The row the open menu hangs from is `frame`, or holds it. For a hover: a row's own tooltip is not shown while
--- its menu is open.
+-- Whether `frame` is the row the open menu belongs to (opts.row), or is inside it. Its tooltip shouldn't show then.
 function UI.MenuHolds(frame)
 	local row = menu and menu:IsShown() and menu.held
 	while row and frame do
@@ -1347,166 +1274,134 @@ function UI.MenuHolds(frame)
 	return false
 end
 
--- A menu that belongs to a row (opts.row, opened by a right click) hangs beside the row: its near edge MENU.off
--- from the row's edge, its top level with the row's top. It is on the row's right while the screen has room
--- there, else on its left. With room on neither side (a row as wide as the screen) it is under the row, or above
--- it. It is raised or moved along only as far as the screen forces, and it never covers the row. Nothing here
--- reads the cursor, so a row always opens its menu in the same place. A tab of the accent fills the seam between
--- the row and the menu for as long as the menu is open. (The menu has the row's scale: the two measure alike.)
+-- Returns the frame a menu at `at` takes its scale from: the HUD piece it's in, or `at` itself. Some buttons in a piece
+-- have a larger scale than the piece, and their menu shouldn't.
+function MENU.ScaleFrom(at)
+	local HUD = Shy.HUD
+	return HUD and HUD.PieceOver and HUD.PieceOver(at) or at
+end
+-- The factor to turn sizes in `frame`'s units into the menu's.
+function MENU.From(frame)
+	local its, ours = frame:GetEffectiveScale(), menu:GetEffectiveScale()
+	return its == ours and 1 or its / ours
+end
+
+-- Places the menu next to its row (opts.row) and never over it: to the right, or else the left, or else below or above.
+-- It doesn't depend on the cursor, so a row's menu always opens in the same place.
+-- Returns false if the row has no position yet.
 function MENU.Beside(row)
 	local left, right, top, bottom = row:GetLeft(), row:GetRight(), row:GetTop(), row:GetBottom()
 	if not (left and right and top and bottom) then return false end
+	local k = MENU.From(row)
+	left, right, top, bottom = left * k, right * k, top * k, bottom * k
 	local toMenu = UIParent:GetEffectiveScale() / menu:GetEffectiveScale()
 	local screenWide, screenTall = UIParent:GetRight() * toMenu, UIParent:GetTop() * toMenu
 	local wide, tall = menu:GetWidth(), menu:GetHeight()
-	local need = wide + MENU.off + MENU.margin
-	local tab = menu.tab
-	tab:ClearAllPoints()
-	menu.gap:Hide()
+	-- The background reaches past the frame, so its edges are what has to clear the row and the screen.
+	local pad = MENU.housed[menu].pad
+	local need = wide + pad[1] + pad[3] + MENU.off + MENU.margin
 	if screenWide - right >= need or left >= need then
 		local leftward = screenWide - right < need
-		-- Raised until its foot is MENU.margin above the screen's foot, lowered until its top is that far under
-		-- the screen's top.
-		local lift = max(0, MENU.margin - (top - tall))
+		-- The background's top is level with the row's. Up or down to stay MENU.margin inside the screen.
+		local lift = max(0, MENU.margin - (top - tall - pad[2] - pad[4]))
 		lift = lift - max(0, top + lift - (screenTall - MENU.margin))
 		menu.leftward = leftward
 		menu.towardX, menu.towardY = leftward and 1 or -1, 0
 		menu:SetPoint(leftward and "TOPRIGHT" or "TOPLEFT", row, leftward and "TOPLEFT" or "TOPRIGHT",
-			leftward and -MENU.off or MENU.off, lift)
-		-- The tab: from the row's edge over the menu's outline, as tall as the part of the row the menu is level with.
-		local from, to = min(top, top + lift), max(bottom, top + lift - tall)
-		tab:SetPoint(leftward and "TOPRIGHT" or "TOPLEFT", row, leftward and "TOPLEFT" or "TOPRIGHT", 0, from - top)
-		tab:SetSize(MENU.off + MENU.edge, max(1, from - to))
-		tab:SetShown(from > to)
+			leftward and -MENU.off - pad[3] or MENU.off + pad[1], lift - pad[2])
 		return true
 	end
-	local up = bottom - MENU.off - tall < MENU.margin and screenTall - top > bottom
-	local shift = min(0, screenWide - MENU.margin - (left + wide))
-	shift = shift + max(0, MENU.margin - (left + shift))
+	local up = bottom - MENU.off - tall - pad[2] - pad[4] < MENU.margin and screenTall - top > bottom
+	local shift = min(0, screenWide - MENU.margin - (left + wide + pad[3]))
+	shift = shift + max(0, MENU.margin + pad[1] - (left + shift))
 	menu.leftward = nil
 	menu.towardX, menu.towardY = 0, up and -1 or 1
-	menu:SetPoint(up and "BOTTOMLEFT" or "TOPLEFT", row, up and "TOPLEFT" or "BOTTOMLEFT", shift, up and MENU.off or -MENU.off)
-	local from, to = max(left, left + shift), min(right, left + shift + wide)
-	tab:SetPoint(up and "BOTTOMLEFT" or "TOPLEFT", row, up and "TOPLEFT" or "BOTTOMLEFT", from - left, 0)
-	tab:SetSize(max(1, to - from), MENU.off + MENU.edge)
-	tab:SetShown(to > from)
+	menu:SetPoint(up and "BOTTOMLEFT" or "TOPLEFT", row, up and "TOPLEFT" or "BOTTOMLEFT", shift,
+		up and MENU.off + pad[4] or -MENU.off - pad[2])
 	return true
 end
 
 local function MenuPlace(opts)
 	local at = opts.at or opts.row or menu.owner
-	menu:SetScale(at:GetEffectiveScale() / UIParent:GetEffectiveScale())
+	menu:SetScale(MENU.ScaleFrom(at):GetEffectiveScale() / UIParent:GetEffectiveScale())
+	local k = MENU.From(at)
 	menu:ClearAllPoints()
 	local side, right, center = opts.side or "below", opts.align == "RIGHT", opts.align == "CENTER"
-	-- Above or below: the owner's corner on that side, or the middle of its edge.
 	local function Corner(edge) return center and edge or edge .. (right and "RIGHT" or "LEFT") end
-	local accent = menu.accent
-	accent:ClearAllPoints()
-	accent:SetPoint("TOPLEFT", MENU.edge, -MENU.edge)
-	accent:SetPoint("BOTTOMLEFT", MENU.edge, MENU.edge)
 	menu.tab:Hide()
 	menu.leftward = nil
-	if side == "cursor" and opts.row and MENU.Beside(opts.row) then return end
+	if side == "cursor" and (opts.row or opts.beside) and MENU.Beside(opts.row or at) then return end
+	-- How far the background reaches past the frame. The menu is moved by that, so it doesn't cover the button.
+	local pad = MENU.housed[menu].pad
 	if side == "cursor" then
 		local x, y = GetCursorPosition()
 		local scale = menu:GetEffectiveScale()
 		x, y = x / scale, y / scale
-		menu.gap:Hide()
-		-- Over a row you right-clicked: hung from it, its top on the row's top, from where you clicked. It
-		-- covers the row and moves with it. Past the screen's right edge it opens leftwards. (The menu wears
-		-- the row's scale, so the two measure alike.)
 		local left, top, right = at:GetLeft(), at:GetTop(), at:GetRight()
-		local tall = at:GetHeight() or 0
-		-- opts.clear: the menu never covers its owner (a thin bar). It opens under the owner at the cursor's x, or
-		-- above it when there is no room under it.
+		if left and top and right then left, top, right = left * k, top * k, right * k end
+		local tall = (at:GetHeight() or 0) * k
+		-- opts.clear: below the button, or above it if there's no room.
 		if opts.clear and left and top and tall > 0 then
-			local up = top - tall - menu:GetHeight() < MENU.margin
-			menu:SetPoint(up and "BOTTOMLEFT" or "TOPLEFT", at, up and "TOPLEFT" or "BOTTOMLEFT", x - left, up and MENU.off or -MENU.off)
+			local up = top - tall - menu:GetHeight() - pad[2] - pad[4] < MENU.margin
+			menu:SetPoint(up and "BOTTOMLEFT" or "TOPLEFT", at, up and "TOPLEFT" or "BOTTOMLEFT", x - left,
+				up and MENU.off + pad[4] or -MENU.off - pad[2])
 			return
 		end
-		-- Kept on the screen by its own measures: past the right edge it opens leftwards from the cursor, and
-		-- without room under it for its whole height it is raised until its foot is MENU.margin above the screen's.
 		local edge = UIParent:GetRight() * UIParent:GetEffectiveScale() / scale
-		local leftward = x + menu:GetWidth() > edge - MENU.margin
+		local high = menu:GetHeight() + pad[2] + pad[4]
+		local leftward = x + menu:GetWidth() + pad[1] + pad[3] > edge - MENU.margin
+		local out = leftward and -pad[3] or pad[1]
+		-- On a frame as tall as a row, the menu's top is level with the frame's top, and it moves with the frame.
 		if left and top and right and tall > 0 and tall <= MENU.rowMost and x >= left and x <= right then
-			local lift = max(0, MENU.margin - (top - menu:GetHeight()))
-			menu:SetPoint(leftward and "TOPRIGHT" or "TOPLEFT", at, "TOPLEFT", x - left, lift)
+			local lift = max(0, MENU.margin - (top - high))
+			menu:SetPoint(leftward and "TOPRIGHT" or "TOPLEFT", at, "TOPLEFT", x - left + out, lift - pad[2])
 			return
 		end
-		local lift = max(0, MENU.margin - (y - 2 - menu:GetHeight()))
-		menu:SetPoint(leftward and "TOPRIGHT" or "TOPLEFT", UIParent, "BOTTOMLEFT", leftward and x - 2 or x + 2, y - 2 + lift)
+		local lift = max(0, MENU.margin - (y - 2 - high))
+		menu:SetPoint(leftward and "TOPRIGHT" or "TOPLEFT", UIParent, "BOTTOMLEFT", x + (leftward and -2 or 2) + out, y - 2 - pad[2] + lift)
 		return
 	end
-	local height, below = menu:GetHeight(), at:GetBottom() or 0
-	if side == "below" and below < height + 6 and (at:GetTop() or 0) > below then side = "above" end
-	-- join: the menu overlaps the button's outline and the stretch between them is covered (menu.gap),
-	-- so button and menu read as one piece. Otherwise it sits 3 units clear.
-	local join = opts.join and not right and not center
-	-- from: flush with the part it drops from, a tab of the accent on its edge under that part (where it opened).
-	-- A menu dropped from its row (opts.row) hangs from the row the same way.
+	local height, below = menu:GetHeight(), (at:GetBottom() or 0) * k
+	if side == "below" and below < height + pad[2] + pad[4] + MENU.margin and (at:GetTop() or 0) * k > below then side = "above" end
+	-- opts.from: the menu touches the button, and menu.tab marks the part it opened from. opts.join: it touches the button.
+	-- Otherwise there are MENU.off units between them.
 	local from = side ~= "right" and (opts.from or (not opts.join and opts.row)) or nil
-	local lap, clear = join and MENU.edge or (from and 0 or -3), join and -1 or 0
-	-- (A look's own ground stands past the frame: its line meets the owner where the frame did, and never laps it.)
-	local out = MENU.Out()
-	if out then
-		lap = min(lap, 0) - ((side == "above" and out[4]) or (side == "right" and out[1]) or out[2])
-		clear = ((side == "right" or center) and 0) or (right and -out[3]) or out[1]
-	end
-	local gap, tab = menu.gap, menu.tab
-	gap:SetShown(join == true)
-	gap:ClearAllPoints()
-	tab:SetShown(from ~= nil)
+	local off = (from or opts.join) and 0 or MENU.off
+	-- The side of the background is level with the side of the button.
+	local clear = (center and 0) or (right and -pad[3]) or pad[1]
+	local tab = menu.tab
+	tab:SetShown(from ~= nil and menu.style.design == true)
 	tab:ClearAllPoints()
 	if from then
 		local edge = side == "above" and "BOTTOM" or "TOP"
 		local onIt = side == "above" and "TOP" or "BOTTOM"
-		local y = side == "above" and -lap or lap
 		tab:SetHeight(MENU.tab)
-		tab:SetPoint(edge .. "LEFT", from, onIt .. "LEFT", 0, y)
-		tab:SetPoint(edge .. "RIGHT", from, onIt .. "RIGHT", 0, y)
+		tab:SetPoint(edge .. "LEFT", from, onIt .. "LEFT")
+		tab:SetPoint(edge .. "RIGHT", from, onIt .. "RIGHT")
 	end
-	-- (The way back to what it opened on, for the grow of a menu dropped from its row.)
 	menu.towardX, menu.towardY = side == "right" and -1 or 0, (side == "above" and -1) or (side == "right" and 0) or 1
 	if side == "right" then
-		-- Down from the owner's top, or up from its bottom when it is low on the screen.
 		local up = below < height
-		menu:SetPoint(up and "BOTTOMLEFT" or "TOPLEFT", at, up and "BOTTOMRIGHT" or "TOPRIGHT", -lap, up and clear or -clear)
-		gap:SetPoint(up and "BOTTOMLEFT" or "TOPLEFT", 0, up and 2 or -2)
-		gap:SetSize(MENU.edge, at:GetHeight() - 2)
+		menu:SetPoint(up and "BOTTOMLEFT" or "TOPLEFT", at, up and "BOTTOMRIGHT" or "TOPRIGHT", off + pad[1], up and pad[4] or -pad[2])
 	elseif side == "above" then
-		menu:SetPoint(Corner("BOTTOM"), at, Corner("TOP"), clear, -lap)
-		gap:SetPoint("BOTTOMLEFT", 2, 0)
-		gap:SetSize(at:GetWidth() - 2, MENU.edge)
-		-- Joined, the accent line runs through into the button's own.
-		if join then accent:SetPoint("BOTTOMLEFT", MENU.edge, 0) end
+		menu:SetPoint(Corner("BOTTOM"), at, Corner("TOP"), clear, off + pad[4])
 	else
-		menu:SetPoint(Corner("TOP"), at, Corner("BOTTOM"), clear, lap)
-		gap:SetPoint("TOPLEFT", 2, 0)
-		gap:SetSize(at:GetWidth() - 2, MENU.edge)
-		if join then accent:SetPoint("TOPLEFT", MENU.edge, 0) end
+		menu:SetPoint(Corner("TOP"), at, Corner("BOTTOM"), clear, -off - pad[2])
 	end
 end
 
--- A press on something that can be clicked and dragged: one rule for the whole family. From the left button going
--- down the press is undecided. It is a drag once the mouse is UI.MOTION.pull screen pixels from where it was
--- pressed (across plus up), and it stays a drag until the button is let go, however the drag ends: no click counts
--- for it. A press that never went that far is a click.
---   UI.Pull.Down(widget)           the left button went down on it (from its OnMouseDown). One press may be told by
---                                  more than one widget in its frame (a header, then its window): each is part of
---                                  the same press
---   UI.Pull.Dragged(widget)        true from the frame its press became a drag until the frame after the button is
---                                  let go. A click handler asks it first and does nothing while it is true
---   UI.Pull.Held()                 the first widget of the press now, decided or not; nil once the button is up
---   UI.Pull.Far(x0, y0, x, y)      whether the mouse at x, y is a drag's distance from a press at x0, y0
---   UI.Pull.On(fn)                 fn(widget, x, y) runs once for each widget of a press as it becomes a drag (x, y:
---                                  where it was pressed, screen pixels)
--- Cost: nothing runs while no button is down. While one is, one cursor read a frame until the press is decided,
--- then one look at the button a frame until it is let go. Nothing is made for a press.
+-- UI.Pull tells clicks from drags. A press is a drag once the mouse has moved UI.MOTION.pull screen pixels (across plus
+-- up), and stays one until the button is released. Otherwise it's a click.
+--   UI.Pull.Down(widget)           call it from OnMouseDown for the left button. Several widgets can do so in the same
+--                                  frame (a header and its window). They then share the press.
+--   UI.Pull.Dragged(widget)        true during a drag, and one frame longer. Click handlers should do nothing then.
+--   UI.Pull.Far(x0, y0, x, y)      whether two points are far enough apart for a drag
+--   UI.Pull.On(fn)                 calls fn(widget, x, y) for each widget when its press becomes a drag. x, y: where it
+--                                  was pressed, in screen pixels.
 do
 	local P = { frame = CreateFrame("Frame") }
 	UI.Pull = P
-	-- The press now: its widgets (n of them), where and when it was pressed, whether it is a drag, whether the
-	-- button is up.
+	-- The current press. Its n widgets are at now[1] to now[n].
 	local now = { n = 0, x = 0, y = 0, at = 0, drag = false, up = false }
 	local heard = {}
 	local abs = math.abs
@@ -1522,8 +1417,7 @@ do
 		end
 	end
 
-	-- Looks at the mouse once, while the press is undecided: a drag's distance away, it is a drag from now on. Its
-	-- widgets are told only while the button is still held: nothing is carried once it is let go.
+	-- Checks whether the press has become a drag. The On functions only run if the button is still down.
 	local function Decide()
 		local x, y = GetCursorPosition()
 		if not P.Far(now.x, now.y, x, y) then return end
@@ -1535,7 +1429,7 @@ do
 	local function Step()
 		if now.n == 0 then return false end
 		if not IsMouseButtonDown("LeftButton") then
-			-- (Kept one frame past the release: the click that comes with it still sees the drag.)
+			-- Keep it for one more frame, so the OnClick of the release still sees the drag.
 			if now.up then
 				for i = 1, now.n do now[i] = nil end
 				now.n, now.drag, now.up = 0, false, false
@@ -1557,8 +1451,7 @@ do
 	end
 
 	function P.Down(widget)
-		-- (Another widget told in the same frame as the press, before it is decided: the same press. A widget told
-		-- again is a new press: one press reaches a widget once.)
+		-- Another widget in the same frame joins the press. The same widget again is a new press.
 		local at = GetTime()
 		if now.n > 0 and not now.up and not now.drag and now.at == at and not Has(widget) then
 			now.n = now.n + 1
@@ -1572,74 +1465,70 @@ do
 	end
 	function P.Dragged(widget)
 		if widget == nil or not Has(widget) then return false end
-		-- (Asked before a frame looked: a press that went a drag's distance is no click either.)
+		-- The mouse may have moved since the last frame.
 		if not now.drag and not now.up then Decide() end
 		return now.drag
 	end
-	function P.Held() return not now.up and now[1] or nil end
 	function P.On(fn) heard[#heard + 1] = fn end
 end
 
--- Secure overlays: protected actions (raid markers, pings, an item used on another) are blocked from addon
--- code even on a hardware click, but work from the game's SecureActionButton. A pool of those lies over our
--- own widgets to take the click:
---   local over = UI.SecureOver(prefix, opts)   -- prefix names the buttons (prefix .. n)
---   over:Lay(widget, attrs, area)   a button over widget, set to attrs (the button's attributes; another table
---                                   sets them afresh). area: a frame the widget must lie wholly inside (a list
---                                   that scrolls), or nil. The button, or nil (in a fight, out of the area)
---   over:Done()                     after a round of Lays: puts away the buttons not laid in it
---   over:Clear()                    puts them all away
---   over:Shown()                    the buttons on the screen
---   over:Under(widget, area)        the one button of a pool made with `hover`, over the widget the mouse is on:
---                                   called from the widget's OnEnter, so nothing has to be laid again as a list
---                                   scrolls or a window moves
--- opts: strata, level (where they stand; else just over the widget), click(widget, button, b) once a click
--- is done (sounds and what follows it), again() when a fight ends (lay them again), hover(widget) -> the
--- attributes a button under the mouse has on that widget now, or nil for none (another table when they change).
--- Such a button leaves with the mouse, and at once when its widget moves, goes or answers another table: it
--- never stands on a row with another row's attributes. The widget is told the mouse came and went as before.
--- While a mouse button is down it stays where it is, its attributes taken off once they no longer fit: the game
--- lets a dragged thing go on what the mouse is over only while the button it was dragged from still stands.
--- It acts as the mouse button is let go. A widget that can be dragged tells its presses to UI.Pull: once one is a
--- drag the button over it is spent, and neither its action nor opts.click follows.
--- On a gamepad the navigation runs a widget's OnEnter as it stops there, so the button is laid as for the mouse. A on
--- the widget then presses that button (the footer binds it: UI\Footer.lua), as a click would.
---   UI.SecureOverOf(widget)         the secure button over widget now (a pool's, or one that stands), or nil. Its
---                                   padClick is the binding that clicks it ("name:LeftButton")
---   UI.SecureCover(widget, button, name)  a secure button named `name` that stands over widget by itself (a game
---                                   click's), for UI.SecureOverOf. Its showing and hiding must call
---                                   UI.SecureCoverMoved, which wakes the footer
+-- Secure buttons over our widgets. Protected actions (raid markers, pings, using an item) are blocked when addon code
+-- does them, even from a click, but Blizzard's SecureActionButton can do them.
+--   local over = UI.SecureOver(prefix, opts)   -- a pool of buttons, named prefix .. n
+--   over:Lay(widget, attrs, area) -> button   puts a button over the widget with these attributes. To change them pass
+--                                   another table: the same table isn't read again. area: a frame the widget must be
+--                                   completely inside, such as its scroll list. nil in combat, during a drag, outside the
+--                                   area, or if the widget has no position.
+--   over:Done()                     call it after a round of Lays: hides the buttons that weren't used
+--   over:Clear()                    hides them all
+--   over:Shown()                    a list of the shown buttons
+--   over:Under(widget, area)        for pools with opts.hover: one button that's only over the hovered widget. Call it from
+--                                   the widget's OnEnter. Lists can then scroll without placing buttons again.
+-- opts:
+--   strata, level                   defaults: just above the widget
+--   click(widget, mouseButton, button)   after a click
+--   again()                         after combat, to place the buttons again
+--   hover(widget) -> attrs          for Under: the widget's attributes now, or nil for no button. Return the same table
+--                                   until they change.
 --
--- The buttons are children of UIParent placed by coordinates, never parented or anchored to the widget:
--- anything a protected frame is anchored to becomes protected, and our windows must stay free to move and
--- hide in a fight. They are made, placed and hidden only out of combat, and hidden at PLAYER_REGEN_DISABLED
--- (which fires just before lockdown); the widgets under them then do nothing until the fight is over.
+-- The action happens on release. The widget's OnEnter, OnLeave, OnMouseDown and OnMouseUp still run. If the widget can
+-- be dragged, it must call UI.Pull.Down, so that a drag doesn't end in a click.
+-- A button from Under is hidden when the mouse leaves, or when its widget moves, hides or gets other attributes. While a
+-- mouse button is down it only loses its attributes ("spent"), because the game drops a dragged item only if the button it
+-- came from is still shown.
 --
--- Picking a thing up, or letting it go on something, can be theirs too. The cursor changing makes the game show or
--- hide the action bars' empty buttons inside that very call, and a call of ours can leave the bars' own state
--- tainted until a reload: in a fight the game is then kept from its own bars. A drag from a button laid with
--- these attributes, or something let go on it, is the game's secure code's. It is a layer over a widget that
--- still works by itself (these buttons are away in a fight, and a click on one picks nothing up):
---   pick = kind, pick1, pick2   what a drag from it picks up
---   drop = kind, drop1, drop2   what is done with a thing let go on it
--- kind and its values as the game's secure handlers take them: "bagslot" (bag, slot), "bag" (inventory slot),
--- "inventory" (slot), "item" (id), "spell" (id), "macro" (index), "merchant" (index), "petaction" (index),
--- "action" (slot). With something already held, each puts it down there, as the game's own call does.
---   UI.SecurePick(button)       a protected button of an addon's own picks up and takes by those attributes too
+-- With a gamepad, moving to a widget runs its OnEnter, and UI/Footer.lua binds A to the button over it. That uses:
+--   UI.SecureOverOf(widget)         the secure button over a widget, or nil. button.padClick is the binding that clicks it,
+--                                   "name:LeftButton".
+--   UI.SecureCover(widget, button, name)   registers a secure button from outside a pool, whose global name is `name`.
+--                                   Call UI.SecureCoverMoved() whenever it's shown or hidden.
+--
+-- The buttons are placed on UIParent by coordinates and never anchored to the widget. A frame that a protected frame is
+-- anchored to becomes protected too, and our windows must be able to move and hide in combat. So the buttons can only be
+-- made, moved and hidden out of combat. PLAYER_REGEN_DISABLED, which comes just before the lockdown, hides them all, and
+-- the widgets under them do nothing until combat ends.
+--
+-- These attributes let the game's secure code pick up and drop things. If our code does it, the action bars show or hide
+-- their empty buttons within our call. That can taint them, and then the game can't update them in combat until a reload.
+--   pick = kind, pick1, pick2   what a drag from the button picks up
+--   drop = kind, drop1, drop2   what happens when something is dropped on it
+-- kind: "bagslot" (bag, slot), "bag" (inventory slot), "inventory" (slot), "item" (id), "spell" (id), "macro" (index),
+-- "merchant" (index), "petaction" (index) or "action" (slot). If something is held already, pick puts it down there.
+-- The widget needs handlers for this too, since the buttons are hidden in combat.
+--   UI.SecurePick(button)       makes any protected button use these attributes
 do
 	local pools = {}
 	local Over = {}
 	Over.__index = Over
 
 	local PICK = {
-		header = nil,   -- the protected frame the snippets run against
+		header = nil,   -- the frame SecureHandlerWrapScript needs
 		OnDragStart = [[ local kind = self:GetAttribute("pick") if kind then return kind, self:GetAttribute("pick1"), self:GetAttribute("pick2") end ]],
 		OnReceiveDrag = [[ local kind = self:GetAttribute("drop") if kind then return kind, self:GetAttribute("drop1"), self:GetAttribute("drop2") end ]],
 	}
-	local picking = setmetatable({}, { __mode = "k" })   -- button -> true: wrapped
+	local picking = setmetatable({}, { __mode = "k" })   -- the buttons already done
 
-	-- Once a button, out of a fight (it is protected). A script of its own for either is kept: it runs when the
-	-- attribute for it is unset.
+	-- Call it out of combat. The button's OnDragStart and OnReceiveDrag still run when the attribute isn't set.
 	function UI.SecurePick(button)
 		if picking[button] then return end
 		picking[button] = true
@@ -1649,8 +1538,8 @@ do
 		end
 	end
 
-	-- A secure button came onto a widget or went: on a gamepad, A is bound again to what it presses now. (Only then:
-	-- a menu lays its rows every frame.)
+	-- Call it when a secure button was shown or hidden, so the footer updates what A does. Not on every Lay: menus call that
+	-- every frame.
 	function UI.SecureCoverMoved()
 		if UI.PadFootSoon and UI.PadOn() then UI.PadFootSoon() end
 	end
@@ -1659,11 +1548,11 @@ do
 		local was = b:IsShown()
 		b:Hide()
 		b.widget, b.attrs, b.left, b.foot, b.out, b.spent = nil, nil, nil, nil, nil, nil
-		if b.at then b.at.x = nil end   -- (placed again when next laid)
+		if b.at then b.at.x = nil end   -- so the next Lay places it again
 		if was then UI.SecureCoverMoved() end
 	end
 
-	-- One that no longer fits its widget with the mouse still down: it does nothing more, and stays for the drag.
+	-- Takes a button's action away but keeps it shown.
 	local function Spend(b)
 		if b.spent then return end
 		b.spent = true
@@ -1671,8 +1560,7 @@ do
 		wipe(b.set)
 	end
 
-	-- A button under the mouse whose widget moved under it (a list scrolled, a window dragged), went, or now
-	-- answers other attributes (the list filled again), or which the mouse left: away, once no mouse button is down.
+	-- OnUpdate for the buttons of Under. b.out: the mouse has left.
 	local Stays = Shy.Clocked("frame: a secure button under the mouse", function(b)
 		local widget = b.widget
 		if not widget or InCombatLockdown() then return end
@@ -1692,14 +1580,13 @@ do
 		local b = pool.buttons[index]
 		if b then return b end
 		b = CreateFrame("Button", pool.prefix .. index, UIParent, "SecureActionButtonTemplate")
-		b.padClick = pool.prefix .. index .. ":LeftButton"   -- (a gamepad's A bound to it: UI.SecureOverOf)
+		b.padClick = pool.prefix .. index .. ":LeftButton"
 		b:RegisterForClicks("AnyUp", "AnyDown")
-		-- It acts when the button is let go, never as it goes down (SecureActionButton_ShouldUseOnKeyDown): a press
-		-- on a widget that can be dragged is a click only once it ends without a drag (UI.Pull).
+		-- Act on release (see SecureActionButton_ShouldUseOnKeyDown), because a press can still become a drag.
 		b:SetAttribute("useOnKeyDown", false)
 		b:Hide()
 		b.set, b.pool = {}, pool
-		-- Hover and press go to the widget under it, for its look. The press goes with its mouse button.
+		-- Runs the widget's script, for its hover and pressed look.
 		local function Tell(script)
 			return function(self, ...)
 				local widget = self.widget
@@ -1709,7 +1596,6 @@ do
 		end
 		local came, went = Tell("OnEnter"), Tell("OnLeave")
 		if pool.opts.hover then
-			-- (Left: put away by Stays, at once unless a drag from it is still on its way.)
 			b:SetScript("OnEnter", function(self)
 				self.out = nil
 				came(self)
@@ -1735,13 +1621,11 @@ do
 	end
 
 	function Over:Lay(widget, attrs, area)
-		-- (None over a widget whose press is a drag: its release must find nothing to click.)
 		if InCombatLockdown() or UI.Pull.Dragged(widget) then return end
 		local left, foot, width, height = widget:GetLeft(), widget:GetBottom(), widget:GetWidth(), widget:GetHeight()
 		if not (left and foot) then return end
 		if area then
 			local top, bottom = area:GetTop(), area:GetBottom()
-			-- Not over a widget scrolled out of view.
 			if not (top and bottom and foot >= bottom - 1 and foot + height <= top + 1) then return end
 		end
 		self.used = self.used + 1
@@ -1753,7 +1637,7 @@ do
 				b:SetAttribute(key, value)
 				b.set[key] = true
 			end
-			-- (Only one that picks something up takes a drag: on the rest a press that slips is still a click.)
+			-- Without a pick, don't register for drags: a slightly moved press should still click.
 			if attrs.pick then b:RegisterForDrag("LeftButton") else b:RegisterForDrag() end
 			b.attrs = attrs
 		end
@@ -1762,7 +1646,7 @@ do
 		local scale = widget:GetEffectiveScale() / UIParent:GetEffectiveScale()
 		local strata = self.opts.strata or widget:GetFrameStrata()
 		local level = self.opts.level or (widget:GetFrameLevel() + 10)
-		-- (Placed again only when it stands elsewhere, to a tenth of a unit.)
+		-- Only place it again if it moved by a tenth of a unit or more.
 		local at = b.at
 		if not at then
 			at = {}
@@ -1800,7 +1684,7 @@ do
 		if b or not IsMouseButtonDown() then
 			self:Done()
 		else
-			-- (A drag from the one that stands is still on its way: Stays puts it away when the mouse is let go.)
+			-- A drag from the shown button isn't over yet. Stays hides it on release.
 			self.used = 0
 			for _, other in ipairs(self.buttons) do other.out = true end
 		end
@@ -1821,7 +1705,7 @@ do
 		return pool
 	end
 
-	local covers = setmetatable({}, { __mode = "k" })   -- widget -> the button that stands over it
+	local covers = setmetatable({}, { __mode = "k" })   -- widget -> its button
 	function UI.SecureCover(widget, button, name)
 		button.padClick = name .. ":LeftButton"
 		covers[widget] = button
@@ -1837,7 +1721,6 @@ do
 		end
 	end
 
-	-- A press on a widget became a drag: the button over it does nothing more, wherever the mouse is let go.
 	UI.Pull.On(function(widget)
 		if InCombatLockdown() then return end
 		for _, pool in ipairs(pools) do
@@ -1847,7 +1730,6 @@ do
 		end
 	end)
 
-	-- Put away while it is still allowed; laid again once the fight is over.
 	local watch = CreateFrame("Frame")
 	watch:RegisterEvent("PLAYER_REGEN_DISABLED")
 	watch:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -1855,7 +1737,6 @@ do
 		for _, pool in ipairs(pools) do
 			if event == "PLAYER_REGEN_DISABLED" then
 				pool.used = 0
-				-- (One already away is left be: nothing protected is touched that needn't be.)
 				for _, b in ipairs(pool.buttons) do
 					if b:IsShown() then Away(b) end
 				end
@@ -1866,26 +1747,23 @@ do
 	end)
 end
 
--- Secure rows: a menu item may carry the attributes of a secure button laid over its row:
+-- Secure rows. An item's `secure` holds the attributes of a secure button that's put over its row:
 --   secure = { type = "raidtarget", action = "set", marker = 8, unit = "target" }
 --   secure = { type = "macro", macrotext = "/ping [@target] 1" }
--- Such rows do nothing in a fight until the menu is opened again after it.
+-- These rows do nothing in combat.
 local secureRows = UI.SecureOver("ShyMenuSecureRow", {
 	strata = "FULLSCREEN_DIALOG", level = 200,   -- above the menu's rows
 	click = function(row)
 		Sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
 		local item = row and row.item
-		-- What a secure row does of its own, after the game's action (a tell menu remembering the chat picked).
 		if item and item.after then item.after(item, menu and menu.owner) end
 		if not (item and item.keep) then UI.CloseMenu() end
 	end,
 })
 
--- Lays a secure button over every visible secure row, at the row's current position.
+-- Puts secure buttons over the visible secure rows. Runs every frame, so levels without any are skipped (m.secures).
 local function PlaceSecureRows()
 	if InCombatLockdown() or not (menu and menu:IsShown()) then return end
-	-- Only a level that has secure rows (m.secures, counted as it is laid out) is walked. With none in any level,
-	-- this frame and the last, there is nothing to lay or to put away.
 	local any = false
 	local m = menu
 	while m and m:IsShown() do
@@ -1903,21 +1781,18 @@ local function PlaceSecureRows()
 	MENU.secured = any
 end
 
--- The secure buttons currently shown.
+-- A list of the shown secure buttons.
 function UI.MenuSecureRows()
 	return secureRows:Shown()
 end
 
--- In the game's gamepad navigation a secure row is a stop like any other. A on it presses the secure button over it
--- (the row does nothing of its own): the footer binds A so while the pad is on the row (UI.SecureOverOf). (Not the
--- button made the level's child, for the navigation to find it: a menu with a protected child is protected, and so
--- then is what it hangs from.)
+-- Don't make the secure buttons children of the menu so that the gamepad can find them. That would protect the menu, and
+-- the frame it's anchored to. The gamepad stops on the row instead, and A clicks the button (UI.SecureOverOf).
 
--- The gamepad pushed past a level's last stop: the way its flyouts open, the row's opens and the pad goes into it;
--- back, out of a flyout, to its row. On a slider row, left and right move the slider a step.
+-- What left and right do on a gamepad in a menu: open or close a submenu, or move a slider.
 UI.PadEdge(function(direction)
 	local at = UI.PadAt()
-	local row = at and ((at.item and at.level) and at or at.widget)   -- (a secure row's button: its row)
+	local row = at and ((at.item and at.level) and at or at.widget)   -- at.widget: the row of a secure button
 	if not (row and row.item and row.level and UI.InMenu(row)) then return end
 	local m, item = row.level, row.item
 	local slider = row.widget and row.widget.slider
@@ -1935,154 +1810,125 @@ UI.PadEdge(function(direction)
 	end
 end)
 
--- A menu's housing, the one every menu wears (ours, and the game's own as ShySkin dresses them): a black
--- outline, a steel one inside it, the panel's fill inside that, the dark rail down the left of the fill (for the
--- rows' icons and checks; its width the caller's) with a rule along it, and the accent line, the menu's only
--- accent color, which the caller stands (down the left edge, inside the outline). Textures on `f`'s BACKGROUND
--- layer, painted by the theme. UI.MENU_ROW is a row's measures, for laying one out as ours are.
---   local parts = UI.MenuHousing(f)   -- fill, steel, inside, rail, railRule, accent
--- (rail: the rail's width; railIcons: its width in a menu whose rows wear pictures, `icon` across.)
--- A look with a menu ground of its own (its `menu`) wears that instead: Put(nine, f) lays it on nine textures round
--- the frame, PAD is how far its line stands past the frame (left, top, right, bottom). Everything on the frame's
--- BACKGROUND is put away for it. parts.Worn(f, pad) is told each time (pad: nil in the flat housing).
-UI.MENU_ROW = { edge = MENU.edge, pad = MENU.pad, rail = MENU.rail, railIcons = math.max(MENU.rail, MENU.icon + 10),
-	inset = MENU.inset, gap = MENU.gap, check = MENU.check, icon = MENU.icon, row = MENU.row, rule = MENU.rule,
-	tail = MENU.tail, caretPad = MENU.caretPad, over = MENU.over }
+-- UI.MenuHousing(f) -> housing. The background of a menu, also used by ShySkin on Blizzard's menus. In a design it's a UI.Panel
+-- with the look's small border, on a frame one level below `f`. In a look that copies Blizzard's menus it's that look's art.
+--   housing:Fit(head)     updates it for the current theme. Call it before you place the menu. head: the height of the
+--                         header, or nil without one. It's also updated on each theme change.
+--   housing:Blind(on)     on: the frame's size is secret, as for a unit's menu in an instance. Some looks need the size to
+--                         place their art, so it then has the default look. Call it before you anchor the frame.
+--   housing.style         the style it was last fitted for (UI.MenuStyle)
+--   housing.pad           how far it reaches past the frame: { left, top, right, bottom }
+--   housing.margin        the part of that where only a border's ornaments are, like vines
+--   housing.OnFit         set this to a function(f, housing) to call after each update
+--
+-- UI.MENU_ROW: the sizes of our rows (see MENU).
+UI.MENU_ROW = { edge = MENU.edge, gap = MENU.gap, icon = MENU.icon, row = MENU.row }
 
-MENU.housed = setmetatable({}, { __mode = "k" })   -- a menu's frame -> its housing's parts
--- How far the look's ground stands past a menu's frame, nil in the flat housing.
-function MENU.Out()
-	local look = UI.LookSays("menu")
-	return look and look.PAD or nil
+MENU.housed = setmetatable({}, { __mode = "k" })   -- a menu's frame -> its housing
+MENU.Housing = {}
+MENU.Housing.__index = MENU.Housing
+
+function MENU.Housing:Panel()
+	local panel = CreateFrame("Frame", nil, self.frame)
+	UI.Panel(panel, { hud = true, mini = true, tip = true, brackets = false, title = MENU.header, fill = C.tip })
+	-- `tip` makes the look's background more solid. It's set after the first paint, so paint again.
+	UI.SetFill(panel, C.tip)
+	self.panel = panel
+	return panel
 end
-function MENU.Wear(f)
-	local parts = MENU.housed[f]
-	local look = UI.LookSays("menu") or nil
-	local own = look ~= nil
-	if own then
-		parts.ground = parts.ground or {}
-		for i = #parts.ground + 1, 9 do parts.ground[i] = f:CreateTexture(nil, "BORDER", nil, -8) end
-		look.Put(parts.ground, f)
-	end
-	if own ~= (parts.own or false) then
-		parts.own = own
-		f:SetDrawLayerEnabled("BACKGROUND", not own)
-		for _, t in ipairs(parts.ground) do t:SetShown(own) end
-	end
-	if parts.Worn then parts.Worn(f, own and look.PAD or nil) end
+
+function MENU.Housing:Blind(on)
+	on = on == true
+	if on == self.blind then return end
+	self.blind = on
+	local panel = self.panel or self:Panel()
+	panel.shyLook.told = on and { MENU.min, MENU.min, UI.Per(UIParent) } or nil
+	UI.SetLook(panel, on and Theme.LOOK_DEFAULT or nil)
 end
-Shy:On("SHY_THEME", function() Shy.EachSeen(MENU.housed, MENU.Wear) end)
--- (A menu stays as far inside the screen as its ground reaches.)
-function MENU.Clamp(f, pad)
-	local m = MENU.margin
-	if pad then
-		f:SetClampRectInsets(-m - pad[1], m + pad[3], m + pad[2], -m - pad[4])
+
+function MENU.Housing:FitPanel(head)
+	local f, panel, pad = self.frame, self.panel or self:Panel(), self.pad
+	local h = panel.shyLook
+	-- With the border's inside one unit past the frame's edge, there's a small gap between it and the rows.
+	local l, t, r, b = UI.LookInside(h)
+	l, t, r, b = max(0, l - 1), max(0, t - 1), max(0, r - 1), max(0, b - 1)
+	local margin = UI.LookMargin(h.look, true, h)
+	self.margin = margin
+	pad[1], pad[2], pad[3], pad[4] = l + margin, t + margin, r + margin, b + margin
+	panel:ClearAllPoints()
+	panel:SetPoint("TOPLEFT", -l, t)
+	panel:SetPoint("BOTTOMRIGHT", r, -b)
+	local level = f:GetFrameLevel()
+	if not issecretvalue(level) then panel:SetFrameLevel(max(0, level - 1)) end
+	panel:Show()
+	-- The title bar is as high as the header plus the border above it.
+	local top = h.headStripTop
+	local strip = head and t + MENU.edge + head - top or 0
+	local zone = head and top + strip + UI.LINE or 0
+	if h.zoneHead ~= zone then
+		h.headStripH, h.headStripH0, h.headLine = strip, strip, top + strip
+		h.zoneHead, h.zoneHead0 = zone, zone
+		h.headParts.height = strip
+		UI.HeadLay(h)
+	end
+	UI.PanelHead(panel, head ~= nil)
+	UI.LookFit(h)
+end
+
+function MENU.Housing:Fit(head)
+	local style, ground = UI.MenuStyle(), self.ground
+	self.style, self.head = style, head
+	if style.design then
+		self:FitPanel(head)
 	else
-		f:SetClampRectInsets(-m, m, m, -m)
+		for i = #ground + 1, 9 do ground[i] = self.frame:CreateTexture(nil, "BORDER", nil, -8) end
+		style.Put(ground, self.frame)
+		for i = 1, 4 do self.pad[i] = style.PAD[i] end
+		self.margin = 0
+		if self.panel then self.panel:Hide() end
 	end
+	for _, t in ipairs(ground) do t:SetShown(not style.design) end
+	if self.OnFit then self.OnFit(self.frame, self) end
 end
 
 function UI.MenuHousing(f)
-	local parts = {}
-	parts.fill = f:CreateTexture(nil, "BACKGROUND", nil, -8)
-	parts.fill:SetAllPoints()
-	parts.fill:SetColorTexture(0, 0, 0, 1)
-	parts.steel = f:CreateTexture(nil, "BACKGROUND", nil, -7)
-	parts.steel:SetPoint("TOPLEFT", 1, -1)
-	parts.steel:SetPoint("BOTTOMRIGHT", -1, 1)
-	Theme.Paint(parts.steel, Theme.skin.metal, 0.6)
-	parts.inside = f:CreateTexture(nil, "BACKGROUND", nil, -6)
-	parts.inside:SetPoint("TOPLEFT", MENU.edge, -MENU.edge)
-	parts.inside:SetPoint("BOTTOMRIGHT", -MENU.edge, MENU.edge)
-	Theme.Paint(parts.inside, C.panel, 1)
-	parts.rail = f:CreateTexture(nil, "BACKGROUND", nil, -5)
-	parts.rail:SetPoint("TOPLEFT", MENU.edge, -MENU.edge)
-	parts.rail:SetPoint("BOTTOMLEFT", MENU.edge, MENU.edge)
-	parts.rail:SetWidth(MENU.rail)
-	parts.rail:SetColorTexture(0, 0, 0, 0.38)
-	parts.railRule = f:CreateTexture(nil, "BACKGROUND", nil, -4)
-	parts.railRule:SetPoint("TOPLEFT", parts.rail, "TOPRIGHT", -1, 0)
-	parts.railRule:SetPoint("BOTTOMLEFT", parts.rail, "BOTTOMRIGHT", -1, 0)
-	parts.railRule:SetWidth(1)
-	Theme.Paint(parts.railRule, C.border, 1)
-	parts.accent = f:CreateTexture(nil, "BACKGROUND", nil, -1)
-	parts.accent:SetWidth(2)
-	Theme.Paint(parts.accent, Theme.Accent)
-	MENU.housed[f] = parts
-	MENU.Wear(f)
-	return parts
+	local housing = setmetatable({ frame = f, ground = {}, pad = { 0, 0, 0, 0 }, margin = 0, blind = false }, MENU.Housing)
+	MENU.housed[f] = housing
+	housing:Fit()
+	return housing
 end
 
--- A menu's divider, the one every menu draws (ours, and the game's own as ShySkin dresses them): a groove, a dark pixel
--- over a lit one, on the screen's pixels, along the middle of a row from `left` in to its right end. The lit one is in
--- the text's color, so it shows on any panel the words read on.
---   local rule = UI.MenuRule(parent)   rule:Lay(row, left, per)   (per: pixels a unit there; nil: the row's own now)
---   rule:SetShown(on)   rule:Hide()
-do
-local Rule = {}
-Rule.__index = Rule
--- (`right`: how far inside the row's right end the rule stops. None: at the end.)
-function Rule:Lay(row, left, per, right)
-	per = per or UI.Per(row)
-	right = right or 0
-	local pixel = per and 1 / per or 1
-	local dark, lit = self.dark, self.lit
-	if self.file then
-		self.file = nil
-		dark:SetColorTexture(0, 0, 0, 0.6)
-	end
-	dark:ClearAllPoints()
-	dark:SetPoint("BOTTOMLEFT", row, "LEFT", left, 0)
-	dark:SetPoint("BOTTOMRIGHT", row, "RIGHT", -right, 0)
-	dark:SetHeight(pixel)
-	lit:ClearAllPoints()
-	lit:SetPoint("TOPLEFT", row, "LEFT", left, 0)
-	lit:SetPoint("TOPRIGHT", row, "RIGHT", -right, 0)
-	lit:SetHeight(pixel)
-end
--- A look's own rule (its menu's `divider`: file, tall): its art across the row's middle, in place of the groove.
-function Rule:Art(row, art)
-	local dark = self.dark
-	if self.file ~= art.file then
-		self.file = art.file
-		dark:SetTexture(art.file)
-	end
-	dark:ClearAllPoints()
-	dark:SetPoint("LEFT", row, "LEFT")
-	dark:SetPoint("RIGHT", row, "RIGHT")
-	dark:SetHeight(art.tall)
-end
-function Rule:SetShown(on)
-	self.dark:SetShown(on)
-	self.lit:SetShown(on and not self.file)
-end
-function Rule:Hide() self:SetShown(false) end
-function UI.MenuRule(parent)
-	local rule = setmetatable({ dark = parent:CreateTexture(nil, "ARTWORK"), lit = parent:CreateTexture(nil, "ARTWORK") }, Rule)
-	rule.dark:SetColorTexture(0, 0, 0, 0.6)
-	Theme.Paint(rule.lit, C.text, 0.16)
-	for _, line in ipairs({ rule.dark, rule.lit }) do
-		line:SetSnapToPixelGrid(true)
-		line:SetTexelSnappingBias(0)
-	end
-	return rule
-end
+-- Keeps the menu's background MENU.margin inside the screen.
+function MENU.Clamp(f, housing)
+	local m, pad = MENU.margin, housing.pad
+	f:SetClampRectInsets(-m - pad[1], m + pad[3], m + pad[2], -m - pad[4])
 end
 
--- A divider between two things side by side on one line (the info bar's plugins), in the look's own make: its
--- `divider` (UI.LookKind), else the family's groove (the menu's rule stood on end). Each of its lines is a whole
--- pixel wide and fades out toward both ends, so it rises out of the ground and sinks back into it: never a stub.
---   local d = UI.Divider(parent)   d:Dress(look)   d:Lay(x, tall)   d:SetShown(on)   d:Hide()
--- (x: its middle from the parent's left; tall: the parent's height it stands in. Dressed again on a theme change.)
--- A look's `divider`:
---   lines   { { at, color, alpha }, ... }: at, whole pixels from its middle (-1, 0, 1); color { r, g, b }, a function
---           returning r, g, b, or a name: "accent" (yours), "text", "metal" (the look's own), "dark", "light"
---   tall    its share of the height (UI.DIVIDER.tall); fade: the share at each end that fades (UI.DIVIDER.fade)
---   dash    { on, off } in pixels: a row of stitches, each as bright as the line would be where it stands
---   local d = UI.Divider(parent, tone)   -- one that stands on no panel (a drag handle's strips, over the world)
--- With a `tone` (a color as above) the look's lines that are not "dark" are drawn in that color at UI.DIVIDER.tone,
--- so they read on any ground. The dark lines stay as the look has them. A look with only dark lines has all of them
--- in the tone.
+-- After a theme change an open menu is laid out again if its style is another one. A closed one is when it opens.
+function MENU.Restyle(f)
+	local housing = MENU.housed[f]
+	housing:Fit(housing.head)
+	if f.style and f.style ~= housing.style and f:IsShown() then
+		f:Fill()
+		MENU.Under(f)
+	end
+end
+Shy:On("SHY_THEME", function() Shy.EachSeen(MENU.housed, MENU.Restyle) end)
+
+-- UI.Divider(parent, tone) -> a vertical divider between things on one line, such as the info bar's plugins. Its lines are
+-- one pixel wide and fade out at both ends.
+--   tone            a color (as in `lines` below) for all lines but the "dark" ones, for a divider without a panel behind
+--                   it. If a look only has dark lines, they get the tone too.
+--   d:Dress(look)   sets its look (default: the current one). Call it again on a theme change.
+--   d:Lay(x, tall)  x: its middle, from the parent's left. tall: the height it's in, which it only partly fills.
+--   d:SetShown(on)   d:Hide()
+-- A look can set a divider (`divider` in UI.LookKind), with these fields. UI.DIVIDER has the defaults, the design for looks
+-- without one (groove) and the alpha of toned lines (tone).
+--   lines   { { at, color, alpha }, ... }   at: pixels from the middle. color: { r, g, b }, a function returning r, g, b, or
+--           "accent", "text", "metal" (the look's metal color), "dark" or "light"
+--   tall    its height, as a share of the height it's in
+--   fade    how much of it fades at each end, as a share
+--   dash    { on, off }   in pixels, for a dashed line
 UI.DIVIDER = { tall = 0.62, fade = 0.4, tone = 0.9, groove = { lines = { { 0, "dark", 0.55 }, { 1, "text", 0.16 } } } }
 do
 local Divider = {}
@@ -2101,7 +1947,7 @@ local function Color(name, look)
 	return C.text[1], C.text[2], C.text[3]
 end
 
--- How bright it is a share s down its height: full in the middle, easing to nothing at its ends.
+-- The alpha at s, from 0 at the top to 1 at the bottom.
 local function Fade(s, fade)
 	local edge = math.min(s, 1 - s)
 	if fade <= 0 or edge >= fade then return 1 end
@@ -2109,7 +1955,6 @@ local function Fade(s, fade)
 	return k * k * (3 - 2 * k)
 end
 
--- (Its shades kept in place: dressed again in what it wears already, it isn't laid again.)
 function Divider:Dress(look)
 	look = look or Theme.Look()
 	local spec = UI.LookSays("divider", look) or UI.DIVIDER.groove
@@ -2117,7 +1962,7 @@ function Divider:Dress(look)
 	local changed = self.spec ~= spec or self.shades == nil
 	self.spec, self.shades = spec, shades
 	local n = #spec.lines
-	-- (A toned divider: `light` is true if the look has a line that is not dark.)
+	-- light: whether the look has a line that isn't dark.
 	local tone, light = self.tone, false
 	if tone then
 		for i = 1, n do
@@ -2156,8 +2001,8 @@ local function Piece(self, used)
 	return t
 end
 
--- One stretch of a line: from `top` down `h` in a divider `high` tall, its alpha a0 at its top and a1 at its foot.
--- Its two colors are the divider's own, set again in place.
+-- Draws a piece of a line: `h` tall, starting `top` below the top of a divider `high` tall. Its alpha goes from a0 at the
+-- top to a1 at the bottom.
 local function Put(self, cx, top, h, shade, a0, a1, high, pixel)
 	if h <= 0 then return end
 	local used = self.used + 1
@@ -2172,15 +2017,14 @@ local function Put(self, cx, top, h, shade, a0, a1, high, pixel)
 		foot, head = CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, 0)
 		self.foot, self.head = foot, head
 	end
-	-- (A color's four fields, as ColorMixin:SetRGBA writes them.)
+	-- The two colors are reused. Setting the fields is what ColorMixin:SetRGBA does.
 	foot.r, foot.g, foot.b, foot.a = r, g, b, a * a1
 	head.r, head.g, head.b, head.a = r, g, b, a * a0
-	-- (A vertical gradient runs from its foot, the first color, to its top.)
+	-- The first color is the bottom one.
 	t:SetGradient("VERTICAL", foot, head)
 	t:SetShown(self.shown ~= false)
 end
 
--- (Laid again where it was, at the size and scale it was, in the same shades: nothing is set.)
 function Divider:Lay(x, tall)
 	self.x, self.tall = x, tall
 	if not self.spec then return self:Dress() end
@@ -2229,66 +2073,45 @@ function UI.Divider(parent, tone)
 end
 end
 
--- The menu, or a flyout of `parent` (a level of it).
+-- Makes a level's frame. parent: the level it's a submenu of, or nil for the menu.
 local function MenuBuild(parent)
 	local f = CreateFrame("Frame", nil, UIParent)
 	f.parent = parent
 	f:SetFrameStrata("FULLSCREEN_DIALOG")
 	f:SetClampedToScreen(true)
-	-- Keep a margin from the screen's edge, so the menu's outline is visible all round and a scrolling list's
-	-- half row at the foot doesn't look cut off by the screen.
 	f:SetClampRectInsets(-MENU.margin, MENU.margin, MENU.margin, -MENU.margin)
-	f:EnableMouse(true)   -- so a click between rows doesn't fall through
-	f:SetIgnoreParentAlpha(true)   -- just asked for: solid over a faded or quiet screen
+	f:EnableMouse(true)   -- so clicks between rows don't go through
+	f:SetIgnoreParentAlpha(true)   -- it stays solid when the UI is faded
 	f:Hide()
-	-- The game's gamepad navigation (UI.PadShow): each level is handed to it as it opens, B steps back out of a
-	-- flyout to its row, and out of the menu closes it.
+	-- The game's gamepad navigation calls this when you press B.
 	f.SmartNavigationCloseHandler = function()
 		if f.parent then Fly.Shut(f.parent) else UI.CloseMenu() end
 		return true
 	end
-	-- The housing (UI.MenuHousing): its rail as wide as the rows' pictures need (Fill).
-	local parts = UI.MenuHousing(f)
-	f.accent, f.rail, f.railRule = parts.accent, parts.rail, parts.railRule
-	parts.Worn = MENU.Clamp
-	MENU.Clamp(f, MENU.Out())
-	-- Covers the outline where the menu joins its button (MenuPlace).
-	f.gap = f:CreateTexture(nil, "BACKGROUND", nil, -2)
-	Theme.Paint(f.gap, C.panel, 1)
-	-- The tab on its edge under the part it drops from (opts.from), over the outline. (Of the flat housing, so on
-	-- its layer: a look's own ground has none.)
-	f.tab = f:CreateTexture(nil, "BACKGROUND", nil, 7)
+	-- The panel of UI.MenuHousing is one level lower.
+	f:SetFrameLevel(MENU.level)
+	local housing = UI.MenuHousing(f)
+	housing.OnFit = MENU.Clamp
+	MENU.Clamp(f, housing)
+	-- A line in the accent color between a button and the menu that opens above or below it (opts.from, opts.row). Only in a
+	-- design.
+	f.tab = f:CreateTexture(nil, "BORDER")
 	f.tab:SetHeight(MENU.tab)
 	f.tab:SetSnapToPixelGrid(true)
 	f.tab:SetTexelSnappingBias(0)
 	Theme.Paint(f.tab, Theme.Accent)
 	f.tab:Hide()
-	-- (The level knows how far its list scrolls: Fill works it out. The game's own count also takes in what hangs
-	-- past the rows, such as a knob's glow, and would show a bar on a list that fits.)
+	-- Fill works out the scroll range. GetVerticalScrollRange also counts art that reaches past the rows, such as a
+	-- slider's glow, and would show a scroll bar on a list that fits.
 	f.area = UI.ScrollArea(f, 100, 100, { range = function() return f.scrollRange or 0 end })
 	f.area:SetPoint("TOPLEFT", MENU.edge, -MENU.edge - 1)
 	Theme.Paint(f.area.thumb, Theme.skin.metal, 0.75)
 	f.rows = {}
-	-- The header block (MENU.Header) and the foot are bands as dark as the rail: with the rail they frame the rows
-	-- on three sides. The bands are the level's own textures, under the accent line at its left edge. What is
-	-- written on the header is on a frame of its own, with the accent's line along its foot, fading to the right.
-	f.headBand = f:CreateTexture(nil, "BACKGROUND", nil, -5)
-	f.headBand:SetPoint("TOPLEFT", MENU.edge, -MENU.edge)
-	f.headBand:SetPoint("TOPRIGHT", -MENU.edge, -MENU.edge)
-	f.headBand:SetColorTexture(0, 0, 0, MENU.dark)
-	f.headBand:Hide()
-	-- The accent over the band, strongest at the left and gone at the right: the wash a row wears under the
-	-- mouse, here at rest, so the block reads as the lit top of the menu.
-	f.headWash = f:CreateTexture(nil, "BACKGROUND", nil, -4)
-	f.headWash:SetAllPoints(f.headBand)
-	f.headWash:SetColorTexture(1, 1, 1, 1)
-	f.headWash:Hide()
 	local head = CreateFrame("Frame", nil, f)
 	head:SetPoint("TOPLEFT", MENU.edge, -MENU.edge)
 	head:SetPoint("TOPRIGHT", -MENU.edge, -MENU.edge)
 	head:Hide()
 	head.level, head.body, head.art = f, head, {}
-	-- The name wears the theme's font, as a window's title does (it also renders the game's localized names).
 	head.text = UI.Text(head, "", UI.TYPE.title, true, C.text)
 	head.text:SetWordWrap(false)
 	head.sub = UI.Words(head, UI.NameFont(UI.TYPE.small), C.dim, { wrap = false })
@@ -2296,20 +2119,17 @@ local function MenuBuild(parent)
 	head.value:SetJustifyH("RIGHT")
 	head.value:SetWordWrap(false)
 	head.context = UI.Words(head, UI.NameFont(UI.TYPE.small), C.dim, { justify = "RIGHT", wrap = false })
-	head.line = head:CreateTexture(nil, "ARTWORK")
-	head.line:SetPoint("BOTTOMLEFT")
-	head.line:SetPoint("BOTTOMRIGHT")
-	head.line:SetHeight(1)
-	head.line:SetColorTexture(1, 1, 1, 1)
 	f.head = head
-	f.footBand = f:CreateTexture(nil, "BACKGROUND", nil, -5)
-	f.footBand:SetPoint("BOTTOMLEFT", MENU.edge, MENU.edge)
-	f.footBand:SetPoint("BOTTOMRIGHT", -MENU.edge, MENU.edge)
-	f.footBand:SetColorTexture(0, 0, 0, MENU.dark)
-	f.footBand:Hide()
+	-- The bottom strip, only used to anchor its text, and the line above it: footLine in a design, footRule otherwise.
+	f.footStrip = CreateFrame("Frame", nil, f)
+	f.footStrip:SetPoint("BOTTOMLEFT", MENU.edge, MENU.edge)
+	f.footStrip:SetPoint("BOTTOMRIGHT", -MENU.edge, MENU.edge)
 	f.footRule = f:CreateTexture(nil, "ARTWORK")
 	f.footRule:SetHeight(1)
+	f.footRule:SetPoint("TOPLEFT", f.footStrip)
+	f.footRule:SetPoint("TOPRIGHT", f.footStrip)
 	Theme.Paint(f.footRule, C.border, UI.RULE.line)
+	f.footLine = UI.MenuRule(f)
 	f.footLeft = UI.Words(f, UI.NameFont(UI.TYPE.small), C.dim, { wrap = false })
 	f.foot = UI.Words(f, UI.TYPE.detail, C.text, { justify = "RIGHT" })
 	f.fade = f:CreateAnimationGroup()
@@ -2317,8 +2137,7 @@ local function MenuBuild(parent)
 	alpha:SetFromAlpha(0)
 	alpha:SetToAlpha(1)
 	alpha:SetDuration(MENU.fade)
-	-- A menu that hangs from a row grows out of the row's edge as it fades in. The group is played backwards: it
-	-- starts faded out and MENU.grow toward the row, and ends where the menu is placed (MENU.Grow sets the way).
+	-- See MENU.Grow.
 	if not parent then
 		f.grow = f:CreateAnimationGroup()
 		local out = f.grow:CreateAnimation("Alpha")
@@ -2329,8 +2148,8 @@ local function MenuBuild(parent)
 		f.growMove:SetDuration(MENU.fade)
 	end
 
-	-- Lays the level out from its list: the header block, the rows, the foot. Returns how many things it shows,
-	-- the height of the rows in view, their whole height, and the y of the first row that is on.
+	-- Lays out the level from self.source. Returns the number of items shown (0: nothing to open), the height of the visible
+	-- part of the list, the whole list's height, and the y of the first row that is on (or nil).
 	function f:Fill()
 		local owner, opts = self.owner, self.opts
 		local items = self.source
@@ -2339,28 +2158,22 @@ local function MenuBuild(parent)
 		local flow, title, tools = MENU.Flow(self, items)
 		local foot, total = opts.foot, nil
 		if type(foot) == "function" then foot, total = foot(owner) end
-		-- The foot: a strip that holds the tools, or the list's own foot line (opts.foot), or none.
 		local footTall = (#tools > 0 and MENU.strip) or (foot and MENU.foot) or 0
 		local headTall = MENU.HeadTall(self, title)
 		self.headTall, self.footTall, self.footText = headTall, footTall, foot
-		-- The screen's height in the menu's own units, and what of the menu is not rows.
+		local housing = MENU.housed[self]
+		local style, pad = UI.MenuStyle(), housing.pad
+		self.style = style
+		local gap = title and style.gap or 0
+		-- The screen's height in the menu's units, and the height of everything but the rows.
 		local at = opts.at or opts.row or owner
-		local scale = at and at.GetEffectiveScale and at:GetEffectiveScale() or 0
+		local scale = at and at.GetEffectiveScale and MENU.ScaleFrom(at):GetEffectiveScale() or 0
 		local screen = scale > 0 and UIParent:GetHeight() * UIParent:GetEffectiveScale() / scale or nil
-		local around = 2 * MENU.margin + MENU.edge * 2 + 2 + headTall + footTall
+		local around = 2 * MENU.margin + pad[2] + pad[4] + MENU.edge * 2 + 2 + headTall + gap + footTall
 		local height, wide, onY = MenuRows(self, flow, opts)
 		local headWide = MENU.Header(self, title, #tools > 0)
-		-- The rail runs from under the header to the foot. A level with nothing to put on it has none.
-		local rail = self.railWidth
-		self.rail:ClearAllPoints()
-		self.rail:SetPoint("TOPLEFT", MENU.edge, -MENU.edge - headTall)
-		self.rail:SetPoint("BOTTOMLEFT", MENU.edge, MENU.edge + footTall)
-		self.rail:SetWidth(max(rail, 1))
-		self.rail:SetShown(rail > 0)
-		self.railRule:SetShown(rail > 0)
 		local toolsWide = MENU.Tools(self, tools)
-		-- The foot's words at the left are the name of the tool under the mouse, else what the foot says at rest.
-		-- The menu is wide enough for the longest of them, so no tool's name is ever cut.
+		-- Make the menu wide enough for each text the bottom left can show (MENU.Says).
 		local saysWide = 0
 		for _, tool in ipairs(tools) do
 			self.footLeft:SetText(tool.text or "")
@@ -2369,19 +2182,15 @@ local function MenuBuild(parent)
 		MENU.Says(self)
 		saysWide = max(saysWide, StringWidth(self.footLeft))
 		self.foot:SetText(total or "")
-		self.footRule:SetShown(footTall > 0)
-		self.footBand:SetShown(footTall > 0)
-		if footTall > 0 then
-			wide = max(wide, (self.textX or MENU.inset) + MENU.inset + 12 + saysWide + StringWidth(self.foot) + toolsWide)
-		end
+		self.footStrip:SetShown(footTall > 0)
+		self.footRule:SetShown(footTall > 0 and not style.design)
+		-- At least 20 between the texts at its left and right.
+		if footTall > 0 then wide = max(wide, self.textX + 20 + saysWide + StringWidth(self.foot) + max(toolsWide, self.side)) end
 		wide = max(wide, headWide)
 
-		-- How tall a level may be, the same for every menu and flyout. Its list shows MENU.rows rows at most (rows
-		-- of this level's height), and the whole level is never taller than MENU.share of the screen. A list that
-		-- asks for a height of its own (SetScrollMode, opts.rows) has it, held to the screen. A list that fits is
-		-- shown whole. A longer one scrolls: by the wheel, by its bar, and by the arrow keys, which bring the lit
-		-- row into view. It shows whole rows and half of the next, so you see there is more, and its rows give up
-		-- 8 to the bar: the width makes room for that.
+		-- The height is limited to MENU.rows rows and MENU.share of the screen. With SetScrollMode or opts.rows it's that
+		-- height instead, limited to the screen. A longer list scrolls and ends on half a row, to show there's more. The
+		-- scroll bar takes 8 of the width.
 		local asked = items.rows or opts.rows
 		local rowTall = self.rowTall or MENU.row
 		local most = (asked or MENU.rows) * rowTall
@@ -2391,23 +2200,33 @@ local function MenuBuild(parent)
 		local scrolls = height > view
 		self.scrollRange = scrolls and (height - view) or 0
 		local cols = self.columns or 1
-		local width = max(MENU.min, opts.width or 0, opts.fit and (owner:GetWidth() - MENU.edge * 2 + 2) or 0,
-			min(MENU.max * cols, wide + (scrolls and 8 or 0)))
-		self:SetSize(width + MENU.edge * 2, headTall + view + MENU.edge * 2 + 2 + footTall)
-		self.area:SetPoint("TOPLEFT", MENU.edge, -MENU.edge - 1 - headTall)
+		local width = max(MENU.min, opts.width or 0, min(MENU.max * cols, wide + (scrolls and 8 or 0)))
+		self:SetSize(width + MENU.edge * 2, headTall + gap + view + MENU.edge * 2 + 2 + footTall)
+		-- Only now: some looks have a thinner border on a small menu.
+		housing:Fit(title and headTall or nil)
+		if opts.fit then
+			local fit = owner:GetWidth() - MENU.edge * 2 - pad[1] - pad[3]
+			if fit > width then
+				width = fit
+				self:SetWidth(width + MENU.edge * 2)
+			end
+		end
+		self.area:SetPoint("TOPLEFT", MENU.edge, -MENU.edge - 1 - headTall - gap)
 		self.area:SetSize(width, view)
 		self.area.content:SetSize(width - (scrolls and 8 or 0), height)
-		MENU.Spread(self, (width - (scrolls and 8 or 0)) / cols)
+		MENU.Spread(self, (width - (scrolls and 8 or 0) - self.colGap * (cols - 1)) / cols)
 		if footTall > 0 then
-			self.footBand:SetHeight(footTall)
-			self.footRule:SetPoint("BOTTOMLEFT", MENU.edge, MENU.edge + footTall - 1)
-			self.footRule:SetPoint("BOTTOMRIGHT", -MENU.edge, MENU.edge + footTall - 1)
-			-- (The foot's words start at the rows' left edge.)
-			self.footLeft:SetPoint("LEFT", self.footBand, "LEFT", self.textX or (MENU.edge + MENU.inset), 0)
-			self.foot:SetPoint("RIGHT", self.footBand, "RIGHT", -MENU.tail, 0)
+			self.footStrip:SetHeight(footTall)
+			self.footLeft:SetPoint("LEFT", self.footStrip, "LEFT", self.textX, 0)
+			self.foot:SetPoint("RIGHT", self.footStrip, "RIGHT", -self.side, 0)
 		end
-		-- A face drawn for the first time can measure short as the rows are laid out ("Invite to gro..."). Once it
-		-- is drawn, a row cut short lays the menu out again, once.
+		if footTall > 0 and style.design then
+			self.footLine:Divide(self.footStrip, style, width, self.side, true, "TOP")
+		else
+			self.footLine:Hide()
+		end
+		-- A font used for the first time can measure too narrow, which cuts text off. A frame later that's known, and the
+		-- level is laid out once more.
 		if not self.again then C_Timer.After(0, function() self:Refit() end) end
 		return #flow + #tools + (title and 1 or 0), view, height, onY
 	end
@@ -2424,10 +2243,11 @@ local function MenuBuild(parent)
 		self.again = true
 		self:Fill()
 		self.again = nil
+		MENU.Under(self)
 		self.area:Update()
 	end
 
-	-- (The menu itself hears clicks for all its levels; a level going takes its flyouts with it.)
+	-- Only the menu itself listens for clicks elsewhere, not its submenus.
 	f:SetScript("OnShow", function(self)
 		if not self.parent then self:RegisterEvent("GLOBAL_MOUSE_DOWN") end
 		UI.PadShow(self, true)
@@ -2438,7 +2258,7 @@ local function MenuBuild(parent)
 		UI.PadHideSoon(self)
 		if not self.parent then
 			secureRows:Clear()
-			-- (The gamepad back where the menu was asked from, the next frame: unless its pick opened a window.)
+			-- opts.padBack gets the gamepad focus a frame later, unless the pick opened something that has it.
 			local back = self.opts and self.opts.padBack
 			if back and UI.PadOn() then
 				C_Timer.After(0, function()
@@ -2448,17 +2268,15 @@ local function MenuBuild(parent)
 					UI.PadFocus(back)
 				end)
 			end
-			-- The row it hung from is let go, whatever closed the menu.
 			local held = self.held
 			self.held = nil
 			if held then MENU.Hold(held, false) end
 		end
 	end)
 	f:SetScript("OnEvent", function(self, _, button)
-		-- opts.keepOn: that button elsewhere doesn't close the menu (the right button turns the camera).
 		if button ~= nil and self.opts.keepOn == button then return end
-		-- A click on the owner is left to the owner, which toggles the menu. A menu at the cursor has no owner
-		-- button. A menu that hangs from a row leaves a click on that row to the row.
+		-- Ignore a click on self.owner, or on opts.row. Its click handler calls UI.Menu again, which closes the menu. Closing
+		-- it here first would open it again. For menus at the cursor self.owner isn't a button, so clicks on it do close them.
 		local row = self.opts.row
 		local onOwner
 		if row then
@@ -2470,12 +2288,11 @@ local function MenuBuild(parent)
 	end)
 	f:SetScript("OnUpdate", Shy.Clocked("ui: a menu open", function(self)
 		if not self.parent then
-			-- (The row it hangs from, or its owner, went out of sight: a list scrolled, a window closed.)
 			if not (self.held or self.owner):IsVisible() then
 				UI.CloseMenu()
 				return
 			end
-			PlaceSecureRows()   -- every frame: the list may have scrolled or been refilled
+			PlaceSecureRows()   -- the list may have scrolled or changed
 		end
 		Fly.Intent(self)
 		MENU.Drain(self)
@@ -2483,11 +2300,10 @@ local function MenuBuild(parent)
 	return f
 end
 
--- Flyouts. A row with entries of its own opens them in a menu beside it as the mouse comes onto it. That menu
--- stays while the mouse is on its way to it, across other rows on the way. A row the mouse comes onto any other
--- way takes over at once (Fly.Intent). The mouse leaving the menu leaves it all open; a
--- pick, a click elsewhere or Esc puts it away. A flyout opens on the side its parent did while that side has room
--- (the right at first), else on the other, and is kept on the screen.
+-- Submenus. Hovering a row opens its submenu. While the mouse moves toward it, crossing other rows doesn't close it
+-- (Fly.Intent). On a level: opened is the row whose submenu is open, want the row waiting to take over.
+
+-- Closes the submenu of level m.
 function Fly.Shut(m)
 	m.want = nil
 	local row = m.opened
@@ -2496,7 +2312,7 @@ function Fly.Shut(m)
 	if row then MenuRowLook(row) end
 end
 
--- The mouse is over the level m or a flyout of it.
+-- Whether the mouse is over level m or a submenu below it.
 function Fly.Over(m)
 	while m and m:IsShown() do
 		if m:IsMouseOver() then return true end
@@ -2505,18 +2321,14 @@ function Fly.Over(m)
 	return false
 end
 
--- Beside its row, the row's top level with its first row, over its parent's outline (no gap to cross). Without
--- room under the row for the whole flyout, it is raised until its foot is MENU.margin above the screen's foot.
+-- Places a submenu next to its row, first rows lined up, and overlapping the parent's outline so there's no gap to cross.
+-- It opens to the same side as its parent if there's room, or else to the other. It's moved up if it would leave the screen.
 function Fly.Place(m, child, row)
-	child.gap:Hide()
 	child.tab:Hide()
-	local accent = child.accent
-	accent:ClearAllPoints()
-	accent:SetPoint("TOPLEFT", MENU.edge, -MENU.edge)
-	accent:SetPoint("BOTTOMLEFT", MENU.edge, MENU.edge)
 	local scale = child:GetEffectiveScale()
 	local screen = UIParent:GetRight() * UIParent:GetEffectiveScale()
-	local need = (child:GetWidth() - MENU.edge) * scale
+	local style, pad = child.style, MENU.housed[child].pad
+	local need = (child:GetWidth() + pad[1] + pad[3]) * scale
 	local roomLeft, roomRight = (m:GetLeft() or 0) * scale, screen - (m:GetRight() or 0) * scale
 	local leftward
 	if m.leftward then
@@ -2528,17 +2340,21 @@ function Fly.Place(m, child, row)
 	child:ClearAllPoints()
 	local y = MENU.edge + 1
 	local top = row:GetTop()
-	if top then y = y + max(0, MENU.margin - (top + y - child:GetHeight())) end
-	-- (A look's own ground stands past the frame: its line laps the row's end as that look says.)
-	local W = UI.LookSays("menu") or nil
-	if W and leftward then
-		child:SetPoint("TOPRIGHT", row, "TOPLEFT", W.LAP - W.PAD[3], y)
-	elseif W then
-		child:SetPoint("TOPLEFT", row, "TOPRIGHT", W.PAD[1] - W.LAP, y)
+	if top then y = y + max(0, MENU.margin - (top + y - child:GetHeight() - pad[4])) end
+	-- As in Blizzard's menus, a copy of one overlaps the row. A design overlaps the parent's border.
+	local from = MENU.housed[m]
+	if not style.design then
+		if leftward then
+			child:SetPoint("TOPRIGHT", row, "TOPLEFT", style.LAP - pad[3], y)
+		else
+			child:SetPoint("TOPLEFT", row, "TOPRIGHT", pad[1] - style.LAP, y)
+		end
 	elseif leftward then
-		child:SetPoint("TOPRIGHT", row, "TOPLEFT", (m:GetLeft() - row:GetLeft()) + MENU.edge, y)
+		local far = from.pad[1] - from.margin + pad[3] - MENU.housed[child].margin - MENU.lap
+		child:SetPoint("TOPRIGHT", row, "TOPLEFT", m:GetLeft() - row:GetLeft() - far, y)
 	else
-		child:SetPoint("TOPLEFT", row, "TOPRIGHT", (m:GetRight() - row:GetRight()) - MENU.edge, y)
+		local far = from.pad[3] - from.margin + pad[1] - MENU.housed[child].margin - MENU.lap
+		child:SetPoint("TOPLEFT", row, "TOPRIGHT", m:GetRight() - row:GetRight() + far, y)
 	end
 end
 
@@ -2573,9 +2389,7 @@ function Fly.Open(m, row)
 	MenuRowLook(row)
 end
 
--- The mouse came onto a row of level m. With no flyout open, the row's own opens at once. With one open, the row
--- waits (m.want) while the mouse is on its way to that flyout, and takes over the moment it is not (Fly.Intent).
--- The row is looked at here too, so one the mouse is not heading past takes over as the mouse arrives.
+-- The mouse entered a row of level m. If another row's submenu is open, Fly.Intent decides whether this row takes over.
 function Fly.Toward(m, row)
 	local open = m.child and m.child:IsShown()
 	if open and m.opened == row then
@@ -2589,13 +2403,13 @@ function Fly.Toward(m, row)
 	local x, y = GetCursorPosition()
 	m.want, m.stillAt = row, GetTime() + MENU.still
 	m.sampleX, m.sampleY = x, y
-	-- No leave point was recorded (a key opened the flyout, or the mouse came back out of it). The cursor's
-	-- position is used as the leave point, so Fly.Intent treats the mouse as not heading to the flyout.
+	-- The mouse didn't come from the open row (a key opened the submenu, or the mouse came out of it). Starting here makes
+	-- Fly.Intent treat it as not moving toward the submenu.
 	if not m.aimX then m.aimX, m.aimY = x, y end
 	Fly.Intent(m)
 end
 
--- Whether the point (px, py) is inside the triangle a, b, c. A point on an edge is outside.
+-- Whether point p is inside the triangle a, b, c. Points on an edge aren't.
 function Fly.Inside(px, py, ax, ay, bx, by, cx, cy)
 	local d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by)
 	local d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy)
@@ -2603,16 +2417,14 @@ function Fly.Inside(px, py, ax, ay, bx, by, cx, cy)
 	return (d1 > 0 and d2 > 0 and d3 > 0) or (d1 < 0 and d2 < 0 and d3 < 0)
 end
 
--- Every frame a row waits to take over from the open flyout (m.want). It is decided by where the mouse is and
--- where it is heading, not by how long it has been there:
---   The mouse is on its way to the flyout while it is inside the triangle from the point where it left the open
---   row (m.aimX, m.aimY) to the two near corners of the flyout, and each MENU.aimStep pixels it moved took it
---   toward the flyout, no steeper than MENU.aimSlope. The flyout stays and the row waits.
---   Anywhere else, or moving any other way, the row takes over at once: its flyout opens, or the open one shuts.
---   A mouse that stops inside the triangle keeps the flyout for MENU.still seconds, then the row takes over.
--- The heading is read by distance moved, so the frame rate does not change it. The same for a flyout on the left.
+-- Runs every frame while a row waits (m.want). The open submenu stays as long as the mouse is moving toward it:
+--   it's inside the triangle between the point where it left the open row (m.aimX, m.aimY) and the submenu's two near
+--   corners, and
+--   its last MENU.aimStep pixels went toward the submenu, no steeper than MENU.aimSlope. It may pause for MENU.still
+--   seconds.
+-- Otherwise the waiting row takes over: its submenu opens, or the open one closes. The direction is checked by distance and
+-- not by time, so the frame rate doesn't matter.
 function Fly.Intent(m)
-	-- (With no row waiting, the mouse is not read: an open menu does nothing on a frame.)
 	local row = m.want
 	if not row then return end
 	local child = m.child
@@ -2620,8 +2432,7 @@ function Fly.Intent(m)
 		m.want, m.aimX = nil, nil
 		return
 	end
-	-- The mouse left the waiting row for no other row (a heading, the gap between columns, off the menu): the
-	-- flyout stays as it is.
+	-- The mouse left the row without entering another one. The submenu stays.
 	if not row.over then
 		m.want = nil
 		return
@@ -2647,8 +2458,7 @@ function Fly.Intent(m)
 	if row.item.items and not row.item.disabled then Fly.Open(m, row) else Fly.Shut(m) end
 end
 
--- A confirm row waiting for its second click: every frame the line under it shrinks with the time left. When the
--- wait is over the row shows its own words again.
+-- Runs every frame. Shrinks the line under a row that waits to be confirmed, and puts its text back when time is up.
 function MENU.Drain(m)
 	local row = m.armed and m.rows[m.armed]
 	if not row then return end
@@ -2658,15 +2468,15 @@ function MENU.Drain(m)
 		if item then item.armed = nil end
 		m.armed = nil
 		m:Fill()
+		MENU.Under(m)
 		return
 	end
 	row.drain:SetWidth(max(1, row:GetWidth() * left / MENU.confirm))
 end
 
--- The keyboard (menuKeys). MENU.focus is the level the keys act on: the menu itself when it opens, a flyout once
--- the right arrow or the mouse went into it. m.lit is the index of the row the keyboard lit in level m.
+-- Keyboard control. MENU.focus is the level the keys act on. m.lit is the index of the row lit by the keyboard in level m.
 
--- Lights row `index` of a level, puts out the one lit before, and scrolls the row into view.
+-- Lights a row and scrolls to it.
 function MENU.Light(m, index)
 	m.lit = index
 	for at, row in ipairs(m.rows) do
@@ -2681,8 +2491,8 @@ function MENU.Light(m, index)
 	m.area:Reveal(row.y, row.y + row:GetHeight())
 end
 
--- Lights the next row of a level down (1) or up (-1), past headings, dividers, greyed rows and rows that only say
--- something, round at the ends. Returns its item, or nil when the level has no row to light.
+-- Lights the next row down (1) or up (-1) that can be picked, starting over at the end. Returns its item, or nil if there is
+-- none.
 function MENU.Step(m, step)
 	local rows, count = m.rows, 0
 	while rows[count + 1] and rows[count + 1]:IsShown() do count = count + 1 end
@@ -2699,8 +2509,7 @@ function MENU.Step(m, step)
 	return nil
 end
 
--- A letter typed while the keyboard has a row lit: lights the first row whose words begin with what was typed.
--- Letters typed within MENU.typed seconds of each other are one word.
+-- Lights the first row that starts with the letters typed. A pause of MENU.typed seconds starts a new word.
 function MENU.Type(m, key)
 	local now = GetTime()
 	local typed = ((m.typedAt and now - m.typedAt < MENU.typed and m.typed) or "") .. key:lower()
@@ -2716,12 +2525,12 @@ function MENU.Type(m, key)
 	end
 end
 
--- A key pressed while a menu is open. True when the menu took it; false lets the game have it.
---   Up, Down     light the row above or below
---   Right        open the lit row's flyout and go into it; Left: close the flyout and go back
---   Enter        run the lit row. With no row lit it stays the game's (it opens chat)
---   a letter     with a row lit by the arrows: find a row by its first letters (MENU.Type). With no row lit,
---                letters stay the game's, so the keys you move with keep working while a menu is open
+-- Handles a key. Returns false if the game should get it.
+--   UP, DOWN       light the next row
+--   RIGHT, LEFT    open and close a submenu
+--   ENTER          clicks the lit row
+--   letters        find a row (MENU.Type)
+-- ENTER and letters are only used once a row is lit, so that opening chat and moving still work with a menu open.
 function MENU.Key(key)
 	if not (menu and menu:IsShown()) then return false end
 	local m = MENU.focus
@@ -2761,7 +2570,7 @@ function UI.MenuOwner()
 	return menu and menu:IsShown() and menu.owner or nil
 end
 
--- True when frame is part of the menu (one of its rows).
+-- Whether a frame is the menu, a submenu or inside one.
 function UI.InMenu(frame)
 	while frame do
 		local m = menu
@@ -2777,8 +2586,7 @@ end
 function UI.CloseMenu()
 	if not (menu and menu:IsShown()) then return end
 	local owner, opts = menu.owner, menu.opts
-	-- (Its flyouts first, each still over the level it hangs from: the gamepad's navigation goes back down them to
-	-- where it was before the menu.)
+	-- Close the submenus first, while their parents are still shown. The gamepad's focus then goes back level by level.
 	Fly.Shut(menu)
 	menu:Hide()
 	menuKeys:Hide()
@@ -2791,8 +2599,7 @@ end
 
 function UI.Menu(owner, items, opts)
 	opts = opts or {}
-	-- Asked again by the owner it is open on, it closes. A menu at the cursor opens again instead. One that hangs
-	-- from a row closes when asked by the same row, and moves when asked by another row of the same owner.
+	-- A second call with the same `owner` closes the menu, except for a menu at the cursor or for another row.
 	local again = UI.MenuOwner() == owner
 	if again and opts.row then
 		again = menu.held == opts.row
@@ -2804,8 +2611,7 @@ function UI.Menu(owner, items, opts)
 			UI.CloseMenu()
 			return
 		end
-		-- A list that follows what you type: filled again where it stands, nothing lit. (Or one kept up to date:
-		-- the row under the mouse stays lit.)
+		-- opts.refill. The keyboard's lit row is cleared, but the hovered one stays lit.
 		local hovered
 		for index, row in ipairs(menu.rows) do
 			if row.over and row:IsShown() then hovered = index end
@@ -2830,15 +2636,14 @@ function UI.Menu(owner, items, opts)
 	UI.CloseMenu()
 	menu = menu or MenuBuild()
 	menu.owner, menu.opts, menu.source, menu.lit = owner, opts, items, nil
-	-- (The keyboard acts on the menu itself until it goes into a flyout: MENU.Key.)
 	MENU.focus = menu
 	local count, view, height, onY = menu:Fill()
 	if count == 0 then return end
 	MenuPlace(opts)
-	-- A long list opens scrolled to its current pick.
+	-- Scroll to the current pick.
 	menu.area:SetVerticalScroll(max(0, min(height - view, (onY or 0) - (view - MENU.row) / 2)))
 	menu:Show()
-	-- The hover of what it was opened on goes: the menu is what you read now. One kept up slips under it.
+	-- Close the open tooltip. One that's kept open goes behind the menu.
 	if Shy.Hover then
 		Shy.Hover.Close()
 		Shy.Hover.Restack()
@@ -2846,7 +2651,6 @@ function UI.Menu(owner, items, opts)
 	menu.area:Update()
 	menu.fade:Stop()
 	menu.grow:Stop()
-	-- The row it hangs from is held down, and the menu grows out of the row's edge.
 	local row = opts.row
 	menu.held = row
 	if row then
@@ -2855,7 +2659,7 @@ function UI.Menu(owner, items, opts)
 	else
 		menu.fade:Play()
 	end
-	-- (The gamepad's navigation starts on the current pick, as the list opens scrolled to it; else its first row.)
+	-- The gamepad starts on the current pick, or else on the first row.
 	local pick
 	if onY then
 		for _, each in ipairs(menu.rows) do
@@ -2884,7 +2688,7 @@ function UI.MenuTake()
 	return true
 end
 
--- How many checkboxes of a row's submenu are on, and how many it has. For a row that says so at its right end:
+-- UI.MenuTicked(item) -> how many checkboxes in the item's submenu are on, how many there are. For example:
 --   entry:SetDetail(function(item) return ("%d of %d"):format(UI.MenuTicked(item)) end)
 function UI.MenuTicked(item)
 	local on, all = 0, 0
@@ -2897,86 +2701,56 @@ function UI.MenuTicked(item)
 	return on, all
 end
 
--- Gives the open menu a key, as its own keyboard does (MENU.Key lists the keys). True when the menu took it.
--- For an edit box that has the keyboard while its menu is open.
 function UI.MenuKey(key) return MENU.Key(key) end
 
--- Menus built entry by entry, with the method names of Blizzard's MenuUtil descriptions.
+-- UI.ContextMenu and UI.DropMenu build a menu entry by entry, with the method names of Blizzard's MenuUtil.
 --
---   UI.ContextMenu(owner, function(root) ... end, opts)   -- at the cursor; opts as UI.Menu's
---   UI.DropMenu(owner, function(root) ... end, opts)      -- under the owner
---   opts.clear (UI.ContextMenu)               -- the menu never covers the owner: under it at the cursor's x, or
---                                             -- above it when there is no room under it
---   opts.row = frame (both)                   -- the menu belongs to that row (a list's row, a tab, a button):
---                                             -- UI.ContextMenu hangs it beside the row, level with it, on the side
---                                             -- with room (MENU.Beside), never from the cursor and never over the
---                                             -- row. UI.DropMenu drops it from the row, flush. The row is shown
---                                             -- held down while the menu is open (MENU.Hold), an accent tab joins
---                                             -- the two, and the menu grows out of the row's edge. The row's own
---                                             -- tooltip is not shown while its menu is open. Asked again by the
---                                             -- same row the menu closes; asked by another row it moves there.
---                                             -- row.shySink = { region, ... }: moved a unit while it is held
---   root:CreateTitle(text)                    root:CreateDivider()
---   root:CreateSection(text)                  -- a heading over what follows; left out when nothing follows it
---   root:CreateButton(text, onClick)          -- returns the entry; entries created on it form a submenu
+--   UI.ContextMenu(owner, function(root) ... end, opts)   -- opens at the cursor
+--   UI.DropMenu(owner, function(root) ... end, opts)      -- opens below `owner`, a button
+-- opts are UI.Menu's, and:
+--   columns   the number of columns
+--   clear     UI.ContextMenu: don't cover the button. Opens below it, or above it if there's no room.
+--   beside    UI.ContextMenu: opens beside `owner` (or opts.at) instead of at the cursor, as with `row` but without the
+--             pressed look.
+--   row       the frame the menu is for (a list row, a tab, a button). It looks pressed while the menu is open, and its
+--             tooltip is hidden. UI.ContextMenu opens beside it instead of at the cursor. Calling it again for the same
+--             row closes the menu, and for another row moves it. Set row.shySink = { region, ... } to move those regions
+--             with the press (MENU.Hold).
+--
+-- Adding entries. All but root:Count and the dividers return the entry. Calling these on an entry fills its submenu.
+--   root:CreateTitle(text)                    -- at the top: the menu's header. Further down: a section.
+--   root:CreateSection(text)                  -- a heading, left out if no rows follow
+--   root:CreateDivider()
+--   root:CreateButton(text, onClick)          -- onClick(item, owner, mouseButton)
 --   root:CreateCheckbox(text, isOn, toggle)   -- the menu stays open
 --   root:CreateRadio(text, isOn, pick)
---   root:Count()                              -- entries written here so far (headings and dividers not counted)
---   entry:SetEnabled(false)                   entry:SetTooltip("hover text")
---                                             -- or a function(item) -> text: asked only as the mouse comes
---                                             -- onto the row (what a thing says now goes here, not on the row).
---                                             -- Either may give a hover's whole content (a table: Shy.Hover.Show)
---   entry:SetSub("a second line, dim")        entry:SetDetail("at the right, dim")
---   entry:SetValue("its current choice")      -- at the right, bright. A row whose submenu is radios shows the
---                                             -- picked one by itself.
---                                             -- each may be a function(item) -> words: asked once as the menu
---                                             -- is laid out, and once after a click that keeps the menu open.
---                                             -- Never on a frame: keep such a function cheap all the same.
---   entry:SetIcon(icon)                       -- a picture before the words (MENU.Art lists the forms; or a
---                                             -- function(item) -> icon)
---   entry:SetPrimary()                        -- the menu's main action: lit at rest
---   entry:SetColor(color)  entry:SetDanger()  -- the words' color; SetDanger: the warning color
---   entry:SetConfirm("Really abandon?")       -- asks before it acts: a second click runs it
---   entry:SetTool("options")                  -- not a row: a square button in the foot strip, with that glyph.
---                                             -- For the piece's settings, the screen's lock, Edit Mode.
---   entry:SetColumns(2)                       -- its submenu in columns (a long list of checkboxes)
---   root:CreateButton(text):SetEnabled(false) -- an empty list's one greyed row ("None yet"): never help
---   root:CreateSlider(text, min, max, step, get, set, opts)   -- a slider on a row; opts.format(value)
---   root:CreateChoice(text, options)          -- a few choices or actions side by side on one row
---   opts.columns (UI.ContextMenu, UI.DropMenu)                -- the menu itself in columns
---   entry:SetRightClick()                     -- a right click runs it too: onClick(item, owner, mouseButton)
---   entry:SetScrollMode(height)               -- submenu height before it scrolls
---   entry:SetLater(function(entry) ... end)   -- the submenu is written as it opens (one costly to work out)
+--   root:CreateSlider(text, min, max, step, get, set, opts)   -- opts.format(value) -> text
+--   root:CreateChoice(text, options)          -- a few buttons in one row (see below)
+--   root:Count()                              -- how many entries there are so far, without headings and dividers
+-- Changing an entry. Texts can be a function(item), called when the menu is laid out and after each click that keeps it
+-- open.
+--   entry:SetEnabled(false)
+--   entry:SetTooltip(tip)                     -- text or a table for Shy.Hover.Show, or a function(item) returning one,
+--                                             -- called when the mouse enters the row
+--   entry:SetSub(text)                        -- a dimmer second line
+--   entry:SetDetail(text)                     -- dim text at the right. On a title: what the menu belongs to.
+--   entry:SetValue(text)                      -- brighter text at the right. A row with radios in its submenu shows the
+--                                             -- picked one without this.
+--   entry:SetIcon(icon)                       -- see MENU.Art. Can also be a function(item).
+--   entry:SetPrimary()                        -- highlights the menu's main action
+--   entry:SetColor(color)   entry:SetDanger() -- the text's color, or the warning color for what can't be undone
+--   entry:SetConfirm("Really abandon?")       -- the first click shows this, a second within MENU.confirm seconds runs it
+--   entry:SetTool("options")                  -- a square button in the bottom strip, with this UI.MenuGlyph. Use it for
+--                                             -- what isn't about the menu's subject: settings, the lock, Edit Mode.
+--   entry:SetRightClick()                     -- right clicks run it too
+--   entry:SetSecure(attributes, after)        -- see "Secure rows". after(item, owner) runs after the click.
+--   entry:SetColumns(2)                       -- columns for its submenu
+--   entry:SetScrollMode(height)               -- the submenu's height before it scrolls
+--   entry:SetLater(function(entry) ... end)   -- fills the submenu each time it opens, for slow ones
 --
--- How a menu is laid out (the same for every menu):
---   The header block. The title that leads the list names what the menu is about: title:SetIcon (its picture),
---     title:SetSub (a line of facts), title:SetValue (a value at its right). A title with a heading straight under
---     it (a piece's title, then its writer's own) becomes one header: the lower one is the name, and the upper one
---     its context (title:SetDetail sets a context directly). The context is written in the foot strip when the
---     menu has tools, else at the header's right.
---   The rows. Ticks and pictures are on a dark rail down the left. A list with both puts the ticks on the rail and
---     the pictures after it. A list with neither has no rail. A section is a rule with its name at its left end.
---   The foot strip. Tools, at its right. At its left: the context, or the name of the tool under the mouse.
---   Long lists. A menu or a submenu shows 20 rows of its list at most, and is never taller than two thirds of the
---     screen, whichever is less. A longer list scrolls: by the wheel, by its bar, and by Up and Down, which bring
---     the lit row into view. A scrolling list ends on half a row, so you see there is more. SetScrollMode (or
---     opts.rows) gives a list a height of its own, held to the screen. Columns are only for a list that asks for
---     them (SetColumns). A menu people open often should not scroll: keep it under 16 rows, and put a long or
---     secondary list in a submenu.
---   Sections. CreateSection heads a group of rows: a rule with its name. A CreateTitle further down than the top
---     of the list is drawn the same way. A section with no row under it is left out.
---   Keys, out of a fight: Up and Down light a row, Right opens its submenu, Left goes back, Enter runs the lit
---     row, Esc closes. With a row lit, letters find a row by its first letters.
---   The mouse. The row under the mouse has the hover band, and no other row of its level. A row whose submenu is
---     open has a fainter wash. An open submenu stays while the mouse travels to it; a row the mouse comes onto any
---     other way takes over at once (Fly.Intent).
---   Cost. A row is made once and kept. An open menu does nothing on a frame. A click that keeps the menu open
---     (a checkbox) repaints the rows that changed and lays nothing out (MENU.Repaint).
---
--- A menu written by several hands (a window's rows, then the addon's, then the box's) is tidied before it
--- opens: a section heading with nothing under it goes, and so do dividers that would stand at an end or
--- against another. So every writer may close its part with a divider and open it with a section, and
--- the menu reads as one.
+-- Keep a menu people open often under 16 rows, so it doesn't scroll. Put long or secondary lists in a submenu.
+-- For an empty list add one disabled button ("None yet").
+-- Several functions can add to one menu, each with a section and dividers: Tidy removes the ones not needed.
 
 local Entries = {}
 Entries.__index = Entries
@@ -3012,65 +2786,45 @@ function Entries:CreateRadio(text, isOn, pick)
 	return Entry(ListOf(self), { text = text, on = isOn, click = pick })
 end
 function Entries:SetEnabled(enabled) self.item.disabled = not enabled end
--- The row runs a protected action through a secure button (see "Secure rows" above); `after` runs once
--- the game has (not in a fight: the row is hidden there).
 function Entries:SetSecure(attributes, after)
 	self.item.secure, self.item.after = attributes, after
 end
 function Entries:SetTooltip(text) self.item.tip = text end
--- On a row: SetSub is a second, dimmer line, SetDetail dim words at the right, SetValue the row's current choice at
--- the right (brighter). On a title, they fill the header block: SetSub its line of facts, SetValue a value at its
--- right, SetDetail its context (what the menu belongs to). Each may be a function(item) -> words.
 function Entries:SetSub(text) self.item.sub = text end
 function Entries:SetDetail(text)
 	if self.item.heading then self.item.context = text else self.item.detail = text end
 end
 function Entries:SetValue(text) self.item.value = text end
--- The menu's main action: it has a wash at rest and full-strength words, so it is read first.
 function Entries:SetPrimary() self.item.primary = true end
--- The entry is a tool: a square button in the menu's foot strip with the glyph `glyph` (a UI.MenuGlyph name), not
--- a row. For what belongs to the whole piece or the screen (its settings, the lock, Edit Mode).
 function Entries:SetTool(glyph) self.item.tool, self.item.glyph = true, glyph end
--- A choice row: `text` is its label, and each of `options` a segment at its right end:
---   { text = "Up", click = function(option, owner) end, on = isOn, keep = true, disabled = true }
--- With `on` (a value or a function), the segments are choices: the one that is on is marked, and the menu stays
--- open after a pick. Without it they are actions: a click runs one and closes the menu, unless it has keep = true.
+-- options: a list of { text = "Up", click = function(option, owner) end, on = isOn, keep = true, disabled = true }
+-- With `on` (a value or function) an option is a choice, marked when on, and the menu stays open. Without it it's an action
+-- that closes the menu, unless it has keep.
 function Entries:CreateChoice(text, options)
 	return Entry(ListOf(self), { text = text, choice = options, info = true, keep = true })
 end
 function Entries:SetColor(color) self.item.color = color end
--- A row that can't be undone: its words and its wash under the mouse are the warning color.
 function Entries:SetDanger() self.item.color, self.item.danger = C.bad, true end
--- The row asks before it acts: the first click shows `words` in the warning color and keeps the menu open, a
--- second click within MENU.confirm seconds runs it. Moving the mouse off the row cancels.
 function Entries:SetConfirm(words) self.item.confirm = words end
--- The entries created on this one are laid out in `count` columns.
 function Entries:SetColumns(count) ListOf(self).columns = count end
--- A slider on a row: `text` is its label, get() gives its value and set(value) takes one. The menu stays open.
--- opts.format(value) -> the words for a value.
 function Entries:CreateSlider(text, minV, maxV, step, get, set, opts)
 	return Entry(ListOf(self), { text = text, keep = true, info = true,
 		slider = { min = minV, max = maxV, step = step, get = get, set = set, format = opts and opts.format } })
 end
--- A picture before the words, as UI.Menu's item.icon (MENU.Art lists its forms). On a title it is the header
--- block's picture. A tick is always on the rail: in a list where a row has both a picture and a tick, the
--- pictures are drawn after the rail.
 function Entries:SetIcon(icon) self.item.icon = icon end
--- The row answers a right click too; onClick is told which button (its third argument).
 function Entries:SetRightClick(on) self.item.anyButton = on ~= false end
 function Entries:SetScrollMode(height)
 	ListOf(self).rows = max(4, floor(height / MENU.row))
 end
 
--- A section heading with no entry straight under it (the next thing a heading, a divider or the end)
--- goes; a divider at either end, or straight after another or a section, goes too. Submenus the same.
--- (A title, CreateTitle, is the writer's own and stays as written.)
+-- Removes sections without rows, dividers at either end, and dividers right after another one or a section. Does the same in
+-- submenus. A title right above another heading is merged into it. Changes `list` and returns it.
 local function Tidy(list)
 	local out = {}
 	for index, item in ipairs(list) do
 		local keep = true
 		if item.section then
-			-- (A section is kept for the rows under it. Tools are not rows: they go to the foot.)
+			-- Tools don't count: they aren't rows.
 			local at = index + 1
 			while list[at] and list[at].tool do at = at + 1 end
 			local next_ = list[at]
@@ -3079,9 +2833,8 @@ local function Tidy(list)
 			local last = out[#out]
 			keep = last ~= nil and not last.divider and not last.section
 		end
-		-- A title with a heading straight under it: the two become one header. The lower one names what the
-		-- menu is about and stays. The title above it becomes its context, at the header's right end. (A title with
-		-- a line of facts is a whole header already: a section under it stays a section.)
+		-- The lower heading becomes the title, and the upper one its context. But a title with a second line stays a title,
+		-- and a section below it a section.
 		local above = keep and item.heading and out[#out] or nil
 		if above and above.heading and not above.section and not (item.section and above.sub) then
 			if above.heading ~= item.heading then item.context = item.context or above.heading end
@@ -3098,8 +2851,6 @@ local function Tidy(list)
 	return list
 end
 
--- A submenu written as it opens: write(entry) fills it as it would be filled at once, each time it is opened.
--- For one that is costly to work out, so the menu it stands in opens at once.
 function Entries:SetLater(write)
 	ListOf(self)
 	self.item.later = function()
@@ -3115,8 +2866,7 @@ local function Written(owner, write, side, opts)
 	Tidy(list)
 	local menuOpts = { side = side }
 	for key, value in pairs(opts or {}) do menuOpts[key] = value end
-	-- A row or a place that is not something on the screen is dropped here, once. The menu then opens as one
-	-- without it, and nothing further in has to ask.
+	-- Drop placement options that aren't frames, so nothing below has to check them.
 	for _, key in ipairs(MENU.PLACES) do
 		local value = menuOpts[key]
 		if value ~= nil and not (type(value) == "table" and type(value.GetEffectiveScale) == "function") then menuOpts[key] = nil end
@@ -3132,5 +2882,5 @@ function UI.DropMenu(owner, write, opts)
 	return Written(owner, write, "below", opts)
 end
 
--- (For the parts after this one.)
+-- For the other UI files.
 P.Entries, P.MENU, P.MENU_CELL = Entries, MENU, MENU_CELL

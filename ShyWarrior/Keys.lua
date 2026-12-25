@@ -185,12 +185,17 @@ local JOBS = {
 -- row matches every other class.
 Shy.Keys.People(JOBS)   -- racials on Shift + 1 and 2
 Shy.Keys.Carried(JOBS, { stone = true, potion = { name = "Rage", kind = "rage", what = "Drink your best rage potion" } })
--- 1 2 3 are your stances, each on the left flyout beside the game's own stance bar.
+-- 1 2 3 are your stances, each on the left flyout beside the game's stance bar.
 Shy.Keys.Stays(JOBS, { plain = { { name = "Battle Stance", 2457 }, { name = "Defensive Stance", 71 }, { name = "Berserker Stance", 2458 } } })
+-- On a gamepad, Battle Shout goes where other classes have their water.
+Shy.Keys.Pages(JOBS, { right = "Shout",
+	near = { "Wall", "Pull" },
+	also = { "Berserker Rage" },
+	far = { "Disarm", "Intimidating" } })
 K.JOBS = JOBS
 
 -- How to play, by level and build. Each step is a job, in the order you press them when ready. single is one
--- enemy, cleave is two to four close together. From 20 each build has its own.
+-- enemy, cleave is two to four close together. From 20 there is one list per build.
 
 local function ShieldFrom10(build)
 	return { from = 10, build = build, tip = "Defensive Stance from 10. Bloodrage after Charge, Revenge whenever it lights up, Sunder Armor with spare rage.",
@@ -221,7 +226,7 @@ local PLAY = {
 			{ "Stop", "to stop a cast" }, { "Slow", "when it runs" }, { "Sunder", "on a tough one" }, { "Wall", "if it goes badly" } },
 		cleave = { { "Charge", "to open" }, { "Clap", "on 2+ enemies" }, { "Demoralizing", "on 3+ enemies" }, { "Rend", "on each enemy" },
 			{ "Cleave", "rage to spare" }, { "Counter", "when it's lit" }, { "Victory", "when it's lit" } } },
-	-- Fury's strike is Heroic Strike until Bloodthirst. Rend has its own key, Q.
+	-- Fury's strike is Heroic Strike until Bloodthirst. Rend is on a separate key, Q.
 	{ from = 1, build = "fury", tip = "Charge in, keep Rend on it and spend spare rage on Heroic Strike. You'll rest after most fights.",
 		single = { { "Charge", "to open" }, { "Rend", "keep it up" }, { "Strike", "rage to spare" },
 			{ "Slow", "when it runs" }, { "Shout", "keep it up" } },

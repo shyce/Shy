@@ -1,22 +1,20 @@
--- Party quest progress, shared over addon messages in the other quest addon's format (Wire.lua), so
--- it works with group members running either addon. Shown in tooltips (Hover.lua, Tips.lua).
+-- Shares quest progress in a party. It's shown in tooltips (Hover.lua, Tips.lua), and party members' objectives get
+-- marks on the maps (P.Marks). The messages use another quest addon's format (Wire.lua), so it works with members who
+-- run either addon. With that addon loaded, it does the sending and we only read.
 --
--- Messages: a table with ver (sender's version), msgVer (5) and msgId:
---   1    one quest changed   quest = { id, objectives = { { id, typ, fin, ful, req }, ... } }
---                            id: the objective's creature, object or item; typ: first letter of the
---                            objective type (m, i, o, e ...); fin, ful, req: finished, have, need
---   2    quest removed       id
---   10   whole log, old form rawQuestList = { [id] = quest as in 1 }
---   11   request for a log   answered by whisper: 12, or 10 for a sender of version 5 or less
---   12   whole log           [1] = { quest count, then per quest: id, objective count, and per
---                            objective: id (0 for none), typ's byte, have, need }
---   14   one quest, as in 12 (read, never sent)
+-- A message is a table with ver (the sender's version), msgVer (5) and msgId:
+--   1    one quest changed    quest = { id, objectives = { { id, typ, fin, ful, req }, ... } }
+--                             id: the objective's creature, object or item. typ: the first letter of the objective's
+--                             type (m, i, o, e ...). fin, ful, req: finished, have, need
+--   2    quest removed        id
+--   10   whole log, old form  rawQuestList = { [id] = quest as in 1 }
+--   11   asks for a log       answered by whisper with 12, or with 10 for a sender on version 5 or older
+--   12   whole log            [1] = { quest count, then for each quest: id, objective count, and for each objective:
+--                             id (0 for none), typ as a byte, have, need }
+--   14   one quest, as in 12  (we read these but never send them)
 --
--- On joining a group: send 11 and our log (12); members already there don't ask. On someone else
--- joining: send 11 again. Not sent: that addon's second channel.
--- Party only, not raids. One message a second (the game drops bursts), none during
--- C_ChatInfo.InChatMessagingLockdown. With the other addon loaded only what the others send is read.
--- Members' objectives stand on the maps too (P.Marks), for quests not in our own log.
+-- When you join a group we send 11 and also our log, because the members already there don't ask for it. When someone
+-- else joins we send 11. Parties only, no raids. The game drops messages sent in bursts, so one goes out a second.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -25,23 +23,21 @@ local L, Wire = ns.Log, ns.Wire
 local P = {}
 ns.Party = P
 
-local VERSION = "6.0.0"      -- the version reported: the oldest that reads 12, so nobody is told to update
+local VERSION = "6.0.0"      -- the oldest version that reads 12. A newer one would tell others to update
 local BETWEEN = 1            -- seconds between two messages
-local BLOCK = 200            -- approximate bytes of a whole log per message
+local BLOCK = 200            -- about how many bytes of the log go in one message
 local ASK_WAIT = 2           -- seconds after the group changes before asking
 local ANSWER_WAIT = 1.5      -- seconds after being asked before answering
 
 local members = {}           -- name -> { quests = { [id] = { complete, goals = { { have, need, done } } } } }
-local sent = {}              -- quest -> its progress as last sent
-local queue = {}             -- outgoing messages: { text, channel, target }
-local parts = {}             -- incoming multi-part messages (Wire.Receive)
-local answers = {}           -- who asked for our log -> when to answer, and in which form
+local sent = {}              -- quest -> its progress when last sent
+local queue = {}             -- messages to send: { text, channel, target }
+local parts = {}             -- unfinished messages (Wire.Receive)
+local answers = {}           -- name of who asked for our log -> { at, to, older }
 local roster = {}            -- full name -> unit
-local lastSent, askAt, tellAll = 0, nil, false
--- What the marks on the maps are made of, kept until it changes (P.Marks): each goal's ground (R.GroundOf, by
--- "c723"), and each map's marks with where you stood. The ground is asked again when the log, the level, what is
--- known of drops or what was let go changes; the marks too, and when the group says something or you've walked
--- MOVE yards. version: counts up with every word from the group.
+local lastSent, askAt, tellAll = 0, nil, false   -- askAt: when to send 11. tellAll: send our log with it
+-- What P.Marks has worked out. ground is by goal ("c723", from R.GroundOf). maps holds each map's marks and where you
+-- were when they were made. They're made again after MOVE yards. version goes up with every message from the group.
 local made = { ground = {}, maps = {}, version = 0, MOVE = 20 }
 
 local function Sharing()
@@ -56,7 +52,7 @@ local function Channel()
 	return IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and "INSTANCE_CHAT" or "PARTY"
 end
 
--- A unit's name as chat senders have it: first name and surname joined.
+-- A unit's name written as chat events write their sender: first name and surname joined.
 local function FullName(unit)
 	local name, surname = UnitNameUnmodified(unit)
 	if issecretvalue(name) or issecretvalue(surname) or not name then return nil end
@@ -82,7 +78,7 @@ local function Letter(goal)
 	return (goal.type or "e"):sub(1, 1)
 end
 
--- A quest in message 1's form; nil for a quest with no objectives.
+-- A quest in the form of message 1. nil for a quest with no objectives.
 local function Quest(entry)
 	local objectives = {}
 	for index, goal in ipairs(L.Goals(entry.id)) do
@@ -93,17 +89,14 @@ local function Quest(entry)
 	return { id = entry.id, objectives = objectives }
 end
 
--- A quest's progress as one string, for change detection.
 local function Progress(entry)
 	local counts = {}
 	for index, goal in ipairs(entry.goals or {}) do counts[index] = goal.have .. "/" .. goal.need end
 	return table.concat(counts, ",")
 end
 
-local OTHER = "Questie"      -- the other quest addon: its folder
+local OTHER = "Questie"      -- the other quest addon's folder
 
--- With the other addon loaded it does the sending (and answers when asked): both would say everything
--- twice. What the others send is still heard.
 local function Send(packet, channel, target)
 	if C_AddOns.IsAddOnLoaded(OTHER) then return end
 	for _, frame in ipairs(Wire.Frames(Wire.Encode(packet))) do
@@ -111,7 +104,7 @@ local function Send(packet, channel, target)
 	end
 end
 
--- Encoded byte width of a non-negative integer in Wire.lua's binary format.
+-- How many bytes Wire.lua packs a whole number of 0 or more into.
 local function NumBytes(n)
 	if n < 222 then return 1 end
 	if n < 255 then return 2 end
@@ -119,7 +112,7 @@ local function NumBytes(n)
 	return 5
 end
 
--- The whole log in messages of about BLOCK bytes, as 12 or (older) 10.
+-- older: send message 10 instead of 12.
 local function SendLog(channel, target, older)
 	local block, count, size
 	local function Close()
@@ -136,7 +129,7 @@ local function SendLog(channel, target, older)
 	end
 	local function QuestBytes(quest)
 		if older then return 24 + 28 * #quest.objectives end
-		-- 1-byte safety slack per quest for Wire's 237/238 byte escapes.
+		-- One spare byte for each quest, because Wire writes bytes 237 and 238 as two.
 		local bytes = NumBytes(quest.id) + 2
 		for _, o in ipairs(quest.objectives) do
 			bytes = bytes + NumBytes(o.id or 0) + 1 + NumBytes(o.ful) + NumBytes(o.req)
@@ -178,7 +171,6 @@ local function SendChanges()
 			local first = sent[entry.id] == nil
 			sent[entry.id] = now
 			local quest = Quest(entry)
-			-- A newly accepted quest is sent even with no progress.
 			if quest and (first or now ~= "") then
 				local packet = Packet(1)
 				packet.quest = quest
@@ -201,7 +193,6 @@ local function Remember()
 	for _, entry in ipairs(L.order) do sent[entry.id] = Progress(entry) end
 end
 
--- Sends at most one queued message per BETWEEN seconds.
 local function Drain()
 	local now = GetTime()
 	if askAt and now >= askAt then
@@ -257,13 +248,13 @@ local function Take(member, quest)
 				typ = type(objective.typ) == "string" and objective.typ:sub(1, 1) or nil }
 		end
 	end
-	-- A malformed objective leaves a gap: keep only the contiguous run from 1.
+	-- A bad objective leaves a gap in the list. Only those before it are kept.
 	local row = {}
 	for index, goal in ipairs(goals) do row[index] = goal end
 	Keep(member, quest.id, row)
 end
 
--- Reads a quest in message 12's form at `at` in a list of numbers. Returns where the next begins.
+-- Reads the quest at row[at], in the form of message 12. Returns the index of the next one, or nil for bad data.
 local function TakeRow(member, row, at)
 	local id, count = row[at], row[at + 1]
 	if not Whole(id) or not Whole(count) or count > 40 then return nil end
@@ -333,7 +324,6 @@ local function OnMessage(_, _, prefix, text, channel, sender)
 		members[name] = member
 	end
 	handler(member, packet, name, sender)
-	-- (Nothing of the route reads what the group is on: only the marks of their objectives on the maps.)
 	P.Stale()
 end
 
@@ -371,7 +361,7 @@ local function ReadRoster()
 	if not next(roster) then
 		Forget()
 	elseif joined and Sharing() then
-		-- On joining (or after a reload) also send our log: members already there don't ask.
+		-- An empty roster before this means you just joined, or reloaded.
 		askAt = askAt or (GetTime() + ASK_WAIT)
 		if not had then tellAll = true end
 	end
@@ -380,8 +370,8 @@ end
 
 -- Queries
 
--- Who else is on a quest: { { name, unit, complete, have, need, finished }, ... }, sorted by name.
--- With `index`, have and need are that objective's; `finished` is that objective or the quest done.
+-- P.On(quest, index) -> { { name, unit, complete, have, need, finished }, ... }: the members on a quest, sorted by
+-- name, or nil. have and need are only there with `index`, for that objective.
 local function ByName(a, b) return a.name < b.name end
 function P.On(id, index)
 	local out
@@ -405,8 +395,8 @@ end
 
 -- Their objectives on a map
 
-local TOKEN = { m = "c", i = "i", o = "o" }   -- the wire's objective letter to the data's goal kind
-local spots = {}             -- "c723:1429" -> the spawns of that goal on that map, x and y in turn
+local TOKEN = { m = "c", i = "i", o = "o" }   -- a message's objective letter -> the kind in our data
+local spots = {}             -- goal and map ("c723:1429") -> its spawns there: { x, y, x, y, ... }
 
 if Shy.Memory then
 	Shy.Memory.Cache("party: their objectives' ground and marks", function()
@@ -419,7 +409,7 @@ if Shy.Memory then
 	end)
 end
 
--- Whether what the ground was read with still holds. Where it doesn't, all of it is let go.
+-- Whether everything the ground was worked out from is still the same. If not, it's all cleared and this returns false.
 local function Fresh()
 	local R, D = ns.Route, ns.Data
 	local level = L.Level()
@@ -479,13 +469,11 @@ local function OnMap(lists, map)
 	return false
 end
 
--- One mark per open objective of a member's quest that isn't in our own log (ours have marks of their
--- own), where a stop for it would stand (Route.lua's R.BestOf: at the heart of the best camp, as many
--- left as the member has), or at its spawn nearest the player on a map they aren't on; members on the
--- same objective share it. As Pins.lua's other marks: { stop, x, y (shares of the map), kind }.
--- stop.party = { index, what }.
--- (Kept for the map while nothing it was made from changed and you've stayed within made.MOVE yards: a walk asks
--- the maps again at every step, and each mark weighs every camp of its ground.)
+-- One mark for each unfinished objective of a member's quest that you don't have yourself. Members on the same
+-- objective share it. On the map you're on, it's where our route would send you (R.BestOf). On other maps it's a spawn.
+-- Each is { stop, x, y, kind } as Pins.lua's marks, x and y from 0 to 1, with stop.party = { index, what }.
+--
+-- The list is reused until something changes, because the maps ask at every step and choosing a spot is slow.
 function P.Marks(map)
 	if not map or not Grouped() or not next(members) then return EMPTY end
 	local W, D = ns.World, ns.Data
@@ -511,7 +499,6 @@ function P.Marks(map)
 						if not markSeen[key] then
 							markSeen[key] = true
 							local lists, from = Ground(kind, goal.about)
-							-- Skip BestOf and Spots entirely for objectives with no spawns on this map.
 							if OnMap(lists, map) then
 								local spot = onMap and ns.Route.BestOf(lists, from, "party" .. key, (goal.need or 1) - (goal.have or 0))
 								local x, y
@@ -541,22 +528,22 @@ function P.Marks(map)
 			end
 		end
 	end
-	-- (Members are kept by name in no order: the marks keep one, so they don't trade places.)
+	-- pairs() has no fixed order, and marks that trade places would flicker.
 	if #out > 1 then table.sort(out, ByKey) end
 	return out
 end
 
--- What the marks were last drawn from: each open objective they stand for and what is left of it, as one text. A
--- message that changes none of it (most: a count of a quest you have too, a log asked for) draws nothing.
+-- Most messages don't change any mark. So the marks' objectives and what's left of them are put into one text
+-- (MarksText), and the maps are only redrawn when it changed.
 local drawn = { stale = false, at = 0, text = "" }
-local DRAW_GAP = 2           -- seconds: the maps draw the group's marks again at most this often
+local DRAW_GAP = 2           -- seconds between redraws at least
 
 function P.Stale()
 	drawn.stale = true
 	made.version = made.version + 1
 end
 
--- Moves whenever what the group has told may have changed (a word from someone, the group left).
+-- A number that changes whenever the group's progress may have.
 function P.Version() return made.version end
 
 local function MarksText()
@@ -577,7 +564,6 @@ local function MarksText()
 	return table.concat(out, " ")
 end
 
--- Asked at each pulse: the maps draw the group's marks again once what they stand for changed.
 local redrawing = false
 local function FlushPins()
 	redrawing = false
@@ -595,7 +581,7 @@ local function Redraw()
 	end
 end
 
--- "Clara 3/8", "Clara done", in class color.
+-- "Clara 3/8" or "Clara done", with the name in its class color.
 function P.Text(who)
 	local color
 	local _, class = UnitClass(who.unit)
@@ -607,7 +593,6 @@ function P.Text(who)
 	return name
 end
 
--- Tooltip line under a quest or objective: "Bron done, Clara 3/8".
 ns.Tips.AddUnder(function(tip, id, index, indent)
 	local others = P.On(id, index)
 	if not others then return end
@@ -622,8 +607,10 @@ function ns.ApplyParty()
 	local on = Sharing()
 	if not on then
 		Forget()
+		-- Clears drawn.text. If it still had their old marks, the same marks wouldn't be drawn after switching back on.
+		P.Stale()
 	elseif not shared and next(roster) then
-		-- Switched on while grouped: treat as just joined.
+		-- Switched on while in a group: do what joining one does.
 		askAt, tellAll = GetTime() + ASK_WAIT, true
 	end
 	shared = on

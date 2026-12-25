@@ -1,7 +1,6 @@
--- The trade window in the theme's frame: your name over your side and theirs over theirs, every item in a slot
--- rimmed in its quality's color, a side lit in the "yes" color once it has accepted.
--- Regions only. A trade can open in a fight, and every slot stays the game's own button.
--- The gold you type is a frame the game keeps to itself: it stays as it ships.
+-- Restyles the trade window: quality colors on the items, and a green wash over a side that has accepted.
+-- Only textures and text change, so it's safe when a trade opens in combat.
+-- The box you type gold in is forbidden to addons, so it isn't styled.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -11,20 +10,18 @@ local SIDES = { "TradePlayerItem", "TradeRecipientItem" }
 local INSETS = { "TradeRecipientItemsInset", "TradeRecipientEnchantInset", "TradePlayerItemsInset", "TradePlayerEnchantInset",
 	"TradePlayerInputMoneyInset", "TradeRecipientMoneyInset" }
 local LIT = { "TradeHighlightPlayer", "TradeHighlightRecipient", "TradeHighlightPlayerEnchant", "TradeHighlightRecipientEnchant" }
-local HALF = 172      -- their half starts this far in from the window's right edge
-local NAME = { left = 14, w = 130 }   -- a name over its side: in from the side's edge as its rows are, and its room
-local GLOW = 0.16     -- the wash of a side that has accepted
+local HALF = 172      -- width of their half, from the window's right edge
+local NAME = { left = 14, w = 130 }
+local GLOW = 0.16     -- opacity of the accepted wash
 
-local M
 local weak = { __mode = "k" }
-local tiles = setmetatable({}, weak)   -- item button -> its slot
+local tiles = setmetatable({}, weak)   -- item button -> our slot
 
 local function Global(name)
 	local found = rawget(_G, name)
 	if type(found) == "table" then return found end
 end
 
--- A row: the game's empty-slot art and name plate away, the item in a slot.
 local function Row(kit, name)
 	local row, button = Global(name), Global(name .. "ItemButton")
 	if not (row and button) then return end
@@ -33,12 +30,13 @@ local function Row(kit, name)
 	tiles[button] = ns.ItemSlot(kit, button)
 end
 
--- What a slot holds, after the game has drawn it: empty, its quality, and an item they offer that you can't use.
-local function Show(name, quality, usable)
+-- Updates a slot after the game has. `texture` is nil for an empty one, and `usable` false marks it red.
+local function Show(name, texture, quality, usable)
 	local button = Global(name .. "ItemButton")
 	local tile = button and tiles[button]
 	if not tile then return end
-	local held = button.hasItem ~= nil
+	-- Not button.hasItem: the game only sets that on your side.
+	local held = issecretvalue(texture) or texture ~= nil
 	tile:Empty(not held)
 	ns.ItemQuality(button, quality)
 	if held and usable == false then
@@ -50,17 +48,16 @@ local function Show(name, quality, usable)
 end
 
 local function ShowMine(id)
-	local _, _, _, quality = GetTradePlayerItemInfo(id)
-	Show(SIDES[1] .. id, quality)
+	local _, texture, _, quality = GetTradePlayerItemInfo(id)
+	Show(SIDES[1] .. id, texture, quality)
 end
 
 local function ShowTheirs(id)
-	local name, _, _, quality, usable = GetTradeTargetItemInfo(id)
-	if issecretvalue(name) or issecretvalue(usable) then return Show(SIDES[2] .. id, quality) end
-	Show(SIDES[2] .. id, quality, name == nil or usable == true or usable == 1)
+	local _, texture, _, quality, usable = GetTradeTargetItemInfo(id)
+	Show(SIDES[2] .. id, texture, quality, issecretvalue(usable) or usable == true or usable == 1)
 end
 
--- A side that has accepted: the game shows and hides the frame, so the light stands on it.
+-- The wash and edges for a side that has accepted. The game shows and hides `name`, the frame they're drawn on.
 local function Lit(kit, name)
 	local frame = Global(name)
 	if not frame then return end
@@ -93,10 +90,10 @@ local function Name(kit, text, frame, x, y, corner)
 	kit:Place(text, NAME.w, nil, { "LEFT", frame, corner or "TOPLEFT", x, y })
 end
 
-M = ns.Module({
+ns.Module({
 	id = "trade",
 	title = "Trade",
-	desc = "The trade window goes dark, with each item in a quality-colored slot and a side lit once it has accepted.",
+	desc = "The trade window matches your theme. Items show their quality color, and a side lights up once it accepts.",
 	group = "window",
 	words = "trading items gold accept offer",
 	Ready = function() return Global("TradeFrame") ~= nil end,
@@ -116,7 +113,7 @@ M = ns.Module({
 		if m.native then return end
 		ns.Inset(kit, frame.Inset)
 		for _, name in ipairs(INSETS) do ns.Inset(kit, Global(name)) end
-		-- Their half: the game's wash, corner and metal bar away, a hairline between the two sides.
+		-- A thin line between the sides, in place of the metal bar.
 		kit:Hide(Global("TradeRecipientBG"))
 		kit:Hide(Global("TradeRecipientBotLeftCorner"))
 		kit:Hide(Global("TradeRecipientLeftBorder"))
@@ -126,7 +123,7 @@ M = ns.Module({
 		rule:SetPoint("TOP", frame, "TOPRIGHT", -HALF, -(ns.WINDOW.head + 4))
 		rule:SetPoint("BOTTOM", frame, "BOTTOMRIGHT", -HALF, 6)
 		rule:SetWidth(1)
-		-- Two names where the game has two portraits: each over its side, in the title's face.
+		-- The portraits are hidden, so each name starts at the edge of its side.
 		local mid = UI.HeadStripMid(set)
 		Name(kit, Global("TradeFramePlayerNameText"), frame, NAME.left, mid)
 		Name(kit, Global("TradeFrameRecipientNameText"), frame, -HALF + 10, mid, "TOPRIGHT")
@@ -142,7 +139,6 @@ M = ns.Module({
 		end
 		for _, name in ipairs(LIT) do Lit(kit, name) end
 
-		-- Their gold's edge away: the coins stand on a plain well.
 		local gold = Global("TradeRecipientMoneyBg")
 		if gold then
 			kit:HideRegions(gold)

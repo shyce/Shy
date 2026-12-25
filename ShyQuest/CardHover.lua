@@ -1,10 +1,13 @@
--- Builds Shy.Hover content for a route stop: head (mark, name, dial), "To do" rows, "Where" in words,
--- "Pays" (turn-in XP on the level bar) and mouse hints.
+-- Hovers for stops, objectives and places on the maps, shown as Shy.Hover cards.
 --
--- An errand supplies its own sections through stop.hover() (Train.lua, Bags.lua).
--- Show is for a card row, Beside for a map or minimap pin, StepContent for the guide window's list.
--- Show and Beside return false for a stop with no form here (a zone); Tips.ShowStop covers those.
--- A kept (clicked) hover follows its stop across route rebuilds (Follow), and only a click lets it go.
+-- Show is for a row on the card, Beside for a pin on a map. Both return false for a zone, which Tips.ShowStop covers.
+-- Errands add sections through stop.hover (Train.lua, Bags.lua).
+--
+-- "Kept" is a hover that stays open after you click its pin. It gets more detail and buttons (Full), and stays with
+-- its stop when the route is rebuilt (Follow).
+--
+-- Whole and Docked return { sections, dial, strip, title... }. AsCard turns that into a card, which draws only its
+-- `body`. After AsCard, changes to `sections` don't show.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -15,16 +18,17 @@ local C = UI.colors
 local CardHover = {}
 ns.CardHover = CardHover
 
-local MOST_ROWS = 10         -- rows per step
-local MOST_STEPS = 4         -- steps listed for a merged pin
-local MOST_PEOPLE = 5        -- members listed for a merged pin
--- What an objective is got from, on its hovers: how many are named for one objective, and for each of
--- several on one hover (the lit ground's: two objectives name two each, more than that one each).
+-- The most to list of each.
+local MOST_ROWS = 10         -- rows in a step
+local MOST_STEPS = 4         -- steps on a merged pin
+local MOST_PEOPLE = 5        -- stops on a merged pin
+-- How many creatures to list for an objective. With several objectives on one hover each gets fewer: `shared` by the
+-- number of objectives, then `least`.
 local HUNT = { most = 3, shared = { 3, 2 }, least = 1 }
 
-local MarkSeat = ns.MarkSeat   -- a mark (Marks.lua) on a hover seat
+local MarkSeat = ns.MarkSeat
 
--- A hover glyph on the head seat, for a stop with no mark of its own (an errand).
+-- A "seat" is the icon beside a hover's title or row. This one is a plain glyph, for stops with no mark.
 local function GlyphSeat(glyph)
 	return { key = "shyquest-glyph", set = function(seat)
 		if not seat.picture then
@@ -32,7 +36,7 @@ local function GlyphSeat(glyph)
 			seat.picture:SetPoint("TOPLEFT", 2, -2)
 			seat.picture:SetPoint("BOTTOMRIGHT", -2, 2)
 		end
-		Shy.Hover.Glyph(seat.picture, glyph, seat:GetWidth() - 4)   -- its size picks the drawing made for it
+		Shy.Hover.Glyph(seat.picture, glyph, seat:GetWidth() - 4)
 		UI.Tint(seat.picture, C.hot)
 	end }
 end
@@ -50,7 +54,7 @@ local function GoalGlyph(goal)
 	return "loot"
 end
 
--- Objective text without its "n/m" count, which the row shows at the right.
+-- Removes the "3/8" from an objective's text. The row shows it on the right.
 local function Counted(text)
 	text = (text or ""):gsub("^%s*%d+/%d+%s+", ""):gsub("%s*:%s*%d+/%d+%s*$", "")
 	return text
@@ -74,8 +78,8 @@ local function GoalRow(id, index, goal)
 	return row
 end
 
--- What an objective is after: the NPCs its goal kills or that drop its item, each with the chance
--- in a hundred that it drops (nil where the data has none, or for a kill).
+-- Returns the creatures to kill for an objective. `chance` is the drop chance in percent, or nil if it's a kill or
+-- we don't know.
 local function Quarry(goal)
 	local out, seen = {}, {}
 	local function Add(npc, chance)
@@ -96,8 +100,7 @@ local function Quarry(goal)
 	return out
 end
 
--- Names said once each: "a Kolkar" for kin that share their first words (the only way they are
--- told apart is the rest), else "A or B", "A, B or others".
+-- Joins names: "A or B", "A, B or others". With `kin`, names that start with the same words become "a Kolkar".
 local function Either(names, kin)
 	if #names == 1 then return names[1] end
 	if kin then
@@ -116,6 +119,8 @@ local function Either(names, kin)
 	return names[1] .. ", " .. names[2] .. " or others"
 end
 
+-- How an NPC that isn't in the world until something happens appears (Data/Summons.lua). By kind: "d" another NPC
+-- dies, "f" it joins a fight, "o" you use an object, "i" you use an item, "q" you accept a quest, "e" you turn one in.
 local SUMMON_NAME = {
 	d = function(id) return (D.Npc(id) or {}).name end,
 	o = function(id) return (D.Object(id) or {}).name end,
@@ -124,9 +129,9 @@ local SUMMON_NAME = {
 }
 SUMMON_NAME.f, SUMMON_NAME.e = SUMMON_NAME.d, SUMMON_NAME.q
 local SUMMON_WORDS = { f = "Joins the fight with %s", o = "Appears when you use the %s", i = "Appears when you use %s",
-	q = "Appears when you accept %s", e = "Appears when you hand in %s" }
+	q = "Appears when you accept %s", e = "Appears when you turn in %s" }
 
--- What brings out an NPC that stands nowhere until then, in a sentence (Data/Summons.lua), or nil.
+-- Returns the sentence for that, or nil for an ordinary NPC.
 local function Summoned(npc)
 	for _, how in ipairs(D.Summons(npc) or {}) do
 		local names, seen = {}, {}
@@ -147,15 +152,13 @@ local function Summoned(npc)
 end
 CardHover.Summoned = Summoned
 
--- Rows under an objective, for what its own line doesn't say: who it is got from where the head
--- doesn't name them (`who`, the guide's words for it: "Kill Verog the Dervish"), how seldom it drops,
--- and what brings out a quarry that stands nowhere until it is called.
---   title: the hover's head, never said again. who, names: the guide's words, and the names in them.
+-- Rows under an objective: who to kill, how rarely it drops, and how the creature appears. `who` is the guide's
+-- wording ("Kill Verog the Dervish") and `names` the name in it. `title` is the hover's title, which isn't repeated.
 local function Under(goal, title, who, names)
 	local rows = {}
 	if not goal or goal.finished then return rows end
 	local quarry = Quarry(goal)
-	-- The one it is got from: the only one, or the one the guide names.
+	-- The drop chance only makes sense for one creature: the only one, or the one the guide names.
 	local one = #quarry == 1 and quarry[1] or nil
 	for _, each in ipairs(names and not one and quarry or {}) do
 		local npc = D.Npc(each.npc)
@@ -181,13 +184,11 @@ local COMMAND_GLYPH = { ["goto"] = "go", fly = "fly", fp = "fly", hs = "home", h
 
 local Folds = G.Folds
 
--- A guide step's lines as checklist rows, and the quests it turns in. Done lines stay, ticked; the first
--- open task is lit; advice lines are quiet and indented under their task. Each thing is said once:
--- a note that restates its objective folds into it, and under the objective stands only what is new.
---   quiet: the step is done or skipped, so nothing is lit. title: the hover's head.
-local function StepRows(view, quiet, title)
+-- Returns a guide step's lines as rows, and the quests you turn in there. The first open task is lit. G.Folds finds
+-- lines that only repeat the next objective, and those are merged into it.
+local function StepRows(view, title)
 	local rows, handIns, more = {}, {}, 0
-	local lit = quiet
+	local lit
 	local folds, skip = Folds(view.lines)
 	local function Add(row)
 		if #rows < MOST_ROWS then rows[#rows + 1] = row else more = more + 1 end
@@ -196,7 +197,7 @@ local function StepRows(view, quiet, title)
 		local row, under
 		local task = line.can or line.mark or COMMAND_GLYPH[line.command] ~= nil or line.command == "complete"
 		if skip[line] then
-			-- (Folded into the objective under it.)
+			-- Merged into the objective below it.
 		elseif line.done then
 			row = { done = true, text = UI.PlainText(line.text) }
 		elseif line.mark == "pickup" then
@@ -212,17 +213,16 @@ local function StepRows(view, quiet, title)
 			if goal then
 				row.text = Counted(line.text)
 				local fold = folds[line] or {}
-				under = not quiet and Under(goal, title, fold.who and (fold.who .. (fold.aside and (" (" .. fold.aside .. ")") or "")), fold.names) or nil
+				under = Under(goal, title, fold.who and (fold.who .. (fold.aside and (" (" .. fold.aside .. ")") or "")), fold.names)
 			end
 		elseif line.command == "collect" and line.id then
-			-- An item to get, as an objective is: its count at the right, how seldom it drops under it.
 			local text = UI.PlainText(line.text)
 			local have, need = text:match(":%s*(%d+)/(%d+)%s*$")
 			row = { glyph = "loot", tint = ns.ToneColor(ns.LineTone(line)), text = Counted(text) }
 			if need then row.count, row.right = { tonumber(have), tonumber(need) }, have .. "/" .. need end
 			local fold = folds[line] or {}
 			local goal = { tokens = { { kind = "i", id = line.id } } }
-			under = not quiet and Under(goal, title, fold.who and (fold.who .. (fold.aside and (" (" .. fold.aside .. ")") or "")), fold.names) or nil
+			under = Under(goal, title, fold.who and (fold.who .. (fold.aside and (" (" .. fold.aside .. ")") or "")), fold.names)
 		elseif task then
 			row = { glyph = COMMAND_GLYPH[line.command] or "go", text = line.text }
 		else
@@ -233,7 +233,6 @@ local function StepRows(view, quiet, title)
 				lit = true
 				row.lit = true
 			end
-			if quiet then row.quiet, row.color = true, nil end
 			Add(row)
 			for _, extra in ipairs(under or {}) do Add(extra) end
 		end
@@ -242,10 +241,7 @@ local function StepRows(view, quiet, title)
 	return rows, handIns
 end
 
--- The quests' own words, as the quest log has them, for the quests of `actions` that are in your log (the
--- game gives the text of no other): a section for each, titled with the quest's name when there are several.
--- However long, it keeps to a few lines on the hover and scrolls there (Shy.Hover's story block).
--- (The words are the log's: L.Text.)
+-- The quest text, one section per quest. The game only has it for quests in your log.
 local function StoryOf(id)
 	local text = L.Text(id)
 	return text and text.story
@@ -263,16 +259,15 @@ local function Story(actions)
 	end
 	local sections = {}
 	for _, one in ipairs(found) do
-		-- (Paragraphs a blank line apart, however the game spaced them.)
+		-- One blank line between paragraphs. The game's spacing varies.
 		local story = one.text:gsub("^%s+", ""):gsub("%s+$", ""):gsub("\n%s*\n[%s\n]*", "\n\n")
 		sections[#sections + 1] = { title = #found > 1 and one.name or "Quest text", story = story }
 	end
 	return sections
 end
 
--- Rows of a non-guide stop: one per quest, or the open objectives of a quest in progress. A quest to pick up is
--- one line: its name in its difficulty's color, its level after it, what it pays at the right. bare: an objective
--- without what it is got from under it (a pin of several, which stays short).
+-- The same for a stop that isn't a guide step. `bare` leaves out the rows under each objective, to keep a merged pin
+-- short.
 local function ActionRows(stop, bare)
 	local rows, handIns, seen = {}, {}, {}
 	for _, action in ipairs(stop.actions) do
@@ -308,18 +303,19 @@ local function ActionRows(stop, bare)
 	return rows, handIns
 end
 
--- "to the north-east", from the player.
+-- "to the north-east", or "right here" within 30 yards. World coordinates grow to the north and west, so the
+-- compass goes counterclockwise.
 local COMPASS = { "north", "north-west", "west", "south-west", "south", "south-east", "east", "north-east" }
 local function Direction(stop)
 	if not (stop.north and W.Known() and stop.continent == W.continent) then return nil end
 	local north, west = stop.north - W.north, stop.west - W.west
 	if north * north + west * west < 30 * 30 then return "right here" end
-	local turn = math.atan2(west, north)                -- 0 north, increasing to the west
+	local turn = math.atan2(west, north)
 	local index = math.floor(turn / (math.pi / 4) + 0.5) % 8
 	return "to the " .. COMPASS[index + 1]
 end
 
--- What a hover has said already, as lower-case words to look names up in: its head and every row.
+-- The set of everything the hover already says, in lower case, so later sections don't repeat a name.
 local function Said(content)
 	local said = {}
 	local function Note(text)
@@ -330,15 +326,14 @@ local function Said(content)
 		Note(section.title)
 		for _, row in ipairs(section.rows or {}) do
 			Note(row.text)
-			-- (The name inside "Kill Verog the Dervish".)
+			-- The name in "Kill Verog the Dervish".
 			Note(row.text and UI.PlainText(row.text):match("^%a+ (.+)$"))
 		end
 	end
 	return said
 end
 
--- What's under the ground says so on its hover, with the down mark its pin wears (Marks.lua): "Underground",
--- and whether you're down there with it or have the way in to find. One row for a pin, the ground and a spawn.
+-- The row for a place underground. Ground.Below is true when you're down there too.
 local UNDER_SEAT = { key = "shyquest-under", set = function(seat)
 	if not seat.art then
 		seat.art = seat:CreateTexture(nil, "ARTWORK")
@@ -354,8 +349,7 @@ local function UnderRow()
 end
 CardHover.UnderRow = UnderRow
 
--- The "Where" section, in words: what is found there where the hover hasn't named it already (`said`,
--- Said's), else who or the zone; under it the zone, the way to it and the level it is on.
+-- The "Where" section: what's there, then the zone and direction. `said` is from Said. Cards leave it out.
 local function Where(stop, said)
 	said = said or {}
 	if not stop.map or not stop.x then return nil end
@@ -368,14 +362,14 @@ local function Where(stop, said)
 	local words = #found > 0 and table.concat(found, ", ") or who or zone or ""
 	local more = zone and way and (zone .. ", " .. way) or zone or way
 	if words == zone then more = way end
-	-- (And the level it is on, where that isn't the ground: under it, a row of its own with the down mark.)
+	-- The level of the place, like a tower's top. Underground is shown in a separate row instead.
 	local under = ns.Underground and ns.Underground(stop)
 	local level = not under and W.LevelWords(stop)
 	if level then more = more and (more .. ", " .. level) or level end
 	return { title = "Where", words = words, more = more, rows = under and { UnderRow() } or nil }
 end
 
--- The "Pays" section: turn-in XP, shown on the level bar.
+-- The "Pays" section: the XP you'd get, on a level bar. Cards leave it out.
 local function Pays(handIns)
 	local total, names = 0, {}
 	for _, id in ipairs(handIns) do
@@ -393,11 +387,8 @@ local function Pays(handIns)
 	return { title = "Pays", rows = { row }, bar = most > 0 and { have = have / most, gain = total / most } or nil }
 end
 
--- The way to a stop, drawn as the quest window draws its own (Card.lua): the arrow in the ring, the
--- distance in words. `lead`: the stop the window is heading for already shows both there, so while
--- the window is up its hover keeps the ring with only the stop's mark in it.
--- Standing on the ground where what the stop asks for is found (stop.among, Route.lua) there is no way
--- to show: the ring keeps the stop's mark.
+-- The arrow and distance to a stop. `seated` shows only the stop's mark. That's for the stop the quest card already
+-- points at (`lead`), and for when you're standing in the right area (stop.among).
 local function Dial(stop, lead)
 	if lead and select(2, ns.CardBox()) then return { seated = true } end
 	if not stop.map then return nil end
@@ -407,7 +398,7 @@ local function Dial(stop, lead)
 		says = function() return W.Far(stop) end,
 		yards = function() return stop.yards end,
 		turn = function()
-			-- (Along the way the maps draw, as the card's own arrow points.)
+			-- W.Heading follows the path on the map, not a straight line.
 			if stop.north then return (W.Heading(stop.continent, stop.north, stop.west)) end
 		end,
 	}
@@ -416,7 +407,6 @@ end
 local STRIPS = { turnin = "Turn in", pickup = "Pick up", goal = "Objective" }
 local NOTES = { clock = "ON A TIMER", failed = "FAILED QUEST", grind = "BETTER THAN GRINDING", class = "FOR YOUR CLASS" }
 
--- A step's name: its NPC, or its first open line.
 local function StepName(view)
 	if view.who then return view.who end
 	for _, line in ipairs(view.lines) do
@@ -425,7 +415,6 @@ local function StepName(view)
 	return view.lines[1] and UI.PlainText(view.lines[1].text) or ("Step " .. G.Number(view.step.index, view.guide))
 end
 
--- A step's mark: that of its first open line with one.
 local function StepSeat(view)
 	for _, line in ipairs(view.lines) do
 		if not line.done and line.mark then
@@ -443,7 +432,8 @@ local function StepHead(content, view)
 	content.seat = StepSeat(view)
 end
 
--- Identifies the same stop across route rebuilds.
+-- Identifies a stop, because a route rebuild makes new stop tables. The key of a quest stop changes when its first
+-- quest or its spot does.
 local function Key(stop)
 	if stop.kind == "guide" then return "guide:" .. stop.view.step.index end
 	if stop.kind == "errand" then return "errand:" .. tostring(stop.errand) end
@@ -453,19 +443,15 @@ local function Key(stop)
 end
 CardHover.Key = Key
 
--- Shy.Hover content for a stop, or nil for a kind with no form here.
---   way: with the way to it whatever it is (a map or minimap pin's hover, and any hover once pinned).
---   Without it the stop the window is heading for has none: the window's own dial shows that.
--- (It sets no mouse hints. Whoever shows it sets them for its own clicks: RowHints, a pin's Hints.)
-local function Whole(stop, lead, way)
+-- Returns everything about a stop, or nil for a zone. `way` always includes the arrow to it. Without `way`, the stop
+-- the card points at has none.
+local function Whole(stop, way)
 	local sections = {}
-	-- The window's dial is on the route's first stop, whatever kind it is.
 	local heading = R.stops[1]
 	local content = { sections = sections, dial = Dial(stop, not way and heading ~= nil and Key(stop) == Key(heading)) }
-	-- A merged pin (Pins.lua): one section per member.
+	-- Pins.lua merges pins that would overlap.
 	if stop.members then
 		local members = stop.members
-		content.strip = "Several here"
 		content.title = ("%d here"):format(#members)
 		content.seat = MarkSeat(members[1].kind, nil, nil, ns.StopTone(members[1]))
 		local handIns, all = {}, {}
@@ -488,25 +474,25 @@ local function Whole(stop, lead, way)
 		local view = stop.view
 		content.strip = stop.watched and "Watching for" or stop.catch == "leaving" and "Before you leave" or stop.catch and "Catching up" or stop.here and "Right here" or stop.side and "Along the way" or "Guide step"
 		StepHead(content, view)
-		local rows, handIns = StepRows(view, nil, content.title)
+		local rows, handIns = StepRows(view, content.title)
 		sections[#sections + 1] = { title = "To do", rows = rows }
-		-- Why a catch-up step is offered.
+		-- Set when it's a step from earlier in the guide.
 		local why = ns.CATCH_WHY and ns.CATCH_WHY[stop.catch]
 		if why then
 			rows[#rows + 1] = { glyph = "note", tint = C.alert, color = C.alert,
 				text = why .. (stop.offered and " It's a bit off your route." or "") }
 		end
-		-- A pin merging several steps at one place: the others follow in guide order.
+		-- Several steps on one pin.
 		local views = stop.views or {}
 		if #views > 1 then
-			-- Step numbers count this character's steps only, as on the card.
+			-- G.Number only counts steps for your character.
 			local first, total = G.Number(view.step.index, view.guide)
 			local last = G.Number(views[#views].step.index, view.guide)
 			content.sub = last - first == #views - 1 and ("Steps %d-%d of %d"):format(first, last, total)
 				or ("Step %d of %d and %d more here"):format(first, total, #views - 1)
 		end
 		for i = 2, math.min(#views, MOST_STEPS) do
-			local more, theirs = StepRows(views[i], nil, StepName(views[i]))
+			local more, theirs = StepRows(views[i], StepName(views[i]))
 			for _, row in ipairs(more) do row.lit = nil end
 			for _, id in ipairs(theirs) do handIns[#handIns + 1] = id end
 			sections[#sections + 1] = { title = "Then: " .. StepName(views[i]), rows = more }
@@ -539,7 +525,7 @@ local function Whole(stop, lead, way)
 		end
 		sections[#sections + 1] = Where(stop, Said(content))
 	elseif stop.kind == "way" then
-		-- A stop of your own route (Plan.lua): where it is.
+		-- A stop you added yourself (Plan.lua).
 		content.strip, content.note = "Your route", stop.caption
 		content.title = stop.title
 		content.sub, content.subHot = stop.lines[1], true
@@ -547,7 +533,7 @@ local function Whole(stop, lead, way)
 		sections[#sections + 1] = Where(stop, Said(content))
 	elseif stop.kind == "fly" then
 		local title, lines = R.Describe(stop)
-		-- (A boat or a zeppelin says its own: stop.strip, stop.note.)
+		-- Boats and zeppelins set stop.strip and stop.note.
 		content.strip, content.title = stop.strip or "Fly there", title
 		content.sub, content.subHot = lines[1], true
 		content.seat = GlyphSeat("fly")
@@ -572,13 +558,9 @@ local function Whole(stop, lead, way)
 end
 
 -- A card row's hover ---------------------------------------------------------------------------------
--- It stands beside the row, which already says the step's name, every line with its count, what a
--- hand-in pays and, in the card's head, the step's number. So it says only what the row can't: what
--- the subject is, what an open objective takes that isn't plain (who drops it and how seldom, what
--- brings out a target that stands nowhere), what a quest to pick up will ask, where a quest goes back
--- to. A map pin's hover and a kept one keep the whole form (Whole).
+-- The row already shows the name, the lines, the counts and the XP. This only adds what you can't see there.
 
--- What the subject is, for the line over its name: a person's title, a foe's level and rank.
+-- An NPC's title, or an enemy's level and rank.
 local function Kind(thing)
 	if not thing then return nil end
 	if thing.title then return thing.title end
@@ -586,7 +568,7 @@ local function Kind(thing)
 	if (thing.maxLevel or 0) > 0 and not (thing.side or ""):find(ours, 1, true) then return D.LevelText(thing) end
 end
 
--- The NPC a stop is named for, or nil: a guide step's subject (G.Who), a quest stop's own.
+-- Returns the NPC a stop is named after, or nil.
 local function Subject(stop)
 	local view = stop.view
 	if not view then return stop.thing end
@@ -595,8 +577,7 @@ local function Subject(stop)
 	end
 end
 
--- What a quest not yet taken will ask for, from the data: a row for each thing, with what isn't plain
--- about it under it (Under).
+-- What a quest you haven't taken will ask for, from our data.
 local function Asks(id)
 	local rows = {}
 	local quest = D.Quest(id)
@@ -624,8 +605,7 @@ local function Asks(id)
 	return rows
 end
 
--- Who a quest goes back to once done, where, and what it pays: a row, or nil for one handed in to
--- someone the hover already names (`said`, Said's). The zone only where it isn't the stop's (`map`).
+-- The row for who you hand a quest in to, or nil if the hover already names them. The zone shows if it isn't `map`.
 local function Back(id, said, map)
 	local quest = D.Quest(id)
 	local ender = quest and R.Usable(quest.ends)
@@ -638,10 +618,10 @@ local function Back(id, said, map)
 		right = xp and xp > 0 and XpText(xp) or nil, rightColor = C.alert }
 end
 
+-- Like Whole, for a card row. Returns nil for stops it doesn't cover, and then Whole is used.
 local function Docked(stop)
 	local kind = stop.kind
 	if stop.members or not (kind == "guide" or kind == "pickup" or kind == "turnin" or kind == "goal") then return nil end
-	-- (The window's dial is on the route's first stop, whatever kind it is.)
 	local heading = R.stops[1]
 	local content = { sections = {}, dial = Dial(stop, heading ~= nil and Key(stop) == Key(heading)) }
 	local sections = content.sections
@@ -694,13 +674,12 @@ local function Docked(stop)
 		open = stop.actions
 	end
 	content.strip = Kind(Subject(stop))
-	-- Why a catch-up step is offered: the card says it on the row it is heading for only.
+	-- Why you're sent back to an earlier step. The card's first row already says it.
 	local why = ns.CATCH_WHY and ns.CATCH_WHY[stop.catch]
 	if why and not (heading ~= nil and Key(stop) == Key(heading)) then
 		table.insert(sections, 1, { rows = { { glyph = "note", tint = C.alert, color = C.alert,
 			text = why .. (stop.offered and " It's a bit off your route." or "") } } })
 	end
-	-- Quests to pick up: what each will ask.
 	for _, id in ipairs(picks) do
 		local rows = Asks(id)
 		if #rows > 0 then
@@ -708,21 +687,18 @@ local function Docked(stop)
 		end
 		back[#back + 1] = id
 	end
-	-- Where each goes back to, unless that is here.
 	local said, rows, seen = Said(content), {}, {}
 	for _, id in ipairs(back) do
 		local row = not seen[id] and not handed[id] and Back(id, said, stop.map)
 		seen[id] = true
 		if row and #rows < MOST_STEPS then rows[#rows + 1] = row end
 	end
-	if #rows > 0 then sections[#sections + 1] = { title = "Hand in to", rows = rows } end
-	-- The quests' own words, for those in your log.
+	if #rows > 0 then sections[#sections + 1] = { title = "Turn in to", rows = rows } end
 	for _, section in ipairs(Story(open)) do sections[#sections + 1] = section end
 	return content
 end
 
--- The color a stop's mark wears: its kind's, gold for a quest to pick up or hand in, nil for none (the
--- accent). A guide's step wears that of the line its mark is from.
+-- The color of a stop's mark. Nil means the accent color.
 local function Light(stop)
 	if stop.members then stop = stop.members[1] end
 	if stop.kind == "pickup" or stop.kind == "turnin" then return ns.MARK.gold end
@@ -738,13 +714,9 @@ local function Light(stop)
 	return nil
 end
 
--- The same for a pin on a map, as a card (Shy.Hover's, the form the game's own tooltips are drawn
--- in): the map is already under the mouse, so the words of where it is go, and with them the dial and
--- the level bar. The head is the mark and the name on a wash of the mark's color, what kind of stop it
--- is under the name and how far at the right; the lists follow, one list with no heading.
---   light: the mark's color (Light). far: the distance, or nil. stop: the card's `about`, which the
---   hover keeps as frame.about (OnKeep reads it there).
-local SLIM_WIDE = 236
+-- Turns content into a Shy.Hover card. The "Where" and "Pays" sections, the arrow and the note are left out. `light` is
+-- the mark's color. `far` is the distance to show, or nil. Shy.Hover keeps `stop` as frame.about, for OnKeep.
+local SLIM_WIDE = 236        -- width of a card for the maps
 local DOT = "  \194\183  "
 local function AsCard(content, light, far, stop)
 	local body = {}
@@ -756,8 +728,7 @@ local function AsCard(content, light, far, stop)
 		end
 	end
 	if #body == 1 and body[1].title == "To do" then body[1].title = nil end
-	-- The line under the name: what kind of stop, in the mark's color; then where.
-	-- A step of the guide says only its number.
+	-- The line under the title. "Guide step" is left out when the step's number follows.
 	local key = {}
 	local function Add(text, color)
 		if not text or text == "" then return end
@@ -768,11 +739,10 @@ local function AsCard(content, light, far, stop)
 	if content.strip ~= "Guide step" or not sub then Add(content.strip, light or C.hot) end
 	Add(sub, (#key == 0 and (light or C.hot)) or (content.subHot and C.text) or C.dim)
 	return { card = true, about = stop, title = content.title, seat = content.seat, light = light,
-		kind = far, key = #key > 0 and key or nil, body = body, hints = content.hints, extras = content.extras,
+		kind = far, key = #key > 0 and key or nil, body = body, extras = content.extras,
 		edge = content.edge }
 end
 
--- How far a stop is, for a card's head: "Here" standing on it.
 local function Far(stop)
 	local here = stop.among or (stop.yards and stop.yards < 10)
 	return here and "Here" or (stop.yards and W.Far(stop)) or nil
@@ -782,10 +752,8 @@ local function Slim(content, stop)
 	return AsCard(content, Light(stop), Far(stop), stop)
 end
 
--- An errand, a flight or a stop of your own route beside its card row (`row`), which has its name and its
--- first line already: the card's body says only what the row can't. Each of its lines the row hasn't
--- whole (cut short, or not shown at all); what the errand lists (stop.hover), else why the route asks it
--- of you (stop.tip); what leads, down a cliff or over water (`glide`). Kept (no row), every line.
+-- The body for an errand, a flight or a stop you added. Lines you can already read on `row` are left out, but not
+-- ones the row cuts short. Without a row, everything is listed.
 local ASIDE = { errand = true, fly = true, way = true }
 local function Aside(stop, row, glide)
 	local seen = {}
@@ -819,16 +787,14 @@ local function Aside(stop, row, glide)
 	return body
 end
 
---   slim: for a map or minimap pin (Slim).
---   docked: for a card row, in the card form, saying only what the row can't (Docked; a stop with no
---   form there as a pin's). The row has the distance: the card says it only with `way` (kept, it may
---   be dragged off). The card is marked docked, so a kept one is filled the same way again. row: the
---   card row it stands beside, whose words it needn't say again (Aside). False for a card row's hover
---   with nothing the row doesn't say: there is none.
-function CardHover.Content(stop, lead, way, slim, docked, row)
+-- Returns the content for a stop, nil for a zone, or false if there's nothing to add to the row.
+--   way      always include the arrow and distance
+--   slim     a card, for a pin on a map
+--   docked   a card for a row on the quest card. `row` is that row
+function CardHover.Content(stop, way, slim, docked, row)
 	local own = docked and Docked(stop)
-	local content = own or Whole(stop, lead, way)
-	-- What leads, down a cliff or over water: before where it is and what it pays.
+	local content = own or Whole(stop, way)
+	-- Falling or crossing water safely on the way (Glide.lua). It goes before "Where" and "Pays".
 	local heading = R.stops[1]
 	local glide = content and heading and ns.Glide and Key(stop) == Key(heading) and ns.Glide.Section(stop)
 	if glide then
@@ -842,8 +808,7 @@ function CardHover.Content(stop, lead, way, slim, docked, row)
 		table.insert(content.sections, at, glide)
 	end
 	if content and docked then
-		-- The way, as the card's own arrow points: on every row but the one the card is heading for (its
-		-- arrow is the card's), and on any kept one, which may be dragged off.
+		-- The first row's arrow is already on the quest card.
 		local leads = heading ~= nil and Key(stop) == Key(heading)
 		local pointed = (way or not leads) and stop.north ~= nil and not stop.among
 		local card = AsCard(content, Light(stop), (way or pointed) and Far(stop) or nil, stop)
@@ -855,15 +820,12 @@ function CardHover.Content(stop, lead, way, slim, docked, row)
 		end
 		local aside = ASIDE[stop.kind] and not stop.members
 		if aside then
-			-- (Under the name only what kind of stop it is: the row has its first line.)
 			card.body = Aside(stop, row, glide)
 			card.key = content.strip and { { text = content.strip, color = card.light or C.hot } } or nil
 		end
-		-- A tricky spot the player stands near (Spots.lua): its picture, before the rest.
+		-- A picture of a place that's hard to find, when you're close (Spots.lua).
 		local spot = ns.Spots and ns.Spots.Block(stop)
 		if spot then table.insert(card.body, 1, spot) end
-		-- A row for an objective (a goal's, a guide step's): what it is got from, turning on the stage, as its
-		-- mark's hover shows it (Hunted: the one builder every hover of an objective uses).
 		local id, index = CardHover.ObjectiveOf(stop)
 		local model = id and CardHover.Hunted(id, index)
 		if model and (model.creature or model.display or model.file) then table.insert(card.body, 1, { model = model }) end
@@ -874,11 +836,8 @@ function CardHover.Content(stop, lead, way, slim, docked, row)
 	return content and slim and Slim(content, stop) or content
 end
 
--- What the lit ground under the mouse asks for (Ground.Under's hits: each kind of ground the point is
--- on, with the key's rows of that kind), as a pin's hover says it: what is done here, to what, and how
--- much of it is still to do. Where grounds lie over one another every one of them is said, each quest
--- under its own name: standing in the kills in the middle of a wide patch of loot, both apply. The card
--- stays short however much is here: each objective names fewer of what it is got from the more there are.
+-- The hover for a colored area on the map. `hits` is from Ground.Under: one for each kind of area at that point, since
+-- they can overlap. One section per quest.
 local HERE = { kill = "Kill here", loot = "Loot here", gather = "Gather here", talk = "Talk here", buy = "Buy here", go = "Go here", find = "Found here" }
 local GROUND_GLYPH = { kill = "kill", loot = "loot", gather = "use", talk = "talk", buy = "buy", go = "go", find = "go" }
 function CardHover.Ground(hits)
@@ -892,14 +851,13 @@ function CardHover.Ground(hits)
 		end
 		content.strip = table.concat(words, ", ", 1, #words - 1) .. " and " .. words[#words] .. " here"
 	end
-	local by, said = {}, {}      -- quest -> its section; the objectives already listed
-	local model, light          -- the stage: what the first objective here is got from, in its shade
-	-- Whether a ground's row lists that objective: its own (or any, where the ground is the quest's as a
-	-- whole), still open, with words.
+	local by, said = {}, {}      -- quest name -> its section, and the objectives already listed
+	local model, light           -- the 3D model and its color
+	-- A row without an objective means the whole quest.
 	local function Listed(row, index, goal)
 		return (not row.objective or row.objective == index) and not goal.finished and goal.text and goal.text ~= ""
 	end
-	-- The more objectives the hover lists, the fewer each names of what it is got from: the card stays short.
+	-- With more objectives, each lists fewer creatures.
 	local listed, counted = 0, {}
 	for _, hit in ipairs(hits) do
 		for _, row in ipairs(hit.rows) do
@@ -918,7 +876,6 @@ function CardHover.Ground(hits)
 		for _, row in ipairs(hit.rows) do
 			local id = row.quest
 			local entry = id and L.entries[id]
-			-- (With no quest to name, the first thing here is the head, never a list cut short.)
 			local name = entry and entry.title or (id and D.Name("quests", id)) or (row.names and row.names[1]) or row.text
 			local section = by[name]
 			if not section then
@@ -930,20 +887,16 @@ function CardHover.Ground(hits)
 					content.seat = MarkSeat("goal", nil, nil, kind)
 				end
 			end
-			-- The row's own objective; where the ground is the quest's as a whole (the game's area), all
-			-- that is still open.
 			local any = false
 			for index, goal in ipairs(entry and L.Goals(id) or {}) do
 				if Listed(row, index, goal) then
 					any = true
 					if not said[id .. ":" .. index] then
 						said[id .. ":" .. index] = true
-						-- As the objective's own hover has it (Hunted): the first one here on the stage, and under each
-						-- objective's line what it is got from, how seldom it drops and its level.
 						local staged, under, _, _, shade, hunted = CardHover.Hunted(id, index, nil, most)
 						section.rows[#section.rows + 1] = GoalRow(id, index, goal)
 						if staged and not model and (staged.creature or staged.display or staged.file) then model, light = staged, shade end
-						-- (With nothing to fight for it, the ground's own row has said where: no line under.)
+						-- With nothing to kill, Hunted's row would only repeat where it is.
 						for _, extra in ipairs((hunted or 0) > 0 and under or Under(goal)) do
 							extra.indent = (extra.indent or 0) + 1
 							section.rows[#section.rows + 1] = extra
@@ -952,7 +905,7 @@ function CardHover.Ground(hits)
 				end
 			end
 			if not any and name ~= row.text then
-				-- Nothing of the quest's to list: what is done here to what, each thing on a line of its own.
+				-- No open objective to list, so say what's here instead.
 				for i, each in ipairs(row.names or { row.text }) do
 					if each ~= name or i > 1 then
 						section.rows[#section.rows + 1] = { glyph = GROUND_GLYPH[kind] or "go", tint = ns.ToneColor(kind), text = row.word .. " " .. each }
@@ -962,20 +915,16 @@ function CardHover.Ground(hits)
 		end
 	end
 	if not content.title then return nil end
-	-- Under the ground: the strip says so, and a row at the top says whether you're down there.
 	if hits.under then
 		content.strip = content.strip:gsub(" here$", " underground")
 		table.insert(content.sections[1].rows, 1, UnderRow())
 	end
-	-- One quest: its name is the head, and its lines follow with no heading of their own. Several:
-	-- the head says how many, and each has its heading.
+	-- A single quest's name is already the title.
 	if #content.sections == 1 then
 		content.sections[1].title = nil
 	else
 		content.title = ("%d quests here"):format(#content.sections)
 	end
-	-- As a pin's card, in the color of the ground on top. Under the mouse already: no distance. The stage
-	-- turns under the lists at once.
 	local card = AsCard(content, ns.ToneColor(hits[1].kind))
 	if model then
 		model.color = light or model.color
@@ -984,69 +933,27 @@ function CardHover.Ground(hits)
 	return card, SLIM_WIDE
 end
 
--- A line of the route on the world map, as the pin it leads to says it (Beside): where it goes and what
--- is done there, under the name how it gets there ("Walk from 3", "Fly from 5"), at the right how far it
--- runs. A line takes no click, so there are no hints.
---   how: those words. far: the distance in words, or nil. color: the line's.
+-- The hover for a line of your route on the map. It's the hover of the stop it leads to, plus `how` you get there
+-- ("Walk from 3"), in the line's `color`. `far` is the distance as text, or nil.
 function CardHover.Leg(stop, how, far, color)
-	local card = CardHover.Content(stop, R.Lead and R.Lead() or R.stops[1], true, true)
+	local card = CardHover.Content(stop, true, true)
 	if not card then return nil end
 	local key = { { text = how, color = color or C.text } }
 	for i, part in ipairs(card.key or {}) do
 		if i == 1 then key[#key + 1] = { text = DOT, color = C.dim } end
 		key[#key + 1] = part
 	end
-	card.key, card.kind, card.hints = key, far, nil
+	card.key, card.kind = key, far
 	return card, SLIM_WIDE
 end
 
--- Content for a step in the guide window's list. `state` is G.View's: "todo", "done" or "skipped".
-function CardHover.StepContent(view, state)
-	local content = { sections = {} }
-	StepHead(content, view)
-	-- The list's row has the step's number and the list stands under the guide's name: the line over the
-	-- name says what the subject is instead, or that the step is behind you.
-	local subject
-	for _, target in ipairs(view.targets or {}) do
-		if target.npc and target.name == view.who then subject = D.Npc(target.npc) end
-	end
-	content.strip = state == "done" and "Done" or state == "skipped" and "Skipped" or Kind(subject)
-	content.note, content.sub = nil, nil
-	-- The step the window is heading for has its way on the window: here the ring keeps only its mark.
-	local lead = R.stops[1]
-	if lead ~= nil and lead.kind == "guide" and lead.view.step.index == view.step.index and select(2, ns.CardBox()) then
-		content.dial = { seated = true }
-	elseif view.north and view.continent == W.continent and W.Known() then
-		content.dial = {
-			arrow = ns.MEDIA .. "Arrow",
-			says = function() return W.Yards(W.Between(W.north, W.west, view.north, view.west)) end,
-			yards = function() return W.Between(W.north, W.west, view.north, view.west) end,
-			turn = function() return (W.Heading(view.continent, view.north, view.west)) end,
-		}
-	end
-	local rows = StepRows(view, state ~= "todo", content.title)
-	if state == "skipped" then
-		local index = view.step.index
-		rows[#rows + 1] = { glyph = "note", tint = C.alert, color = C.alert, text = view.absent and "Skipped because you can't take its quest"
-			or (view.skipped ~= index and ("Skipped with step " .. G.Number(view.skipped))) or "Skipped" }
-	end
-	content.sections[1] = { title = state == "todo" and "To do" or "Tasks", rows = rows }
-	for _, section in ipairs(Story(view.actions)) do content.sections[#content.sections + 1] = section end
-	-- (A click on a step in the whole guide opens its menu.)
-	content.hints = { { "left", ns.SAY.options } }
-	return content
-end
-
--- One objective, as its row on the card and its mark on the map show it when pointed at: what it is got
--- from, turning on a stage (Shy.Hover's model block), over the facts the row can't say: who it is got
--- from and their level, how seldom it drops, what brings out one that stands nowhere until called. The
--- stage shows the item's icon (or the kind's emblem) until the game has the creature, and for an object.
+-- Returns the 3D model for an objective, its creatures with the best one first, and its entry in R.Objectives. The
+-- model shows `icon` or `art` until the game has loaded the creature.
 local function ObjectiveStage(id, index, goal, color)
 	local where = R.Objectives and R.Objectives(id)[index]
 	local source = where and where.source
 	local quarry = Quarry(goal)
-	-- The one the stage shows (where the route sends you for it) first, then the quickest to have it from
-	-- (R.SourceRanks: Stand's own measure), then the likeliest.
+	-- The one your route sends you to goes first, then the quickest (R.SourceRanks), then the best drop chance.
 	local shown = source and source.id
 	local ranks = R.SourceRanks and R.SourceRanks(id, index) or {}
 	table.sort(quarry, function(a, b)
@@ -1055,11 +962,9 @@ local function ObjectiveStage(id, index, goal, color)
 		if ra ~= rb then return ra < rb end
 		return (a.chance or 100) > (b.chance or 100)
 	end)
-	-- (Bought at auction: nobody to fight for it, and nobody shown.)
 	local bought = source ~= nil and source.how == "auction"
 	if bought then quarry = {} end
 	local creature = source and (source.how == "kill" or source.how == "drops") and source.id or (quarry[1] and quarry[1].npc) or nil
-	-- Nothing to fight for it: the object it is used or found in, as its own model.
 	local object = not creature and source and (source.how == "use" or source.how == "holds") and source.id or nil
 	local item
 	for _, token in ipairs(goal.tokens or {}) do
@@ -1075,7 +980,7 @@ local function ObjectiveStage(id, index, goal, color)
 		art = not icon and ns.EmblemArt(ns.ToneSign(kind)) or nil }, quarry, where
 end
 
--- The letter of an objective of a quest of several on a hover's head seat.
+-- The objective's letter disc (ns.Objectives) as the title's icon.
 local function LetterSeat(one)
 	return { key = "shyquest-letter", set = function(seat)
 		if not seat.disc then
@@ -1086,14 +991,9 @@ local function LetterSeat(one)
 	end }
 end
 
--- What an objective is got from, as every hover of it shows it (a mark's, a card row's, the lit ground's):
--- the stage (Shy.Hover's model block) and the rows under it, each creature on a line of its own with how
--- seldom it drops and its level at the right, and under it what brings it out; or, with nothing to fight,
--- where it is got. One place for all of them, so they never drift apart. Returns the model block, the
--- rows, `where` (ObjectiveStage's), the goal and the color; nil for an objective with no words.
---   color: the objective's own shade unless given.
---   most: how many it names (HUNT.most unless given). Fewer, on a hover it shares with other objectives,
---   are the quickest to have it from alone: no line counts the rest.
+-- Where to get an objective, for every hover that shows one. Returns the model, the rows, its entry in R.Objectives,
+-- the goal, the color and the number of creatures. Nil if the objective has no text yet. `color` defaults to the
+-- objective's shade, and `most` (how many creatures to list) to HUNT.most.
 local function Hunted(id, index, color, most)
 	local goal = id and index and L.Has(id) and L.Goals(id)[index]
 	if not goal or not goal.text or goal.text == "" then return nil end
@@ -1106,7 +1006,7 @@ local function Hunted(id, index, color, most)
 		local npc = D.Npc(quarry[i].npc)
 		if npc then
 			local odds, level = D.OneIn(quarry[i].chance, true), D.LevelText(npc)
-			-- (A name too long for the line is shortened as a name is, never wrapped: row.name.)
+			-- `name = true` shortens a long name instead of wrapping it.
 			rows[#rows + 1] = { glyph = GoalGlyph(goal), tint = color, text = npc.name, name = true,
 				right = odds and level and (odds .. " \194\183 " .. level) or odds or level, rightColor = C.dim }
 			local words = Summoned(quarry[i].npc)
@@ -1114,8 +1014,7 @@ local function Hunted(id, index, color, most)
 		end
 	end
 	if #quarry > most and most >= HUNT.most then rows[#rows + 1] = { quiet = true, text = ("and %d more"):format(#quarry - most) } end
-	-- Nothing to fight for it (an object to use, an item found in one): where it is got. Bought at auction: so said,
-	-- with what the price book says one goes for.
+	-- Nothing to kill, so say where it is, or what it costs at the auction house.
 	if #rows == 0 and where and where.source and where.source.how == "auction" then
 		local cost = ns.Stock.Cost(where.source.item)
 		rows[1] = { glyph = "coin", tint = color, text = "Buy at auction", right = cost and (UI.Money(cost, false, 11) .. " each") or nil,
@@ -1127,9 +1026,8 @@ local function Hunted(id, index, color, most)
 end
 CardHover.Hunted = Hunted
 
--- The objective a stop is for, where it is got from something: its quest and index, or nil. A goal stop:
--- its first action's quest and its objective; a guide step: the task its position is for (stop.aimed), where
--- that line completes an objective, else the first open one it completes.
+-- Returns the quest and objective a stop is for, or nil. A guide step can have several. Then it's the one its place on
+-- the map is for (stop.aimed is that line's number), or else the first open one.
 function CardHover.ObjectiveOf(stop)
 	if not stop then return nil end
 	if stop.kind == "goal" then
@@ -1138,8 +1036,7 @@ function CardHover.ObjectiveOf(stop)
 		return nil
 	end
 	if stop.kind == "guide" and stop.view then
-		-- An objective line names its quest and objective; a collect line its item, its count and its quest,
-		-- whose objective is the one that counts that item.
+		-- "complete 22,1" is quest 22, objective 1. "collect 1234,5,22" is item 1234, five of them, for quest 22.
 		local function Of(line)
 			if line.command == "complete" and line.id then
 				return line.id, line.objective or tonumber((line.spec or ""):match("^%s*%-?%d+%s*,%s*(%d+)")) or 1
@@ -1166,13 +1063,14 @@ function CardHover.ObjectiveOf(stop)
 	end
 end
 
--- A creature alone, for a stage (a target chip's hover): the model block, with its kind's mark until it is in.
+-- The 3D model of one creature.
 function CardHover.Creature(npc, color)
 	color = color or C.hot
 	return { creature = npc, display = D.Look("n", npc), color = color,
 		art = ns.EmblemArt(ns.ToneSign("kill")) }
 end
 
+-- Shows the hover for one objective on the quest card. `card` is the frame it goes beside.
 function CardHover.Objective(owner, stop, id, index, card)
 	local model, rows, where, goal, color = Hunted(id, index)
 	if not model then return false end
@@ -1194,11 +1092,8 @@ function CardHover.Objective(owner, stop, id, index, card)
 end
 CardHover.ObjectiveStage = ObjectiveStage
 
--- A spawn under the mouse on a map (Ground.SpawnAt's), as an objective's mark says it: on the head who or
--- what stands there, in its objective's shade and letter, how far at the right; on the key line its level
--- and rank (or its title) and the quest; turning on a stage; under it each objective it is for, how
--- seldom it drops that, and what brings it out where it stands nowhere until called. A thing for several
--- quests has a list for each, under the quest's name.
+-- The hover for one spawn dot on the map. `spawn` is from Ground.SpawnAt. `spawn.of` is "n" for a creature or "o" for
+-- an object, and `spawn.whats` are the objectives it's for.
 function CardHover.Spawn(spawn)
 	local thing, first = spawn.thing, spawn.whats[1]
 	if not (thing and first) then return nil end
@@ -1227,7 +1122,6 @@ function CardHover.Spawn(spawn)
 		end
 		local chance = what.how == "drops" and D.OneIn(what.chance)
 		if chance then list.rows[#list.rows + 1] = { quiet = true, indent = counted and 1 or nil, text = (chance:gsub("^%l", string.upper)) } end
-		-- (An auctioneer, for what is bought there: what it goes for.)
 		if what.how == "auction" then list.rows[#list.rows + 1] = { quiet = true, indent = counted and 1 or nil, text = ns.Stock.Words(what.item) } end
 	end
 	local words = spawn.of == "n" and Summoned(thing.id)
@@ -1235,7 +1129,7 @@ function CardHover.Spawn(spawn)
 		local rows = lists[#lists].rows
 		rows[#rows + 1] = { glyph = "note", tint = C.alert, color = C.alert, text = words }
 	end
-	-- Spots it takes turns at with creatures nothing asks for (Index.lua, I.Rivals).
+	-- Creatures you don't need that share its spawn (I.Rivals in Index.lua).
 	local rivals = spawn.of == "n" and ns.Index and ns.Index.Rivals and ns.Index.Rivals(thing.id)
 	if rivals then
 		local rows = lists[#lists].rows
@@ -1247,10 +1141,9 @@ function CardHover.Spawn(spawn)
 		if #key > 0 then key[#key + 1] = { text = DOT, color = C.dim } end
 		key[#key + 1] = { text = text, color = color }
 	end
-	-- What is fought for it says its level, whoever's side it is on.
+	-- Kind only gives enemies a level, but you may have to fight a neutral one.
 	local fought = spawn.of == "n" and (first.how == "kill" or first.how == "drops")
 	Add(fought and D.LevelText(thing) or Kind(thing) or (ns.KIND[spawn.kind] or ns.KIND.go).word, light)
-	-- One quest: its name is on the key line, and its list has no heading.
 	if #lists == 1 then
 		Add(lists[1].title, C.dim)
 		lists[1].title = nil
@@ -1263,14 +1156,13 @@ function CardHover.Spawn(spawn)
 	local icon = item and C_Item.GetItemIconByID(item) or nil
 	local creature = spawn.of == "n" and thing.id or nil
 	local body = {}
-	-- (Standing under the ground: said first, with the down mark.)
+	-- Level 1 is underground.
 	if spawn.north and spawn.continent and W.SpawnLevel and W.SpawnLevel(spawn.continent, spawn.north, spawn.west) == 1 then
 		body[#body + 1] = { rows = { UnderRow() } }
 	end
 	for _, list in ipairs(lists) do
 		if #list.rows > 0 then body[#body + 1] = list end
 	end
-	-- Turning on its stage under the lists, at once.
 	body[#body + 1] = { model = { creature = creature, display = creature and D.Look("n", creature) or nil,
 		file = spawn.of == "o" and D.Look("o", thing.id) or nil, icon = icon, color = light,
 		art = not icon and ns.EmblemArt(ns.ToneSign(spawn.kind)) or nil } }
@@ -1278,12 +1170,11 @@ function CardHover.Spawn(spawn)
 		seat = one and LetterSeat(one) or MarkSeat("goal", nil, nil, spawn.kind) }, SLIM_WIDE
 end
 
-local shown                  -- the card row whose hover is up
-local keeping                -- the kept hover frame (its .key is the stop's)
+local shown                  -- the card row whose hover is open
+local keeping                -- the kept hover's frame. Its `key` is the stop's Key
 
--- A hover opened from a card filtered by `words` (lower case): they are lit in the accent wherever they stand in it,
--- every time (its name, its rows, its quest text), and the quest text opens where they first are (Shy.Hover's story
--- block, `at`). Content in the card form (AsCard). Returns it.
+-- Colors the words you filtered the quest card by, in a hover's content. `words` is lower case, or nil. The quest text
+-- scrolls to the first match: `block.at` is how far down it is, from 0 to 1.
 local function Lit(content, words)
 	local Light = ns.LightWords
 	if not (words and content and Light) then return content end
@@ -1302,7 +1193,7 @@ local function Lit(content, words)
 	return content
 end
 
--- Where a stop stands on your route, in words: "Next", "2nd", "3rd", "4th" ... "11th", "21st".
+-- "Next", "2nd", "3rd", "11th", "21st".
 local function Ordinal(i)
 	if i == 1 then return "Next" end
 	local tens, ones = i % 100, i % 10
@@ -1310,19 +1201,9 @@ local function Ordinal(i)
 	return i .. suffix
 end
 
--- The buttons at the foot of a pin's kept hover: what to do with the pin's stop. A press closes the hover.
--- The words are ns.SAY's, the same as the menu rows that do the same thing.
---   yours (a place of your route, a quest you picked)   a line saying where it is on your route, "Stop taking me
---                                                       there", and for a quest "Skip this quest"
---   a quest's stop the route chose                      "Take me there" (onto your route, on top: Plan.lua), and
---                                                       "Skip this quest" (R.Skip: set aside, or dropped from a guide)
---   a quest you skipped                                 "Don't skip it after all" (R.Include)
---   a step of the guide                                 "Take me there" or its way back, and "Skip this step"
---   an errand                                           "Take me there" or its way back, and "Not now" (R.Skip)
---   a ride                                              none: the route uses it already
---   a pin standing for several                          none: zoomed in, each is a pin of its own
+-- The buttons at the bottom of a pin's kept hover. They use the same words as the menu (ns.SAY), and a click closes the
+-- hover. Rides have none. Neither do merged pins, because they split into one pin per stop when you zoom in.
 local function RouteBlocks(stop)
-	-- (A pin standing for several has no one place to go to: closer in, each is a pin of its own.)
 	if stop.members then return {} end
 	local plan, kind = ns.Plan, stop.kind
 	local function Act(text, click, primary, tone)
@@ -1330,10 +1211,10 @@ local function RouteBlocks(stop)
 	end
 	local SAY = ns.SAY
 	local function Skip() R.Skip(stop) end
-	-- (Taking it does what the menu's "Take me there" does, with the same words. Card.lua, ns.TakeHint.)
+	-- ns.TakeHint is "Take me there" or the way back from it, or nil (Card.lua).
 	local take = ns.TakeHint and ns.TakeHint(stop)
 	local taking = take and Act(take, function() ns.TakeStop(stop) end, true)
-	-- Yours: where it stands on your route, and off it again.
+	-- `entry` is set for a stop you added to your route, or a quest you picked (Plan.lua).
 	local entry = stop.way or stop.picked
 	if not entry and plan and (kind == "pickup" or kind == "turnin" or kind == "goal") then
 		local action = R.PickOf(stop)
@@ -1345,9 +1226,8 @@ local function RouteBlocks(stop)
 		local rows = { { glyph = "go", tint = C.hot, color = C.hot, text = ("%s on your route"):format(Ordinal(at)) } }
 		local along = plan.Along(entry)
 		if along then rows[#rows + 1] = { quiet = true, text = along } end
-		-- (It comes off your route and can be put back, so the button is not in the warning color.)
+		-- Look the index up on click. The route may have changed since.
 		local remove = Act(SAY.untake, function() plan.Remove(plan.IndexOf(entry)) end)
-		-- (A quest you picked can be skipped as well: it comes off your route and is set aside.)
 		if entry.quest then
 			local quest = entry.quest
 			return { { rows = rows }, { actions = { remove, Act(SAY.skipQuest, function() R.Skip({ actions = { { id = quest } } }) end) } } }
@@ -1376,10 +1256,9 @@ local function RouteBlocks(stop)
 	return { { actions = { Act(SAY.take, Go, true), Act(SAY.skipQuest, Skip) } } }
 end
 
--- A map or minimap pin's kept hover (CardHover.KeepPin): its whole form as a card, a giver's quests said in full
--- (Offer.lua: a step of the guide keeps its lines and has them after), and what to do about it at its foot.
+-- The content for a pin's kept hover, with the details of quests you could take there (Offer.lua) and the buttons.
 local function Full(stop)
-	local whole = Whole(stop, nil, true)
+	local whole = Whole(stop, true)
 	if not whole then return nil end
 	local card = Slim(whole, stop)
 	local offer = ns.Offer and ns.Offer.Content(stop)
@@ -1396,64 +1275,32 @@ local function Full(stop)
 	return card
 end
 
-local letting = false        -- a pin's kept hover is being let go of by its pin (KeepPin): its light is the pin's to keep
+local letting = false        -- true while Pins.lua closes the hover. It handles the pin's glow itself.
 
+-- Shy.Hover calls this when a hover is kept or let go.
 local function OnKeep(frame, kept)
 	keeping = kept and frame or nil
-	-- A pin's kept hover let go of (a click on it, or its map shut): the pin's light goes with it, on both maps.
+	-- Closing a pin's hover also turns off the pin's glow.
 	if not kept and frame.pinned and not letting and ns.LetGo then ns.LetGo() end
 	local content = kept and frame.content
 	if not content then return end
-	-- Pinned, it may be dragged anywhere: it gets the way to its stop, the window's own included.
-	local whole = frame.about and (frame.pinned and Full(frame.about) or CardHover.Content(frame.about, nil, true, nil, content.docked))
-	if whole then
-		whole.hints, whole.pins = content.hints, content.pins
-		content = Lit(whole, frame.words)
-	end
-	-- Kept open by a click on a row of the quest window: the hint is now what the next click does, closing it.
-	if content.pins and content.hints then content.hints[1] = { "left", ns.SAY.unkeep } end
-	if whole or content.pins then Shy.Hover.Refill(frame, content) end
+	-- You can drag a kept hover away from the card, so it always gets the arrow.
+	local whole = frame.about and (frame.pinned and Full(frame.about) or CardHover.Content(frame.about, true, nil, content.docked))
+	if whole then Shy.Hover.Refill(frame, Lit(whole, frame.words)) end
 end
 
--- The mouse hints for a row of the quest window. Each says what that click does, in ns.SAY's words:
---   left   opens the quest's details for a quest in your log (Card.lua, ns.OpensQuest); runs an errand's own click
---          where it has one (stop.hint names it); else keeps this hover open. While the core has keeping hovers
---          switched off (Shy.Hover.pinning), the click falls through to R.Go, so the hint says what R.Go does.
---   right  opens the row's menu, so it says "Options". It never names one row of the menu: the click does not do
---          that row. A ride has no menu rows of its own, so it has no right hint.
--- (The core takes these hints and does not draw them today: Shy.Hover's header. They are kept true for when it does.)
-function CardHover.RowHints(stop)
-	local SAY = ns.SAY
-	local menu = { "right", SAY.options }
-	if ns.OpensQuest and ns.OpensQuest(stop) then return { { "left", SAY.details }, menu } end
-	if stop.kind == "errand" and stop.click then return { { "left", stop.hint or "Open" }, menu } end
-	local left = SAY.keep
-	if not Shy.Hover.pinning then
-		local quest = stop.kind == "pickup" or stop.kind == "turnin" or stop.kind == "goal"
-		left = quest and ns.GoWords(stop) or SAY.point
-	end
-	if stop.kind == "fly" then return { { "left", left } } end
-	return { { "left", left }, menu }
-end
-
--- Show the hover for a card row. False when the stop has no form here (a zone); true with none shown
--- where there is nothing the row doesn't say.
--- (Its two halves on the clock: what it says gathered, and the hover put up. The mouse coming onto a row
--- is in no clock of its own, and one took 220 ms.)
+-- Shows the hover for a card row. Returns false for a zone. Returns true without showing anything if there's nothing to
+-- add to the row. Nothing else times this, so it reports to Shy.Clock itself.
 function CardHover.Show(row, stop, card)
 	if stop.sample then return false end
 	local from = debugprofilestop()
-	local content = CardHover.Content(stop, R.Lead and R.Lead() or R.stops[1], nil, nil, true, row)
+	local content = CardHover.Content(stop, nil, nil, true, row)
 	Shy.Clock("card: a row's hover, what it says gathered"):Lap(debugprofilestop() - from)
-	-- (Nothing the row doesn't say: no hover at all, and none of the plain lines either.)
 	if content == false then return true end
 	if not content then return false end
 	from = debugprofilestop()
-	-- From a filtered card (its box at the top), the words it was filtered by are lit here too.
 	local words = card and card.filter
 	Lit(content, words)
-	content.hints = CardHover.RowHints(stop)
-	content.pins =not (stop.kind == "errand" and stop.click) and not (ns.OpensQuest and ns.OpensQuest(stop))   -- a row click pins it (OnKeep)
 	shown = row
 	row.hoverCard = card
 	local frame = Shy.Hover.Show(row, content, { dock = card, key = Key(stop), onKeep = OnKeep, keep = true })
@@ -1462,15 +1309,15 @@ function CardHover.Show(row, stop, card)
 	return true
 end
 
--- Toggle the pin on a card row's hover. False when the stop has no hover (a zone), so the card can
--- use the click for something else.
+-- Keeps a card row's hover open, or closes it. Returns false if it can't, so the card can use the click for something
+-- else.
 function CardHover.Pin(row, stop, card)
 	if stop.sample then return false end
 	local key = Key(stop)
 	local up = Shy.Hover.Kept()
 	if up and up.key == key then
 		Shy.Hover.Close(up)
-		-- The mouse is still on the row: show its ordinary hover again.
+		-- The mouse is still on the row, so its normal hover comes back.
 		CardHover.Show(row, stop, card)
 		return true
 	end
@@ -1483,16 +1330,12 @@ function CardHover.Pinned(stop)
 	return up ~= nil and up.key == Key(stop)
 end
 
--- A hover of something on the minimap (a pin, a spawn, the ground) stands beside the minimap, never over
--- the little it shows. opts: Shy.Hover.Show's, made over.
+-- Changes the options for Shy.Hover.Show so the hover goes beside the minimap, not over it.
 function CardHover.Minimap(opts)
 	opts.side, opts.outside, opts.gap = nil, Minimap, 10
 end
 
--- Beside a map or minimap pin: the slim form (Slim), the map being under the mouse already. Kept by a
--- click, it gets the whole of it. hints: the pin's mouse hints. mini: a minimap pin's, beside the minimap
--- (Minimap).
--- The quests a stop is about (its actions', and a place of your route picked for a quest), by ID.
+-- Adds the quests a stop is about to the set `out`.
 local function QuestsOf(stop, out)
 	for _, action in ipairs(stop and stop.actions or {}) do
 		if action.id then out[action.id] = true end
@@ -1501,8 +1344,8 @@ local function QuestsOf(stop, out)
 	return out
 end
 
--- Whether a pin's stop is what the kept hover already says: its own pin, the same stop, or one about the same
--- quest (a route built again gives a stop another key: a quest picked onto your route is numbered).
+-- Whether the kept hover is already about this pin's stop. Quests are compared too, because a stop's Key can change
+-- when the route is rebuilt.
 local function Kept(owner, stop)
 	local up = Shy.Hover.Kept()
 	if not (up and up.pinned) then return false end
@@ -1514,13 +1357,16 @@ local function Kept(owner, stop)
 	return false
 end
 
-function CardHover.Beside(owner, stop, hints, side, mini)
-	-- (What the kept hover says already gets no second hover over it.)
+-- Shows the hover for a pin on a map. `mini` is for a pin on the minimap. Returns false for a zone.
+function CardHover.Beside(owner, stop, side, mini)
 	if Kept(owner, stop) then return true end
-	local content = CardHover.Content(stop, R.Lead and R.Lead() or R.stops[1], true, true)
+	local content = CardHover.Content(stop, true, true)
 	if not content then return false end
-	content.hints = hints or content.hints
-	-- An objective's own mark: what it is got from, turning on its stage under the rest at once.
+	-- The pin hides the picture of a town service it's on (Pins.lua), so say who's there.
+	local at = owner.standsAt
+	if at and content.body and at.name ~= content.title then
+		content.body[#content.body + 1] = { rows = { { icon = at.picture, text = at.name, right = at.what, name = true } } }
+	end
 	local action = stop.objective and stop.kind == "goal" and not stop.members and stop.actions and stop.actions[1]
 	local goal = action and L.Has(action.id) and L.Goals(action.id)[stop.objective]
 	if goal and content.body then
@@ -1529,24 +1375,16 @@ function CardHover.Beside(owner, stop, hints, side, mini)
 		content.body[#content.body + 1] = { model = (ObjectiveStage(action.id, stop.objective, goal, color)) }
 		if one then content.seat, content.light = LetterSeat(one), color end
 	end
-	-- A map pin on a town service: who is there, since the service's own picture is gone from under it (its badge).
-	local at = owner.standsAt
-	if at then
-		content.sections = content.sections or {}
-		local sections = content.sections
-		sections[#sections + 1] = { rows = { { icon = at.picture, text = at.name, right = at.what, name = true } } }
-	end
-	-- (A click on the pin keeps it: KeepPin.)
 	local opts = { side = side, key = Key(stop), onKeep = OnKeep, width = SLIM_WIDE, keep = true, pin = true }
 	if mini then CardHover.Minimap(opts) end
 	local frame = Shy.Hover.Show(owner, content, opts)
-	if frame and not frame.kept then frame.about, frame.pinned = stop, true end
+	-- Hovers share one frame, so clear the filter words a card row left on it.
+	if frame and not frame.kept then frame.about, frame.words, frame.pinned = stop, false, true end
 	return true
 end
 
--- A click on a map or minimap pin (Pins.lua): on, its hover is kept and says the whole of it (Full), what to do
--- about it at its foot; off, the kept one goes. Another pin's kept hover gives way without letting go of what
--- this click lit.
+-- Pins.lua calls this when you click a pin, to keep its hover or close it. Another pin's kept hover closes too. The
+-- `letting` flag stops OnKeep from turning off the glow of the pin you just clicked.
 function CardHover.KeepPin(pin, on)
 	local up = Shy.Hover.Kept()
 	letting = true
@@ -1555,7 +1393,7 @@ function CardHover.KeepPin(pin, on)
 	letting = false
 end
 
--- What a pin lit is let go of (ns.LetGo: the map's note, a search): its kept hover goes with it.
+-- Closes a pin's kept hover. ns.LetGo calls this when it turns off the pin's glow.
 function CardHover.LetGoPin()
 	local up = Shy.Hover.Kept()
 	if not (up and up.pinned) then return end
@@ -1564,7 +1402,7 @@ function CardHover.LetGoPin()
 	letting = false
 end
 
--- A pin's kept hover said again as it now is (an item the game has just told of, ShyGear's word changed).
+-- Refills a pin's kept hover, after an item loads or ShyGear changes its mind (Offer.lua).
 function CardHover.Again()
 	local frame = keeping
 	if not (frame and frame.pinned and frame:IsShown() and frame.about) then return end
@@ -1577,16 +1415,14 @@ function CardHover.Hide(row)
 	Shy.Hover.Hide(row)
 end
 
--- The stop a kept hover (or the arrow, Arrow.lua) is about after a rebuild: the one with its Key; else, for
--- a quest's stop, one for the same quest (the same kind and objective first, then any: an objective done is
--- its hand-in), the nearest to where it was. A quest stop's Key holds its first quest and its spot, and both
--- move (a quest taken at a giver of several, another area of a kill nearer): matching the Key alone let it
--- go then. nil when nothing on the route is about it any more.
+-- Finds the same stop after a route rebuild, for a kept hover or the arrow (Arrow.lua). If no stop has its Key, it's
+-- the best one for the same quest: same kind first, then same objective, then the nearest to where it was. Nil if
+-- nothing on the route is about that quest.
 local function Follow(was, key)
 	for _, stop in ipairs(R.stops) do
 		if Key(stop) == key then return stop end
 	end
-	if not was or was.kind == "guide" or was.kind == "errand" then return nil end   -- (their Key never moves)
+	if not was or was.kind == "guide" or was.kind == "errand" then return nil end   -- their Key doesn't change
 	local quests = {}
 	for _, action in ipairs(was.actions or {}) do quests[action.id] = true end
 	local best, most, least
@@ -1604,20 +1440,17 @@ local function Follow(was, key)
 end
 CardHover.Follow = Follow
 
--- After a rebuild the stop tables are new: refill the hover under the mouse, and the kept one with the
--- stop it follows (Follow). Only a click lets a kept one go: one about nothing on the route any more stays
--- as it was.
+-- A rebuild makes new stop tables, so refill the open hovers. A kept one whose stop is gone stays as it was until you
+-- close it.
 ns.OnRoute(function(rebuilt)
 	if not rebuilt then return end
 	if keeping then
 		local frame = keeping
 		local now = Follow(frame.about, frame.key)
 		local content = now and (frame.pinned and Full(now)
-			or CardHover.Content(now, R.Lead and R.Lead() or R.stops[1], true, nil, frame.content and frame.content.docked))
+			or CardHover.Content(now, true, nil, frame.content and frame.content.docked))
 		if content then
 			frame.about, frame.key = now, Key(now)
-			-- Keep the hints of where it was opened (a pin's differ from a row's).
-			if frame.content then content.hints, content.pins = frame.content.hints, frame.content.pins end
 			Shy.Hover.Refill(frame, content)
 		end
 	end

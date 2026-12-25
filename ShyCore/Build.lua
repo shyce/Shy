@@ -1,36 +1,43 @@
--- Your talent build: which of your class's leveling builds you play (Data/Builds.lua, from the client's trees),
--- read from the talents you have bought, and the one you picked to follow. Every addon asks here.
+-- Shy.Build: the leveling builds of your class (Data/Builds.lua), which one your talents match, and the one you picked.
 --
---   Shy.Build.Played()     the build your talents are now: { id, name, role, goal, tab }, or nil for a class with none.
---   Shy.Build.Specs()      your talent groups (dual spec), each with its build: { { group, active, build, spent } }
---   Shy.Build.Spent()      how many talent points are spent: with none, Played is only the build the class starts with
---   Shy.Build.Planned(plan)   the build a setup's plan holds, as Played gives one: what the player picked there
---                          Your pick while your talents still fit it (or none are bought yet), else the build
---                          they fit best: what your keys, your role and your gear go by.
---   Shy.Build.Followed()   the build the talent suggestions follow: your pick, else the one your talents fit best
---   Shy.Build.Now()        the reading, or nil before the game has its talents: { unspent, spent, earned, off, offs,
---                          build (followed), played, fits, chosen, name, why, note, tree, treeIcon, config, treeID,
---                          group, next, plan, ended, strayed, want, over }. next and each of plan: { node, name, icon,
---                          tab, row, rank, ranks, count }. want[node]: the ranks the followed build puts in a talent;
---                          over[node]: the ranks you hold there past it.
---   Shy.Build.Class()      this class's tree and builds: { tree, tabs, nodes, builds }, or nil
---   Shy.Build.Tabs()       the tree's three tabs as the talent window names them: { { name, icon }, ... }, or nil
---   Shy.Build.Icon(build)  its tab's icon (Holy's, Retribution's), from the start
---   Shy.Build.Find(id)     one of the class's builds by id
---   Shy.Build.Picked()     the id you picked, or nil (follow what your talents fit)
---   Shy.Build.Choose(id)   picks one to follow (nil: whatever your talents fit)
---   Shy.Build.Stale()      the talents are to be read again (one was just bought)
---   Shy.Build.Builds()     the class's builds for a picker: { { build, tag, on, reset } }
---   Shy.Build.Pick(id)     picks one from a menu or the settings: followed, and the cooldown manager laid out for it
---   Shy.Build.Lineup(id)   the cooldown manager laid out for a build: true once written and in use (it shows after a
---                          reload); a cooldown layout of your own in use stays, and ours waits beside it
---   Shy.Build.Over(want, have)   the ranks you hold in a talent past what your build puts there (0: none)
---   Shy.Build.OverSays(name, want, have, reset)   what that talent's hover says: { { text, color }, ... }. reset:
---                          the window has a Reset of its own
---   Shy.Build.OverRing(parent, out)   the crimson frame such a talent wears on the game's window, out past its edge
--- SHY_BUILD is said when the build you play changes, and when you pick one ("picked").
--- Picking one is here too: setup's first question (its "Play as" step), the /shy window's Play room, and
--- Leveling build in the core's settings.
+-- "Followed" is the build the talent suggestions use: your pick, or the best match if you haven't picked. "Played" is
+-- the one your keys, role and gear use: the followed build while your talents still fit it, or the best match.
+--
+--   Shy.Build.Played()     { id, name, role, goal, tab }, or nil for a class without builds
+--   Shy.Build.Followed()   the entry in Data/Builds.lua, or nil
+--   Shy.Build.Picked()     the id you picked, or nil
+--   Shy.Build.Choose(id)   saves a pick; nil goes back to the best match
+--   Shy.Build.Pick(id)     Choose, plus the cooldown manager layout and its reload prompt
+--   Shy.Build.Spent()      talent points spent. At 0, Played is only a default
+--   Shy.Build.Specs()      each talent group (dual spec): { { group, active, build, spent } }, build as from Played.
+--                          nil before the game has talent data
+--   Shy.Build.Planned(plan)   the build picked in a setup plan, as from Played, or nil
+--   Shy.Build.Now()        everything read from the talents, or nil before the game has the data:
+--                            unspent, spent, earned     talent points
+--                            build, played, fits        followed, played and best match
+--                            chosen                     true if the followed build is your pick
+--                            off, offs[id]              points outside the followed build, and outside each one
+--                            strayed                    off is more than STRAYED
+--                            next, plan                 the next talent to buy, and the next few:
+--                                                       { node, name, icon, tab, row, rank, ranks, count }
+--                            ended                      every talent of the build is bought
+--                            want[node], over[node]     the followed build's ranks there, and yours beyond that
+--                            name, why, note            the followed build's words
+--                            tree, treeIcon, group      its tab
+--                            config, treeID             for C_Traits calls
+--   Shy.Build.Stale()      makes the next call read the talents again. Call it right after buying one
+--   Shy.Build.Class()      this class's data: { tree, tabs, icons, nodes, builds }, or nil
+--   Shy.Build.Find(id)     a build of this class, or nil
+--   Shy.Build.Builds()     for a picker: { { build, tag, on, reset } }. reset: your talents don't fit it
+--   Shy.Build.Tabs()       the three talent tabs: { { name, icon }, ... }, or nil until the game has them
+--   Shy.Build.Icon(build)  its tab's icon, available before Tabs
+--   Shy.Build.Lineup(id)   writes the cooldown manager layout for a build. True if it will show after a reload
+--   Shy.Build.Over(want, have)   ranks beyond the build's
+--   Shy.Build.OverSays(name, want, have, reset)   tooltip lines for such a talent: { { text, color }, ... }.
+--                          reset: the window has a Reset button
+--   Shy.Build.OverRing(parent, out)   the red frame around such a talent, `out` pixels outside `parent`
+--
+-- Bus: SHY_BUILD when the played build changes, and SHY_BUILD "picked" on every pick.
 --
 -- C_Traits has no data until the spellbook is first read (SHY_SPELLS) or a trait event has fired.
 
@@ -39,17 +46,17 @@ local P = Shy.Profiles
 local B = {}
 Shy.Build = B
 
-B.STRAYED = 5                -- more points than this outside a build: your talents aren't that build
+B.STRAYED = 5                -- with more points than this outside a build, your talents don't fit it
 B.AHEAD = 3                  -- talents listed after the next one
 
 local ready = false          -- spell or trait data has loaded
 local stale = true
-local state                  -- the last reading, or nil
-local specs                  -- your talent groups as last read (B.Specs), or nil to read again
+local state                  -- what Now returns
+local specs                  -- what Specs returns, or nil to read again
 local names = {}             -- node -> { name, icon }
-local tabs                   -- the tree's three tabs
-local counts = {}            -- build -> { [node] = ranks its order puts there }
-local told                   -- the played build's id as last said (SHY_BUILD)
+local tabs
+local counts = {}            -- build -> { [node] = ranks }
+local told                   -- the played build's id at the last SHY_BUILD
 
 function B.Class()
 	local all = Shy.TalentBuilds
@@ -76,7 +83,7 @@ function B.Picked()
 	return B.Find(id) and id or nil
 end
 
--- The ranks a build's order puts in each talent.
+-- Returns { [node] = ranks }. `order` lists a node once per rank.
 local function Counts(build)
 	local most = counts[build]
 	if most then return most end
@@ -86,8 +93,7 @@ local function Counts(build)
 	return most
 end
 
--- A talent's name and picture. The game gives an empty override as "" and 0, not nil: the spell's own then. nil
--- while its data hasn't come (asked again next time; only a name found is kept).
+-- Returns a talent's name and icon, or nil while the game hasn't loaded them. An empty override is "" or 0, not nil.
 local function Named(config, node)
 	local known = names[node]
 	if known then return known[1], known[2] end
@@ -104,7 +110,6 @@ local function Named(config, node)
 	return name, icon
 end
 
--- A build's tab icon: the client's own for that tab (Data/Builds.lua), there from the start.
 function B.Icon(build)
 	local spec = build and B.Class()
 	return spec and spec.icons and spec.icons[build.tab] or nil
@@ -125,8 +130,8 @@ function B.Tabs()
 	return out
 end
 
--- One talent of the order: name, tab and row, and the rank the next point buys. ranks: the game's count where it
--- gives one. A name not come yet stands in as its tab's.
+-- One entry of `plan`. have: ranks bought. count: points to spend here in a row. ranks: the game's maximum, or nil
+-- to use the data's. The tab's name and icon are used until the talent's have loaded.
 local function Entry(spec, config, node, have, count, ranks)
 	local name, icon = Named(config, node)
 	local about = spec.nodes[node]
@@ -135,7 +140,7 @@ local function Entry(spec, config, node, have, count, ranks)
 		rank = have + 1, ranks = ranks or about[3], count = count }
 end
 
--- Reads the tree: ranks bought, points unspent, the builds, and the followed one's next talents.
+-- Reads the talent tree into `state`, or leaves it nil.
 local function Work()
 	stale, state = false, nil
 	local spec = B.Class()
@@ -143,17 +148,17 @@ local function Work()
 	local config = C_SpecializationInfo.GetCombatConfigIDForSpecGroup(C_SpecializationInfo.GetActiveSpecGroup())
 	local info = config and C_Traits.GetConfigInfo(config)
 	if not info then
-		stale = true         -- talents not loaded yet: retry next time
+		stale = true         -- not loaded yet, so try again next time
 		return
 	end
-	-- A different tree than the builds were written for: say nothing.
+	-- The builds were written for another tree.
 	if info.treeIDs[1] ~= spec.tree or not B.Tabs() then return end
 	local purse = C_Traits.GetTreeCurrencyInfo(config, spec.tree, false)[1]
 	if not purse or issecretvalue(purse.quantity) then return end
 	local unspent = purse.quantity
 
-	-- One talent the game has otherwise than the data (hidden, or another count of ranks) leaves the rest read: it
-	-- counts as the game has it. Only another tree says nothing.
+	-- By node: ranks bought, whether a rank can be bought now, and the maximum. Where the game and the data disagree
+	-- on a talent, the game's numbers are used.
 	local have, can, most, spent = {}, {}, {}, 0
 	local telling = false        -- canPurchaseRank is true for at least one node
 	for _, node in ipairs(C_Traits.GetTreeNodes(spec.tree) or {}) do
@@ -169,8 +174,8 @@ local function Work()
 		have[node] = have[node] or 0
 	end
 
-	-- The followed build: your pick, else the one the talents bought fit best (the first of equals, so the one for
-	-- questing alone while nothing is bought). offs: points outside each build, by id.
+	-- The followed build is your pick, or the best match. The first wins a tie, so with nothing bought that's the
+	-- class's first build, for questing alone.
 	local offs, build, fits = {}, nil, nil
 	local picked = B.Picked()
 	for _, one in ipairs(spec.builds) do
@@ -185,14 +190,11 @@ local function Work()
 	local chosen = build ~= nil
 	build = build or fits
 	local off = offs[build.id]
-	-- The build you play: the followed one while your talents fit it, else the one they fit.
 	local played = (spent == 0 or off <= B.STRAYED) and build or fits
 
-	-- The talents of the order still to buy, the next few. Their prerequisites are the order's earlier talents, so
-	-- the first should be purchasable. Where the game says it isn't while it says another of the order is (the tree
-	-- isn't quite what the data says), the first it allows leads and the rest keep the order's turns after it. If no
-	-- node reports purchasable, the flag isn't trusted. A name not come yet stands in as its tab's for now, and the
-	-- tree is read again on the next ask: the reading is never held back for one.
+	-- The next few talents to buy, in the build's order. The first should be purchasable. If the game says it isn't, the
+	-- first one it does allow (`lead`) moves to the front. If no node is purchasable at all, that flag isn't trusted.
+	-- `waiting`: a name hasn't loaded, so the tree is read again next time.
 	local lead
 	if unspent > 0 and telling then
 		local seen = {}
@@ -213,7 +215,7 @@ local function Work()
 			if last and last.node == node and #plan <= B.AHEAD + 1 and not plan.full then
 				last.count = last.count + 1
 			elseif plan.full then
-				-- Past the ones listed: only counted.
+				-- Only counted in `left`.
 			elseif #plan <= B.AHEAD then
 				if not Named(config, node) then waiting = true end
 				plan[#plan + 1] = Entry(spec, config, node, have[node], 1, most[node])
@@ -232,7 +234,6 @@ local function Work()
 		end
 	end
 
-	-- The talents you hold past the followed build.
 	local want, over = Counts(build), {}
 	for node, ranks in pairs(have) do
 		if ranks > (want[node] or 0) then over[node] = ranks - (want[node] or 0) end
@@ -245,7 +246,6 @@ local function Work()
 		tree = tree.name, treeIcon = tree.icon,
 		config = config, treeID = spec.tree, group = spec.tabs[build.tab],
 		next = plan[1], plan = plan,
-		-- The order has no talent left to name: every one is bought.
 		ended = left == 0,
 		strayed = off > B.STRAYED,
 		want = want, over = over,
@@ -263,8 +263,7 @@ function B.Stale()
 	stale, specs = true, nil
 end
 
--- A talent you hold past your build: bought before the build changed, or by hand. Every talent window marks it
--- the same way, crimson, and its hover says the same words.
+-- Talents with more ranks than your build has there. Every talent window marks them with these.
 function B.Over(want, have)
 	return math.max(0, (have or 0) - (want or 0))
 end
@@ -310,9 +309,7 @@ function B.Played()
 	return Plain(now and now.played or B.Followed())
 end
 
--- Your talent groups (dual spec): { { group, active, build (as Played gives one), spent } } in the game's order,
--- one until you learn a second. The active group's build is Played; another's is the build its talents fit best.
--- nil before the game has talents.
+-- For a talent group you aren't in: its best matching build and the points spent, or nil if it can't be read.
 local function SpecRead(spec, group)
 	local config = C_SpecializationInfo.GetCombatConfigIDForSpecGroup(group)
 	local info = config and C_Traits.GetConfigInfo(config)
@@ -354,20 +351,17 @@ function B.Specs()
 	return out
 end
 
--- How many talent points are spent: 0 for a character with none yet, whose build (B.Played) is then only the one
--- its class starts with, not anything its talents say.
 function B.Spent()
 	local now = B.Now()
 	return now and now.spent or 0
 end
 
--- The build a setup's plan holds: what setup's other steps go by (the layout a healer or a tank gets), before it
--- is chosen for good.
+-- Lets setup's other steps use the pick (a healer's layout, say) before setup saves it.
 function B.Planned(plan)
 	return Plain(B.Find(plan and plan.talents and plan.talents.build))
 end
 
--- Says SHY_BUILD when the build you play isn't the one last said, or (why: "picked") whatever it is.
+-- Fires SHY_BUILD if the played build changed, or always when `why` ("picked") is given.
 local function Tell(why)
 	local played = B.Played()
 	local id = played and played.id
@@ -383,7 +377,7 @@ function B.Choose(id)
 	Tell("picked")
 end
 
--- Talent and spellbook events come in bursts: one look after them covers them.
+-- Talent and spellbook events come in bursts, so check once after them.
 local looking = false
 local Look = Shy.Clocked("ShyCore build", function()
 	looking = false
@@ -406,13 +400,13 @@ events:SetScript("OnEvent", Changed)
 Shy:On("SHY_SPELLS", Changed)
 
 ---------------------------------------------------------------------------
--- Picking one: a menu, the core's settings, the setup window's step
+-- Picking a build
 ---------------------------------------------------------------------------
 
 local UI = Shy.UI
 local C = UI.colors
 
--- What a build is for, in a word or two. first: the class's first, the one for questing alone.
+-- first: it's the class's first build.
 local function Tag(build, first)
 	if first then return "recommended" end
 	if build.goal == "pvp" then return "PvP" end
@@ -420,7 +414,6 @@ local function Tag(build, first)
 	return build.role == "healer" and "dungeon healer" or build.role == "tank" and "dungeon tank" or "dungeons"
 end
 
--- reset: the talents already bought don't fit it, so it would take a reset at a trainer.
 function B.Builds()
 	local spec, now, current = B.Class(), B.Now(), B.Followed()
 	local out = {}
@@ -431,16 +424,15 @@ function B.Builds()
 	return out
 end
 
--- (Guarded: the loaded core's Lineup.lua is older than this file until the client restarts.)
 function B.Lineup(id)
 	local lineup = Shy.Lineup
 	if not (lineup and lineup.Has(id)) then return false end
 	local one = B.Find(id)
 	local ok, why = lineup.Write(id, one and one.name)
 	if not ok then Shy.core:Print(why) end
-	-- (Your own cooldown layout stays in use: nothing changes on screen, so no reload.)
+	-- A cooldown layout you made stays in use, so there's nothing to reload for.
 	if ok and why == "kept" then
-		Shy.core:Print("your own cooldown layout stays. The one for your build is in the game's Cooldown Settings to pick.")
+		Shy.core:Print("your own cooldown layout stays. You can pick the one for your build in the game's Cooldown Settings.")
 		return false
 	end
 	return ok
@@ -458,9 +450,11 @@ B.RELOAD = RELOAD
 Shy.core:Settings({
 	{ section = "Talents", shown = function() return #B.Builds() >= 2 end },
 	{ id = "build", label = "Leveling build", words = "spec talents build", shown = function() return #B.Builds() >= 2 end,
+		-- What you'd get without a pick, so the row only shows as changed when you picked something else.
 		default = function()
-			local first = B.Builds()[1]
-			return first and first.build.id
+			local now, spec = B.Now(), B.Class()
+			local build = now and now.fits or spec and spec.builds[1]
+			return build and build.id
 		end,
 		items = function()
 			local items = {}
@@ -474,27 +468,20 @@ Shy.core:Settings({
 			return build and build.id
 		end,
 		set = function(v) B.Pick(v) end,
-		desc = "How you'll play while leveling. Your keys, role and gear advice go by it. If your talents don't fit, a class trainer can reset them." },
+		desc = "Your keys, role and gear advice go by it. If your talents don't fit, a class trainer can reset them." },
 })
 
--- What to play: the class's builds as choice tiles, each with its tree's icon, what it is for, why, and its
--- caution. In setup (a plan) the pick is kept in plan.talents.build, and the steps that go by it are told
--- (Setup.Follow). With no plan (the /shy window's Play room) a click picks it at once.
---   B.Tiles(parent, width, plan, opts)   opts.per: tiles to a row (2); opts.caption: a caption over them;
---                                        opts.picked(build): after a click; opts.asked: a question still open
---                                        (the welcome), so none is lit until one is picked or a point is spent;
---                                        opts.at: made a card a turn in a room of the /shy window (UI.InTurns)
---                                        opts.slim: a flat tile each (the room's): the picture at its left, the name,
---                                        a line of its role and which spec it is; why it's good in its hover
--- TILE: a tile's height (a why of two lines and a caution of two); GAP: between tiles; CAPTION: a caption's room.
--- LEAST: how narrow one may be.
-local TILE, GAP, CAPTION, LEAST = 96, 8, 22, 150
+-- The class's builds as tiles to click. With a setup plan the pick is kept in plan.talents until setup finishes.
+-- Without one (the /shy window's Play room) a click picks the build right away.
+--   opts.at        build them over several frames (UI.InTurns)
+--   opts.slim      flat tiles: icon, name and role, with the reason in the tooltip
+-- TILE is a tile's height (two lines of reason, two of caution), LEAST its minimum width.
+local TILE, GAP, LEAST = 96, 8, 150
 
--- A build your talents don't fit: said as a catch on its card.
 local RESET = "Needs a talent reset at your trainer."
--- With two talent groups (dual spec): the chip on the build of each.
+-- With dual spec, marks the build of each talent group.
 local SPECS = { active = "Active spec", other = "Other spec", both = "Both specs" }
--- A build's kind, the game's own role icon for it and its word: what it does in a fight.
+-- Role -> its atlas and name.
 local ROLE = { damage = { "roleicon-tiny-dps", "Damage" }, healer = { "roleicon-tiny-healer", "Healer" },
 	tank = { "roleicon-tiny-tank", "Tank" } }
 
@@ -502,24 +489,14 @@ function B.Tiles(parent, width, plan, opts)
 	opts = opts or {}
 	local spec = B.Class()
 	local builds = spec and spec.builds or {}
-	-- Rows as even as they go, four at most (fewer where each would be narrower than LEAST): five stand three over
-	-- two, never four over one.
+	-- Four to a row at most, in even rows: five are laid out as three and two, not four and one.
 	local most = math.max(1, math.min(4, math.floor((width + GAP) / (LEAST + GAP))))
-	local per = opts.per or math.max(1, math.ceil(#builds / math.ceil(#builds / most)))
+	local per = math.max(1, math.ceil(#builds / math.ceil(#builds / most)))
 	local each = (width - (per - 1) * GAP) / per
-	local top = opts.caption and CAPTION or 0
 	local f = CreateFrame("Frame", nil, parent)
-	f:SetSize(width, top + math.ceil(#builds / per) * (TILE + GAP) - GAP)
-	if opts.caption then
-		f.caption = UI.Text(f, opts.caption:upper(), UI.TYPE.note, true, C.dim)
-		f.caption:SetPoint("TOPLEFT")
-	end
+	f:SetSize(width, math.ceil(#builds / per) * (TILE + GAP) - GAP)
 	local function Held()
-		if plan then
-			local talents = plan.talents
-			if opts.asked and B.Spent() == 0 and not (talents and talents.picked) then return nil end
-			return talents and talents.build
-		end
+		if plan then return plan.talents and plan.talents.build end
 		local build = B.Followed()
 		return build and build.id
 	end
@@ -534,11 +511,9 @@ function B.Tiles(parent, width, plan, opts)
 				B.Pick(build.id)
 			end
 			f:Refresh()
-			if opts.picked then opts.picked(build) end
 		end, TILE, true, not opts.slim)
 		local role = ROLE[build.role]
 		if opts.slim then
-			-- (Why it's good can't be seen on a slim tile: its hover says it.)
 			tile:HookScript("OnEnter", function(self) UI.Tip(self, build.name, build.why) end)
 			tile:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 		else
@@ -547,8 +522,8 @@ function B.Tiles(parent, width, plan, opts)
 		end
 		f.tiles[index] = tile
 	end
-	-- Cards stand as tall as the tallest one's words, a row of them a line (again as their catches change). A
-	-- short last row stands in the middle. (Laid once every card is made.)
+	-- Places the tiles once all are made, each as tall as the tallest needs. A short last row is centered. Returns the
+	-- frame's height.
 	local function Lay()
 		if #f.tiles < #builds then return f:GetHeight() end
 		local tall = opts.slim and 0 or TILE
@@ -565,15 +540,15 @@ function B.Tiles(parent, width, plan, opts)
 			local inset = row == math.ceil(#f.tiles / per) - 1 and math.floor((per - last) * (each + GAP) / 2) or 0
 			tile:SetHeight(tall)
 			tile:ClearAllPoints()
-			tile:SetPoint("TOPLEFT", inset + ((index - 1) % per) * (each + GAP), -top - row * (tall + GAP))
+			tile:SetPoint("TOPLEFT", inset + ((index - 1) % per) * (each + GAP), -row * (tall + GAP))
 		end
-		local high = top + math.ceil(#builds / per) * (tall + GAP) - GAP
+		local high = math.ceil(#builds / per) * (tall + GAP) - GAP
 		f:SetHeight(high)
 		return high
 	end
 	function f:Refresh()
 		local held = Held()
-		-- Two talent groups (dual spec), outside setup: each one's build says so in its chip, in place of its tag.
+		-- Outside setup, dual spec shows which builds your two groups play, in place of the tag.
 		local active, other
 		local specs = not plan and B.Specs()
 		if specs and #specs > 1 then
@@ -586,7 +561,6 @@ function B.Tiles(parent, width, plan, opts)
 			local tile = self.tiles[index]
 			if tile then
 				tile:SetIcon(B.Icon(one.build))
-				-- Its tag is its own word; that it takes a talent reset is a catch, said with the others.
 				local note = one.build.note
 				if one.reset then note = RESET .. (note and ("\n" .. note) or "") end
 				tile.note:SetText(note or "")
@@ -600,7 +574,6 @@ function B.Tiles(parent, width, plan, opts)
 					tag, color = SPECS.other, C.good
 				end
 				if opts.slim then
-					-- (Its role, then which spec it is, in the chip's color: one line under its name.)
 					local role = ROLE[one.build.role]
 					local spec = (id == active or id == other) and UI.Wrap(color, tag) or nil
 					tile.say:SetText((role and role[2] or "") .. (spec and ((role and ", " or "") .. spec) or ""))
@@ -608,21 +581,18 @@ function B.Tiles(parent, width, plan, opts)
 				else
 					tile:Paint(id == held, tag, false, color)
 				end
-				-- (asked on the welcome: once one is picked, the others step back)
-				if opts.asked and held and one.build.id ~= held then tile:SetAlpha(0.5) end
 			end
 		end
 		Lay()
 	end
-	-- A card a piece (UI.InTurns), side by side: the last one lays them all, painted there if made after the first
-	-- reading.
+	-- One tile per UI.InTurns piece. They sit side by side, so only the last reports a height, for all of them.
 	local pieces = {}
 	for index, build in ipairs(builds) do
 		local whole = index == #builds
 		pieces[index] = { h = whole and f:GetHeight() or 0, make = function(_, later)
 			Make(index, build)
 			if not whole then return 0 end
-			-- (Painting lays them too.)
+			-- The room has already refreshed this frame once (readAt), so do it again. Refresh calls Lay.
 			if later and f.readAt then
 				f:Refresh()
 				return f:GetHeight()
@@ -640,32 +610,25 @@ local function Picked(plan)
 	end
 end
 
--- Setup's first question, before the theme and the screen: the layout, the keys and the gear advice go by it.
+-- Setup's step for the build. It comes early because the layout, keys and gear advice depend on it. It isn't one of
+-- the guided pages: you open it from the rail, under Play.
 B.Step = {
-	-- (Not one of the guided pages: following a build is yours to opt into, from its line on your setup.)
-	id = "talents", order = 12, title = "Play as", glyph = "up",
+	id = "talents", order = 12, title = "Play as",
 	ask = "What do you want to play?",
 	brief = function(plan)
 		local build = Picked(plan)
 		return build and build.name
 	end,
-	-- (Told once there is something to tell: a point spent, or a pick made in this setup. Before that the build
-	-- is only the one the class starts with.)
+	-- Whether you've spent a point or picked here. Before that the build is only a default, and Run doesn't save it.
 	told = function(plan) return B.Spent() > 0 or (plan.talents ~= nil and plan.talents.picked == true) end,
-	why = function(plan)
-		local build, played = Picked(plan), B.Played()
-		if not build or (plan.talents and plan.talents.picked) then return nil end
-		return B.Spent() > 0 and played and played.id == build.id and "based on your talents" or nil
-	end,
-	-- When the talent points start: level 10, or sooner with the account's Talented (ShyQuest knows it).
+	-- Talent points start at level 10, or earlier with the account's Talented bonus, which ShyQuest reads.
 	lead = function()
 		local quest = Shy.addons.Quest
 		local from = quest and quest.TalentsFrom and quest:TalentsFrom() or 10
 		if UnitLevel("player") >= from then return "Your layout, keys and gear advice go by it. You can change it any time in /shy." end
 		return ("Your layout, keys and gear advice go by it. Talent points start at level %d."):format(from)
 	end,
-	-- (picked: the player chose it in this setup, so it counts whatever the talents say yet. A plan filled again
-	-- keeps such a pick.)
+	-- `picked` marks a choice made in this setup. It's kept when the plan is filled in again.
 	Plan = function(plan)
 		local was = plan.talents
 		if was and was.picked and B.Find(was.build) then return end
@@ -673,44 +636,25 @@ B.Step = {
 		plan.talents = { build = build and build.id }
 	end,
 	Build = function(parent, width, plan) return B.Tiles(parent, width, plan) end,
-	Lines = function(plan)
-		local build = Picked(plan)
-		if not build then return {} end
-		local lines = { { text = "Leveling build: " .. build.name, sub = build.why } }
-		if Shy.Lineup and Shy.Lineup.Has(build.id) then
-			lines[2] = { text = "Cooldown manager laid out for " .. build.name, sub = "main abilities first, buffs you keep up as bars" }
-		end
-		-- A tank's or a healer's build says how threat reads: on the nameplates and the threat meter.
-		if build.role == "tank" then
-			lines[#lines + 1] = { text = "Nameplates and threat treat you as a tank", sub = "green while you hold aggro, red as you lose it" }
-		elseif build.role == "healer" then
-			lines[#lines + 1] = { text = "Nameplates and threat treat you as a healer", sub = "green while the tank holds aggro, red once it turns on you" }
-		end
-		return lines
-	end,
-	-- Kept with the character, not in a profile: there is nothing to wait for. Picked through the settings
-	-- list's row, the one already followed too (chosen for good). The cooldown manager's lineup shows after the
-	-- reload that ends the setup: the row asks for it.
+	-- Saves the pick through its settings row, even if that build is already followed. The row asks for the reload
+	-- the cooldown manager needs.
 	Run = function(plan)
-		-- (Skipped, with no talent point spent: nothing is chosen for you.)
+		-- Nothing is picked for you if you skipped this and have no points spent.
 		if not Picked(plan) or not B.Step.told(plan) then return false end
-		plan.talents.picked = nil   -- (chosen for good now: the next plan reads it as any other)
+		plan.talents.picked = nil
 		Shy.Settings.Set(Shy.Settings.Entry("Core", "build"), plan.talents.build)
 		return false
 	end,
 }
--- (The tests load the core without its setup window.)
 if Shy.Setup then Shy.Setup.Step(B.Step) end
 
--- The /shy window's Play room: the same tiles first, a click picking the build at once.
--- (Read again as it shows only once what it shows may have changed: the talents, a pick, the theme or the font.)
+-- The same tiles in the /shy window's Play room. They refresh on show only if `stamp` moved since the last time.
 if Shy.Setup and Shy.HubSection then
 	local read = { stamp = 1 }
 	local function Stale() read.stamp = read.stamp + 1 end
 	events:HookScript("OnEvent", Stale)
 	for _, word in ipairs({ "SHY_SPELLS", "SHY_BUILD", "SHY_THEME", "SHY_FONT" }) do Shy:On(word, Stale) end
-	-- Under the core's fold, open the first time: folded, its head names the build you follow, a mark for each build
-	-- at its right, that one lit.
+	-- The heading shows the followed build's name and an icon for each build while folded.
 	Shy.HubSection("play", function(page, top)
 		local builds = B.Builds()
 		if #builds < 2 then return nil end
@@ -724,7 +668,7 @@ if Shy.Setup and Shy.HubSection then
 			local said
 			for i, entry in ipairs(builds) do
 				local t = head:Mark(i)
-				t:SetTexture(B.Icon(entry.build) or 134400)   -- (none known: the game's question mark)
+				t:SetTexture(B.Icon(entry.build) or 134400)   -- question mark
 				t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 				if entry.on then said = entry.build.name end
 			end

@@ -1,18 +1,22 @@
--- Preview of the arranged screen.
---   P.Section(parent, width)           the Screen room's console: the layouts as cards and the size, worn as you
---                                      pick them while the console is in use
---   P.Gallery(parent, width, height, opts)   the layouts to pick from: a card each by category, found as you type
---   P.Sizes(parent, width, opts)       the sizes to pick from: a card each, the layout picked drawn at it
---   P.Blocks                           a screen as flat blocks, a planned layout's or the one in front of you
---   P.Stage(parent, width, opts)       the drawing alone: S:Draw(size, style, grow, vessel), S.holder (the setup page's
---                                      picture); opts.focus = "vessel" draws the cooldown manager alone, large, `opts.height`
---                                      tall (Picker.lua), opts.mini a thumbnail of it (no names, no flap); `vessel` is a
---                                      choice of its scale and bars' side to draw; opts.look = function() -> look
---                                      dresses every housing drawn in that look (a setup plan's pick), else the theme's
---   P.BarsDrawing(parent, dot, gap)    a small drawing of a bars step: f:Paint(have, want)
--- The drawing is a screen-sized frame scaled down, so pieces are placed in
--- screen units straight from Layout.Plan and Layout.Cockpit. The cooldown manager
--- is drawn by Picker.lua (ns.Vessel.DrawOn) with the stage's tools (S.tools).
+-- Pictures of the screen layouts, and what happens when you pick one.
+--   P.Section(parent, width, height)         the layouts page in the /shy window
+--   P.Gallery(parent, width, height, opts)   the layout cards, by category, with search
+--   P.Sizes(parent, width, opts)             the size cards, each showing the picked layout at that size
+--   P.Blocks                                 a screen as flat blocks: a planned layout, or your screen now
+--   P.Stage(parent, width, opts)             a picture of a layout: S:Draw(size, style, grow, vessel), S.holder
+--       opts.focus   "vessel" draws only the cooldown manager instead, in detail, opts.height tall
+--       opts.look    function returning the look to draw it in. Default: the theme's.
+--       opts.bare    true: no border, for a card that has one
+--   P.BarsDrawing(parent, dot, gap)          a small drawing of which bars you have: f:Paint(have, want)
+--
+-- A stage is a screen-sized frame scaled down, so pieces use the screen units of Layout.Plan and Layout.Cockpit.
+-- Picker.lua draws the cooldown manager on it (ns.Vessel.DrawOn) with S.tools.
+--
+-- Names used here:
+--   style     a layout's key (Console.ROLE). A "way" is a variant of one, like the map in another corner. A "design" is
+--             an older or newer version of one (Console.DESIGNS).
+--   cockpit   the cooldown manager under your character, also called the vessel. "Plate" is its background.
+--   grow      show only the bars your level needs
 
 local ADDON, ns = ...
 local T = ns.T
@@ -23,10 +27,8 @@ local C = UI.colors
 local P = {}
 ns.Preview = P
 
--- A drawing's plan inputs (`all`, Layout.Shown's) with a row of cooldowns the character has nothing in yet (none
--- learned, or the row never seen in a fight) given a few of your class's cooldowns (Picker.lua draws their
--- pictures), or plain tiles: the vessel's drawing asks how big your cooldowns should be, and an empty plate can't
--- say. Returns `all`.
+-- Fills empty cooldown rows in `all` (from Layout.Shown) with a few of your class's cooldowns, or plain tiles. Without
+-- them a new character would pick a cooldown size from an empty picture. Changes and returns `all`.
 local SAMPLE = { essential = 4, utility = 4 }
 local PICTURED = { essential = "gems", utility = "utility" }   -- the row's name in Picker.lua
 function P.Sampled(all)
@@ -50,7 +52,7 @@ function P.Sampled(all)
 	return all
 end
 
-P.NAMES ={ compact = "Compact", roomy = "Roomy", grand = "Grand" }
+P.NAMES = { compact = "Compact", roomy = "Roomy", grand = "Grand" }
 local WORDS = {
 	compact = "Chat and the meter line up with your unit frames. Small text.",
 	roomy = "Wider and a little taller. Medium text.",
@@ -61,18 +63,11 @@ P.STYLES = { console = "Bridge", flanks = "Side Racks", open = "Open Floor", sta
 	healer = "Huddle", healerside = "Sideline", lifeline = "Lifeline", tank = "Bulwark", tavern = "Tavern",
 	porch = "Porch", compass = "Compass", duel = "Duel", spine = "Spine", bookends = "Bookends", minimal = "Minimal",
 	fineline = "Fine Line" }
--- The layouts as they are named in a sentence.
-P.STYLE_NAMED = { console = "Bridge", flanks = "Side Racks", open = "Open Floor", stack = "Bar Stack", horizon = "Horizon",
-	hearth = "Hearth", throwback = "Throwback", center = "Heads Up", wings = "Wings", zen = "Zen", twin = "Twin Decks",
-	healer = "Huddle", healerside = "Sideline", lifeline = "Lifeline", tank = "Bulwark", tavern = "Tavern",
-	porch = "Porch", compass = "Compass", duel = "Duel", spine = "Spine", bookends = "Bookends", minimal = "Minimal",
-	fineline = "Fine Line" }
--- A way is named as its layout is (Console.BASE).
+-- A way has its layout's name.
 for way, base in pairs(ns.Console.BASE) do
 	P.STYLES[way] = P.STYLES[way] or P.STYLES[base]
-	P.STYLE_NAMED[way] = P.STYLE_NAMED[way] or P.STYLE_NAMED[base]
 end
--- The categories they are offered in, by what you'd look for: { its name, its layouts }. Every layout is in one.
+-- Categories: { name, layouts }. Every layout must be in one.
 P.STYLE_ROWS = {
 	{ "Along the bottom", { "console", "bookends", "flanks", "open", "stack", "horizon", "fineline", "porch", "throwback",
 		"compass", "tavern" } },
@@ -80,7 +75,7 @@ P.STYLE_ROWS = {
 	{ "Split down the middle", { "hearth", "twin" } },
 	{ "Healing and tanking", { "healer", "healerside", "lifeline", "tank" } },
 }
--- A layout that fits this screen but is tight on it (Parts.Tight): its card's words, and why.
+-- For layouts that barely fit your screen (Parts.Tight).
 P.TIGHT = { short = "Tight on this screen",
 	quests = "Your quests get little room on this screen. Making everything smaller helps.",
 	pieces = "Some pieces overlap on this screen. Making everything smaller helps." }
@@ -90,7 +85,7 @@ local STYLE_WORDS = {
 	flanks = "Your bars in the middle with a tall side bar either side. Chat and the meter keep the corners.",
 	open = "Your side bars sit on low shelves at both ends, as big as your other bars.",
 	stack = "Your side bars stack as rows over your bars in one tall block. You and your target stand at its ends.",
-	horizon = "Everything in one low line along the floor, so you see the most of the world.",
+	horizon = "Everything in one low line along the floor, so you see more of the world.",
 	hearth = "The map sits in the middle of the floor, with your bars either side.",
 	fineline = "Two rows of bars and a slim chat. Your party sits between you and your target.",
 	throwback = "You and your target in the top left, two bars up the right side. The way it all began.",
@@ -110,7 +105,7 @@ local STYLE_WORDS = {
 	spine = "Your cooldowns lift to your feet with your frames at their ends. One bar stays, and the rest shows when you point at it.",
 }
 P.STYLE_WORDS = STYLE_WORDS
--- A layout in a few words, for under its picture: what sets it apart. Eighteen letters at most: never cut short.
+-- Shown under the layout's picture. 18 letters at most, or it gets cut off.
 P.STYLE_SHORT = {
 	console = "One joined band", bookends = "Tall bars at ends", flanks = "Tall side bars", open = "Shelves either end",
 	stack = "One tall stack", horizon = "One low line", hearth = "Map in the middle",
@@ -120,13 +115,13 @@ P.STYLE_SHORT = {
 	healer = "Group under you", healerside = "Group left of you", lifeline = "Group on chat", tank = "Party and threat",
 	porch = "Bars on the roofs", compass = "Map top left", duel = "Bars under frames", spine = "Cooldowns up close",
 }
--- A layout's ways (Console.LOW), as its Map choice names them.
+-- The choices for where the map goes (Console.LOW).
 P.WAYS = {
 	map = { { "top", "Top right" }, { "low", "Bottom right" } },
 }
 
--- What a layout does with each big piece, as short facts to list and to search: the map, your frames, your group,
--- the bars, the threat meter, who it is for. Read off the layout's own table (Console.ROLE), so they can't drift.
+-- Short facts about each layout, listed and searched. The classic layouts are written out here. P.Facts makes the
+-- others from Console.ROLE.
 local FACTS = {
 	console = { "Map top right", "Frames on the bars", "Chat, bars and meter joined", "Side bars beside the rows" },
 	bookends = { "Map top right", "Frames on the bars", "Chat, bars and meter joined", "Tall side bars past chat and the meter" },
@@ -176,7 +171,7 @@ function P.Facts(style)
 	FACTS[style] = out
 	return out
 end
--- More words a layout is found by, beside its name, its line, its row and its facts.
+-- Extra search words. The name, description, category and facts are searched too.
 P.STYLE_SEARCH = {
 	console = "default console bridge joined dock bottom band",
 	bookends = "bookends console classic original tall upright racks outer ends chat meter joined band",
@@ -203,11 +198,11 @@ P.STYLE_SEARCH = {
 	spine = "cooldown manager feet close center clean hidden one bar dps caster",
 }
 
--- A layout's words by design (Console.DESIGNS, by number). The tables above say the newest. An earlier design says
--- the words that were its own: line, short, search, facts.
---   differs   what the design changes from the one before, on the bar while you preview it
---   back      what going back to it changes
--- One line each, 46 letters at most: the bar never wraps.
+-- Words for each design of a layout, by its number in Console.DESIGNS. The tables above describe the newest one. An
+-- earlier design can override line, short, search and facts.
+--   differs   what's different from the design before it
+--   back      what changes if you go back to it
+-- `differs` and `back` are shown on a bar that doesn't wrap: 46 letters at most.
 P.DESIGN_WORDS = {
 	wings = {
 		{ line = "Chat, the meter and your group on the left, the map and quests on the right, with a tall bar inside each.",
@@ -227,12 +222,11 @@ P.DESIGN_WORDS = {
 		{ differs = "Two rows of bars. None down the right edge." },
 	},
 }
--- What the picker says of a design: on a card, on its quiet button, on the bar while one is previewed.
 P.DESIGN = { new = "New design", earlier = "Earlier design", tip = "New design: %s",
 	newer = "You're previewing the new %s.", older = "You're previewing the earlier %s." }
 
--- What a layout is filtered by in the search ("bars:1", "role:healer", "map:low"): a field each, its words. Read off
--- the layout's own tables, so they can't drift. Kept cards have none.
+-- Fields you can filter by in the search box, as in "bars:1", "role:healer" or "map:low". P.Tags gives a layout's words
+-- for each. Screens you saved yourself have none.
 P.TAGS = { "bars", "sides", "role", "map", "frames", "screen", "group" }
 local TAGGED = {
 	role = { center = "dps damage", duel = "dps damage", spine = "dps damage" },
@@ -259,12 +253,11 @@ function P.Tags(style)
 		or G.under and TAGGED.group.under or G.left and TAGGED.group.left or G.corner and TAGGED.group.corner
 		or G.over and (G.over == "chat" and TAGGED.group.over or "meter right")
 		or G.low and TAGGED.group.low or "left side"
-	-- (Read only while your keys can be laid out: P.TagNames.)
+	-- Only searchable with ShyKeys on (P.TagNames).
 	out.keys = wears.rows >= 3 and wears.left and wears.right and "yes ready" or "no"
 	tags[style] = out
 	return out
 end
--- The fields a search filters by now: "keys" too while ShyKeys is there to lay your keys out.
 local KEYS_TAGS = {}
 for i, field in ipairs(P.TAGS) do KEYS_TAGS[i] = field end
 KEYS_TAGS[#KEYS_TAGS + 1] = "keys"
@@ -274,98 +267,19 @@ end
 
 local DIM, ACCENT = C.dim, Theme.Accent
 
--- What the bars come to, said in a line: with `grow`, the step the abilities call for.
-local COUNT = { "One bar", "Two bars", "Three bars" }
-function P.BarsWords(grow)
-	if not grow then return "You get every bar from the start: three rows and both side bars." end
-	local L = ns.Layout
-	local step = L.STEPS[L.GrowStep()]
-	local sides = step.sides > 1 and "both side bars" or "a side bar for food and potions"
-	return COUNT[step.rows] .. " and " .. sides .. " for now, and more as you learn abilities."
-end
+-- The stage
 
--- The pieces: the planned screen as Parts.lua lists it. cockpit = false leaves the cockpit out. With them
--- the column down from the top's middle, every piece of it in its place (Shy.Top).
-local function Pieces(g, now, cockpit)
-	local c = cockpit ~= false and ns.Layout.Cockpit(now) or nil
-	local skin = Shy.addons.Skin
-	local stand = skin and skin.StandPiece and skin:StandPiece() or nil
-	local threat = Shy.addons.Threat
-	local farm = Shy.addons.Farm
-	-- (the top's plan kept between drawings: nothing made while nothing changed)
-	P.top = P.top or {}
-	return ns.Parts.List(g, now, c, { deck = T.db.deck, arrange = T.db.arrange, top = Shy.Top and Shy.Top.Plan(true, P.top) or nil,
-		stand = stand, threat = threat and threat.Piece and threat:Piece() or nil, farm = farm and farm.Piece and farm:Piece() or nil })
-end
-P.Pieces = Pieces
-
--- The stage: the scaled drawing
-
--- (The picture's colors are the core's, shared by every picture of the screen in blocks: UI.GALLERY.PICTURE.)
 local FIELD = UI.GALLERY.PICTURE.field             -- under the backdrop
--- The backdrop the pieces stand on: one deep slate, flat, so the pieces stand clear of it.
 local BACKDROP = UI.GALLERY.PICTURE.ground
 local WELL = C.track                               -- bar track
-local MAP = { 0.09, 0.14, 0.15 }                   -- minimap face
 local GEM = { 0.20, 0.23, 0.29 }                   -- placeholder icon
 local HEALTH = UI.SCENE.health
 local POWER = { ROGUE = Theme.POWER[3], WARRIOR = Theme.POWER[1] }   -- energy, rage
 local MANA = Theme.POWER[0]
-local HOUSING = { cap = true, facets = false, line = false, brackets = UI.BRACKET_SIZE }   -- housing and racks
-local WING = { cap = true, title = UI.HEAD_STRIP, facets = false }             -- pieces with a header
-P.COLORS ={ HEALTH = HEALTH, POWER = POWER, MANA = MANA, GEM = GEM }   -- for the vessel's drawing (Picker.lua)
--- The bags drawn open: slots across and down, a slot's size, the gap, the pad round them, the seam before the column.
-local BAG = { across = 8, down = 4, size = 34, gap = 4, pad = 10, seam = 13 }
-local FAINT = 0.5                                  -- a piece that comes and goes, drawn where it would stand
--- A screen told in blocks (S:Blocks): each kind of piece a flat shape in a color of its own, so a thumbnail tells
--- them apart. { its color, its strength }; line: its outline alone (what is words on the screen, or shows only now
--- and then); track: a bar, filled over a track that strong. SMALL: a small frame beside a big one.
-local INK = UI.GALLERY.PICTURE.ink
--- The bars' color in a picture: the accent. Where that reads as your target's red or your own green (a red or a green
--- theme), the text's light instead, so no two kinds of block share a color. NEAR: how close two hues are to clash,
--- in sixths of the wheel; GREY: an accent with less color than this clashes with nothing.
-local CLASH = { NEAR = 0.6, GREY = 0.15 }
-local function Hue(r, g, b)
-	local hi, lo = max(r, g, b), min(r, g, b)
-	if hi - lo < CLASH.GREY then return nil end
-	local d = hi - lo
-	if hi == r then return ((g - b) / d) % 6 end
-	if hi == g then return (b - r) / d + 2 end
-	return (r - g) / d + 4
-end
-local function Clashes(hue, other)
-	local theirs = Hue(other[1], other[2], other[3])
-	local apart = theirs and math.abs(hue - theirs)
-	return apart ~= nil and min(apart, 6 - apart) < CLASH.NEAR
-end
-local function BarsInk()
-	local r, g, b = ACCENT()
-	local hue = Hue(r, g, b)
-	if hue and (Clashes(hue, C.bad) or Clashes(hue, HEALTH)) then return C.text[1], C.text[2], C.text[3] end
-	return r, g, b
-end
-local STRONG = UI.GALLERY.PICTURE.strong   -- (the kinds every picture of the screen shares, at the core's strengths)
-local BLOCK = {
-	bars = { BarsInk, STRONG.bars }, sides = { BarsInk, 0.6 },
-	you = { HEALTH, STRONG.you }, target = { C.bad, STRONG.target }, group = { MANA, STRONG.group },
-	chat = { { 0.36, 0.48, 0.68 }, 0.8 }, meter = { { 0.56, 0.45, 0.68 }, 0.8 },
-	map = { { 0.16, 0.62, 0.6 }, 0.95 },
-	quests = { INK, 0.55, line = true }, guide = { INK, 0.22 },
-	buffs = { { 0.88, 0.8, 0.5 }, 0.6 }, cooldowns = { { 0.86, 0.88, 0.94 }, 0.7 },
-	xp = { ACCENT, 0.95, track = 0.22 },
-	pet = { INK, 0.2 }, deck = { INK, 0.55, line = true }, threat = { INK, 0.55, line = true },
-	focus = { INK, STRONG.focus }, farm = { INK, 0.4, line = true }, window = { INK, STRONG.window },
-	SMALL = 0.62,
-	-- A bar your keys add to a layout's own: in gold, so the layout as designed still reads in the accent.
-	ADDED = C.alert,
-}
--- The kinds a legend names, in its order.
-P.LEGEND = { { "bars", "Bars" }, { "you", "You" }, { "target", "Target" }, { "group", "Group" }, { "chat", "Chat" },
-	{ "meter", "Meter" }, { "map", "Map" }, { "quests", "Quests" } }
-local HIDDEN = 0.18                                -- a bar shown only while you point at the bars, and its housing
+P.COLORS = { HEALTH = HEALTH, POWER = POWER, MANA = MANA, GEM = GEM }   -- for Picker.lua
 
--- The bars a drawing is asked for, as Layout takes them (L.StepOf): one table a combination, so a drawing knows
--- what it shows by the table itself and nothing is made per ask.
+-- Returns a set of bars in the form Layout.StepOf returns. The same bars always give the same table, so callers can
+-- compare tables.
 local steps, worn = {}, {}
 function P.Steps(rows, right, left)
 	local key = rows .. (right and "R" or "") .. (left and "L" or "")
@@ -376,8 +290,7 @@ function P.Steps(rows, right, left)
 	end
 	return step
 end
--- A layout's own bars (Console.Wears): what its picture is drawn with until you pick it and change them.
--- (Kept by the design worn: another design of the layout has bars of its own.)
+-- Returns the bars a layout comes with (Console.Wears). worn.at holds the design each was read for, since designs can have different bars.
 worn.at = {}
 function P.Worn(style)
 	local step, rev = worn[style], Console.Rev(style)
@@ -389,7 +302,21 @@ function P.Worn(style)
 	return step
 end
 
--- A design worn (Console.Wear): the layout's words are that design's, and what was read off its tables is read again.
+-- Returns the bars you have buttons on (a P.Steps table). nil with your keys laid out: ShyKeys fills every bar, so that
+-- doesn't say which ones you use without it.
+function P.Used()
+	if P.Keys.Laid() then return nil end
+	local used = ns.Layout.Used()
+	return P.Steps(Console.RowsOf(used), used.right, used.left)
+end
+-- Returns the bars in a layout's picture until you pick it: the ones it comes with and the ones in `used` (P.Used).
+function P.Shown(style, used)
+	local step = P.Worn(style)
+	if not used then return step end
+	return P.Steps(max(Console.RowsOf(step), Console.RowsOf(used)), step.right or used.right, step.left or used.left)
+end
+
+-- When a layout switches to another design (Console.Wear), swap in that design's words and forget its facts and tags.
 local newest = {}
 for base in pairs(P.DESIGN_WORDS) do
 	newest[base] = { line = STYLE_WORDS[base], short = P.STYLE_SHORT[base], search = P.STYLE_SEARCH[base], facts = FACTS[base] }
@@ -402,28 +329,26 @@ Console.OnDesign(function(base, rev)
 	STYLE_WORDS[base] = said.line or new.line
 	P.STYLE_SHORT[base] = said.short or new.short
 	P.STYLE_SEARCH[base] = said.search or new.search
-	-- (Facts said by hand are a design's own. The rest are read off its tables: P.Facts.)
+	-- With nil, P.Facts works them out again.
 	FACTS[base] = said.facts or latest and new.facts or nil
 	tags[base] = nil
 	for way, of in pairs(Console.BASE) do
 		if of == base then FACTS[way], tags[way] = nil, nil end
 	end
 end)
--- What a design changes, in a line: from the one before it, or going back to it from a later one. rev: the design
--- being put on; had: the one it takes the place of.
+-- Says what changes when you go from design `had` to design `rev`, or "".
 function P.Differs(style, rev, had)
 	local words = P.DESIGN_WORDS[Console.Base(style)]
 	local said = words and words[rev]
 	return said and (rev > had and said.differs or rev < had and said.back) or ""
 end
 
--- Your keys (ShyKeys) stand on every bar: three rows and both side bars.
+-- ShyKeys fills all three rows and both side bars.
 P.KEYED = P.Steps(3, true, true)
--- Does a layout as designed hold your keys?
 function P.HoldsKeys(style)
 	return P.Worn(style) == P.KEYED
 end
--- The bars your keys add to `base` (a P.Steps table), to mark in a picture. nil when they add none.
+-- Returns the bars ShyKeys adds to `base` (a P.Steps table), or nil if it adds none.
 local gained = {}
 function P.Gained(base)
 	if not base or base == P.KEYED then return nil end
@@ -434,34 +359,35 @@ function P.Gained(base)
 	end
 	return add
 end
--- A layout's own bars said in words: "one row and no side bars".
 local SAID = { rows = { "one row", "two rows", "three rows" }, sides = { [0] = "no side bars", "one side bar", "both side bars" } }
 function P.BarsSaid(step)
-	local rows = step.bar3 and 3 or step.bar2 and 2 or 1
-	return SAID.rows[rows] .. " and " .. SAID.sides[(step.right and 1 or 0) + (step.left and 1 or 0)]
+	return SAID.rows[Console.RowsOf(step)] .. " and " .. SAID.sides[(step.right and 1 or 0) + (step.left and 1 or 0)]
 end
--- The bars a layout picked comes with (Console.Carry). to: the layout; now: a P.Steps table; set: what you set by
--- hand (Console.SetByHand), fitted to the room the layout has at `size` (P.SidesFit).
+-- Returns the bars you get when you switch to layout `to` (Console.Carry), without empty side bars that don't fit at
+-- `size`.
+--   now   the bars you have (a P.Steps table)
+--   set   the ones you changed yourself (P.SetByHand)
 function P.Carried(to, now, set, size)
-	local rows, left, right = Console.Carry(to, now.bar3 and 3 or now.bar2 and 2 or 1, now.left, now.right, set)
-	right, left = P.SidesFit(size, to, rows, P.From(), right, left)
+	local used = P.Used()
+	local rows, left, right = Console.Carry(to, Console.RowsOf(now), now.left, now.right, set, used)
+	right, left = P.SidesFit(size, to, rows, P.From(), right, left, used)
 	return P.Steps(rows, right, left)
 end
--- What you set by hand on `style` with the bars `now` (a P.Steps table). A side bar the rows left no room for was
--- not set by hand: it comes back with more rows.
+-- Returns which bars you changed yourself on `style` (Console.SetByHand). A side bar that's off because it doesn't fit
+-- doesn't count as your change, so it can come back when there's room. On a layout that isn't ours there's nothing to
+-- compare your bars with, so none count.
 function P.SetByHand(style, now, size)
-	local rows = now.bar3 and 3 or now.bar2 and 2 or 1
-	local set = Console.SetByHand(style, rows, now.left, now.right)
+	if not ns.Layout.IsActive() then return {} end
+	local rows = Console.RowsOf(now)
+	local set = Console.SetByHand(style, rows, now.left, now.right, P.Used())
 	local right, left = P.SidesFit(size, style, rows, P.From(), true, true)
 	if not right or not P.Sided(style) then set.right = nil end
 	if not left or not P.Sided(style) then set.left = nil end
 	return set
 end
 
--- ShyKeys as the pickers use it: whether your keys are laid out, and laying them out or putting them back from a
--- click. Without ShyKeys nothing here does anything.
+-- Laying your keys out and putting them back (ShyKeys). Does nothing without ShyKeys.
 P.Keys = {}
--- What the mark on a layout that holds your keys means, in its card's hover.
 P.KEYS_READY = "Holds every bar your keys need."
 local function Mine()
 	local K = Shy.Keys
@@ -472,7 +398,7 @@ function P.Keys.Laid()
 	local K, mine = Mine()
 	return mine ~= nil and K.Has ~= nil and K.Has(mine.addon) and true or false
 end
--- -> true, or false and why ("combat", "macros", "off") with what Lay said of the room for its macros.
+-- Returns true, or false, why ("combat", "macros", "off") and the macro room table from Shy.Keys.Lay.
 function P.Keys.Lay()
 	local K, mine = Mine()
 	if not (mine and K.Lay) then return false end
@@ -485,7 +411,6 @@ function P.Keys.Unlay()
 	local result, why = K.Unlay(mine.addon)
 	return result ~= nil, why
 end
--- A refusal said in chat: a fight, or no room for the keys' macros.
 function P.Keys.Say(why, space)
 	if why == "combat" then
 		T:Print("you can change your keys once the fight is over.")
@@ -494,24 +419,26 @@ function P.Keys.Say(why, space)
 	end
 end
 
--- A screen as blocks, from any source: a plain list a stage draws (S:Blocks), each { l, b, r, t, kind = } in screen
--- units, x from the screen's middle and y up, with list.n of them.
---   P.Blocks.Plan(g, now, c, out) -> list, wide, tall      a planned layout (Layout.Plan's, its cockpit)
---   P.Blocks.Planned(size, style, bars) -> list, wide, tall   the same, planned here
---   P.Blocks.Live(out) -> list, wide, tall                 the screen as it stands: the frames on it, measured now
--- `out`: the list to fill. None: Plan fills one list of its own again and again (draw it before the next), Live
--- makes a new one (a picture to keep).
--- THREAT, FARM: a piece drawn where it would stand while its addon is off, so a layout's picture shows what the
--- layout is about (a planned layout's only). TO: a planned piece's kind as a block's. COLOR: a frame's by its color.
--- GAME: the game's frames by kind. BOX: the family's pieces by their HUD id; LESSER: the small ones of those;
--- PALE: the ones that come and go. WHOLE: a frame that much of the screen is no piece.
+-- A screen as a list of colored blocks, drawn by S:Blocks. Each is { left, bottom, right, top, kind = }, x from the
+-- middle of the screen, y from the bottom. list.n is how many are in use: the table can hold old ones after that.
+--   P.Blocks.Plan(g, now, c, out, added)    a layout already planned (Layout.Plan, Layout.Cockpit)
+--   P.Blocks.Planned(size, style, bars)     plans the layout too
+--   P.Blocks.Live(out)                      your screen now, measured from its frames
+--   P.Blocks.Game(preset, bars, out)        one of the game's Edit Mode layouts
+-- All return list, width, height. `out` is the list to fill. Without it, Plan reuses one shared list, so draw it before
+-- you call Plan again. Live and Game make a new one.
 P.Blocks = {}
+--   THREAT   a sample threat meter, for when you don't have one
+--   TO       piece kind (Parts.List) -> block kind
+--   COLOR    unit frame color -> block kind
+--   GAME     the game's frames, by kind
+--   BOX      our HUD boxes, by id. LESSER are drawn smaller, PALE fainter.
+--   WHOLE    skip frames covering this much of the screen
 local BLOCKS = {
 	scratch = { n = 0 }, with = {}, seen = {},
 	THREAT = { id = "sample", width = 220, head = 31, row = 29, rows = 6, height = 31 + 6 * 29, scale = 1 },
-	FARM = { id = "sample", width = 220, height = 120, scale = 1 },
 	TO = { chat = "chat", deck = "deck", xp = "xp", petbar = "pet", threat = "threat", map = "map", guide = "guide",
-		objectives = "quests", menu = "window", bags = "window", farm = "farm" },
+		objectives = "quests", menu = "window", bags = "window" },
 	COLOR = { bad = "target", mana = "focus" },
 	GAME = {
 		{ "bars", "MainActionBar" }, { "bars", "MultiBarBottomLeft" }, { "bars", "MultiBarBottomRight" },
@@ -528,30 +455,37 @@ local BLOCKS = {
 	BOX = { ["shyframes-player"] = "you", ["shyframes-pet"] = "you", ["shyframes-target"] = "target",
 		["shyframes-targettarget"] = "target", ["shyframes-focus"] = "focus", ["shyframes-party"] = "group",
 		["shybuffs-shelf"] = "buffs", ["shybuffs-debuffs"] = "buffs", ["shybuffs-missing"] = "buffs", ["shyquest-tracker"] = "guide",
-		["shyquest-objectives"] = "quests", ["shydock-deck"] = "deck", ["shydock-shell"] = "cooldowns",
+		["shyquest-objectives"] = "quests", ["shyquest"] = "quests", ["shydock-deck"] = "deck", ["shydock-shell"] = "cooldowns",
 		["shyskin.meter"] = "meter", ["shychat.second"] = "chat" },
 	LESSER = { ["shyframes-pet"] = true, ["shyframes-targettarget"] = true, ["shyframes-focus"] = true },
 	PALE = { ["shybuffs-debuffs"] = true },
 	WHOLE = 0.9,
-	-- A picture of one of the game's own layouts (P.Blocks.Game). LAID: the frames drawn where the layout anchors
-	-- them. BASE: the main bar. STACK: the rows the game stacks over it, in the game's order, each with the step it
-	-- shows by (P.Steps). SIDES: the bars at the screen's right, the outer one first, and SIDE_GAP between them.
-	-- DEEP: how many frames an anchor is followed through.
-	LAID = { { "map", "MinimapCluster" }, { "you", "PlayerFrame" }, { "target", "TargetFrame" }, { "chat", "ChatFrame1" },
-		{ "quests", "ObjectiveTrackerFrame" }, { "buffs", "BuffFrame" }, { "window", "MicroMenuContainer" },
-		{ "window", "BagsBar" } },
+	-- For P.Blocks.Game:
+	--   BASE    the main bar
+	--   STACK   the rows the game puts above it, in order, each with its field in a P.Steps table
+	--   SIDES   the side bars, outer one first, SIDE_GAP apart, each with its id in Shy.Bars
+	--   DEEP    how many frames to follow an anchor through
+	--   UNITS   our unit frames, each with its block's kind
+	--   PLAIN   the game's unit frames, for when ours are off. The frame is larger than its art by `inset`: left, bottom,
+	--           right, top
+	--   CAP_LOW   how far a gryphon starts under the main bar
 	BASE = "MainActionBar",
 	STACK = { { "MultiBarBottomRight", "bar3" }, { "MultiBarBottomLeft", "bar2" } },
-	SIDES = { { "MultiBarRight", "right" }, { "MultiBarLeft", "left" } },
-	SIDE_GAP = 5, DEEP = 4, rects = {},
+	SIDES = { { "MultiBarRight", "right", "bar4" }, { "MultiBarLeft", "left", "bar5" } },
+	SIDE_GAP = 5, DEEP = 4, CAP_LOW = 20, rects = {},
+	UNITS = { { "player", "you" }, { "pet", "you", small = true }, { "target", "target" },
+		{ "targettarget", "target", small = true }, { "focus", "focus", small = true }, { "party", "group" } },
+	PLAIN = { { "you", "PlayerFrame", inset = { 21, 18, 19, 18 } }, { "target", "TargetFrame", inset = { 21, 19, 22, 17 } } },
+	--   QUESTS  our quest lists' boxes
+	QUESTS = { "shyquest", "shyquest-objectives" },
 }
 
--- The next block of a list, its tables used again.
 local function Block(out, kind, l, b, r, t)
 	local n = out.n + 1
 	local block = out[n]
 	if block then
 		block.faint, block.outline, block.small, block.apart, block.share, block.added = nil, nil, nil, nil, nil, nil
+		block.side, block.game = nil, nil
 	else
 		block = {}
 		out[n] = block
@@ -561,13 +495,31 @@ local function Block(out, kind, l, b, r, t)
 	return block
 end
 
--- added: the bars to mark as your keys' ({ bar2, bar3, right, left }, P.Gained's), or nil.
+-- Your quest list's box that's on now, or nil.
+local function QuestBox()
+	for _, id in ipairs(BLOCKS.QUESTS) do
+		local box = Shy.HUD.Find(id)
+		if box and Shy.HUD.InLayout(box) then return box end
+	end
+	return nil
+end
+-- How tall quests are drawn: as tall as your list is now. With no quests, or a folded list, the height planned for it.
+-- A layout with less room draws less.
+local function QuestTall()
+	local box = QuestBox()
+	if box and not box.folded and box:IsVisible() then
+		local tall = box:GetHeight() * box:GetScale()
+		if not issecretvalue(tall) and tall >= ns.Parts.OBJECTIVES then return tall end
+	end
+	return Console.QUESTS
+end
+
+-- added: the bars to mark as added by your keys (P.Gained), or nil.
 function P.Blocks.Plan(g, now, c, out, added)
 	out = out or BLOCKS.scratch
 	out.n = 0
 	local role = g.role
 	local reveal, fights = role and role.reveal, role and role.combat
-	-- The bars: a strip a row; a row shown only while you point at the bars as its outline.
 	local w, x = g.width / 2, g.x or 0
 	for _, bar in ipairs(g.stacked) do
 		local y = g.rows[bar]
@@ -575,20 +527,18 @@ function P.Blocks.Plan(g, now, c, out, added)
 		block.apart, block.outline = true, reveal and bar ~= "main" or nil
 		block.added = added and added[bar] or nil
 	end
-	-- The pieces, as Parts.lua lists them. The threat meter stands in every picture: yours where you have one, else
-	-- a sample.
 	local with = BLOCKS.with
 	local threat = Shy.addons.Threat
-	with.deck, with.arrange = T.db.deck, T.db.arrange
+	with.deck, with.arrange, with.quests = T.db.deck, T.db.arrange, QuestTall()
 	with.threat = threat and threat.Piece and threat:Piece() or BLOCKS.THREAT
 	local list = ns.Parts.List(g, now, c or nil, with)
 	out.tight = ns.Parts.Tight(list)
-	-- (The sample threat meter takes no room on your screen: judged again without it.)
+	-- The sample threat meter isn't on your screen, so check again without it.
 	if out.tight and with.threat == BLOCKS.THREAT then
 		with.threat = nil
 		out.tight = ns.Parts.Tight(ns.Parts.List(g, now, c or nil, with))
 	end
-	local party   -- the party's or the raid's outline: the cells in it are the group's
+	local party   -- the party's or raid's outline. Unit frames inside it belong to the group.
 	for _, part in ipairs(list) do
 		local kind, l, b, r, t = part.kind, part[1], part[2], part[3], part[4]
 		if part.group then
@@ -607,7 +557,6 @@ function P.Blocks.Plan(g, now, c, out, added)
 		elseif kind == "rack" then
 			local block = Block(out, "sides", l, b, r, t)
 			block.outline = reveal or nil
-			-- (A rack's side by where it stands: left of the screen's middle is the left bar's.)
 			block.added = added and added[l + r < 0 and "left" or "right"] or nil
 		elseif kind == "xp" then
 			Block(out, "xp", l, b, r, t).share = part.share
@@ -615,14 +564,13 @@ function P.Blocks.Plan(g, now, c, out, added)
 			Block(out, BLOCKS.TO[kind], l, b, r, t)
 		end
 	end
-	-- The cooldown manager: its box over the bars.
 	local box = c and c.rects and c.rects.box
 	if box then Block(out, "cooldowns", box[1], box[2], box[3], box[4]) end
 	return out, now.screen, now.height
 end
 
--- Whether a layout is tight on this screen at the size in use, with its own bars (Parts.Tight's answer, or nil).
--- Planned once each, and again when what the screen is planned from changes.
+-- Returns Parts.Tight's answer for a layout with the bars it comes with, at your current size. Cached until something
+-- the plan depends on changes.
 local tight = { of = {} }
 function P.Tight(style)
 	local from, size = P.From(), ns.Layout.Size()
@@ -643,8 +591,8 @@ function P.Blocks.Planned(size, style, bars)
 	return P.Blocks.Plan(g, now, ns.Layout.Cockpit(now))
 end
 
--- The screen now. Only rects are read, each checked for a secret; what is hidden, secret or off the screen is left
--- out. The family's windows are no part of a layout: left out too.
+-- Leaves out our windows, pieces with no kind here (most are empty until something happens), and frames that are hidden,
+-- off screen or have a secret position.
 function P.Blocks.Live(out)
 	out = out or {}
 	out.n = 0
@@ -663,7 +611,7 @@ function P.Blocks.Live(out)
 		if not left then return end
 		return Put(kind, left, bottom, right, top)
 	end
-	-- The map: its panel where the family skins it.
+	-- With ShySkin's minimap, use its panel instead of the game's frame.
 	local skin = Shy.addons.Skin
 	if skin and skin.MinimapPanel then
 		local l, b, r, t = skin:MinimapPanel()
@@ -677,54 +625,50 @@ function P.Blocks.Live(out)
 		local block = Frame(def[1], _G[def[2]])
 		if block then block.small, block.faint = def.small, def.faint end
 	end
-	-- The family's pieces, and the game's frames it moves: each a plain block unless its kind is known.
 	Shy.HUD.Each(function(box)
-		if box.window then return end
-		local block = Frame(BLOCKS.BOX[box.id] or "window", box.foreign or box)
+		local kind = BLOCKS.BOX[box.id] or box.bars and "bars"
+		if box.window or not kind then return end
+		local block = Frame(kind, box.foreign or box)
 		if block then block.small, block.faint = BLOCKS.LESSER[box.id], BLOCKS.PALE[box.id] end
 	end)
 	return out, wide, tall
 end
 
--- One of the game's own layouts as it ships (Layout.Shipped), for its card's picture. Each of the game's frames
--- stands where that layout anchors it: a bar and chat at the size the layout gives them, any other frame at the size
--- it has now. The rows over the main bar are stacked as the game stacks them, and the second side bar stands left of
--- the first. The experience bar isn't drawn. Only read: nothing of the game's is called or moved.
---   P.Blocks.Game(preset, bars, out) -> list, wide, tall   bars: the bars you have on (a P.Steps table; nil: all)
--- nil while the game's layouts can't be read, or none of its frames can be placed.
+-- P.Blocks.Game draws one of the game's Edit Mode presets, or a layout from C_EditMode (Layout.Before), with our pieces
+-- where they'd go on it. The game's pieces go where the layout anchors them, in the size it gives them or else the one
+-- they have now. `bars` are the ones you have on (a P.Steps table), or nil for all. Returns nil if the preset can't
+-- be read or none of its frames can be placed.
 local function Corner(l, b, r, t, point)
 	local x = point:find("LEFT") and l or point:find("RIGHT") and r or (l + r) / 2
 	local y = point:find("BOTTOM") and b or point:find("TOP") and t or (b + t) / 2
 	return x, y
 end
-function P.Blocks.Game(preset, bars, out)
-	local L = ns.Layout
-	local layout = L.Shipped(preset)
-	if not layout then return nil end
-	out = out or {}
-	out.n = 0
+
+-- Returns Rect(frame, 0) for a layout: left, bottom, right, top of a game frame on it, from the screen's bottom left, or
+-- nil. One layout at a time. chat: the layout chat is read from, `layout` without it.
+local function Reader(layout, chat)
+	local L, rects = ns.Layout, wipe(BLOCKS.rects)
 	local wide, tall = UIParent:GetWidth(), UIParent:GetHeight()
-	local half, rects = wide / 2, wipe(BLOCKS.rects)
 	local function Keep(frame, l, b, r, t)
 		rects[frame] = { l, b, r, t }
 		return l, b, r, t
 	end
-	-- A frame's rect as the layout has it, from the screen's bottom left: l, b, r, t, or nil.
 	local Rect
 	function Rect(frame, depth)
 		if frame == UIParent then return 0, 0, wide, tall end
+		if not frame then return nil end
 		local known = rects[frame]
 		if known then return known[1], known[2], known[3], known[4] end
 		if known == false then return nil end
 		rects[frame] = false
-		local a, entry = L.ShippedAt(layout, frame)
+		local a, entry = L.ShippedAt(frame == ChatFrame1 and chat or layout, frame)
 		if not a or depth > BLOCKS.DEEP then
-			-- (A frame the layout doesn't place: where it stands now, while it shows.)
+			-- The preset doesn't place this frame, so use where it is now.
 			local l, b, r, t = UI.ScreenRect(frame)
 			if not l then return nil end
 			return Keep(frame, l, b, r, t)
 		end
-		-- (A frame's own size and its offsets are in its own scale.)
+		-- Without a size from the preset, the frame's size and the offsets are in the frame's scale.
 		local w, h = L.ShippedSize(entry)
 		local s = 1
 		if not w then
@@ -741,47 +685,220 @@ function P.Blocks.Game(preset, bars, out)
 		local l, b = ax + (a.offsetX or 0) * s - px, ay + (a.offsetY or 0) * s - py
 		return Keep(frame, l, b, l + w, b + h)
 	end
+	return Rect
+end
+
+-- The bottom row: the strip under it, the main bar, the menu and bags, the experience bars, the gryphons, and the action
+-- bars above. Rect: from Reader. Put(kind, l, b, r, t) adds a block. On(def): whether you have a bar on.
+local function Foot(layout, Rect, Put, On)
+	local L = ns.Layout
+	local l, b, r, t = Rect(_G[BLOCKS.BASE], 0)
+	local art = UI.LookGameArt()
+	local menu, bags = { "menu", Rect(MicroMenuContainer, 0) }, { "bags", Rect(BagsBar, 0) }
+	local gone = Shy.addons.Bags ~= nil and Shy.addons.Bags.owns.bagbar == true
+	-- The strip continues under the menu and bags if they're in one row with the bar.
+	local right, strip = r, nil
+	if l then
+		for _, at in ipairs({ menu, bags }) do
+			if at[2] and at[2] >= r - 1 and at[2] - right <= ns.Housing.JOIN and at[3] < t and at[5] > b then right = at[4] end
+		end
+		strip = not L.BarArtHidden(layout) and Put("strip", l, 0, right, t) or nil
+	end
+	for _, at in ipairs({ menu, bags }) do
+		if at[2] and not (gone and at == bags) then
+			local block = Put(at[1], at[2], at[3], at[4], at[5])
+			if block then block.game = art or nil end
+		end
+	end
+	if not l then return end
+	local main = Put("bars", l, b, r, t)
+	if main then main.apart = true end
+	local gap = BOTTOM_ACTION_BARS_SPACER_Y
+	local y = t + gap
+	-- Up to two bars: the one the game thinks matters most, usually experience, goes on top. Their frames can be hidden
+	-- on the layout you're on, so ask the game which ones you have.
+	local first, count = true, 0
+	for _, bar in pairs(StatusTrackingBarInfo.BarsEnum) do
+		if StatusTrackingBarManager:CanShowBar(bar) then count = count + 1 end
+	end
+	for _, frame in ipairs({ count > 1 and SecondaryStatusTrackingBarContainer or false, count > 0 and MainStatusTrackingBarContainer or false }) do
+		local a, entry
+		if frame then a, entry = L.ShippedAt(layout, frame) end
+		if entry then
+			local w, h = L.ShippedSize(entry)
+			local x = l + (a.bottomBarOffsetX or 0)
+			if not first then y = y - gap + PRIMARY_AND_SECONDARY_STATUS_TRACKING_BAR_SPACER_Y end
+			first = false
+			local block = Put("xp", x, y, x + w, y + h)
+			if block then block.share = ns.Parts.XP_FILL end
+			if strip then strip[4] = y + h end
+			y = y + h + gap
+		end
+	end
+	if strip and not L.CapsHidden(layout) then
+		local cap = Console.GRYPHON
+		for _, side in ipairs({ "left", "right" }) do
+			local x = side == "left" and l + cap.toes - cap.w or right - cap.toes
+			local block = Put("cap", x, b - BLOCKS.CAP_LOW, x + cap.w, b - BLOCKS.CAP_LOW + cap.h)
+			if block then block.side = side end
+		end
+	end
+	for _, def in ipairs(BLOCKS.STACK) do
+		local a, entry
+		if On(def) then a, entry = L.ShippedAt(layout, _G[def[1]]) end
+		local w, h
+		if entry then w, h = L.ShippedSize(entry) end
+		if w then
+			local x = l + (a.bottomBarOffsetX or 0)
+			local row = Put("bars", x, y, x + w, y + h)
+			if row then row.apart = true end
+			if not a.bottomBarExcludeFromStackIncrement then y = y + h + gap end
+		end
+	end
+end
+
+-- Returns left, bottom, right, top of ShySkin's minimap panel on a layout, then true. Without ShySkin, those of the
+-- game's frame, then false. cl to ct: the frame's rect on that layout. The panel is anchored to its top right corner.
+local function MapAt(cl, cb, cr, ct)
+	if not cl then return nil end
+	local skin = Shy.addons.Skin
+	local l, b, r, t, turned
+	if skin and skin.MinimapPanel then l, b, r, t, turned = skin:MinimapPanel() end
+	local _, _, nr, nt = UI.ScreenRect(MinimapCluster)
+	if not (l and nr) then return cl, cb, cr, ct, false end
+	-- The panel stays at least this far inside the screen.
+	local edge = Console.CORNER
+	local right = min(cr - (nr - r), UIParent:GetWidth() - edge)
+	local top = min(ct - (turned and (ns.Layout.mapPastTop or 0) or nt - t), UIParent:GetHeight() - edge)
+	-- Your map can be smaller now, but a picked layout starts with it as wide as the column. The map is square, under a
+	-- header that keeps its height.
+	local wide, fold = Shy.HUD.COLUMN, ns.Layout.Meta.Fold()
+	local tall = fold and fold:MapShut() and t - b or t - b + wide - (r - l)
+	return right - wide, top - tall, right, top, true
+end
+
+-- Returns the right and top of the quests: under the map, or left of side bars that are in the way. Has to match where
+-- ShyQuest places them (QuestHome). map: MapAt's rect. sides: the side bars' rects.
+local function QuestsAt(map, sides, wide)
+	local seam = Console.SEAM
+	local right, foot = map[3], map[2] - Shy.HUD.Stacked(Shy.HUD.Adopted(MinimapCluster), "BOTTOM")
+	local reach = T:Reach() or 0
+	local left, high
+	for _, at in ipairs(sides) do
+		if at[2] < foot - seam and at[1] - reach < right and at[3] > right - wide then
+			left, high = min(left or at[1], at[1]), max(high or at[4], at[4])
+		end
+	end
+	if not left then return right, foot - seam end
+	return left - reach - seam, min(high + reach, foot)
+end
+
+function P.Blocks.Game(preset, bars, out)
+	local L = ns.Layout
+	local layout = type(preset) == "table" and preset or L.Shipped(preset)
+	if not layout then return nil end
+	out = out or {}
+	out.n = 0
+	local wide, tall = UIParent:GetWidth(), UIParent:GetHeight()
+	local half = wide / 2
+	-- On Classic the meters go where they do on Modern (Meter.lua). The copy of Classic that Layout.PlateUp makes, for our
+	-- cooldown manager, has Modern's chat too.
+	local modern = preset == Enum.EditModePresetLayouts.Classic and L.Shipped(Enum.EditModePresetLayouts.Modern) or nil
+	local Rect = Reader(layout, L.Plated() and modern or nil)
 	local function Put(kind, l, b, r, t)
 		if not l or r <= 0 or l >= wide or t <= 0 or b >= tall then return nil end
 		return Block(out, kind, l - half, b, r - half, t)
 	end
 	local function On(def) return _G[def[1]] ~= nil and (bars == nil or bars[def[2]] == true) end
-	for _, def in ipairs(BLOCKS.LAID) do
-		local frame = _G[def[2]]
-		if frame then Put(def[1], Rect(frame, 0)) end
-	end
-	-- The rows: the main bar where the layout anchors it, the others over it.
-	local base = _G[BLOCKS.BASE]
-	local l, b, r, t
-	if base then l, b, r, t = Rect(base, 0) end
-	if l then
-		local main = Put("bars", l, b, r, t)
-		if main then main.apart = true end
-		local y = t + BOTTOM_ACTION_BARS_SPACER_Y
-		for _, def in ipairs(BLOCKS.STACK) do
-			local a, entry
-			if On(def) then a, entry = L.ShippedAt(layout, _G[def[1]]) end
-			local w, h
-			if entry then w, h = L.ShippedSize(entry) end
-			if w then
-				local x = l + (a.bottomBarOffsetX or 0)
-				local row = Put("bars", x, y, x + w, y + h)
-				if row then row.apart = true end
-				if not a.bottomBarExcludeFromStackIncrement then y = y + h + BOTTOM_ACTION_BARS_SPACER_Y end
-			end
-		end
-	end
-	local over = 0
+	Foot(layout, Rect, Put, On)
+
+	-- The side bars
+	local with, sides, over = {}, {}, 0
 	for _, def in ipairs(BLOCKS.SIDES) do
 		if On(def) then
-			local sl, sb, sr, st = Rect(_G[def[1]], 0)
-			if sl then
-				Put("sides", sl - over, sb, sr - over, st)
-				over = over + (sr - sl) + BLOCKS.SIDE_GAP - RIGHT_ACTION_BAR_DEFAULT_PADDING_X
+			local l, b, r, t = Rect(_G[def[1]], 0)
+			if l then
+				local at = { l - over, b, r - over, t }
+				Put("sides", at[1], at[2], at[3], at[4])
+				over = over + (r - l) + BLOCKS.SIDE_GAP - RIGHT_ACTION_BAR_DEFAULT_PADDING_X
+				with[def[3]] = at
+				sides[#sides + 1] = at
 			end
 		end
 	end
-	-- (Nothing of it could be placed: no picture.)
+
+	-- You, your target and your group
+	local frames = Shy.addons.Frames
+	local places = frames and frames.GamePlaces and frames:GamePlaces(layout)
+	if places then
+		for _, def in ipairs(BLOCKS.UNITS) do
+			local at = places[def[1]]
+			local block = at and Put(def[2], at[1], at[2], at[3], at[4])
+			if block then block.small = def.small end
+		end
+		with.units = places
+		if modern then with.units = frames:GamePlaces(modern) or places end
+	else
+		for _, def in ipairs(BLOCKS.PLAIN) do
+			local l, b, r, t = Rect(_G[def[2]], 0)
+			local inset = def.inset
+			if l then Put(def[1], l + inset[1], b + inset[2], r - inset[3], t - inset[4]) end
+		end
+	end
+
+	-- The map, and the buffs beside it
+	local cl, cb, cr, ct = Rect(MinimapCluster, 0)
+	local ml, mb, mr, mt, ours = MapAt(cl, cb, cr, ct)
+	local map = Put("map", ml, mb, mr, mt)
+	if map then map.game = not ours or nil end
+	local shelf, harms = Shy.HUD.Find("shybuffs-shelf"), Shy.HUD.Find("shybuffs-debuffs")
+	if ml and shelf and harms and Shy.HUD.InLayout(shelf) then
+		local right, top = ml - Console.SEAM, mt
+		for _, box in ipairs({ shelf, harms }) do
+			if Shy.HUD.InLayout(box) then
+				local k = box:GetScale()
+				local foot = top - box:GetHeight() * k
+				local row = Put("buffs", right - box:GetWidth() * k, foot, right, top)
+				if row then row.faint = box == harms or nil end
+				top = foot - Console.SEAM
+			end
+		end
+	else
+		Put("buffs", Rect(BuffFrame, 0))
+	end
+
+	-- Chat, the meters and the quests. The quests end above the meters.
+	local chat = { Rect(ChatFrame1, 0) }
+	Put("chat", chat[1], chat[2], chat[3], chat[4])
+	with.chat = chat[1] and chat or nil
+	local list = QuestBox()
+	local ql, _, qr, qt = Rect(ObjectiveTrackerFrame, 0)
+	local mine = list ~= nil and ml ~= nil
+	if mine then
+		local w = list:GetWidth() * list:GetScale()
+		qr, qt = QuestsAt({ ml, mb, mr, mt }, sides, w)
+		ql = qr - w
+	end
+	with.quests = ql and { ql, qr, qt } or nil
+	local M = ns.Meter
+	if not M.Ours() then
+		local l, b, r, t = Rect(rawget(_G, "DamageMeter"), 0)
+		with.meter = l and { l, b, r, t } or nil
+	end
+	local Meter = Enum.EditModeDamageMeterSetting
+	with.threat = ns.Parts.ThreatPiece(L.SavedSize(layout, Enum.EditModeSystem.DamageMeter, Meter.BarHeight),
+		L.SavedSize(layout, Enum.EditModeSystem.DamageMeter, Meter.Padding))
+	local meter, threat = M.Picture(with)
+	if meter then Put("meter", meter[1], meter[2], meter[3], meter[4]) end
+	if threat then Put("threat", threat[1], threat[2], threat[3], threat[4]) end
+	if ql then
+		local foot = 0
+		for _, at in ipairs({ meter or false, threat or false }) do
+			if at and at[1] < qr and at[3] > ql then foot = max(foot, at[4] + Console.SEAM) end
+		end
+		local quests = Put("quests", ql, max(foot, qt - QuestTall()), qr, qt)
+		if quests then quests.game = not mine or nil end
+	end
 	if out.n == 0 then return nil end
 	return out, wide, tall
 end
@@ -792,66 +909,45 @@ local function Stage(parent, width, opts)
 	local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
 	local mid = sw / 2
 	local holder = CreateFrame("Frame", nil, parent)
-	-- A band stage (a layout's picture in the list) shows the screen's bottom band, BAND wide and tall, where
-	-- the layouts differ: it is as tall as the band's shape makes it.
-	local band = opts.band == true
-	local height = focus and (opts.height or 190) or band and floor(width * P.BAND_SHAPE + 0.5) or floor(width * sh / sw + 0.5)
-	holder:SetSize(width, height)
+	holder:SetSize(width, focus and (opts.height or 190) or floor(width * P.BAND_SHAPE + 0.5))
 	holder:SetClipsChildren(true)
-	UI.Skin(holder, FIELD, C.rowEdge)
-	local ground = holder:CreateTexture(nil, "BACKGROUND", nil, 1)
-	ground:SetPoint("TOPLEFT", 1, -1)
-	ground:SetPoint("BOTTOMRIGHT", -1, 1)
+	-- On a card (opts.bare) the card's border frames it.
+	if not opts.bare then UI.Skin(holder, FIELD, C.rowEdge) end
+	local ground, edge = holder:CreateTexture(nil, "BACKGROUND", nil, 1), opts.bare and 0 or 1
+	ground:SetPoint("TOPLEFT", edge, -edge)
+	ground:SetPoint("BOTTOMRIGHT", -edge, edge)
 	UI.Paint(ground, BACKDROP)
 	local stage = CreateFrame("Frame", nil, holder)
 	stage:SetSize(sw, sh)
 	stage:SetScale(width / sw)
 	stage:SetPoint("BOTTOMLEFT")
 
-	local S = { holder = holder, stage = stage, focus = focus, mini = opts.mini == true, mid = mid, corner = opts.corner, band = band,
-		look = opts.look }
+	local S = { holder = holder, stage = stage, focus = focus, band = not focus, look = opts.look }
 	local frames = {}
+	local mini   -- S:Blocks' picture
 
-	-- The look the drawing's housings wear: a plan's pick, or nil for the theme's.
+	-- The look to draw frames in, or nil for the theme's.
 	function S:Look()
 		return self.look and self.look() or nil
 	end
 
-	-- A part of the screen fitted to the holder exactly (no margin): a layout's band.
-	function S:Band(l, b, r, t)
+	-- Zooms so the cooldown manager fills the holder at its largest size setting, 1.35 times life size at most. Smaller
+	-- settings then draw smaller. Returns the zoom.
+	--   k       the cooldown manager's scale in this drawing
+	--   fixed   use this zoom instead of working it out
+	function S:Focus(l, b, r, t, k, fixed)
 		local hw, hh = holder:GetWidth(), holder:GetHeight()
-		local fit = min(hw / max(1, r - l), hh / max(1, t - b))
+		local margin = min(12, hh / 10)
+		local largest = 1.25 / (k or 1)
+		local fit = fixed or min(1.35, (hw - 2 * margin) / max(1, (r - l) * largest), (hh - 2 * margin) / max(1, (t - b) * largest))
 		local cx, cy = mid + (l + r) / 2, (b + t) / 2
 		self.fit = fit
 		stage:SetScale(fit)
 		stage:ClearAllPoints()
 		stage:SetPoint("BOTTOMLEFT", holder, "CENTER", -cx, -cy)
-	end
-
-	-- Focused on the vessel: the stage scaled so the vessel's group at its largest chip size (Picker.lua)
-	-- fills the holder (a little past life size at most), so a smaller size draws smaller; centred. k: the vessel's scale in this drawing. A `corner`
-	-- stage shows the group's top left corner at life size instead (a look's thumbnail: the rim, the
-	-- gems' socket, the light), `corner` being how far down from the group's top its window's top lies.
-	-- `fixed`: the stage's scale as an earlier fit had it (the vessel planned again for that scale). Returns
-	-- the scale.
-	function S:Focus(l, b, r, t, k, fixed)
-		local hw, hh = holder:GetWidth(), holder:GetHeight() - (self.inset or 0)   -- inset: a caption band at the top
-		local margin = min(12, hh / 10)
-		local largest = 1.25 / (k or 1)
-		local fit = fixed or min(1.35, (hw - 2 * margin) / max(1, (r - l) * largest), (hh - 2 * margin) / max(1, (t - b) * largest))
-		local cx, cy = mid + (l + r) / 2, (b + t) / 2
-		if self.corner then
-			fit = 1
-			cx, cy = mid + l + hw / 2 - 6, t - self.corner - hh / 2
-		end
-		self.fit = fit
-		stage:SetScale(fit)
-		stage:ClearAllPoints()
-		stage:SetPoint("BOTTOMLEFT", holder, "CENTER", -cx, -cy - (self.inset or 0) / 2 / fit)
 		return fit
 	end
 
-	-- Place a region at a plan rectangle.
 	local function Put(region, l, b, r, t)
 		region:ClearAllPoints()
 		region:SetPoint("BOTTOMLEFT", stage, "BOTTOMLEFT", mid + l, b)
@@ -859,7 +955,7 @@ local function Stage(parent, width, opts)
 		region:Show()
 	end
 
-	-- Frames are made once; their textures come from per-frame pools reset on each Draw.
+	-- Each frame is made once and keeps pools of textures, reset on every Draw.
 	local function Piece(key, level, build)
 		local f = frames[key]
 		if not f then
@@ -892,7 +988,8 @@ local function Stage(parent, width, opts)
 		UI.Paint(tex, color, alpha)
 		Put(tex, l, b, r, t)
 	end
-	-- slice: one margin, or { left, top, right, bottom }; tile: the art repeats a texel a unit.
+	--   slice   one margin for all sides, or { left, top, right, bottom }
+	--   tile    repeat the art instead of stretching it
 	local function Art(f, file, color, alpha, sub, l, b, r, t, slice, tile)
 		local tex = Region(f, file .. sub .. (tile and "t" or ""), function()
 			local made = f:CreateTexture(nil, "ARTWORK", nil, sub)
@@ -914,21 +1011,7 @@ local function Stage(parent, width, opts)
 		Put(tex, l, b, r, t)
 		return tex
 	end
-	-- A wash in `color` from alpha a1 at the top to a0 at the foot, additive when `add`.
-	local function Wash(f, color, a1, a0, sub, l, b, r, t, add)
-		local tex = Region(f, "wash" .. sub .. (add and "a" or ""), function()
-			local made = f:CreateTexture(nil, "ARTWORK", nil, sub)
-			made:SetTexture("Interface\\Buttons\\WHITE8x8")
-			if add then made:SetBlendMode("ADD") end
-			return made
-		end)
-		local cr, cg, cb
-		if type(color) == "function" then cr, cg, cb = color() else cr, cg, cb = color[1], color[2], color[3] end
-		tex:SetGradient("VERTICAL", CreateColor(cr, cg, cb, a0), CreateColor(cr, cg, cb, a1))
-		Put(tex, l, b, r, t)
-		return tex
-	end
-	-- A picture (a texture file or id) in a frame: an ability's icon as the game shows it.
+	-- A framed ability icon. `texture` is a file or id.
 	local function Picture(f, texture, l, b, size)
 		local tex = Region(f, "picture", function() return f:CreateTexture(nil, "ARTWORK", nil, 0) end)
 		tex:SetTexture(texture)
@@ -938,7 +1021,6 @@ local function Stage(parent, width, opts)
 		Art(f, Skin.FRAME, Theme.skin.metal, 1, 1, l, b, l + size, b + size, Skin.FRAME_SLICE)
 	end
 
-	-- A housing of the console's make, in the drawing's look; `fill` for one that isn't the HUD's graphite.
 	local function Panel(key, level, opts, l, b, r, t, fill)
 		local f = Piece(key, level, function(made) UI.Panel(made, opts) end)
 		UI.SetFill(f, fill or ns.Graphite)
@@ -948,10 +1030,6 @@ local function Stage(parent, width, opts)
 		return f
 	end
 
-	local function Tile(f, l, b, size, alpha)
-		Flat(f, C.rowEdge, alpha or 1, 0, l, b, l + size, b + size)
-		Flat(f, C.bgHot, alpha or 1, 1, l + 1.5, b + 1.5, l + size - 1.5, b + size - 1.5)
-	end
 	local function Icon(f, l, b, size)
 		Flat(f, GEM, 1, 0, l, b, l + size, b + size)
 		Art(f, Skin.FRAME, Theme.skin.metal, 1, 1, l, b, l + size, b + size, Skin.FRAME_SLICE)
@@ -960,40 +1038,21 @@ local function Stage(parent, width, opts)
 		Flat(f, WELL, 1, 0, l, b, r, t)
 		Art(f, Skin.HATCH, color, alpha, 1, l + 1, b + 1, l + 1 + (r - l - 2) * (share or 1), t - 1)
 	end
-	local LINES = { 0.9, 0.55, 0.75, 0.4, 0.8, 0.6 }
-	local function Lines(f, l, b, r, t)
-		local y, i = t - 12, 0
-		while y - 5 > b and i < #LINES do
-			i = i + 1
-			Flat(f, DIM, 0.28, 0, l, y - 5, l + (r - l) * LINES[i], y)
-			y = y - 16
-		end
-	end
-	-- A ShyFrames unit frame; `k` fades it (a frame drawn only to show where it would stand).
-	local function Plate(f, l, b, r, t, color, k)
-		k = k or 1
-		local h = t - b
-		Flat(f, C.border, k, 0, l, b, r, t)
-		Flat(f, WELL, k, 1, l + 1, b + 1, r - 1, t - 1)
-		Art(f, Skin.HATCH, color, 0.9 * k, 2, l + 3, b + h * 0.40, r - 3, t - 5)
-		Art(f, Skin.HATCH, DIM, 0.55 * k, 2, l + 3, b + 3, r - 3, b + h * 0.34)
-		Flat(f, ACCENT, k, 3, l + 2, t - 3, r - 2, t - 1)
-	end
 
-	S.tools = { Put = Put, Piece = Piece, Region = Region, Flat = Flat, Art = Art, Panel = Panel, Tile = Tile, Icon = Icon, Bar = Bar,
-		Wash = Wash, Picture = Picture }
+	S.tools = { Put = Put, Piece = Piece, Flat = Flat, Art = Art, Panel = Panel, Icon = Icon, Bar = Bar, Picture = Picture }
 
-	-- A drawing is laid once and kept. Shows: it stands as asked already (from: P.From, what it is planned from
-	-- besides the choice; the bars by the table itself, P.Steps); Lay: laid for it. One asked for what it shows is
-	-- left as it is, at a showing too. planner: Layout.Planner's, for a flat drawing with its bars given (the
-	-- screen measured once for many drawings). added: the bars marked as your keys' (P.Gained's), a flat drawing's.
+	-- S:Shows says whether the stage already shows this, so it needn't be drawn again. S:Lay draws it.
+	--   grow      the bars to draw: a table from P.Steps (compared by table), or "all"
+	--   from      P.From()
+	--   planner   Layout.Planner(size), so many drawings share one measurement of the screen
+	--   added     bars to mark as added by your keys (P.Gained)
 	local sign = {}
 	function S:Shows(size, style, grow, from, added)
 		return self.shows == true and sign[1] == size and sign[2] == style and sign[3] == grow and sign[4] == from
 			and sign[5] == added
 	end
 	function S:Lay(size, style, grow, from, planner, added)
-		if band and planner and (grow == "all" or type(grow) == "table") then
+		if not focus and planner and (grow == "all" or type(grow) == "table") then
 			local g, now = planner(style, grow ~= "all" and grow or nil)
 			self:Blocks(P.Blocks.Plan(g, now, ns.Layout.Cockpit(now), nil, added))
 		else
@@ -1012,257 +1071,62 @@ local function Stage(parent, width, opts)
 			end
 		end
 	end
-	-- size, style: the console's, or nil for the one in use. grow: draw the
-	-- bars of the step the abilities call for (see Layout.Plan). vessel: the
-	-- cooldown manager's scale and bars' side to draw, or nil for the ones in use.
-	-- drawer: the menu in a drawer (tucked, as a setup leaves it) or not; nil for as it is.
-	-- bags: where the bag buttons are, "screen" (their row under the menu's) or "window" (ShyBags' column);
-	-- nil for as they are. look: that choice is being looked at, so the drawer is drawn out, and for
-	-- "window" the bags are drawn open with their column.
-	function S:Draw(key, style, grow, vessel, drawer, bags, look)
+	-- Draws a layout, or only its cooldown manager with opts.focus. Anything left nil is what you use now.
+	--   key, style   the size and the layout
+	--   grow         the bars to draw (Layout.Plan)
+	--   vessel       the cooldown manager's scale and bar side
+	function S:Draw(key, style, grow, vessel)
 		local L = ns.Layout
-		Clear()
 		local g, now = L.Plan(key, true, style, grow)
 		if vessel then now.vessel = vessel end
-		if drawer ~= nil then now.drawer, now.tucked = drawer, drawer end
-		if bags ~= nil then L.WithBags(now, bags == "screen") end
-		if look then now.tucked = false end
-		local c = L.Cockpit(now)
-		local half = now.screen / 2
-		if focus and ns.Vessel and ns.Vessel.DrawOn then
-			-- The vessel with everything it has showing, the cooldowns that wait for a fight and the cast
-			-- bar's row too: one state, planned and drawn, so every piece stands in the plate and nothing is
-			-- planned where another will come.
-			local all = P.Sampled(L.Shown(now, true))
-			local function Show(plan, fixed)
-				local l, b, r, t = ns.Vessel.DrawOn(self, plan, all)
-				if self.corner then
-					local bx = plan.rects.box
-					l, b, r, t = bx[1], bx[2], bx[3], bx[4]
-				end
-				return self:Focus(l, b, r, t, plan.scale, fixed)
-			end
-			-- The drawing is the vessel planned for the drawing: once to learn the scale it is shown at, then
-			-- again on that scale's own pixels (the stage's and the page's), so a small vessel's paddings and
-			-- icons are whole pixels like the real one's, never a big one shrunk.
-			local fit = Show(L.Cockpit(all))
-			local own = (now.ppu or 1) * fit * holder:GetEffectiveScale() / UIParent:GetEffectiveScale()
-			if math.abs(own - (now.ppu or 1)) > 0.001 then
-				Clear()
-				all.ppu = own
-				Show(L.Cockpit(all), fit)
-			end
+		if not focus then
+			self:Blocks(P.Blocks.Plan(g, now, L.Cockpit(now)))
 			return
 		end
-
-		if band and P.Blocks then
-			self:Blocks(P.Blocks.Plan(g, now, c))
-			return
+		Clear()
+		-- Draw it with everything showing, also what you'd only see in combat.
+		local all = P.Sampled(L.Shown(now, true))
+		local function Show(plan, fixed)
+			local l, b, r, t = ns.Vessel.DrawOn(self, plan, all)
+			return self:Focus(l, b, r, t, plan.scale, fixed)
 		end
-
-		-- Every piece as Parts.lua lists it, each kind drawn its way: the panels (chat, the meter, the
-		-- housing, the racks, the minimap, the guide and the objectives) are frames of their own with
-		-- the console's art; the rest (buttons, plates, icons, cells) are textures in one frame over them.
-		local loose = Piece("loose", 3)
-		Put(loose, -half, 0, half, sh)
-		local FILL = { health = HEALTH, bad = C.bad, mana = MANA }
-		local share = { 1, 0.78, 0.6, 0.41 }   -- the meter's bars
-		local parts = Pieces(g, now)
-		-- What comes and goes is drawn faint: in a layout that reveals its bars (the minimal one) every bar but the main
-		-- one, with its housing and the racks; in one whose meter shows only in a fight, the meter.
-		local fights = g.role and g.role.combat
-		local reveal = g.role and g.role.reveal
-		local main = g.rows.main
-		local function Faint(l, b, r)   -- a button off the main bar: a row over it, or a rack's
-			return reveal and (math.abs(b - main) > 0.5 or l < -g.width / 2 - 0.5 or r > g.width / 2 + 0.5)
+		-- Draw it once to find the zoom, then plan it again for that zoom. The plan rounds sizes to whole
+		-- pixels (now.ppu is pixels per unit), so the small drawing stays as sharp as the real thing.
+		local fit = Show(L.Cockpit(all))
+		local own = (now.ppu or 1) * fit * holder:GetEffectiveScale() / UIParent:GetEffectiveScale()
+		if math.abs(own - (now.ppu or 1)) > 0.001 then
+			Clear()
+			all.ppu = own
+			Show(L.Cockpit(all), fit)
 		end
-		for _, part in ipairs(parts) do
-			local l, b, r, t, kind = part[1], part[2], part[3], part[4], part.kind
-			if part.group then
-				-- a labelled outline round smaller pieces: nothing to draw
-			elseif kind == "chat" then
-				local chat = Panel("chat", 2, WING, l, b, r, t)
-				Lines(chat, l + 12, b + 10, r - 12, t - UI.HEAD_STRIP - 6)
-			elseif kind == "meter" then
-				local meter = Panel("meter", 2, WING, l, b, r, t)
-				if fights then meter:SetAlpha(FAINT) end
-				local top = t - UI.HEAD_STRIP - 6
-				for i = 1, #share do
-					local y = top - (i - 1) * 18
-					if y - 16 > b + 6 then Bar(meter, ACCENT, 0.85, l + 6, y - 16, r - 6, y, share[i]) end
-				end
-			elseif kind == "housing" and reveal then
-				-- the main bar's housing, and over it the rows' own (Drawers.lua's reveal), faint
-				local half = g.width / 2
-				local wl, wb, wr, wt = Console.Wrap(-half, main, half, main + g.button)
-				Panel("housing", 2, HOUSING, wl, wb, wr, wt)
-				if g.shown > 1 then
-					wl, wb, wr, wt = Console.Wrap(-half, main + g.lane, half, main + (g.shown - 1) * g.lane + g.button)
-					Panel("rows", 2, HOUSING, wl, wb, wr, wt):SetAlpha(HIDDEN)
-				end
-			elseif kind == "housing" then
-				Panel("housing", 2, HOUSING, l, b, r, t)
-			elseif kind == "rack" then
-				local rack = Panel(l < 0 and "rackLeft" or "rackRight", 2, HOUSING, l, b, r, t)
-				if reveal then rack:SetAlpha(HIDDEN) end
-			elseif kind == "deck" then
-				Panel("deck", 2, HOUSING, l, b, r, t)   -- the pet bar's, of the housing's make
-			elseif kind == "tray" then
-				Panel("tray", 2, HOUSING, l, b, r, t)
-			elseif kind == "pull" and reveal and part.side ~= "top" then
-				-- the side bars come with the reveal: no drawer of their own
-			elseif kind == "pull" then
-				-- a drawer's pull: a steel strip with the accent's light along the edge it hangs from
-				Flat(loose, C.border, 1, 1, l, b, r, t)
-				Flat(loose, C.hud, 1, 2, l + 1, b + 1, r - 1, t - 1)
-				if part.side == "top" then Flat(loose, ACCENT, 0.9, 3, l + 2, b + 1, r - 2, b + 2)
-				elseif part.side == "left" then Flat(loose, ACCENT, 0.9, 3, r - 2, b + 2, r - 1, t - 2)
-				else Flat(loose, ACCENT, 0.9, 3, l + 1, b + 2, l + 2, t - 2) end
-			elseif kind == "button" then
-				Tile(loose, l, b, r - l, Faint(l, b, r) and HIDDEN or 1)
-			elseif kind == "xp" then
-				-- ShyXP's piece: a steel edge round the HUD's graphite, your experience filled in your color
-				Flat(loose, C.border, 1, 0, l, b, r, t)
-				Flat(loose, C.hud, 1, 1, l + 1, b + 1, r - 1, t - 1)
-				-- (share 0: only the line of small facts stands there, nothing to fill)
-				if (part.share or 1) > 0 then
-					Art(loose, Skin.HATCH, ACCENT, 0.9, 2, l + 1, b + 1, l + 1 + (r - l - 2) * (part.share or 1), t - 1)
-				end
-			elseif kind == "plate" or kind == "small" then
-				Plate(loose, l, b, r, t, FILL[part.color] or HEALTH, part.faint and 0.5 or 1)
-			elseif kind == "petbar" then
-				local pitch = (r - l) / part.cells
-				for i = 0, part.cells - 1 do Tile(loose, l + i * pitch, b, t - b, 0.5) end
-			elseif kind == "map" then
-				local map = Panel("map", 2, WING, l, b, r, t)
-				Flat(map, MAP, 1, 0, l + 4, b + 4, r - 4, t - UI.HEAD_STRIP - 4)
-			elseif kind == "buff" then
-				-- an icon (its duration line is too small to draw here)
-				Icon(loose, l, b, r - l)
-			elseif kind == "debuff" then
-				Flat(loose, C.bad, 1, 2, l - 2, b - 2, r + 2, t + 2)
-				Icon(loose, l, b, r - l)
-			elseif kind == "menu" then
-				local cell = (r - l) / part.cells
-				for i = 1, part.cells do Flat(loose, C.rowEdge, 1, 0, r - i * cell + 1, b, r - (i - 1) * cell - 1, t) end
-			elseif kind == "bags" then
-				local size = t - b
-				for i = 1, part.cells do Tile(loose, r - i * size, b, size - 2) end
-			elseif kind == "guide" or kind == "objectives" then
-				local panel = Panel(kind, 2, WING, l, b, r, t)
-				Lines(panel, l + 12, b + 10, r - 12, t - UI.HEAD_STRIP - 6)
-			elseif kind == "extra" then
-				-- the slot an extra ability comes up in, over the cockpit: there only while there is one
-				Tile(loose, l, b, r - l, FAINT)
-			elseif kind == "threat" and not band then
-				-- the threat meter at the deck's lower end, there only in a fight: a seam, the mob's line, then its
-				-- bars in the threat colors, the holder's full, faint as what comes and goes
-				Flat(loose, C.rowEdge, 0.9 * FAINT, 1, l + 3, t - 1, r - 3, t)
-				Flat(loose, DIM, 0.28 * FAINT, 0, l + 12, t - 14, l + (r - l) * 0.5, t - 9)
-				local THREAT = Theme.THREAT
-				local rows = { { 1, THREAT.held }, { 0.86, THREAT.slipping }, { 0.6, THREAT.held }, { 0.45, THREAT.held } }
-				local top = t - 20
-				for i, row in ipairs(rows) do
-					local y = top - (i - 1) * 18
-					if y - 16 > b + 6 then Bar(loose, row[2], 0.85 * FAINT, l + 10, y - 16, r - 6, y, row[1]) end
-				end
-			elseif kind == "farm" and not band then
-				-- a farming session in the top left's corner, there only while you farm: its plate, what it made in gold
-				-- and an hour in your color, then loot rows (a picture, a name, its worth), faint as what comes and goes
-				local k = FAINT
-				Flat(loose, C.panel, 0.85 * k, 0, l, b, r, t)
-				Flat(loose, ACCENT, 0.9 * k, 1, l + 2, t - 2, r - 2, t - 1)
-				Flat(loose, C.alert, 0.7 * k, 0, l + 10, t - 16, l + 10 + (r - l) * 0.24, t - 9)
-				Flat(loose, ACCENT, 0.8 * k, 0, r - 10 - (r - l) * 0.2, t - 16, r - 10, t - 9)
-				local share = { 0.5, 0.62, 0.42, 0.3 }
-				local y = t - 26
-				for i = 1, #share do
-					if y - 12 < b + 4 then break end
-					Tile(loose, l + 10, y - 12, 12, k)
-					Flat(loose, DIM, 0.28 * k, 0, l + 28, y - 9, l + 28 + (r - l - 80) * share[i], y - 4)
-					Flat(loose, C.alert, 0.45 * k, 0, r - 34, y - 9, r - 10, y - 4)
-					y = y - 17
-				end
-			elseif (kind == "top" or kind == "stand") and part.piece.sample and not band then
-				-- A piece of the top's column (or the armor stand): at this size its own picture is a clutter of
-				-- small words, so it stands as a plain plaque, the accent's light along its top; one that comes
-				-- and goes is drawn faint, one with no picture keeps its room and is left out. A band shows the
-				-- screen's foot: nothing of the column.
-				local k = part.piece.passing and FAINT or 1
-				Flat(loose, C.panel, 0.85 * k, 0, l, b, r, t)
-				Flat(loose, ACCENT, 0.9 * k, 1, l + 2, t - 2, r - 2, t - 1)
-			end
-		end
-
-		-- The bags open, left of the minimap's column over the console: their items, and past a hairline
-		-- the column of bag slots, lit.
-		if look and bags == "window" then
-			local size, gap, pad, seam = BAG.size, BAG.gap, BAG.pad, BAG.seam
-			local wide = pad + BAG.across * (size + gap) - gap + seam + size + pad
-			local tall = UI.HEAD_STRIP + pad + BAG.down * (size + gap) - gap + pad
-			local r = half - Console.CORNER - now.map.width - 2 * Console.SEAM
-			local b = ns.Parts.ColumnFloor(g, now)
-			local l, t = r - wide, b + tall
-			local window = Panel("bags", 4, WING, l, b, r, t)
-			for row = 0, BAG.down - 1 do
-				local y = b + pad + row * (size + gap)
-				for i = 0, BAG.across - 1 do Tile(window, l + pad + i * (size + gap), y, size) end
-			end
-			local x = r - pad - size
-			Flat(window, C.border, UI.RULE.line, 0, x - seam / 2, b + pad, x - seam / 2 + 1, t - UI.HEAD_STRIP - pad)
-			for row = 0, BAG.down - 1 do
-				local y = b + pad + row * (size + gap)
-				Flat(window, ACCENT, 1, 0, x, y, x + size, y + size)
-				Flat(window, C.bgHot, 1, 1, x + 2, y + 2, x + size - 2, y + size - 2)
-			end
-		end
-
-		-- The cockpit (Picker.lua draws it with the stage's tools).
-		if ns.Vessel and ns.Vessel.DrawOn then ns.Vessel.DrawOn(self, c, now) end
 	end
 
-	-- A screen in blocks: a plain list of shapes, whatever listed them (P.Blocks), fitted to the holder corner to
-	-- corner. Each { l, b, r, t, kind = (BLOCK's; any other a plain window), faint =, outline =, small =, apart =,
-	-- share = } in screen units, x from the screen's middle and y up, on a screen `wide` by `tall`. faint: it comes
-	-- and goes; outline: its outline alone; small: a small frame; apart: a pixel clear of its like over and under
-	-- it (a bar's rows); share: how far a bar is filled. A line is a screen pixel wide (`px`).
+	-- Draws a list from P.Blocks of a screen `wide` by `tall` (UI.MiniScreen). A block's optional fields are the ones
+	-- UI.MiniScreen takes, and `apart`: leave a pixel between it and the row above and below.
 	function S:Blocks(list, wide, tall)
 		Clear()
 		self.shows, self.count = nil, list.n or #list
-		-- (Whether the layout shown is tight on this screen: told to the card when that changes.)
 		if self.tight ~= list.tight then
 			self.tight = list.tight
 			if self.onTight then self.onTight() end
 		end
-		local half = wide / 2
-		self:Band(-half, 0, half, tall)
-		local px = 1 / max(0.01, self.fit)
-		local f = Piece("flat", 3)
-		Put(f, -half, 0, half, tall)
+		local w, h = holder:GetWidth(), holder:GetHeight()
+		local k = min(w / wide, h / tall)
+		local x, y = w / 2, (h - tall * k) / 2
+		self.fit = k
+		mini = mini or UI.MiniScreen(holder, function() return S:Look() end)
+		mini:Begin(w, h)
 		for i = 1, list.n or #list do
 			local block = list[i]
-			local make = BLOCK[block.kind] or BLOCK.window
-			local ink = block.added and BLOCK.ADDED or make[1]
-			local l, b, r, t = block[1], block[2], block[3], block[4]
-			local alpha = make[2] * (block.small and BLOCK.SMALL or 1) * (block.faint and FAINT or 1)
-			if block.apart then b, t = b + px / 2, t - px / 2 end
-			if block.outline or make.line then
-				Flat(f, ink, alpha, 0, l, t - px, r, t)
-				Flat(f, ink, alpha, 0, l, b, r, b + px)
-				Flat(f, ink, alpha, 0, l, b + px, l + px, t - px)
-				Flat(f, ink, alpha, 0, r - px, b + px, r, t - px)
-			elseif make.track then
-				Flat(f, INK, make.track, 0, l, b, r, t)
-				if (block.share or 1) > 0 then Flat(f, ink, alpha, 1, l, b, l + (r - l) * (block.share or 1), t) end
-			else
-				Flat(f, ink, alpha, 0, l, b, r, t)
-			end
+			local gap = block.apart and 0.5 or 0
+			mini:Put(block.kind, x + block[1] * k, y + block[2] * k + gap, x + block[3] * k, y + block[4] * k - gap, block)
 		end
+		mini:Done()
 	end
 
-	-- A band stage made another width (a card that grew with its page): what it showed is forgotten.
+	-- Resizes the picture of a layout. It has to be drawn again after.
 	function S:Size(wide)
-		if not band or holder:GetWidth() == wide then return end
+		if focus or holder:GetWidth() == wide then return end
 		holder:SetSize(wide, floor(wide * P.BAND_SHAPE + 0.5))
 		self.shows, self.count = nil, nil
 	end
@@ -1271,26 +1135,32 @@ local function Stage(parent, width, opts)
 end
 
 P.Stage = Stage
-P.WORDS, P.STYLE_WORDS = WORDS, STYLE_WORDS
 
--- What a drawing is planned from besides the choice: the console's inputs as its setup signs them
--- (L.Signatures) and the look it wears (a plan's pick, nil: the theme's). Unreadable: never the same, so every
--- drawing is laid.
+-- What P.OnNow and P.From worked out during a P.OnNowOnce call.
+local onNow = { passes = 0 }
+
+-- Returns a string that changes when drawings need redrawing: what Layout plans from (Layout.Signatures), the look and
+-- the designs in use. `look` nil is the theme's. If Layout can't tell, it returns the time, so everything is redrawn.
 function P.From(look)
-	local ok, _, inputs = pcall(ns.Layout.Signatures)
-	if not ok or inputs == nil then return tostring(GetTime()) end
-	-- (A design worn since: every drawing is another's.)
-	return tostring(inputs) .. "|" .. tostring(look or Shy.Theme.Look()) .. "|" .. Console.Designed()
+	-- Layout.Signatures measures the whole screen, so do it once in each P.OnNowOnce call.
+	local once = onNow.passes > 0 and onNow.frame == GetTime()
+	local inputs = once and onNow.inputs or nil
+	if inputs == nil then
+		local ok, _, now = pcall(ns.Layout.Signatures)
+		if not ok or now == nil then return tostring(GetTime()) end
+		inputs = now
+		if once then onNow.inputs = now end
+	end
+	-- The quests' height in steps, so a line more or less doesn't draw every card again.
+	return tostring(inputs) .. "|" .. tostring(look or Shy.Theme.Look()) .. "|" .. Console.Designed() .. "|" .. floor(QuestTall() / 30)
 end
 
--- Drawings laid one a frame, so many of them asked for at once are no one long hitch. A stage already as asked is
--- left alone, and with nothing left to lay the painter stops: nothing runs while the page is still.
--- painter:Ask(stage, size, style, grow, from, added) (in the order to lay them; added: S:Lay's); painter:Forget()
--- before asking anew.
--- painter:Turn(deadline) lays what waits until debugprofilestop() passes the deadline, out of sight too: true once
--- none waits.
--- The flat drawings of a pass are planned from one look at the screen (Layout.Planner), kept while they are
--- asked for the same size from the same inputs and dropped with the last of them.
+-- Draws stages one per frame, so a page full of them doesn't freeze the game.
+--   painter:Ask(stage, size, style, grow, from, added)   adds one to the queue (S:Lay), unless it already shows that
+--   painter:Call(fn, arg)    adds one that draws itself: fn(arg)
+--   painter:Forget()         empties the queue
+--   painter:Turn(deadline)   draws until debugprofilestop() passes `deadline`, even while hidden. True once all are
+--                            drawn.
 function P.Painter(parent)
 	local painter = CreateFrame("Frame", nil, parent)
 	painter:Hide()
@@ -1301,10 +1171,14 @@ function P.Painter(parent)
 		if first <= last then
 			first = first + 1
 			local L = ns.Layout
-			if L.Planner and (not planner or plannedSize ~= job[2] or plannedFrom ~= job[5]) then
-				planner, plannedSize, plannedFrom = L.Planner(job[2]), job[2], job[5]
+			if job.call then
+				job.call(job[1])
+			else
+				if L.Planner and (not planner or plannedSize ~= job[2] or plannedFrom ~= job[5]) then
+					planner, plannedSize, plannedFrom = L.Planner(job[2]), job[2], job[5]
+				end
+				job[1]:Lay(job[2], job[3], job[4], job[5], planner, job[6])
 			end
-			job[1]:Lay(job[2], job[3], job[4], job[5], planner, job[6])
 		end
 		if first > last then
 			planner = nil
@@ -1325,68 +1199,45 @@ function P.Painter(parent)
 		first, last = 1, 0
 		self:Hide()
 	end
-	function painter:Ask(st, size, style, grow, from, added)
-		if st:Shows(size, style, grow, from, added) then return end
+	local function Next()
 		last = last + 1
 		local job = waiting[last]
 		if not job then
 			job = {}
 			waiting[last] = job
 		end
+		job.call = nil
+		painter:Show()
+		return job
+	end
+	function painter:Ask(st, size, style, grow, from, added)
+		if st:Shows(size, style, grow, from, added) then return end
+		local job = Next()
 		job[1], job[2], job[3], job[4], job[5], job[6] = st, size, style, grow, from, added
-		self:Show()
+	end
+	function painter:Call(fn, arg)
+		local job = Next()
+		job.call, job[1] = fn, arg
 	end
 	return painter
 end
 
--- BAND_SHAPE: a flat drawing's height to its width, a wide screen's.
-P.BAND_SHAPE = 9 / 16
+P.BAND_SHAPE = 9 / 16     -- a picture's height for its width
+P.DOT = "  \194\183  "    -- between facts on one line
 
--- Between two facts said in a line.
-P.DOT = "  \194\183  "
-
--- What the blocks' colors mean, in a line: a swatch and a word a kind (P.LEGEND). As wide as it comes to.
--- The gallery's measures. Its cards are the theme's (ShyCore's Chooser.lua): GAP between them, CARD_WIDE the
--- widest one grows before a row takes another, PER_ROW the fewest to a row, WORDS the room under a picture for its
--- name and its line (NAME_AT, IN: where they start), EDGE the card's hairline round the picture. CAPTION: a
--- category's caption, CAPTION_UNDER under it, STRIP between two rows of cards. SEARCH, UNDER: the search's row.
--- (The search's row, the gaps and the captions are ShyCore's gallery measures, which the theme's presets share.)
--- KEYS_RING, KEYS_GLYPH: the mark on a layout's picture that holds your keys; KEYS_DIM its strength on a card not picked.
-local GAL = setmetatable({ BAR = 14, CARD_WIDE = 190, PER_ROW = 4, DIM = 0.4,
-	RING = 38, GLYPH = 20, SWATCH = 8, WORD = 5, EACH = 12, LEGEND = 12, LEGEND_GAP = 18,
+-- Sizes for the gallery, on top of ShyCore's (UI.GALLERY).
+--   BAR                     the scroll bar
+--   DIM                    alpha of a card you can't pick
+--   RING, GLYPH             the icon on a card without a picture
+--   DROP, DROP_GLYPH        the remove button on your own versions
+--   KEYS_RING, KEYS_GLYPH   the mark on layouts with every bar your keys need. KEYS_DIM is its alpha if not picked.
+local GAL = setmetatable({ BAR = 14, DIM = 0.4,
+	RING = 38, GLYPH = 20, DROP = 22, DROP_GLYPH = 12,
 	KEYS_RING = 20, KEYS_GLYPH = 12, KEYS_DIM = 0.8 },
 	{ __index = UI.GALLERY })
-function P.Legend(parent)
-	local f = CreateFrame("Frame", nil, parent)
-	local x = 0
-	for _, entry in ipairs(P.LEGEND) do
-		local make = BLOCK[entry[1]]
-		local size = GAL.SWATCH
-		if make.line then
-			for _, edge in ipairs({ { 0, 0, size, 1 }, { 0, size - 1, size, 1 }, { 0, 0, 1, size }, { size - 1, 0, 1, size } }) do
-				local line = f:CreateTexture(nil, "ARTWORK")
-				line:SetSize(edge[3], edge[4])
-				line:SetPoint("BOTTOMLEFT", f, "LEFT", x + edge[1], edge[2] - size / 2)
-				UI.Paint(line, make[1], make[2])
-			end
-		else
-			local swatch = f:CreateTexture(nil, "ARTWORK")
-			swatch:SetSize(size, size)
-			swatch:SetPoint("LEFT", x, 0)
-			UI.Paint(swatch, make[1], make[2])
-		end
-		local word = UI.Text(f, entry[2], UI.TYPE.small, false, DIM)
-		word:SetPoint("LEFT", x + size + GAL.WORD, 0)
-		x = x + size + GAL.WORD + math.ceil(word:GetStringWidth() or 0) + GAL.EACH
-	end
-	f:SetSize(max(1, x - GAL.EACH), GAL.LEGEND)
-	return f
-end
 
--- A card: ShyCore's gallery card (UI.GalleryCard), the same one every page of cards is made of. CardBase makes the
--- button; with its picture set (card.picture, a stage's holder: card.stage), CardWords adds the rest. CardSize makes
--- it `wide` (extra: more room under the picture, for words on two lines). CardLit paints it picked or not (hot: the
--- mouse on it).
+-- Cards (ShyCore's UI.GalleryCard). CardBase makes the button. Set card.picture, and card.stage if it has one, before
+-- calling CardWords. CardSize's `extra` is more height for words on two lines.
 local function Pictured(wide) return floor((wide - 2 * GAL.EDGE) * P.BAND_SHAPE + 0.5) end
 local CardBase, CardWords, CardLit = UI.GalleryCard, UI.GalleryCardWords, UI.GalleryCardLit
 local function CardSize(card, wide, extra)
@@ -1394,27 +1245,122 @@ local function CardSize(card, wide, extra)
 	UI.GalleryCardSize(card, wide, Pictured(wide), extra, card.stage ~= nil)
 end
 
--- The game's own layouts, a Gallery's group of cards: the layout you had before setup, and the game's Modern and
--- Classic. Setup's Screen step and the Screen room both show them, and a click tries one live as a console's card
--- does (Layout.TryGame with the row's `preset`, nil for the one from before). `off` says why one can't be tried now.
---   local group, games = P.GameCards()   games[id]: its row
--- Yours, the first card of the Screen room: the screen as you have it. Lit while you're on it. While you try
--- another over it, it wears "In use" and a click takes you back. group: its row's caption, with the game's own.
-P.YOURS = { id = "yours", title = "Yours", group = "Yours and the game's own", own = "Your own layout",
-	changed = "With your changes", back = "Click to go back", none = "Nothing of your own yet",
-	line = "Your screen as you have it. Trying another layout never changes it." }
-P.GAME = { title = "The game's own", short = "The game's own", line = Shy.Brand.FAMILY .. " stands aside for the game's %s layout.",
-	before = "Before " .. Shy.Brand.FAMILY, beforeShort = "From before setup",
-	beforeLine = "Your layout from before setup.", none = "Nothing from before", on = "You're on it",
+-- The first card: the layout you're on, by its name, with a picture of your screen. While you try another one it still
+-- shows the one you had, and clicking it takes you back. `custom` is what your own version of a layout is called.
+-- drop and dropped are for removing one of your versions.
+P.YOURS = { id = "yours", title = "Your layout", group = "Yours", own = "One you made",
+	drop = "Remove", dropLine = "Deletes your version of %s. The layout itself stays.", dropped = "Removed. Click to undo",
+	custom = "Custom", back = "Click to go back",
+	line = "What you have right now. It's safe while you try the others.",
+	mineLine = "%s the way you left it. Click to bring it back.", said = "Your %s" }
+-- Wraps a function that asks P.OnNow or P.From more than once, so each is worked out once in each call. Both read every
+-- piece on the screen. An answer from an earlier frame is never used. fn must not move anything before it asks again.
+function P.OnNowOnce(fn)
+	local function Done(...)
+		onNow.passes = onNow.passes - 1
+		return ...
+	end
+	return function(...)
+		if onNow.passes == 0 or onNow.frame ~= GetTime() then
+			onNow.passes, onNow.frame, onNow.known, onNow.inputs = 0, GetTime(), false, nil
+		end
+		onNow.passes = onNow.passes + 1
+		return Done(fn(...))
+	end
+end
+-- Returns the layout you're on: { key = its version's key (Layout.YoursKey), title =, short =, own = you've changed it }.
+-- While you try another one it's still the one you had. The table is reused.
+function P.OnNow()
+	local L, G = ns.Layout, P.GAME
+	if (L.Previewing() or L.Wearing()) and onNow.title then return onNow end
+	local once = onNow.passes > 0 and onNow.frame == GetTime()
+	if once and onNow.known then return onNow end
+	onNow.known = once
+	onNow.key, onNow.own = L.YoursKey(L.Key()), L.Changed()
+	onNow.title, onNow.short = nil, nil
+	if L.IsActive() then
+		onNow.title, onNow.short = P.STYLES[L.Style()], P.STYLE_SHORT[Console.Base(L.Style())]
+	else
+		for _, def in ipairs(G.presets) do
+			if L.OnPreset(def.preset) then onNow.title, onNow.short = def.text, def.short end
+		end
+	end
+	if not onNow.title then
+		local _, named = L.Custom()
+		onNow.title, onNow.short = named or P.YOURS.title, P.YOURS.own
+	end
+	if onNow.own then onNow.short = P.YOURS.custom end
+	return onNow
+end
+-- The row for that first card, for P.Gallery's opts.keep. back(): whether clicking it takes you back now.
+function P.NowRow(back)
+	local Y = P.YOURS
+	return { id = Y.id, live = true, line = Y.line,
+		title = function() return P.OnNow().title end,
+		short = function() return back() and Y.back or P.OnNow().short end,
+		own = function() return P.OnNow().own and not back() end }
+end
+-- A row for each layout you could have your own version of, one of ours or the game's. Only the ones you have show, and
+-- not the one that's on the first card. Adds them to `group` and returns them by id. row.key is for Layout.TryYours.
+-- ours: true leaves out the game's layouts.
+-- A version you remove stays on its card until you leave the page, so a click brings it back. `dropped` holds those.
+local dropped = {}
+function P.LetDropped() wipe(dropped) end
+function P.YoursRows(group, ours)
+	local L, Y = ns.Layout, P.YOURS
+	local rows = {}
+	local function Add(key, title, style, preset)
+		local function Dropped() return dropped[key] ~= nil and L.Yours()[key] == nil end
+		local function Kept() return L.Yours()[key] or dropped[key] end
+		local row = { id = "own:" .. key, key = key, style = style, title = title, own = function() return true end,
+			short = function() return Dropped() and Y.dropped or Y.custom end,
+			line = Y.mineLine:format(title), said = Y.said:format(title),
+			dropped = Dropped,
+			drop = function() dropped[key] = L.DropYours(key) end,
+			undrop = function()
+				L.PutYours(key, dropped[key])
+				dropped[key] = nil
+			end,
+			gone = function()
+				local now = P.OnNow()
+				return Kept() == nil or (now.key == key and now.own)
+			end,
+			stamp = function() return Kept() end,
+			-- Older saves have no picture. They get the layout's default one.
+			picture = function(bars, out)
+				local kept = Kept()
+				local shot = kept and kept.picture
+				if shot then return shot.list, shot.wide, shot.tall end
+				if preset then return P.Blocks.Game(preset, bars) end
+				local g, now = L.Plan(L.Size(), true, style, bars or "all")
+				return P.Blocks.Plan(g, now, L.Cockpit(now), {})
+			end }
+		group[#group + 1] = row
+		rows[row.id] = row
+	end
+	for _, category in ipairs(P.STYLE_ROWS) do
+		for _, style in ipairs(category[2]) do Add("console:" .. style, P.STYLES[style], style) end
+	end
+	if ours then return rows end
+	for _, def in ipairs(P.GAME.presets) do Add("game:" .. (def.preset + 1), def.text, nil, def.preset) end
+	return rows
+end
+P.GAME = { title = "Default", search = "game blizzard original standard",
+	before = "Before " .. Shy.Brand.FAMILY, beforeShort = "How you had it",
+	beforeLine = "Your screen the way it was before setup.",
 	presets = {
-		{ id = "game:modern", preset = Enum.EditModePresetLayouts.Modern, text = LAYOUT_STYLE_MODERN },
-		{ id = "game:classic", preset = Enum.EditModePresetLayouts.Classic, text = LAYOUT_STYLE_CLASSIC },
+		{ id = "game:modern", preset = Enum.EditModePresetLayouts.Modern, text = LAYOUT_STYLE_MODERN,
+			short = "Frames by your bars", line = "The layout new characters start with. You and your target sit just above your bars." },
+		{ id = "game:classic", preset = Enum.EditModePresetLayouts.Classic, text = LAYOUT_STYLE_CLASSIC,
+			short = "Frames top left", line = "The same bars, with you and your target in the top left corner." },
 	},
 }
 
+-- Cards for the game's layouts: the one you had before setup, Modern and Classic. Returns the group for P.Gallery's
+-- opts.keep, and its rows by id. Clicking one tries it live (Layout.TryGame with row.preset, nil for the one you had
+-- before).
 function P.GameCards()
 	local L, G = ns.Layout, P.GAME
-	-- (While another is tried, the console's record still says where you were before it.)
 	local function Back()
 		return ns.char ~= nil and ns.char.previous ~= nil and (L.IsActive() or L.Started() or L.Previewing())
 	end
@@ -1423,70 +1369,77 @@ function P.GameCards()
 		group[#group + 1] = row
 		games[row.id] = row
 	end
-	Add({ id = "game:before", title = G.before, glyph = "home", short = G.beforeShort, line = G.beforeLine,
-		off = function() return not Back() and G.none or nil end })
+	-- The glyph is only used if P.Blocks.Game can't make a picture.
 	for _, def in ipairs(G.presets) do
-		-- (Tried now, it is still pickable: you're on it only once kept.)
-		-- (Its picture: the layout as the game ships it. The glyph stands in while that can't be read.)
-		Add({ id = def.id, title = def.text, glyph = "home", short = G.short, line = G.line:format(def.text), preset = def.preset,
+		Add({ id = def.id, title = def.text, glyph = "home", short = def.short, line = def.line, preset = def.preset, search = G.search,
 			picture = function(bars, out) return P.Blocks.Game(def.preset, bars, out) end,
-			off = function() return L.OnPreset(def.preset) and not L.Previewing() and G.on or nil end })
+			here = function() return L.OnPreset(def.preset) and not L.Previewing() and not L.Changed() end })
 	end
+	Add({ id = "game:before", title = G.before, glyph = "home", short = G.beforeShort, line = G.beforeLine,
+		picture = function(bars, out)
+			local was = L.Before()
+			if was then return P.Blocks.Game(was, bars, out) end
+		end,
+		gone = function() return not Back() end })
 	return group, games
 end
 
--- The layouts to pick from: every one a card with a picture of the whole screen, in rows under its category
--- (P.STYLE_ROWS), found as you type (Shy.Search: words in any order, each found in a layout's name, its short
--- words, its line, its facts, its category or the further words it is found by; and UI.GalleryQuery's -word, a|b
--- and field:value over P.Tags). A category folds to its caption alone at a click, kept for the account.
+-- The first two groups of cards, for P.Gallery's opts.keep: yours (the layout you're on, then your versions of others),
+-- and the game's. Also returns every row but the first by id, for P.WearRow. back(): whether clicking the first one
+-- takes you back.
+function P.FirstCards(back)
+	local yours = { title = P.YOURS.group, P.NowRow(back) }
+	local rows = P.YoursRows(yours)
+	local classic, games = P.GameCards()
+	for id, row in pairs(games) do rows[id] = row end
+	return { yours, classic }, rows
+end
+
+-- The layout cards by category (P.STYLE_ROWS), with search and folding categories. The search also takes -word, a|b
+-- and field:value (UI.GalleryQuery, P.Tags). Cards that don't fit your screen are dimmed and say why.
 --   local g = P.Gallery(parent, width, height, opts)
---     opts.pick(id)       a card clicked, or come to with Up and Down in the search: a layout's key, a kept card's id
---     opts.over(id)       the card under the mouse (nil: none). Only told: resting on a card does nothing
---     opts.keep           groups of cards of their own before the layouts: { { title = , { id = , title = , short =
---                         (words, or a function saying them), glyph = (a glyph in a well), live = true (the screen
---                         as it stands, g:Live) or picture = function(bars, out) -> list, wide, tall (blocks of its
---                         own, drawn with the bars g:Draw was given; nil: its glyph instead),
---                         off = function() -> why it can't be picked now, or nil }, ... }, ... }
---     opts.look           the pictures' look (a Stage's opts.look);  opts.legend = false: no legend;
---                         "caption": at the right end of the first category's caption
---     opts.tips = false   no hover on a card (its line and its facts, or why it can't be picked)
---     opts.head = false   no row for the search over the cards: g.search, g.legend and g.count are the host's to place
---     opts.natural        as tall as its cards come to, with no scrolling of its own (it stands in a page that
---                         scrolls): g:GetHeight() says how tall; `height` is not read
---     opts.perRow         the fewest cards to a row (4)
---     opts.search, opts.none   the search's own words, and what it says when it finds nothing
---     opts.folds          the key its folds are kept by ("screens")
---     opts.keys()         whether your keys are about (laid out, or put back for a layout picked here): each layout
---                         that holds them as designed carries a mark, and the search takes keys:yes
---   g:Set(picked, used, custom)   the card lit and the card badged "In use" ("Custom": changed by hand); nil: none
---   g:Draw(size, bars, from, added)   the pictures: the picked card with `bars` (Layout.Plan's `grow`), every other
---                                 with its layout's own (P.Worn). added: the picked card's bars your keys add, in gold
---                                 (P.Gained). Laid one a frame, for the cards in sight, once each
---     opts.designs(id)    what a layout's card offers of its designs (P.Offers): "newer", the card says New design
---                         in place of its short words; "earlier", a quiet button on its picture; nil, neither
---     opts.earlier(id)    that button clicked;  opts.differs(id): what the newer design changes, for the hover
---   g:Keys()              opts.keys() read again: the marks shown or taken away
---   g:Designs()           opts.designs read again, and the words of the layouts that have designs
---   g:Live(list, wide, tall)      the live card's picture (P.Blocks.Live's)
---   g:Fit(height)         as tall as that
---   g:Type(text)          typed into the search
---   g:List()              listed again (the screen changed: what fits)
---   g:Check()             which cards can be picked, read again (a kept card's off() may say otherwise now)
---   g:Card(id)            a card, made if it never came into sight;  g:Again(id): its words and state read again
---   g:Step(by)            the next card that can be picked, that way
---   g:Across() -> cards across, a card's width;  g:Needs(n) -> its height with n rows of cards whole
---   g.items               what is listed, in order: { head = a category } or { id = a card's }
---   g.search, g.count, g.none, g.legend, g.list (the UI.List of the rows), g.painter; g.clear once nothing was found
--- A layout that fits but is tight on the screen (Parts.Tight, read off its picture's plan) says so in place of its
--- short words, and why in its hover: it can be picked.
--- A layout the screen is too small for (Console.Fits) stays, dimmed, the reason in place of its short words: it
--- can't be picked. Each category starts a row of its own, its caption and a hairline over its cards; one with more
--- cards than a row holds goes on in the next. Four cards
--- to a row, more once each would be wider than CARD_WIDE: typing never changes that, so no picture is laid again.
--- No card is made with the gallery. The ones in sight are made as it first shows, or earlier in the /shy window's
--- spare frames with their pictures, and the rest there after them; a row that scrolls into sight before its cards are
--- made has them made as it does. A picture is laid as its card first shows. A row is laid only when what is listed
--- changed. Pointing and picking paint the cards they change, nothing else.
+--     opts.pick(id)       called when you click a card, or reach it with Up and Down in the search
+--     opts.over(id)       called with the card under the mouse, or nil
+--     opts.keep           groups of extra cards above the layouts: { { title =, row, row... }, ... }. A row has:
+--         id, title, line   title can be a function. line is for the tooltip
+--         short             the words under the title, or a function returning them
+--         own               function: true draws `short` in the accent (your own version of a layout)
+--         gone              function: true leaves the card out of the list
+--         stamp             function returning what the picture was made from. It's drawn again when that changes
+--         live = true       show your screen now as its picture (g:Live)
+--         picture           function(bars, out) returning list, width, height like P.Blocks
+--         glyph             an icon, for when there's no picture
+--         search            more words the search finds it by
+--         here              function: true when it's what you have already, so a click does nothing
+--         drop, dropped, undrop   remove it, whether it's removed, and undo that. With them the card has a remove button
+--                           under the mouse, and a click on a removed one undoes it
+--     opts.look           the look to draw pictures in (P.Stage)
+--     opts.tips = false   no tooltips
+--     opts.head = false   no room for the search on top. You place g.search and g.count yourself.
+--     opts.natural        be as tall as all the cards and don't scroll. `height` is ignored.
+--     opts.perRow         the fewest cards in a row
+--     opts.search, opts.none   the search box's placeholder, and what to say when nothing is found
+--     opts.folds          the key to save folded categories under
+--     opts.keys()         whether to mark layouts with every bar your keys need
+--     opts.designs(id)    "newer" to offer a new design, "earlier" for a button to the design before, or nil (P.Offers)
+--     opts.earlier(id)    called when you click that button
+--     opts.differs(id)    what the new design changes, for the tooltip
+--   g:Set(picked, used, custom)   highlights one card and badges one "In use", or "Custom" if you've changed it
+--   g:Draw(size, bars, from, added)   what the pictures show (S:Lay). The picked card gets `bars`, the others the bars
+--                         they come with.
+--   g:Keys(), g:Designs(), g:Check()   ask opts.keys, opts.designs, or what fits and which rows are gone, again
+--   g:Live(list, wide, tall)   the picture for `live` cards (P.Blocks.Live)
+--   g:Fit(height)         sets the height
+--   g:Type(text)          types into the search
+--   g:List()              lists everything again, for when the screen size changed
+--   g:Card(id)            returns a card, making it if needed
+--   g:Again(id)           updates one card
+--   g:Step(by)            picks the next or previous card
+--   g:Across()            returns the cards per row and a card's width
+--   g:Needs(n)            returns the height that shows n rows of cards
+--   g.items               what's listed, in order: { head = category } or { id = }
+--   g.search, g.count, g.none, g.list, g.painter
+-- Cards are made when they come into view, or ahead of time while the /shy window has frames to spare (Shy.HubWarm).
 function P.Gallery(parent, width, height, opts)
 	opts = opts or {}
 	local f = CreateFrame("Frame", nil, parent)
@@ -1495,31 +1448,28 @@ function P.Gallery(parent, width, height, opts)
 	local cards, said, kept = {}, {}, {}
 	local groups = {}                       -- { title = , all = every id, now = the ids listed, n = how many }
 	local items, heads, entries = {}, {}, {}
-	local rows, listed, trial, strips, where = {}, {}, {}, {}, {}
+	local rows, listed, strips, where = {}, {}, {}, {}
 	local fits, why, inName = {}, {}, {}
-	-- (What field:value filters by: a layout's tags. Kept cards have none. Made again when the fields change: keys:
-	-- comes and goes with ShyKeys.)
+	local gone = {}   -- the ids left out now (a row's `gone`)
 	local function Tagged(id) return P.Tags and not kept[id] and P.Tags(id) or nil end
 	local query = { names = P.TagNames(), tags = Tagged }
-	local folds = UI.GalleryFolds(opts.folds or "screens", f)
+	local folds = UI.GalleryFolds(opts.folds or "screens")
 	local picked, used, custom, typed, found, layouts = nil, nil, false, "", nil, 0
-	local keyed = opts.keys ~= nil and opts.keys() and true or false   -- (the layouts that hold your keys marked)
-	local way   -- the way picked (Console.BASE): picked is its layout
-	local list, painter, drawn, live, legend
-	local captioned = opts.legend == "caption"
+	local keyed = opts.keys ~= nil and opts.keys() and true or false
+	local way   -- the picked way. `picked` is the layout it belongs to.
+	local list, painter, drawn, live
 	local headed, natural = opts.head ~= false, opts.natural and true or false
 	local top = headed and GAL.SEARCH + GAL.UNDER or 0
 	local across, room = width - (natural and 0 or GAL.BAR), max(1, (height or 0) - top)
 	local columns, cardW, stamp = 0, 0, 0
-	local legendAt   -- the row the legend stands on: the first, folded or not, so it stays put as categories fold
 
-	-- What each card says. What it is found by is built as something is first typed (Index).
 	for _, own in ipairs(keep) do
 		local group = { title = own.title, all = {}, now = {}, n = 0 }
 		for _, row in ipairs(own) do
 			kept[row.id] = row
 			group.all[#group.all + 1] = row.id
-			said[row.id] = { title = row.title, short = row.short, tip = row.line }
+			local named = type(row.title) == "function" and row.title or nil
+			said[row.id] = { title = named and named() or row.title, named = named, short = row.short, tip = row.line }
 		end
 		groups[#groups + 1] = group
 	end
@@ -1529,12 +1479,12 @@ function P.Gallery(parent, width, height, opts)
 			if P.STYLES[key] and not said[key] then
 				layouts = layouts + 1
 				group.all[#group.all + 1] = key
-				said[key] = { title = P.STYLES[key] }   -- (its short words: P.STYLE_SHORT, the design worn's)
+				said[key] = { title = P.STYLES[key] }
 			end
 		end
 		groups[#groups + 1] = group
 	end
-	-- (A layout's words are its design's: what was built from them is built again once another is worn.)
+	-- The search index. Made the first time you type, and again when a design changes, since that changes the words.
 	local index, indexed
 	local function Index()
 		if index and indexed == Console.Designed() then return index end
@@ -1547,7 +1497,7 @@ function P.Gallery(parent, width, height, opts)
 			for _, id in ipairs(group.all) do
 				local row = kept[id]
 				if row then
-					Add(id, row.short, row.line, nil, group.title)
+					Add(id, row.short, row.line, nil, group.title, row.search)
 				else
 					Add(id, P.STYLE_SHORT[id], STYLE_WORDS[id], table.concat(P.Facts(id), " "), group.title, P.STYLE_SEARCH[id])
 				end
@@ -1555,7 +1505,6 @@ function P.Gallery(parent, width, height, opts)
 		end
 		return index
 	end
-	-- A layout's line and its facts, for its hover; with the keys' mark on its picture, what that mark means.
 	local function Tip(id)
 		local say = said[id]
 		if not kept[id] and (say.tip == nil or say.tipAt ~= Console.Designed()) then
@@ -1570,11 +1519,10 @@ function P.Gallery(parent, width, height, opts)
 
 	local function Tall(wide) return GAL.EDGE + Pictured(wide) + GAL.WORDS end
 
-	-- The layout in use, on a later design: the way to the one before, a quiet button on its picture's foot. Made the
-	-- first time its card offers it.
+	-- The button that goes back to a layout's earlier design.
 	local function Earlier(card)
 		local back = CreateFrame("Button", nil, card)
-		back:SetFrameLevel(card:GetFrameLevel() + GAL.BADGE)
+		UI.GalleryRaise(card, back)
 		back.badge = UI.Badge(back)
 		back.badge:SetPoint("CENTER")
 		local function Worded(hot)
@@ -1600,19 +1548,23 @@ function P.Gallery(parent, width, height, opts)
 		local short = say.short
 		if type(short) == "function" then short = short() end
 		if short == nil and not kept[id] then short = P.STYLE_SHORT[id] end
+		local own = kept[id] and kept[id].own and kept[id].own()
+		if say.named then
+			local title = say.named()
+			if title ~= say.title then say.title, index = title, nil end
+		end
 		card.marks:Set(say.title, typed ~= "" and Index():Ranges(id, 1, inName, true) or nil)
-		-- (Tight on this screen: said in the place of its short words, in the alert color.)
 		local cramped = fit and card.stage ~= nil and card.stage.tight ~= nil
-		-- (A design of it you haven't taken: said there too, in your color. A click tries it.)
 		local offer = fit and not kept[id] and opts.designs and opts.designs(id) or nil
 		local newer = offer == "newer" and not cramped
 		card.offer = offer
 		card.short:SetText(cramped and P.TIGHT.short or newer and P.DESIGN.new or fit and (short or "") or (why[id] or ""))
-		UI.Ink(card.short, cramped and C.alert or newer and ACCENT or DIM)
+		UI.Ink(card.short, cramped and C.alert or (newer or own) and ACCENT or DIM)
 		if offer == "earlier" and not card.earlier and opts.earlier then Earlier(card) end
 		if card.earlier then card.earlier:SetShown(offer == "earlier") end
-		card.picture:SetAlpha(fit and 1 or GAL.DIM)
-		card.name:SetAlpha(fit and 1 or GAL.DIM)
+		local dropped = kept[id] and kept[id].dropped and kept[id].dropped()
+		card.picture:SetAlpha(fit and not dropped and 1 or GAL.DIM)
+		card.name:SetAlpha(fit and not dropped and 1 or GAL.DIM)
 		card.fit, card.lit = fit, lit
 		CardLit(card, lit, card.over and fit)
 		if card.glyph then UI.Tint(card.glyph, lit and ACCENT or DIM) end
@@ -1626,25 +1578,64 @@ function P.Gallery(parent, width, height, opts)
 		if badge then card.used:Set({ text = custom and "Custom" or "In use", color = custom and C.alert or C.good }) end
 	end
 
-	-- A card as wide as the cards are now: its picture with it (a live one drawn again; a layout's is asked for
-	-- again by the painter).
-	-- A kept card's own picture (its row's `picture`), with the bars the gallery was last asked to draw: drawn again
-	-- when they or the card's width changed.
-	-- (The blocks read when the card was made are used once, not read again.)
-	local function Own(card)
-		local bars = drawn and drawn.bars or nil
-		if card.ownBars == bars and card.ownWide == card.wide and card.blocks then return end
-		local blocks, wide, tall
-		local first = card.first
-		if first and first.bars == bars then
-			blocks, wide, tall = first.blocks, first.wide, first.tall
-		else
-			blocks, wide, tall = card.own(bars, card.blocks)
+	-- Gives one of your own versions a remove button, shown while the mouse is on the card. The one you're trying has none.
+	local function Droppable(card, row)
+		local cross = UI.Close(card, GAL.DROP, GAL.DROP_GLYPH, function()
+			if InCombatLockdown() then return end
+			row.drop()
+			Paint(card)
+			card:Over()
+		end)
+		cross:SetPoint("TOPRIGHT", card.picture, "TOPRIGHT", -GAL.BADGE_IN, -GAL.BADGE_IN)
+		UI.GalleryRaise(card, cross)
+		cross:Hide()
+		card.drop = cross
+		function card:Over()
+			local over = self.over or cross:IsMouseOver()
+			cross:SetShown(over and not self.lit and not row.dropped() and not InCombatLockdown())
 		end
-		card.first = nil
-		if not blocks then return end
-		card.blocks, card.ownBars, card.ownWide = blocks, bars, card.wide
-		card.stage:Blocks(blocks, wide, tall)
+		cross:HookScript("OnEnter", function() UI.Tip(cross, P.YOURS.drop, P.YOURS.dropLine:format(row.title)) end)
+		cross:HookScript("OnLeave", function()
+			UI.TipHide(cross)
+			card:Over()
+		end)
+	end
+
+	-- An icon in place of a picture.
+	local function Glyphed(card, well)
+		local ring = well:CreateTexture(nil, "ARTWORK")
+		UI.Mipped(ring, Shy.MEDIA .. "Dial")
+		ring:SetSize(GAL.RING, GAL.RING)
+		ring:SetPoint("CENTER")
+		UI.Tint(ring, Theme.skin.metal)
+		card.glyph = well:CreateTexture(nil, "ARTWORK", nil, 1)
+		card.glyph:SetSize(GAL.GLYPH, GAL.GLYPH)
+		card.glyph:SetPoint("CENTER", ring, "CENTER")
+		UI.GlyphArt(card.glyph, kept[card.id].glyph)
+		UI.Concentric(ring, card.glyph)
+	end
+
+	-- Draws the picture of an extra card (row.picture). If there's nothing to draw, the card gets its icon.
+	local function OwnNow(card)
+		local own = card.ownFor
+		own.wide, own.bars, own.from, own.stamp = card.wide, own.askBars, own.askFrom, own.askStamp
+		local blocks, wide, tall = card.own(own.bars, card.blocks)
+		if blocks then
+			card.blocks = blocks
+			card.stage:Blocks(blocks, wide, tall)
+		elseif not card.blocks and not card.glyph then
+			Glyphed(card, card.picture)
+			Paint(card)
+		end
+	end
+	-- Asks for that picture if what it's drawn from has changed.
+	local function Own(card)
+		local own = card.ownFor
+		local stamp = kept[card.id].stamp and kept[card.id].stamp() or nil
+		if own.wide == card.wide and own.bars == drawn.bars and own.from == drawn.from and own.stamp == stamp then return end
+		if own.stamp ~= stamp then card.blocks = nil end
+		own.askBars, own.askFrom, own.askStamp = drawn.bars, drawn.from, stamp
+		painter:Call(OwnNow, card)
 	end
 
 	local function Size(card)
@@ -1652,7 +1643,6 @@ function P.Gallery(parent, width, height, opts)
 		card.wide = cardW
 		CardSize(card, cardW)
 		if card.live and live then card.stage:Blocks(live, live.wide, live.tall) end
-		if card.own then Own(card) end
 	end
 
 	local function Card(id)
@@ -1662,42 +1652,26 @@ function P.Gallery(parent, width, height, opts)
 		card = CardBase(f)
 		card:Hide()
 		card.id = id
-		-- (A picture of its own that can be drawn now. One that can't: the glyph.)
-		local own, first = row and row.picture, nil
-		if own then
-			local bars = drawn and drawn.bars or nil
-			local blocks, wide, tall = own(bars)
-			if blocks then first = { bars = bars, blocks = blocks, wide = wide, tall = tall } else own = nil end
-		end
+		local own = row and row.picture or nil
 		if row and not row.live and not own then
-			-- No picture to draw honestly: a glyph on the pictures' ground.
 			local well = CreateFrame("Frame", nil, card)
 			local ground = well:CreateTexture(nil, "BACKGROUND", nil, 1)
 			ground:SetAllPoints()
 			UI.Paint(ground, BACKDROP)
-			local ring = well:CreateTexture(nil, "ARTWORK")
-			UI.Mipped(ring, Shy.MEDIA .. "Dial")
-			ring:SetSize(GAL.RING, GAL.RING)
-			ring:SetPoint("CENTER")
-			UI.Tint(ring, Theme.skin.metal)
-			card.glyph = well:CreateTexture(nil, "ARTWORK", nil, 1)
-			card.glyph:SetSize(GAL.GLYPH, GAL.GLYPH)
-			card.glyph:SetPoint("CENTER", ring, "CENTER")
-			UI.GlyphArt(card.glyph, row.glyph)
-			UI.Concentric(ring, card.glyph)
+			Glyphed(card, well)
 			card.picture = well
 		else
-			card.stage = Stage(card, max(1, cardW - 2 * GAL.EDGE), { band = true, look = opts.look })
-			card.picture, card.live, card.own, card.first = card.stage.holder, row and row.live or nil, own or nil, first
+			card.stage = Stage(card, max(1, cardW - 2 * GAL.EDGE), { look = opts.look, bare = true })
+			card.picture, card.live, card.own, card.ownFor = card.stage.holder, row and row.live or nil, own, own and {} or nil
 			card.stage.onTight = function() Paint(card) end
 		end
 		CardWords(card)
-		-- A layout that holds your keys as designed: the keys' glyph in the theme's well, on its picture's top left.
+		-- The mark for layouts with every bar your keys need.
 		if not row then
 			local mark = CreateFrame("Frame", nil, card)
 			mark:SetSize(GAL.KEYS_RING, GAL.KEYS_RING)
 			mark:SetPoint("TOPLEFT", card.picture, "TOPLEFT", GAL.BADGE_IN, -GAL.BADGE_IN)
-			mark:SetFrameLevel(card:GetFrameLevel() + GAL.BADGE)
+			UI.GalleryRaise(card, mark)
 			local ring = mark:CreateTexture(nil, "ARTWORK")
 			UI.Mipped(ring, Shy.MEDIA .. "Dial")
 			ring:SetAllPoints()
@@ -1711,14 +1685,14 @@ function P.Gallery(parent, width, height, opts)
 			card.keys = mark
 		end
 		card.marks = UI.Marks(card.name)
+		if row and row.drop then Droppable(card, row) end
 		card:SetScript("OnEnter", function(self)
 			self.over = true
-			if self.fit then UI.SetBorder(self, C.hot) end
-			-- (What a card has no room for: the layout's line and its facts, or why it can't be picked.)
+			if self.Over then self:Over() end
+			if self.fit then UI.GalleryCardEdge(self, true) end
 			if opts.tips ~= false then
 				local tip = not self.fit and why[id] or Tip(id)
 				if self.fit and tip and self.stage and self.stage.tight then tip = P.TIGHT[self.stage.tight] .. "\n" .. tip end
-				-- (A design to try: what it changes can't be seen on the card.)
 				if self.fit and tip and self.offer == "newer" and opts.differs then tip = P.DESIGN.tip:format(opts.differs(id)) .. "\n" .. tip end
 				if tip and tip ~= "" then UI.Tip(self, said[id].title, tip) end
 			end
@@ -1726,14 +1700,20 @@ function P.Gallery(parent, width, height, opts)
 		end)
 		card:SetScript("OnLeave", function(self)
 			self.over = false
-			UI.SetBorder(self, self.lit and C.hot or C.border)
+			if self.Over then self:Over() end
+			UI.GalleryCardEdge(self, self.lit)
 			if opts.tips ~= false then UI.TipHide(self) end
 			if opts.over then opts.over(nil) end
 		end)
 		card:SetScript("OnClick", function(self)
 			if not self.fit or InCombatLockdown() then return end
 			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-			-- (A layout picked the way the one lit is worn: the map where it was, where it has that way.)
+			if row and row.dropped and row.dropped() then
+				row.undrop()
+				Paint(self)
+				return self:Over()
+			end
+			-- Keep the map in the corner you have it in, if this layout can do that.
 			if opts.pick then opts.pick(not kept[id] and way and ns.Console.Matched(id, way) or id) end
 		end)
 		cards[id] = card
@@ -1742,23 +1722,17 @@ function P.Gallery(parent, width, height, opts)
 		return card
 	end
 
-	-- The categories poured into rows `n` cards across, into `out` (its tables used again): each row
-	-- { n = cards, ids = , cols = , hn = captions, heads = { { title, col, span } } }; a folded one its caption
-	-- alone. all: every card, else the ones listed. Returns how many rows.
-	-- (The rows, as the theme's presets have them: ShyCore's gallery pieces.)
-	local function Flow(n, out, all) return UI.GalleryFlow(groups, n, out, all, folds, cardW + GAL.GAP) end
+	-- Fills `out` with rows of `n` cards and returns how many there are (UI.GalleryFlow). A row is
+	-- { n = cards, ids =, cols =, hn = captions, heads = { { title, col, span } } }.
+	local function Flow(n, out) return UI.GalleryFlow(groups, n, out, folds) end
 
-	-- How many cards across, as the theme's cards go: four, more once each would be wider than CARD_WIDE. True
-	-- when that changed.
+	-- Works out how many cards fit in a row and how wide they are.
 	local function Columns()
-		local n = max(opts.perRow or GAL.PER_ROW, floor((across + GAL.GAP) / (GAL.CARD_WIDE + GAL.GAP)))
-		local wide = floor((across - (n - 1) * GAL.GAP) / n)
-		if n == columns and wide == cardW then return false end
-		columns, cardW = n, wide
-		return true
+		columns = max(opts.perRow or across < GAL.NARROW and GAL.PER_ROW_NARROW or GAL.PER_ROW, floor((across + GAL.GAP) / (GAL.CARD_WIDE + GAL.GAP)))
+		cardW = floor((across - (columns - 1) * GAL.GAP) / columns)
 	end
 
-	-- The pictures of the layouts in sight, one a frame; one that stands as asked is left.
+	-- Draws the pictures of the cards in view.
 	painter = P.Painter(f)
 	local function Pictures()
 		if not drawn then return end
@@ -1770,10 +1744,10 @@ function P.Gallery(parent, width, height, opts)
 					if card.own then
 						Own(card)
 					elseif card.stage and not card.live then
-						-- (Each layout drawn the way it would be worn: the map where the one picked has it.)
+						-- Draw the way you'd get if you clicked it: with the map low if it's low now.
 						local style = way and ns.Console.Matched(card.id, way) or card.id
 						local mine = card.id == picked
-						painter:Ask(card.stage, drawn.size, style, mine and drawn.bars or P.Worn(style), drawn.from,
+						painter:Ask(card.stage, drawn.size, style, mine and drawn.bars or P.Shown(style, drawn.used), drawn.from,
 							mine and drawn.added or nil)
 					end
 				end
@@ -1781,8 +1755,9 @@ function P.Gallery(parent, width, height, opts)
 		end
 	end
 
-	-- A row's frame: its captions and its cards, laid when the row was listed anew. (While the gallery is being made
-	-- no card is: Cards makes them after.)
+	-- The list's draw function (UI.List): returns a row's frame, and whether anything new had to be made. If `may` is
+	-- false and cards are missing, it returns nil and the list asks again later. `holding` stops it making cards while
+	-- the gallery itself is being made.
 	local holding = true
 	local function Strip(row, may)
 		local strip = strips[row.i]
@@ -1802,29 +1777,15 @@ function P.Gallery(parent, width, height, opts)
 		end
 		local step = cardW + GAL.GAP
 		strip:SetSize(across, row.h)
-		-- (The first row of cards has the legend at its right end: its captions end short of it, however few cards
-		-- they head, so their rule never runs under its keys.)
-		local keyed = captioned and legend and row.i == legendAt
-		local short = keyed and function(say, wide)
-			local keys = columns * step - GAL.GAP - legend:GetWidth() - GAL.LEGEND_GAP
-			return min(wide, keys - say.col * step)
-		end
-		UI.GalleryCaptions(strip, row, step, short or nil, folds, Tall(cardW))
-		if keyed then
-			legend:SetParent(strip)
-			legend:ClearAllPoints()
-			legend:SetPoint("RIGHT", strip, "TOPLEFT", columns * step - GAL.GAP, -GAL.CAPTION / 2)
-			legend:Show()
-		end
+		UI.GalleryCaptions(strip, row, step, folds, Tall(cardW))
 		for i = 1, row.n do
-			-- (A card made here was sized and painted as it was made.)
 			local fresh = cards[row.ids[i]] == nil
 			local card = Card(row.ids[i])
 			if not fresh then
 				Size(card)
 				Paint(card)
 			end
-			card:SetParent(strip)
+			UI.GalleryCardTo(card, strip)
 			card:ClearAllPoints()
 			card:SetPoint("TOPLEFT", row.cols[i] * step, -UI.GalleryCardsAt(row))
 			card:Show()
@@ -1836,34 +1797,31 @@ function P.Gallery(parent, width, height, opts)
 		return strip, made
 	end
 
-	legend = opts.legend ~= false and P.Legend(f) or nil
-	-- (With no scrolling of its own the list has no bar: its rows take the bar's room too.)
+	-- UI.List leaves room for a scroll bar. Without one, make up for that.
 	local listW = width + (natural and GAL.BAR or 0)
 	list = UI.List(f, listW, room, {
-		draw = Strip,
+		draw = P.OnNowOnce(Strip),
 		onPlace = Pictures,
-		lead = UI.FoldHang(),   -- (each caption's caret hangs left of the cards, as every fold's does)
+		lead = UI.FoldHang(),   -- room for the fold arrows, left of the cards
 	})
 	list.scroll:SetPoint("TOPLEFT", 0, -top)
-	-- (Standing in a page that scrolls: the wheel is the page's.)
+	-- The page around it scrolls instead.
 	if natural then list.scroll:EnableMouseWheel(false) end
 
 	local Say = UI.GalleryNone(f, opts.none or "No layout has all of that.", list.scroll)
 	f.none:SetPoint("TOP", list.scroll, "TOP", -GAL.BAR / 2, -UI.GALLERY.NONE)
-	-- (How many are found, after the search, while something is typed.)
 	f.count = UI.Text(f, "", UI.TYPE.note, false, DIM)
 	f.count:Hide()
 
-	-- What fits this screen, and which kept cards can be picked now: a card whose answer changed is painted.
+	-- Works out which cards can be picked, and updates the ones that changed.
 	local function Fits()
 		local wide, tall = UIParent:GetWidth(), UIParent:GetHeight()
 		for id in pairs(said) do
 			local ok, reason
 			if kept[id] then
-				reason = kept[id].off and kept[id].off() or nil
-				ok = not reason
+				ok = true
 			else
-				ok, reason = Console.Fits(id, wide, tall)
+				ok, reason = Console.Fits(id, wide, tall, id == ns.char.style)
 				ok = ok and true or false
 			end
 			if fits[id] ~= ok or why[id] ~= reason then
@@ -1873,15 +1831,14 @@ function P.Gallery(parent, width, height, opts)
 		end
 	end
 
-	-- Everything, or what the words typed find: cards are moved, shown and hidden, never drawn again. A folded
-	-- category is listed by its caption alone.
+	-- Lists every card, or the ones the search found.
 	local function List()
 		local n, at = 0, 0
 		for _, group in ipairs(groups) do
 			group.n = 0
 			local shut = folds:Folded(group.title)
 			for _, id in ipairs(group.all) do
-				if not found or found[id] then
+				if (not found or found[id]) and not gone[id] then
 					if group.n == 0 and group.title then
 						heads[group.title] = heads[group.title] or { head = group.title }
 						at = at + 1
@@ -1902,7 +1859,6 @@ function P.Gallery(parent, width, height, opts)
 		local count = Flow(columns, rows)
 		stamp = stamp + 1
 		wipe(where)
-		legendAt = nil
 		local tall, all = Tall(cardW), 0
 		for i = 1, count do
 			local row = rows[i]
@@ -1910,11 +1866,8 @@ function P.Gallery(parent, width, height, opts)
 			all = all + row.h
 			listed[i] = row
 			for j = 1, row.n do where[row.ids[j]] = row end
-			if not legendAt then legendAt = i end
 		end
-		-- (Shown again as its row is laid: it may stand on another row now.)
-		if legend and captioned then legend:Hide() end
-		-- (No scrolling of its own: as tall as every card, whatever is found.)
+		-- The height stays the same while you search.
 		if natural and not found then
 			room = max(1, all)
 			f:SetHeight(top + room)
@@ -1932,7 +1885,7 @@ function P.Gallery(parent, width, height, opts)
 	end
 	folds.onChange = List
 
-	-- Brought into sight, in the middle of the list, unless its row stands whole in it already.
+	-- Scrolls a card to the middle of the list, unless its row is already fully in view.
 	local function Reveal(id)
 		local row = id ~= nil and where[id]
 		if not row or not row.y then return end
@@ -1941,7 +1894,6 @@ function P.Gallery(parent, width, height, opts)
 		list:Go(row.y - (list.height - row.h) / 2, true)
 	end
 
-	-- Up and Down: the next card that can be picked, that way.
 	local function Step(by)
 		local at
 		for i, item in ipairs(items) do
@@ -1950,7 +1902,8 @@ function P.Gallery(parent, width, height, opts)
 		local i = (at or (by > 0 and 0 or #items + 1)) + by
 		while items[i] do
 			local id = items[i].id
-			if id ~= nil and fits[id] ~= false then
+			local row = kept[id]
+			if id ~= nil and fits[id] ~= false and not (row and row.dropped and row.dropped()) then
 				if opts.pick and not InCombatLockdown() then opts.pick(id) end
 				return Reveal(id)
 			end
@@ -1958,14 +1911,7 @@ function P.Gallery(parent, width, height, opts)
 		end
 	end
 
-	-- The search, and what the pictures' colors mean at the row's right end: the search gives it the room.
-	local searchW = GAL.SEARCH_MOST
-	if legend and headed and not captioned then
-		searchW = max(GAL.SEARCH_LEAST, min(searchW, width - legend:GetWidth() - GAL.LEGEND_GAP))
-		legend:SetPoint("RIGHT", f, "TOPRIGHT", 0, -GAL.SEARCH / 2)
-		legend:SetShown(searchW + GAL.LEGEND_GAP + legend:GetWidth() <= width)
-	end
-	f.search = UI.SearchBox(f, min(searchW, width), { height = GAL.SEARCH,
+	f.search = UI.SearchBox(f, min(GAL.SEARCH_MOST, width), { height = GAL.SEARCH,
 		placeholder = opts.search or { "Search, or bars:1", "Search" },
 		onChange = function(text)
 			local raw = strtrim(text)
@@ -1976,7 +1922,7 @@ function P.Gallery(parent, width, height, opts)
 			if query.names ~= P.TagNames() then query = { names = P.TagNames(), tags = Tagged } end
 			found, changed = UI.GalleryQuery(Index(), raw, query)
 			folds:Aside(found ~= nil)
-			-- (The same cards found: nothing laid again, only the found words lit in their names.)
+			-- Same cards as before, so only the highlighted letters need updating.
 			if not changed then
 				for id, card in pairs(cards) do
 					if card:IsShown() then card.marks:Set(said[id].title, Index():Ranges(id, 1, inName, true)) end
@@ -1996,7 +1942,7 @@ function P.Gallery(parent, width, height, opts)
 		if key == "DOWN" then Step(1) elseif key == "UP" then Step(-1) end
 	end)
 
-	-- now and inUse may be a layout's ways (Console.BASE): its card is lit, every card drawn the way it would be worn.
+	-- `now` and `inUse` can be ways. Their layout's card is highlighted then.
 	function f:Set(now, inUse, changed)
 		changed = changed and true or false
 		local wasWay = way
@@ -2012,16 +1958,16 @@ function P.Gallery(parent, width, height, opts)
 			if id == was or id == wasUsed or id == now or id == inUse then Paint(card) end
 		end
 		if now ~= was or way ~= wasWay then
-			-- (Brought into sight as the gallery first lights one. After that the list stays where it is: the card
-			-- clicked is under the mouse already.)
+			-- Only scroll to it the first time. After that you clicked it, so it's in view.
 			if was == nil then Reveal(now) end
 			Pictures()
 		end
 	end
 	function f:Draw(size, bars, from, added)
 		drawn = drawn or {}
-		if drawn.size == size and drawn.bars == bars and drawn.from == from and drawn.added == added then return end
-		drawn.size, drawn.bars, drawn.from, drawn.added = size, bars, from, added
+		local used = P.Used()
+		if drawn.size == size and drawn.bars == bars and drawn.from == from and drawn.added == added and drawn.used == used then return end
+		drawn.size, drawn.bars, drawn.from, drawn.added, drawn.used = size, bars, from, added, used
 		Pictures()
 	end
 	function f:Keys()
@@ -2030,7 +1976,6 @@ function P.Gallery(parent, width, height, opts)
 		keyed = now
 		for _, card in pairs(cards) do Paint(card) end
 	end
-	-- The layouts that have designs: their words and what their cards offer, read again.
 	function f:Designs()
 		if not opts.designs then return end
 		for base in pairs(Console.DESIGNS) do
@@ -2052,29 +1997,42 @@ function P.Gallery(parent, width, height, opts)
 		list:Resize(listW, room)
 	end
 	function f:Type(text) self.search:SetText(text) end
-	function f:List()
+	-- Asks which cards to leave out. Returns true if that changed.
+	local function Gone()
+		local changed = false
+		for id, row in pairs(kept) do
+			local now = row.gone ~= nil and row.gone() and true or nil
+			if gone[id] ~= now then gone[id], changed = now, true end
+		end
+		return changed
+	end
+	f.List = P.OnNowOnce(function()
+		Gone()
 		Fits()
 		List()
-	end
-	function f:Check() Fits() end
+	end)
+	f.Check = P.OnNowOnce(function()
+		Fits()
+		if Gone() then List() end
+	end)
+	f.Set = P.OnNowOnce(f.Set)
 	function f:Card(id) return said[id] and Card(id) or nil end
 	function f:Again(id)
 		if cards[id] then Paint(cards[id]) end
 	end
 	function f:Step(by) Step(by) end
 	function f:Across() return columns, cardW end
-	-- How tall it stands to show `n` rows of cards whole.
 	function f:Needs(n)
 		return top + n * (GAL.CAPTION + GAL.CAPTION_UNDER + Tall(cardW) + GAL.STRIP) - GAL.STRIP
 	end
-	f.items, f.list, f.legend, f.tall, f.painter = items, list, legend, height, painter
-	f:SetScript("OnShow", Fits)
+	f.items, f.list, f.tall, f.painter = items, list, height, painter
+	f:SetScript("OnHide", P.LetDropped)
+	f:SetScript("OnShow", f.Check)
 	Columns()
-	Fits()
-	List()
+	f:List()
 	holding = false
 
-	-- The rows in sight, if only a sliver of one: the first and the last (0 for none).
+	-- Returns the first and last row in view, even if only partly. The last is 0 if there are none.
 	local function Sight()
 		local at = list:At()
 		local foot, from, to = at + list.height, nil, 0
@@ -2088,9 +2046,9 @@ function P.Gallery(parent, width, height, opts)
 		end
 		return from or 1, to
 	end
-	-- Every card a row in sight lacks, made while `deadline` (debugprofilestop) allows; all of them with none. True
-	-- once they are all there, their rows laid.
-	local function Seen(deadline)
+	-- Makes the missing cards of the rows in view, until debugprofilestop() passes `deadline` if there is one. Returns
+	-- true once they're all made.
+	local Seen = P.OnNowOnce(function(deadline)
 		local first, last = Sight()
 		for r = first, last do
 			local row = listed[r]
@@ -2103,9 +2061,9 @@ function P.Gallery(parent, width, height, opts)
 		end
 		if list.waiting then list:Again() end
 		return true
-	end
-	-- Ahead, in the /shy window's spare frames: the cards in sight and their pictures, then every other card from
-	-- the top down, so none is made as it scrolls into sight. True once all are made.
+	end)
+	-- Makes everything ahead of time for Shy.HubWarm: the cards in view with their pictures, then the rest. Returns
+	-- true once it's done.
 	local order, nextUp = {}, 1
 	for _, group in ipairs(groups) do
 		for _, id in ipairs(group.all) do order[#order + 1] = id end
@@ -2113,7 +2071,7 @@ function P.Gallery(parent, width, height, opts)
 	local function Warm(deadline)
 		if not Seen(deadline) or not painter:Turn(deadline) then return false end
 		while order[nextUp] do
-			if not cards[order[nextUp]] then
+			if not cards[order[nextUp]] and not gone[order[nextUp]] then
 				if debugprofilestop() > deadline then return false end
 				Card(order[nextUp])
 			end
@@ -2121,8 +2079,7 @@ function P.Gallery(parent, width, height, opts)
 		end
 		return true
 	end
-	-- As it first shows (now, if it shows already): the cards in sight, laid there and then, and the rest first in
-	-- line for the window's turns.
+	-- When the gallery first shows, make the cards in view at once and move the rest to the front of HubWarm's queue.
 	local hurried = false
 	local function InSight()
 		if Shy.WhenSeen(f, f, InSight) then return end
@@ -2137,12 +2094,12 @@ function P.Gallery(parent, width, height, opts)
 	return f
 end
 
--- The sizes as cards, the layout picked drawn at each: a card a size, its name and what it is under its picture.
---   local s = P.Sizes(parent, width, { pick = function(size), look = (a Stage's opts.look) })
---   s:Set(picked, used, locked)   the card lit, the one badged "In use"; locked: dimmed and closed to the mouse
---   s:Draw(style, bars, from)     the pictures: that layout with those bars, at each size, one a frame
+-- The size cards.
+--   local s = P.Sizes(parent, width, { pick = function(size), look = as for P.Stage })
+--   s:Set(picked, used, locked)   highlights one card and badges one "In use". locked: dimmed, can't be clicked.
+--   s:Draw(style, bars, from)     draws the layout at each size (S:Lay)
 --   s.cards[size], s.painter
--- MOST: a card's most width; LINES: the room for its words' second line.
+-- MOST is a card's largest width, LINES the extra height for a second line of words.
 local SIZES = { MOST = 320, LINES = 14 }
 function P.Sizes(parent, width, opts)
 	opts = opts or {}
@@ -2164,7 +2121,7 @@ function P.Sizes(parent, width, opts)
 	for i, key in ipairs(keys) do
 		local card = CardBase(f)
 		card.id = key
-		card.stage = Stage(card, max(1, wide - 2 * GAL.EDGE), { band = true, look = opts.look })
+		card.stage = Stage(card, max(1, wide - 2 * GAL.EDGE), { look = opts.look, bare = true })
 		card.picture = card.stage.holder
 		CardWords(card)
 		card.short:SetWordWrap(true)
@@ -2203,11 +2160,11 @@ function P.Sizes(parent, width, opts)
 	return f
 end
 
--- The small drawings beside the choices: each block of buttons stands in a housing of its own, a steel edge round
--- the HUD's graphite, as the bars do on screen. HOUSED: from the buttons to the edge's outside.
-local HOUSED = 2
+-- Small drawings of the bars, side bars and bags, for next to a choice
 
--- A housing behind the buttons from (x, y), w x h, in f; returns its two textures.
+local HOUSED = 2   -- how far the frame round the buttons sticks out
+
+-- Draws the frame behind the buttons at x, y. Returns its two textures.
 local function Housing(f, x, y, w, h)
 	local edge = f:CreateTexture(nil, "BACKGROUND")
 	edge:SetPoint("BOTTOMLEFT", x - HOUSED, y - HOUSED)
@@ -2220,9 +2177,8 @@ local function Housing(f, x, y, w, h)
 	return edge, fill
 end
 
--- A small drawing of the bars of a step: three rows of twelve from the floor up, the side bars
--- beside them (the first at the right), each block in its housing. f:Paint(have, want): what step `have` has in
--- the text color, what `want` adds in the accent, every other button an empty slot. Either may be nil.
+-- The bars you have. f:Paint(have, want) draws the bars of `have` in the text color and the ones `want` adds in the
+-- accent. Both are { rows =, sides = } like Layout.STEPS, or nil.
 function P.BarsDrawing(parent, dot, gap)
 	dot, gap = dot or 5, gap or 1
 	local f = CreateFrame("Frame", nil, parent)
@@ -2265,8 +2221,8 @@ function P.BarsDrawing(parent, dot, gap)
 	return f
 end
 
--- A small drawing of where the bag buttons are. f:Paint("window"): the bags with a column of slots at
--- their side, in the accent; f:Paint("screen"): the menu's row with the bags' row under it. Each in its housing.
+-- Where the bag buttons are: f:Paint("window") for a column beside your open bags, f:Paint("screen") for a row under
+-- the menu.
 function P.BagsDrawing(parent)
 	local f = CreateFrame("Frame", nil, parent)
 	local o = HOUSED
@@ -2279,7 +2235,7 @@ function P.BagsDrawing(parent)
 		t:SetPoint("TOPLEFT", o + x, -y)
 		table.insert(f.sets[set], { t, lit })
 	end
-	-- The housings, by their foot from the drawing's: the bags and their column; the menu's row and the bags' row.
+	-- `top` counts from the top, like Dot's y. Housing counts from the bottom.
 	local function House(set, x, top, w, h)
 		local edge, fill = Housing(f, o + x, 24 - top - h, w, h)
 		table.insert(f.housings[set], edge)
@@ -2308,9 +2264,8 @@ function P.BagsDrawing(parent)
 	return f
 end
 
--- A small drawing of the side bars beside the bars: f:Paint(out, there), each { left =, right = }. A bar out
--- stands as its block of buttons in its housing, in the accent; one tucked away is only its pull, a line at the
--- bars' side; with no bar on that side (there) nothing stands there.
+-- The side bars. f:Paint(out, there), both { left =, right = }: `there` is whether you have that bar, `out` whether it
+-- shows. If it's tucked away, only the pull of its drawer is drawn.
 function P.SidesDrawing(parent)
 	local dot, gap, apart = 4, 1, 2 * HOUSED + 3
 	local rowsW, block = 10 * dot + 9 * gap, 2 * dot + gap
@@ -2338,7 +2293,6 @@ function P.SidesDrawing(parent)
 			Dot(f.blocks.right, block + apart + rowsW + apart + i * (dot + gap), row)
 		end
 	end
-	-- A tucked bar's pull: astride the seam beside the bars' housing.
 	for side, x in pairs({ left = block + apart - HOUSED - 3, right = block + apart + rowsW + HOUSED + 1 }) do
 		local t = f:CreateTexture(nil, "ARTWORK")
 		t:SetSize(2, tall)
@@ -2363,30 +2317,26 @@ function P.SidesDrawing(parent)
 	return f
 end
 
--- The section: the layouts, the size and the bars, a line and a button
+-- The layouts page in the /shy window
 
--- WIDE: the section's widest; LIST: the layouts' cards, their search with them; ROW: the size's choices; ROW_GAP:
--- between the rows; SIZE_W: their width; LABEL: a choice's name to the choice; BUTTON: the button's width; LINE:
--- the line's room, two lines of words.
--- The Screen room's measures. ROW: the row over the cards; BETWEEN: its search and its button, where it has them;
--- APART: between its parts; UNDER: from it to the cards; TALL: the cards' room until told; RESET, RESET_W, RESET_GAP:
--- the button that puts the console back, and from it to its words; SMALL: fewer cards to a row on a page under that
--- wide. PAIR: two designs drawn side by side on the bar at the room's foot, each that wide, and between them.
+-- Sizes for the page.
+--   ROW       the row above the cards. APART is between its parts, BETWEEN between its search and button.
+--   UNDER     from that row to the cards
+--   TALL      the page's height if the caller doesn't give one
+--   RESET, RESET_W, RESET_GAP   the reset button's height, width and gap to its words
+--   PAIR      the two pictures on the bar at the bottom while you try another design
 local M = { ROW = 26, BETWEEN = 8, UNDER = 12, APART = 20, TALL = 400, RESET = 30, RESET_W = 180, RESET_GAP = 14,
-	SMALL = { under = 600, perRow = 3 }, PAIR = { wide = 82, gap = 6 } }
+	PAIR = { wide = 82, gap = 6 } }
 local sections = {}
 
--- A live pick asks for no reload. As the window closes it stays on, or yours comes back. A pick still being worn
--- is waited for (`tries` at most), so it isn't dropped.
--- The game applied the layout for an addon, so what its Edit Mode wrote stays tainted until the next reload
--- (Layout.Owed). Two things answer that, and neither asks as the window closes: the game's own Edit Mode reloads
--- before it opens (Shy.HUD.EditModeWritten), and a reload is asked for once the game blocks something of the
--- family's after such a pick (BLOCKED, below).
+-- Picking a layout needs no reload, but it leaves the game's Edit Mode tainted until the next one (Layout.Owed).
+-- Opening Edit Mode reloads first (HUD.EditModeWritten). Otherwise we only ask for a reload once the game blocks one of
+-- our addons.
+--   tries, WAIT, TRIES   when the window closes while a pick is still being applied, look again every WAIT seconds,
+--                        TRIES times at most
 local owe = { tries = 0, WAIT = 0.1, TRIES = 20,
 	BLOCKED = "The game blocked something after your layout changed. A reload clears it." }
 
--- The game blocked a protected action of the family's, and a layout was applied from here since the last reload:
--- the reload is asked for now, once. (In a fight the panel waits for its end.)
 do
 	local blocked = CreateFrame("Frame")
 	blocked:RegisterEvent("ADDON_ACTION_BLOCKED")
@@ -2398,7 +2348,7 @@ do
 	end)
 end
 
--- (In the room's tabs a part is put away with its tab: the room still on show, nothing was left.)
+-- Whether you still have the layouts page open, on any of its tabs (section.host is the page).
 local function AnyShown()
 	for _, section in ipairs(sections) do
 		if (section.host or section):IsVisible() then return true end
@@ -2406,13 +2356,13 @@ local function AnyShown()
 	return false
 end
 
--- A frame after a section hid, or the window closed. (The room hides and shows its sections as it lays them
--- out again: still shown a frame later, nothing was left.)
+-- Runs a frame after a section hides or the window closes. The page also hides its sections for a moment when it lays
+-- them out again, so check if you really left.
 local function Left()
 	local L = ns.Layout
 	if AnyShown() then return end
-	P.Ask()   -- (the bar at the window's foot goes with the room)
-	-- Setup took the window: its Finish reloads, and closing it asks.
+	P.Ask()
+	-- Setup is using the window now and handles this itself.
 	if Shy.Hub.Lent() then return end
 	if L.Wearing() and owe.tries < owe.TRIES then
 		owe.tries = owe.tries + 1
@@ -2420,19 +2370,16 @@ local function Left()
 		return
 	end
 	owe.tries = 0
-	-- (Yours stood before the pick, and it wasn't kept: yours again. Else what is on the screen stays.)
-	-- (No reload is coming: what the pick switched on is told now.)
-	-- (A design previewed and not kept: what stood comes back too.)
+	-- You left without answering. Your own layout or an earlier design comes back. Otherwise the pick stays.
 	if L.Previewing() then
 		local mine, was = P.Tried() or P.Designing() ~= nil, P.Was()
 		P.Let()
 		if mine then P.Undo(was) else L.Keep(true) end
 	end
-	P.Gone()   -- (your keys put back here: nothing of them shows once the window is left)
+	P.Gone()
 end
 local function Leave() C_Timer.After(0, Left) end
--- (The picks behind the room's parts, further down: whether yours stood before the one being tried, what stood, let
--- go of, and your keys put back here forgotten. P.Undo puts back what stood.)
+-- Placeholders. The real ones are further down.
 function P.Designing() return nil end
 function P.Tried() return false end
 function P.Was() return nil end
@@ -2440,26 +2387,16 @@ function P.Let() end
 function P.Gone() end
 function P.Ask() end
 
--- A pick of the console's layout, size or bars from outside the section (the Settings list): as a row's. With the
--- console in use and as laid out, on the screen at once, with no reload. Not set up, or a layout you changed
--- yourself: the console is laid out fresh with it, with a reload.
---   P.Wear(field, value)   field: "style" or "size"
+-- Changes the layout or size from the Settings list, live. field: "style" or "size".
 function P.Wear(field, value)
 	local L = ns.Layout
 	if InCombatLockdown() then return L.Report(false, "combat") end
-	-- (Every bar: a console whose bars still grow with the character gets them all at its next setting up.)
 	local pick = { style = L.Style(), size = L.Size(), grow = false }
 	pick[field] = value
 	local opts = {}
 	if pick.grow ~= L.Grows() then opts.grow = pick.grow end
-	if not L.IsActive() or L.Custom() then
-		if L.Previewing() then L.Keep() end
-		if field == "style" then ns.GryphonsOff(pick.style) end
-		return L.Report(L.SetUp(pick.size, pick.style, next(opts) and opts or nil))
-	end
-	if pick.style == L.Style() and pick.size == L.Size() and pick.grow == L.Grows() then return true end
+	if L.IsActive() and pick.style == L.Style() and pick.size == L.Size() and pick.grow == L.Grows() then return true end
 	opts.picked = field == "style"
-	-- (Its bars and your keys as a card's pick has them: P.Choose.)
 	local bars = P.Next(field, value)
 	P.KeysTo(bars)
 	opts.step = P.Step(bars)
@@ -2472,13 +2409,12 @@ function P.Wear(field, value)
 	return ok
 end
 
--- The cooldown manager or the display switched (Options.lua): the game's switches set now, and the console in use
--- laid out again with them as a pick is, with no reload. Not set up, or a layout you changed yourself: only the
--- switches; the next setup lays it out.
+-- Applies the cooldown manager settings (Options.lua) and lays the screen out again to fit them. If no layout of ours
+-- is in use or you've moved pieces of it, only the game's settings change.
 function P.Switch()
 	local L = ns.Layout
 	if InCombatLockdown() then return L.Report(false, "combat") end
-	-- (The plate alone: written again with the rows as they are now, live in setup.)
+	-- You use our cooldown manager without a layout (Layout.PlateUp).
 	if not L.IsActive() and L.Plated() then
 		local setup = Shy.Setup
 		return L.Report(L.PlateUp({ live = setup ~= nil and setup.IsOpen ~= nil and setup.IsOpen() }))
@@ -2488,7 +2424,6 @@ function P.Switch()
 		T:Apply()
 		return true
 	end
-	-- (The setup switches them, after what stood is kept for putting back.)
 	local ok, why = L.Wear(L.Size(), L.Style(), {}, function()
 		T:Apply()
 		P.Refresh()
@@ -2497,54 +2432,59 @@ function P.Switch()
 	return ok
 end
 
--- The window closing from another room: left then.
 Shy:On("SHY_HUB_CLOSED", Leave)
 
--- The console's parts of the /shy window's Screen room, a tab each (ShyDock.lua): the layouts as cards right under
--- the tabs (P.Section), the sizes as cards (P.SizeSection), the way back to a fresh console (P.ResetSection). One
--- set of picks behind them all.
--- A pick goes on the screen at once (Layout.Wear), whatever stood there: the console as laid out, one you changed
--- by hand, or a layout of your own. What stood is held, and Go back puts it there again in one press. The console
--- as it was laid out: the pick stays as the window closes, with no reload. Yours (changed by hand, or your own
--- layout): it comes back as you close the window, unless you press Keep it.
--- While a pick is held the window waits on your answer, on a bar at its foot (P.Ask): Keep it or Go back. The other
--- rooms are out of reach until then; the cards and the sizes are not, so one layout after another can be tried.
--- own: the pick being worn; was: what stood before the first pick still held ({ mine = it was your own, keys = yours
--- were laid out }); gone: your keys were put back for a layout picked while the window was open
+-- Trying layouts. P.Section, P.SizeSection and P.ResetSection are tabs of one page (ShyDock.lua) and share this state.
+-- A pick shows on screen at once (Layout.Wear). A bar at the bottom then asks if you want to keep it or go back
+-- (P.Bar), and you can't open another page until you answer. You can pick other cards meanwhile. If you close the
+-- window instead, see Left above.
+--   K.own     the pick being applied
+--   K.game    the row of the game layout you're trying (P.GameCards)
+--   K.was     what you had before the first pick: { mine = it was your own layout, keys = ShyKeys was on your bars,
+--             card = its card, designs = the design of each layout }
+--   K.gone    your keys were taken off because a pick here doesn't have room for them
+--   K.sides   the side bars you switched on yourself, and on which layout
+--   K.hand    the last pick after you changed your bars here. Its `set` counts while its bars are still the ones on, so
+--             a bar you put away stays away on the next layout, even with buttons on it
 local K = {}
 
--- Your bars now, as a P.Steps table: the game's switches. With your keys laid out they stand on every bar, so the
--- layout's own are yours then.
+-- Returns the bars you have on (a P.Steps table). ShyKeys turns them all on, so with your keys laid out it's the bars
+-- the layout comes with.
 local function BarsNow(style)
 	if P.Keys.Laid() then return P.Worn(style) end
 	local on = ns.Layout.Toggles()
-	return P.Steps(on[1] and (on[2] and 3 or 2) or 1, on[3], on[4])
+	return P.Steps(on[2] and 3 or on[1] and 2 or 1, on[3], on[4])
 end
 
--- What is picked: the layout, its size, its bars (without your keys) and whether your keys stand on them.
+-- Returns the current pick. `bars` leaves out the ones ShyKeys adds, `keys` says whether it's on.
 local function Picks()
 	local L = ns.Layout
 	if K.own then return K.own end
 	local style = L.Style()
 	return { style = style, size = L.Size(), grow = false, bars = BarsNow(style), keys = P.Keys.Laid() }
 end
--- The bars a pick is worn with: every bar for your keys, else its own.
+-- Returns the bars a pick ends up with, with the ones ShyKeys adds.
 local function Step(pick) return pick.keys and P.KEYED or pick.bars end
--- Do the game's switches stand as `step` has them?
+-- Whether the bars in `step` are exactly the ones you have on now.
 local function Stands(step)
 	local on = ns.Layout.Toggles()
 	return (on[1] and true or false) == step.bar2 and (on[2] and true or false) == step.bar3
 		and (on[3] and true or false) == step.right and (on[4] and true or false) == step.left
 end
--- Your keys about: laid out, or put back for a layout picked here. Only then is anything of them shown.
+-- Whether to show anything about ShyKeys: it's on, or was until you picked something here.
 local function KeysAbout() return Shy.Keys ~= nil and (P.Keys.Laid() or K.gone == true) end
 
--- The pick `field` = `value` makes of `p` (Picks'). A layout comes with its own bars, but for what you set by hand
--- (P.Carried). Your keys stay on a layout that holds them, come back to one where a pick here had put them back, and
--- go for one with fewer bars: Keep keys over the cards brings them back.
-local function Next(p, field, value)
-	-- (What you set by hand: held while you pick, else read off the layout in use.)
-	local set = p.set or P.SetByHand(p.style, p.bars, p.size)
+-- Returns which bars of a pick you changed yourself (P.SetByHand).
+local function SetOf(p)
+	if p.set then return p.set end
+	if K.hand and K.hand.bars == p.bars then return K.hand.set end
+	return P.SetByHand(p.style, p.bars, p.size)
+end
+
+-- Returns a new pick: `p` with one field changed. A new layout brings its bars, except for what you changed yourself
+-- (P.Carried). ShyKeys turns off on a layout without room for it, and on again on one that has it.
+local Next = P.OnNowOnce(function(p, field, value)
+	local set = SetOf(p)
 	local pick = { style = p.style, size = p.size, grow = p.grow, bars = p.bars, keys = p.keys, set = set }
 	if field == "style" then
 		pick.style, pick.bars = value, P.Carried(value, p.bars, set, p.size)
@@ -2553,8 +2493,9 @@ local function Next(p, field, value)
 		pick.keys = value and true or false
 	elseif field == "bars" then
 		pick.bars = value
-		local rows, was = value.bar3 and 3 or value.bar2 and 2 or 1, p.bars.bar3 and 3 or p.bars.bar2 and 2 or 1
-		-- (A side bar the rows took away or brought back was not set by hand: K.sides says what you switched.)
+		local rows, was = Console.RowsOf(value), Console.RowsOf(p.bars)
+		-- If the number of rows changed too, a side bar may have gone or come back for lack of room. That's not your
+		-- change.
 		local fits = rows ~= was
 		pick.set = { rows = set.rows or fits or nil, left = set.left or not fits and value.left ~= p.bars.left or nil,
 			right = set.right or not fits and value.right ~= p.bars.right or nil }
@@ -2562,10 +2503,10 @@ local function Next(p, field, value)
 		pick[field] = value
 	end
 	return pick
-end
+end)
 
--- Your keys laid out or put back as `pick` has them, before its bars are switched (so the layout's switch is the one
--- that stands). -> whether they stand so; refused, said why and `pick` follows what stands.
+-- Turns ShyKeys on or off to match `pick`. Call it before switching the bars, because ShyKeys switches them too.
+-- Returns false if that didn't work. Then it tells you why and sets pick.keys to what you have.
 local function KeysTo(pick)
 	local laid = P.Keys.Laid()
 	if not Shy.Keys or pick.keys == laid then return true end
@@ -2579,24 +2520,24 @@ local function KeysTo(pick)
 	if not pick.keys then K.gone = true end
 	return true
 end
--- (For the Settings list's picks, P.Wear: the same rules a card's pick goes by.)
+-- For P.Wear.
 function P.Next(field, value) return Next(Picks(), field, value) end
 P.KeysTo, P.Step = KeysTo, Step
 
--- The card of what is on the screen with nothing tried: our layout in use as it was laid out, one of the game's own,
--- or "yours" (a layout of your own, or ours with pieces you moved). Held with a pick as K.was.card: the card that
--- takes you back.
+-- Returns the id of the card for the layout on screen now: a style, or the id of a P.GameCards row. "yours" if you've
+-- changed it or made it yourself.
 function P.Standing()
 	local L = ns.Layout
-	if L.IsActive() then return L.Custom() and "yours" or L.Style() end
+	if L.Changed() then return "yours" end
+	if L.IsActive() then return L.Style() end
 	for _, def in ipairs(P.GAME.presets) do
 		if L.OnPreset(def.preset) then return def.id end
 	end
 	return "yours"
 end
 
--- What stood before the first pick held, there again, your keys with it: put back before the bars go back, laid out
--- again once they are.   P.Undo(was)   was: K.was (P.Was)
+-- Puts back what you had before the first pick. `was` is K.was. ShyKeys comes off before the bars change back, and goes
+-- on after.
 function P.Undo(was)
 	local L = ns.Layout
 	local laid = P.Keys.Laid()
@@ -2609,10 +2550,20 @@ function P.Undo(was)
 	end
 end
 
--- A click on a layout or a size, Keep keys or As designed, or your bars.   P.Choose(field, value, design)
---   field: "style", "size", "keys" (true: your keys kept on the layout) or "bars" (a P.Steps table)
---   design: with a layout, the design of it to put on (Console.DESIGNS); nil: the one this character is on
-function P.Choose(field, value, design)
+-- Returns what you have now, for K.was.
+local function Before()
+	local L = ns.Layout
+	P.OnNow()   -- so the first card keeps saying what you had
+	return { mine = not L.IsActive() or L.Changed(), keys = P.Keys.Laid(), card = P.Standing(),
+		designs = Shy.CopyTable(ns.char.designs or {}) }
+end
+
+-- Tries a pick live.
+--   field    "style", "size", "keys" (true or false) or "bars" (a P.Steps table)
+--   design   for "style": which design of the layout. nil keeps the one you're on.
+--   again    true: set the layout up again even if it's in use and L.Changed() is false. Chat tabs you docked or took
+--            out don't count as a change there. Ignored during a try, so a second click doesn't repeat it.
+function P.Choose(field, value, design, again)
 	local L = ns.Layout
 	if InCombatLockdown() then return end
 	local p = Picks()
@@ -2621,26 +2572,36 @@ function P.Choose(field, value, design)
 	if design == Console.Rev(base or p.style) then design = nil end
 	local pick
 	if design then
-		-- (Another design: what you set by hand is read off the one worn, the bars it comes with off its own tables.)
-		p.set = p.set or P.SetByHand(p.style, p.bars, p.size)
+		-- Read your own changes against the design you have now, before Console.As switches to the new one.
+		p.set = SetOf(p)
 		pick = Console.As(base, design, Next, p, field, value)
 	else
 		pick = Next(p, field, value)
 	end
-	local yours = not L.IsActive() or L.Custom()
+	local yours = not L.IsActive() or L.Changed()
 	local laid = P.Keys.Laid()
-	if not design and not yours and not K.own and pick.style == L.Style() and pick.size == L.Size() and pick.grow == L.Grows()
-		and pick.keys == laid and Stands(Step(pick)) then return P.Refresh() end
 	local held = L.Previewing()
-	-- (designs: each layout's as they stood, so a design tried is known from one kept. P.Designing.)
+	local same = not design and not yours and not K.own and pick.style == L.Style() and pick.size == L.Size() and pick.grow == L.Grows()
+		and pick.keys == laid and Stands(Step(pick))
+	if same and (held or not again) then return P.Refresh() end
 	if not held then
-		K.was = { mine = yours and true or false, keys = laid, card = P.Standing(), designs = Shy.CopyTable(ns.char.designs or {}) }
+		K.was = Before()
+		-- Or the next click on this layout's card would count as going back to it (P.Section).
+		if same then K.was.card = P.YOURS.id end
 	end
 	if not KeysTo(pick) and field == "keys" then
 		if not held then K.was = nil end
 		return P.Refresh()
 	end
-	-- (The bars are told as the pick has them. A layout picked: its gryphons off with it.)
+	-- ShyKeys came off, so the bars hold your own buttons again and P.Used can say which ones you need.
+	if laid and not P.Keys.Laid() then
+		if design then
+			pick.bars = Console.As(base, design, P.Carried, pick.style, pick.bars, pick.set, pick.size)
+		else
+			pick.bars = P.Carried(pick.style, pick.bars, pick.set, pick.size)
+		end
+	end
+	K.hand = (field == "bars" or K.hand and K.hand.set == pick.set) and pick or nil
 	local opts = { picked = field == "style", step = Step(pick), design = design }
 	if pick.grow ~= L.Grows() then opts.grow = pick.grow end
 	K.own, K.game = pick, nil
@@ -2651,7 +2612,6 @@ function P.Choose(field, value, design)
 	end)
 	if not ok then
 		K.own = nil
-		-- (Not worn: your keys as they stood.)
 		if P.Keys.Laid() ~= laid then
 			if laid then P.Keys.Lay() else P.Keys.Unlay() end
 		end
@@ -2661,22 +2621,22 @@ function P.Choose(field, value, design)
 	P.Refresh()
 end
 
--- Your bars on the layout picked, from the line over the cards or the Settings list, worn as a card's pick is.
---   P.Bars(field, value)   field: "rows" (1 to 3), "left" or "right" (true or false), "sides" ("none", "left",
---                          "right" or "both")
--- Set by hand: the bars aren't offered again until your abilities need more than these (Grow.lua).
+-- Changes your bars live, from the row above the cards or the Settings list. field: "rows" (1 to 3), "left" or "right"
+-- (true or false), or "sides" ("none", "left", "right" or "both").
 function P.Bars(field, value)
 	local L = ns.Layout
 	if InCombatLockdown() then return L.Report(false, "combat") end
 	local p = Picks()
 	local b = p.bars
-	local rows, right, left = b.bar3 and 3 or b.bar2 and 2 or 1, b.right, b.left
-	-- (The side bars you mean: those you switched on this layout, else its own while the rows left them no room.)
+	local rows, right, left = Console.RowsOf(b), b.right, b.left
+	local used = P.Used()
+	-- Side bars can be off only because there's no room. Then go by what you last switched on for this layout, or else
+	-- the ones it comes with.
 	local wish = K.sides and K.sides.style == p.style and K.sides
 	if wish then
 		right, left = wish.right, wish.left
 	elseif not right and not left then
-		local fit = { P.SidesFit(p.size, p.style, rows, P.From(), true, true) }
+		local fit = { P.SidesFit(p.size, p.style, rows, P.From(), true, true, used) }
 		if not fit[1] and not fit[2] then
 			local wears = Console.Wears(p.style)
 			right, left = wears.right, wears.left
@@ -2692,41 +2652,52 @@ function P.Bars(field, value)
 		left, right = value == "left" or value == "both", value == "right" or value == "both"
 	end
 	K.sides = { style = p.style, right = right, left = left }
+	-- Don't offer more bars until you have more abilities than you do now (Grow.lua).
 	ns.char.asked = max(ns.char.asked or 0, L.StepFor(L.Abilities()))
-	right, left = P.SidesFit(p.size, p.style, rows, P.From(), right, left)
+	right, left = P.SidesFit(p.size, p.style, rows, P.From(), right, left, used)
 	P.Choose("bars", P.Steps(rows, right, left))
 end
--- Your bars as the pick has them: rows (1 to 3), left, right. Your keys on: every bar.
+-- Returns your bars: rows (1 to 3), left, right.
 function P.BarsShown()
 	local p = Picks()
 	local b = Step(p)
-	return b.bar3 and 3 or b.bar2 and 2 or 1, b.left, b.right
+	return Console.RowsOf(b), b.left, b.right
 end
--- Why your bars can't be changed now (your keys stand on every bar), or nil.
+-- Returns why you can't change your bars now, or nil.
 function P.BarsLocked()
 	if Picks().keys then return P.KEYS_LINE.locked end
 	return nil
 end
--- Does the layout picked have a place for that side bar with the rows picked?
+-- Whether the picked layout has room for that side bar.
 function P.SideThere(side)
 	local p = Picks()
-	local rows = P.BarsShown()
-	local right, left = P.SidesFit(p.size, p.style, rows, P.From(), true, true)
+	local rows, from = P.BarsShown(), P.From()
+	local right, left = P.SidesFit(p.size, p.style, rows, from, true, true, P.Used())
 	if not (side == "left" and left or side == "right" and right) then return false end
-	return P.SidesThere(p.size, p.style, rows, P.From())[side] == true
+	return P.SidesThere(p.size, p.style, rows, from)[side] == true
 end
--- Are the layout picked's side bars yours to switch? (Not the middle's deck: it follows the rows.)
+-- Whether you can switch the picked layout's side bars (P.Sided).
 function P.BarsSided()
 	return P.Sided(Picks().style)
 end
 
--- A click on one of the game's own layouts (P.GameCards' row): on the screen at once, held as a console's pick is.
+-- Puts a row of P.FirstCards on screen as a try. Returns what Layout.TryGame does.
+function P.WearRow(row, done)
+	local L = ns.Layout
+	if row.key then return L.TryYours(row.key, done) end
+	return L.TryGame(row.preset)
+end
+
+-- Tries one of the game's layouts live, or your own version of a layout. `game` is a row from P.FirstCards.
 function P.TryGame(game)
 	local L = ns.Layout
-	if InCombatLockdown() or game.off() then return end
+	if InCombatLockdown() or game.here and game.here() then return end
 	local held = L.Previewing()
-	if not held then K.was = { mine = (not L.IsActive() or L.Custom()) and true or false, card = P.Standing() } end
-	local ok, why = L.TryGame(game.preset)
+	if not held then K.was = Before() end
+	local ok, why = P.WearRow(game, function()
+		T:Apply()
+		P.Refresh()
+	end)
 	if ok then
 		K.own, K.game = nil, game
 	else
@@ -2742,8 +2713,8 @@ function P.Was() return K.was end
 function P.Let() K.was, K.own, K.game, K.sides = nil, nil, nil, nil end
 function P.Gone() K.gone = nil end
 
--- A design being previewed: the layout picked stands in another design than this character had it in before the
--- first pick held. -> its layout, the design on the screen, the design it had. nil: none.
+-- If you're trying another design of a layout you've used, returns the layout, the design on screen and the one you
+-- had. Otherwise nil.
 function P.Designing()
 	local had = K.was and K.was.designs
 	if not had or K.game or not ns.Layout.Previewing() then return nil end
@@ -2752,8 +2723,8 @@ function P.Designing()
 	if had[base] == nil or had[base] == now then return nil end
 	return base, now, had[base]
 end
--- What a layout's card offers of its designs, with nothing tried. "newer": this character has it in a design before
--- the newest, and a click tries the newest. "earlier": it is the layout in use, on a later design.
+-- Which design a layout's card offers. "newer": you've used it in an old design, and a click tries the newest.
+-- "earlier": you're using it now and can go back a design. nil for neither, or while you're trying something.
 function P.Offers(style)
 	local L = ns.Layout
 	local base = Console.Base(style)
@@ -2763,17 +2734,15 @@ function P.Offers(style)
 	return on > 1 and Console.Base(P.Standing()) == base and "earlier" or nil
 end
 
--- What is on the screen is yours now: nothing comes back as you leave. false: still being put on, not kept.
+-- Keeps what you're trying. Returns false if it's still being applied.
 function P.Keep()
 	local L = ns.Layout
 	if L.Wearing() then return false end
-	-- (No reload is coming: what the pick switched on is told now.)
 	if L.Previewing() then L.Keep(true) end
 	K.was, K.own, K.game, K.sides = nil, nil, nil, nil
 	P.Refresh()
 end
 
--- What stood before the first pick, there again.
 function P.Back()
 	local L = ns.Layout
 	if InCombatLockdown() or not L.Previewing() then return end
@@ -2783,35 +2752,37 @@ function P.Back()
 	P.Refresh()
 end
 
--- The console set up again as it is: every piece back in its place and at its size, with a reload.
+-- Sets the layout up from scratch, live, so every piece goes back to its place and size. It's kept at once.
 function P.Fresh()
 	local L = ns.Layout
 	if InCombatLockdown() then return L.Report(false, "combat") end
 	local p = Picks()
-	local opts
+	-- Your bars stay on or off as they are, unless some were still hidden: then all of them come on.
+	local opts = { step = L.BarsNow() }
 	if p.grow ~= L.Grows() then opts = { grow = p.grow } end
-	-- (What live picks put on is kept: the reload settles it too.)
 	if L.Previewing() then L.Keep() end
 	K.was, K.own, K.game, K.sides = nil, nil, nil, nil
-	local ok = L.Report(L.SetUp(p.size, p.style, opts))
+	local ok = L.Report(L.Wear(p.size, p.style, opts, function()
+		T:Apply()
+		L.Keep(true)
+		P.Refresh()
+	end))
 	P.Refresh()
 	return ok
 end
 
--- The bar at the foot of the Screen room (Shy.HubBar). It always stands, so nothing over it moves. A pick held: what
--- you're trying, with Keep it and Go back, and it keeps you in the room until you answer. Nothing held: how your
--- layout stands (Told), with the button that has something to do.
+-- The bar at the bottom of the page (Shy.HubBar). While you're trying something it asks if you want to keep it.
+-- Otherwise it says what you have now (Told).
 local Told
--- The design you had and the one you're previewing, drawn side by side: the bar's lead. Each with its design's own
--- bars but the one on the screen, which has yours. Drawn again only for another pair. nil: it couldn't be drawn.
+-- Returns a frame with pictures of the design you had and the one you're trying, or nil if drawing them fails.
 local function Pair(base, had, now)
 	local L = ns.Layout
 	local pair = K.pair
 	if not pair then
 		pair = CreateFrame("Frame")
 		pair:Hide()
-		pair.was = Stage(pair, M.PAIR.wide, { band = true })
-		pair.now = Stage(pair, M.PAIR.wide, { band = true })
+		pair.was = Stage(pair, M.PAIR.wide)
+		pair.now = Stage(pair, M.PAIR.wide)
 		pair.arrow = pair:CreateTexture(nil, "ARTWORK")
 		local size = UI.GlyphArt(pair.arrow, "right")
 		UI.Tint(pair.arrow, DIM)
@@ -2827,7 +2798,7 @@ local function Pair(base, had, now)
 		and pair.bars == bars and pair.from == from then return pair end
 	local ok, err = pcall(function()
 		local planner = L.Planner(p.size)
-		Console.As(base, had, pair.was.Lay, pair.was, p.size, p.style, Console.As(base, had, P.Worn, p.style), from, planner)
+		Console.As(base, had, pair.was.Lay, pair.was, p.size, p.style, Console.As(base, had, P.Shown, p.style, P.Used()), from, planner)
 		pair.now:Lay(p.size, p.style, bars, from, planner)
 	end)
 	if not ok then
@@ -2842,13 +2813,12 @@ function P.Bar()
 	if not L.Previewing() then return Told() end
 	local ask = K.ask
 	if not ask then
-		-- (Keep it keeps what is on the screen, with no reload.)
+		-- hold: you can't leave the page until you answer.
 		ask = { yes = "Keep it", no = "Go back", hold = true, onYes = function() return P.Keep() end, onNo = function() P.Back() end }
 		K.ask = ask
 	end
-	local name = K.game and K.game.title or P.STYLES[Picks().style] or "This layout"
+	local name = K.game and (K.game.said or K.game.title) or P.STYLES[Picks().style] or "This layout"
 	local mine = K.was ~= nil and K.was.mine == true
-	-- (Another design of a layout you've had: what it changes, and the two drawn. It comes back as the window closes.)
 	local base, now, had = P.Designing()
 	if base then
 		ask.words = (now > had and P.DESIGN.newer or P.DESIGN.older):format(name)
@@ -2861,19 +2831,20 @@ function P.Bar()
 	ask.noOff = InCombatLockdown() and "After the fight." or nil
 	return ask
 end
--- What it says changed: read again.
+-- Updates the bar at the bottom.
 function P.Ask() Shy.HubBarAgain("screen") end
 
--- The console the bar's button tries on your own layout: the one your build's role has, else the console in use.
+-- Returns the layout that suits your build.
 local function Suited()
 	local offer = ns.Offer
 	return offer and offer.Suited and offer.Suited({}) or ns.Layout.Style()
 end
 
--- How your layout stands, as the bar says it with nothing held: its line, the quiet one under it, and a button where
--- there is something to do. Say.fresh: the console set up again, every piece back in its place. Say.try: the console
--- your build suits tried on, held as a card's pick is. That button stands where Go back will, with Keep it dimmed
--- beside it, so a second press by mistake takes the pick back and never keeps it.
+-- Builds what the bar says while you're not trying anything. The table is reused.
+--   Say.Line(words, sub, color)   two lines of text
+--   Say.Fresh(at, label)   adds a button that sets the layout up again (P.Fresh)
+--   Say.Try(at, label)     adds a button that tries the layout for your build. It's where "Go back" will be, with
+--                          "Keep it" dimmed, so a double click can't keep the layout by accident.
 local Say = { at = {} }
 function Say.Line(words, sub, color)
 	local at = wipe(Say.at)
@@ -2897,75 +2868,71 @@ function Told()
 	local L = ns.Layout
 	if InCombatLockdown() then return Say.Line("You're in combat.", "You can change your layout after the fight.") end
 	if not L.IsActive() then
-		if not L.CanSetUp() then return Say.Line("You're on your own layout.", "Pick one to try it. Yours stays safe.") end
+		if not L.CanSetUp() then return Say.Line("This is a layout you made.", "Pick one to try it. Yours stays safe.") end
 		local name = P.STYLES[Suited()] or "Layout"
-		-- (A layout of your own: Reset tries the console your build suits, held until you keep it.)
 		if L.Custom() == "own" then
-			return Say.Try(Say.Line("You're on your own layout.", ("Reset tries %s. Yours stays safe."):format(name)), "Reset")
+			return Say.Try(Say.Line("This is a layout you made.", ("Reset tries %s. Yours stays safe."):format(name)), "Reset")
 		end
-		return Say.Try(Say.Line("You're on your own layout.", "Pick one to try it. Yours stays safe."), "Try " .. name)
+		local G = Enum.EditModePresetLayouts
+		local game = L.OnPreset(G.Modern) and LAYOUT_STYLE_MODERN or L.OnPreset(G.Classic) and LAYOUT_STYLE_CLASSIC or nil
+		return Say.Try(Say.Line(game and ("%s is on."):format(game) or "This is a layout you made.",
+			"Pick one to try it. Yours stays safe."), "Try " .. name)
 	end
 	if L.IsStale() then
-		return Say.Fresh(Say.Line("Your bars, frames or skins changed.", L.Custom() and "Set up fits your layout again, with a reload. Your changes go."
-			or "Set up fits your layout again, with a reload.", C.alert), "Set up")
+		return Say.Fresh(Say.Line("Your bars, frames or skins changed.", L.Changed() and "Refit sets your layout up again. Yours is kept with your layouts."
+			or "Refit fits your layout to them.", C.alert), "Refit")
 	end
-	if L.Grows() then return Say.Fresh(Say.Line("Some of your bars are still hidden.", "Set up turns them all on, with a reload."), "Set up") end
-	-- (Pieces you moved or sized: one press puts every one back, as the console was laid out.)
-	if L.Custom() == "changed" then
-		return Say.Fresh(Say.Line("You've moved some pieces.", "Reset puts them all back, with a reload."), "Reset")
+	if L.Grows() then return Say.Fresh(Say.Line("Some of your bars are still hidden.", "This turns them all on."), "Show all") end
+	if L.Changed() then
+		return Say.Fresh(Say.Line(("This is %s with your changes."):format(P.STYLES[L.Style()] or "your layout"),
+			"Reset shows it as designed. Yours is kept with your layouts."), "Reset")
 	end
 	return Say.Line(("%s is on."):format(P.STYLES[L.Style()] or "Your layout"), "Pick another layout to try it.")
 end
 
--- Which side bars a layout gives at a size with that many rows: racks beside the rows or rows over them, as the
--- screen has room. Planned once for each, and again when what the screen is planned from changes (`from`, P.From).
---   P.SidesThere(size, style, rows, from) -> { left = , right = , rows = }   (rows: rows over the bars, no racks;
---   the same table for the same ask: read it now)
+-- Returns which side bars a layout has room for with that many rows: { left =, right =, rows = }. `rows` is true if
+-- they become extra rows above your bars instead. Cached until `from` (P.From) changes.
 local sided = {}
 function P.SidesThere(size, style, rows, from)
 	if sided.from ~= from then
 		wipe(sided)
 		sided.from = from
 	end
-	-- (The game's gryphons take room beside the bars: with them a narrow screen may make the side bars rows.)
-	-- (And the design worn: one worn for a single ask keeps its own answer.)
+	-- The gryphons take room beside the bars. Console.As can switch the design for one call, so that's in the key too.
 	local key = tostring(size) .. "|" .. tostring(style) .. "|" .. tostring(rows) .. "|" .. tostring(ns.Gryphons())
 		.. "|" .. Console.Rev(style)
 	local there = sided[key]
 	if not there then
 		local g = ns.Layout.Plan(size, true, style, P.Steps(rows, true, true))
-		-- (A bar with a place: beside the bars, in a rack of its own or the two bars' one block, or a row over them.)
 		local rack = g.rack or {}
 		there = { left = rack.left == true, right = rack.right == true, rows = g.sideRows == true }
 		sided[key] = there
 	end
 	return there
 end
--- The side bars a pick gets with `rows` on `style`: the ones you want, as the layout has room for them. A layout that
--- racks them beside more rows has none beside fewer: they go, never stacked over the bars as rows you didn't pick.
--- The middle's deck follows the rows (Console.Mid).   P.SidesFit(size, style, rows, from, right, left) -> right, left
+-- Returns the side bars you get out of the ones you want (right, left). If they'd fit beside three rows but not beside
+-- this few, you get only the ones in `used` (P.Used, or nil), as extra rows. In Console.Mid layouts they depend on the
+-- rows.
 P.MOST_ROWS = 3
-function P.SidesFit(size, style, rows, from, right, left)
+function P.SidesFit(size, style, rows, from, right, left, used)
 	if Console.Mid(style) then return true, rows >= 2 end
 	if P.SidesThere(size, style, rows, from).rows and not P.SidesThere(size, style, P.MOST_ROWS, from).rows then
-		return false, false
+		if not used then return false, false end
+		return right and used.right or false, left and used.left or false
 	end
 	return right and true or false, left and true or false
 end
--- Whether the layout's side bars are yours to switch (not the middle's deck, which follows the rows).
+-- Whether you can switch this layout's side bars yourself.
 function P.Sided(style)
 	return not Console.Mid(style)
 end
 
--- Your bars on the layout picked, in one compact strip: how many rows, and each side bar on or off. Every part keeps
--- its place whatever is picked. A side bar the layout has no place for is dimmed, and so are both where they follow
--- the rows. Closed and dimmed while your keys stand on every bar, or no layout of ours is picked: its hover says why.
---   P.BarsStrip(parent, get, set, there, locked, sided) -> frame, as wide as it comes to
---     get() -> rows, left, right    set(field, value): "rows" (1 to 3), "left" or "right" (true or false)
---     there(side) -> whether the layout has a place for that side bar
---     locked() -> why, or nil, and whether there are no bars of a layout to show (no row is lit)
---     sided() -> whether the side bars are switches here
---   strip:Refresh()
+-- The controls for your bars: how many rows, and a switch for each side bar. The width is set here, not by the caller.
+--   get()               returns rows, left, right
+--   set(field, value)   as P.Bars
+--   there(side)         whether the layout has room for that side bar
+--   locked()            returns why nothing can be changed or nil, and true if no layout of ours is picked
+--   sided()             whether you can switch the side bars. Optional.
 local STRIP = { ROWS = { "1", "2", "3" }, SIDES = { { "left", "Left" }, { "right", "Right" } }, LABEL = 8, GAP = 16 }
 function P.BarsStrip(parent, get, set, there, locked, sided)
 	local f = CreateFrame("Frame", nil, parent)
@@ -2994,7 +2961,7 @@ function P.BarsStrip(parent, get, set, there, locked, sided)
 		sides[key], at = row, row
 	end
 	f.label, f.rows, f.sides, f.get, f.set = label, rows, sides, get, set
-	-- (Closed: the strip itself hears the mouse, to say why.)
+	-- While it's locked, the strip takes the mouse instead of its buttons, so it can say why.
 	f:SetScript("OnEnter", function(self)
 		if self.why then UI.Tip(self, "Bars", self.why) end
 	end)
@@ -3020,11 +2987,10 @@ function P.BarsStrip(parent, get, set, there, locked, sided)
 	return f
 end
 
--- The switch that keeps your keys on a layout picked with fewer bars than they need: off, the layout as designed; on,
--- with the bars your keys add (drawn in gold on its picture). On and dimmed on a layout that holds them anyway. Only
--- there while your keys are about, in a place of its own: nothing moves as it comes or goes.
---   P.KeepKeys(parent, choose) -> row;  choose(keep) picks one
---   row:Tell(about, style, kept)   about: your keys are about; style: the layout of ours picked (nil: none)
+-- The switch that keeps ShyKeys on a layout with too few bars for it, by turning the missing bars on. It's locked on if
+-- the layout has them all.
+--   choose(keep)                   called when you switch it
+--   row:Tell(about, style, kept)   updates it. about: show it at all. style: the picked layout, nil if not one of ours.
 P.KEYS_LINE = { keep = "Keep keys", design = "%s has %s. Your keys need every bar.", kept = "Your keys add the bars in gold.",
 	locked = "Your keys need every bar.", pick = "Pick one of our layouts first.", map = "This layout has one place for its map." }
 function P.KeepKeys(parent, choose)
@@ -3036,7 +3002,7 @@ function P.KeepKeys(parent, choose)
 		if why then UI.Tip(self, W.keep, why) end
 	end)
 	row:HookScript("OnLeave", function(self) UI.TipHide(self) end)
-	-- (The same switch as a row of a menu; nil while your keys aren't about.)
+	-- The same switch as a menu row, or nil if it's hidden.
 	function row:Item()
 		if not self.about then return nil end
 		return { text = W.keep, keep = true, on = function() return on end, disabled = not can, tip = why,
@@ -3057,15 +3023,14 @@ function P.KeepKeys(parent, choose)
 	return row
 end
 
--- The row over the cards: where the layout's map stands (Console.LOW), your keys kept on it (P.KeepKeys), and at the
--- right end your bars on it (P.BarsStrip). It always stands, every part in its place, so the cards under it never
--- move: what the layout picked has no use for is dimmed. Always one line: on a page too narrow for them all, or for the
--- search beside the tabs, it is the search with one button whose menu holds the rest (bar.tight).
---   P.WaysBar(parent, width, style, choose, strip, keep, tabs) -> frame; style() the way picked now, choose(way) wears
---   one, as a card's click does; tabs: the ones the search would stand beside
---   bar:Refresh(any)   any: a layout of ours is picked (false: none, or one of the game's tried)
---   bar:Find(search)   (tight only) the layouts' search, put at its left
---   bar.map, bar.strip, bar.keep, bar.menu (tight only)
+-- The row above the cards: which corner the map is in, the ShyKeys switch and your bars. On a narrow page it's the
+-- search box and one button, with the rest in a menu (bar.tight).
+--   style(), choose(style)   returns and changes the picked layout or way
+--   strip, keep              from P.BarsStrip and P.KeepKeys
+--   tabs                     the tabs the search box would go next to
+--   bar:Refresh(any)         any: whether one of our layouts is picked
+--   bar:Find(search)         puts the search box in the row, if it's tight
+--   bar.map, bar.strip, bar.keep, bar.menu
 function P.WaysBar(parent, width, style, choose, strip, keep, tabs)
 	local Con = ns.Console
 	local bar = CreateFrame("Frame", nil, parent)
@@ -3088,7 +3053,6 @@ function P.WaysBar(parent, width, style, choose, strip, keep, tabs)
 	map:SetSize(math.ceil(label:GetStringWidth() or 0) + STRIP.LABEL + seg:GetWidth(), M.ROW)
 	map:SetPoint("TOPLEFT")
 	map.label, map.seg = label, seg
-	-- (Dimmed: it hears the mouse itself, to say why.)
 	map:SetScript("OnEnter", function(self)
 		if self.why then UI.Tip(self, "Map", self.why) end
 	end)
@@ -3158,9 +3122,8 @@ function P.WaysBar(parent, width, style, choose, strip, keep, tabs)
 	return bar
 end
 
--- The layouts: a card each by category, the picture of the screen on it. `height`: the room it has (its cards
--- scroll in it; f:Fit as the window is sized). In the room's tab (parent.strip) the search stands at the tabs' right
--- end, where there is room for it; else in the row over the cards (P.WaysBar).
+-- The page of layout cards. The cards scroll inside `height`. Call f:Fit(height) when the window changes size. The
+-- search goes next to the tabs (parent.strip) if there's room, else in the row above the cards.
 function P.Section(parent, width, height)
 	local L = ns.Layout
 	local f = CreateFrame("Frame", nil, parent)
@@ -3168,11 +3131,11 @@ function P.Section(parent, width, height)
 	local tall = height or M.TALL
 	f:SetSize(width, tall)
 
-	-- The row over the cards: the layout's map, your keys kept on it and your bars. Each the Settings list's rows too
-	-- (Options.lua): one rule behind both. It and the cards under it never move: how your layout stands is said on the
-	-- bar at the room's foot (P.Bar).
-	-- (The game's own layout tried, or your own: there is nothing of ours to change.)
-	local function Ours() return P.Trying() == nil and (L.IsActive() or K.own ~= nil) end
+	-- Whether one of our layouts is picked. The row above the cards only works on those.
+	local function Ours()
+		local game = P.Trying()
+		return (game == nil or game.style ~= nil) and (L.IsActive() or K.own ~= nil)
+	end
 	local keys = P.KeepKeys(f, function(keep) P.Choose("keys", keep) end)
 	local strip = P.BarsStrip(f, P.BarsShown, P.Bars, P.SideThere, function()
 		if not Ours() then return P.KEYS_LINE.pick, true end
@@ -3183,35 +3146,19 @@ function P.Section(parent, width, height)
 	local top = ways:GetHeight() + M.UNDER
 	local beside = not ways.tight and parent.strip ~= nil
 
-	-- (The game's own layouts: a card each before ours, tried as ours are. Yours leads them: the screen as you have
-	-- it, lit while you're on it and the way back while another is tried.)
-	local classic, games = P.GameCards()
 	local Y = P.YOURS
-	local function Mine() return L.Previewing() and K.was ~= nil and K.was.card == Y.id end
-	table.insert(classic, 1, { id = Y.id, title = Y.title, live = true, line = Y.line,
-		short = function()
-			if Mine() then return Y.back end
-			return L.Custom() == "changed" and Y.changed or Y.own
-		end,
-		off = function()
-			if Mine() or (not L.Previewing() and P.Standing() == Y.id) then return nil end
-			return Y.none
-		end })
-	classic.title = Y.group
-	-- (No legend in the room: the pictures read on their own here.)
-	local gallery = P.Gallery(f, width, max(1, tall - top), { head = not (beside or ways.tight), legend = false, keep = { classic }, keys = KeysAbout,
-		perRow = width < M.SMALL.under and M.SMALL.perRow or nil,
-		-- (A layout's designs: a card click tries the newest, the quiet button on the card in use the one before.)
+	local first, games = P.FirstCards(function() return L.Previewing() and K.was ~= nil end)
+	local gallery = P.Gallery(f, width, max(1, tall - top), { head = not (beside or ways.tight), keep = first, keys = KeysAbout,
 		designs = P.Offers,
 		differs = function(id) return P.Differs(id, Console.Latest(id), L.Designs.Of(id)) end,
 		earlier = function(id) P.Choose("style", L.Style(), Console.Rev(id) - 1) end,
 		pick = function(picked)
-			-- (The card of what stood before the pick: one press back.)
+			-- Clicking the card you came from takes you back.
 			local was = L.Previewing() and K.was and K.was.card
-			if was and Console.Base(was) == Console.Base(picked) then return P.Back() end
+			if was and (picked == Y.id or Console.Base(was) == Console.Base(picked)) then return P.Back() end
 			if picked == Y.id then return end
 			if games[picked] then return P.TryGame(games[picked]) end
-			P.Choose("style", picked, Console.Latest(picked))
+			P.Choose("style", picked, Console.Latest(picked), true)
 		end })
 	gallery:SetPoint("TOPLEFT", 0, -top)
 	if beside then UI.GallerySearchOnTabs(gallery, f, parent.strip, width, parent.above) end
@@ -3226,48 +3173,36 @@ function P.Section(parent, width, height)
 	end
 	function f:Choose(field, value) P.Choose(field, value) end
 
-	function f:Refresh()
+	f.Refresh = P.OnNowOnce(function()
 		local p = Picks()
-		-- One card is lit: the layout you're on, or the one you're trying. "In use" marks what you have: the lit card,
-		-- or while you try another over yours, the card that takes you back. Only the cards in sight are drawn.
+		-- Highlight the card you're trying, or else the first one: the layout you're on. "In use" stays on the first.
 		local held, trying = L.Previewing(), P.Trying()
-		-- (Yours as the screen has it, read while nothing is tried over it.)
+		-- Only take the picture for "Yours" while your own screen is up.
 		if not held and not L.Wearing() then
 			f.live = P.Blocks.Live(f.live)
 			gallery:Live(f.live, UIParent:GetWidth(), UIParent:GetHeight())
 		end
 		gallery:Check()
 		gallery:Again(Y.id)
-		local stood = held and K.was and K.was.card or P.Standing()
-		local lit = (held or K.own ~= nil) and (trying and trying.id or p.style) or stood
-		gallery:Set(lit, held and K.was and K.was.mine and stood or lit)
+		gallery:Set((held or K.own ~= nil) and (trying and trying.id or p.style) or Y.id, Y.id)
 		gallery:Designs()
-		-- (The picked card drawn with the bars it is worn with, those your keys add in gold.)
 		gallery:Keys()
 		gallery:Draw(p.size, Step(p), P.From(), p.keys and not P.HoldsKeys(p.style) and P.Gained(p.bars) or nil)
 		gallery:SetAlpha(InCombatLockdown() and GAL.DIM or 1)
 		local ours = Ours()
 		ways:Refresh(ours)
 		keys:Tell(KeysAbout(), ours and p.style or nil, p.keys)
-		if not K.telling then P.Ask() end   -- (P.Refresh tells the bar itself, once)
-	end
-
-	-- A fight begins: a pick still being worn is dropped (Layout.Wear waits for no fight), never worn after it.
-	f:RegisterEvent("PLAYER_REGEN_DISABLED")
-	f:RegisterEvent("PLAYER_REGEN_ENABLED")
-	f:SetScript("OnEvent", function(self, event)
-		if event == "PLAYER_REGEN_DISABLED" then K.own = nil end
-		if self:IsVisible() then self:Refresh() end
-		P.Ask()   -- (from another of the room's tabs too: Go back waits for the fight's end)
+		if not K.telling then P.Ask() end   -- P.Refresh does it once for all sections
 	end)
+
 	f:SetScript("OnHide", Leave)
-	-- (The room left from another of its tabs: this one was put away already, and hears nothing.)
+	-- If you leave the page from another tab, this section is already hidden and gets no OnHide.
 	if parent.room then parent.room:HookScript("OnHide", Leave) end
 	sections[#sections + 1] = f
 	return f
 end
 
--- The sizes: a card each, the layout in use drawn at it. A click wears it as a layout's card does.
+-- The tab with the size cards.
 function P.SizeSection(parent, width)
 	local L = ns.Layout
 	local f = CreateFrame("Frame", nil, parent)
@@ -3286,7 +3221,7 @@ function P.SizeSection(parent, width)
 	return f
 end
 
--- Every piece back in its place: the console set up again as it is.
+-- The button that puts every piece back (P.Fresh).
 function P.ResetSection(parent, width)
 	local L = ns.Layout
 	local f = CreateFrame("Frame", nil, parent)
@@ -3295,7 +3230,7 @@ function P.ResetSection(parent, width)
 	local apply = UI.Button(f, "Put it back", M.RESET_W, function() P.Fresh() end)
 	apply:SetHeight(M.RESET)
 	apply:SetPoint("TOPLEFT")
-	local words = UI.Text(f, "Every piece of your layout goes back to its place and its size. What you moved by hand is dropped, with a reload.", UI.TYPE.body, false, C.dim)
+	local words = UI.Text(f, "Puts every piece of your layout back to its place and size. Your version is kept with your layouts, as Custom.", UI.TYPE.body, false, C.dim)
 	words:SetPoint("TOPLEFT", apply, "TOPRIGHT", M.RESET_GAP, 2)
 	words:SetWidth(width - M.RESET_W - M.RESET_GAP)
 	words:SetWordWrap(true)
@@ -3319,3 +3254,15 @@ function P.Refresh()
 	P.Ask()
 end
 Shy.HubBar("screen", P.Bar)
+
+-- The page's cards and buttons are off in combat.
+do
+	local fights = CreateFrame("Frame")
+	fights:RegisterEvent("PLAYER_REGEN_DISABLED")
+	fights:RegisterEvent("PLAYER_REGEN_ENABLED")
+	fights:SetScript("OnEvent", function(_, event)
+		-- Layout.Wear drops a pick it's still applying when combat starts, so forget it here too.
+		if event == "PLAYER_REGEN_DISABLED" then K.own = nil end
+		if #sections > 0 then P.Refresh() end
+	end)
+end

@@ -133,6 +133,10 @@ do
 	Shy.Keys.Stays(JOBS, { plain = { bear, cat, { name = "Travel Form", unpack(TRAVEL_FORM) } },
 		balance = { bear, cat, { name = "Moonkin Form", unpack(MOONKIN_FORM) } } })
 end
+-- Challenging Roar stays on page 2, where a slip can't press it.
+Shy.Keys.Pages(JOBS, { down = "Wild",
+	near = { "Thorns", "Raise" },
+	far = { "Uncurse", "Poison" } })
 K.JOBS = JOBS
 
 -- How to fight by level and build. The plain brackets are the cat build, for questing alone. The others take over

@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffBuffs|r
 ## Notes: Your buffs by the minimap, debuffs right under them |cff888888/shy buffs|r
 ## Author: Shyce Cream
-## Version: 6.1.10
-## X-Date: 2026-12-22
+## Version: 6.2.6
+## X-Date: 2026-12-24
 ## IconTexture: Interface\AddOns\ShyBuffs\Media\ShyBuffsMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
@@ -34,5 +34,6 @@ Assign.lua
 Ask.lua
 Data\Heals.lua
 Grid.lua
+Cure.lua
 Blizzard.lua
 Options.lua

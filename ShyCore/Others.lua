@@ -1,36 +1,46 @@
--- Shy.Others: the addons of other people's this character runs, and those of them doing a job a Shy addon does.
--- As you log in they're on the family's one card (Shy.Changes), a ticked box each: Update turns off the ticked ones
--- and reloads. Until you keep them (unticked, or Keep mine), it asks again at every login: its × only puts it away
--- till the next one. Your addons (/shy addons) is a window of its own that lists every one, kept or off too.
+-- Shy.Others: finds other addons that do the same job as a Shy addon, and offers to turn them off.
 --
--- Before a character is set up that window comes first: setup isn't offered until the list is answered and the reload done
--- (Shy.Others.Clear, asked by Setup.lua). Only the core is loaded then, so a job counts as Shy's when the addon that
--- does it is installed. Once set up, only the parts that are on count.
+-- At login they're on the change card (Shy.Changes), each with a ticked box. "Update" turns off the ticked ones and
+-- reloads. Unticked ones are kept, and "Keep mine" keeps them all. The close button asks again at the next login.
+-- /shy addons opens a window with all of them, including the kept and turned off ones.
 --
--- What an addon does is known from its folder (Data/Others.lua), else from what it says of itself: its title, its
--- category and its notes. One Shy works with (O.Beside) is never put forward.
+-- A new character gets that window first. Setup only starts after an answer, and the reload if one is needed
+-- (Shy.Others.Clear, called by Setup.lua). Before setup only ShyCore is loaded, so any installed Shy addon counts.
+-- After setup, only those that are on count.
 --
---   Shy.Others.Beside(folder, by)   the addon in `folder` works with `by` (a Shy addon, or "Shy")
---   Shy.Others.List()      every one: { { name, title, notes, on, runs, by, here, say, beside, members }, ... }, those
---                          a Shy addon does first. by: that Shy addon; here: it is on (or not set up yet: installed);
---                          runs: the game loaded it, or can; members: its folders (its group, what needs it)
---   Shy.Others.Doubled(all)   those a Shy addon does, running and not kept (or switched this session); with `all`
---                          also those off or kept
---   Shy.Others.Clear(go, away)   before setup: true while the list waits for an answer or for its reload, its window
---                          brought up. go(): once they are kept; away(at): setup waits for the next login. at: when
---                          it was closed with nothing decided (false from it: the game closed it, and it comes back);
---                          nil: answered, and the reload is still to come
---   Shy.Others.On(entry)   switched on for this character (as the game will load it)
---   Shy.Others.Switch(entry, on)   on or off for this character now, every folder of it, the game's list saved
---   Shy.Others.Moved(entry)   switched since this session began: the reload brings it in or takes it away
---   Shy.Others.BringBack(count)   every one turned off here back on; count: only how many would come back
---   Shy.Others.Keep(entry)   left on: yours, never put forward again;  Kept(entry)  whether it is
---   Shy.Others.Pending()   anything switched this session
---   Shy.Others.Open(all)   the window: those due, or with `all` every one Shy does, kept or off (/shy addons)
+-- An addon's job comes from its folder name (Data/Others.lua), or else from its title, category and notes.
+--
+--   Shy.Others.Beside(folder, by)   marks an addon that `by` (a Shy addon, or "Shy") works with. It's never offered
+--   Shy.Others.List() -> entries    all other addons, those with a Shy addon for the same job first. An entry:
+--       name, title, notes     its folder name and texts
+--       on, runs               it's enabled; the game loaded it, or can
+--       by, what, say          the Shy addon with the same job, the job's name, and a text for the row (optional)
+--       here                   `by` is on, or before setup: installed
+--       beside                 what Beside set
+--       members                all folders that are turned on and off with it
+--   Shy.Others.Doubled(all) -> entries   those that do the same job, are running and weren't kept, or were switched
+--                              this session. all: also those that are off or kept
+--   Shy.Others.Clear(go, away) -> bool   for setup: opens the window if needed. true: setup has to wait.
+--       go()                   called when the addons are kept, so setup can start
+--       away(at)               called when setup has to wait for the next login. at: GetTime() when the window was
+--                              closed without an answer. If away returns false, the game closed it, and it opens again.
+--                              nil: it was answered, and a reload is needed
+--   Shy.Others.On(entry)       whether it's enabled for this character
+--   Shy.Others.Switch(entry, on)   enables or disables all its folders for this character
+--   Shy.Others.Moved(entry)    whether it was switched this session, so a reload is needed
+--   Shy.Others.BringBack(count) -> n   turns on everything that was turned off here. count: only returns how many
+--   Shy.Others.Keep(entry)     keeps it on and never offers it again
+--   Shy.Others.Kept(entry)     whether it's kept
+--   Shy.Others.Pending()       whether anything was switched this session
+--   Shy.Others.Open(all)       opens the window with Doubled(all). false if there's nothing to show
 --   Shy.Others.IsOpen()
+--   Shy.Others.Drives(piece)   whether a loaded addon controls this part of the game's UI, like "minimap"
+--   Shy.Others.Hash(name)      the number used for a folder name in Data/Others.lua
 --
--- Account-wide, by character: ShyCoreDB.addons[character] = { off = { [folder] = true } turned off here,
--- kept = { [name] = true } kept on with a Shy addon doing its job }.
+-- Saved in ShyCoreDB.addons[character]:
+--   off    { [folder] = true }      turned off here
+--   kept   { [name] = true }        kept
+--   with   { [name] = { folder } }  libraries that were turned off along with that addon
 
 local Shy = Shy
 local P, UI = Shy.Profiles, Shy.UI
@@ -41,17 +51,18 @@ Shy.core.keep.addons = true
 local O = {}
 Shy.Others = O
 
--- The jobs a Shy addon does, the first that fits an addon is its. `words`: the start of a word in its title or
--- category (an addon's title split where its words run together). `phrases`: in its notes, which say more and
--- so must say it plainly. Each is a Lua pattern, lower case, and stands at the start of a word.
+-- How to recognize an addon's job. The first match counts. All are lower case Lua patterns that match at the start of a
+-- word. words: for the title ("BagSort" is read as "bag sort") and category. phrases: for the notes. These are longer,
+-- because notes mention many things the addon doesn't do.
 local JOBS = {
-	{ by = "ShyCore", say = "Shy does all of this", phrases = { "ui replacement", "interface replacement", "complete ui", "ui overhaul" } },
+	{ by = "ShyCore", what = "Whole UI", say = "Already covered", phrases = { "ui replacement", "interface replacement", "complete ui", "ui overhaul" } },
 	{ by = "ShyQuest", words = { "quest", "leveling", "levelling" },
 		phrases = { "quest log", "quest tracker", "quest helper", "quest objectives", "leveling guide", "levelling guide" } },
+	{ by = "ShyCore", what = "Minimap", words = { "minimap button", "button bag" } },   -- before ShyBags, which matches "bag"
 	{ by = "ShyBags", words = { "bag", "inventory", "bank" }, phrases = { "your bags", "all bags", "all your bags", "one bag", "bags and bank", "bag and bank" } },
 	{ by = "ShyAuction", words = { "auction" }, phrases = { "auction house" } },
 	{ by = "ShyMaps", words = { "map", "world ?map", "atlas" }, phrases = { "world map", "fog of war", "dungeon maps?" } },
-	{ by = "ShyCore", what = "Minimap", words = { "minimap button", "button bag" }, phrases = { "minimap buttons" } },
+	{ by = "ShyCore", what = "Minimap", phrases = { "minimap buttons" } },
 	{ by = "ShyChat", words = { "chat" }, phrases = { "chat frames?", "chat windows?", "chat tabs?", "channel names", "chat history" } },
 	{ by = "ShyPlates", words = { "plate", "nameplate", "name plate" }, phrases = { "name ?plates?" } },
 	{ by = "ShyFrames", words = { "unit ?frames?", "party ?frames?" }, phrases = { "unit frames?", "player frame", "target frame", "party frames?" } },
@@ -73,26 +84,26 @@ local JOBS = {
 	{ by = "ShyKeys", words = { "keybind", "key ?binding" }, phrases = { "key ?bindings?", "keybinds?" } },
 }
 
--- The job each Shy addon does, in a word or two, for an addon's line.
-local WHAT = { ShyCore = "Whole UI", ShyQuest = "Quests", ShyBags = "Bags", ShyAuction = "Auction", ShyMaps = "Maps",
+-- The name of each Shy addon's job, for the rows. ShyCore: the small ones in Data/Others.lua, like cooldown numbers.
+local WHAT = { ShyCore = "Extras", ShyQuest = "Quests", ShyBags = "Bags", ShyAuction = "Auction", ShyMaps = "Maps",
 	ShyChat = "Chat", ShyPlates = "Nameplates", ShyFrames = "Unit frames", ShyTip = "Tooltips", ShyThreat = "Threat",
 	ShyDock = "Action bars", ShyBuffs = "Buffs", ShyXP = "XP bar", ShyHits = "Combat text", ShyGear = "Gear",
 	ShyGroup = "Groups", ShyRecap = "Death recap", ShyMonitor = "Performance", ShyTweaks = "Small tweaks",
 	ShyWay = "Waypoints", ShyFarm = "Farming", ShySkin = "Skins", ShyKeys = "Keys" }
 
-local beside = {}   -- folder -> what it works with
-local loaded = {}   -- folder -> its switch as the session began
-local touched = {}  -- folder -> switched by the player this session (what a reload is asked for)
+local beside = {}   -- [folder] = what it works with
+local loaded = {}   -- [folder] = whether it was enabled when the session began
+local touched = {}  -- [folder] = true if the player switched it this session. Only these need a reload
 
 function O.Beside(folder, by) beside[folder] = by end
 
--- An addon's words without the game's color and picture codes.
+-- Removes color and texture codes.
 local function Plain(text)
 	if type(text) ~= "string" then return "" end
 	return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|n", " "))
 end
 
--- Its title without the version some put after it ("Name v1.2.3").
+-- Also removes a version at the end ("Name v1.2.3").
 local function Titled(text)
 	return (Plain(text):gsub("%s+[vV]?%d+%.[%d%.]*%s*$", ""))
 end
@@ -104,8 +115,8 @@ local function Has(text, patterns)
 	return false
 end
 
--- A number made from a folder's name: how the addons Shy knows by name are kept (Data/Others.lua), so no name ships.
--- Its name in lower case, each byte added to 31 times what came before, kept under 2^31 - 1.
+-- Data/Others.lua has these numbers instead of the folder names, so we don't ship the names of other addons.
+-- If you change this function, the data has to be made again.
 function O.Hash(name)
 	local h = 0
 	name = name:lower()
@@ -113,9 +124,8 @@ function O.Hash(name)
 	return h
 end
 
--- Whether an addon loaded now drives a piece of the game's ("minimap") that a part of Shy would drive too. Two
--- hands on one frame clash, so that part stands down while it's here: decided or not yet, kept or not.
--- (Asked on every paint: worked out once a piece, and again when an addon loads.)
+-- Whether a loaded addon controls this part of the game's UI ("minimap"). If so, our code must not change it, or
+-- the two would fight over the same frame. Called often, so the answer is cached until another addon loads.
 local drives = {}
 function O.Drives(piece)
 	local known = drives[piece]
@@ -138,26 +148,26 @@ do
 	loads:SetScript("OnEvent", function() wipe(drives) end)
 end
 
--- Whether this character has yet to be set up. The family isn't loaded then, or only in part.
+-- Whether this character still has to do setup. Most Shy addons aren't loaded then.
 local function Starting()
 	local setup = Shy.Setup
 	return setup ~= nil and setup.Done ~= nil and not setup.Done()
 end
 
--- Whether a Shy addon is on, and whether it is at least installed.
+-- by: a Shy addon's folder name.
 local function Runs(by) return Shy.addons[by:sub(4)] ~= nil end
 local function Installed(by) return Runs(by) or C_AddOns.DoesAddOnExist(by) end
 
--- A folder Shy knows by name: the job, while the Shy addon that does it is installed.
-local ALL = { by = "ShyCore", say = "Already covered" }
+-- The job of a folder that's in Data/Others.lua, if the Shy addon for it is installed.
+local ALL = { by = "ShyCore", what = "Whole UI", say = "Already covered" }
 local function Known(name)
 	local by = Shy.OTHERS and Shy.OTHERS[O.Hash(name)]
 	if by == "all" then return ALL end
 	return by and Installed(by) and { by = by } or nil
 end
 
--- The Shy addon that does what this one does, by what it says of itself: one that is on before one only installed.
--- (Before setup being on says nothing: only the core is.)
+-- The job of an addon from its texts. Prefers a Shy addon that's on over one that's only installed. Before setup
+-- they're all off, so the first match counts.
 local function Job(title, category, notes)
 	local named = (title:gsub("(%l)(%u)", "%1 %2") .. " " .. category):lower()
 	notes = notes:lower()
@@ -171,8 +181,8 @@ local function Job(title, category, notes)
 	return spare
 end
 
--- Whether the game loaded an addon, or can when it is asked for. One switched on that the game won't load (out of
--- date, or something it needs is missing) does no job.
+-- Whether the game loaded an addon, or can load it on demand. An enabled addon may still not load, for example if it's
+-- out of date or a dependency is missing.
 local function Loads(name)
 	if C_AddOns.IsAddOnLoaded(name) then return true end
 	local _, _, _, loadable, reason = C_AddOns.GetAddOnInfo(name)
@@ -197,9 +207,9 @@ local function Book()
 	return book
 end
 
--- Every addon of someone else's this character runs, or that was turned off here, one row a group (the game groups
--- an addon's own parts under it: its Group). One another needs to load goes with it when a Shy addon does its job,
--- and is left to that one when not (a library). Those a Shy addon does first, then the rest, each by title.
+-- One entry for each group of folders: the ones with the same Group in their TOC, and an addon's parts. If a Shy addon
+-- does its job, the addons that depend on it are in the entry too. Otherwise, an addon that others depend on is a
+-- library, and is left out.
 function O.List()
 	local book = Book()
 	local info, order = {}, {}
@@ -210,7 +220,7 @@ function O.List()
 			order[#order + 1] = name
 		end
 	end
-	-- The addon it is grouped under, else itself.
+	-- The main folder of its group, or itself.
 	local function Head(name)
 		local group = info[name].group
 		return (group and group ~= name and info[group]) and group or name
@@ -234,8 +244,8 @@ function O.List()
 			end
 		end
 	end
-	-- Whose job each is: a folder of it Shy knows by name (the row then takes that one's title: a group may be headed
-	-- by its shared parts), else what its head says of itself.
+	-- Find each entry's job: from a folder that's in Data/Others.lua, or else from the main folder's texts. In the first
+	-- case the entry gets that folder's title, because the main folder may only have shared code.
 	for _, head in ipairs(heads) do
 		local entry = entries[head]
 		local job
@@ -257,8 +267,8 @@ function O.List()
 		entry.runs = false
 		for _, name in ipairs(entry.members) do entry.runs = entry.runs or Loads(name) end
 	end
-	-- Who is there for whom, by group: one needs another to load, or is named for it (one of its parts in a folder of
-	-- its own: "Bars_Skins" for "Bars").
+	-- By main folder: neededBy has the addons that depend on it. partsOf has its parts, found by name: "Bars_Skins" is a
+	-- part of "Bars".
 	local neededBy, partsOf = {}, {}
 	local function For(map, of, head)
 		if of and of ~= head and entries[of] then
@@ -274,8 +284,7 @@ function O.List()
 			end
 		end
 	end
-	-- Its parts go with it. A Shy addon doing its job, so does all that needs it. Not, and something else still
-	-- needs it, it is a library: left to what needs it.
+	-- Merge the entries. gone: those that are in another entry now, or are libraries.
 	local gone = {}
 	local function Fold(entry, map)
 		for _, other in ipairs(heads) do
@@ -311,7 +320,7 @@ end
 
 function O.On(entry) return On(entry.name) end
 
--- (With `all`, one turned off here is listed whether or not its Shy addon is on: this is where it comes back.)
+-- With `all`, anything turned off here is listed even if its Shy addon is off now, so you can always turn it back on.
 function O.Doubled(all)
 	local book, out = Book(), {}
 	for _, entry in ipairs(O.List()) do
@@ -326,7 +335,7 @@ function O.Doubled(all)
 	return out
 end
 
--- An addon that says it is a library: in its category, its title ("(lib)") or its folder ("Lib...", "!...").
+-- Whether an addon is a library, by its category, its title ("(lib)") or its folder ("Lib...", "!...").
 local function Library(name)
 	local title = Plain(C_AddOns.GetAddOnTitle(name)):lower()
 	local kind = (Plain(C_AddOns.GetAddOnMetadata(name, "Category")) .. " " .. Plain(C_AddOns.GetAddOnMetadata(name, "X-Category"))):lower()
@@ -334,14 +343,14 @@ local function Library(name)
 		or title:find("%f[%w]lib%f[%W]") ~= nil or kind:find("librar") ~= nil
 end
 
--- Another's addon here (not Blizzard's, not ours).
+-- Whether it's installed, and neither Blizzard's nor ours.
 local function Theirs(name)
 	if not (name and C_AddOns.DoesAddOnExist(name)) or name:find("^Shy") then return false end
 	local _, _, _, _, _, security = C_AddOns.GetAddOnInfo(name)
 	return security ~= "SECURE"
 end
 
--- What an addon uses: all it needs to load, all the way down, and the libraries it may use.
+-- The folders an addon uses: all its dependencies, theirs too, and optional ones that are libraries.
 local function Uses(entry)
 	local out, seen = {}, {}
 	for _, name in ipairs(entry.members) do seen[name] = true end
@@ -360,8 +369,9 @@ local function Uses(entry)
 	return out
 end
 
--- What it used that nothing still on needs, turned off with it (kept in book.with, to come back with it).
--- moving: the player is switching it now (the reload is theirs to ask for).
+-- After an addon is turned off, also turns off what it used, if no enabled addon needs it. Saved in book.with, so it's
+-- turned on again with the addon. moving: the player is switching it now, so it counts for the reload.
+-- Returns true if anything was turned off.
 local function Sweep(entry, book, me, moving)
 	local leaving = {}
 	for _, name in ipairs(entry.members) do leaving[name] = true end
@@ -396,9 +406,13 @@ function O.Switch(entry, on)
 	if on then
 		for _, name in ipairs(book.with[entry.name] or {}) do names[#names + 1] = name end
 		book.with[entry.name] = nil
+		-- A library that several addons share was turned off with the last one. This one needs it too.
+		for _, name in ipairs(Uses(entry)) do
+			if book.off[name] then names[#names + 1] = name end
+		end
 	end
 	for _, name in ipairs(names) do
-		On(name)   -- (what the session began with, read before it changes)
+		On(name)   -- fills `loaded` before the change
 		touched[name] = true
 		if on then
 			C_AddOns.EnableAddOn(name, me)
@@ -414,7 +428,6 @@ function O.Switch(entry, on)
 	C_AddOns.SaveAddOns()
 end
 
--- Every addon turned off here comes back on for this character (Shy.Leave). count: only how many would.
 function O.BringBack(count)
 	local book, me, n = Book(), Me(), 0
 	for name in pairs(book.off) do
@@ -450,19 +463,21 @@ end
 
 -- The window
 
--- LINE: an addon's line, its icon ICON, its name NAME and job JOB wide; HEAD: a group's heading, past GROUP lines;
--- VIEW: how tall the list grows before it scrolls, BAR the room its scroll bar takes; KEEP, GO: the foot's buttons.
+-- LINE, HEAD      heights of a row and a group's heading
+-- GROUP           a list with more rows than this gets headings
+-- NAME, JOB, SWITCH, KEEP, GO   widths of the row's columns and button, and of the two buttons at the bottom
+-- VIEW, BAR       the list's height before it scrolls, and the scroll bar's width
 local K = {
 	WIDTH = 680, PAD = 14, GAP = 6, TEXT = UI.TYPE.body, SMALL = UI.TYPE.note, LINE = 34, HEAD = 28, GROUP = 7, ICON = 22, NAME = 120, JOB = 96, SWITCH = 76,
 	BUTTON = 24, VIEW = 340, BAR = 16, KEEP = 110, GO = 150,
 }
 
 local win, open, shown
-local rows, made = {}, {}
-local gate = {}        -- setup waiting on the answer (O.Clear): go, away
-local answered = false -- the list was answered this session and only the reload is left
+local rows, made = {}, {}   -- made: every region of the list, hidden and made again by Lay
+local gate = {}        -- O.Clear's go and away, while setup waits
+local answered = false -- the player answered, and only the reload is missing
 
--- Those of `list` left on are the player's: never put forward again.
+-- Keeps the ones that are still on.
 local function KeepOn(list)
 	for _, entry in ipairs(list or {}) do
 		if O.On(entry) then O.Keep(entry) end
@@ -471,26 +486,24 @@ end
 
 local function AskReload() Shy.Reload("Reload to finish switching your addons.", nil, "addons") end
 
--- The window put away. decided: the foot's button was pressed, not the ×. With an addon switched a reload is due
--- either way. Setup goes on only when nothing waits for one. (at: when it closed. away(at) says false when the game
--- closed the window, not the player: setup brings it back by itself.)
+-- decided: a button at the bottom was clicked, not the close button. at: see O.Clear. If an addon was switched, it asks
+-- for a reload either way. Setup only starts if no reload is needed.
 local function Close(decided, at)
 	local go, away = gate.go, gate.away
 	wipe(gate)
 	open = false
 	if win then Shy.HUD.Update(win) end
-	-- (With a reload to come setup is put away too: it's offered after that one.)
 	if away and (not decided or O.Pending()) and away(at) == false then return end
 	if O.Pending() then
 		answered = decided == true
 		AskReload()
 		return
 	end
-	Shy.Unreload("addons")   -- (one asked for before, its switch undone since)
+	Shy.Unreload("addons")   -- if a switch was undone, the reload isn't needed anymore
 	if decided and go then go() end
 end
 
--- What is asked of `list`: keep them or turn them all off; the reload once one was switched; nothing left to decide.
+-- Which buttons the window needs, a key of FEET.
 local function Asks(list)
 	if O.Pending() then return "reload" end
 	for _, entry in ipairs(list or {}) do
@@ -500,8 +513,8 @@ local function Asks(list)
 end
 local FEET = { decide = { "Keep these", "Turn off and reload" }, reload = { nil, "Reload" }, done = { nil, "Got it" } }
 
--- The foot's main button, its work before the reload: everything not kept goes off. With some switched by hand
--- already, those left on were looked at, and are kept.
+-- The main button, before the reload. Turns off everything that isn't kept. If you already switched some yourself, the
+-- ones you left on are kept instead.
 local function Answer()
 	local foot = Asks(shown)
 	if foot == "decide" then
@@ -513,25 +526,25 @@ local function Answer()
 	end
 end
 
--- A Shy addon's mark, loaded or not.
+-- A Shy addon's icon, loaded or not.
 local function Mark(by)
 	local shy = by and Shy.addons[by:sub(4)]
 	if shy and shy.icon then return shy.icon end
 	return by and C_AddOns.DoesAddOnExist(by) and C_AddOns.GetAddOnMetadata(by, "IconTexture") or Shy.ICON
 end
 
--- A line an addon down `parent` from y, `pad` in from its sides, `width` across: the Shy addon's icon that does its
--- job, its name, the job, who does it, how it stands, and its button. More than GROUP of them stand in groups, a
--- job each: its heading says the job, how many, who does it, and turns them all off (or back on). keep(region):
--- given every region made. changed(): after a switch. Returns the lines (lines.heads: the groups' headings) and
--- where they end.
+-- Makes a row for each addon, from `y` down. A long list is grouped by job, with headings that can switch the whole
+-- group.
+--   pad, width   the space at the sides, and the full width
+--   keep         called with every region made. Must return it
+--   changed      called after a switch
+-- Returns the rows (with .heads for the headings) and the y below them.
 local function Lines(parent, pad, y, list, keep, changed, width)
 	local lines, heads = {}, {}
 	lines.heads = heads
-	-- (In groups: by who does each, in the order they first come.)
 	local order, groups, at = {}, {}, {}
 	for _, entry in ipairs(list) do
-		local key = entry.by or ""
+		local key = entry.what or ""
 		if not groups[key] then
 			groups[key] = {}
 			order[#order + 1] = key
@@ -565,11 +578,11 @@ local function Lines(parent, pad, y, list, keep, changed, width)
 			head.all.text:SetPoint("RIGHT")
 			head.all:SetScript("OnClick", function()
 				PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-				local any = false
-				for _, entry in ipairs(members) do any = any or O.On(entry) end
+				local any, moved = false, false
+				for _, entry in ipairs(members) do any, moved = any or O.On(entry), moved or O.Moved(entry) end
 				for _, entry in ipairs(members) do
 					if any and O.On(entry) then O.Switch(entry, false)
-					elseif not any and O.Moved(entry) then O.Switch(entry, true) end
+					elseif not any and (O.Moved(entry) or not moved) then O.Switch(entry, true) end
 				end
 				changed()
 			end)
@@ -634,20 +647,19 @@ local function Lines(parent, pad, y, list, keep, changed, width)
 	return lines, y
 end
 
--- Each group's heading as its addons stand: turn them all off while one is on, else bring them back.
 local function TellHeads(heads)
 	for _, head in ipairs(heads or {}) do
-		local on = 0
+		local on, moved = 0, false
 		for _, entry in ipairs(head.entries) do
 			if O.On(entry) then on = on + 1 end
+			moved = moved or O.Moved(entry)
 		end
-		head.all.text:SetText(on > 0 and ("Turn off " .. on) or "Undo all")
+		head.all.text:SetText(on > 0 and ("Turn off " .. on) or moved and "Undo all" or "Turn all on")
 		head.all:SetWidth(math.ceil(head.all.text:GetStringWidth()) + 4)
 	end
 end
 
--- Each line as its addon stands: yours to decide, kept, off, or switched and waiting for the reload. One off
--- steps back.
+-- Updates every row's text, mark and button. Rows of addons that are off are dimmed.
 local function Tell(lines)
 	for _, row in ipairs(lines) do
 		local entry = row.entry
@@ -691,11 +703,11 @@ local function Create()
 		width = K.WIDTH, height = 200,
 		point = { "CENTER", "CENTER", 0, 60 }, strata = "DIALOG",
 		shown = function() return open end,
-		-- (closed by the ×, Esc or a loading screen: nothing decided; it asks again next time)
+		-- Closed with the close button, Esc or a loading screen, so without an answer.
 		onClose = function()
 			if not open then return end
 			if not gate.away then return Close() end
-			-- (Setup waits on it: who closed it is known a frame later.)
+			-- Setup only knows a frame later whether the player or the game closed it.
 			open = false
 			local at = GetTime()
 			C_Timer.After(0, function()
@@ -713,8 +725,8 @@ local function Create()
 		UI.Tip(self, "Keep these", "You won't be asked about them again. Type /shy addons to see them.", { side = "TOP" })
 	end)
 	win.keep:HookScript("OnLeave", function(self) UI.TipHide(self) end)
-	-- The one press turns them off and reloads (the screen's reload key is laid over it). In a fight that key isn't
-	-- there: they go off now, and the reload is asked for after.
+	-- Outside combat, HUD.ReloadKey puts a secure button over this one that runs Answer and reloads. In combat it isn't
+	-- there, so this click turns them off and asks for the reload.
 	win.go = UI.Button(win.body, FEET.decide[2], K.GO, function()
 		Answer()
 		Close(true)
@@ -732,12 +744,11 @@ local function Create()
 	win.safe:SetPoint("RIGHT", win.keep, "LEFT", -K.GAP, 0)
 	win.safe:SetJustifyH("LEFT")
 	win.safe:SetWordWrap(true)
-	-- The list, when it is taller than VIEW.
+	-- Only used if the list is taller than VIEW.
 	win.scroll = UI.ScrollArea(win.body, K.WIDTH - 2, K.VIEW)
 	win.scroll:Hide()
 end
 
--- A sentence, then a line an addon: its name, at its right the Shy addon that does its job and its button.
 local function Lay()
 	for _, region in ipairs(made) do region:Hide() end
 	wipe(made)
@@ -756,10 +767,11 @@ local function Lay()
 		or "Your UI already does what these do. Two addons doing one job can clash.")
 	say:SetPoint("TOPLEFT", K.PAD, -y)
 	y = y + math.ceil(say:GetStringHeight()) + K.GAP + 2
-	-- (How tall the list is, as Lines lays it: a line each, and a heading a group.)
+	-- The list's height. Must match what Lines makes.
 	local jobs, groups = {}, 0
 	for _, entry in ipairs(shown) do
-		if not jobs[entry.by] then jobs[entry.by], groups = true, groups + 1 end
+		local job = entry.what or ""
+		if not jobs[job] then jobs[job], groups = true, groups + 1 end
 	end
 	local tall = #shown * K.LINE + ((#shown > K.GROUP and groups > 1) and groups * K.HEAD or 0)
 	local lines
@@ -780,7 +792,6 @@ local function Lay()
 	Refresh()
 end
 
--- Those due, or with `all` every one Shy does; none, nothing shown.
 function O.Open(all)
 	local list = O.Doubled(all)
 	if #list == 0 then return false end
@@ -793,8 +804,6 @@ function O.Open(all)
 	return true
 end
 
--- Setup's way through: nothing of it comes up while this says true. The window already open stays as it is.
--- Answered with the reload still to come, that reload is asked for again.
 function O.Clear(go, away)
 	if O.Pending() and answered and not open then
 		AskReload()
@@ -809,8 +818,9 @@ end
 function O.IsOpen() return open == true end
 function O.Window() return win, rows end
 
--- On the card as you log in: a box each, or one for all past MANY. Found once a login, as the game loaded them.
-local ASK = { MANY = 5, title = "Two addons doing one job", words = "Shy already does what these do, and two at once can clash.",
+-- The job for the change card. With more than MANY addons, there's one box for all of them.
+-- due: Doubled's list, made once per login.
+local ASK = { MANY = 5, title = "Two addons doing one job", words = "Your UI already does what these do. Two at once can clash.",
 	off = "Turn off %s", all = "Turn off all %d", does = "%s does this.", list = "%s. Type /shy addons to pick which." }
 local due
 
@@ -818,7 +828,7 @@ if Shy.Changes then Shy.Changes.Add({
 	id = "addons", order = 10, title = ASK.title,
 	words = function() return ASK.words end,
 	rows = function()
-		-- (A character not set up yet gets the window from setup's offer instead: O.Clear.)
+		-- Before setup, O.Clear shows the window instead.
 		if Starting() then return nil end
 		due = due or O.Doubled()
 		if #due == 0 then return nil end
@@ -847,7 +857,7 @@ if Shy.Changes then Shy.Changes.Add({
 	end,
 }) end
 
--- At login, the switches as the game loaded them, and those turned off here that have left the folder forgotten.
+-- Start over at login, and forget addons that aren't installed anymore.
 Shy:On("SHY_LOGIN", function()
 	wipe(loaded)
 	wipe(touched)
@@ -857,7 +867,7 @@ Shy:On("SHY_LOGIN", function()
 	for name in pairs(book.off) do
 		if not C_AddOns.DoesAddOnExist(name) then book.off[name] = nil end
 	end
-	-- (What one turned off here left behind, before it was swept with it: it goes at the next reload.)
+	-- Turn off libraries that nothing uses anymore. They're gone after the next reload.
 	local swept = false
 	for _, entry in ipairs(O.List()) do
 		if not entry.on and book.off[entry.name] then swept = Sweep(entry, book, Me()) or swept end

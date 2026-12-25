@@ -1,16 +1,14 @@
--- Quests worth doing whatever your route (Data/MustDo.lua): the Cozy Sleeping Bag, your first mount, the keys and
--- attunements, the weeklies at 60, your class's quests that teach a spell. Each is a goal and the quests that lead
--- to it. The finder lists the next of them for you at the top of its quests.
---   A goal is gone once any of its last quests is done, or when none of them is yours (another side, race or
---   class). A weekly is never done: whichever of its quests you can take this week.
---   Its next step: of its quests that are yours and not done, in the order they're done, the first you hold, else
---   the first you can take, else the first still to come. None of those: it can't be had any more, and is gone.
+-- Quests worth doing on any route: first mount, attunements, class quests that teach a spell, weeklies at 60
+-- (Data/MustDo.lua). Each goal is a chain of quests. The finder lists each goal's next quest above a zone's.
+-- A goal is dropped once any of its last quests is done, or when nothing left in it can be yours. Weeklies stay.
 --
---   Must.List() -> now, later   { { id, words, why, sign, step, steps, state, opens, chain, weekly } } each: its next quest, what
---                               the goal is, why it matters, its glyph (Shy.Hover's), how far along it you are, how
---                               the quest stands with you and the level it opens at. now: what you hold or can take,
---                               or will within SOON levels; later: the rest. Kept until the log or your level changes
---   Must.Sig()                  both lists as a string: they are made again when it changes
+--   Must.List() -> now, later   now: goals you hold, can take, or can within SOON levels. later: the rest.
+--                               Cached until the log or your level changes, then made of new tables. Each entry:
+--                                 id, state      the next quest, and "log", "available" or "yet"
+--                                 step, steps    how far along the chain that is
+--                                 opens          the level the quest needs
+--                                 words, why, sign, chain, weekly   the goal's (sign is a Shy.Hover glyph)
+--   Must.Sig()                  both lists as a string, to compare with the last one you drew
 
 local ADDON, ns = ...
 local D, L = ns.Data, ns.Log
@@ -18,12 +16,12 @@ local D, L = ns.Data, ns.Log
 local Must = {}
 ns.Must = Must
 
-local SOON = 3      -- levels ahead a goal's next step counts as now
+local SOON = 3      -- levels
 local ORDER = { log = 1, available = 2, yet = 3 }
 
-local goals        -- the data's goals, read once: { words, why, ends = { id... }, chain = { id... }, weekly }
+local goals        -- parsed once: { words, why, sign, ends = { id... }, chain = { id... }, weekly }
 local now, later, sig = {}, {}, ""
-local made = {}    -- what the lists were made from: the log's version and stamp, your level
+local made = {}    -- cache key of the lists: version, stamp, level
 
 local function Numbers(text)
 	local out = {}
@@ -41,20 +39,8 @@ local function Goals()
 	return goals
 end
 
--- How a quest stands with you: Why.lua's states, or nil for one never yours.
-local function State(quest)
-	if not L.ForMe(quest) then return nil end
-	if ns.Why then
-		local state = ns.Why.Standing(quest)
-		return state ~= "skip" and state or nil
-	end
-	if L.Has(quest.id) then return "log" end
-	if L.Done(quest.id) then return "done" end
-	return L.CanStart(quest) and "available" or "yet"
-end
-
--- A goal's next step for you: { id, state, step, steps }, or nil when it is done or can't be yours.
-local seenNames, doneNames = {}, {}
+-- The goal's next quest: the first you hold, else the first you can take, else the first still to come.
+-- nil when the goal is done or can't be yours.
 local function Next(goal)
 	local yours = false
 	for _, id in ipairs(goal.ends) do
@@ -65,46 +51,19 @@ local function Next(goal)
 		end
 	end
 	if not yours then return nil end
-	local chainMod = ns.Chain
-	if chainMod then
-		local list = chainMod.Steps(goal.chain)
-		local best, finished = nil, 0
-		for i = 1, #list do
-			local step = list[i]
-			local state = step.state
-			if state == "done" then
-				finished = finished + 1
-			elseif ORDER[state] and (not best or ORDER[state] < ORDER[best.state]) then
-				best = { id = step.id, state = state, name = step.name }
-			end
-		end
-		if not best then return nil end
-		local steps = #list
-		best.steps, best.step = steps, math.min(finished + 1, steps)
-		return best
-	end
-	-- Fallback when Chain.lua is not loaded: deduplicate steps by quest name.
-	wipe(seenNames)
-	wipe(doneNames)
-	local best
-	for _, id in ipairs(goal.chain) do
-		local quest = D.Quest(id)
-		local state = quest and State(quest)
-		if state then
-			seenNames[quest.name] = true
-			if state == "done" then doneNames[quest.name] = true end
-			if ORDER[state] and (not best or ORDER[state] < ORDER[best.state]) then
-				best = { id = id, state = state, name = quest.name }
-			end
+	local list = ns.Chain.Steps(goal.chain)
+	local best, finished = nil, 0
+	for i = 1, #list do
+		local step = list[i]
+		local state = step.state
+		if state == "done" then
+			finished = finished + 1
+		elseif not best or ORDER[state] < ORDER[best.state] then
+			best = { id = step.id, state = state, name = step.name }
 		end
 	end
 	if not best then return nil end
-	local steps, finished = 0, 0
-	for name in pairs(seenNames) do
-		steps = steps + 1
-		if doneNames[name] then finished = finished + 1 end
-	end
-	best.steps, best.step = steps, math.min(finished + 1, steps)
+	best.steps, best.step = #list, math.min(finished + 1, #list)
 	return best
 end
 
@@ -115,7 +74,6 @@ end
 
 local function Order(a, b)
 	if a.state ~= b.state then return ORDER[a.state] < ORDER[b.state] end
-	-- (Later ones by the level they open at: the road ahead in order.)
 	if a.opens ~= b.opens and a.state == "yet" then return a.opens < b.opens end
 	local la, lb = Level(a.id), Level(b.id)
 	if la ~= lb then return la < lb end

@@ -1,11 +1,7 @@
--- The overlay's switches. The overlay itself (the map faintly over the whole screen while its window is
--- closed, under everything else, clicks passing through) is the view's (View.lua): here is what turns it
--- on and off.
---   One key (Key Bindings, ShyMaps: "Map overlay"): with the map's window open, it closes onto the overlay;
---   else the overlay comes or goes.
---   "Map overlay" in the map's menu: on, the map's window closes onto it. Off, the map stays.
---   /shy maps overlay, and the settings.
--- The map's window opens over it as ever and the overlay comes back as it closes.
+-- Turns the overlay on and off: a faint map over the whole screen while the map window is closed.
+-- View.lua draws it.
+--
+-- The switches are the "Map overlay" key binding, the map menu, /shy maps overlay and the settings.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -19,15 +15,14 @@ BINDING_HEADER_SHYMAPS = "ShyMaps"
 _G["BINDING_NAME_CLICK " .. KEY .. ":LeftButton"] = "Map overlay"
 
 function Overlay.Set(on)
-	T.db.overlay = on == true
-	ns.Apply()
+	Shy.Settings.Change("Maps", "overlay", on == true)
 end
 
 local function WindowShown()
 	return ns.Window ~= nil and ns.Window.Shown()
 end
 
--- The key's button (its binding clicks it): the window open, it closes onto the overlay; else the overlay comes or goes.
+-- The key binding clicks this button. With the window open, it closes the window and turns the overlay on.
 local key = CreateFrame("Button", KEY, UIParent)
 key:Hide()
 key:SetScript("OnClick", function()
@@ -39,7 +34,7 @@ key:SetScript("OnClick", function()
 	end
 end)
 
--- In the map's menu, off the bar.
+-- `menu` puts it in the map menu instead of on the bar.
 T:BarButton("overlay", {
 	order = -1,
 	menu = function(root)

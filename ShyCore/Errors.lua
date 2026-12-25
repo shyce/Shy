@@ -1,30 +1,28 @@
--- Shy.Errors: every Lua error from any addon is kept in a bag instead of popping a window in the middle
--- of the screen, so a fight goes on and the errors are read later, as one block of text to copy.
+-- Shy.Errors: collects the Lua errors of all addons, to read and copy later, instead of Blizzard's popup. Also collects
+-- blocked and forbidden calls of protected functions, and Lua warnings.
 --
---   Shy.Errors.Report()      -- the bag as text: the client, the addons loaded, then each error
---   Shy.Errors.EntryText(key)  -- one entry as text, ready to paste
---   Shy.Errors.Open()        -- the window: the entries on the left, the one picked on the right
---   Shy.Errors.CopyAll()     -- the report in the copy box
---   Shy.Errors.Read(key)     -- an entry looked at: no longer new
---   Shy.Errors.Remove(key)   -- one entry out of the bag
---   Shy.Errors.Clear()       -- empties the bag
---   Shy.Errors.Fresh()       -- how many entries nobody has looked at yet
+--   Shy.Errors.Report()      -- everything as text: the client, the loaded addons, then each entry
+--   Shy.Errors.EntryText(key)  -- one entry as text. "" if it's gone.
+--   Shy.Errors.Open() / Close()   -- the window
+--   Shy.Errors.CopyAll()     -- shows the report in the copy box
+--   Shy.Errors.Read(key)     -- marks an entry as read
+--   Shy.Errors.Remove(key)
+--   Shy.Errors.Clear()       -- removes every entry
+--   Shy.Errors.Get(key)      -- an entry, or nil
+--   Shy.Errors.Fresh()       -- how many entries are unread, without the warnings
 --   Shy.Errors.List()        -- the entries, oldest first
---   Shy.Errors.Sorted()      -- the entries, the one seen last first
---   Shy.Errors.Popup()       -- true: errors also go to the game's own error window
+--   Shy.Errors.Sorted()      -- a new list, the most recently seen first
+--   Shy.Errors.Popup()       -- true: errors also go to Blizzard's error window
 --   Shy.Errors.SetPopup(on)
 --
--- Bus: SHY_ERRORS (fresh, total) a frame after the bag changes (an entry in or out, read, or wanting a look again),
--- never from inside the error handler. One more of an entry already there is no news: only the window, open, shows
--- its count.
+-- Bus: SHY_ERRORS (fresh, total) a frame after an entry was added, removed, read or became unread again. Not when an
+-- entry's count goes up.
 --
--- One entry per error: the same message from the same line is one entry with a count, so an error that
--- happens every frame is one line, not thousands. The bag keeps the most recent MAX entries, each with
--- its message, stack and locals cut to size, and lives in ShyCoreDB.errors for the account.
--- Blocked and forbidden calls of protected functions and the game's Lua warnings are kept too.
--- While the game's window is off, the game is still told of each new error once (its log keeps it),
--- but never while that window could show, and never again for a repeat: a thousand of them bring up
--- the game's "too many errors" dialog.
+-- The same message from the same line is one entry with a count. The MAX most recent entries are kept in
+-- ShyCoreDB.errors, shared by all characters.
+--
+-- With Blizzard's window off, each new error is still passed to Blizzard's handler once, so it reaches the game's log.
+-- Repeats aren't: after a thousand errors the game shows its "too many errors" dialog.
 
 local Shy = Shy
 local core = Shy.core
@@ -33,29 +31,31 @@ local E = {}
 Shy.Errors = E
 
 local MAX = 40            -- entries kept
-local MESSAGE = 800       -- characters of a message
-local WARNING = 3200      -- characters of a warning: the game writes its stack into the message
-local STACK_LINES = 14    -- lines of a stack
-local STACK = 2400        -- characters of a stack
-local LOCALS = 1200       -- characters of the locals
+-- The most characters kept. A warning's message includes its stack.
+local MESSAGE = 800
+local WARNING = 3200
+local STACK_LINES = 14
+local STACK = 2400
+local LOCALS = 1200
 local SECRET = "(a message the game hides from addons)"
 
--- The bag is the account's: it stays with every profile and survives a reset.
+-- Not part of a profile, and survives a reset.
 core.keep = core.keep or {}
 core.keep.errors = true
 
-local bag = { list = {}, session = 0 }   -- ShyCoreDB.errors once the core has loaded
+-- ShyCoreDB.errors, once saved variables are loaded: { list, session, popup, taint }
+local bag = { list = {}, session = 0 }
 local byKey = {}                         -- key -> entry
-local busy = false                       -- inside the handler: an error in it is dropped
-local pending = false                    -- SHY_ERRORS is on its way
-local told = false                       -- the one chat line of a session was said
-local previous                           -- the handler that was there before ours
-local refused                            -- why the game would not take our handler
-local counted                            -- the window's, while it is open: an entry's count went up
+local busy = false                       -- inside the handler. An error raised there is dropped.
+local pending = false                    -- SHY_ERRORS fires next frame
+local told = false                       -- the chat line was printed this session
+local previous                           -- the error handler before ours
+local refused                            -- why seterrorhandler failed
+local counted                            -- function(entry), called when an entry's count goes up
 
--- A repeat is known at once: what the game handed over (the message, the function refused, the addon) and the
--- line of the stack it points at lead straight to its entry's key, with no string made. One root a kind; each
--- keeps SEEN first words at most, so a message that changes with every error (an address in it) can't fill it.
+-- Finds a repeated error's key without building a string, because an error can come every frame. Each table in `seen`
+-- is nested by three values: message or function, stack line, and addon. It's emptied at SEEN first-level values, so
+-- a message that is different every time can't fill it.
 local SEEN = 80
 local seen = { error = {}, warning = {}, blocked = {}, fight = {}, forbidden = {} }
 local seenCount = {}
@@ -95,7 +95,7 @@ local function Cut(s, most)
 	return s
 end
 
--- Protected strings in a dump (|K...|k) are kept as plain letters, as the game's own window does.
+-- Removes the | from |K...|k (protected strings), as Blizzard's error window does.
 local function Plain(s)
 	return (s:gsub("|([kK])", "%1"))
 end
@@ -123,7 +123,7 @@ local function TrimStack(stack)
 	return Cut(table.concat(lines, "\n"), STACK)
 end
 
--- Where an error came from: the first addon named in its message, else in its stack.
+-- The first addon named in the message, else in the stack.
 local function Owner(message, stack)
 	return message:match("AddOns[/\\]([%w_%-%.]+)[/\\]") or stack:match("AddOns[/\\]([%w_%-%.]+)[/\\]")
 end
@@ -146,7 +146,7 @@ local function Where()
 	return place
 end
 
--- A table's or a function's address changes from one error to the next: it is not part of what an error is.
+-- Table and function addresses are left out of the key, because they differ each time.
 local function KeyOf(kind, message, stack)
 	local first = stack:match("^[^\n]*") or ""
 	return kind .. "\n" .. message:gsub(":%s*%x%x%x%x%x%x%x%x+", ": ?") .. "\n" .. first
@@ -159,7 +159,7 @@ local function Index()
 	end
 end
 
--- The bag keeps the entries seen most recently.
+-- Drops the entries not seen for the longest time.
 local function Trim()
 	while #bag.list > MAX do
 		local oldest, at = nil, 1
@@ -183,7 +183,7 @@ local function Say()
 	core:Print("caught an error" .. from .. ". Type |cffffd200/shy errors|r to see it.")
 end
 
--- A frame later, out of the handler: whatever listens may draw, and an error of its own is just an error.
+-- A frame later, so listeners don't run inside the error handler.
 local function Spread()
 	pending = false
 	Say()
@@ -195,13 +195,12 @@ local function Soon()
 	C_Timer.After(0, Spread)
 end
 
--- One more of an entry already in the bag. A count going up is no news: the bag isn't told about, only the window
--- open shows it. An entry wanting a look again is.
+-- Counts a repeat.
 local function Again(entry)
 	entry.count = entry.count + 1
 	entry.last = GetServerTime()
 	entry.lastSession = bag.session
-	-- Seen in the report and back in a later session: it wants looking at again.
+	-- Read in an earlier session and now it's back: unread again.
 	if not entry.fresh and entry.read ~= bag.session then
 		entry.fresh = true
 		Soon()
@@ -210,8 +209,8 @@ local function Again(entry)
 	end
 end
 
--- Into the bag: a new entry, or one more of one already there. True when it is new, and its key.
--- site: the stack line that tells this entry from others with the same message (default: the stack's first).
+-- Adds an entry, or counts a repeat. Returns whether it's new, and its key. from: the addon, if known. site: the stack
+-- line that tells apart entries with the same message (default: the first).
 local function Put(kind, message, stack, locals, from, site)
 	local key = KeyOf(kind, message, site or stack)
 	local entry = byKey[key]
@@ -233,16 +232,25 @@ local function Put(kind, message, stack, locals, from, site)
 	return true, key
 end
 
--- A line of the stack as the game gave it, or nil where it keeps it from us.
+-- nil when it's empty or secret.
 local function Usable(line)
 	if type(line) ~= "string" or issecretvalue(line) or line == "" then return nil end
 	return line
 end
 
--- An error, read under pcall from the handler: two levels down from it, so `level`, counted from the handler,
--- is two more here. A repeat is a count and nothing else. True when it is new.
+-- True for an error in Blizzard's code about a secret value while HUD.lua saves or switches a game layout (E.laying).
+-- The client runs its layout code inside our call, so that code is tainted. If the health bar of a party or raid frame
+-- has a secret color, CompactUnitFrame_UpdateHealthColor can't compare it. The bar keeps the color it had and nothing
+-- else is lost. An addon can't prevent it, so it's listed as a warning.
+local function FromLayout(text)
+	return E.laying == true and text:find("AddOns[/\\]Blizzard_") ~= nil and text:find("a secret", 1, true) ~= nil
+end
+
+-- Records an error. Returns true if it's new. level: the error's stack level, counted from Handler. Called through
+-- pcall, so in here it's two more.
 local function Catch(message, level)
 	local text = Text(message) or "(no message)"
+	if FromLayout(text) then return (Put("warning", text, TrimStack(debugstack(level + 2)))) end
 	local top = Usable(debugstack(level + 2, 1, 0))
 	local entry = top and byKey[Recall(seen.error, text, top, true)]
 	if entry then
@@ -262,8 +270,7 @@ local function Catch(message, level)
 	return new
 end
 
--- The handler. The level is read here, in the handler itself, so it counts from the error; the rest runs
--- under pcall.
+-- The error handler. The callstack heights have to be read directly in here.
 local function Handler(message)
 	if busy then return end
 	busy = true
@@ -273,7 +280,7 @@ local function Handler(message)
 	local ok, new = pcall(Catch, message, level)
 	busy = false
 	if not previous then return end
-	-- The game's own handler, called from here so its stack level still counts from the error.
+	-- Also called directly from here: Blizzard's handler counts stack levels too.
 	if bag.popup or (not ok) or (new and not C_CVar.GetCVarBool("scriptErrors")) then
 		previous(message)
 	end
@@ -292,22 +299,23 @@ end
 
 Install()
 
--- What a call blocked in a fight was standing on. A field of the game's that addon code wrote makes the game's own
--- code run as that addon once it reads it, and in a fight its protected calls are then blocked. So each such field
--- is named with the addon that wrote it: on the frame the call was for, its bar and its parents (kept with the entry),
--- and in the lists the game's bar code reads on its way there (kept once on the bag, as of the last such call).
+-- Finds the taint behind a call blocked in combat. When Blizzard code reads a field an addon wrote, it runs tainted from
+-- then on, and its protected calls are blocked. So this lists such fields and the addon that wrote each:
+--   entry.taint   on the frame in the blocked call, its bar and its parents
+--   bag.taint     in the lists Blizzard's action bar code reads. Only the latest reading is kept.
+-- `out` in these functions collects the result: { "field (addon)", ..., n = the count, blind = key types that can't be
+-- checked }.
 local TAINT = {
-	most = 10,      -- fields named in one reading; the rest are counted
-	parents = 3,    -- parents of the frame looked at
-	wait = 1,       -- seconds a reading of the game's lists stands: blocked calls come many at a time
+	most = 10,      -- fields listed, the rest are only counted
+	parents = 3,    -- how many parents of the frame to check
+	wait = 1,       -- seconds between readings of Blizzard's lists, because blocked calls come many at once
 	globals = { "ACTION_HIGHLIGHT_MARKS", "ON_BAR_HIGHLIGHT_MARKS", "PET_ACTION_HIGHLIGHT_MARKS", "VIEWABLE_ACTION_BAR_PAGES" },
-	-- The game's frames that hand its bar buttons their events, each with the list it keeps them in.
+	-- Pairs: a Blizzard frame that passes events to action buttons, and the field with its button list.
 	lists = { "ActionBarButtonEventsFrame", "frames", "ActionBarActionEventsFrame", "frames",
 		"ActionBarButtonRangeCheckFrame", "actions", "ActionBarButtonUsableWatcherFrame", "actions" },
-	read = -1,      -- when the game's lists were last read
+	read = -1,      -- GetTime() of the last reading
 }
 
--- A frame's name, or nil for a table without one.
 function TAINT.Name(t)
 	if type(t) ~= "table" or type(t.GetName) ~= "function" then return nil end
 	local ok, name = pcall(t.GetName, t)
@@ -320,7 +328,7 @@ function TAINT.Key(key)
 	return "[" .. (TAINT.Name(key) or type(key)) .. "]"
 end
 
--- One field of t, noted when an addon wrote it. A kind of key the game won't check is noted once.
+-- Adds t[key] to `out` if an addon wrote it. issecurevariable fails for some key types.
 function TAINT.Field(out, where, t, key)
 	if issecretvalue(key) then return end
 	local ok, secure, owner = pcall(issecurevariable, t, key)
@@ -339,7 +347,7 @@ function TAINT.Fields(out, where, t)
 	for key in pairs(t) do TAINT.Field(out, where, t, key) end
 end
 
--- A reading as text, nil when nothing was found and every key could be checked.
+-- `out` as text. nil when nothing was found and every key could be checked.
 function TAINT.Said(out)
 	local lines = {}
 	for i = 1, math.min(out.n, TAINT.most) do lines[i] = out[i] end
@@ -354,7 +362,7 @@ function TAINT.Said(out)
 	return table.concat(lines, "\n")
 end
 
--- The frame a blocked call names ("MultiBarRightButton5:SetShown()"), its bar and its parents.
+-- what: the blocked call as the game names it ("MultiBarRightButton5:SetShown()"). nil if there's no such frame.
 function TAINT.Frame(what)
 	local name = type(what) == "string" and what:match("^([%w_]+):")
 	local frame = name and rawget(_G, name)
@@ -380,7 +388,6 @@ function TAINT.Frame(what)
 	return TAINT.Said(out) or "nothing on " .. name .. ", its bar or its parents"
 end
 
--- The game's lists, read at most once a moment.
 function TAINT.Lists()
 	local now = GetTime()
 	if now - TAINT.read < TAINT.wait then return end
@@ -398,7 +405,7 @@ function TAINT.Lists()
 			TAINT.Field(out, name, holder, key)
 			local list = rawget(holder, key)
 			TAINT.Fields(out, name .. "." .. key, list)
-			-- (A watcher keeps a list of buttons for each action slot.)
+			-- `actions` holds a list of buttons for each action slot.
 			if key == "actions" and type(list) == "table" then
 				for slot, buttons in pairs(list) do
 					if not issecretvalue(slot) then TAINT.Fields(out, name .. ".actions[" .. tostring(slot) .. "]", buttons) end
@@ -409,19 +416,19 @@ function TAINT.Lists()
 	bag.taint = { at = GetServerTime(), session = bag.session, text = TAINT.Said(out) or "nothing" }
 end
 
--- Protected calls an addon was kept from, and the game's Lua warnings. A blocked or forbidden call is told
--- while it is being made, so the stack read here leads to the line that made it; each line is its own entry.
--- The game names a call it can't put a name to "UNKNOWN()": said here as a protected action.
-local UNNAMED = "UNKNOWN()"
+-- Blocked and forbidden calls, and Lua warnings. The game fires the event during the blocked call, so debugstack here
+-- leads to the line that made it. There is one entry per calling line.
+local UNNAMED = "UNKNOWN()"   -- what the game calls a function it has no name for
 
--- Where a repeat of this one is known: a kind's root, and its three keys (the line of the stack is the third's).
+-- Where to look for a repeat: the table in `seen`, and its first and third value. a, b: the event's arguments (addon and
+-- function, or a warning's text).
 local function Seen(event, a, b)
 	if event == "LUA_WARNING" then return seen.warning, Text(a) or "", true end
 	local root = event == "ADDON_ACTION_FORBIDDEN" and seen.forbidden or InCombatLockdown() and seen.fight or seen.blocked
 	return root, Text(b) or "?", Text(a) or "?"
 end
 
--- A repeat: one more of its entry. True when it was one.
+-- Counts it if it's a repeat. Returns whether it was.
 local function Known(event, a, b, line)
 	local root, x, z = Seen(event, a, b)
 	local entry = byKey[Recall(root, x, line, z)]
@@ -430,8 +437,8 @@ local function Known(event, a, b, line)
 	return true
 end
 
--- Read under pcall from the event: two levels down from it, so `at`, counted from the event, is two more here.
--- raw: the stack from the event; line: the first addon line in it, as the game gave it (its level `at`).
+-- raw: the stack. line: the first addon line in it, and at: its level, counted from the event handler. Called through
+-- pcall, so in here it's two more.
 local function Record(event, a, b, raw, at, line)
 	local key
 	if event == "LUA_WARNING" then
@@ -446,7 +453,7 @@ local function Record(event, a, b, raw, at, line)
 		if forbidden then
 			words = unnamed and "%s is not allowed to take a protected action" or "%s is not allowed to call %s"
 		else
-			-- In a fight, the lockdown; out of one, a call the game allows only straight from a click or key press.
+			-- Out of combat, only functions that need a click or key press are blocked.
 			local why = InCombatLockdown() and "in a fight" or "without a click or key press"
 			words = (unnamed and "%s was blocked from a protected action " or "%s was blocked from calling %s ") .. why
 		end
@@ -462,7 +469,7 @@ local function Record(event, a, b, raw, at, line)
 			if type(dump) == "string" and not issecretvalue(dump) and dump ~= "" then locals = dump end
 		end
 		key = select(2, Put(kind, message, stack, locals, addon, site))
-		-- (After the entry is in: a reading that fails costs only itself.)
+		-- After Put, so the entry is kept even if this fails.
 		if new and kind == "blocked" and InCombatLockdown() then
 			local ok, taint = pcall(TAINT.Frame, what)
 			if ok and byKey[key] then byKey[key].taint = taint end
@@ -483,7 +490,7 @@ watch:RegisterEvent("PLAYER_LOGIN")
 watch:RegisterEvent("PLAYER_REGEN_ENABLED")
 watch:SetScript("OnEvent", function(_, event, a, b)
 	if event == "PLAYER_LOGIN" then
-		-- Whatever loaded after us and put a handler of its own in place is handed every error after ours.
+		-- Another addon may have set a handler since. Ours goes first and passes errors on to it.
 		Install()
 		return
 	elseif event == "PLAYER_REGEN_ENABLED" then
@@ -492,8 +499,7 @@ watch:SetScript("OnEvent", function(_, event, a, b)
 	end
 	if busy then return end
 	busy = true
-	-- The first addon line of the stack from the call the game refused, and its level (its locals). (A warning has no
-	-- stack of its own. Raised inside an addon's call, that call is still on ours: kept, so the warning names its line.)
+	-- The first addon line in the stack, and its level. A warning caused by an addon's call has that call there too.
 	local at, line
 	for level = 2, 6 do
 		local each = Usable(debugstack(level, 1, 0))
@@ -511,7 +517,7 @@ watch:SetScript("OnEvent", function(_, event, a, b)
 	busy = false
 end)
 
--- What came before the core's saved table was ready joins what the bag kept.
+-- Merges the errors from before saved variables were loaded into the saved ones.
 Shy:On("SHY_ADDON_LOADED", function(a)
 	if a ~= core then return end
 	local saved = core.db.errors
@@ -519,7 +525,11 @@ Shy:On("SHY_ADDON_LOADED", function(a)
 	saved.session = (tonumber(saved.session) or 0) + 1
 	local early = bag.list
 	bag = saved
-	for _, entry in ipairs(bag.list) do entry.session = entry.session or bag.session end
+	-- Errors from earlier sessions stay in the list, but Fresh only counts them once they happen again.
+	for _, entry in ipairs(bag.list) do
+		entry.session = entry.session or bag.session
+		entry.fresh = false
+	end
 	Index()
 	for _, entry in ipairs(early) do
 		local kept = byKey[entry.key]
@@ -599,7 +609,7 @@ function E.Remove(key)
 	Soon()
 end
 
--- The one seen last first; of two seen in the same second, the one caught later.
+-- Within the same second, the one added later comes first.
 function E.Sorted()
 	local list, at = {}, {}
 	for i, entry in ipairs(bag.list) do
@@ -639,7 +649,7 @@ local function From(entry)
 	return entry.addon and (entry.addon .. (entry.version and (" " .. entry.version) or "")) or "unknown addon"
 end
 
--- An entry's head line and what follows it, as the report has them.
+-- Appends an entry to a report's lines. number: its number in the report, or nil.
 local function Told(lines, entry, number)
 	local head = ("%s from %s, %d %s, first %s (session %s), last %s"):format(KIND[entry.kind] or entry.kind, From(entry),
 		entry.count, entry.count == 1 and "time" or "times", When(entry.first), tostring(entry.session), When(entry.last))
@@ -650,7 +660,7 @@ local function Told(lines, entry, number)
 		lines[#lines + 1] = "Written by an addon:"
 		lines[#lines + 1] = entry.taint
 	end
-	-- (A blocked call's stack is the path that made it. One with none is only the addon's name again.)
+	-- A blocked call without a stack has only "[addon]" there.
 	if entry.stack and entry.stack ~= "" and entry.kind ~= "warning" and entry.stack ~= "[" .. tostring(entry.addon) .. "]" then
 		lines[#lines + 1] = "Stack:"
 		lines[#lines + 1] = entry.stack
@@ -666,11 +676,11 @@ function E.Report()
 		Shy.Brand.FAMILY .. " error report",
 		Client(),
 		("Written %s, session %d. The game's error window: %s."):format(When(GetServerTime()), bag.session or 0, bag.popup and "on" or "off"),
-		-- With the game's taint log on, this client reports errors that aren't.
+		-- With the taint log on, this client also reports false errors.
 		"Taint log: " .. (C_CVar.GetCVar("taintLog") or "not in this client"),
 		"Addons: " .. Loaded(),
 	}
-	if refused then lines[#lines + 1] = "The game kept its own error handler: " .. refused end
+	if refused then lines[#lines + 1] = "The game kept the default error handler: " .. refused end
 	local taint = bag.taint
 	if type(taint) == "table" and type(taint.text) == "string" then
 		lines[#lines + 1] = ("The game's bar lists at the last call blocked in a fight (%s, session %s), written by an addon:"):format(
@@ -682,7 +692,7 @@ function E.Report()
 		list[#list + 1] = entry
 		times = times + entry.count
 	end
-	-- The most recent last, where the copy box opens.
+	-- The most recent last, because the copy box opens scrolled to the end.
 	table.sort(list, function(a, b) return (a.last or 0) < (b.last or 0) end)
 	lines[#lines + 1] = ""
 	if #list == 0 then
@@ -709,21 +719,21 @@ function E.CopyAll()
 	Shy.UI.ShowCopyBox(Shy.Brand.FAMILY .. ": errors", E.Report())
 end
 
--- The window: the entries down the left, newest first; the one picked on the right, whole. Built the
--- first time it opens, from the core's widgets, which load after this file.
+-- The window: the entries on the left, the picked one on the right. Created when it first opens, because Shy.UI loads
+-- after this file.
 
 local WIDTH, HEIGHT = 860, 520
 local PAD = 12
 local LIST = 300          -- the list's width
-local ROW = 46            -- a row and the gap under it
-local BAR = 44            -- the picked entry's head: its addon, and the buttons
-local FACT = 70           -- a fact's label
-local RECOUNT = 0.25      -- seconds between tellings of counts gone up, while it is open
+local ROW = 46            -- a row's height, with the gap below it
+local BAR = 44            -- height of the line with the picked entry's addon and buttons
+local FACT = 70           -- width of the labels on the right (Kind, Seen...)
+local RECOUNT = 0.25      -- seconds between updates of the counts
 local UI, C, B
 local win, list, details, empty, head
 local rows, facts = {}, {}
 local open, picked = false, nil
-local recount = { due = false, moved = false }
+local recount = { due = false, moved = false }   -- moved: another entry is now the most recent, so the order changed
 
 local function Pipes(s)
 	return (tostring(s or ""):gsub("|", "||"))
@@ -741,13 +751,12 @@ local function Times(entry)
 	return entry.count == 1 and "Once" or (entry.count .. " times")
 end
 
--- A row's count and when it was seen last.
 local function Counts(row, entry)
 	row.count:SetText(entry.count > 1 and ("\195\151" .. entry.count) or "")
 	row.when:SetText(Ago(entry.last))
 end
 
--- A row's line: the file and line, then what went wrong.
+-- "File.lua:12  what went wrong", for a row.
 local function Short(entry)
 	local first = entry.message:match("^[^\n]*") or ""
 	local file, line, rest = first:match("([%w_%-%.]+%.lua):(%d+):%s*(.*)")
@@ -755,7 +764,7 @@ local function Short(entry)
 	return first
 end
 
--- A Shy addon has its own small icon and name; any other is its name.
+-- Our addon with this name, or nil.
 local function Family(name)
 	if not name then return nil end
 	local a = Shy.addons[(name:gsub("^Shy", ""))]
@@ -768,7 +777,7 @@ local function Named(entry)
 	return name, a
 end
 
--- A Shy addon's own small icon at `size`; any other addon's error the bug, at the size it is drawn for.
+-- Our addon's icon at `size`, or a bug (always 14, the size it's drawn for). on: on the picked row.
 local function Badge(texture, entry, size, on)
 	local a = Family(entry.addon)
 	if a then
@@ -782,7 +791,7 @@ local function Badge(texture, entry, size, on)
 	end
 end
 
--- The stack, its file:line parts in the light of the accent and the rest dim.
+-- Colors a stack: file and line in the accent color, the rest dim.
 local function Stack(text)
 	local hot, dim = "|cff" .. UI.Hex(C.hot), "|cff" .. UI.Hex(C.dim)
 	local out = {}
@@ -813,7 +822,6 @@ local function Pick(key)
 	Fill()
 end
 
--- The picked row wears the theme's picked face and the inks lifted to read on it.
 local function Look(row)
 	local on = row.key == picked
 	UI.SetFill(row, on and C.pick or C.row)
@@ -870,7 +878,7 @@ local function Row(i)
 	return row
 end
 
--- The picked entry, laid down the right at `width`.
+-- Fills the right side.
 local function Show(entry, width)
 	local name = Named(entry)
 	Badge(head.icon, entry, 18)
@@ -955,9 +963,8 @@ function Fill()
 	if some then Show(byKey[picked], details:GetWidth()) end
 end
 
--- Counts gone up while it is open, told a few times a second. The entry seen last already leads the list: its
--- row's count and time, and its Seen and Last if it is the one picked (one line each: nothing moves). Any other
--- leads now: the list is laid again.
+-- Updates the counts while the window is open. If the repeated entry is already the top row, a few texts are enough.
+-- Otherwise the list is filled again.
 function recount.Run()
 	recount.due = false
 	if not win or not open then return end
@@ -1008,13 +1015,12 @@ local function Create()
 			buttons = { { "Copy all", 84, function() E.CopyAll() end }, { "Clear all", 84, function() end } } },
 	})
 	UI.Twice(win.head.buttons[2], function() E.Clear() end)
-	-- Everything under the header stands on the body: clear of the look's work round the edge (UI.Body).
+	-- UI.Body: the area inside the look's border.
 	local body = UI.Body(win)
 
 	list = UI.ScrollArea(body, LIST, HEIGHT - top - PAD)
 	list:SetPoint("TOPLEFT", PAD, -top)
 
-	-- The picked entry's head: its addon, and what can be done with it.
 	head = CreateFrame("Frame", nil, body)
 	head:SetPoint("TOPLEFT", PAD * 2 + LIST, -top)
 	head:SetSize(WIDTH - LIST - PAD * 3, BAR - 10)
@@ -1077,12 +1083,12 @@ function E.Close()
 	if win then Shy.HUD.Update(win) end
 end
 
--- The window as it is, for the tests.
+-- For the tests. nil before the window was first opened.
 function E.Window()
 	return win, rows, picked, head, empty, details, facts
 end
 
--- /shy's commands are the hub's, which loads after this file.
+-- Later, because Shy.Command is in Hub.lua, which loads after this file.
 Shy:On("SHY_ADDON_LOADED", function(a)
 	if a ~= core or not Shy.Command then return end
 	Shy.Command("errors", "the addon errors caught so far", function() E.Open() end)
@@ -1090,7 +1096,6 @@ Shy:On("SHY_ADDON_LOADED", function(a)
 		E.Clear()
 		core:Print("errors cleared.")
 	end)
-	-- One error on purpose, to see the bag at work.
 	Shy.Command("errors test", nil, function()
 		geterrorhandler()("A test error, raised by /shy errors test.")
 	end)

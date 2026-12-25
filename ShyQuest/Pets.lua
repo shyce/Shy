@@ -1,24 +1,12 @@
--- The class's pet as route errands, like talents (Spec.lua): one module, one sign (a paw print, fawn).
---   Hunter: the pet trainer is a stop while it has ranks for the levels gained since the last visit
---     (read from a trainer window at a "Pet Trainer" and saved with the character). Beast Training
---     is a row while the pet can learn something with its training points (read per pet from the
---     trainer window of type Pet, titled with the pet's name). A click on that row casts Beast
---     Training through a secure key (Spec.KeyOver). If that window was seen at a pet trainer
---     instead, the trainer is the stop for it.
---   Warlock: the demon trainer is a stop while grimoires wait there for levels gained since the
---     last visit. It is an NPC the data titles "Demon Trainer". It is not a trainer in the town's
---     lists, and its vendor window sells grimoires.
---   The class's pet quests: a hunter's taming (hunter-only quests with a creature to count) and a
---     warlock's bindings (warlock-only quests up to BOUND with a creature to count: the demon bound
---     in the circle), each with the quests leading to it. The first one the character can take is
---     a stop at whoever gives it. One in the log is the route's own. A taming quest's stop says the
---     beast is tamed, not killed.
---   Your pet comes first: the moment one of those quests can be taken (the level it asks, or a login
---     with one open or in your log), its whole chain is followed as a quest chain is (Chain.lua): the
---     route is its steps, washed in your class's own color (a hunter's green, a warlock's purple), and
---     your guide picks up after it. Once for each chain: its banner's way back ends it, and it is the
---     stop it was from then on.
--- Nothing is bought, taught or tamed for you.
+-- Hunter and warlock pets as stops: the pet's trainer, Beast Training and the class's pet quests. The player does
+-- the buying, teaching and taming.
+--   Pet trainer (hunter): a stop when it has ranks for levels gained since the last visit, by its saved window.
+--   Beast Training (hunter): a row when the pet out has the points for a new skill. Read per pet from the trainer
+--     window of type Pet. A secure button over the row casts it (Spec.KeyOver).
+--   Demon trainer (warlock): really a vendor who sells grimoires, so it isn't in D.Town's trainer lists.
+--   Pet quests: the hunter's taming and the warlock's binding quests, plus those leading to them (see Bound).
+--   Pets.Lead: when one of those quests opens, its chain replaces the guide until it's done (Chain.lua). This
+--     happens once per chain, so ending it early doesn't bring it back.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -29,21 +17,20 @@ local C = UI.colors
 local Pets = {}
 ns.Pets = Pets
 
--- on: the pet's trainers, its training and its class quests as rows on the card. lead: its quests come first,
--- followed as a chain when one opens (Pets.Lead).
+-- on: the stops and rows. lead: pet quests come before the guide (Pets.Lead).
 T.defaults.pets = { on = true, lead = true }
 
 local PET_TRAINER, DEMON_TRAINER = "Pet Trainer", "Demon Trainer"   -- their NPC titles in the data
-local CLASSES = { HUNTER = 4, WARLOCK = 256 }                       -- the class's bit in a quest's classes
-local BOUND = 30                     -- a warlock's binding quests are up to this level (later ones are no pet's)
-local CHAIN = 8                      -- quests followed along a chain to find where it leads
-local TRAINING = { 5149, 5300 }      -- Beast Training, as the client has it (SpellName)
-local TAME = { 1515 }                -- Tame Beast (SpellName)
-local LEVEL = 10                     -- a pet comes with this level
-local LISTED = 1500                  -- yards: a trainer this near gets a row while never visited
-local WORTH = 900                    -- yards of walk new ranks or a pet quest are worth, off the way (R.Passing)
+local CLASSES = { HUNTER = 4, WARLOCK = 256 }                       -- the class's bit in a quest's `classes` mask
+local BOUND = 30                     -- warlock quests above this level aren't about a pet
+local CHAIN = 8                      -- most quests followed along a chain
+local TRAINING = { 5149, 5300 }      -- Beast Training's spell IDs
+local TAME = { 1515 }                -- Tame Beast
+local LEVEL = 10                     -- pets start at this level
+local LISTED = 1500                  -- yards: within this, a trainer or quest giver gets a row even off the route
+local WORTH = 900                    -- yards of detour new ranks or a pet quest are worth (R.Passing)
 local MOST_SHOWN = 6                 -- skills listed in a hover
-local LEAD = { level = 1, login = 3, taken = 0.5 }   -- seconds after each before the chain is begun: the game's own word of it first
+local LEAD = { level = 1, login = 3, taken = 0.5 }   -- seconds to wait after each before Pets.Lead, so quest data is in
 
 local stale, state = true, nil
 
@@ -52,8 +39,13 @@ local function Class()
 	return CLASSES[class] and class or nil
 end
 
--- What this character keeps: { trainer = { visited, spells, open }, demons = { visited, goods },
--- pets = { [pet] = { visited, skills, open, used, at, fresh } }, skip }.
+-- Saved per character. `visited` is the level at the last visit: the pet's level for a pet.
+--   trainer   { visited, spells, open }: the pet trainer's list, and what was for sale
+--   demons    { visited, goods }: the demon trainer's grimoires
+--   pets      [PetKey] = { visited, skills, open, used, at, fresh }. at: the NPC whose window showed it.
+--             fresh: ranks were bought since, so there is something new to teach
+--   skip      the level at which the player chose "not now"
+--   led       chains Pets.Lead has already started, by first quest
 local function Mine()
 	if not ns.char then return nil end
 	local mine = ns.char.pets or {}
@@ -62,7 +54,7 @@ local function Mine()
 	return mine
 end
 
--- The pet out now, as it is kept: "Name:Family", or nil.
+-- "Name:Family" of the pet that's out, or nil.
 local function PetKey()
 	if not UnitExists("pet") then return nil end
 	local name, family = UnitName("pet"), UnitCreatureFamily("pet")
@@ -86,7 +78,7 @@ local function Talker()
 	return kind == "Creature" and tonumber(id) or nil
 end
 
--- Beast Training's spell, where the character has it.
+-- The Beast Training spell the character knows, or nil.
 local function Training()
 	for _, spell in ipairs(TRAINING) do
 		if C_SpellBook.IsSpellKnown(spell) then return spell end
@@ -97,7 +89,7 @@ local function Coins(copper)
 	return UI.Money(copper, false, 11)
 end
 
--- The demon trainers in the data, by NPC.
+-- The NPC IDs of every demon trainer.
 local demons
 local function DemonTrainers()
 	if demons then return demons end
@@ -124,7 +116,7 @@ local function ReadTrainer(mine)
 			if kind == "available" then rec.open[key] = true end
 		end
 	end
-	-- Ranks bought since the last reading are new skills for every pet to learn.
+	-- A rank that is no longer for sale was bought, so every pet has something new to learn.
 	local before = mine.trainer
 	for key in pairs(before and before.open or {}) do
 		if not rec.open[key] and rec.spells[key] then
@@ -162,7 +154,7 @@ local function ReadTrainers()
 	end
 end
 
--- A demon trainer's goods: each item with the level it asks for and its price.
+-- goods[item] = { level needed, copper }.
 local function ReadDemons()
 	local mine, npc = Mine(), Talker()
 	local who = npc and D.Npc(npc)
@@ -176,9 +168,10 @@ local function ReadDemons()
 	mine.demons = rec
 end
 
--- What waits
+-- What there is to learn
 
--- New ranks or grimoires at a trainer: { list = { { key, cost, icon, id } }, cost, least }, or nil.
+-- New ranks or grimoires at the trainer, or nil: { list = { { key, cost, icon, id } }, cost, least }. Costs are in
+-- copper; least is the cheapest one's.
 local function AtTrainer(mine)
 	local level, list, cost, least = UnitLevel("player"), {}, 0, nil
 	local function Add(entry)
@@ -201,7 +194,8 @@ local function AtTrainer(mine)
 	return { list = list, cost = cost, least = least }
 end
 
--- Skills the pet out can learn now: { list, free, fresh, at }, or nil.
+-- What the pet that's out can learn now, or nil: { list, free, fresh, at }. Costs and `free` are training points.
+-- fresh: there are new ranks, but not yet known which this pet can learn.
 local function ForPet(mine)
 	local key = PetKey()
 	local rec = key and mine.pets[key]
@@ -222,14 +216,16 @@ end
 
 local function Work()
 	stale, state = false, nil
+	Pets.workedLevel = UnitLevel("player")
 	local mine, class = Mine(), Class()
 	if not mine or not class or UnitLevel("player") < LEVEL then return end
 	state = { class = class, trainer = AtTrainer(mine), pet = class == "HUNTER" and ForPet(mine) or nil,
 		visited = (class == "HUNTER" and mine.trainer or mine.demons) ~= nil }
 end
 
+-- { class, trainer (AtTrainer), pet (ForPet), visited: the trainer's list has been seen }, or nil.
 function Pets.Now()
-	if stale then Work() end
+	if stale or Pets.workedLevel ~= UnitLevel("player") then Work() end
 	return state
 end
 
@@ -260,7 +256,9 @@ local function Skip(root)
 	end)
 end
 
--- The pet's trainer as a route errand (R.AddErrand), or nil: the pet trainer, or the demon trainer.
+-- The errands (R.AddErrand). Each returns nil when there is nothing to do.
+
+-- The pet trainer or the demon trainer.
 local function Trainer(lead)
 	local weighs = ns.Weighed("pettrainer")
 	if not T.db.pets.on or Skipped() then return nil end
@@ -269,7 +267,7 @@ local function Trainer(lead)
 	local hunter = now.class == "HUNTER"
 	if hunter and not UnitExists("pet") then return nil end
 	local due, pet = now.trainer, now.pet
-	-- Beast Training's window seen at the trainer: the pet's skills are learned there too.
+	-- The pet learns at the trainer when the character has no Beast Training spell.
 	local there = pet and pet.at and not Training()
 	if due and due.least > 0 then weighs[1] = due.least end
 	if not due and not there and now.visited then return nil end
@@ -289,7 +287,7 @@ local function Trainer(lead)
 		map = at.map, x = at.x, y = at.y, thing = at.npc, who = at.npc.name,
 		mark = "pet",
 		first = (due or there) and passing or nil,
-		-- (Short of the cheapest skill there: grey, and its menu says so. Route.lua.)
+		-- Route.lua greys the row while the player has less than this.
 		cost = due and due.least > 0 and due.least or nil,
 		hover = function()
 			local sections = {}
@@ -309,7 +307,7 @@ local function Trainer(lead)
 	}
 end
 
--- Beast Training as a route errand: no place; a click opens the pet's training window.
+-- Beast Training. It has no place on the map. The secure button from `over` takes the click, except in combat.
 local function Teach()
 	if not T.db.pets.on then return nil end
 	local now = Pets.Now()
@@ -330,7 +328,6 @@ local function Teach()
 		caption = ("PET LEVEL %d  \194\183  BEAST TRAINING"):format(UnitLevel("pet")),
 		mark = "pet",
 		first = IsResting() or nil,
-		hint = "Open Beast Training",
 		over = function(row) ns.Spec.KeyOver(row, nil, "teach", Open(), spell) end,
 		click = function()
 			if InCombatLockdown() then T:Print("can't open Beast Training from the card in combat.") end
@@ -344,13 +341,14 @@ local function Teach()
 	}
 end
 
--- The class's pet quests
+-- Pet quests
 
--- A quest's class bit, read from its record's text without reading the rest.
+-- The classes mask from a quest's packed record, without unpacking the rest.
 local function ClassBit(text)
 	return tonumber(text:match("^[^%^]*%^[^%^]*%^[^%^]*%^[^%^]*%^[^%^]*%^(%d*)")) or 0
 end
 
+-- Whether the quest counts a creature: the beast to tame, or the demon to defeat.
 local function Counts(quest)
 	for _, token in ipairs(quest.goals or {}) do
 		if token.kind == "c" then return true end
@@ -358,14 +356,14 @@ local function Counts(quest)
 	return false
 end
 
--- Where a pet's chain ends: a hunter's taming, a warlock's binding.
+-- Whether this is the quest that gives the pet: a hunter's taming or a warlock's binding.
 local function Bound(quest, bit)
 	if quest.classes ~= bit or not Counts(quest) then return false end
 	return bit == CLASSES.HUNTER or quest.level <= BOUND
 end
 
-local quests, questsFor = nil, nil   -- the class's pet quests: [id] = true
-local after = {}                     -- of those, the ones that come after a taming or binding: [id] = true
+local quests, questsFor = nil, nil   -- [id] = true, and the class it's for
+local after = {}                     -- [id] = true for those that come after a taming or binding
 local function PetQuests(class)
 	if questsFor == class then return quests end
 	quests, questsFor = {}, class
@@ -387,7 +385,7 @@ local function PetQuests(class)
 			end
 		end
 	end
-	-- And what comes right after a taming or a binding (a hunter's Training the Beast).
+	-- And the quest right after one, like the hunter's Training the Beast.
 	for _, id in ipairs(class) do
 		local quest = D.Quest(id)
 		for _, before in ipairs(quest.preSingle or {}) do
@@ -400,7 +398,7 @@ local function PetQuests(class)
 	return quests
 end
 
--- What the rules last went by: [spell] = known. A change asks again what is on offer (SHY_SPELLS below).
+-- [spell] = whether it was known when L.Taught last asked. Relearned compares it.
 local knew = {}
 local function Knows(spells)
 	local any = nil
@@ -412,9 +410,8 @@ local function Knows(spells)
 	return any
 end
 
--- A hunter's pet quest whose lesson is known already (L.Taught): every race's trainer has a taming chain of
--- their own, and a guide may pass two. One who can tame has none of them left to take, and one with Beast
--- Training no Training the Beast.
+-- The spell a hunter's pet quest teaches if it's already known, else nil. There is a taming chain per race, and
+-- the game offers none of them once you know the spell.
 function L.Taught(quest)
 	if quest.classes ~= CLASSES.HUNTER or Class() ~= "HUNTER" or not PetQuests("HUNTER")[quest.id] then return nil end
 	return Knows(after[quest.id] and TRAINING or TAME)
@@ -427,19 +424,18 @@ local function Relearned()
 	return false
 end
 
--- Whether a quest is the class's taming or binding, or leads to one.
+-- Whether it's one of the class's pet quests. class nil: the player's.
 function Pets.Quest(id, class)
 	return PetQuests(class or Class() or "") [id] == true
 end
 
--- Whether a quest is one of the class's taming quests: hunter only, with a creature to count.
 function Pets.Taming(id)
 	local quest = D.Quest(id)
 	return quest ~= nil and Bound(quest, CLASSES.HUNTER) and quest.classes == CLASSES.HUNTER
 end
 
--- The pet quest the character can take now, the lowest first: { quest, npc, map, x, y, yards }, or nil. A
--- breadcrumb gives way to the quest it leads to where that can be taken as well.
+-- The lowest level pet quest that can be taken now, at its nearest giver: { quest, npc, map, x, y, yards }, or nil.
+-- A breadcrumb quest is skipped when the one it leads to can be taken too.
 local function Offered()
 	local class = Class()
 	if not class then return nil end
@@ -464,7 +460,7 @@ local function Offered()
 	return best
 end
 
--- Whether the route already has a stop to take it (a quest giver nearby is a stop of its own).
+-- Whether the route already has a stop to pick it up.
 local function Taken(id)
 	for _, stop in ipairs(R.stops or {}) do
 		for _, action in ipairs(stop.actions or {}) do
@@ -474,7 +470,7 @@ local function Taken(id)
 	return false
 end
 
--- The pet quest as a route errand (R.AddErrand), or nil.
+-- The errand for the next pet quest, or nil.
 local function Quest(lead)
 	if not T.db.pets.on or Skipped() or Busy() then return nil end
 	local offered = Offered()
@@ -493,12 +489,16 @@ local function Quest(lead)
 	}
 end
 
--- Your pet's chain leads (the header's "Your pet comes first"). The one you hold, else the first on offer.
--- Not while a dungeon run or another chain is followed. Returns whether it began one.
+-- Starts following the chain of the pet quest in the log, or else of the next one on offer. Not during a dungeon run
+-- or another chain. Returns whether it started one.
 function Pets.Lead()
 	local class = Class()
 	if not (class and ns.char and T.db.pets.on and T.db.pets.lead ~= false and ns.Chain and ns.Run) then return false end
-	if ns.Run.Doing() or InCombatLockdown() then return false end
+	if ns.Run.Doing() then return false end
+	if InCombatLockdown() then
+		LEAD.inCombat = true     -- try again when combat ends
+		return false
+	end
 	local id
 	for quest in pairs(PetQuests(class)) do
 		if L.Has(quest) and (not id or quest < id) then id = quest end
@@ -515,12 +515,11 @@ function Pets.Lead()
 	mine.led = mine.led or {}
 	if mine.led[first] then return false end
 	mine.led[first] = true
-	-- (Its wash is the class's own color, as the game has it.)
 	local color = Shy.ClassColor(class)
 	return ns.Chain.Start({ words = quest.name, quests = ids, color = color and { color.r, color.g, color.b } or nil })
 end
 
--- The card's note under a leading stop that works on a taming quest (ns.cardNotes).
+-- A line under the card's first stop while it works on a taming quest (ns.cardNotes).
 local function Note(stop)
 	if Class() ~= "HUNTER" or stop.kind == "errand" then return nil end
 	for _, action in ipairs(stop.view and stop.view.actions or stop.actions or {}) do
@@ -533,8 +532,9 @@ end
 
 -- Events
 
+-- PLAYER_LEVEL_CHANGED, because UnitLevel is still the old level during PLAYER_LEVEL_UP.
 local events = CreateFrame("Frame")
-for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "TRAINER_SHOW",
+for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_CHANGED", "PLAYER_REGEN_ENABLED", "TRAINER_SHOW",
 	"TRAINER_UPDATE", "MERCHANT_SHOW", "UNIT_PET_TRAINING_POINTS", "QUEST_TURNED_IN", "QUEST_ACCEPTED" }) do
 	events:RegisterEvent(event)
 end
@@ -543,24 +543,29 @@ events:RegisterUnitEvent("UNIT_PET", "player")
 events:RegisterUnitEvent("UNIT_LEVEL", "pet")
 local function Seen(_, event)
 	if not ns.char or not Class() then return end
+	if event == "PLAYER_REGEN_ENABLED" then
+		if LEAD.inCombat then
+			LEAD.inCombat = nil
+			Pets.Lead()
+		end
+		return
+	end
 	if event == "TRAINER_SHOW" or event == "TRAINER_UPDATE" then
 		ReadTrainers()
 	elseif event == "MERCHANT_SHOW" then
 		ReadDemons()
 	elseif event == "SHY_SPELLS" and Relearned() then
-		-- (A lesson learned, Tame Beast after the last taming: what is on offer is asked again.)
+		-- Learning Tame Beast or Beast Training changes which quests are on offer (L.Taught).
 		wipe(knew)
 		ns.RefreshOffers()
 	end
 	stale = true
-	-- (What a trainer or a vendor lists is the pet errand's alone: the errands are fitted again, not the route.)
 	ns.RefreshErrands()
-	local wait = (event == "PLAYER_LEVEL_UP" and LEAD.level) or (event == "PLAYER_ENTERING_WORLD" and LEAD.login)
+	local wait = (event == "PLAYER_LEVEL_CHANGED" and LEAD.level) or (event == "PLAYER_ENTERING_WORLD" and LEAD.login)
 		or (event == "QUEST_ACCEPTED" and LEAD.taken)
 	if wait then C_Timer.After(wait, Pets.Lead) end
 end
 events:SetScript("OnEvent", Seen)
--- The spellbook, told by ShyCore when it changes. (Gold: ns.Weighed in Trainer.)
 Shy:On("SHY_SPELLS", function() Seen(nil, "SHY_SPELLS") end)
 
 ns.cardNotes = ns.cardNotes or {}
@@ -569,19 +574,15 @@ table.insert(ns.cardNotes, Note)
 ns.CardSwitch("town", function(root)
 	if not Class() then return end
 	root:CreateCheckbox("Pet trainer and quests", function() return T.db.pets.on end, function()
-		T.db.pets.on = not T.db.pets.on
-		ns.Apply()
+		Shy.Settings.Change("Quest", "pets.on", not T.db.pets.on)
 	end)
 	root:CreateCheckbox("Pet quests first", function() return T.db.pets.lead ~= false end, function()
-		T.db.pets.lead = T.db.pets.lead == false
-		if T.db.pets.lead then Pets.Lead() end
+		Shy.Settings.Change("Quest", "pets.lead", T.db.pets.lead == false)
 	end):SetDetail("before your other quests")
 end)
 
 ns.OnApply(function() stale = true end)
 
-if R and R.AddErrand then
-	R.AddErrand("pettrainer", Trainer, "Pet trainer", { bags = false })
-	R.AddErrand("teach", Teach, "Teaching your pet", { bags = false })
-	R.AddErrand("petquest", Quest, "Pet quests", { bags = false })
-end
+R.AddErrand("pettrainer", Trainer, "Pet trainer", { bags = false })
+R.AddErrand("teach", Teach, "Teaching your pet", { bags = false })
+R.AddErrand("petquest", Quest, "Pet quests", { bags = false })

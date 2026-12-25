@@ -1,85 +1,41 @@
--- Damage still to come from your damage over time (ShyDots), on the target, focus and target's target bars (ns.Doom).
--- Segments run from the fill's end back toward the bar's start. Once they reach it a check lights on the left edge.
--- The name never moves for the check. Whether it's lit can be secret, so making room would leave a gap.
--- Health is secret in combat, so the game compares. Each segment is a reverse-fill bar of max health and damage.
--- The check rides a long bar of health left and damage, in a clipped window that shows only its last few units.
--- So the check comes into view only when the damage reaches the health.
--- Every piece anchors to the fill's corners in whole units, so nothing lands between pixels.
+-- The damage your DoTs still have to deal (from ShyDots), on the health bars of your target, focus and target's target
+-- (ns.Doom). ShyCore draws the marks (Skin.DotMarks), the same as on nameplates. This file decides when a frame shows
+-- them and where the check mark goes: the bar's right end, clear of a portrait ring there, level with the health number.
+-- When the number is at that end, the check mark is left of it, as on nameplates.
 
 local ADDON, ns = ...
-local L = ns.Layout
-local UI, Theme = Shy.UI, Shy.Theme
+local Skin = Shy.Skin
 local Secret = ns.Units.Secret
 
-local SOLID = "Interface\\Buttons\\WHITE8X8"
-local CHECK = 10          -- check size
-local REACH = 2000        -- width of the long bar the check rides
-local SEGS = 4            -- segments per bar. More spells join the last.
-local ALPHA = 0.7         -- over the fill
-local DEEP = 0.88         -- share of the school color, so the live fill stays brightest
-local SEAM = 1            -- width of the dark line at a segment's far end
 local ENEMIES = { target = true, focus = true, targettarget = true }
-local EDGE = -1           -- check center from the bar's start. On the frame's edge, clear of the name.
 
 local function Build(self)
 	local health = self.bars.health   -- already clips its children for incoming heals
-	local segs = {}
-	for i = 1, SEGS do
-		local seg = CreateFrame("StatusBar", nil, health)
-		seg:SetStatusBarTexture(SOLID)
-		seg:SetReverseFill(true)
-		seg:SetFrameLevel(self.owner:GetFrameLevel() + ns.Plate.LEVELS.doom)   -- over the incoming heals, under the marks
-		if i == 1 then
-			seg:SetPoint("TOPRIGHT", health.fill, "TOPRIGHT", 0, 0)
-			seg:SetPoint("BOTTOMRIGHT", health.fill, "BOTTOMRIGHT", 0, 0)
-		else
-			seg:SetPoint("TOPRIGHT", segs[i - 1].fill, "TOPLEFT", 0, 0)
-			seg:SetPoint("BOTTOMRIGHT", segs[i - 1].fill, "BOTTOMLEFT", 0, 0)
-		end
-		seg:SetMinMaxValues(0, 1)
-		seg:SetValue(0)
-		seg.fill = seg:GetStatusBarTexture()
-		seg.seam = seg:CreateTexture(nil, "OVERLAY")
-		seg.seam:SetColorTexture(0, 0, 0, UI.SEAM_DARK)
-		seg.seam:SetWidth(SEAM)
-		seg.seam:SetPoint("TOPLEFT", seg.fill, "TOPLEFT", 0, 0)
-		seg.seam:SetPoint("BOTTOMLEFT", seg.fill, "BOTTOMLEFT", 0, 0)
-		ns.Plate.Over(health, seg.fill, seg.seam)
-		seg:Hide()
-		segs[i] = seg
-	end
-
-	local gate = CreateFrame("Frame", nil, self.overlay)
-	gate:SetSize(CHECK, CHECK)
-	gate:SetPoint("CENTER", health, "LEFT", EDGE, 0)
-	gate:SetClipsChildren(true)
-	gate:Hide()
-	local meter = CreateFrame("StatusBar", nil, gate)
-	meter:SetSize(REACH, CHECK)
-	meter:SetPoint("RIGHT", gate, "RIGHT", 0, 0)
-	meter:SetStatusBarTexture(SOLID)
-	meter:SetStatusBarColor(0, 0, 0, 0)
-	meter:SetMinMaxValues(0, 1)
-	meter:SetValue(0)
-	local fill = meter:GetStatusBarTexture()
-	local light = meter:CreateTexture(nil, "ARTWORK")
-	light:SetTexture(Shy.Brand.GLOW)
-	light:SetBlendMode("ADD")
-	light:SetSize(CHECK * 2, CHECK * 2)
-	light:SetPoint("CENTER", fill, "RIGHT", -CHECK / 2, 0)
-	local check = meter:CreateTexture(nil, "OVERLAY")
-	UI.Mipped(check, Shy.MEDIA .. "GlyphCheck")
-	check:SetSize(CHECK, CHECK)
-	check:SetPoint("RIGHT", fill, "RIGHT", 0, 0)
-	self.doom = { segs = segs, gate = gate, meter = meter, check = check, light = light, rows = {}, count = 0 }
-
-	local c = UI.colors.good
-	check:SetVertexColor(c[1], c[2], c[3])
-	light:SetVertexColor(c[1] * 0.5, c[2] * 0.5, c[3] * 0.5)
+	self.doom = Skin.DotMarks(health, {
+		level = self.owner:GetFrameLevel() + ns.Plate.LEVELS.doom,   -- over the incoming heals, under the marks
+		over = self.overlay,
+		dress = function(...) ns.Plate.Over(health, ...) end,
+	})
+	self.doom.rows, self.doom.count = {}, 0
 end
 
--- Caches what ShyDots last said, which changes only on SHY_DOTS. Asks again for a new GUID or once `doom.dirty`.
--- ShyDots can't read a secret GUID, so that returns nil. Else returns the rows (`doom.count` of them) and the total.
+-- Puts the check mark at the bar's right end, or left of the number when that is there. A right-aligned number is a
+-- chain of font strings growing left from segs[1]. A split number with its main part on the left has healthSplit on the
+-- right (AnchorSegs and EnsureSplit in Plate.lua).
+local function PlaceCheck(self)
+	local segs, side, size = self.healthSegs, self.healthSide, self.healthPoints
+	if not (segs and side and size) then return end
+	local number
+	if side == "right" then number = segs[#segs] elseif self.splitOn then number = self.healthSplit end
+	if number then
+		self.doom:Place(size, number, "LEFT", 0, -self.healthUnder)
+	else
+		self.doom:Place(size, self.bars.health, "RIGHT", -self.healthRight, self.healthRise - self.healthUnder)
+	end
+end
+
+-- Caches what ShyDots last returned, which changes only on SHY_DOTS. Reads it again for a new GUID or while doom.dirty
+-- is set. Returns doom.rows (doom.count of them) and the total, or nil when there's none or the GUID is secret.
 local function Coming(doom, unit, dots)
 	local guid = UnitGUID(unit)
 	if guid == nil or Secret(guid) then
@@ -104,7 +60,7 @@ local function Coming(doom, unit, dots)
 	return doom.rows, doom.total
 end
 
--- Shows only on enemies. The bars take health raw, even when secret.
+-- Runs on every health change.
 local function UpdateDoom(self)
 	local doom = self.doom
 	if not doom then return end
@@ -113,59 +69,24 @@ local function UpdateDoom(self)
 	if unit and ns.T.db.doom and dots and dots:IsOn() and UnitCanAttack("player", unit) then
 		list, total = Coming(doom, unit, dots)
 	else
-		doom.guid = nil   -- asks again once it can be marked
+		doom.guid = nil   -- read again once the unit can have marks
 	end
-	local shown = list ~= nil
-	local was = doom.gate:IsShown()
-	if shown ~= was then doom.gate:SetShown(shown) end
-	local used = 0
-	if shown then
-		local max, hp = UnitHealthMax(unit), UnitHealth(unit)
-		local dead = not Secret(max) and max == 0
-		local count = doom.count
-		used = math.min(count, SEGS)
-		for i = 1, used do
-			local coming = list[i].coming
-			if i == used then
-				for j = used + 1, count do coming = coming + list[j].coming end
-			end
-			local seg = doom.segs[i]
-			local r, g, b = Theme.School(list[i].school)
-			seg:SetStatusBarColor(r * DEEP, g * DEEP, b * DEEP, ALPHA)
-			if dead then
-				seg:SetMinMaxValues(0, 1)
-				seg:SetValue(0)
-			else
-				seg:SetMinMaxValues(0, max)
-				seg:SetValue(coming)
-			end
-		end
-		if dead then
-			doom.meter:SetMinMaxValues(0, 1)
-			doom.meter:SetValue(0)
-		else
-			doom.meter:SetMinMaxValues(0, hp)
-			doom.meter:SetValue(total)
-		end
-	end
-	-- Runs on every health change. Segments show or hide only when the count changes.
-	if used ~= doom.used then
-		doom.used = used
-		for i, seg in ipairs(doom.segs) do seg:SetShown(i <= used) end
-	end
+	if list then doom:Draw(unit, list, doom.count, total) else doom:Clear() end
 end
 
 local woven = false
 local function Weave(class)
 	if woven then return end
 	woven = true
-	local fitted, updateHealth = class.Fitted, class.UpdateHealth
+	local fitted, hangWords, updateHealth = class.Fitted, class.HangWords, class.UpdateHealth
 	class.UpdateDoom = UpdateDoom
 	function class:Fitted()
 		fitted(self)
-		if self.doom then
-			for _, seg in ipairs(self.doom.segs) do seg:SetWidth(self.rects.health[3]) end
-		end
+		if self.doom then self.doom:Fit(self.rects.health[3]) end
+	end
+	function class:HangWords(mirrored)
+		hangWords(self, mirrored)
+		if self.doom then PlaceCheck(self) end
 	end
 	function class:UpdateHealth()
 		updateHealth(self)
@@ -177,11 +98,16 @@ local create = ns.Plate.Create
 function ns.Plate.Create(owner, kind)
 	local self = create(owner, kind)
 	Weave(getmetatable(self))
-	if ENEMIES[kind] then Build(self) end
+	if ENEMIES[kind] then
+		Build(self)
+		-- `create` can lay the frame out, before the marks exist.
+		if self.rects then self.doom:Fit(self.rects.health[3]) end
+		PlaceCheck(self)
+	end
 	return self
 end
 
--- Marks the frames showing that mob dirty, or all for a secret GUID. They redraw once on the next frame.
+-- Marks the frames showing that mob dirty, or all of them for a secret GUID. They redraw once on the next frame.
 local due = false
 local function Each(fn)
 	for _, frame in ipairs(ns.Frames.list) do

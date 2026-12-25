@@ -1,6 +1,7 @@
--- Sightings in the head. A sighting speaks in the head's circle with the creature's live round portrait.
--- Out of combat a secure button over the head's plate targets and marks it in one click.
--- Recent sightings stay on the notice rail, with hover cards, loot and a way to lead there.
+-- Shows sightings in the head (Shy.Notices). A new one is a voice: its portrait in the circle, its name on the plate.
+-- When its time is up it goes to the "Recent sightings" notice.
+--
+-- A secure button laid over the plate (headClick) targets and marks the creature. It can't change in combat.
 
 local _, ns = ...
 local T, D = ns.T, ns.Data
@@ -23,8 +24,9 @@ local SOUNDS = {
 	ready = SOUNDKIT and SOUNDKIT.READY_CHECK or 8960,
 }
 
-local current                    -- the sighting in the head now
-local endsAt = 0
+local current                    -- the sighting in the head, or nil
+local endsAt = 0                 -- GetTime() when it goes away
+-- The circle, back to front.
 local seatFace
 local seatWeave
 local seatBeam
@@ -33,10 +35,6 @@ local seatEmblem                 -- shown while the portrait loads
 local headClick                  -- secure button laid over Shy.Notices.Plate()
 local headState = {}             -- last values written to headClick, to skip no-op writes
 local clickDirty = false
-
-function ns.HeadSpeaking()
-	return current ~= nil and Shy.Notices and Shy.Notices.Speaking and Shy.Notices.Speaking() == VOICE_ID
-end
 
 local function AgeWords(wall)
 	if not (wall and wall > 0 and time) then return nil end
@@ -75,22 +73,33 @@ local function LeadToSighting(s)
 		return true
 	end
 	if Shy.Waypoint and Shy.Waypoint.Set then
-		Shy.Waypoint.Set(s.map, s.x, s.y, s.name)
+		Shy.Waypoint.Set(s.map, s.x, s.y, true)
 		return true
 	end
 	return false
 end
 HeadAlert.LeadTo = LeadToSighting
 
+-- Where a sighting is on the minimap, in pixels from its middle, or nil if it's off the minimap.
+local function OnMinimap(s)
+	local view = Shy.Maps.Mini()
+	local frame = view and s.map and s.x and s.y and Shy.MapFrame(s.map)
+	if not frame or frame[1] ~= view.continent then return nil end
+	local x, y = Shy.Maps.OnMini(view, frame[2] + s.y * frame[4], frame[3] + s.x * frame[5])
+	if x * x + y * y >= 1 then return nil end
+	return x * view.radius, y * view.radius
+end
+
 local function PingSighting(s)
 	if not s then return end
-	if Minimap and Minimap.PingLocation then Minimap:PingLocation(0, 0) end
+	local x, y = OnMinimap(s)
+	if x then Minimap:PingLocation(x, y) end
 	local share = Shy.Way and not Shy.Way.missing and Shy.Way.Share
-	if share and share.Ping and share.Here then
-		local here = share.Here()
-		if here then share.Ping({ map = here.map, x = here.x, y = here.y, title = s.name }, s.marker) end
+	if share and share.Ping and s.map and s.x and s.y then
+		share.Ping({ map = s.map, x = s.x, y = s.y, title = s.name }, s.marker)
 	end
 end
+HeadAlert.Ping = PingSighting
 
 local function QualityColor(q)
 	local col = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q or 1]
@@ -105,7 +114,7 @@ function HeadAlert.HoverContent(s)
 	local tone = isQuest and C.alert or RARE_TONE
 	local body = {}
 
-	local art = Shy.Art and Shy.Art.File and Shy.Art.File("rare") or T.icon
+	local art = Shy.Art and Shy.Art.File and Shy.Art.File("rare") or T.mark
 	body[#body + 1] = {
 		model = { creature = s.id, display = s.display, color = tone, art = art },
 	}
@@ -132,7 +141,7 @@ function HeadAlert.HoverContent(s)
 		body[#body + 1] = { rows = infoRows }
 	end
 
-	-- ShyGear adds an upgrade note and ShyFarm a coin value, when they're loaded.
+	-- ShyGear says if it's an upgrade. With nothing else to say, the drop chance or ShyFarm's price.
 	local drops = s.drops or (D.Creature(s.id) and D.Creature(s.id).drops)
 	if drops and #drops > 0 then
 		local lootRows = {}
@@ -181,9 +190,11 @@ local function ShowSightingMenu(owner, s)
 	if not s then return end
 	UI.ContextMenu(owner, function(root)
 		if s.map and s.x and s.y then
-			root:CreateButton("Lead me there", function() LeadToSighting(s) end)
+			root:CreateButton("Take me there", function() LeadToSighting(s) end)
 		end
-		root:CreateButton(IsInGroup and IsInGroup() and "Ping for your group" or "Ping minimap", function() PingSighting(s) end)
+		if IsInGroup() or OnMinimap(s) then
+			root:CreateButton(IsInGroup() and "Ping for your group" or "Ping minimap", function() PingSighting(s) end)
+		end
 		root:CreateButton("Mute " .. s.name, function()
 			T:SetMuted(s.id, true)
 			if current and current.id == s.id then HeadAlert.DismissVoice() end
@@ -226,7 +237,7 @@ local function UpdateSeatVisuals()
 			seatEmblem:SetSize(24, 24)
 			seatEmblem:ClearAllPoints()
 			seatEmblem:SetPoint("CENTER", seatFace, "CENTER")
-			Theme.Icon(seatEmblem, T.icon)
+			Theme.Icon(seatEmblem, T.mark)
 			UI.Tint(seatEmblem, light)
 		end
 	end
@@ -348,22 +359,22 @@ end
 
 local function RefreshNoticeBadge()
 	if not (Shy.Notices and Shy.Notices.Post) then return end
-	local total = #ns.sightings
-	-- While a sighting speaks in the head, the rail counts only the earlier ones. It gets the full count on dismiss.
-	local railCount = current and (total - 1) or total
+	-- The one in the head isn't counted here until it goes away. A sample isn't in the list at all.
+	local showing = current ~= nil and ns.sightings[1] == current
+	local railCount = #ns.sightings - (showing and 1 or 0)
 	if T.asleep or railCount <= 0 then
 		Shy.Notices.Clear(NOTICE_ID)
 		return
 	end
-	local top = ns.sightings[current and 2 or 1] or ns.sightings[1]
+	local top = ns.sightings[showing and 2 or 1]
 	local isQuest = top.kind == "quest" or top.kind == "starter"
 	Shy.Notices.Post(NOTICE_ID, {
 		order = 25,
-		icon = T.icon,
+		icon = T.mark,
 		color = isQuest and C.alert or RARE_TONE,
 		count = railCount,
 		title = "Recent sightings",
-		says = "Click a row to lead there. Right-click for options.",
+		says = "Click a row to be led there. Right-click for options.",
 		hold = 90,
 		rows = function()
 			local rows = {}
@@ -396,6 +407,7 @@ local function RefreshNoticeBadge()
 end
 HeadAlert.RefreshNotice = RefreshNoticeBadge
 
+-- An item's name, or nil while the game hasn't loaded it.
 local function RealItemName(id)
 	local name = id and C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)
 	if not name or issecretvalue(name) or name == "" then return nil end
@@ -492,7 +504,7 @@ function HeadAlert.Trigger(s)
 			end,
 			menu = function(root)
 				if s.map and s.x and s.y then
-					root:CreateButton("Lead me there", function() LeadToSighting(s) end)
+					root:CreateButton("Take me there", function() LeadToSighting(s) end)
 				end
 				root:CreateButton("Mute " .. s.name, function()
 					T:SetMuted(s.id, true)
@@ -520,13 +532,8 @@ ns.HeadAlert = HeadAlert.Trigger
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
-events:RegisterEvent("PLAYER_REGEN_DISABLED")
-events:SetScript("OnEvent", function(_, event)
-	if event == "PLAYER_REGEN_ENABLED" then
-		if clickDirty or current then SyncHeadSecure() end
-	elseif headClick and headClick:IsShown() then
-		-- In combat a shown headClick stays as it is. A dirty one waits for combat to end.
-	end
+events:SetScript("OnEvent", function()
+	if clickDirty or current then SyncHeadSecure() end
 end)
 
 Shy:On("SHY_HEAD", function()

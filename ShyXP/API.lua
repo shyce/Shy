@@ -1,30 +1,27 @@
--- Public API for other addons, as Shy.addons.XP (nil when ShyXP isn't loaded).
---   xp.Stats                   -- Active, Progress, Pace, TimeToLevel, Rested; Duration, Number, Short;
---                              -- QuestXP (the quests ready to hand in: XP, count), LogXP (every quest in the
---                              -- log, those among them: XP, count), QuestColors (the bar's color for each)
---   xp:CreateBar(parent, source)   -- the bar widget; call bar:Update() when XP changes; source "xp" or "rep"
---                              -- holds it to one, nil follows what the bars show
---   xp:ShowTooltip(owner, hints, source)   -- the stats tooltip beside `owner`; call from its OnEnter, it hides on
---                              -- leave; hints: what `owner`'s clicks do, as Shy.Hover takes them; source "xp" or "rep"
---   xp:Share()                 -- puts your progress in the chat box
---   xp:SetDocked(by, docked)   -- `by` shows the bars itself: the game's bars stand down
---   xp:IsDocked(by)            -- `by` nil: anyone. "SHY_XP_DOCKED" fires on change
---   xp:IsOn()                  -- the bars go on the quest window (the setting; ShyQuest carries them there and
---                              -- docks). "SHY_XP_SWITCH" fires on change
---   xp:SetGoal(level, xp)      -- a tick on every bar at that XP of that level (a guide's grind target); nil clears it
---   xp.Stats.Mode()            -- what the bars show: "xp", "rep" (the reputation tracked) or nil (nothing).
---                              -- "SHY_XP_MODE" fires on change
---   xp:Reputation(any)         -- the reputation the bar shows (any: the one watched, a bar of its own beside
---                              -- XP): { name, word, color, next, into, span, eta } or nil
---   xp:UnderRoom()             -- the height the console keeps under its floor for the bars there, nil when they
---                              -- aren't there (ShyDock's layout reads it; the bars stand at its UnderSpan).
---                              -- "SHY_XP_PLACE" fires when you move the bars
---   xp:UnderFree()             -- the row under the action bars is free for ShyPanel's bar (the game's own bars
---                              -- aren't there)
---   xp:UnderLabel()            -- what stands in that room, in a word or two ("XP bar", "Info bar"), and whether
---                              -- a bar is part of it; nil when nothing does
---   xp:TrackMenu(owner)        -- the menu of what to track (XP, or a faction), opened at `owner`
---   The bars (CreateBar), the tooltip (ShowTooltip) and Share follow the mode.
+-- Functions for other addons, as Shy.addons.XP. It's nil while ShyXP is off.
+--
+-- `source` is "xp" or "rep". nil means whichever the bars show.
+--
+--   xp.Stats                      the functions in ShyXP.lua: Active, Progress, Pace, QuestXP, Duration, Mode...
+--   xp:CreateBar(parent, source)  a bar. Call bar:Update() when XP changes
+--   xp:ShowTooltip(owner, source) the stats card. Call it from OnEnter. It hides itself on leave
+--   xp:Share()                    puts your progress in the chat box
+--   xp:TrackMenu(owner)           opens the menu that picks what to track
+--   xp:Reputation(any)            { name, word, color, next, into, span, eta } of the reputation the bar shows, or
+--                                 nil. `any`: also one that's only watched
+--   xp:SetGoal(level, xp)         marks that much XP on every bar while you're that level. nil clears it
+--
+-- Where the bars are:
+--   xp:IsOn()                     true if they belong under your quests, where ShyQuest draws them
+--   xp:SetDocked(by, docked)      `by` draws the bars now, so the stats window doesn't stand in for them
+--   xp:IsDocked(by)               `by` nil: anyone
+--   xp:UnderRoom()                the height our frame under the action bars needs, with the gap below it. nil when
+--                                 it's not in use
+--   xp:UnderFree()                true if ShyPanel's info bar can use that frame
+--   xp:UnderLabel()               its name ("XP bar", "Info bar"), and whether it has XP bars in it. nil when it's
+--                                 not in use
+--
+-- Fires SHY_XP_MODE, SHY_XP_DOCKED, SHY_XP_SWITCH (IsOn changed) and SHY_XP_PLACE (the bars moved).
 
 local ADDON, ns = ...
 local T, S = ns.T, ns.Stats
@@ -35,23 +32,20 @@ function T:IsOn()
 	return ns.Place() == "quest"
 end
 
--- source: "xp" or "rep" holds the bar to one; nil follows what the bars show.
 function T:CreateBar(parent, source)
 	local bar = ns.CreateXPBar(parent)
 	bar.source = source
 	return bar
 end
 
--- source: "xp" or "rep"; nil: what the bars show.
-function T:ShowTooltip(owner, hints, source)
-	ns.ShowSummaryTooltip(owner, hints, source)
+function T:ShowTooltip(owner, source)
+	ns.ShowSummaryTooltip(owner, source)
 end
 
 function T:Share()
 	ns.Share()
 end
 
--- any: the faction watched, whatever the stats window's bar shows.
 function T:Reputation(any)
 	local Rep = ns.Rep
 	if not (Rep and (Rep.On() or (any and Rep.Watched()))) then return nil end
@@ -86,7 +80,7 @@ function T:SetDocked(by, docked)
 	ns.dockedBy = next(docks)
 	ns.UpdateBox()
 	if ns.ApplyBlizzardBar then ns.ApplyBlizzardBar() end
-	-- (The settings say whether the stats window stands in for the quest window.)
+	-- The stats window's settings only show while it's in use.
 	if ns.RefreshOptions then ns.RefreshOptions() end
 	Shy:Fire("SHY_XP_DOCKED")
 end

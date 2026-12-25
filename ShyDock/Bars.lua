@@ -1,23 +1,16 @@
--- The console on bars of ours (ShyBars, read through Shy.Bars): it brings them on as it is set up, lays each bar as
--- the layout in use plans it (its buttons, size and home), docks the rows under the main bar and the side bars
--- beside it (Shy.HUD.Docks) and gives back what it changed as it goes. The housing, the racks and the drawers wrap
--- whatever bars Shy.Bars lists.
--- Without ShyBars the console keeps the game's own bars, placed in its Edit Mode layout (Layout.lua).
+-- Our layouts with ShyBars on: turns ShyBars on, sizes, places and docks its bars to match the layout, and puts back
+-- what it changed when you leave. Without ShyBars, Layout.lua places the game's bars in Edit Mode instead.
 --
---   B.Ours()         the bars are ours now: ShyBars fills Shy.Bars
---   B.Take()         ShyBars on for the console; what stood before is kept once (ns.char.barsTook)
---   B.Give()         ShyBars, its settings and its bars' homes back as they were before the console took them.
---                    ShyBars going off asks for its own reload (the game's bars come back with it)
---   B.Place(g)       each bar laid and homed as the plan has it, the rows docked (Arrange's pass)
---   B.Hold() / B.Back(held)   ShyBars and its bars as they stand, and put back exactly (a layout tried, let go)
---   B.Game()         a layout of the game's put on: ShyBars on, its bars taking the game's places again
---   B.Mend()         on one of the game's own layouts, bars of ours left docked there take the game's places again
---   B.Docked(g)      what docks: each row under the one over it in the plan, and a side bar in a rack beside the row it
---                    is level with. Away from the rows (Console.STANDS) it docks under your frame or your target's,
---                    or to the other side bar. By chat or the meter (Bookends, Porch) and at the screen's edges it
---                    docks to nothing and stands at its home. part -> true (the plan's usual dock), the host part of
---                    another dock the plan has for it (bar 4 under bar 5 with the map in the middle), or a dock of
---                    the console's own { host, side, level } (Shy.HUD.Docks.Console)
+-- `g` is the layout's plan from Console.Build. A "rack" is the housing behind a side bar (Rack.lua).
+--
+--   B.Ours()         true while ShyBars provides the action bars
+--   B.Take()         turns ShyBars on. What it was like before is saved in ns.char.barsTook.
+--   B.Give()         restores ShyBars from that, turning it off if it was off
+--   B.Place(g)       sizes, places and docks the bars
+--   B.Docked(g)      returns the docks for a plan (see there)
+--   B.Hold()         returns ShyBars' current state, while you try a layout. B.Back(held) restores it.
+--   B.Game()         for the game's layouts: ShyBars on, with its bars where that layout has the game's
+--   B.Mend()         fixes bars left docked in one of the game's layouts
 
 local ADDON, ns = ...
 local HUD = Shy.HUD
@@ -26,14 +19,12 @@ local Console = ns.Console
 local B = {}
 ns.Bars = B
 
--- ShyBars as the core lists it, and its name in the game's list.
-B.SUFFIX, B.NAME = "Bars", "ShyBars"
--- The plan's rows by bar id; the racks' bars by side (1 right, -1 left) and their key in the plan.
-B.ROWS = { bar1 = "main", bar2 = "bar2", bar3 = "bar3" }
+B.SUFFIX, B.NAME = "Bars", "ShyBars"   -- its key in Shy.addons, its folder
+B.ROWS = { bar1 = "main", bar2 = "bar2", bar3 = "bar3" }   -- bar id -> row in the plan
+-- side: 1 right, -1 left. key: its name in g.rack.
 B.RACKS = { { side = 1, id = "bar4", key = "right" }, { side = -1, id = "bar5", key = "left" } }
--- What docks under what, as Docks.lua's plan has it.
-B.UNDER = { bar2 = "bar1", bar3 = "bar2" }
--- A bar as the plan lays it: the game's own button and gap, scaled by its home (HUD.SetHome's scale).
+B.UNDER = { bar2 = "bar1", bar3 = "bar2" }   -- the row docks in HUD.Docks.PLAN
+-- ShyBars settings every bar gets. `percent` isn't one: it's the bar's scale, where the layout's size goes.
 B.LAID = { size = Console.BUTTON, spacing = Console.SPACING, padding = 0, stagger = 0, grow = "rightdown",
 	percent = 100 }
 
@@ -48,7 +39,11 @@ local function Took()
 	return type(took) == "table" and took or nil
 end
 
--- What stood before the console took the bars, kept once: whether ShyBars was loaded and on, so it goes back so.
+-- Returns ns.char.barsTook, creating it the first time:
+--   loaded, on   how ShyBars was before
+--   settings     setting path -> its old value
+--   homes        bar id -> its old default position, or false
+--   laid         the Signature last applied
 local function Record()
 	if not ns.char then return nil end
 	if not Took() then
@@ -67,13 +62,13 @@ function B.Take()
 	return B.Ours()
 end
 
--- A ShyBars setting set as the plan wants, what it held first kept.
+-- Changes a ShyBars setting and saves the value it had first. Every setting laid here has a default, so none is nil.
 local function Lay(path, value)
 	local took = Took()
 	if not took then return end
 	local now = Shy.Settings.Value(B.SUFFIX, path)
 	if now == value then return end
-	if took.settings[path] == nil then took.settings[path] = now == nil and false or now end
+	if took.settings[path] == nil then took.settings[path] = now end
 	Shy.Settings.Change(B.SUFFIX, path, value)
 end
 
@@ -84,11 +79,10 @@ local function LayBar(id, columns, buttons)
 	for _, key in ipairs({ "size", "spacing", "padding", "stagger", "grow" }) do Lay(path .. key, B.LAID[key]) end
 end
 
--- What the plan's bars are laid for: a new layout or size lays them again, and nothing else does, so a change you
--- make to them in ShyBars' settings since stands.
+-- The settings are only applied again when this changes, so your own changes in ShyBars' settings last until you pick
+-- another layout or size.
 local function Signature(g)
 	local rack = g.rack
-	-- (The row stood at the screen's edge too: a row added there is a column, taken off it is a row again.)
 	return table.concat({ g.style, g.scale, rack.kind or "", rack.lines or 0, rack.icons or 0, rack.percent or 0,
 		rack.flat and "flat" or "", g.edge or "" }, ":")
 end
@@ -100,19 +94,19 @@ local function Settle(g)
 	if took.laid == sig then return end
 	took.laid = sig
 	Shy.Settings.Batch(function()
-		-- (A row stood at the screen's edge is one column.)
+		-- g.edge is a row that stands at the screen's right edge, so it's a single column.
 		for id in pairs(B.ROWS) do LayBar(id, B.PART[g.edge or ""] == id and 1 or Console.BUTTONS, Console.BUTTONS) end
 		Lay("bars.bar1.on", true)
 		local rack = g.rack
 		if rack.icons and rack.lines then
-			-- (Upright, a rack's lines are its columns; flat, its rows.)
+			-- rack.lines counts columns in an upright rack and rows in a flat one.
 			local columns = rack.flat and math.ceil(rack.icons / rack.lines) or rack.lines
 			for _, def in ipairs(B.RACKS) do LayBar(def.id, columns, rack.icons) end
 		end
 	end)
 end
 
--- A home as the plan has it, the one it had before kept once to give back.
+-- Sets a bar's default position and saves its first one.
 local function Home(id, point, scale)
 	local box = HUD.Find("shybars." .. id)
 	if not box then return end
@@ -129,19 +123,21 @@ local function Home(id, point, scale)
 	HUD.SetHome(box, point, scale)
 end
 
--- The plan's rows by their name in the plan: the bar each one is.
-B.PART = { main = "bar1", bar2 = "bar2", bar3 = "bar3", right = "bar4", left = "bar5" }
+B.PART = { main = "bar1", bar2 = "bar2", bar3 = "bar3", right = "bar4", left = "bar5" }   -- row in the plan -> bar id
 local SIDE = { [1] = "RIGHT", [-1] = "LEFT" }
 
+-- Returns part -> dock for a plan. A part is a bar id, "xp" or "pet". A dock is one of:
+--   true                    the part's usual one in HUD.Docks.PLAN
+--   a part                  the PLAN entry with that host
+--   { host, side, level, kind }   one that isn't in PLAN. `level` is the edge the two line up on. `kind`: "attached"
+--                           puts both in one housing. nil is the usual kind for that side (HUD.Docks.PLAN).
+-- g.stacked lists the rows from the bottom up.
 function B.Docked(g)
 	local out, stacked = {}, g.stacked or {}
 	local rack = g.rack or {}
 	local slots = rack.slots or {}
-	-- (Each row docks under the row over it. The main bar leads and docks to nothing; the rows of bars dock as the dock
-	-- plan has them; side bars that are rows of the housing (the stack) dock the same way, a dock of the console's own.)
-	-- (Rows over a main bar that has rows under it too, the stack's side bars, stand on the row under them: docked to
-	-- its top. Over a main bar on the floor, the reveal's, they are a block of their own, docked as above.)
-	-- (The main bar on the floor itself, as the minimal and zen layouts have it: every row over it is over the main bar.)
+	-- Everything docks toward the main bar, which docks to nothing: rows above it to the top of the row below them,
+	-- rows below it to the bottom of the row above them.
 	local over = B.PART[stacked[1] or ""] == "bar1"
 	for i = 2, #stacked do
 		local part, host = B.PART[stacked[i]], B.PART[stacked[i - 1]]
@@ -158,8 +154,7 @@ function B.Docked(g)
 			end
 		end
 	end
-	-- (The experience bar under the lowest row, where that is the main bar or a row docked to it, and the pet bar under
-	-- it: they flow with the bars, inside their housing.)
+	-- The experience bar docks under the lowest row, and the pet bar under that.
 	local floor = B.PART[stacked[1] or ""]
 	if floor == "bar3" and out.bar3 then
 		out.xp, out.pet = true, true
@@ -168,33 +163,28 @@ function B.Docked(g)
 	elseif floor and out[floor] then
 		out.xp, out.pet = { host = floor, side = "BOTTOM" }, true
 	end
-	-- (The map in the middle: the side bars are a block of their own right of the map, the housing's twin. Both on,
-	-- bar 4 docks under bar 5 there; neither docks beside the main bar, across the map. The experience bar docks to
-	-- neither block: it runs the console's whole foot, under both and the map (the room under the floor).)
+	-- g.x: the minimap is in the middle, with the rows left of it and the side bars right of it. The experience bar runs
+	-- under all of it, so it docks to neither.
 	if g.x then
 		out.xp, out.pet = nil, nil
 		if rack.joined and slots[1] and slots[-1] then out.bar4 = "bar5" end
 		return out
 	end
-	-- (The stack's side bars are rows, docked above.)
+	-- Here the side bars are rows, docked above.
 	if rack.kind == "row" then return out end
-	-- (Away from the rows, Console.STANDS. Under your frames each docks to the frame over it, and goes with it. Two
-	-- columns at the right: the inner one beside the outer. On the windows' roofs and at the two edges they stand at
-	-- their homes: a bar can't dock to chat or the meter, which the game doesn't guard in a fight.)
+	-- rack.by: the side bars are away from the rows (Console.STANDS). "hung" is under your frame and your target's,
+	-- "right" is two columns at the right edge. The rest dock to nothing: a secure bar can't be anchored to chat or
+	-- the meter, which aren't protected.
 	if rack.by then
 		if rack.by == "hung" then
 			out.bar5, out.bar4 = { host = "player", side = "BOTTOM" }, { host = "target", side = "BOTTOM" }
 		elseif rack.by == "right" then
-			out.bar5 = { host = "bar4", side = "LEFT", level = "TOP" }
+			out.bar5 = { host = "bar4", side = "LEFT", level = "TOP", kind = "attached" }
 		end
 		return out
 	end
-	-- (A side bar docks to what stands next to it in the plan. In Bookends that is its wing (chat, the meter): the bar
-	-- takes no dock and stands at its home past the wing's outer end (B.Place), following the wing wherever it goes.
-	-- Beside the rows (any other layout, or no wing on its side) it docks beside the row it is level with: on the
-	-- floor's row, feet level, where the plan stands the rack on the floor (Open Floor's shelves, and a rack as tall as
-	-- the rows); else beside the top row, tops level. By role the bars hang from their top, and the racks with them. A
-	-- console rack beside the rows hangs from the top row, tops level: it is taller than the rows.)
+	-- Beside the rows: docked to the bottom row with their bottoms level when the rack stands there, else to the top row
+	-- with their tops level. A rack beside a wing (chat or the meter) docks to nothing.
 	local base = rack.kind ~= "rack" and not (g.role and g.role.bars) and g.rows and g.rows[stacked[1] or ""]
 	for _, def in ipairs(B.RACKS) do
 		local dock = slots[def.side] and rack[def.key] and ns.Rack.Dock(g, def.side)
@@ -209,8 +199,7 @@ function B.Docked(g)
 	return out
 end
 
--- The part a dock as B.Docked says it hangs from (true: the plan's own dock for the part; a part: the plan's named
--- dock to it; a table: the console's own dock), nil for none.
+-- Returns the host part of a dock from B.Docked, or nil.
 local function Planned(part, want)
 	if type(want) == "table" then return want.host end
 	if not want then return nil end
@@ -222,14 +211,14 @@ local function Planned(part, want)
 	end
 	return nil
 end
--- Whether a dock of `part` to the piece `hostId` is one some layout lays (the plan's entries).
+-- Whether HUD.Docks.PLAN has any dock between `part` and the piece with id `hostId`.
 local function Shaped(part, hostId)
 	for _, entry in ipairs(HUD.Docks.PLAN) do
 		if entry.part == part and "shybars." .. entry.host == hostId then return true end
 	end
 	return false
 end
--- The side a dock as B.Docked says it is hangs on (as the plan or the console writes it), nil for none.
+-- Returns the side of the host a dock from B.Docked is on, or nil.
 local function PlannedSide(part, want)
 	if type(want) == "table" then return want.side or "BOTTOM" end
 	if not want then return nil end
@@ -240,8 +229,7 @@ local function PlannedSide(part, want)
 	end
 	return nil
 end
--- Whether the dock is the console's own, to the planned host, but on another side than the plan has now (a row over
--- the main bar in one layout, under it in the next).
+-- Whether the box is docked on a different side than this plan wants.
 local function Turned(box, part, want)
 	local saved = HUD.Entry(box)
 	local side = PlannedSide(part, want)
@@ -249,42 +237,40 @@ local function Turned(box, part, want)
 end
 local MENDED = { "bar2", "bar3", "bar4", "bar5", "xp" }
 
--- A side bar's home: where its rack docks now.
+-- Places a side bar where its rack is.
 local function Side(g, def)
 	local rack = g.rack
 	if not (rack.slots and rack.slots[def.side]) then return end
 	local dock = ns.Rack.Dock(g, def.side)
 	local point = def.side > 0 and "BOTTOMLEFT" or "BOTTOMRIGHT"
 	Home(def.id, { point, "BOTTOM", dock.inner, dock.bottom }, (rack.percent or B.LAID.percent) / 100)
-	-- (By chat or the meter it goes with that window: the window doesn't dock to its own bar.)
+	-- Stops chat or the meter from docking to the bar that follows it.
 	local box = HUD.Find("shybars." .. def.id)
 	if box then HUD.GoesWith(box, dock.wing and HUD.Adopted(ns.Rack.Wing(def.side)) or nil) end
 end
 
 function B.Place(g)
 	if not (g and B.Ours() and ns.Layout.IsActive()) or InCombatLockdown() then return end
-	-- (Bars you had on before the console's layout: kept on as it goes.)
+	-- B.Take may not have run, if ShyBars was already on.
 	if not Record() then return end
 	Settle(g)
 	local edge = B.PART[g.edge or ""]
 	for id, row in pairs(B.ROWS) do
 		local y = g.rows[row]
 		if id == edge then
-			-- (A column at the screen's right side, in its middle, as the game's own layouts stand their right bar: a seam
-			-- left of the column the map and your quests stand in at the edge, never over them.)
+			-- Left of the minimap and quests at the right edge.
 			Home(id, { "RIGHT", "RIGHT", -(Console.CORNER + Console.DECK + Console.SEAM), 0 }, g.scale)
 		elseif y then
 			Home(id, { "BOTTOM", "BOTTOM", g.x or 0, y }, g.scale)
 		end
 	end
 	local docked = B.Docked(g)
-	-- (A side bar or the experience bar the console docked to a bar of ours, where this plan has no such dock, is let
-	-- go, so the plan's dock is written again: a docked piece isn't free, and Docks.Console only writes the docks it is
-	-- given. Read off the docks as they stand each time, never off a record: a layout tried and let go of puts the
-	-- records back, and whatever it docked would stay. A dock you made yourself stays: only the console's are marked.)
+	-- Undoes docks an earlier layout made that this one doesn't want, because Docks.Console only adds docks. Docks you
+	-- made yourself aren't marked (HUD.Docks.Planned), so they stay. This reads the docks themselves and not a saved
+	-- list: trying a layout and going back restores the saved data but not the docks.
 	local took = Took()
-	local old = took ~= nil and not took.marked   -- (a save from before docks were marked: the plan's shapes count)
-	if took then took.sides, took.docked, took.marked = nil, nil, true end   -- (records of earlier builds)
+	local old = took ~= nil and not took.marked   -- saved before docks were marked
+	if took then took.sides, took.docked, took.marked = nil, nil, true end   -- old saved fields
 	for _, id in ipairs(MENDED) do
 		local box = HUD.Docks.Piece(id)
 		local host = box and HUD.HostOf(box)
@@ -293,8 +279,8 @@ function B.Place(g)
 			local want = Planned(id, docked[id])
 			if HUD.Docks.Planned(box) and (not want or host ~= HUD.Docks.Piece(want) or Turned(box, id, docked[id])) then HUD.Forget(box) end
 		elseif box and not host and HUD.Docks.Planned(box) and Planned(id, docked[id]) then
-			-- (A console dock whose record a try put back while the piece hangs from nothing: let go, so the plan's
-			-- dock is written again. One you moved off yourself keeps its own place: its record says no dock.)
+			-- Saved as docked but docked to nothing, after going back from a layout you tried. One you moved off
+			-- yourself has no dockTo.
 			local saved = HUD.Entry(box)
 			if saved and saved.dockTo then HUD.Forget(box) end
 		end
@@ -303,8 +289,7 @@ function B.Place(g)
 	HUD.Docks.Console(docked)
 end
 
--- `frame`, chat or the meter, is in your hand: the side bar that stands by it goes with it (Bookends' tall one past
--- it, Porch's along its roof).
+-- Moves the side bar beside `frame` (chat or the meter) along with it, while you drag it.
 function B.Beside(g, frame)
 	if not (g and g.rack.kind == "rack" and B.Ours() and Took()) or InCombatLockdown() then return end
 	local side = ns.Rack.WingSide(frame)
@@ -313,15 +298,13 @@ function B.Beside(g, frame)
 	end
 end
 
--- What ShyBars stands as now, for a layout tried to put back (Layout.lua's Hold and Unpreview): whether it is here
--- and its bars' snapshot (ShyBars' T:Snapshot).
+-- Used by Layout.lua's Hold and Unpreview.
 function B.Hold()
 	local bars = Bars()
 	local here = bars ~= nil and not Shy.Asleep(bars)
 	return { here = here, snap = here and bars.Snapshot and bars:Snapshot() or nil }
 end
 
--- ShyBars exactly as B.Hold found it: brought back with its bars as they were, or put to sleep again.
 function B.Back(held)
 	if not held then return end
 	local bars = Bars()
@@ -336,9 +319,7 @@ function B.Back(held)
 	end
 end
 
--- A layout of the game's put on (Modern, Classic, the one from before): ShyBars on, each bar taking the game bar of
--- its number as that layout lays it. The console's record of laying them is let go, so a console picked after lays
--- them again.
+-- For a layout that isn't ours (Modern, Classic, your old one). Returns whether the bars were imported.
 function B.Game()
 	local bars = Bars()
 	if not bars or Shy.Asleep(bars) then Shy.Bring(B.NAME) end
@@ -348,21 +329,20 @@ function B.Game()
 	local took = Took()
 	if took then took.laid, took.docked = nil, nil end
 	if not bars.Import then return false end
-	-- (Our bars stand at their homes, as the game's layout lays its own: what a layout before left in this one's places
-	-- (its docks, a place) let go, and the dock plan leaves them so.)
+	-- Clears docks and positions left over from an earlier layout.
 	local parts = {}
 	for i = 1, 8 do
 		local box = HUD.Find("shybars.bar" .. i)
 		if box then HUD.Forget(box) end
 		parts[i] = "bar" .. i
 	end
-	-- (The experience bar docked under a bar of ours goes back to its own place too.)
+	-- The experience bar too, if it's docked to one of ours.
 	local xp = HUD.Docks and HUD.Docks.Piece("xp")
 	local host = xp and HUD.HostOf(xp)
 	if host and type(host.id) == "string" and host.id:find("^shybars%.bar%d$") then HUD.Forget(xp) end
 	parts[#parts + 1] = "xp"
 	if HUD.Docks and HUD.Docks.Leave then HUD.Docks.Leave(parts, true) end
-	-- (Read again a frame on: the game may finish laying a bar's buttons after its layout is applied.)
+	-- Again next frame, because the game may still be laying out its buttons now.
 	local key = ns.Layout.Key()
 	C_Timer.After(0, function()
 		local now = Bars()
@@ -371,9 +351,8 @@ function B.Game()
 	return bars:Import()
 end
 
--- On one of the game's own layouts, looked at once a layout per character: bars of ours and the experience bar, as an
--- earlier build docked them there, take the game's places again. B.MENDS is raised to have every layout looked at once
--- more; a bar you docked yourself since the first look stays, unless it stands in a dock of the plan's.
+-- Older versions docked bars in the game's layouts too. Runs once for each layout on each character, and once more
+-- when B.MENDS goes up. After the first time, only docks in HUD.Docks.PLAN count, so your own stay.
 B.MENDS = 2
 function B.Mend()
 	if not (ns.char and B.Ours() and ns.Layout.OnGame()) or InCombatLockdown() then return end
@@ -391,19 +370,19 @@ function B.Mend()
 	end
 	local wrong = Wrong(HUD.Docks.Piece("xp"))
 	for i = 1, 8 do wrong = wrong or Wrong(HUD.Find("shybars.bar" .. i)) end
-	if wrong then B.Game() end
+	if not wrong then return end
+	B.Game()
+	-- Makes the experience bar find its place again.
+	Shy:Fire("SHY_CONSOLE")
 end
 
--- Everything as it stood before the console took the bars: settings, homes, then ShyBars itself.
 function B.Give()
 	local took = Took()
 	if not took then return end
 	ns.char.barsTook = nil
 	if Bars() and not Shy.Asleep(Bars()) then
 		Shy.Settings.Batch(function()
-			for path, was in pairs(took.settings) do
-				if was ~= false then Shy.Settings.Change(B.SUFFIX, path, was) end
-			end
+			for path, was in pairs(took.settings) do Shy.Settings.Change(B.SUFFIX, path, was) end
 		end)
 		for id, home in pairs(took.homes) do
 			local box = HUD.Find("shybars." .. id)

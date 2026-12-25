@@ -1,48 +1,42 @@
--- Shy.HUD.Undo: what you did while arranging the screen, taken back a step at a time.
+-- Shy.HUD.Undo: undo and redo in Edit Mode.
 --
--- A step is one thing you did to a piece: a move, a size, a dock, a pull off its host, a dock's kind, a group's
--- housing or backgrounds, a match, a typed number, a lock, a reset, its On; and Reset and Revert, each one step for the whole
--- screen. Each piece's place, size and dock record (host, side, level, kind, housing, backgrounds) is its entry in
--- ShyCoreDB.hud, so a step is those entries as they stood before and after, for the pieces it touched: the one
--- snapshot every step, Reset and Revert go through. Taking one back puts the entries back and places the pieces
--- again; the housings are laid again from them. Nothing is read while nothing changes: a piece says it changed (the
--- bus's SHY_HUD_MOVED, or Undo.Note), and the step is made on the next frame, once whoever tidies up after a move has.
+-- A piece's position, size and docking are its entry in ShyCoreDB.hud. A step keeps the entries of the pieces it
+-- changed, from before and after, and undoing one writes them back. A step isn't made until something says it changed
+-- (SHY_HUD_MOVED or Undo.Note), and then on the next frame, after others have reacted to the move.
 --
--- The history is the session's alone. It starts as the movers open (layout mode, or Edit Mode with our pieces
--- beside it), holds the last LIMIT steps and is gone as they close. Another layout's table, or every place
--- written at once by an addon (a console layout picked), starts it again: a step from before would put pieces
--- back into a screen that is no longer there.
+-- The history lasts while Edit Mode is open. Switching layouts clears it, since its steps don't fit the new one.
 --
---   Undo.Back() / Undo.Again()     one step back, one step forward again. False with none to take
---   Undo.Says() -> back, again     what each would do, in a few words ("moved Buffs"); nil with none
---   Undo.Reset() -> ok             the layout you're on as its plan starts it: every piece's entry dropped (a window
---                                  keeps where it stands), the plan's docks written again (Shy.HUD.Docks.Reset), each
---                                  keeper with a `home` put there. One step. False in a fight
---   Undo.Note(box, what, run)      a piece changed (nil: any of them may have). what: the words for it ("matched"),
---                                  else read from what changed. run: it carries on from the last step of the same
---                                  kind on the same piece (a key held down: one step, not forty)
---   Undo.Whole(words, fn)          fn changes the whole screen at once (Revert): one step by these words
---   Undo.Keeper{ id, title, take, put, home }   a piece whose place or size is kept somewhere else joins in: take()
---                                  -> what it keeps now (a value or a table), put(kept) puts that back and lays it
---                                  out; home() (optional) puts it where it starts, for Reset
---   Undo.Restart()                 the history begins again from the screen as it stands
--- Bus: "SHY_HUD_UNDO" whenever what Says() would answer may have changed.
+--   Undo.Back() / Undo.Again()     undo, redo. false if there's nothing to do
+--   Undo.Says() -> back, again     what each would change, such as "moved Buffs", or nil
+--   Undo.Reset() -> ok             puts the whole layout back to how it started, as one step. Windows stay where they
+--                                  are. false in combat
+--   Undo.Note(box, what, run)      records a change to box, or to any piece if nil. what: words for it ("matched").
+--                                  Without it, they're worked out from what changed. run: joins the last step if that
+--                                  was the same thing to the same piece, as when you hold down a key
+--   Undo.Whole(words, fn)          runs fn, and records whatever it changes on the screen as one step
+--   Undo.Keeper{ id, title, take, put, home }   includes something that isn't saved in ShyCoreDB.hud. take() returns
+--                                  its state (a value or a table), put(kept) restores it, home() (optional) resets it
+--   Undo.Restart()                 clears the history
+-- Bus: "SHY_HUD_UNDO" when Says() may have changed.
 
 local Shy = Shy
 local HUD = Shy.HUD
 local core = Shy.core
 local Act = HUD.Act
 
+-- LIMIT: steps kept. RUN: seconds within which a `run` note joins the last step.
+-- at: the last step that's applied. noted: ids of the pieces that changed since. table: the ShyCoreDB.hud it's for.
+-- base: the screen after the last step.
 local U = { LIMIT = 50, RUN = 1.2, steps = {}, at = 0, keepers = {}, noted = {} }
 HUD.Undo = U
--- A step's words for a change of what a dock or its group wears, by the value it took (false: the plan's again).
+-- The words for a new kind, housing or backgrounds, by value. false and "plan" mean back to the layout's default.
 U.KIND = { attached = "attached", flyout = "made a flyout of", [false] = "put back the dock of" }
 U.HOUSED = { [true] = "housed", [false] = "took the housing off", plan = "put back the housing of" }
 U.GROUPS = { joined = "joined the backgrounds of", separate = "split the backgrounds of",
 	[false] = "put back the backgrounds of" }
 U.WORDS = { reset = "reset the layout", reverted = "reverted" }
 
--- A piece's entry with nothing in it is no entry.
+-- A copy of a saved entry. An empty one counts as none.
 local function Entry(saved)
 	if type(saved) ~= "table" or next(saved) == nil then return nil end
 	return Shy.CopyTable(saved)
@@ -62,17 +56,16 @@ local function Same(a, b)
 	return true
 end
 
--- Windows are never arranged here: a window you moved meanwhile stays where you put it.
+-- Windows are left out, so undo doesn't move one you've dragged.
 local function Arranged(id)
 	local box = HUD.Find(id)
 	return not (box and box.window)
 end
 
--- What a step holds of the screen: the pieces' entries, what each keeper keeps, and each switch (a piece's On, kept
--- by its own addon).
+-- The three parts of a snapshot: saved entries, keepers, and pieces with an on/off switch.
 U.KINDS = { "hud", "kept", "switched" }
 
--- The screen as it stands: every piece's entry, what each keeper keeps, and whether each piece with a switch is on.
+-- A snapshot of everything, each part keyed by id.
 local function Screen()
 	local now = { hud = {}, kept = {}, switched = {} }
 	for id, saved in pairs(core.db.hud) do
@@ -89,13 +82,12 @@ local function Screen()
 	return now
 end
 
--- What differs between two screens, for the pieces in `only` (nil: all of them): the entries either side
--- ({ [id] = entry or false }), or nil where nothing does.
+-- A step { before, after, n } from the differences between two snapshots, or nil if there are none. false in it means
+-- no entry. only: just these ids. nil: all, except switches, which layouts change by themselves.
 local function Differs(from, to, only)
 	local step
 	local function Look(kind, id)
 		if only and not only[id] then return end
-		-- (A switch is a step only for the piece switched by hand: a whole layout's step leaves the switches to it.)
 		if kind == "switched" and not only then return end
 		local a, b = from[kind][id], to[kind][id]
 		if Same(a, b) then return end
@@ -118,21 +110,19 @@ local function Told()
 	Shy:Fire("SHY_HUD_UNDO")
 end
 
--- What happened to one piece, from its entry before and after.
+-- A word for what happened to a piece, from its entries before and after.
 local function Read(id, a, b)
 	a, b = a or {}, b or {}
-	-- (A piece made to dock is docked with no entry at all: free is what its entry says.)
+	-- A piece with a default dock (box.dock.to) is docked even without an entry. `dock = false` means you took it off.
 	local box = HUD.Find(id)
 	local made = box ~= nil and box.dock ~= nil and box.dock.to ~= nil
 	local docked = function(e) return e.dock ~= false and (made or e.dockTo ~= nil or e.dock ~= nil) end
 	if docked(b) and not (docked(a) and a.dockTo == b.dockTo and a.dock == b.dock) then return "docked" end
 	if docked(a) and not docked(b) then return "freed" end
-	-- (What its dock and its group wear: Housings.lua's kind, housed and groups.)
 	if a.kind ~= b.kind then return U.KIND[b.kind or false] or "changed" end
 	if a.housed ~= b.housed then return U.HOUSED[b.housed == nil and "plan" or b.housed] or "changed" end
 	if a.groups ~= b.groups then return U.GROUPS[b.groups or false] or "changed" end
-	-- (A piece's first move keeps the scale it already has: no size of yours. Ours stand at the scale their addon
-	-- gave them, the game's at their home's.)
+	-- A first move also saves the scale the piece already had. That isn't a resize.
 	local base = box and (box.foreign and Act.Base(box) or box.givenScale) or 1
 	if not Same(a.w, b.w) or not Same(a.h, b.h) or not Same(a.scale or base, b.scale or base) then return "sized" end
 	if a.x ~= nil and b.x == nil then return "reset" end
@@ -146,7 +136,7 @@ local function Named(id)
 	return (keeper and keeper.title) or (box and box.title) or "a piece"
 end
 
--- The words for a step: what was done, and to which piece (the one that said it changed, where one did).
+-- Returns the text for a step ("moved Buffs"), its verb, and the piece's id.
 local function Words(step, note)
 	if note.what and (note.all or not note.box) then return note.what end
 	local id = note.box and note.box.id
@@ -169,8 +159,8 @@ local function Words(step, note)
 	return words, what, id
 end
 
--- The steps noted since the last frame become one step of the history. Only the pieces that said they changed are
--- read: what an addon moved by itself meanwhile is the screen's, not yours to take back.
+-- Makes one step out of everything noted since the last one. Pieces that weren't noted are left out, since an addon
+-- moved them and not you.
 function U.Take()
 	U.waiter:Hide()
 	local note = U.note
@@ -188,7 +178,6 @@ function U.Take()
 	if not step then return end
 	local words, what, id = Words(step, note)
 	local last = U.steps[U.at]
-	-- (A key held down, nudge after nudge: the step it began carries on.)
 	if note.run and last and last.run and last.what == what and last.id == id and U.at == #U.steps
 		and GetTime() - last.time < U.RUN then
 		for _, kind in ipairs(U.KINDS) do
@@ -230,7 +219,7 @@ function U.Note(box, what, run)
 	U.waiter:Show()
 end
 
--- One side of a step put on the screen: the entries, then each piece placed again and told.
+-- Applies a step's `before` or `after`.
 local function Put(side)
 	U.putting = true
 	local hud = core.db.hud
@@ -263,6 +252,7 @@ local function Put(side)
 	Told()
 end
 
+-- Finishes a step that's still waiting for its frame.
 local function Ready()
 	if not U.open then return false end
 	U.Take()
@@ -292,15 +282,13 @@ function U.Says()
 	return back and back.words or nil, again and again.words or nil
 end
 
--- fn changes the whole screen at once, and that is one step by these words. Every place put back at once starts the
--- history again (Act.ApplyAll); on the same layout's table the history is kept and the change joins it.
+-- fn usually clears the history, through Act.ApplyAll. If you're still on the same layout, it's put back.
 function U.Whole(words, fn)
 	if not U.open then
 		fn()
 		return
 	end
-	-- (A step noted before it stays a step of its own.)
-	U.Take()
+	U.Take()   -- so an earlier change stays a separate step
 	local steps, at, base, kept = U.steps, U.at, U.base, U.table
 	fn()
 	if core.db.hud ~= kept then return end
@@ -323,7 +311,7 @@ function U.Reset()
 end
 
 function U.Restart()
-	-- (A step put back that lays every piece again, a console's keeper, keeps the history: Put reads the screen after.)
+	-- A keeper's put() can get here during an undo. Put takes a new snapshot when it's done.
 	if U.putting and U.open and core.db.hud == U.table then return end
 	U.steps, U.at, U.noted, U.note = {}, 0, {}, nil
 	U.waiter:Hide()
@@ -346,14 +334,11 @@ Shy:On("SHY_HUD_LAYOUT", function(on)
 	U.Restart()
 end)
 
--- A piece let go of, sized, docked, sent home.
 Shy:On("SHY_HUD_MOVED", function(box)
 	if type(box) == "table" and box.id then U.Note(box) end
 end)
--- (A piece switched on or off by its panel's On is noted there: a layout that switches pieces as it goes on is no
--- step of yours.)
 
--- Ctrl+Z takes a step back; Ctrl+Shift+Z or Ctrl+Y takes it again.
+-- Ctrl+Z undoes. Ctrl+Shift+Z and Ctrl+Y redo.
 local Keys = HUD.KeyDown
 function HUD.KeyDown(key)
 	if IsControlKeyDown() and (key == "Z" or key == "Y") then

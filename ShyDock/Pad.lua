@@ -1,19 +1,16 @@
--- The gamepad's screen. The game puts a gamepad layout on as its gamepad mode turns on, and its Modern one as it turns
--- off. Our screen follows you across with nothing asked and no reload: with ours in use on one side (the console, or
--- the cooldown manager as ours), the other gets ours too. On the gamepad that is our cooldown manager over the
--- gamepad's bars, written the first time into a layout of its own (Layout.lua's L.PAD_NAME) and put on again each
--- time the mode turns on. Back on keys and mouse, our layout there goes on again. The cooldown manager turned off
--- by your hand (ns.char.padNo) is never written onto the other side until it is turned on again; a side that has
--- ours keeps it. Never in a fight (after it), in Edit Mode or while setup is open (as they end). The pieces gamepad
--- mode puts away are Shy.PadScreen's: the bar ends' frames are given to it here.
--- Where neither side has ours, the switch on Shy's change card brings it along; switched in the game's options
--- instead, the change card offers it on the gamepad (below). Either way it goes on live: the game's own reload into gamepad mode is the only one.
--- The gamepad's layout gone since is written again, and one from an older release is brought current as it comes up
--- (L.PadCurrent): no card, what you moved kept.
--- Each mode keeps the layout you chose in it. Ours comes back on a side only while ours is what you had there. Once
--- you pick another layout on a side yourself (Edit Mode, the Layout window, the game's own layout in the Screen
--- room), that side's record says so (ns.char.elsewhere, kept for each mode like the rest: L.SIDED). From then on
--- nothing here switches that side, offers ours on it or writes ours onto it again, until you pick ours there.
+-- Keeps our screen in use as the game's gamepad mode turns on and off.
+--
+-- The game switches Edit Mode layouts with the mode: a gamepad one going in, Modern going out. If our layout is in use
+-- in one mode, this file puts ours on in the other too, with no prompt and no reload. In gamepad mode that's only our
+-- cooldown manager, above the gamepad's buttons, saved in a second layout (L.PAD_NAME).
+--
+-- ns.char holds the saved state of the mode in use, and L.Away() the other mode's. Here a "side" is one of the two.
+--   char.elsewhere   you picked another layout on this side. It's left alone until you pick ours again.
+--   char.padNo       you turned our cooldown manager off, or said Not now. It isn't added to a side without it.
+--   char.padTake     you said yes on the card that switches to the gamepad, so it's added once the mode is on
+-- With ours on neither side, the change card offers it (P.JOB).
+--
+-- Never runs in combat, in Edit Mode or while setup is open. It waits for them to end.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -21,46 +18,42 @@ local T = ns.T
 local P = {}
 ns.Pad = P
 
-P.WAIT = { login = 2, turned = 0.5 }   -- seconds after logging in, and after the mode turned, before it follows
+P.WAIT = { login = 2, turned = 0.5 }   -- seconds before Follow runs after login, and after the mode changes
 
--- turning: the mode turned in this session and ours hasn't followed yet. A layout the game puts on meanwhile is the
--- game's doing, not a pick of yours. onOurs: whether this side stood on ours when last looked at (nil: not looked
--- at yet in this mode).
+-- turning: the mode changed and Follow hasn't run yet. The game switches layouts then, so a change isn't your pick.
+-- onOurs: whether our layout was in use on this side at the last check, or nil before the first check.
 local editing, pending, turning, onOurs
 
--- Whether a side's record (ns.char, or the one put aside: L.Away) holds ours.
+-- Whether one side's saved state has ours: only the cooldown manager (plate) or a whole layout (built).
 local function Ours(record)
 	return record ~= nil and (record.plate == true or record.built ~= nil)
 end
 
--- You picked another layout than ours on the side in use. (Only a side whose record holds ours can say so.)
+-- Whether you picked another layout over ours on this side.
 function P.Elsewhere()
 	local char = ns.char
 	return char ~= nil and char.elsewhere == true and Ours(char)
 end
 
--- What to do now: "write" (ours onto this side for the first time), "return" (our layout on this side back on) or nil.
+-- Returns "write" (create our layout on this side), "return" (switch back to the one it has) or nil for nothing to do.
 function P.Want()
 	local L = ns.Layout
 	local char = ns.char
 	if not (char and ns.Left and not ns.Left()) then return nil end
 	if L.Plated() then return nil end
 	if Ours(char) then
-		-- (You went to another layout here yourself: it is yours to keep.)
 		if char.elsewhere then return nil end
 		if L.Exists() then return "return" end
-		-- (The gamepad's layout gone since: written again, as it went with you here.)
+		-- The gamepad layout was deleted, so write it again. The keyboard one stays deleted.
 		return L.Pad() and not char.padNo and "write" or nil
 	end
 	if Ours(L.Away()) and not char.padNo then return "write" end
 	return nil
 end
 
--- The game's layouts changed, or a layout tried was kept or let go of: whether this side stands on ours is read
--- again. On ours, the side's record says nothing. Gone from ours to another layout since the last look, with ours
--- on record: you went there yourself. Not read while the mode is turning (the game puts its own layout on) or while
--- a layout is only tried (L.Previewing: Keep or Go back says which it is). A side that came up on another layout
--- says nothing either: only a change seen here is a pick.
+-- Runs after the layout in use may have changed, and sets char.elsewhere if you left ours for another one. Only a
+-- change from ours counts: starting out on another layout doesn't. Skipped while the mode changes and while you're
+-- trying a layout.
 function P.Seen()
 	local L = ns.Layout
 	local char = ns.char
@@ -81,7 +74,7 @@ local function Busy()
 	return InCombatLockdown() or editing or Shy.HUD.IsUnlocked() or (Shy.Setup and Shy.Setup.IsOpen())
 end
 
--- Ours on the side in use, at once. Returns true, or false and why.
+-- Puts our layout on for this side if P.Want says so. Returns true, or false and why.
 function P.Follow()
 	pending = nil
 	if Busy() then
@@ -92,15 +85,13 @@ function P.Follow()
 	local L = ns.Layout
 	L.Side()
 	local ok, why = P.Followed()
-	-- (Followed: how this side stands now is what a later change is told from. A layout that changes after this is
-	-- your pick.)
+	-- From here a layout change is your pick.
 	turning = nil
 	onOurs = L.Plated()
 	if onOurs and ns.char then ns.char.elsewhere = nil end
 	return ok, why
 end
 
--- Follow's work, once nothing is in its way.
 function P.Followed()
 	local L = ns.Layout
 	local want = P.Want()
@@ -111,18 +102,17 @@ function P.Followed()
 	end
 	if want == "write" then
 		local ok, why = L.PlateUp({ live = true })
-		-- (Nothing to take back: kept as it stands.)
+		-- PlateUp only tries it. Keep makes it stay.
 		if ok then L.Keep(true) end
 		return ok, why
 	end
-	-- (Ours up already, as after a reload in gamepad mode: brought current where it stands.)
+	-- Already on, for example after a reload. Bring a layout saved by an older version up to date.
 	if L.Pad() and L.Plated() then
 		ns.char.padTake = nil
 		L.PadCurrent()
 		P.Hide()
 		return true
 	end
-	-- (Taken as you switched to the gamepad: on now. Else offered, where it isn't there.)
 	if L.Pad() and ns.char and ns.char.padTake and not ns.char.padNo then return L.Report(P.Bring()) end
 	P.Ask()
 	return false, "none"
@@ -134,14 +124,13 @@ function P.Soon(wait)
 	C_Timer.After(wait or P.WAIT.turned, P.Follow)
 end
 
--- The cooldown manager turned on or off by your hand (ShyDock.lua's T:Plate): off on one side keeps the other's
--- from following onto it.
+-- Call when you turn our cooldown manager on or off (T:Plate).
 function P.Picked(on)
 	if ns.char then ns.char.padNo = (not on) or nil end
 	if not on then P.Hide() end
 end
 
--- Ours put on the gamepad's screen now, live: no reload past the one the game made to switch. True, or false and why.
+-- Adds our cooldown manager to the gamepad screen, without a reload. Returns true, or false and why.
 function P.Bring()
 	local L = ns.Layout
 	if not L.Pad() then return false, "keys" end
@@ -154,15 +143,12 @@ function P.Bring()
 		ok, why = L.PlateUp({ live = true })
 		if ok then L.Keep(true) end
 	end
-	-- (Asked for: ours is your pick on the gamepad again.)
+	-- Clears char.elsewhere.
 	if ok then P.Seen() end
 	return ok, why
 end
 
--- The offer, a job on the family's change card (Shy.Changes). In gamepad mode with the game's cooldown manager among
--- the gamepad's buttons, ours is offered (the game's piece is never switched unasked). Its words say whether you use
--- ours with keys and mouse. "Not now" is kept (ns.char.padNo): /shy dock pad still does it. Taken on the way in (the
--- switch to the gamepad: ns.char.padTake), it goes on with nothing asked.
+-- What the change card says. "stay" if you use ours with keys and mouse, "try" if you don't.
 P.OFFERS = {
 	stay = { yes = "Add to gamepad", label = "Add your cooldown manager",
 		words = "Your cooldown manager isn't on the gamepad screen yet. Add it above the gamepad's buttons?" },
@@ -171,17 +157,16 @@ P.OFFERS = {
 }
 P.TITLE = "Cooldown manager"
 
--- What to offer now: "stay", "try" or nil.
+-- Returns a key of P.OFFERS, or nil for nothing to offer.
 function P.Offer()
 	local L = ns.Layout
 	if not (ns.char and ns.Left and not ns.Left()) or not L.Pad() then return nil end
 	if ns.char.padNo or ns.char.padTake or L.Plated() or P.Want() then return nil end
-	-- (You took another gamepad layout over ours yourself: nothing to ask.)
 	if P.Elsewhere() then return nil end
 	return L.KeysOurs() and "stay" or "try"
 end
 
--- The card asked again: the offer as it stands now, on or off it.
+-- Check reads P.JOB again, so the same call shows the offer or takes it off the card.
 local card = Shy.Changes
 function P.Ask()
 	if card then card.Check() end
@@ -223,7 +208,7 @@ function P.Start()
 			end
 			return
 		end
-		-- The mode turned: the record of the mode now in use, then ours on it.
+		-- L.Side switches ns.char to the new mode's saved state first. The rest reads it.
 		turning, onOurs = true, nil
 		ns.Layout.Side()
 		ns.Layout.Forget()
@@ -238,8 +223,7 @@ function P.Start()
 	Shy:On("SHY_HUD_LAYOUT", function(on)
 		if not on then P.Soon() end
 	end)
-	-- You on another layout, or back on ours: read a frame after the game says its layouts changed (a layout only
-	-- passed through inside one call is gone by then), and as a layout tried is kept or let go of.
+	-- Waits a frame after the event, so a layout that was only in use during one call isn't seen.
 	local due
 	local function Look()
 		due = nil
@@ -255,7 +239,6 @@ function P.Start()
 	Shy:On("SHY_TRYING", function(on)
 		if not on then P.Seen() end
 	end)
-	-- (How this side stands as the session begins: a change from here is told by it.)
 	if ns.char and not (ns.Left and ns.Left()) then onOurs = ns.Layout.Plated() end
 	if Shy.PadScreen then
 		Shy.PadScreen.Frames("ends", function() return ns.Housing and ns.Housing.caps end)
@@ -270,15 +253,14 @@ T:Command("pad", "put your cooldown manager on the gamepad's screen, over its bu
 	return ns.Layout.Report(P.Bring())
 end)
 
--- Switching to the gamepad from Shy's card (Shy.PadScreen): ours comes along, in the game's own reload, where the
--- gamepad side doesn't have it yet and you haven't said no to it.
+-- Adds a line to the card that switches you to the gamepad. The switch reloads, so take() only saves your answer.
 if Shy.PadScreen and Shy.PadScreen.Along then
 	Shy.PadScreen.Along("cooldowns", {
 		says = function()
 			local char = ns.char
 			if not char or char.padNo or (ns.Left and ns.Left()) then return nil end
 			if Ours(ns.Layout.Pad() and char or ns.Layout.Away()) then return nil end
-			return "Shy's cooldown manager goes above the gamepad's buttons."
+			return "Your cooldown manager goes above the gamepad's buttons."
 		end,
 		take = function() if ns.char then ns.char.padTake = true end end,
 	})

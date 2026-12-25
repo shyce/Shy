@@ -12,7 +12,7 @@ local T = Shy:NewAddon(ADDON, {
 	savedVariables = "ShyFramesDB",
 	-- `mine` is personal: where the game's layout had your frames.
 	share = { settings = "barAlign border cell control decimals doom druidText fade fill glow grid hawks healthHover healthInk healthText height hideBlizzard hoverScope hurtOnly mend mood nameSize "
-		.. "numberOutline numberSize numberStyle partyShape partyYou portrait powerHover powerIdle powerInk powerText press raid rest separator totems units", places = "size", mine = "gameAt" },
+		.. "numberOutline numberSize numberStyle partyShape partyYou portrait powerHover powerIdle powerInk powerText press raid rest separator totems units", places = "size", mine = "gameAt gamePlaces" },
 	-- Off without a reload. Every frame's switch goes off and the game's frames come back, out of combat.
 	rest = { ["units.player"] = false, ["units.target"] = false, ["units.targettarget"] = false, ["units.pet"] = false,
 		["units.focus"] = false, ["units.party"] = false, ["units.partypet"] = false, ["raid.on"] = "game" },
@@ -22,14 +22,15 @@ local T = Shy:NewAddon(ADDON, {
 		-- "look" uses the game's parts while the look wears the game's art, and ours otherwise.
 		border = "look",       -- "look" | "game" | "theme" | "none"
 		fill = "look",         -- the bars' fill: "look" | "game" | "theme"
-		gameAt = false,        -- where the game's layout had its unit frames when ours took over (Place.lua)
+		gameAt = false,        -- where the game's layout in use has its unit frames (Place.lua)
+		gamePlaces = {},       -- the same for each layout you've used, by its key
 		fade = false,
 		doom = true,           -- damage your DoTs still have to deal, on the target's bar (ShyDots)
 		mend = true,           -- healing your HoTs still have to do, at the end of a friend's health (ShyHots)
 		size = 0.94,           -- two 248 wide plates span ShyDock's 468 wide housing
 		nameSize = "theme",    -- names' size: "theme" (the theme's, Theme.NameBoost), or points larger (smaller below 0)
 		grid = "auto",         -- the party as a healing grid: "auto" (while you're the healer), "on" or "off"
-		-- partyShape: "console" (fits the console's room), "row", "column" or "grid" (two across, three with you).
+		-- partyShape: "console" (fits the space your layout leaves), "row", "column" or "grid" (two across, three with you).
 		-- partyYou: your own cell among them: "grid" (only in the healing grid), "on" or "off".
 		partyShape = "console",
 		partyYou = "grid",
@@ -62,7 +63,8 @@ local T = Shy:NewAddon(ADDON, {
 		numberStyle = "short", -- resting numbers: "short" (32.0k), "veryshort" (32k), "exact" (32,000) or "plain" (32000)
 		decimals = 0,          -- percentages: 0 (78%), "low" (4.2% below 10%) or 1 (78.1%)
 		separator = "slash",   -- multi-part numbers: "slash" (25k / 32k | 78%), "parens" (25k / 32k (78%)), "compact" (25k/32k · 78%)
-		barAlign = "outer",    -- "outer" (away from portrait), "right", "center", "left", "inner" or "split"
+		-- "look" (the unit style's, L.NUMBERS), "outer" (away from portrait), "right", "center", "left", "inner", "split"
+		barAlign = "look",
 		numberSize = 0,        -- points added to bar number sizes (-2 to 4)
 		numberOutline = "outline", -- "outline", "shadow" or "thick"
 		healthInk = "warm",    -- "warm" (warm below 35%), "clean", "gradient" or "class"
@@ -72,7 +74,7 @@ local T = Shy:NewAddon(ADDON, {
 		-- [class][input] = "target", "menu", a spell name or a spell ID (Clicks.lua).
 		clicks = {},
 	},
-	keep = { clicks = true, portraitsMoved = true, portraitsFollow = true, numbersMoved = true, alignMoved = true },   -- a reset keeps these
+	keep = { clicks = true, portraitsMoved = true, portraitsFollow = true, numbersMoved = true, alignMoved = true, alignFollows = true, profilesMoved = true },   -- a reset keeps these
 })
 ns.T = T
 
@@ -195,15 +197,15 @@ function T:Apply()
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
--- What a portrait setting kept as "look" stands for when the unit style worn says nothing.
+-- What "look" means for each portrait setting when the unit frame style doesn't set it.
 ns.PORTRAIT_OURS = { pair = "head", small = "head", party = "face", style = "blizzard" }
 
 -- One-time migration. If all portraits are still off and inset, they take today's defaults. Any pick keeps them.
--- A "steel" ring becomes "look", since every look has its own ring.
--- Portraits kept as they shipped before they followed the look follow it now. They show the same until a look says.
+-- A "steel" ring becomes "look", since every look has a ring.
+-- Portraits still at their old defaults become "look". That shows the same, unless the unit frame style overrides it.
 function ns.NewPortraits(db)
-	local p = db.portrait
-	if p and p.ring == "steel" then p.ring = "look" end
+	local p = db.portrait or {}   -- a profile's copy may not have it
+	if p.ring == "steel" then p.ring = "look" end
 	if not db.portraitsMoved then
 		db.portraitsMoved = true
 		if p.pair == "none" and p.small == "none" and p.party == "none" and p.style == "ours" then
@@ -220,11 +222,15 @@ function ns.NewPortraits(db)
 end
 
 -- One-time migration. The old "smart" health text becomes percent with exact hover. Bar alignment "right" becomes
--- "outer". Any other pick stays.
+-- "outer", and "outer" becomes "look", which is the same in every look that says nothing. Any other pick stays.
 function ns.NewNumbers(db)
 	if not db.alignMoved then
 		db.alignMoved = true
 		if db.barAlign == nil or db.barAlign == "right" then db.barAlign = "outer" end
+	end
+	if not db.alignFollows then
+		db.alignFollows = true
+		if db.barAlign == "outer" then db.barAlign = "look" end
 	end
 	if db.numbersMoved then return end
 	db.numbersMoved = true
@@ -232,6 +238,22 @@ function ns.NewNumbers(db)
 		db.healthText = "percent"
 		db.hurtOnly = false
 	end
+end
+
+-- Both migrations above, for the other profiles' copies. Their flags are account-wide, so a copy made before them kept
+-- its old values and brought them back when its character logged in. The current settings may have come from such a copy,
+-- so they're moved again too, but only if there are copies.
+function ns.OldProfiles()
+	local copies = false
+	for _, profile in pairs(ShyCoreDB and ShyCoreDB.profiles or {}) do
+		if profile.data and profile.data[T.name] then copies = true end
+	end
+	T:Once("profilesMoved", function(db)
+		if not copies then return end
+		db.portraitsMoved, db.portraitsFollow, db.alignMoved, db.alignFollows, db.numbersMoved = nil, nil, nil, nil, nil
+		ns.NewPortraits(db)
+		ns.NewNumbers(db)
+	end)
 end
 
 -- The Everything start also makes the raid frames ours.
@@ -242,6 +264,7 @@ end
 function T:OnLogin()
 	ns.NewPortraits(self.db)
 	ns.NewNumbers(self.db)
+	ns.OldProfiles()
 	-- Picked on setup's Start page before the addon loaded.
 	local raid, everything = Shy.Pended("raid"), Shy.Pended("everything.ShyFrames")
 	if ns.Raid and (raid or everything) then self.db.raid.on = "ours" end
@@ -270,8 +293,8 @@ function T:PlatesHeight()
 	return height * self.db.size
 end
 
--- Whether a pet's mood stands past its frame's right end, ringed: where the frame has the game's name band.
--- The frame draws it by this and the pet's box keeps its room by this.
+-- Whether a pet's mood is drawn in a ring right of its frame, instead of before its name. True while the pet frame has
+-- the game's name band. Both the frame and the size of the pet's box depend on it.
 function ns.MoodOut()
 	local L = ns.Layout
 	return L.GAME_ROWS[L.Of("pet").key] ~= nil
@@ -292,6 +315,14 @@ function ns.MoodSpan(scale)
 	return math.ceil(reach * per - ns.Layout.MOOD_OUT.slack) / per
 end
 
+-- Returns the scale you gave a box, for planning a layout. If the box is only scaled to the size of the game's frame
+-- (`fit` in Place.lua, for Edit Mode's layouts), returns 1.
+local function Scale(box)
+	if not box then return 1 end
+	local scale, given = box:GetScale(), box.givenScale
+	return given and math.abs(scale - given) < 0.001 and 1 or scale
+end
+
 -- For ShyDock: widths of the small frames beside the plates, in UIParent units. Returns the left side (the wider of
 -- pet and focus) and the right (target's target). A side is 0 when its frame is off or placed by you.
 function T:Beside()
@@ -299,7 +330,7 @@ function T:Beside()
 		if not self.db.units[kind] then return 0 end
 		local box = Shy.HUD.Find("shyframes-" .. kind)
 		if box and Shy.HUD.IsPlaced(box) then return 0 end
-		local wide = ns.Layout.Size(kind) * self.db.size * (box and box:GetScale() or 1)
+		local wide = ns.Layout.Size(kind) * self.db.size * Scale(box)
 		return kind == "pet" and wide + self:PetReach() or wide
 	end
 	return math.max(Width("pet"), Width("focus")), Width("targettarget")
@@ -325,7 +356,7 @@ function ns.Plinth()
 	return ns.Layout.Stacked(UnitClassBase("player")) and buffs ~= nil and buffs.Rows ~= nil and buffs:Rows() and true or false
 end
 
--- For ShyDock's role layouts. Each frame's size in UIParent units by kind, at its box's scale and its own.
+-- For ShyDock's role layouts. Each frame's size in UIParent units by kind, with the box's and frame's scales applied.
 -- Heights include the riser (combo points, ShyBuffs' icons) over player and target. Returns { w, h, foot, rise }:
 -- `foot` is how far the bars' housing sits above the frame's bottom, since a round portrait hangs lower. `rise` is
 -- the riser's share of the height. Also returns `cell`, `squad`, `column`, `row` and `seats` below.
@@ -338,8 +369,7 @@ function T:Sizes()
 	for _, kind in ipairs({ "player", "target", "targettarget", "focus", "pet" }) do
 		local w, h = ns.Layout.Size(kind)
 		local box = Shy.HUD.Find("shyframes-" .. kind)
-		local scale = box and box:GetScale() or 1
-		local k = self.db.size * ns.Layout.Scale(kind) * scale
+		local k = self.db.size * ns.Layout.Scale(kind) * Scale(box)
 		local over = (kind == "player" or kind == "target" or (kind == "focus" and focusRow)) and rise or 0
 		local _, _, inset = self:IconStart(kind)
 		out[kind] = { w * k, (h + over) * k, inset * k, over * k }
@@ -352,14 +382,14 @@ function T:Sizes()
 	local k = self.db.size * (box and box:GetScale() or 1)
 	out.cell = { make.width * k, make.height * k }
 	-- A row cell as made. A row is never narrower than four.
-	-- (A style's art may make a smaller cell: the one the layouts plan for is told, which the art's stands in.)
+	-- If the unit frame style's cells are smaller, report the space reserved for one (L.CELL_ROOM).
 	local L = ns.Layout
 	local squad = L.CELL_ROOM.squad or L.CELL.squad
 	out.squad = { squad[1] * k, squad[2] * k }
 	-- The party as a column (its seats, with the rise over each and the seams) and as one row.
 	local cells = ns.Place.SeatCount()
 	local w, h = L.Size("party")
-	-- (With a pet's frame under each cell, where the party's art has one.)
+	-- Some party art has a pet frame under each cell.
 	h = h + (ns.Grid() and 0 or ns.Plate.PetFoot())
 	local room = L.CELL_ROOM[L.UNITS.party.layout]
 	if room then w, h = math.max(w, room[1]), math.max(h, room[2]) end
@@ -486,13 +516,15 @@ function T:Riser()
 end
 
 -- For ShyBuffs: where a frame's icon row starts. Returns the side it grows from ("LEFT" or "RIGHT", mirrored on the
--- target), the offset past a round portrait (0 for none), and how far the housing's top sits below the frame's.
+-- target), the offset past a round portrait (0 for none), how far the housing's top sits below the frame's, and true
+-- when the row spans the frame from end to end (L.ICONS_ACROSS).
 function T:IconStart(kind)
 	local L, P = ns.Layout, ns.Portrait
 	local side = L.Mirrored(kind) and "RIGHT" or "LEFT"
-	if not (P and P.Mode(kind) ~= "none" and P.Ringed()) then return side, 0, 0 end
+	local whole = L.ICONS_ACROSS[L.UNITS[kind].layout] or false
+	if not (P and P.Mode(kind) ~= "none" and P.Ringed()) then return side, 0, 0, whole end
 	local across, _, _, _, inset = L.Portrait(L.Of(kind), true, nil)
-	return side, across, inset
+	return side, whole and 0 or across, inset, whole
 end
 
 -- Whether a plate kind ("player", "target", ...) is on screen. "SHY_PLATE" (kind, shown) fires on change.

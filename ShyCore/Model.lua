@@ -1,56 +1,49 @@
--- Shy.Model: a creature or an object drawn whole in its box, in the middle of it and as large as the box allows,
--- whatever its shape (a chest, a fish, an ogre, a dragon) and whatever the box's.
+-- Shy.Model: a 3D creature or object, centered in a frame and as large as fits, even while it turns.
 --
--- The game's own model frame chooses its camera itself and says nothing of how large what it draws is: an object
--- sits where its file put it, a creature is cut off at the knees. So the model is drawn in a scene of its own, where
--- its size can be asked (the box its model fills, once it is in) and the camera is ours to place:
---   the middle    the model turns about the middle of its box, which stands in the middle of the view
---   the size      the camera stands back as far as keeps the whole box in view through the whole turn (the box,
---                 turned about its upright middle, sweeps a drum: every point of both its rims is kept inside the
---                 view, less a margin), and no farther, so the larger of its width and height fills the box
---   the view      what the camera sees a unit ahead is asked of the scene itself (three points put through its own
---                 projection), not reckoned from an angle: where the scene won't answer, the angle is taken as the
---                 one across the view's corners, which errs toward too small, never toward cut off, and is asked
---                 again until the scene answers
--- Placed again when the box changes size or the model's measure does.
+-- The game's PlayerModel sets the camera itself and has no function for the model's size, so it cuts creatures off at
+-- the knees. A ModelScene returns the model's bounding box and lets us place the camera:
+--   Turning     The box spins around its upright axis and sweeps a drum. The camera backs up until both rims of the
+--               drum are in view, and no farther.
+--   Field of view   Measured by projecting three points through the scene. Until the scene answers, VIEW.fov is taken
+--               as the angle from corner to corner. That can draw the model too small, but never cuts it off.
+-- The camera is placed again when the frame or the model changes size.
 --
--- What is asked for, in the order tried (each waited on a moment before the next):
---   display    a creature's look, drawn at once out of the game's own files
---   creature   a creature by itself where no look is known: the game draws it only once it has met one. Its look
---              is then asked of the game and drawn as a display, fitted; where the game won't name it, the game's
---              own drawing is shown as it frames it
---   file       an object's own model file
+-- Three ways to name a model. They're tried in this order, each for VIEW.patience seconds:
+--   display     A creature's display id. Loads right away.
+--   creature    A creature's id. The game only draws it once your client has seen one. It's then drawn again by
+--               its display id, or left in the PlayerModel if the game won't give that.
+--   file        A model file's id, for objects.
 --
---   local view = Shy.Model.New(parent)     a frame: size and anchor it as any other
---   view:Set(what)                         what = { display = id, creature = id, file = id }; nil for nothing
---   view:Drawn() -> bool                   whether what was asked for is in and shown
---   view.turn = radians a second           how fast it turns (0: still, facing out)
---   view.onDrawn = function(view)          called once it is in and shown
---   Shy.Model.Fit(hx, hy, hz, F, R, U, tanH, tanV) -> back, lift     the reckoning alone (see below)
+--   local view = Shy.Model.New(parent)     a frame, hidden until Set; size and anchor it yourself
+--   view:Set(what)                         what = { display = id, creature = id, file = id }, or nil to clear it
+--   view:Drawn() -> bool                   whether the model has loaded and shows
+--   view.turn = radians per second         0 by default: still, facing the viewer
+--   view.onDrawn = function(view)          called each time a new model shows
+--   Shy.Model.Fit(hx, hy, hz, F, R, U, tanH, tanV) -> back, lift     only the camera math (see below)
 local Shy = Shy
 local Model = {}
 Shy.Model = Model
 
 local VIEW = {
-	yaw = math.pi,        -- the camera stands in front of what it shows
-	pitch = 0.14,         -- and looks a little down on it (radians)
-	fov = 0.8,            -- the camera's angle (radians)
-	margin = 8,           -- units left clear at each edge of the box
-	most = 0.3,           -- ... never more than this share of the box's half, in a small box
-	rim = 64,             -- points kept in view round each rim of the drum the turning box sweeps
-	halves = 32,          -- times the camera's lift is closed in on
-	patience = 1.0,      -- seconds one way of asking is waited on before the next is tried
-	recheck = 0.5,        -- seconds between looks at whether the measure or the view changed
-	same = 0.02,          -- a measure within this share of the last is the same
-	distance = 1.15,      -- the game's own drawing of a creature: its camera a little back
+	yaw = math.pi,        -- the camera faces the model's front
+	pitch = 0.14,         -- and looks slightly down (radians)
+	fov = 0.8,            -- radians
+	margin = 8,           -- space around the model, in UI units
+	most = 0.3,           -- the margin's limit in small frames, as a share of half the frame
+	rim = 64,             -- points checked around each rim of the drum
+	halves = 32,          -- steps in the search for the camera's lift
+	patience = 1.0,       -- seconds to wait before trying the next way
+	recheck = 0.5,        -- seconds between checks for a changed size
+	same = 0.02,          -- size changes below this share are ignored
+	distance = 1.15,      -- PlayerModel only: moves its camera back a little
 }
 
--- Where a camera stands to keep a box whole in view as the box turns about its upright middle.
---   hx, hy, hz    half the box's depth, width and height; its middle is where the camera looks
---   F, R, U       the camera's forward, right and up, each { x, y, z } of length one
---   tanH, tanV    half of what it sees a unit ahead, across and up
--- Returns how far back along F it stands from the box's middle, and how far along U it is lifted so what it sees
--- stands as far from the top of the view as from the foot (a camera looking down sees the near rim lower).
+-- Finds the camera position that keeps a turning box in view.
+--   hx, hy, hz    half the box's depth, width and height; the box is centered on the origin
+--   F, R, U       unit vectors for the camera's forward, right and up, each { x, y, z }
+--   tanH, tanV    half the width and height the camera sees at a distance of one unit
+-- Returns how far to move back along F, and how far up along U. The lift evens out the space above and below: a
+-- camera looking down sees the near rim lower.
 function Model.Fit(hx, hy, hz, F, R, U, tanH, tanV)
 	local reach = math.sqrt(hx * hx + hy * hy)
 	local aheads, ups, count = {}, {}, 0
@@ -70,10 +63,9 @@ function Model.Fit(hx, hy, hz, F, R, U, tanH, tanV)
 			beside = math.max(beside, math.abs(across) / tanH - ahead)
 		end
 	end
-	-- Back enough for the highest and the lowest point at once (lifted to where both just fit), and for the widest.
+	-- The lift can trade space above for space below, so only their average counts.
 	local back = math.max((above + below) / 2, beside)
-	-- The lift from there: what is seen above the middle of the view falls as the camera rises and what is seen
-	-- below it grows, so the height where the two are equal is closed in on by halves.
+	-- Binary search for the lift where the space above and below is equal.
 	local low, high = -(reach + hz), reach + hz
 	for _ = 1, VIEW.halves do
 		local lift = (low + high) / 2
@@ -91,14 +83,14 @@ local function Axes(scene)
 	return { scene:GetCameraForward() }, { scene:GetCameraRight() }, { scene:GetCameraUp() }
 end
 
--- Half of what the scene's camera sees a unit ahead, across and up, and whether the scene itself said so.
+-- Returns tanH and tanV for Fit, and whether they were measured (true) or estimated from the angle (false).
 local function Seen(scene, wide, tall, F, R, U)
 	local px, py, pz = scene:GetCameraPosition()
 	local step = 0.1
 	local cx, cy = scene:Project3DPointTo2D(px + F[1], py + F[2], pz + F[3])
 	local sx = scene:Project3DPointTo2D(px + F[1] + step * R[1], py + F[2] + step * R[2], pz + F[3] + step * R[3])
 	local _, ty = scene:Project3DPointTo2D(px + F[1] + step * U[1], py + F[2] + step * U[2], pz + F[3] + step * U[3])
-	-- (The point straight ahead is the view's middle, so its place is half the view's size in the scene's own measure.)
+	-- The point straight ahead lands in the middle, so cx and cy are half the view's size in the scene's units.
 	if cx and cy and sx and ty and cx > 0 and cy > 0 and sx ~= cx and ty ~= cy
 		and math.abs(cx / cy - wide / tall) < 0.05 * wide / tall then
 		return step * cx / math.abs(sx - cx), step * cy / math.abs(ty - cy), true
@@ -107,7 +99,7 @@ local function Seen(scene, wide, tall, F, R, U)
 	return half * wide / corner, half * tall / corner, false
 end
 
--- Half the depth, width and height of the box the actor's model fills, or nil while it has none.
+-- Returns half the depth, width and height of the model's bounding box, or nil while it has none.
 local function Measure(actor)
 	local x0, y0, z0, x1, y1, z1 = actor:GetActiveBoundingBox()
 	if not (x0 and y0 and z0 and x1 and y1 and z1) then return nil end
@@ -116,7 +108,7 @@ local function Measure(actor)
 	return hx, hy, hz
 end
 
--- Stands the camera where the measured box fits the view. Whether it could (a view with no size can't be fitted).
+-- Places the camera to fit view.box. Returns false while the scene has no size.
 local function Place(view)
 	local scene, box = view.scene, view.box
 	local wide, tall = scene:GetWidth(), scene:GetHeight()
@@ -139,7 +131,7 @@ local function Veil(view, alpha)
 	view.actor:SetAlpha(alpha)
 end
 
--- Asks for what the way now tried names, nothing shown until it is in.
+-- Loads the model of the current way, invisible until it's ready.
 local function Ask(view)
 	local way = view.ways[view.way]
 	view.waited, view.since, view.box, view.placed, view.drawn = 0, 0, nil, false, false
@@ -167,11 +159,11 @@ local function Shown(view)
 	if view.onDrawn then view.onDrawn(view) end
 end
 
--- A creature asked for by itself: once the game has drawn it, the look it wears is asked for as a display (the
--- way becomes that one, so it is measured and fitted); a creature whose look the game won't name stays as drawn.
+-- Once the PlayerModel (view.own) has the creature, loads it again by display id so it can be fitted. Without a
+-- display id, shows the PlayerModel.
 local function Creature(view, way)
 	if view.drawn then return end
-	-- (No model yet: the frame has no file to name.)
+	-- It has no file id until the model has loaded.
 	local ok, file = pcall(view.own.GetModelFileID, view.own)
 	if not (ok and type(file) == "number" and file > 0) then return end
 	local display = view.own:GetDisplayInfo()
@@ -187,14 +179,14 @@ local function Creature(view, way)
 	Shown(view)
 end
 
--- A display or a file, in the scene: placed once it is in and has a measure, and again when either changed.
+-- For a display or file: places the camera once the model has loaded, and again when a size changed.
 local function Fitted(view, elapsed)
 	local due = not view.placed
 	view.since = view.since + elapsed
 	if view.since >= VIEW.recheck then view.since, due = 0, true end
 	if not due then return end
 	if not view.actor:IsLoaded() then
-		-- (Shown, and the game let its model go: asked for again.)
+		-- The game can unload a model that's already showing.
 		if view.drawn then Ask(view) end
 		return
 	end
@@ -223,7 +215,6 @@ local function Update(view, elapsed)
 	end
 	if way.creature then Creature(view, way) else Fitted(view, elapsed) end
 	if view.drawn then return end
-	-- Not in after a moment: the next way of asking, where there is one.
 	view.waited = view.waited + elapsed
 	if view.waited > VIEW.patience and view.ways[view.way + 1] then
 		view.way = view.way + 1
@@ -232,7 +223,7 @@ local function Update(view, elapsed)
 end
 
 local View = {}
--- (Every view's frame under one clock, so the task manager sees what a model shown costs.)
+-- Clocked once here so all views share one performance entry.
 View.Frame = Shy.Clocked("model: a model shown", Update)
 
 function View:Set(what)
@@ -272,7 +263,6 @@ function Model.New(parent)
 	view.turn, view.facing, view.ways, view.way, view.drawn = 0, 0, {}, 1, false
 	view.Set, view.Drawn = View.Set, View.Drawn
 	Veil(view, 0)
-	-- (Another size: placed again at the next look.)
 	scene:SetScript("OnSizeChanged", function() view.placed = false end)
 	view:SetScript("OnUpdate", View.Frame)
 	view:Hide()

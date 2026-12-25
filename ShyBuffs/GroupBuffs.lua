@@ -593,7 +593,7 @@ function B.Assign(buff, class, value)
 	Shy:Fire("SHY_BUFFS_ASSIGN", buff.key, class)
 end
 
--- Their own setting, else their class's.
+-- The player's setting, else their class's.
 function B.For(buff, unit)
 	local name = B.FullName(unit)
 	return name and B.Assigned(buff, "@" .. name) or B.Assigned(buff, Class(unit))

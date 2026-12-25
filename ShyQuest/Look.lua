@@ -1,33 +1,17 @@
--- Skins Blizzard's objective tracker to match the card: a panel behind it, fonts, colors, markers, the
--- quest item in a slot, bars.
+-- Skins Blizzard's objective tracker: a panel behind it, fonts, colors, quest markers, item buttons, bars.
+-- Shy's tracker is in Objectives.lua.
 --
--- THE TRACKER MUST STAY UNTAINTED: its quest-item buttons call the protected UseQuestLogSpecialItem.
---   * Nothing is written on a tracker table; state is kept in our own tables keyed by Blizzard's regions.
---   * No layout function, Update or MarkDirty is called. A relayout is requested only through
---     C_QuestLog.SortQuestWatches().
---   * OBJECTIVE_TRACKER_COLOR is read, never changed: the layout reads it back.
---   * Only regions are touched (color, alpha, art, placement) through a Shy.Skin kit, plus our own
---     textures. The tracker sizes itself from measured text, never from what is drawn on a block.
---   * Hook the sections with hooksecurefunc, never the container: it keeps a copy of Update.
+-- Blizzard's tracker must stay untainted: its item buttons call the protected UseQuestLogSpecialItem.
+--   * Never write on a tracker table. Keep state in local tables, keyed by Blizzard's regions.
+--   * Never call its layout functions, Update or MarkDirty. C_QuestLog.SortQuestWatches() makes it lay out again.
+--   * Never change OBJECTIVE_TRACKER_COLOR: its layout reads that table.
+--   * Hook the sections, not the container: the container calls a saved copy of Update, so a hook misses it.
 --
--- Fonts: every line inherits ObjectiveTrackerLineFont / ObjectiveTrackerHeaderFont, which the game
--- re-points on an Edit Mode text size change (ObjectiveTrackerManager:SetTextSize). Re-pointing those
--- keeps the tracker's measuring right; font strings are never given fonts one by one.
+-- Fonts: change the shared ObjectiveTrackerLineFont and ObjectiveTrackerHeaderFont, not single font strings, so
+-- the tracker still measures its text right.
 --
--- Colors: Blizzard recolors a line only when its colorStyle changes, so each line is given our color
--- for its style after every block layout and header enter / leave. With "color titles by difficulty"
--- on, a title's color is in its text and stays.
---
--- Markers: Blizzard re-sets a marker's art in POIButtonMixin:UpdateButtonStyle, so each is post-hooked.
---
--- The panel is our own frame behind the tracker, from its title to the last shown section. Its
--- strength is the core's background setting; at zero there is no panel and the title keeps a line.
---
--- From the top of the tracker's title (32 high): 5 panel edge, 7..25 title strip, 25..27 line,
--- 38 first section name (26 high, a line 22 under its top).
---
--- Not skinned: positions and spacing, the key binding on a quest item (the fonts lack the range dot),
--- the "find a group" eye, and the boxes and bars of scenario and bonus sections.
+-- Not skinned: the key on an item button (our fonts lack the range dot), the "find a group" button, and the boxes
+-- of scenario and bonus sections.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -38,9 +22,9 @@ ns.Look = L
 
 local kit = Skin.NewKit()
 local ready, on, hooked = false, false, false
-local size = 12              -- the tracker's text size (Edit Mode: 12 to 20)
+local size = 12              -- the text size set in Edit Mode
 local modules = {}           -- the tracker's sections
-local styles = {}            -- Blizzard color style -> our color
+local styles = {}            -- entry of OBJECTIVE_TRACKER_COLOR -> our color
 local under                  -- the panel's frame
 
 local CLEAR, WHITE = { 0, 0, 0, 0 }, { 1, 1, 1 }
@@ -50,7 +34,7 @@ local MARKS = ns.MARK_SHEET
 local PLATE = ns.MarkPicture("badge")
 local CHECK_ATLAS = "ui-questtracker-tracker-check"
 
--- Every section the tracker can hold (ObjectiveTrackerManager:Init).
+-- From ObjectiveTrackerManager:Init.
 local MODULES = {
 	"ScenarioObjectiveTracker", "UIWidgetObjectiveTracker", "CampaignQuestObjectiveTracker",
 	"QuestObjectiveTracker", "AdventureObjectiveTracker", "AchievementObjectiveTracker",
@@ -59,25 +43,23 @@ local MODULES = {
 }
 
 local STRIP = UI.HEAD.piece.line - 2                          -- title strip height, inside the panel's edge
-local GROUND = { left = 18, top = 5, right = 4, bottom = 8 }  -- the panel's reach past the tracker
+local GROUND = { left = 18, top = 5, right = 4, bottom = 8 }  -- how far the panel reaches past the tracker
 local WINGS = { GROUND.left, GROUND.top, GROUND.right, GROUND.bottom }
--- A header's words: this far in from the panel's left edge (the game stands them 7 in from its own header art, which
--- starts where the panel's reach past the tracker does not).
-local HEAD_IN = 8
-local TOP_LINE, SUB_LINE = 25, 22                             -- a line's drop under its header's top
-local TOP_GLYPH = { 2, 2.5, 2, 2.5 }                          -- a 14 box in the title's 18 x 19 fold button
-local SUB_GLYPH = { 1, 1, 1, 1 }                              -- and in a section's 16 x 16 one
+local HEAD_IN = 8                                             -- from the panel's left edge to a header's text
+local TOP_LINE, SUB_LINE = 25, 22                             -- from a header's top to its line (title, section)
+local TOP_GLYPH = { 2, 2.5, 2, 2.5 }                          -- insets that leave 14 px of the title's 18 x 19 button
+local SUB_GLYPH = { 1, 1, 1, 1 }                              -- the same for a section's 16 x 16 button
 local GLYPH_SIZE = 11
-local MARK = 17                                               -- marker plate, and what stands on it (Blizzard's is 24)
+local MARK = 17                                               -- marker size (Blizzard's is 24)
 local LIGHT = 0.3                                             -- strength of the hover light behind a title
-local MIN_SIZE, MAX_SIZE = 12, 20                             -- text sizes the game accepts
+local MIN_SIZE, MAX_SIZE = 12, 20                             -- text sizes Edit Mode allows
 
--- A failed line under the mouse.
+-- A failed line under the mouse: P.bad, 40% lighter.
 local HOT_BAD = { P.bad[1] + (1 - P.bad[1]) * 0.4, P.bad[2] + (1 - P.bad[2]) * 0.4, P.bad[3] + (1 - P.bad[3]) * 0.4 }
 
 -- Fonts
 
--- Quest text is localized: a font family covering every alphabet.
+-- NameFont covers every alphabet, which quest text needs.
 local function LineFont()
 	return UI.NameFont(size - 1)
 end
@@ -86,7 +68,7 @@ local function HeadFont()
 	return UI.TitleFont(size)
 end
 
--- The current text size, from the font the line font points at ("ObjectiveTrackerFont12" to "...20").
+-- The line font points at "ObjectiveTrackerFont<size>". There is no function that returns the size.
 local function ReadSize()
 	local font = ObjectiveTrackerLineFont:GetFontObject()
 	local name = font and font:GetName()
@@ -98,13 +80,13 @@ local function Fonts()
 	if on then
 		ObjectiveTrackerLineFont:SetFontObject(LineFont())
 		ObjectiveTrackerHeaderFont:SetFontObject(HeadFont())
-		UI.Follow(ObjectiveTrackerHeaderFont)   -- the headers keep up with the theme's font
+		UI.Follow(ObjectiveTrackerHeaderFont)   -- updates it when the theme's font changes
 	else
-		-- As ObjectiveTrackerManager:SetTextSize points them.
+		-- The same fonts as in ObjectiveTrackerManager:SetTextSize.
 		ObjectiveTrackerLineFont:SetFontObject("ObjectiveTrackerFont" .. size)
 		ObjectiveTrackerHeaderFont:SetFontObject("ObjectiveTrackerFont" .. (size + 2))
 	end
-	-- Restore alignment and shadow from Blizzard_ObjectiveTrackerFonts.xml.
+	-- SetFontObject also replaces alignment and shadow. These are Blizzard's, from Blizzard_ObjectiveTrackerFonts.xml.
 	ObjectiveTrackerLineFont:SetJustifyH("LEFT")
 	ObjectiveTrackerLineFont:SetJustifyV("TOP")
 	ObjectiveTrackerLineFont:SetShadowOffset(1, -1)
@@ -116,8 +98,8 @@ local function Fonts()
 	if not on then ObjectiveTrackerHeaderFont:SetTextColor(NORMAL_FONT_COLOR:GetRGB()) end
 end
 
--- Heights were measured in the other font: make the game lay the tracker out again. That sorts by
--- distance, so the route order is refreshed after it (Tracker.lua).
+-- Makes Blizzard lay the tracker out again after a font change. It also sorts the quests by distance, so ns.Refresh
+-- puts them back in route order.
 local function Relayout()
 	C_QuestLog.SortQuestWatches()
 	ns.Refresh()
@@ -127,7 +109,8 @@ end
 
 local inked = setmetatable({}, { __mode = "k" })   -- font strings we colored
 
--- A style that isn't one of the tracker's nine keeps Blizzard's color.
+-- Blizzard only sets a color when a font string's colorStyle changes, so ours is set after every layout and hover.
+-- A style that isn't in `styles`, like a title's difficulty color, keeps Blizzard's color.
 local function Ink(fontString)
 	local color = styles[fontString.colorStyle]
 	if not color then return end
@@ -135,7 +118,6 @@ local function Ink(fontString)
 	fontString:SetTextColor(color[1], color[2], color[3])
 end
 
--- Restore each font string's color from its own style.
 local function Unink()
 	for fontString in pairs(inked) do
 		local style = fontString.colorStyle
@@ -148,7 +130,7 @@ end
 
 local lights = setmetatable({}, { __mode = "k" })   -- title button -> hover light
 
--- In the HIGHLIGHT layer, so the engine shows it only under the mouse.
+-- The game shows the HIGHLIGHT layer only under the mouse.
 local function Light(button)
 	local light = lights[button]
 	if not light then
@@ -163,10 +145,10 @@ local function Light(button)
 	light:Show()
 end
 
--- Replaces Blizzard's check. Any other atlas a section sets on the same texture later is left as it is.
-local CHECKED = {}   -- (filled at each call: the kit keeps none)
+-- Replaces Blizzard's check mark. Sections use the same texture for other icons, which are left alone.
+local CHECKED = {}   -- reused for every call: the kit doesn't keep it
 local function PaintCheck(icon)
-	if not icon:IsObjectType("Texture") then return end   -- some sections keep another object under this key
+	if not icon:IsObjectType("Texture") then return end   -- line.Icon isn't a texture in every section
 	local atlas = icon:GetAtlas()
 	if not atlas or atlas == "" then return end   -- already ours
 	if atlas:lower() ~= CHECK_ATLAS then
@@ -177,7 +159,7 @@ local function PaintCheck(icon)
 	kit:Art(icon, CHECK, CHECKED)
 end
 
--- Colors only: all that changes on hover.
+-- Separate from PaintBlock because hovering only changes the text colors.
 local function PaintText(block)
 	if block.HeaderText then Ink(block.HeaderText) end
 	if not block.usedLines then return end
@@ -190,13 +172,13 @@ end
 
 local PaintMarker, PaintItem, PaintBar
 local PaintBlock
-local lead                                -- the card's leading quest (L.SetLead)
+local lead                                -- quest ID of the route's next quest (L.SetLead)
 
 local markers = setmetatable({}, { __mode = "k" })   -- markers already hooked
 
--- Our own marker where Blizzard shows none: a block only has a POI button while the world map's
--- "Show Quest Objectives" filter is on (questPOI; ObjectiveTrackerManager:CanShowPOIs).
-local owned = setmetatable({}, { __mode = "k" })     -- block -> our mark
+-- Blizzard only makes a marker (block.poiButton) while "Show Quest Objectives" is on in the world map's filter
+-- (ObjectiveTrackerManager:CanShowPOIs). Without one, the block gets a marker made here.
+local owned = setmetatable({}, { __mode = "k" })     -- block -> our marker
 local function OwnMarker(block, wanted)
 	local id = wanted and block.poiQuestID
 	local mark = owned[block]
@@ -214,8 +196,7 @@ local function OwnMarker(block, wanted)
 			local lines = ns.Tips.Lines()
 			ns.Tips.Quest(lines, self.id, true)
 			if #lines == 0 then return end
-			local pointed = Shy.Waypoint.QuestID() == self.id
-			ns.Tips.Open(self, lines, { side = "LEFT", hints = { { "left", pointed and "Let the game choose" or "Point the way" } } })
+			ns.Tips.Open(self, lines, { side = "LEFT" })
 		end)
 		mark:SetScript("OnLeave", function(self)
 			self:SetHovered(false)
@@ -229,7 +210,7 @@ local function OwnMarker(block, wanted)
 	end
 	mark.id = id
 	mark:ClearAllPoints()
-	-- Where Blizzard anchors its marker.
+	-- The same place as Blizzard's marker.
 	mark:SetPoint("CENTER", block.HeaderText or block, "TOPLEFT", -17, -5)
 	mark:Set(block.poiIsComplete and "turnin" or "goal", block.poiIsSuperTracked or id == lead, nil, ns.QuestKind(id))
 	mark:Show()
@@ -243,7 +224,6 @@ local function RepaintQuestMarker(quest)
 	end
 end
 
--- Repaint markers directly for the old and new leading quest.
 function L.SetLead(id)
 	if id == lead then return end
 	local was = lead
@@ -268,7 +248,7 @@ function PaintBlock(block)
 	if marker then
 		if not markers[marker] then
 			markers[marker] = true
-			-- Blizzard re-sets a marker's art when super-tracking changes.
+			-- Blizzard sets the marker's art again when the tracked quest changes.
 			hooksecurefunc(marker, "UpdateButtonStyle", function(self)
 				if on then PaintMarker(self) end
 			end)
@@ -289,8 +269,7 @@ end
 
 -- Markers
 
--- (One of each, filled again for each marker: a theme change paints every marker in the tracker. The kit reads
--- them in the call and keeps none.)
+-- Reused for every marker: the kit doesn't keep them.
 local AT, ART = { "CENTER", false, "CENTER", 0, 0 }, {}
 local function Art(texture, coords, color, blend, file)
 	ART.coords, ART.color, ART.blend = coords, color, blend
@@ -301,7 +280,7 @@ local function Center(region, on, side)
 	side = side or MARK
 	kit:Place(region, side, side, AT)
 end
--- A painted picture's square, so what is drawn of it is MARK across; and its glow's.
+-- Texture sizes. A picture has an empty margin, so its texture is larger than MARK. Its glow is larger still.
 local PICTURE = MARK / ns.PAINT.fill
 local GLOW = PICTURE / ns.PAINT.glowSize
 
@@ -309,15 +288,14 @@ function PaintMarker(button)
 	local style = button.style
 	local ready = style == POIButtonUtil.Style.QuestComplete
 	local M = ns.MARK
-	-- Colors as Marks.lua: gold when ready to turn in, none otherwise, hover under the mouse. The super-tracked or
-	-- leading quest is the focus color, or, while it is being worked on, the color of what it asks for next (KIND).
-	local selected = button.selected or (lead ~= nil and button.questID == lead)   -- questID: POIButtonMixin:SetQuestID
+	-- The glow is gold when the quest is ready to turn in. A selected or next quest gets the color of its next
+	-- objective, or the focus color when it has none. Other quests have no glow.
+	local selected = button.selected or (lead ~= nil and button.questID == lead)
 	local tone = style == POIButtonUtil.Style.QuestInProgress and (button.questID and ns.QuestKind(button.questID) or "go") or nil
 	local worked = tone ~= nil and selected
 	local file, glow = ns.EmblemFile(ready and "?" or tone and ns.ToneSign(tone) or nil)
 	if file then
-		-- Its painted picture (Marks.lua), alone: no plate. Its glow lies under it in those colors (none while it is
-		-- steel), and in the hover color under the mouse.
+		-- The picture goes on the button's icon, and its glow on the three button textures.
 		local lit = worked and ns.ToneColor(tone) or selected and M.focus or ready and M.gold or nil
 		Art(button.NormalTexture, nil, lit or M.steel, nil, glow)
 		kit:Fade(button.NormalTexture, lit and 1 or 0)
@@ -331,7 +309,7 @@ function PaintMarker(button)
 		Center(button.Display.Icon, button.Display, PICTURE)
 		return
 	end
-	-- Another style (a lock, a direction): Blizzard's picture, untinted, on the marks' plate.
+	-- No picture for this style (a lock, a direction): keep Blizzard's icon, on our plate.
 	kit:Fade(button.NormalTexture, 1)
 	Art(button.NormalTexture, PLATE, selected and M.focus or M.steel)
 	Center(button.NormalTexture, button)
@@ -346,14 +324,14 @@ end
 
 -- Quest item and bars
 
--- kit:Tile (Shy.Slot). Regions only: this is the protected button.
+-- Touch only its regions: this button is protected.
 function PaintItem(button)
 	local normal = button:GetNormalTexture()
 	if kit:Has(normal) then return end
 	kit:Hide(normal)
 	kit:Hide(button:GetHighlightTexture())
 	kit:Lit(button:GetPushedTexture(), button, C.lit)
-	-- Blizzard flashes Glow while the item can be used here.
+	-- Blizzard flashes this while the item can be used here.
 	kit:Piece(button.Glow, "glow", button, { x = -2, y = -2, color = P.hot, blend = "ADD" })
 	kit:Tile(button, { icon = button.icon })
 	kit:Swipe(button.Cooldown)
@@ -369,7 +347,7 @@ local function HideBarRegions(fill, track, ...)
 	end
 end
 
--- ObjectiveTrackerProgressBarTemplate and ObjectiveTrackerTimerBarTemplate.
+-- frame: an ObjectiveTrackerProgressBarTemplate or ObjectiveTrackerTimerBarTemplate.
 function PaintBar(frame)
 	local bar = frame.Bar
 	if kit:Has(bar) then return end
@@ -390,7 +368,7 @@ end
 
 -- Headers
 
--- Blizzard re-sets a collapse button's art on every toggle, so it is faded out and the glyph is ours.
+-- Blizzard sets a collapse button's art again on every click, so its art is hidden and a glyph drawn over it.
 local function PaintFold(button, folded, inset)
 	kit:Hide(button:GetNormalTexture())
 	kit:Hide(button:GetPushedTexture())
@@ -399,7 +377,7 @@ local function PaintFold(button, folded, inset)
 		icon = folded and GLYPH.plus or GLYPH.minus, iconSize = GLYPH_SIZE })
 end
 
--- An accent line across a header, `drop` under its top: the header's own (thin: a section's rule, 1 thick).
+-- drop: from the header's top to the line. thin: a 1 px line instead of the theme's.
 local function HeaderLine(header, drop, thin)
 	local line = kit:Line(header, header).line
 	line:ClearAllPoints()
@@ -411,7 +389,6 @@ local function HeaderLine(header, drop, thin)
 	end
 end
 
--- A header's words, HEAD_IN from the panel's left edge.
 local HEAD_AT = { "LEFT", false, "LEFT", HEAD_IN - GROUND.left, 0 }
 local function HeadWords(header)
 	HEAD_AT[2] = header
@@ -421,7 +398,7 @@ end
 -- A section header ("Quests").
 local function PaintHeader(module)
 	local header = module.Header
-	-- Blizzard animates this background's alpha, so it is given nothing to draw instead of being faded.
+	-- Blizzard animates this background's alpha, so hiding it with alpha wouldn't last.
 	kit:Art(header.Background, CLEAR)
 	kit:Text(header.Text, C.text)
 	HeadWords(header)
@@ -431,14 +408,13 @@ local function PaintHeader(module)
 	HeaderLine(header, SUB_LINE, true)
 end
 
--- The tracker's title ("All Objectives").
+-- The tracker's title ("All Objectives"). grounded: the panel is drawn, and its title strip already has a line.
 local function PaintTitle(grounded)
 	local header = ObjectiveTrackerFrame.Header
 	kit:Art(header.Background, CLEAR)
 	kit:Text(header.Text, C.text)
 	HeadWords(header)
 	PaintFold(header.MinimizeButton, ObjectiveTrackerFrame.isCollapsed, TOP_GLYPH)
-	-- The panel's title strip has its own line.
 	if not grounded then HeaderLine(header, TOP_LINE) end
 end
 
@@ -447,12 +423,12 @@ end
 local function Under()
 	if not under then
 		under = CreateFrame("Frame", nil, ObjectiveTrackerFrame)
-		under:SetFrameStrata("BACKGROUND")   -- under the whole tracker
+		under:SetFrameStrata("BACKGROUND")   -- behind the whole tracker
 	end
 	return under
 end
 
--- From the title to the last shown section, or the title strip alone when collapsed.
+-- Fits the panel from the title to the last shown section, or to the title alone when collapsed.
 local function Refit()
 	if not (on and under) then return end
 	local frame = ObjectiveTrackerFrame
@@ -474,7 +450,7 @@ local function Refit()
 	end
 end
 
--- The last shown section is only known after Blizzard has updated them all: refit next frame.
+-- Waits a frame: the last shown section isn't known until Blizzard has updated them all.
 local pending
 local function RefitSoon()
 	if pending then return end
@@ -486,13 +462,13 @@ local function RefitSoon()
 end
 
 local function PaintGround(strength)
-	-- Blizzard's tracker background (Edit Mode "Opacity") is replaced.
+	-- Blizzard's background, set with "Opacity" in Edit Mode.
 	kit:HideRegions(ObjectiveTrackerFrame.NineSlice)
 	if strength <= 0 then return end
 	kit:Plate(Under(), { key = "ground", panel = true, brackets = 10, title = STRIP, hud = true, is = "tracker" })
 end
 
--- How dense the theme's ground is (UI.GroundAlpha).
+-- Panel opacity from the Background setting, which can't go below Theme.LEAST.
 local function Strength()
 	return Shy.UI.GroundAlpha()
 end
@@ -510,7 +486,7 @@ local function Paint()
 	Refit()
 end
 
--- What the look set outside its kit, let go.
+-- Undoes what was set without the kit.
 local function Unset()
 	Unink()
 	ResetBars()
@@ -518,13 +494,12 @@ local function Unset()
 	for _, mark in pairs(owned) do mark:Hide() end
 end
 
--- Restore Blizzard's look.
 local function Clear()
 	kit:Restore()
 	Unset()
 end
 
--- Painted again over what it wears (kit:Repaint): only what this paint leaves alone goes back.
+-- For kit:Repaint, which restores only the regions this doesn't paint.
 local function Over()
 	Unset()
 	Paint()
@@ -556,7 +531,7 @@ local function Hook()
 		PaintTitle(Strength() > 0)
 		Refit()
 	end)
-	-- An Edit Mode text size change re-points the fonts at Blizzard's and lays the tracker out in them.
+	-- Changing the text size in Edit Mode puts Blizzard's fonts back.
 	hooksecurefunc(ObjectiveTrackerManager, "SetTextSize", function(_, textSize)
 		if not on or textSize < MIN_SIZE or textSize > MAX_SIZE then return end
 		size = textSize
@@ -566,18 +541,17 @@ local function Hook()
 	end)
 end
 
--- Apply the settings. Safe in combat: no protected frame is touched.
--- atLogin: the tracker hasn't been laid out yet, so no relayout is needed.
+-- Safe in combat: only regions are touched, never a protected frame.
+-- atLogin: true skips the relayout and SHY_WINGS, which aren't needed yet at login.
 function L.Apply(atLogin)
 	if not ready then return end
 	local was = on
-	-- Not while the other quest addon's tracker stands in for this one (Yield.lua): it is out of sight.
+	-- Off while another quest addon's tracker is used instead (Yield.lua).
 	on = T.db.look.on and not (ns.Yield ~= nil and ns.Yield.To("tracker"))
-	-- (On as it was: painted over what it wears, and only what this paint leaves alone goes back, kit:Repaint.)
 	if on and was then return kit:Repaint(Over) end
 	Clear()
 	if on ~= was then
-		if on then ReadSize() end   -- while the fonts are still Blizzard's
+		if on then ReadSize() end   -- before Fonts() replaces the font it reads
 		Fonts()
 		if atLogin ~= true then Relayout() end
 	end
@@ -585,9 +559,8 @@ function L.Apply(atLogin)
 		Hook()
 		Paint()
 	end
-	-- For ShyDock's layout: how far the panel reaches past the tracker's frame (left, top, right, bottom). The
-	-- same whatever the Background setting, as chat's: the minimap and the column stay put as it is dragged.
-	-- Said when it comes or goes (the minimap is as wide as this panel); at login whoever reads it reads it after.
+	-- Tells ShyDock how far the panel reaches past the tracker. It doesn't depend on the Background setting, so
+	-- dragging that slider moves nothing.
 	local had = Shy.wings.tracker ~= nil
 	Shy.wings.tracker = on and WINGS or nil
 	if had ~= (on and true or false) and atLogin ~= true then Shy:Fire("SHY_WINGS") end
@@ -606,8 +579,7 @@ Shy:On("SHY_LOGIN", function()
 	L.Apply(true)
 end)
 
--- What a kit painted keeps its colors: painted again on a theme change, at once while the tracker is in sight, else
--- as it shows.
+-- Shy.WhenSeen returns true if it will call L.Themed when the tracker is next shown, false if it's visible now.
 function L.Themed() L.Apply() end
 Shy:On("SHY_THEME", function()
 	if not (on and ObjectiveTrackerFrame and Shy.WhenSeen(ObjectiveTrackerFrame, "look", L.Themed)) then L.Apply() end

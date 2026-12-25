@@ -34,7 +34,7 @@ local shared, sharedKey      -- other players' prices on that market: [item] = {
 -- change. touched holds the items seen since the deals were last read.
 local views, stamp, whole, touched = {}, 0, 0, {}
 local made = 0   -- answers cached since views was last cleared
--- Each item's own stamp (B.ItemStamp): the book's stamp when the item was last seen (at), plus `epoch`. The epoch moves
+-- One stamp per item (B.ItemStamp): the book's stamp when the item was last seen (at), plus `epoch`. The epoch moves
 -- when the whole book changes, the market changes, or so many items were seen that all are cleared.
 local moved = { at = {}, n = 0, epoch = 0 }
 
@@ -72,7 +72,7 @@ function B.House(open, faction)
 	if B.Key() ~= was then moved.epoch = moved.epoch + 1 end
 end
 
--- Your market's own record ({ at, asked, items }). Created when make is set.
+-- Your market's record ({ at, asked, items }). Created when make is set.
 local function Market(make)
 	local k = B.Key()
 	if not k then return nil end

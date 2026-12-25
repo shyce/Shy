@@ -513,7 +513,7 @@ npcNames = ns.Feature({
 })
 
 local FAR = 2.6           -- the furthest the game lets the camera go
-local SLIDER_END = 2.0    -- where the game's own Max Camera Distance slider stops
+local SLIDER_END = 2.0    -- where the game's Max Camera Distance slider stops
 
 ns.Feature({
 	id = "cameraDistance",
@@ -574,7 +574,7 @@ if reporter then
 	local hideReporter
 	-- Whether Blizzard wants the reporter shown. Nil until the tweak is first switched on.
 	local wanted
-	local putting   -- set during this file's own Show / Hide
+	local putting   -- true during this file's Show / Hide calls
 
 	local function PutReporter()
 		if wanted == nil then return end

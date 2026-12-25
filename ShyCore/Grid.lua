@@ -1,20 +1,19 @@
--- Shy.Grid: the grid under what you move or size. Faint lines in the accent, a stronger one every fourth, and the
--- screen's middle lines lit with a ruler's ticks along them. Near the mouse the lines come up brighter. It lies
--- under every window and piece and over the world. It is off until switched on ("Grid while moving"). On, it shows
--- only while something is in your hand, dragged or sized, and for a moment after its spacing changes: never at
--- rest, in Edit Mode or out of it. What is moved goes a little see-through, so the grid shows behind it. A dragged
--- box let go near a line snaps its edge or its middle to it (HUD.lua, Grip.lua). With Shift held nothing snaps, and
--- the grid stays to place by. Off, none of it shows and nothing lands on its lines.
+-- Shy.Grid: the grid that shows while you drag or resize something, if "Grid while moving" is on. It also shows for a
+-- moment when you change its spacing. HUD.lua and Grip.lua do the snapping.
 --
---   Shy.Grid.Show(key)   Shy.Grid.Hide(key)   -- "drag", "preview": it shows while any key holds it
---   local step, x, y = Shy.Grid.Lines()       -- its spacing and its middle, in UIParent units: lines at x + k * step
---   Shy.Grid.Snaps()                          -- what is moved snaps to it now: the grid on, its Snap on, no Shift held
---   Shy.Grid.See(frame, on)                   -- a frame goes see-through while it is moved, and comes back
---   Shy.Grid.Warm()                           -- made ahead in turns (Edit Mode opening), so a pickup finds it there
+--   Shy.Grid.Show(key), Shy.Grid.Hide(key)   key: "drag" or "preview". The grid shows while either is on
+--   Shy.Grid.Lines() -> step, x, y            its spacing and the center of the screen, in UIParent units. Lines are at
+--                                             x + k * step and y + k * step
+--   Shy.Grid.Snaps()                          true if pieces snap to its lines now
+--   Shy.Grid.Free()                           true if nothing should snap to anything: Shift is held, or the game's
+--                                             Edit Mode is open with Snap off
+--   Shy.Grid.See(frame, on)                   fades a frame a little while it's moved
+--   Shy.Grid.Cursor(x, y)                     moves the bright patch to the mouse, in screen pixels. Drag and resize
+--                                             code calls it, so the grid needs no OnUpdate once it has faded in
+--   Shy.Grid.Switched()                       call after "Grid while moving" is turned off, in case the grid is showing
+--   Shy.Grid.Warm()                           builds it ahead of the first drag, over several frames
 --
--- Made in turns as Edit Mode opens, else the first time it shows. Laid again only when its spacing, the screen or
--- your color changes. Its lines are one flat color: a guide up only while you move something wears no ramp. While it
--- shows, one clock moves the bright patch to the mouse and runs the fades; hidden, nothing runs.
+-- The lines use the plain accent color, never the gradient.
 local Shy = Shy
 local UI, Theme, B = Shy.UI, Shy.Theme, Shy.Brand
 local core = Shy.core
@@ -24,32 +23,32 @@ local Grid = {}
 Shy.Grid = Grid
 
 local G = {
-	MAJOR = 4,                  -- every fourth line from the middle is a strong one
-	MINOR_A = 0.06, MAJOR_A = 0.13,   -- the lines' strength
-	NEAR = 2.6,                 -- how much brighter they are by the mouse
-	LENS = 560,                 -- how wide that brighter patch is
-	MIDDLE_A = 0.85,            -- the middle lines: one crisp pixel each
-	TICK = 5, TICK_MAJOR = 9, TICK_A = 0.5,   -- the ruler's ticks along them
-	IN = 0.12, OUT = 0.25,      -- seconds fading in and out
-	SEE = 0.85,                 -- a moved window's alpha, of its own
-	PREVIEW = 1.6,              -- seconds it shows after its spacing changes
-	LEAST = 16, MOST = 128,     -- the spacing it may have
-	MOVING = { drag = true },   -- what "Grid while moving" holds back
-	TURN = 3, TURN_LINES = 48,  -- made ahead: milliseconds and lines a frame
+	MAJOR = 4,                  -- every fourth line from the center is stronger
+	MINOR_A = 0.06, MAJOR_A = 0.13,   -- alpha
+	NEAR = 2.6,                 -- how many times brighter the lines are near the mouse
+	LENS = 560,                 -- width of that bright patch
+	MIDDLE_A = 0.85,            -- the two center lines
+	TICK = 5, TICK_MAJOR = 9, TICK_A = 0.5,   -- the ruler ticks along the center lines
+	IN = 0.12, OUT = 0.25,      -- fade seconds
+	SEE = 0.85,                 -- a moved frame's alpha, times its normal alpha
+	PREVIEW = 1.6,              -- seconds shown after the spacing changes
+	LEAST = 16, MOST = 128,     -- spacing limits
+	MOVING = { drag = true },   -- the keys that need "Grid while moving" on
+	TURN = 3, TURN_LINES = 48,  -- Warm: ms and lines per frame
 }
 
-local holds = {}       -- key -> true while it holds the grid up
-local root             -- the grid, once built
+local holds = {}       -- key -> true, from Show
+local root             -- the grid's frame, once built
 local rootOn = false   -- avoids root:IsShown() widget calls on every cursor step
 local lines, lens, ticks = {}, {}, {}
-local laid             -- "step width height" it was laid at, in the color `tint`
--- The lines to lay, kept between turns: plan.vertical[i], plan.along[i], plan.strong[i]; plan.done laid so far
--- for plan.at, in plan.r, plan.g, plan.b.
+local laid             -- "step width height" of the finished grid, drawn in `tint`
+-- Lay's work, kept between frames. Line i is vertical[i] at along[i], and strong[i] marks every fourth. `done` of `n`
+-- are placed. `at`, r, g and b are what it's being laid for.
 local plan = { vertical = {}, along = {}, strong = {}, n = 0, done = 0 }
 local tint = {}
-local level, target = 0, 0
-local seen = {}        -- frame -> { base = its alpha, level, target, set = the alpha we gave it }
-local preview          -- the last preview asked for
+local level, target = 0, 0   -- the grid's fade, 0 to 1
+local seen = {}        -- frame -> { base = its normal alpha, level, target, set = the alpha we last set }
+local preview          -- the latest Preview's token
 local driver = CreateFrame("Frame")
 
 local function Db() return core.db and core.db.grid end
@@ -60,8 +59,8 @@ local function Spacing()
 	return max(G.LEAST, min(G.MOST, step))
 end
 
--- Beside Edit Mode the game's own Grid, spacing and Snap boxes are the switches, and ours stand down: one thing,
--- one switch. Read when first asked after the movers come out and as each drag begins, never written.
+-- While the game's Edit Mode is open, its grid, spacing and snap options apply instead of ours. They're read again when
+-- Edit Mode opens or a drag starts (`fresh`), and never written.
 local theirs = { on = false }
 local function Theirs(fresh)
 	local hud = Shy.HUD
@@ -87,17 +86,15 @@ function Grid.Lines()
 	return theirs.on and theirs.step or Spacing(), UIParent:GetWidth() / 2, UIParent:GetHeight() / 2
 end
 
--- Nothing snaps now: Shift is held, or Edit Mode is open with its Snap box off.
 function Grid.Free()
 	Theirs()
 	return IsShiftKeyDown() or (theirs.on and not theirs.snap)
 end
 
--- What is moved snaps to the grid's lines now. Beside Edit Mode: its Snap box on and its grid showing.
+-- Nothing snaps to a grid that isn't shown.
 function Grid.Snaps()
 	Theirs()
 	if theirs.on then return theirs.snap and theirs.grid and theirs.step ~= nil and not IsShiftKeyDown() end
-	-- (Nothing lands on a line that isn't shown.)
 	local d = Db()
 	return d ~= nil and d.shown ~= false and d.snap ~= false and not IsShiftKeyDown()
 end
@@ -109,13 +106,12 @@ local function Build()
 	root:SetFrameLevel(2)
 	root:SetAlpha(0)
 	root:Hide()
-	-- The brighter patch by the mouse: a second set of lines seen through a soft round.
+	-- The bright patch is a second set of lines (`lens`) behind this mask.
 	root.lens = root:CreateMaskTexture()
 	root.lens:SetTexture(B.GLOW, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 	root.lens:SetSize(G.LENS, G.LENS)
 	root.lens:SetPoint("CENTER")
-	-- The middle lines: one crisp pixel each, brighter than the rest. They and their ticks stand on a frame of
-	-- their own.
+	-- The center lines and the ticks.
 	root.middle = CreateFrame("Frame", nil, root)
 	root.middle:SetAllPoints()
 	root.midV, root.midH = root.middle:CreateTexture(nil, "OVERLAY"), root.middle:CreateTexture(nil, "OVERLAY")
@@ -133,7 +129,7 @@ local function Take(pool, i, layer, masked)
 	return t
 end
 
--- Lines out from the middle each way, so the middle is always a line and the grid is the same on both sides.
+-- Counts out from the center, so both halves of the screen match.
 local function Plan(step, w, h)
 	local n, cx, cy = 0, w / 2, h / 2
 	local vertical, along, strong = plan.vertical, plan.along, plan.strong
@@ -154,10 +150,10 @@ local function Plan(step, w, h)
 	plan.n, plan.done = n, 0
 end
 
--- Every line on whole screen pixels: one laid across half a pixel is drawn blurred over two.
+-- A line that isn't on a whole pixel is drawn blurred over two.
 local function Pixel(v) return PixelUtil.GetNearestPixelSize(v, plan.scale) end
 
--- Line i of the plan, its brighter twin by the mouse and its tick on the middle line it crosses.
+-- Places line i of the plan, its copy for the bright patch, and its tick.
 local function Put(i)
 	local w, h, px, r, g, b = plan.w, plan.h, plan.px, plan.r, plan.g, plan.b
 	local vertical, strong = plan.vertical[i], plan.strong[i]
@@ -186,8 +182,8 @@ local function Put(i)
 	tick:SetColorTexture(r, g, b, G.TICK_A)
 end
 
--- Laid as the spacing, the screen and your color stand now. `most` lines this time and no later than `stop` (nil:
--- all of it). True once the whole grid is laid.
+-- Places the lines if the spacing, screen size or color changed. With `most`, it stops after that many lines or at the
+-- time `stop` (debugprofilestop). Returns true once all are placed.
 local function Lay(most, stop)
 	local step, w, h = Spacing(), UIParent:GetWidth(), UIParent:GetHeight()
 	local r, g, b = Theme.AccentSolid()
@@ -224,14 +220,11 @@ local function Lay(most, stop)
 	return true
 end
 
--- Toward `to` from `from`, by the fade's seconds.
 local function Toward(from, to, elapsed)
 	if from < to then return min(to, from + elapsed / G.IN) end
 	return max(to, from - elapsed / G.OUT)
 end
 
--- Moves the bright lens mask to the cursor (screen pixels). Called on show, during fades/preview,
--- and by drag/resize drivers while the mouse moves so the grid driver can rest once faded in.
 function Grid.Cursor(x, y)
 	if not rootOn then return end
 	if not x then x, y = GetCursorPosition() end
@@ -260,7 +253,7 @@ local function Step(_, elapsed)
 	for frame, w in pairs(seen) do
 		local now = frame:GetAlpha()
 		if issecretvalue(now) or abs(now - w.set) > 0.01 then
-			seen[frame] = nil   -- alpha changed externally; stop controlling it
+			seen[frame] = nil   -- something else changed its alpha, so leave it alone
 		elseif w.level ~= w.target or w.target == 0 then
 			w.level = Toward(w.level, w.target, elapsed)
 			if w.level == 0 and w.target == 0 then
@@ -276,7 +269,7 @@ local function Step(_, elapsed)
 end
 local clocked = Shy.Clocked("grid: fading and following the mouse", Step)
 
--- Updates target alpha and enables OnUpdate only while a fade or preview is active.
+-- Sets the fade's target, and keeps OnUpdate on only during a fade or preview.
 function Run()
 	local up = next(holds) ~= nil
 	target = up and 1 or 0
@@ -308,7 +301,7 @@ end
 function Grid.Show(key)
 	if key ~= "drag" and key ~= "preview" then return end
 	Theirs(key == "drag")
-	if theirs.on then return end   -- Edit Mode draws its own grid
+	if theirs.on then return end   -- Edit Mode draws a grid already
 	local d = Db()
 	if G.MOVING[key] and d and d.shown == false then return end
 	holds[key] = true
@@ -320,11 +313,9 @@ function Grid.Show(key)
 	Run()
 end
 
--- Made ahead, a few lines a frame: what a pickup would show is there before it. Nothing while it is off, or beside
--- the game's Edit Mode (which draws its own).
 local warm = CreateFrame("Frame")
 warm.run = Shy.Driver(warm, "grid: made ahead, in turns", function()
-	-- (Not in the frame it is asked in: Edit Mode lays every name then.)
+	-- Skip the first frame. Edit Mode is busy opening in it.
 	if warm.fresh then
 		warm.fresh = nil
 		return true
@@ -373,7 +364,7 @@ function Grid.See(frame, on)
 	Run()
 end
 
--- A moment of the grid, to see a new spacing on the screen.
+-- Shows the grid briefly. `mine` makes the timer of an earlier preview do nothing.
 local function Preview()
 	local mine = {}
 	preview = mine
@@ -394,7 +385,6 @@ end)
 driver:RegisterEvent("UI_SCALE_CHANGED")
 driver:RegisterEvent("DISPLAY_SIZE_CHANGED")
 
--- "Grid while moving" switched off with something in your hand: the grid goes at once.
 function Grid.Switched()
 	local d = Db()
 	if d and d.shown == false then Grid.Hide("drag") end
@@ -417,9 +407,11 @@ core:Settings({
 		end,
 		desc = "A grid shows under what you move or size, so you can line things up." },
 	{ key = "grid.step", label = "Grid spacing", min = G.LEAST, max = 96, step = 8, sub = true, words = "grid size gap",
+		enabled = function() return Db().shown ~= false, "Turn on Grid while moving first." end,
 		apply = Preview,
 		desc = "How far apart its lines are. Its middle lines stay on the middle of your screen." },
 	{ key = "grid.snap", label = "Snap to the grid", sub = true, words = "align magnet lines",
+		enabled = function() return Db().shown ~= false, "Turn on Grid while moving first." end,
 		desc = "What you move lands on a line when you let go near one. Hold Shift to place it freely." },
 	{ key = "grid.see", label = "See-through while moving", words = "transparent fade alpha window",
 		desc = "A window goes a little see-through while you move or size it." },

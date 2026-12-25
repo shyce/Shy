@@ -1,15 +1,14 @@
--- The main bar's pages: a domed steel cap at each end of the bar, a chevron cut into it. The back one turns to the
--- page before, the forward one to the next. Each brightens under the mouse and names the page you're on. They turn
--- the game's own page switch, so its keys do the same. In Quick Keybind mode they take Previous and Next Action Bar.
--- Each lies a little over its end button's border and reaches into the margin a housing keeps round the bar, so no
--- layout makes room for them. They go, scale and fade with the bar.
+-- The page arrows: a "cap" at each end of the main bar with a chevron on it. They change the game's action bar
+-- page, like its page keys do, and need both "Page keys" and "Page arrows" on for the main bar.
 --
--- They show while the main bar's page arrows are on (bar1.pager) and it turns with the page switch (bar1.switch).
--- They stand aside while you control something else, as the bars' page is that bar's then.
+-- They're hidden while you control something else, because the bar shows that thing's abilities then.
 --
---   Pager.Apply()    laid and shown as the settings say (now, or at the fight's end)
---   Pager.Extras()   the two caps while they're on, for the bar's hover (bar:Extras)
---   Pager.holder     their frame, once made; Pager.forward, Pager.back the caps
+-- A look with a `buttonFace.pager` (UI\Looks.lua) has the game's page number instead, left of the bar with an arrow above
+-- and below it. Only in the game's layouts, where there's room for it.
+--
+--   Pager.Apply()    applies the settings, now or after combat
+--   Pager.Extras()   both arrows while they're on, for bar:Extras()
+--   Pager.holder     their frame, nil until needed. Pager.forward and Pager.back are the arrows.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -20,21 +19,17 @@ local pi = math.pi
 local Pager = {}
 ns.Pager = Pager
 
--- The art is 10 x 24 units: half an ellipse, its flat side on the left (PageCap), white shading tinted the theme's
--- metal. Each cap shows it with its flat side on the bar: by `coords` on a row bar (row) or a column bar (column), as
--- SetTexCoord's corners. glyph: the chevron's size over the cap's thickness; toward: how far it sits toward the round
--- side, over the thickness. cut: the light caught by the cut's lower edge, how far down over the thickness and how
--- strong. lit: the cap's light under the mouse. above: frame levels over the end buttons, so a cap lies on their
--- borders. skips: the tip's line while the arrows pass pages by. The chevron points onward (right) unturned: `turn`
--- points it away from the bar.
+-- PageCap is half an ellipse with its flat side on the left, and the chevron points right. `coords` (SetTexCoord
+-- corners) and `turn` rotate them so the flat side touches the bar and the chevron points away. `row` is for bars that
+-- fill by rows, `column` by columns. glyph, toward and cut.down are shares of the cap's thickness.
 local K = {
 	cap = Shy.MEDIA .. "PageCap",
-	glyph = 0.62,
-	toward = 0.08,
-	cut = { down = 0.09, alpha = 0.55 },
-	lit = 0.3,
-	above = 6,
-	skips = "Pages your other bars show are skipped.",
+	glyph = 0.62,    -- chevron size
+	toward = 0.08,   -- moves the chevron toward the round side
+	cut = { down = 0.09, alpha = 0.55 },   -- a light copy of the chevron just below it, so it looks engraved
+	lit = 0.3,       -- brightness on hover
+	above = 6,       -- frame levels above the buttons
+	skips = "Pages on your other bars are skipped.",
 	rule = "[petbattle][vehicleui][overridebar][possessbar] hide; show",
 	ends = {
 		forward = { side = 1, action = "increment", command = "NEXTACTIONPAGE",
@@ -47,7 +42,8 @@ local K = {
 }
 
 local holder
-local driven = false
+local number           -- the frame of the game's page number, nil until needed. number.text is its font string
+local driven = false   -- the arrows are on
 local NONE, shown = {}, {}
 local WHITE = { 1, 1, 1 }
 
@@ -57,21 +53,49 @@ local function Wanted()
 end
 
 ---------------------------------------------------------------------------
--- The caps
+-- The arrows
 ---------------------------------------------------------------------------
 
--- A cap under the mouse brightens.
+-- b.art: the atlas name of the game's arrow without its state, or nil while it's a cap.
 local function Look(b)
-	b.lit:SetShown(b.over == true)
+	b.lit:SetShown(b.over == true and not b.art)
 end
 
--- In the game's Quick Keybind mode a cap takes the key for its command, as the game's own arrows do.
+-- Switches an arrow between the game's art and the cap.
+local function Wear(b, art)
+	if b.art == art then return end
+	b.art = art
+	if art then
+		b:SetNormalAtlas(art .. "up")
+		b:SetPushedAtlas(art .. "down")
+		b:SetHighlightAtlas(art .. "mouseover")
+	else
+		b:ClearNormalTexture()
+		b:ClearPushedTexture()
+		b:ClearHighlightTexture()
+	end
+	for _, tex in ipairs({ b.cap, b.edge, b.glyph }) do tex:SetShown(not art) end
+	Look(b)
+end
+
+-- Returns the look's `buttonFace.pager`, or nil if the caps are used.
+local function GameFace()
+	local _, where = Shy.Slot.GameWay()
+	if not where or not Shy.Slot.GameBar() then return nil end
+	local face = UI.LookSays("buttonFace")
+	return face and face.pager or nil
+end
+
+local function Count()
+	if number then number.text:SetText(C_ActionBar.GetActionBarPage()) end
+end
+
+-- The game's tooltip for Quick Keybind mode, where the arrows take keys for Previous and Next Action Bar.
 local function BindTip(self, anchorToGameTooltip)
 	QuickKeybindButtonTemplateMixin.QuickKeybindButtonSetTooltip(self, anchorToGameTooltip)
 end
 
--- The page you're on, named as the page menus name it: the caps are too small to carry it. While other bars show
--- pages of their own, the arrows pass those by, as the game's do: the tip says so.
+-- Shows the current page in the tooltip. The game skips pages that another bar shows, so the tooltip says so.
 local function Name(b)
 	local page = C_ActionBar.GetActionBarPage()
 	local skips
@@ -98,7 +122,7 @@ local function Leave(self)
 	if QuickKeybindTooltip then QuickKeybindTooltip:Hide() end
 end
 
--- The cap's metal, asked at each paint.
+-- A function, so UI.Tint reads the current theme each time it paints.
 local function Metal() return unpack(C.metal) end
 
 local function Texture(b, layer, sub, file)
@@ -109,7 +133,7 @@ end
 
 local function Cap(name, a)
 	local b = CreateFrame("Button", "ShyBarsPage" .. name, holder, "SecureActionButtonTemplate")
-	-- (Acts on the release. With the game's key-down casting on, a template button acts only on the press.)
+	-- Without useOnKeyDown = false, the game's "cast on key down" option would make the button ignore AnyUp clicks.
 	b:RegisterForClicks("AnyUp")
 	b:SetAttribute("useOnKeyDown", false)
 	b:SetAttribute("type", "actionbar")
@@ -118,7 +142,6 @@ local function Cap(name, a)
 	b.QuickKeybindButtonSetTooltip = BindTip
 	b:SetScript("OnEnter", Enter)
 	b:SetScript("OnLeave", Leave)
-	-- (The steel, its light under the mouse over it, then the cut: its lit lower edge, the chevron's dark over it.)
 	b.cap = Texture(b, "ARTWORK", 0, K.cap)
 	b.cap:SetAllPoints()
 	UI.Tint(b.cap, Metal)
@@ -145,15 +168,45 @@ local function Make(bar)
 	shown[1], shown[2] = Pager.back, Pager.forward
 end
 
--- At the bar's two ends, their size, over the end buttons; the chevrons in proportion.
+-- Places the game's page number and its arrows. The number is a separate frame so its text scales with the buttons.
+local function LayGame(face)
+	local set = T.db.bars.bar1
+	local k = math.min(1, set.size / Shy.Slot.GameBar().button)
+	if not number then
+		number = CreateFrame("Frame", nil, holder)
+		number.text = number:CreateFontString(nil, "OVERLAY", face.words.font)
+		number.text:SetJustifyH("CENTER")
+		Pager.number = number
+	end
+	number:SetScale(k)
+	number:SetSize(face.w, face.h)
+	number:ClearAllPoints()
+	number:SetPoint("BOTTOMRIGHT", holder, "BOTTOMLEFT", set.padding / k + face.x, set.padding / k + face.y)
+	number.text:SetSize(face.words.w, face.words.h)
+	number.text:SetPoint("CENTER", number, "CENTER", face.words.x, 0)
+	Count()
+	for name, a in pairs(K.ends) do
+		local b = Pager[name]
+		Wear(b, face[name])
+		b:ClearAllPoints()
+		b:SetPoint("CENTER", number, "CENTER", 0, a.side * face.step * k)
+		b:SetSize(face.button[1] * k, face.button[2] * k)
+	end
+	number:Show()
+end
+
 local function Lay(bar)
 	local set = T.db.bars.bar1
 	local column = (ns.Bar.GROW[set.grow] or ns.Bar.GROW.rightdown).columns == true
 	local level = bar.frame:GetFrameLevel()
 	for _, cell in ipairs(bar.cells) do level = math.max(level, cell.button:GetFrameLevel()) end
-	holder:SetFrameLevel(level + K.above)
+	local face = GameFace()
+	holder:SetFrameLevel(face and face.level or level + K.above)
+	if face then return LayGame(face) end
+	if number then number:Hide() end
 	for name, a in pairs(K.ends) do
 		local b = Pager[name]
+		Wear(b, nil)
 		local point, relative, x, y, w, h = ns.Bar.PagerAt(set, a.side)
 		b:ClearAllPoints()
 		b:SetPoint(point, holder, relative, x, y)
@@ -182,7 +235,7 @@ function Pager.Extras()
 end
 
 ---------------------------------------------------------------------------
--- As the settings say
+-- Settings and events
 ---------------------------------------------------------------------------
 
 function Pager.Apply()
@@ -200,17 +253,17 @@ function Pager.Apply()
 				UnregisterStateDriver(holder, "visibility")
 				holder:Hide()
 			end
-			-- (The bar's hover takes them in, or lets them go.)
 			Shy.Bars.Touch()
 		end
 		if want then Lay(bar) end
 	end)
 end
 
--- (A page turned under the mouse: its name again.)
+-- The page changed, so update the number, and the tooltip if it's showing.
 local events = CreateFrame("Frame")
 events:RegisterEvent("ACTIONBAR_PAGE_CHANGED")
 events:SetScript("OnEvent", Shy.Clocked("ShyBars: the page's name", function()
+	Count()
 	if not holder or KeybindFrames_InQuickKeybindMode() then return end
 	for _, b in ipairs(shown) do
 		if b.over then Name(b) end

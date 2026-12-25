@@ -1,6 +1,8 @@
--- Your threat on your target as a number, on its plate. It is the threat meter's own reading (ShyThreat), so the two
--- never disagree: your share of the pull (100 is the pull), or as the one holding it your lead over the next player.
--- Without the meter there is no number. Where the game keeps the numbers to itself (a boss) there is none either.
+-- Your threat on your target as a number on its plate.
+--
+-- It comes from ShyThreat, so it always matches the threat meter. Without ShyThreat, or where the game hides threat
+-- (bosses), there's no number. If the mob is on you it's your lead over the next player. Otherwise it's how close you
+-- are to pulling it, where 100 pulls.
 
 local ADDON, ns = ...
 local P = ns.Plate
@@ -8,7 +10,7 @@ local P = ns.Plate
 local Threat = {}
 ns.Threat = Threat
 
-local EVERY = 0.25   -- seconds between looks, in a group fight only
+local EVERY = 0.25   -- seconds between updates
 
 local function Meter()
 	local meter = Shy.addons.Threat
@@ -19,7 +21,7 @@ local function Wanted()
 	return ns.T:IsOn() and ns.T.db.threatText == true and Meter() ~= nil and IsInGroup()
 end
 
--- Your number on what the meter reads, while that is your target.
+-- nil when there's nothing to show. The meter can follow a mob that isn't your target.
 local function Number()
 	local meter = Meter()
 	if not meter or meter:Mob() ~= "target" then return nil end
@@ -27,7 +29,7 @@ local function Number()
 	for i = 1, #rows do
 		local row = rows[i]
 		if row.me then
-			-- (A number the game keeps is never counted with: no number then.)
+			-- Doing math on a secret value is an error.
 			local lead, scaled = row.lead, row.scaled
 			if issecretvalue(lead) or issecretvalue(scaled) then return nil end
 			if row.holder and type(lead) == "number" then return math.floor(lead + 0.5) end
@@ -37,7 +39,7 @@ local function Number()
 	end
 end
 
--- Written on your target's plate alone, and only when the number changed.
+-- plate.locked means it's your target. Every other plate loses its number.
 local function Write(number)
 	for plate in pairs(P.all) do
 		local mine = number ~= nil and plate.locked and plate.unit ~= nil and plate.mode == "full" and not plate.sample
@@ -46,7 +48,7 @@ local function Write(number)
 			plate.threatSaid = say
 			if say then plate:ThreatWords():SetFormattedText("%d%%", say) end
 			if plate.threatText then plate.threatText:SetShown(say ~= nil) end
-			plate:NameEnd()   -- (a name in the bar stops short of the number)
+			plate:NameEnd()   -- cuts a name on the bar short so it doesn't run into the number
 		end
 	end
 end
@@ -61,9 +63,10 @@ driver:SetScript("OnUpdate", Shy.Clocked("plates: your threat as a number", func
 	Write(Number())
 end))
 
--- The driver runs only in a fight, in a group, with the number wanted: at rest it costs nothing.
--- (Shown or hidden by a test of our own: the driver has a script, and a frame with one may not be shown by a
--- value the game keeps.)
+-- Starts or stops the updates.
+--
+-- `on` is set to a plain true or false because a value from the game can be secret, and a frame with a script can't be
+-- shown or hidden by one.
 local fighting = false
 function Threat.Apply()
 	local on = false

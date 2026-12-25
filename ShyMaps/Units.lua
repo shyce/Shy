@@ -1,48 +1,40 @@
--- Who and what stands on the map: you (the game's arrow, turned as you face, on a soft light, with a
--- ping as the map opens or turns), your group, your corpse and your map pin (a click tracks it, a right click
--- shares it or takes it away).
+-- You, your group, your corpse and your map pin on the map.
 --
--- Someone on the map looks one way, whoever they are (ns.Person): a dot in their class color on a soft ring of it,
--- their name under it. Your group stands so here, your friends and your guild in Friends.lua, with the one hover
--- and the one menu (Friends.Tip, Friends.Click). In a raid only your own party is named: forty names hide the map.
+-- ns.Person draws a player: a dot in their class color with their name. Friends.lua uses it too, and its tooltip and
+-- menu are used here. In a raid only your own party gets names, because 40 would cover the map.
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
 local UI = Shy.UI
 
-local LOOK = 0.05             -- seconds between places read while you move (the view runs then anyway)
--- Your group moves with no word of it, so it is looked at a beat apart while you stand. A dot that moved far enough
--- on screen to show the step glides to its new place over the beat (STEP: pin units); one that jumped (JUMP) is
--- stood there at once.
+local LOOK = 0.05             -- seconds between reads while you move
+-- No event says a group member moved, so their positions are read every BEAT seconds. Dots glide between reads if
+-- they moved at least STEP, or jump if they moved JUMP or more (both in pin units).
 local GROUP = { BEAT = 0.2, STEP = 1, JUMP = 80 }
-local ME = 26                 -- your arrow, in units on screen
--- Your body: the family's skull (Shy.Maps.Body), as ShyQuest marks it. While ShyQuest's mark stands on the map, this
--- one stays off. It gives way as your arrow comes over it (Shy.Maps.Clear). size: its picture's side; you: your
--- arrow's reach from its middle.
---
--- A marker stands so what is drawn of it is its class's size (Shy.Maps.MARKER), as large as the game's own beside
--- it. What is drawn is a share of the picture's square: Shy.Art.fill of a painted picture's, `skull` of the skull's.
+local ME = 26                 -- size of your arrow
+-- Returns the texture size that makes a pin look the size Shy.Maps.MARKER gives its class. `share` is how much of
+-- the texture the drawing fills, or nil for our painted icons.
 ns.MARKS = { skull = 0.98 }
 function ns.MarkSide(class, share)
 	return Shy.Maps.MARKER.map[class] / (share or Shy.Art.fill)
 end
-local BODY = { size = ns.MarkSide("body", ns.MARKS.skull), you = 11 }
-local PING = 1.1              -- seconds a ping ring takes
+local BODY = { size = ns.MarkSide("body", ns.MARKS.skull), you = 11 }   -- you: radius of your arrow
+local PING = 1.1              -- seconds per ring
 local PINGS = 2
 
-local me, light, ring         -- your arrow's frame, the light under it, the ping's ring
-local mates = {}
+local me, light, ring         -- your arrow, the glow under it and the ping ring
+local mates = {}              -- group dots, reused
 local corpse, pin
-local lookAt, pingAt = 0, nil  -- when the next read is due (game time), the ping's start
-local groupAt = 0             -- when the others are next read (Read)
-local gliding = 0             -- dots gliding to their new place
+local lookAt, pingAt = 0, nil  -- when the next read is due, and when the ping started (GetTime)
+local groupAt = 0             -- when the group is next read
+local gliding = 0             -- how many dots are gliding
 
--- Your group but you, in one list kept for every read.
-local group = {}
+local group = {}              -- reused by Members
 local UNITS = { raid = {}, party = {}, none = {}, RAID = 40, PARTY = 4 }
 for i = 1, UNITS.RAID do UNITS.raid[i] = "raid" .. i end
 for i = 1, UNITS.PARTY do UNITS.party[i] = "party" .. i end
 
+-- Returns the unit IDs of your group, without you.
 local function Members()
 	local raid = IsInRaid()
 	local names = raid and UNITS.raid or UNITS.party
@@ -59,9 +51,8 @@ local function Members()
 	return group
 end
 
--- Someone on the map (see the top).
---   Person.Dress(pin) -> pin               a pin with an icon made a person's: the dot, .ring and .label (placed by its owner)
---   Person.Paint(pin, name, r, g, b)       who it is and their color; `name` nil for a dot with no name
+--   Person.Dress(pin) -> pin               makes a pin look like a player. The caller anchors pin.label.
+--   Person.Paint(pin, name, r, g, b)       sets the name (nil for none) and color
 local Person = { DOT = 14, RING = 2.4, FONT = UI.TYPE.small }
 ns.Person = Person
 
@@ -75,7 +66,7 @@ function Person.Dress(pin)
 	return pin
 end
 
--- (Asked many times a second: set only where it changed.)
+-- Runs several times a second, so it returns early if nothing changed.
 function Person.Paint(pin, name, r, g, b)
 	pin.name = name
 	if pin.said == name and pin.r == r and pin.g == g and pin.b == b then return end
@@ -87,7 +78,7 @@ function Person.Paint(pin, name, r, g, b)
 	pin.label:SetTextColor(r, g, b)
 end
 
--- A unit's name as chat and the friends list have it: first name and surname joined. nil for a secret one.
+-- Returns the name and surname joined the way chat and the friends list do, or nil if they're secret.
 local function FullName(unit)
 	local name, surname = UnitNameUnmodified(unit)
 	if issecretvalue(name) or issecretvalue(surname) or not name then return nil end
@@ -98,14 +89,14 @@ local function FullName(unit)
 end
 ns.FullName = FullName
 
--- Whether someone of a raid is named on the map: your own party is.
+-- True if the unit gets a name on the map.
 local function Named(unit, raid)
 	if not raid then return true end
 	local mine = UnitInParty(unit)
 	return not issecretvalue(mine) and mine == true
 end
 
--- (The hover and the menu a friend's pin has: Friends.lua.)
+-- Friends.lua loads after this file, so look it up when needed.
 local function MateTip(self)
 	if ns.Friends then ns.Friends.Tip(self) end
 end
@@ -113,7 +104,7 @@ local function MateClick(self, button)
 	if ns.Friends then ns.Friends.Click(self, button) end
 end
 
--- Your pin as a place: its map, where on it (shares), and that in words.
+-- Returns your map pin's map ID, x, y (0 to 1) and a text like "Durotar 50.0, 40.0", or nil.
 local function PinPlace()
 	local point = Shy.Waypoint.Get()
 	local at = point and point.position
@@ -128,7 +119,6 @@ local function RemovePin()
 	PlaySound(SOUNDKIT.UI_MAP_WAYPOINT_REMOVE)
 end
 
--- The pin's hover: where it is and how long the way there takes (ShyWay), and what a click does.
 local function PinTip(self)
 	local map, x, y, where = PinPlace()
 	local content = { title = MAP_PIN }
@@ -143,15 +133,10 @@ local function PinTip(self)
 		rows[#rows + 1] = { glyph = "clock", text = ("%d yd away"):format(math.floor(yards + 0.5)) }
 	end
 	if #rows > 0 then content.sections = { { rows = rows } } end
-	content.hints = {
-		{ "left", Shy.Waypoint.Tracking() and "Stop tracking" or "Track" },
-		{ "right", "Share or remove" },
-	}
 	Shy.Hover.Show(self, content)
 end
 
--- The pin's menu: who to send it to as a route of theirs, its link for any chat, and taking it away.
--- (ns.PinMenu: the bar's share button writes the same rows.)
+-- Also used by the share button in Shares.lua.
 function ns.PinMenu(root)
 	local share = Shy.Way.Share
 	if not Shy.Way.missing and share and share.Write then share.Write(root, share.Pin, "Share with") end
@@ -159,7 +144,6 @@ function ns.PinMenu(root)
 		local map, x, y = PinPlace()
 		return map, x, y
 	end)
-	-- (Apart and marked. One click: a pin is put back with one click on the map.)
 	root:CreateDivider()
 	root:CreateButton("Remove pin", RemovePin):SetDanger()
 end
@@ -183,7 +167,7 @@ end
 
 local function Build()
 	me = View.Pin("PIN_FRAME_LEVEL_GROUP_MEMBER", ME)
-	-- (On the lift: you stay in sight while one thing is looked at alone.)
+	-- On the lift, your arrow stays visible when View.Focus dims everything else.
 	me:SetParent(View.Lift())
 	me:SetFrameLevel(View.Level("PIN_FRAME_LEVEL_GROUP_MEMBER") + 5)
 	me.icon:SetAtlas("UI-WorldMapArrow")
@@ -222,7 +206,7 @@ local function XY(pos)
 	if pos then return pos:GetXY() end
 end
 
--- A place on map `from` (shares of it), as shares of the map shown: past its edges too.
+-- Converts a position on map `from` to one on `map`. The result can be outside 0 to 1.
 local function Carry(map, from, x, y)
 	if x == nil or y == nil or issecretvalue(x) or issecretvalue(y) then return nil end
 	local world, n0, w0, n1, w1 = View.World(from)
@@ -230,8 +214,8 @@ local function Carry(map, from, x, y)
 	return ns.OnMap(map, world, n0 + y * (n1 - n0), w0 + x * (w1 - w0))
 end
 
--- A dot to (x, y) of the map shown: it glides there over the beat where the step would show (GROUP), else stands
--- there. cut: stood at once (another map, the same dot for someone else).
+-- Moves a dot to x, y, gliding if the step is big enough to see (GROUP). `cut` skips the glide, for a new map or when
+-- the dot now shows someone else.
 local function Place(dot, x, y, cut)
 	local from = not cut and dot:IsShown() and dot.x
 	if from then
@@ -250,7 +234,6 @@ local function Place(dot, x, y, cut)
 	View.Stand(dot, x, y)
 end
 
--- The gliding dots a step on (dt seconds).
 local function Glide(dt)
 	for _, dot in ipairs(mates) do
 		local t = dot.glide
@@ -267,11 +250,11 @@ local function Glide(dt)
 	end
 end
 
--- Your body gives way as your arrow (at mx, my) comes over it.
+-- Fades the corpse mark as your arrow (at mx, my) covers it.
 local function Clear(mx, my)
 	local clear = 1
 	if mx then
-		-- (How far apart the two stand, in a pin's own units.)
+		-- Distance between them in pin units.
 		local w, h = View.Size()
 		local far = math.sqrt(((corpse.x - mx) * w) ^ 2 + ((corpse.y - my) * h) ^ 2) * View.Scale() / View.Grow()
 		clear = math.floor(Shy.Maps.Clear(far, BODY.you + BODY.size * Shy.Maps.BODY.half) * 100 + 0.5) / 100
@@ -282,8 +265,8 @@ local function Clear(mx, my)
 	end
 end
 
--- Your corpse and your pin on the map shown. The game answers each with a new place, and neither moves while you
--- walk: read for each map, when the game says one changed (Forget), and STILL.EVERY seconds apart besides.
+-- Caches your corpse (bx, by) and map pin (px, py) on `map`. Each API call creates a table, so they're only read on a
+-- new map, after an event (Forget), or every EVERY seconds. `wide` is the continent to try when they're off `map`.
 local STILL = { EVERY = 0.5, map = nil, wide = nil, at = 0 }
 function STILL.Forget() STILL.map = nil end
 function STILL.Read(map, wide)
@@ -298,13 +281,11 @@ function STILL.Read(map, wide)
 		bx, by = Carry(map, wide, XY(C_DeathInfo.GetCorpseMapPosition(wide)))
 	end
 	STILL.bx, STILL.by = bx, by
-	-- (No pin set: nothing to ask after.)
 	local mark = C_Map.HasUserWaypoint() and C_Map.GetUserWaypointPositionForMap(map)
 	local px, py
 	if mark then
 		px, py = mark:GetXY()
 	elseif wide and Shy.Waypoint.Has() then
-		-- (Your pin says its own map.)
 		local point = Shy.Waypoint.Get()
 		local at = point and point.position
 		if at and point.uiMapID then px, py = Carry(map, point.uiMapID, at.x, at.y) end
@@ -312,8 +293,8 @@ function STILL.Read(map, wide)
 	STILL.px, STILL.py = px, py
 end
 
--- alone: the others left where they are. While you move they are read a beat apart (GROUP.BEAT), not at every
--- look: each of them asked of the game is a new place, and in a raid that was most of a frame's cost.
+-- Reads everyone's position and places the pins. `cut` skips the glides. `alone` leaves the group where it is: each
+-- position read creates a table, which adds up in a raid.
 local function Read(cut, alone)
 	local map = View.Map()
 	if not (map and me) then return end
@@ -322,11 +303,11 @@ local function Read(cut, alone)
 		light.r, light.g, light.b = light3[1], light3[2], light3[3]
 		light:SetVertexColor(light3[1], light3[2], light3[3], 0.45)
 	end
-	-- (Past the map's edges too: the map shown may be the zone next to yours, with you still in sight.)
+	-- `true` allows positions past the edges. You can be in the next zone and still in view.
 	local mx, my = View.PlayerAt(map, true)
 	View.Stand(me, mx, my)
-	-- The game places the others only on the map itself. Where the view shows the land round it, whoever isn't on
-	-- it is asked of its continent, and stands where that puts them.
+	-- The game returns no position for someone off this map. If the view shows land past its edges, use their position
+	-- on the continent instead.
 	local wide = View:GetBeyond() > 0 and ns.Steps.Continent(map) or nil
 	if wide == map then wide = nil end
 
@@ -345,7 +326,7 @@ local function Read(cut, alone)
 			local _, class = UnitClass(unit)
 			local color = class and Shy.ClassColor(class)
 			dot.unit = unit
-			-- Cache joined name+surname per pin slot to avoid per-beat string allocations in raids.
+			-- FullName, cached on the dot. Joining strings for a whole raid several times a second makes garbage.
 			local rawName, rawSur = UnitNameUnmodified(unit)
 			if issecretvalue(rawName) or issecretvalue(rawSur) or not rawName then
 				dot._rawName, dot._rawSur, dot.who = nil, nil, nil
@@ -359,14 +340,12 @@ local function Read(cut, alone)
 			end
 			local r, g, b = 1, 1, 1
 			if color then r, g, b = color.r, color.g, color.b end
-			-- (Someone else on this dot than at the last read: stood at once.)
 			local same = dot.read == dot.who
 			dot.read = dot.who
 			Person.Paint(dot, Named(unit, raid) and dot.who or nil, r, g, b)
 			Place(dot, x, y, cut or not same)
 		end
 	end
-	-- (Left alone, the others stay where they were read.)
 	for i = alone and #mates + 1 or used + 1, #mates do
 		local dot = mates[i]
 		if dot.glide then
@@ -376,6 +355,7 @@ local function Read(cut, alone)
 		View.Stand(dot, nil)
 	end
 
+	-- ShyQuest can mark your corpse itself. Then this one hides.
 	local quest = Shy.addons.Quest
 	local marked = quest and quest.MarksBody and quest:MarksBody()
 	STILL.Read(map, wide)
@@ -395,7 +375,7 @@ local function Read(cut, alone)
 	View.Stand(pin, px, py)
 end
 
--- The zoom changed: each stays where it was read, at its size on screen (read again within LOOK).
+-- After a zoom, places the pins again without reading positions.
 local function Restand()
 	if not me then return end
 	if me:IsShown() then View.Stand(me, me.x, me.y) end
@@ -406,8 +386,8 @@ local function Restand()
 	end
 end
 
+-- Turns your arrow and runs the ping.
 local function Turn(dt)
-	-- (Turned only as you turn.)
 	local facing = GetPlayerFacing()
 	if facing and facing ~= me.facing then
 		me.facing = facing
@@ -437,15 +417,14 @@ ns.Layer({
 	end,
 	Scale = Restand,
 	Open = function() Ping() end,
-	-- (Read LOOK apart while you move, GROUP.BEAT apart while you stand with a group: a look a beat on, the
-	-- frames between only while a dot glides.)
+	-- Returns true to run every frame, seconds until the next run, or false to rest.
 	Tick = function(dt)
 		local now = GetTime()
 		if gliding > 0 then Glide(dt) end
 		if now >= lookAt then
 			local moving = Shy.Moving()
 			lookAt = now + (moving and LOOK or GROUP.BEAT)
-			-- (While you move, the others still a beat apart: they glide over it. Standing, every look is a beat.)
+			-- The group is only read every BEAT, even while you move.
 			local all = not moving or now >= groupAt
 			if all then groupAt = now + GROUP.BEAT end
 			Read(nil, not all)
@@ -457,19 +436,17 @@ ns.Layer({
 	end,
 })
 
--- What stands still on the map until the game says otherwise: your corpse and your pin.
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "USER_WAYPOINT_UPDATED", "SUPER_TRACKING_CHANGED",
 	"GROUP_ROSTER_UPDATE" }) do
 	events:RegisterEvent(event)
 end
 local function Again()
-	-- (Your corpse or your pin may have moved: read again at the next look.)
 	STILL.Forget()
 	if not View.IsOpen() then return end
 	lookAt, groupAt = 0, 0
 	View.Wake()
 end
 events:SetScript("OnEvent", Again)
--- (Your light wears the theme's.)
+-- The glow under your arrow uses the theme's color.
 Shy:On("SHY_THEME", Again)

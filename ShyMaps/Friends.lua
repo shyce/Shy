@@ -1,48 +1,35 @@
--- Friends and your guild on the map. The game says where someone is only in your group, so each copy of this
--- addon tells where its player is to friends (and, if you let it, guild members) who use it and are looking
--- at their map. Nothing is sent while nobody looks.
+-- Friends and guild members on the map.
 --
--- Friends are asked one by one ("look", a whisper; a Battle.net friend through their game account, on any realm).
--- A friend who has the asker on their own list, and shares, answers with where they are ("at") as they move,
--- until the asker stops asking ("done") or the ask runs out. A friend who never answers is left alone, longer
--- each time.
+-- The game only gives positions for your group. For everyone else, copies of ShyMaps send each other their
+-- player's position, and only while somebody has a map open. Older copies are still in use, so the format of
+-- these messages can't change. Fields are split by tabs:
 --
--- Your guild is asked once, on its channel ("watch", and "look" for copies from before the guild's word). Whoever
--- shares with the guild then says where they are once, on the guild's channel, however many are looking: one
--- word serves them all. Only copies of this addon are handed it, and nothing shows in chat. Each copy counts who
--- else is saying theirs and waits its share, so a guild of hundreds says no more together than a small one
--- (CAST.RATE places a second); each place says how long it holds, so a pin stays lit between two words however
--- far apart they come. A friend in your guild is covered by that word and whispered nothing.
+--   look [hold]           asks for your position for `hold` seconds (LOOKED if missing)
+--   done                  stop sending it
+--   at c n w m [keep]     continent c, north n and west w in yards, map m; good for `keep` seconds (STALE if missing)
+--   away [keep]           no map position, in a dungeon for example (`keep` only on the guild channel)
+--   no                    this friend uses ShyMaps but doesn't share
+--   watch [hold]          guild channel: like look, from a copy that reads positions on the guild channel
+--   off                   guild channel: stopped sharing with the guild
 --
---   look [hold]           ask for where the friend is, for `hold` seconds (LOOKED without)
---   done                  stop
---   at c n w m [keep]     on continent c at north n, west w (yards), on map m, good for `keep` seconds (STALE without)
---   away                  where there is no map position
---   no                    a friend's copy that hears you and doesn't share where they are
---   watch [hold]          on the guild's channel: someone of the guild looks, and hears places said there
---   off                   on the guild's channel: no longer sharing with the guild
+-- Friends are asked by whisper, or through their game account on Battle.net, and answer by whisper. One who never
+-- answers is asked less and less often.
+-- The guild is asked once on its channel, and each member who shares answers there once for everybody. The more
+-- members share, the longer each waits between messages, so a big guild stays under CAST.RATE a second in all.
 --
--- What is known of a friend's copy comes only from what it has said (Friends.Knows): never from a silence that
--- was ours. The game drops addon messages sent too fast, in a fight's lockdown or to someone offline, and says so
--- at each send (Shy.CommSaid): an ask counts once the game took it, and one it dropped for now is said again.
--- How fast we say things follows the game's own answers: a little faster while it takes all of it, back to the
--- start when it drops one. With many looking, each hears in turn, and is told how long the place holds.
+-- The game drops addon messages that are sent too fast or during a lockdown. Drain() reads the result of each send,
+-- repeats what was dropped and adjusts the rate. Asked() only counts messages that went out, so silence from a
+-- friend really is silence.
 --
--- The lists are read when they change and something wants them (Needed), at most once a second, the guild's at
--- most every few seconds (a large guild is many members to read). Each of the three lists (friends, Battle.net
--- friends, the guild) is read only when it changed itself; what each read found is kept and joined again
--- (Join). Each read keeps the entries it had. Who stands where is worked out when something changed (Plan), never while the map only moves: a pan or
--- a zoom lays what is planned (Lay). A friend gone offline is asked afresh when back.
+-- Data flow: ReadWow/ReadBN/ReadGuild (one per list, only when it changed) -> Join (one entry per person, `online`)
+-- -> Plan (who is drawn where) -> Lay (places the pins). A pan or zoom only runs Lay.
 --
--- Every friend online is a pin, as everyone on the map is (ns.Person, Units.lua: your group wears the same, with this
--- file's hover and menu): a dot in their class color with their name where they are, fading as
--- their last word ages; without an answer, dim, at the middle of the zone the friends list gives; guild
--- members who don't answer stand together, one badge a zone with how many are there (its hover names them), and
--- so do those who do where a continent's map would hold too many to read (CROWD); and out of view, waiting at
--- the map's rim toward them, a caret pointing the way (friends first, RIM_MOST at the most). Its hover says who, where
--- and how far (the dial turns toward them); a click whispers (at the rim: flies the map to them), a
--- right click offers the rest (invite, send them your pin or ask them to meet you where you stand, follow
--- them with the game's waypoint arrow, show them).
+-- On the map:
+--   a bright dot      a position from their copy, fading out before it expires
+--   a dim dot         no position: the middle of the zone the friends list gives
+--   a badge           guild members without a position, counted per zone (all of them past CROWD)
+--   a dot at the rim  somebody outside the view, with an arrow toward them
+-- The dots come from ns.Person (Units.lua). Your group's dots use this file's tooltip and menu.
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
@@ -52,116 +39,117 @@ local C = UI.colors
 local Friends = {}
 ns.Friends = Friends
 
-local ASK = 20              -- seconds between asks while the map is open, at the least
-local LOOKED = 45           -- seconds an ask holds for, unless it says longer
-local HOLD_MOST = 600       -- ... at the most
-local SAY = 2               -- seconds between answers while moving
-local STILL = 12            -- ... and while standing
+-- Times in seconds.
+local ASK = 20              -- minimum between asks
+local LOOKED = 45           -- how long an ask lasts, if it doesn't say longer
+local HOLD_MOST = 600       -- maximum for that
+local SAY = 2               -- between answers while moving
+local STILL = 12            -- and while standing
 local MOVED = 3             -- yards that count as moving
-local STALE = 30            -- seconds a friend's last place is shown for, unless their copy says longer
-local KEEP_MOST = 600       -- ... at the most
-local FADE = 10             -- ... the last of which it fades through
-local QUIET = 300           -- seconds a friend who never answered is not asked; twice as long after each ask more
-local QUIET_MOST = 3600     -- ... up to this
-local FRESH = 60            -- seconds between asking the server for the friends list
-local SOON = 5              -- ... at the least, when a stranger looks
-local PACE = 0.25           -- seconds between looks at what waits to be said
+local STALE = 30            -- how long a position lasts, if the message doesn't say longer
+local KEEP_MOST = 600       -- maximum for that
+local FADE = 10             -- the dot fades over this much at the end
+local QUIET = 300           -- pause for a friend who never answered; doubles after each further ask
+local QUIET_MOST = 3600     -- maximum for that
+local FRESH = 60            -- between requests to the server for the friends list
+local SOON = 5              -- the same, when somebody not on the list asks
+local PACE = 0.25           -- between beats
 local SEND = {
-	RATE = 0.8,             -- messages a second said to begin with (the game lets a prefix about one)
-	MOST = 3,               -- ... and at the most, reached little by little while the game takes all we say
-	STEP = 0.2,             -- the rate goes up by this
-	CLEAN = 6,              -- ... after this many in a row the game took, with more still waiting
-	BACK = 0.6,             -- dropped for being too many: no faster than this share of the rate that was
-	HELD = 300,             -- ... for this many seconds
-	BURST = 6,              -- this many at once, of the ten the game lets: the rest is the family's other words'
-	WAIT = 1.5,             -- seconds held off after the game drops one
-	IDLE = 2,               -- seconds between idle beats while the map stays open with nothing queued
+	RATE = 0.8,             -- messages a second at first (the game allows about one per prefix)
+	MOST = 3,               -- maximum rate
+	STEP = 0.2,             -- the rate grows by this
+	CLEAN = 6,              -- after this many sends in a row that weren't dropped
+	BACK = 0.6,             -- after a drop, the rate is capped at this share of what it was
+	HELD = 300,             -- for this long
+	BURST = 6,              -- most at once (the game allows ten; the rest is for the other Shy addons)
+	WAIT = 1.5,             -- pause after a drop
+	IDLE = 2,               -- between beats while the map is open and nothing is going on
 }
--- Your place said to the guild, on its channel.
+-- Sending your position to the guild
 local CAST = {
-	SAY = 3,                -- seconds between two while moving, at the least
-	STILL = 20,             -- ... and while standing, at the least
-	RATE = 8,               -- places a second the whole guild says together, at the most
-	HEART = 3,              -- standing, this many times the moving gap
-	KEEP = 2.5,             -- a place holds this many times the longest wait before the next
-	SPREAD = 10,            -- seconds the first, after someone starts looking, is spread over at the most
-	COUNT = 5,              -- seconds between counts of who else is saying theirs
+	SAY = 3,                -- minimum between two while moving
+	STILL = 20,             -- and while standing
+	RATE = 8,               -- positions a second for the whole guild
+	HEART = 3,              -- standing, the wait is this many times the moving one
+	KEEP = 2.5,             -- a position lasts this many times the longest wait, so a lost message doesn't end it
+	SPREAD = 10,            -- the first is sent at a random moment within this
+	COUNT = 5,              -- between counts of who else is sending
 }
-local GUILD_READ = 5        -- seconds between reads of the guild's members, at the least
-local RIM_MOST = 16         -- pins waiting at the rim, at the most
-local CROWD = 24            -- more of your guild than this on a continent's map: they stand as their zones' badges
-local BADGE_ROWS = 20       -- names a badge's hover lists, at the most
-local SILENT = 6            -- seconds after a second ask with no word before a friend's copy counts as silent
-local GUILD = "\1guild"     -- who a word to the guild's channel waits for
-local DOT = ns.Person.DOT   -- a person's dot (Units.lua)
-local BADGE = 18            -- the guild's badge for a zone
+local GUILD_READ = 5        -- minimum between reads of the guild's members
+local RIM_MOST = 16         -- most dots at the rim
+local CROWD = 24            -- more guild members than this on a continent's map are shown as badges
+local BADGE_ROWS = 20       -- most names in a badge's tooltip
+local SILENT = 6            -- with no answer this long after a second ask, a friend's copy counts as silent
+local GUILD = "\1guild"     -- `to` in the queue for the guild channel (\1 can't be in a name)
+local DOT = ns.Person.DOT
+local BADGE = 18
 
-local DIM = 0.55            -- alpha of a friend placed by the list alone
-local WAITING = 0.8         -- ... and of one waiting at the rim
-local RIM_IN = 24           -- how far inside the port's edge a waiting pin stands
-local CARET = 10            -- the caret pointing out from a waiting pin
+local DIM = 0.55            -- alpha without a position
+local WAITING = 0.8         -- alpha at the rim, multiplied with the other
+local RIM_IN = 24           -- distance from the edge to a dot at the rim
+local CARET = 10            -- size of the arrow on it
 
-local online = {}           -- name -> { name, tell, bnet, account, guid, class, className, level, area, afk, dnd, note,
-                            --   friend (on the friends list), guild (in your guild) }
-local byAccount = {}        -- Battle.net game account -> name
-local lookers = {}          -- name -> until when they look at our place (answered by whisper)
-local places = {}           -- name -> { c, n, w, map, at, keep (seconds it holds), guild (said on the guild's channel) }
-local asked = {}            -- name -> { at (the last ask the game took), count (asks since their last word), quiet
-                            --   (seconds left alone now), says (their copy's last word: "at", "away", "no"; nil
-                            --   while it has said nothing) }
-local able = {}             -- name -> their copy hears places said on the guild's channel (it asked with "watch")
-local pending = {}          -- name or game account -> when a look came from someone not listed yet
-local queue = {}            -- what waits to be said: { text, to, kind ("look", "watch", "done", "place") }
-local budget = { room = SEND.BURST, at = 0, wait = 0, dropped = 0, lost = 0, pool = {} }   -- how many may be said now (Drain)
-local pace = { rate = SEND.RATE, clean = 0, cap = SEND.MOST, capUntil = 0, ticker = nil }   -- how fast, by the game's own answers
-local cast = {              -- your place said to the guild
-	watched = 0,            -- until when someone of the guild looks
-	on = false,             -- we are saying it
-	at = 0, next = 0,       -- when it was last said, and the first not before
-	heard = {},             -- name -> until when their place, said there, holds: who else is saying theirs
-	sharers = 0, most = 0,  -- how many of them now, and at the most this session
-	counted = 0,            -- when they were last counted
+local online = {}           -- name -> { name, tell (name to whisper), bnet (game account id), account (Battle.net name),
+                            --   bnetAccount (its id), guid, class, className, level, area, afk, dnd, note,
+                            --   friend (on a friends list), guild (in your guild) }
+local byAccount = {}        -- Battle.net game account id -> name
+local lookers = {}          -- name -> until when to whisper them our position
+local places = {}           -- name -> { c, n, w, map, at (when it came), keep, guild (came on the guild channel) }
+local asked = {}            -- name -> { at (last ask that went out), count (asks since their last message), quiet (their
+                            --   pause), says ("at", "away" or "no"; nil: never heard from) }
+local able = {}             -- name -> their copy reads positions on the guild channel (it sent "watch")
+local pending = {}          -- name or game account id -> when somebody not on the lists yet asked
+local queue = {}            -- waiting to be sent: { text, to, kind ("look", "watch", "done", "place") }
+local budget = { room = SEND.BURST, at = 0, wait = 0, dropped = 0, lost = 0, pool = {} }   -- how many can go now
+local pace = { rate = SEND.RATE, clean = 0, cap = SEND.MOST, capUntil = 0, ticker = nil }   -- how fast (Drain)
+local cast = {
+	watched = 0,            -- until when somebody in the guild is looking
+	on = false,
+	at = 0, next = 0,       -- last sent, and the earliest the first can go
+	heard = {},             -- name -> until when their position on the guild channel lasts
+	sharers = 0, most = 0,  -- how many of those now, and the last count above 0
+	counted = 0,
 }
-local ask = { every = ASK, known = {}, others = {} } -- seconds between asks now (longer with many friends to ask)
-local roster = {            -- the lists
-	dirty = true,           -- the friends lists changed: read when something wants it (Needed), READ after the last
-	wowDirty = true,        -- ... the friends list (FRIENDLIST_UPDATE)
-	bnDirty = true,         -- ... the Battle.net friends list
-	guildDirty = true,      -- the guild's members changed: read at the next beat GUILD_READ after the last
-	wow = {}, nw = 0,       -- what the last read of each found, kept from read to read: { name, ...fields }
+local ask = { every = ASK, known = {}, others = {} }   -- every: seconds between asks, more with many friends
+local roster = {
+	dirty = true,           -- a friends list changed
+	wowDirty = true,        -- the game's friends list did
+	bnDirty = true,         -- the Battle.net one did, and has to be read whole
+	guildDirty = true,
+	wow = {}, nw = 0,       -- records of the last read, and how many are in use
 	bnet = {}, nb = 0,
-	guildAt = -math.huge,
-	at = -math.huge,        -- when the lists were last read
-	read = 0,               -- how many reads so far (Entry)
-	READ = 1,               -- seconds between reads at the least, however often the game says they changed
-	bn = {},                -- Battle.net friends the game says changed, by their index: looked at alone (UpdateBN)
-	byIndex = {},           -- index -> who a Battle.net friend was in this game at the last read (false: nobody)
-	bnetByIndex = {},       -- index -> record in roster.bnet (false: not in this game)
+	guildAt = -math.huge,   -- last read of the guild
+	at = -math.huge,        -- last read of any list
+	read = 0,               -- counts reads, so Roster knows which entries are out of date
+	READ = 1,               -- minimum seconds between reads
+	bn = {},                -- index of each Battle.net friend that changed, for UpdateBN
+	byIndex = {},           -- Battle.net list index -> name (false: not in this game)
+	bnetByIndex = {},       -- the same index -> index in roster.bnet (false: not in this game)
 }
-local plan = {              -- who stands where on the map shown (Plan), laid as the map moves (Lay)
+local plan = {              -- what Plan worked out for Lay
 	dirty = true, expires = math.huge, laid = false, nextFade = math.huge,
-	people = {}, n = 0,     -- { name, e, at (their place while it holds), friend, x, y, r, g, b, rank, zone }
+	people = {}, n = 0,     -- { name, e, at (nil once expired), friend, x, y, r, g, b, rank, zone }
 	badges = {}, nb = 0,    -- { zone, title, names, x, y }
 	zones = {}, zonePool = {},
-	stood = {},             -- name -> their pin on the map
-	free = {},              -- pins nobody stands on
-	out = {},               -- those out of view, this lay
+	stood = {},             -- name -> pin
+	free = {},              -- unused pins
+	out = {},               -- people outside the view
 	gen = 0, scale = nil,
 }
-local wanted = 0            -- until when something other than the open map wants to know where friends are (List)
-local looking = false       -- we were asking, at the last beat
+local wanted = 0            -- until when another addon wants positions (Friends.List)
+local looking = false       -- were we asking at the last beat
 local pins = {}
-local last = { at = 0 }     -- what we last said
+local last = { at = 0 }     -- our last whispered position
 local askedAt, freshAt = 0, -FRESH
-local followed              -- the friend the game's waypoint arrow follows
-local set                   -- the waypoint we last set for them: { map, x, y }
-local rims = {}             -- the pins waiting at the rim
-local badges = {}           -- the guild's badges, one a zone
+local followed              -- name of the friend the waypoint arrow follows
+local set                   -- the waypoint we set for them: { map, x, y }
+local rims = {}
+local badges = {}
 local ticker
-local Wake, Follow, Guild   -- below
+local Wake, Follow, Guild
 
--- A name as the friends list and a whisper's sender come to the same key. Names are never taken apart
--- (a first name and a surname are one name); a whisper goes to the name the list gives.
+-- The friends list and a whisper's sender can write a name differently. This gives both the same key.
+-- Don't split names: a surname is part of the name here.
 local function Short(name)
 	if not name or issecretvalue(name) then return nil end
 	return Ambiguate(name, "none")
@@ -172,7 +160,6 @@ local function Plain(value)
 	return value
 end
 
--- A table the game answered with, or nil where it withheld it.
 local function Given(value)
 	if issecretvalue(value) or type(value) ~= "table" then return nil end
 	return value
@@ -181,10 +168,9 @@ end
 local CLASSES = {}
 for _, c in ipairs(Shy.Classes()) do CLASSES[c.name] = c.class end
 
--- The friends list
+-- The lists
 
--- Someone's entry, as this read of the lists finds them: the one they had, said afresh. (A read keeps each entry
--- and lets go only of who is no longer online: nothing is made for who stays.)
+-- Somebody's entry in `online`. The first call in each read clears its fields; the table is reused.
 local ENTRY = { "friend", "guild", "tell", "guid", "level", "className", "class", "area", "note", "afk", "dnd", "bnet",
 	"account", "bnetAccount" }
 local function Entry(name)
@@ -200,6 +186,7 @@ local function Entry(name)
 	return e
 end
 
+-- Answers those who asked before they were on the lists.
 local function Pending()
 	local now = GetTime()
 	for who, at in pairs(pending) do
@@ -213,21 +200,20 @@ local function Pending()
 	end
 end
 
--- Your guild, as its club has it (withheld in some fights: then those read before stand): every member online
--- in the game but you, joined to a friend's entry where they are one.
+-- Guild members in the game now, without you: { id, full, name, level, zone, note, class, className }
 local guildmates = {}
--- What is known of the guild between reads. Its members are listed, and each one's table read, only at the first
--- read, when the game says one joined or left, and SWEEP seconds apart. Between those, a read asks only after
--- those who can show on the map (in the game, not on their phone): the game says as each comes and goes.
+-- C_Club.GetMemberInfo makes a table per call, and a guild can have a thousand members. So ReadGuild reads as
+-- few as it can: only those whose presence changed, else only those online, and all of them on the first read,
+-- when somebody joins or leaves, and every SWEEP seconds.
 local guild = {
-	club = nil, ids = nil,   -- the guild's club and its members' ids, as last listed (nil: to list again)
-	on = {},                 -- id -> true: in the game at the last word of them
+	club = nil, ids = nil,   -- club id and member ids (ids nil: read them all again)
+	on = {},                 -- id -> true: online
 	byId = {},               -- id -> index in guildmates
-	dirtyIds = {},           -- id -> true (came online) | false (went offline), for incremental presence updates
-	fullDirty = false,       -- full online refresh owed (GUILD_ROSTER_UPDATE)
-	at = -math.huge,         -- when they were last listed
+	dirtyIds = {},           -- id -> true (came online) or false (left)
+	fullDirty = false,       -- read everyone online again
+	at = -math.huge,         -- last read of all members
 	SWEEP = 300,
-	classes = {},            -- classID -> the game's class info (the same all session)
+	classes = {},            -- classID -> class info, or false
 }
 function guild.Shows(presence)
 	local P = Enum.ClubMemberPresence
@@ -309,7 +295,6 @@ local function ReadGuild()
 	wipe(guild.byId)
 	wipe(guild.dirtyIds)
 	guild.fullDirty = false
-	-- (Each member online in a record kept from read to read.)
 	local n = 0
 	for i = 1, #guild.ids do
 		local id = guild.ids[i]
@@ -344,8 +329,8 @@ Guild = function()
 	end
 end
 
--- A Battle.net friend's game account in this game, online in this region. The one the list leads with may be
--- another game's, or another of their accounts: every one of theirs is looked at.
+-- The game account a Battle.net friend is playing this game on. The list's first one can be for another game,
+-- so all of theirs are checked.
 local function Ours(game)
 	return game ~= nil and game.isOnline and game.clientProgram == BNET_CLIENT_WOW and game.wowProjectID == WOW_PROJECT_ID
 		and game.isInCurrentRegion and game.gameAccountID ~= nil
@@ -359,7 +344,6 @@ local function GameAccount(i, account)
 	return nil
 end
 
--- The n-th record of a list's last read (kept from read to read).
 local function Record(list, n)
 	local r = list[n]
 	if not r then
@@ -369,7 +353,6 @@ local function Record(list, n)
 	return r
 end
 
--- The friends list, as the game has it now: who is online.
 local function ReadWow()
 	local n = 0
 	for i = 1, C_FriendList.GetNumFriends() or 0 do
@@ -387,7 +370,6 @@ local function ReadWow()
 	roster.nw = n
 end
 
--- The Battle.net friends list: who is in this game, and through which game account.
 local function FillBN(r, account, game, name)
 	r.name, r.bnet, r.account = name, game.gameAccountID, Plain(account.accountName)
 	r.bnetAccount = Plain(account.bnetAccountID)
@@ -424,8 +406,7 @@ local function ReadBN()
 	roster.nb = n
 end
 
--- Every list's last read joined into the entries: the friends list first, the Battle.net list filling what it
--- left out, then the guild. (No game call: a change to one list never reads the others again.)
+-- Merges the last read of each list into `online`. The friends list wins, then Battle.net, then the guild.
 local function Join()
 	roster.read = roster.read + 1
 	for i = 1, roster.nw do
@@ -453,8 +434,13 @@ local function Join()
 	Guild()
 end
 
--- Reads the lists that changed: the guild's members no sooner than GUILD_READ after the last read, a large guild
--- being a thousand members asked one by one (force: every list, now, whatever the last read).
+-- Whether the guild has to be read again. In flight, a read of everyone online waits until you land.
+function guild.Due(now)
+	if not roster.guildDirty or now - roster.guildAt < GUILD_READ then return false end
+	return not (UnitOnTaxi("player") == true and guild.ids and guild.fullDirty and next(guild.dirtyIds) == nil)
+end
+
+-- Reads the lists that changed. force: all of them, now.
 local function Roster(force)
 	local now = GetTime()
 	roster.dirty, roster.at = false, now
@@ -466,18 +452,15 @@ local function Roster(force)
 		roster.bnDirty = false
 		ReadBN()
 	end
-	if force or (roster.guildDirty and now - roster.guildAt >= GUILD_READ) then
-		if force or not (UnitOnTaxi and UnitOnTaxi("player") == true and guild.ids and guild.fullDirty and next(guild.dirtyIds) == nil) then
-			roster.guildDirty, roster.guildAt = false, now
-			ReadGuild()
-		end
+	if force or guild.Due(now) then
+		roster.guildDirty, roster.guildAt = false, now
+		ReadGuild()
 	end
 	Join()
-	-- (No longer on the lists or online: let go.)
 	for name, e in pairs(online) do
 		if e.read ~= roster.read then online[name] = nil end
 	end
-	-- (Gone offline: what their copy said is let go, and they are asked afresh when they are back.)
+	-- Forget what we knew of those who left, so they're asked again when they come back.
 	for name in pairs(asked) do
 		if not online[name] then asked[name] = nil end
 	end
@@ -488,14 +471,14 @@ local function Roster(force)
 	Pending()
 end
 
--- A list of the friends changed: read at the next read.
+-- which: "wowDirty" or "bnDirty"
 local function Owe(which)
 	roster[which] = true
 	roster.dirty = true
 end
 
--- A Battle.net friend the game says changed: only that index is read from Battle.net and updated in place,
--- never re-reading the entire Battle.net friends list unless the index is new.
+-- Updates the record of one Battle.net friend by their list index. Returns true if it changed. An index we haven't
+-- seen marks the whole list to be read.
 local function UpdateBN(i)
 	if roster.byIndex[i] == nil then
 		Owe("bnDirty")
@@ -525,6 +508,7 @@ local function UpdateBN(i)
 		r.bnIndex = i
 		byAccount[game.gameAccountID] = name
 	elseif slot then
+		-- They left: the last record takes their slot.
 		local lastSlot = roster.nb
 		roster.bnetByIndex[i] = false
 		if slot < lastSlot then
@@ -537,7 +521,7 @@ local function UpdateBN(i)
 	return true
 end
 
--- The lists read again if they changed since, no sooner than READ after the last read.
+-- Brings `online` up to date, reading at most once every READ seconds.
 local function Current()
 	local bnUpdated = false
 	if not roster.bnDirty and next(roster.bn) and BNConnected() then
@@ -548,9 +532,7 @@ local function Current()
 		wipe(roster.bn)
 	end
 	local now = GetTime()
-	local guildDue = roster.guildDirty and now - roster.guildAt >= GUILD_READ
-		and not (UnitOnTaxi and UnitOnTaxi("player") == true and guild.ids and guild.fullDirty and next(guild.dirtyIds) == nil)
-	if (roster.dirty or guildDue) and now - roster.at >= roster.READ then
+	if (roster.dirty or guild.Due(now)) and now - roster.at >= roster.READ then
 		Roster()
 	elseif bnUpdated then
 		roster.dirty = true
@@ -558,7 +540,7 @@ local function Current()
 	end
 end
 
--- Asks the server for the list (the game fills it only when its own window asks).
+-- Asks the server for the lists. The game only does this itself when its friends window opens.
 local function Fresh(soon)
 	local now = GetTime()
 	if now - freshAt < (soon and SOON or FRESH) then return end
@@ -569,8 +551,8 @@ end
 
 -- Messages
 
--- One word of a kind waits for each friend: a place said again takes the place of the one still waiting, and an
--- ask and a goodbye don't wait together (the later one stands).
+-- The queue holds one message of each kind per person. A newer one replaces it, and "look" and "done" cancel
+-- each other.
 local OPPOSITE = { look = "done", done = "look" }
 local function RecycleItem(item)
 	item.text, item.to, item.kind = nil, nil, nil
@@ -598,7 +580,6 @@ local function Send(text, to, kind)
 	end
 end
 
--- What waits for someone, of a kind, let go.
 local function Unsay(to, kind)
 	for i = #queue, 1, -1 do
 		if queue[i].to == to and queue[i].kind == kind then
@@ -608,8 +589,7 @@ local function Unsay(to, kind)
 	end
 end
 
--- An ask the game took: counted. (One it dropped was never heard: it says nothing about their copy.) Asked again
--- after being left alone, and still no word: left alone twice as long.
+-- Counts an ask that went out. From the third without any answer, their pause doubles each time.
 local function Asked(name, now)
 	local a = asked[name]
 	if not a then
@@ -620,8 +600,7 @@ local function Asked(name, now)
 	if not a.says and a.count > 2 then a.quiet = math.min(QUIET_MOST, (a.quiet or QUIET) * 2) end
 end
 
--- What is said next: asks and goodbyes first (they are few), then your place to the guild (one word for many),
--- then a place to one friend (said late, it is said newer).
+-- Index of the next message to send: asks first, then your position to the guild, then to single friends.
 local function Next()
 	local guild, place
 	for i, item in ipairs(queue) do
@@ -631,10 +610,8 @@ local function Next()
 	return guild or place
 end
 
--- Says what waits, as many as there is room for. The game's answer to each send decides: taken, it is done; dropped
--- for now, it waits at the head and nothing more is said for a moment; refused for good, it is let go. How fast
--- follows those answers: a step faster after a run the game took with more still waiting, back to the start when
--- it drops one for being too many (and no faster than short of that rate for a while).
+-- Sends as much of the queue as the rate allows. Shy.CommSaid tells what the game did with each message:
+-- "later" (dropped for now: goes back to the front), "lost" (can't be delivered) or sent.
 local function Drain()
 	local now = GetTime()
 	budget.room = math.min(SEND.BURST, budget.room + (now - budget.at) * pace.rate)
@@ -659,6 +636,7 @@ local function Drain()
 				table.insert(queue, 1, item)
 				budget.room, budget.wait, budget.dropped = 0, now + SEND.WAIT, budget.dropped + 1
 				if why == "fast" then
+					-- We sent too fast: start over, and stay below this rate for a while.
 					pace.cap, pace.capUntil = math.max(SEND.RATE, pace.rate * SEND.BACK), now + SEND.HELD
 					pace.rate, pace.clean = SEND.RATE, 0
 				end
@@ -680,20 +658,27 @@ local function Drain()
 	end
 end
 
--- Where we are, as the world has it, and the map we are on.
+-- Your position: continent, north, west (yards) and map id. Nil inside dungeons. The map id alone can be nil too.
 local function Here()
 	local continent, n, w = Shy.Here(true)
 	if not continent then return nil end
 	return continent, n, w, (Shy.HereOn())
 end
 
--- Whether someone asking is answered: a friend while you share, a guild member while you share with your guild.
+-- The same for a message, which can't go without the map id.
+local function HereToSend()
+	local continent, n, w, map = Here()
+	if not map then return nil end
+	return continent, n, w, map
+end
+
+-- Whether you share your position with them.
 local function Answered(name)
 	local e = online[name]
 	return e ~= nil and ((e.friend and T.db.share) or (e.guild and T.db.shareGuild)) == true
 end
 
--- Whether what you say on the guild's channel reaches them: you share with your guild, and their copy hears it there.
+-- Whether they get your position from the guild channel, so don't need a whisper.
 local function Covered(name)
 	return able[name] == true and T.db.shareGuild == true and IsInGuild() == true
 end
@@ -702,15 +687,15 @@ local function Clamp(value, least, most)
 	return math.max(least, math.min(most, value))
 end
 
--- Your place whispered to whoever looks and isn't covered by the guild's word. Each is said it in turn, as fast as
--- words go out: with many looking each hears less often, and is told how long the place holds.
+-- Whispers your position to those looking. With many of them each hears less often, so `keep` grows with the count.
+-- force: even if it was sent just now.
 local function Answer(force)
 	local now, count = GetTime(), 0
 	for name, until_ in pairs(lookers) do
 		if until_ < now or not Answered(name) or Covered(name) then lookers[name] = nil else count = count + 1 end
 	end
 	if count == 0 then return end
-	local c, n, w, map = Here()
+	local c, n, w, map = HereToSend()
 	local moved = c and (c ~= last.c or math.abs(n - last.n) + math.abs(w - last.w) > MOVED)
 	local due = now - last.at >= (moved and SAY or STILL)
 	if not (force or due) then return end
@@ -721,7 +706,7 @@ local function Answer(force)
 	for name in pairs(lookers) do Send(text, name, "place") end
 end
 
--- Who else says their place to the guild now: those whose last holds still.
+-- Counts who else is sending their position to the guild.
 local function Count(now)
 	local sharers = 0
 	for name, till in pairs(cast.heard) do
@@ -731,15 +716,13 @@ local function Count(now)
 	if sharers > 0 then cast.most = sharers end
 end
 
--- Seconds between two of your places while moving: the guild says CAST.RATE a second together at the most, so
--- each copy waits its share of that.
+-- Seconds between two of your positions while moving: your share of the guild's CAST.RATE.
 local function Gap()
 	return math.max(CAST.SAY, (cast.sharers + 1) / CAST.RATE)
 end
 
--- Your place said to the guild, while someone of it looks and you share with it: as you move, a gap apart; standing,
--- a heartbeat apart (once more a gap after you stop, so the last said is where you stand). The first is spread over
--- a moment by chance, so a guild that all hears one ask doesn't all answer at once.
+-- Sends your position to the guild while somebody there is looking. The first waits a random moment, so that
+-- the whole guild doesn't answer at once. cast.moving allows one more right after you stop.
 local function Cast()
 	local now = GetTime()
 	if not (T.db.shareGuild == true and IsInGuild() and now < cast.watched) then
@@ -752,7 +735,7 @@ local function Cast()
 		cast.next = now + math.random() * math.min(CAST.SPREAD, (math.max(cast.sharers, cast.most) + 1) / CAST.RATE)
 	end
 	if now < cast.next then return end
-	local c, n, w, map = Here()
+	local c, n, w, map = HereToSend()
 	local moved = c ~= cast.c or (c ~= nil and math.abs(n - cast.north) + math.abs(w - cast.west) > MOVED)
 	local gap = Gap()
 	local heart = math.max(CAST.STILL, gap * CAST.HEART)
@@ -763,9 +746,8 @@ local function Cast()
 	Send(text, GUILD, "place")
 end
 
--- Asks every online friend, or one: those whose copy has spoken first (only so many words go out at once). Your
--- guild is asked once, on its channel; a friend whose place comes that way needs no ask of their own. With many
--- to ask the asks come further apart, and each says how long it holds.
+-- Asks every online friend and the guild, or only the friend named `only`. Friends whose copy has answered before
+-- are asked first. With many of them the asks are further apart and last longer.
 local function Ask(only)
 	local now = GetTime()
 	if not only then askedAt = now end
@@ -775,9 +757,8 @@ local function Ask(only)
 	for name, e in pairs(online) do
 		if only == name or (not only and e.friend and T.db.friends) then
 			local a, at = asked[name], places[name]
-			-- Asked twice and never a word: left alone for a while.
 			local quiet = a and not a.says and a.count >= 2 and now - a.at < (a.quiet or QUIET)
-			-- (Heard on the guild's channel, where our own ask keeps them saying it.)
+			-- Their position already comes on the guild channel, and "watch" keeps it coming.
 			local covered = watch and only ~= name and at ~= nil and at.guild == true and now - at.at < (at.keep or STALE)
 			if not quiet and not covered then
 				if a and a.says then
@@ -794,7 +775,7 @@ local function Ask(only)
 	for i = no + 1, #others do others[i] = nil end
 	if not only then ask.every = math.max(ASK, nk / (pace.rate * 0.5)) end
 	local hold = math.ceil(Clamp(ask.every * 2 + 5, LOOKED, HOLD_MOST))
-	-- (The guild's words first: they reach the most. "look" is for copies from before the guild's word.)
+	-- "look" is for older copies, which don't know "watch".
 	if watch then
 		Send("watch\t" .. hold, GUILD, "watch")
 		Send("look", GUILD, "look")
@@ -813,8 +794,7 @@ local function Done()
 	end
 end
 
--- What someone's copy said of them: where they are (for `keep` seconds), that no map shows them, or that they
--- don't share. guild: said on the guild's channel.
+-- Stores what somebody's copy sent. kind: "at", "away", "no" or "off". guild: it came on the guild channel.
 local function Said(name, kind, c, n, w, m, keep, guild)
 	local now = GetTime()
 	local a = asked[name]
@@ -841,13 +821,13 @@ local function Said(name, kind, c, n, w, m, keep, guild)
 	Follow(name)
 end
 
+-- A whisper from somebody on the lists. In "look" the second field is `hold`.
 local function Heard(msg, name)
 	local kind, c, n, w, m, keep = strsplit("\t", msg)
 	if kind == "look" then
 		local now = GetTime()
 		local hold = Clamp(tonumber(c) or LOOKED, LOOKED, HOLD_MOST)
 		if Covered(name) then
-			-- (They hear the guild's word: it is kept going for them, and nothing is whispered.)
 			cast.watched = math.max(cast.watched, now + hold)
 			lookers[name] = nil
 			Wake()
@@ -856,7 +836,7 @@ local function Heard(msg, name)
 			Answer(true)
 			Wake()
 		elseif online[name] and online[name].friend then
-			-- (A friend, and you don't share: their copy is told so, where a silence would read as no copy at all.)
+			-- You don't share. Without an answer their copy would think you don't use ShyMaps.
 			Send("no", name, "place")
 			Wake()
 		end
@@ -867,12 +847,13 @@ local function Heard(msg, name)
 	end
 end
 
--- What is known of a friend's copy, by what it has said:
---   "placed"   it says where they are            "stale"    it did, a while ago
---   "away"     it answers from where no map shows (a dungeon)
---   "closed"   it answers, and they don't share where they are
---   "silent"   asked twice and no word: no copy, or you aren't on their friends list
---   nil        nothing known yet (not asked, or asked a moment ago)
+-- What we know from a friend's copy:
+--   "placed"   we have their position
+--   "stale"    we had it, but it expired
+--   "away"     it answers, but they have no map position (in a dungeon)
+--   "closed"   it answers, but they don't share
+--   "silent"   no answer to two asks: they don't use ShyMaps, or you aren't on their friends list
+--   nil        too early to say
 function Friends.Knows(name)
 	local a = asked[name]
 	local at = places[name]
@@ -885,7 +866,6 @@ function Friends.Knows(name)
 	return nil
 end
 
--- ... and that in words, where there is something to say about a friend not on the map.
 local SAYS = {
 	away = "They're somewhere the map can't show, like a dungeon",
 	closed = "They use ShyMaps but don't share where they are",
@@ -895,7 +875,7 @@ function Friends.Says(name)
 	return SAYS[Friends.Knows(name)]
 end
 
--- Someone the list doesn't have yet: the list is asked for again, and their look kept until it comes.
+-- Somebody not on the lists asked: refresh the lists, then Pending() answers them if they're on one.
 local function Stranger(who, msg)
 	if msg:match("^look") then
 		pending[who] = GetTime()
@@ -907,29 +887,26 @@ end
 function Friends.Heard(msg, sender, channel)
 	local name = Short(sender)
 	if not name then return end
-	-- (Someone not read yet: the lists may have them now.)
 	if not online[name] then Current() end
 	if channel == "GUILD" then
 		if Shy.IsMe(sender) then return end
 		local e = online[name]
 		local kind, c, n, w, m, keep = strsplit("\t", msg)
 		if kind == "watch" then
-			-- Someone of the guild looks, and their copy hears places said here.
 			able[name] = true
 			if T.db.shareGuild then
 				cast.watched = math.max(cast.watched, GetTime() + Clamp(tonumber(c) or LOOKED, LOOKED, HOLD_MOST))
-				-- (Whispered until now: the guild's word covers them.)
+				-- They get it on the guild channel from now on.
 				lookers[name] = nil
 				Unsay(name, "place")
 				Wake()
 			end
 		elseif msg == "look" then
-			-- (A copy from before the guild's word is answered by whisper; one that also said "watch" is covered. One
-			-- from a member not read yet waits for the next.)
+			-- From an older copy, answered by whisper. Newer ones send "watch" first, so they're covered.
 			if e and e.guild and not Covered(name) then Heard(msg, name) end
 		elseif kind == "at" or kind == "away" or kind == "off" then
-			-- Their place, said to the guild. (Counted whoever they are: it sets how often we say ours.)
 			if kind == "away" then keep = c end
+			-- Count them even if they aren't on the lists yet: it sets how often we send ours.
 			cast.heard[name] = kind ~= "off" and GetTime() + Clamp(tonumber(keep) or STALE, STALE, KEEP_MOST) or nil
 			if e and (e.guild or e.friend) then Said(name, kind, c, n, w, m, keep, true) end
 		end
@@ -946,9 +923,9 @@ function Friends.HeardBN(msg, account)
 	Heard(msg, name)
 end
 
--- Where a friend is, as words and as the map shown has it
+-- Positions
 
--- A friend's place as shares of a map (the one shown, or `map`).
+-- A place as x, y (0 to 1) on `map`, or on the map that's open. Nil if it's outside.
 local function OnShown(at, map)
 	map = map or View.Map()
 	if not (map and at and at.c) then return nil end
@@ -963,7 +940,7 @@ local function Placed(name)
 	return at ~= nil and GetTime() - at.at < (at.keep or STALE) and online[name] ~= nil
 end
 
--- The zone they answered from, else the one the friends list gives. (at, e: theirs, where the caller has them.)
+-- Name of the zone they're in, from their position or else from the friends list. at, e: optional, looked up if nil.
 local function Where(name, at, e)
 	at = at or places[name]
 	local info = at and at.map and Shy.MapInfo(at.map)
@@ -974,13 +951,14 @@ local function Where(name, at, e)
 	return nil
 end
 
+-- Distance from you, nil on another continent.
 local function Yards(at)
 	local c, n, w = Here()
 	if not (c and at and at.c == c) then return nil end
 	return math.sqrt((at.n - n) ^ 2 + (at.w - w) ^ 2)
 end
 
--- How to turn an up arrow toward them (counter-clockwise radians), from where we face.
+-- Rotation for an arrow that points up, so it points at them from where you face. Radians, counter-clockwise.
 local function Turn(at)
 	local facing = GetPlayerFacing()
 	local c, n, w = Here()
@@ -993,14 +971,13 @@ local function Ago(seconds)
 	return ("%d min"):format(math.floor(seconds / 60))
 end
 
--- The zone a friend's place names, for one the list places but who doesn't answer: by the zone's map name or its
--- area's, which the list may say instead.
+-- Map id for a zone name from the friends list.
 local function ZoneNamed(name)
 	local zone = Shy.Zone
 	return zone and zone.Named(name) or nil
 end
 
--- What a friend can be asked for
+-- Actions
 
 local function Whisper(e)
 	if not e then return end
@@ -1020,7 +997,7 @@ local function Invite(e)
 	end
 end
 
--- The map flies to them (to their zone, when they don't answer but the list places them).
+-- Moves the open map to them, or to their zone without a position.
 local function GoTo(name)
 	if not View.IsOpen() then return end
 	local at = Placed(name) and places[name]
@@ -1043,8 +1020,9 @@ local function GoTo(name)
 	if zone and zone ~= View.Map() then View.Fly(zone) end
 end
 
--- Following: the game's waypoint arrow stands on them, moved as they move; asked for while followed
--- even with the map closed. Stops when they go quiet or offline, or when the pin is moved or taken away.
+-- Following moves the game's waypoint to a friend whenever a position comes in. Beat() keeps asking them even while
+-- the map is closed. It ends when their position expires or somebody moves the waypoint.
+-- why: printed as the reason, nil when you ended it yourself.
 local function Unfollow(why)
 	if not followed then return end
 	local name = followed
@@ -1084,7 +1062,7 @@ function Friends.Following()
 	return followed
 end
 
--- The pin went elsewhere, or away: whoever moved it has the arrow now.
+-- Stops following if the waypoint isn't where we put it.
 local function PinMoved()
 	if not (followed and set) or Shy.UI.PinBorrowed() then return end
 	local point = C_Map.GetUserWaypoint()
@@ -1094,9 +1072,9 @@ local function PinMoved()
 	end
 end
 
--- The hover, the click and the menu, for a pin or a row (its `name`)
+-- Tooltip, click and menu of a dot. Units.lua uses them for your group's dots.
 
--- Where someone of your group is, as the game has it: { c, n, w, map, at }, as a friend's copy says theirs.
+-- A group member's position from the game, in the shape `places` has.
 local function UnitAt(unit)
 	local map = Plain(C_Map.GetBestMapForUnit(unit))
 	local pos = map and C_Map.GetPlayerMapPosition(map, unit)
@@ -1109,9 +1087,8 @@ local function UnitAt(unit)
 	return { c = c, n = n, w = w, map = map, at = GetTime() }
 end
 
--- Who a pin or a row stands for and where they are: name, entry, place. A friend or a guild member as the lists and
--- their copy have them. Someone of your group (owner.unit; owner.who names them where the dot wears no name) is
--- read off their unit where no list has them, and their place is the game's own.
+-- Name, entry and place of the person a dot is for. Group members have owner.unit, and owner.who if the dot
+-- shows no name; they may be on none of your lists, so their entry can come from the unit.
 local function Who(owner)
 	local name = owner.name or owner.who
 	if not name then return nil end
@@ -1152,12 +1129,11 @@ local function Tip(owner)
 		rows[#rows + 1] = { glyph = "home", text = "In your guild", quiet = true }
 	end
 	if e.note and e.note ~= "" then rows[#rows + 1] = { glyph = "note", text = e.note, quiet = true } end
-	if lookers[name] then rows[#rows + 1] = { glyph = "star", text = "Looking at your map too" } end
+	if lookers[name] then rows[#rows + 1] = { glyph = "star", text = "Has the map open too" } end
 	if followed == name then rows[#rows + 1] = { glyph = "up", text = "The arrow follows them", lit = true } end
 	local age = at and GetTime() - at.at
 	if age and age > FADE then rows[#rows + 1] = { glyph = "clock", text = "Last heard " .. Ago(age) .. " ago", quiet = true } end
 	if not at and not owner.unit and not UnitInParty(name) then
-		-- (Why they aren't on the map, only where their copy's own word, or its silence when asked, says it.)
 		local knows, says = Friends.Knows(name), Friends.Says(name)
 		if knows == "away" then
 			rows[#rows + 1] = { text = says, quiet = true }
@@ -1166,12 +1142,10 @@ local function Tip(owner)
 		end
 	end
 	if #rows > 0 then content.sections = { { rows = rows } } end
-	content.hints = { { "left", owner.rim and "Show them" or "Whisper" }, { "right", "More" } }
 	Shy.Hover.Show(owner, content)
 end
 
--- Who a place can be shared with (Shy.Way.Share): how a friend's copy is reached, a whisper or their
--- Battle.net game account (and the account itself, for a whisper to a friend with no copy).
+-- A friend as a target for Shy.Way.Share. account is for a Battle.net whisper, if they don't use the addon.
 local function To(name, e)
 	e = e or online[name]
 	if not e then return nil end
@@ -1180,8 +1154,8 @@ local function To(name, e)
 	return nil
 end
 
--- Every friend online as someone to share a place with: { label, class, uses, to }; uses: their copy has
--- answered this session (they stand first; the rest get the pin as a whisper if no copy answers).
+-- Online friends to share a place with: { label, class, uses, to }. uses: they have ShyMaps, as far as we know;
+-- those come first.
 function Friends.Targets()
 	local list = {}
 	for name, e in pairs(online) do
@@ -1191,7 +1165,6 @@ function Friends.Targets()
 			list[#list + 1] = { label = name, class = e.class, uses = (a ~= nil and a.says ~= nil) or Placed(name), to = to }
 		end
 	end
-	-- Those whose copy answers first, each by name.
 	table.sort(list, function(a, b)
 		if a.uses ~= b.uses then return a.uses end
 		return a.label < b.label
@@ -1199,7 +1172,7 @@ function Friends.Targets()
 	return list
 end
 
--- A friend's rows for sharing a place with them: your pin, and where you stand. None while ShyWay is off.
+-- Adds the menu rows that share a place. None while ShyWay is off.
 local function ShareRows(items, name, e)
 	local share = Shy.Way.Share
 	if Shy.Way.missing or not (share and share.Send) then return end
@@ -1216,14 +1189,11 @@ local function ShareRows(items, name, e)
 	items[#items + 1] = { divider = true }
 end
 
--- (Someone of your group is in it and on the map already, and their place is the game's own: no invite, and the
--- arrow and the map's flight only for one a list has, whose copy says where they are.)
 local function Menu(owner)
 	local name, e = Who(owner)
 	if not e then return end
 	local at = places[name]
 	local following = followed == name
-	-- (Whisper is the main row. Following is a tick, on while the arrow follows them.)
 	local items = {
 		{ heading = name },
 		{ text = "Whisper", primary = true, click = function() Whisper(e) end },
@@ -1256,7 +1226,7 @@ local function Click(owner, button)
 end
 Friends.Tip, Friends.Click = Tip, Click
 
--- Every friend online: those who answer first, each by name.
+-- Names of everyone in `online`, those with a position first.
 local function Names()
 	local list = {}
 	for name in pairs(online) do list[#list + 1] = name end
@@ -1270,7 +1240,6 @@ end
 
 -- On the map
 
--- A pin for someone on the map: one nobody stands on, or a new one.
 local function Pin()
 	local pin = table.remove(plan.free)
 	if not pin then
@@ -1282,7 +1251,7 @@ local function Pin()
 	return pin
 end
 
--- A pin waiting at the rim: over the window (never on the overlay), the same dot and name, a caret pointing out.
+-- A dot at the rim. Its parent is the window's chrome, so the overlay doesn't show it.
 local function RimPin(i)
 	local pin = rims[i]
 	if not pin then
@@ -1306,10 +1275,10 @@ local function RimPin(i)
 	return pin
 end
 
--- Stands a waiting pin where the line from the port's middle toward (px, py), port units, meets the
--- rect RIM_IN inside its edge; the caret outward, the name inward.
+-- Puts a dot at the rim: on the line from the middle of the port to (px, py), RIM_IN from the edge. px, py and the
+-- port's size pw, ph are in its units, y down. The arrow points out and the name is on the inner side.
+-- Returns false if there's no direction to point in.
 local function AtRim(pin, px, py, pw, ph)
-	-- (Where it stood: nothing to set.)
 	if pin.px == px and pin.py == py and pin.pw == pw and pin.ph == ph then return true end
 	pin.px = nil
 	local dx, dy = px - pw / 2, py - ph / 2
@@ -1339,8 +1308,8 @@ local function AtRim(pin, px, py, pw, ph)
 	return true
 end
 
--- Where someone stands on the map shown, as shares of it, in view or not: their place while it holds (at), else
--- the middle of the zone the lists give; nil on another world.
+-- x, y on `map` for somebody: their position, or the middle of their zone without one (at nil). It can be outside
+-- 0 to 1. Nil on another continent.
 local function Stands(map, e, at)
 	if at then
 		if not at.c then return nil end
@@ -1355,8 +1324,6 @@ end
 
 local Paint = ns.Person.Paint
 
--- The guild's badge for a zone: a quiet dot with how many of your guild are there, its hover naming them (the
--- first BADGE_ROWS, and how many more).
 local function BadgeTip(badge)
 	local rows = {}
 	for i, name in ipairs(badge.names) do
@@ -1390,10 +1357,8 @@ local function Badge(i)
 	return badge
 end
 
--- Who stands where on the map shown: worked out when something changed (the lists, a place heard or run out, the
--- map, a setting, your group), never while the map only moves. Friends stand each as a pin, where they are or dim
--- at their zone's middle. Guild members who aren't friends stand where they say they are; the quiet ones gather
--- as their zones' badges, and so do the others where a continent's map would hold more than CROWD of them.
+-- Works out who is drawn where on the open map. Friends always get a dot. Guild members get one if we have their
+-- position; the others are counted on their zone's badge. Runs only after something changed (plan.dirty).
 local function Plan()
 	plan.dirty, plan.expires = false, math.huge
 	local people, n, nb = plan.people, 0, 0
@@ -1422,7 +1387,7 @@ local function Plan()
 				p.name, p.e, p.at, p.friend, p.zone = name, e, at, friend, nil
 				p.r, p.g, p.b = 1, 1, 1
 				if color then p.r, p.g, p.b = color.r, color.g, color.b end
-				-- (At the rim, in this order: whoever the arrow follows, friends who say where they are, friends, the guild.)
+				-- Order at the rim: the one you follow, friends with a position, other friends, the guild.
 				p.rank = name == followed and 0 or (friend and (at and 1 or 2)) or 3
 				p.x, p.y = nil, nil
 				if friend or at then p.x, p.y = Stands(map, e, at) end
@@ -1455,7 +1420,7 @@ local function Plan()
 				end
 			end
 		end
-		-- A badge stands in the middle of those who say where they are, else of its zone.
+		-- A badge goes in the middle of its members' positions, or of its zone if there are none.
 		for zone, z in pairs(zones) do
 			local x, y
 			if z.k > 0 then
@@ -1494,15 +1459,14 @@ local function Fade(pin, alpha)
 	end
 end
 
--- Lays what is planned, each beat and on every pan and zoom: on the map in view, else at the rim (RIM_MOST at the
--- most, friends first). Only what changed is set: a pan moves the map under its pins, and they are told nothing.
+-- Places the pins for the current view. It runs on every pan and zoom, so it only sets what changed; pins move
+-- with the map by themselves.
 local function Lay()
 	local port = View.Port()
 	local now = GetTime()
 	plan.gen = plan.gen + 1
 	local gen, waiting, shown, nextFade = plan.gen, 0, 0, math.huge
 	if port and plan.n + plan.nb > 0 then
-		-- (A place has run out: who stands where is worked out again at the next beat.)
 		if now >= plan.expires then plan.dirty = true end
 		local pw, ph = port:GetWidth(), port:GetHeight()
 		local scale = View.Scale()
@@ -1591,19 +1555,14 @@ local function Lay()
 	plan.laid, plan.nextFade = true, nextFade
 end
 
--- Worked out and laid at once (the map opened, closed or turned; a setting changed).
 local function Draw()
 	Plan()
 	Lay()
 end
 
--- The plate
+-- The beat: a ticker that sends, asks, answers and draws. It stops when there's nothing to do; Wake() starts it.
 
--- The beat: answers while someone looks, asks while our map is open (or someone is followed), the
--- paced queue, and the map's drawing.
-
--- Whether anything wants the lists now: the map open with friends or the guild on it, someone else asking where
--- friends are (List), a friend looking at us or asking first, or one followed. Else a change waits until something does.
+-- Whether anything needs the lists now. If not, they stay marked as changed and are read later.
 local function Needed()
 	return (View.IsOpen() and (T.db.friends or T.db.guild) == true) or GetTime() < wanted or next(lookers) ~= nil
 		or next(pending) ~= nil or followed ~= nil
@@ -1611,13 +1570,11 @@ end
 
 local function Beat()
 	local now = GetTime()
-	-- (The lists are read only while something wants them.)
 	if Needed() then
-		if roster.guildDirty and now - roster.guildAt >= GUILD_READ then Roster() else Current() end
+		if guild.Due(now) then Roster() else Current() end
 	end
 	Answer(false)
 	Cast()
-	-- (Asked while the map is open, and for a while after something else asked where they are: List.)
 	local asking = (View.IsOpen() or now < wanted) and (T.db.friends or T.db.guild) == true
 	if asking then
 		if now - askedAt >= ask.every then Ask() end
@@ -1628,7 +1585,6 @@ local function Beat()
 			Ask(followed)
 		end
 	end
-	-- (No longer asking: their copies are told, once.)
 	if looking and not asking then Done() end
 	looking = asking
 	if next(lookers) then Fresh() end
@@ -1645,10 +1601,8 @@ local function Beat()
 		ticker:Cancel()
 		ticker, pace.ticker = nil, nil
 	elseif not idle and ticker then
-		local guildDue = roster.guildDirty and now - roster.guildAt >= GUILD_READ
-			and not (UnitOnTaxi and UnitOnTaxi("player") == true and guild.ids and guild.fullDirty and next(guild.dirtyIds) == nil)
 		local fast = #queue > 0 or next(lookers) ~= nil or next(pending) ~= nil or cast.on
-			or roster.dirty or guildDue or next(roster.bn) ~= nil
+			or roster.dirty or guild.Due(now) or next(roster.bn) ~= nil
 			or (View.IsOpen() and now >= plan.nextFade)
 		local target = fast and PACE or SEND.IDLE
 		if pace.ticker ~= target then
@@ -1668,7 +1622,7 @@ Wake = function()
 	end
 end
 
--- What is going on, for the copy box (/shy maps friends).
+-- Text for the copy box of /shy maps friends.
 function Friends.Report()
 	local now = GetTime()
 	local lines = { "ShyMaps friends", "" }
@@ -1706,17 +1660,14 @@ function Friends.Report()
 	return table.concat(lines, "\n")
 end
 
--- For other addons (Shy.addons.Maps:Friends()): every friend online, { name, level, className, class, zone,
--- map, x, y, placed }: on `map` at x, y (shares) where they answered from, else at the middle of the zone
--- the friends list gives (placed false); no map when neither is known. says: why one isn't placed, where their copy's
--- own word or its silence when asked says it (nil while nothing is known). Whoever lists them wants to know where
--- they are: they are asked for a while from now, as the open map asks.
+-- Online friends for other addons, through Shy.addons.Maps:Friends(). Each is { name, level, className, class, zone,
+-- map, x, y, placed, says }. placed false: map, x, y is the middle of their zone, or nil if that isn't known.
+-- says: text for why there's no position, or nil. Calling this also asks friends for their positions for a while.
 function Friends.List()
 	if T.db.friends then
 		wanted = GetTime() + LOOKED
 		Wake()
 	end
-	-- (The lists as they are now: changes heard while nothing wanted them were left until now.)
 	Current()
 	local list = {}
 	for _, name in ipairs(Names()) do
@@ -1748,10 +1699,9 @@ ns.Layer({
 		askedAt = 0
 		Wake()
 	end,
-	-- (Their copies are told we stopped asking at the next beat: Beat.)
+	-- The next beat sends "done".
 	Close = Draw,
 	Map = Draw,
-	-- (A zoom or a pan moves the map under what is planned: laid again, and nothing worked out.)
 	Scale = Lay,
 	Pan = Lay,
 	Use = function(on)
@@ -1761,7 +1711,6 @@ ns.Layer({
 
 ns.OnApply(function()
 	Roster(true)
-	-- (No longer sharing with the guild while it listens: it is told, once.)
 	if cast.on and not T.db.shareGuild then
 		cast.on = false
 		Send("off", GUILD, "place")
@@ -1776,7 +1725,7 @@ ns.OnApply(function()
 	end
 end)
 
--- The lists are read at the next beat, however many of these come at once.
+-- These events only mark a list as changed. The next beat reads it.
 local LISTS = { FRIENDLIST_UPDATE = true, BN_CONNECTED = true, BN_DISCONNECTED = true, BN_FRIEND_LIST_SIZE_CHANGED = true,
 	BN_FRIEND_INFO_CHANGED = true, BN_FRIEND_ACCOUNT_ONLINE = true, BN_FRIEND_ACCOUNT_OFFLINE = true, GUILD_ROSTER_UPDATE = true }
 local events = CreateFrame("Frame")
@@ -1785,16 +1734,14 @@ Shy.Entered(events)
 events:RegisterEvent("USER_WAYPOINT_UPDATED")
 events:RegisterEvent("GROUP_ROSTER_UPDATE")
 for event in pairs(LISTS) do events:RegisterEvent(event) end
--- (The guild's members: one comes or goes from the game, or joins or leaves. ReadGuild.)
 local CLUB = { CLUB_MEMBER_PRESENCE_UPDATED = true, CLUB_MEMBER_ADDED = true, CLUB_MEMBER_REMOVED = true }
 for event in pairs(CLUB) do events:RegisterEvent(event) end
 events:SetScript("OnEvent", function(_, event, index, member, presence)
 	if event == "BN_FRIEND_INFO_CHANGED" and not issecretvalue(index) and type(index) == "number" then
-		-- (One friend: looked at alone, unless their list is owed a read already.)
 		if not roster.bnDirty then roster.bn[index] = true end
 		if Needed() then Wake() end
 	elseif CLUB[event] then
-		-- (index: the club. Only your guild's, and only once it is known.)
+		-- Here `index` is the club id. You can be in other clubs than your guild.
 		if issecretvalue(index) or index == nil or index ~= guild.club then return end
 		if event ~= "CLUB_MEMBER_PRESENCE_UPDATED" then
 			guild.ids = nil
@@ -1814,10 +1761,9 @@ events:SetScript("OnEvent", function(_, event, index, member, presence)
 	elseif event == "USER_WAYPOINT_UPDATED" then
 		PinMoved()
 	elseif event == "GROUP_ROSTER_UPDATE" then
-		-- (Someone of your group stands as your group does: Units.lua.)
+		-- Units.lua draws your group, so Plan leaves them out.
 		plan.dirty = true
 	else
-		-- (Each list owed its own read: a guild that changes all the time never reads the friends lists again.)
 		if event == "GUILD_ROSTER_UPDATE" then
 			guild.fullDirty = true
 			roster.guildDirty = true

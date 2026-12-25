@@ -118,7 +118,7 @@ function U.Offline(unit)
 	return (inParty or inRaid) and true or false
 end
 
--- Bar colors by standing. These are the frames' own hues, not Theme.REACTION's. Tone keeps only the hue.
+-- Bar colors by standing. These hues are for the unit frames only, not Theme.REACTION's. Tone keeps only the hue.
 local HOSTILE, NEUTRAL, FRIENDLY = { 226 / 255, 45 / 255, 75 / 255 }, { 1, 1, 34 / 255 }, { 0.2, 0.8, 0.15 }
 local CIVILIAN, TAPPED, UNKNOWN_COLOR = { 48 / 255, 113 / 255, 191 / 255 }, { 0.5, 0.5, 0.5 }, { 0.8, 0.8, 0.8 }
 U.FRIENDLY = FRIENDLY   -- a friend's pet's bar uses it too
@@ -177,7 +177,7 @@ end
 -- The missing part is the same hue, deep.
 
 local FILL_L, FILL_C = 0.63, 0.15     -- fill lightness, and the chroma cap
-local PALE_L, DULL_L = 0.84, 0.48     -- white (priest) and grey (tapped) have no hue, so they get their own lightness
+local PALE_L, DULL_L = 0.84, 0.48     -- white (priest) and grey (tapped) have no hue, so their lightness differs
 local DEEP_L, DEEP_C = 0.225, 0.45    -- missing part lightness, and its share of the fill chroma
 
 local function Linear(c)
@@ -373,6 +373,13 @@ end
 function U.Power(unit)
 	local power, max = UnitPower(unit), UnitPowerMax(unit)
 	return power, max, Secret(power, max)
+end
+
+-- Whether a unit has no power at all (most beasts). Its maximum may be secret, but the game keeps `power` secret only
+-- for a unit that has some, so a plain 0 beside a secret maximum says none.
+function U.Powerless(power, max)
+	if not Secret(max) then return max <= 0 end
+	return not Secret(power) and power == 0
 end
 
 -- Mana and energy rest full and rage rests empty. Other power types never count. Nil when secret.

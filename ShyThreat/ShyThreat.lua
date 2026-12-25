@@ -7,6 +7,7 @@
 --   T:IsTank()   whether the meter reads you as the tank (Shy.ThreatRole, shared with the nameplates)
 --   T:Piece()    the meter as a piece of a planned screen ({ id, width, height, scale, head, row, rows }), or nil
 --                while off. Fires SHY_THREAT_PIECE when it changes.
+--   T:Room()     sizes the meter again after a screen layout gave it room for more or fewer rows
 
 local ADDON, ns = ...
 
@@ -21,7 +22,7 @@ local T = Shy:NewAddon(ADDON, {
 	defaults = {
 		on = true,
 		when = "combat",      -- "combat" skips fights alone (no group, no pet). "always" keeps the last fight up.
-		                      -- "group" shows group fights only. Layout mode always shows it.
+		                      -- "group" shows group fights only. Edit Mode always shows it.
 		rows = 6,             -- planned height until you size it. More rows scroll.
 		pets = true,
 		hover = true,         -- in combat, the nameplate under the mouse picks the mob
@@ -52,7 +53,7 @@ function T:Mob() return ns.Read.mob end
 function T:Rows() return ns.Read.rows end
 
 function T:OnLoad()
-	-- Moves a role saved before Shy.ThreatRole existed into it, once. The meter's own sound setting is gone.
+	-- Moves a role saved by an older version into Shy.ThreatRole, and drops its unused sound setting.
 	Shy.AdoptThreatRole(self.db.role)
 	self.db.role, self.db.sound = nil, nil
 end

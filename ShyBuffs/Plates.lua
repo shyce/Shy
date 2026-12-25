@@ -32,7 +32,7 @@ local TYPED = { Magic = true, Curse = true, Disease = true, Poison = true } -- a
 local NONE = {}
 
 local rows = {}          -- unit -> { button, room, list = { { c, rows, line(), caps(cols) }, ... } }
-local bands = {}           -- unit -> our own frame over the rows' area, since a container's size is hidden from us
+local bands = {}           -- unit -> our frame over the rows' area, since a container's size is hidden from us
 local room = {}            -- unit -> what sits at the row's far end (the reminders' tray), by width
 local frames               -- ShyFrames
 
@@ -63,27 +63,28 @@ local function Group(r, spec)
 	return K.Group(spec)
 end
 
--- Where a frame's row starts: the side it grows from, how far in, and how far down the housing sits
--- (ShyFrames' T:IconStart). Falls back to the left, the frame's ends and no drop when it can't tell.
+-- Where a frame's row starts: the side it grows from, how far in, how far down the housing sits, and the room to keep
+-- at the other end (ShyFrames' T:IconStart). Falls back to the left, the frame's ends and no drop when it can't tell.
 local function Start(kind, r)
-	local side, past, drop = "LEFT", 0, 0
-	if frames.IconStart then side, past, drop = frames:IconStart(kind) end
-	return side, past > 0 and past + GAP or r.ends, drop
+	local side, past, drop, whole = "LEFT", 0, 0, false
+	if frames.IconStart then side, past, drop, whole = frames:IconStart(kind) end
+	local ends = whole and 0 or r.ends
+	return side, past > 0 and past + GAP or ends, drop, ends
 end
 
 -- A row: its container, how many rows it may take, its line length (`line()`, from where it starts), and each
 -- group's cap at so many icons per row (`caps(cols)`). It sits `lift` above the frame's line.
 local function Row(button, r, kind, lift, lines, line, caps)
-	local side, inset, drop = Start(kind, r)
-	local row = { rows = lines, line = line, caps = caps, side = side, inset = inset, rise = lift, lift = lift - drop,
+	local side, inset, drop, ends = Start(kind, r)
+	local row = { rows = lines, line = line, caps = caps, side = side, inset = inset, ends = ends, rise = lift, lift = lift - drop,
 		kind = kind, scale = 1, lines = lines, none = {}, told = {} }
 	row.cols = Fit(line(row), r.size)
 	row.c = Stand(button, side, Long(row.cols, r.size))
 	return row
 end
 
--- Places a row's icons `foot` above its frame's line, from its starting corner, on whole pixels. A scaled container
--- measures its position in its own units.
+-- Places a row's icons `foot` above its frame's line, from its starting corner, on whole pixels. A scaled container's
+-- offsets are in its scaled units.
 local function Seat(button, r, row)
 	local right = row.side == "RIGHT"
 	local inset = K.Whole(button, row.inset) / row.scale
@@ -143,7 +144,7 @@ local function Aimed(kind)
 		K.AddGroup(row.c, "buffs", "HELPFUL", Group(r, { most = math.max(1, most.buffs) }))
 		K.AddGroup(row.c, "mine", "HARMFUL|PLAYER", Group(r, { most = math.max(1, most.mine), time = "in", harm = true, mine = true }))
 		K.AddGroup(row.c, "theirs", "HARMFUL|!PLAYER", Group(r, { most = math.max(1, most.theirs), time = "in", harm = true }))
-		-- "All in order" is its own group, built the first time it's needed (Dress).
+		-- "All in order" is a separate group, built the first time it's needed (Dress).
 		Seat(button, r, row)
 		return { room = Room(r, lift, r.lines), list = { row } }
 	end
@@ -154,9 +155,11 @@ function BUILD.party(unit, button, r)
 	local caps = {}
 	local row = Row(button, r, "party", 0, 1, function(row)
 		local far = room[unit] or 0
-		return button:GetWidth() - row.inset - r.ends - (far > 0 and far + GAP or 0)
+		return button:GetWidth() - row.inset - row.ends - (far > 0 and far + GAP or 0)
 	end, function(cols)
+		-- From three icons on, one place is for a buff.
 		local harm = math.min(HARM_CELL, cols)
+		if cols == HARM_CELL and Shape("party").buffs ~= false then harm = harm - 1 end
 		caps.harm, caps.buffs = harm, cols - harm
 		return caps
 	end)
@@ -269,7 +272,7 @@ local function Dress(made, r)
 end
 
 -- The test party's rows. Sample members have no auras for the game to draw, so the row's recipes (K.Maker) run on
--- our own buttons (Grid.lua's stand-ins), parented to the cell.
+-- our buttons (Grid.lua's stand-ins), parented to the cell.
 local EXAMPLE = {
 	{ harm = { { 2818, "Poison" } }, buffs = { 1243, 1126, 139 } },
 	{ buffs = { 1459, 1243 } },
@@ -360,11 +363,11 @@ local function Refit()
 	if not next(rows) then return end
 	local r = frames:Riser()
 	for unit, made in pairs(rows) do
-		local _, inset, drop = Start(made.kind, r)
+		local _, inset, drop, ends = Start(made.kind, r)
 		for _, row in ipairs(made.list) do
 			local scale, lines = Sized(made.kind, row.rows)
 			local moved = inset ~= row.inset or row.rise - drop ~= row.lift or scale ~= row.scale
-			row.inset, row.lift, row.scale, row.lines = inset, row.rise - drop, scale, lines
+			row.inset, row.ends, row.lift, row.scale, row.lines = inset, ends, row.rise - drop, scale, lines
 			K.Scale(row.c, scale)
 			if moved then Seat(made.button, r, row) end
 			local line = row.line(row)
@@ -373,7 +376,7 @@ local function Refit()
 				row.cols = cols
 				K.Line(row.c, Long(cols, r.size))
 				for key, most in pairs(row.caps(cols, row)) do
-					-- A group with no room gets switched off by Dress. The game is never told "none".
+					-- Dress switches off a group with no room. The count passed to the game is never under 1.
 					row.none[key] = most <= 0 or nil
 					if key ~= "all" or row.all then K.Most(row.c, key, math.max(1, most)) end
 				end

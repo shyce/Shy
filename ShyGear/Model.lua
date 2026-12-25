@@ -828,7 +828,7 @@ local function Unit()
 	return me.unit, me.unitKey
 end
 
--- Your own weights replace the worked-out ones. Those stats count on their own axis ("own").
+-- Your own weights replace the worked-out ones. Those stats count on a separate axis (axes.own).
 local function Weighed(d, out)
 	local scale = me.scale
 	if not scale then return Axes(d, out) end

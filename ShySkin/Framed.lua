@@ -1,14 +1,10 @@
--- The game's own windows that a window made new stands in for (the trainer, your professions, the mailbox, a vendor,
--- quest givers, your guild, your friends, the spellbook), framed in your theme while you haven't had that one made
--- new: the title bar, the border and the × every window the skin dresses wears (ns.Window), what is inside left as
--- the game has it. Each by its own switch (ns.Themed: the table's Standard), as soon as its part of the game is
--- loaded, and again as a window made new comes or goes. (The flight map is a frame of another make: it waits for a
--- dressing of its own.)
+-- For windows we also have a replacement for. While the replacement is off, this puts your theme's frame, title bar and
+-- close button on the game's window. The content isn't changed. There is a switch per window (ns.Themed).
+-- The flight map isn't here because its frame is built differently.
 
 local ADDON, ns = ...
 
--- Each window: the part made new that stands in for it, its frame, and the game's part that makes it (loaded on
--- demand, or with the interface when none is named here).
+-- id: the module with our version. addon: the load-on-demand Blizzard addon that has the frame.
 local FRAMES = {
 	{ id = "trainer", frame = "ClassTrainerFrame", addon = "Blizzard_TrainerUI" },
 	{ id = "professions", frame = "ProfessionsFrame", addon = "Blizzard_Professions" },
@@ -20,36 +16,34 @@ local FRAMES = {
 	{ id = "guild", frame = "CommunitiesFrame", addon = "Blizzard_Communities" },
 }
 
-local GAME_TITLE = 21   -- the game's title bar, while the game's own look isn't loaded to say (UI.NATIVE.BAR.H)
+local GAME_TITLE = 21   -- height of the game's title bar, if UI.NATIVE isn't loaded
 
--- Every window it may frame, from the i-th on.
+-- Returns every frame that exists, from the i-th on.
 local function Frames(i)
 	local def = FRAMES[i]
 	if not def then return end
 	return _G[def.frame], Frames(i + 1)
 end
 
--- A window framed while it is in your theme and its own made new is off.
 local function Dress(kit, def)
 	local frame = _G[def.frame]
 	if not frame or not ns.Themed(def.id) then return end
 	local made = ns.Get(def.id)
 	if made and made:IsOn() then return end
-	-- (Its header's line where the game's title bar ends: the game lays its tabs and search right under it.)
+	-- End our title bar where the game's ends, since its tabs and search box start right below.
 	ns.Window(kit, frame, { game = true, lineAt = Shy.UI.NATIVE and Shy.UI.NATIVE.BAR.H or GAME_TITLE })
 end
 
 local framed = ns.Module({
 	id = "framed",
 	title = "Other windows",
-	desc = "The game's trainer, professions, mailbox and the other windows you haven't had made new wear your theme's frame.",
+	desc = "The game's trainer, mailbox and similar windows get your theme's frame while you don't use ours.",
 	group = "window",
 	words = "trainer professions mail vendor merchant gossip quest guild friends spellbook frame border title",
 
 	Ready = function() return ns.Window ~= nil end,
 	opens = function() return Frames(1) end,
 
-	-- (A part of the game loaded later: what it makes is framed then.)
 	Hook = function(m)
 		for _, def in ipairs(FRAMES) do
 			if def.addon then EventUtil.ContinueOnAddOnLoaded(def.addon, function() m:Refresh() end) end
@@ -61,7 +55,7 @@ local framed = ns.Module({
 	end,
 })
 
--- On while any of the windows is in your theme (each its own switch), the game restyled or not.
+-- Replaces the shared IsOn: it's on while any of the windows wears your theme, whether or not the restyle is.
 function framed:IsOn()
 	for _, def in ipairs(FRAMES) do
 		if ns.Themed(def.id) then return true end
@@ -70,7 +64,7 @@ function framed:IsOn()
 end
 framed.FRAMES = FRAMES
 
--- Its own switch (/shy skin framed): every window's frame at once, each window's Standard set so.
+-- Switches every window's frame at once.
 function framed:SetOn(on)
 	on = on and true or false
 	local T = ns.T
@@ -81,7 +75,7 @@ function framed:SetOn(on)
 	Shy.Settings.Refresh()
 end
 
--- A window made new switched: the windows it stands in for are framed, or let go, at once.
+-- Call this when one of our windows is turned on or off: the game's needs its frame taken off or put back.
 ns.Framed = function()
 	local m = ns.Get("framed")
 	if m then m:Refresh() end

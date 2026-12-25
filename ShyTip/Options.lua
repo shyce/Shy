@@ -1,25 +1,29 @@
--- Settings: where tooltips stand, when they hide, their look and a unit's colors.
+-- The tooltip settings. A row without `apply` runs the list's `apply`, ns.Looks.
 
 local ADDON, ns = ...
 local T = ns.T
 local floor = math.floor
-
-ns.RefreshOptions = Shy.Settings.Refresh
 
 local function Anchoring() return T.db.enabled end
 local function Theming() return T.db.theme end
 local function CustomBg() return T.db.customBg end
 local function Tapped() return T.db.theme and T.db.grayTapped end
 local function Special() return T.db.theme and T.db.specialBorder end
--- A unit's card wears their color on its health bar alone. The rest is for the default tooltip.
+-- True when units show in default tooltips. Their cards only color the health bar, so the border, name and background
+-- rows are hidden for cards.
 local function Plain() return not (T.db.replace and ns.Wing and ns.Unit) end
+-- Unit.lua adds no emotes while the gamepad interface is on.
+local function Mouse()
+	if Shy.UI.PadOn() then return false, "Turn off the gamepad interface to use this." end
+	return true
+end
 local function Pct(v) return floor(v * 100 + 0.5) .. "%" end
 local function Px(v) return v .. " px" end
 
--- Read as the next tooltip shows: nothing on screen to change now.
+-- For settings the next tooltip reads by itself.
 local function Soon() end
 
--- Brings the tooltip's fixed place up in Edit Mode, or takes it away, as tooltips leave or take your cursor.
+-- Shows or hides the default tooltip position in Edit Mode. It isn't used while tooltips are at your cursor.
 local function Fixed()
 	local box = Shy.HUD.Adopted(GameTooltipDefaultContainer)
 	if box then Shy.HUD.Update(box) end
@@ -33,10 +37,10 @@ local CORNER = {
 local corners = {}
 for i, point in ipairs(ns.POINTS) do corners[i] = { value = point, text = CORNER[point] } end
 
--- The colors "Reset" puts back: a unit's, not the background you picked.
+-- What the "All unit colors" button resets. Your own background color isn't one of them.
 local UNIT_COLORS = { "hostile", "neutral", "friendly", "tapped", "elite", "rare", "rareelite", "worldboss" }
 
--- A real tooltip for you or your target, up while your mouse stays on the button.
+-- Shows a unit's tooltip until your mouse leaves the button.
 local tried
 local function Try(unit, button)
 	GameTooltip_SetDefaultAnchor(GameTooltip, button)
@@ -55,7 +59,6 @@ local function Try(unit, button)
 	tried:Show()
 end
 
--- Their place on screen, once they are on.
 local place = Shy.Settings.Layout("Move the pings and markers.")
 place.shown = function() return T.db.strip end
 
@@ -63,18 +66,18 @@ local told = {
 	apply = function() ns.Looks() end,
 	reset = function() ns.Reset() end,
 
-	{ label = "See yours", button = "Show", words = "try preview sample test", run = function(button) Try("player", button) end,
-		desc = "Puts your own tooltip up while your mouse stays on the button." },
-	{ label = "See your target's", button = "Show", words = "try preview sample test", run = function(button) Try("target", button) end,
-		desc = "The same for your target, to see a mob's colors." },
+	{ id = "seeYours", label = "See yours", button = "Show", words = "try preview sample test",
+		run = function(button) Try("player", button) end, desc = "Shows your own tooltip until your mouse leaves the button." },
+	{ id = "seeTarget", label = "See your target's", button = "Show", words = "try preview sample test",
+		run = function(button) Try("target", button) end, desc = "The same for your target, to see a mob's colors." },
 
 	{ section = "At your cursor" },
 	{ key = "enabled", label = "Tooltips at your cursor", words = "anchor mouse corner", apply = Fixed,
-		desc = "Tooltips for units and things in the world show at your cursor, not in their fixed spot (yours to move in Edit Mode)." },
+		desc = "Unit and world tooltips show at your cursor. Off, they show in one spot you can move in Edit Mode." },
 	{ key = "follow", label = "Follow your cursor", sub = true, enabled = Anchoring, apply = Soon,
 		desc = "The tooltip moves with your cursor." },
 	{ key = "point", label = "Corner on your cursor", sub = true, enabled = Anchoring, items = corners, words = "anchor", apply = Soon,
-		desc = "Which corner of the tooltip sits on your cursor." },
+		desc = "Not for unit cards. They hang below your cursor." },
 	{ key = "x", label = "Offset right", sub = true, enabled = Anchoring, min = -ns.OFFSET, max = ns.OFFSET, step = 1, format = Px,
 		words = "horizontal x", apply = Soon, desc = "Moves it right of your cursor. Below zero moves it left." },
 	{ key = "y", label = "Offset up", sub = true, enabled = Anchoring, min = -ns.OFFSET, max = ns.OFFSET, step = 1, format = Px,
@@ -82,7 +85,7 @@ local told = {
 
 	{ section = "When they hide" },
 	{ key = "instantHide", label = "Hide at once", words = "instant fade", apply = Soon,
-		desc = "The tooltip goes the moment your mouse leaves someone, with no fade." },
+		desc = "The tooltip disappears as soon as your mouse leaves, with no fade." },
 	{ key = "hideInCombat", label = "Hide in combat", words = "fight", apply = Soon,
 		desc = "No tooltips for units or the world while you fight. Your bars and bags still show theirs." },
 	{ key = "hideOnTarget", label = "Hide on your target", apply = Soon,
@@ -98,7 +101,7 @@ local told = {
 		desc = "Default tooltips get a background color you pick." },
 	{ key = "colors.background", label = "Background color", color = true, sub = true, enabled = CustomBg },
 	{ key = "font", label = "Tooltip font", items = ns.FONTS, apply = function() ns.Fonts() end,
-		desc = "The font on default tooltips. Cards keep their own." },
+		desc = "The font on default tooltips. It doesn't change cards." },
 	{ key = "scale", label = "Tooltip size", min = 0.5, max = 2, step = 0.05, format = Pct, settle = true, words = "scale big small",
 		apply = function() T:Apply() end, desc = "How big the tooltip at your mouse is, cards too." },
 
@@ -116,20 +119,20 @@ local told = {
 	{ key = "colorBorder", label = "Border", sub = true, enabled = Theming, shown = Plain, words = "unit color" },
 	{ key = "colorName", label = "Name", sub = true, enabled = Theming, shown = Plain, words = "unit color" },
 	{ key = "bgTint", label = "Background tint", sub = true, enabled = Theming, shown = Plain, min = 0, max = 1, step = 0.05, format = Pct,
-		desc = "How much of their color washes into the background." },
+		desc = "How strongly their color tints the background." },
 	{ key = "danger", label = "Mark dangerous mobs", words = "elite rare boss level warning skull",
 		desc = "Mobs 3 levels above you, and elites you haven't outleveled, are marked in orange or red." },
 
 	{ section = "Elites, rares and bosses", shown = Plain },
-	{ key = "specialBorder", label = "Their own border", enabled = Theming, words = "special elite rare boss",
-		desc = "An elite, rare or boss gets a border in its own color." },
+	{ key = "specialBorder", label = "Special border", enabled = Theming, words = "special elite rare boss",
+		desc = "Elites, rares and bosses get a border in the colors below." },
 	{ key = "colors.elite", label = "Elite", color = true, sub = true, enabled = Special },
 	{ key = "colors.rare", label = "Rare", color = true, sub = true, enabled = Special },
 	{ key = "colors.rareelite", label = "Rare elite", color = true, sub = true, enabled = Special },
 	{ key = "colors.worldboss", label = "Boss", color = true, sub = true, enabled = Special },
 
 	{ section = "Reaction colors" },
-	-- (An enemy player's name wears it on a card whether units are colored or not.)
+	-- Cards use this for enemy players' names even when unit colors are off.
 	{ key = "colors.hostile", label = "Enemy", color = true, enabled = function() return T.db.theme or not Plain() end,
 		desc = "Hostile mobs and enemy players." },
 	{ key = "colors.neutral", label = "Neutral", color = true, enabled = Theming, desc = "Mobs that leave you alone until you hit them." },
@@ -137,7 +140,7 @@ local told = {
 		desc = "Friendly NPCs. Players show their class color unless you color by reaction." },
 	{ key = "grayTapped", label = "Gray out tapped mobs", enabled = Theming, desc = "A mob someone else tagged first shows in the Tapped color." },
 	{ key = "colors.tapped", label = "Tapped", color = true, sub = true, enabled = Tapped },
-	{ label = "All unit colors", button = "Reset", confirm = true, words = "reaction elite rare boss default",
+	{ id = "resetColors", label = "All unit colors", button = "Reset", confirm = true, words = "reaction elite rare boss default",
 		run = function()
 			for _, key in ipairs(UNIT_COLORS) do T.db.colors[key] = Shy.CopyTable(T.defaults.colors[key]) end
 			ns.Looks()
@@ -145,18 +148,18 @@ local told = {
 		desc = "Puts the reaction, elite, rare and boss colors back to their defaults." },
 
 	{ section = "Menus and markers" },
-	{ key = "emotes", label = "Emotes in unit menus", words = "thank wave right-click", apply = Soon,
+	{ key = "emotes", label = "Emotes in unit menus", words = "thank wave right-click", apply = Soon, enabled = Mouse,
 		desc = "Right-click someone's frame to thank them, wave or pick another emote." },
 	{ key = "strip", label = "Pings and markers on Shift", words = "raid target mark skull world marker",
 		apply = function() if ns.Strip then ns.Strip.Apply() end end,
 		desc = "Hold Shift with a target to ping or mark it. Right-click a marker to put it on the ground." },
 }
--- When they show, on top of Shift and a target. In the cockpit's bay they come and go with the cockpit.
+-- When the pings and markers may show at all. Next to ShyDock's cooldowns (docked), they follow that setting instead.
 if Shy.Settings.Shows then
 	Shy.Settings.Shows(told, "shytip-strip", "Pings and markers", {
 		words = "pings markers shift", shown = function() return T.db.strip == true end,
 		enabled = function()
-			if ns.Strip and ns.Strip.Docked() then return false, "In the cockpit they come and go with it." end
+			if ns.Strip and ns.Strip.Docked() then return false, "They follow your cooldown manager now." end
 			return true
 		end,
 	})

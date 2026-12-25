@@ -1,57 +1,63 @@
--- Reads the generated records in Data/*.lua. Each record is one string, parsed on first use:
+-- Reads the generated records in Data/*.lua. A record is one string with "^" between its fields, parsed on first use:
 --
---   quest   name ^ level ^ minLevel ^ maxLevel ^ side ^ classes ^ starts ^ ends
---           ^ zone ^ flags ^ preSingle ^ preGroup ^ exclusive ^ next ^ parent
---           ^ skill ^ minRep ^ maxRep ^ breadcrumbFor ^ goals ^ untilDone
---           ^ disabledBy ^ spec ^ trigger ^ breadcrumbs ^ xp ^ opens ^ needs ^ spell
---   npc     name ^ minLevel ^ maxLevel ^ rank ^ side ^ places ^ title ^ gives ^ takes ^ ground ^ path
---   object  name ^ places ^ gives ^ takes ^ ground ^ among
---   item    name ^ sources ^ more ^ begins ^ trade ^ asks
---   dungeon (dungeonInfo, five-player only)   short ^ low ^ high ^ map ^ places
---   offer   money ^ items ^ choices ^ spell ^ says   (Data/Offers.lua: what a quest gives besides XP and
---           what it asks for, as the server describes the quest; D.Offer)
---   story   what its giver says, lines apart by "\n" (Data/Stories.lua, with the names of items only quests
---           give: ns.data.given; D.Story)
+--   quest    name ^ level ^ minLevel ^ maxLevel ^ side ^ classes ^ starts ^ ends ^ zone ^ flags ^ preSingle ^ preGroup
+--            ^ exclusive ^ next ^ parent ^ skill ^ minRep ^ maxRep ^ breadcrumbFor ^ goals ^ untilDone ^ disabledBy
+--            ^ spec ^ trigger ^ breadcrumbs ^ xp ^ opens ^ needs ^ spell ^ visits
+--   npc      name ^ minLevel ^ maxLevel ^ rank ^ side ^ places ^ title ^ gives ^ takes ^ ground ^ path ^ shares
+--   object   name ^ places ^ gives ^ takes ^ ground ^ among
+--   item     name ^ sources ^ more ^ begins ^ trade ^ asks ^ given
+--   dungeon  short ^ low ^ high ^ map ^ places   (five-player dungeons only)
+--   offer    money ^ items ^ choices ^ spell ^ says   (see D.Offer)
 --
---   side     quest: "" anyone, "A", "H", or race IDs ("1/3/95"). NPC: factions it is friendly to ("A", "H", "AH").
---   starts   n<npc>, o<object>, i<item>          ends   n<npc>, o<object>
---   flags    r repeatable, h never offered (or not in the game yet), g raid, d dungeon, p PvP
---   goals    c<npc> kill, o<object> use, i<item> collect, k<npc>/<npc> kill any of,
---            s<item> an item the quest needs but doesn't count
+-- Quest fields:
+--   side         "" for anyone, "A", "H", or race IDs ("1/3/95")
+--   starts       n<npc>, o<object>, i<item>. ends is the same without items
+--   flags        r repeatable, h never offered or not in the game yet, g raid, d dungeon, p PvP
+--   preSingle    earlier quests. One of them has to be done
+--   preGroup     earlier quests. All of them have to be done. Doing a quest that excludes one counts too, but not for a
+--                negative ID
+--   goals        c<npc> kill, o<object> use, i<item> collect, k<npc>/<npc> kill any of these, s<item> an item the quest
+--                needs but doesn't count
+--   breadcrumbs  quests that only send you to this one
+--   xp           at the quest's level, if known
+--   opens        quests this one unlocks
+--   needs        items. The giver only offers the quest while you carry one of them
+--   spell        a spell you have to know first. A negative ID is a spell you must not know
+--   visits       creatures you're sent to without fighting them
+--
+-- NPC and object fields:
+--   side    the factions the NPC is friendly to: "A", "H" or "AH"
+--   rank    0 normal, 1 elite, 2 rare elite, 3 boss, 4 rare
+--   places  <map>[@<dungeon>]:<xxxxyyyy...>;... With @, it's inside that dungeon and the points are the entrances. An
+--           "a" or "h" after the dungeon is an entrance for one faction. For something with many spawns these are only
+--           the centers of its groups
+--   title   the text under the NPC's name ("Innkeeper")
+--   gives, takes   the quests it starts and ends
+--   ground  every spawn, when places has only the centers (D.Ground)
+--   path    where the NPC walks, one group for each stretch, its points in order (D.Path)
+--   shares  creatures that share its spawns
+--   among   an NPC found near most of the object's spawns
+--
+-- Item fields:
 --   sources  n<npc>:<percent> drops it, o<object> contains it, v<npc> sells it
---   places   <map>[@<dungeon>]:<xxxxyyyy...> ; ...   x and y in 0-9999 (hundredths of a percent of
---            the map). With @, the place is inside that dungeon and the points are its entrances;
---            "a" or "h" after the dungeon marks an entrance for one faction only. A thing with
---            many spawns lists only its cluster centers here.
---   ground   every spawn, in the places format, for things whose places are cluster centers (D.Ground)
---   path     where an NPC who walks goes, in the places format: each group one stretch of the way,
---            its points in the order walked (D.Path)
---   among    object: an NPC ID naming the creatures most of its spawns are near
---   preGroup all must be turned in first; a negative ID strictly, others unless a quest
---            exclusive with them was turned in instead
---   breadcrumbs  quests that only lead to this one        opens  quests this one unlocks
---   xp       the quest's XP at its own level, when known
---   needs    items, any one of which the giver waits to see in your bags before offering it
---   title    the NPC's subtitle ("Innkeeper")             gives, takes  quests it starts, ends
---   more     NPC IDs that also drop the item              begins  quests the item starts
---   trade    "t" for a trade good
---   asks     quests the item is for: counted, needed, or given to carry
+--   more     NPCs that also drop it, with no known chance
+--   begins   quests it starts
+--   trade    letters: t a trade good, h it can be traded, so it can be on the auction house
+--   asks     quests that need it
+--   given    quests that give it, when there's no other way to get it
 --
--- Every NPC and object with a location and every item with a source has a record, so anything
--- can be searched by name (D.NameHit). Data/Town.lua lists town services (D.Town).
--- A position is always (map, x, y) with integer x and y from 0 to 9999.
+-- A position is always map, x, y, with whole x and y from 0 to 9999 (hundredths of a percent of the map).
 --
--- The records of quests, NPCs, objects and items stand in long strings (ns.data.rows[kind]), a record a line
--- ("id^fields"), lowest ID first, a few dozen to a string: a file of strings loads far quicker than a table of them.
--- Only these read them:
---   D.Row(kind, id) -> text or nil     D.Has(kind, id) -> true or false (nothing made)
---   D.Each(kind[, needle[, pattern]])  every record, lowest ID first: for id, text in D.Each("npcs") do ... end. With
---       a needle, only the records that hold it (plain, or a pattern with `pattern` true), found a string at a time.
---       The needle can't hold or match a line break, and is never anchored.
---   D.EachAt(kind)                     the same walk, nothing made: id, the string the text stands in, its first byte
---       there and its last
---   D.Ids(kind) -> { id, ... }         every ID, lowest first (a new list)
---   D.Put(kind, id, text)              a record laid over the data's (false: none; nil: the data's again)
+-- The records of quests, NPCs, objects and items are packed in long strings (ns.data.rows[kind]), because those load
+-- much faster than a table. Each has a few dozen lines, "id^fields", lowest ID first. Read them with:
+--   D.Row(kind, id)             the text, or nil
+--   D.Has(kind, id)             whether there is one. Makes no garbage
+--   D.Each(kind[, needle[, pattern]])   for id, text in D.Each("npcs") do ... end, lowest ID first. With a needle, only
+--                               the records that contain it. pattern = true makes it a Lua pattern. It can't match a
+--                               line break or use ^ and $
+--   D.EachAt(kind)              the same without garbage: id, the string the text is in, its first and last byte there
+--   D.Ids(kind)                 every ID in a new list, lowest first
+--   D.Put(kind, id, text)       replaces a record. false removes it, nil brings back the data's
 
 local ADDON, ns = ...
 
@@ -64,8 +70,8 @@ local cache = { quests = {}, npcs = {}, objects = {}, items = {}, starts = {}, o
 local NONE = {}
 local rows = data.rows or NONE
 local firsts = {}                                            -- [kind] = the first ID in each of its strings
-local near = {}                                              -- [kind] = the string last found in
-local laid = { quests = {}, npcs = {}, objects = {}, items = {} }   -- D.Put's
+local near = {}                                              -- [kind] = the index of the last string used
+local laid = { quests = {}, npcs = {}, objects = {}, items = {} }   -- records replaced with D.Put
 
 local function Firsts(kind)
 	local list = firsts[kind]
@@ -78,13 +84,13 @@ local function Firsts(kind)
 end
 
 local floor, strByte, strFind = math.floor, string.byte, string.find
--- The string a record stands in, and where its text begins and ends there.
+-- Returns the string a record is in, and the first and last byte of its text there.
 local function Find(kind, id)
 	if type(id) ~= "number" then return nil end
 	local list = firsts[kind] or Firsts(kind)
 	local n = #list
 	if n == 0 or id < list[1] then return nil end
-	-- (Reads mostly come in ID order: the string last found, or the next, is tried first.)
+	-- Records are mostly read in ID order, so try the last string and the next one before searching.
 	local lo = near[kind]
 	if lo and list[lo] <= id and (lo == n or id < list[lo + 1]) then
 	elseif lo and lo < n and list[lo + 1] <= id and (lo + 1 == n or id < list[lo + 2]) then
@@ -114,7 +120,7 @@ function D.Row(kind, id)
 	return chunk and chunk:sub(from, to) or nil
 end
 
--- Returns the string holding the record and its byte span without copying a substring.
+-- Like D.Row, but without garbage: the string the record is in, and its first and last byte there.
 function D.RowAt(kind, id)
 	local over = laid[kind] and laid[kind][id]
 	if over ~= nil then
@@ -136,6 +142,7 @@ function D.Put(kind, id, text)
 	D.ForgetNames()
 end
 
+-- The IDs D.Put added that the data doesn't have.
 local function Laid(kind)
 	local ids = {}
 	for id, text in pairs(laid[kind] or NONE) do
@@ -162,13 +169,13 @@ function D.Ids(kind)
 	return ids
 end
 
--- The line holding byte `at`: where it begins.
+-- The first byte of the line that byte `at` is in.
 local function LineStart(chunk, at)
 	while chunk:byte(at - 1) ~= 10 do at = at - 1 end
 	return at
 end
 
--- The number written from byte a to b (digits only).
+-- The number in bytes a to b, which must all be digits.
 local function Digits(chunk, a, b)
 	local n = 0
 	for at = a, b do n = n * 10 + chunk:byte(at) - 48 end
@@ -178,7 +185,7 @@ end
 local function Walk(kind, needle, pattern, at)
 	local over, plain = laid[kind] or NONE, not pattern
 	local function Holds(text) return not needle or text:find(needle, 1, plain) ~= nil end
-	-- (Records laid over the data's come last.)
+	-- Records replaced with D.Put come last.
 	local extra, e = {}, 0
 	for id, text in pairs(over) do
 		if text and Holds(text) then extra[#extra + 1] = id end
@@ -205,7 +212,7 @@ local function Walk(kind, needle, pattern, at)
 					start = LineStart(chunk, at)
 					caret = chunk:find("^", start, true)
 					stop = chunk:find("\n", start, true)
-					-- (Found in the ID before the text: looked for again in the text.)
+					-- The match was in the ID, so look again in the text.
 					if at <= caret then
 						at = chunk:find(needle, caret + 1, plain)
 						if not at or at > stop then start = nil end
@@ -237,7 +244,6 @@ end
 
 function D.Each(kind, needle, pattern) return Walk(kind, needle, pattern, false) end
 
--- Every record as D.Each walks them, nothing made: id, the string it stands in, and its first and last byte there.
 function D.EachAt(kind) return Walk(kind, nil, nil, true) end
 
 local function Fields(text)
@@ -272,7 +278,7 @@ local function Pair(text)
 	return { id = tonumber(id), value = tonumber(value) }
 end
 
--- "n234,o31" -> { { kind = "n", id = 234 }, ... }; a kill-any group keeps its ids.
+-- "n234:12,o31" -> { { kind = "n", id = 234, chance = 12 }, { kind = "o", id = 31 } }. A "k" goal has `ids` as well.
 local function Tokens(text)
 	local out = {}
 	if not text or text == "" then return out end
@@ -292,11 +298,11 @@ local function Tokens(text)
 	return out
 end
 
--- Entrances marked for the other faction are skipped.
+-- The letter (as a byte) that marks the other faction's entrances. Those are skipped.
 local OTHER_SIDE = { Alliance = 104, Horde = 97 }
 
--- A way into a dungeon that lies near a door ShyWay knows (the tram's) is that door: the data marks the
--- entrance by the sign on the map, some yards from where the way in is walked through.
+-- The data has a dungeon's entrance at its icon on the map, which can be some way off from the real door. If ShyWay
+-- knows the door (the tram's), use that position instead.
 local DOOR_REACH = 300   -- yards
 
 local function DoorFor(map, x, y)
@@ -315,7 +321,7 @@ local function DoorFor(map, x, y)
 	return bestX or x, bestY or y
 end
 
--- Parses packed "<map>[@<dungeon>][a|h]:<xxxxyyyy...> ; ..." place groups without intermediate strings.
+-- Parses places (see the top) into { { map, dungeon, points = { x, y, ... } }, ... }. Reads bytes to make less garbage.
 local function Places(text)
 	local places = {}
 	if not text or text == "" then return places end
@@ -409,12 +415,10 @@ function D.Quest(id)
 			xp = Number(f[26]),
 			opens = Numbers(f[27]),
 			needs = Numbers(f[28]),
-			-- (The spell it asks you to know first; below zero, one it is closed by once you know it.)
 			spell = Number(f[29]),
-			-- (Creatures it only sends you to: to talk, to watch, to use something on. Never a fight.)
 			visits = Numbers(f[30]),
 		}
-		-- A negative preGroup ID is strict: no exclusive quest can stand in for it.
+		-- A negative ID becomes positive and goes into quest.strict.
 		for i, before in ipairs(quest.preGroup or {}) do
 			if before < 0 then
 				quest.preGroup[i] = -before
@@ -427,8 +431,8 @@ function D.Quest(id)
 	return quest or nil
 end
 
--- Where objective `index` of quest `id` was seen to advance in this game (QuestsSeen.lua: players, else the client's
--- quest map), as places; for a quest asking for an item ours know no source of. nil where nothing was seen.
+-- Where a quest's objective can be done, as places. This is for items with no known source, and comes from players or
+-- the game's quest map (Data/QuestsSeen.lua). nil when unknown.
 function D.GoalSeen(id, index)
 	local text = data.goalsSeen and data.goalsSeen[id]
 	if not text then return nil end
@@ -449,10 +453,11 @@ local function Counted(text)
 	return out
 end
 
--- What a quest gives besides XP, and what it asks for in its own sentence, as the server describes it:
--- { money (copper; below zero what it costs), items, choices ({ item, count } each), spell, says }. nil for
--- a quest the data has no word on. "$n" in the sentence is the player's name, "$g his:her;" a word by
--- their sex: D.Says writes them out.
+-- What a quest gives besides XP, or nil when unknown:
+--   money            in copper. Below zero it's what the quest costs
+--   items, choices   { { item, count }, ... }. You get all items and pick one of the choices
+--   spell            the spell it teaches or casts
+--   says             the sentence that says what to do. Use D.Says before showing it
 function D.Offer(id)
 	local offer = cache.offers[id]
 	if offer == nil then
@@ -469,7 +474,7 @@ function D.Offer(id)
 	return offer or nil
 end
 
--- Whether a quest only sends you to a creature (to talk, to watch, to use something on it): not a fight.
+-- Whether a quest sends you to this creature without a fight, to talk to it or use something on it.
 function D.Visits(id, npc)
 	local quest = id and D.Quest(id)
 	for _, each in ipairs(quest and quest.visits or {}) do
@@ -478,9 +483,9 @@ function D.Visits(id, npc)
 	return false
 end
 
--- What the quest data doesn't say of a quest (Data/Facts.lua): how many each goal asks for, and what one with
--- no XP number is reckoned to pay. D.Asked(id, index) -> how many, nil where it isn't known.
--- D.Reckoned(id) -> XP at the quest's own level, nil where the data has its own number or none is reckoned.
+-- Data/Facts.lua fills gaps in the quest records:
+--   D.Asked(id, index)   how many an objective needs, or nil when unknown
+--   D.Reckoned(id)       an estimate of the XP at the quest's level, for quests with no `xp`. Otherwise nil
 local function Facts(id)
 	local fact = cache.facts[id]
 	if fact == nil then
@@ -511,10 +516,10 @@ function D.Reckoned(id)
 	return fact and fact.pays or nil
 end
 
--- How long a kill takes and what fighting on pays (Data/Pace.lua), a number a level.
--- D.KillSeconds(level, class) -> seconds one kill of a creature of that level takes, the loot and the rest after
--- it in them: that class's (its ID), an ordinary character's without one. D.Fighting(level) -> XP a second from
--- fighting on. nil where the data isn't there.
+-- Data/Pace.lua has one number for each level. Both of these return nil without that data.
+--   D.KillSeconds(level, class)   seconds to kill, loot and recover from one creature of that level. class is a class
+--                                 ID. Without it you get an average character
+--   D.Fighting(level, class)      XP a second from killing creatures at that level
 local paces = {}
 local function Paced(key, text, level)
 	if not text then return nil end
@@ -534,7 +539,6 @@ function D.KillSeconds(level, class)
 	return tenths and tenths / 10 or nil
 end
 
--- XP a second fighting on at a level; for a class, by how fast it kills beside an ordinary character.
 function D.Fighting(level, class)
 	local hundredths = data.pace and Paced("floor", data.pace.floor, level)
 	if not hundredths then return nil end
@@ -543,7 +547,7 @@ function D.Fighting(level, class)
 	return hundredths / 100 * speed
 end
 
--- Substitutes player name, class, race, and sex tokens ($n, $c, $r, $g his:her;).
+-- D.Says fills in a quest text's codes: $n your name, $c your class, $r your race, "$g his:her;" by your sex.
 local says = { female = false }
 local function HisHer(his, her) return says.female and her or his end
 local function Plainly(word) return (word:gsub("%%", "%%%%")) end
@@ -570,15 +574,14 @@ function D.Says(text)
 	return text
 end
 
--- What a quest's giver says as it is offered, the player written in (Data/Stories.lua: the server's word), or nil.
+-- What the giver says when offering a quest, or nil. Lines end with "\n".
 function D.Story(id)
 	local story = data.stories and data.stories[id]
 	return story and D.Says(story) or nil
 end
 
--- An NPC's lists (places, gives, takes, shares) are parsed as each is first read: a farm weighs hundreds of creatures
--- and reads few of their lists. Its row's fields wait in npcLists.rows; a list read is set on the record, so each is
--- parsed once.
+-- An NPC's places, gives, takes and shares are only parsed when first read, because some callers go through hundreds of
+-- NPCs and need few of these. `at` has each one's field number and parser.
 local npcLists = { rows = setmetatable({}, { __mode = "k" }),
 	at = { places = { 6, Places }, gives = { 8, Numbers }, takes = { 9, Numbers }, shares = { 12, Numbers } } }
 npcLists.meta = { __index = function(npc, key)
@@ -615,7 +618,7 @@ function D.Npc(id)
 	return npc or nil
 end
 
--- Object lists (places, gives, takes) are parsed lazily on first read.
+-- The same for objects.
 local objLists = { rows = setmetatable({}, { __mode = "k" }),
 	at = { places = { 2, Places }, gives = { 3, Numbers }, takes = { 4, Numbers } } }
 objLists.meta = { __index = function(obj, key)
@@ -642,8 +645,9 @@ function D.Object(id)
 	return object or nil
 end
 
--- Direct raw-row readers for hot paths that do not need full cached NPC/object tables.
+-- Faster readers for code that goes through many NPCs and objects. They read the packed text without making records.
 do
+	-- The first and last byte of the field at pos, and where the next one starts. An empty field has first > last.
 	local function Span(chunk, pos, to)
 		if not pos then return nil, nil, nil end
 		if pos > to then return pos, to, nil end
@@ -668,7 +672,7 @@ do
 		return n * sign
 	end
 
-	-- Returns name, minLevel, maxLevel, rank, title, hasQuests without allocating Fields or cache.npcs entries.
+	-- Returns name, minLevel, maxLevel, rank, title, hasQuests. hasQuests is whether the NPC starts or ends any quest.
 	function D.NpcBrief(id)
 		local npc = cache.npcs[id]
 		if npc ~= nil then
@@ -713,7 +717,7 @@ do
 		return name, minLevel, maxLevel, rank, title, hasQuests
 	end
 
-	-- Locates the raw places field span for an NPC (field 6) or object (field 2).
+	-- Finds the places field, which is the 6th for an NPC and the 2nd for an object.
 	local function PlacesSpan(of, id)
 		local chunk, from, to = D.RowAt(of == "o" and "objects" or "npcs", id)
 		if not chunk then return nil end
@@ -730,7 +734,8 @@ do
 		return chunk, pos, fin
 	end
 
-	-- Scans non-dungeon map IDs in the raw places span; returns true on match (when `want` is given) or populates `out`.
+	-- Goes through the maps in a places field, leaving out dungeons. With `want`, returns whether that map is there.
+	-- Without it, sets out[map] = true for each.
 	local function ScanPlacesMaps(chunk, pos, fin, want, out)
 		local theirs = OTHER_SIDE[UnitFactionGroup("player")]
 		while pos <= fin do
@@ -768,7 +773,7 @@ do
 		return false
 	end
 
-	-- True when an NPC ("n") or object ("o") has a non-dungeon spawn on `map`, without parsing full records.
+	-- Whether an NPC ("n") or object ("o") spawns on a map. Dungeons don't count, here and below.
 	local mapNeedles = {}
 	local function MapNeedle(map)
 		local needle = mapNeedles[map]
@@ -806,8 +811,8 @@ do
 		return false
 	end
 
-	-- Populates `out[map] = true` for every non-dungeon map an NPC ("n") or object ("o") spawns on.
-	-- Also returns the raw row span (chunk, from, to) when read directly from data chunks so callers can skip re-indexing.
+	-- Sets out[map] = true for every map an NPC or object spawns on. It may also return chunk, from, to, which make a
+	-- D.ThingOnMap call for the same thing faster.
 	function D.MapsOf(of, id, out)
 		local isObj = of == "o"
 		local cached = (isObj and cache.objects or cache.npcs)[id]
@@ -845,10 +850,8 @@ do
 		return out
 	end
 
-	-- Reads name, side, title and writes non-dungeon (x, y) pairs on `map` into `outPoints` without parsing full records.
-	-- Jumps directly to `map:` via C-side string.find instead of iterating unrelated map groups.
-	-- Optional (chunk, from, to) from D.MapsOf bypasses Find() binary search when no D.Put override is active.
-	-- Returns name, side, title, nPoints (or nil when not on `map`).
+	-- Writes a thing's positions on a map into outPoints as x, y, x, y... and returns name, side, title and how many
+	-- numbers it wrote. Older numbers after those are left in outPoints. Returns nil when it isn't on that map.
 	function D.ThingOnMap(of, id, map, outPoints, chunk, from, to)
 		local isObj = of == "o"
 		local kindName = isObj and "objects" or "npcs"
@@ -920,6 +923,7 @@ do
 				while at + 7 <= groupEnd do
 					local b1, b2, b3, b4, b5, b6, b7, b8 = strByte(chunk, at, at + 7)
 					n = n + 2
+					-- 53328 is the byte of "0" (48) times 1111.
 					outPoints[n - 1] = b1 * 1000 + b2 * 100 + b3 * 10 + b4 - 53328
 					outPoints[n] = b5 * 1000 + b6 * 100 + b7 * 10 + b8 - 53328
 					at = at + 8
@@ -937,8 +941,7 @@ do
 	end
 end
 
--- Every spawn of an NPC or object, in the places format (parsed on first use), for shading
--- the map. Falls back to its places when those are already all its spawns.
+-- Every spawn of an NPC or object, as places.
 function D.Ground(thing)
 	if not thing.ground then
 		thing.ground = thing.spread and Places(thing.spread) or thing.places
@@ -946,8 +949,7 @@ function D.Ground(thing)
 	return thing.ground
 end
 
--- The way an NPC walks, in the places format (parsed on first use): each entry one stretch of it,
--- the points in the order walked. nil for an object, and for someone who stays where they stand.
+-- The path an NPC walks, as places, or nil. Each entry is one stretch with its points in order.
 function D.Path(thing)
 	if thing.path == nil then
 		thing.path = thing.walk and Places(thing.walk) or false
@@ -955,9 +957,8 @@ function D.Path(thing)
 	return thing.path or nil
 end
 
--- What players measured an item dropping in this game (Data/QuestsSeen.lua: "npc:chance;..."), laid over its sources:
--- the chance of a creature its sources name; one of the others that drop it (item.more: named with no chance)
--- becomes a source at that chance; the creatures the data places only for an item that lists no dropper.
+-- Puts the drop chances players measured (Data/QuestsSeen.lua, "npc:chance;...") into an item. A creature from
+-- item.more moves to item.sources. A creature the item doesn't list is only added when it lists no creatures at all.
 local function Measured(item, text)
 	local sources, dropper = item.sources, item.more ~= nil and item.more[1] ~= nil
 	for _, source in ipairs(sources) do
@@ -991,7 +992,6 @@ function D.Item(id)
 			return nil
 		end
 		local f = Fields(text)
-		-- (Field 5, letters: t a trade good, h it changes hands, so the auction house can have it.)
 		local kind = f[5] or ""
 		item = { id = id, name = f[1], sources = Tokens(f[2]), more = Numbers(f[3]), begins = Numbers(f[4]),
 			trade = kind:find("t", 1, true) ~= nil, hands = kind:find("h", 1, true) ~= nil,
@@ -1003,24 +1003,22 @@ function D.Item(id)
 	return item or nil
 end
 
--- What the game showed a creature doesn't drop, kept for the account (ShyQuestDB.drops; Hover.lua notes it):
--- by NPC ID, the items it was seen not to drop. The game names on a creature every objective it counts for;
--- the data's lists of who drops what are wider than that.
-D.dropsVersion = 0
+-- The data lists too many creatures for some items. The game's tooltip names every quest objective a creature counts
+-- for, so Hover.lua notes the items a creature turned out not to drop: ShyQuestDB.drops[npc][item] = true.
+D.dropsVersion = 0   -- goes up with every change
 
 local function Drops()
 	local db = ns.T and ns.T.db
 	return db and db.drops
 end
 
--- Whether the game showed this creature doesn't drop the item.
 function D.Dropless(npc, item)
 	local drops = Drops()
 	local seen = drops and drops[npc]
 	return seen ~= nil and seen[item] == true
 end
 
--- Notes whether a creature drops an item, as the game showed. Returns true when that changed anything.
+-- Saves whether a creature drops an item. Returns true if that's new.
 function D.NoteDrop(npc, item, drops)
 	local all = Drops()
 	if not all or not npc or not item then return false end
@@ -1040,7 +1038,7 @@ function D.NoteDrop(npc, item, drops)
 	return true
 end
 
--- Whether the data says this creature drops the item (the game may since have shown otherwise: D.Dropless).
+-- Whether the data says this creature drops the item. It doesn't check D.Dropless.
 function D.ListsDropper(id, npc)
 	local item = D.Item(id)
 	if not item then return false end
@@ -1053,7 +1051,7 @@ function D.ListsDropper(id, npc)
 	return false
 end
 
--- The NPCs that drop an item: { { npc, chance = in a hundred, nil where unknown }, ... }.
+-- The NPCs that drop an item: { { npc, chance }, ... }. chance is in percent, or nil when unknown.
 function D.Droppers(id)
 	local out, item = {}, D.Item(id)
 	for _, source in ipairs(item and item.sources or {}) do
@@ -1065,9 +1063,7 @@ function D.Droppers(id)
 	return out
 end
 
--- How seldom a drop comes, in words ("drops about 1 in 40"); nil for one that comes nearly every time
--- (nearer 1 in 1 than 1 in 2) or with no chance known.
---   short: the odds alone ("1 in 40"), for the end of a line that names what drops it.
+-- A drop chance as text: "drops about 1 in 40", or "1 in 40" with `short`. nil when unknown or above two in three.
 function D.OneIn(chance, short)
 	if not chance or chance <= 0 then return nil end
 	local kills = math.floor(100 / chance + 0.5)
@@ -1075,17 +1071,15 @@ function D.OneIn(chance, short)
 	return (short and "1 in %d" or "drops about 1 in %d"):format(kills)
 end
 
--- Whether a quest is an escort: someone is walked somewhere, and sets off when it is accepted
--- (Data/ByHand.lua's list; nothing in the game says so).
+-- Whether a quest is an escort, which starts as soon as you accept it. The game doesn't tell, so Data/ByHand.lua lists
+-- them.
 function D.Escort(id)
 	local byHand = data.byHand
 	return byHand ~= nil and byHand.escort ~= nil and byHand.escort[id] == true
 end
 
--- What brings out an NPC that stands nowhere until then (Data/Summons.lua), or nil:
--- { { kind = "d" | "f" | "o" | "i" | "q" | "e", ids = { ... }, chance = percent }, ... }
---   d a creature dies, f a fight with one, o an object used, i an item used, q a quest taken,
---   e a quest handed in.
+-- What makes an NPC appear that isn't in the world otherwise, or nil: { { kind, ids, chance = percent }, ... }.
+--   d a creature dies, f you fight one, o you use an object, i you use an item, q you accept a quest, e you turn one in
 local summoned = {}
 function D.Summons(npc)
 	local found = summoned[npc]
@@ -1103,15 +1097,14 @@ function D.Summons(npc)
 	return found or nil
 end
 
--- The NPC or object behind an "n", "c", "v" or "o" token.
+-- The record for a goal or source. Every kind but "o" is an NPC, so don't pass "i" or "s".
 function D.Thing(kind, id)
 	if kind == "o" then return D.Object(id) end
 	return D.Npc(id)
 end
 
--- What a thing looks like, for a hover's stage (Data/Looks.lua): an NPC ("n"), the display it wears, which
--- the game can draw without having met one; an object ("o"), its model's file. nil where unknown.
--- (Each kind is rows as wide as each other, lowest ID first: the row is found by halving, read off its digits.)
+-- What to draw for a thing in 3D, or nil: the display ID of an NPC ("n"), the model's file ID of an object ("o").
+-- Data/Looks.lua has one string for each, with rows of the same width sorted by ID, so this is a binary search.
 local function Digits(text, from, count)
 	local n = 0
 	for at = from, from + count - 1 do n = n * 10 + string.byte(text, at) - 48 end
@@ -1138,8 +1131,8 @@ function D.DungeonName(area)
 	return area and data.dungeons[area] or nil
 end
 
--- The five-player dungeons, lowest first: { area, name, short (the key guides and settings
--- use), low, high (the Group Finder's levels), map (instance map) }.
+-- The five-player dungeons, lowest level first: { { area, name, short, low, high, map }, ... }. Guides and settings use
+-- `short` as the key. low and high are the Group Finder's levels, map is the instance's map.
 local dungeons
 function D.Dungeons()
 	if not dungeons then
@@ -1166,8 +1159,7 @@ function D.StartsOnMap(map)
 	return list
 end
 
--- A quest-starting item worth seeking out (listed in Data/Starts.lua):
--- { id, quests, sources (as an item's sources) }, or nil.
+-- An item that starts a quest and is worth looking for (Data/Starts.lua): { id, quests, sources }, or nil.
 local startItems = {}
 function D.StartItem(id)
 	local start = startItems[id]
@@ -1184,11 +1176,9 @@ function D.StartItem(id)
 	return start or nil
 end
 
--- Whether a source of a quest-starting item can be counted on: anything that sells or holds it, or a
--- creature that drops it at least LONG_SHOT times in a hundred and isn't a rare spawn (which may not
--- be up at all). `least`: the lowest chance the item's sources have, which a dropper the data gives
--- no chance for is taken to drop it at.
-local LONG_SHOT = 20
+-- Whether it's worth going to this source for a quest-starting item. Rare creatures aren't, and neither are low drop
+-- chances. When the source's chance is unknown, `least` (from D.Least) is used.
+local LONG_SHOT = 20   -- percent
 function D.Sure(source, least)
 	if source.kind ~= "n" then return true end
 	local npc = D.Npc(source.id)
@@ -1206,8 +1196,7 @@ function D.Least(sources)
 	return least
 end
 
--- Whether a quest-starting item is a long shot: none of its sources can be counted on (D.Sure). One to
--- keep an eye out for while passing, not to go and grind for.
+-- Whether no source of a quest-starting item is worth going to (D.Sure).
 function D.LongShot(id)
 	local start = D.StartItem(id)
 	if not (start and start.sources[1]) then return false end
@@ -1227,9 +1216,7 @@ function D.StartItems()
 	return cache.startItems
 end
 
--- The quest-starting items a creature drops or sells (D.StartItem's sources that aren't objects): the item's ID, or
--- a list of them, lowest first, where it carries several; nil for none. Read off the records as they are written, once:
--- no record is parsed for it.
+-- The quest-starting items a creature drops or sells: one item ID, a list of them (lowest first), or nil.
 local carrying
 function D.Carrying(npc)
 	if not carrying then
@@ -1240,7 +1227,7 @@ function D.Carrying(npc)
 				id = tonumber(id)
 				local had = kind ~= "o" and carrying[id]
 				if kind == "o" or had == item then
-					-- (An object holds it; or the same creature both drops and sells it: one item, once.)
+					-- Leave out objects, and a creature that both drops and sells the item.
 				elseif not had then
 					carrying[id] = item
 				elseif type(had) == "number" then
@@ -1262,7 +1249,7 @@ if Shy.Memory then
 	end)
 end
 
--- Items a quest's giver waits to see in the bags before offering it (a quest's `needs`), sorted.
+-- Every item in any quest's `needs`, sorted.
 function D.OfferedWith()
 	if not cache.offeredWith then
 		cache.offeredWith = {}
@@ -1281,8 +1268,8 @@ function D.StartMaps()
 	return cache.maps
 end
 
--- Every record name of a kind ("quests", "npcs", "objects", "items") for searching:
--- { { id, lower-case name }, ... }, built on first use without parsing the records.
+-- Every name of a kind ("quests", "npcs", "objects", "items"), sorted by name: { { id, lower-case name }, ... }. The
+-- first call is slow, and the list takes a lot of memory.
 local names = {}
 function D.Names(kind)
 	local list = names[kind]
@@ -1300,7 +1287,6 @@ function D.Names(kind)
 	end
 	return list
 end
--- The lists let go of (they are read again when next asked for), and how many names they hold now.
 function D.ForgetNames()
 	names = {}
 end
@@ -1311,13 +1297,13 @@ function D.NamesKept()
 end
 if Shy.Memory then Shy.Memory.Cache("quest data: names listed", D.ForgetNames, D.NamesKept) end
 
--- Names as the finder looks them up (ns.data.names, written beside each kind's records): every name of a kind in
--- lower case, in order, a line each, the name and its IDs after a tab. Searched by the string's own find, so
--- nothing is built for it and nothing is made but what is found.
---   D.NameHit(kind, needle, from) -> on, first, last, begins   the next name from byte `from` holding `needle` (lower
---       case, no tab or line break): where to look on from, where its IDs stand (first to last), and whether the
---       name begins with it. A needle "\n" .. text finds only the names that begin with text. nil: no more
---   D.NameIds(kind, first, last, out) -> out, n                 those IDs, into `out`
+-- Searching by name, for the finder. ns.data.names[kind] is one string with a line for each name: the name in lower
+-- case, a tab, and its IDs with commas between them.
+--   D.NameHit(kind, needle, from)      the next name that contains `needle`, starting at byte `from`. Returns nil when
+--                                      there are no more, or: the `from` for the next call, the first and last byte of
+--                                      its IDs, and whether the name starts with the needle.
+--                                      The needle must be lower case. "\n" .. text finds only names starting with text
+--   D.NameIds(kind, first, last, out)  writes those IDs into `out`. Returns out and how many
 function D.NameHit(kind, needle, from)
 	local list = data.names and data.names[kind]
 	if not list then return nil end
@@ -1328,7 +1314,7 @@ function D.NameHit(kind, needle, from)
 		local tab, stop = list:find("\t", b + 1, true), list:find("\n", b + 1, true)
 		if not stop then return nil end
 		if tab and tab < stop then return stop, tab + 1, stop - 1, lead or list:byte(a - 1) == 10 end
-		-- (Found among the IDs: on to the next line.)
+		-- The match was in the IDs, so go on to the next line.
 		from = stop
 	end
 end
@@ -1350,7 +1336,7 @@ function D.NameIds(kind, first, last, out)
 	return out, n
 end
 
--- A record's name, without parsing the record.
+-- Only the name, which is faster than reading the whole record.
 function D.Name(kind, id)
 	local over = laid[kind] and laid[kind][id]
 	if over ~= nil then
@@ -1364,17 +1350,19 @@ function D.Name(kind, id)
 	return chunk:sub(from, (stop and stop <= to) and stop - 1 or to)
 end
 
--- A name the game keeps for itself ("[DNT] Kill Credit: ...", "DNT KILL CREDIT"): an unseen creature a quest's
--- count is credited to, nobody to find or target.
+-- Whether a name is one of the game's invisible creatures that only count quest progress, like "[DNT] Kill Credit".
+-- You can't find or target those.
 function D.Internal(name)
 	return type(name) == "string" and (name:find("^%[DNT%]") ~= nil or name:find("^DNT ") ~= nil)
 end
 
--- What the game itself showed of an NPC, kept for the account (ShyQuestDB.shops; Bags.lua notes
--- it): 0 no shop, 1 buys and sells, 2 also repairs. Nothing in the client's files says who keeps
--- a shop, so the lists in Data/Town.lua give way to these.
-D.NO_SHOP, D.SHOP, D.REPAIRS = 0, 1, 2
-D.shopsVersion = 0
+-- Vendors you've been to (ShyQuestDB.shops, saved by Bags.lua). The game's files don't say who is a vendor, so these
+-- correct the lists in Data/Town.lua.
+D.NO_SHOP, D.SHOP, D.REPAIRS = 0, 1, 2   -- D.REPAIRS buys and sells too
+D.shopsVersion = 0                       -- goes up with every change
+
+-- The services this affects. An NPC seen as a vendor is added to a list if it's at least the value here. With false,
+-- NPCs are only taken off it.
 local SHOPS = { vendor = D.SHOP, repair = D.REPAIRS, ammo = false, bags = false, reagents = false, food = false, poisons = false,
 	trade = false }
 
@@ -1390,8 +1378,8 @@ end
 
 local town = {}
 
--- Notes what an NPC showed. A shop seen open is not taken back by a window without one, unless
--- the player says so (`sure`). Returns true when that changed anything.
+-- Saves what an NPC is (D.NO_SHOP and so on). A known vendor only becomes D.NO_SHOP with `sure`, when the player says
+-- so. Returns true if that's new.
 function D.NoteShop(id, what, sure)
 	local shops = Shops()
 	if not shops or not id then return false end
@@ -1403,13 +1391,13 @@ function D.NoteShop(id, what, sure)
 	return true
 end
 
--- Town services of `kind` (flight, inn, bank, auction, stable, repair, spirit, battle, profession, vendor, ammo,
--- bags, reagents, food, poisons, trade: NPC IDs; mail, stone: object IDs), or the trainers titled `title`.
+-- The IDs of everyone with a town service, or of the trainers with this title.
+--   kind   flight, inn, bank, auction, stable, repair, spirit, battle, profession, vendor, ammo, bags, reagents, food,
+--          poisons, trade. mail and stone are object IDs, all others NPC IDs
 function D.Town(kind, title)
 	local key = title and ("t:" .. title) or kind
 	local list = town[key]
 	if not list then
-		-- (A data set may carry no town at all.)
 		local from = title and data.trainers or data.town
 		list = from and Numbers(from[title or kind])
 		list = list or {}
@@ -1433,7 +1421,6 @@ function D.Town(kind, title)
 	return list
 end
 
--- The professions trainers teach, by name (the game's), and the trainers of one.
 function D.Professions()
 	if not town.professions then
 		town.professions = {}
@@ -1449,8 +1436,8 @@ function D.ProfessionTrainers(name)
 	return town[key]
 end
 
--- The levels a class trainer teaches, as a set ({ [6] = true, ... }), or nil for one that teaches every level
--- (the starting areas' trainers teach only the first few).
+-- The levels a class trainer has spells for: { [6] = true, ... }. nil means all. Trainers in the starting areas only
+-- teach the first few.
 local teaches = {}
 function D.Teaches(id)
 	local set = teaches[id]
@@ -1475,9 +1462,11 @@ function D.TrainerTitles()
 	return town.titles
 end
 
--- The rare creatures (rare and rare elite) standing on a map: { { id, name, level, low, high, rank, points = { x, y,
--- ... }, path = { { x, y, ... } a stretch walked, ... } or nil, display (the look it wears, or nil) } }, x and y 0 to 9999. The
--- rares that may stand on each map are listed beside the records (data.raresOn); only those are read whole.
+-- The rare and rare elite creatures on a map: { { id, name, level, low, high, rank, points, path, display }, ... }.
+--   level    as text (D.LevelText). low and high are the numbers
+--   points   { x, y, x, y, ... }
+--   path     { { x, y, ... }, ... }, one list for each stretch it walks, or nil
+--   display  its display ID (D.Look), or nil
 local raresOn = {}
 function D.Rares(map)
 	local known = raresOn[map]
@@ -1510,7 +1499,7 @@ if Shy.Memory then
 	end)
 end
 
--- "level 12-13", with the rank when not normal ("level 20 elite").
+-- "level 12-13", or "level 20 elite".
 local RANKS = { [1] = "elite", [2] = "rare elite", [3] = "boss", [4] = "rare" }
 function D.LevelText(npc)
 	if npc.maxLevel == 0 then return nil end
@@ -1519,8 +1508,7 @@ function D.LevelText(npc)
 	return "level " .. level .. (rank and (" " .. rank) or "")
 end
 
--- The task manager: how many records have been read so far and the spawn points read with them, as
--- counters; each kind's records as a table to weigh.
+-- For the task manager: how many records and spawn points have been parsed, and the memory they use.
 if Shy.Memory and Shy.Counters then
 	local KINDS = { "quests", "npcs", "objects", "items" }
 	local READ, SPAWNS = {}, {}

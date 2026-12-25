@@ -1,23 +1,22 @@
--- The party-sync wire format of the other quest addon (its addon message prefix, Wire.PREFIX; message
--- version 5), so groups share quest progress with either addon. Format only; Party.lua decides what is sent.
+-- Packs and unpacks party messages in another quest addon's format, message version 5, so both addons can share quest
+-- progress. Party.lua decides what is sent.
 --
--- A message is one Lua table, packed as the value of key 1 of a one-entry outer table.
--- Each object starts with a type byte:
+-- A message is one Lua table, packed as key 1 of an outer table. Each value starts with a type byte:
 --      32..253   the integer (byte - 32): 0 to 221
 --      12, 13    one byte follows: an integer under 255 (13 negative)
 --      14, 15    two bytes, big-endian: under 65530 (15 negative)
 --      2, 3      four bytes (3 negative)        4, 5   eight bytes (5 negative)
 --      6         four bytes: an IEEE single
 --      7, 8      a string: one (7) or two (8) length bytes, then its bytes
---      9         four bytes: the hash of a string seen earlier in this message (read, never written)
+--      9         four bytes: the hash of a string earlier in this message (we read these but never write them)
 --      10, 11    a keyed table: a count (one byte, two for 11), then key, value pairs
 --      20,21,22  a list: a count (one, two or four bytes), then the values
 --      16, 17    false, true        1, 18, 19   nil
 -- A message can't contain a zero byte: 0 is written as 238, 237 as 237 1, 238 as 237 2.
 --
--- An addon message is 255 bytes at most. That addon's messaging library splits longer ones into parts with a first byte of
--- 1 (first), 2 (more) or 3 (last), and prefixes a whole message that starts with such a byte with 4.
--- What is sent here always fits one part and begins with "!", so it needs no mark.
+-- An addon message holds 255 bytes. Longer ones are split into parts that start with byte 1 (first), 2 (middle) or 3
+-- (last). A whole message that would start with one of those bytes gets a 4 in front. Ours always start with "!", so
+-- they never need it.
 
 local ADDON, ns = ...
 
@@ -25,7 +24,7 @@ local Wire = {}
 ns.Wire = Wire
 
 Wire.PREFIX = "questie"
-Wire.VERSION = 5             -- the message version: readers take any 5.x
+Wire.VERSION = 5             -- the message version. Any 5.x is readable
 Wire.LONGEST = 255           -- bytes in one addon message
 
 local CONTROL, ZERO = 237, 238
@@ -83,11 +82,11 @@ local function PutString(out, value)
 	for i = 1, #value do PutByte(out, byte(value, i)) end
 end
 
--- A table's keys in a stable order: numbers, then strings.
+-- Sorted, numbers first, so the same table always packs the same.
 local function Keys(value)
 	local keys = {}
 	for key, v in pairs(value) do
-		if v then keys[#keys + 1] = key end      -- false values are omitted, as the format does
+		if v then keys[#keys + 1] = key end      -- the format leaves out false values
 	end
 	table.sort(keys, function(a, b)
 		if type(a) ~= type(b) then return type(a) == "number" end
@@ -141,7 +140,6 @@ function Put(out, value)
 	end
 end
 
--- A table as the bytes of one message.
 function Wire.Encode(packet)
 	local out = {}
 	PutNumber(out, 1)
@@ -167,7 +165,7 @@ local function GetByte(read)
 		read.at = read.at + 1
 		return which == 1 and CONTROL or ZERO
 	end
-	return value       -- nil past the end: the caller's arithmetic errors and Decode's pcall catches it
+	return value       -- nil past the end. The caller then errors, and Decode's pcall catches it
 end
 
 local function GetBytes(read, count)
@@ -190,7 +188,7 @@ local function Remember(read, value)
 	return value
 end
 
--- An IEEE single from its 32 bits.
+-- The number a 32-bit IEEE float stands for.
 local function Single(bits)
 	local sign = bits >= 2147483648 and -1 or 1
 	local expo = floor(bits / 8388608) % 256
@@ -243,7 +241,7 @@ function Get(read)
 	return nil       -- 1, 18, 19
 end
 
--- The table a message carries, or nil. Input is untrusted: it may be truncated or garbage.
+-- Returns the message's table, or nil. The text comes from other players, so it can be cut off or garbage.
 function Wire.Decode(text)
 	local read = { text = text, at = 1, seen = {} }
 	local ok, outer = pcall(GetTable, read, 1)
@@ -254,9 +252,9 @@ end
 -- Parts
 
 local FIRST, NEXT, LAST, WHOLE = 1, 2, 3, 4
-local MOST_PARTS = 8         -- drop a message split into more parts than this
+local MOST_PARTS = 8         -- a message in more parts than this is dropped
 
--- A message as the addon messages to send: itself when it fits, else marked parts of 254 bytes.
+-- Splits a message into the addon messages to send.
 function Wire.Frames(text)
 	if #text <= Wire.LONGEST then return { text } end
 	local size = Wire.LONGEST - 1
@@ -270,7 +268,8 @@ function Wire.Frames(text)
 	return frames
 end
 
--- One addon message from `from`. Returns the whole message once complete; `parts` is the caller's buffer.
+-- Takes one addon message and returns the whole message, or nil until its last part is in. `parts` is a table the
+-- caller keeps for the unfinished ones.
 function Wire.Receive(parts, from, text)
 	local mark = byte(text, 1)
 	if not mark or mark > 9 then return text end

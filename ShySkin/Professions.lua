@@ -1,41 +1,22 @@
--- The professions window: a window of our own in place of the game's (ProfessionsFrame, in load-on-demand
--- Blizzard_Professions). The game's window stays the panel the game opens and closes (a profession's spell, the
--- professions key, a recipe link, Escape), emptied and taking no mouse: every piece of it goes to the attic
--- (Shop.lua). Ours is a child of it, so it opens and closes with it, in a fight too, and its size never changes.
+-- The professions window, in place of Blizzard's ProfessionsFrame (load-on-demand Blizzard_Professions).
 --
--- Two pages. Your professions: a card for each primary profession on its painting, with its skill, its spells and
--- Unlearn, and one each for Cooking, Fishing and First Aid; a slot you haven't filled says what to do, in the game's
--- words.
--- A profession's recipes, a workbench:
---   the band: your rank and your skill to its cap, a glow on the bar for where Create all should take you;
---   the list, as wide as its filter needs: its own filter (All, Can make, Skill-ups, To learn, and with the auction
---   house's prices Profit: the recipes you know that pay, best first, then the ones you could learn now that would,
---   each with its profit), then your favorites and the game's categories
---   under the family's group heads (a category with a point to gain washed from the left in the best color in it),
---   each recipe's name in the game's difficulty color with the chance of a point and how many you can make (a name
---   leaves out what every recipe in its category starts with, as its head says it: "Enchant Chest - ");
---   a right click on one you know: favorite and tracking;
---   in the title strip, the search (a name, or an item level as the game reads one) and a funnel with the game's
---   sources and slots;
---   the recipe on a stage: the profession's painting under a light, what it makes in its quality's color, star and
---   pin; where it takes your skill (its colors laid over the ranks, you on them); what it needs nearby, and the
---   recipe that builds it when you know one; its reagents, have against need and the bank's count (and, with prices,
---   what they cost); for an enchant, the item it goes on: picked from what you have, or left for the cursor to ask;
---   what it is worth: what it sells for against its reagents, what you lack and whether your gold
---   covers it, a recipe you don't know's own price and the crafts that pay it back; what it makes
---   as the game describes it, or what an enchant does; the foot: a count you step or type where more than one can be
---   made, the skill it should give, Create all, Create in the game's own word; while making,
---   the batch on one bar, a piece for each, the ones that gave a point lit; for a recipe you don't know yet, where
---   to learn it.
--- Down the right edge, tabs as the spellbook's: your professions, then each one with recipes, its skill under it.
+-- Blizzard's frame still opens and closes as normal. Its contents move to the attic (Shop.lua) and it takes no mouse.
+-- Our window is a child of it, so it opens and closes with it, in combat too.
 --
--- Opening a profession and a profession's spells are casts, so those buttons are secure, and like the spellbook the
--- window can't be dragged in a fight. Crafting is the game's own two calls from Create's click, as its window makes
--- them: C_TradeSkillUI.CraftEnchant onto the item picked for an enchant, else CraftRecipe (for an enchant with no item
--- picked, the cursor then asks for one).
--- A recipe the game opens (a tracked one clicked) is the one shown. Another addon asks for one with a count, and to
--- make them, through Shy.addons.Skin:Make (ShyQuest's errands); opening its profession is the asker's secure cast.
--- Built out of a fight: a window first loaded in one stays the game's until it ends.
+-- Two pages. "book": a card for each of your professions. "craft": one profession's recipes.
+-- Names used below for the craft page:
+--   band: the row under the title, with your rank and skill bar
+--   stage: the area that shows the picked recipe
+--   ribbon: the bar with the recipe's difficulty colors over the skill ranks
+--   lead: the words every recipe in a category starts with ("Enchant Chest"), left out of its rows
+--   funnel: the menu with Blizzard's source and slot filters
+--   convey: the progress bar while you craft
+--
+-- Opening a profession is a cast, and so are its spells. Those buttons are secure, so the window can't be dragged in
+-- combat. It is also built out of combat: loaded in a fight, Blizzard's window shows until the fight ends.
+--
+-- Other addons can request a recipe with Shy.addons.Skin:Make. The caller must open the profession with a secure
+-- button.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -50,38 +31,38 @@ local TAB = ns.SIDE_TAB
 
 local L = {
 	w = 800, h = 580, pad = 10,
-	band = 34,               -- the head band under the title strip: rank, skill, what's ahead
-	key = 22, barIn = 3,     -- its row (Link's height) and the skill bar's inset from the row's top and foot
-	bandGap = 12,            -- between the rank, the bar, what's ahead and Link
-	list = 292,              -- the list's width, at the least (its filter may need more)
-	seg = 24,                -- its filter
-	head = 28, fold = 20, row = 30, rowGap = 2, groupTop = 3, groupFoot = 4, between = 4,   -- a group's head and its fold, a recipe row
-	rail = 17, branch = 26, indent = 28,   -- the group's rail, where a branch ends, where its rows begin
+	band = 34,
+	key = 22, barIn = 3,     -- the band's row, and the skill bar's inset from its top and bottom
+	bandGap = 12,
+	list = 292,              -- the list's smallest width (its filter may need more)
+	seg = 24,                -- the list's filter
+	head = 28, fold = 20, row = 30, rowGap = 2, groupTop = 3, groupFoot = 4, between = 4,   -- the list's groups and rows
+	rail = 17, branch = 26, indent = 28,   -- x of a group's rail, of its branches' ends and of its rows
 	gap = 20,                -- between the list and the recipe
-	right = 16,              -- the recipe's and the band's right margin: what stands at the right hangs from it
-	out = 62, reag = 34,     -- the made item's slot, a reagent's
-	cardH = 44,              -- a reagent's card (two a row share the recipe's width)
+	right = 16,              -- the right margin
+	out = 62, reag = 34,     -- the slots for the item made and for a reagent
+	cardH = 44,              -- a reagent's card
 	foot = 28,
-	qty = 96,                -- the count's plate
-	create = 112, createAll = 132,   -- Create, and Create all beside it
+	qty = 96,                -- the count's stepper
+	create = 112, createAll = 132,
 	clear = 20,              -- the × that clears an enchant's item
-	rowEnd = 5, rowSep = 4,  -- a row's right edge to what stands at it (count, odds, pin), and between two of those
-	most = 999,              -- the most a count may be
+	rowEnd = 5, rowSep = 4,  -- a row's right margin, and the gap between its count, chance and pin
+	most = 999,              -- the highest count
 	ask = 10,                -- seconds a recipe asked for waits for the game to list it
-	batch = 7,               -- the batch's bar
-	cut = 5, cutEvery = { 1, 5, 10, 25, 50, 100, 250 },   -- the least room between its cuts, and the steps they may take
-	pane = 148, cardGap = 8, -- a primary profession's card, and between two cards
-	cardIn = 14, cardIcon = 36, -- a card's inset, its profession's picture
+	batch = 7,               -- the progress bar's height
+	cut = 5, cutEvery = { 1, 5, 10, 25, 50, 100, 250 },   -- the least room between its cuts, and how many crafts apart
+	pane = 148, cardGap = 8, -- a primary profession's card
+	cardIn = 14, cardIcon = 36,
 	spell = 34,              -- a profession spell's slot
-	unlearn = 22,            -- a primary card's Unlearn
+	unlearn = 22,
 }
-L.head0 = HEAD.line + UI.LINE   -- the header's foot
+L.head0 = HEAD.line + UI.LINE   -- the bottom of the title bar
 L.segTop = L.head0 + L.band + 8
 L.listTop = L.segTop + L.seg + 6
 L.top = L.head0 + 46
 local ICON = Shop.ICON
 local DIFF = Enum.TradeskillRelativeDifficulty
--- The game's own colors, what each says about a point, and which is best.
+-- Color, words, and rank (1 is the best for skill-ups).
 local DIFFICULTY = {
 	[DIFF.Optimal] = { DIFFICULT_DIFFICULTY_COLOR, "Always a skill-up", 1 },
 	[DIFF.Medium] = { FAIR_DIFFICULTY_COLOR, "Usually a skill-up", 2 },
@@ -104,23 +85,24 @@ local WORDS = {
 	build = "Build one: %s", createAll = "Create all", enchantAll = "Enchant all", allN = "%s (%d)",
 	worth = "About |cffffffff+%d|r skill",
 	making = "Making %d of %d", secLeft = "%d sec left", minLeft = "%d min left", learn = "How to learn it",
-	short = "Short of reagents", missing = "Something it needs is missing", needsA = "Needs %s", readyIn = "Ready in %s",
+	short = "Missing reagents", missing = "Something it needs is missing", needsA = "Needs %s", readyIn = "Ready in %s",
 	cantNow = "You can't make this right now",
 	target = "Item to enchant", targetLater = "or pick it after you click Enchant", pickTarget = "Pick an item",
 	pickSay = "From your bags or what you wear", worn = "You wear it", inBags = "In your bags", inBagsN = "%d in your bags",
 	noTargets = "Nothing you have takes this enchant",
-	favorite = "Favorite", unfavorite = "Not a favorite", track = "Track", untrack = "Stop tracking",
+	favorite = "Favorite", unfavorite = "Unfavorite", track = "Track", untrack = "Stop tracking",
 	trackSay = "Its reagents count up on your screen as you gather them.",
 	link = "Link", post = "Post it in", theirs = "%s [%s]",
-	profit = "Profit", forProfit = "Make for profit", learnProfit = "Learn for profit", paying = "%d make a profit",
+	profit = "Profit", forProfit = "Make for profit", learnProfit = "Learn for profit", paying = "%d with a profit",
 	worthHead = "Worth", gain = "Profit %s", loss = "Loss %s", unpriced = "Not priced yet", sells = "Sells for",
 	vendorPays = "A vendor pays", reagentsCost = "Reagents", profitCell = "Profit", lossCell = "Loss", noPrice = "No price",
-	afterCut = "after the auction house's %d%% cut", lack = "You're missing %s of them",
-	lackPoor = "You're missing %s of them, more than you have", recipeCost = "The recipe costs %s", payback = ", paid back in %d",
+	afterCut = "after the auction house's %d%% cut", lack = "Missing reagents cost %s",
+	lackPoor = "Missing reagents cost %s, more than you have", recipeCost = "Recipe: %s", payback = ", paid back in %d crafts",
+	paybackOne = ", paid back in 1 craft",
 	showAll = "Show all", noneHidden = "Nothing is hidden.",
-	choose = "Choose", fewer = "Fewer", more = "More",   -- (the gamepad's)
+	choose = "Choose", fewer = "Fewer", more = "More",   -- gamepad only
 }
--- The secondary professions' cards: the game's painting and words for each.
+-- The secondary professions' cards: atlas, name and the text for one you haven't learned (global string names).
 local SECONDARY = {
 	cook = { "Profession-overview-card-generic-cooking", "PROFESSIONS_COOKING", "PROFESSIONS_COOKING_MISSING" },
 	fish = { "Profession-overview-card-generic-fishing", "PROFESSIONS_FISHING", "PROFESSIONS_FISHING_MISSING" },
@@ -128,47 +110,47 @@ local SECONDARY = {
 }
 
 local M              -- the module
-local own = { waiting = {} }   -- our frames, made once; items asked of the server, drawn again once they come
-local folds = {}     -- group -> folded, for the session
-local prof           -- the profession open
-local heads = {}     -- its groups in the list's order: { key, name, recipes }
-local tally = { all = 0, make = 0, ups = 0 }   -- what each filter would show (the learned ones)
-local picked         -- the recipe shown
+local own = { waiting = {} }   -- our frames; waiting: item IDs asked of the server
+local folds = {}     -- group key -> folded, for this session
+local prof           -- the open profession's info
+local heads = {}     -- its groups in list order: { key, name, recipes }
+local tally = { make = 0, ups = 0 }   -- how many recipes those filters would show
+local picked         -- the recipe shown (its recipe info)
 local count = 1      -- how many Create makes
-local allOf = 0      -- what Create all makes now (0: there's no Create all)
-local target         -- the item an enchant goes on ({ recipe, guid }): kept until cleared, another recipe shown, or it's gone
-local prefixes = {}  -- category -> { lead: what every recipe seen in it starts with up to " - " (false once one doesn't), n }
-local folded = {}    -- recipe -> already counted into prefixes
-local listW = L.list -- the list's width: its filter's whole, at the least L.list
-local wanted         -- a craft clicked for and not begun: { recipe, total, icon, color }; nothing is under way until its cast starts
-local making         -- crafting: { recipe, total, skill (at the start), last (skill), ups (craft -> gave a point), icon, color, span (a cast's seconds) }
+local allOf = 0      -- how many Create all makes (0: it can't be used)
+local target         -- the item to enchant: { recipe, guid }
+local prefixes = {}  -- category -> { lead (false: its recipes share none), n }
+local folded = {}    -- recipe -> already counted in prefixes
+local listW = L.list
+local wanted         -- a craft asked for whose cast hasn't started: { recipe, total, icon, color }
+-- The batch being made: { recipe, total, icon, color, skill (at the start), last (the last skill seen), ups (nth craft ->
+-- it gave a skill-up), span (seconds a cast takes) }
+local making
 local page = "book"  -- "book" (your professions) or "craft" (a profession's recipes)
-local mode = "all"   -- the list's filter
-local mouse          -- the game's window took the mouse before we emptied it
-local theirs         -- the game's two list filters as we found them: given back when this is switched off
-local seen = {}      -- professionID -> the skill last drawn, so a point gained shows
-local toast          -- { text, untilTime }
-local made = {}      -- recipe -> what one craft makes and needs, for pricing ({ item, count, reagents }), or false
-local plans = {}     -- recipe -> its plan at the auction house's prices (the list's), or false; let go when prices change
-local byLevel        -- the search is a level range ("~20", "20-30"), not words
-local hidden = 0     -- sources and slots the funnel leaves out
-local asked          -- a recipe to show once the game lists it ({ id, n, at }): asked for (T:Make), or the game opened it
-local reveal         -- the recipe just shown that way: the list scrolls to it
+local mode = "all"   -- the list's filter, one of MODES
+local mouse          -- whether Blizzard's window took the mouse, to restore it
+local theirs         -- Blizzard's two list filters as we found them, to restore them
+local seen = {}      -- professionID -> the skill last drawn, to notice a skill-up
+local toast          -- the skill-up message: { text, at (when it ends) }
+local made = {}      -- recipe -> { item, count, reagents } for one craft, or false
+local plans = {}     -- recipe -> its CraftPlan, or false; emptied when prices change
+local byLevel        -- the search is a level range ("~20", "20-30"), not a name
+local hidden = 0     -- how many sources and slots the funnel hides
+local asked          -- a recipe to show once the game lists it: { id, n, at }
+local reveal         -- the recipe the list should scroll to
 local Refresh, Stale
 
 local function Frame() return ProfessionsFrame end
 
--- A list head's hover stands past the window's left edge (its right, past the tabs, where the left has no room).
+-- Tooltips on list heads go left of the window, or right of the tabs if there's no room.
 local SIDE = { side = "LEFT", reach = TAB.w }
--- The game's tooltip for a piece of the window, at its picture's top right corner.
 local function TipAt(piece) return UI.GameTipAt(piece, piece.icon) end
 
--- Where the recipe starts: past the list, whose width its filter sets (LayList).
+-- The recipe's left edge. LayList sets listW.
 local function DetailX() return L.pad + listW + L.gap + 9 end
--- The split between the list and the recipe.
 local function SplitX() return L.pad + listW + L.gap / 2 end
 
--- The room the recipe has now: the window flows, so what is measured is laid at its body's width (UI.Body).
+-- The recipe's width now. The window can be resized.
 local function Wide() return math.floor(UI.BodySize(own.box) - DetailX() - L.right) end
 
 local function Text(parent, font, color)
@@ -181,14 +163,13 @@ end
 
 local function Dot() return " \194\183 " end
 
--- Words in one of the game's colors (a difficulty's, an item quality's).
 local function Hued(c, text)
 	return ("|cff%02x%02x%02x%s|r"):format(math.floor(c.r * 255 + 0.5), math.floor(c.g * 255 + 0.5), math.floor(c.b * 255 + 0.5), text)
 end
 
 -- Reading the professions
 
--- Your professions, by the overview's places: two primary, then Cooking, Fishing and First Aid.
+-- Your professions in card order. One you haven't learned has only its kind.
 local function Yours()
 	local prof1, prof2, aid, fish, cook = GetProfessions()
 	local out = {}
@@ -211,19 +192,19 @@ local function Yours()
 	return out
 end
 
--- Your skill in the profession open, as the game colors recipes by it.
+-- Racial and item bonuses count: the game colors recipes by the total.
 local function Skill()
 	return prof and ((prof.skillLevel or 0) + (prof.skillModifier or 0)) or 0
 end
 
--- A recipe's ranks: learned at, yellow from, green from, grey from (nil where the data has none).
+-- The skill a recipe is learned at, then turns yellow, green and grey at. Nil if the data has none.
 local function Ranks(id)
 	local t = ns.recipeRanks and ns.recipeRanks[id]
 	if not t then return nil end
 	return t[1], t[2], math.floor((t[2] + t[3]) / 2), t[3]
 end
 
--- The chance of a point making it at `skill` (nil where the data has none).
+-- The chance of a skill-up, 0 to 1. It falls evenly from yellow to grey.
 local function Chance(id, skill)
 	local _, yellow, _, grey = Ranks(id)
 	if not yellow then return nil end
@@ -232,7 +213,7 @@ local function Chance(id, skill)
 	return (grey - skill) / (grey - yellow)
 end
 
--- A recipe's difficulty: the game's for one you know, from its ranks for one you don't.
+-- The game's difficulty for a recipe you know. For one you don't, worked out from its ranks.
 local function Difficulty(r)
 	if r.learned then return r.relativeDifficulty end
 	local _, yellow, green, grey = Ranks(r.recipeID)
@@ -241,7 +222,7 @@ local function Difficulty(r)
 	return (s < yellow and DIFF.Optimal) or (s < green and DIFF.Medium) or (s < grey and DIFF.Easy) or DIFF.Trivial
 end
 
--- Where making `n` should take you: each craft's chance worked from the skill the one before leaves you at.
+-- The skill-ups to expect from `n` crafts (a fraction). The chance drops as your skill rises.
 local function Ahead(id, n)
 	local s, gain = Skill(), 0
 	for _ = 1, n do
@@ -252,30 +233,29 @@ local function Ahead(id, n)
 	return gain
 end
 
--- Your own recipes, to make: not someone's linked list, a guild's, or an NPC's (as the game's InLocalCraftingMode).
+-- Your own recipes, not a linked list, a guild's or an NPC's. Same as Blizzard's InLocalCraftingMode.
 local function Local()
 	return not (C_TradeSkillUI.IsNPCCrafting() or C_TradeSkillUI.IsTradeSkillGuild() or C_TradeSkillUI.IsTradeSkillGuildMember()
 		or C_TradeSkillUI.IsTradeSkillLinked())
 end
 
--- Recipes made here: your own, or an NPC's made from your reagents (the game's window has Create for both).
+-- Whether you can craft here: your own recipes, or an NPC's with your reagents.
 local function Crafting()
 	return Local() or C_TradeSkillUI.IsNPCCrafting()
 end
 
--- An enchant, as the game's own page tells one: it goes on an item rather than making one.
+-- Whether the recipe goes on an item instead of making one.
 local function Enchant(id)
 	local schematic = C_TradeSkillUI.GetRecipeSchematic(id, false)
 	return schematic ~= nil and schematic.recipeType == Enum.TradeskillRecipeType.Enchant
 end
 
--- A recipe that can be tracked, as the game's: your own, with reagents to gather.
 local function Trackable(r)
 	return r.learned and Local() and not r.isGatheringRecipe and not C_TradeSkillUI.HasNoReagentCost(r.recipeID)
 end
 
--- Whether a category's head says every word of a lead ("Chest Enchants" says "Enchant Chest", "Amulet Enchants"
--- doesn't say "Enchant Necklace"): case and a plural's s aside.
+-- Whether a category's name has every word of a lead, ignoring case and plural s. "Chest Enchants" has all of
+-- "Enchant Chest". "Amulet Enchants" doesn't have all of "Enchant Necklace".
 local function Says(head, lead)
 	if type(head) ~= "string" or issecretvalue(head) then return false end
 	local words = {}
@@ -286,9 +266,8 @@ local function Says(head, lead)
 	return true
 end
 
--- What every recipe in a category starts with, up to " - " ("Enchant Chest"), where its head says it: its rows leave
--- it out. Learned from every recipe the game lists in it, whatever the filter, and only once two share it (one
--- recipe alone says nothing of the rest). A head that doesn't say it keeps it on every row, whatever the list.
+-- Counts a recipe toward its category's lead, the part of its name before " - ". The lead is dropped if the
+-- category's name doesn't already say it, or if one recipe has another.
 local function Fold(r)
 	if folded[r.recipeID] then return end
 	folded[r.recipeID] = true
@@ -306,15 +285,15 @@ local function Fold(r)
 	end
 end
 
--- A recipe's name in its row: without its category's shared start where its category's head stands over it.
+-- A recipe's name in the list. Under its category, the lead is left out once two recipes share it.
 local function RowName(r, inCategory)
 	local p = inCategory and prefixes[r.categoryID]
 	if not (p and p.lead and p.n > 1) then return r.name end
 	return r.name:sub(#p.lead + 4)
 end
 
--- The item an enchant goes on, while it still takes it: the pick and where it is. Let go once another recipe is shown
--- or the item is gone.
+-- The item picked for this enchant, and its ItemLocation. Clears the pick if it's for another recipe, or the item is
+-- gone or no longer fits.
 local function TargetOf(id)
 	if not target then return nil end
 	if target.recipe == id then
@@ -324,11 +303,11 @@ local function TargetOf(id)
 	target = nil
 end
 
--- Pricing: the auction house's prices, when ShyAuction is in.
+-- Nil if ShyAuction is off. Prices and the Profit filter need it.
 local function Auction() return Shy.addons.Auction end
 
--- What one craft makes (the middle of a range) and the reagents it takes. Nil while the game hasn't the recipe's
--- item yet; false for one that makes no item (an enchant).
+-- What one craft makes and needs. The count is the average if it varies. Nil if it makes no item (an enchant) or the
+-- game hasn't loaded it yet. Only the first is kept.
 local function Makes(id)
 	local m = made[id]
 	if m ~= nil then return m or nil end
@@ -350,8 +329,8 @@ end
 
 local function Held(item) return C_Item.GetItemCount(item, true) or 0 end
 
--- A recipe's plan at the auction house's prices (ShyAuction's CraftPlan): the list's kept until prices change, the stage's
--- worked out fresh (what you hold and your gold change).
+-- A recipe's costs and profit, from ShyAuction's CraftPlan. Kept until prices change. `fresh` works it out again, for
+-- the stage, which also shows what you're missing and can afford.
 local function PlanOf(r, fresh)
 	local auction = Auction()
 	if not auction then return nil end
@@ -365,13 +344,13 @@ local function PlanOf(r, fresh)
 	return plan or nil
 end
 
--- A recipe you don't know that your skill lets you learn now.
+-- Whether your skill is high enough to learn it. Yes if the data doesn't say.
 local function Learnable(r)
 	local at = Ranks(r.recipeID)
 	return at == nil or Skill() >= at
 end
 
--- The profession open, its recipes by group, and the recipe shown.
+-- Reads the open profession, groups its recipes by the filter and picks the recipe to show.
 local function Read()
 	local info = C_TradeSkillUI.GetChildProfessionInfo()
 	if not info or info.professionID == 0 then info = C_TradeSkillUI.GetBaseProfessionInfo() end
@@ -383,7 +362,7 @@ local function Read()
 	local profiting = mode == "profit"
 	local crafting = Crafting()
 	local byKey, favorites = {}, nil
-	local all, make, ups = 0, 0, 0
+	local make, ups = 0, 0
 	for _, id in ipairs(C_TradeSkillUI.GetFilteredRecipeIDs() or {}) do
 		local r = C_TradeSkillUI.GetRecipeInfo(id)
 		if r and not r.isDummyRecipe and (searching or C_TradeSkillUI.IsRecipeInSkillLine(id, info.professionID)) then
@@ -391,7 +370,6 @@ local function Read()
 			local n = (r.learned and crafting) and C_TradeSkillUI.GetCraftableCount(id) or 0
 			r.made = n
 			if r.learned then
-				all = all + 1
 				if n > 0 then make = make + 1 end
 				if r.relativeDifficulty ~= DIFF.Trivial then ups = ups + 1 end
 			end
@@ -425,7 +403,7 @@ local function Read()
 		end
 	end
 	if favorites then table.insert(heads, 1, favorites) end
-	-- For profit: what you know first, then what you could learn; the best profit first in each.
+	-- Profit: recipes you know first, then ones to learn, each by profit.
 	if profiting then
 		table.sort(heads, function(a, b) return a.key == "make" and b.key ~= "make" end)
 		for _, group in ipairs(heads) do
@@ -435,9 +413,8 @@ local function Read()
 			end)
 		end
 	end
-	if not learning then tally.all, tally.make, tally.ups = all, make, ups end
-	-- The recipe shown: one asked for once it is listed, its group open and its count set; else the one shown while
-	-- it is listed; else the first you can make, else the first. (An ask the game never answers is let go.)
+	if not learning then tally.make, tally.ups = make, ups end
+	-- Show the recipe asked for, else the one already shown, else the first you can make, else the first.
 	if asked and GetTime() - asked.at > L.ask then asked = nil end
 	local still, want
 	for _, group in ipairs(heads) do
@@ -473,10 +450,8 @@ local function Open()
 	return prof ~= nil and prof.professionID ~= 0
 end
 
-
--- Your profession's link, where the game's Link button puts it: the macro being written, or the chat box open.
--- Link's words: into the macro being written, else the chat box you have open, else a chat box opened with it
--- (on the channel you last spoke in), so a click always puts it somewhere you can send it.
+-- Puts your profession's link in the macro you're writing, or in the open chat box. Blizzard's button does nothing
+-- without either. Ours opens a chat box.
 local function InsertLink()
 	local link = C_TradeSkillUI.GetTradeSkillListLink()
 	if not link then return end
@@ -491,8 +466,7 @@ local function InsertLink()
 	end
 end
 
--- The list's filter: the game's unlearned list for To learn, both of its lists for Profit, ours over the learned ones
--- otherwise.
+-- Which of the game's lists a filter needs: learned, unlearned. Can make and Skill-ups are filtered in Read.
 local function Lists(m) return m ~= "learn", m == "learn" or m == "profit" end
 local function SetMode(i)
 	local was = mode
@@ -505,7 +479,7 @@ local function SetMode(i)
 	Stale()
 end
 
--- The game's lists put back as its own window keeps them.
+-- Back to the game's default lists.
 local function ResetLists()
 	if mode ~= "learn" and mode ~= "profit" then return end
 	mode = "all"
@@ -516,16 +490,14 @@ end
 
 -- Making
 
--- The game's own two calls, as its window makes them, from a click: an enchant onto the item picked for it, else
--- the recipe (an enchant with no item picked: the cursor asks for one). A click only asks. The game may ask you first
--- (an item already enchanted) or refuse, so the batch starts when its cast does (UNIT_SPELLCAST_START), as many as
--- the game says it has to make, and a click again asks again in its place. An ask never begun shows nothing.
+-- Must run from a click. With no item picked for an enchant, the game's cursor asks for one. The game can also ask
+-- you to confirm, or refuse, so the batch only starts at UNIT_SPELLCAST_START (Begin).
 local function Craft(n)
 	if not picked or n < 1 or not picked.learned then return end
 	local id = picked.recipeID
 	local into, at = TargetOf(id)
 	local cursor = not into and Enchant(id)
-	-- Its points are lit in the color it gives them in now (yellow where it's grey: none should come).
+	-- Skill-ups light up in the recipe's color. Yellow for a grey one, which shouldn't give any.
 	local d = DIFFICULTY[picked.relativeDifficulty]
 	local c = (d and picked.relativeDifficulty ~= DIFF.Trivial) and d[1] or FAIR_DIFFICULTY_COLOR
 	wanted = { recipe = id, total = cursor and 1 or n, icon = picked.icon, color = { c.r, c.g, c.b } }
@@ -539,8 +511,7 @@ local function Craft(n)
 	Stale()
 end
 
--- The craft asked for has begun: its batch is under way, this one and what the game has left to make (`done` of them
--- made already: an instant one).
+-- The craft's cast started. `done` is 1 for an instant craft, which has no start event.
 local function Begin(done)
 	local w = wanted
 	wanted = nil
@@ -550,12 +521,11 @@ local function Begin(done)
 		color = w.color }
 end
 
--- A spell event's spell is the recipe's (a secret one is no one's).
+-- Whether a cast event's spell is this recipe. The ID can be secret in combat.
 local function Is(spellID, rec)
 	return rec ~= nil and spellID ~= nil and not issecretvalue(spellID) and spellID == rec.recipe
 end
 
--- An enchant's item let go: the cursor asks for one again.
 local function ClearTarget()
 	if not target then return end
 	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
@@ -563,8 +533,7 @@ local function ClearTarget()
 	Stale()
 end
 
--- What you have that takes the enchant shown, the game's own list of them: a click on one picks it, and the one
--- picked is marked. (The slot's × and its right click let it go.)
+-- The menu of items you have that this enchant fits.
 local function WriteTargets(root)
 	if not picked then return end
 	local id = picked.recipeID
@@ -591,7 +560,7 @@ local function WriteTargets(root)
 	if shown == 0 then root:CreateButton(WORDS.noTargets):SetEnabled(false) end
 end
 
--- A secure button: mouse only, acting on the release (a press can start nothing here).
+-- Casts on the release, whatever the player's "cast on key down" setting.
 local function Secure(parent, name)
 	local b = CreateFrame("Button", name, parent, "SecureActionButtonTemplate")
 	b:RegisterForClicks("AnyUp")
@@ -606,7 +575,7 @@ local function Bar(parent, width, height)
 	bar:SetSize(width, height or 11)
 	bar:SetStatusBarTexture(Skin.HATCH)
 	Skin.Hatch(bar:GetStatusBarTexture())
-	-- A framed track, so the room still to go reads on any painting.
+	-- Framed, so the empty part shows on any painting.
 	UI.Skin(bar, C.bg, C.border)
 	bar.text = Text(bar, UI.NameFont(UI.TYPE.small), C.text)
 	bar.text:SetPoint("RIGHT", -4, 0)
@@ -620,8 +589,7 @@ local function SetBar(bar, value, cap, plus)
 	bar.text:SetText(value .. ((plus or 0) > 0 and (" (+" .. plus .. ")") or "") .. " / " .. cap)
 end
 
--- A side tab on the spine, as the spellbook's: a slot, a wash of your color and a line of light while open, and a
--- profession's skill as a hairline under its slot.
+-- A tab on the window's right side, like the spellbook's. The thin bar under its icon is your skill.
 local function Tab(i, secure)
 	local box = own.box
 	local tab = secure and Secure(box, "ShySkinProfessionTab" .. i) or CreateFrame("Button", nil, box)
@@ -679,7 +647,6 @@ local function PaintTab(tab, on)
 	tab.slot:Steel(on and C.hot or nil)
 	local v = on and 1 or UI.TAB_DIM
 	tab.icon:SetVertexColor(v, v, v)
-	-- Its skill, in whole pixels.
 	local has = tab.cap ~= nil and tab.cap > 0
 	tab.track:SetShown(has)
 	tab.fill:SetShown(has and (tab.skill or 0) > 0)
@@ -691,15 +658,13 @@ local function PaintTab(tab, on)
 	end
 end
 
--- Picks up a profession's spell dragged from its card, as the spellbook does: in the restricted environment, so a
--- drag works in a fight too.
+-- Runs in the restricted environment, so a spell can be dragged to your bars in combat too.
 local DRAG = [[
 	local spell = self:GetAttribute("pickup")
 	if spell then return "spell", spell end
 ]]
 
--- A profession's spell (Smelting, Find Minerals, Cooking): a secure button casting it, its slot and its name; dragged,
--- it goes onto your bars.
+-- A spell on a profession's card, such as Smelting. Click to cast, drag to your bars.
 local function SpellButton(parent, key)
 	local b = Secure(parent, "ShySkinProfessionSpell" .. key)
 	b:SetSize(150, L.spell)
@@ -724,8 +689,7 @@ local function SpellButton(parent, key)
 	return b
 end
 
--- A card on the overview: its painting under a burn, its icon, name, skill, spells, or the words for an empty slot.
--- A primary one has Unlearn at its top right: the game's own dialog, where you type the word to confirm.
+-- A profession's card on the first page. Only a primary profession can be unlearned.
 local function Card(key, w, h, primary)
 	local card = CreateFrame("Frame", nil, own.book)
 	card:SetSize(w, h)
@@ -748,7 +712,7 @@ local function Card(key, w, h, primary)
 	card.name:SetPoint("TOPLEFT", card.icon, "TOPRIGHT", 10, -1)
 	card.bar = Bar(card, math.min(260, w - 90))
 	card.bar:SetPoint("BOTTOMLEFT", card.icon, "BOTTOMRIGHT", 10, 2)
-	-- An empty slot: its heading where a profession's name stands, the game's words wrapping under it.
+	-- For a profession you haven't learned.
 	card.missing = Text(card, UI.TitleFont(UI.TYPE.lead), C.head)
 	card.missing:SetPoint("TOPLEFT", card.icon, "TOPRIGHT", 10, -1)
 	card.missing:SetPoint("RIGHT", card, "RIGHT", -16, 0)
@@ -758,8 +722,7 @@ local function Card(key, w, h, primary)
 	card.words:SetJustifyV("TOP")
 	card.words:SetWordWrap(true)
 	card.words:SetMaxLines(6)
-	-- The spells hang right under the heading: in a row on a primary card, stacked on a small one, so whatever
-	-- height is left falls to the painting below them. Secure buttons anchor to the card, not to the icon.
+	-- Side by side on a wide card, stacked on a small one. Secure buttons must anchor to a frame, so not to the icon.
 	card.spells = { SpellButton(card, key .. "a"), SpellButton(card, key .. "b") }
 	local under = -(L.cardIn + L.cardIcon + 12)
 	for j, b in ipairs(card.spells) do
@@ -772,7 +735,7 @@ local function Card(key, w, h, primary)
 	if primary then
 		card.unlearn = Shop.Button(card, nil, function(self)
 			if not self.skillLine then return end
-			-- (In gamepad mode the game's own popup is never shown from here: UI.GamePopupShow. Asked on the button.)
+			-- GamePopupShow refuses in gamepad mode, where opening Blizzard's popup from an addon taints its controls.
 			if not UI.GamePopupShow("UNLEARN_SKILL", self.skillName, nil, self.skillLine) then
 				local line = self.skillLine
 				UI.Confirm(self, WORDS.unlearnSure:format(self.skillName or ""), Global("UNLEARN"), function() AbandonSkill(line) end)
@@ -786,33 +749,31 @@ local function Card(key, w, h, primary)
 	return card
 end
 
--- The search reads as the game's own: a level ("20", "~20" for two either side, "20-30") finds what makes items of
--- those levels; anything else is a name.
-local function Search(parent)
-	return Shop.Search(parent, SEARCH, function(text)
-		local near = text:match("^~(%d+)")
-		local least, most
-		if near then
-			least, most = tonumber(near) - 2, tonumber(near) + 2
-		else
-			local from, to = text:match("^(%d+)%s*-*%s*(%d*)$")
-			least = tonumber(from)
-			most = tonumber(to) or least
-		end
-		byLevel = least ~= nil
-		if byLevel then
-			least = math.max(1, math.min(10000, least))
-			most = math.max(least, math.min(10000, most))
-			C_TradeSkillUI.SetRecipeItemNameFilter(nil)
-			C_TradeSkillUI.SetRecipeItemLevelFilter(least, most)
-		else
-			if text ~= (C_TradeSkillUI.GetRecipeItemNameFilter() or "") then C_TradeSkillUI.SetRecipeItemNameFilter(text) end
-			C_TradeSkillUI.SetRecipeItemLevelFilter(0, 0)
-		end
-	end)
+-- Same rules as Blizzard's search box: "20", "20-30" or "~20" (two levels either side) is an item level. The rest is
+-- a name.
+local function SearchFor(text)
+	local near = text:match("^~(%d+)")
+	local least, most
+	if near then
+		least, most = tonumber(near) - 2, tonumber(near) + 2
+	else
+		local from, to = text:match("^(%d+)%s*-*%s*(%d*)$")
+		least = tonumber(from)
+		most = tonumber(to) or least
+	end
+	byLevel = least ~= nil
+	if byLevel then
+		least = math.max(1, math.min(10000, least))
+		most = math.max(least, math.min(10000, most))
+		C_TradeSkillUI.SetRecipeItemNameFilter(nil)
+		C_TradeSkillUI.SetRecipeItemLevelFilter(least, most)
+	else
+		if text ~= (C_TradeSkillUI.GetRecipeItemNameFilter() or "") then C_TradeSkillUI.SetRecipeItemNameFilter(text) end
+		C_TradeSkillUI.SetRecipeItemLevelFilter(0, 0)
+	end
 end
 
--- The game's other filters, as its own menu has them: where a recipe is learned, and the slot what it makes goes in.
+-- Where this profession's recipes come from. The names and count are the battle pet journal's, as in Blizzard's menu.
 local function Sources()
 	local out = {}
 	if C_TradeSkillUI.IsNPCCrafting() then return out end
@@ -822,7 +783,7 @@ local function Sources()
 	return out
 end
 
--- A gathering profession has no slots to sort by (the game's menu leaves them out).
+-- How many item slots you can filter by. None for a gathering profession.
 local function Slots()
 	local game = rawget(_G, "Professions")
 	if prof and game and game.GetProfessionType and game.ProfessionType
@@ -830,7 +791,6 @@ local function Slots()
 	return C_TradeSkillUI.GetAllFilterableInventorySlotsCount() or 0
 end
 
--- How many sources and slots are left out.
 local function Hidden()
 	local n = 0
 	for _, i in ipairs(Sources()) do
@@ -842,9 +802,8 @@ local function Hidden()
 	return n
 end
 
--- The funnel's menu: sources and slots, each a row whose flyout ticks them, how many are shown at its right; then
--- Show all, greyed while nothing is hidden. The game's two calls take opposite senses: a source is set filtered, a
--- slot set shown.
+-- The funnel's menu. The game's two setters are opposites: SetRecipeSourceTypeFilter takes true to hide,
+-- SetInventorySlotFilter takes true to show.
 local function Ticked(item) return ("%d of %d"):format(UI.MenuTicked(item)) end
 local function WriteFilters(root)
 	root:CreateTitle(Global("FILTER"))
@@ -884,7 +843,21 @@ local function WriteFilters(root)
 	end
 end
 
--- A small section word over a hairline that fades out ("REAGENTS"): the one the vendor and the trainer wear too.
+-- Clears the list's filter, the search and the funnel. Any of them can hide a recipe that's asked for.
+local function ShowAll()
+	if not (M.on and own.box) then return end
+	if mode ~= "all" then own.filter:Select(1) end
+	if (own.search:GetText() or "") ~= "" then
+		own.search:SetText("")
+		SearchFor("")   -- a hidden box may not run OnTextChanged
+	end
+	if hidden > 0 then
+		C_TradeSkillUI.ClearRecipeSourceTypeFilter()
+		C_TradeSkillUI.ClearInventorySlotFilter()
+	end
+end
+
+-- A small section heading with a line after it.
 local Kicker = Shop.Kicker
 
 -- Building: the recipes page
@@ -905,8 +878,7 @@ local function Row(i)
 	row = CreateFrame("Button", nil, own.list.content)
 	row:SetHeight(L.row)
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-	-- Picked: your color washed in from the left with a fine line of it at the edge, as a group head wears a meaning
-	-- color. Under the mouse: the head's own glow. (Both behind the words: a HIGHLIGHT texture draws over them.)
+	-- lit and edge: the picked row. hot: under the mouse, in BACKGROUND because a HIGHLIGHT texture covers the text.
 	row.lit = row:CreateTexture(nil, "BACKGROUND")
 	row.lit:SetAllPoints()
 	row.lit:SetColorTexture(1, 1, 1, 1)
@@ -953,10 +925,9 @@ local function Row(i)
 		local r = self.recipe
 		if not r then return end
 		local id = r.recipeID
-		-- A right click on one you know: the game's favorite and tracking, as its own list has them.
 		if button == "RightButton" then
 			if not (r.learned and Local()) then return end
-			-- (Two ticks under the recipe's name. Each shows its state. The menu stands on the row.)
+			-- The menu stays open after a click, and `r` is not updated, so the checkbox states are kept in locals.
 			local favorite = r.favorite == true
 			local tracked = Trackable(r) and C_TradeSkillUI.IsRecipeTracked(id, false) == true
 			UI.ContextMenu(self, function(root)
@@ -984,11 +955,11 @@ local function Row(i)
 			return
 		end
 		Pick(r)
-		-- (On a gamepad, a recipe you can make picked: the pad goes on to Create; B there comes back here.)
+		-- On a gamepad, move on to Create. B comes back to this row.
 		local create = own.create
 		if create:IsVisible() and not create.off then Shop.Step(own.box, Frame(), create, self) end
 	end)
-	-- Its hover: what it makes, as the game's tooltip for the item; one that makes none (an enchant), its spell's.
+	-- An enchant makes no item, so it shows its spell.
 	row:SetScript("OnEnter", function(self)
 		self.hot:Show()
 		if not self.recipe then return end
@@ -1043,7 +1014,7 @@ local function Reagent(i)
 	r.have = Text(r, UI.NameFont(UI.TYPE.note), C.dim)
 	r.have:SetPoint("TOPLEFT", L.reag + 13, -23)
 	r.have:SetPoint("RIGHT", -8, 0)
-	-- The gauge: have against need, a hairline under the words.
+	-- A thin bar: how many you have of what it needs.
 	r.track = r:CreateTexture(nil, "ARTWORK")
 	r.track:SetPoint("BOTTOMLEFT", L.reag + 13, 4)
 	r.track:SetPoint("BOTTOMRIGHT", -8, 4)
@@ -1067,7 +1038,7 @@ local function Reagent(i)
 	return r
 end
 
--- What it needs nearby: a pill, ticked or crossed.
+-- Something the recipe needs nearby, such as an anvil.
 local function Need(i)
 	local n = own.needs[i]
 	if n then return n end
@@ -1083,7 +1054,6 @@ local function Need(i)
 	return n
 end
 
--- The skill ribbon: the recipe's orange, yellow, green and grey over the ranks, you on it.
 local function Ribbon(parent)
 	local rb = CreateFrame("Frame", nil, parent)
 	rb:SetSize(400, 30)
@@ -1128,8 +1098,7 @@ local function SetRibbon(rb, id, learnedAt, skill, wide)
 		t:SetWidth(math.max(1, right - left - (i < 4 and 1 or 0)))
 		Shy.Gradient(t, "VERTICAL", r, g, b, 0.75, r, g, b, 1)
 	end
-	-- The ranks under it: grey's first, then yellow's and green's where they have room (a cramped range keeps
-	-- where it goes grey).
+	-- The ranks under it. Where they'd overlap, grey's stays, then yellow's.
 	local placed = {}
 	for _, i in ipairs({ 3, 1, 2 }) do
 		local cut, at = rb.cuts[i], X(marks[i + 1])
@@ -1151,7 +1120,6 @@ local function SetRibbon(rb, id, learnedAt, skill, wide)
 	rb.knob:ClearAllPoints()
 	rb.knob:SetPoint("CENTER", rb, "TOPLEFT", x, -2)
 	rb.tag:SetText(WORDS.you:format(skill))
-	-- (Held inside the ribbon at either end.)
 	local half = math.ceil(rb.tag:GetStringWidth() / 2)
 	rb.tag:ClearAllPoints()
 	rb.tag:SetPoint("BOTTOM", rb, "TOPLEFT", math.max(half, math.min(wide - half, x)), 2)
@@ -1159,15 +1127,13 @@ local function SetRibbon(rb, id, learnedAt, skill, wide)
 end
 
 local function BuildCraft(box)
-	-- Everything under the header stands on the window's body: clear of the look's work round the edge (UI.Body).
+	-- UI.Body is the area inside the theme's edge art.
 	local craft = CreateFrame("Frame", nil, box)
 	craft:SetAllPoints(UI.Body(box))
 	own.craft = craft
 	own.rows, own.heads, own.reagents, own.needs = {}, {}, {}, {}
 
-	-- The band: your rank, your skill to its cap, a glow for what's ahead, and a word when a point comes. One row
-	-- holds it all, Link its full height and the bar a few pixels in from its top and foot (LayBand), so every edge
-	-- in it stands whole pixels from the row's top and they fall on the screen's pixels alike, in any look.
+	-- Everything in the band anchors to one row, whole pixels from its top, so all edges land on screen pixels alike.
 	local band = CreateFrame("Frame", nil, craft)
 	band:SetPoint("TOPLEFT", L.pad + 4, -(L.head0 + (L.band - L.key) / 2))
 	band:SetPoint("TOPRIGHT", -L.right, -(L.head0 + (L.band - L.key) / 2))
@@ -1188,7 +1154,7 @@ local function BuildCraft(box)
 		if own.ghostShare then own.ghost:SetWidth(math.max(1, own.bar:GetWidth() * own.ghostShare)) end
 	end
 	own.bar:HookScript("OnSizeChanged", own.LayGhost)
-	-- Link: its words put your profession's link in the chat box you have open; its caret posts it to a chat.
+	-- The button puts your profession's link in the chat box. Its arrow posts it to a channel.
 	own.link = UI.SplitButton(band, { plate = true, height = L.key, click = InsertLink,
 		tip = Global("LINK_TRADESKILL_TOOLTIP") ~= "" and Global("LINK_TRADESKILL_TOOLTIP") or nil,
 		write = function(root)
@@ -1197,10 +1163,9 @@ local function BuildCraft(box)
 	own.link:SetLabel(WORDS.link)
 	own.link:SetPoint("TOPRIGHT")
 	own.link:SetPoint("BOTTOMRIGHT")
-	-- What's ahead, its words' own width, against Link; the bar fills from your rank to them.
 	own.ahead = Text(band, UI.TextFont(UI.TYPE.note), C.dim)
 	own.ahead:SetJustifyH("RIGHT")
-	-- Laid at every draw and as the band flows: the row's height and the bar's room in whole pixels where it stands.
+	-- The bar fills the room between your rank and the text on the right. All offsets are whole screen pixels.
 	function own.LayBand()
 		local function Px(units) return units > 0 and UI.BoxPixels(band, units) or 0 end
 		band:SetHeight(Px(L.key))
@@ -1217,30 +1182,41 @@ local function BuildCraft(box)
 		own.bar:SetPoint("BOTTOMRIGHT", band, "BOTTOMRIGHT", -right, Px(L.barIn))
 	end
 	band:SetScript("OnSizeChanged", function() own.LayBand() end)
-	own.search = Search(craft)
+	own.search = Shop.Search(craft, SEARCH, SearchFor)
 	own.search:SetPoint("RIGHT", box, "TOPRIGHT", -(HEAD.pad + HEAD.close + 6), -box.head.mid)
 	own.search:SetFrameLevel(box.head:GetFrameLevel() + 10)
 	if own.search.clear and UI.PadSkip then UI.PadSkip(own.search.clear, true) end
-	-- The funnel beside it: the game's sources and slots. In gold, with how many are left out, while it narrows the list.
 	own.funnel = UI.MenuButton(craft, { height = HEAD.control, plate = true, write = WriteFilters, menu = { align = "RIGHT" } })
 	own.funnel:SetIcon(Skin.GLYPH.funnel)
 	own.funnel:SetLabel("")
 	own.funnel:SetPoint("RIGHT", own.search, "LEFT", -6, 0)
 	own.funnel:SetFrameLevel(box.head:GetFrameLevel() + 10)
 
-	-- The list: its filter, then the groups.
-	-- The list's filter: the family's tabs, the open one lit on its line, a quiet count where it says something.
-	local modes = { unpack(WORDS.modes) }
-	if Auction() then modes[#modes + 1] = WORDS.profit end
-	-- Its words are never cut: the list is as wide as they are (LayList), at the least L.list.
-	own.filter = UI.Tabs(craft, modes, SetMode, L.list, 12, nil, { tall = L.seg, sides = 10 })
+	-- The filter's labels. Profit needs ShyAuction, which can be turned on or off at any time.
+	local function Labels()
+		local labels = { unpack(WORDS.modes) }
+		own.profitTab = Auction() ~= nil
+		if own.profitTab then labels[#labels + 1] = WORDS.profit end
+		return labels
+	end
+	local function Marks()
+		for j, t in ipairs(own.filter.tabs) do
+			t.bar:SetShown(j == own.filter.selected)
+			UI.Ink(t.text, j == own.filter.selected and t.inkOpen or t.inkRest)
+		end
+	end
+	-- Adds or removes the Profit tab. If it was picked, All is picked instead.
+	function own.TurnProfit()
+		if own.profitTab and mode == "profit" then own.filter:Select(1) end
+		own.filter:SetLabels(Labels())
+		Marks()
+	end
+	-- The tabs take the width their words need, and LayList makes the list as wide.
+	own.filter = UI.Tabs(craft, Labels(), SetMode, L.list, 12, nil, { tall = L.seg, sides = 10 })
 	own.filter:SetPoint("TOPLEFT", L.pad, -L.segTop)
 	own.filter:HookScript("OnSizeChanged", function() if own.LayList then own.LayList() end end)
 	own.filter.selected = 1
-	for j, t in ipairs(own.filter.tabs) do
-		t.bar:SetShown(j == 1)
-		UI.Ink(t.text, j == 1 and t.inkOpen or t.inkRest)
-	end
+	Marks()
 	own.list = UI.ScrollArea(craft, L.list, L.h - L.listTop - L.pad, { quiet = true })
 	own.list:SetPoint("TOPLEFT", L.pad, -L.listTop)
 	own.list:SetPoint("BOTTOMLEFT", L.pad, L.pad)
@@ -1248,10 +1224,9 @@ local function BuildCraft(box)
 	own.split:SetWidth(1)
 	UI.Paint(own.split, C.border, UI.RULE.line)
 
-	-- The recipe's stage: the profession's painting, a light behind what it makes.
 	local stage = CreateFrame("Frame", nil, craft)
 	stage:SetClipsChildren(true)
-	-- (Its light stops inside the look's frame and its work round the edge, UI.BodyFlush: again as they change.)
+	-- Keeps the painting off the theme's edge art. UI.BodyFlush gives the edge's width on each side.
 	local function Stage()
 		local _, r, b = UI.BodyFlush(box)
 		stage:SetPoint("BOTTOMRIGHT", -math.max(2, r), math.max(2, b))
@@ -1260,9 +1235,8 @@ local function BuildCraft(box)
 	Shy:On("SHY_THEME", Stage)
 	Shy:On("SHY_BODY", function(f) if f == box then Stage() end end)
 	own.stage = stage
-	-- The painting covers the stage at its own proportions, its foot and right edge kept (where the game's paintings
-	-- stand their scene), what runs past cut by the stage; laid again at every draw (DrawStage), so it fills as the
-	-- window flows.
+	-- DrawStage sizes the painting to cover the stage. It hangs from the bottom right, where Blizzard's art has its
+	-- detail, and the stage clips the rest.
 	own.paint = stage:CreateTexture(nil, "BACKGROUND", nil, 1)
 	own.paint:SetPoint("BOTTOMRIGHT", stage, "BOTTOMRIGHT", 0, 0)
 	own.paint:SetBlendMode("ADD")
@@ -1272,7 +1246,6 @@ local function BuildCraft(box)
 	own.light:SetPoint("CENTER", stage, "TOPLEFT", 140, -40)
 	UI.Tint(own.light, Theme.Accent, 0.22)
 
-	-- The recipe.
 	local d = CreateFrame("Frame", nil, craft)
 	d:SetPoint("BOTTOMRIGHT", -L.right, L.pad + L.foot + 8)
 	own.detail = d
@@ -1281,8 +1254,7 @@ local function BuildCraft(box)
 	own.bloom:SetSize(122, 122)
 	own.bloom:SetPoint("CENTER", d, "TOPLEFT", L.out / 2, -L.out / 2)
 	UI.Tint(own.bloom, Theme.Accent, 0.5)
-	-- What it makes: its hover the game's tooltip for it (an enchant's, its spell's); a modified click links it, as the
-	-- game's own slot does.
+	-- The item it makes.
 	own.out = CreateFrame("Button", nil, d)
 	own.out:SetSize(L.out, L.out)
 	own.out:SetPoint("TOPLEFT")
@@ -1308,7 +1280,6 @@ local function BuildCraft(box)
 	own.sub = Text(d, UI.NameFont(UI.TYPE.note), C.dim)
 	own.sub:SetPoint("TOPLEFT", L.out + 15, -34)
 	own.sub:SetPoint("RIGHT", d, "RIGHT", -60, 0)
-	-- Star and pin: the game's favorite and tracking.
 	own.star = UI.GlyphButton(d, Skin.GLYPH.star, 24, function()
 		if not picked or not picked.learned then return end
 		C_TradeSkillUI.SetRecipeFavorite(picked.recipeID, not picked.favorite)
@@ -1340,9 +1311,6 @@ local function BuildCraft(box)
 	own.skillKick:SetPoint("RIGHT")
 	own.ribbon = Ribbon(d)
 	own.odds = Text(d, UI.TextFont(UI.TYPE.body), C.text)
-	own.needKick = Kicker(d)
-	own.needKick:SetPoint("LEFT")
-	own.needKick:SetPoint("RIGHT")
 	own.build = UI.Button(d, "", 200, function()
 		if own.build.recipe then Pick(own.build.recipe) end
 	end)
@@ -1351,8 +1319,8 @@ local function BuildCraft(box)
 	own.reagKick:SetPoint("LEFT")
 	own.reagKick:SetPoint("RIGHT")
 	own.worthKick = Kicker(d)
-	-- What it's worth: three figures side by side on a plate (what it sells for, its reagents, the profit), and
-	-- under it what you lack, or a recipe's own price.
+	-- Cells: the sale price, the reagents' cost, the profit. worthSay under them: what you're missing, or the price of
+	-- the recipe itself.
 	own.worthPlate = UI.KeyPlate(CreateFrame("Button", nil, d))
 	own.worthPlate:SetHeight(42)
 	if UI.PadSkip then UI.PadSkip(own.worthPlate, true) end
@@ -1377,8 +1345,7 @@ local function BuildCraft(box)
 	own.worthSay:SetJustifyH("LEFT")
 	own.worthSay:SetWordWrap(true)
 	own.worthSay:SetSpacing(3)
-	-- An enchant's item: picked from what you have, or left for the cursor to ask once you click Enchant. A click
-	-- lists what takes it; a right click, or the ×, lets it go.
+	-- The item to enchant. Click to pick one, right click or × to clear it.
 	own.targetKick = Kicker(d)
 	own.targetKick:SetPoint("LEFT")
 	own.targetKick:SetPoint("RIGHT")
@@ -1404,8 +1371,7 @@ local function BuildCraft(box)
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		UI.DropMenu(self, WriteTargets)
 	end)
-	-- Its hover, once one is picked: the item as the game's tooltip has it.
-	-- (Hooked: the plate's own lights under the mouse stay.)
+	-- Hooked, not set: UI.KeyPlate already sets OnEnter.
 	into:HookScript("OnEnter", function(self)
 		if not self.guid then return end
 		TipAt(self)
@@ -1423,15 +1389,14 @@ local function BuildCraft(box)
 	own.item = UI.KeyPlate(CreateFrame("Button", nil, d))
 	if UI.PadSkip then UI.PadSkip(own.item, true) end
 	own.lines = Shop.Lines(own.item, { font = UI.TYPE.body, pad = 10, gap = 2 })
-	-- (What an enchant does: one passage, wrapped.)
+	-- What an enchant does.
 	own.desc = Text(own.item, UI.TextFont(UI.TYPE.body), C.text)
 	own.desc:SetPoint("TOPLEFT", 10, -10)
 	own.desc:SetJustifyH("LEFT")
 	own.desc:SetWordWrap(true)
 	own.desc:SetSpacing(2)
 
-	-- The foot, one line under a hairline: how many (a stepper you can also type in) and the skill they should give,
-	-- then Create all and Create; while making, the batch; for a recipe you don't know, where to learn it.
+	-- The foot shows one of three: the count and the buttons, the progress bar, or where to learn the recipe.
 	local foot = CreateFrame("Frame", nil, craft)
 	foot:SetPoint("BOTTOMRIGHT", -L.right, L.pad + 2)
 	foot:SetHeight(L.foot)
@@ -1441,14 +1406,13 @@ local function BuildCraft(box)
 	own.footRule:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT", 0, 9)
 	own.footRule:SetHeight(1)
 	own.footRule:SetColorTexture(1, 1, 1, 1)
-	-- How many: the family's count you step or type, held to what you can make (the skill beside it follows).
 	own.qty = Shop.Stepper(foot, { width = L.qty, height = L.foot, onChange = function(n)
 		count = n
 		Refresh()
 	end })
 	own.qty:SetPoint("LEFT")
 	own.count = own.qty.box
-	-- What the count should give, or why nothing can be made: quiet words beside the stepper.
+	-- Beside the count: worth is the skill-ups to expect, status is why you can't craft.
 	own.worth = Text(foot, UI.NameFont(UI.TYPE.note), C.dim)
 	own.worth:SetPoint("LEFT", own.qty, "RIGHT", 10, 0)
 	own.worth:SetJustifyH("LEFT")
@@ -1458,7 +1422,6 @@ local function BuildCraft(box)
 	own.status:SetJustifyH("LEFT")
 	own.status:SetWordWrap(true)
 	own.status:SetMaxLines(2)
-	-- Create, in the game's word for the recipe: made from its click, as the game's own button makes it.
 	local create = CreateFrame("Button", nil, foot)
 	create:SetSize(L.create, L.foot)
 	create:SetPoint("RIGHT", 0, 0)
@@ -1471,7 +1434,6 @@ local function BuildCraft(box)
 		Craft(count)
 	end)
 	own.create = create
-	-- Create all: as many as can be made now, in one go (worked out as the recipe is drawn).
 	local all = CreateFrame("Button", nil, foot)
 	all:SetSize(L.createAll, L.foot)
 	all:SetPoint("RIGHT", create, "LEFT", -8, 0)
@@ -1483,12 +1445,9 @@ local function BuildCraft(box)
 		Craft(allOf)
 	end)
 	own.createAll = all
-	-- Cut short of the buttons, never under them.
 	own.worth:SetPoint("RIGHT", all, "LEFT", -10, 0)
 	own.status:SetPoint("RIGHT", all, "LEFT", -10, 0)
-	-- The batch: one bar for all of it, cut into a piece for each one queued. The ones made are filled, the one being
-	-- made fills as its cast runs (a spark on its edge), and each one that gave a point is lit in the skill-up color;
-	-- over it, how far along, the time left, and a badge of the points so far.
+	-- One bar for the whole batch, with a segment for each craft. Segments that gave a skill-up are lit.
 	local convey = CreateFrame("Frame", nil, foot)
 	convey:SetPoint("TOPLEFT")
 	convey:SetPoint("BOTTOMRIGHT", create, "BOTTOMLEFT", -12, 0)
@@ -1502,7 +1461,7 @@ local function BuildCraft(box)
 	bar:SetPoint("RIGHT")
 	bar:SetHeight(L.batch)
 	UI.Skin(bar, C.bg, C.border)
-	-- Inside the bar's edge: what is laid by width.
+	-- The area inside the bar's 1px border.
 	bar.room = CreateFrame("Frame", nil, bar)
 	bar.room:SetPoint("TOPLEFT", 1, -1)
 	bar.room:SetPoint("BOTTOMRIGHT", -1, 1)
@@ -1533,7 +1492,7 @@ local function BuildCraft(box)
 	convey.badge:SetPoint("TOPRIGHT", 0, 3)
 	convey:SetScript("OnUpdate", function(self) self:Lay() end)
 
-	-- A piece of the bar, made the first time it's wanted: a cut between two, or the light on one that gave a point.
+	-- The nth texture in bar.cuts or bar.ups, created when first needed.
 	local function Piece(list, i, sub)
 		local t = list[i]
 		if not t then
@@ -1543,7 +1502,6 @@ local function BuildCraft(box)
 		end
 		return t
 	end
-	-- A piece laid `x` in from the bar's left, `w` wide, its full height.
 	local function Span(t, x, w)
 		t:ClearAllPoints()
 		t:SetPoint("TOPLEFT", x, 0)
@@ -1553,7 +1511,7 @@ local function BuildCraft(box)
 	local function Hide(list, from)
 		for i = from, #list do list[i]:Hide() end
 	end
-	-- Laid every frame while making: the cast's own clock fills the piece in hand.
+	-- Runs every frame while you craft.
 	function convey:Lay()
 		local m = making
 		if not m then return end
@@ -1567,7 +1525,6 @@ local function BuildCraft(box)
 			m.span = (to - from) / 1000
 			p = math.max(0, math.min(1, (GetTime() * 1000 - from) / (to - from)))
 		end
-		-- How far along, and about how long the rest takes at the pace of a cast.
 		self.text:SetText(WORDS.making:format(now, total))
 		local secs = m.span and math.ceil((total - now + 1 - p) * m.span)
 		self.aside:SetText(not secs and "" or secs < 60 and WORDS.secLeft:format(secs) or WORDS.minLeft:format(math.ceil(secs / 60)))
@@ -1581,7 +1538,7 @@ local function BuildCraft(box)
 		Span(bar.now, doneW, math.max(1, nowW))
 		bar.spark:SetShown(p > 0 and p < 1)
 		Span(bar.spark, math.max(0, doneW + nowW - 1), 2)
-		-- The cuts: one between each two while there's room, else one every 5, 10, 25... so they never crowd.
+		-- A cut after every craft if there's room, else after every 5, 10, 25 and so on.
 		local step = 1
 		for _, n in ipairs(L.cutEvery) do
 			step = n
@@ -1596,7 +1553,6 @@ local function BuildCraft(box)
 			t:Show()
 		end
 		Hide(bar.cuts, c + 1)
-		-- The ones that gave a point, lit.
 		local u = 0
 		for i in pairs(m.ups) do
 			if i <= total then
@@ -1612,7 +1568,6 @@ local function BuildCraft(box)
 	end
 	own.convey = convey
 	convey:Hide()
-	-- Where to learn it.
 	own.learn = CreateFrame("Button", nil, foot)
 	own.learn:SetPoint("BOTTOMLEFT", 0, -2)
 	own.learn:SetPoint("BOTTOMRIGHT", 0, -2)
@@ -1628,8 +1583,8 @@ local function BuildCraft(box)
 	own.learn.words:SetMaxLines(2)
 	own.learn:Hide()
 
-	-- The list as wide as its filter, every word of it whole (at the least L.list); the split, the stage, the recipe
-	-- and its foot past it. Again whenever the filter's width changes (a count shown, another font).
+	-- Fits the list to the filter's width and moves everything right of it. Runs again when that width changes, such as
+	-- with a new count or font.
 	function own.LayList()
 		local need = own.filter:GetWidth() or 0
 		local w = math.max(L.list, math.ceil(issecretvalue(need) and 0 or need))
@@ -1659,19 +1614,15 @@ local function Build()
 		point = { "CENTER", "CENTER", -120, 40 },
 		shown = function() return M ~= nil and M.on == true end,
 		secure = true, inCombat = true,
-		-- The ×: the game's own close, pressed securely, so a trade skill open closes as the game closes it (the
-		-- gamepad's B too, from the first: the window's CloseButton).
+		-- The × presses Blizzard's close button securely, so the trade skill closes properly. The gamepad's B uses it too.
 		head = { size = "window", title = TRADE_SKILLS, close = { press = f.CloseButton, name = "ShySkinProfessionsClose" } },
-		-- It flows: everything hangs from its edges, and what is measured is laid again at the size it's given.
 		grip = { flow = function() if Stale then Stale() end end, min = { L.w, L.h } },
 	})
-	ns.Worn("professions", box)   -- (in your theme, or the game's own look: its Standard switch)
+	ns.Worn("professions", box)   -- follows this window's Standard setting
 	own.box = box
-	-- Opens and closes with the game's window.
 	UI.WindowIn(box, f)
 	own.close = box.head.close
 
-	-- On the window's body, as the craft is: clear of the look's work round the edge (UI.Body).
 	own.book = CreateFrame("Frame", nil, box)
 	own.book:SetAllPoints(UI.Body(box))
 	local inner = L.w - 2 * L.pad
@@ -1683,8 +1634,7 @@ local function Build()
 	for i, key in ipairs({ "cook", "fish", "aid" }) do
 		own.cards[2 + i] = Card(key, small, tall)
 	end
-	-- They flow: the two wide cards hang from both sides; the three small ones share the width (LayBook) and reach
-	-- down to the window's foot.
+	-- The small cards' width is set in DrawBook.
 	own.cards[1]:SetPoint("TOPLEFT", L.pad, -(L.head0 + 8))
 	own.cards[1]:SetPoint("TOPRIGHT", -L.pad, -(L.head0 + 8))
 	own.cards[2]:SetPoint("TOPLEFT", own.cards[1], "BOTTOMLEFT", 0, -L.cardGap)
@@ -1726,7 +1676,7 @@ local function Painting(card, p)
 	card.rim:SetVertexColor(Skin.colors.edge[1], Skin.colors.edge[2], Skin.colors.edge[3], 0.75)
 end
 
--- The professions' spells and tabs: secure, so set out of a fight.
+-- Sets the spells on the cards and tabs. These buttons are secure, so in combat this waits until the fight ends.
 local function Arm(list)
 	ns.AfterCombat("professions:arm", function()
 		local at = 1
@@ -1761,20 +1711,17 @@ local function Arm(list)
 		for i = 2, at do own.tabs[i]:Show() end
 		for i, tab in ipairs(own.tabs) do ns.SideRule(tab.rule, i < at) end
 		own.spine:Fit(own.tabs[at])
-		own.armed = list
 	end)
 end
 
--- A piece that holds secure buttons (a card's spells, the book the cards stand on) is the game's alone to show,
--- hide or size in a fight: it is left as it is then, and the window is drawn again as the fight ends
--- (PLAYER_REGEN_ENABLED). Whether it may be touched now.
+-- Whether a frame can be shown, hidden or sized now. Frames that hold secure buttons can't in combat. The window is
+-- drawn again when combat ends.
 local function Free(frame)
 	return not (InCombatLockdown() and frame:IsProtected())
 end
 
 local function DrawBook()
 	local list = Yours()
-	-- The three small cards share the window's width (it flows).
 	local small = math.floor((UI.BodySize(own.box) - 2 * L.pad - 2 * L.cardGap) / 3)
 	for i = 3, 5 do
 		if Free(own.cards[i]) then own.cards[i]:SetWidth(small) end
@@ -1784,7 +1731,7 @@ local function DrawBook()
 		local has = p.name ~= nil
 		Painting(card, p)
 		card.icon:SetShown(has)
-		card.slot:Empty(not has)   -- an empty slot stays, dimmed, where the profession's picture would be
+		card.slot:Empty(not has)
 		card.name:SetShown(has)
 		card.bar:SetShown(has)
 		card.missing:SetShown(not has)
@@ -1801,7 +1748,7 @@ local function DrawBook()
 			local skill, cap = p.rank, p.max
 			if info and info.maxSkillLevel and info.maxSkillLevel > 0 then skill, cap = info.skillLevel, info.maxSkillLevel end
 			SetBar(card.bar, skill, cap, p.modifier)
-			-- Its tab's hairline (tabs are matched by skill line; a tab's place is set out of a fight).
+			-- Matched by skill line because Arm may still be waiting for combat to end.
 			for t = 2, #own.tabs do
 				local tab = own.tabs[t]
 				if tab.skillLine == p.skillLine then tab.skill, tab.cap, tab.skillSay = skill, cap, skill .. " / " .. cap end
@@ -1827,7 +1774,7 @@ end
 
 -- Filling the window: the band
 
--- Your rank's name (Journeyman) by your cap, as the game's book names it; the profession's name without one.
+-- Your rank's name (Journeyman), found by its skill cap. The profession's name if no rank has that cap.
 local function Rank()
 	local cap = prof and prof.maxSkillLevel or 0
 	for _, r in ipairs(rawget(_G, "PROFESSION_RANKS") or {}) do
@@ -1842,18 +1789,17 @@ local function DrawBand()
 	own.rank:SetText(Rank())
 	SetBar(own.bar, skill, cap, prof and prof.skillModifier)
 	own.link:SetShown(mine and C_TradeSkillUI.CanTradeSkillListLink() == true)
-	-- A point gained since the window last drew it: a word for a moment (yours: someone's linked list isn't).
+	-- After a skill-up, say so for 4 seconds.
 	local key = mine and prof and prof.professionID
 	if key and seen[key] and skill > seen[key] then
 		toast = { text = WORDS.up:format(prof.parentProfessionName or prof.professionName or "", skill), at = GetTime() + 4 }
 		C_Timer.After(4.1, Stale)
 	end
 	if key then seen[key] = skill end
-	-- What's ahead: all Create all would make where it's offered, else as many as your reagents allow one at a time
-	-- (an enchant goes on one item each).
+	-- The skill you'd reach by crafting all you can. Without Create all, count what your reagents allow one at a time.
 	local more = allOf > 0 and allOf or (picked and picked.made or 0)
 	local gain = (mine and picked and picked.learned and not making and more > 0) and Ahead(picked.recipeID, more) or nil
-	-- The ghost: from the end of the fill, its share of the bar (laid again as the bar flows).
+	-- The ghost shows that gain on the bar, past the fill. ghostShare is its part of the bar's width.
 	own.ghostShare = (gain and gain > 0.05 and cap > 0) and math.min(gain, cap - skill) / cap or nil
 	own.ghost:SetShown(own.ghostShare ~= nil)
 	own.LayGhost()
@@ -1867,13 +1813,12 @@ local function DrawBand()
 	else
 		own.ahead:SetText("")
 	end
-	-- Its own width: the bar fills the rest of the band (with nothing to say, right up to Link).
 	own.LayBand()
 end
 
 -- Filling the window: the list
 
--- The best color a group holds: orange over yellow over green; none when every one is grey.
+-- The best difficulty color in a group. Nil if they're all grey.
 local function Best(group)
 	local best
 	for _, r in ipairs(group.recipes) do
@@ -1883,8 +1828,7 @@ local function Best(group)
 	return best and best[1]
 end
 
--- What a group holds, at its head's right: how many give a point (an up chevron in the best color in it) and how
--- many you can make now (a tick); its hover says both in words.
+-- The counts on a group's head, and its tooltip text.
 local function Badges(group)
 	if mode == "learn" then
 		return { { text = #group.recipes, color = C.dim, glyph = Skin.GLYPH.lock } }, WORDS.recipes:format(#group.recipes)
@@ -1908,7 +1852,7 @@ local function Badges(group)
 	return list, said .. "."
 end
 
--- A recipe's row; inCategory: it stands under its category's head (not Favorites or a Profit group).
+-- inCategory: false in Favorites and the Profit groups, where names keep their lead.
 local function DrawRow(row, r, inCategory)
 	row.recipe = r
 	row.icon:SetTexture(r.icon)
@@ -1916,8 +1860,7 @@ local function DrawRow(row, r, inCategory)
 	row.name:SetText(RowName(r, inCategory))
 	local dif = DIFFICULTY[Difficulty(r)]
 	if r.learned and dif then row.name:SetTextColor(dif[1]:GetRGB()) else UI.Ink(row.name, C.dim) end
-	-- What stands at its right flows in from the edge (how many you can make, or the lock; the odds; the pin), and
-	-- the name runs up to the last of them: it takes only the room they leave.
+	-- From the right edge in: the count or lock, the chance, the pin. The name gets the room left.
 	local edge = L.rowEnd
 	local n = r.made or 0
 	row.count:SetText(n > 0 and n or "")
@@ -1931,7 +1874,7 @@ local function DrawRow(row, r, inCategory)
 	end
 	row.lock:SetShown(not r.learned)
 	if not r.learned then edge = edge + math.ceil(row.lock:GetWidth()) + L.rowSep end
-	-- The chance of a point, where it is neither every time nor never.
+	-- The chance of a skill-up, unless it's 0% or 100%.
 	local p = r.learned and Chance(r.recipeID, Skill()) or nil
 	local odds = p and p > 0 and p < 1
 	row.pct:SetShown(odds == true)
@@ -1942,7 +1885,6 @@ local function DrawRow(row, r, inCategory)
 		row.pct:SetPoint("RIGHT", row, "RIGHT", -edge, 0)
 		edge = edge + math.ceil(row.pct:GetStringWidth()) + L.rowSep
 	end
-	-- Under its name, with the auction house's prices: its profit or its loss making one.
 	local plan = PlanOf(r)
 	local profit = plan and plan.profit
 	row.profit:SetShown(profit ~= nil)
@@ -1971,7 +1913,7 @@ local function DrawRow(row, r, inCategory)
 end
 
 local function DrawList()
-	-- The filter's counts first: they set its width, and the list's (LayList).
+	-- Counts first. They change the filter's width, which sets the list's.
 	own.filter:SetCount(2, tally.make > 0 and tally.make or nil)
 	own.filter:SetCount(3, tally.ups > 0 and tally.ups or nil)
 	own.LayList()
@@ -2001,7 +1943,7 @@ local function DrawList()
 		if open then
 			y = y + L.groupTop
 			local nodes = {}
-			local inCategory = type(group.key) == "number"   -- (Favorites and the Profit groups are keyed by name)
+			local inCategory = type(group.key) == "number"   -- Favorites and the Profit groups have string keys
 			for _, r in ipairs(group.recipes) do
 				rowAt = rowAt + 1
 				local row = Row(rowAt)
@@ -2027,14 +1969,13 @@ local function DrawList()
 	for i = rowAt + 1, #own.rows do own.rows[i]:Hide() end
 	own.list.content:SetSize(listW, math.max(1, y))
 	own.list:Update()
-	-- A recipe asked for: in view.
 	if shown then own.list:Reveal(shown, shown + L.row) end
 	reveal = nil
 end
 
 -- Filling the window: the recipe
 
--- The spell focus it needs, and the recipe you know that builds one.
+-- A recipe you know that builds the spell focus this one needs, such as a cooking fire. Nil if there's none.
 local function Builder(id)
 	local focus = ns.recipeFocus and ns.recipeFocus[id]
 	for _, spell in ipairs(focus and ns.focusBuilders and ns.focusBuilders[focus] or {}) do
@@ -2043,8 +1984,7 @@ local function Builder(id)
 	end
 end
 
--- An item's name, or nil while the game hasn't seen it yet: then it is asked for, and the recipe is drawn again
--- when it comes (ITEM_DATA_LOAD_RESULT).
+-- Nil if the game hasn't loaded the item yet. ITEM_DATA_LOAD_RESULT then draws the recipe again.
 local function ItemName(item)
 	local name = C_Item.GetItemNameByID(item)
 	if not name then
@@ -2060,7 +2000,7 @@ local function DrawRecipe()
 	own.foot:SetShown(picked ~= nil)
 	own.bloom:SetShown(picked ~= nil)
 	allOf = 0
-	local into, at = TargetOf(picked and picked.recipeID)   -- (another recipe shown: the item picked is let go)
+	local into, at = TargetOf(picked and picked.recipeID)   -- before the return: clears a pick for another recipe
 	if not picked then return end
 	local id = picked.recipeID
 	local learned = picked.learned == true
@@ -2079,7 +2019,6 @@ local function DrawRecipe()
 	own.out.slot:Quality(quality)
 	own.name:SetText((itemID and ItemName(itemID)) or picked.name)
 	if qc then own.name:SetTextColor(qc.r, qc.g, qc.b) else UI.Ink(own.name, C.text) end
-	-- Under the name: how many it makes, then its category; only what there is to say.
 	local parts = {}
 	if itemID then
 		local made = schematic and schematic.quantityMin or 1
@@ -2094,7 +2033,7 @@ local function DrawRecipe()
 	if learned and mine then own.star:SetOn(picked.favorite == true) end
 	if own.pin:IsShown() then own.pin:SetOn(C_TradeSkillUI.IsRecipeTracked(id, false) == true) end
 
-	-- Where it takes your skill.
+	-- Skill-ups
 	local y = L.out + 20
 	local difKey = Difficulty(picked)
 	local dif = DIFFICULTY[difKey]
@@ -2130,13 +2069,12 @@ local function DrawRecipe()
 		y = y + 28
 	end
 
-	-- What it needs nearby: the game's requirements, a cooldown, and the recipe that builds what's missing.
+	-- Requirements and cooldown: { text, met, why you can't craft }
 	local needs = {}
 	if learned and crafting then
 		for _, req in ipairs(C_TradeSkillUI.GetRecipeRequirements(id) or {}) do
 			needs[#needs + 1] = { req.name, req.met, WORDS.needsA:format(req.name) }
 		end
-		-- Its cooldown, as the game's page says it: crafts left where it has charges, else when it's ready.
 		local cooldown, isDay, charges, most = C_TradeSkillUI.GetRecipeCooldown(id)
 		if most and charges and most > 0 and (charges > 0 or not cooldown) then
 			local left = Global("TRADESKILL_CHARGES_REMAINING"):format(charges, most):gsub("%.$", "")
@@ -2151,7 +2089,7 @@ local function DrawRecipe()
 	local unmet
 	for i, need in ipairs(needs) do
 		local n = Need(i)
-		n.text:SetText(need[1])   -- a tool or a fire alike: its name, ticked or crossed
+		n.text:SetText(need[1])
 		UI.Mipped(n.glyph, need[2] and Skin.GLYPH.tick or UI.CLOSE_GLYPH)
 		UI.Tint(n.glyph, need[2] and C.good or C.bad)
 		UI.Ink(n.text, need[2] and C.text or C.bad)
@@ -2173,15 +2111,14 @@ local function DrawRecipe()
 		own.build:ClearAllPoints()
 		own.build:SetPoint("TOPLEFT", d, "TOPLEFT", x, -y)
 	end
-	own.needKick:Hide()
 	if #needs > 0 then y = y + 22 + 14 end
 
-	-- The reagents, two a row: have against need, the bank's beside it, and what they cost.
+	-- Reagents
 	local plan = itemID and PlanOf(picked, true)
 	local costs = {}
 	for _, row in ipairs(plan and plan.reagents or {}) do costs[row.item] = row.unit end
-	-- How many can be made at once, as the game's page works it out: none for a recipe that can't be made more than
-	-- once at a go; for an enchant, one unless the item picked stacks (then as many as you hold of it).
+	-- multi: you can queue more than one craft. For an enchant, only if the picked item stacks. Blizzard's page has
+	-- the same rules. can: how many you can make now.
 	local free = C_TradeSkillUI.HasNoReagentCost(id) == true
 	local stacks = into ~= nil and (C_Item.GetItemMaxStackSize(at) or 1) > 1
 	local multi = picked.canCreateMultiple ~= false and not free and (not enchant or stacks)
@@ -2219,7 +2156,7 @@ local function DrawRecipe()
 			r.have:SetText(UI.Wrap(have >= want and C.good or C.bad, have) .. " of " .. want
 				.. (bank > 0 and (Dot() .. WORDS.bank:format(bank)) or ""))
 			r.icon:SetDesaturated(have < want)
-			-- Two a row, sharing the room the recipe has.
+			-- Two to a row.
 			local card = math.floor((Wide() - 8) / 2)
 			r:SetWidth(card)
 			local wide = card - L.reag - 21
@@ -2234,7 +2171,7 @@ local function DrawRecipe()
 	own.reagKick:SetShown(shown > 0)
 	y = y + math.ceil(shown / 2) * (L.cardH + 8) + 6
 
-	-- An enchant's item: the one picked, or a word that you can pick one now or after you click Enchant.
+	-- The item to enchant
 	local aiming = enchant and learned and crafting
 	own.targetKick:SetShown(aiming)
 	own.target:SetShown(aiming)
@@ -2270,8 +2207,7 @@ local function DrawRecipe()
 		y = y + L.cardH + 14
 	end
 
-	-- What it's worth: what it sells for, its reagents and the profit side by side; under them what you lack, or for a
-	-- recipe you don't know, its own price and the crafts that pay it back.
+	-- Worth
 	own.worthKick:SetShown(plan ~= nil)
 	own.worthPlate:SetShown(plan ~= nil)
 	own.worthSay:SetShown(false)
@@ -2312,8 +2248,9 @@ local function DrawRecipe()
 			lines[#lines + 1] = (plan.afford and WORDS.lack or WORDS.lackPoor):format(Coins(plan.buy))
 		end
 		if not learned and plan.learn and plan.learn.cost then
+			local crafts = plan.learn.crafts
 			lines[#lines + 1] = WORDS.recipeCost:format(Coins(plan.learn.cost))
-				.. (plan.learn.crafts and WORDS.payback:format(plan.learn.crafts) or "")
+				.. (crafts == 1 and WORDS.paybackOne or crafts and WORDS.payback:format(crafts) or "")
 		end
 		if #lines > 0 then
 			local say = own.worthSay
@@ -2326,8 +2263,7 @@ local function DrawRecipe()
 		end
 	end
 
-	-- What it makes, as the game describes the item: its tooltip's lines after the name, as many as fit. One that
-	-- makes none (an enchant): what it does, in the game's words for it.
+	-- The item's tooltip without its name (from line 2), as many lines as fit. An enchant shows its description.
 	own.itemKick:ClearAllPoints()
 	own.itemKick:SetPoint("TOPLEFT", d, "TOPLEFT", 0, -y)
 	own.itemKick:SetPoint("RIGHT", d, "RIGHT")
@@ -2357,8 +2293,7 @@ local function DrawRecipe()
 	own.item:SetPoint("TOPRIGHT", d, "TOPRIGHT", 0, -(y + 22))
 	own.item:SetHeight(math.max(1, tall))
 
-	-- The foot. What stops Create, in the game's own order: a recipe it won't make now (its reason), a cooldown or
-	-- something it needs nearby, then reagents.
+	-- The foot. why: the first reason you can't craft, in the same order as Blizzard's window.
 	local met, missing = true, nil
 	for _, need in ipairs(needs) do
 		met = met and need[2]
@@ -2370,7 +2305,6 @@ local function DrawRecipe()
 	local why = ((picked.disabled or picked.craftable == false) and (reason or WORDS.cantNow))
 		or (not met and (missing or WORDS.missing)) or (can < 1 and WORDS.short) or nil
 	local usable = learned and crafting and why == nil and not busy
-	-- How many: more than one only where the game makes more than one at a go; the stepper only where it can step.
 	local most = multi and math.max(1, math.min(L.most, can)) or 1
 	count = math.max(1, math.min(count, most))
 	allOf = (multi and usable) and math.min(L.most, can) or 0
@@ -2381,9 +2315,7 @@ local function DrawRecipe()
 	local besideX = steps and L.qty + 10 or 0
 	own.worth:SetPoint("LEFT", own.foot, "LEFT", besideX, 0)
 	own.status:SetPoint("LEFT", own.foot, "LEFT", besideX, 0)
-	-- Beside it, the skill it should give.
 	local gain = usable and Ahead(id, count) or nil
-	-- Create and Create all, in the game's words for the recipe.
 	local function Said(s) return type(s) == "string" and s ~= "" and s or nil end
 	local create = own.create
 	create.off, create.why = not usable, why
@@ -2395,8 +2327,6 @@ local function DrawRecipe()
 	all:SetAlpha(allOf > 0 and 1 or 0.45)
 	local allWord = (enchant and WORDS.enchantAll) or Said(picked.abilityAllVerb) or WORDS.createAll
 	all.text:SetText(allOf > 0 and WORDS.allN:format(allWord, allOf) or allWord)
-	-- A recipe you don't know: the foot says where to learn it.
-	-- Someone else's list: nothing to make here, as the game's own window has it.
 	own.learn:SetShown(not learned and mine)
 	create:SetShown(learned and crafting and not picked.isGatheringRecipe)
 	all:SetShown(stepping and multi and not picked.isGatheringRecipe)
@@ -2412,7 +2342,7 @@ local function DrawRecipe()
 		local source = C_TradeSkillUI.GetRecipeSourceText(id)
 		own.learn.words:SetText(type(source) == "string" and not issecretvalue(source) and source:gsub("|n", "  ") or "")
 	end
-	-- The batch, on its bar in the room left of Create. A point gained is the last one finished's: its piece lit.
+	-- A skill-up belongs to the last craft finished, so light that segment.
 	own.convey:SetShown(busy and learned)
 	if busy then
 		local m, convey = making, own.convey
@@ -2431,7 +2361,7 @@ local function DrawRecipe()
 	end
 end
 
--- The profession's painting behind the recipe, as the game's own recipe page has it.
+-- The profession's painting behind the recipe, the same one Blizzard's page uses.
 local function DrawStage()
 	local game = rawget(_G, "Professions")
 	local atlas = prof and game and game.GetProfessionBackgroundAtlas and game.GetProfessionBackgroundAtlas(prof)
@@ -2440,7 +2370,7 @@ local function DrawStage()
 	if info then
 		own.paint:SetAtlas(atlas)
 		Shy.Gradient(own.paint, "VERTICAL", 1, 1, 1, 0.7, 1, 1, 1, 0)
-		-- Cover the stage: the window's room less the list and the band, at the painting's own proportions.
+		-- Scaled to cover the stage without stretching.
 		local w = UI.BodySize(own.box) - (SplitX() + 1) - 2
 		local h = select(2, UI.BodySize(own.box)) - (L.head0 + L.band) - 2
 		local aw, ah = info.width or 0, info.height or 0
@@ -2453,8 +2383,8 @@ local function DrawStage()
 	end
 end
 
--- The game's window, emptied: every piece of it in the attic, its art hidden, no mouse. Out of a fight only: its
--- book page holds secure buttons, so it is protected.
+-- Moves Blizzard's frames to the attic and hides the art. Not in combat: its book page has secure buttons, so the
+-- window is protected.
 local function Empty(kit)
 	local f = Frame()
 	if InCombatLockdown() then return end
@@ -2470,28 +2400,24 @@ local function Empty(kit)
 end
 
 local function Draw()
-	-- While the game rebuilds its recipe list, the recipes read last stay (TRADE_SKILL_LIST_UPDATE draws again once
-	-- it's built, as the game's own window waits). Your professions don't come from that list, so they never wait.
+	-- While the game rebuilds its recipe list, keep the recipes from the last read. TRADE_SKILL_LIST_UPDATE draws again.
 	if not C_TradeSkillUI.IsDataSourceChanging() then Read() end
-	-- The game's pages say which is up: the book page, or a profession's recipes once they're read (the page asked
-	-- for is kept, so a profession opened while its list is built shows when it arrives).
+	-- `page` can be "craft" before the profession is read. The cards stay up until then.
 	local craft = page == "craft" and Open()
 	if Free(own.book) then own.book:SetShown(not craft) end
 	own.craft:SetShown(craft)
-	-- The title: the profession, and whose it is when someone linked theirs (as the game's title says it).
 	local title = craft and prof and (prof.parentProfessionName or prof.professionName) or TRADE_SKILLS
 	local linked, whose = C_TradeSkillUI.IsTradeSkillLinked()
 	if craft and linked and type(whose) == "string" and not issecretvalue(whose) then title = WORDS.theirs:format(title, whose) end
 	own.box.head.title:SetText(title)
-	UI.WindowTitle(own.box, title)   -- (and the title bar's, in a look that has one)
-	-- (And the open profession's own picture, for a look whose portrait shows it.)
+	UI.WindowTitle(own.box, title)   -- for a theme with a title bar
+	-- For a theme with a portrait. False puts the window's default picture back.
 	local picture = craft and prof and C_TradeSkillUI.GetTradeSkillTexture(prof.professionID) or false
 	if picture ~= own.picture then
 		own.picture = picture
 		UI.WindowPortrait(own.box, nil, picture)
 	end
 	DrawBook()
-	-- The tabs: your professions, then the profession open (yours; none for someone else's).
 	local mine = Local()
 	PaintTab(own.tabs[1], not craft)
 	for i = 2, #own.tabs do
@@ -2522,13 +2448,12 @@ Stale = Shop.Later(function() Refresh() end)
 
 -- Gamepad
 --
--- The pad starts on the recipe shown (else the first), or on your professions' first spell. A recipe picked: on to
--- Create, B back to it. D-pad edges scroll the recipe list cleanly and route between spine tabs, filters, list and
--- craft controls with per-pane memory.
---   X        Create all (how many it makes says so), else Create
---   Y        on a recipe you know: its options (favorite, tracking); on an enchant target: Clear
---   LB, RB   the list's filters; on the foot, one fewer or one more to make
---   BACK     focus Search on the recipes page
+-- The game moves the cursor by itself. OnEdge only handles a push with nothing in that direction, mostly to move
+-- between the tabs, the list and the recipe. padMem keeps where you were in each.
+--   X        Create all, else Create
+--   Y        a recipe's options, or clear the item to enchant
+--   LB, RB   the list's filters. On the foot, one fewer or one more
+--   BACK     the search box
 
 local function Shows(b) return b ~= nil and b:IsVisible() and not b.off and b or nil end
 
@@ -2551,7 +2476,7 @@ local function PadFocus(to)
 	return true
 end
 
--- The row showing the recipe picked, else the first row (or first spell on the book page).
+-- Where the cursor starts: the picked recipe's row, else the first row. On the first page, the first spell.
 PadFirst = function()
 	if page ~= "craft" or not own.craft:IsVisible() then
 		for _, card in ipairs(own.cards or {}) do
@@ -2571,8 +2496,8 @@ PadFirst = function()
 	return first or (own.padListOrder and own.padListOrder[1]) or UI.PadStart(own.box)
 end
 
--- X's words: Create all where it makes any, else Create. Said on the whole recipes page, so X is never left to the
--- game's own page under ours (its X makes the recipe it has picked there).
+-- X's label. Always set on the craft page, even when X can't craft: without one, X goes to Blizzard's hidden page and
+-- crafts the recipe picked there.
 local function Making()
 	if page ~= "craft" or not own.craft:IsVisible() then return nil end
 	if allOf >= 1 and Shows(own.createAll) then return own.createAll.text:GetText() end
@@ -2620,7 +2545,8 @@ local function OnEdge(direction)
 	local at = UI.PadAt()
 	if not (at and at:IsVisible() and (PadIn(at, own.box) or PadIn(at, f))) then return false end
 
-	-- Left spine tabs (Book + Professions).
+	-- The tabs are on the window's right side, so going right from them wraps around to the list. Going left from the
+	-- list or the cards wraps to the tabs.
 	for i, tab in ipairs(own.tabs or {}) do
 		if at == tab then
 			if direction == "UP" or direction == "DOWN" then
@@ -2642,7 +2568,7 @@ local function OnEdge(direction)
 		end
 	end
 
-	-- Book page: primary cards 1..2 stacked, secondary cards 3..5 side by side.
+	-- The first page. Cards 1 and 2 are stacked, 3 to 5 are side by side below them.
 	if page ~= "craft" or not own.craft:IsVisible() then
 		local function CardRow(idx)
 			local c = own.cards and own.cards[idx]
@@ -2693,7 +2619,7 @@ local function OnEdge(direction)
 		return false
 	end
 
-	-- Craft page: top bar (funnel, search, link).
+	-- The funnel, the search and Link.
 	if at == own.funnel or at == own.search or at == own.link then
 		if direction == "LEFT" or direction == "RIGHT" then
 			local bar = {}
@@ -2717,7 +2643,7 @@ local function OnEdge(direction)
 		return true
 	end
 
-	-- Craft page: filter tabs.
+	-- The list's filter.
 	if PadIn(at, own.filter) then
 		local tabs = own.filter.tabs or {}
 		for i, t in ipairs(tabs) do
@@ -2740,7 +2666,7 @@ local function OnEdge(direction)
 		return true
 	end
 
-	-- Craft page: recipe list (virtualized/scrollable heads + rows).
+	-- The list. padListOrder has its heads and rows, top to bottom.
 	if PadIn(at, own.list) then
 		local order = own.padListOrder or {}
 		if direction == "UP" or direction == "DOWN" then
@@ -2767,7 +2693,7 @@ local function OnEdge(direction)
 		return true
 	end
 
-	-- Craft page: detail & foot.
+	-- The recipe and the foot.
 	if PadIn(at, own.detail) or PadIn(at, own.foot) then
 		padMem.detail = at
 		local footRow = {}
@@ -2819,9 +2745,9 @@ local function OnEdge(direction)
 end
 
 local function Keys(box)
-	-- (Where the pad lands as the game comes back to its window with it on nothing of ours: the bags closed.)
+	-- Also used when the cursor comes back from another window, such as the bags.
 	UI.PadFirst(box, PadFirst)
-	-- (A filter picked lays the list again: the pad onto the recipe shown, or the first.)
+	-- A new filter changes the list, so start over in it.
 	local less, more = Shop.Tabs(own.filter, function() UI.PadAim(Frame(), PadFirst) end)
 	Shop.Pad(box, {
 		A = { text = function(at)
@@ -2858,7 +2784,6 @@ local function Keys(box)
 			end,
 		},
 	})
-	-- On the foot: the count.
 	local function Step(key)
 		return function() local b = Shows(own.qty[key]) if b then b:Click() end end
 	end
@@ -2883,34 +2808,42 @@ local function Hook()
 		if not M.on then return end
 		page = (f.BookPage and f.BookPage:IsShown()) and "book" or (Open() and "craft" or "book")
 		Refresh()
-		-- (The game puts its own cursor on its pages, away under ours: the pad starts on ours.)
+		-- The game puts the gamepad cursor on Blizzard's hidden page. Move it to ours.
 		UI.PadAim(f, PadFirst)
 	end)
 	f:HookScript("OnHide", function()
 		making, wanted = nil, nil
 		ResetLists()
 	end)
-	-- The game moves between its pages (they are in the attic, so no OnShow comes from them): ours follows its calls.
+	-- Blizzard's pages are in the attic, so their OnShow never fires. Follow the call instead.
 	if f.SelectBookPage then hooksecurefunc(f, "SelectBookPage", function() if M.on then page = "book"; Stale() end end) end
 	EventRegistry:RegisterCallback("Professions.ProfessionSelected", function() if M.on then Stale() end end, own)
-	-- Prices changed (a scan, a search at the auction house): the list's plans are worked out again.
 	Shy:On("SHY_AUCTION", function(why)
 		if why ~= "scan" and why ~= "price" then return end
 		wipe(plans)
 		if M.on and Frame():IsShown() then Stale() end
 	end)
+	-- ShyAuction turned on or off.
+	local function Prices()
+		if not own.filter or own.profitTab == (Auction() ~= nil) then return end
+		wipe(plans)
+		own.TurnProfit()
+		if M.on and Frame():IsShown() then Stale() end
+	end
+	Shy:On("SHY_JOINED", Prices)
+	Shy:On("SHY_SLEPT", Prices)
 	local watch = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do watch:RegisterEvent(event) end
 	watch:SetScript("OnEvent", function(_, event, unit, _, spellID)
 		if event == "ITEM_DATA_LOAD_RESULT" then
-			if not own.waiting[unit] then return end   -- unit is the item here: only ours draw again
+			if not own.waiting[unit] then return end   -- here `unit` is the item ID
 			own.waiting[unit] = nil
 		elseif event:find("^UNIT_SPELLCAST") then
 			if unit ~= "player" or not (making or wanted) then return end
 			local left = C_TradeSkillUI.GetRemainingRecasts() or 0
 			if Is(spellID, wanted) and not making then
-				-- The craft asked for: under way once its cast starts (or an instant one leaves more to make). A
-				-- refusal leaves the ask as it is: it shows nothing, and a click a moment before it may still begin.
+				-- An instant craft has no START, so its first SUCCEEDED begins the batch if more are left. Keep
+				-- `wanted` after a FAILED: that can be a second click refused while the first is about to start.
 				if event == "UNIT_SPELLCAST_START" then
 					Begin(0)
 				elseif event == "UNIT_SPELLCAST_SUCCEEDED" and left > 0 then
@@ -2921,15 +2854,16 @@ local function Hook()
 			elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
 				if Is(spellID, making) and left == 0 then making = nil end
 			elseif event ~= "UNIT_SPELLCAST_START" and left == 0 then
-				making = nil   -- stopped or failed with nothing more to make
+				making = nil
 			end
 		elseif event == "UPDATE_TRADESKILL_CAST_STOPPED" then
-			-- The game's own page ends its craft here (not a scrap).
+			-- Here `unit` is isScrapping. Scrapping an item doesn't end the batch.
 			if unit then return end
 			making, wanted = nil, nil
 		elseif event == "OPEN_RECIPE_RESPONSE" then
-			-- The game opened a recipe (one asked for, a tracked recipe clicked): shown once it is listed.
+			-- Here `unit` is the recipe ID. The player clicked a tracked recipe, for example.
 			if not (asked and asked.id == unit) then asked = { id = unit, n = 1, at = GetTime() } end
+			ShowAll()
 		elseif event == "TRADE_SKILL_SHOW" then
 			page = "craft"
 			if M.on and Frame():IsShown() then
@@ -2941,14 +2875,14 @@ local function Hook()
 			making, wanted = nil, nil
 			ResetLists()
 		elseif event == "PLAYER_REGEN_ENABLED" then
-			if M.on and not own.box then M:Refresh() end   -- first loaded in a fight: built now
+			if M.on and not own.box then M:Refresh() end   -- first opened in combat, so not built yet
 		end
 		if M.on and Frame():IsShown() then Stale() end
 	end)
 end
 
 local function Paint(m, kit)
-	-- Secure frames are made, parented and armed out of a fight.
+	-- Secure frames can't be set up in combat.
 	if not own.box and InCombatLockdown() then return end
 	Shop.Try(m, function()
 		if not own.box then
@@ -2958,7 +2892,7 @@ local function Paint(m, kit)
 		Shy.HUD.Update(own.box)
 		own.spine = ns.Spine(kit, own.box, "profSpine")
 		Empty(kit)
-		-- The list's filter stands in for the game's two: theirs off, so nothing hides a recipe out of sight.
+		-- Our tabs replace Blizzard's "Have Materials" and "Has skill up". Left on, they'd hide recipes and not say so.
 		if not theirs then
 			theirs = { makeable = C_TradeSkillUI.GetOnlyShowMakeableRecipes() == true, skillUp = C_TradeSkillUI.GetOnlyShowSkillUpRecipes() == true }
 		end
@@ -2970,7 +2904,7 @@ local function Paint(m, kit)
 end
 
 local function Clear(m)
-	if m.on then return end   -- a repaint: the layout stays
+	if m.on then return end   -- only a repaint
 	making, wanted = nil, nil
 	ResetLists()
 	if theirs then
@@ -2990,38 +2924,33 @@ end
 M = ns.Module({
 	id = "professions",
 	title = "Professions",
-	desc = "Your professions get a new window. Each recipe shows how far it takes your skill and what it needs.",
+	desc = "A professions window you can resize. Each recipe shows its skill-ups and what you need for it.",
 	group = "rebuilt",
 	words = "tradeskill crafting recipes",
 	Ready = function() return ProfessionsFrame ~= nil end,
 	Hook = Hook,
 	Paint = Paint,
 	Clear = Clear,
-	own = own,   -- exposed for inspection
+	own = own,
 })
 
--- For other addons, through Shy.addons.Skin (ShyQuest's errands): this window on recipe `id` with `n` to make, every
--- recipe you know listed. Opening a profession is a cast, the asker's to make from a secure click: until it's open
--- and listed, the recipe waits (a few seconds), then it's shown with its count and Create is the one press left.
--- With its profession open it's shown now, and with `start`, from a click, it's made in that click.
--- False while this window is off.
+-- Shows recipe `id` with a count of `n`. For other addons, through Shy.addons.Skin. Returns false if this window is
+-- off. If the recipe's profession isn't open yet, the caller must open it with a secure button. The recipe then shows
+-- once it's listed, if that takes less than L.ask seconds. `start`: craft right away if the profession is already
+-- open. Only works from a click.
 function ns.T:Make(id, n, start)
 	if not M:IsOn() then return false end
 	asked = { id = id, n = math.max(1, math.min(L.most, math.floor(n or 1))), at = GetTime() }
 	local f = Frame()
 	local shown = M.on and own.box ~= nil and f ~= nil and f:IsShown()
-	if shown then
-		if mode ~= "all" then own.filter:Select(1) end
-		if (own.search:GetText() or "") ~= "" then own.search:SetText("") end
-	end
 	local here = shown and Open() and Local() and not C_TradeSkillUI.IsDataSourceChanging()
 		and C_TradeSkillUI.IsRecipeInSkillLine(id, prof.professionID)
+	ShowAll()   -- after `here`: it makes the game rebuild its list
 	if not here then return true end
-	-- Its profession is open: shown now, and made in this click.
 	local r = C_TradeSkillUI.GetRecipeInfo(id)
 	page = "craft"
 	if r then picked, count = r, asked.n end
-	-- (Not an enchant: it goes on an item you pick.)
+	-- Not an enchant: you have to pick its item first.
 	if start and r and r.learned and not Enchant(id) and not making then
 		local can = math.min(asked.n, C_TradeSkillUI.GetCraftableCount(id) or 0)
 		if can > 0 then Craft(can) end

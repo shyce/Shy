@@ -1,6 +1,6 @@
 -- Which chat window is drawn over which, and over the screen's other pieces. The order is the core's (Shy.Layers),
 -- shared with the screen's pieces. The one touched last is on top.
--- A stand is what sits together: the chat's own windows (the game's dock), a shell, or a lone window. Each stand is
+-- A stand is a group of windows: the ones in the game's dock, a shell, or a lone window. Each stand is
 -- one unit of the order, and all of it sits in that unit's slot of levels. So nothing lower shows through it.
 --
 --   O.Keep(region, frame, at[, fixed, after])   puts region `at` levels into the slot of frame's stand. frame may
@@ -34,9 +34,9 @@ local _, ns = ...
 local Shy = Shy
 local L = Shy.Layers
 
--- Levels within a slot, in the game's own layering. Dock, docked tab, a window's lines, its edit box. Then a lone
--- window's tab and everything of ours on a header (Row.lua, Window.lua). FIRST and APART are where the chat's own
--- stand and a lone window start among the pieces, before any is touched.
+-- Levels within a slot, layered as in the game: dock, docked tab, a window's lines, its edit box. Then a lone
+-- window's tab and all our frames on a header (Row.lua, Window.lua). FIRST and APART are where the chat's dock and a
+-- lone window start in the order, before you touch anything.
 local O = { DOCK = 4, DOCKED = 5, LINES = 7, BOX = 8, TAB = 10, FIRST = 60, APART = 70 }
 ns.Order = O
 O.TYPING = "DIALOG"                -- strata the game gives an edit box you type in
@@ -46,7 +46,7 @@ local kept = setmetatable({}, { __mode = "k" })       -- region -> { frame, at, 
 local grounds = setmetatable({}, { __mode = "k" })    -- chat window -> the frame that takes the mouse on its ground
 
 if not L then
-	-- A core without Shy.Layers. The chat's windows stay as the game has them.
+	-- ShyCore has no Shy.Layers, so the chat's windows stay as the game has them.
 	local function Nothing() end
 	O.STRATA, O.SPAN, O.TOP = "MEDIUM", 64, 0
 	O.Keep, O.Forget, O.Ground, O.Settle, O.Apply, O.Press, O.Stir, O.Stand, O.At, O.Wrong = Nothing, Nothing, Nothing,
@@ -61,9 +61,9 @@ O.STRATA = L.BANDS.screen.strata
 O.SPAN = L.SLOT                    -- the least a stand's slot holds
 O.TOP = L.BANDS.window.floor       -- first level over every chat window. The screen's windows start there
 
-local DOCK = {}                                       -- the chat's own windows: one stand
+local DOCK = {}                                       -- the stand of the windows in the game's dock
 local on = false
-local ours = {}                                       -- the regions of ours, in the order they were first kept
+local ours = {}                                       -- our regions, in the order they were first kept
 local of = {}                                         -- stand -> { stand, unit, frames }
 local byUnit = setmetatable({}, { __mode = "k" })     -- core unit -> the same record
 local home = setmetatable({}, { __mode = "k" })       -- chat window -> its stand's record at the last settle
@@ -125,7 +125,7 @@ local SOLID = {
 	POINT = { [false] = { [false] = "TOPLEFT", [true] = "TOPRIGHT" }, [true] = { [false] = "BOTTOMLEFT", [true] = "BOTTOMRIGHT" } },
 }
 
--- Returns a region's edges in UIParent units, and how many UIParent units one of its own units is.
+-- Returns a region's edges in UIParent units, and how many UIParent units one of its units is.
 local function Span(region)
 	local l, b, r, t = region:GetLeft(), region:GetBottom(), region:GetRight(), region:GetTop()
 	if issecretvalue(l) or issecretvalue(b) or issecretvalue(r) or issecretvalue(t) then return nil end
@@ -329,7 +329,7 @@ local function StandOf(frame)
 	return frame
 end
 
--- A stand's id in the saved order. "chat" for the chat's own, a lone window by its number, a shell by its lowest.
+-- A stand's id in the saved order. "chat" for DOCK, a lone window by its number, a shell by its lowest.
 local function Id(stand)
 	if stand == DOCK then return "chat" end
 	if stand.GetID then return "chat" .. stand:GetID() end
@@ -353,8 +353,8 @@ local function Made(stand)
 	return u
 end
 
--- A tab goes back where the game puts one now, not where it was when taken. That's the dock's strata when docked, or
--- its own out of the dock (FCFDock_RemoveChatFrame). Either way it's one level over its parent.
+-- A tab goes back where the game puts one now, not where it was when taken. That's the dock's strata when docked,
+-- else O.STRATA (FCFDock_RemoveChatFrame). Either way it's one level over its parent.
 local function TabBack(tab)
 	local frame, strata = tabOf[tab], O.STRATA
 	if frame and frame.isDocked then strata = GeneralDockManager:GetFrameStrata() end
@@ -380,7 +380,7 @@ local function Theirs(region, frame, at, u, back, top)
 	u.unit:Keep(region, at, opts)
 end
 
--- ... and gives one back to the game.
+-- Gives a frame back to the game as it was.
 local function Drop(region)
 	local k = kept[region]
 	if not (k and k.theirs) then return end
@@ -388,7 +388,7 @@ local function Drop(region)
 	if k.u then k.u.unit:Forget(region) end
 end
 
--- Puts a region of ours in its window's unit. If the window has no stand, it's in none.
+-- Puts one of our regions in its window's unit, or in no unit if the window has no stand.
 local function Seated(region, k)
 	local frame = k.frame
 	if type(frame) == "function" then frame = frame() end
@@ -436,7 +436,9 @@ local function Seat(frame)
 	Theirs(frame, frame, O.LINES, u, nil, true)
 	if tab then
 		tabOf[tab] = frame
-		Theirs(tab, frame, frame.isDocked and O.DOCKED or O.TAB, u, TabBack)
+		-- In gamepad mode a tab in a row takes the mouse over ours (Row.lua).
+		local over = ns.Row and ns.Row.TabLevel and ns.Row.TabLevel(frame)
+		Theirs(tab, frame, over or (frame.isDocked and O.DOCKED or O.TAB), u, TabBack)
 	end
 	if type(frame.editBox) == "table" then boxOf[frame.editBox] = frame end
 end
@@ -448,7 +450,7 @@ local function Stands()
 	wipe(S.live)
 	for _, u in pairs(of) do wipe(u.frames) end
 	S.live[DOCK] = true
-	-- The game's dock first. The chat's own row and its tabs attach to it.
+	-- The game's dock first. Our tab row and its tabs attach to it.
 	local dock = of[DOCK] or Made(DOCK)
 	dock.pass = S.pass
 	Theirs(GeneralDockManager, DOCK, O.DOCK, dock)
@@ -491,7 +493,7 @@ local function Box(frame)
 	if level and lines and level ~= lines + O.BOX - O.LINES then box:SetFrameLevel(lines + O.BOX - O.LINES) end
 end
 
--- Fixes whatever set a level or strata since: each stand again, the game's frames' strata, the edit boxes.
+-- Puts back any level or strata something else has set since: each stand, the game's frames and the edit boxes.
 local function Verify()
 	local fight = InCombatLockdown()
 	for _, u in pairs(of) do u.ok = L.Again(u.unit) == true end
@@ -603,8 +605,8 @@ function O.Back()
 	L.Back(unit)
 end
 
--- True when the game raised a window's lines on its own since they were placed. Not checked in combat, when a
--- pressed stand waits where it was.
+-- True when the game raised a window's lines since they were placed. Not checked in combat, when a
+-- pressed stand isn't raised.
 local function Moved()
 	if InCombatLockdown() then return false end
 	for _, u in pairs(of) do
@@ -661,7 +663,7 @@ local function Typing(frame)
 	S.typing[box] = not issecretvalue(strata) and strata == O.TYPING or nil
 end
 
--- One you type in goes where the game puts it. Any other goes where the game puts a closed one.
+-- Puts an edit box back in the game's strata: one for a box you type in, another for a closed one.
 local function BoxBack(frame)
 	local box = frame.editBox
 	if type(box) ~= "table" or (InCombatLockdown() and box:IsProtected()) then return end
@@ -707,7 +709,7 @@ watch:SetScript("OnEvent", Shy.Clocked("chat: the window pressed comes up", func
 end))
 driver = Shy.Driver(watch, "chat: the windows put in order", function()
 	if not on then return false end
-	-- Runs on mouse up too, so whatever the game raised on its own goes back in its stand.
+	-- Runs on mouse up too, so whatever the game raised goes back in its stand.
 	if S.stale or S.Moved() then O.Settle() else Shield() end
 	return false
 end)

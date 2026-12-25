@@ -1,46 +1,28 @@
--- The minimap (MinimapCluster): a square map on a panel, the zone name as its title strip, flat buttons.
--- The cluster is an Edit Mode frame and is never moved; its children are re-anchored inside it (Place).
--- Blizzard anchors Minimap once (Minimap.xml) but re-anchors the container, header, mail and instance
--- flags in SetHeaderUnderneath on every Edit Mode pass, so Place runs again on the frame after each.
--- The right action bars hang from the cluster, so nothing is placed or restored in combat (Stand).
--- Nothing is drawn on the cluster or the mail holder: both lay out their children.
--- The map's mask can't be read back, so the one Blizzard sets is remembered and restored.
--- The zone name is written in the header color; Blizzard's territory color is noted on every zone
--- change and comes back with the skin off (a font object brings its own color, so it is reapplied).
--- The game's addon menu is faded out and deaf: the family has buttons of its own.
--- So are the game's zoom buttons: the zoom is a capsule of ours, which with the day and night dial
--- shows only while the mouse is on the map (the map's furniture).
--- Shy.SetMinimapShape tells the core the map is square: its buttons then leave the map for a row
--- in the strip, between the zone name and the clock (Shy.MinimapStrip, told at every Place).
--- The game can't turn a square map, so with "Rotate Minimap" on the map stays round.
--- The square map folds up to its strip as every piece folds (UI.PieceHead): the zone's name is the header's title
--- and a click across the strip folds it (the world map has its key), the caret after the name. Folded, the map is
--- hidden and the panel is its header alone; the queue's eye joins the strip, and the letter that says mail waits is
--- a row of the family's menu (its button gold). The strip's own pieces hang from the header, never the map.
--- It folds out of a fight only, as every Place; in Edit Mode and layout mode the map stands open to be placed.
--- Let go of low on the screen (Shy.HUD.OpensUp) its header is a bar under the map, open or folded: it opens upward
--- from there, the caret pointing up, and the header never moves. Let go of in the other half, the header stays where
--- you let go of it and the map goes to its other side.
--- The panel's corners and sides size the map through the core's grip, square, live as you drag (Flowed). The size is
--- kept with the map's place; "Reset size" gives the tracker's width back.
--- The strip fits any width and any font. The zone's name and the time are measured and stand whole; the tools have
--- the room they leave, and those that don't fit fold into the family's menu (the core's ladder, Shy.MinimapFit: the
--- lock first, the calendar and the group's button last), each back as soon as it fits. The family's own button
--- stays: it holds the menu. With no tool left to fold, the name alone is cut, and it leads the menu whole.
+-- The minimap module. It has three layouts, chosen by SetShape:
+--   square       a square map in a panel. The panel's header, called the strip, has the zone name, tracking, our addons'
+--                buttons, the clock and the calendar (Place)
+--   round        for looks with `minimap.face`: a round map in the look's ring, drawn by Face.lua (Place)
+--   the game's   for looks with `minimap.face.game`: the default minimap, with resizing and folding added (ROUNDED.Stay)
+-- Clicking the strip folds the map (hides everything below the strip), dragging it moves the map.
+--
+-- Constraints:
+--   - MinimapCluster is managed by Edit Mode. Don't move it or add regions to it, only re-anchor its children. Edit Mode
+--     re-anchors them on every layout pass, so the layout is applied again on the next frame (PlaceSoon).
+--   - Default action bar positions depend on the cluster's size, so the layout functions (Place, ROUNDED.Stay, Unplace)
+--     must not run in combat. Go through ns.AfterCombat(STAND, Stand).
+--   - A square map can't rotate. With the rotateMinimap CVar on, the map is always round.
+--   - The minimap's mask texture can't be read, so the last one set by the game is stored in `theirs`.
 
 local ADDON, ns = ...
 local UI = Shy.UI
 local GLYPH = Shy.Skin.GLYPH
 
--- The map's metal: in the game's own look its metal (the look's option): bronze, its ring the game's own art and the
--- rest in the look's bronze (its `chromeColors`), or silver; in any other look your theme's (the skin's colors). A
--- color the look's chrome has none of is the theme's.
--- The game's own chrome kept in the look worn (its `chrome`), in its metal; nil in a look of ours.
+-- Returns "bronze" or "silver" for looks with the game's metal art, otherwise nil. C looks colors up in that metal's
+-- palette first, then in the theme's.
 local function Chrome()
 	local chrome = Shy.UI.LookSays("chrome")
 	return chrome and chrome() or nil
 end
-local function Native() return Chrome() ~= nil end
 local function Bronze() return Chrome() == "bronze" end
 local SKIN = Shy.Skin.colors
 local C = setmetatable({}, { __index = function(_, key)
@@ -50,50 +32,61 @@ local C = setmetatable({}, { __index = function(_, key)
 	return (palette and palette[key]) or SKIN[key]
 end })
 
--- What the look worn says of the map (its `minimap`): the zone's name in the game's color (`zone`), the time's color
--- (`clock`), no line round the map (`line`), art of its own for the calendar and tracking. nil: ours.
+-- Returns a field of the current look's `minimap` table. nil: use the default.
+--   zone                 "game": the zone name has the game's territory color (friendly, contested...)
+--   clock                color of the time
+--   line                 false: no line around the map
+--   calendar, tracking   { up, over, down, w, h }: atlases and size of the button's art
+--   stand                { x, y }: the armor stand's place, from the map's bottom center to the figure's top center
 local function Says(what)
 	local says = Shy.UI.LookSays("minimap")
 	return says and says[what]
 end
 
 local SQUARE = "Interface\\Buttons\\WHITE8X8"
-local ROUND = "ui-hud-minimap-frame-generic-mask"   -- from Blizzard_Minimap/Camelot/Skin.lua
+local ROUND = "ui-hud-minimap-frame-generic-mask"   -- the game's mask
 local CLEAR = { 0, 0, 0, 0 }
 
-local RIM = 4         -- panel outset past the map at the sides and bottom, before a look is worn (Rim)
-local rim = RIM       -- and in the look worn now (Rim)
-local STRIP = UI.HEAD.piece.line                 -- the header every console piece wears
-local HEAD_RIM = STRIP - 16                      -- the panel's reach over BorderTop (16 tall): the header's lip
-local MAP_LINE = { -1, -1, -1, -1 }   -- hairline round the map
-local MAP_DROP = 4    -- gap between the strip's line and the map
-local MAP_X = -5      -- the map's center relative to the header's (Minimap.xml)
-local MAP_MIN = 198   -- Blizzard's map size (Minimap.xml)
-local MAP_LEAST, MAP_MOST = 160, 480   -- the least and most you can size it to, in the same units
+local RIM = 4         -- default margin between the map and the panel's edges. See Rim()
+local rim = RIM
+local STRIP = UI.HEAD.piece.line
+local HEAD_RIM = STRIP - 16                      -- height difference between the strip and headerFrame
+local MAP_LINE = { -1, -1, -1, -1 }   -- insets of the line around the map
+local MAP_DROP = 4    -- gap between the strip and the map
+local MAP_X = -5      -- x offset of the map's center from the header's center (Minimap.xml)
+local MAP_MIN = 198   -- the default map size (Minimap.xml)
+local MAP_LEAST, MAP_MOST = 160, 480   -- resize limits, in MinimapContainer units
 local STRIP_GAP = 2   -- between buttons in the strip
-local STRIP_SEP = 5   -- either side of the hairline between the tools and the clock
-local PAD = 2         -- a 12 glyph's room each side in a strip button: the clock's words keep it at their button's end
-local CLOCK_Y = -0.5  -- the clock's digits on the strip's middle, where the glyphs and the title stand
-local ZONE_IN = 6     -- the zone name's inset from the strip's left end
-local BUTTON = 16     -- a strip button's side (as the core's)
-local ON_MAP = 3      -- inset of the letter and the zoom from the map's edges
-local OVER = Shy.MINIMAP_LEVEL.over   -- frame levels over the map for what stands on it: above every pin
--- The strip's middle over the map, where every header's words stand (UI.HEAD_MID down from its top edge): its
--- line's top stands MAP_DROP over the map, the header's top edge STRIP over that.
-local STRIP_MID = MAP_DROP + STRIP - UI.HEAD_MID
-ns.MINIMAP = { mid = STRIP_MID, rim = HEAD_RIM }   -- (for whoever measures the panel: its tests)
+local STRIP_SEP = 5   -- on each side of the divider between the buttons and the clock
+local PAD = 2         -- horizontal padding of a 12 wide glyph in a strip button, and of the clock's text
+local CLOCK_Y = -0.5  -- aligns the clock's digits with the glyphs and the title
+local ZONE_IN = 6     -- left inset of the zone name
+local BUTTON = 16     -- strip button size, the same as ShyCore's minimap buttons in the strip
+local ON_MAP = 3      -- inset of the mail icon, zoom buttons and day/night icon from the map's edges
+local OVER = Shy.MINIMAP_LEVEL.over   -- frame level offset from the map that is above its pins
+local STRIP_MID = MAP_DROP + STRIP - UI.HEAD_MID   -- from the map's top up to the middle of the strip's text
+ns.MINIMAP = { mid = STRIP_MID, rim = HEAD_RIM }   -- for tests
 
--- Plate insets { left, top, right, bottom } in the strip's 16 high buttons.
+-- Plate insets { left, top, right, bottom }.
 local BAND = {
-	tracking = { 0, 0.5, 0, 0.5 },   -- tracking is 17 high
+	tracking = { 0, 0.5, 0, 0.5 },   -- tracking is 17 high, the other buttons 16
 }
 
-local theirs = ROUND      -- the mask Blizzard last set
-local squared = false     -- our square mask is on
-local setting = false     -- guard: we are setting the mask
+local theirs = ROUND      -- the mask last set by the game
+local laid = false        -- one of our layouts is selected. false: the module only restyles the default minimap
+-- State and functions of the round layouts:
+--   worn              the look's `minimap.face` table (see Face.lua). nil: the map is square, or laid is false
+--   side, top, foot   extra margins between the round map and the panel, compared to a square map, in UIParent units
+--   shape             the value last passed to Shy.SetMinimapShape
+--   ringed            the face table the game's buttons are currently laid out for, or false
+--   Ink               redraws the game's buttons for the current layout
+--   stays             the layout currently applied is ROUNDED.Stay
+--   seat              the table passed to head:SetSeat by ROUNDED.Stay, reused
+local ROUNDED = { worn = nil, side = 0, top = 0, foot = 0, shape = "ROUND", ringed = false, Ink = function() end, stays = false }
+local setting = false     -- true during SetMask, so our SetMaskTexture hook ignores the call
 local clock = false       -- Blizzard_TimeManager has loaded
-local page                -- the calendar's glyph, once drawn (PaintCalendar)
-local zone                -- the zone name's color as Blizzard last set it
+local page                -- our icon on the calendar button (PaintCalendar)
+local zone                -- the zone name's color as set by the game, { r, g, b, a }
 
 local function SetMask(asset)
 	setting = true
@@ -101,8 +94,8 @@ local function SetMask(asset)
 	setting = false
 end
 
--- The rings the game draws round a quest's area, a bonus objective's and a dig site's are drawn for a
--- round map: none on the square one. What the game had can't be read back; 1 is taken to be it.
+-- Shows or hides the rings the game draws at the map's edge for quest areas and dig sites. They only fit a round map.
+-- There are no getters for these values, so 1 is assumed to be the default.
 local function Rings(on)
 	local value = on and 1 or 0
 	Minimap:SetQuestBlobRingAlpha(value)
@@ -113,34 +106,61 @@ local function Rings(on)
 	Minimap:SetArchBlobRingScalar(value)
 end
 
-local function SetSquare(square)
-	if square == squared then return end
-	squared = square
-	SetMask(square and SQUARE or theirs)
-	Rings(not square)
-	Shy.SetMinimapShape(square and "SQUARE" or "ROUND")
+-- Whether the selected layout is the game's default minimap (`minimap.face.game`, see Face.lua).
+function ROUNDED.Game()
+	return ROUNDED.worn ~= nil and ROUNDED.worn.game == true
 end
 
--- The game draws the map's land for the map's size only when the view changes (you move, the zoom changes): a map
--- given another size kept the picture of its old size, or stood black, until you zoomed or walked. A new scale it
--- draws straight away. So the map's frame keeps one size, the map's own, and is scaled to the size it shows
--- (Place): sized by its handles, the land stays as you drag. Its frame takes another size only when its own changes
--- (the world in, the skin on or off, the screen's scale).
--- Then the land is drawn again. The game doesn't draw the map every frame, and keeps whole zoom levels only: a zoom
--- it never saw (a step and straight back) draws nothing. So:
---   - On the frame after the change: a step and straight back. Now and then the game sees it.
---   - Once the size has stood still a moment: a step held a tenth of a second, then back. Seen, so it is sure.
--- A hidden map isn't drawn: a size it took while hidden is drawn as it shows.
-local SETTLE = 0.2   -- seconds the size stands still before the sure step
-local HOLD = 0.1     -- seconds the sure step is held
-local sizing   -- a handle of the map's is in your hand: the width the grip asks for (now)
-local share    -- a layout's share of the map's own width (ns.T:SizeMap); nil: all of it
--- The least and most the grip sizes the map to, in the cluster's units (set as it is placed: they go by its scale).
-local MAP_RANGE = { least = { 0, 0 }, most = { 0, 0 } }
-local redraw = false   -- the quick step waits for the next frame
-local asked = 0        -- sure steps asked for: only the last one runs
-local held             -- while the sure step is held: { zoom = yours, to go back to, at = the step }
-local drawn = {}       -- the frame's size the land was last drawn for
+-- Updates the shape ShyCore uses to place its minimap buttons: "SQUARE" is in the strip, "ROUND" on the map's edge. When
+-- a round map is folded only its strip is visible, so the shape is "SQUARE". The game's header has no room for the
+-- buttons, so with the game's layout they are hidden with the map.
+function ROUNDED.Tell(shut)
+	local shape = laid and (shut and not ROUNDED.Game() or not ROUNDED.worn) and "SQUARE" or "ROUND"
+	if shape == ROUNDED.shape then return end
+	ROUNDED.shape = shape
+	Shy.SetMinimapShape(shape)
+end
+
+function ROUNDED.Mask()
+	if not laid then return theirs end
+	if not ROUNDED.worn then return SQUARE end
+	return ROUNDED.worn.mask or theirs
+end
+
+-- Selects the layout and sets the mask for it. Stand applies it.
+-- on: use one of our layouts. face: the look's `minimap.face`, or nil for a square map.
+local function SetShape(on, face)
+	if on == laid and face == ROUNDED.worn then return end
+	local was, cut = laid and not ROUNDED.worn, ROUNDED.Mask()
+	if face ~= ROUNDED.worn and ns.Face then ns.Face.Off() end
+	laid, ROUNDED.worn = on, face
+	local square = on and not face
+	ROUNDED.side, ROUNDED.top, ROUNDED.foot = 0, 0, 0
+	if face and not face.game then ROUNDED.side, ROUNDED.top, ROUNDED.foot = ns.Face.Hold(face) end
+	if ROUNDED.Mask() ~= cut then SetMask(ROUNDED.Mask()) end
+	if square ~= was then Rings(not square) end
+	ROUNDED.Tell(ns.T.db.mapShut == true)
+end
+
+-- Client quirk: after Minimap:SetSize the map is black or stretched until the player moves or zooms. After SetScale it is
+-- redrawn immediately, so resizing changes the scale (Place). SetSize is only used when the base size changes, and then a
+-- redraw is forced by zooming one step and back, twice:
+--   - On the next frame, both steps in the same frame. The client doesn't draw the map every frame, so it can miss this.
+--   - After the size hasn't changed for SETTLE seconds, with HOLD seconds between the steps. This always works.
+-- A hidden map isn't drawn, so this also runs in OnShow.
+local SETTLE = 0.2
+local HOLD = 0.1
+-- State of a resize drag, nil when there is none:
+--   now    the requested width
+--   step   true while Stand runs for a drag step
+--   told   Placed() is deferred until SHY_HUD_SIZING
+local sizing
+local share    -- the map's width as a fraction of its default, set by ns.T:SizeMap. nil: 1
+local MAP_RANGE = { least = { 0, 0 }, most = { 0, 0 } }   -- resize limits in the cluster's units, updated by the layouts
+local redraw = false   -- Quick is scheduled for the next frame
+local asked = 0        -- incremented per RedrawSoon, so only the last scheduled Sure runs
+local held             -- between Sure and Back: { zoom = the zoom to restore, at = the zoom Sure set }
+local drawn = {}       -- the map's size at the last redraw, { width, height }
 
 local function Step()
 	local zoom = Minimap:GetZoom()
@@ -154,7 +174,7 @@ local function Quick()
 	Minimap:SetZoom(Step())
 end
 
--- Back to your zoom. Zoomed yourself meanwhile, yours stays.
+-- Restores the zoom, unless the player changed it since Sure.
 local function Back()
 	local was = held
 	held = nil
@@ -162,7 +182,7 @@ local function Back()
 end
 
 local function Sure(at)
-	-- (Mid-hold, the step back draws the land at the new size anyway.)
+	-- While `held` is set, the scheduled Back will redraw the map at the new size.
 	if at ~= asked or held or not Minimap:IsVisible() or Minimap:GetZoomLevels() < 2 then return end
 	local zoom = Step()
 	held = { zoom = zoom, at = Minimap:GetZoom() }
@@ -179,8 +199,7 @@ local function RedrawSoon()
 	C_Timer.After(SETTLE, function() Sure(at) end)
 end
 
--- Drawn again only for a size the land wasn't drawn for: a new scale, or the map shown as it was, needs nothing.
--- (Scaled, the game says its size again a hair off: a change under half a unit is the same size.)
+-- OnSizeChanged also fires after SetScale, with a rounding error. Smaller differences than SAME are ignored.
 local SAME = 0.5
 local function Resized()
 	if not Minimap:IsVisible() then return end
@@ -190,15 +209,18 @@ local function Resized()
 	RedrawSoon()
 end
 
--- The game can't turn a square map: with "Rotate Minimap" on, the map stays round.
-local function Square(m)
-	return m.opt.square and not GetCVarBool("rotateMinimap")
+-- Returns the arguments for SetShape from the module's options and the current look. A round map needs `minimap.face`.
+-- Without it, a round map has the default layout.
+function ROUNDED.Wanted(m)
+	local face = ns.Face and ns.Face.Says()
+	local round = not m.opt.square or GetCVarBool("rotateMinimap")
+	if face and (round or m.opt.themed ~= false) then return true, face end
+	return not round, nil
 end
 
--- Zone names and the clock are localized: a font family.
-local LabelFont = UI.TitleFont
+local LabelFont = UI.TitleFont   -- a font family, because zone names are localized
 
--- Reusable tables and last-placed layout metrics (folded into one table to stay well within Lua 5.1 local limits).
+-- Reused argument tables, and values that aren't locals because of Lua's limit of 200 per function.
 local CACHE = {
 	holdGround = { 0, 0, 0, 0 },
 	holdBody = { 0, 0, 0, 0 },
@@ -209,6 +231,8 @@ local CACHE = {
 	roundGloss = { x = 1, y = 1 },
 	track = { inset = BAND.tracking, fill = CLEAR, border = CLEAR, hover = true },
 	clockPt = { "RIGHT", nil, "RIGHT", -PAD, CLOCK_Y },
+	clockMid = { "CENTER", nil, "CENTER", 0, 0 },
+	pieces = {},   -- passed to ns.Face.Lay
 }
 
 local function KeepZoneColor()
@@ -216,7 +240,7 @@ local function KeepZoneColor()
 	zone[1], zone[2], zone[3], zone[4] = MinimapZoneText:GetTextColor()
 end
 
--- Ours: the header color every Shy title is written in. Else Blizzard's territory color, back with the skin off.
+-- Colors MinimapZoneText with the theme's text color, or with the game's if `ours` is false.
 local function InkZone(ours)
 	if ours and Says("zone") ~= "game" then
 		MinimapZoneText:SetTextColor(C.text[1], C.text[2], C.text[3])
@@ -225,13 +249,12 @@ local function InkZone(ours)
 	end
 end
 
--- The hairline round the square map: none where the look says the map has no line.
 local function MapLine()
 	if Says("line") == false then return CLEAR end
 	return C.edge
 end
 
--- The zone's name on our header: the game's color for the territory where the look says so, else the header's.
+-- The color of the zone name in our strip.
 local function ZoneInk()
 	if zone and Says("zone") == "game" then return zone[1], zone[2], zone[3] end
 	local text = UI.colors.text
@@ -245,25 +268,27 @@ local function HideArt(kit, button)
 end
 
 local function PaintRing(kit)
+	if ROUNDED.Game() then return end
 	local ring, under = MinimapCompassTexture, MinimapCompassTextureUnderlay
-	-- With "Rotate Minimap" on, the underlay is the ring and this texture is only the north pointer, which stays.
+	-- With rotateMinimap on, the game draws the ring on `under` and only the north pointer on `ring`, so `ring` stays
+	-- visible.
 	local turning = GetCVarBool("rotateMinimap")
-	-- (The game's bronze: its ring as its own art draws it.)
-	if not Bronze() then
+	-- In this case Face.lua draws the look's ring on `ring`, and it isn't tinted.
+	local own = turning and laid and ROUNDED.worn and ROUNDED.worn.ring.turns
+	if not Bronze() and not own then
 		kit:Tint(under, C.metal)
 		kit:Tint(ring, turning and C.lit or C.metal)
 	end
-	if squared then
+	if laid then
 		kit:Hide(under)
 		kit:Fade(ring, turning and 1 or 0)
 	end
 end
 
--- The zoom: a capsule of the dial's steel in the map's bottom right corner, plus over minus, each half a
--- button that lights under the mouse. Its art (ZoomRim, ZoomFill) is 20 x 44 at two texels a unit; the
--- capsule is scaled against the container's scale (Edit Mode's minimap size) so it keeps that density.
+-- Our zoom buttons: plus above minus, in the map's bottom right corner. The art is drawn for this size, so SeatZoom
+-- compensates for the map's scale.
 local ZOOM_W, ZOOM_H, ZOOM_GLYPH = 20, 44, 11
-local ZOOM_LIT = 0.22   -- the hovered half's light
+local ZOOM_LIT = 0.22   -- highlight opacity
 local zoom
 
 local function ZoomLook(half)
@@ -272,10 +297,12 @@ local function ZoomLook(half)
 	half.lit:SetShown(on and half.over == true)
 end
 
--- In and out as far as the map can go; the mouse wheel zooms too, so this is asked again while the map is hovered.
+-- Disables plus or minus at the end of the zoom range. The mouse wheel zooms too, so this also runs while the mouse is
+-- over the map.
 local function ZoomState()
 	if not zoom then return end
 	local at, levels = Minimap:GetZoom(), Minimap:GetZoomLevels()
+	if ROUNDED.worn then ns.Face.Zoomed() end
 	zoom.zin:SetEnabled(at < levels - 1)
 	zoom.zout:SetEnabled(at > 0)
 	ZoomLook(zoom.zin)
@@ -284,12 +311,12 @@ end
 
 local function SeatZoom()
 	if not zoom then return end
-	zoom:SetScale(1 / (MinimapCluster.MinimapContainer:GetScale() * Minimap:GetScale()))   -- (whatever the map's scale)
+	zoom:SetScale(1 / (MinimapCluster.MinimapContainer:GetScale() * Minimap:GetScale()))
 	zoom:ClearAllPoints()
 	zoom:SetPoint("BOTTOMRIGHT", Minimap, "BOTTOMRIGHT", -ON_MAP, ON_MAP)
 end
 
-local Wake   -- the furniture's fader, below
+local Wake   -- defined below
 
 local function ZoomHalf(top, glyph, click)
 	local half = CreateFrame("Button", nil, zoom)
@@ -303,7 +330,7 @@ local function ZoomHalf(top, glyph, click)
 	half.glyph = half:CreateTexture(nil, "OVERLAY")
 	half.glyph:SetTexture(glyph)
 	half.glyph:SetSize(ZOOM_GLYPH, ZOOM_GLYPH)
-	half.glyph:SetPoint("CENTER", 0, top and -1 or 1)   -- toward the groove: the rounded end makes the half look lower
+	half.glyph:SetPoint("CENTER", 0, top and -1 or 1)   -- 1 off center looks centered, because one end is rounded
 	half:SetScript("OnClick", function()
 		click()
 		ZoomState()
@@ -320,7 +347,7 @@ local function ZoomHalf(top, glyph, click)
 	return half
 end
 
--- The zoom's rim: the frame's metal, asked at each paint (the frame may be bronze or yours).
+-- Passed to UI.Tint as a function, so each repaint uses the current color.
 local function RimMetal() return unpack(C.metal) end
 
 local function MakeZoom()
@@ -338,14 +365,14 @@ local function MakeZoom()
 	UI.Tint(zoom.rim, RimMetal)
 	zoom.zin = ZoomHalf(true, GLYPH.plus, function() Minimap_ZoomIn() end)
 	zoom.zout = ZoomHalf(false, GLYPH.minus, function() Minimap_ZoomOut() end)
-	-- The rim lies over both halves' light.
+	-- Draws the rim above the highlights.
 	zoom.cover = CreateFrame("Frame", nil, zoom)
 	zoom.cover:SetAllPoints()
 	zoom.cover:SetFrameLevel(zoom.zin:GetFrameLevel() + 1)
 	zoom.rim:SetParent(zoom.cover)
 end
 
--- The game's own zoom buttons: faded out and deaf while ours stand in for them.
+-- Shows or hides the game's zoom buttons.
 local function Theirs(on)
 	local alpha = on and 1 or 0
 	Minimap.ZoomIn:SetAlpha(alpha)
@@ -354,9 +381,9 @@ local function Theirs(on)
 	Minimap.ZoomOut:EnableMouse(on)
 end
 
--- The day and night dial: a glass of the lens's make (Tracking.lua) in the map's top right corner, the sun or the
--- moon in it, so the two top corners match. The game's own dial was larger than either: it stands faded out behind.
-local SKY_GLYPH, SKY_REST = 12, 0.62   -- the sun or moon, and how quiet it is (the lens's at rest)
+-- Our day/night icon, in the top right corner of a square map. It replaces the game's DielFrame, which Show hides. It has
+-- the same style as the tracking button in the top left corner (Tracking.lua).
+local SKY_GLYPH, SKY_REST = 12, 0.62   -- size and opacity of the sun or moon
 local sky
 
 local function SkyLook()
@@ -386,7 +413,7 @@ local function MakeSky()
 	UI.Concentric(sky.ring, sky.glyph)
 	UI.Tint(sky.glyph, C.glyph, SKY_REST)
 	UI.Tint(sky.ring, C.idle)
-	-- The look's ring stands over it, as over the lens.
+	-- Parent of the look's ring art, so it draws above the icon.
 	sky.above = CreateFrame("Frame", nil, sky)
 	sky.above:SetAllPoints()
 	sky.above:EnableMouse(false)
@@ -397,7 +424,7 @@ local function MakeSky()
 	SkyLook()
 end
 
--- At the screen's scale whatever the map's, as the lens: in from the corner by whole screen pixels.
+-- Compensates for the map's scale, like SeatZoom.
 local function SeatSky()
 	MakeSky()
 	sky:SetScale(1 / (MinimapCluster.MinimapContainer:GetScale() * Minimap:GetScale()))
@@ -407,11 +434,12 @@ local function SeatSky()
 	sky:Show()
 end
 
--- The map's furniture (the dial, the zoom) shows only while the mouse is on the map: it fades in on hover
--- and out after. The fader runs while it shows or fades, to notice the mouse leave by way of a button on the map.
-local FADE = UI.MOTION.slow   -- seconds for a whole fade
-local waiting = false    -- the skin is on: the furniture waits for the mouse
-local shown = 1          -- how far it shows
+-- The day/night icon, the zoom buttons and the tracking button without an active spell are only visible while the mouse is
+-- over the map. `fader` animates their alpha. It keeps running while they are visible, because the map gets no OnLeave
+-- when the mouse leaves it over a child button.
+local FADE = UI.MOTION.slow   -- seconds
+local waiting = false    -- hide them while the mouse is elsewhere. false: always visible, while the module is off
+local shown = 1          -- their current alpha
 local fader
 
 local function OverMap()
@@ -419,18 +447,18 @@ local function OverMap()
 	return not issecretvalue(over) and over
 end
 
-local shut = false   -- the map is folded away (Place)
-local sunk = false   -- ... toward the screen's foot: its header at the map's foot (it opens upward)
+local shut = false   -- the map is folded: only the strip is visible
+local sunk = false   -- the strip is below the map
 
 local function Show(alpha)
 	shown = alpha
 	local lens = ns.Lens
-	-- Tracking's tray lies over the map's top while it is open: the dial stands down under it. So it does while
-	-- the map is folded away: it stands on the map's container, not the map.
+	-- away: hide everything on the map. The open tracking menu covers its top, and DielFrame isn't a child of the map, so
+	-- folding doesn't hide it.
 	local away = shut or (lens and lens.Open())
-	MinimapCluster.DielFrame:SetAlpha((away or (sky and sky:IsShown())) and 0 or alpha)
+	local dial = (away or ROUNDED.worn or (sky and sky:IsShown())) and 0 or alpha
+	MinimapCluster.DielFrame:SetAlpha(ROUNDED.Game() and 1 or dial)
 	if sky then sky:SetAlpha(away and 0 or alpha) end
-	-- (The letter stands on the map's top too: down under the tray, told only as that changes.)
 	local letter = ns.MINIMAP.letter
 	local down = away and true or false
 	if letter and letter.down ~= down then
@@ -439,11 +467,13 @@ local function Show(alpha)
 		letter:SetMouseMotionEnabled(not down)
 	end
 	if zoom then zoom:SetAlpha(alpha) end
-	if lens then lens.Furnish(alpha) end   -- tracking's lens, while it holds nothing
+	if ns.Face then ns.Face.Furnish(alpha) end
+	if lens then lens.Furnish(alpha) end
 end
 
 local function Ease(self, elapsed)
 	local target = (not waiting or OverMap()) and 1 or 0
+	if ns.Floor then ns.Floor.Point(target == 1) end
 	local step = elapsed / FADE
 	Show(shown < target and math.min(target, shown + step) or math.max(target, shown - step))
 	if target == 1 then ZoomState() end
@@ -463,19 +493,19 @@ local function Wait(on)
 	waiting = on
 	if fader then fader:Hide() end
 	Show((on and not OverMap()) and 0 or 1)
+	if ns.Floor then ns.Floor.Point(on and OverMap() or false) end
 	if on and OverMap() then Wake() end
 end
 
--- For what else stands on the map (tracking's lens): the mouse is on it, so the furniture comes up; and its
--- tray opened or closed, so the furniture is shown afresh.
+-- WakeMap: called when the mouse enters one of our buttons on the map. FurnishMap: when the tracking menu opens or closes.
 function ns.WakeMap() Wake() end
 function ns.FurnishMap() Show(shown) end
 
--- What Blizzard anchors once has its anchors kept and restored by Unplace; what it anchors on
--- every pass is restored by running that pass again.
-local kept = {}         -- frame -> Blizzard's anchors
-local placed = false    -- our layout is applied
-local placing = false   -- guard: Place's own SetSize must not re-trigger it
+-- The original anchors, saved by Keep and restored by Unplace. Frames that Edit Mode re-anchors aren't saved: for those,
+-- Unplace calls the same cluster methods as Edit Mode.
+local kept = {}         -- frame -> list of GetPoint results
+local placed = false    -- one of our layouts is applied
+local placing = false   -- true while a layout function runs, so our hooks ignore the changes it makes
 
 local function Keep(frame)
 	if kept[frame] then return end
@@ -492,19 +522,20 @@ local function Give(frame)
 	kept[frame] = nil
 end
 
--- Edit Mode's "Header Underneath" setting.
+-- Returns Edit Mode's "Header Underneath" setting.
 local function Underneath(cluster)
 	return cluster.GetSettingValueBool ~= nil and cluster:GetSettingValueBool(Enum.EditModeMinimapSetting.HeaderUnderneath) or false
 end
 
-local carried   -- the map's piece (ShyCore's), once the header drags it
+local carried   -- the minimap's Shy.HUD box. nil until Carry finds it
+local under, body, whole   -- the panels, see Hem
 
--- SHY_MINIMAP_PLACED is told only when the map or its panel stands otherwise than when it was last told: the map's,
--- the cluster's, its piece's and its panel's rects, the map's scale, and whether it is placed, folded or turned.
--- (A drag asks every frame, mostly where it was.)
-local told = {}   -- the numbers last told, in that order
+-- Placed fires SHY_MINIMAP_PLACED if any of the values below changed since the last call. During a drag it's called
+-- every frame.
+local told = {}   -- index -> value at the last call
+-- Stores a value and returns whether it changed. A secret value can't be compared, so it always counts as changed.
 local function Note(i, v)
-	if issecretvalue(v) then   -- (can't be compared: told)
+	if issecretvalue(v) then
 		told[i] = nil
 		return true
 	end
@@ -525,7 +556,7 @@ local function Placed()
 	local changed = NoteRect(1, Minimap)
 	changed = NoteRect(5, MinimapCluster) or changed
 	changed = NoteRect(9, carried) or changed
-	changed = NoteRect(13, sunk and whole or under) or changed
+	changed = NoteRect(13, whole) or changed
 	changed = Note(17, Minimap:GetEffectiveScale()) or changed
 	changed = Note(18, placed) or changed
 	changed = Note(19, shut) or changed
@@ -534,22 +565,22 @@ local function Placed()
 	if changed then Shy:Fire("SHY_MINIMAP_PLACED") end
 end
 
--- The width you gave the map by its panel's corners and sides (UIParent units), kept with its place; nil while
--- you haven't. While a handle is dragged, the width it asks for (sizing.now, Flowed).
+-- The map's width as resized by the player, in UIParent units. nil: not resized.
 local function OwnWidth()
 	if not (carried and Shy.HUD.Act.HasSize(carried)) then return nil end
 	return Shy.HUD.Act.Keep(carried).w
 end
 
--- The map's own width in the container's units: its panel as wide as the column's (Shy.HUD.COLUMN), never under Blizzard's.
+-- The map's default width in MinimapContainer units (`scale` is the container's). Its panel is Shy.HUD.COLUMN wide, like
+-- the pieces docked below it, and the map is at least as wide as the default minimap. With the game's layout this is the
+-- width of the ring, not of the map.
 local function BaseWidth(scale)
-	-- (The panel is the screen's, its rims too: the cluster's own scale comes out, so the edges meet whatever Edit Mode says.)
+	if ROUNDED.Game() then return ROUNDED.worn.ring.w end
 	local k = MinimapCluster:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	return math.max(MAP_MIN, (Shy.HUD.COLUMN - 2 * rim) / (scale * k))
 end
 
--- The width it shows at, in the container's units: the one you gave it (or are giving it), else the layout's share
--- of its own.
+-- The width the map should have now, in the same units as BaseWidth.
 local function MapWidth(scale)
 	local own = sizing and sizing.now or OwnWidth()
 	if not own and not share then return BaseWidth(scale) end
@@ -557,34 +588,31 @@ local function MapWidth(scale)
 	return math.min(MAP_MOST, math.max(MAP_LEAST, own))
 end
 
-local size = {}   -- frame -> Blizzard's size
+-- Original sizes, scales and frame levels by frame, restored by Unplace. Only the first value is saved.
+local size = {}
 
 local function KeepSize(frame)
 	if not size[frame] then size[frame] = { frame:GetSize() } end
 end
 
--- Scales changed, with Blizzard's, to give back (Unplace).
 local scales = {}
 local function KeepScale(frame)
 	if not scales[frame] then scales[frame] = frame:GetScale() end
 end
 
--- Frame levels changed, with Blizzard's, to give back (Unplace).
 local levels = {}
 local function KeepLevel(frame)
 	if not levels[frame] then levels[frame] = frame:GetFrameLevel() end
 end
 
--- The queue eye (QueueStatusButton, an Edit Mode frame) is anchored by the game at the map's
--- center less (68, 68): the edge of a round map, well inside a square or wider one. On the square
--- map it takes the bottom left corner, by the engine's own anchoring so no Edit Mode code runs.
--- With the map folded away it is one of the strip's tools, `before` the first of them, drawn down to the strip.
--- A place the player gave it in layout mode wins; Blizzard's anchors come back with the round map.
+-- The group finder's queue button (QueueStatusButton, "eye" in the code). We place it in the map's bottom left corner, in
+-- the strip while the map is folded, or on a look's ring. It's managed by Edit Mode, whose SetPoint replacement would run
+-- tainted if we called it, so use SetPointBase and ClearAllPointsBase.
 local EYE = "game.QueueStatusButton"
-local EYE_SIDE, EYE_IN = 45, STRIP - 4   -- its side (QueueStatusFrame.xml), and in the strip
-local eyeHome   -- Blizzard's anchors while ours are set
+local EYE_SIDE, EYE_IN = 45, STRIP - 4   -- its size (QueueStatusFrame.xml), and its size in the strip
+local eyeHome   -- its original anchors. nil while they are in use
 
--- The eye while it is ours to place: not one you gave a place of its own.
+-- Returns the queue button, or nil if the player has moved it.
 local function OurEye()
 	local eye = QueueStatusButton
 	if not eye or not eye.SetPointBase then return nil end
@@ -593,7 +621,8 @@ local function OurEye()
 	return eye
 end
 
--- Returns the eye where it stands by us, nil where it isn't ours to place.
+-- Places the queue button and returns it, or nil if OurEye returns nil.
+-- s: the container's scale. before: the strip button to its right, or nil if it isn't in the strip.
 local function PlaceEye(map, s, before)
 	local eye = OurEye()
 	if not eye then return nil end
@@ -606,8 +635,15 @@ local function PlaceEye(map, s, before)
 		KeepScale(eye)
 		eye:SetScale(scales[eye] * EYE_IN / EYE_SIDE)
 		eye:SetPointBase("RIGHT", before, "LEFT", -STRIP_GAP / eye:GetScale(), 0)
+	elseif ns.Face and ns.Face.on then
+		KeepScale(eye)
+		ns.Face.Eye(eye)
+	elseif ROUNDED.Game() then
+		-- The default anchor has a fixed offset, which only fits the ring at its default size.
+		local at, to = ROUNDED.worn.queue.at, map:GetScale() * s / eye:GetScale()
+		eye:SetPointBase("CENTER", map, "CENTER", at.x * to, at.y * to)
 	else
-		-- (Its own size again, the one Edit Mode gives it: kept afresh the next time it folds.)
+		-- Clear the saved scale: Edit Mode can change it before the next fold.
 		if scales[eye] then
 			eye:SetScale(scales[eye])
 			scales[eye] = nil
@@ -626,19 +662,17 @@ local function UnplaceEye()
 	eyeHome = nil
 end
 
--- The header strip the square map hangs from: our own frame on the cluster, where the game's header
--- (175 x 16, 4 under the top or 2 over the bottom, 15 right of center) stood before it moved into the
--- zone button, which we move.
+-- An invisible frame the map and strip are positioned from. It's 15 right of the cluster's center and 4 below its top, or
+-- 2 above its bottom with "Header Underneath".
 local headerFrame
--- How far across and up a frame each of its points stands.
+-- Anchor point -> its position in a rect, as a fraction of the width and height.
 local AT = { TOPLEFT = { 0, 1 }, TOP = { 0.5, 1 }, TOPRIGHT = { 1, 1 }, LEFT = { 0, 0.5 }, CENTER = { 0.5, 0.5 },
 	RIGHT = { 1, 0.5 }, BOTTOMLEFT = { 0, 0 }, BOTTOM = { 0.5, 0 }, BOTTOMRIGHT = { 1, 0 } }
 
--- It stands where the game's rule puts it on the cluster now, but hangs by the point the cluster itself is held by.
--- The game sizes the cluster round what it holds, and that point stays still as it does. Hung from the cluster's
--- middle, each new size slid the map sideways by half the change.
--- It shows only while our layout stands (Place, Unplace). The game sizes the cluster round every child it shows, so
--- left up, it widens the round map's cluster and the game's header and map slide left.
+-- Creates headerFrame if needed, anchors it and returns it. It's anchored to the same point of the cluster that the
+-- cluster itself is anchored by. The game resizes the cluster to fit its children, and that point is the only one that
+-- doesn't move then.
+-- Must be hidden when no layout of ours is applied: the cluster's Layout includes every visible child in its size.
 local function Header(cluster)
 	if not headerFrame then
 		headerFrame = CreateFrame("Frame", nil, cluster)
@@ -660,8 +694,7 @@ local function Header(cluster)
 	return headerFrame
 end
 
--- The hairline between the tools and the clock, in the strip's units, over the map's top edge. It hangs from the
--- header, as the family's row beside it does (Shy.MinimapStrip): both stay with the map folded away.
+-- The line between the strip's buttons and the clock. It's a child of headerFrame, because the map is hidden when folded.
 local dividerFrame
 
 local function Divider(header)
@@ -677,19 +710,19 @@ local function Divider(header)
 	return dividerFrame
 end
 
--- How far the map is drawn sideways from its place under the header, in its own units. At home, held by a right
--- corner or side (where the game stands the cluster), its panel's right edge stands on the cluster's, kept on the
--- screen; held by a left one, its left edge on the cluster's. That edge stays still as the game sizes the cluster
--- round the map, so the map never slides as you size it. Held by its middle, it is drawn in only where it would reach
--- past the cluster's right. Placed by you (`yours`), it is kept on the screen, either side. 0 while a place can't be read.
+-- Returns the map's horizontal offset from the header, in MinimapContainer units.
+-- width: the map's width in those units. yours: the player has moved the map.
+--   - Cluster anchored by its right or left side: aligns the panel with that side, so it stays there when resized.
+--   - Anchored by its center: 0, or less if the panel would extend past the cluster's right side.
+--   - Moved by the player: 0, or enough to keep the panel on the screen.
 local function Inside(cluster, header, width, yours)
-	-- (On the screen, in its pixels: the header's middle, the cluster's edges and the screen's.)
+	-- These are all in screen pixels (GetScaledRect). The return value is converted.
 	local hl, _, hw = header:GetScaledRect()
 	local cl, _, cw = cluster:GetScaledRect()
 	local ul, _, uw = UIParent:GetScaledRect()
 	if not (hl and hw and cl and cw and ul and uw) then return 0 end
 	if issecretvalue(hl) or issecretvalue(hw) or issecretvalue(cl) or issecretvalue(cw) then return 0 end
-	if hw <= 0 or cw <= 0 or uw <= 0 then return 0 end   -- (not laid out yet: nothing to measure)
+	if hw <= 0 or cw <= 0 or uw <= 0 then return 0 end   -- not laid out yet
 	local ui, ms = UIParent:GetEffectiveScale(), MinimapCluster.MinimapContainer:GetEffectiveScale()
 	local mid = hl + hw / 2 + MAP_X * ui
 	local reach = width * ms / 2 + rim * ui
@@ -707,27 +740,18 @@ local function Inside(cluster, header, width, yours)
 	return shift / ms
 end
 
--- The panel's housing (PaintGround): the look it wears says how far the strip's words move down (StripDrop), and how
--- far in the map stands (Rim). `low`: the map's own panel's, low on the screen.
-local ground, low
+local ground, low   -- the backgrounds of `under` and `body`, from kit:Plate (PaintGround)
 
--- How far the strip's words stand under its middle in the look worn (UI.HeadDrop). None with no panel.
+-- How far the current look moves the header text down.
 local function StripDrop()
-	if not squared then return 0 end
+	if not laid then return 0 end
 	return UI.HeadDrop(ground)
 end
 
--- The panel: our own frame under UIParent, so nothing is drawn on an Edit Mode frame. Its top stands over the map's
--- by the strip and the gap under it; folded, it is the header alone.
--- With no room under its header, the map stands over it (Low): the header is a bar at the map's foot, open or
--- folded, so it never moves as the map opens. The map stands on a plain panel of its own on it (body). `whole` is
--- both, for what measures the panel.
-local under, body, whole
-local REACH = STRIP + MAP_DROP
+local REACH = STRIP + MAP_DROP   -- how far the panel extends above the map
 
--- How far in from its panel's sides and foot the map stands, in UIParent units: inside the frame the look draws, clear
--- of its corners, on whole pixels (UI.LookHold), the same all three ways. Neither lies over the other, however thick
--- the frame (the leathers'). Low on the screen, from the map's foot to its header's top too: the two meet.
+-- The margin between the map and the panel's sides and bottom, in UIParent units. It's the thickness of the look's panel
+-- border.
 local function Rim()
 	local h = ground and ground.look
 	if not h then return RIM end
@@ -735,11 +759,12 @@ local function Rim()
 	return math.max(l, r, b)
 end
 
--- Where the map stands in each housing (UI.LookContent): a look with a well sinks it there. Folded, none.
+-- Passes the square map's position in the panel to the look (UI.LookContent). Some looks draw a recessed border around it.
 local function Hold()
 	local h, b = ground and ground.look, low and low.look
+	local open = not shut and not ROUNDED.worn
 	if h then
-		if not sunk and not shut then
+		if not sunk and open then
 			local g = CACHE.holdGround
 			g[1], g[2], g[3], g[4] = rim, REACH, rim, rim
 			UI.LookContent(h, g)
@@ -748,7 +773,7 @@ local function Hold()
 		end
 	end
 	if b then
-		if sunk and not shut then
+		if sunk and open then
 			local g = CACHE.holdBody
 			g[1], g[2], g[3], g[4] = rim, rim, rim, rim
 			UI.LookContent(b, g)
@@ -758,16 +783,21 @@ local function Hold()
 	end
 end
 
+-- Anchors the panels to the map. They're children of UIParent, not of MinimapCluster.
+--   under   the panel behind the strip and the map, or only behind the strip if that's below the map
+--   body    the panel behind the map if the strip is below it, otherwise hidden
+--   whole   an invisible frame that covers both, for measuring
 local function Hem()
 	under:ClearAllPoints()
 	body:ClearAllPoints()
 	whole:ClearAllPoints()
+	local side, foot = rim + ROUNDED.side, rim + ROUNDED.foot
 	if sunk then
-		under:SetPoint("TOPLEFT", Minimap, "BOTTOMLEFT", -rim, -rim)
-		under:SetPoint("TOPRIGHT", Minimap, "BOTTOMRIGHT", rim, -rim)
+		under:SetPoint("TOPLEFT", Minimap, "BOTTOMLEFT", -side, -foot)
+		under:SetPoint("TOPRIGHT", Minimap, "BOTTOMRIGHT", side, -foot)
 		under:SetHeight(UI.FOLDED)
-		body:SetPoint("TOPLEFT", Minimap, "TOPLEFT", -rim, rim)
-		body:SetPoint("BOTTOMRIGHT", Minimap, "BOTTOMRIGHT", rim, -rim)
+		body:SetPoint("TOPLEFT", Minimap, "TOPLEFT", -side, rim + ROUNDED.top)
+		body:SetPoint("BOTTOMRIGHT", Minimap, "BOTTOMRIGHT", side, -foot)
 		body:SetShown(not shut)
 		whole:SetPoint("BOTTOMLEFT", under, "BOTTOMLEFT")
 		whole:SetPoint("TOPRIGHT", shut and under or body, "TOPRIGHT")
@@ -775,12 +805,12 @@ local function Hem()
 		return
 	end
 	body:Hide()
-	under:SetPoint("TOPLEFT", Minimap, "TOPLEFT", -rim, REACH)
-	under:SetPoint("TOPRIGHT", Minimap, "TOPRIGHT", rim, REACH)
+	under:SetPoint("TOPLEFT", Minimap, "TOPLEFT", -side, REACH + ROUNDED.top)
+	under:SetPoint("TOPRIGHT", Minimap, "TOPRIGHT", side, REACH + ROUNDED.top)
 	if shut then
 		under:SetHeight(UI.FOLDED)
 	else
-		under:SetPoint("BOTTOM", Minimap, "BOTTOM", 0, -rim)
+		under:SetPoint("BOTTOM", Minimap, "BOTTOM", 0, -foot)
 	end
 	whole:SetAllPoints(under)
 	Hold()
@@ -795,10 +825,10 @@ local function Under()
 		body:SetFrameStrata("BACKGROUND")
 		body:EnableMouse(false)
 		body:Hide()
-		whole = CreateFrame("Frame", nil, under)   -- (shown while the panel is)
+		whole = CreateFrame("Frame", nil, under)
 		whole:EnableMouse(false)
 		Hem()
-		-- The minimap's housing while the HUD is faded: gone while you play, back while you are away.
+		-- Registers the panels with immersive mode, which fades them.
 		local immersion = Shy.Immersion
 		if immersion and immersion.Watch then
 			immersion.Watch("minimap", under, "housing")
@@ -808,26 +838,23 @@ local function Under()
 	return under
 end
 
--- The fold: the zone's name is the header's title (UI.PieceHead), a click across the strip folds the map away
--- (T.db.mapShut). The game's zone button stays placed, deaf and bare: the tools end the title's room at its right.
--- In Edit Mode the map stands open, to be sized.
-local fold, head   -- our button across the strip, and the fold on it
-local house        -- the panel as the header sees it: the ground's, its words where the strip's stand
+-- Folding: hides the map and leaves the strip. The state is saved in T.db.mapShut.
+local fold, head   -- our button over the whole strip, and its UI.PieceHead (title and arrow)
+local house        -- the `house` argument of UI.PieceHead for our panel (MakeFold)
 
--- The strip's middle down from its top edge, and its ends in from the panel's sides: the core's, as every piece's
--- header (UI.PieceMid, UI.PieceLeft, UI.PieceRight). None with no panel: the strip's own.
+-- The distance from the strip's top edge to the middle of its text.
 local function StripMid()
-	if squared and house then return UI.PieceMid(house) end
+	if laid and house then return UI.PieceMid(house) end
 	return UI.HEAD_MID + StripDrop()
 end
-local editing = false
-local own = false  -- guard: the map shown or hidden by us, not by the game's key
+local editing = false   -- Edit Mode is open
+local own = false  -- true during ShowMap, so Followed ignores the change
 
+-- Whether the map should be folded. Always false in Edit Mode, so the map can be resized there.
 local function Wanted()
 	return ns.T.db.mapShut == true and not editing
 end
 
--- (The game keeps the map hidden where its rules have none.)
 local function ShowMap(on)
 	on = on and not C_GameRules.IsGameRuleActive(Enum.GameRule.MinimapDisabled)
 	if Minimap:IsShown() == on then return end
@@ -836,27 +863,27 @@ local function ShowMap(on)
 	own = false
 end
 
--- The strip's measures, kept from the last Place. The words change between two (the zone's name, the time, their
--- font), and only they are measured again (FIT.Again).
+-- Which buttons fit in the strip. Buttons that don't fit are moved to the menu of ShyCore's minimap button
+-- (Shy.MinimapFit). The measurements are from the last layout, so FIT.Again can check new text without a new layout.
 --   wide    the panel's width
---   fixed   what never gives way but the name and the time: the strip's ends, the letter and the queue's eye
---   hours   the time shows
---   clock   the clock's button, as wide as its words and their room
---   SLACK   room past the zone's name as measured: a hair short would cut it
+--   fixed   width that is always used: both ends, and the queue button while it's in the strip
+--   hours   whether the clock is shown
+--   clock   the clock button's width as set by FitClock, or nil
+--   SLACK   extra width for the zone name, because a rounding error would truncate it
 local FIT = { wide = 0, fixed = 0, hours = false, SLACK = 1 }
 
--- What the name and the time leave for the tools: the family's row, the calendar and tracking.
+-- Returns the width left for buttons, after the zone name and the clock.
 function FIT.Room()
 	local name = head and head:Need() or 0
 	local time = FIT.hours and (FIT.clock or TimeManagerClockButton:GetWidth()) + 2 * STRIP_SEP + 1 or 0
 	return FIT.wide - FIT.fixed - name - time
 end
 
--- The game's own tools in the strip, on the core's ladder with the family's buttons (Shy.MinimapPiece): one the
--- strip has no room for is a row of the family's menu. Made as the strip is first laid out.
+-- calendar, tracking, mail: the Shy.MinimapPiece entries for the game's buttons. We set `on` for those to show in the
+-- strip or the menu. Shy.MinimapFit sets `folded` on those that are in the menu.
 local TOOLS = {}
 
--- What the calendar's row says: invites to answer, else the day.
+-- The text beside the calendar's menu row: the number of pending invites, or today's date.
 local function Today()
 	local invites = C_Calendar.GetNumPendingInvites()
 	if invites > 0 then return UI.Wrap(UI.colors.alert, invites == 1 and "1 invite" or invites .. " invites") end
@@ -867,13 +894,12 @@ end
 function TOOLS.Make()
 	if TOOLS.calendar or not Shy.MinimapPiece then return end
 	local rank = Shy.MINIMAP_RANK
-	-- (Its click is the game's own button's, pressed by the game.)
 	TOOLS.calendar = Shy.MinimapPiece({ id = "calendar", rank = rank.calendar, label = "Calendar",
 		icon = function() return { GLYPH.calendar, UI.colors.dim } end, detail = Today,
 		secure = { type = "click", clickbutton = GameTimeFrame } })
 	TOOLS.tracking = Shy.MinimapPiece({ id = "tracking", rank = rank.tracking, loose = true, label = "Tracking",
 		sub = "What the minimap shows", icon = function() return UI.MenuGlyph("track") end })
-	-- Mail waiting with the map folded away: a row of the menu, the family's button gold (on the map, the letter).
+	-- Only used while the map is folded. Otherwise the mail icon on the map is shown.
 	TOOLS.mail = Shy.MinimapPiece({ id = "mail", rank = rank.mail, menu = true, alert = true, label = "Mail waiting",
 		icon = function() return { GLYPH.mail, UI.colors.alert } end, sub = function()
 			local from = Shy.Facts.MailFrom()
@@ -881,11 +907,10 @@ function TOOLS.Make()
 		end })
 end
 
--- The clock's button as wide as its words and their room: the game's is 40 wide, short of a wide face's "12:59".
--- Out of a fight only, as every place of ours here; the time is told again each second. Returns true when its width
--- changed.
+-- Sizes the clock button to its text, because the default width of 40 is too narrow for "12:59" in some fonts. Returns
+-- whether the width changed. Not used in the round layouts, where the look sets the size.
 local function FitClock()
-	if InCombatLockdown() then return false end
+	if InCombatLockdown() or ROUNDED.ringed then return false end
 	local words = TimeManagerClockTicker:GetUnboundedStringWidth()
 	if issecretvalue(words) then return false end
 	local wide = math.max(BUTTON, math.ceil(words) + 2 * PAD)
@@ -896,70 +921,68 @@ local function FitClock()
 	return true
 end
 
--- Whether the open map has no room on the screen under its header: it stands over it then (the core measures it:
--- Shy.HUD.Turns). The header's place is the piece's, the same whichever side the map is on. Not while a handle sizes
--- it (the panel would change sides under the mouse), nor in Edit Mode, nor with Edit Mode's header under the map.
+-- Whether the map should be above the strip, because there's no room on the screen below it. Doesn't change during a
+-- resize drag, so the resize handles stay where they are.
 local function Low(cluster)
 	if editing or Underneath(cluster) then return false end
 	if sizing then return sunk end
 	return Shy.HUD.TurnedUp(carried)
 end
 
--- The pieces you can do without (the part's settings). Off, one is out of sight and takes no mouse. The game shows
--- its own again whenever it likes (the mail flag as mail comes), so none is hidden.
+-- The parts that have an option. calendar, clock, mail, tracking: the option's value. on: the module is enabled.
+-- folded: the game's tracking button is hidden (PIECE.Track).
 local PIECE = { on = false, calendar = true, clock = true, mail = true, tracking = true, folded = false }
 
+-- Hides a frame with alpha and disables its mouse input, or undoes that. Hide() wouldn't work: the game calls Show() on
+-- these frames.
 function PIECE.Out(frame, out)
 	if not frame then return end
 	frame:SetAlpha(out and 0 or 1)
 	frame:EnableMouse(not out)
 end
 
--- Tracking's button is out while it is a row of the core's menu, while the lens stands for it, or switched off.
+-- Shows or hides the game's tracking button. folded: hide it, because tracking is in ShyCore's menu or our tracking button
+-- is on the map (ns.Lens, Tracking.lua).
 function PIECE.Track(folded)
 	PIECE.folded = folded
 	local tracking = MinimapCluster.Tracking
 	local out = folded or (PIECE.on and not PIECE.tracking)
 	PIECE.Out(tracking, out)
-	-- (Its button too: out of sight it took the header's clicks.)
+	-- The child button takes mouse input separately, and would block clicks on the strip.
 	if tracking.Button then tracking.Button:EnableMouse(not out) end
 end
 
--- Mail waits, and its switch is on. (Read once for the family and said as it changes: Shy.Facts.)
+-- Whether there is unread mail and the option and game rules allow showing it.
 function PIECE.Mail()
 	return PIECE.mail and not C_GameRules.IsGameRuleActive(Enum.GameRule.IngameMailNotificationDisabled)
 		and Shy.Facts.Mail() == true
 end
--- The queue's eye keeps room in the strip only while a queue is up.
+-- Returns the queue button if it's shown and the player hasn't moved it, otherwise nil.
 function PIECE.Eye()
 	local eye = OurEye()
 	return eye ~= nil and eye:IsShown() and eye or nil
 end
 
--- The letter: mail waits for you. The family's mark for mail, on the map's top edge at its middle: the corners are
--- the lens's, the dial's, the eye's and the zoom's, and the foot's middle the coordinates'. It stays while mail
--- waits, whatever else comes and goes. Folded away, the map has no top: the mail is a row of the family's menu then
--- (TOOLS.mail), never a tool in the strip.
--- A soft dark stands behind it and a dark copy under it, as behind the foot's words: it reads on snow.
--- The mouse on it says who wrote. A click goes through it, to the map.
--- The game's own flag is out of sight and reach while ours stands for it (PIECE.Stand).
+-- Our mail icon ("letter" in the code), at the top center of the map while there is unread mail. It replaces the game's
+-- icon, which PIECE.Stand hides. It passes clicks through to the map. A dark glow and a drop shadow separate it from
+-- bright terrain.
 PIECE.LETTER = {
-	map = 16, tall = 12,                   -- its art's square, and the envelope's own height in it
-	shade = 0.9, wide = 2.2, high = 1.7,   -- the dark behind it: how dark, and how far it reaches in letters
-	under = 0.8, drop = 1,                 -- the dark copy under it: how dark, and how far down and right
+	map = 16, tall = 12,                   -- texture size, and the height of the envelope in it
+	shade = 0.9, wide = 2.2, high = 1.7,   -- glow: alpha, then width and height as multiples of the texture's
+	under = 0.8, drop = 1,                 -- shadow: alpha, then offset
 }
 
--- In your color, lit under the mouse.
 function PIECE.Ink()
 	local letter = PIECE.letter
 	UI.Tint(letter.glyph, letter.over and Shy.Theme.light or Shy.Theme.icon)
+	if ns.Face then ns.Face.LetterLit(letter.over) end
 end
 
--- Who wrote, as the game's own flag says it.
+-- OnEnter of the mail icon: shows a tooltip with the latest senders.
 function PIECE.Wrote(letter)
 	letter.over = true
 	PIECE.Ink()
-	Wake()   -- (the map's furniture comes up)
+	Wake()
 	local rows = {}
 	for _, name in ipairs(Shy.Facts.MailFrom()) do rows[#rows + 1] = { text = name, color = UI.colors.text } end
 	UI.Tip(letter, "Mail waiting", nil, { sections = #rows > 0 and { { title = "From", rows = rows } } or nil })
@@ -989,17 +1012,20 @@ function PIECE.MakeLetter()
 		UI.TipHide(self)
 	end)
 	PIECE.letter = letter
-	ns.MINIMAP.letter = letter   -- (for Show, and for whoever looks: its tests)
+	ns.MINIMAP.letter = letter   -- for Show and tests
 	PIECE.Ink()
 	return letter
 end
 
--- Shown while mail waits and it has a seat: the skin on, the map square, placed and open.
+-- Shows or hides the mail icon.
 function PIECE.Letter()
 	local letter = PIECE.letter
 	if not letter then return end
-	local on = PIECE.on and squared and PIECE.seated and not shut and PIECE.Mail()
+	local on, was = PIECE.on and laid and PIECE.seated and not shut and PIECE.Mail(), letter:IsShown()
 	letter:SetShown(on and true or false)
+	-- Some looks have an animation for it: "fresh" for new mail, "again" for mail that was already there.
+	if ns.Face and (on and true or false) ~= was then ns.Face.Post(on and (PIECE.came and "fresh" or "again") or nil) end
+	if on then PIECE.came = false end
 	if not on and letter.over then
 		letter.over = false
 		PIECE.Ink()
@@ -1007,11 +1033,20 @@ function PIECE.Letter()
 	end
 end
 
--- Where it stands: on the map's top at its middle, at the screen's scale whatever the map's (as the lens), in from
--- the edge by whole pixels.
+-- Places the mail icon: where the look has it (Face.lua), or at the top of the map, compensating for the map's scale.
 function PIECE.Seat()
 	local letter, L = PIECE.MakeLetter(), PIECE.LETTER
 	local art = L.map
+	local ringed = ns.Face ~= nil and ns.Face.on
+	letter.glyph:SetShown(not ringed)
+	letter.under:SetShown(not ringed)
+	letter.shade:SetShown(not ringed)
+	if ringed then
+		ns.Face.Letter(letter)
+		PIECE.seated = true
+		PIECE.Letter()
+		return
+	end
 	letter:ClearAllPoints()
 	letter:SetFrameLevel(Minimap:GetFrameLevel() + OVER)
 	letter:SetScale(1 / (MinimapCluster.MinimapContainer:GetScale() * Minimap:GetScale()))
@@ -1027,14 +1062,13 @@ function PIECE.Seat()
 	PIECE.Letter()
 end
 
--- The round map keeps the game's flag: ours lets go of what it stood by.
 function PIECE.Unseat()
 	PIECE.seated = false
 	if PIECE.letter then PIECE.letter:ClearAllPoints() end
 	PIECE.Letter()
 end
 
--- Mail came or was read. Folded away, it is a row of the family's menu: that row, and the button's gold, come or go.
+-- Called when mail arrives or is read.
 function PIECE.Said()
 	PIECE.Letter()
 	if TOOLS.mail then
@@ -1043,27 +1077,23 @@ function PIECE.Said()
 	end
 end
 
--- Every piece as its switch has it; the calendar out too while it is a row of the menu. The game's mail flag is out
--- while our letter stands for it (the square map), or switched off. With the part off, each is the game's again.
+-- Shows or hides the game's calendar, clock, mail and tracking buttons by their options. Shows all if the module is
+-- disabled.
 function PIECE.Stand()
 	local folded = TOOLS.calendar ~= nil and TOOLS.calendar.folded
 	PIECE.Out(GameTimeFrame, PIECE.on and (folded or not PIECE.calendar))
 	PIECE.Out(TimeManagerClockButton, PIECE.on and not PIECE.clock)
 	local flags = MinimapCluster.IndicatorFrame
-	PIECE.Out(flags and flags.MailFrame, PIECE.on and (squared or not PIECE.mail))
+	PIECE.Out(flags and flags.MailFrame, PIECE.on and (laid and not ROUNDED.Game() or not PIECE.mail))
 	PIECE.Letter()
 	PIECE.Track(PIECE.folded)
 end
 
--- The strip weighed, as it is laid out. The zone's name and the time stand whole; the tools have the room they
--- leave, and the core's ladder folds those that don't fit into the family's menu, the calendar and tracking among
--- them (TOOLS: each says after whether it is `folded`).
---   wide    the panel's width          inset     the strip's ends
---   hours   the time shows             lensed    tracking is the lens on the map: no button of it in the strip
+-- Measures the strip and calls Shy.MinimapFit, which decides which buttons fit beside the zone name and the clock.
+-- wide: the strip's width. inset: unusable width at its right end. hours: the clock is shown. lensed: our tracking button
+-- is on the map, so tracking needs no place in the strip. tracking: MinimapCluster.Tracking.
 function FIT.Weigh(wide, inset, hours, lensed, tracking)
 	FIT.wide, FIT.hours = wide, hours
-	-- (The queue's eye never gives way: it says something waits for you. It keeps room in the strip only while it
-	-- does, and only with the map folded away: open, it stands on the map. Mail is the menu's then: TOOLS.mail.)
 	FIT.fixed = STRIP_SEP + FIT.SLACK + inset - PAD
 		+ (shut and PIECE.Eye() and EYE_IN + STRIP_GAP or 0)
 	TOOLS.Make()
@@ -1075,71 +1105,116 @@ function FIT.Weigh(wide, inset, hours, lensed, tracking)
 	Shy.MinimapFit(FIT.Room())
 end
 
--- The header and the map hung on the cluster as it stands now: both go by its size (Header, Inside). Returns that size.
--- (Placed by you, it stands where you put it, its panel kept on the screen: Inside. In the map's units: / k.)
+-- Anchors headerFrame and the map for the cluster's current size and returns that size. Has to be called again if the
+-- cluster's size changes afterwards.
+-- width, yours: see Inside. s: the container's scale. k: the map's scale.
 local function Hang(cluster, width, yours, k, s)
 	local header, map = Header(cluster), Minimap
 	local w, h = cluster:GetSize()
 	map:ClearAllPoints()
 	local x = MAP_X / s + Inside(cluster, header, width, yours)
 	if Underneath(cluster) then
-		map:SetPoint("BOTTOM", header, "TOP", x / k, MAP_DROP / s / k)
+		map:SetPoint("BOTTOM", header, "TOP", x / k, (MAP_DROP + ROUNDED.foot) / s / k)
 	elseif sunk then
-		-- (Its strip where it stands with the map under it, the map's rim on the strip: the header never moves.)
-		map:SetPoint("BOTTOM", header, "BOTTOM", x / k, (STRIP + rim) / s / k)
+		-- The strip has the same position as with the map below it.
+		map:SetPoint("BOTTOM", header, "BOTTOM", x / k, (STRIP + rim + ROUNDED.foot) / s / k)
 	else
-		map:SetPoint("TOP", header, "BOTTOM", x / k, -MAP_DROP / s / k)
+		map:SetPoint("TOP", header, "BOTTOM", x / k, -(MAP_DROP + ROUNDED.top) / s / k)
 	end
 	return w, h
 end
 
--- Offsets on the map and container are in the container's scale (Edit Mode's minimap size); the rest in UIParent's.
-local function Place(cluster)
-	local container, map, header = cluster.MinimapContainer, Minimap, Header(cluster)
-	header:Show()
-	local s = container:GetScale()
-	local mid = MAP_DROP + STRIP - StripMid()   -- (the strip's middle over the map's top)
-	placing = true
-	shut = Wanted()
-	rim = Rim()
-	-- The map hangs under its header while the screen has room for it there, else it stands over it (Low): as you
-	-- drag it too. The header stays where it is, under the mouse.
-	local yours = carried ~= nil and Shy.HUD.IsPlaced(carried)
-	local width = MapWidth(s)
-	MAP_RANGE.least[1], MAP_RANGE.least[2] = MAP_LEAST * s, MAP_LEAST * s
-	MAP_RANGE.most[1], MAP_RANGE.most[2] = MAP_MOST * s, MAP_MOST * s
-	sunk = Low(cluster)
-	ShowMap(not shut)
-	if under then Hem() end
-	Show(shown)   -- (the dial: none while the map is away)
-	-- The cluster takes the mouse over all the map's room, the map away or not: folded, that room is what stands there.
-	cluster:EnableMouse(not shut)
-	-- Its frame keeps its own size, scaled to the size it shows. Its line keeps its weight.
-	local own = BaseWidth(s)
-	local k = width / own
-	KeepSize(map)
-	map:SetSize(own, own)
-	KeepScale(map)
-	map:SetScale(k)
-	KeepScale(MinimapBackdrop)
-	MinimapBackdrop:SetScale(scales[MinimapBackdrop] / k)
-	Keep(map)
-	local hungW, hungH = Hang(cluster, width, yours, k, s)
-	container:ClearAllPoints()
-	container:SetPoint("TOP", map, "TOP", 0, 0)
-	container:SetSize(width, width)
+-- Saves everything Unplace restores for a frame. Face.lua calls it before it changes one of the game's frames.
+function ROUNDED.Keep(frame)
+	Keep(frame)
+	KeepSize(frame)
+	KeepScale(frame)
+	KeepLevel(frame)
+end
 
-	-- The strip: tracking, zone name, the family's buttons, clock, calendar. The game's addon menu
-	-- (faded out, PaintAddons) is parked under the clock's place.
-	local tracking, zoneButton = cluster.Tracking, cluster.ZoneTextButton
-	-- (Its glyph ends as far in from the panel's right edge as the title starts from its left.)
+-- Hides Face.lua's ring and restores the size, scale and frame level of the game's buttons on it. Their anchors are set by
+-- the next layout.
+function ROUNDED.Give(cluster)
+	if not ROUNDED.ringed then return end
+	ROUNDED.ringed = false
+	ns.Face.Off()
+	local tracking = cluster.Tracking
+	for _, frame in pairs({ GameTimeFrame, tracking, tracking.Button, MinimapBackdrop, clock and TimeManagerClockButton or nil }) do
+		if frame ~= MinimapBackdrop then
+			if scales[frame] then frame:SetScale(scales[frame]) end
+			if size[frame] then frame:SetSize(size[frame][1], size[frame][2]) end
+		end
+		if levels[frame] then frame:SetFrameLevel(levels[frame]) end
+	end
+	FIT.clock = nil
+	ROUNDED.Ink()
+	-- The square map's border and panel art were last fitted while the map had its round size.
+	if not (PIECE.on and laid) or ROUNDED.worn then return end
+	if CACHE.line.to then CACHE.kit:Plate(MinimapBackdrop, CACHE.line) end
+	for _, set in pairs({ ground, low }) do
+		if set.look then UI.LookFit(set.look) end
+	end
+end
+
+-- Places the buttons of a round map with Face.lua. The strip only has the zone name, all buttons are where the look has
+-- them. Returns the distance from the map's bottom to the label there (Floor.lua).
+--   s, k      the container's and the map's scale
+--   side      distance from the map's side to the panel's
+--   edge, y   vertical position of the strip's middle: offset y from the map's "TOP" or "BOTTOM"
+function ROUNDED.Lay(cluster, s, k, side, edge, y)
+	local map, face = Minimap, ROUNDED.worn
+	local hours = clock and PIECE.clock
+	if ROUNDED.ringed and ROUNDED.ringed ~= face then ROUNDED.Give(cluster) end
+	ROUNDED.ringed = face
+	TOOLS.Make()
+	if TOOLS.calendar then
+		TOOLS.calendar.on, TOOLS.tracking.on, TOOLS.mail.on = false, false, false
+		if not face.strip then Shy.MinimapFit(nil) end
+	end
+	-- For a look with `strip`, Face.lua calls Shy.MinimapFit and Shy.MinimapStrip.
+	if not face.strip then Shy.MinimapStrip() end
+	if dividerFrame then dividerFrame:Hide() end
+	PIECE.Out(GameTimeFrame, not PIECE.calendar)
+	local pieces = CACHE.pieces
+	pieces.clock, pieces.tracking, pieces.under, pieces.header = hours, PIECE.tracking, under, headerFrame
+	pieces.calendar = PIECE.calendar
+	pieces.panel, pieces.edge, pieces.y, pieces.low = 2 * side + map:GetWidth() * k * s, edge, y, sunk
+	ns.Face.Lay(face, 1 / (s * k), map:GetWidth() * k * s, ROUNDED.Keep, pieces)
+	-- Draws the north pointer above the ring.
+	KeepLevel(MinimapBackdrop)
+	MinimapBackdrop:SetFrameLevel(map:GetFrameLevel() + OVER)
+	PaintRing(CACHE.kit)   -- the game resets its art when "Rotate Minimap" changes
+	PIECE.Track(not PIECE.tracking)
+	ROUNDED.Ink()
+	local zoneButton = cluster.ZoneTextButton
+	Keep(zoneButton)
+	KeepSize(zoneButton)
+	zoneButton:SetHeight(BUTTON)
+	zoneButton:ClearAllPoints()
+	zoneButton:SetPoint("LEFT", map, edge .. "LEFT", ZONE_IN - side, y)
+	zoneButton:SetPoint("RIGHT", map, edge .. "RIGHT", side - ZONE_IN, y)
+	Keep(AddonCompartmentFrame)
+	AddonCompartmentFrame:ClearAllPoints()
+	AddonCompartmentFrame:SetPoint("RIGHT", zoneButton, "RIGHT")
+	return ns.Face.Foot(hours)
+end
+
+-- Places the buttons in the strip, for a square map or a folded round one. From left to right: zone name, tracking,
+-- ShyCore's buttons, divider, clock, calendar. Returns the leftmost button, which limits the zone name's width.
+-- wide: the panel's width. edge, y: see ROUNDED.Lay.
+function ROUNDED.Strip(cluster, wide, edge, y)
+	local map, tracking = Minimap, cluster.Tracking
+	ROUNDED.Give(cluster)
 	local inset = house and UI.PieceLeft(house) or rim + ZONE_IN + STRIP_GAP
 	local right = house and UI.PieceRight(house) or inset
+	-- Some looks have a fold button at the right end.
+	local mark = head and head:MarkIn()
+	if mark then right = right + mark + ZONE_IN + STRIP_GAP end
+	local out = rim + ROUNDED.side + PAD - right   -- x of the rightmost button's right edge, from the map's right
 	if clock then FitClock() end
-	-- (A piece switched off keeps no room: PIECE.)
 	local hours = clock and PIECE.clock
-	local lens = ns.Lens and ns.Lens.Stands() and ns.Lens or nil
-	FIT.Weigh(width * s + 2 * rim, right, hours, lens ~= nil, tracking)
+	local lensed = ns.Lens ~= nil and ns.Lens.Stands() and true or false
+	FIT.Weigh(wide, right, hours, lensed, tracking)
 	local calendar, track = TOOLS.calendar, TOOLS.tracking
 	local day = PIECE.calendar and not (calendar and calendar.folded)
 	PIECE.Out(GameTimeFrame, not day)
@@ -1147,13 +1222,9 @@ local function Place(cluster)
 	Keep(GameTimeFrame)
 	KeepSize(GameTimeFrame)
 	GameTimeFrame:ClearAllPoints()
-	-- The strip stands on the map's top, or folded toward the foot on its foot: the header's middle as far under
-	-- the panel's top either way.
-	local edge, y = "TOP", mid
-	if sunk then edge, y = "BOTTOM", -rim - StripMid() end
-	GameTimeFrame:SetSize(BUTTON, BUTTON)   -- the page is drawn to the strip's button, not the game's
-	GameTimeFrame:SetPoint("RIGHT", map, edge .. "RIGHT", rim + PAD - right, y)
-	-- (The strip's last tool showing: none with the calendar away and the clock switched off.)
+	GameTimeFrame:SetSize(BUTTON, BUTTON)
+	GameTimeFrame:SetPoint("RIGHT", map, edge .. "RIGHT", out, y)
+	-- The leftmost of the clock and calendar, or nil if both are off.
 	local last = day and GameTimeFrame or nil
 	if clock then
 		Keep(TimeManagerClockButton)
@@ -1161,117 +1232,355 @@ local function Place(cluster)
 		if day then
 			TimeManagerClockButton:SetPoint("RIGHT", GameTimeFrame, "LEFT", -STRIP_GAP, 0)
 		else
-			TimeManagerClockButton:SetPoint("RIGHT", map, edge .. "RIGHT", rim + PAD - right, y)
+			TimeManagerClockButton:SetPoint("RIGHT", map, edge .. "RIGHT", out, y)
 		end
 		if hours then last = TimeManagerClockButton end
 	end
 	Keep(AddonCompartmentFrame)
 	AddonCompartmentFrame:ClearAllPoints()
 	AddonCompartmentFrame:SetPoint("RIGHT", last or GameTimeFrame, "LEFT", -STRIP_GAP, 0)
-	-- A hairline sets the clock and calendar apart from the tools: tracking and the family's buttons
-	-- stand in a row before it, and the zone name has all the room from the strip's left end to them.
-	-- It stands as far from the clock's words as from the glyph before it (each PAD in its button).
-	-- With neither, there is no line: the row ends where the calendar's glyph did.
-	local divider = Divider(header)
+	-- The buttons left of the divider are anchored to it, so it's placed even if it's hidden.
+	local divider = Divider(headerFrame)
 	divider:ClearAllPoints()
 	if hours then
 		divider:SetPoint("RIGHT", TimeManagerClockTicker, "LEFT", -STRIP_SEP - PAD, -CLOCK_Y)
 	elseif last then
 		divider:SetPoint("RIGHT", last, "LEFT", -STRIP_SEP, 0)
 	else
-		divider:SetPoint("LEFT", map, edge .. "RIGHT", rim + PAD - right, y)
+		divider:SetPoint("LEFT", map, edge .. "RIGHT", out, y)
 	end
 	divider:SetShown(last ~= nil)
 	local row = Shy.MinimapStrip(divider, last and STRIP_SEP or 0)
 	tracking:ClearAllPoints()
 	tracking:SetPoint("RIGHT", row, "LEFT", -STRIP_GAP, 0)
-	-- Folded into the core's menu, tracking is a row there: its button stays placed (the menu reads its rows) but
-	-- out of sight and reach. So too while tracking is the lens on the map (Tracking.lua), and switched off.
-	local folded = lens ~= nil or not PIECE.tracking or (track ~= nil and track.folded) or false
+	-- Hidden with alpha only, because ShyCore's menu opens this button's dropdown.
+	local folded = lensed or not PIECE.tracking or (track ~= nil and track.folded) or false
 	PIECE.Track(folded)
-	-- The game's mail flag is out of sight and reach here (PIECE.Stand): its holder is parked on the map's corner,
-	-- inside the cluster. Our letter says it: on the map's top, at its middle. With the map folded away it is a row
-	-- of the family's menu (TOOLS.mail).
-	local first = folded and row or tracking   -- the first of the strip's tools
+	return folded and row or tracking
+end
+
+-- Raises the calendar, tracking and clock buttons above the fold button, which would otherwise take their clicks.
+function ROUNDED.Raise(cluster)
+	local over = fold:GetFrameLevel() + 1
+	for i = 1, 3 do
+		local tool = i == 1 and GameTimeFrame or i == 2 and cluster.Tracking or clock and TimeManagerClockButton or nil
+		if tool and tool:GetFrameLevel() < over then
+			KeepLevel(tool)
+			tool:SetFrameLevel(over)
+		end
+	end
+end
+
+-- Registers the default minimap's art with UI.GameTint, which tints it if the look's tint option is on. on: false
+-- unregisters it and restores the original colors.
+function ROUNDED.Tint(on)
+	if (ROUNDED.tinted or false) == on then return end
+	ROUNDED.tinted = on
+	local cluster, dial = MinimapCluster, MinimapCluster.DielFrame
+	local k, look = on and 1, on and ROUNDED.worn.look or nil
+	-- A gradient runs across the whole minimap, not each button.
+	local function Tint(t)
+		if on and CACHE.kit then CACHE.kit:Untint(t) end
+		Shy.Theme.Along(t, on and cluster or nil)
+		UI.GameTint(t, k, look)
+	end
+	for _, button in ipairs({ cluster.ZoneTextButton, cluster.Tracking.Button, GameTimeFrame, AddonCompartmentFrame }) do
+		Tint(button.StateTexture)
+	end
+	Tint(MinimapCompassTexture)
+	Tint(MinimapCompassTextureUnderlay)
+	-- Background is the picture of the sun or moon. It isn't tinted.
+	for _, region in ipairs({ dial:GetRegions() }) do
+		if region ~= dial.Background then Tint(region) end
+	end
+end
+
+-- Offsets for the default minimap when there's no room below its header, so the map is above it.
+--   LEFT, UP   from headerFrame's top center to the zone button's
+--   LAP        overlap of the container and the zone button, the same as with Edit Mode's "Header Underneath"
+ROUNDED.TURN = { LEFT = -5, UP = 4, LAP = 1 }
+
+-- The header's frames other than the zone button. They're anchored to it or to each other, so they follow it.
+function ROUNDED.Row(cluster)
+	return GameTimeFrame, cluster.Tracking, AddonCompartmentFrame, cluster.IndicatorFrame, clock and TimeManagerClockButton or nil
+end
+
+-- Stretches only the middle of the zone button's art. The game sets the atlas again on every state change, which resets
+-- the margins.
+function ROUNDED.Slice()
+	if not ROUNDED.Game() then return end
+	local button, cap = MinimapCluster.ZoneTextButton, ROUNDED.worn.bar.cap
+	for i = 1, 2 do
+		local t = i == 1 and button.StateTexture or button.AddTexture
+		t:SetTextureSliceMargins(cap, 0, cap, 0)
+		t:SetTextureSliceMode(Enum.UITextureSliceMode.Stretched)
+		t:SetAllPoints(button)
+	end
+end
+
+-- Lays out the default header at the look's scale, centered over the map and wider than its ring (face.bar). k: the map's
+-- size relative to the default. turned: the header is under the map because there's no room below it.
+function ROUNDED.Bar(cluster, k, turned)
+	local bar, zoneButton, flags = ROUNDED.worn.bar, cluster.ZoneTextButton, cluster.IndicatorFrame
+	local c = bar.scale
+	KeepSize(zoneButton)
+	KeepScale(zoneButton)
+	zoneButton:SetScale(c)
+	for _, frame in pairs({ ROUNDED.Row(cluster) }) do
+		KeepScale(frame)
+		frame:SetScale(c)
+	end
+	zoneButton:SetWidth(math.max(bar.least, math.floor(bar.wide * k / c - bar.ends + 0.5)))
+	zoneButton:ClearAllPoints()
+	if turned then
+		zoneButton:SetPoint("TOP", headerFrame, "TOP", ROUNDED.TURN.LEFT / c, ROUNDED.TURN.UP / c)
+	elseif sunk then
+		zoneButton:SetPoint("BOTTOM", cluster, "BOTTOM", 10 / c, 8 / c)
+	else
+		zoneButton:SetPoint("TOP", cluster, "TOP", 10 / c, 0)
+	end
+	-- The mail icon is centered under the tracking button, as the addon button is under the calendar.
+	flags:ClearAllPoints()
+	flags:SetPoint(sunk and "BOTTOMLEFT" or "TOPLEFT", zoneButton, sunk and "TOPLEFT" or "BOTTOMLEFT", bar.mail, 0)
+	ROUNDED.Slice()
+	if not ROUNDED.sliced then
+		ROUNDED.sliced = true
+		hooksecurefunc(zoneButton, "OnButtonStateChanged", ROUNDED.Slice)
+	end
+end
+
+-- Applies the layout for looks with `minimap.face.game`: the default minimap with a larger header (ROUNDED.Bar). At its
+-- default size, no other frame is moved relative to the cluster. Adds the player's size, folding, and the map above the
+-- header if there's no room below. Must not run in combat.
+function ROUNDED.Stay(cluster)
+	local face, map, container, zoneButton = ROUNDED.worn, Minimap, cluster.MinimapContainer, cluster.ZoneTextButton
+	local header, ring = Header(cluster), face.ring
+	header.ignoreInLayout = true   -- so it doesn't change the cluster's size
+	header:Show()
+	placing = true
+	shut, rim = Wanted(), 0
+	local s = container:GetScale()
+	MAP_RANGE.least[1], MAP_RANGE.least[2] = MAP_LEAST * s, MAP_LEAST * s
+	MAP_RANGE.most[1], MAP_RANGE.most[2] = MAP_MOST * s, MAP_MOST * s
+	local k = MapWidth(s) / ring.w
+	if math.abs(k - 1) < 0.001 then k = 1 end
+	ROUNDED.side = (ring.w - face.across) / 2 * k * s
+	ROUNDED.ringed = face
+	ShowMap(not shut)
+	container:SetAlpha(shut and 0 or 1)   -- hides DielFrame and PlayerCoords, which aren't children of the map
+	cluster:EnableMouse(not shut)
+
+	KeepScale(map)
+	map:SetScale(k)
+	local relay = math.abs(container:GetWidth() - ring.w * k) > 0.01
+	if relay then container:SetSize(ring.w * k, ring.h * k) end
+	local turned = Low(cluster)
+	sunk = turned or Underneath(cluster)
+	if turned then
+		local T = ROUNDED.TURN
+		container:ClearAllPoints()
+		container:SetPoint("BOTTOM", header, "TOP", T.LEFT / s, (T.UP - T.LAP) / s)
+		AddonCompartmentFrame:ClearAllPoints()
+		AddonCompartmentFrame:SetPoint("BOTTOM", GameTimeFrame, "TOP", 0, -T.LAP)
+	elseif ROUNDED.turned then
+		cluster:SetHeaderUnderneath(sunk)
+	end
+	relay = relay or turned ~= (ROUNDED.turned or false)
+	ROUNDED.turned = turned
+	ROUNDED.Bar(cluster, k * s, turned)
+
+	-- The default anchors of these two have fixed offsets, which only fit the default size.
+	local dial = cluster.DielFrame
+	local d = dial:GetScale()
+	dial:ClearAllPoints()
+	dial:SetPoint("CENTER", container, "CENTER", face.dial.x * k / d, face.dial.y * k / d)
+	local coords = container.PlayerCoords
+	Keep(coords)
+	coords:ClearAllPoints()
+	coords:SetPoint("BOTTOM", map, "BOTTOM", 0, face.coords * k)
+	if k ~= 1 then PlaceEye(map, s) else UnplaceEye() end
+	-- Raise these above our map pins.
+	local over = map:GetFrameLevel() + OVER
+	for i, frame in ipairs({ MinimapBackdrop, dial, map.ZoomIn, map.ZoomOut }) do
+		KeepLevel(frame)
+		frame:SetFrameLevel(i == 1 and over - 1 or over)
+	end
+
+	under:ClearAllPoints()
+	if shut then
+		under:SetAllPoints(zoneButton)
+	else
+		local low = zoneButton:GetHeight() * (turned and face.bar.scale or 1) - ROUNDED.TURN.LAP
+		under:SetPoint("TOPLEFT", container, "TOPLEFT", 0, sunk and 0 or face.header)
+		under:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", 0, sunk and -low or 0)
+	end
+	body:Hide()
+	whole:SetAllPoints(under)
+
+	ROUNDED.Tell(shut)
+	Shy.SetMinimapRim(face.rim)
+	Shy.MinimapStrip()
+	Shy.MinimapFit(nil)
+	if dividerFrame then dividerFrame:Hide() end
+	if ns.Floor then
+		ns.Floor.inset, ns.Floor.quiet = face.foot * k * s, true
+		ns.Floor.Seat(true, s * k)
+	end
+	if fold then
+		fold:ClearAllPoints()
+		fold:SetAllPoints(zoneButton)
+		KeepLevel(fold)
+		fold:SetFrameLevel(zoneButton:GetFrameLevel() + 1)
+		ROUNDED.Raise(cluster)
+		local name, seat = face.name, ROUNDED.seat or {}
+		ROUNDED.seat = seat
+		-- The title isn't scaled with the header.
+		local c, wide = face.bar.scale, zoneButton:GetWidth()
+		seat.to, seat.x, seat.y, seat.words = zoneButton, name.x * c, name.y * c, name.words
+		seat.room = (wide - (PIECE.clock and name.room or name.bare)) * c
+		seat.free = (wide - (PIECE.clock and name.free or 0)) * c
+		if ground then UI.RingDress(ground, true) end
+		if ns.Face then ns.Face.Plate(fold, under, 0, STRIP) end   -- hides another look's plate
+		head:SetSeat(seat)
+		head:Set(not shut)
+		head:SetUnder(sunk)
+		UI.FoldLine(house, false)
+		Shy.HUD.KeepOnScreen(cluster, not editing and header or nil)
+	end
+	Show(shown)
+	if relay then
+		cluster:Layout()
+		Header(cluster)   -- its anchor offsets depend on the cluster's size
+	end
+	placing = false
+	placed = true
+	if sizing and sizing.step then sizing.told = true else Placed() end
+end
+
+-- Applies the square layout, or the round one with Face.lua's ring. Must not run in combat. Offsets of the map and the
+-- container are in MinimapContainer units (Edit Mode scales the container), all others in UIParent units.
+local function Place(cluster)
+	local container, map, header = cluster.MinimapContainer, Minimap, Header(cluster)
+	header.ignoreInLayout = nil
+	header:Show()
+	local s = container:GetScale()
+	local mid = MAP_DROP + STRIP - StripMid()   -- from the map's top up to the strip's middle
+	placing = true
+	shut = Wanted()
+	rim = Rim()
+	local yours = carried ~= nil and Shy.HUD.IsPlaced(carried)
+	local width = MapWidth(s)
+	MAP_RANGE.least[1], MAP_RANGE.least[2] = MAP_LEAST * s, MAP_LEAST * s
+	MAP_RANGE.most[1], MAP_RANGE.most[2] = MAP_MOST * s, MAP_MOST * s
+	sunk = Low(cluster)
+	ShowMap(not shut)
+	if ROUNDED.worn then
+		ROUNDED.side, ROUNDED.top, ROUNDED.foot = ns.Face.Hold(ROUNDED.worn, width * s, rim, sunk and rim + StripMid() or mid, sunk)
+	end
+	if under then Hem() end
+	Show(shown)
+	-- While folded, the cluster must not block clicks where the map was.
+	cluster:EnableMouse(not shut)
+	-- Resized by scale, not size (see SETTLE). A round map is smaller than a square one in the same panel, because the ring
+	-- and its buttons need room.
+	local own = BaseWidth(s)
+	local k = (width - 2 * ROUNDED.side / s) / own
+	KeepSize(map)
+	map:SetSize(own, own)
+	KeepScale(map)
+	map:SetScale(k)
+	KeepScale(MinimapBackdrop)
+	-- Round: scaled with the map, so the north pointer stays at the map's edge. Square: the map's scale is cancelled out,
+	-- so the border keeps its thickness.
+	MinimapBackdrop:SetScale(scales[MinimapBackdrop] * (ROUNDED.worn and own / MAP_MIN or 1 / k))
+	Keep(map)
+	local hungW, hungH = Hang(cluster, width, yours, k, s)
+	container:ClearAllPoints()
+	container:SetPoint("TOP", map, "TOP", 0, ROUNDED.top / s)
+	container:SetSize(width, width)
+
+	local zoneButton = cluster.ZoneTextButton
+	local edge, y = "TOP", mid + ROUNDED.top   -- the strip's middle, see ROUNDED.Lay
+	if sunk then edge, y = "BOTTOM", -rim - ROUNDED.foot - StripMid() end
+	ROUNDED.Tell(shut)
+	local first           -- the leftmost button in the strip. nil: the buttons are on the ring
+	local foot = ON_MAP   -- distance from the map's bottom to the coordinates and the label there
+	if ROUNDED.worn and not shut then
+		foot = ROUNDED.Lay(cluster, s, k, rim + ROUNDED.side, edge, y)
+	else
+		first = ROUNDED.Strip(cluster, width * s + 2 * rim, edge, y)
+	end
+	local lens = ns.Lens and ns.Lens.Stands() and ns.Lens or nil
+	-- The game's mail icon is hidden with alpha (PIECE.Stand), so the cluster's Layout still includes it. Anchored inside
+	-- the map, it doesn't change the cluster's size.
 	local flags = cluster.IndicatorFrame
 	flags:ClearAllPoints()
 	flags:SetPoint("TOPLEFT", map, "TOPLEFT", ON_MAP, -ON_MAP)
 	PIECE.Seat()
-	-- The queue eye: on the map's bottom left corner, or a tool in the strip with the map away.
 	local eye = PlaceEye(map, s, shut and first or nil)
-	if shut and eye and eye:IsShown() then first = eye end   -- (no queue: no room kept for it)
-	Keep(zoneButton)
-	KeepSize(zoneButton)
-	zoneButton:SetHeight(BUTTON)   -- the game's is 23 high: it fits the strip
-	zoneButton:ClearAllPoints()
-	zoneButton:SetPoint("LEFT", map, edge .. "LEFT", ZONE_IN, y)
-	zoneButton:SetPoint("RIGHT", first, "LEFT", -STRIP_SEP, 0)
-	-- The fold: the whole strip, edge to edge, so a click or a drag anywhere on the name or the ground works. The tools
-	-- stand over it and keep their clicks. The title's room ends at the zone button's right end, before the tools.
+	if shut and eye and eye:IsShown() then first = eye end
+	if first then
+		Keep(zoneButton)
+		KeepSize(zoneButton)
+		zoneButton:SetHeight(BUTTON)
+		zoneButton:ClearAllPoints()
+		zoneButton:SetPoint("LEFT", map, edge .. "LEFT", ZONE_IN - ROUNDED.side, y)
+		zoneButton:SetPoint("RIGHT", first, "LEFT", -STRIP_SEP, 0)
+	end
+	-- The width of the separate box some looks have for their fold button, or nil.
+	local box = fold and ns.Face and ns.Face.Plate(fold, under, width * s + 2 * rim, STRIP) or nil
+	-- The fold button covers the whole strip, so all of it can be clicked and dragged. The other buttons have higher frame
+	-- levels. fold.room is the part that is free for the title.
 	if fold then
 		local room = fold.room
 		room:ClearAllPoints()
 		room:SetPoint("TOPLEFT", under, "TOPLEFT")
-		room:SetPoint("BOTTOMRIGHT", zoneButton, "RIGHT", 0, StripMid() - STRIP)
+		if first then
+			room:SetPoint("BOTTOMRIGHT", zoneButton, "RIGHT", 0, StripMid() - STRIP)
+		else
+			room:SetPoint("BOTTOMRIGHT", under, "TOPRIGHT", -(box or 0), -STRIP)
+		end
 		fold:ClearAllPoints()
 		fold:SetPoint("BOTTOMLEFT", room, "BOTTOMLEFT")
 		fold:SetPoint("TOPRIGHT", under, "TOPRIGHT")
-		local over = fold:GetFrameLevel() + 1
-		if GameTimeFrame and GameTimeFrame:GetFrameLevel() < over then
-			KeepLevel(GameTimeFrame)
-			GameTimeFrame:SetFrameLevel(over)
-		end
-		if clock and TimeManagerClockButton and TimeManagerClockButton:GetFrameLevel() < over then
-			KeepLevel(TimeManagerClockButton)
-			TimeManagerClockButton:SetFrameLevel(over)
-		end
-		if tracking and tracking:GetFrameLevel() < over then
-			KeepLevel(tracking)
-			tracking:SetFrameLevel(over)
-		end
-		head:Place()
+		ROUNDED.Raise(cluster)
+		-- If the look has a bar for the zone name (Face.lua's `strip`), the title is anchored to that, and our strip
+		-- has no background.
+		local seat = not first and ns.Face and ns.Face.Name() or nil
+		if ground then UI.RingDress(ground, seat ~= nil) end
+		if seat or head.seat then head:SetSeat(seat) else head:Place() end
 		head:Set(not shut)
 		head:SetUnder(sunk)
 		UI.FoldLine(house, not shut and not sunk)
-		-- (Only its header need stay on the screen: the map turns over it where there's no room under it.)
-		Shy.HUD.KeepOnScreen(cluster, not editing and header or nil)   -- (low, the header is a bar of its own: the map over it says it's open)
+		-- Only the strip is clamped to the screen, because the map moves above it if there's no room below.
+		Shy.HUD.KeepOnScreen(cluster, not editing and header or nil)
 	end
 
-	-- On the map: tracking's lens, zoom (SeatZoom), which floor, instance flag, dial.
 	if lens then lens.Seat() end
 	SeatZoom()
-	-- The bottom's middle: the queue eye has the left corner, zoom the right. The game's coordinates stand there, on
-	-- the map and not under the panel, while you have them switched on in the game's options. They lie under
-	-- everything laid on the map (the trail, pins). Which floor you're on stands there wherever ShyWay knows the
-	-- ground, and they stand down for it (Floor.lua's F.Coords).
+	-- PlayerCoords is at the bottom center of the map, below the pins. While our floor label is shown there, Floor.lua hides
+	-- it.
 	local coords = container.PlayerCoords
 	Keep(coords)
 	coords:ClearAllPoints()
-	coords:SetPoint("BOTTOM", map, "BOTTOM", 0, ON_MAP)
+	coords:SetPoint("BOTTOM", map, "BOTTOM", 0, first and foot or foot / s)
 	KeepLevel(coords)
 	coords:SetFrameLevel(map:GetFrameLevel())
+	if ns.Floor then ns.Floor.inset, ns.Floor.quiet = foot, false end
 	if ns.Floor then ns.Floor.Seat(true, container:GetScale() * map:GetScale()) end
-	-- The day and night dial in the top right corner, the instance flag beside it.
 	local dial = cluster.DielFrame
 	if dial then
 		local d = dial:GetScale()
-		Keep(dial)   -- Blizzard anchors it by its center and ours is a corner: the two must never add up
+		Keep(dial)
 		dial:ClearAllPoints()
 		dial:SetPoint("TOPRIGHT", map, "TOPRIGHT", -ON_MAP * s / d, -ON_MAP * s / d)
 	end
-	SeatSky()
-	Show(shown)   -- (the game's dial out of sight behind ours)
-	local flag = cluster.InstanceDifficulty   -- this client's cluster has no such frame
-	if flag then
-		flag:ClearAllPoints()
-		if dial then
-			flag:SetPoint("TOPRIGHT", dial, "TOPLEFT", -STRIP_GAP, 0)
-		else
-			flag:SetPoint("TOPRIGHT", map, "TOPRIGHT", -ON_MAP, -ON_MAP)
-		end
-	end
-	-- The cluster sizes itself round its children; the right action bars hang from it. Laid out round a map of a new size
-	-- it is another size, and what hangs on it by its size is hung again, so one pass leaves the map where it belongs.
+	-- Face.lua draws other zoom buttons and another day/night icon.
+	if zoom then zoom:SetShown(not ROUNDED.worn) end
+	if not ROUNDED.worn then SeatSky() elseif sky then sky:Hide() end
+	Show(shown)   -- hides DielFrame if our day/night icon is shown
+	-- Layout resizes the cluster to fit its children, and the map's anchors depend on the cluster's size. Repeat until the
+	-- size stays the same, at most twice.
 	cluster:Layout()
 	for _ = 1, 2 do
 		local w, h = cluster:GetSize()
@@ -1284,30 +1593,27 @@ local function Place(cluster)
 	CACHE.rim, CACHE.mid = rim, StripMid()
 	CACHE.left = house and UI.PieceLeft(house) or nil
 	CACHE.right = house and UI.PieceRight(house) or nil
-	-- What lines up on the map's panel looks again (the quest window). A handle's step is told once the core has held
-	-- the map where the step leaves it (SHY_HUD_SIZING): told now, it would be read where the map was a moment ago.
+	-- During a resize drag the position isn't final: ShyCore anchors the map after this and then fires SHY_HUD_SIZING.
 	if sizing and sizing.step then sizing.told = true else Placed() end
 end
 
--- Combat lockdown: Place and Unplace move frames that protected frames are anchored to, so they
--- only run from Stand, and Stand only through ns.AfterCombat. `want` holds the latest wish.
-local STAND = "minimap"
-local want = false   -- skin on and map square
+local STAND = "minimap"   -- the ns.AfterCombat key
+local want = false   -- whether Stand should apply one of our layouts or the default one
 local Stand
 
--- Only words changed (the zone's name, the time, their font): the strip is weighed again, and laid out again only
--- where a tool must give way or may come back.
+-- Called when the zone name, the time or the font changes. Only applies the layout again if a button has to move between
+-- the strip and the menu.
 function FIT.Again()
-	if not (placed and want and TOOLS.calendar) then return end
+	if not (placed and want and TOOLS.calendar) or ROUNDED.ringed then return end
 	if Shy.MinimapFit(FIT.Room()) then ns.AfterCombat(STAND, Stand) end
 end
 
--- A flag in the strip came or went: laid out again.
+-- Called when the queue button is shown or hidden.
 function FIT.Said()
 	if placed and want then ns.AfterCombat(STAND, Stand) end
 end
 
--- Blizzard has just re-anchored the cluster's children: place again next frame, once per pass.
+-- Applies the layout again on the next frame. Several calls in a frame are combined into one.
 local soon
 CACHE.placeLater = Shy.Clocked("skin: minimap placed", function()
 	soon = nil
@@ -1319,26 +1625,31 @@ local function PlaceSoon(cluster)
 	C_Timer.After(0, CACHE.placeLater)
 end
 
--- Restores Blizzard's layout: kept anchors and sizes, then the cluster's own passes.
+-- Restores the default layout. Must not run in combat.
 local function Unplace(cluster)
-	if sky then sky:Hide() end   -- (the game's dial comes back at the next Show)
-	PIECE.Track(false)   -- (the round map has no menu row and no lens for it: out only if switched off)
-	PIECE.Unseat()       -- (nor our letter: its flag is the game's)
+	if sky then sky:Hide() end
+	PIECE.Track(false)
+	PIECE.Unseat()
 	cluster.MinimapContainer.PlayerCoords:SetAlpha(1)
 	if ns.Floor then ns.Floor.Seat(false) end
 	if not placed then return end
 	placed = false
 	placing = true
-	-- (The map folded away comes back: a round map doesn't fold. Its strip has its room again.)
 	shut, sunk = false, false
 	if head then head:SetUnder(false) end
 	Shy.HUD.KeepOnScreen(cluster, nil)
 	if body then body:Hide() end
-	-- (No strip of ours to fit: nothing folds for want of room, and the clock's button is the game's width again.)
 	FIT.clock = nil
+	ROUNDED.ringed, ROUNDED.turned = false, false
 	if TOOLS.calendar then
 		TOOLS.calendar.on, TOOLS.tracking.on, TOOLS.mail.on = false, false, false
 		Shy.MinimapFit(nil)
+	end
+	if ROUNDED.stays then
+		ROUNDED.stays = false
+		Shy.SetMinimapRim(nil)
+		cluster.MinimapContainer:SetAlpha(1)
+		if head then head:SetSeat(nil) end
 	end
 	ShowMap(true)
 	Show(shown)
@@ -1351,11 +1662,9 @@ local function Unplace(cluster)
 	wipe(levels)
 	for frame, was in pairs(scales) do frame:SetScale(was) end
 	wipe(scales)
-	-- Everything placed lets go before any of the game's anchors come back: given back one by one, a frame could be
-	-- anchored to another still hanging from our strip (the clock to the zone name, the zone name to tracking,
-	-- tracking to our row, the row to the clock), and the game refuses an anchor that loops. Those the game stands
-	-- again on its own pass (SetHeaderUnderneath below: the container, the mail flag, the instance flag) wait on the
-	-- cluster till then.
+	-- Clear all anchors before restoring any: if they were restored one frame at a time, two frames could be anchored to
+	-- each other, which is an error. The anchors set here for the container and IndicatorFrame are temporary.
+	-- SetHeaderUnderneath below sets the final ones.
 	for frame in pairs(kept) do frame:ClearAllPoints() end
 	container:ClearAllPoints()
 	container:SetPoint("TOPRIGHT", cluster, "TOPRIGHT")
@@ -1363,29 +1672,37 @@ local function Unplace(cluster)
 		cluster.IndicatorFrame:ClearAllPoints()
 		cluster.IndicatorFrame:SetPoint("TOPRIGHT", cluster, "TOPRIGHT")
 	end
-	if cluster.InstanceDifficulty then
-		cluster.InstanceDifficulty:ClearAllPoints()
-		cluster.InstanceDifficulty:SetPoint("TOPRIGHT", cluster, "TOPRIGHT")
-	end
 	for frame in pairs(kept) do Give(frame) end
-	Shy.MinimapStrip()   -- the strip is Blizzard's again: no row of ours in it
+	Shy.MinimapStrip()
 	if dividerFrame then dividerFrame:Hide() end
-	if headerFrame then headerFrame:Hide() end   -- (before the game sizes the cluster again, below)
+	if headerFrame then headerFrame:Hide() end   -- must be hidden before Layout below
 	UnplaceEye()
 	local art = C_Texture.GetAtlasInfo(GetCVarBool("rotateMinimap") and "UI-HUD-Minimap-Frame-Pointer" or "UI-HUD-Minimap-Frame")
 	container:SetSize(art and art.width or 215, art and art.height or 226)
-	cluster:SetHeaderUnderneath(Underneath(cluster))   -- container, header, mail and instance flags
-	cluster:SetEditModeScale(container:GetScale())      -- the dial (Camelot/Diel.lua)
+	cluster:SetHeaderUnderneath(Underneath(cluster))   -- anchors the container, the zone button and IndicatorFrame
+	cluster:SetEditModeScale(container:GetScale())      -- anchors DielFrame
 	cluster:Layout()
 	placing = false
 	Placed()
 end
 
--- Out of combat only.
+-- Applies the selected layout, or Unplace if `want` is false. Must not run in combat.
 function Stand()
-	if want then Place(MinimapCluster) else Unplace(MinimapCluster) end
-	-- (The size it is made at, for the grip: the tracker's width, or the layout's share of it. A reset or "Reset size"
-	-- puts it back on.)
+	local game = want and ROUNDED.Game()
+	-- ROUNDED.Stay and Place both expect the default anchors, so restore them when switching between the two.
+	if want and placed and game ~= ROUNDED.stays then
+		Unplace(MinimapCluster)
+		if fold then fold:Show() end
+	end
+	if game then
+		ROUNDED.stays = true
+		ROUNDED.Stay(MinimapCluster)
+	elseif want then
+		Place(MinimapCluster)
+	else
+		Unplace(MinimapCluster)
+	end
+	-- The default size, used by "Reset size".
 	if want and carried and Shy.HUD.Made then
 		local s = MinimapCluster.MinimapContainer:GetScale()
 		local base = BaseWidth(s) * (share or 1) * s
@@ -1393,37 +1710,41 @@ function Stand()
 	end
 end
 
--- The fold's button, made once the panel is: the title stands on its strip. A click turns the caret at once; the
--- map follows out of a fight (Stand).
+-- Creates the fold button. In combat, a click only turns the arrow. The map is folded after combat.
 local function MakeFold(cluster)
 	if fold then return end
 	house = setmetatable({ headTo = Under() },
 		{ __index = function(_, key) return ground and ground[key] end })
 	fold = CreateFrame("Button", nil, Header(cluster))
-	fold.ignoreInLayout = true   -- (never part of the cluster's size)
+	fold.ignoreInLayout = true   -- so the cluster's Layout doesn't include it
 	fold:EnableMouse(true)
 	fold:RegisterForClicks("LeftButtonUp")
-	head = UI.PieceHead(house, { button = fold, title = GetMinimapZoneText(), ink = ZoneInk })
+	-- `lay` centers the zone name if the buttons are on a ring.
+	head = UI.PieceHead(house, { button = fold, title = GetMinimapZoneText(), ink = ZoneInk, lay = function(h)
+		if h.seat or not (ROUNDED.ringed and fold.room) then return end
+		h.title:ClearAllPoints()
+		h.title:SetPoint("CENTER", fold.room, "TOP", 0, -StripMid())
+	end })
 	fold:SetScript("OnClick", function()
 		if carried and Shy.HUD.WasDragged(carried) then return end
 		ns.T.db.mapShut = not ns.T.db.mapShut
 		head:Set(not ns.T.db.mapShut)
 		ns.AfterCombat(STAND, Stand)
 	end)
-	-- (The title's room: from the panel's left edge to the first tool. The button itself spans the whole strip.)
+	-- The space for the title, from the panel's left edge to the leftmost button.
 	fold.room = CreateFrame("Frame", nil, fold)
 	fold.room.ignoreInLayout = true
 	fold.room:SetScript("OnSizeChanged", function(_, width) head:SetRoom(width) end)
 end
 
--- The map sized by the core's grip, as every flowing piece is: square, by whichever way the handle went further,
--- what lies opposite staying put (the panel round the map, `whole`), the size kept with its place. In the cluster's
--- units, the map's width. In a fight it waits for the fight's end.
+-- Callbacks for Shy.HUD.Grip (Carry). Measured returns the map's width and height in the cluster's units. For a round map
+-- that's the size of the square map in the same panel, so both shapes use the same saved size.
 local function Measured()
-	local w = Minimap:GetWidth() * Minimap:GetScale() * MinimapCluster.MinimapContainer:GetScale()
+	local w = Minimap:GetWidth() * Minimap:GetScale() * MinimapCluster.MinimapContainer:GetScale() + 2 * ROUNDED.side
 	return w, w
 end
 
+-- Called for each new width while a resize handle is dragged. In combat it's applied afterwards.
 local function Flowed(_, width)
 	if sizing then sizing.now = width end
 	if InCombatLockdown() then
@@ -1435,39 +1756,40 @@ local function Flowed(_, width)
 	if sizing then sizing.step = nil end
 end
 
--- (For whoever measures the panel: the fold's button, the fold, and the panel as the header sees it.)
+-- For tests.
 function ns.MINIMAP.Fold() return fold, head, house end
 function ns.MINIMAP.Panel() return under, body, whole end
 function ns.MINIMAP.Side() return rim end
-function ns.MINIMAP.Sky() return sky end   -- (the day and night dial)   -- (how far in the map stands now: Rim)
+function ns.MINIMAP.Sky() return sky end
 
--- What its handles stand on: the panel as you see it (under the header, or over it, low). None while it is folded.
+-- The frame the resize handles are anchored to, or nil while the map is folded.
 local function GripOn()
 	if placed and not shut and under and under:IsShown() then return whole end
 	return nil
 end
 
--- The header is the map's handle, as a window's title bar is: pressed and moved it drags the map anywhere (what
--- stands by it goes along), a click still folds it. The map's piece is ShyCore's, made a moment after login.
+-- Sets up dragging by the strip and the resize handles. ShyCore creates the minimap's HUD box shortly after login, so this
+-- is retried every second until it exists.
 local function Carry()
 	if carried or not fold then return end
 	carried = Shy.HUD.Adopted(MinimapCluster)
 	if carried then
 		Shy.HUD.Carry(carried, fold)
-		carried.host = true   -- the quests and the menu dock under its panel
-		-- (Small corners: the header is its handle and its fold, the map its own. They stand over all that is on the
-		-- map, the zoom included: its corner is theirs.)
+		carried.host = true   -- other HUD pieces can dock to it
+		-- above: a frame the corner handle must be above. core: size of the corner handles, small enough not to cover the
+		-- strip.
 		Shy.HUD.Grip(carried, { flow = Flowed, measure = Measured, square = true, min = MAP_RANGE.least, max = MAP_RANGE.most,
 			held = function() return whole end, over = GripOn, core = 8, tip = "Drag to make the map larger or smaller.",
 			above = function() return zoom and zoom.cover or nil end })
-		-- (How far the open map hangs under its header: with no room for it there, it turns over it.)
+		-- The function returns the height needed below the strip. If the screen has less, the map goes above the strip.
 		Shy.HUD.Turns(carried, Header(MinimapCluster), function()
 			local cluster = MinimapCluster
 			local s = cluster.MinimapContainer:GetScale()
 			local k = cluster:GetEffectiveScale() / UIParent:GetEffectiveScale()
-			return (MAP_DROP + MapWidth(s) * s + rim) * k
+			-- 20: from the cluster's top to headerFrame's bottom.
+			local drop = ROUNDED.Game() and ROUNDED.worn.header - 20 or MAP_DROP
+			return (drop + MapWidth(s) * s + rim) * k
 		end)
-		-- Listen only for this HUD box so dragging unrelated HUD frames never wakes the minimap.
 		Shy:OnFor("SHY_HUD_TURNED", carried, function()
 			if placed and not InCombatLockdown() then Stand() end
 		end)
@@ -1487,14 +1809,15 @@ local function Carry()
 			SeatZoom()
 			PlaceSoon(MinimapCluster)
 		end)
-		if placed then ns.AfterCombat(STAND, Stand) end   -- (its width is its piece's)
+		if placed then ns.AfterCombat(STAND, Stand) end   -- the saved size can be read from now on
 	else
 		C_Timer.After(1, Carry)
 	end
 end
 
--- The game's own key hides and shows the map too: the fold follows it. (Hidden with the screen, the map is still
--- shown in its own right: IsShown.) The away board hides it too, for a while: that is no fold of yours.
+-- OnShow and OnHide of the Minimap: makes the game's "toggle minimap" key binding fold and unfold the map. Hiding the
+-- whole UI is ignored, because IsShown is still true then. So is the away screen (Shy.Immersion.board), which hides the
+-- map temporarily.
 local function Followed()
 	if own or not placed or editing then return end
 	local board = Shy.Immersion and Shy.Immersion.board
@@ -1506,8 +1829,7 @@ local function Followed()
 	ns.AfterCombat(STAND, Stand)
 end
 
--- For ShyDock: whether the map is folded to its header, and folding or opening it as its button does (a layout tried
--- shows it open; going back folds it again as it was).
+-- MapShut returns whether the map is folded, ShutMap folds or unfolds it. ShyDock unfolds it while a layout is previewed.
 function ns.T:MapShut()
 	return ns.T.db.mapShut == true
 end
@@ -1519,8 +1841,8 @@ function ns.T:ShutMap(shut)
 	ns.AfterCombat(STAND, Stand)
 end
 
--- For ShyDock: a layout that plans the map smaller gives it this share of its own width (nil: all of it). Only the
--- map shrinks. Its header, tools and menu stay their size. A size you gave it still wins. True when it changed.
+-- Used by ShyDock. Sets the map's width as a fraction of its default (nil: 1). It has no effect once the player has
+-- resized the map. Returns whether the value changed.
 function ns.T:SizeMap(k)
 	if k == 1 then k = nil end
 	if k == share then return false end
@@ -1529,12 +1851,11 @@ function ns.T:SizeMap(k)
 	return true
 end
 
--- For ShyDock: the panel's left, bottom, right, top in UIParent units, or nil when there is no panel. With `home`:
--- where it stands at its home, wherever you moved the map (what stands by the map goes by that). Then whether it
--- stands over its header: its top is the map's then, a map's height over the cluster's.
+-- Returns the panel's left, bottom, right and top in UIParent units, then whether the strip is below the map. Returns nil
+-- if there's no panel. home: return its default position, even if the player has moved it.
 function ns.T:MinimapPanel(home)
 	if not (placed and whole and under:IsShown()) then return nil end
-	local left, bottom, right, top = UI.ScreenRect(sunk and whole or under, true)   -- (one panel but low)
+	local left, bottom, right, top = UI.ScreenRect(sunk and whole or under, true)
 	if not left then return nil end
 	if home then
 		local dx, dy = Shy.HUD.HomeShift(Shy.HUD.Adopted(MinimapCluster))
@@ -1543,36 +1864,37 @@ function ns.T:MinimapPanel(home)
 	return left, bottom, right, top, sunk and true or false
 end
 
+-- Whether the default minimap is used (ROUNDED.Stay), so no panel of ours is drawn around it.
+function ns.T:MinimapBare()
+	return placed and ROUNDED.stays
+end
+
 local function PaintGround(kit, cluster)
-	-- (The map is drawn over the panel: a look's line stands over it, so the map sits inside the line and its shadow.)
+	-- shyLineOver: the frame the look's border must be drawn above.
 	Under().shyLineOver = Minimap
 	ground = kit:Plate(Under(), CACHE.ground)
-	-- (Low on the screen the map's own panel, over its header.)
 	body.shyLineOver = Minimap
 	low = kit:Plate(body, CACHE.body)
-	-- The layout editor fits its sheet to the panel as you see it, not the cluster (wider and shorter than the square
-	-- map), and what docks to the map or lines up with it goes by it: its header and the map, either way up.
+	-- Edit Mode and docking use the panel's size, not the cluster's.
 	Shy.HUD.SetHousing(cluster, whole)
-	-- MinimapBackdrop is above the map and under the buttons.
-	-- (The map sinks under the look's shadow at its edges, inside the line: UI.LookSunk.)
-	CACHE.line.to = Minimap
-	CACHE.line.border = MapLine()
-	kit:Plate(MinimapBackdrop, CACHE.line)
+	-- The line around the map is drawn on MinimapBackdrop, which is above the map and below its buttons.
+	if not ROUNDED.worn then
+		CACHE.line.to = Minimap
+		CACHE.line.border = MapLine()
+		kit:Plate(MinimapBackdrop, CACHE.line)
+	end
 	if Shy.Chrome then
 		local mapBox = Shy.HUD.Adopted(cluster) or "game.MinimapCluster"
-		Shy.Chrome.Bind(mapBox, Under())
+		Shy.Chrome.Bind(mapBox, Under(), nil, ns.Face and ns.Face.Shade)
 		Shy.Chrome.Bind(mapBox, body)
 		Shy.Chrome.Bind(mapBox, MinimapBackdrop)
 	end
 end
 
--- grounded: the panel carries the strip and the zone's name is the fold's title. Round: the button carries the strip.
-
--- The art the game draws on its header buttons (the zone name's box, tracking's lens, the calendar's
--- page) is a state texture and a light that comes on under the mouse. Both are faded, and the light
--- is faded again each time the game sets it.
-local skinned = false   -- the skin is on: the light stays faded
-local quieted = {}
+-- Quiet hides the art and highlight of one of the game's buttons. OnButtonStateChanged sets the highlight's alpha again on
+-- hover, so a hook resets it each time.
+local skinned = false   -- the module is enabled and painted
+local quieted = {}      -- button -> true once hooked, or a table whose Ink() redraws our icon on it
 
 local function Quiet(kit, button)
 	kit:Hide(button.StateTexture)
@@ -1580,14 +1902,20 @@ local function Quiet(kit, button)
 	if quieted[button] or not button.OnButtonStateChanged then return end
 	quieted[button] = true
 	hooksecurefunc(button, "OnButtonStateChanged", function(self)
-		if skinned then self.AddTexture:SetAlpha(0) end
+		if not skinned or ROUNDED.Game() then return end
+		self.AddTexture:SetAlpha(0)
+		-- Some looks have different art for a pressed button.
+		local drawn = quieted[self]
+		if type(drawn) == "table" then drawn.Ink() end
 	end)
 end
 
+-- grounded: hide the game's zone name and show it as the title of our fold button. Otherwise the game's zone button is
+-- restyled.
 local function PaintHeader(kit, cluster, grounded)
 	local button = cluster.ZoneTextButton
-	Quiet(kit, button)
-	-- (Its click opened the world map: the map has its own key.)
+	if not ROUNDED.Game() then Quiet(kit, button) end
+	-- With the fold button above it, a click folds the map instead of opening the world map.
 	button:EnableMouse(not grounded)
 	if grounded then
 		kit:Hide(MinimapZoneText)
@@ -1615,17 +1943,18 @@ local function PaintHeader(kit, cluster, grounded)
 	InkZone(true)
 end
 
--- Tracking is the lens the guide's finder wears: the search box's own picture, quiet at rest and
--- lit under the mouse or while its menu is open.
-local LENS, LENS_REST = 12, 0.62
-local lenses = {}
+-- Our icon on the game's tracking button.
+local LENS, LENS_REST = 12, 0.62   -- icon size, and its alpha while the mouse isn't over it
+local lenses = {}   -- button -> { holder, mark, art, over, Ink }
 
 local function PaintTracking(kit, tracking)
 	local button = tracking.Button
 	kit:Hide(tracking.Background)
 	Quiet(kit, button)
-	CACHE.track.to = tracking
-	kit:Plate(button, CACHE.track)
+	if not ROUNDED.worn then
+		CACHE.track.to = tracking
+		kit:Plate(button, CACHE.track)
+	end
 	local lens = lenses[button]
 	if not lens then
 		local holder = CreateFrame("Frame", nil, button)
@@ -1636,16 +1965,25 @@ local function PaintTracking(kit, tracking)
 		mark:SetPoint("CENTER", 0, -0.5)
 		lens = { holder = holder, mark = mark, over = false }
 		lenses[button] = lens
+		if quieted[button] then quieted[button] = lens end
 		function lens.Ink()
 			local lit = lens.over or button:IsMenuOpen()
-			-- (The look's own glass: a texture of its own, so our lens keeps its file.)
+			-- In the round layout, Face.lua draws the button.
+			if ns.Face and ns.Face.Track(holder, lit) then
+				mark:Hide()
+				if lens.art then lens.art:Hide() end
+				return
+			end
+			-- The look's art is a separate texture, so the file of `mark` never has to change.
 			local art = Says("tracking")
 			if art then
 				local own = lens.art or holder:CreateTexture(nil, "OVERLAY")
 				lens.art = own
-				own:SetAtlas(lit and art.over or art.up, false, nil, true)
+				own:SetAtlas(art.down and button:IsDown() == true and art.down or lit and art.over or art.up, false, nil, true)
 				own:SetSize(art.w, art.h)
 				own:SetPoint("CENTER")
+				Shy.Theme.Along(own, MinimapCluster)
+				UI.GameTint(own)
 			end
 			if lens.art then lens.art:SetShown(art ~= nil) end
 			mark:SetShown(art == nil)
@@ -1659,9 +1997,9 @@ local function PaintTracking(kit, tracking)
 	lens.Ink()
 end
 
--- The calendar: a glyph of the strip's make, quiet at rest and lit under the mouse, as tracking's lens. (The day is
--- the game's hover.)
+-- Our icon on the game's calendar button.
 local function PaintCalendar(kit)
+	if ROUNDED.Game() then return end
 	local button = GameTimeFrame
 	HideArt(kit, button)
 	Quiet(kit, button)
@@ -1673,15 +2011,24 @@ local function PaintCalendar(kit)
 		mark:SetSize(LENS, LENS)
 		mark:SetPoint("CENTER")
 		page = { holder = holder, mark = mark, over = false }
+		if quieted[button] then quieted[button] = page end
 		function page.Ink()
-			-- (The look's own page, the day on it: a texture of its own, so our glyph keeps its file.)
+			-- If the round layout has a day/night icon, the calendar button is behind it and shows no icon.
+			if ns.Face and ns.Face.Has("dial") then
+				mark:Hide()
+				if page.art then page.art:Hide() end
+				return
+			end
+			-- The atlas names have a %d for the day of the month.
 			local art = Says("calendar")
 			if art then
 				local own = page.art or holder:CreateTexture(nil, "OVERLAY")
 				page.art = own
-				own:SetAtlas((page.over and art.over or art.up):format(C_DateAndTime.GetCurrentCalendarTime().monthDay), false, nil, true)
+				own:SetAtlas((art.down and button:IsDown() == true and art.down or page.over and art.over or art.up):format(C_DateAndTime.GetCurrentCalendarTime().monthDay), false, nil, true)
 				own:SetSize(art.w, art.h)
 				own:SetPoint("CENTER")
+				Shy.Theme.Along(own, MinimapCluster)
+				UI.GameTint(own)
 			end
 			if page.art then page.art:SetShown(art ~= nil) end
 			mark:SetShown(art == nil)
@@ -1695,25 +2042,36 @@ local function PaintCalendar(kit)
 	page.Ink()
 end
 
--- The game's addon menu: the family has buttons of its own, so it is faded out and deaf.
--- Blizzard shows it again whenever an addon registers (UpdateDisplay), so it is not hidden.
+-- Hides the addon compartment button. Uses alpha, because the game calls Show() when an addon registers with it.
 local function PaintAddons()
 	AddonCompartmentFrame:SetAlpha(0)
 	AddonCompartmentFrame:EnableMouse(false)
 end
 
--- In the strip the time stands at its button's right end, a glyph's room in, so it sits as near the calendar as one
--- glyph to the next (the game centres it in a wider button).
+-- Styles the clock's text: in the strip it's right-aligned with the theme's font, on a ring centered with the game's font.
+-- colors: only update the color.
 local function PaintClock(kit, colors)
-	if not colors then kit:FontObject(TimeManagerClockTicker, LabelFont(11)) end
+	if ROUNDED.Game() then return end
+	local ringed = ns.Face ~= nil and ns.Face.on
+	if not colors then kit:FontObject(TimeManagerClockTicker, ringed and WhiteNormalNumberFont or LabelFont(11)) end
 	kit:Text(TimeManagerClockTicker, Says("clock") or C.text)
-	if squared and not colors then
-		CACHE.clockPt[2] = TimeManagerClockButton
-		kit:Place(TimeManagerClockTicker, nil, nil, CACHE.clockPt)
+	if laid and not colors then
+		local at = ringed and CACHE.clockMid or CACHE.clockPt
+		at[2] = TimeManagerClockButton
+		if ringed then at[4], at[5] = ns.Face.Hour() end
+		-- Width 0: as wide as the text.
+		kit:Place(TimeManagerClockTicker, 0, nil, at)
+		kit:Justify(TimeManagerClockTicker, "CENTER")
 	end
 end
 
--- Tint dial regions except the sun/moon background without allocating a temporary list.
+function ROUNDED.Ink()
+	for _, lens in pairs(lenses) do lens.Ink() end
+	if page then page.Ink() end
+	if clock and CACHE.kit then PaintClock(CACHE.kit) end
+end
+
+-- Tints all regions of DielFrame except bg, the picture of the sun or moon.
 local function PaintDialRegions(kit, bg, metal, ...)
 	for i = 1, select("#", ...) do
 		local region = select(i, ...)
@@ -1724,32 +2082,43 @@ local function PaintDial(kit, dial)
 	PaintDialRegions(kit, dial.Background, C.metal, dial:GetRegions())
 end
 
--- Full paint, or with colors=true an in-place theme/look recolor (housings self-redress via Skin.lua;
--- layout is only scheduled next frame if rim or header insets changed for the new look).
-local dressed = {}
+-- Hides our icons and zoom buttons and shows the game's.
+function ROUNDED.Bare()
+	for _, lens in pairs(lenses) do lens.holder:Hide() end
+	if page then page.holder:Hide() end
+	if zoom then zoom:Hide() end
+	Theirs(true)
+	AddonCompartmentFrame:SetAlpha(1)
+	AddonCompartmentFrame:EnableMouse(true)
+end
+
+-- Paints everything. colors: only update what depends on the theme's colors. Regions colored with UI.Tint and the panels
+-- are updated by ShyCore. The layout is applied again if the border thickness or header insets changed.
+local dressed = {}   -- chrome, face: the values the last paint used, compared in Recolors
 local function Dress(m, kit, colors)
 	local cluster = MinimapCluster
+	dressed.chrome = Chrome()
 	if colors then
-		dressed.look, dressed.stamp, dressed.chrome = Shy.Theme.Look(), Shy.Theme.LookStamp(), Chrome()
+		if ROUNDED.Game() then return end
 		PaintRing(kit)
-		if squared then
-			CACHE.line.to = Minimap
-			CACHE.line.border = MapLine()
-			kit:Plate(MinimapBackdrop, CACHE.line)
-		else
-			PaintHeader(kit, cluster, false)
+		if not laid then PaintHeader(kit, cluster, false) end
+		if not ROUNDED.worn then
+			if laid then
+				CACHE.line.to = Minimap
+				CACHE.line.border = MapLine()
+				kit:Plate(MinimapBackdrop, CACHE.line)
+			end
+			CACHE.track.to = cluster.Tracking
+			kit:Plate(cluster.Tracking.Button, CACHE.track)
 		end
-		-- Tracking/calendar/zoom/sky glyphs already follow SHY_THEME via UI.Tint; only kit-owned plates and dial re-tint.
-		CACHE.track.to = cluster.Tracking
-		kit:Plate(cluster.Tracking.Button, CACHE.track)
-		-- (The calendar's page and tracking's glass may be another look's art now.)
 		if page then page.Ink() end
 		local lens = lenses[cluster.Tracking.Button]
 		if lens then lens.Ink() end
 		if clock then PaintClock(kit, true) end
+		if ns.Face then ns.Face.Shade() end
 		PaintDial(kit, cluster.DielFrame)
 		if sky then sky.ring.look:Plain(true) end
-		if squared and placed then
+		if laid and placed then
 			local newLeft = house and UI.PieceLeft(house) or nil
 			local newRight = house and UI.PieceRight(house) or nil
 			if Rim() ~= CACHE.rim or StripMid() ~= CACHE.mid or newLeft ~= CACHE.left or newRight ~= CACHE.right then
@@ -1758,20 +2127,28 @@ local function Dress(m, kit, colors)
 		end
 		return
 	end
-	dressed.look, dressed.stamp, dressed.chrome = Shy.Theme.Look(), Shy.Theme.LookStamp(), Chrome()
+	dressed.face = ns.Face and ns.Face.Says() or nil
+	CACHE.kit, CACHE.opt = kit, m.opt
 	skinned = true
 	PIECE.on = true
 	PIECE.calendar, PIECE.clock = m.opt.calendar ~= false, m.opt.clock ~= false
 	PIECE.mail, PIECE.tracking = m.opt.mail ~= false, m.opt.tracking ~= false
-	SetSquare(Square(m))
+	SetShape(ROUNDED.Wanted(m))
 	PaintRing(kit)
-	want = squared
-	-- (Before the pieces are placed: the strip goes by it.)
-	if ns.Lens then ns.Lens.Stand(squared and PIECE.tracking) end
+	want = laid
+	-- Must run before Stand, because the strip's layout depends on ns.Lens.Stands().
+	if ns.Lens then ns.Lens.Stand(laid and not ROUNDED.worn and PIECE.tracking) end
 	if ns.Clock then ns.Clock.Stand(true) end
-	if squared then PaintGround(kit, cluster) else Shy.HUD.SetHousing(cluster, nil) end
-	PaintHeader(kit, cluster, squared)
-	ns.AfterCombat(STAND, Stand)   -- (after the panel and its fold are made: they are placed with the rest)
+	if laid then PaintGround(kit, cluster) else Shy.HUD.SetHousing(cluster, nil) end
+	PaintHeader(kit, cluster, laid)
+	ns.AfterCombat(STAND, Stand)   -- needs the panel and the fold button
+	ROUNDED.Tint(ROUNDED.Game())
+	if ROUNDED.Game() then
+		ROUNDED.Bare()
+		Wait(true)
+		PIECE.Stand()
+		return
+	end
 	PaintTracking(kit, cluster.Tracking)
 	PaintCalendar(kit)
 	PaintAddons()
@@ -1779,7 +2156,7 @@ local function Dress(m, kit, colors)
 	MakeZoom()
 	UI.Tint(zoom.rim, RimMetal)
 	SeatZoom()
-	zoom:Show()
+	zoom:SetShown(not ROUNDED.worn)
 	ZoomState()
 	Theirs(false)
 	PaintDial(kit, cluster.DielFrame)
@@ -1792,17 +2169,20 @@ end
 ns.Module({
 	id = "minimap",
 	title = "Minimap",
-	desc = "Your minimap gets a steel frame, the zone's name on a strip and flat buttons for the calendar and zoom.",
+	desc = "Your minimap gets a frame, a strip with the zone's name, and buttons that match your theme.",
 	group = "screen",
-	made = true,   -- (square, and laid out anew: yours to pick)
-	paintsOver = true,   -- (Dress sets again all that Clear gives back)
+	made = true,
+	paintsOver = true,
 	words = "tracking clock",
-	-- (Another addon laying the minimap out: it's theirs while they're loaded. Two on one frame clash.)
 	yields = function() return Shy.Others ~= nil and Shy.Others.Drives("minimap") end,
 
 	options = {
 		{ key = "square", label = "Square map", default = true,
 			desc = "The minimap is square. A rotating minimap stays round." },
+		{ key = "themed", label = "Shape from theme", default = true,
+			desc = "Your minimap is round when your theme has a round frame for it.",
+			-- Hidden while "Square map" is off, because it has no effect then.
+			shown = function() return ns.Face ~= nil and ns.Face.Says() ~= nil and not (CACHE.opt and CACHE.opt.square == false) end },
 		{ key = "clock", label = "Clock", default = true,
 			desc = "Your minimap shows the time." },
 		{ key = "calendar", label = "Calendar button", default = true,
@@ -1817,18 +2197,17 @@ ns.Module({
 
 	Hook = function(m)
 		KeepZoneColor()
-		-- Blizzard writes the territory color on every zone change: noted for the skin's off, ours put back.
+		-- Minimap_Update sets the zone name's text and territory color. Save the color, then apply ours again.
 		hooksecurefunc("Minimap_Update", function()
 			KeepZoneColor()
 			if m.on then InkZone(true) end
-			-- (A longer name may ask a tool to give way; a shorter one may bring it back.)
 			if m.on and head then
 				head:SetTitle(GetMinimapZoneText())
-				if not head.hot then UI.Ink(head.title, ZoneInk) end   -- (the territory may be another's now)
+				if not head.hot then UI.Ink(head.title, ZoneInk) end
 				FIT.Again()
 			end
 		end)
-		-- The zone's whole name leads the family's menu while the strip cuts it short.
+		-- If the zone name is truncated, ShyCore's menu shows the full name at the top.
 		if Shy.MinimapLead then
 			Shy.MinimapLead(function()
 				if not (placed and head) then return nil end
@@ -1839,30 +2218,34 @@ ns.Module({
 		end
 		Minimap:HookScript("OnShow", Followed)
 		Minimap:HookScript("OnHide", Followed)
-		-- Mail come or read: the letter comes or goes. (Said by the core only as it changes.)
-		Shy:OnFor("SHY_FACT", "mail", function() PIECE.Said() end)
-		-- (Another letter while the mouse is on ours: who wrote is said again, as the game's flag does.)
+		Shy:OnFor("SHY_FACT", "mail", function(_, now, was)
+			PIECE.came = now == true and was == false   -- `was` is nil at login, and mail from before isn't new
+			PIECE.Said()
+		end)
+		-- SHY_FACT isn't fired for new mail if there already was unread mail.
 		local said = CreateFrame("Frame")
 		said:RegisterEvent("UPDATE_PENDING_MAIL")
 		said:SetScript("OnEvent", function()
 			local letter = PIECE.letter
 			if letter and letter.over then PIECE.Wrote(letter) end
+			if letter and letter:IsShown() and PIECE.Mail() and ns.Face then ns.Face.Post("again") end
 		end)
-		-- (The queue's eye up or gone: its room in the strip comes and goes.)
 		if QueueStatusButton then
 			QueueStatusButton:HookScript("OnShow", function() FIT.Said() end)
 			QueueStatusButton:HookScript("OnHide", function() FIT.Said() end)
 		end
-		-- Blizzard resets the mask when "Rotate Minimap" changes, and the ring's textures change.
+		-- The game sets the mask and the ring's art when the rotateMinimap CVar changes. The layout can depend on it too.
 		hooksecurefunc(Minimap, "SetMaskTexture", function(_, asset)
 			if setting then return end
 			theirs = asset
-			-- Rotation switched on or off: the map changes shape, all of it at once a frame later.
-			if m.on and Square(m) ~= squared then
-				C_Timer.After(0, function() m:Refresh() end)
-				return
+			if m.on then
+				local on, face = ROUNDED.Wanted(m)
+				if on ~= laid or face ~= ROUNDED.worn then
+					C_Timer.After(0, function() m:Refresh() end)
+					return
+				end
 			end
-			if squared then SetMask(SQUARE) end
+			if ROUNDED.Mask() ~= asset then SetMask(ROUNDED.Mask()) end
 			if m.on then PaintRing(m.kit) end
 		end)
 		hooksecurefunc("GameTimeFrame_SetDate", function()
@@ -1874,23 +2257,21 @@ ns.Module({
 				PaintClock(m.kit)
 				PIECE.Stand()
 			end
-			-- (Its button as wide as the time: a wide face's words don't fit the game's. Wider or narrower, the strip
-			-- is weighed again.)
 			hooksecurefunc(TimeManagerClockTicker, "SetText", function()
 				if placed and want and FitClock() then FIT.Again() end
 			end)
-			if placed then ns.AfterCombat(STAND, Stand) end   -- the clock joins the strip
+			if placed then ns.AfterCombat(STAND, Stand) end
 		end)
-		-- Every pass in which Blizzard re-anchors the cluster's children.
+		-- Hook every method in which the game re-anchors the cluster's children.
 		local cluster = MinimapCluster
 		local function Again()
-			SeatZoom()   -- the minimap's size changed, round map or square
+			SeatZoom()   -- also needed in the default layout, where PlaceSoon does nothing
 			PlaceSoon(cluster)
 		end
 		hooksecurefunc(cluster, "SetHeaderUnderneath", Again)
 		hooksecurefunc(cluster, "SetEditModeScale", Again)
 		hooksecurefunc(cluster.MinimapContainer, "SetSize", Again)
-		-- So Edit Mode's selection box fits the map, which stands open to be sized.
+		-- A folded map is unfolded while Edit Mode is open.
 		EventRegistry:RegisterCallback("EditMode.Enter", function()
 			editing = true
 			Again()
@@ -1899,24 +2280,19 @@ ns.Module({
 			editing = false
 			Again()
 		end, m)
-		-- The queue eye is re-anchored by the game on every minimap scale change and Edit Mode pass,
-		-- and put back by the layout editor's reset: ours again after each.
+		-- The game re-anchors the queue button too.
 		if QueueStatusButton then
 			hooksecurefunc(QueueStatusButton, "UpdateDefaultAnchor", Again)
 			hooksecurefunc(QueueStatusButton, "SetPoint", Again)
 		end
 		Shy:On("SHY_HUD_LAYOUT", Again)
-		-- One of the family's buttons came, went or grew a count, and the calendar or tracking changed places for it.
-		Shy:On("SHY_MINIMAP_FIT", Again)
-		-- Another font on screen (one tried on too): the name and the time are another width.
+		Shy:On("SHY_MINIMAP_FIT", Again)   -- a button moved between the strip and the menu
 		Shy:On("SHY_FONT", function()
 			if not (placed and want) then return end
 			if clock then FitClock() end
+			if head and head.seat then head:SetSeat(head.seat) end
 			FIT.Again()
 		end)
-		-- The map is as wide as the objective tracker's panel (MapWidth), whose reach is said once everyone has
-		-- logged in, after the map was first placed, and again whenever that panel comes or goes: placed again
-		-- then, so the map is the same width at every login.
 		Shy:On("SHY_LOGIN", Again)
 		Shy:On("SHY_WINGS", Again)
 		local function StandNow()
@@ -1925,7 +2301,7 @@ ns.Module({
 		Shy:On("SHY_HUD_PLACES", StandNow)
 		Shy:On("SHY_CONSOLE", StandNow)
 		Minimap:HookScript("OnEnter", function() Wake() end)
-		-- The picture drawn again at the map's size: after each resize, as it shows, and once the world is in.
+		-- These force a redraw of the map (see SETTLE).
 		Minimap:HookScript("OnSizeChanged", Resized)
 		Minimap:HookScript("OnShow", Resized)
 		local loaded = CreateFrame("Frame")
@@ -1937,34 +2313,29 @@ ns.Module({
 		Dress(m, kit)
 	end,
 
-	-- Theme and look swaps recolor in place; only chrome (native bronze/silver) transitions need a full repaint
-	-- so kit:Repaint restores Blizzard's bronze ring texture.
+	-- When the theme changes, Recolor runs if Recolors returns true, otherwise a full Paint. A full paint is needed if the
+	-- metal changed, because the ring's tint has to be removed, or `minimap.face`, because the layout changes.
 	Recolor = function(m, kit)
 		Dress(m, kit, true)
 	end,
 	Recolors = function()
-		return dressed.chrome == Chrome()
+		return dressed.chrome == Chrome() and dressed.face == (ns.Face and ns.Face.Says() or nil)
 	end,
 
-	-- The kit's restore resets the zone name's font and with it its color.
 	Clear = function(m)
 		skinned = false
 		if ns.Lens then ns.Lens.Stand(false) end
 		if ns.Clock then ns.Clock.Stand(false) end
-		for _, lens in pairs(lenses) do lens.holder:Hide() end
-		if page then page.holder:Hide() end
+		ROUNDED.Bare()
+		ROUNDED.Tint(false)
 		InkZone(false)
 		Wait(false)
-		if zoom then zoom:Hide() end
-		Theirs(true)
-		AddonCompartmentFrame:SetAlpha(1)
-		AddonCompartmentFrame:EnableMouse(true)
 		MinimapCluster.ZoneTextButton:EnableMouse(true)
 		if fold then fold:Hide() end
 		if not m.on then
 			PIECE.on = false
 			PIECE.Stand()
-			SetSquare(false)
+			SetShape(false)
 			want = false
 			ns.AfterCombat(STAND, Stand)
 		end

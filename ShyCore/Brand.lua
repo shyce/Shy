@@ -1,31 +1,32 @@
--- Shy.Brand: branded text, titles, emblems, lines and the login splash.
+-- Shy.Brand: the names, and the animated titles, emblems, lines and login splash.
 --
---   B.Name("Tip")                     -> "Shy" in the accent ramp + white suffix (escape codes)
---   B.Name()                          -> the family's own name, ShyUI ("UI" stands in for the suffix)
---   B.Plain("Tip"), B.Plain()         -> the same names as plain words
---   B.FAMILY, B.STEM, B.OLD           -> "ShyUI", "Shy", and the family's name before
---   B.LINE                            -> what the family is, in a line
---   B.Gradient(text)                  -> any text in the accent ramp, deep to light
---   B.Ramp(u)                         -> r, g, b along the accent: 0 deep, 0.5 accent, 1 light
---   B.Cycle(t)                        -> the ramp up and back as t counts cycles
---   B.Icon(path, size)                -> inline icon markup, tinted with the accent
---   B.Chat(text)                      -> a line an addon says in chat by itself: "«ShyUI» text"
---   B.Lit(msg)                        -> such a line as Shy shows it (fox, lit name), or nil
---   B.GetFont()                      -> the display font (Lilita One)
---   B.CreateTitle(parent, "Tip", 32)  -> per-letter animated title
---   B.CreateEmblem(parent, icon, 64)  -> icon over a pulsing glow, with a periodic sheen
---   B.CreateLine(parent, w, h)        -> accent line with a glimmer; anchor both ends to stretch it
---   B.ShowSplash()                    -> the login splash
+--   B.Name("Tip")                     -> "ShyTip" with "Shy" in the accent's colors and the rest white
+--   B.Name()                          -> "ShyUI", the name of the whole set
+--   B.Plain("Tip"), B.Plain()         -> the same names without color codes
+--   B.FAMILY, B.STEM, B.OLD           -> "ShyUI", "Shy", and what the set was called before
+--   B.LINE                            -> the tagline
+--   B.Gradient(text)                  -> the text with color codes running from dark to light accent
+--   B.Ramp(u)                         -> r, g, b of the accent: 0 dark, 0.5 the accent, 1 light
+--   B.Cycle(t)                        -> Ramp going up and back down once for each 1 in t
+--   B.Icon(path, size)                -> inline icon markup in the accent color
+--   B.Chat(text)                      -> "«ShyUI» text", for a chat message an addon sends by itself
+--   B.Lit(msg)                        -> that message with our icon and colored name, or nil if it isn't one
+--   B.GetFont()                       -> the display font
+--   B.CreateTitle(parent, "Tip", 32)  -> an animated title
+--   B.CreateEmblem(parent, icon, 64)  -> an icon with a pulsing glow and a sheen
+--   B.CreateLine(parent, w, h, segments, solid)   -> an animated accent line, tapered unless `solid`. Anchor both
+--                                        ends to stretch it.
+--   B.ShowSplash()                    -> shows the login splash
 --
--- Animated pieces redraw while they show, as often as they move, and follow an accent change.
--- Text from B.Name keeps its color: rewrite it on "SHY_THEME" (see UI.Themed).
+-- The animated ones follow an accent change. Text from B.Name doesn't: set it again on "SHY_THEME" (UI.Themed).
 
 local B = {}
 Shy.Brand = B
 local Theme = Shy.Theme
 
-B.GLOW = Shy.MEDIA .. "Glow"      -- soft round glow, white: tint it
-B.SHEEN = Shy.MEDIA .. "Sheen"    -- slanted band of light, white
+-- White, to be tinted.
+B.GLOW = Shy.MEDIA .. "Glow"      -- soft and round
+B.SHEEN = Shy.MEDIA .. "Sheen"    -- a slanted band
 
 B.titles, B.emblems, B.lines = {}, {}, {}
 
@@ -33,7 +34,7 @@ local floor, abs, sin, pi, max, min = math.floor, math.abs, math.sin, math.pi, m
 local format, concat = string.format, table.concat
 local UTF8_CHAR = "[%z\1-\127\194-\244][\128-\191]*"
 
-local ICE = Theme.light   -- white of a light at full power
+local ICE = Theme.light   -- the near-white a letter or line turns when fully lit
 local Ramp = Theme.Ramp
 B.Ramp = Ramp
 
@@ -58,21 +59,21 @@ function B.Gradient(text)
 	return concat(out)
 end
 
--- Names. Every word of the brand is here; nothing else spells it out.
--- The family is ShyUI, easy to search for. An addon keeps its own name (ShyQuest).
-B.STEM = "Shy"                 -- the lit part every name starts with
+-- Names. Don't write them out in other files.
+B.STEM = "Shy"                 -- the colored part of every name
 local FAMILY_SUFFIX = "UI"
 B.FAMILY = B.STEM .. FAMILY_SUFFIX
 B.LINE = "The All-in-One UI for WoW Forever"
-B.OLD = B.STEM                 -- the family's name before: what it wrote into the game's lists then is still its own
+B.OLD = B.STEM                 -- still in the game's saved lists (Edit Mode layouts) from before the rename
 
--- What follows the stem: an addon's name, or the family's (with any words after it: " layout").
+-- Returns what follows "Shy". A suffix that starts with a space goes after the set's name: " layout" gives
+-- "ShyUI layout".
 local function Suffix(suffix)
 	if not suffix or suffix == "" or suffix:sub(1, 1) == " " then return FAMILY_SUFFIX .. (suffix or "") end
 	return suffix
 end
 
--- (The lit stem is worked out again only when its letters' colors changed: a title asks at every theme change.)
+-- The colored "Shy" (lit.stem) and the letter colors it was made with. Only remade when those change.
 local lit = {}
 function B.Name(suffix)
 	local n = #B.STEM
@@ -87,32 +88,30 @@ function B.Name(suffix)
 	return lit.stem .. "|cffffffff" .. Suffix(suffix) .. "|r"
 end
 
--- The same name as plain words, for text that carries no color (copy boxes, tooltips' titles, buttons).
 function B.Plain(suffix)
 	return B.STEM .. Suffix(suffix)
 end
 
--- The house preset wears the family's name.
+-- The default theme is called ShyUI.
 for _, preset in ipairs(Theme.PRESETS) do
 	if preset.house then preset.name = B.FAMILY end
 end
 
 B.Icon = Theme.IconMarkup
 
--- A line an addon sends to other players by itself, marked as an addon's so nobody takes it for typed
--- words. Plain text: sent chat carries no color or icon. The game's font draws « and ».
+-- Starts every message an addon sends by itself, so nobody thinks you typed it. Sent chat can't have colors or icons.
+-- The bytes are « and ».
 B.CHAT = "\194\171" .. B.FAMILY .. "\194\187 "
 function B.Chat(text)
 	return B.CHAT .. text
 end
 
--- Anyone running Shy sees that mark lit: the fox and the name in the accent. A copy from before « » still counts.
+-- Players with Shy see that mark as our icon and colored name. Older versions send "<ShyUI> ".
 local MARKS = { B.CHAT, "<" .. B.FAMILY .. "> " }
 local HEARD = { "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER", "CHAT_MSG_RAID", "CHAT_MSG_RAID_LEADER",
 	"CHAT_MSG_INSTANCE_CHAT", "CHAT_MSG_INSTANCE_CHAT_LEADER", "CHAT_MSG_GUILD", "CHAT_MSG_OFFICER",
 	"CHAT_MSG_WHISPER", "CHAT_MSG_WHISPER_INFORM", "CHAT_MSG_SAY", "CHAT_MSG_YELL" }
 
--- The line lit, or nil when it carries no mark.
 function B.Lit(msg)
 	if issecretvalue(msg) or type(msg) ~= "string" then return nil end
 	for _, mark in ipairs(MARKS) do
@@ -129,7 +128,7 @@ local function Light(_, _, msg, ...)
 end
 for _, event in ipairs(HEARD) do ChatFrameUtil.AddMessageEventFilter(event, Light) end
 
--- Preload the font so the first text measured with it has the right width.
+-- Loads the font now, or the first text measured with it gets the wrong width.
 local preload = UIParent:CreateFontString(nil, "BACKGROUND")
 preload:SetFont(Shy.FONT, 14, "")
 preload:SetText(B.FAMILY)
@@ -140,26 +139,26 @@ function B.GetFont()
 end
 
 -- Animated widgets
--- Each runs only while it is on screen: it wakes the driver as it shows and drops out as it hides (or is
--- found hidden), and the driver stops when none is left. Each is given its look at rest as it is made and
--- on an accent change, so one never animated still looks right. A color is set again only when it changes
--- by a step the screen shows.
+-- Titles and lines are animated by one shared OnUpdate (B.driver), only while they show. An emblem uses the game's
+-- animations. REST draws each kind standing still, when it's made and when the accent changes.
+-- All times are in seconds.
 
-local POWER_STEP, POWER_TIME = 0.07, 0.22   -- delay between letters lighting, and how long each takes
+local POWER_STEP, POWER_TIME = 0.07, 0.22   -- delay between letters lighting up, and how long each takes
 local SCAN_EVERY, SCAN_TIME = 6, 1.0        -- how often a gleam crosses the title, and how long it takes
 
-local Watch   -- (below the updates)
-local REST    -- (below the updates)
+-- Both are set further down.
+local Watch
+local REST
 
 local function Step(v)
 	return floor(v * 255 + 0.5)
 end
 
--- An emblem's glow breathes and a sheen crosses it now and then, both run by the game (UI.LookBreath,
--- UI.LookDrift): no Lua a frame, and nothing while it is out of sight.
-local SHEEN_EVERY, SHEEN_TIME = 6, 0.9   -- how often a sheen crosses the icon, and how long it takes
-local EMBLEM = { breath = 2 * pi / 1.2, low = 0.5, glow = 0.48, sheen = 0.4 }   -- the breath's seconds and low; the glow's alpha, the sheen's
+local SHEEN_EVERY, SHEEN_TIME = 6, 0.9   -- how often a sheen crosses an emblem, and how long it takes
+-- breath: seconds per pulse. low: the glow's faintest, as a share of its full alpha. glow, sheen: full alphas.
+local EMBLEM = { breath = 2 * pi / 1.2, low = 0.5, glow = 0.48, sheen = 0.4 }
 
+-- Starts the emblem's glow and sheen.
 local function MoveEmblem(f)
 	local UI = Shy.UI
 	UI.LookBreath(f.glow, EMBLEM.breath, EMBLEM.low)
@@ -167,14 +166,13 @@ local function MoveEmblem(f)
 	local going = drift and drift:IsPlaying()
 	UI.LookDrift(f.sheen, 2 * f.glowSize, 0, SHEEN_TIME, SHEEN_EVERY - SHEEN_TIME)
 	if not going then
-		-- (Begun anew: where in its round this emblem's is.)
+		-- Start partway through, so emblems don't all flash together.
 		drift = f.sheen.shyDrift
 		drift:Stop()
 		drift:Play(false, f.delay % SHEEN_EVERY)
 	end
 end
 
--- The glow round it and the sheen's crossing follow its size (the splash's grows as it lands).
 local function SizeEmblem(f)
 	local size = f:GetWidth()
 	if f.glowSize == size then return end
@@ -185,7 +183,7 @@ local function SizeEmblem(f)
 	if f:IsVisible() then MoveEmblem(f) end
 end
 
--- One FontString per letter: lit in sequence on show, then a gleam crosses periodically.
+-- One FontString per letter. They light up in turn when it shows, then a gleam crosses now and then.
 function B.CreateTitle(parent, suffix, size)
 	local f = CreateFrame("Frame", nil, parent)
 	local font = B.GetFont()
@@ -197,7 +195,7 @@ function B.CreateTitle(parent, suffix, size)
 		fs:SetText(ch)
 		local i = #f.letters + 1
 		f.letters[i] = fs
-		f.colors[i] = i <= #B.STEM and Theme.ramp[i] or ICE   -- theme tables by reference: they change in place
+		f.colors[i] = i <= #B.STEM and Theme.ramp[i] or ICE   -- the theme's table, so it follows the accent
 	end
 	local function Layout()
 		local x = 0
@@ -234,12 +232,10 @@ function B.CreateEmblem(parent, icon, size)
 	Shy.UI.Mipped(mask, icon, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 	mask:SetAllPoints(f.icon)
 	f.sheen:AddMaskTexture(mask)
-	-- Stagger the sheen so emblems on one screen don't flash together.
 	local count = 0
 	for _ in pairs(B.emblems) do count = count + 1 end
 	f.delay = count * 0.18
 	B.emblems[f] = true
-	-- (Its glow and sheen are run by the game: nothing of it is in the driver.)
 	f.shyKind = "emblem"
 	SizeEmblem(f)
 	f:HookScript("OnSizeChanged", SizeEmblem)
@@ -249,7 +245,6 @@ function B.CreateEmblem(parent, icon, size)
 	return f
 end
 
--- Tapered ends unless `solid`.
 function B.CreateLine(parent, width, height, segments, solid)
 	segments = segments or 32
 	local f = CreateFrame("Frame", nil, parent)
@@ -260,7 +255,6 @@ function B.CreateLine(parent, width, height, segments, solid)
 		t:SetColorTexture(1, 1, 1, 1)
 		f.segs[i] = t
 	end
-	-- Each segment the line's whole height, whatever it is given (a header's line is fitted to the pixel).
 	local function Fit(self, w)
 		local step = w / segments
 		for i, t in ipairs(self.segs) do
@@ -271,7 +265,7 @@ function B.CreateLine(parent, width, height, segments, solid)
 	end
 	Fit(f, width)
 	f:SetScript("OnSizeChanged", Fit)
-	-- Stagger the glimmer so lines on one screen don't blink in step.
+	-- Offset, so lines don't all glimmer together.
 	local count = 0
 	for _ in pairs(B.lines) do count = count + 1 end
 	f.offset = count * 0.37
@@ -280,9 +274,8 @@ function B.CreateLine(parent, width, height, segments, solid)
 	return f
 end
 
--- Each update returns when its piece is next looked at: the next frame while something crosses it (letters
--- lighting, a gleam, a sheen, a glimmer), else at CALM, when only its slow breath moves (a step or two of color
--- in that time), and never later than the next crossing begins.
+-- UpdateTitle and UpdateLine take the time and return when to run next. That's every frame while letters light up or a
+-- gleam crosses, else after CALM seconds, enough for the title's slow pulse.
 local CALM = 0.05
 
 local function UpdateTitle(f, t)
@@ -318,9 +311,9 @@ local function UpdateTitle(f, t)
 	return t + min(CALM, gleam)
 end
 
-local GLIMMER_EVERY, GLIMMER_WIDTH = 2.6, 0.3   -- in line lengths: spacing between glimmers, and their width
+local GLIMMER_EVERY, GLIMMER_WIDTH = 2.6, 0.3   -- gap between glimmers and their width, in line lengths
 
--- A line at rest: each segment its color along the ramp, its alpha by the taper; nothing lit.
+-- Colors the line with no glimmer on it.
 local function PaintLine(f)
 	local n = #f.segs
 	f.base = f.base or {}
@@ -335,7 +328,7 @@ local function PaintLine(f)
 	f.lo, f.hi = n + 1, 0
 end
 
--- Only the segments the glimmer is on now (lo to hi), or was on last frame, are colored again.
+-- Recolors only the segments under the glimmer now (lo to hi) or last time (f.lo to f.hi).
 local function UpdateLine(f, t)
 	local segs, base = f.segs, f.base
 	local n = #segs
@@ -351,9 +344,8 @@ local function UpdateLine(f, t)
 		segs[i]:SetVertexColor(c[1] + (ICE[1] - c[1]) * light, c[2] + (ICE[2] - c[2]) * light, c[3] + (ICE[3] - c[3]) * light, c[4])
 	end
 	f.lo, f.hi = lo, hi
-	-- (On the line, or about to come onto its start: the next frame.)
 	if lo <= n then return t end
-	-- (Past the line's end, and what it lit is at rest again: nothing until it comes round.)
+	-- Past the end: sleep until the next one.
 	return t + (GLIMMER_EVERY - (at + GLIMMER_WIDTH)) / 0.3
 end
 
@@ -366,19 +358,19 @@ REST = {
 	end,
 	line = function(f)
 		PaintLine(f)
-		-- (No accent lines in the game's own look: its windows wear none.)
+		-- Some looks have no accent lines.
 		f:SetAlpha(Shy.UI.LookSays("accentLines") == false and 0 or 1)
 	end,
 }
 
--- The driver runs only on frames something is due: between, it is off, and one timer brings it back for the soonest.
-local NEAR = 0.02     -- seconds: due sooner than this, the next frame does it
-local awake = {}      -- piece -> its update, while it shows
-local wakeAt = math.huge
+-- The driver hides itself when nothing is due soon, and a timer (Ring) shows it again for the next one.
+local NEAR = 0.02     -- seconds; anything due sooner keeps it running
+local awake = {}      -- widget -> its update function, while it shows
+local wakeAt = math.huge   -- when the soonest timer fires
 B.driver = CreateFrame("Frame")
 B.driver:Hide()
 local function Ring()
-	-- (A timer overtaken by a sooner one finds nothing due, and does nothing.)
+	-- An older timer can fire after a sooner one did the work.
 	if GetTime() >= wakeAt - NEAR then
 		wakeAt = math.huge
 		B.driver:Show()
@@ -412,6 +404,7 @@ local function Sleep(f)
 	awake[f] = nil
 end
 
+-- Animates a title or line whenever it shows. `kind` is a key of UPDATE.
 Watch = function(f, kind)
 	f.shyKind = kind
 	REST[kind](f)
@@ -420,8 +413,7 @@ Watch = function(f, kind)
 	if f:IsVisible() then Wake(f) end
 end
 
--- An accent change: every piece in sight at rest in the new colors (one showing goes on from there), the rest as
--- each comes into sight.
+-- Recolors what's visible now, and the rest when it next shows (Shy.EachSeen).
 local function Rest(f) REST[f.shyKind](f) end
 Shy:On("SHY_THEME", function()
 	Shy.EachSeen(B.titles, Rest)
@@ -431,78 +423,294 @@ end)
 
 -- Login splash
 
-local SPLASH_IN, SPLASH_HOLD, SPLASH_OUT = 0.45, 3.6, 1.0
+-- The fox and the name are pictures, one frame of the fox at a time. SplashFox and SplashWord are grey and take the
+-- accent. SplashFoxTop, over the fox, has the untinted parts. The art is released when the splash hides.
+
+local SPLASH = {
+	level = 9500,                              -- its frame level: the highest is 10000
+	top = 100,                                 -- units from the top of the screen
+	size = 130,                                -- the fox's picture, in units, before it's fitted to the pixels
+	-- In texels: a frame of the fox and its sheet, the name and its sheet, a letter
+	cell = 192, columns = 10, sheet = 2048,
+	shadeSpan = 240, shadeShare = 48 / 512,    -- the fox's shadow: the texels a frame of it covers, its share of its sheet
+	-- The name's shadows: how far they reach past a letter, and past the end of the tagline's plate, an end's width there.
+	-- Their sheet's size, and where the plate's starts in it, in texels: it's drawn at a quarter size.
+	shadePad = 24, shadeOut = 16, shadeEnd = 68, shadeWide = 1024, shadeTall = 512, shadeFoot = 256,
+	wordWide = 512, wordTall = 128, letterWide = 96,
+	wordDown = 152,                            -- from the fox's top to the name's: its tail goes behind the letters
+	-- Each stretch of the fox: first frame, last frame, seconds. The same frame twice is a pause.
+	fox = { { 0, 57, 0.95 }, { 57, 57, 0.35 }, { 58, 66, 0.20 }, { 67, 76, 0.25 }, { 76, 76, 0.60 }, { 77, 83, 0.16 },
+		{ 83, 83, 0.50 }, { 84, 99, 0.36 } },
+	-- Each letter's middle, in texels right of and above the middle of the name
+	letters = { { -98, 8 }, { -47, 5 }, { -3, -11 }, { 54, 5 }, { 104, 3 } },
+	wordAt = 0.55, letterStep = 0.06, letterTime = 0.26,
+	wordsAt = 0.95, wordsTime = 0.50,          -- the tagline, letter by letter, its plate growing with it
+	-- The tagline's plate, in texels: its middle and the text's below the name's top, its height with the clear edge,
+	-- an end's width, where the ends start in the sheet, how far the text stays from the edge, and the text's size
+	footDown = 116, footTall = 48, footEnd = 28, footLeft = 88, footRight = 396, footPad = 26, textSize = 17,
+	shineAt = 1.50, shineTime = 0.60, shineFrames = 16, shineColumns = 4,
+	fadeIn = 0.15, fadeOut = 0.30,
+	-- It starts once the art is in and the game has run steadily for `steady` seconds, or after `patience` seconds.
+	steady = 0.4, patience = 8,
+	hitch = 0.05,                              -- a frame longer than this isn't steady, and moves the fox no further
+}
+SPLASH.length = 0
+for _, part in ipairs(SPLASH.fox) do SPLASH.length = SPLASH.length + part[3] end
 
 local function EaseOutBack(x)
 	local c = 1.9
 	return 1 + (c + 1) * (x - 1) ^ 3 + c * (x - 1) ^ 2
 end
 
-function B.ShowSplash()
-	if B.splash then B.splash:Hide() end
+-- The fox's frame, `e` seconds in.
+local function SplashFrame(e)
+	for _, part in ipairs(SPLASH.fox) do
+		if e < part[3] then return min(part[2], part[1] + floor((part[2] - part[1] + 1) * e / part[3])) end
+		e = e - part[3]
+	end
+	return SPLASH.fox[#SPLASH.fox][2]
+end
 
-	local ICON = 72
+-- Shows cell `n` (from 0) of a sheet. `wide` and `tall` are a cell's share of the sheet.
+local function ShowCell(texture, n, columns, wide, tall)
+	local x, y = n % columns, floor(n / columns)
+	texture:SetTexCoord(x * wide, (x + 1) * wide, y * tall, (y + 1) * tall)
+end
+
+-- The units a texel of the splash takes: a whole number of pixels when that is close to the size wanted, so it's
+-- drawn pixel for pixel.
+local function SplashTexel()
+	local per = Shy.Per(UIParent)
+	if not per then return SPLASH.size / SPLASH.cell end
+	local pixels = SPLASH.size * per / SPLASH.cell
+	local whole = max(1, floor(pixels + 0.5))
+	if abs(pixels / whole - 1) < 0.2 then pixels = whole end
+	return pixels / per
+end
+
+local function PaintSplash(f)
+	local r, g, b = Ramp(0.42)
+	Shy.Gradient(f.fox, "VERTICAL", r, g, b, 1, Ramp(0.74))
+	f.glow:SetVertexColor(Ramp(0.5))
+	-- "Shy" runs from the dark accent to the light one, "UI" from the light one to white.
+	r, g, b = Ramp(0.3)
+	local r2, g2, b2 = Ramp(0.85)
+	for _, t in ipairs(f.foot) do t:SetVertexColor(r2, g2, b2) end
+	-- f.typed[n]: the first n letters of the tagline and the version. The version is in the accent.
+	local color = ("|cff%02x%02x%02x"):format(floor(r2 * 255), floor(g2 * 255), floor(b2 * 255))
+	local version = Shy.core.version and "  v" .. Shy.core.version or ""
+	f.typed, f.said = {}, nil
+	for n = 1, #B.LINE do f.typed[n] = B.LINE:sub(1, n) end
+	for n = 1, #version do f.typed[#B.LINE + n] = B.LINE .. color .. version:sub(1, n) .. "|r" end
+	for i, letter in ipairs(f.letters) do
+		Shy.Gradient(letter.plate, "VERTICAL", r, g, b, 1, r2, g2, b2, 1)
+		if i <= #B.STEM then
+			Shy.Gradient(letter.face, "VERTICAL", r, g, b, 1, r2, g2, b2, 1)
+		else
+			Shy.Gradient(letter.face, "VERTICAL", r2, g2, b2, 1, 1, 1, 1, 1)
+		end
+	end
+end
+
+local function MakeSplash()
+	local UI = Shy.UI
 	local f = CreateFrame("Frame", nil, UIParent)
-	f:SetFrameStrata("HIGH")
-	f:SetSize(420, 220)
-	f:SetPoint("TOP", 0, -130)
-	B.splash = f
+	f:Hide()
+	-- Over every window, the setup window too: it can open while the splash plays.
+	f:SetFrameStrata("TOOLTIP")
+	f:SetFrameLevel(SPLASH.level)
+	f.art = {}
+	local function Art(layer, level, file, blend)
+		local t = f:CreateTexture(nil, layer, nil, level)
+		if blend then t:SetBlendMode(blend) end
+		f.art[t] = Shy.MEDIA .. file
+		return t
+	end
+	f.glow = f:CreateTexture(nil, "BACKGROUND", nil, 1)
+	f.glow:SetTexture(B.GLOW)
+	f.glow:SetBlendMode("ADD")
+	f.shadow = Art("BACKGROUND", 2, "SplashShadow")
+	f.fox = Art("ARTWORK", 0, "SplashFox")
+	f.top = Art("ARTWORK", 1, "SplashFoxTop")
+	-- SplashWord has four rows: the letters, the light on them, the plate behind them, and the tagline's plate.
+	-- The tagline's plate: its left end, its right end and what lies between. The letters overlap it.
+	f.foot = { Art("BORDER", 0, "SplashWord"), Art("BORDER", 0, "SplashWord"), Art("BORDER", 0, "SplashWord") }
+	local row, half = 0.875, SPLASH.footTall / 2 / (SPLASH.wordTall * 4)   -- the middle of the last row
+	for i, from in ipairs({ SPLASH.footLeft, SPLASH.footRight, SPLASH.wordWide / 2 }) do
+		f.foot[i]:SetTexCoord(from / SPLASH.wordWide, (from + SPLASH.footEnd) / SPLASH.wordWide, row - half, row + half)
+	end
+	-- Its shadow, in the same three parts
+	f.footShade = {}
+	local top, tall = SPLASH.shadeFoot / SPLASH.shadeTall, (SPLASH.footTall - 8 + 2 * SPLASH.shadePad) / SPLASH.shadeTall
+	for i, from in ipairs({ 0, 300, 160 }) do
+		f.footShade[i] = Art("BACKGROUND", 3, "SplashWordShadow")
+		f.footShade[i]:SetTexCoord(from / SPLASH.shadeWide, (from + SPLASH.shadeEnd) / SPLASH.shadeWide, top, top + tall)
+	end
+	f.words = f:CreateFontString(nil, "OVERLAY", nil, 7)
+	f.words:SetFont(Shy.FONT, SPLASH.textSize, "")
+	f.words:SetShadowOffset(1, -1)
+	f.words:SetShadowColor(0, 0, 0, 0.6)
+	f.shine = Art("OVERLAY", 7, "SplashShine", "ADD")
+	f.letters = {}
+	local from = 0
+	for i, at in ipairs(SPLASH.letters) do
+		-- Each letter is drawn over the previous one. Its piece of the plate runs from the previous letter's middle to
+		-- this letter's, so it fills the gap between the two.
+		local to = i < #SPLASH.letters and SPLASH.wordWide / 2 + at[1] or SPLASH.wordWide
+		local letter = { face = Art("OVERLAY", 2 * i - 8, "SplashWord"), light = Art("OVERLAY", 2 * i - 7, "SplashWord"),
+			plate = Art("ARTWORK", 2, "SplashWord"), shadow = Art("BACKGROUND", 4, "SplashWordShadow"),
+			x = at[1], y = at[2], from = from, to = to }
+		local span = (SPLASH.letterWide + 2 * SPLASH.shadePad) / SPLASH.shadeWide
+		letter.shadow:SetTexCoord((i - 1) * span, i * span, 0, (SPLASH.wordTall + 2 * SPLASH.shadePad) / SPLASH.shadeTall)
+		letter.shadow:SetPoint("CENTER", letter.face)
+		letter.plate:SetTexCoord(from / SPLASH.wordWide, to / SPLASH.wordWide, 0.5, 0.75)
+		from = to
+		local wide = SPLASH.letterWide / SPLASH.wordWide
+		letter.face:SetTexCoord((i - 1) * wide, i * wide, 0, 0.25)
+		letter.light:SetTexCoord((i - 1) * wide, i * wide, 0.25, 0.5)
+		letter.light:SetAllPoints(letter.face)
+		f.letters[i] = letter
+	end
 
-	local emblem = B.CreateEmblem(f, Shy.core.mark, ICON)
-	emblem:SetPoint("CENTER", f, "TOP", 0, -ICON / 2 - 10)
+	-- Laid again each time: the UI scale may have changed since the last.
+	function f:Lay()
+		local per, k = UI.Per(UIParent), SplashTexel()
+		local cell, wide, tall = SPLASH.cell * k, SPLASH.wordWide * k, SPLASH.wordTall * k
+		self.texel = k
+		self:SetSize(wide, SPLASH.wordDown * k + tall + 40)
+		self:ClearAllPoints()
+		self:SetPoint("TOP", UIParent, "TOP", 0, -UI.Px(SPLASH.top, per))
+		for _, t in ipairs({ self.fox, self.top }) do
+			t:SetSize(cell, cell)
+			t:SetPoint("TOP")
+		end
+		self.shadow:SetSize(SPLASH.shadeSpan * k, SPLASH.shadeSpan * k)
+		self.shadow:SetPoint("CENTER", self.fox)
+		self.glow:SetSize(cell * 1.5, cell * 1.5)
+		self.glow:SetPoint("CENTER", self.fox, "CENTER", 0, -cell * 0.12)
+		self.shine:SetSize(wide, tall)
+		self.shine:SetPoint("TOP", 0, -SPLASH.wordDown * k)
+		for _, letter in ipairs(self.letters) do
+			letter.face:SetPoint("CENTER", self.shine, "CENTER", letter.x * k, letter.y * k)
+			letter.plate:SetSize((letter.to - letter.from) * k, tall)
+			letter.plate:SetPoint("TOPLEFT", self.shine, "TOPLEFT", letter.from * k, 0)
+		end
+		self.words:SetFont(Shy.FONT, UI.Px(SPLASH.textSize * k, per), "")
+		-- self.ends[n]: the plate's width with n letters on it, in whole pixels so its ends stay sharp
+		local pad = UI.Px(SPLASH.footPad * k, per)
+		self.ends, self.said = {}, nil
+		for n, text in ipairs(self.typed) do
+			self.words:SetText(text)
+			self.ends[n] = 2 * pad + UI.Px(self.words:GetStringWidth(), per)
+		end
+		local left, right, middle = unpack(self.foot)
+		self.across = UI.Px(self.ends[#self.ends] / 2, per)
+		self.words:SetPoint("LEFT", self.shine, "TOP", pad - self.across, -SPLASH.footDown * k)
+		left:SetSize(SPLASH.footEnd * k, SPLASH.footTall * k)
+		left:SetPoint("LEFT", self.shine, "TOP", -self.across, -SPLASH.footDown * k)
+		right:SetSize(SPLASH.footEnd * k, SPLASH.footTall * k)
+		middle:SetPoint("TOPLEFT", left, "TOPRIGHT")
+		middle:SetPoint("BOTTOMRIGHT", right, "BOTTOMLEFT")
+		local shadeLeft, shadeRight, shadeMiddle = unpack(self.footShade)
+		local shadeTall = (SPLASH.footTall - 8 + 2 * SPLASH.shadePad) * k
+		shadeLeft:SetSize(SPLASH.shadeEnd * k, shadeTall)
+		shadeLeft:SetPoint("LEFT", left, "LEFT", -SPLASH.shadeOut * k, 0)
+		shadeRight:SetSize(SPLASH.shadeEnd * k, shadeTall)
+		shadeRight:SetPoint("RIGHT", right, "RIGHT", SPLASH.shadeOut * k, 0)
+		shadeMiddle:SetPoint("TOPLEFT", shadeLeft, "TOPRIGHT")
+		shadeMiddle:SetPoint("BOTTOMRIGHT", shadeRight, "BOTTOMLEFT")
+	end
 
-	local flash = f:CreateTexture(nil, "OVERLAY")
-	flash:SetTexture(B.GLOW)
-	flash:SetBlendMode("ADD")
-	flash:SetVertexColor(Ramp(1))
-	flash:SetPoint("CENTER", f, "TOP", 0, -ICON / 2 - 10)
-	flash:SetAlpha(0)
+	-- Shows the first n letters of the tagline, on as much of the plate.
+	function f:Say(n)
+		if self.said == n then return end
+		self.said = n
+		self.words:SetShown(n > 0)
+		for _, t in ipairs(self.foot) do t:SetShown(n > 0) end
+		-- The shadow waits until the plate is wide enough for both its ends.
+		local room = n > 0 and self.ends[n] >= 2 * (SPLASH.shadeEnd - SPLASH.shadeOut) * self.texel
+		for _, t in ipairs(self.footShade) do t:SetShown(room) end
+		if n == 0 then return end
+		self.words:SetText(self.typed[n])
+		self.foot[2]:SetPoint("RIGHT", self.shine, "TOP", self.ends[n] - self.across, -SPLASH.footDown * self.texel)
+	end
 
-	local title = B.CreateTitle(f, "", 36)
-	title:SetPoint("TOP", 0, -ICON - 34)
-
-	local line = B.CreateLine(f, 300, 2)
-	line:SetPoint("TOP", title, "BOTTOM", 0, -4)
-
-	local sub = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-	sub:SetPoint("TOP", line, "BOTTOM", 0, -8)
-	local core = Shy.core
-	local text = B.LINE
-	if core.version then text = text .. "  |cff888888v" .. core.version .. "|r" end
-	sub:SetText(text)
-
-	f:SetScript("OnHide", function()
-		B.titles[title], B.lines[line], B.emblems[emblem] = nil, nil, nil
-	end)
-
-	local start = GetTime()
-	f:SetAlpha(0)
-	f:SetScript("OnUpdate", function(self)
-		local e = GetTime() - start
-		local pop
-		if e < SPLASH_IN then
-			self:SetAlpha(e / SPLASH_IN)
-			pop = EaseOutBack(e / SPLASH_IN)
-		elseif e < SPLASH_IN + SPLASH_HOLD then
-			self:SetAlpha(1)
-			pop = 1
-		elseif e < SPLASH_IN + SPLASH_HOLD + SPLASH_OUT then
-			local x = (e - SPLASH_IN - SPLASH_HOLD) / SPLASH_OUT
-			self:SetAlpha(1 - x)
-			self:SetPoint("TOP", 0, -130 + x * 30)
-			pop = 1
+	function f:At(e)
+		local out = (e - SPLASH.length + SPLASH.fadeOut) / SPLASH.fadeOut
+		self:SetAlpha(max(0, min(1, e / SPLASH.fadeIn, 1 - out)))
+		local frame = SplashFrame(e)
+		if self.frame ~= frame then
+			self.frame = frame
+			local share = SPLASH.cell / SPLASH.sheet
+			ShowCell(self.fox, frame, SPLASH.columns, share, share)
+			ShowCell(self.top, frame, SPLASH.columns, share, share)
+			ShowCell(self.shadow, frame, SPLASH.columns, SPLASH.shadeShare, SPLASH.shadeShare)
+		end
+		self.glow:SetAlpha(0.34 * min(1, e / SPLASH.wordAt))
+		for i, letter in ipairs(self.letters) do
+			local grown = max(0, min(1, (e - SPLASH.wordAt - (i - 1) * SPLASH.letterStep) / SPLASH.letterTime))
+			if letter.grown ~= grown then
+				letter.grown = grown
+				local pop = max(0.01, EaseOutBack(grown)) * self.texel
+				letter.face:SetSize(SPLASH.letterWide * pop, SPLASH.wordTall * pop)
+				letter.shadow:SetSize((SPLASH.letterWide + 2 * SPLASH.shadePad) * pop, (SPLASH.wordTall + 2 * SPLASH.shadePad) * pop)
+				letter.shadow:SetAlpha(min(1, grown * 2))
+				letter.face:SetAlpha(min(1, grown * 2))
+				letter.light:SetAlpha(min(1, grown * 2))
+				letter.plate:SetShown(grown == 1)
+			end
+		end
+		self:Say(max(0, min(#self.typed, floor((e - SPLASH.wordsAt) / SPLASH.wordsTime * #self.typed) + 1)))
+		local shine = (e - SPLASH.shineAt) / SPLASH.shineTime
+		if shine >= 0 and shine < 1 then
+			ShowCell(self.shine, floor(shine * SPLASH.shineFrames), SPLASH.shineColumns, 1 / SPLASH.shineColumns,
+				SPLASH.shineColumns / SPLASH.shineFrames)
+			self.shine:SetAlpha(1)
 		else
+			self.shine:SetAlpha(0)
+		end
+	end
+
+	f:SetScript("OnHide", function(self)
+		for t in pairs(self.art) do t:SetTexture(nil) end
+	end)
+	-- at: how far into the splash it is, nil while it waits
+	f:SetScript("OnUpdate", Shy.Clocked("brand: splash", function(self, elapsed)
+		if not self.at then
+			self.waited = self.waited + elapsed
+			self.calm = elapsed <= SPLASH.hitch and self.calm + elapsed or 0
+			if self.waited < SPLASH.patience then
+				if self.calm < SPLASH.steady then return end
+				for t in pairs(self.art) do
+					if not t:IsObjectLoaded() then return end
+				end
+			end
+			self.at = 0
+			self:Lay()   -- the font may not have been in the first time
+		end
+		self.at = self.at + min(elapsed, SPLASH.hitch)
+		if self.at >= SPLASH.length then
 			self:Hide()
-			return
-		end
-		emblem:SetSize(ICON * pop, ICON * pop)
-		local fx = (e - SPLASH_IN * 0.6) / 0.7   -- a flash as the emblem lands
-		if fx > 0 and fx < 1 then
-			flash:SetSize(ICON * (1.5 + fx * 5), ICON * (1.5 + fx * 5))
-			flash:SetAlpha(1 - fx)
 		else
-			flash:SetAlpha(0)
+			self:At(self.at)
 		end
-	end)
+	end))
+	return f
+end
+
+function B.ShowSplash()
+	local f = B.splash or MakeSplash()
+	B.splash = f
+	f:Hide()
+	for t, file in pairs(f.art) do Shy.UI.Mipped(t, file) end
+	PaintSplash(f)
+	f:Lay()   -- after PaintSplash: it measures the tagline
+	f.at, f.waited, f.calm, f.frame = nil, 0, 0, nil
+	for _, letter in ipairs(f.letters) do letter.grown = nil end
+	f:At(0)
 	f:Show()
 end
+
+Shy:On("SHY_THEME", function()
+	if B.splash and B.splash:IsShown() then PaintSplash(B.splash) end
+end)

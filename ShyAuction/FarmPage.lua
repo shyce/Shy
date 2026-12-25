@@ -114,10 +114,13 @@ local function RowClick(self)
 		if not self.item then return end
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		want, view = self.item, "item"
-		views:Select(2)
+		views:Select(2)   -- only lights the button, doesn't run its click
+		Top()
 		if UI.PadOn() then
 			ns.Window.Draw()
 			ns.Window.Aim()
+		else
+			ns.Window.Stale()
 		end
 	elseif UI.PadOn() and self.go and self.go:IsVisible() then
 		self.go:Click()
@@ -491,7 +494,7 @@ local function Edge(dir, at)
 		return true
 	end
 	if scroll and at:GetParent() == scroll.content then
-		-- (Up and Down within the rows are the core's: this is past the first or last.)
+		-- The core handles Up and Down within the rows. This runs past the first or last.
 		if dir == "UP" or dir == "DOWN" then
 			if dir == "UP" then
 				local v = ViewTarget()
@@ -511,7 +514,7 @@ local function Edge(dir, at)
 	return false
 end
 
--- (A farm set up, going or paused: the next visit opens here again.)
+-- With a farm set up, going or paused, the next visit opens here again.
 local function Keep()
 	local farm = Farm()
 	return farm ~= nil and farm:Session() ~= nil

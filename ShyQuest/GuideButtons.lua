@@ -1,25 +1,16 @@
--- Secure buttons for the live guide step, in a strip under the card's lead:
---   a tile per item, spell or macro (view.uses), stacked down the rail under the lead's dial
---   a chip per creature to fight or to find (view.targets). It targets and raid-marks the creature.
---     A right click marks it and, if one is there, pings it for your group (Ping).
--- Someone to talk to has no chip: the card names them and their nameplate is marked.
--- Quests' own items (the ones the game's tracker has a button for) get a tile too.
+-- Secure buttons for the guide step at the top of the card (the lead):
+--   Tiles for items, spells and macros (view.uses), and for quest items, in a column under the round dial.
+--   Chips for creatures to fight or find (view.targets). A click targets one, a right click marks and pings it.
 --
--- The strip holds secure children, so it can't be the card's child (the card shows, hides, moves and
--- resizes in combat). It is its own frame over the room the card reserves (ns.SetCardDock), placed
--- by screen coordinates out of combat (ns.CardBox) and shown by a state driver. The lead scrolls in
--- the card's body, so the strip stands in a window over the stretch the body shows, which cuts off
--- what has scrolled out of it, and follows the body as it scrolls (Follow). In a fight it can't, and
--- the card holds the body still while the strip is up (Up).
+-- The buttons are in one frame, the strip. It can't be a child of the card, as the card moves and resizes in combat and
+-- that would become protected. So the card leaves room for it (ns.SetCardDock), and out of combat we put it there by
+-- screen coordinates (ns.CardBox). It's inside a clipping frame, `window`, that covers the part of the card that
+-- scrolls. In combat the strip can't move, so the card doesn't scroll while it's up (Up).
 --
--- A creature the leading step names for one task (view.targets' `of`: the kills attached to an
--- objective) has its chip under that task's count on the card, not in the block under the head.
--- The count says what to get and the chips under it say who from, each said once. Where one creature
--- alone is the count's, its chip is the count's line itself: bare over it, its mark before the words,
--- the line a click to target it (ns.CardSpans says where the line stands and the mark goes). The card says
--- which counts it shows (ns.CardClaims) and where the room under each starts (ns.CardSlots). The
--- strip says how much room each group takes (ns.SetCardDock's rooms). Chips are only ever moved out
--- of combat. In a fight the card lays its lines round where they are (Stood, Extent).
+-- A creature that belongs to one task of the step (target.of) has its chip under that task's count on the card. If it's
+-- the only one there, the chip has no background or name. It covers the count's line, so you click that line. The code
+-- calls this a bare chip, `over`. The card says which counts it shows (ns.CardClaims), where the room under each starts
+-- (ns.CardSlots) and where each line is (ns.CardSpans). In combat the card works around the chips (Stood, Extent).
 
 local ADDON, ns = ...
 local T = ns.T
@@ -27,41 +18,39 @@ local D, L, G, R = ns.Data, ns.Log, ns.Guide, ns.Route
 local UI = Shy.UI
 local C = UI.colors
 
-local PAD = ns.CARD_PAD   -- the card's width (ns.CardWidth) can change, so it is read at layout
-local LEFT = ns.CARD_DOCK_LEFT or PAD   -- the strip starts right of the card's rail
-local TILE, LINE, GAP = 28, 20, 6
-local TILES, LINES = 5, 6
-local UNDER, FOOT = 2, 1                    -- a group of chips under its count: the air over it, and under it
-local OVER = 20                             -- levels the strip's window stands over the card
-local STEEP = 3                             -- levels above the player that earn a warning
-local QUESTION = 134400                     -- question-mark icon, for a macro without one
+local PAD = ns.CARD_PAD
+local LEFT = ns.CARD_DOCK_LEFT or PAD   -- where the chips start, right of the dial
+local TILE, LINE, GAP = 28, 20, 6       -- a tile's size, a row of chips, and the space between two chips
+local TILES, LINES = 5, 6               -- most tiles and chips
+local UNDER, FOOT = 2, 1                -- space above and below the chips under a count
+local OVER = 20                         -- frame levels above the card
+local STEEP = 3                         -- levels above you that get a warning
+local QUESTION = 134400                 -- question mark icon, for a macro without one
 local RAID_ICON = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_"
--- NPCs: star, circle, diamond, triangle. Mobs: skull, cross, square. Awaited spawn: moon.
+-- Raid marks by target.kind. "target" is someone to talk to, "scan" a creature you're waiting for.
 local MARKERS = { target = { 1, 2, 3, 4 }, mob = { 8, 7, 6 }, scan = { 5 } }
-local SEEN_FOR = 20                          -- seconds a sighting keeps its chip lit
-local AGAIN_AFTER = 90                       -- seconds before the same creature is announced again
+local SEEN_FOR = 20                     -- seconds a chip stays lit after you see its creature
+local AGAIN_AFTER = 90                  -- seconds before we say the same creature is up again
 
 BINDING_HEADER_SHYQUEST = "ShyQuest"
 _G["BINDING_NAME_CLICK ShyQuestTarget1:LeftButton"] = "Target guide step NPC or mob"
 _G["BINDING_NAME_CLICK ShyQuestUse1:LeftButton"] = "Use guide step item or spell"
 
-local box, window                           -- the strip, and the window over the card's body it stands in
-local tiles, lines = {}, {}
-local uses, targets = {}, {}                 -- what the strip shows now
-local markers = {}                           -- raid marker per target name
-local awaited = {}                           -- the live steps' targets, shown or not: whose sighting is told
-local applied                                -- signature the buttons were last set up for
-local tall = 0                               -- height taken on the card, under its head
-local gutter = 0                             -- how far under the head the tiles under the dial reach
-local groups = {}                            -- target name -> the task (G.TaskKey) whose count its chip stands under
-local rooms, roomsSaid                       -- key -> { tall, names }: what each group takes there; and as one text
-local stood, stoodSlots = {}, nil            -- key -> { at, tall }: where each group was last stood; the card's slots then
+local box, window                      -- the strip, and the clipping frame it's in
+local tiles, lines = {}, {}            -- the buttons: tiles, and chips
+local uses, targets = {}, {}           -- what they show now
+local markers = {}                     -- target name -> raid mark
+local awaited = {}                     -- every target of the live steps, with a chip or not
+local applied                          -- Signature() when the buttons were last set up
+local tall = 0                         -- height of the chips that aren't under a count
+local gutter = 0                       -- height of the tile column
+local groups = {}                      -- target name -> key (G.TaskKey) of the count its chip goes under
+local rooms, roomsSaid                 -- key -> { tall, names, over }, the room its chips need, and that as text
+local stood, stoodSlots = {}, nil      -- key -> { at, tall, over }, where its chips are, and the card's slots then
 local Stand, Fade
-local stoodLeft, stoodTop, stoodHead         -- card position and heading height when the strip was last placed
-local dirty = false                          -- a change is waiting for combat to end
-local seen = {}                              -- name -> when it was last sighted
--- The card is looked at a while after anything that can move it or lay it again (SETTLE seconds: a docked card is
--- re-anchored a frame or two after its height changes), then left alone.
+local stoodLeft, stoodTop, stoodHead   -- the card's place and heading height when the strip was last placed
+local seen = {}                        -- name -> when you last saw it
+-- After these events, watch the card for SETTLE seconds. A docked card moves a frame or two after its height changes.
 local settle = { SETTLE = 0.5, EVENTS = { "SHY_HUD_MOVED", "SHY_HUD_LAYOUT", "SHY_CONSOLE", "SHY_WINGS", "SHY_COCKPIT",
 	"SHY_TRYING", "SHY_FRAMES_FIT", "SHY_MINIMAP_PLACED" } }
 local function Settle()
@@ -76,14 +65,14 @@ end
 
 -- What the live steps need
 
--- An item in the bags or a known spell; `always` (":p" in a guide) shows it regardless.
+-- Whether you have the item or know the spell. `always` (":p" in a guide) shows it either way.
 local function Ready(use)
 	if use.kind == "item" then return use.always or C_Item.GetItemCount(use.id) > 0 end
 	if use.kind == "spell" then return use.always or C_SpellBook.IsSpellKnown(use.id) end
 	return true
 end
 
--- Guide macros are one line: "\n" for line breaks, "spell:1234" for a spell's name.
+-- A guide writes a macro on one line, with "\n" for a line break and "spell:1234" for a spell's name.
 local function MacroText(body)
 	local text = body:gsub("\\n", "\n")
 	return (text:gsub("spell:(%d+)", function(id) return C_Spell.GetSpellName(tonumber(id)) or ("spell:" .. id) end))
@@ -94,7 +83,7 @@ local function Marker(kind, nth)
 	return list[(nth - 1) % #list + 1]
 end
 
--- Targets of the live steps in card order, and each one's marker by name. Also used by Plates.lua.
+-- Returns the live steps' targets in card order, and name -> raid mark. Plates.lua uses it too.
 function ns.StepTargets()
 	local list, marker, nth = {}, {}, {}
 	if not ns.Following() then return list, marker end
@@ -116,10 +105,9 @@ end
 local function Gather()
 	uses, targets, markers, awaited = {}, {}, {}, {}
 	if not Setting("buttons") then return end
-	-- The strip stands under the card's lead. While something beside the guide leads (an errand, a
-	-- flight), the guide's own buttons wait.
+	-- The buttons are under the card's lead, so they'd look like part of an errand or a flight there.
 	local lead = R.stops[1]
-	-- (Dead, there is nothing to use or to target: no buttons at all under the way back to the body.)
+	-- `urgent` is the way back to your body.
 	if lead ~= nil and lead.urgent then return end
 	local aside = lead ~= nil and (lead.kind == "errand" or lead.kind == "fly")
 	local known = {}
@@ -133,16 +121,14 @@ local function Gather()
 	for _, stop in ipairs(ns.Following() and not aside and R.stops or {}) do
 		local view = stop.kind == "guide" and stop.view
 		for _, use in ipairs(view and view.uses or {}) do Add(use) end
-		-- An item a `destroy` line says to be rid of, while any is left: a tile that destroys it, clicked twice.
 		for _, line in ipairs(view and view.lines or {}) do
 			if line.command == "destroy" and line.id and not line.done and C_Item.GetItemCount(line.id) > 0 then
 				Add({ kind = "destroy", id = line.id })
 			end
 		end
 	end
-	-- The item a quest's objectives are done with, which the game's tracker has a button for: while
-	-- the card stands in for the tracker (Tracker.lua), the lead's quests have theirs here. The lead's
-	-- alone: the strip stands under that row, and another quest's item there reads as this quest's.
+	-- Quest items that have a button in the game's tracker, for when the card replaces it (Tracker.lua). Only the
+	-- lead's, as another quest's item would look like it's for this one.
 	if lead ~= nil and not aside and T.db.card.shown and ns.TrackerParked and ns.TrackerParked() then
 		for _, action in ipairs(lead.actions or {}) do
 			local index = action.kind ~= "pickup" and L.Has(action.id) and C_QuestLog.GetLogIndexForQuestID(action.id)
@@ -153,12 +139,8 @@ local function Gather()
 	end
 	local list, marks = ns.StepTargets()
 	awaited = list
-	-- Someone to talk to has no chip: the card names them, and their nameplate wears the quest's mark
-	-- (Plates.lua, which still knows every one of the step's creatures). So an errand or a flight that
-	-- leads has none at all, and the guide's step only its creatures to fight or to find.
-	-- And the chips stand under the lead, so they are there only while the lead is a step of the guide's with
-	-- a creature of its own to fight or find. Under a hand-in, an accept or a quest done on the way, the
-	-- creatures of the steps after it would read as what that row asks for.
+	-- Someone to talk to gets no chip. The card names them and Plates.lua marks their nameplate.
+	-- No creature to fight or find in the lead means no chips at all, as a later step's would look like the lead's.
 	local view = not aside and lead ~= nil and lead.kind == "guide" and lead.view or nil
 	local own = false
 	for _, target in ipairs(view and view.uses and view.targets or {}) do
@@ -172,8 +154,7 @@ local function Gather()
 	end
 end
 
--- The chips that stand under a count on the card's lead: the leading step's own creatures, each named for one
--- task, where the card shows that task's count.
+-- Fills `groups`.
 local function Group()
 	groups = {}
 	local lead = R.stops[1]
@@ -188,6 +169,7 @@ local function Group()
 	end
 end
 
+-- Macro lines from ShyScanner that mark creatures near you, at most 130 characters, or nil.
 local function NearbyMarkLines()
 	local sc = Shy.addons and Shy.addons.Scanner
 	if sc and not sc.asleep and sc.MarkMacroLines then
@@ -196,8 +178,11 @@ local function NearbyMarkLines()
 	return nil
 end
 
+-- Everything the buttons are set up from. Apply skips the setup while this is the same.
 local function Signature()
-	local parts = { tostring(Setting("marks") and not IsInGroup()), tostring(Setting("marks")), NearbyMarkLines() or "" }
+	-- Your level colors a chip's level text, and the card's width decides where the chips wrap.
+	local parts = { tostring(Setting("marks") and not IsInGroup()), tostring(Setting("marks")), NearbyMarkLines() or "",
+		tostring(L.Level()), tostring(math.floor(ns.CardWidth() + 0.5)) }
 	for _, use in ipairs(uses) do parts[#parts + 1] = use.kind .. tostring(use.id) end
 	for _, target in ipairs(targets) do parts[#parts + 1] = target.kind .. target.name .. "@" .. (groups[target.name] or "") end
 	return table.concat(parts, "|")
@@ -205,7 +190,7 @@ end
 
 -- Buttons
 
--- Returns the level text ("17-18", "24+" for an elite) and the max level.
+-- Returns the level as text ("17-18", "24+" for an elite) and the highest level, or nil.
 local function Level(target)
 	local npc = target.kind ~= "target" and target.npc and D.Npc(target.npc)
 	if not npc or npc.maxLevel <= 0 then return nil end
@@ -215,9 +200,8 @@ local function Level(target)
 	return text, npc.maxLevel
 end
 
--- Chip text: name, then level in its difficulty color.
---   short: the name's last word and the initials of the rest ("Murloc Minor Tidecaller" -> "MM. Tidecaller"), as
---   a name on a unit's frame is cut (UI.ShortName); the chip's hover has it whole.
+-- A chip's text: the name, then the level in its difficulty color.
+-- `short` cuts the name to initials and its last word ("Murloc Minor Tidecaller" -> "MM. Tidecaller").
 local function Label(target, short)
 	local name = target.name
 	if short and name:find(" ") then name = UI.ShortName(name, UI.Letters(name) - 1) end
@@ -228,7 +212,6 @@ local function Label(target, short)
 	return ("%s  |cff%02x%02x%02x%s|r"):format(name, Part(color.r), Part(color.g), Part(color.b), text)
 end
 
--- Items and spells use GameTooltip; macros and targets use UI.Tip.
 local function Tip(self)
 	if self.faded then return end
 	local use, target = self.use, self.target
@@ -237,11 +220,10 @@ local function Tip(self)
 		if use.kind == "item" then GameTooltip:SetHyperlink("item:" .. use.id) else GameTooltip:SetSpellByID(use.id) end
 		GameTooltip:Show()
 	elseif use and use.kind == "destroy" then
-		UI.Tip(self, "Destroy " .. (C_Item.GetItemNameByID(use.id) or "it"), "Your guide doesn't need it anymore.", { side = "LEFT",
-			hints = { { "left", "Click twice to destroy" } } })
+		UI.Tip(self, "Destroy " .. (C_Item.GetItemNameByID(use.id) or "it"), "Your guide doesn't need it anymore.", { side = "LEFT" })
 	elseif use then
 		UI.Tip(self, use.name, "Macro for this step:", { side = "LEFT",
-			sections = { { rows = { { glyph = "note", text = MacroText(use.body) } } } }, hints = { { "left", "Run macro" } } })
+			sections = { { rows = { { glyph = "note", text = MacroText(use.body) } } } } })
 	elseif target then
 		local rows = {}
 		local text, level = Level(target)
@@ -256,22 +238,14 @@ local function Tip(self)
 					text = ("%d levels above you. Expect misses and resists."):format(above) }
 			end
 		end
-		local says, click
-		if target.kind == "target" then
-			click = "Target"
-		elseif target.kind == "scan" then
-			says, click = "You're waiting for it to spawn.", "Target when near"
-		else
-			click = "Target nearest"
-		end
-		-- The creature itself, turning on the stage (as every hover of a creature has it), over its level and the rest.
+		local says = target.kind == "scan" and "You're waiting for it to spawn."
 		local light = tone or C.hot
 		local body = {}
 		if target.npc and ns.CardHover and ns.CardHover.Creature then body[1] = { model = ns.CardHover.Creature(target.npc, light) } end
 		if #rows > 0 then body[#body + 1] = { rows = rows } end
 		if says then body[#body + 1] = { text = says, color = C.dim } end
-		Shy.Hover.Show(self, { card = true, about = "chip:" .. target.name, title = target.name, light = light, body = body,
-			hints = { { "left", click }, { "right", IsInGroup() and "Mark it and ping your group" or "Mark it and ping" } } }, { side = "LEFT" })
+		Shy.Hover.Show(self, { card = true, about = "chip:" .. target.name, title = target.name, light = light, body = body },
+			{ side = "LEFT" })
 	end
 end
 
@@ -280,11 +254,9 @@ local function Untip(self)
 	UI.TipHide(self)
 end
 
--- Destroying an item (a destroy tile): the first click asks ("Sure?" on the tile for SURE seconds), the
--- second picks the first stack of it out of the bags and deletes it; the game's own question comes up for
--- anything it holds dear. Out of a fight only: a pickup of ours has the game show its action bars' empty
--- buttons, which it may not do for an addon in one.
-local SURE = 4
+-- The first click asks "Sure?". The second destroys one stack, and the game may ask again for a good item.
+-- Not in combat: picking an item up makes the game show empty action buttons, which an addon can't set off then.
+local SURE = 4   -- seconds you have for the second click
 local function Destroy(tile)
 	local use = tile.use
 	if not use or use.kind ~= "destroy" then return end
@@ -314,7 +286,6 @@ end
 local function CreateTile(i)
 	local tile = CreateFrame("Button", "ShyQuestUse" .. i, box, "SecureActionButtonTemplate")
 	tile:SetSize(TILE, TILE)
-	-- (Down the rail under the dial, one under the other: Apply places it.)
 	tile:RegisterForClicks("AnyUp", "AnyDown")
 	tile:SetScript("PostClick", function(self, _, down)
 		if not down then Destroy(self) end
@@ -332,8 +303,7 @@ local function CreateTile(i)
 	return tile
 end
 
--- A tile as the look dresses a tracker's item button: its frame round the whole picture, as much larger than the
--- tile as it is drawn. With no dress, our slot.
+-- Some looks have art for a quest item button. Use it if there is any, or our slot.
 local function DressTile(tile)
 	local D = ns.CardHeading and ns.CardHeading.Dress()
 	local item = D and D.item or nil
@@ -373,10 +343,8 @@ Shy:On("SHY_THEME", function()
 	for _, tile in ipairs(tiles) do DressTile(tile) end
 end)
 
--- A chip's right click, once its macro has looked for the creature and marked it: found (it is your target
--- now), it is pinged. The game's own ping goes out on the minimap where you stand, which everyone in your
--- group sees; their copies of ShyWay ring, name it at the top and stand it on their map, and the rest get
--- its mark and a pin in the group's chat (Shy.Way.Share.Ping). Not found, the game's error line says so.
+-- Runs after a right click's macro. If the macro found the creature it's your target now, so ping it: on the minimap
+-- where you are, and through ShyWay for your group.
 local function Ping(line)
 	local target = line.target
 	if not target then return end
@@ -392,6 +360,7 @@ local function Ping(line)
 	if here then share.Ping({ map = here.map, x = here.x, y = here.y, title = target.name }, markers[target.name]) end
 end
 
+-- Matches a chip's background and border to the card's opacity.
 local function SyncLineChrome(line)
 	if not (line and UI.ScaleChrome) then return end
 	local bg = ns.CardBgAlpha and ns.CardBgAlpha() or 1
@@ -406,7 +375,7 @@ local function SyncAllLineChrome()
 end
 Shy:On("SHY_HUD_CHROME", SyncAllLineChrome)
 
-local CHIP_TEXT, CHIP_END = 22, 7             -- text inset, and padding after it
+local CHIP_TEXT, CHIP_END = 22, 7   -- space before a chip's text, and after it
 local function CreateLine(i)
 	local line = CreateFrame("Button", "ShyQuestTarget" .. i, box, "SecureActionButtonTemplate")
 	line:SetSize(ns.CardWidth() - LEFT - PAD, LINE - 2)
@@ -414,11 +383,10 @@ local function CreateLine(i)
 	UI.Skin(line, C.bg, C.rowEdge)
 	SyncLineChrome(line)
 	line:SetAttribute("type", "macro")
-	-- (Both the press and the release come by: the macro has run by the release, whichever it runs on.)
+	-- This runs on press and on release. The macro has always run by the release.
 	line:SetScript("PostClick", function(self, button, down)
 		if button == "RightButton" and not down then Ping(self) end
 	end)
-	-- Gold while its creature was sighted recently.
 	line.glow = line:CreateTexture(nil, "BACKGROUND")
 	line.glow:SetAllPoints()
 	UI.Paint(line.glow, C.alert, 0.22)
@@ -437,8 +405,7 @@ local function CreateLine(i)
 	return line
 end
 
--- A chip bare over its count's line, or a chip again: no plate and no name of its own (the line says it), its
--- mark before the line's words (Stand puts it there). Out of combat only.
+-- Makes a chip bare (see the header) or normal again. Stand places a bare chip's mark. Out of combat only.
 local function Bare(line, bare)
 	if line.bare == bare then return end
 	line.bare = bare
@@ -451,7 +418,7 @@ local function Bare(line, bare)
 	end
 end
 
--- Counts and glows only: safe in combat.
+-- Updates item counts and glows. Safe in combat.
 local function Freshen()
 	local now = GetTime()
 	for _, tile in ipairs(tiles) do
@@ -475,8 +442,7 @@ local function Freshen()
 	end
 end
 
--- A sighting's glow, or a destroy's "Sure?", has run its time: the strip says so. Sightings past the time they would
--- be told again go.
+-- Timers call this when a glow or a "Sure?" is over.
 function Fade()
 	local now = GetTime()
 	for name, at in pairs(seen) do
@@ -485,22 +451,20 @@ function Fade()
 	if box then Freshen() end
 end
 
--- Only while the card leads with the step they are for: a filter that puts another stop in the lead (or none)
--- puts the strip away until it is cleared.
+-- Whether the strip should be up. A filter on the card can put something else at the top, and then it shouldn't.
 local function Shown()
 	return Setting("buttons") and (#uses + #targets) > 0 and (not ns.CardLeads or ns.CardLeads())
 end
 
--- Puts the window over the stretch of the card its body shows, and the strip under the lead's head as the body is
--- scrolled now; false where the card has no body showing. Out of combat only. Anchored to UIParent by coordinates:
--- anchoring a secure frame to the card would make the card protected.
+-- Puts `window` over the part of the card that scrolls, and the strip under the lead's heading. Returns false when none
+-- of that part shows. Out of combat only. Never anchor to the card: a frame that a secure one is anchored to becomes
+-- protected.
 local function Place(host)
 	local left, top = host:GetLeft(), host:GetTop()
 	local from, high = ns.CardView()
 	stoodLeft, stoodTop, stoodHead = left, top, ns.CARD_HEAD
 	if not (left and top and from) then return false end
 	window:SetScale(host:GetScale())
-	-- (Over the card, wherever it stands among the pieces.)
 	if Shy.Layers then
 		Shy.Layers.Follow(window, host, OVER)
 	else
@@ -515,14 +479,12 @@ local function Place(host)
 	return true
 end
 
--- Places the strip under the card's heading, out of combat only.
+-- Places the strip and the chips under counts, and shows or hides it all. Does nothing in combat.
 function Stand()
 	if not box or InCombatLockdown() then return end
 	local host, on = ns.CardBox()
 	local show = Shown() and host ~= nil and on
-	-- The card makes its room first: the block under its head, under each count what that count's chips take, and
-	-- the tiles' stack under its dial. (Where that is news to it, it lays itself out again and has the strip stood
-	-- then: Card.lua's Fill.)
+	-- The card makes room first. If the sizes changed it lays itself out again, which calls Stand again.
 	ns.SetCardDock(show and tall or 0, show and rooms or nil, show and roomsSaid or nil, show and gutter or 0)
 	if show and Place(host) then
 		box:SetAlpha(1)
@@ -530,7 +492,6 @@ function Stand()
 		stoodLeft, stoodTop, stoodHead = host and host:GetLeft(), host and host:GetTop(), ns.CARD_HEAD
 		show = false
 	end
-	-- Each group under its count, where the card says that count's room starts.
 	local slots = ns.CardSlots()
 	local spans = ns.CardSpans and ns.CardSpans()
 	stood, stoodSlots = {}, slots
@@ -539,7 +500,7 @@ function Stand()
 		line:SetAlpha(1)
 		if line.target and line.group then
 			local at = show and slots and slots[line.group]
-			-- (Bare over its count: as tall as the count's line, its mark where the card left room for it.)
+			-- A bare chip is as tall as the count's line. The card leaves room in the line for its mark.
 			local span = line.over and at and spans and spans[line.group]
 			if line.over and not span then at = nil end
 			line:SetShown(at ~= nil and at ~= false)
@@ -557,8 +518,8 @@ function Stand()
 			end
 		end
 	end
-	-- Follows the card's "hide in combat" setting.
 	SyncAllLineChrome()
+	-- We can't show or hide it in combat, so the game does that by this rule.
 	local rule = show and (T.db.card.hideInCombat and "[combat] hide; show" or "show") or "hide"
 	if box.rule ~= rule then
 		box.rule = rule
@@ -566,21 +527,16 @@ function Stand()
 	end
 end
 
--- Sets attributes and layout; deferred while in combat.
+-- Sets up and lays out the buttons. Does nothing in combat, as Update runs when that ends.
 local function Apply()
 	if not box then return end
-	if InCombatLockdown() then
-		dirty = true
-		return
-	end
-	dirty = false
+	if InCombatLockdown() then return end
 	Group()
 	local signature = Signature()
 	if signature ~= applied then
 		applied = signature
 		local marking = Setting("marks") and not IsInGroup()
-		-- The tiles stand down the rail under the lead's dial, one under the other, in the gutter left of its lines:
-		-- what you use stays beside what it is for, and takes no line of its own.
+		-- Tiles go in a column under the dial.
 		local rail = ns.CARD_GUTTER or { x = LEFT / 2, y = 0 }
 		gutter = #uses > 0 and rail.y + #uses * (TILE + 4) - 4 or 0
 		for i, tile in ipairs(tiles) do
@@ -597,7 +553,7 @@ local function Apply()
 					tile:SetAttribute("item", "item:" .. use.id)
 					tile.icon:SetTexture(C_Item.GetItemIconByID(use.id))
 				elseif use.kind == "destroy" then
-					-- (No secure action: the click is answered by the tile's own script, Destroy.)
+					-- PostClick handles this one.
 					tile:SetAttribute("type", nil)
 					tile.icon:SetTexture(C_Item.GetItemIconByID(use.id))
 				elseif use.kind == "spell" then
@@ -611,22 +567,19 @@ local function Apply()
 				end
 			end
 		end
-		-- Chips flow left to right and wrap: those of a count on the card in a flow of their own under it (Stand
-		-- puts them there), the rest in the block under the lead's head.
+		-- Chips go left to right and wrap. There is one set per count (`flows`), placed by Stand. The rest go in
+		-- `block`, right under the heading.
 		local inner = ns.CardWidth() - LEFT - PAD
 		local block = { x = 0, y = 0 }
 		local flows, said = {}, {}
 		rooms = {}
-		-- A flow whose chips don't fit on one line with their names whole says every name short (Label), so more
-		-- of them stand side by side: how wide each flow is whole.
-		-- A count got from one creature alone is that creature's chip itself: the chip lies bare over the count's
-		-- line, its mark before the words (the card leaves room for it), and a click on the line targets it. No
-		-- line of its own. A count shared by several keeps a chip each under it, each naming its creature.
+		-- Counts with only one creature, whose chip is bare.
 		local alone = {}
 		for i = 1, #lines do
 			local key = targets[i] and groups[targets[i].name]
 			if key then alone[key] = alone[key] == nil end
 		end
+		-- The width each set needs with full names. One that's too wide for a row gets short names.
 		local whole = {}
 		for i, line in ipairs(lines) do
 			local target = targets[i]
@@ -646,12 +599,12 @@ local function Apply()
 				local marker = markers[target.name]
 				local extraMarks = marking and NearbyMarkLines() or nil
 				local text = "/cleartarget\n/targetexact " .. target.name
-				-- "!" keeps a marker that is already set instead of toggling it off; [@target,exists,nodead] suppresses
-				-- "You can't do that right now." when no matching creature is within range.
+				-- "!" keeps a mark that's already set, which would come off otherwise. The condition avoids "You can't
+				-- do that right now." when there's no such creature near. A macro holds 255 characters.
 				if marking then text = text .. "\n/tm [@target,exists,nodead] !" .. marker end
 				if extraMarks and (#text + 1 + #extraMarks) <= 245 then text = extraMarks .. "\n" .. text end
 				line:SetAttribute("macrotext", text)
-				-- A right click marks it whoever you are with (the mark is for them to see) and pings it (Ping).
+				-- The right click also marks in a group.
 				local shout = "/cleartarget\n/targetexact " .. target.name
 				if Setting("marks") then shout = shout .. "\n/tm [@target,exists,nodead] !" .. marker end
 				if extraMarks and (#shout + 1 + #extraMarks) <= 245 then shout = extraMarks .. "\n" .. shout end
@@ -672,7 +625,6 @@ local function Apply()
 				Bare(line, line.over)
 				local flow = block
 				if line.over then
-					-- (Sized and placed over its count by Stand, as the card says it stands: ns.CardSpans.)
 					rooms[key] = { tall = 0, over = true, names = { [target.name:lower()] = true } }
 				elseif key then
 					flow = flows[key] or { x = 0, y = 0 }
@@ -687,7 +639,7 @@ local function Apply()
 					flow.x, flow.used = flow.x + wide + GAP, true
 				end
 				if line.over then
-					-- (Its room is the count's own line.)
+					-- Needs no room, as it's on the count's line.
 				elseif key then
 					local room = rooms[key] or { names = {} }
 					rooms[key] = room
@@ -713,11 +665,10 @@ end
 local function Update()
 	Gather()
 	Apply()
-	-- (The card is laid again after a fill: it may stand somewhere new a frame later.)
 	Settle()
 end
 
--- Sighting an awaited creature
+-- Seeing a creature you're waiting for
 
 local function Sighted(unit)
 	if not Setting("scan") or #awaited == 0 then return end
@@ -742,9 +693,8 @@ local function Sighted(unit)
 	end
 end
 
--- No background and no mouse on the strip itself, so the card takes clicks between the buttons.
+-- Neither frame takes the mouse, so the card still gets clicks between the buttons.
 local function Create()
-	-- (The window cuts off, out of sight and out of reach, what has scrolled out of the card's body.)
 	window = CreateFrame("Frame", nil, UIParent)
 	window:SetClipsChildren(true)
 	window:SetSize(ns.CardWidth(), 1)
@@ -756,7 +706,6 @@ local function Create()
 		DressTile(tiles[i])
 	end
 	for i = 1, LINES do lines[i] = CreateLine(i) end
-	-- (Its words wear what a look dresses the card's in.)
 	if ns.CardHeading and UI.DressPiece then
 		UI.DressPiece(box, ns.CardHeading.PART)
 		UI.DressSweep(box, ns.CardHeading.PART)
@@ -777,15 +726,14 @@ Shy:On("SHY_LOGIN", function()
 		elseif event == "PLAYER_TARGET_CHANGED" then
 			Sighted("target")
 		elseif event == "PLAYER_REGEN_ENABLED" then
-			-- Secure buttons can't be created or set up in combat. (Always, not only for a change that
-			-- waited: a card laid in the fight round chips it couldn't move is laid again by this, Stand.)
+			-- Logging in during combat leaves the buttons to be made now. Update even if nothing is waiting: the card
+			-- may have worked around the chips, and this lays it out again.
 			if not box then Create() end
 			Update()
 		elseif box then
 			Update()
 		end
 	end)
-	-- A spell learned or lost (ShyCore says only when the book really changed).
 	Shy:On("SHY_SPELLS", function() if box then Update() end end)
 	if not InCombatLockdown() then Create() end
 	ns.OnRoute(function(rebuilt)
@@ -800,16 +748,11 @@ Shy:On("SHY_LOGIN", function()
 		if box and moved == ns.CardBox() then box:SetAlpha(0) end
 	end)
 	Shy:On("SHY_HUD_MOVED", function(moved)
-		if box and moved == ns.CardBox() then
-			dirty = dirty or InCombatLockdown()
-			Stand()
-		end
+		if box and moved == ns.CardBox() then Stand() end
 	end)
 	Shy:On("SHY_HUD_LAYOUT", function() Stand() end)
-	-- Re-place the strip once the card has settled somewhere new for two frames (a docked card
-	-- is re-anchored a frame after its height changes), or its heading has changed height (the
-	-- whole guide's progress bar comes and goes over the lead). Looked at only for a while after
-	-- something that can move or lay the card again: a layout, a drop, a fill, a size or place of its own.
+	-- Places the strip again once the card has been still for two frames in a new place, or with a new heading height
+	-- or new slots. Settle wakes this.
 	local function Apart(a, b)
 		if a == nil or b == nil then return a ~= b end
 		return math.abs(a - b) > 0.05
@@ -823,42 +766,33 @@ Shy:On("SHY_LOGIN", function()
 			host:HookScript("OnSizeChanged", Settle)
 			hooksecurefunc(host, "SetPoint", Settle)
 		end
-		-- (Nothing in the strip: it is away wherever the card stands. Given something, it is stood then (Apply),
-		-- and a card that moved meanwhile is seen here at the next frame.)
 		if #uses + #targets == 0 then return false end
 		local left, top = host:GetLeft(), host:GetTop()
 		local still = not Apart(left, lastLeft) and not Apart(top, lastTop)
 		lastLeft, lastTop = left, top
-		-- (A fight's end and a drop each stand the strip again.)
+		-- The end of combat and a drop both place the strip themselves.
 		if InCombatLockdown() or Shy.HUD.IsDragging(host) then return false end
-		-- (Or its lead has laid its counts anew: the chips under them go where their room is now.)
 		if still and (Apart(left, stoodLeft) or Apart(top, stoodTop) or Apart(ns.CARD_HEAD, stoodHead)
 			or ns.CardSlots() ~= stoodSlots) then Apply() end
 		return not still
 	end)
 	for _, event in ipairs(settle.EVENTS) do Shy:On(event, Settle) end
-	Shy:On("SHY_SCANNER_MARKS", function()
-		if box and not InCombatLockdown() then Apply() else dirty = true end
-	end)
+	Shy:On("SHY_SCANNER_MARKS", Apply)
 end)
 
 ns.GuideButtons = {
-	-- (After every fill of the card: which counts it shows may have changed, and where they are. The card is
-	-- told of a new route before this file is: what the step names is gathered here, not waited for.)
+	-- The card calls this after every fill. A new route reaches the card before this file, so it has to gather again.
 	Stand = function() Update() end,
-	-- The card's body scrolled: the strip goes with it (out of a fight; in one, the card holds the body still).
+	-- The card calls this when it scrolls.
 	Follow = function()
 		if not box or InCombatLockdown() or not Shown() then return end
 		local host, on = ns.CardBox()
 		if host and on then Place(host) end
 		Settle()
 	end,
-	-- Whether the strip is up on the card.
 	Up = function() return box ~= nil and Shown() and box.rule ~= nil and box.rule ~= "hide" end,
-	-- For the card, laid in a fight: where each group of chips stands under the strip's top, by its task, and
-	-- how far down the lowest visible thing in the strip reaches. A bare chip over a count (`each.over`) has
-	-- no plate or name of its own and fades out when its count no longer wears it (Hold), so it claims no
-	-- block of empty ground.
+	-- For a card laid out in combat. Returns key -> how far under the strip's top that count's chips are, and
+	-- key -> true for the bare ones.
 	Stood = function()
 		local out, bare = {}, {}
 		for key, each in pairs(stood) do
@@ -867,6 +801,7 @@ ns.GuideButtons = {
 		end
 		return out, bare
 	end,
+	-- How far down the chips reach. Bare ones don't count, as Hold can make them invisible.
 	Extent = function()
 		local most = tall
 		for _, each in pairs(stood) do
@@ -874,8 +809,8 @@ ns.GuideButtons = {
 		end
 		return most
 	end,
-	-- In a fight a bare chip can't be hidden, so one whose count no longer wears it (done, or another step)
-	-- fades out until the fight ends and Stand puts it away.
+	-- We can't hide a bare chip in combat, so one whose count is gone turns invisible until Stand hides it. `spans` is
+	-- what ns.CardSpans returns.
 	Hold = function(spans)
 		if not box then return end
 		for _, line in ipairs(lines) do

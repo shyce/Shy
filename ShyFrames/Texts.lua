@@ -30,9 +30,10 @@ T.INK = Shy.UI.colors.worldInk
 T.GONE = Shy.Theme.SIGN.dead       -- dead or offline
 
 -- Dead and offline are never secret. Runs on every health change and sets the color only when it differs.
--- A look with its own lettering uses its title color. `game`: a frame in the game's art, whose name never greys out.
+-- A look that sets lettering (Layout.Letters) uses its title color.
+-- `game`: a frame in the game's art, whose name never greys out.
 function T.InkName(fs, unit, game)
-	local letters = Shy.UI.LookLetters()
+	local letters = ns.Layout.Letters()
 	local gone = not game and (Shy.UI.UnitDead(unit, true) or Units.Offline(unit))
 	local ink = gone and T.GONE or (letters and letters.title) or T.INK
 	if fs.shyInk == ink then return end
@@ -83,6 +84,11 @@ function T.WriteName(fs, unit, limit, first, whole)
 	T.InkName(fs, unit, whole)
 	if whole then
 		local name, surname, secret = Units.Name(unit)
+		-- The game leaves your own surname out unless you asked for it.
+		if not secret and RegionalUniqueNamesEnabled() and not C_PlayerInfo.ShouldDisplaySurname() then
+			local you = UnitIsUnit(unit, "player")
+			if not Secret(you) and you then name = NameUtil.GetUnitFirstName(unit) end
+		end
 		if secret then
 			local both = Secret(surname) or (surname ~= nil and surname ~= "")
 			if both then SayFormatted(fs, "%s" .. SEPARATOR .. "%s", name, surname) else SayFormatted(fs, "%s", name) end
@@ -121,6 +127,7 @@ local STEP_HIGH, STEP_MID, STEP_LOW = "7ee094", "ffd966", "ff6b61"
 local LOW_AT = 0.35   -- under this share of health the number turns warm
 local DEAD, OFFLINE, RAISED = Paint("ff7a5c", "Dead"), Paint("9b9b9b", "Offline"), Paint("ffcf61", "Being raised")
 local BAR = Paint(DIM, "||")
+local HURT = "-%s" .. Paint(DIM, " || ")   -- the missing health before a percent
 local DOT = Paint(DIM, "\194\183")
 local GHOST, REZ, AWAY = Paint("ff7a5c", "Ghost"), Paint("ffcf61", "Rez"), Paint("9b9b9b", "Away")
 
@@ -233,7 +240,8 @@ local function Segment(fs, r, g, b, alpha, text, ...)
 	end
 end
 
--- Secret pieces stage right to left (1 is rightmost). Flush writes them in order, or reversed for a left side.
+-- Secret pieces stage right to left (1 is rightmost). `text` is a word, or the format of a secret `arg`. `alpha` 1:
+-- the alpha of the whole line (Flush).
 T.SEGMENTS = 6
 local staged = { n = 0 }
 for i = 1, T.SEGMENTS do staged[i] = {} end
@@ -244,24 +252,101 @@ local function Stage(r, g, b, alpha, text, arg)
 	staged.n = n
 	local slot = staged[n]
 	slot.r, slot.g, slot.b, slot.a, slot.text, slot.arg, slot.hasArg = r, g, b, alpha, text, arg, arg ~= nil
+	slot.plain = not Secret(alpha) and alpha == 1
 end
 
-local function ApplySlot(fs, slot)
-	if slot.hasArg then
-		Segment(fs, slot.r, slot.g, slot.b, slot.a, slot.text, slot.arg)
-	else
-		Segment(fs, slot.r, slot.g, slot.b, slot.a, slot.text)
+-- The format of pieces `from` down to `to` as one line. Each has a color code, except those in the line's color
+-- (`own`) or a secret one. The words and colors are few, so every line is kept: word, color, word, color...
+local lines, LINE = {}, true
+local function Key(slot, own)
+	if Secret(slot.r, slot.g, slot.b) then return 0 end
+	if not Secret(own.r, own.g, own.b) and slot.r == own.r and slot.g == own.g and slot.b == own.b then return 0 end
+	return 1 + floor(slot.r * 255 + 0.5) * 65536 + floor(slot.g * 255 + 0.5) * 256 + floor(slot.b * 255 + 0.5)
+end
+local function Line(from, to, own)
+	local node = lines
+	for i = from, to, -1 do
+		local slot = staged[i]
+		local byText = node[slot.text]
+		if not byText then
+			byText = {}
+			node[slot.text] = byText
+		end
+		local key = Key(slot, own)
+		node = byText[key]
+		if not node then
+			node = {}
+			byText[key] = node
+		end
 	end
+	local line = node[LINE]
+	if not line then
+		line = ""
+		for i = from, to, -1 do
+			local slot = staged[i]
+			local text, key = slot.text, Key(slot, own)
+			if not slot.hasArg then text = text:gsub("%%", "%%%%"):gsub(" | ", " || ") end
+			if key ~= 0 and not text:find("|c", 1, true) then text = Paint(("%06x"):format(key - 1), text) end
+			line = line .. text
+		end
+		node[LINE] = line
+	end
+	return line
 end
 
-local function Flush(segs, side)
-	local n = staged.n
-	if side == "left" then
-		for i = 1, n do ApplySlot(segs[i], staged[n - i + 1]) end
-	else
-		for i = 1, n do ApplySlot(segs[i], staged[i]) end
+-- Pieces `from` down to `to` on one string, in the color of the secret piece, else of the leftmost.
+local args = {}
+local function Write(fs, from, to, alpha)
+	local first = staged[from]
+	if from == to then
+		if first.hasArg then
+			Segment(fs, first.r, first.g, first.b, alpha, first.text, first.arg)
+		else
+			Segment(fs, first.r, first.g, first.b, alpha, first.text)
+		end
+		return
 	end
-	for i = n + 1, #segs do Segment(segs[i], 1, 1, 1, 1, "") end
+	local own, n = first, 0
+	for i = from, to, -1 do
+		local slot = staged[i]
+		if Secret(slot.r, slot.g, slot.b) then own = slot end
+		if slot.hasArg then
+			n = n + 1
+			args[n] = slot.arg
+		end
+	end
+	Segment(fs, own.r, own.g, own.b, alpha, Line(from, to, own), unpack(args, 1, n))
+end
+
+-- Writes what is staged, from the anchor end: neighbors of one alpha share a string, so they are spaced and centered
+-- as one text. A piece with a different alpha gets a separate string. `alpha`: the line's, 1 unless given.
+local runs = {}
+local function Flush(segs, side, alpha)
+	if alpha == nil then alpha = 1 end
+	local n, count, i = staged.n, 0, 1
+	while i <= n do
+		local last = i
+		if staged[i].plain then
+			while last < n and staged[last + 1].plain do last = last + 1 end
+		end
+		count = count + 1
+		local run = runs[count]
+		if not run then
+			run = {}
+			runs[count] = run
+		end
+		run.from, run.to = last, i
+		i = last + 1
+	end
+	for at = 1, count do
+		local run = runs[side == "left" and count - at + 1 or at]
+		if staged[run.to].plain then
+			Write(segs[at], run.from, run.to, alpha)
+		else
+			Write(segs[at], run.from, run.to, staged[run.to].a)
+		end
+	end
+	for at = count + 1, #segs do Segment(segs[at], 1, 1, 1, 1, "") end
 end
 
 local function ClearRest(segs)
@@ -279,8 +364,7 @@ local function SecretAmount(val, style, exact)
 end
 
 local function StageAmount(r, g, b, alpha, val, style, exact)
-	local out, raw = SecretAmount(val, style, exact)
-	if raw then Stage(r, g, b, alpha, "%s", out) else Stage(r, g, b, alpha, out) end
+	Stage(r, g, b, alpha, "%s", (SecretAmount(val, style, exact)))
 end
 
 local function Out(parts, s)
@@ -677,10 +761,9 @@ function T.WriteHealth(segs, unit, short, mode, cell, opts)
 	if friend then
 		local hurt = UnitHealthPercent(unit, true, c.hurt)
 		local miss = SecretAmount(UnitHealthMissing(unit, true), style, false)
-		Stage(dr, dg, dbCol, hurt, " | ")
-		Stage(lr, lg, lb, hurt, "-%s", miss)
+		Stage(lr, lg, lb, hurt, HURT, miss)
 	end
-	if offline then Stage(1, 1, 1, 1, side == "left" and (" " .. OFFLINE) or (OFFLINE .. " ")) end
+	if offline then Stage(1, 1, 1, 1, OFFLINE .. " ") end
 	Flush(segs, side)
 	if splitFs then Segment(splitFs, 1, 1, 1, 1, "") end
 end
@@ -803,6 +886,16 @@ end
 
 local powerReading = {}
 
+-- Clears a power number (the same targets as T.WritePower), so the next write is a full one.
+function T.ClearPower(target, splitFs)
+	local fs = type(target) == "table" and target[1] or target
+	if not fs then return end
+	if target ~= fs then ClearRest(target) end
+	fs.shyPower = nil
+	Segment(fs, 1, 1, 1, 1, "")
+	if splitFs then Segment(splitFs, 1, 1, 1, 1, "") end
+end
+
 -- `target` may be a single FontString (`texts.power`) or a row of segments (`powerSegs`).
 -- `opts`: { mode, hovered, idle, style, decimals, sep, inkMode, side, splitFs, restingMode, segsFn }.
 function T.WritePower(target, unit, opts)
@@ -866,7 +959,7 @@ function T.WritePower(target, unit, opts)
 
 	fs.shyPower = nil
 	local resolved = PowerMode(mode, kind)
-	if resolved == "none" then
+	if resolved == "none" or Units.Powerless(power, max) then
 		if segs then ClearRest(segs) end
 		Segment(fs, 1, 1, 1, 1, "")
 		if splitFs then Segment(splitFs, 1, 1, 1, 1, "") end
@@ -928,59 +1021,59 @@ function T.WritePower(target, unit, opts)
 	staged.n = 0
 
 	if resolved == "percent" then
-		Stage(r, g, b, alpha, pctFmt, percent)
+		Stage(r, g, b, 1, pctFmt, percent)
 	elseif resolved == "current" or resolved == "exactcur" then
-		StageAmount(r, g, b, alpha, power, style, exact)
+		StageAmount(r, g, b, 1, power, style, exact)
 		if useSplit and restingMode == "percent" and exact then
 			Segment(splitFs, r, g, b, alpha, pctFmt, percent)
 			splitDone = true
 		end
 	elseif resolved == "both" or resolved == "exact" then
-		StageAmount(dr, dg, dbCol, alpha, max, style, exact)
-		Stage(dr, dg, dbCol, alpha, slash)
-		StageAmount(r, g, b, alpha, power, style, exact)
+		StageAmount(dr, dg, dbCol, 1, max, style, exact)
+		Stage(dr, dg, dbCol, 1, slash)
+		StageAmount(r, g, b, 1, power, style, exact)
 		if useSplit and restingMode == "percent" and exact then
 			Segment(splitFs, r, g, b, alpha, pctFmt, percent)
 			splitDone = true
 		end
 	elseif resolved == "curpct" then
 		if useSplit then
-			StageAmount(r, g, b, alpha, power, style, false)
+			StageAmount(r, g, b, 1, power, style, false)
 			Segment(splitFs, r, g, b, alpha, pctFmt, percent)
 			splitDone = true
 		elseif sep == "parens" then
-			Stage(r, g, b, alpha, " (" .. pctFmt .. ")", percent)
-			StageAmount(r, g, b, alpha, power, style, false)
+			Stage(r, g, b, 1, " (" .. pctFmt .. ")", percent)
+			StageAmount(r, g, b, 1, power, style, false)
 		else
-			Stage(r, g, b, alpha, pctFmt, percent)
-			Stage(dr, dg, dbCol, alpha, div)
-			StageAmount(r, g, b, alpha, power, style, false)
+			Stage(r, g, b, 1, pctFmt, percent)
+			Stage(dr, dg, dbCol, 1, div)
+			StageAmount(r, g, b, 1, power, style, false)
 		end
 	elseif resolved == "bothpct" or resolved == "exactall" then
 		if useSplit then
-			StageAmount(dr, dg, dbCol, alpha, max, style, exact)
-			Stage(dr, dg, dbCol, alpha, slash)
-			StageAmount(r, g, b, alpha, power, style, exact)
+			StageAmount(dr, dg, dbCol, 1, max, style, exact)
+			Stage(dr, dg, dbCol, 1, slash)
+			StageAmount(r, g, b, 1, power, style, exact)
 			Segment(splitFs, r, g, b, alpha, pctFmt, percent)
 			splitDone = true
 		elseif sep == "parens" then
-			Stage(r, g, b, alpha, " (" .. pctFmt .. ")", percent)
-			StageAmount(dr, dg, dbCol, alpha, max, style, exact)
-			Stage(dr, dg, dbCol, alpha, slash)
-			StageAmount(r, g, b, alpha, power, style, exact)
+			Stage(r, g, b, 1, " (" .. pctFmt .. ")", percent)
+			StageAmount(dr, dg, dbCol, 1, max, style, exact)
+			Stage(dr, dg, dbCol, 1, slash)
+			StageAmount(r, g, b, 1, power, style, exact)
 		else
-			Stage(r, g, b, alpha, pctFmt, percent)
-			Stage(dr, dg, dbCol, alpha, div)
-			StageAmount(dr, dg, dbCol, alpha, max, style, exact)
-			Stage(dr, dg, dbCol, alpha, slash)
-			StageAmount(r, g, b, alpha, power, style, exact)
+			Stage(r, g, b, 1, pctFmt, percent)
+			Stage(dr, dg, dbCol, 1, div)
+			StageAmount(dr, dg, dbCol, 1, max, style, exact)
+			Stage(dr, dg, dbCol, 1, slash)
+			StageAmount(r, g, b, 1, power, style, exact)
 		end
 	elseif resolved == "missing" or resolved == "exactmiss" then
 		local lr, lg, lb = Rgb(LOST)
 		local miss = SecretAmount(UnitPowerMissing(unit), style, exact)
 		Stage(lr, lg, lb, UnitPowerPercent(unit, nil, false, c.hurt), "-%s", miss)
 	end
-	Flush(segs, side)
+	Flush(segs, side, alpha)
 	if splitFs and not splitDone then Segment(splitFs, 1, 1, 1, 1, "") end
 end
 

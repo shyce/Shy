@@ -1,40 +1,34 @@
--- Shy.Alarm: what must be seen now (breath running out, fatigue, your health low and what to drink). The
--- head's make in the alarm's colors: the circle in the arrow's make with an exclamation mark (or what it is
--- about), a tall plaque of weave, white words, a light round it. It is one piece in one motion:
+-- Shy.Alarm: big urgent alerts, such as breath running out, fatigue or low health. One shows at a time. "The head" is
+-- the round piece at the top of the screen that also shows the guide's arrow (Notices.lua, Top.lua).
 --
---   warning (`warn`)  the head itself becomes it, in amber: the mark in its circle, its plate the weave,
---                     draining. It takes the place of the guide's arrow (it is the head's first voice).
---   urgent (`fly`)    the head flashes red, then the alert leaves it and travels down to "Urgent alerts" under
---                     your character (slow, fast, slow, growing to that place's size), the head its guide
---                     again behind it; it lands with a flash and beats there, quicker as it runs out.
---   gone              from under your character it goes back up into the head, quickly, and is gone.
---   quiet             (your health, which can run low again and again in a fight) it stands at the end
---                     only, at the strength its owner gives, its light beating slowly; it never flies.
+--   warning (`warn`)  shown in the head, in place of the arrow. Amber unless `color` is given.
+--   urgent (`fly`)    the head flashes red, then the alert moves down to its place under your character (the
+--                     "Urgent alerts" piece) and pulses there, faster once `share` is low. When cleared, it moves
+--                     back up into the head and disappears.
+--   quiet (neither)   shows under your character only, without moving, with a slow pulse. For things that come and go
+--                     often in combat, such as low health.
 --
 --   Shy.Alarm.Raise(id, {
---       priority = 10,                    -- the highest raised shows
---       warn = true, or fly = true,       -- a warning or urgent (else quiet)
---       title = "Breath",                 -- the plate's words
---       under = "Major Healing Potion",   -- optional: the line under them
---       right = "13s",                    -- optional: at the plate's right end (in the head, at the end of the title's line)
---       icon = fileID | path,             -- a picture in the circle (round; dim = true greys it: not ready), or
---       sign = name | path,               -- a head sign (Shy.Top.Make.SIGNS), a hover glyph's name or a file
---                                         -- drawn for 24 units, in the circle's light (else the exclamation
---                                         -- mark)
---       color = { r, g, b },              -- optional: a warning's own color (breath's blue, as its bar in the drawer);
---                                         -- urgent is crimson whatever it is about
---       share = 0.6,                      -- optional: the weave drains to this share; under LOW it beats quicker
---                                         -- (a secret, your health as the game evaluates it, is shown as is)
---       alpha = function() end,           -- optional, quiet: its strength, read on Raise and Update (may be a
---                                         -- secret: a curve's result on your health)
---       covers = "BREATH",                -- optional: what it says in another's place (a mirror timer's bar
---                                         -- steps aside while it shows: Shy.Alarm.Covers)
---   })                                    -- raised again, it is updated in place
---   Shy.Alarm.Update(id)                  -- read again
+--       priority = 10,                    -- the highest one shows
+--       warn = true, or fly = true,       -- see above
+--       title = "Breath",
+--       under = "Major Healing Potion",   -- optional: a second line
+--       right = "13s",                    -- optional: text at the right end
+--       icon = fileID | path,             -- a round picture in the circle (dim = true greys it), or
+--       sign = name | path,               -- a head sign (Shy.Top.Make.SIGNS), a hover glyph's name or a file drawn
+--                                         -- for 24 units. Default: an exclamation mark
+--       color = { r, g, b },              -- optional: a warning's color. Urgent and quiet are always crimson.
+--       share = 0.6,                      -- optional: how full the bar behind the text is, 0 to 1. Below LOW it
+--                                         -- pulses faster. May be secret, but then the pulse stays slow.
+--       alpha = function() end,           -- optional, quiet only: returns the opacity, called on Raise and Update.
+--                                         -- May be secret.
+--       covers = "BREATH",                -- optional: the mirror timer it replaces (see Covers)
+--   })                                    -- with the same id again, it's updated in place
+--   Shy.Alarm.Update(id)                  -- redraws it after you changed its table
 --   Shy.Alarm.Clear(id)
---   Shy.Alarm.Up()                        -- the id showing, or nil
---   Shy.Alarm.Covers(what)                -- does the alert up now say this (its `covers`)
--- Bus: SHY_ALARM when what is up, or what it covers, changes.
+--   Shy.Alarm.Up()                        -- the id of the alert showing, or nil
+--   Shy.Alarm.Covers(what)                -- whether the alert showing has this as its `covers`
+-- Bus: SHY_ALARM when the alert showing, or its `covers`, changes.
 
 local Shy = Shy
 local HUD, UI, B, Theme = Shy.HUD, Shy.UI, Shy.Brand, Shy.Theme
@@ -43,52 +37,52 @@ local MEDIA = Shy.MEDIA
 local A = {}
 Shy.Alarm = A
 
-local CIRCLE, FACE = 46, 56        -- the circle (Dial, drawn 46 across in a 56 canvas), as the head's
+local CIRCLE, FACE = 46, 56        -- the circle, and the canvas it's drawn in (Dial). Same as the head's.
 local R = CIRCLE / 2
-local TALL = 34                    -- the tall plaque, centred on the circle
+local TALL = 34                    -- the plate's height
 local PLATE_Y = (CIRCLE - TALL) / 2
-local INSET, END, GAP = 10, 12, 12 -- circle to words; words to the point; the words to what stands at the right
-local POINT = 15                   -- the tall plaque's pointed end
+local INSET, END, GAP = 10, 12, 12 -- circle to text, text to the pointed end, text to `right`
+local POINT = 15                   -- width of the plate's pointed end
 local LIGHT = 12
-local PICTURE = 40                 -- a picture in the circle: its face (41 across, inside the ring's dark line)
-local ZOOM = 0.08                  -- an icon's square frame, cut away on each side so its art fills the round
-local ALERT = "alert"              -- the exclamation mark: a head sign (Shy.Top.Make.SeatSign), filling the face
-local BEAM, BEAM_ALPHA = 0.8, 0.35 -- the light in the circle's middle, as the head's
+local PICTURE = 40                 -- the picture in the circle, just inside the ring's dark line
+local ZOOM = 0.08                  -- cut off each side of an icon, to hide its square border
+local ALERT = "alert"              -- the exclamation mark's name in Shy.Top.Make.SIGNS
+local BEAM, BEAM_ALPHA = 0.8, 0.35 -- the light in the circle's middle, same as the head's
 local TITLE, UNDER, RIGHT = 16, 11, 18
-local LEAST = 150                  -- the words never narrower
-local HALO = 26                    -- how far the light reaches past the plate
--- The motion, in seconds: the head red before it goes, travelling down, settling as it lands, going back
--- up; then a beat every BEAT (QUICK under LOW of its share left), its swell taking SWELL of it.
+local LEAST = 150                  -- the text area's least width
+local HALO = 26                    -- how far the glow reaches past the plate
+-- Seconds. The head stays red for HOLD, the alert moves down for TRAVEL and shrinks to its size in SETTLE. HOME is the
+-- way back up. A pulse comes every BEAT (every QUICK when `share` is below LOW) and takes the SWELL part of it.
 local HOLD, TRAVEL, SETTLE, HOME = 0.45, 0.65, 0.3, 0.25
 local BEAT, QUICK, LOW, SWELL = 1.1, 0.55, 0.35, 0.4
-local OVER = 1.07                  -- how much larger than its end size it arrives, before it settles
-local VOICE = 100                  -- the head's voice for it: over every other
+local OVER = 1.07                  -- it arrives this much larger than its final size
+local VOICE = 100                  -- its priority in the head, above everything else
 local CRIMSON = Theme.COMBO[#Theme.COMBO]   -- urgent
-local AMBER = Theme.COMBO[3]               -- coming
+local AMBER = Theme.COMBO[3]                -- warning
 local WHITE = { 1, 1, 1 }
 local SAMPLE = { title = "Breath", sign = "breath", right = "13s", share = 0.45 }
 
 local alarms = {}                  -- id -> def
 local up                           -- the id showing
-local head, to                     -- where it starts (the head's box) and ends (layout mode's box)
+local head, to                     -- the frames it moves from and to
 local card
-local stage, since                 -- "warn", "fly", "quiet" or "home", and since when (GetTime)
-local driver                       -- runs Tick each frame, only while the card moves or beats (a stage but "warn")
-local back                         -- going home: where it was, { x, y, scale }
-local unseen = false               -- a quiet alert at no strength at all (your health whole): it stands unseen, and still
--- A quiet alert: laid as it is raised, read again or its end moves (fresh); its beat run by the game meanwhile (beating).
+local stage, since                 -- "warn", "fly", "quiet" or "home", and the GetTime() it began
+local driver                       -- runs Tick each frame while the card moves or pulses by script
+local back                         -- where "home" started: { x, y, scale }
+local unseen = false               -- a quiet alert with opacity 0
+-- fresh: Tick has to place the quiet alert again. beating: its pulse animation is running.
 local quiet = { fresh = true, beating = false }
 
--- What an alert says, but for its share: kept as it was last laid (a card's `laid`, the head's voice), to tell
--- a new share from new words. Words the game keeps secret can't be compared: taken as new.
+-- Everything an alert says except `share`. Compared with last time, so a new share alone redraws nothing else. A
+-- secret can't be compared and counts as changed.
 local SAID = { "title", "under", "right", "icon", "sign", "dim" }
 local function Same(a, b)
 	if issecretvalue(a) or issecretvalue(b) then return false end
 	return a == b
 end
 
--- The alert as drawn: a frame as wide as the plate and the circle's half either side, so it is centred on
--- the plate. Card(parent) -> c; c:Set(def) lays it to fit its words (c.laid = nil: again, whatever it says).
+-- Card(parent) -> c, the alert's frame. It's half a circle wider than the plate on both sides, to keep the plate
+-- centered. c:Set(def) fills and sizes it. Set c.laid = nil first to redo everything even if the text is the same.
 local function Card(parent)
 	local Make = Shy.Top.Make
 	local c = CreateFrame("Frame", nil, parent)
@@ -97,7 +91,6 @@ local function Card(parent)
 	c.plate = CreateFrame("Frame", nil, c)
 	c.plate:SetPoint("TOP", 0, -PLATE_Y)
 	c.plate:SetHeight(TALL)
-	-- The light round the whole plate, under everything.
 	c.halo = c:CreateTexture(nil, "BACKGROUND", nil, -8)
 	c.halo:SetTexture(B.GLOW)
 	c.halo:SetPoint("TOPLEFT", c.plate, "TOPLEFT", -HALO - R, HALO)
@@ -120,7 +113,7 @@ local function Card(parent)
 	c.glow:SetTexture(B.GLOW)
 	c.glow:SetSize(CIRCLE * 1.8, CIRCLE * 1.8)
 	c.glow:SetPoint("CENTER", c.plate, "LEFT")
-	-- The flash it lands with: a ring of light out of the circle.
+	-- The flash when it lands.
 	c.burst = over:CreateTexture(nil, "OVERLAY", nil, 2)
 	c.burst:SetTexture(B.GLOW)
 	c.burst:SetPoint("CENTER", c.plate, "LEFT")
@@ -138,7 +131,7 @@ local function Card(parent)
 	c.round:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 	c.round:SetAllPoints(c.picture)
 	c.picture:AddMaskTexture(c.round)
-	-- Behind the exclamation mark, the head's arrow's make: the weave on the dark face and a light in its middle.
+	-- weave, beam: behind a sign, drawn like the head's arrow.
 	c.weave = over:CreateTexture(nil, "ARTWORK", nil, 3)
 	UI.Mipped(c.weave, MEDIA .. "HatchDisc")
 	c.weave:SetSize(PICTURE, PICTURE)
@@ -150,7 +143,7 @@ local function Card(parent)
 	c.sign = over:CreateTexture(nil, "OVERLAY")
 	c.sign:SetPoint("CENTER", c.face, "CENTER")
 	UI.Concentric(c.glow, c.burst, c.face, c.picture, c.weave, c.beam, c.sign)
-	-- A light that sweeps along the plate on each beat, kept to the plaque by the weave's mask.
+	-- Moves along the plate on each pulse. The bar's mask keeps it inside the plate.
 	c.sweep = c.drain.window:CreateTexture(nil, "OVERLAY")
 	UI.Mipped(c.sweep, MEDIA .. "Sheen")
 	c.sweep:SetBlendMode("ADD")
@@ -167,8 +160,7 @@ local function Card(parent)
 
 	function c:Set(def)
 		local tone = def.warn and (def.color or AMBER) or CRIMSON
-		-- Raised again saying what it said (air counts ten times a second, health at its every change): only the
-		-- weave moves, nothing is laid again.
+		-- Breath raises this ten times a second and health on every change, mostly with only a new share.
 		local laid = self.laid
 		local same = laid ~= nil and laid.tone == tone
 		for _, key in ipairs(SAID) do
@@ -217,7 +209,6 @@ local function Card(parent)
 		local plate = 2 * math.ceil((R + INSET + words + (right > 0 and GAP + right or 0) + END + POINT) / 2)
 		self.plate:SetWidth(plate)
 		self:SetWidth(plate + 2 * R)
-		-- The two lines as a block on the plate's middle; what stands at the right on the middle too.
 		local under = def.under ~= nil and def.under ~= ""
 		self.title:ClearAllPoints()
 		self.under:ClearAllPoints()
@@ -232,7 +223,7 @@ local function Card(parent)
 	return c
 end
 
--- Where a place's middle stands, in UIParent's units, and the alert's scale there.
+-- A frame's center in UIParent's units, and its scale.
 local function Spot(box)
 	local x, y = box:GetCenter()
 	local k = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
@@ -243,8 +234,7 @@ local function Out(u) return 1 - (1 - u) ^ 3 end
 local function In(u) return u ^ 3 end
 local function InOut(u) return u < 0.5 and 4 * u ^ 3 or 1 - (2 - 2 * u) ^ 3 / 2 end
 
--- The alert's middle at x, y (UIParent's units), at a scale: laid only where that is another place or scale (a
--- quiet alert stands still, and is asked this at every frame).
+-- Centers the alert on x, y (UIParent's units) at a scale. Skips the work when nothing changed.
 local put = {}
 local function Put(x, y, scale)
 	if put.x == x and put.y == y and put.scale == scale then return end
@@ -253,7 +243,7 @@ local function Put(x, y, scale)
 	card:ClearAllPoints()
 	card:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / scale, y / scale)
 end
--- A region's alpha, set only when it is another (in the screen's 8-bit steps).
+-- Sets a region's alpha only when it differs by a step the screen can show (1/255).
 local function Alpha(region, a)
 	a = math.floor(a * 255 + 0.5) / 255
 	if region.shyAlpha ~= a then
@@ -262,13 +252,12 @@ local function Alpha(region, a)
 	end
 end
 
--- A heartbeat: a swell and a fall at the start of each beat, then rest. Returns how far it swells (0 to 1)
--- and how far through the swell it is (0 to 1, nil at rest).
+-- Seconds from one pulse to the next. A secret share can't be compared.
 local function Period(def)
-	-- (A share that is a secret, your health's, is the game's to lay, never compared here.)
 	local plain = def.share ~= nil and not issecretvalue(def.share)
 	return (plain and def.share < LOW) and QUICK or BEAT
 end
+-- The pulse at `now`: its strength (0 to 1), and how far through it is (0 to 1, nil during the rest after it).
 local function Beat(now, def)
 	local period = Period(def)
 	local u = (now % period) / period
@@ -276,8 +265,8 @@ local function Beat(now, def)
 	return math.sin(math.pi * u / SWELL), u / SWELL
 end
 
--- A quiet alert's beat, run by the game (no Lua a frame): a region swells from `low` to `high` at the start of each
--- beat (rising as a sine does, then falling) and rests at `low` for the rest of it, in step with Beat's clock.
+-- The same pulse for a quiet alert as an animation group on a region's alpha, `low` to `high` and back, so no Lua runs
+-- each frame. Stays in step with Beat.
 local function Beats(region, low, high, period)
 	local group = region.shyBeat
 	if not group then
@@ -314,7 +303,7 @@ local function Unbeat()
 	card.glow.shyBeat:Stop()
 end
 
--- The sweep along the plate, `along` of the way across (nil: none).
+-- Places the light that moves along the plate. along: 0 to 1, nil hides it.
 local function Sweep(along)
 	local sweep = card.sweep
 	if not along then
@@ -328,10 +317,9 @@ local function Sweep(along)
 	Alpha(sweep, 0.55 * math.sin(math.pi * along))
 end
 
--- The head's voice: the alarm in the head (a warning, or urgent before it leaves), or none. Said again with
--- only its share changed, the head moves its weave and lays nothing (Shy.Notices.Share).
-local voiced                       -- the voice the head has for it now
-local revoice = false              -- said whole the next time, whatever it says (the look or the font changed)
+-- Shows the alert in the head, or removes it (def nil). When only the share changed, Shy.Notices.Share is enough.
+local voiced                       -- the table last given to Shy.Notices.Voice
+local revoice = false              -- send it in full next time: the look or font changed
 local function Voice(def, tone)
 	if not def then
 		if voiced then
@@ -347,13 +335,12 @@ local function Voice(def, tone)
 		return
 	end
 	revoice = false
-	-- (The plate is a bar: as long as its own words, whatever was said before it.)
 	voiced = { priority = VOICE, glyph = glyph, color = tone, fill = tone, share = def.share, pulse = true, title = def.title, titleColor = WHITE,
 		under = def.under, right = def.right }
 	Shy.Notices.Voice("alarm", voiced)
 end
 
--- Every frame while it moves (its own clock: the alert is hidden while the head speaks for it).
+-- One step of the movement. Runs from `driver`, because the card is hidden while the head shows the alert.
 local function Tick()
 	if quiet.beating and (stage ~= "quiet" or unseen) then Unbeat() end
 	if not stage or stage == "warn" then
@@ -362,8 +349,7 @@ local function Tick()
 	end
 	local now = GetTime()
 	local t = now - since
-	-- A quiet alert stands where it ends and only its light beats, slowly, run by the game: laid as it is raised or
-	-- read again (quiet.fresh, Show), and nothing a frame. Unseen, it doesn't beat.
+	-- A quiet alert is placed once and then needs no more frames.
 	if stage == "quiet" then
 		driver:Hide()
 		if not quiet.fresh then return end
@@ -385,7 +371,6 @@ local function Tick()
 	Sweep(nil)
 	local x1, y1, s1 = Spot(to)
 	if stage == "home" then
-		-- Back up into the head, quickly, and gone.
 		local x0, y0, s0 = Spot(head)
 		local u = math.min(1, t / HOME)
 		local e = In(u)
@@ -398,7 +383,7 @@ local function Tick()
 		return
 	end
 	local def = alarms[up]
-	-- Urgent: the head is red for HOLD, then the alert leaves it.
+	-- "fly" from here on.
 	local x0, y0, s0 = Spot(head)
 	t = t - HOLD
 	if t < 0 then return end
@@ -413,7 +398,6 @@ local function Tick()
 		Alpha(card.halo, 1)
 		Alpha(card.glow, 1)
 	elseif t < TRAVEL + SETTLE then
-		-- Landing: it settles to its size and a flash rings out of the circle.
 		local u = (t - TRAVEL) / SETTLE
 		Put(x1, y1, s1 * (OVER - (OVER - 1) * Out(u)))
 		Alpha(card.burst, 1 - u)
@@ -428,10 +412,11 @@ local function Tick()
 	end
 end
 
--- Off the screen: an alert standing under your character goes back up into the head first.
+-- Takes the alert off the screen. An urgent one under your character moves back up into the head first.
 local function Away()
 	Voice(nil)
-	if card:IsShown() and stage ~= "home" then
+	-- A quiet alert may be up but invisible, so moving it would make it appear.
+	if card:IsShown() and stage == "fly" then
 		local x, y = card:GetCenter()
 		local scale = card:GetScale()
 		local k = card:GetEffectiveScale() / UIParent:GetEffectiveScale()
@@ -462,7 +447,7 @@ local function Show()
 	end
 	local now = def.fly and "fly" or def.warn and "warn" or "quiet"
 	if up ~= was or now ~= stage then
-		-- A warning turned urgent goes on from the head as it is; anything else begins now.
+		-- A warning that turns urgent is already in the head, so it waits there only half as long.
 		if now == "fly" and stage == "warn" and up == was then since = GetTime() - HOLD / 2 else since = GetTime() end
 		if now ~= "quiet" then card:Hide() end
 		stage = now
@@ -477,7 +462,7 @@ local function Show()
 		Voice(nil)
 		local strength
 		if def.alpha then strength = def.alpha() end
-		-- (A strength the game keeps to itself is handed on as it is, and the alert beats: it may well show.)
+		-- SetAlpha takes a secret. We can't tell whether it's 0, so the alert pulses.
 		local plain = not issecretvalue(strength)
 		if plain and strength == nil then strength = 1 end
 		unseen = plain and strength == 0
@@ -497,8 +482,8 @@ function A.Covers(what)
 	return def ~= nil and def.covers == what
 end
 
--- Shown again, and told on the bus when what is up, or what it covers, changed.
-local said = {}   -- (empty: the first telling always goes out)
+-- Redraws, and fires SHY_ALARM if the alert showing or its `covers` changed.
+local said = {}
 local function Tell()
 	Show()
 	local def = up and alarms[up]
@@ -524,7 +509,7 @@ function A.Clear(id)
 	Tell()
 end
 
--- The end as layout mode shows it: the alert at the place's size.
+-- The example Edit Mode shows.
 local function Sample(parent)
 	local c = Card(parent)
 	c:Set(SAMPLE)
@@ -534,7 +519,6 @@ end
 
 local function Build()
 	if card then return end
-	-- It starts in the head and ends under your character.
 	head = Shy.Notices.Plate():GetParent()
 	local probe = Sample(UIParent)
 	local w, h = probe:GetWidth(), probe:GetHeight()
@@ -546,20 +530,19 @@ local function Build()
 	})
 	Sample(to):SetPoint("CENTER")
 	card = Card(UIParent)
-	-- Over the screen's pieces (theirs is MEDIUM) on its way down, under every window: setup and settings stay on top.
+	-- Above the HUD pieces (MEDIUM), below our windows.
 	card:SetFrameStrata("HIGH")
 	card:Hide()
 	driver = CreateFrame("Frame")
 	driver:SetScript("OnUpdate", Shy.Clocked("alarm: frame", Tick))
-	-- (Its end put elsewhere while a quiet alert sleeps between two beats: it goes there at once.)
+	-- A quiet alert runs no frames, so it has to be told when its place moves.
 	hooksecurefunc(to, "SetPoint", Shy.Clocked("alarm: its end moved", function()
 		if stage ~= "quiet" or unseen then return end
 		quiet.fresh = true
 		driver:Show()
 	end))
 	Shy:On("SHY_HUD_LAYOUT", Show)
-	-- (Another look or font: the alert up is laid again, its words measured anew. Its plaque is
-	-- dressed by Top's own listener as the card shows, or by card:Set while an alert is up.)
+	-- After a new look or font the text has to be measured again.
 	local function Again()
 		card.laid, revoice = nil, true
 		Show()

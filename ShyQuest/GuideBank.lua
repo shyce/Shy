@@ -1,8 +1,5 @@
--- Bank steps done for you. A live step's `deposit` lines name what to put away and its `withdraw`
--- lines what to take out (GuideChecks.lua judges them: .bankdeposit, .bankwithdraw). When the bank
--- opens, those items are moved, the same way GuideTalk.lua accepts the guide's quests. Holding Shift
--- as it opens leaves it all to the player. Nothing else in the bags or the bank is touched, and
--- nothing is bought.
+-- Puts away and takes out what a live guide step says to, when you open your bank. Hold Shift as it opens to stop it.
+-- GuideChecks.lua decides when those tasks are done.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -11,7 +8,7 @@ local Ids = G.lib.Ids
 
 local CHARACTER = Enum.BankType.Character
 
--- The items a live step says to deposit or withdraw: { [item] = true }, and how many lines said so.
+-- Returns the items of the live steps' open tasks with this command, as { [item] = true }, and how many there are.
 local function Wanted(command)
 	local out, count = {}, 0
 	for _, entry in ipairs(G.active or {}) do
@@ -27,7 +24,7 @@ local function Wanted(command)
 	return out, count
 end
 
--- Moves every stack of the wanted items out of the containers: into the bank (deposit) or into the bags.
+-- Moves every stack of the wanted items from these bags or bank tabs to the other side. Returns how many.
 local function Move(containers, wanted, deposit)
 	local moved = 0
 	for _, bag in ipairs(containers) do
@@ -56,7 +53,7 @@ local function AtBank()
 	if put > 0 then said[#said + 1] = ("put %d in the bank"):format(put) end
 	if took > 0 then said[#said + 1] = ("took %d out"):format(took) end
 	T:Print(("For the guide: %s."):format(table.concat(said, ", ")))
-	-- (The bank's counts settle a moment later: the lines are judged again then.)
+	-- The item counts take a moment to update.
 	C_Timer.After(0.5, function() ns.Refresh() end)
 end
 

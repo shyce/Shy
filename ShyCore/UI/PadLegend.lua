@@ -1,58 +1,56 @@
--- Shy.UI's look for the game's gamepad legend: the panel at the top left in gamepad mode that says what the pad's
--- keys do now (in the world, a targeting modifier held, both held, in the menus, inspecting the HUD).
--- (A part of Shy.UI: what it shares with the others comes and goes through ns.ui. UI.lua says what each holds.)
+-- Part of Shy.UI: draws the game's gamepad legend in the theme's look. That's the panel at the top left in gamepad mode that
+-- says what the buttons do right now. UI.lua lists all the parts.
 
 local _, ns = ...
 local P = ns.ui
 local UI, C = Shy.UI, Shy.UI.colors
 
--- The game's legend (GamepadPersistentInputLegend, Blizzard_Gamepad) keeps groups of prompts and shows one at a time
--- as its state asks. Ours reads the group shown, word for word and key for key as the game has it, and lays it in
--- the family's housing and glyphs (UI.PadGlyph) in the same corner; the game's own is faded out (its alpha only)
--- while ours stands. Nothing of the game's is written or called: each group's background tells ours, by its own
--- showing and hiding, when to look again (HookScript), and while ours is up the events that change a prompt's words
--- (a target's mark, the pet, the group, a setting) do too. Nothing runs between.
---   UI.PadLegend()   ours (for a look that dresses it, and for tests)
+-- The game's legend (GamepadPersistentInputLegend) has groups of prompts and shows one at a time. This copies the shown
+-- group's text and buttons into our panel and sets the game's legend to alpha 0. Only its alpha is touched. It updates
+-- when a group's background shows or hides, and on the events in EVENTS while ours is up.
+--   UI.PadLegend() -> our panel, or nil before login. panel.cells: a list of { glyphs, text, mark }
+-- GLYPH to MARK are sizes and gaps. MARK is the raid target icon next to some prompts.
 local LEG = {
 	GLYPH = 20, ROW = 26, SIDE = 12, TOP = 10, APART = 4, WORDS = 6, COLUMN = 22, RULE = 6, MARK = 15,
 	EVENTS = { "PLAYER_TARGET_CHANGED", "RAID_TARGET_UPDATE", "GROUP_ROSTER_UPDATE", "CVAR_UPDATE", "GAME_PAD_ACTIVE_CHANGED" },
 	cells = {}, hooked = setmetatable({}, { __mode = "k" }),
-	xs = {}, ys = {}, colOf = {}, rowOf = {}, widths = {},
+	xs = {}, ys = {}, setX = {}, setY = {}, colOf = {}, rowOf = {}, widths = {},   -- LEG.Look refills these
 }
 local NONE = {}
--- (The game's fields as its templates keep them on its frames: read as they are, never through anything else.)
+-- Returns a field of a game frame if it's a table.
 local function Field(t, key)
 	local v = type(t) == "table" and rawget(t, key) or nil
 	return type(v) == "table" and v or nil
 end
 
--- The game's words, its color codes taken off (ours inks them).
+-- Removes color codes, because we color the text ourselves.
 local function Plain(text)
 	if type(text) ~= "string" then return "" end
 	return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 end
 
--- The group the game shows now, and whether it heads its prompts with its first row.
+-- Returns the group the game shows now, whether its first row is a header, and its name.
 function LEG.Shown(legend)
 	local headers = Field(legend, "headers") or NONE
 	for name, group in pairs(Field(legend, "groups") or NONE) do
 		local back = group[1]
-		if back and back:IsShown() then return group, headers[name] == true end
+		if back and back:IsShown() then return group, headers[name] == true, name end
 	end
 end
 
--- A cell of ours: up to two glyphs, its words, a target's mark (the raid icon the next press puts on).
+-- Returns our cell for one prompt: up to two button icons, text, and the raid target icon the next press sets. LEG.Paging
+-- adds a third icon to the cell it fills.
 function LEG.Cell(i)
 	local cell = LEG.cells[i]
 	if cell then return cell end
 	local panel = LEG.frame
-	cell = { glyphs = { UI.PadGlyph(panel, LEG.GLYPH), UI.PadGlyph(panel, LEG.GLYPH) }, text = UI.Text(panel, "", UI.TYPE.label) }
+	cell = { keys = {}, glyphs = { UI.PadGlyph(panel, LEG.GLYPH), UI.PadGlyph(panel, LEG.GLYPH) }, text = UI.Text(panel, "", UI.TYPE.label) }
 	cell.mark = panel:CreateTexture(nil, "OVERLAY")
 	LEG.cells[i] = cell
 	return cell
 end
 
--- One of the game's prompts read: its keys, words, whether it can be pressed now, where it stands in its group.
+-- Copies one of the game's prompts into a cell. off: it can't be pressed now, which the game shows by fading its text.
 local function Read(entry, cell)
 	local n = 0
 	for _, icon in ipairs(Field(entry, "InputIcons") or NONE) do
@@ -62,7 +60,7 @@ local function Read(entry, cell)
 			cell.keys[n] = key
 		end
 	end
-	cell.keys[n + 1], cell.keys[n + 2] = nil, nil
+	for k = n + 1, #cell.keys do cell.keys[k] = nil end
 	local desc = Field(entry, "ControlDescText")
 	local fs = Field(desc, "FontString")
 	cell.words = Plain(fs and fs:GetText())
@@ -73,6 +71,27 @@ local function Read(entry, cell)
 	cell.x, cell.y = x or 0, y or 0
 end
 
+-- The game names the buttons that change the action page only while both shoulder buttons are held (its MODIFIER group: the
+-- held buttons first, then the next page). This fills a cell with all three, to show at rest too, on a row below `low`.
+-- Returns false if the game's group isn't laid out like that.
+function LEG.Paging(legend, i, x, low)
+	local group = Field(Field(legend, "groups"), "MODIFIER")
+	local held, press = Field(group, 2), Field(group, 3)
+	if not (held and press) then return false end
+	local cell = LEG.Cell(i)
+	Read(press, cell)
+	local key = cell.keys[1]
+	if not key or cell.words ~= PROMPT_NEXT_ACTION_PAGE then return false end
+	local words = cell.words
+	Read(held, cell)
+	cell.glyphs[3] = cell.glyphs[3] or UI.PadGlyph(LEG.frame, LEG.GLYPH)
+	cell.keys[#cell.keys + 1] = key
+	cell.words, cell.off, cell.marker = words, false, nil
+	cell.x, cell.y = x, low - 1
+	return true
+end
+
+-- Refills `list` with the keys of `set`, sorted.
 local function Sorted(list, set, after)
 	for i = #list, 1, -1 do list[i] = nil end
 	for value in pairs(set) do list[#list + 1] = value end
@@ -82,34 +101,40 @@ end
 local function Up(a, b) return a < b end
 local function Down(a, b) return a > b end
 
--- Ours laid as the game's group stands now, or put away (none shown, out of gamepad mode).
+-- Lays out our panel to match the game's, or hides it.
 function LEG.Look()
 	LEG.due = nil
 	local legend = rawget(_G, "GamepadPersistentInputLegend")
 	local panel = LEG.frame
 	if not (legend and panel) then return end
-	local group, headed = nil, false
+	local group, headed, name = nil, false, nil
 	local on = UI.PadOn()
-	if on then group, headed = LEG.Shown(legend) end
-	if not on then legend:SetAlpha(1) end   -- (out of gamepad mode: the game's as it ships)
+	if on then group, headed, name = LEG.Shown(legend) end
+	if not on then legend:SetAlpha(1) end
 	if not group then
 		panel:Hide()
 		return
 	end
-	-- Its prompts, read: each one's column and row by where the game stood it.
-	local used, xs, ys = 0, {}, {}
+	-- Prompts the game placed at the same x are a column, at the same y a row.
+	local used, xs, ys = 0, wipe(LEG.setX), wipe(LEG.setY)
+	local first, low = 0, 0
 	for _, entry in ipairs(group) do
 		if Field(entry, "InputIcons") then
 			used = used + 1
 			local cell = LEG.Cell(used)
-			cell.keys = cell.keys or {}
 			Read(entry, cell)
 			xs[cell.x], ys[cell.y] = true, true
+			if used == 1 then first = cell.x end
+			low = math.min(low, cell.y)
 		end
 	end
 	if used == 0 then
 		panel:Hide()
 		return
+	end
+	if name == "GAMEPLAY" and LEG.Paging(legend, used + 1, first, low) then
+		used = used + 1
+		ys[low - 1] = true
 	end
 	local cols, rows = Sorted(LEG.xs, xs, Up), Sorted(LEG.ys, ys, Down)
 	local colOf, rowOf, widths = LEG.colOf, LEG.rowOf, LEG.widths
@@ -118,15 +143,15 @@ function LEG.Look()
 	wipe(widths)
 	for i, x in ipairs(cols) do colOf[x] = i end
 	for i, y in ipairs(rows) do rowOf[y] = i end
-	-- Each cell laid within itself (its glyphs, its words, its mark), and the widest of each column known.
+	-- Works out each cell's inner positions and each column's width.
 	local per = UI.Per(panel)
 	local function Px(units) return UI.Px(units, per) end
 	local headWide = 0
 	for i = 1, used do
 		local cell = LEG.cells[i]
 		local x = 0
-		for k = 1, 2 do
-			local g, key = cell.glyphs[k], cell.keys[k]
+		for k, g in ipairs(cell.glyphs) do
+			local key = cell.keys[k]
 			g:SetShown(key ~= nil)
 			if key then
 				local w, inset = g:Set(key)
@@ -160,7 +185,7 @@ function LEG.Look()
 			widths[c] = math.max(widths[c] or 0, x)
 		end
 	end
-	-- The columns side by side, the head (if the group has one) over them all, a rule under it.
+	-- Places the columns side by side. A header goes above all of them, with a rule below it.
 	local lefts, left = {}, Px(LEG.SIDE)
 	for c = 1, #cols do
 		lefts[c] = left
@@ -168,14 +193,13 @@ function LEG.Look()
 	end
 	local width = math.max(left - Px(LEG.COLUMN), Px(LEG.SIDE) + headWide) + Px(LEG.SIDE)
 	local row, top = Px(LEG.ROW), Px(LEG.TOP)
-	local below = headed and Px(LEG.RULE) * 2 or 0   -- (the rule and its room, under the head)
+	local below = headed and Px(LEG.RULE) * 2 or 0   -- space for the rule
 	for i = 1, used do
 		local cell = LEG.cells[i]
 		local r = rowOf[cell.y]
 		local x0 = cell.head and Px(LEG.SIDE) or lefts[colOf[cell.x]]
 		local y0 = top + (r - 1) * row + ((headed and r > 1) and below or 0)
-		for k = 1, 2 do
-			local g = cell.glyphs[k]
+		for k, g in ipairs(cell.glyphs) do
 			if cell.keys[k] then
 				g:ClearAllPoints()
 				g:SetPoint("TOPLEFT", panel, "TOPLEFT", x0 + g.at - g.inset, -(y0 + Px((LEG.ROW - g:GetHeight()) / 2)))
@@ -193,7 +217,7 @@ function LEG.Look()
 	end
 	for i = used + 1, #LEG.cells do
 		local cell = LEG.cells[i]
-		for k = 1, 2 do cell.glyphs[k]:Hide() end
+		for _, g in ipairs(cell.glyphs) do g:Hide() end
 		cell.text:Hide()
 		cell.mark:Hide()
 	end
@@ -204,18 +228,19 @@ function LEG.Look()
 		LEG.rule:SetSize(width - Px(LEG.SIDE) * 2, UI.Px(1, per, 1))
 	end
 	local tall = top * 2 + #rows * row + below
+	-- Rounds the width to an even number of screen pixels.
 	if per then
 		local pixels = UI.Pixels(width, per)
 		width = (pixels + pixels % 2) / per
 	end
 	panel:SetSize(width, tall)
 	panel:Show()
-	legend:SetAlpha(0)   -- (the game's, faded while ours says it: never hidden, its own showing goes on)
+	legend:SetAlpha(0)   -- never hidden, because its groups' OnShow and OnHide drive ours
 	LEG.used = used
 end
 
--- Looked at again the next frame, once however many things asked. (The game's gamepad state changed: gamepad mode
--- came or went, the interface focused or not. The navigation's frames are looked over too: PAD.Sweep.)
+-- Updates next frame, once per frame at most. The legend changing also means the gamepad's state changed, so this is a good
+-- time for the sweep in UI\Gamepad.lua.
 function LEG.Soon()
 	if P.PAD and UI.PadOn() then P.PAD.SweepSoon() end
 	if LEG.due then return end
@@ -223,7 +248,7 @@ function LEG.Soon()
 	C_Timer.After(0, LEG.Look)
 end
 
--- Ours, made once the game's legend has its groups (as its variables load: before login is over).
+-- Runs at login, when the game's legend has its groups.
 function LEG.Make()
 	local legend = rawget(_G, "GamepadPersistentInputLegend")
 	local groups = Field(legend, "groups")
@@ -237,14 +262,13 @@ function LEG.Make()
 		LEG.rule = panel:CreateTexture(nil, "ARTWORK")
 		UI.Paint(LEG.rule, C.border)
 		panel:Hide()
-		-- While it shows: what changes a prompt's words or keys, as the game's own prompts hear it.
 		panel:SetScript("OnShow", function(self)
 			for _, event in ipairs(LEG.EVENTS) do self:RegisterEvent(event) end
 			self:RegisterUnitEvent("UNIT_PET", "player")
 		end)
 		panel:SetScript("OnHide", function(self) self:UnregisterAllEvents() end)
 		panel:SetScript("OnEvent", LEG.Soon)
-		panel.cells = LEG.cells   -- (what it lays, each { glyphs, text, mark }: for a look that dresses it, and tests)
+		panel.cells = LEG.cells
 		LEG.frame = panel
 	end
 	for _, group in pairs(groups) do

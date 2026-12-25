@@ -1,18 +1,12 @@
--- Bag space for quests.
---   Vendor errand: when bags are nearly full (LOW_SHARE of the slots or LOW_LEAST free), the nearest
---     vendor becomes a stop. It comes before the guide's step when close by or on the way
---     (R.Passing), otherwise it is a later row while within LISTED yards. With ShyBags the row makes
---     room either way: a click opens the bags with the cheapest things lit, each one droppable,
---     until there is room again, and it says so. With no shop in reach (or nothing a shop would
---     buy) the row has no place to go and only offers that click. Nobody is sent across the land
---     to make room. No row when ShyBags finds nothing that could go.
---   Shops: who really buys and sells is noted from the game's own windows and saved for the
---     account. Someone who showed no shop is never a stop again.
---   No room: when a quest's item or reward won't fit, or the game refuses a quest for bag space,
---     one chat line names the cheapest item and ShyBags highlights what could go (MakeRoom).
---   Card note: the leading step warns when it accepts or turns in a quest with no slot free.
--- ShyBags is optional. It supplies item values, and is told which items quests still need (Keep)
--- and which are left over from finished quests (Leftover). Free slots count ordinary bags only.
+-- Bag space.
+--   - The "sell" errand shows when your bags are nearly full. It leads to the nearest vendor, and with ShyBags a
+--     click opens your bags with the cheapest items lit so you can drop them.
+--   - When a quest item or reward won't fit, a chat line names the cheapest item, and the card warns you beforehand.
+--   - A small panel under the game's delete dialog says which quest still needs the item.
+--   - ShyBags learns from here which items your quests need (Keep, further down).
+-- ShyBags is optional. Without it, item values aren't known and the errand only shows near a vendor.
+--
+-- Free slots only count ordinary bags, not quivers or profession bags.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -23,21 +17,21 @@ local Bags = {}
 ns.Bags = Bags
 
 T.defaults.bags = {
-	sell = true,             -- a vendor as a stop on the card when the bags are nearly full
-	room = true,             -- name what could go when a quest needs a slot
+	sell = true,             -- the errand
+	room = true,             -- the chat line and the card's warning
 }
 
 local BACKPACK, LAST_BAG = 0, 4    -- Enum.BagIndex.Backpack to Bag_4
-local LOW_SHARE, LOW_LEAST = 0.1, 2
-local LISTED = 800           -- yards: with bags nearly full, a vendor this near gets a row on the card
-local LISTED_FULL = 2500     -- the same with no slot free
-local FULL_REACH = 300       -- yards: with no slot free, a vendor this near counts as on the way
+local LOW_SHARE, LOW_LEAST = 0.1, 2   -- nearly full: this share of the slots free, or this many if that's more
+local LISTED = 800           -- yards: how close a vendor must be for a row when bags are nearly full
+local LISTED_FULL = 2500     -- the same when they're full
+local FULL_REACH = 300       -- yards: when bags are full, a vendor this close counts as on the way
 local TOLD_EVERY = 8         -- seconds between chat lines about bag space
 
 local free, total, stale = 0, 0, true
-local put = false            -- "Not now": no vendor stop until there is room again
-local shop                   -- the shop the row led to when last weighed out of a fight (false: none): a fight keeps it
-local told = -TOLD_EVERY
+local put = false            -- true after "Not now", until there's room again
+local shop                   -- the vendor the row last led to, or false for none. Kept through combat
+local told = -TOLD_EVERY     -- GetTime() of the last chat line
 
 local function Shy_Bags()
 	local bags = Shy.addons.Bags
@@ -68,12 +62,11 @@ function Bags.Free()
 	return free, total
 end
 
--- The free-slot count at or below which bags are "nearly full".
 local function Low(slots)
 	return math.max(LOW_LEAST, math.floor(slots * LOW_SHARE))
 end
 
--- The cheapest droppable item per ShyBags: { name, link, value, ... } or nil.
+-- The cheapest item you could drop: { name, link, value, ... }, or nil. Needs ShyBags.
 local function Cheapest()
 	local shy = Shy_Bags()
 	return shy and shy:Cheapest(1)[1] or nil
@@ -127,9 +120,8 @@ local function Nearest()
 	end
 	return best, least
 end
-Bags.Vendor = Nearest
 
--- The vendor as a route errand (R.AddErrand), or nil.
+-- The "sell" errand.
 local function Find(lead)
 	if not T.db.bags.sell then return nil end
 	local open, slots = Bags.Free()
@@ -141,27 +133,23 @@ local function Find(lead)
 	end
 	if put then return nil end
 	local shy = Shy_Bags()
-	-- (With ShyBags: only while something in the bags could go, to a shop or dropped.)
+	-- Nothing you could sell or drop.
 	if shy and not Cheapest() then return nil end
 	local busy = InCombatLockdown() or UnitOnTaxi("player") or UnitIsDeadOrGhost("player")
-	-- The shop it leads to: one in passing, or near enough for a row; and only while something would sell there.
 	local at, yards = Nearest()
 	local passing = at ~= nil and not busy and R.Passing("sell", at.map, at.x, at.y, lead, open == 0 and FULL_REACH or nil)
 	if busy and shop ~= nil then
-		-- (In a fight, on a flight or dead nothing is on the way: the shop it led to before stands, so the row
-		-- says the same through every pull.)
+		-- Keep the same vendor, so the row doesn't change with every pull.
 		at = shop or nil
 	else
 		if at and ((not passing and yards > (open == 0 and LISTED_FULL or LISTED)) or (shy and not Sellable())) then at, passing = nil, false end
 		if not busy then shop = at or false end
 	end
-	-- (No shop in reach: a row all the same where a click can drop something. Without ShyBags there is none to open.)
+	-- With ShyBags there's still a row without a vendor, because you can drop things anywhere.
 	if not at and not shy then return nil end
 	local who = at and (at.npc.title and ("%s, %s"):format(at.npc.name, at.npc.title) or at.npc.name) or nil
 	local left = open == 0 and "bags full" or ("%d slot%s left"):format(open, open == 1 and "" or "s")
 	local full = open == 0 and "BAGS FULL" or "BAGS NEARLY FULL"
-	-- What to sell isn't listed here: the menu sorts the bags by worth instead (ShyBags, Sort), and a click
-	-- opens the bags with the cheapest things lit, each to drop (ShyBags, MakeRoom), until there is room again.
 	local function Sort()
 		shy:Sort("worth")
 	end
@@ -191,9 +179,7 @@ local function Find(lead)
 		map = at and at.map, x = at and at.x, y = at and at.y, thing = at and at.npc, who = at and at.npc.name,
 		mark = "sell",
 		first = passing or nil,
-		-- (With ShyBags a click makes room where you stand; the way to the shop is on the menu.)
 		click = shy and Drop or nil,
-		hint = shy and "Drop the cheapest" or nil,
 		hover = function()
 			return {
 				{ title = "To do", rows = todo },
@@ -222,12 +208,12 @@ local function Find(lead)
 	}
 end
 
--- Who keeps a shop
--- Only the running game says who buys and sells. A merchant window is a shop. A gossip window
--- with no goods to browse, or a quest giver with no gossip at all, is none (D.NoteShop).
+-- Who is a vendor
+-- The data can't say for sure, so this notes what each NPC offers when you talk to them. A merchant window means a
+-- vendor. Gossip without a shop option, or a quest window without gossip, means they aren't one.
 
-local BROWSE = 132060        -- Interface\GossipFrame\VendorGossipIcon
-local gossiped = {}          -- NPC ids whose gossip window opened this session
+local BROWSE = 132060        -- the icon of a gossip option that opens a shop (VendorGossipIcon)
+local gossiped = {}          -- [npc] = true once their gossip window has opened this session
 
 local function Talker()
 	local guid = UnitGUID("npc")
@@ -236,7 +222,7 @@ local function Talker()
 	return kind == "Creature" and tonumber(id) or nil
 end
 
--- Whether the open gossip window offers a shop. An icon that can't be read counts as one.
+-- Whether the open gossip window has a shop option. An icon that can't be read counts as one.
 local function Browses()
 	for _, option in ipairs(C_GossipInfo.GetOptions()) do
 		local icon = option.overrideIconID or option.icon
@@ -255,7 +241,6 @@ local function Shop(event)
 		gossiped[id] = true
 		if not Browses() then what = D.NO_SHOP end
 	elseif not gossiped[id] then
-		-- A quest window with no gossip before it.
 		what = D.NO_SHOP
 	end
 	if what and D.NoteShop(id, what) then ns.Refresh() end
@@ -263,7 +248,7 @@ end
 
 -- No room for a quest
 
--- Prints `why` with the cheapest item, and has ShyBags highlight what could go.
+-- Prints `why` with the cheapest item, and lights the items to drop in ShyBags until `need` slots are free.
 local function Tell(need, why)
 	if not T.db.bags.room then return end
 	local shy = Shy_Bags()
@@ -280,7 +265,7 @@ local function Tell(need, why)
 	end
 end
 
--- Whether the data says accepting the quest gives an item (kind "s": needed but not counted).
+-- Whether you get an item for accepting the quest. A goal of kind "s" is an item the quest needs but doesn't count.
 local function Gives(quest)
 	for _, token in ipairs(quest and quest.goals or {}) do
 		if token.kind == "s" then return true end
@@ -288,7 +273,7 @@ local function Gives(quest)
 	return false
 end
 
--- Whether an error message is one of the game's "inventory full" strings.
+-- Whether an error message says your bags are full.
 local function NoRoom(message)
 	if type(message) ~= "string" or issecretvalue(message) then return false end
 	if message == ERR_INV_FULL or message == INVENTORY_FULL then return true end
@@ -299,14 +284,14 @@ end
 
 local talking = false        -- a quest window is open
 
--- Deleting what a quest still needs
--- The game's dialog warns only for what it files as a quest item (questWarn): a key, a stone or a pelt a quest
--- in the log counts or needs is deleted with the plain question. A plate of ours stands under that dialog
--- naming the quest, for as long as the dialog shows. Nothing is stopped or deleted for you.
+-- Deleting an item a quest still needs
+-- The game only warns about items it marks as quest items (questWarn). For the rest, this panel shows under the
+-- delete dialog and names the quest.
 local DIALOGS = { "DELETE_ITEM", "DELETE_GOOD_ITEM" }
 local plate
 
--- The quest in the log that needs an item, by title, or nil: one whose count is full still hands it in.
+-- The title of the quest in your log that needs an item, or nil. Includes quests that have enough of it, because
+-- they still have to be turned in.
 function Bags.NeededBy(id)
 	for _, tie in ipairs(id and ns.Index and ns.Index.Item(id) or {}) do
 		if tie.kind ~= "pickup" and tie.id and L.Has(tie.id) then return tie.title end
@@ -319,8 +304,8 @@ local function Plate()
 	plate = CreateFrame("Frame", nil, UIParent)
 	plate:SetSize(320, 30)
 	plate:SetFrameStrata("DIALOG")
-	plate:SetIgnoreParentAlpha(true)     -- seen with the game's dialog while immersive quest text quiets the screen
-	UI.Panel(plate, { window = true })   -- beside the game's dialog: the theme's look, as a window wears it
+	plate:SetIgnoreParentAlpha(true)     -- immersive quest text fades the screen, but not the game's dialog
+	UI.Panel(plate, { window = true })
 	plate.text = UI.Text(plate, "", UI.TYPE.body, false, C.bad)
 	plate.text:SetPoint("LEFT", 12, 0)
 	plate.text:SetPoint("RIGHT", -12, 0)
@@ -354,7 +339,7 @@ local function Deleting(questWarn)
 	end
 end
 
--- The card's note for the leading step (ns.cardNotes).
+-- The card's warning under the first stop (ns.cardNotes).
 local function Note(stop)
 	if not T.db.bags.room or stop.kind == "errand" then return nil end
 	local open, slots = Bags.Free()
@@ -381,7 +366,7 @@ local SHOPS = { MERCHANT_SHOW = true, GOSSIP_SHOW = true, QUEST_GREETING = true,
 events:SetScript("OnEvent", function(_, event, _, message, _, questWarn)
 	if not ns.char then return end
 	if event == "DELETE_ITEM_CONFIRM" then
-		-- The game shows its dialog on this same event: look for it a frame on.
+		-- The game may not have shown its dialog yet.
 		C_Timer.After(0, function() Deleting(questWarn) end)
 		return
 	end
@@ -398,39 +383,36 @@ events:SetScript("OnEvent", function(_, event, _, message, _, questWarn)
 		end
 	elseif event == "QUEST_COMPLETE" then
 		talking = true
-		-- Slots needed: every fixed reward, plus one for a choice.
 		local open = Bags.Free()
 		local need = GetNumQuestRewards() + (GetNumQuestChoices() > 0 and 1 or 0)
 		if need > open then
 			Tell(need - open, ("No room for the reward from %s"):format(GetTitleText() or "this quest"))
 		end
 	elseif event == "UI_ERROR_MESSAGE" then
-		-- Only while a quest window is open: full bags while looting is routine.
+		-- The game shows the same error when you loot, so only listen while a quest window is open.
 		if talking and NoRoom(message) then Tell(1, "No room in your bags for that quest") end
 	end
 end)
 
--- Room in the bags came or went (a sale, a loot): the vendor's row is an errand, fitted again, not the route.
 Shy:On("SHY_BAGS_ROOM", function()
 	stale = true
 	if ns.char then ns.RefreshErrands() end
 end)
 
--- Registers with ShyBags once, on the first route build (every addon has loaded by then). How an item
--- stands with the quests is Stash.lua's one answer (Stash.Status), and ShyBags is told all of it:
---   Keep       what a quest needs now or later is never offered to sell or drop
---   Needed     "now" or "later": the quest mark it wears, quest item to the game or not; and how soon its
---              quest comes, which the bags' sort by type puts them in order by
---   Leftover   a quest item no quest needs any more is junk (without Stash.lua: Index.lua's rule)
---   bank jobs  the bank window's lines that take out, put away and clear out in one go (Stash.BankJobs)
---   Holds      whether the bank, or the mailbox, holds something to fetch: the quest mark on that door
-local kept = false
+-- What ShyBags learns about your items, mostly from Stash.Status:
+--   Keep              items a quest needs now or later are never offered to sell or drop
+--   Needed            "now" or "later" for the quest mark, and how soon, for the bags' sorting
+--   Leftover          quest items no quest needs anymore count as junk
+--   RegisterBankJob   the bank window's buttons that take out, put away and clear out
+--   Holds             whether the bank or mailbox has something to fetch, for the mark on its button
+local kept = false           -- registered with ShyBags
 local function Stands(id)
 	local stash = ns.Stash
 	if not (stash and stash.Status) then return nil end
 	return stash.Status(id)
 end
--- (Registered once. Asleep, this addon marks nothing and lights no door; what a quest needs is still never sold.)
+-- Runs after the first route build, when every addon has loaded. ShyBags can't unregister these, so they check
+-- T.asleep (this addon is switched off). Keep doesn't, so quest items stay safe.
 local function Keep()
 	local shy = Shy.addons.Bags
 	if kept or not (shy and shy.Keep) then return end
@@ -459,7 +441,6 @@ local function Keep()
 	for _, job in ipairs(shy.RegisterBankJob and ns.Stash and ns.Stash.BankJobs and ns.Stash.BankJobs() or {}) do
 		shy:RegisterBankJob(job)
 	end
-	-- (Which of the bags' doors, the bank's and the mailbox's, has something to fetch behind it.)
 	if shy.Holds and ns.Stash and ns.Stash.Plan then
 		shy:Holds(function(place)
 			if T.asleep then return false end
@@ -468,8 +449,8 @@ local function Keep()
 		end)
 	end
 end
--- A log change, or the guide moving on, can change what bag items mean without any bag event.
-local logged, needed
+-- What an item is for can change without a bag event, when your log or the guide's step changes.
+local logged, needed         -- the log version and Stash stamp the marks were last drawn for
 ns.OnRoute(function(rebuilt)
 	if not rebuilt then return end
 	Keep()
@@ -484,19 +465,15 @@ end, true)
 ns.cardNotes = ns.cardNotes or {}
 table.insert(ns.cardNotes, Note)
 
--- Its switches in the Errands list: the label is the errand, the detail when it is offered.
 ns.CardSwitch("town", function(root)
 	root:CreateCheckbox("Sell or drop", function() return T.db.bags.sell end, function()
-		T.db.bags.sell = not T.db.bags.sell
-		ns.Apply()
+		Shy.Settings.Change("Quest", "bags.sell", not T.db.bags.sell)
 	end):SetDetail("when bags are nearly full")
 end)
 ns.CardSwitch("advice", function(root)
 	root:CreateCheckbox("What to drop", function() return T.db.bags.room end, function()
-		T.db.bags.room = not T.db.bags.room
-		ns.Apply()
+		Shy.Settings.Change("Quest", "bags.room", not T.db.bags.room)
 	end):SetDetail("when a quest item needs room")
 end)
 
--- Guarded: the loaded Route.lua may predate R.AddErrand until the client restarts.
-if R and R.AddErrand then R.AddErrand("sell", Find, "Making room when bags fill") end
+R.AddErrand("sell", Find, "Making room when bags fill")

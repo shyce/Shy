@@ -1,18 +1,26 @@
--- What's new: what the release brings, told as you log in after an update on the family's one card (Shy.Changes),
--- under anything it asks. /shy news opens it in a window of its own.
---   What changed: every release's notes since the account last saw them (Shy.CHANGES, Data/Changes.lua), newest
---   first, each line the addon it is about and what you'll notice. A long list scrolls.
---   A release's own story (Shy.News.Add): a title and a line or two, shown while that release is the one you run.
---   It may list the switches this character turned off that bear on it, each ticked to turn back on.
--- Nobody is told before their character is set up (a fresh install: everything is new to it).
---   Shy.News.Add(item)   item = { id, release = "5.2.6", addon (whose version: "ShyCore"), title, icon,
---                                 lines = { "a sentence", ... },
---                                 off = function() return { { text = "a switch", on = function() end }, ... } end }
---   Shy.News.Due()       the stories this character hasn't been told of, or asked about
---   Shy.News.Login()     what the card tells this login: the stories due, with .releases, or nil
---   Shy.News.Open(all)   the window: what's due, or with `all` this release's notes and stories (/shy news)
--- Account-wide, outside profiles: ShyCoreDB.news = { seen = { [id] = true }, saw = "5.2.16" (the notes read up to),
---                                                    asked = { [character] = { [id] = true } } }
+-- Shy.News: what's new after an update. Shown at login on the change card (Shy.Changes), and by /shy news in a window.
+--
+-- There are two kinds:
+--   release notes   from Data/Changes.lua (Shy.CHANGES): all releases since the last ones read, newest first
+--   stories         a title and a few lines about one release, added with Shy.News.Add. Only shown while that release
+--                   is installed. A story can list switches this character has turned off, to turn them back on
+--
+-- Nothing is shown to a character that isn't set up, and a new install starts with everything marked as read.
+--
+--   Shy.News.Add(item)   adds a story. item = {
+--       id, title, icon,
+--       release = "5.2.6",               the version it's about
+--       addon = "ShyCore",               the addon with that version. Default: ShyCore
+--       lines = { "a sentence", ... },
+--       off = function() end }           optional. Returns the switches: { { text, on = function() end }, ... }
+--   Shy.News.Due()       the stories to show: not seen yet, or with switches this character wasn't asked about
+--   Shy.News.Current()   this release's stories, seen or not
+--   Shy.News.Login()     what the card shows at this login: Due's list, with the release notes in .releases, or nil
+--   Shy.News.Open(all)   opens the window with what's due. all: with this release's stories and the last few releases
+--
+-- Saved for the account, outside profiles:
+--   ShyCoreDB.news = { seen = { [id] = true }, asked = { [character] = { [id] = true } },
+--                      saw = "5.2.16" (the last release whose notes were read), started = true }
 
 local Shy = Shy
 local UI, P = Shy.UI, Shy.Profiles
@@ -27,9 +35,9 @@ core.keep.news = true
 local K = {
 	WIDTH = 460, PAD = 14, GAP = 6, LINE_GAP = 3, ITEM_GAP = 10,
 	TITLE = UI.TYPE.label, TEXT = UI.TYPE.body, SMALL = UI.TYPE.note, ICON = 16, STAR = 10, BOX = 16, BUTTON = 24, LEAST_BUTTON = 110,
-	CHANGES = 250,     -- the tallest the notes stand before they scroll
-	RELEASES = 3,      -- the most releases /shy news shows
-	WAIT = 4,          -- seconds after logging in before a fresh install's notes are noted as read
+	CHANGES = 250,     -- the notes' largest height before they scroll
+	RELEASES = 3,      -- how many releases /shy news shows
+	WAIT = 4,          -- seconds after login before a new install's notes are marked as read
 }
 
 local function Book()
@@ -48,7 +56,6 @@ end
 
 function News.Add(item)
 	for i, have in ipairs(News.items) do
-		-- (told again by an addon loaded again: the new one stands)
 		if have.id == item.id then
 			News.items[i] = item
 			return
@@ -57,7 +64,6 @@ function News.Add(item)
 	News.items[#News.items + 1] = item
 end
 
--- An item's switches this character has off, as its owner says (none for an owner whose answer errs).
 local function Off(item)
 	if not item.off then return {} end
 	local ok, list = pcall(item.off)
@@ -68,14 +74,13 @@ local function Off(item)
 	return type(list) == "table" and list or {}
 end
 
--- The version an addon runs at, as its TOC says, or nil.
+-- The installed version of an addon, or nil.
 local function Running(addon)
 	local ok, version = pcall(C_AddOns.GetAddOnMetadata, addon or "ShyCore", "Version")
 	return ok and type(version) == "string" and version or nil
 end
 
--- Whether an item is this release's: the version it names is the one running (or the one asked about: /shy news 5.2.6).
-local asking
+local asking   -- the version typed in /shy news 5.2.6, used instead of the installed one
 local function Current(item)
 	return item.release ~= nil and item.release == (asking or Running(item.addon))
 end
@@ -90,7 +95,6 @@ function News.Due()
 	return out
 end
 
--- This release's items, told or not (/shy news).
 function News.Current()
 	local out = {}
 	for _, item in ipairs(News.items) do
@@ -99,7 +103,7 @@ function News.Current()
 	return out
 end
 
--- "5.2.16" before "5.2.9": a version as numbers, compared one by one.
+-- Whether version a is older than b. Compares the numbers, so "5.2.9" is older than "5.2.16".
 local function Before(a, b)
 	local x, y = {}, {}
 	for n in a:gmatch("%d+") do x[#x + 1] = tonumber(n) end
@@ -110,8 +114,8 @@ local function Before(a, b)
 	return false
 end
 
--- The releases whose notes are due: those after the ones read, up to the one running. Never read here (the notes
--- came in with this release): the one running alone. With `all`, the newest few up to it, read or not.
+-- The releases whose notes haven't been read, up to the installed one. If none were ever read, only the installed one.
+-- all: the last few releases, read or not.
 local function Releases(all)
 	local book, running, out = Book(), asking or Running("ShyCore"), {}
 	if not (book and running) then return out end
@@ -136,8 +140,8 @@ end
 
 local win, open, shown, picks
 
--- host: what the news is drawn on, the window or the card. host.news = { made = the regions laid last time, area =
--- the notes' scroll area }, hidden before the next lay.
+-- host: the frame the news is drawn on, the window or the card. host.news.made: the regions drawn on it, which Clear
+-- hides. host.news.area: the scroll area for the notes.
 local function Drawn(host)
 	host.news = host.news or { made = {} }
 	return host.news
@@ -156,7 +160,6 @@ local function Keep(host, region)
 	return region
 end
 
--- Running words, wrapping at their width (as the error window's are).
 local function Para(parent, color, width, text, size)
 	local fs = UI.Words(parent, UI.TextFont(size or K.TEXT), color)
 	fs:SetJustifyV("TOP")
@@ -166,7 +169,7 @@ local function Para(parent, color, width, text, size)
 	return fs
 end
 
--- Told and asked: the notes read, every story told (`items`) seen and this character asked about each.
+-- Marks the release notes as read, and the stories as seen and asked about. items: the window's by default.
 local function Settle(items)
 	local book = Book()
 	if not book then return end
@@ -190,7 +193,6 @@ local function Create()
 		width = K.WIDTH, height = 200,
 		point = { "CENTER", "CENTER", 0, 60 }, strata = "DIALOG",
 		shown = function() return open end,
-		-- (closed by the ×, Esc or a loading screen: kept as it is, and not asked again)
 		onClose = function()
 			if open then Settle() end
 			open = false
@@ -215,7 +217,7 @@ local function Create()
 	win.go:SetPrimary(true)
 end
 
--- A section's heading: its name in the head's ink.
+-- Returns the y below the heading, and the heading.
 local function Heading(host, text, y, pad)
 	local head = Keep(host, UI.Text(host.body, text, K.TITLE, true, C.head))
 	UI.HeadInk(head, "header")
@@ -223,8 +225,7 @@ local function Heading(host, text, y, pad)
 	return y + K.TITLE + K.GAP, head
 end
 
--- The notes, release by release in a scroll area: the version and its date, then each group (Added, Changed,
--- Fixed) under its name, each line the addon it is about and what changed.
+-- Draws the release notes in a scroll area. Returns the y below it.
 local function Notes(host, releases, y, inner, pad)
 	local body, drawn = host.body, Drawn(host)
 	local area = drawn.area
@@ -236,15 +237,12 @@ local function Notes(host, releases, y, inner, pad)
 	for _, region in ipairs(area.made) do region:Hide() end
 	wipe(area.made)
 	local wide, at, ends = inner - 14, 0, {}
-	-- (Each kept with how far down the list it stands.)
 	local function Hold(region)
 		area.made[#area.made + 1] = region
-		region.shyAt = at
 		region:Show()
 		return region
 	end
 	local cap = host.notesTall or K.CHANGES
-	-- A release's version and its day, on one line.
 	local function Version(release)
 		local name = Hold(UI.Text(area.content, release.version, K.TEXT, true, C.head))
 		name:SetPoint("TOPLEFT", 0, -at)
@@ -256,7 +254,7 @@ local function Notes(host, releases, y, inner, pad)
 	end
 	for r, release in ipairs(releases) do
 		if r > 1 then at = at + K.ITEM_GAP end
-		-- (One alone has them after the heading.)
+		-- With one release, Draw puts the version behind the heading.
 		if #releases > 1 then Version(release) end
 		for _, group in ipairs(release.groups) do
 			local kind = Hold(UI.Text(area.content, group.title:upper(), UI.TYPE.small, true, C.dim))
@@ -281,7 +279,7 @@ local function Notes(host, releases, y, inner, pad)
 	end
 	at = at - K.GAP
 	area.content:SetHeight(max(at, 1))
-	-- (Cut between two lines, never through one.)
+	-- If it has to scroll, end the visible part after a whole line.
 	local tall = at
 	if at > cap then
 		tall = 0
@@ -297,7 +295,7 @@ local function Notes(host, releases, y, inner, pad)
 	return y + tall + K.ITEM_GAP + K.GAP
 end
 
--- The notes, then the stories: a title and its lines each. The y under them.
+-- Draws the release notes, then the stories. Returns the y below them.
 local function Draw(host, items, y, width, pad)
 	local body, inner = host.body, width - 2 * pad
 	if #items.releases > 0 then
@@ -341,7 +339,7 @@ end
 
 local OFF = { title = "You turned these off", words = "They work with what's new. Untick any you want to keep off." }
 
--- What's told, then what this character turned off for it, ticked to come back.
+-- Draws the window: the news, then the switches that are off, all ticked.
 local function Lay()
 	Clear(win)
 	local body, W = win.body, K.WIDTH
@@ -366,7 +364,7 @@ local function Lay()
 		end
 		y = y + K.ITEM_GAP - K.GAP
 	end
-	-- The foot: with switches to give back, keep them or turn the ticked ones on; with none, one button to close.
+	-- Without switches there's only one button, which closes the window.
 	local any = #picks > 0
 	win.go:SetLabel(any and "Turn back on" or "Got it")
 	win.keep:SetShown(any)
@@ -377,7 +375,7 @@ local function Lay()
 	UI.BodyFit(win, W, y + K.BUTTON + K.PAD)
 end
 
--- What's due, or with `all` this release's notes and stories; nothing to show, nothing shown.
+-- Returns false if there's nothing to show.
 function News.Open(all)
 	local items = all and News.Current() or News.Due()
 	items.releases = Releases(all)
@@ -393,7 +391,7 @@ end
 
 function News.Window() return win, picks, shown, win and Drawn(win).area end
 
--- Whether no character on the account has been set up yet: a fresh install.
+-- Whether no character on the account has been set up yet.
 local function Fresh()
 	local chars = ShyCoreDB.setup and ShyCoreDB.setup.chars or {}
 	for _, record in pairs(chars) do
@@ -402,7 +400,7 @@ local function Fresh()
 	return true
 end
 
--- True on a fresh install, its notes and stories noted as read (once the game has settled): it is all new to them.
+-- On a new install, marks everything as read and returns true.
 local function Mark()
 	local book = Book()
 	if not book then return true end
@@ -416,7 +414,7 @@ local function Mark()
 	return false
 end
 
--- What the card tells this login. Looked up once: `told` once it's read, or there is nothing.
+-- What the card shows at this login, looked up once. told: it was read, or there is nothing.
 local login = { told = true }
 
 function News.Login()
@@ -444,7 +442,7 @@ Shy.Changes.Story = {
 	end,
 }
 
--- What this character turned off that goes with the stories told: a box each, ticked to come back.
+-- The stories' switches that are off, as a job on the card.
 Shy.Changes.Add({
 	id = "news", order = 15, title = OFF.title,
 	words = function() return OFF.words end,
@@ -466,14 +464,13 @@ Shy.Changes.Add({
 	end,
 })
 
--- (A character not set up as it logs in is told nothing till the next login.)
+-- A character that isn't set up yet at login gets nothing until the next login.
 Shy:On("SHY_LOGIN", function()
 	local setup = Shy.Setup
 	login.items, login.told = nil, setup ~= nil and not setup.Done()
 	C_Timer.After(K.WAIT, Mark)
 end)
--- /shy news: this release's news, told or not. /shy news 5.2.6: that release's, whatever
--- runs (to look over news before its release ships).
+-- /shy news 5.2.6 shows the news as if that version were installed, to check it before a release.
 Shy.Command("news", "what's new in this release", function(rest)
 	asking = rest and rest:match("^%d+%.%d+%.%d+$") or nil
 	local ok, opened = pcall(News.Open, true)

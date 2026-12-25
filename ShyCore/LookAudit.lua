@@ -1,20 +1,20 @@
--- /shy looks: what every housing on screen wears, region by region, in the copy box (UI.LookAudit).
--- (For finding faults: what every housing on screen wears. Not listed.)
+-- Slash commands for finding faults. They pass no help text, so the list of commands leaves them out.
+
+-- /shy looks: every framed panel on screen, texture by texture.
 Shy.Command("looks", nil, function()
 	local text = Shy.UI.LookAudit()
 	Shy.UI.ShowCopyBox("Looks", text)
 end)
 
--- /shy pad: the game's gamepad navigation as it stands, in the copy box (UI.PadAudit), and kept in the saved
--- settings until the next one (read there after a reload). (For finding faults. Not listed.)
+-- /shy pad: the state of the game's gamepad navigation. Also saved as ShyCoreDB.padAudit until the next one, so it can
+-- be read from the saved variables file after a reload.
 Shy.Command("pad", nil, function()
 	local text = Shy.UI.PadAudit()
 	if type(ShyCoreDB) == "table" then ShyCoreDB.padAudit = date("%H:%M:%S") .. "\n" .. text end
 	Shy.UI.ShowCopyBox("Gamepad", text)
 end)
 
--- /shy letters: where the game stands each face's letters in a string, in the copy box (Theme.LettersTold).
--- (For finding faults: a number that sits off its ring's middle. Not listed.)
+-- /shy letters: where each font's letters sit inside a font string, for text that looks off center.
 Shy.Command("letters", nil, function()
 	Shy.UI.ShowCopyBox("Letters", Shy.Theme.LettersTold())
 end)

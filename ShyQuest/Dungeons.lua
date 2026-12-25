@@ -1,17 +1,12 @@
--- The dungeons step of character setup (Shy.Setup): which dungeons you are asked about as the guide comes to
--- their quests. None joins the guide until you add it there (Run.lua's question) or run it (Dungeon mode).
--- Three ways (T.db.guide.dungeonPlan):
---   "ready"    at your level. Each dungeon's quests come in when you reach the levels the Group
---              Finder suggests. The ones you tick come in at any level.
---   "ticked"   only the ones you tick
+-- The dungeons step of character setup (Shy.Setup): which dungeons the guide may ask about.
+-- A dungeon's steps lead only once you add it (the question in Run.lua) or run it.
+-- T.db.guide.dungeonPlan:
+--   "ready"    dungeons at your level, plus the ticked ones at any level
+--   "ticked"   only the ticked ones
 --   "never"    none
--- Under the ways is the gallery: every dungeon and raid the Group Finder lists (Shy.Instances),
--- dungeons by level, then raids. Each shows the game's own picture (its loading screen, drawn by
--- file ID and cut to 2:1, so nothing is shipped), its name, its levels and whether it is in.
--- A click ticks one the guides have steps for on this faction (ns.Detours, by instance map). The
--- rest are grey until a guide covers them, so the whole list is in view from the start.
--- The picks are profile settings. A setup that changes profile hands them to Shy.Setup.Wait and
--- they land after the reload (Later), like the immersion step's.
+-- Below that, a card for every dungeon and raid in Shy.Instances. Only those with guide steps for this faction
+-- (ns.Detours, matched by instance map) can be ticked.
+-- The picks are profile settings. If setup changes the profile, they wait for the reload (Shy.Setup.Wait, Later).
 
 local _, ns = ...
 local T = ns.T
@@ -21,19 +16,18 @@ local C = UI.colors
 local Dungeons = {}
 ns.Dungeons = Dungeons
 
--- (Each way's line fits a tile's one line.)
+-- `say` must fit one line of a tile.
 local WAYS = {
 	{ value = "ready", name = "At my level", glyph = "up", say = "Asked about each at its level, and any you tick" },
 	{ value = "ticked", name = "The ones I pick", glyph = "star", say = "Asked only about the ones you tick below" },
 	{ value = "never", name = "None", glyph = "go", say = "Never asked about a dungeon" },
 }
-local TILE_H, GAP, BREAK = 58, 8, 10   -- a way's tile (the immersion step's); between tiles and cards; ways to gallery
-local PER = 4                          -- cards to a row: 244 wide on the window's page, the picture 2:1
-local CAPTION = 18                     -- a caption's height
+local TILE_H, GAP, BREAK = 58, 8, 10   -- tile height, gap between tiles and cards, gap between sections
+local PER = 4                          -- cards per row
+local CAPTION = 18
 
--- The instances, as Shy.Instances lists them: { map, name, kind ("dungeon" | "raid"), low, high, players,
--- file (the loading screen's, 0 for none), cut = { left, top, right, bottom } }, and for one a guide has
--- steps for on this faction, `dungeon`: its entry in ns.Detours (short name, the settings' key).
+-- Every entry of Shy.Instances.List: { map, name, kind ("dungeon" | "raid"), low, high, players, file, cut },
+-- plus `dungeon`, its entry in ns.Detours. No `dungeon`: no guide steps for this faction.
 local instances
 function Dungeons.Instances()
 	if instances then return instances end
@@ -50,11 +44,10 @@ function Dungeons.Instances()
 	end
 	return instances
 end
--- (The faction is known at login; a guide the character grows into is read again at the next look.)
+-- ns.Detours changes with the guides.
 ns.OnApply(function() instances = nil end)
 
--- An instance's levels: a guided dungeon's are the game's or the guides' (ns.DungeonRange); another's
--- the Group Finder's. A raid names its size.
+-- The levels as text (with the group size for a raid), and the lowest one.
 local function Levels(one)
 	local low, high = one.low, one.high
 	if one.dungeon then low, high = ns.DungeonRange(one.dungeon) end
@@ -63,16 +56,12 @@ local function Levels(one)
 	return levels, low
 end
 
--- An instance's card is its picture (the game's loading screen, cut to 2:1), the name and levels on a dark
--- band at its foot, and a tick when it is in: in color then, grey when not, faded when there are to be
--- no dungeon quests at all or no guide has steps for it yet. Refresh(p) reads the plan's part (or,
--- without one, the live settings).
+-- One instance's card. Refresh(p) shows setup's plan, or the live settings when p is nil.
 function Dungeons.Card(parent, width, one, onClick)
-	-- (The card itself is the family's: Shy.Instances.Card.)
 	local b = Shy.Instances.Card(parent, width, one)
 	b.dungeon = one.dungeon
 
-	-- on: in the guide; why: the word for it; dimmed: nothing to choose here
+	-- why: the word after the levels. dimmed: the card can't be clicked.
 	function b:Paint(on, why, dimmed)
 		local levels = Levels(one)
 		self:Say(why and (levels .. "  \194\183  " .. why) or levels)
@@ -128,9 +117,7 @@ function Dungeons.Card(parent, width, one, onClick)
 	return b
 end
 
--- The step's page: the three ways as tiles across the top, the gallery under them, four cards to a row.
--- The plan's part is read each time, never kept: setup plans again in place every time it opens, and a page
--- holding the part it was built with would change one nobody reads any more.
+-- Always read plan.dungeons through P(). Setup makes a new one each time it opens, but keeps this page.
 local function Page(parent, width, plan)
 	local f = CreateFrame("Frame", nil, parent)
 	local function P() return plan.dungeons end
@@ -158,7 +145,6 @@ local function Page(parent, width, plan)
 		p.touched = true
 		f:Refresh()
 	end
-	-- Dungeons, then raids, each under a caption, four to a row.
 	for _, kind in ipairs({ { "dungeon", "DUNGEONS" }, { "raid", "RAIDS" } }) do
 		local count = 0
 		for _, one in ipairs(Dungeons.Instances()) do
@@ -190,8 +176,7 @@ local function Page(parent, width, plan)
 	return f
 end
 
--- The plan starts from the settings: the way, and what is ticked. A character that never chose (the
--- shipped way with nothing ticked) is recommended its level's dungeons.
+-- "ticked" with nothing ticked is the default, so nothing was chosen yet: recommend "ready".
 local function Plan(plan)
 	local db = T.db.guide
 	local ticked = {}
@@ -203,29 +188,7 @@ local function Plan(plan)
 	plan.dungeons = { plan = way, ticked = ticked, touched = false }
 end
 
-local function Named(ticked)
-	local names = {}
-	for _, dungeon in ipairs(ns.Detours()) do
-		if ticked[dungeon.short] then names[#names + 1] = dungeon.name end
-	end
-	return table.concat(names, ", ")
-end
-
-local function Lines(plan)
-	local p = plan.dungeons
-	local named = Named(p.ticked)
-	if p.plan == "never" then return { { text = "No dungeon quests" } } end
-	if p.plan == "ready" then
-		local lines = { { text = "Dungeon quests at your level", sub = "each one once you reach its Group Finder level" } }
-		if named ~= "" then lines[2] = { text = "At any level: " .. named } end
-		return lines
-	end
-	if named == "" then return { { text = "No dungeons ticked", sub = "you can tick some in Settings any time" } } end
-	return { { text = "Dungeon quests: " .. named } }
-end
-
--- The way and the ticks, through the settings list (Options.lua) as clicks there would; a ticked dungeon put
--- off before comes back. The guide is planned again once, after the last.
+-- Batched so the guide is planned again only once.
 local function Apply(answers)
 	local S = Shy.Settings
 	if ns.TellDungeons then ns.TellDungeons() end
@@ -235,14 +198,13 @@ local function Apply(answers)
 			for _, dungeon in ipairs(ns.Detours()) do
 				local on = answers.ticked[dungeon.short] == true
 				S.Change("Quest", "dungeon." .. dungeon.short, on)
-				if on then ns.Unsnooze(dungeon.short) end   -- (ticked already, but put off: back too)
+				if on then ns.Unsnooze(dungeon.short) end   -- also when it was ticked already
 			end
 		end
 	end)
 end
 
--- Only with something to add their quests to: the quest window on, with leveling help (Zone or Guide). Without, setup
--- neither asks nor says it, and Finish leaves your dungeons as they are.
+-- Needs the quest window with leveling help (Zone or Guide). Without it, setup leaves the dungeon settings alone.
 local function Offered()
 	return ns.Routed() and ns.Levelling()
 end
@@ -258,7 +220,7 @@ local function Run(plan)
 end
 
 Dungeons.Step = {
-	id = "dungeons", order = 24, title = "Dungeons", glyph = "kill",
+	id = "dungeons", order = 24, title = "Dungeons",
 	offered = Offered,
 	ask = function() return ("Pick the dungeons you'll run, %s"):format(UnitName("player")) end,
 	lead = "Your guide adds their quests, with where to pick them up, what to do inside and where to turn them in.",
@@ -274,9 +236,7 @@ Dungeons.Step = {
 	end,
 	Plan = Plan,
 	Build = Page,
-	Lines = Lines,
 	Run = Run,
 	Later = Apply,
 }
--- (The tests load the core without its setup window.)
 if Shy.Setup then Shy.Setup.Step(Dungeons.Step) end

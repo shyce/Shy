@@ -1,11 +1,12 @@
--- Settings: the map and how it follows you, the overlay, what shows on the map, sharing, then the dungeons.
+-- The map's settings rows. The map's menu has the layer rows too. Their labels, and whether a layer is offered at
+-- all, are in ns.SWITCHES (ShyMaps.lua) for both.
 
 local ADDON, ns = ...
 local T = ns.T
 
 ns.RefreshOptions = Shy.Settings.Refresh
 
--- Dimmed, and why: the row says it under the mouse.
+-- For a row's `enabled`. The second value is the reason it's greyed out, shown on hover.
 local function On()
 	if T.db.on then return true end
 	return false, "The world map is off."
@@ -21,8 +22,12 @@ local function Laid()
 	return false, "Needs the map over the screen."
 end
 local function Guild()
-	if T.db.guild then return true end
-	return false, "Needs guild members on the map."
+	if IsInGuild() then return true end
+	return false, "You aren't in a guild."
+end
+local function GuildOn()
+	if not T.db.on then return On() end
+	return Guild()
 end
 local function Suggested()
 	if Shy.Way.Share.On() then return true end
@@ -31,9 +36,9 @@ end
 local function Routed() return not Shy.Way.missing end
 local function Percent(v) return math.floor(v * 100 + 0.5) .. "%" end
 
--- Read when it is next used: nothing on screen to lay again.
+-- For settings that are only read when used, so nothing needs redrawing.
 local function Kept() end
--- The overlay alone: the map's pins stay as they lie while a knob is dragged.
+-- Only fades the overlay. ns.Apply would lay out every pin again on each step of the slider.
 local function Faint() ns.View.Faint() end
 
 local function Views()
@@ -51,14 +56,14 @@ local LAYER = {
 	dungeons = { words = "instance raid", desc = "Each dungeon's entrance and levels. Click one for its floors, bosses and loot." },
 	spirits = { words = "graveyard dead", desc = "Spirit healers in each zone. When you're dead, the nearest one lights up." },
 	places = { words = "towns landmarks", desc = "Towns, landmarks and other marked places." },
-	rares = { words = "rare elite spawn", desc = "Where rare creatures turn up in a zone. Click one to see its places and be led to each." },
+	rares = { words = "rare elite spawn", desc = "Where rare creatures turn up in a zone. Click one to see all its places." },
 	directions = { words = "guard gossip",
 		desc = "The place a guard points you to. The map opens on it, and a click has the arrow lead you there." },
 	links = { words = "doors caves entrances", desc = "Doors and paths into other maps. Click one to open that map." },
 	notesOn = { words = "notes drawings pins", desc = "Your notes and drawings. Add them from Notes in the map's menu." },
 	coords = { words = "position x y", desc = "Your coordinates, and the mouse's while it's over the map." },
 }
--- Who shows on the map stands with who sees you, under a caption of its own.
+-- These go under "Friends and guild" instead of "On the map".
 local PEOPLE = {
 	friends = "Friends who share where they are show on the map. The others wait at its edge, Battle.net friends too.",
 	guild = "Guild members who share where they are show as a dot, the rest by zone.",
@@ -67,7 +72,7 @@ local PEOPLE = {
 local list = {
 	apply = function() ns.Apply() end,
 	reset = function()
-		T:ResetDB()   -- saved views, notes and what you saw drop are kept
+		T:ResetDB()   -- saved views, notes and seen drops stay (`keep` in ShyMaps.lua)
 		ns.Apply()
 	end,
 
@@ -85,11 +90,11 @@ local list = {
 			{ value = "hidden", text = "Hidden" },
 		},
 		desc = "How the drawn map shows places you haven't been." },
-	{ label = "Follow you", default = "smart", enabled = On, words = "center middle track",
+	{ id = "followYou", label = "Follow you", default = "smart", enabled = On, words = "center middle track",
 		items = { { value = "off", text = "Off" }, { value = "me", text = "Center" }, { value = "smart", text = "Smart" } },
 		get = function() return not T.db.follow and "off" or T.db.followSmart and "smart" or "me" end,
 		set = function(v) T.db.follow, T.db.followSmart = v ~= "off", v == "smart" end,
-		-- (As the switch in the map's corner: following, an open map comes to you at once.)
+		-- An open map moves to you at once, like the switch in its corner.
 		apply = function(v)
 			ns.Apply()
 			if v ~= "off" and ns.Window.Shown() then ns.FindMe() end
@@ -97,7 +102,7 @@ local list = {
 		desc = "Smart keeps you in view with the way ahead. Drag the map and it offers to stay put." },
 	{ key = "remember", label = "Remember your view", enabled = On, apply = Kept,
 		desc = "The map reopens on the place and zoom you left, until you move to another zone." },
-	{ label = "Saved views", button = "Forget", confirm = true, words = "reset zoom",
+	{ id = "savedViews", label = "Saved views", button = "Forget", confirm = true, words = "reset zoom",
 		says = function()
 			local count = Views()
 			return count == 0 and "None" or tostring(count)
@@ -129,10 +134,11 @@ local people = {}
 for _, item in ipairs(ns.SWITCHES) do
 	local layer = LAYER[item.key]
 	if layer then
-		Add({ { key = item.key, label = item.label, needs = item.needs, enabled = On, words = layer.words, desc = layer.desc,
-			shown = item.way and Routed or nil } })
+		Add({ { key = item.key, label = item.label, enabled = On, words = layer.words, desc = layer.desc,
+			shown = item.offered } })
 	else
-		people[item.key] = { key = item.key, label = item.label, enabled = On, desc = PEOPLE[item.key] }
+		people[item.key] = { key = item.key, label = item.label, enabled = item.key == "guild" and GuildOn or On,
+			desc = PEOPLE[item.key] }
 	end
 end
 Add({
@@ -144,9 +150,10 @@ Add({
 		desc = "Friends with this map see you on theirs. Your group sees which room of a dungeon you're in." },
 	people.friends,
 	people.guild,
+	-- Works without "Guild members" too: they see you even if you don't see them.
 	{ key = "shareGuild", label = "Share with your guild", sub = true, enabled = Guild,
 		words = "location privacy", desc = "Guild members with this map see you on theirs." },
-	-- (Whether pins come at all is ShyWay's "Suggested routes".)
+	-- ShyWay's "Suggested routes" setting decides whether pins arrive at all.
 	{ key = "notesFromGroup", label = "Group pins as notes", shown = Routed, apply = Kept,
 		enabled = Suggested,
 		desc = "A pin someone in your group shares is saved as a note too." },
@@ -155,7 +162,7 @@ Add({
 if ns.Dungeons then
 	Add({
 		{ section = "Dungeons" },
-		{ label = "Bosses and loot", button = "Open", words = "journal dungeon raid drops",
+		{ id = "openJournal", label = "Bosses and loot", button = "Open", words = "journal dungeon raid drops",
 			run = function()
 				Shy.Hub.Close()
 				ns.Journal.Toggle(true)
@@ -163,11 +170,11 @@ if ns.Dungeons then
 			desc = "Every dungeon's floors, its bosses, what they do and what they drop." },
 		{ key = "drops", label = "Where items drop", apply = Kept, words = "tooltip boss loot chance",
 			desc = "An item's tooltip says which boss drops it, and how often." },
-		-- The recorded drops are shown under their credit, as their license asks.
+		-- The license of the drop data requires this credit.
 		{ note = ns.Dungeons.CREDIT },
 	})
 end
--- The painted land between the zones on the drawn map: the credit its license asks for.
+-- The same for the painted land between zones on the drawn map.
 if ns.data and ns.data.gapFillsCredit then Add({ { note = ns.data.gapFillsCredit } }) end
 
 T:Settings(list)

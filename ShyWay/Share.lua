@@ -1,51 +1,44 @@
--- Shy.Way.Share: a place sent to someone as a route they can take or leave. Whoever shares names a place
--- (the game's map pin, where they stand, a place of the map's); it reaches the other player's copy as a
--- suggested route under the sender's name and class, and waits there to be taken or passed on. Taken, the
--- game's map pin is put on the place and tracked, and where ShyQuest is on it leads there along a trail in
--- the sender's class color. The sender hears what became of it.
+-- Sends map pins to other players and receives theirs.
 --
--- Whoever has no copy of this still gets the place: when no copy answers within a few seconds, it goes to
--- them as the game's own map pin link, in a whisper (a Battle.net whisper for a Battle.net friend), or in
--- the group's chat when not everyone in the group answered. They click it as any pin link; only the
--- suggested route and its guidance need a copy.
+-- An "offer" is a suggested route: they accept or decline it, and you're told which. A "ping" points something out
+-- to your group for a few seconds and needs no answer.
 --
--- The game's own map pin link is a suggestion too: one posted in the group's chat or a whisper, by someone
--- in your group or on your friends list, is offered the same way, whatever they run.
+-- If their ShyWay doesn't answer within a few seconds, they don't have it, so we send the game's map pin link in
+-- chat instead. Pin links posted by your group or friends become offers too.
 --
---   Shy.Way.Share.On() / SetOn(on)        suggestions are offered at all (kept with the account)
---   Shy.Way.Share.Pin() -> place          the game's map pin as a place to share, or nil
---   Shy.Way.Share.Here() -> place         where you stand, as a place to share ("Meet <you>"), or nil
---   Shy.Way.Share.Send(place, to) -> id   place: { map, x, y (shares of the map), title, say (the words before
---                                         its link in chat) }; to: { group = true }, { tell = name } or
---                                         { bnet = gameAccountID, account = bnetAccountID }, with `name` to say
---                                         who. nil, why ("place" | "locked" | "nobody") where it can't be sent
---   Shy.Way.Share.Targets() -> list       who a place can go to now: { label, class, uses, to }, the group
---                                         first, then the friends ShyMaps lists
---   Shy.Way.Share.Write(root, place, label)   the "Share with" entry of a menu (UI.ContextMenu's writer),
---                                         a row for each of Targets; place may be a function
---   Shy.Way.Share.Offers() -> list        what waits to be answered, oldest first: { key, from, class, map, x, y,
---                                         title, where, at, till, link (it came as a chat link) }
+-- A `place` is { map, x, y (0 to 1), title, say (words before the chat link) }.
+--
+--   Shy.Way.Share.On() / SetOn(on)        whether you receive offers and pings, saved for the account
+--   Shy.Way.Share.Pin() -> place          your map pin, or nil
+--   Shy.Way.Share.Here() -> place         your position, or nil
+--   Shy.Way.Share.Send(place, to) -> id   sends an offer. to: { group = true }, { tell = name } or
+--                                         { bnet = gameAccountID, account = bnetAccountID }, each with `name` for
+--                                         messages. nil and "place", "locked" or "nobody" if it can't be sent.
+--   Shy.Way.Share.Targets() -> list       who you can send to: { label, class, uses, to }. Your group first, then
+--                                         friends (from ShyMaps).
+--   Shy.Way.Share.Write(root, place, label)   adds the "Share with" submenu. place can be a function returning one.
+--   Shy.Way.Share.Offers() -> list        open offers, oldest first: { key, from, class, map, x, y, title, where, at,
+--                                         till, link (true if it was a chat link) }
 --   Shy.Way.Share.Accept(offer) / Decline(offer)
---   Shy.Way.Share.Ping(place, mark) -> id   point a place out to your group now (mark: the raid mark it wears,
---                                         1-8): no offer, nothing to answer. Their copies ring the game's map
---                                         ping and show it a few seconds; the rest get it in the group's chat
---   Shy.Way.Share.Pings() -> list         what was pointed out to you and still stands: { from, class, map, x, y,
---                                         title, mark, where, at, till }
---   Shy.Way.Share.Lead(record)            an offer's or a ping's place leads (the pin, tracked; ShyQuest's route)
---   Shy.Way.Share.Away(offer) -> seconds, yards   how far it is: by ShyWay's journey, and in a straight line
---                                         on the same continent (nil for what isn't known)
---   Shy.Way.Share.Color(class) -> color   a class's color as one table, the same each time (a trail's color)
+--   Shy.Way.Share.Ping(place, mark) -> id   pings your group. mark: raid marker 1 to 8, or nil.
+--   Shy.Way.Share.Pings() -> list         current pings: { from, class, map, x, y, title, mark, where, at, till }
+--   Shy.Way.Share.Lead(record)            starts guiding you to an offer or a ping
+--   Shy.Way.Share.Away(offer [, done]) -> seconds, yards, working   travel time, and distance in a straight line.
+--                                         Either can be nil. working: the time isn't final. done is called when
+--                                         there's more (T.Journey's opts.done).
+--   Shy.Way.Share.Color(class) -> color   always the same table for a class
 --
--- Bus: SHY_WAY_SHARE (what, record). An offer: "offer" (it came, or came again), "gone" (answered or timed
--- out; record.state is "accepted", "declined" or "expired"). What you sent: "sent", "got" (their copy has
--- it), "yes", "no", "linked" (no copy answered, or not the whole group's: it went as the pin's chat link),
--- "unheard" (... and the game let no chat go either). A ping: "ping" (it came), "unping" (it is over).
+-- Event: SHY_WAY_SHARE (what, record)
+--   received offers   "offer" (new, or sent again), "gone" (see record.state: "accepted", "declined", "expired")
+--   received pings    "ping", "unping" (its time is up)
+--   what you sent     "sent", "got" (their ShyWay has it), "yes", "no", "linked" (sent as a chat link),
+--                     "unheard" (that didn't work either)
 --
--- On the wire (ShyCore's one prefix, this addon's suffix), tab separated:
---   S id map x y class name title     a suggestion; x, y in ten-thousandths of the map
---   P id map x y class name title mark   a ping, with the raid mark (0: none)
---   G id                              got it
---   Y id / N id                       taken / passed on
+-- Messages, tab separated. Older versions read these, so the format can't change.
+--   S id map x y class name title        an offer. x and y are in ten-thousandths of the map.
+--   P id map x y class name title mark   a ping. mark 0 is none.
+--   G id                                 got it
+--   Y id / N id                          accepted / declined
 
 local Way = Shy.Way
 local T = Shy:NewAddon("ShyWay", {
@@ -58,23 +51,24 @@ local Share = {}
 Way.Share = Share
 
 local K = {
-	UNITS = 10000,          -- a place on the wire: ten-thousandths of a map
-	HOLD = 90,              -- seconds an offer waits for an answer
-	MOST = 4,               -- offers waiting at once; the oldest goes for another
-	TITLE = 60,             -- letters of a place's name sent
-	HEARD = 3,              -- seconds a send waits for a copy to say it has it; then the pin goes as a chat link
-	EVERY = 10,             -- seconds between two sends to the same people
-	PING_EVERY = 3,         -- ... and between two pings
-	PINGED = 12,            -- seconds a ping stays
-	SAME = 0.003,           -- shares of a map: two places this near are one
+	-- Times are in seconds.
+	UNITS = 10000,          -- positions are sent in this fraction of a map
+	HOLD = 90,              -- how long an offer stays open
+	MOST = 4,               -- open offers at once
+	TITLE = 60,             -- longest title, in bytes
+	HEARD = 3,              -- how long to wait for an answer before sending a chat link
+	EVERY = 10,             -- between offers to the same people
+	PING_EVERY = 3,         -- between pings
+	PINGED = 12,            -- how long a ping lasts
+	SAME = 0.003,           -- two spots this close on a map (0 to 1) are the same
 	TICK = 0.5,
 }
 
 local offers = {}           -- oldest first
-local pings = {}            -- oldest first: what someone in the group pointed out a moment ago
-local recent = {}           -- who -> { map, x, y, till }: the place of theirs just answered
-local sent = {}             -- id -> { id, to, name, place, at, got, heard, names, words, link, settled }
-local Wake                  -- below
+local pings = {}            -- oldest first
+local recent = {}           -- who -> { map, x, y, till }: their last pin, so its chat link isn't offered as well
+local sent = {}             -- id -> { id, to, name, place, at, got, heard (answers), names, words, link, settled }
+local Wake
 local lastSent = {}         -- who -> when
 local nextId = 0
 local ticker
@@ -96,7 +90,6 @@ function Share.On()
 	return Saved().off ~= true
 end
 
--- Every offer and ping waiting goes.
 local function Clear()
 	for i = #offers, 1, -1 do
 		local offer = table.remove(offers, i)
@@ -124,7 +117,7 @@ function Share.Color(class)
 	return color or nil
 end
 
--- Your name as chat gives it: a first name and a surname are one name.
+-- Your name with your surname, the way chat shows it.
 local function Me()
 	local name, surname = UnitNameUnmodified("player")
 	if surname and surname ~= "" then
@@ -133,14 +126,19 @@ local function Me()
 	return name
 end
 
+-- Removes tabs (our separator) and chat codes.
 local function Plain(text, most)
 	text = tostring(text or ""):gsub("[%c|]", " ")
 	text = strtrim(text)
-	if #text > most then text = text:sub(1, most) end
+	if #text > most then
+		-- Bytes 128 to 191 continue a character, so don't cut in front of one.
+		while most > 0 and text:byte(most + 1) >= 128 and text:byte(most + 1) < 192 do most = most - 1 end
+		text = text:sub(1, most)
+	end
 	return text
 end
 
--- A place in words: "Elwynn Forest 42.1, 65.0".
+-- "Elwynn Forest 42.1, 65.0"
 local function Where(map, x, y)
 	local info = C_Map.GetMapInfo(map)
 	return ("%s %.1f, %.1f"):format(info and info.name or "Map", x * 100, y * 100)
@@ -159,7 +157,7 @@ function Share.Here()
 	return { map = map, x = x, y = y, title = "Meet " .. Me(), say = "Meet me here:" }
 end
 
--- A place in the world: continent, north, west; nil where its map lies in none.
+-- Returns continent, north, west. nil if the map isn't part of a continent.
 local function World(map, x, y)
 	local continent, position = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(x, y))
 	if not (continent and position) then return nil end
@@ -167,13 +165,13 @@ local function World(map, x, y)
 	return continent, north, west
 end
 
-function Share.Away(offer)
+function Share.Away(offer, done)
 	local continent, north, west = World(offer.map, offer.x, offer.y)
 	local here, n, w = Shy.Here()
 	if not (continent and here) then return nil end
-	local journey = Way.Journey(Way.Place(here, n, w), Way.Place(continent, north, west))
+	local journey, state = Way.Journey(Way.Place(here, n, w), Way.Place(continent, north, west), done and { done = done })
 	local yards = here == continent and math.sqrt((north - n) ^ 2 + (west - w) ^ 2) or nil
-	return journey and journey.seconds or nil, yards
+	return journey and journey.seconds or nil, yards, state == "working"
 end
 
 -- Sending
@@ -193,8 +191,7 @@ local function Wire(text, to)
 	return true
 end
 
--- The place as the game's own map pin link, in chat: what someone with no copy of this gets. kind: "WHISPER"
--- (to a name), "BN" (to a Battle.net account) or the group's chat. False where the game lets no chat go.
+-- Sends the map pin link in chat. kind: "BN" or a chat type. Returns false if the game blocks chat right now.
 local function Link(record, kind, target)
 	if not record.link or C_ChatInfo.InChatMessagingLockdown() then return false end
 	local text = record.words ~= "" and (record.words .. " " .. record.link) or record.link
@@ -203,15 +200,14 @@ local function Link(record, kind, target)
 	return true
 end
 
--- Whoever's copy didn't answer has none: they get the pin as a chat link instead, a whisper for a friend,
--- the group's chat for a group not all of whom answered.
+-- Time's up for a sent pin. Sends the chat link if someone didn't answer.
 local function Unheard(record)
 	local to, linked = record.to, false
 	if to.group then
 		local kind = IsInRaid() and "RAID" or IsInGroup() and "PARTY" or nil
 		if not kind or record.heard >= GetNumGroupMembers() - 1 then return end
 		linked = Link(record, kind)
-		-- (A ping says nothing of itself: the line in chat is plain to see.)
+		-- No message for a ping: you can see the link in chat.
 		if record.ping then
 			if linked then Fire("linked", record) end
 			return
@@ -274,7 +270,7 @@ Wake = function()
 	if not ticker then ticker = C_Timer.NewTicker(K.TICK, Tick) end
 end
 
--- A place out on the wire, as a suggestion ("S") or a ping ("P", with the raid mark it wears).
+-- kind: "S" for an offer, "P" for a ping.
 local function Out(kind, place, to, mark)
 	if type(place) == "function" then place = place() end
 	if not (place and to and place.map and place.x and place.y and C_Map.CanSetUserWaypointOnMap(place.map)) then
@@ -299,12 +295,10 @@ local function Out(kind, place, to, mark)
 	if ping then text = text .. "\t" .. (mark or 0) end
 	if not Wire(text, to) then return nil, "nobody" end
 	lastSent[who] = now
-	-- (The pin's link is made now, while the place is the one asked for: it goes to whoever has no copy.)
 	local words = place.say or (place.title and place.title ~= "" and place.title ~= ("%s's pin"):format(Me()) and (place.title .. ":")) or ""
 	local record = { id = id, to = to, name = to.name or (to.group and "Your group") or to.tell or "Your friend", place = place, at = now,
 		heard = 0, names = {}, words = Plain(words, K.TITLE + 1), link = Shy.UI.PinLink(place.map, place.x, place.y) }
 	if ping then
-		-- (In chat, for whoever has no copy: the mark's own picture, then its name.)
 		record.ping = true
 		record.words = (mark and ("{rt%d} "):format(mark) or "") .. Plain(place.title, K.TITLE) .. ":"
 	else
@@ -344,7 +338,6 @@ function Share.Write(root, place, label)
 	local entry = root:CreateButton(label or "Share with")
 	entry:SetIcon(Shy.UI.MenuGlyph("share"))
 	local targets = Share.Targets()
-	-- (Greyed with no one to send to; its hover says why.)
 	if #targets == 0 then
 		entry:SetEnabled(false)
 		entry:SetTooltip("You're not in a group and no friend is online.")
@@ -358,7 +351,7 @@ function Share.Write(root, place, label)
 	return entry
 end
 
--- What you sent, answered
+-- Answers to what you sent
 
 local function Answered(kind, id, name)
 	local record = sent[tonumber(id) or 0]
@@ -371,7 +364,7 @@ local function Answered(kind, id, name)
 		end
 		if not record.got then
 			record.got = true
-			-- (A group's copies answer one by one: said once. A ping isn't said at all.)
+			-- Everyone in a group answers, but one message is enough.
 			if not record.ping then T:Print(("sent to %s."):format(record.name)) end
 		end
 		Fire("got", record)
@@ -394,7 +387,6 @@ local function Close(offer, state)
 		if each == offer then
 			table.remove(offers, i)
 			offer.state = state
-			-- (Answered: the same place linked in chat a moment later is not asked again.)
 			recent[offer.who] = { map = offer.map, x = offer.x, y = offer.y, till = GetTime() + K.HOLD }
 			Wake()
 			Fire("gone", offer)
@@ -408,13 +400,13 @@ local function Offer(offer)
 	if not Share.On() then return end
 	local was = offer.link and recent[offer.who]
 	if was and was.map == offer.map and math.abs(was.x - offer.x) < K.SAME and math.abs(was.y - offer.y) < K.SAME then return end
-	-- Someone's newer place takes their older one's; the same place again only waits longer.
+	-- One open offer per person. The same spot again just gets more time.
 	for i = #offers, 1, -1 do
 		local each = offers[i]
 		if each.who == offer.who then
 			if each.map == offer.map and math.abs(each.x - offer.x) < K.SAME and math.abs(each.y - offer.y) < K.SAME then
 				each.till = GetTime() + K.HOLD
-				-- (Their copy's word for it is the one answered.)
+				-- Their message is better than their chat link: it can be answered.
 				if not offer.link then each.id, each.reply, each.link, each.title = offer.id, offer.reply, nil, offer.title end
 				Fire("offer", each)
 				return each
@@ -443,8 +435,7 @@ function Share.Offers()
 	return offers
 end
 
--- The place leads: through ShyQuest's route where it is on, in the sender's color; else the game's own
--- pin, tracked.
+-- ShyQuest guides you there if it can. Otherwise the game's map pin is set and tracked.
 local function Lead(offer)
 	local quest = Shy.addons.Quest
 	if quest and quest.Go and quest:Go(offer.map, offer.x, offer.y, offer.title, { by = offer.from, class = offer.class }) then
@@ -453,7 +444,6 @@ local function Lead(offer)
 	return Shy.Waypoint.Set(offer.map, offer.x, offer.y, true)
 end
 
--- A ping taken up (or any place of this kind): it leads, as an offer accepted does.
 function Share.Lead(record)
 	if not (record and record.map and Lead(record)) then return false end
 	PlaySound(SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON)
@@ -464,8 +454,7 @@ function Share.Pings()
 	return pings
 end
 
--- Something a group member pointed out: it stands a few seconds (the newest of each of theirs), with the
--- game's map ping sound. The same place linked in chat right after, for those with no copy, is not an offer.
+-- One ping per person. `recent` keeps the chat link that may follow from becoming an offer.
 local function Pinged(ping)
 	if not Share.On() then return end
 	for i = #pings, 1, -1 do
@@ -501,7 +490,7 @@ end
 
 -- Receiving
 
--- Someone whose word is taken: in your group, or on your friends list.
+-- Only your group and friends can send you pins.
 local function Known(name)
 	if UnitInParty(name) or UnitInRaid(name) then return true end
 	return C_FriendList.GetFriendInfo(name) ~= nil
@@ -511,7 +500,7 @@ local function Class(token)
 	return token and token ~= "" and Share.Color(token) and token or nil
 end
 
--- A suggestion's fields off the wire, checked: nil for one that names no place.
+-- Checks a message's fields. nil if they don't make a valid pin.
 local function Read(id, map, x, y, class, name, title)
 	id, map, x, y = tonumber(id), tonumber(map), tonumber(x), tonumber(y)
 	if not (id and map and x and y) or x < 0 or y < 0 or x > K.UNITS or y > K.UNITS then return nil end
@@ -520,6 +509,7 @@ local function Read(id, map, x, y, class, name, title)
 		title = Plain(title, K.TITLE) }
 end
 
+-- who: a unique key for the sender. from: their name, or nil. reply: a `to` table for answering them.
 local function Heard(msg, who, from, reply)
 	local kind, id, map, x, y, class, name, title, mark = strsplit("\t", msg)
 	if kind == "P" then
@@ -532,6 +522,8 @@ local function Heard(msg, who, from, reply)
 		if not C_ChatInfo.InChatMessagingLockdown() then Wire("G\t" .. ping.id, reply) end
 		Pinged(ping)
 	elseif kind == "S" then
+		-- No "got it" while routes are off, so the sender's ShyWay sends the pin as a chat link instead.
+		if not Share.On() then return end
 		local offer = Read(id, map, x, y, class, name, title)
 		if not offer then return end
 		offer.who, offer.reply = who, reply
@@ -544,8 +536,7 @@ local function Heard(msg, who, from, reply)
 	end
 end
 
--- Turned off with no reload: out of the family's sight (Shy.addons and Shy.Way), so no way of its is drawn or asked
--- for. Offers and pings waiting go; nothing more of its own shows.
+-- ShyWay is turned off, without a reload.
 function T:OnSleep()
 	Clear()
 	Way.Sleep(true)
@@ -560,7 +551,7 @@ function T:OnComm(msg, sender, channel)
 	elseif channel ~= "PARTY" and channel ~= "RAID" then
 		return
 	end
-	-- (Answered by whisper, whichever way it came: a group's answers are for the sender alone.)
+	-- Answers are always whispered, also to a message from the group.
 	Heard(msg, name, name, { tell = sender })
 end
 
@@ -572,7 +563,7 @@ function T:OnBNComm(msg, account)
 	Heard(msg, "bnet:" .. tostring(account), name, { bnet = account })
 end
 
--- The game's map pin link in chat, from someone known: a suggestion like any other, with nobody to answer.
+-- Turns map pin links in chat into offers. These have no `reply`, so the sender isn't told your answer.
 local LINKED = { CHAT_MSG_PARTY = true, CHAT_MSG_PARTY_LEADER = true, CHAT_MSG_RAID = true, CHAT_MSG_RAID_LEADER = true,
 	CHAT_MSG_WHISPER = true }
 

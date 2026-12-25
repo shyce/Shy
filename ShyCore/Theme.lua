@@ -1,195 +1,182 @@
 -- Shy.Theme: the accent color (class color or a picked hue), the palettes derived from it, and panel opacity.
 --
 --   Theme.Accent()               -> r, g, b
---   Theme.AccentSolid()          -> r, g, b (same color, not drawn in the ramp)
+--   Theme.AccentSolid()          -> r, g, b (the same as a plain color, never drawn as a gradient)
 --   Theme.Set(mode, hue)         -- "class", or "hue" with 0-360; saved and applied at once
 --   Theme.Mode()                 -> mode, hue as saved
 --   Theme.HueColor(hue)          -> r, g, b of a picked hue
---   Theme.ClassRGB(class)        -> r, g, b of a class's color (a class token), asked of the game once; nil for none
+--   Theme.ClassRGB(class)        -> r, g, b of a class's color (by class token), cached; nil for an unknown class
 --   Theme.Ramp(u)                -> r, g, b: deep shade (0), accent (0.5), light (1)
 --   Theme.Combo(i, count)        -> r, g, b: i-th of count combo points, gold to crimson
---   Theme.Threat(margin)         -> r, g, b: threat held (1) through slipping (0.5) to lost (0); Theme.THREAT
---   Theme.Harm(kind)             -> r, g, b by debuff type ("Poison", "Curse", ...; red without one)
+--   Theme.Threat(margin)         -> r, g, b: threat held (1), slipping (0.5), lost (0); from Theme.THREAT
+--   Theme.Harm(kind)             -> r, g, b by debuff type ("Poison", "Curse", ...; red for nil)
 --   Theme.School(mask)           -> r, g, b by damage school mask (1 physical, 4 fire, ...)
 --   Theme.Power(kind)            -> r, g, b by Enum.PowerType (0 mana, 1 rage, 3 energy)
 --   Theme.Hex(color)             -> "rrggbb", for |cff escapes
 --   Theme.Wrap(color, text)      -> the text in that color
---   Theme.Lc(r, g, b, r2, g2, b2) -> APCA lightness contrast of words (r, g, b) on (r2, g2, b2): about -108
---                                   to 106; |Lc| wants Theme.LC_BODY (75) for text, LC_LABEL (60) for labels
---   Theme.InkOn(r, g, b, lc)     -> r, g, b: the ink that reads on that color by APCA (a near-black of its hue
---                                   or a near-white of it, pushed to pure as far as `lc` needs)
+-- Contrast. "Ink" is the text color, `lc` the APCA contrast it needs.
+--   Theme.Lc(r, g, b, r2, g2, b2) -> APCA contrast of text (r, g, b) on (r2, g2, b2), about -108 to 106.
+--                                   Aim for |Lc| of Theme.LC_BODY (75) for text, LC_LABEL (60) for labels
+--   Theme.InkOn(r, g, b, lc)     -> r, g, b: the ink that reads on that color, near-black or near-white
 --   Theme.OnColor(r, g, b)       -> Theme.InkOn at LC_LABEL
---   Theme.FaceFor(r, g, b, lc)   -> r, g, b: the color as a face for words: itself while an ink reads on it at
---                                   `lc` (LC_LABEL), else lighter or darker just far enough, its hue kept
---   Theme.Deep(r, g, b, lc)      -> r, g, b: the color as the ground white words stand on: itself while white
---                                   reads on it at `lc` (LC_BODY), else a deeper shade of it (a white's silver,
---                                   a yellow's gold)
---   Theme.Sink(r, g, b, t)       -> r, g, b: the color t (0 to 1) of the way to black, sinking as Theme.Deep's does
---   Theme.Veil(r, g, b, ir, ig, ib, lc) -> 0 to 1: how much of an ink laid over the color white words need to
---                                   read on it at `lc` (LC_BODY); 0 where they read already
---   Theme.AccentHolds()          -> whether words read on the accent itself (UI.colors.face is the accent)
---   Theme.Readable(r, g, b, sr, sg, sb, lc, ir, ig, ib) -> r, g, b: the color, drawn toward the surface's ink
---                                   (or toward `ir, ig, ib`, an ink already chosen for it) just far enough to
---                                   read at `lc`
---   Theme.Quiet(r, g, b, sr, sg, sb, least) -> r, g, b: the color a tad quieter on the surface: Theme.QUIET.keep of
---                                   its contrast (never under `least`), by lightness, its chroma held and eased
---   Theme.Vivid(r, g, b, sr, sg, sb, lc) -> r, g, b: the color kept a color where it must read at `lc` on the
---                                   surface: its hue made vivid, its lightness moved just far enough (a lit word
---                                   among white words; Theme.Readable would wash it to a near-white)
---   Theme.Chroma(r, g, b)        -> 0 to 1: how much color it carries (a pale tint little, unlike HSL saturation)
---   Theme.Contrast(r, g, b, r2, g2, b2) -> 1 to 21: the WCAG 2.x ratio (text wants 4.5)
---   Theme.Legible(r, g, b, sr, sg, sb, ratio) -> r, g, b: the color, drawn toward the surface's ink just
---                                   far enough to stand `ratio` apart from it
---   Theme.Kin(color, beside, accent) -> a function giving r, g, b: a look's own color (a paint, a rust, a lean)
---                                   moved with the accent; itself beside the accents it was drawn for (below)
---   Theme.PresetAccent(key)      -> r, g, b: the accent a preset wears (a ramp's key for a ramp), or nil
---   Theme.Gilt(accent, lean)     -> r, g, b: gilt, as it lies on dark leather, in the metal your color gilds in
---                                   (below). accent: a function giving r, g, b (Theme.Accent unless told); lean:
---                                   how far it follows it (1 unless told; 0 keeps the gold)
---   Theme.Rich(r, g, b, most, deepen) -> r, g, b: the color's strength held to `most` (OKLab chroma), its hue
---                                   kept, a little deeper for what it gave up (a wide surface in a vivid accent)
---   Theme.Wide(r, g, b)          -> r, g, b: a color a whole surface is dyed in (a leather, a body behind words),
---                                   held calmer than a button's fill: every look dyes its wide surfaces through it
+--   Theme.FaceFor(r, g, b, lc)   -> r, g, b: the color, made lighter or darker if no ink reads on it at `lc`
+--                                   (default LC_LABEL)
+--   Theme.Deep(r, g, b, lc)      -> r, g, b: the color, darkened if white text doesn't read on it at `lc`
+--                                   (default LC_BODY)
+--   Theme.Sink(r, g, b, t)       -> r, g, b: the color darkened by t, 0 to 1 (black), the way Theme.Deep does it
+--   Theme.Veil(r, g, b, ir, ig, ib, lc) -> 0 to 1: the alpha a shade (ir, ig, ib) over the color needs for white
+--                                   text to read at `lc` (default LC_BODY); 0 when it already does
+--   Theme.Readable(r, g, b, sr, sg, sb, lc, ir, ig, ib) -> r, g, b: the color, moved toward the ink of the surface
+--                                   (sr, sg, sb) until it reads at `lc`. ir, ig, ib: use this ink instead
+--   Theme.Quiet(r, g, b, sr, sg, sb, least) -> r, g, b: the color with Theme.QUIET.keep of its contrast on the
+--                                   surface, never under `least` (default LC_LABEL)
+--   Theme.Vivid(r, g, b, sr, sg, sb, lc) -> r, g, b: like Theme.Readable, but keeps the hue strong. For a colored
+--                                   word among white ones, which Theme.Readable would make nearly white
+--   Theme.Chroma(r, g, b)        -> 0 to 1: how colorful it is. Low for a pale tint, unlike HSL saturation
+--   Theme.Contrast(r, g, b, r2, g2, b2) -> 1 to 21: the WCAG 2.x ratio (text needs 4.5)
+--   Theme.Legible(r, g, b, sr, sg, sb, ratio) -> r, g, b: Theme.Readable by that ratio
+-- Colors that follow the accent.
+--   Theme.Kin(color, beside, accent) -> a function returning r, g, b: a look's fixed color (paint, rust), shifted to
+--                                   suit the accent. Unchanged for the accents in `beside` (see "Kin" below)
+--   Theme.PresetAccent(key)      -> r, g, b: a preset's accent (for a gradient, its main color), or nil
+--   Theme.Gilt(accent, lean)     -> r, g, b: gold trim, shifted to suit the accent. accent: a function returning
+--                                   r, g, b (default Theme.Accent). lean: how much it shifts (default 1, 0 is gold)
+--   Theme.Rich(r, g, b, most, deepen) -> r, g, b: the color with its OKLab chroma capped at `most`, and slightly
+--                                   darker the more it lost
+--   Theme.Wide(r, g, b)          -> r, g, b: the color toned down for a large surface. Every look uses it for these
 --
 -- Color tables change in place when the accent changes: keep the table, never copy its numbers.
---   Theme.ui     (Shy.UI.colors)     bg, bgHot, panel, row, rowEdge, fill, border, hot, text, dim, head, alert, onAlert,
---                                    quiet and quietAlert (the text and the gold a tad quieter on the panel, Theme.Quiet),
---                                    onAccent (the ink on a face in the accent), face and onFace (the accent
---                                    held where words read on it, Theme.FaceFor, and their ink), onFill (the ink on the fill:
---                                    a primary button's words, a checked box's mark), pick (a picked row) with
---                                    onPick and onPickDim (its text and quiet text, lifted to read), good, bad
+--   Theme.ui     (Shy.UI.colors)     bg, bgHot, panel, row, rowEdge, fill, border, hot, text, dim, head, alert,
+--                                    onAlert, quiet and quietAlert (text and alert, quieter on the panel),
+--                                    onAccent (ink on the accent), face and onFace (the accent from Theme.FaceFor, and
+--                                    its ink), onFill (ink on the fill: primary buttons, checked boxes), pick (a
+--                                    picked row), onPick and onPickDim (its text and dim text), good, bad
 --   Theme.skin   (Shy.Skin.colors)   metal, lit, inset, glyph, hover, on, panel, well, idle, strip, edge, text
 --   Theme.light, Theme.icon          near-white highlight; the tint for addon icons
---   ui.track, ui.pressed, ui.worldInk   fixed: a bar's empty track, a row held down, words over the world
--- Fixed colors by meaning, each the one set the family paints that meaning in (keep the table, as above):
---   Theme.MARK           steel (skin.metal, so a look's own metal), graphite, white, slate: marks and pins
---   Theme.CLASSIFICATION elite, rare, rareelite, worldboss: a unit's rank
---   Theme.REACTION       hostile, neutral, friendly, tapped: how a unit stands toward you
---   Theme.SIGN           spirit, breath, sky, dead, trace: what a thing is known by wherever it shows
---   Theme.SWIPE          a cooldown's dark sweep, as the game's own
---   Theme.PLACES         a dungeon's or a raid's color and look, by instance map (Shy.Instances.Theme)
+--   ui.track, ui.pressed, ui.worldInk   fixed: a bar's empty track, a pressed row, text over the world
+-- Fixed colors by meaning. Every addon uses these (keep the table here too):
+--   Theme.MARK           steel (skin.metal, so it follows the look), graphite, white, slate: marks and pins
+--   Theme.CLASSIFICATION elite, rare, rareelite, worldboss
+--   Theme.REACTION       hostile, neutral, friendly, tapped
+--   Theme.SIGN           spirit, breath, sky, dead, trace
+--   Theme.SWIPE          a cooldown's dark sweep, the same as the game's
+--   Theme.PLACES         a dungeon's or raid's color and look, by instance map ID (see Shy.Instances.Theme)
 --   Theme.COMBO, THREAT, HARM, SCHOOL, POWER, TRAVEL, TRAVEL_STOPS, NOTE (each below)
 --
 -- A region colored through these follows the theme:
 --   Theme.Paint(texture, color, alpha)     -- SetColorTexture
 --   Theme.Tint(texture, color, alpha)      -- SetVertexColor
 --   Theme.Ink(fontString, color, alpha)    -- SetTextColor
---   Theme.Scope(frame, r, g, b)            -- the frame's regions take the palette of that color instead (nil: the
---                                          -- theme's again); Theme.Scoped(frame) -> its r, g, b, or nil
---   Theme.Inks(frame, map)                 -- under the frame, a color table that `map` names wears the map's color
---                                          -- (nil: the theme's again)
+--   Theme.Scope(frame, r, g, b)            -- colors everything under the frame from that accent instead (nil: back to
+--                                          -- the theme's); Theme.Scoped(frame) -> its r, g, b, or nil
+--   Theme.Inks(frame, map)                 -- under the frame, swaps each color table that is a key in `map` for the
+--                                          -- map's color (nil: back to the theme's)
 -- color: a table above (by reference), any { r, g, b, a }, a function returning r, g, b, or plain numbers.
 -- A later direct SetVertexColor/SetTextColor is detected and wins; a direct SetColorTexture can't be.
--- Art tinted in the accent while a ramp is worn takes it as a gradient across itself; art whose alpha an
--- animation runs (a breathing glow) shows that gradient as white, so mark it `texture.shyFlat = true` before
--- tinting it and it takes one color instead, the ramp's where it stands.
+-- With a gradient on, art tinted in the accent gets it across its width. If an animation changes the art's alpha, the
+-- gradient shows as white. Set `texture.shyFlat = true` before tinting to give it one color instead.
 --
---   Theme.Icon(texture, path[, units])  -- shows <path>Mono tinted with the accent; an addon's mark (a.mark) from
---                                the size of it drawn for where it stands, a texel a pixel (units: the texture's
---                                size where it fills a frame; none: its own, set to the art's). Theme.Plain(texture)
---                                before such a texture shows anything else
---   Theme.MarkArt(path, units)   -- a mark as a menu row's picture
+--   Theme.Icon(texture, path[, units])  -- shows <path>Mono tinted with the accent. An addon's mark (a.mark) uses the
+--                                file drawn for its size on screen. units: the texture's size if it fills a frame;
+--                                nil: its set size, adjusted to the art. Call Theme.Plain(texture) before showing
+--                                anything else on that texture
+--   Theme.MarkArt(path, units)   -- a mark as the picture on a menu row
 --   Theme.IconMarkup(path, size) -- the same as an inline |T...|t
 --
--- Background: one setting for how see-through the ground behind words is, on every window and every piece on
--- screen (HUD boxes, the console, chat, the tracker). Only that ground follows it: headers, edges, a look's
--- frame and everything written stay solid. How dense the ground is at a setting is the look's to say (its
--- `density`, with its `shade`: UI.LookKind), read through UI.GroundAlpha alone; a look's `strength` (or a
--- preset's) is the setting it puts on as it goes on. The setting goes no lower than Theme.LEAST, where every look's
--- ground still shows.
---   Theme.Strength()             -> Theme.LEAST / 100 to 1, the setting (a ground is painted at UI.GroundAlpha)
---   Theme.SetStrength(percent)   -- 0 to 100; saved and applied at once
---   Theme.StrengthSoon(percent)  -- the same from a slider: applied once it rests (as Theme.SetSoon)
---   ui.hud                       -- the panel color at the setting: what a housing's fill is told, its alpha the
---                                -- look's ground once painted (UI.LookFillAlpha); a plain ground: UI.GroundColor
---   ui.hudStrip, skin.hudMetal   -- a piece's title strip and edge: solid, as a window's
---   Theme.TipStrength()          -> Theme.OVER to 1: tooltips and hovers carry text over text, so stay darker
---   ui.tip                       -- panel color at that opacity
+-- Background: one setting for how see-through the background behind text is, on every window and HUD piece. Headers,
+-- edges, frames and text stay solid. Each look sets how dense its background is (`density` and `shade` in
+-- UI.LookKind), so always read the alpha from UI.GroundAlpha. A look's or preset's `strength` sets this setting when
+-- you pick it. It can't go below Theme.LEAST, where every look's background still shows.
+--   Theme.Strength()             -> the setting, Theme.LEAST / 100 to 1 (not the alpha to paint: see above)
+--   Theme.SetStrength(percent)   -- raised to Theme.LEAST if lower; saved and applied at once
+--   Theme.StrengthSoon(percent)  -- the same for a slider: applied once you stop dragging
+--   ui.hud                       -- the panel color at the setting, for a housing's fill (UI.LookFillAlpha turns it
+--                                -- into the look's alpha). For a plain background use UI.GroundColor
+--   ui.hudStrip, skin.hudMetal   -- a HUD piece's title strip and edge: solid, like a window's
+--   Theme.TipStrength()          -> Theme.OVER to 1: tooltips cover other text, so they stay darker
+--   ui.tip                       -- the panel color at that opacity
 --
--- The look: the make every housing on screen wears (UI.Panel and kit:Plate dress it; UI\Looks.lua, "The looks").
---   Theme.LOOKS                  -- "forged", "steel", "clear", "eclipse", "stitched", "riveted", in the order offered
---   Theme.Look()                 -> the look in use (Theme.LOOK_DEFAULT, "forged", unless another is saved)
---   Theme.GAME_LOOK              -- the game's own look ("native"): its windows, buttons and frames as it ships them
---   Theme.LookChosen()           -> the look as saved, or nil when none was ever picked
+-- The look: the art style of every housing (a panel's or window's frame and background). See UI\Looks.lua.
+--   Theme.LOOKS                  -- the looks' keys, in the order shown
+--   Theme.Look()                 -> the current look (Theme.LOOK_DEFAULT if none is saved)
+--   Theme.GAME_LOOK              -- "native", the game's standard look
+--   Theme.LookChosen()           -> the saved look, or nil if you never picked one
 --   Theme.SetLook(look)          -- saved and applied at once
---   Theme.AddLook(look, options) -- a look of its own file (UI.LookKind): offered after these, its options kept
+--   Theme.AddLook(look, options) -- adds a look to the end of Theme.LOOKS (called by UI.LookKind)
 -- A look's options (UI.LookKind's `options`: { key, label, kind = "choice" | "switch" | "slider", choices | min, max,
--- step, default, desc }), saved per look in db.theme.looks; changing one dresses every housing again, live.
+-- step, default, desc }) are saved per look in db.theme.looks. Changing one redraws every housing.
 --   Theme.LookOptions(look)      -> its option list ({} for none)
---   Theme.LookOption(look, key)  -> the value worn (its default unless one was set)
+--   Theme.LookOption(look, key)  -> the value in use (the default if none is saved)
 --   Theme.SetLookOption(look, key, value)   -- saved and applied at once; nil: back to the default
---   Theme.LookStamp()            -> a number that changes whenever a look option does (housings dressed under an
---                                -- older stamp are dressed again)
+--   Theme.LookStamp()            -> a number that changes with every look option. A housing drawn at an older one is
+--                                -- redrawn
 --
--- Presets: a whole theme at once, its look, accent, bars' fill, slots' finish and health's color picked to go
--- together (the setup's theme section and the hub offer them). Nothing of a preset is kept but its parts: the
--- preset worn is the one whose parts are all worn now, else "own".
---   Theme.PRESETS                -- { key, name, desc, look, accent, bar, slot, health, gradient, options, house }; accent a
---                                -- Theme.Picks() value, bar a Skin.BARS key, slot a Slot.STYLES key ("auto": the look's
---                                -- own), gradient a Theme.GRADIENTS key (with accent "gradient"), nil for one color;
---                                -- options its look's options (the rest at their defaults); house the family's
---                                -- own, named by Shy.Brand; names: points larger unit frames draw names in it
---                                -- frames, plates: its unit frame and nameplate styles (Unit styles, below), or none
---   Theme.NameBoost()            -> those points for the theme worn (its preset's, else its look's)
+-- Presets: a whole theme in one pick. Only the parts are saved, not the preset. Theme.PresetWorn compares them to
+-- tell which preset you have.
+--   Theme.PRESETS                -- { key, name, desc, look, accent, bar, slot, health, gradient, options, house, ... }
+--                                -- accent: a Theme.Picks() value. bar: a Skin.BARS key. slot: a Slot.STYLES key.
+--                                -- Both can be "auto": from the look. gradient: a Theme.GRADIENTS key, with accent
+--                                -- "gradient". spread: the ramp's spread, if not its default. options: the look's options,
+--                                -- defaults for the rest. house: named by Shy.Brand. frames, plates: the unit frame and
+--                                -- nameplate styles ("Unit styles" below), or none
+--   Theme.NameBoost()            -> the look's extra points for names on unit frames
 --   Theme.AddStyle(kind, key, def), Theme.Style(kind), Theme.StyleKey(kind), Theme.SetStyle(kind, key)
---   Theme.StylePart(kind, part), Theme.StyleArt(kind, atlas), Theme.StyleWear(kind, root)   -- see Unit styles
---   Theme.PresetPicks()          -> the dropdown's items: every preset, then "Your own"
---   Theme.PresetWorn(parts)      -> the key of the preset `parts` (or what is worn now) matches, or "own"
---   Theme.PresetParts(key)       -> a copy of that preset's parts, nil for none
---   Theme.SetPreset(key)         -- puts every part on at once
+--   Theme.NamedStyle(kind, key)  -> that style, in use or not, or nil
+--   Theme.StylePart(kind, part), Theme.StyleArt(kind, atlas), Theme.StyleWear(kind, root)   -- see "Unit styles"
+--   Theme.PresetWorn(parts)      -> the key of the preset that matches `parts` (default: your theme), or "own"
+--   Theme.PresetParts(key)       -> a copy of that preset's parts, nil for an unknown key
+--   Theme.SetPreset(key)         -- sets every part at once
 --
--- The gradient: the accent as a ramp of colors instead of one ("The gradient" below).
---   Theme.Grad                   -- the ramp's model: Clean, Sample, Bends, Breaks, Add, Move, Remove, Reverse, Key
---   Theme.GRADIENTS              -- { key, name, desc, stops, spread }: the ramps offered, Rainbow Road first
---   Theme.Gradient()             -> the ramp in use (read only: Grad.Clean it to change it), or nil for one color
---   Theme.GradientPick()         -> the GRADIENTS key the ramp in use is, "own", or nil for one color
+-- The gradient ("ramp"): several colors as the accent instead of one ("The gradient" below).
+--   Theme.Grad                   -- functions on a ramp: Clean, Sample, Bends, Breaks, Add, Move, Remove, Reverse, Key
+--   Theme.GRADIENTS              -- { key, name, desc, stops, spread }: the built-in ramps, in the order shown
+--   Theme.Gradient()             -> the ramp in use, or nil for one color. Read only: copy it with Grad.Clean first
+--   Theme.GradientPick()         -> the GRADIENTS key of the ramp in use, "own", or nil for one color
 --   Theme.GradientKey(g)         -> the same for any ramp
---   Theme.SolidPick()            -> the one color picked under any ramp (Theme.Pick says "gradient" while one is worn)
---   Theme.SetGradient(g)         -- saved and applied at once; nil: one color again
---   Theme.SetGradientSoon(g)     -- the same from a drag: applied once it rests (as Theme.SetSoon)
---   Theme.SetGradientPick(key)   -- a GRADIENTS key, "kept" (the last ramp worn), or nil for one color
---   Theme.Stops()                -> the ramp in use, one color being a ramp of one stop
+--   Theme.SolidPick()            -> the single color picked, even under a ramp (Theme.Pick returns "gradient" then)
+--   Theme.SetGradient(g)         -- saved and applied at once; nil: back to one color
+--   Theme.SetGradientSoon(g)     -- the same for a drag: applied once you stop
+--   Theme.SetGradientPick(key, spread)   -- a GRADIENTS key, "kept" (your last ramp), or nil for one color
+--   Theme.Stops()                -> the ramp in use; one color comes back as a ramp with one stop
 --   Theme.At(u)                  -> r, g, b of the ramp in use at u (0 to 1)
 --
--- The font: the lettering of Shy's own words (titles, headers, tabs, buttons, labels), a part of the theme ("The
--- font" below). Names and numbers and running text (chat) keep their readable faces.
---   Theme.FONTS                  -- { key, name, desc, file, russian, least, pair }: the fonts offered, Lilita One
---                                -- (Theme.FONT) first; under `least` units a face cramps and its `pair` (the
---                                -- default unless named) sets the words instead
---   Theme.Font()                 -> the key worn; Theme.FontShown() -> the one on screen (a preview's, else that)
---   Theme.FontLine(size, file)   -> base, cap: the baseline's share of a line down from its top and the capitals'
---                                -- height, as shares of the size, for the font on screen (or the face of `file`)
---   Theme.FontFiles(key, size)   -> { roman, russian }, key: the files by alphabet of the face words of that size are
---                                -- set in (nil key: the font on screen; nil size: the font itself)
---   Theme.SetFont(key)           -- saved and applied at once: every string set through Theme.Face changes font
---   Theme.PreviewFont(key)       -- everything on screen in `key` for now, nothing saved; nil: the worn one again
---   Theme.Face(fs, size, flags, key)  -- UI.TitleFace: sets Shy's own words in the theme's font and keeps them in
---                                -- it (keeping the string's alignment, color and shadow); with `key`, that font for good
---   Theme.Follow(fs)             -- a string given UI.TitleFont's object another way follows the font from now on
+-- The font: the lettering of Shy's titles, headers, tabs, buttons and labels ("The font" below). Names, numbers and
+-- chat keep their readable fonts.
+--   Theme.FONTS                  -- { key, name, file, russian, least, pair, ink }. Below `least` units a font is hard
+--                                -- to read, and `pair` (default Theme.FONT) is used instead
+--   Theme.Font()                 -> the saved key; Theme.FontShown() -> the one on screen, previews included
+--   Theme.FontLine(size, file)   -> base, cap: the baseline's distance from the top of the line and the capitals'
+--                                -- height, as shares of the size. file: that font instead of the one on screen
+--   Theme.FontFiles(key, size)   -> { roman, russian }, key: the files and font used at that size (nil key: the font on
+--                                -- screen; nil size: no `least` check)
+--   Theme.SetFont(key)           -- saved and applied at once to every string set through Theme.Face
+--   Theme.PreviewFont(key)       -- shows `key` everywhere without saving; nil: back to the saved one
+--   Theme.Face(fs, size, flags, key)  -- UI.TitleFace: sets a string in the theme's font and keeps it updated. Its
+--                                -- alignment, color and shadow stay. key: always that font
+--   Theme.Follow(fs)             -- keeps a string updated that already uses UI.TitleFont's font object
 -- A preset's `font` is a Theme.FONTS key; none means Theme.FONT.
 --
--- The text effect: what Shy's own words wear to stand off their ground ("The text effect" below).
---   Theme.TEXTS                  -- { key, name, desc }: "plain", "shadow" (Theme.TEXT, the default), "outline"
---   Theme.TextEffect()           -> the effect on screen (a preview's, the one picked, the look's own, or a shadow)
---   Theme.TextChosen()           -> the one picked, or nil (the look's own: UI.LookKind's `text`)
---   Theme.SetTextEffect(key)     -- saved and worn at once; nil: the look's own
---   Theme.PreviewTextEffect(key) -- worn for now, nothing saved; nil: the one worn again
+-- The text effect: a shadow or outline on Shy's text ("The text effect" below).
+--   Theme.TEXTS                  -- { key, name }: "plain", "shadow" (Theme.TEXT, the default), "outline"
+--   Theme.TextEffect()           -> the effect on screen (previewed, picked, the look's, or a shadow, in that order)
+--   Theme.TextChosen()           -> the one picked, or nil (uses the look's: UI.LookKind's `text`)
+--   Theme.SetTextEffect(key)     -- saved and applied at once; nil: the look's
+--   Theme.PreviewTextEffect(key) -- shown without saving; nil: back to the saved one
 --   Theme.TextStrength()         -> 0 to 1, how deep a shadow is (1 to 2 units); Theme.SetTextStrength(v)
---   Theme.Letter(fs, opts)       -- UI.Letter: a string of Shy's own not set through Theme.Face wears it too;
---                                -- opts.least (an effect worn at the least), opts.ground (the color it stands on:
---                                -- its ink the readable one on it); false lets either go
---   Theme.HoldPlain(fs, on)     -- plain words whatever the effect, while on (found words on badges); false: a
---                                -- string that wears no effect
---   Theme.Centre(fs, to, x, y, point)  -- UI.Centre: a number or a letter with its ink's middle on to's middle (a ring, a
---                                -- mark), in any face, kept there as it changes ("Words on a point")
---   Theme.Lead(fs), Theme.Run(fs)  -- where a string's letters begin and how long they run ("Where letters stand")
---   Theme.InkIn(file, size, flags, scale, capitals) -> lead, trail, under, tall  -- where a face's ink lies in a string
--- A preset's `text` is a Theme.TEXTS key (none: the look's own) and `textStrength` 0 to 1 (none: 0).
+--   Theme.Letter(fs, opts)       -- UI.Letter: gives the effect to a string not set through Theme.Face.
+--                                -- opts.least: the weakest effect it may have. opts.ground: the color behind it, to
+--                                -- pick a readable ink. false clears either one
+--   Theme.HoldPlain(fs, on)     -- no effect on this string while on. false: it follows the effect again
+--   Theme.Centre(fs, to, x, y, point)  -- UI.Centre: centers a number or letter on `to` by its visible ink, and
+--                                -- keeps it there as it changes ("Centering text on a point")
+--   Theme.Lead(fs)              -- where a string's letters begin ("Where a string's letters are")
+--   Theme.InkIn(file, size, flags, scale, capitals) -> lead, trail, under, tall  -- where a font's ink is in a string
+-- A preset's `text` is a Theme.TEXTS key (none: the look's) and `textStrength` 0 to 1 (none: 0).
 --
--- "SHY_THEME" fires on every change of accent, opacity, look, gradient or font; "SHY_FONT" (key) after the words
--- on screen changed font (a preview's too): re-measure anything sized to its text.
---   Theme.Painted()              -> a count that goes up each time the colors are made again: a listener that
---                                   kept the count it last worked for knows when only the words changed
+-- "SHY_THEME" fires on every change of accent, opacity, look, gradient or font. "SHY_FONT" (key) fires after the font
+-- on screen changed, previews included: re-measure anything sized to its text.
+--   Theme.Painted()              -> a count that goes up when the colors are remade. If it's the same as at your last
+--                                   SHY_THEME, no color changed
 
 local Shy = Shy
 local core = Shy.core
@@ -199,7 +186,7 @@ Shy.Theme = Theme
 local abs, floor, max, min = math.abs, math.floor, math.max, math.min
 local format = string.format
 
-Theme.SAPPHIRE = 212   -- the original hue; TOC titles and AddOns-list icons use it
+Theme.SAPPHIRE = 212   -- the brand's blue, as in the TOC titles and the AddOns list icons
 
 -- Color maths
 
@@ -232,10 +219,9 @@ local function FromHSL(h, s, l)
 end
 Theme.FromHSL, Theme.ToHSL = FromHSL, ToHSL
 
--- A piece's state shown in its own colors rather than a light laid over it (a light washes the art under it out):
--- the color `k` (0 to 1: the mouse over it part way, your target all the way) more saturated and a little lighter,
--- SAT of the way to full saturation and LIGHT of the way to white. A grey only lightens: it has no hue to make more
--- of (a cool grey would come out blue), so the saturation comes in from GREY, whole by HUED.
+-- Shows a hovered or targeted piece in a stronger version of its color, since a light laid over it would wash the art
+-- out. k: 0 to 1. At 1 it goes SAT of the way to full saturation and LIGHT of the way to white. Greys only lighten, or
+-- a cool grey would turn blue: the saturation starts at GREY and is full at HUED.
 Theme.LIFT = { SAT = 0.5, LIGHT = 0.16, GREY = 0.08, HUED = 0.16 }
 function Theme.Lift(r, g, b, k)
 	if not k or k <= 0 then return r, g, b end
@@ -250,7 +236,7 @@ local function Turn(from, to)
 	return (to - from + 540) % 360 - 180
 end
 
--- How far a color's lighter shades lean: toward yellow or cyan, whichever is nearer; a grey has no hue.
+-- Degrees to turn the hue of a color's lighter shades, toward the nearer of yellow and cyan. 0 for a grey.
 local function Lean(h, s)
 	if s < 0.08 then return 0 end
 	local toYellow, toCyan = Turn(h, 60), Turn(h, 180)
@@ -258,25 +244,22 @@ local function Lean(h, s)
 	return max(-10, min(10, nearest))
 end
 
--- A color's light, as the accent's is (the palette's `hot`): what the head's circle and its arrow are lit in.
+-- The bright version of a color, made the way the palette makes `hot` from the accent.
 function Theme.Hot(r, g, b)
 	local h, s, l = ToHSL(r, g, b)
 	local hotL = max(l, 0.66)
 	return FromHSL(h + Lean(h, s), s, hotL + (1 - hotL) * 0.25)
 end
 
--- Words on a color: APCA, the Accessible Perceptual Contrast Algorithm (APCA-W3 0.0.98G-4g, the contrast
--- of the WCAG 3 draft). It reads two colors as a lightness contrast, Lc, from about -108 to 106: positive
--- for dark words on a light color, negative for light words on a dark one. Unlike the 2.x ratio below it
--- weighs the two the way the eye does: light words on a mid tone (white on a mid blue, on an orange) are
--- judged as they read, and dark colors near black aren't overrated. Its levels, by what the words are:
-Theme.LC_BODY  = 75   -- running text: the least for it
-Theme.LC_LABEL = 60   -- labels, buttons, other short words
-Theme.LC_LARGE = 45   -- large or heavy words (a title)
-Theme.LC_MARK  = 30   -- a mark that isn't words (a glyph, a divider)
+-- Text contrast by APCA, the Accessible Perceptual Contrast Algorithm (APCA-W3 0.0.98G-4g, from the WCAG 3 draft).
+-- Lc goes from about -108 to 106: positive for dark text on a light color, negative for light text on a dark one.
+-- It's better than the WCAG 2.x ratio for white text on mid tones, and for colors near black. The least |Lc| for:
+Theme.LC_BODY  = 75   -- running text
+Theme.LC_LABEL = 60   -- labels, buttons, other short text
+Theme.LC_LARGE = 45   -- large or heavy text (a title)
+Theme.LC_MARK  = 30   -- anything that isn't text (a glyph, a divider)
 
--- A color's screen luminance for APCA (its own simple 2.4 power), soft-clamped near black, where the eye
--- tells little apart.
+-- A color's luminance as APCA defines it: a plain 2.4 power, soft-clamped near black.
 local function ScreenY(r, g, b)
 	r, g, b = max(0, min(1, r)), max(0, min(1, g)), max(0, min(1, b))
 	local y = 0.2126729 * r ^ 2.4 + 0.7151522 * g ^ 2.4 + 0.0721750 * b ^ 2.4
@@ -284,7 +267,7 @@ local function ScreenY(r, g, b)
 	return y
 end
 
--- Lc of words in (tr, tg, tb) on (br, bg, bb).
+-- Lc of text in (tr, tg, tb) on (br, bg, bb).
 function Theme.Lc(tr, tg, tb, br, bg, bb)
 	local words, back = ScreenY(tr, tg, tb), ScreenY(br, bg, bb)
 	if abs(back - words) < 0.0005 then return 0 end
@@ -296,11 +279,9 @@ function Theme.Lc(tr, tg, tb, br, bg, bb)
 	return c > -0.1 and 0 or (c + 0.027) * 100
 end
 
--- The ink for words on a color. Of a light ink and a dark one, each a neutral of the color's own hue (it
--- sits with the color better than plain white or black), the one APCA reads better; then, should even that
--- fall short of `lc` (Theme.LC_LABEL unless told), drawn on toward pure white or black just far enough.
--- So a yellow, a cyan or a priest's white take the dark ink, a blue, a brown or an orange the light.
-local INK_DEEP = 0.14     -- the dark ink: this much of the color
+-- Picks the better of a dark and a light ink, both slightly tinted with the color. If it still falls short of `lc`
+-- (default Theme.LC_LABEL), it's moved toward pure black or white until it reads.
+local INK_DEEP = 0.14     -- the dark ink: this share of the color
 local INK_PALE = 0.88     -- the light ink: this far from the color toward white
 
 function Theme.InkOn(r, g, b, lc)
@@ -324,10 +305,8 @@ function Theme.OnColor(r, g, b)
 	return Theme.InkOn(r, g, b)
 end
 
--- A color as a face words sit on: the color itself while its ink reads on it at `lc` (Theme.LC_LABEL unless
--- told), else moved in lightness, its hue and saturation kept, toward the side its better ink reads on, just
--- far enough. Some colors hold neither ink at a label's contrast (a warrior's tan: black on it reaches 55).
--- (Its steps as functions of their own, not made at each call: the palette is made for every sample of a ramp.)
+-- Some colors are too mid-toned for either ink (black on the warrior's tan only reaches 55), so FaceFor changes their
+-- lightness until one reads. The helpers aren't closures because a gradient calls this for each of its samples.
 local function FaceReads(fr, fg, fb, lc)
 	local ir, ig, ib = Theme.InkOn(fr, fg, fb, lc)
 	return abs(Theme.Lc(ir, ig, ib, fr, fg, fb)) >= lc
@@ -340,7 +319,7 @@ function Theme.FaceFor(r, g, b, lc)
 	local Lc = Theme.Lc
 	if FaceReads(r, g, b, lc) then return r, g, b end
 	local h, s, l = ToHSL(r, g, b)
-	-- Dark words read better: the face goes lighter; light words: darker.
+	-- Lighter when dark text reads better on it, darker when light text does.
 	local lighter = Lc(0, 0, 0, r, g, b) >= -Lc(1, 1, 1, r, g, b)
 	local lo, hi = 0, 1
 	for _ = 1, 12 do
@@ -351,14 +330,14 @@ function Theme.FaceFor(r, g, b, lc)
 	return FaceAt(h, s, l, lighter, hi)
 end
 
--- A color as the ground white words stand on (a name on a health bar in a class's color): the color itself while
--- white reads on it at `lc` (Theme.LC_BODY unless told), else brought down in lightness just far enough. As it sinks
--- its hue leans off yellow toward amber and off cyan toward blue (a yellow's shade is gold, not olive), and its chroma
--- is held near its own (a pastel's shade stays a pastel's, not a neon). A priest's white comes to silver, a rogue's
--- yellow to gold; a shaman's blue is deep enough as it is.
+-- Darkening a color so white text reads on it (Theme.Deep, Theme.Sink). Near yellow the hue turns toward amber and near
+-- cyan toward blue, so a dark yellow is gold instead of olive. The chroma is capped so a pastel doesn't turn neon.
+--   warm, cool   degrees the hue turns at full dark, from yellow and from cyan
+--   within       degrees from yellow or cyan where that stops
+--   past         degrees on the green side of yellow that still count as yellow
+--   chroma       cap, as a multiple of the color's chroma
 local SINK = { warm = 30, cool = 14, within = 30, past = 6, chroma = 1.25 }
 
--- How far a color's hue turns as it sinks all the way: off yellow toward amber, off cyan toward blue; a grey not at all.
 local function SinkLean(h, s)
 	if s < 0.08 then return 0 end
 	local toYellow, toCyan = Turn(h, 60), Turn(h, 180)
@@ -370,7 +349,7 @@ local function SinkLean(h, s)
 	return 0
 end
 
--- The color `t` of the way down to black (0 to 1), sinking as Theme.Deep's does.
+-- t: 0 (unchanged) to 1 (black).
 function Theme.Sink(r, g, b, t)
 	local h, s, l = ToHSL(r, g, b)
 	local chroma = (1 - abs(2 * l - 1)) * s
@@ -392,11 +371,8 @@ function Theme.Deep(r, g, b, lc)
 	return Sink(r, g, b, hi)
 end
 
--- Quiet words or a mark (a row you may pass by): the color a tad quieter on its surface, never greyed out. It keeps
--- QUIET.keep of its own contrast there (APCA), never under `least` (Theme.LC_LABEL unless told), and gets there by
--- lightness alone, moved toward the surface's: its hue held (a yellow leaning to gold as it sinks, as Theme.Deep's)
--- and its saturation worked out from its chroma, held to its own and eased by QUIET.fade the further it goes, since
--- the eye takes a vivid color for a brighter one than APCA, which reads lightness alone, does.
+-- Theme.Quiet moves a color's lightness toward the surface's until QUIET.keep of its contrast is left. It isn't greyed
+-- out, but loses up to QUIET.fade of its chroma, because APCA only reads lightness and vivid colors look brighter.
 Theme.QUIET = { keep = 0.7, fade = 0.25 }
 local function QuietAt(h, lean, l, ground, chroma, t)
 	local nl = l + (ground - l) * t
@@ -422,9 +398,7 @@ function Theme.Quiet(r, g, b, sr, sg, sb, least)
 	return QuietAt(h, lean, l, ground, chroma, lo)
 end
 
--- A shade laid over a color for white words (a name on a health bar that keeps its own color and its bar's make
--- under it): how much of the ink `ir, ig, ib` over the color they need to read at `lc` (Theme.LC_BODY unless told),
--- none where they read on the color as it is.
+-- For white text on a health bar whose color shouldn't change: returns the alpha of the shade to put under the text.
 function Theme.Veil(r, g, b, ir, ig, ib, lc)
 	lc = lc or Theme.LC_BODY
 	local Lc = Theme.Lc
@@ -437,9 +411,8 @@ function Theme.Veil(r, g, b, ir, ig, ib, lc)
 	return hi
 end
 
--- Words of a color of their own on a surface: kept as they are while they read at `lc`, else drawn toward the
--- surface's ink (Theme.InkOn) just far enough. The quiet ink of a row stays quieter than its text that way.
--- `ir, ig, ib`: the ink to draw toward instead, where the surface's is already chosen (white on a shaded bar).
+-- Moves a text color toward the surface's ink only until it reads, so dim text stays dimmer than the rest.
+-- ir, ig, ib: the ink to move toward, when it isn't Theme.InkOn's (white on a shaded bar).
 function Theme.Readable(r, g, b, sr, sg, sb, lc, ir, ig, ib)
 	local Lc = Theme.Lc
 	if abs(Lc(r, g, b, sr, sg, sb)) >= lc then return r, g, b end
@@ -452,11 +425,8 @@ function Theme.Readable(r, g, b, sr, sg, sb, lc, ir, ig, ib)
 	return r + (ir - r) * hi, g + (ig - g) * hi, b + (ib - b) * hi
 end
 
--- A color kept a color where words of it must read on a surface and stand apart from the plain words round them (a
--- word lit in running text): itself while it reads at `lc`, else its hue made as vivid as it goes and moved in
--- lightness toward the side that reads, just far enough. Drawn toward the surface's ink instead (Theme.Readable), a
--- pink, a blue or a violet on a dark ground comes out a near-white, lost among white words; this way it keeps
--- several times the color. A grey has no hue to keep: it stays a grey.
+-- For a colored word in white text. Theme.Readable turns a pink, blue or violet on a dark surface nearly white. This
+-- raises the saturation to full and only then changes the lightness. A grey stays grey.
 function Theme.Vivid(r, g, b, sr, sg, sb, lc)
 	local Lc = Theme.Lc
 	if abs(Lc(r, g, b, sr, sg, sb)) >= lc then return r, g, b end
@@ -475,8 +445,6 @@ function Theme.Vivid(r, g, b, sr, sg, sb, lc)
 	return At(hi)
 end
 
--- How much color a color carries, 0 (a grey) to 1: its strongest channel less its weakest. Unlike HSL saturation it
--- falls as a color nears white or black (a pale pink is nearly a white).
 function Theme.Chroma(r, g, b)
 	return max(r, g, b) - min(r, g, b)
 end
@@ -490,15 +458,13 @@ local function Luminance(r, g, b)
 	return 0.2126 * Linear(r) + 0.7152 * Linear(g) + 0.0722 * Linear(b)
 end
 
--- How far apart two colors stand in brightness: 1 (alike) to 21 (black on white). Text wants 4.5.
 function Theme.Contrast(r1, g1, b1, r2, g2, b2)
 	local a, b = Luminance(r1, g1, b1), Luminance(r2, g2, b2)
 	if a < b then a, b = b, a end
 	return (a + 0.05) / (b + 0.05)
 end
 
--- A color that reads on a surface: the color itself when it stands `ratio` apart from it already, else
--- drawn toward the surface's ink (Theme.OnColor) just far enough, so it keeps as much of its hue as it can.
+-- Theme.Readable by WCAG ratio instead of APCA.
 function Theme.Legible(r, g, b, sr, sg, sb, ratio)
 	local Contrast = Theme.Contrast
 	if Contrast(r, g, b, sr, sg, sb) >= ratio then return r, g, b end
@@ -511,17 +477,16 @@ function Theme.Legible(r, g, b, sr, sg, sb, ratio)
 	return r + (ir - r) * hi, g + (ig - g) * hi, b + (ib - b) * hi
 end
 
--- Colors kin to the accent. A look's own color (its paint, its rust, a lean) is drawn beside an accent, or a few
--- (its presets'). Beside another it moves with it, in OKLab, where steps look as big as they are: its lightness
--- kept, its strength following the accent's, its hue turning with the accent's. Its lean from the accent it was
--- drawn beside fades as the accent turns away from that one, so a far accent wears the material in its own hue.
--- Beside the accents it was drawn for it is the color itself; between them each one's answer counts as it is near.
+-- Kin: fits a look's fixed color (paint, rust) to any accent. The color was chosen to go with some accents (`beside`)
+-- and stays the same for those. For another accent, its hue turns and its chroma scales as the accent's do, in OKLab;
+-- its lightness stays. The further the accent's hue is from `beside`, the closer the result gets to the accent's hue.
+-- With several `beside`, the results are averaged, the nearest accent counting most.
 --   color   { r, g, b }
---   beside  the accents it was drawn for: a preset's key ("grunge"), or { r, g, b }; one or a list
---   accent  the accent it follows (a function giving r, g, b): Theme.Accent unless told
+--   beside  a preset's key ("grunge") for its accent, or { r, g, b }; one or a list
+--   accent  a function returning r, g, b (default Theme.Accent)
 do
-	-- FAR: degrees the accent turns before a lean has faded (WIDE times a lean wider than that); MOST: the most a
-	-- strength is multiplied by; NEAR: how close an accent counts as the one it was drawn for.
+	-- FAR: degrees of accent hue until the color's hue offset is gone, or WIDE times the offset if that's more.
+	-- MOST: the chroma's largest multiplier. NEAR: squared OKLab distance at which two accents count as the same.
 	local KIN = { FAR = 120, WIDE = 1.25, MOST = 1.6, NEAR = 1e-8, STEPS = 16 }
 	local cos, sin, rad, deg, atan2, sqrt = math.cos, math.sin, math.rad, math.deg, math.atan2, math.sqrt
 
@@ -540,7 +505,7 @@ do
 			1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
 			0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
 	end
-	-- Linear light, unclamped (a color the screen can't show reads outside 0 to 1).
+	-- OKLab to linear RGB, unclamped: outside 0 to 1 for a color the screen can't show.
 	local function Light(L, a, b)
 		local l = L + 0.3963377774 * a + 0.2158037573 * b
 		local m = L - 0.1055613458 * a - 0.0638541728 * b
@@ -554,7 +519,7 @@ do
 		local r, g, bl = Light(L, a, b)
 		return r >= -1e-6 and r <= 1 + 1e-6 and g >= -1e-6 and g <= 1 + 1e-6 and bl >= -1e-6 and bl <= 1 + 1e-6
 	end
-	-- The color at L leaning a, b: its strength taken down until the screen can show it.
+	-- OKLab to RGB. Lowers the chroma until the screen can show the color.
 	local function Screen(L, a, b)
 		if not Fits(L, a, b) then
 			local lo, hi = 0, 1
@@ -569,7 +534,7 @@ do
 	end
 	local function Polar(a, b) return sqrt(a * a + b * b), deg(atan2(b, a)) end
 
-	-- The accents it was drawn for, in OKLab: { L, a, b, strength, hue } each.
+	-- The `beside` accents in OKLab: { L, a, b, chroma, hue } each. Unknown presets are skipped.
 	local function Bases(beside)
 		local list = type(beside) == "table" and type(beside[1]) ~= "number" and beside or { beside }
 		local out = {}
@@ -591,7 +556,7 @@ do
 		local L, CA, CB = Lab(cr, cg, cb)
 		local C, h = Polar(CA, CB)
 		local bases
-		local last = {}   -- the accent last asked of, and its answer
+		local last = {}   -- cache: the last accent and its result
 		return function()
 			local r, g, b = accent()
 			if r == last[1] and g == last[2] and b == last[3] then return last[4], last[5], last[6] end
@@ -619,8 +584,8 @@ do
 		end
 	end
 
-	-- Gilt: the metal each accent gilds in, by its hue (OKLab degrees), a blend between two; silver under a grey (its
-	-- strength under GREY, its own metal from HUED). Reds through yellows wear the gold itself (Oxblood's, Saddle's).
+	-- Gilt: the metal trim that suits each accent, by OKLab hue in degrees, blended between two entries. An accent with
+	-- chroma below GREY gets silver, blending into the hue's metal up to HUED.
 	local GILT = { GOLD = { 0.88, 0.70, 0.34 }, SILVER = { 0.82, 0.82, 0.84 }, GREY = 0.02, HUED = 0.07,
 		METALS = {
 			{ 18, "gold" }, { 96, "gold" },
@@ -632,9 +597,9 @@ do
 			{ 355, { 0.90, 0.62, 0.56 } },   -- rose gold
 		} }
 	local metals, gold, silver
-	local gilt = {}   -- the accent and lean last asked of, and the answer
-	-- One of L, a, b (i: 2 to 4 in a metal): t of the way from one metal to the next, k of the way from silver, lean of
-	-- the way from the gold.
+	local gilt = {}   -- cache: the last accent and lean, and the result
+	-- Blends one channel (i: 2 to 4 for L, a, b). t: from metal lo to hi. k: from silver to that. lean: from gold to
+	-- that. All 0 to 1.
 	local function Metal(lo, hi, i, t, k, lean)
 		local v = lo[i] + (hi[i] - lo[i]) * t
 		v = silver[i - 1] + (v - silver[i - 1]) * k
@@ -678,8 +643,7 @@ do
 		return kr, kg, kb
 	end
 
-	-- A color's strength held to `most` (OKLab chroma), its hue kept. It sinks `deepen` of each step it gives up,
-	-- so it reads rich, not milky.
+	-- deepen: how much lightness to lose per unit of chroma lost (default 0). Without it the color looks milky.
 	function Theme.Rich(r, g, b, most, deepen)
 		local L, A, B = Lab(r, g, b)
 		local C = sqrt(A * A + B * B)
@@ -702,25 +666,25 @@ end
 -- The palettes
 
 local ui = {
-	bg = {}, bgHot = {}, panel = {}, row = {}, rowEdge = {},   -- graphite surfaces
+	bg = {}, bgHot = {}, panel = {}, row = {}, rowEdge = {},   -- near-black surfaces
 	hud = {}, hudStrip = {},                                    -- panel at the Background setting; bgHot, solid
-	tip = {},                                                   -- panel for tooltips and hovers: darker
+	tip = {},                                                   -- panel for tooltips, more solid than hud
 	fill = {}, border = {}, hot = {},                           -- on / selected, edges, hover / focus
 	text = {}, dim = {}, head = {},
-	quiet = {}, quietAlert = {},      -- the text and the gold a tad quieter (Theme.Quiet): a row you may pass by
+	quiet = {}, quietAlert = {},      -- text and alert for less important rows (Theme.Quiet)
 	alert   = { 1.00, 0.81, 0.38 },   -- gold: unread, waiting on you
 	onAlert = { 0.16, 0.11, 0.02 },   -- text on gold
-	onAccent = {},                    -- text on the accent: dark or light, whichever reads (Theme.InkOn)
-	face = {}, onFace = {},           -- the accent as a face for words (Theme.FaceFor), and their ink
+	onAccent = {},                    -- text on the accent (Theme.InkOn)
+	face = {}, onFace = {},           -- the accent, adjusted so text reads on it (Theme.FaceFor), and that text
 	onFill = {},                      -- text and marks on the fill (a primary button, a checked box)
-	pick = {}, onPick = {}, onPickDim = {},   -- a picked row: the fill steeped into a row; its text, quiet text
+	pick = {}, onPick = {}, onPickDim = {},   -- a picked row, its text and its dim text
 	good  = { 0.40, 1.00, 0.78 },   -- done, full, yes
 	bad     = { 1.00, 0.42, 0.38 },   -- no, declined
-	rest    = { 1.00, 0.88, 0.25 },   -- you're resting: the game's gold round your frame (UI.StatusPulse)
-	fight   = { 1.00, 0.10, 0.06 },   -- you're attacking: the game's red round it
-	track   = { 0.02, 0.02, 0.025, 1 },   -- a bar's empty track, a trough under a fill
-	pressed = { 0.03, 0.03, 0.03, 1 },    -- a row or a button held down
-	worldInk = { 0.925, 0.910, 0.870 },   -- words over the world, a bar or the map: a warm white
+	rest    = { 1.00, 0.88, 0.25 },   -- the glow round your frame while resting (UI.StatusPulse)
+	fight   = { 1.00, 0.10, 0.06 },   -- the same while attacking
+	track   = { 0.02, 0.02, 0.025, 1 },   -- a bar's empty track
+	pressed = { 0.03, 0.03, 0.03, 1 },    -- a pressed row or button
+	worldInk = { 0.925, 0.910, 0.870 },   -- text over the world, a bar or the map: a warm white
 }
 -- Tints multiply grey art, so these are lighter than the flat colors above.
 local skin = {
@@ -730,13 +694,12 @@ local skin = {
 }
 local ramp = { {}, {}, {} }
 Theme.ui, Theme.skin, Theme.ramp = ui, skin, ramp
--- The grey each surface leans from toward your color. (Made once: the palette is made for every sample of a ramp.)
+-- Compute mixes a little of the accent into each of these.
 local GREY = { border = { 0.23, 0.23, 0.25 }, rowEdge = { 0.17, 0.17, 0.19 }, bg = { 0.072, 0.072, 0.078 },
 	bgHot = { 0.125, 0.125, 0.135 }, panel = { 0.055, 0.055, 0.060 }, row = { 0.105, 0.105, 0.115 }, dim = { 0.56, 0.57, 0.60 },
 	metal = { 0.74, 0.74, 0.78 }, lit = { 0.93, 0.93, 0.95 }, inset = { 0.34, 0.34, 0.37 }, well = { 0.16, 0.16, 0.17 },
 	idle = { 0.40, 0.40, 0.43 } }
--- In a look with a metal of its own (UI.LookMetal), each edge leaning that far from its grey to the metal:
--- { edge, its grey, how far, alpha }.
+-- For looks that set a metal (UI.LookMetal), how much of it each edge gets: { edge, its grey, share, alpha }.
 local METAL_EDGE = {
 	{ ui.border, GREY.border, 0.45, 1 },
 	{ ui.rowEdge, GREY.rowEdge, 0.35, 1 },
@@ -748,21 +711,19 @@ Theme.light, Theme.icon = {}, {}
 local accent = { 0, 0, 0 }
 local WHITE = { 1, 1, 1 }
 local FILL_LUMA = 0.30   -- brightness cap for the fill
--- The most color the fill and the light (hot) carry (OKLab chroma), and how much deeper each goes for what it
--- gives up: a vivid accent (rose, a paladin's pink, a warlock's violet) fills a button rich, not loud, and an
--- open tab glows rose, not candy. A calm accent carries less than this and is left as it is. A whole surface dyed
--- in your color (wide) carries the least: crimson leather behind a chat reads oxblood, not paint.
+-- Limits for Theme.Rich, so a vivid accent doesn't get loud on buttons and tabs: the chroma cap for each color, and how
+-- much it darkens for the chroma it loses. `wide` is for whole surfaces, so its cap is the lowest.
 local RICH = { fill = 0.13, fillDeepen = 0.6, hot = 0.08, hotDeepen = 1.0, wide = 0.06, wideDeepen = 0.5 }
 
 function Theme.Wide(r, g, b)
 	return Theme.Rich(r, g, b, RICH.wide, RICH.wideDeepen)
 end
-local PICK = 0.38        -- how much of the fill a picked row takes
-local DIM_MORE = 8       -- contrast the quiet grey keeps above a label's, for housings that let the world through
+local PICK = 0.38        -- share of the fill in a picked row
+local DIM_MORE = 8       -- extra Lc for dim text, because see-through panels let the world show behind it
 
 Theme.STRENGTH = 55      -- default Background, in percent
-Theme.LEAST = 30         -- the least it goes to: every look's ground still shows there
-local glazed = -1        -- the Background the palette was last built at
+Theme.LEAST = 30         -- lowest Background: below it some looks' backgrounds disappear
+local glazed = -1        -- the Background the palette was last built at, 0 to 1
 
 function Theme.Strength()
 	local db = core.db
@@ -771,15 +732,14 @@ function Theme.Strength()
 	return max(Theme.LEAST, min(100, percent)) / 100
 end
 
--- Minimum opacity of tooltips and hovers, whatever the setting.
+-- Lowest opacity of tooltips at any Background setting.
 Theme.OVER = 0.88
 
 function Theme.TipStrength()
 	return Theme.OVER + (1 - Theme.OVER) * Theme.Strength()
 end
 
--- Only the ground goes see-through. A strip and an edge are solid whatever the setting, so a header and a frame
--- read the same on a window and a piece at any Background.
+-- Updates the colors that depend on the Background setting. Title strips and edges stay solid.
 local function Glaze()
 	glazed = Theme.Strength()
 	Put(ui.tip, ui.panel[1], ui.panel[2], ui.panel[3], Theme.TipStrength())
@@ -791,7 +751,7 @@ end
 local function Compute(r, g, b)
 	Put(accent, r, g, b)
 	local h, s, l = ToHSL(r, g, b)
-	-- Lighter shades lean toward yellow or cyan, deeper ones away; a grey (priest white) has no hue.
+	-- Lighter shades turn toward yellow or cyan, darker ones away from it.
 	local lean = Lean(h, s)
 	local hLight, hDeep = h + lean, h - lean / 2
 
@@ -807,7 +767,7 @@ local function Compute(r, g, b)
 	Put(ui.onFace, Theme.InkOn(ui.face[1], ui.face[2], ui.face[3]))
 	ui.onFace[4] = 1
 
-	-- White text sits on the fill, so cap its perceived brightness (a rogue's yellow becomes old gold).
+	-- Text goes on the fill, so cap its perceived brightness (a rogue's yellow becomes old gold).
 	local fr, fg, fb = FromHSL(hDeep, min(s, 0.85), max(0.24, min(0.40, l * 0.62)))
 	local glare = (0.299 * fr + 0.587 * fg + 0.114 * fb) / FILL_LUMA
 	if glare > 1 then fr, fg, fb = fr / glare, fg / glare, fb / glare end
@@ -826,24 +786,20 @@ local function Compute(r, g, b)
 	Blend(ui.bgHot, GREY.bgHot, accent, 0.04, 0.95)
 	Blend(ui.panel, GREY.panel, accent, 0.02, 0.96)
 	Blend(ui.row, GREY.row, accent, 0.03, 0.78)
-	-- The quiet grey of captions and counts: lifted until it reads as a label on the panel (a housing at low opacity
-	-- shows the world through, so it needs this much to start with).
 	Blend(ui.dim, GREY.dim, accent, 0.10)
 	Put(ui.dim, Theme.Readable(ui.dim[1], ui.dim[2], ui.dim[3], ui.panel[1], ui.panel[2], ui.panel[3], Theme.LC_LABEL + DIM_MORE))
-	-- The text and the gold a tad quieter on the panel (a row you may pass by): words still a label's, the gold a mark's.
+	-- The alert color marks things rather than being text here, so it may go lower.
 	Put(ui.quiet, Theme.Quiet(ui.text[1], ui.text[2], ui.text[3], ui.panel[1], ui.panel[2], ui.panel[3], Theme.LC_LABEL))
 	Put(ui.quietAlert, Theme.Quiet(ui.alert[1], ui.alert[2], ui.alert[3], ui.panel[1], ui.panel[2], ui.panel[3], Theme.LC_MARK))
-	-- The fill itself is too bright for two kinds of text; steeped into a row, the text and the quiet text
-	-- are lifted until they read on it, whatever the color.
+	-- The plain fill is too bright for both text and dim text to read on, so a picked row only gets part of it.
 	Blend(ui.pick, ui.panel, ui.fill, PICK, 1)
 	Put(ui.onPick, Theme.Readable(ui.text[1], ui.text[2], ui.text[3], ui.pick[1], ui.pick[2], ui.pick[3], Theme.LC_BODY))
 	Put(ui.onPickDim, Theme.Readable(ui.dim[1], ui.dim[2], ui.dim[3], ui.pick[1], ui.pick[2], ui.pick[3], Theme.LC_LABEL))
 
 	Blend(skin.metal, GREY.metal, accent, 0.16)
 	Blend(skin.lit, GREY.lit, accent, 0.22)
-	-- A look that names its own metal (UI.LookMetal: the game's own, bronze or silver) has our rings and dials in it,
-	-- lit toward white as the steel is, so they stand beside its frames as one.
-	-- A look that names its own inks (UI.LookInks: the game's own, its gold) letters our headings in them.
+	-- Some looks set a heading color (UI.LookInks) or a metal (UI.LookMetal), so our headings, rings and edges match
+	-- the game's gold text and its bronze or silver frames.
 	local inks = Shy.UI and Shy.UI.LookInks and Shy.UI.LookInks()
 	if inks and inks.head then Put(ui.head, inks.head[1], inks.head[2], inks.head[3]) end
 	local own = Shy.UI and Shy.UI.LookMetal and Shy.UI.LookMetal()
@@ -854,8 +810,6 @@ local function Compute(r, g, b)
 	Blend(skin.inset, GREY.inset, accent, 0.10)
 	Blend(skin.well, GREY.well, accent, 0.05)
 	Blend(skin.idle, GREY.idle, accent, 0.08)
-	-- ... and our edges in it too (a card's border, a row's, a switch at rest, an inset): the game's bronze or its
-	-- silver, never a steel grey beside its frames. (METAL_EDGE: how far each leans from its grey to the metal.)
 	if own then
 		for _, e in ipairs(METAL_EDGE) do Blend(e[1], e[2], own, e[3], e[4]) end
 	end
@@ -874,19 +828,14 @@ function Theme.Accent()
 	return accent[1], accent[2], accent[3]
 end
 
-function Theme.AccentHolds()
-	local face = ui.face
-	return face[1] == accent[1] and face[2] == accent[2] and face[3] == accent[3]
-end
-
--- The accent at a point, not in the ramp (a button's wash, a grip's stroke): buttons stay one color while a
--- gradient is worn; fading a wash must not pass through white from LayRamp's base texture. Worn as a color (Paint,
--- Tint, Ink) it is never made again from the ramp where it stands (Auto); a frame's own colors still take it (Scope).
+-- The same numbers as Theme.Accent, but a separate function: passed as a color to Paint, Tint or Ink, it never gets the
+-- gradient (see Auto). Use it for buttons, and for anything that fades, since a gradient's texture would flash white.
+-- Theme.Scope still applies.
 function Theme.AccentSolid()
 	return accent[1], accent[2], accent[3]
 end
 
--- Fixed colors: a rogue's accent and energy are already yellow.
+-- Fixed, not from the accent: a rogue's accent and energy are both yellow already.
 Theme.COMBO = {
 	{ 1.00, 0.84, 0.32 },   -- gold
 	{ 1.00, 0.66, 0.20 },   -- amber
@@ -903,16 +852,14 @@ function Theme.Combo(i, count)
 	return a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, a[3] + (b[3] - a[3]) * f
 end
 
--- Fixed colors for threat in a group, on every piece that shows it (nameplates, the threat meter): a margin
--- (Shy.Threat's) runs from held through slipping to lost; another tank's mob is theirs.
+-- Threat colors for nameplates and the threat meter. The meaning depends on your role (see Shy.Threat).
 Theme.THREAT = {
-	held     = { 0.24, 0.84, 0.40 },   -- as it should be, with room to spare
-	slipping = { 0.98, 0.58, 0.16 },   -- halfway: about to change hands
-	lost     = { 0.90, 0.20, 0.18 },   -- lost, or on you and you are no tank
-	theirs   = { 0.42, 0.58, 0.76 },   -- another tank holds it
+	held     = { 0.24, 0.84, 0.40 },   -- safe
+	slipping = { 0.98, 0.58, 0.16 },   -- about to change
+	lost     = { 0.90, 0.20, 0.18 },   -- a tank lost it, or it's on you and you're not a tank
+	theirs   = { 0.42, 0.58, 0.76 },   -- another tank has it
 }
 
--- The threat color at a margin from 0 (lost) through 0.5 (slipping) to 1 (held).
 function Theme.Threat(margin)
 	local c = Theme.THREAT
 	local lo, hi, t
@@ -925,7 +872,7 @@ function Theme.Threat(margin)
 	return lo[1] + (hi[1] - lo[1]) * t, lo[2] + (hi[2] - lo[2]) * t, lo[3] + (hi[3] - lo[3]) * t
 end
 
--- Fixed colors by debuff type; keys are the game's dispel names (AuraUtil).
+-- By debuff type. The keys are the game's dispel names (AuraUtil).
 Theme.HARM = {
 	None    = { 1.00, 0.20, 0.17 },   -- red
 	Bleed   = { 1.00, 0.20, 0.17 },
@@ -940,7 +887,7 @@ function Theme.Harm(kind)
 	return c[1], c[2], c[3]
 end
 
--- Fixed colors by school mask (Enum.Damageclass.MaskPhysical ... MaskArcane); a multi-school mask averages.
+-- By school mask (Enum.Damageclass.MaskPhysical ... MaskArcane). Theme.School averages them for several schools.
 Theme.SCHOOL = {
 	[1]  = { 1.00, 0.97, 0.90 },   -- physical: white
 	[2]  = { 1.00, 0.90, 0.50 },   -- holy: pale gold
@@ -962,7 +909,7 @@ function Theme.School(mask)
 	return r / n, g / n, b / n
 end
 
--- Fixed colors by Enum.PowerType, lighter than the default bar colors so a thin line reads on dark art.
+-- By Enum.PowerType. Lighter than the default bar colors so a thin line shows on dark art.
 Theme.POWER = {
 	[0] = { 0.38, 0.64, 1.00 },   -- mana
 	[1] = { 1.00, 0.29, 0.22 },   -- rage
@@ -975,18 +922,15 @@ function Theme.Power(kind)
 	return c[1], c[2], c[3]
 end
 
--- Fixed colors by way of getting about (Shy.Way's: "flight", "boat", ...), for their lines, marks and signs
--- wherever they are shown: teal where the way gets shorter, the sea's for a boat, ember for a zeppelin. An
--- airboat flies and the tram is the way's own: the flight's teal.
+-- By kind of transport, as Shy.Way names them, for lines and marks on the map.
 Theme.TRAVEL = {
 	flight   = { 0.30, 0.86, 0.80 },   -- teal
-	boat     = { 0.24, 0.48, 1.00 },   -- the sea's
-	zeppelin = { 1.00, 0.44, 0.24 },   -- ember
+	boat     = { 0.24, 0.48, 1.00 },   -- blue
+	zeppelin = { 1.00, 0.44, 0.24 },   -- orange
 }
 Theme.TRAVEL.airboat, Theme.TRAVEL.tram, Theme.TRAVEL.portal = Theme.TRAVEL.flight, Theme.TRAVEL.flight, Theme.TRAVEL.flight
 
--- Where a dock's boats go, told apart on the map: the first stop, the second, the third, each a color of its
--- own that reads on the sea and the land, clear of the meaning colors; and the way home, faint.
+-- For a dock with several destinations: the first, second and third stop, and the way back (home).
 Theme.TRAVEL_STOPS = {
 	{ 0.36, 0.72, 1.00 },   -- sky
 	{ 0.80, 0.55, 1.00 },   -- lilac
@@ -994,13 +938,7 @@ Theme.TRAVEL_STOPS = {
 	home = { 0.70, 0.74, 0.82 },
 }
 
-function Theme.Travel(by)
-	local c = Theme.TRAVEL[by] or Theme.TRAVEL.flight
-	return c[1], c[2], c[3]
-end
-
--- The inks a note on the map (and what is drawn there) may wear, by name and in the order they are offered:
--- clear colors that read on the drawn map's parchment and on the terrain's darker ground.
+-- The colors you can pick for map notes and drawings, in menu order. Each shows on both the parchment and terrain maps.
 Theme.NOTE = {
 	{ key = "gold",   name = "Gold",   color = { 1.00, 0.80, 0.30 } },
 	{ key = "red",    name = "Red",    color = { 1.00, 0.36, 0.30 } },
@@ -1017,24 +955,21 @@ function Theme.Note(key)
 	return Theme.NOTE[1].color
 end
 
--- The family's marks and pins (a map's pin, a numbered mark, a fold's chevron, the lock on the minimap's rim): their
--- metal is ours (skin.metal, which takes a look's own: UI.LookMetal), their signs white or graphite, an unlit pin slate.
+-- Map pins, numbered marks and other small signs.
 Theme.MARK = {
-	steel    = skin.metal,              -- a plate's rim, an unlit round plate's bezel
-	graphite = { 0.08, 0.08, 0.09 },    -- a number or a sign on a lit plate
-	white    = { 0.96, 0.96, 0.98 },    -- a number or a sign on an unlit one, the route's white
-	slate    = { 0.26, 0.31, 0.42 },    -- an unlit pin: a cool deep slate that wears no meaning's color
+	steel    = skin.metal,              -- rims. The same table, so it follows the look's metal
+	graphite = { 0.08, 0.08, 0.09 },    -- a number or sign on a lit mark
+	white    = { 0.96, 0.96, 0.98 },    -- a number or sign on an unlit mark, and the route
+	slate    = { 0.26, 0.31, 0.42 },    -- an unlit pin
 }
 
--- A unit's rank, wherever it is shown (a level's tab, a nameplate's edge, a frame, a tooltip): fixed colors.
 Theme.CLASSIFICATION = {
 	elite     = { 1.00, 0.88, 0.29 },   -- gold
 	rare      = { 0.86, 0.87, 0.90 },   -- silver
-	worldboss = { 1.00, 0.45, 0.10 },   -- ember
+	worldboss = { 1.00, 0.45, 0.10 },   -- orange
 }
 Theme.CLASSIFICATION.rareelite = Theme.CLASSIFICATION.rare
 
--- How a unit stands toward you, as a name or a bar: fixed colors.
 Theme.REACTION = {
 	hostile  = { 1.00, 0.27, 0.27 },
 	neutral  = { 1.00, 0.85, 0.25 },
@@ -1042,17 +977,16 @@ Theme.REACTION = {
 	tapped   = { 0.55, 0.55, 0.55 },   -- tagged by someone else
 }
 
--- Colors a thing is known by wherever it shows, fixed.
 Theme.SIGN = {
-	spirit = { 0.70, 0.88, 1.00 },   -- a spirit healer's light
+	spirit = { 0.70, 0.88, 1.00 },   -- spirit healers
 	breath = { 0.50, 0.82, 1.00 },   -- your breath under water
-	sky    = { 0.44, 0.80, 1.00 },   -- ice blue: somewhere to explore, an objective of no kind of its own
+	sky    = { 0.44, 0.80, 1.00 },   -- somewhere to explore, or an objective of no other kind
 	dead   = { 0.55, 0.55, 0.58 },   -- a dead unit's name and level
-	trace  = { 1.00, 0.18, 0.78 },   -- magenta: a developer's tool on the route (its wash, trail and arrow)
+	trace  = { 1.00, 0.18, 0.78 },   -- magenta: a developer's traced route
 }
-Theme.SWIPE = { 0, 0, 0, 0.80 }   -- a cooldown's dark sweep, darker than the game's own so the boundary reads at a glance
+Theme.SWIPE = { 0, 0, 0, 0.80 }   -- a cooldown's dark sweep, darker than the game's so its edge is easy to see
 
--- A dungeon's or a raid's own color and look, by instance map (Shy.Instances.Theme).
+-- By instance map ID (see Shy.Instances.Theme).
 Theme.PLACES = {
 	[389] = { color = { 0.95, 0.42, 0.14 }, look = "forged" },     -- Ragefire Chasm: lava under the city
 	[3065] = { color = { 0.90, 0.70, 0.28 }, look = "forged" },    -- The Hall of Thanes: dwarven gold
@@ -1096,22 +1030,20 @@ end
 
 -- The gradient
 --
--- The accent can be a ramp of colors instead of one. A ramp is stops along 0 to 1, each a hue, a saturation and
--- a lightness (any color: white and black too), and between two stops a midpoint, where the two are half and
--- half. Between stops the color runs straight in the screen's RGB, as a texture's SetGradient blends its
--- corners, so a region drawn a straight piece at a time shows the ramp exactly. Every region painted in the accent
--- itself (Theme.Paint, Tint or Ink with Theme.Accent) takes it ("Regions that follow the theme"):
---   spread "across"  the screen is one ramp: a region takes the colors where its two ends stand on it
---   spread "along"   each piece runs the whole ramp, left to right across the frame the region is on
--- Flow drifts the ramp slowly (off unless set, FLOW steps), running back from its end so it never jumps. What
--- stays one color (buttons, fills, the palettes, the icons) takes the ramp's key: its most colorful stop, held to
--- what reads as an accent. One color is a ramp of one stop, so with no ramp nothing changes.
+-- A ramp is the accent as several colors. Its stops sit between 0 and 1. A midpoint says where two stops mix evenly.
 --   g = { stops = { { at, h, s, l }, ... }, mids = { m, ... }, spread = "across" | "along", flow = 0 to FLOW }
+--   spread "across"  one ramp over the whole screen: a region gets the part at its position
+--   spread "along"   the whole ramp over each frame, left to right
+--   flow             how fast the ramp drifts. At the end it runs back, so there's no jump
+--
+-- Colors blend in RGB between stops, the same as a texture's SetGradient. That's why a texture cut at every bend shows
+-- the ramp exactly. Only regions colored with Theme.Accent through Theme.Paint, Tint or Ink get the ramp ("Regions that
+-- follow the theme"). Buttons, fills, palettes and icons use one color, the ramp's key (Grad.Key).
 local Grad = {}
 Theme.Grad = Grad
 Grad.MIN, Grad.MAX = 2, 8          -- stops in a ramp
-Grad.MID = { 0.05, 0.95 }          -- how far a midpoint may lean toward either stop
-Grad.FLOW = 10                     -- the flow's steps (0: still)
+Grad.MID = { 0.05, 0.95 }          -- range of a midpoint, as a share of the way between its stops
+Grad.FLOW = 10                     -- the fastest flow (0: still)
 local SPREADS = { across = true, along = true }
 
 local function Num(v, lo, hi, default)
@@ -1119,8 +1051,8 @@ local function Num(v, lo, hi, default)
 	return max(lo, min(hi, v))
 end
 
--- A sound ramp from anything saved or given (a copy): 2 to MAX stops in order, each in range, a midpoint between
--- each two. nil when there is no ramp in it.
+-- Returns a valid copy of a ramp from saved or shared data: stops sorted, values in range, missing midpoints added.
+-- nil with fewer than MIN stops.
 function Grad.Clean(g)
 	if type(g) ~= "table" or type(g.stops) ~= "table" then return nil end
 	local stops = {}
@@ -1130,7 +1062,7 @@ function Grad.Clean(g)
 		end
 	end
 	if #stops < Grad.MIN then return nil end
-	for i = 2, #stops do   -- in order, stops at one place keeping theirs
+	for i = 2, #stops do   -- a stable sort, unlike table.sort: stops at the same place keep their order
 		local j = i
 		while j > 1 and stops[j].at < stops[j - 1].at do
 			stops[j], stops[j - 1] = stops[j - 1], stops[j]
@@ -1146,8 +1078,7 @@ function Grad.Color(stop)
 	return FromHSL(stop.h, stop.s, stop.l)
 end
 
--- The ramp's color at u (0 to 1): the first stop's before it, the last's after; between two, eased by their midpoint
--- so that it is half and half there. A ramp of one stop is that stop's color everywhere.
+-- The ramp's color at u (0 to 1). Before the first stop and after the last, it's that stop's color.
 function Grad.Sample(g, u)
 	local stops, mids = g.stops, g.mids
 	u = max(0, min(1, u))
@@ -1168,7 +1099,7 @@ function Grad.Sample(g, u)
 	return Grad.Color(stops[#stops])
 end
 
--- Where the ramp bends, in order: every stop, and every midpoint off the middle.
+-- Where the blend changes slope, sorted: every stop, and every midpoint that isn't in the middle.
 function Grad.Bends(g)
 	local out = {}
 	for _, s in ipairs(g.stops) do out[#out + 1] = s.at end
@@ -1182,15 +1113,14 @@ function Grad.Bends(g)
 	return out
 end
 
--- The flow's turn: past 1 the ramp runs back, so it never jumps from its end to its start.
+-- Maps any u to 0 to 1, going up to 1 and back down again.
 function Grad.Fold(u)
 	local v = u % 2
 	return v <= 1 and v or 2 - v
 end
 
--- The places strictly inside (u0, u1) where a region must be cut so each piece is one straight blend: where the
--- ramp bends (and its ends, where the flow turns), carried through the flow's `phase` (a bend p stands at
--- p - phase + 2k and at 2 - p - phase + 2k). In order, none twice.
+-- Where to cut a region that shows u0 to u1, so each piece is one straight blend. Sorted, without u0 and u1. These are
+-- the bends and both ends of the ramp. With the flow, a bend p is at p - phase + 2k and at 2 - p - phase + 2k.
 function Grad.Breaks(g, u0, u1, phase)
 	phase = phase or 0
 	local points = Grad.Bends(g)
@@ -1212,8 +1142,7 @@ function Grad.Breaks(g, u0, u1, phase)
 	return out
 end
 
--- A new stop at `at`, in the color the ramp has there; its two midpoints at the middle. Returns its index, or nil
--- when the ramp holds MAX already.
+-- Adds a stop at `at` in the color the ramp has there. Returns its index, or nil at MAX stops.
 function Grad.Add(g, at)
 	if #g.stops >= Grad.MAX then return nil end
 	at = max(0, min(1, at))
@@ -1226,7 +1155,7 @@ function Grad.Add(g, at)
 		end
 	end
 	table.insert(g.stops, i, { at = at, h = h, s = s, l = l })
-	-- The segment it falls in becomes two (before the first stop or past the last: one more).
+	-- Between two stops it splits their midpoint in two. At either end it adds one.
 	if i == 1 then table.insert(g.mids, 1, 0.5)
 	elseif i > #g.mids + 1 then g.mids[#g.mids + 1] = 0.5
 	else
@@ -1236,7 +1165,7 @@ function Grad.Add(g, at)
 	return i
 end
 
--- Stop i moved to `at`: the stops kept in order. Returns where it stands now.
+-- Moves stop i to `at`, past other stops if needed. Returns its new index.
 function Grad.Move(g, i, at)
 	local stop = g.stops[i]
 	if not stop then return i end
@@ -1252,8 +1181,7 @@ function Grad.Move(g, i, at)
 	return i
 end
 
--- Stop i taken out (never below MIN): the two segments round it become one, its midpoint at the middle. True when
--- it was.
+-- Returns false, and does nothing, at MIN stops.
 function Grad.Remove(g, i)
 	if #g.stops <= Grad.MIN or not g.stops[i] then return false end
 	table.remove(g.stops, i)
@@ -1266,7 +1194,6 @@ function Grad.Remove(g, i)
 	return true
 end
 
--- The ramp turned end for end.
 function Grad.Reverse(g)
 	local stops, mids = {}, {}
 	for i = #g.stops, 1, -1 do
@@ -1277,8 +1204,8 @@ function Grad.Reverse(g)
 	g.stops, g.mids = stops, mids
 end
 
--- The key: the hue, saturation and lightness of the stop with the most color in it, the one nearest the middle on a
--- tie (Theme.HueColor holds it to what reads as an accent).
+-- The one color that represents the ramp: h, s, l of its most colorful stop, the one nearest the middle on a tie. Pass
+-- it through Theme.HueColor, which keeps it readable as an accent.
 function Grad.Key(g)
 	local best, score
 	for _, s in ipairs(g.stops) do
@@ -1288,7 +1215,7 @@ function Grad.Key(g)
 	return best.h, best.s, best.l
 end
 
--- One string for a ramp, the same for two that look the same (`shape`: its stops and midpoints alone).
+-- A string to compare ramps by. shape: true leaves out spread and flow.
 function Grad.Sign(g, shape)
 	if not g then return "" end
 	local parts = {}
@@ -1298,7 +1225,7 @@ function Grad.Sign(g, shape)
 	return table.concat(parts, " ")
 end
 
--- The ramps offered. A stop: { at, hue, saturation, lightness }.
+-- list: { at, hue, saturation, lightness } for each stop.
 local function Ramp(spread, list)
 	local stops = {}
 	for i, s in ipairs(list) do stops[i] = { at = s[1], h = s[2], s = s[3], l = s[4] } end
@@ -1326,30 +1253,30 @@ Theme.GRADIENTS = {
 local GRADIENT = {}
 for _, item in ipairs(Theme.GRADIENTS) do GRADIENT[item.key] = item end
 
-local grad          -- the ramp in use (Grad.Clean's), nil for one color
-local phase = 0     -- the flow's place along the ramp
--- Tones (Theme.Tone): `of` a tone's own fine samples, by its color function; `along` the piece a region is watched with
--- and runs the ramp across (Theme.Along).
+local grad          -- the ramp in use, nil for one color
+local phase = 0     -- how far the flow has moved it
+-- of: a tone's color function (Theme.Tone) -> its samples. along: region -> the frame it runs the ramp across, if that
+-- isn't its parent (Theme.Along).
 local TONE = { of = setmetatable({}, { __mode = "k" }), along = setmetatable({}, { __mode = "k" }) }
 
 -- Regions that follow the theme
 
--- region -> { kind, color, alpha, r, g, b, scope }; r, g, b are the values last applied.
+-- region -> { kind, color, alpha, r, g, b, scope }; r, g, b are the values last applied. "Worn" regions are the ones
+-- colored through Theme.Paint, Tint or Ink.
 local worn = setmetatable({}, { __mode = "k" })
-local unframed = setmetatable({}, { __mode = "k" })   -- region -> it stands on no frame (a font object), asked once
--- texture -> how UI.Mipped laid it: { file, wrapH, wrapV, filter }, kept current there. Kept here, never on the
--- texture: a game texture dressed in place takes no field of ours.
+local unframed = setmetatable({}, { __mode = "k" })   -- region -> true if it's on no frame (a font object)
+-- texture -> what UI.Mipped set: { file, wrapH, wrapV, filter }. Not stored on the texture, since it can be one of the
+-- game's.
 local mipped = setmetatable({}, { __mode = "k" })
 Theme.mipped = mipped
 
--- Scopes: a frame whose regions take a palette of their own (Theme.Scope), made by Compute from its color as the
--- theme's is from the accent. A scope's `map` takes each of the theme's color tables (and Theme.Accent and
--- Theme.AccentSolid) to its own; a region worn under the frame is laid in those. Nothing in a scope wears the
--- ramp. Rebuilt in place when the theme changes (its opacity, the palette rules), so a region keeps its scope.
+-- Scopes (Theme.Scope): everything under a frame is colored from another accent. A scope's `map` goes from each of the
+-- theme's color tables, Theme.Accent and Theme.AccentSolid to the scope's version. Regions in a scope never get the
+-- ramp. A theme change updates the scope in place.
 local scopes = setmetatable({}, { __mode = "k" })   -- frame -> scope
-local scoped = 0                                     -- how many frames have one: none, and nothing is walked
-local SCOPE_DEPTH = 24                               -- parents looked up for one
-local colorTables                                    -- every table Compute writes (made on first use)
+local scoped = 0                                     -- how many scopes. At 0, ScopeOf skips the search
+local SCOPE_DEPTH = 24                               -- how many parents to search
+local colorTables                                    -- every table Compute writes to
 
 local function ColorTables()
 	if colorTables then return colorTables end
@@ -1370,7 +1297,8 @@ local function ColorTables()
 	return colorTables
 end
 
--- The palette of a color, into `into` (a scope) or a new one. The theme's own is computed again after.
+-- Builds a scope's palette, in `into` or a new scope. Compute only writes the theme's tables, so this runs it with the
+-- scope's color, copies the tables, then runs it again with the accent.
 local function Palette(r, g, b, into)
 	local keep1, keep2, keep3 = accent[1], accent[2], accent[3]
 	Compute(r, g, b)
@@ -1391,14 +1319,14 @@ local function Palette(r, g, b, into)
 	return into
 end
 
--- The scope a region stands in: its nearest ancestor's. (A region on a restricted frame can't be asked: none.)
--- Every region painted anywhere is asked while a scope is worn, so the walk is guarded once, not at each step.
+-- The scope of a region's nearest ancestor that has one. GetParent errors on a restricted frame, so ScopeOf wraps the
+-- whole search in one pcall and returns nil then.
 local function Climb(frame)
 	for _ = 1, SCOPE_DEPTH do
 		local parent = frame:GetParent()
 		if not parent then return nil end
 		local scope = scopes[parent]
-		-- (Reached through a part the scope spares, its housing: the theme's own.)
+		-- spare(frame) is true for a child the scope leaves in the theme's colors.
 		if scope then
 			if scope.spare and scope.spare(frame) then return nil end
 			return scope
@@ -1412,30 +1340,35 @@ local function ScopeOf(region)
 	return ok and scope or nil
 end
 
--- Inks: a frame whose regions take other colors for some of the theme's (Theme.Inks). A map from a color table of
--- the theme's (or Theme.Accent) to the color worn in its place under that frame. Nearer than a scope's palette.
--- (by: frame -> map. count: how many have one.)
+-- Theme.Inks: swaps single theme colors under a frame. Wins over a scope. by: frame -> map. count: how many maps.
 local Inky = { by = setmetatable({}, { __mode = "k" }), count = 0 }
-function Inky.Climb(frame)
+-- near: an optional cache for looking up many regions at once: parent -> the map its regions get (false: none).
+function Inky.Climb(region, near)
 	local by = Inky.by
-	for _ = 1, SCOPE_DEPTH do
-		local parent = frame:GetParent()
-		if not parent then return nil end
-		local map = by[parent]
-		if map then return map end
-		frame = parent
+	local first = region:GetParent()
+	if not first then return nil end
+	local known = near and near[first]
+	if known ~= nil then return known or nil end
+	local parent, map = first, nil
+	for depth = 1, SCOPE_DEPTH do
+		map = by[parent]
+		if map or depth == SCOPE_DEPTH then break end
+		parent = parent:GetParent()
+		if not parent then break end
 	end
+	if near then near[first] = map or false end
+	return map
 end
-local function InksOf(region)
+local function InksOf(region, near)
 	if Inky.count == 0 then return nil end
-	-- (A region's own map, over its frame's.)
+	-- The map can also be on the region itself.
 	local own = Inky.by[region]
 	if own then return own end
-	local ok, map = pcall(Inky.Climb, region)
+	local ok, map = pcall(Inky.Climb, region, near)
 	return ok and map or nil
 end
 
--- r, g, b, a, and whether the alpha is the color's own (a palette's opacity, which follows the theme).
+-- Returns r, g, b, a, and true if the alpha came from the color (so it changes with the theme).
 local function Resolve(color, alpha)
 	if type(color) == "function" then
 		local r, g, b, a = color()
@@ -1449,49 +1382,54 @@ local APPLY = {
 	tint = function(region, r, g, b, a) region:SetVertexColor(r, g, b, a) end,
 	ink = function(region, r, g, b, a) region:SetTextColor(r, g, b, a) end,
 }
--- A SetColorTexture color can't be read back.
+-- No `paint`: a SetColorTexture color can't be read back.
 local READ = { tint = "GetVertexColor", ink = "GetTextColor" }
 
--- In the ramp (The gradient). A region painted in the accent itself takes the ramp where it stands: words the color
--- at their middle, made to read on graphite; art (a tint) a straight blend between the colors at its two ends; a
--- flat stripe (a paint) the same, cut into pieces where the ramp bends (its slices: textures of their own on its
--- frame, laid over it while it stands clear, following its showing and its alpha). Marks are lifted just far
--- enough to show on graphite: a black stop is a dark grey line, never none. A region whose owner then sets its color
--- itself is let go (its hooks below), as one recolored directly always was. Where a region stands is looked at a
--- few times a second (Watch): one moved, or one laid out only now, takes the ramp where it is.
-local painting = false   -- our own writes, which the hooks let by
+-- How a region shows the ramp, by how it was colored:
+--   ink     one color, the ramp's at the middle of the text
+--   tint    one blend, from the ramp's color at its left end to the one at its right
+--   paint   several blends, cut where the ramp bends. The pieces ("slices") are extra textures over the region, which
+--           is transparent meanwhile. They follow its alpha and whether it's shown
+-- Dark parts of the ramp are lightened so they show on the dark panels. If the region's owner sets a color directly,
+-- the hooks below take it out of the ramp. Watch checks positions a few times a second, for regions that move.
+local painting = false   -- true during our writes, so the hooks ignore them
 local hooked = setmetatable({}, { __mode = "k" })
-local sliced = setmetatable({}, { __mode = "k" })   -- region -> its slices, kept for when it is in the ramp again
+local sliced = setmetatable({}, { __mode = "k" })   -- region -> its slices, kept for reuse
 
--- False for a region the game won't measure: one on a nameplate is restricted, and measuring it is an error.
+-- False on a nameplate, for example: its regions are restricted, and measuring them is an error.
 function Theme.Measurable(region)
 	local restricted = region:IsAnchoringRestricted()
 	return not (issecretvalue(restricted) or restricted)
 end
 local Measurable = Theme.Measurable
 
--- The watch's pace (Watch): a tick in seconds; how often a second a frame that stirred is looked at for where it
--- stands, and for how many seconds; how often a second one at rest is; of those looks at rest, every which one
--- measures all of it; how many seconds apart a frame that can't tell us it shows is asked; how long a turn of
--- laying may take, in ms; and how far the ramp flows a second, for each step of the flow.
+-- How often Watch checks positions:
+--   tick    seconds between passes
+--   looks   checks per second for a frame that moved, for `awake` seconds
+--   calm    checks per second for a still frame. Every `rest`-th one measures all its regions
+--   slow    seconds between checks of a frame that can't tell us when it's shown
+--   turn    ms per frame spent on laying out the ramp
+--   flow    how far the ramp drifts per second, per flow step
 local PACE = { tick = 0.125, looks = 4, awake = 1, calm = 2, rest = 2, slow = 1, turn = 3, flow = 0.008 }
 
--- The regions in the ramp, listed by the frame they are on (a group: { frame, n, turn, regions, [1..n] = a worn
--- entry, regions[i] its region }). The watch goes round the groups whose frame shows (`groups`, the round) and no
--- others. One whose frame is hidden waits for it to show (Shy.WhenSeen: the frame it waits on tells), off the round;
--- one on a frame that can't tell (a frame the game shows with a secret) is asked once in a while (`slow`); one on a
--- frame we may not touch now (an aura's button in a fight) waits for the fight to end (`barred`); one on a frame
--- that is forbidden is let go. A region the game won't measure (a nameplate's) has no place in the ramp to find:
--- it wears the key color and isn't held. An entry is listed once (its `held`); one that left the ramp (no `ramped`)
--- is taken off as the watch comes by. A group is awake until the pass in its `wake`; one asked to be measured (just
--- shown, a region given to it, moved or shown) waits in `due`, laid a few ms a frame (Held.Serve) in the order asked.
--- `tops`: the groups on the round by the frame under UIParent they stand in, so a piece let go lays only its own.
--- `waits`: the groups that would have been measured while a piece was in hand, measured once it is let go.
+-- The regions in the ramp, grouped by their frame. A group is { frame, n, turn, regions, wake, [1..n] = worn entries },
+-- with regions[i] the region of entry i. Each group is in one of these lists:
+--   groups    its frame is shown. Watch only checks these
+--   slow      its frame can't tell us when it's shown (the game shows it with a secret value), so it's polled
+--   barred    its frame can't be touched in combat (an aura button). It waits for combat to end
+--   none      its frame is hidden, and Shy.WhenSeen brings it back
+-- A group on a forbidden frame is dropped. A region that can't be measured isn't grouped: it gets the key color.
+-- Also:
+--   due       groups to lay out next, a few ms per frame (Held.Serve), first come first served
+--   tops      the shown groups by their topmost frame under UIParent, so dropping a piece only updates that piece
+--   waits     groups to lay out once the piece you're dragging is dropped
+--   wake      the pass until which a group counts as moving
+-- An entry has `held` set while it's in a group. One without `ramped` left the ramp, and Watch removes it.
 local Held = { groups = {}, made = 0, pass = 0, asked = 0, of = setmetatable({}, { __mode = "k" }),
 	awake = floor(PACE.awake / PACE.tick + 0.5), slow = { n = 0, at = 0 }, barred = { n = 0 }, due = { first = 1, last = 0 },
 	tops = setmetatable({}, { __mode = "k" }), waits = setmetatable({}, { __mode = "k" }), events = CreateFrame("Frame") }
 
--- A list of groups that knows where each stands in it: in and out at once.
+-- Each group stores its list and index, so removing it doesn't need a search. It swaps places with the last.
 function Held.Enlist(list, group)
 	local n = list.n + 1
 	list.n, list[n] = n, group
@@ -1514,7 +1452,7 @@ end
 Held.round = Held.groups
 Held.round.n = 0
 
--- The frame under UIParent a frame stands in (itself at the top), or nil.
+-- A frame's topmost ancestor below UIParent (can be the frame itself), or nil.
 function Held.TopOf(frame)
 	for _ = 1, SCOPE_DEPTH do
 		local parent = frame:GetParent()
@@ -1524,7 +1462,7 @@ function Held.TopOf(frame)
 	end
 end
 
--- Measured as soon as there is room: whole, its every region asked where it stands.
+-- Queues a shown group to have all its regions measured and colored.
 function Held.Due(group)
 	if group.queued or group.list ~= Held.round then return end
 	group.queued = true
@@ -1534,7 +1472,7 @@ function Held.Due(group)
 	if Held.driver then Held.driver:Wake() end
 end
 
--- On the round: looked at as it comes by, and measured now.
+-- Puts a group on the watched list and queues it.
 function Held.Light(group)
 	if group.list then Held.Delist(group) end
 	Held.Enlist(Held.round, group)
@@ -1554,12 +1492,12 @@ function Held.Light(group)
 	Held.Due(group)
 end
 
--- The one gate before the theme touches a region or a frame it holds. A frame the game shows with a secret (an
--- aura's button, Shy.Scriptless) is shut to us while auras are secret: any call into it, or into a region on it,
--- is refused. A region on one (its `sealed`, found as it is first worn) is passed by then, and laid again once
--- auras are told (Held.Unbar); a group holding one is set aside, untouched, and measured whole then.
-Held.later = setmetatable({}, { __mode = "k" })   -- regions passed by while shut
-Held.Then = {}                                     -- and what else waits for auras to be told, run then
+-- Some frames are shown by the game with a secret value (aura buttons: Shy.Scriptless). While auras are secret, a call
+-- on such a frame or its regions is an error. So check Held.Shut(region, w) before touching a region, and
+-- Held.Reach(group) before touching a group's frame. What they turn away is done later by Held.Unbar. `sealed` marks
+-- regions and groups on such a frame.
+Held.later = setmetatable({}, { __mode = "k" })   -- regions to color then
+Held.Then = {}                                     -- functions to run then
 function Held.Wait()
 	Held.events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	Held.events:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
@@ -1582,15 +1520,14 @@ function Held.Reach(group)
 	end
 	return false
 end
--- Whether a region sits on a frame the game shows with a secret: asked once, as it is first worn. (Nothing to ask
--- until a frame is said to be one: until then no region is.)
+-- True if the region is on such a frame. Only checked when the region is first colored.
 function Held.Sealed(region)
 	if not Shy.AnyScriptless() then return false end
 	local parent = region.GetParent and region:GetParent()
 	return parent and not issecretvalue(parent) and Shy.IsScriptless(parent) or false
 end
 
--- Let go for good (a frame the game won't let us ask): its regions keep the colors they have.
+-- Drops the group of a forbidden frame. Its regions keep their current colors.
 function Held.Drop(group)
 	Held.Delist(group)
 	if Held.of[group.frame] == group then Held.of[group.frame] = nil end
@@ -1598,8 +1535,8 @@ function Held.Drop(group)
 	group.n, group.gone = 0, true
 end
 
--- Its frame is hidden: off the round until it shows. (WhenSeen waits on a hidden frame above it that takes a
--- script; with none, it is asked now and then.)
+-- Park takes a hidden group off the watched list until its frame shows. WhenSeen returns false when no frame above it
+-- can take a script. The group is polled then.
 function Held.Unpark(group)
 	if group.list == Held.parked then Held.Light(group) end
 end
@@ -1615,13 +1552,11 @@ end
 
 local function Hold(region, w)
 	if w.held then return end
-	-- (No place to find: nothing to watch.)
 	if not Measurable(region) then return end
 	local frame = TONE.along[region] or region:GetParent()
 	if not frame or issecretvalue(frame) then return end
 	local group = Held.of[frame]
 	if not group then
-		-- (On a button the game shows with a secret: the whole group waits while auras are secret.)
 		group = { frame = frame, n = 0, turn = Held.made, regions = {}, wake = 0, sealed = w.sealed or nil }
 		Held.made = Held.made + 1
 		Held.of[frame] = group
@@ -1652,8 +1587,8 @@ local function Unhold(w)
 	end
 end
 
--- The piece a region belongs to, when not its own frame (a slot's well: the bar its button stands in): it is watched
--- with that piece, one look for all of them, and along it the ramp runs across that piece. nil: its own frame.
+-- Makes a region run the ramp across `frame` instead of its parent, so a bar's slots share one ramp. They're also
+-- watched together. nil: its parent again.
 function Theme.Along(region, frame)
 	if TONE.along[region] == frame then return end
 	TONE.along[region] = frame
@@ -1664,7 +1599,7 @@ function Theme.Along(region, frame)
 	end
 end
 
--- The slices a flat stripe has been cut into (shown or not), in order along it.
+-- A painted region's slices from left to right, hidden ones included.
 function Theme.SlicesOf(region)
 	return sliced[region] or {}
 end
@@ -1673,10 +1608,9 @@ local function Mark(r, g, b)
 	return Theme.Readable(r, g, b, ui.panel[1], ui.panel[2], ui.panel[3], Theme.LC_MARK)
 end
 
--- The ramp sampled once each time it (or the palette a mark must read on) changes: LUT.N + 1 places from 0 to 1,
--- each its color, that color lifted to read as a mark on graphite and as a label, so a region's colors are read
--- from the table (a lerp between two samples) and never worked out again as the ramp flows. Filled by Refresh,
--- which lays every region again after: that makes the fine samples each reads (FINE) before the flow needs them.
+-- The ramp as a lookup table of N + 1 samples, so nothing is computed while it flows. Refresh rebuilds it when the ramp
+-- or the panel color changes. r: the ramp's colors. m and l: the same, lightened to read on the panel as a mark and as
+-- a label. made: goes up with every rebuild, so caches can tell they're old.
 local LUT = { N = 256, made = 0, r = { {}, {}, {} }, m = { {}, {}, {} }, l = { {}, {}, {} } }
 local function Sampled()
 	if not grad then return end
@@ -1691,8 +1625,7 @@ local function Sampled()
 	LUT.made = LUT.made + 1
 end
 
--- The color at v (0 to 1) along one of the samples' tables: LUT.r the ramp's own, LUT.m lifted for a mark, LUT.l
--- for a label.
+-- The color at v (0 to 1) in LUT.r, LUT.m or LUT.l.
 local function Lerp(v, from)
 	local N = LUT.N
 	v = v * N
@@ -1704,22 +1637,21 @@ local function Lerp(v, from)
 	return r + (R[i + 1] - r) * f, g + (G[i + 1] - g) * f, b + (B[i + 1] - b) * f
 end
 
--- The ramp's color at u along it (the flow's phase added, folded back at its ends).
+-- The ramp's color at u, with the flow included.
 local function At(u)
 	local v = (u + phase) % 2
 	if v > 1 then v = 2 - v end
 	return Lerp(v, LUT.r)
 end
 
--- The samples made fine, for what the watch colors: FINE.N + 1 places from 0 to 1, each the color a mark (m) or a
--- label (l) takes there and that color as one number (k: a 255th of each channel). A region keeps its ends as
--- places among them, so as the ramp flows its colors are looked up and told apart as numbers: nothing is worked
--- out. `s` is how far the flow has carried the ramp, in places. A table is filled when first read after the
--- samples changed.
+-- Finer tables for the regions Watch colors, with N + 1 entries ("places") for 0 to 1. A region stores its ends as
+-- places, so a flow step is only a lookup. Filled by Fine() on first use after a change.
+--   s      how far the flow has moved the ramp, in places
+--   m, l   for marks and labels: { R, G, B, k = keys }, each indexed by place. A key is the 24-bit color, to quickly
+--          tell whether a color changed
 local FINE = { N = 2048, s = 0, m = { {}, {}, {}, k = {}, from = "m" }, l = { {}, {}, {}, k = {}, from = "l" } }
--- A tone's own samples (Theme.Tone, and every color made from your color: Auto) are made only where they are read:
--- a region reads a few of the fine places, and there may be hundreds of tones. A place is worked out the first time it
--- is asked, from the two of the ramp's samples round it; each of those the first time it is asked, held to 0 to 1.
+-- The same tables for tones: colors made from the ramp's by a function (Theme.Tone, Auto). There can be hundreds, each
+-- read at only a few places, so entries are computed on first read. This one is a tone's color at LUT sample i.
 local function ToneAt(fine, i)
 	local own = fine.lut
 	local r = own[1][i]
@@ -1737,7 +1669,7 @@ local function ToneAt(fine, i)
 	own[1][i], own[2][i], own[3][i] = r, g, b
 	return r, g, b
 end
--- A fine place of a tone's: its color and its number.
+-- A tone at place j: r, g, b and the key.
 function TONE.Work(fine, j)
 	local N, M = FINE.N, LUT.N
 	local v = j / N * M
@@ -1749,7 +1681,7 @@ function TONE.Work(fine, j)
 	local r, g, b = r0 + (r1 - r0) * f, g0 + (g1 - g0) * f, b0 + (b1 - b0) * f
 	return r, g, b, floor(r * 255 + 0.5) * 65536 + floor(g * 255 + 0.5) * 256 + floor(b * 255 + 0.5)
 end
--- Kept in the tone's four tables the first time it is read while a ramp flows: they were given room for every place.
+-- With a flowing ramp, the result is stored: ToneFine already made the tables full size.
 function TONE.Fill(fine, j)
 	local r, g, b, k = TONE.Work(fine, j)
 	rawset(fine[1], j, r)
@@ -1757,8 +1689,8 @@ function TONE.Fill(fine, j)
 	rawset(fine[3], j, b)
 	rawset(fine.k, j, k)
 end
--- A ramp that doesn't flow reads a place only as a region is laid: worked out each time, the last two kept, nothing
--- stored. (Stored, every piece moved grew four tables a tone.) Returns where in `fine.near` the place's four are.
+-- With a still ramp, only the last two places are kept (a region's two ends). Storing them all would grow the tables
+-- every time a piece moves. Returns the place's index in `fine.near`; r, g, b and the key follow it.
 function TONE.Near(fine, j)
 	local near = fine.near
 	if near[1] == j then return 1 end
@@ -1768,7 +1700,7 @@ function TONE.Near(fine, j)
 	near[at], near[at + 1], near[at + 2], near[at + 3], near[at + 4] = j, TONE.Work(fine, j)
 	return at
 end
--- (Each table knows its tone and its channel: one metatable serves them all, nothing is made per tone or per ramp.)
+-- One metatable for every tone's tables. Each table has its `tone` and `channel` (1 to 3 for r, g, b; 4 for the key).
 TONE.FILLED = { __index = function(t, j)
 	if type(j) ~= "number" then return nil end
 	local fine = t.tone
@@ -1776,7 +1708,7 @@ TONE.FILLED = { __index = function(t, j)
 	TONE.Fill(fine, j)
 	return rawget(t, j)
 end }
--- Made again for each ramp: the tables kept, emptied.
+-- Empties a tone's tables if the ramp changed since they were filled.
 local function ToneFine(fine)
 	if fine.of == LUT.made then return fine end
 	local fresh = fine.of == nil
@@ -1797,8 +1729,8 @@ local function ToneFine(fine)
 		wipe(fine[3])
 		wipe(fine.k)
 	end
-	-- A flowing ramp reads every place in time: room for all of them made at once, kept for every ramp after,
-	-- rather than grown a place at a time. (Emptied, it keeps its room.)
+	-- A flowing ramp reads every place sooner or later. Fill the tables once and wipe them: wipe keeps the memory, so
+	-- they never have to grow while it flows.
 	if grad and grad.flow > 0 and not fine.sized then
 		fine.sized = true
 		local N = FINE.N
@@ -1829,30 +1761,36 @@ local function Fine(fine)
 	end
 	return fine
 end
--- The place u along the ramp stands at, before the flow carries it (FINE.s added, folded back at the ends).
+-- The place of u, without the flow.
 local function Place(u)
 	return floor(u * FINE.N + 0.5)
 end
 
--- A tone: a color made from your color (a well sunk or lifted from it). `plain()` -> r, g, b: the color in one color
--- (it reads the accent itself). `ramped(r, g, b)` -> r, g, b: the color made from the ramp's own color at a place.
--- Returns `plain`, to wear as a color (Paint, Tint): a region in it takes the ramp where it stands as the accent's
--- regions do. Make each once, never per call: each keeps its own samples.
+-- Makes a color derived from the accent that also follows a ramp.
+--   plain            a function returning r, g, b without a ramp, or a { r, g, b } table that its owner keeps up to date
+--   ramped(r, g, b)  -> r, g, b made from the ramp's color at one place
+-- Returns `plain`, to pass to Paint or Tint. Create each tone once: every one has a cache.
 function Theme.Tone(plain, ramped)
 	TONE.of[plain] = { from = "r", tone = ramped }
 	return plain
 end
+-- Whether Theme.Tint would draw this color as a ramp now. Only true for Theme.Accent and tones, not for a palette table
+-- or another function, which Tint has to test first.
+function Theme.Ramps(color)
+	return grad ~= nil and (color == Theme.Accent or TONE.of[color] ~= nil)
+end
 
--- Everything else made from your color (a header's ribbon, a button's face, the primary's fill, a hover's wash, a
--- look's own color function): while a ramp is worn it is made again from the ramp's color where it stands, as the
--- theme is made from the accent. The palette for one of the ramp's samples is made the first time it is read, and
--- keeps only the tables that color changes; a color function is asked in it by putting those in the theme's own
--- tables for the moment it is asked, then the theme's own values back (copied, never made again). Words keep the
--- theme's: they must read. A color your color hardly touches (a panel's 2%, a border's 14%) stays as it is: `lean` is
--- how far it must move for each step your color moves. Made again for each ramp (LUT.made).
+-- Auto makes every other color that comes from the accent follow the ramp too: palette tables (ui.fill) and color
+-- functions. For each LUT sample it builds the palette that color would give as the accent. A color function reads the
+-- theme's tables, so those get the sample's values while it runs, then the old values back. Text keeps the theme's colors,
+-- because it has to be readable. Everything is rebuilt when LUT.made changes.
+--   lean    a color counts as made from the accent if it changes by at least this share of the accent's change
+--   far     test accents. The one further from yours is used to find that out
+--   at      LUT sample -> its palette
+--   fines   color -> its tables for the ramp, false if it isn't made from the accent
 local AUTO = { lean = 0.17, of = -1, at = {}, fines = setmetatable({}, { __mode = "k" }), base = {}, keys = {}, n = 0,
-	far = { { 0.90, 0.25, 0.20 }, { 0.20, 0.40, 0.90 } } }   -- far: the two colors a test is made in, the one further from yours
--- The theme's own palette as it stands: every color table (keys) and its values (base), to put back.
+	far = { { 0.90, 0.25, 0.20 }, { 0.20, 0.40, 0.90 } } }
+-- Copies the theme's palette, to restore it after: keys[n] is a color table, base[n] its values.
 local function Snapshot()
 	local base, keys, n = AUTO.base, AUTO.keys, 0
 	for _, t in ipairs(ColorTables()) do
@@ -1864,9 +1802,8 @@ local function Snapshot()
 	end
 	AUTO.n = n
 end
--- The palette made from r, g, b: the tables it changes (t), their values in it (v) and the theme's (w), and of[t].
--- The theme's own is put back table by table as it is read. `p`: one made before, filled again in place (its value
--- tables kept for the next ramp: nothing is made once each sample has been).
+-- Builds the palette for an accent and restores the theme's. It only keeps the tables that differ: t (the theme's
+-- table), v (the values here), w (the theme's values), and of[table] = values. p: an old palette to reuse.
 local function Made(r, g, b, p)
 	Compute(r, g, b)
 	local keys, base = AUTO.keys, AUTO.base
@@ -1905,14 +1842,12 @@ local function Fresh()
 		if d > span then far, span = c, d end
 	end
 	AUTO.probe, AUTO.span = Made(far[1], far[2], far[3], AUTO.probe), span
-	-- (Each sample's palette is made again as it is next read: TONE.Under.)
-	-- (A color found to follow yours keeps its samples' tables, filled again as read: ToneFine. One found not to is
-	-- asked again, against the new accent.)
+	-- Colors that didn't follow the old accent get tested again.
 	for color, fine in pairs(AUTO.fines) do
 		if not fine then AUTO.fines[color] = nil end
 	end
 end
--- A color function asked in palette p: r, g, b, or nil if it failed.
+-- Runs a color function with palette p in place. Returns r, g, b, or nil on an error.
 local function Asked(p, color)
 	local T, V, n = p.t, p.v, p.n
 	for i = 1, n do
@@ -1927,7 +1862,7 @@ local function Asked(p, color)
 	end
 	if ok and type(r) == "number" and type(g) == "number" and type(b) == "number" then return r, g, b end
 end
--- A color made from the ramp's sample i, as the theme would make it from that color.
+-- A color as it would be if LUT sample i were the accent.
 function TONE.Under(i, color)
 	local p = AUTO.at[i]
 	if not p or p.made ~= LUT.made then
@@ -1946,12 +1881,11 @@ function TONE.Under(i, color)
 	r, g, b = color()
 	return r, g, b
 end
--- The samples a color takes in the ramp: its own, false (kept) for one your color doesn't make. Told by one test:
--- the color in a palette made far from yours against the color as it is.
+-- Returns a color's ramp tables, or nil if it isn't made from the accent. To find out, it compares the color under the
+-- test accent with the color now.
 local function Auto(color)
 	local kind = type(color)
 	if kind ~= "table" and kind ~= "function" then return nil end
-	-- (The accent at a point stays one color: Theme.AccentSolid.)
 	if color == Theme.AccentSolid then return nil end
 	Fresh()
 	local fine = AUTO.fines[color]
@@ -1976,10 +1910,11 @@ local function Auto(color)
 	return fine
 end
 
--- Where the ramp bends as it runs on and back (its stops, its midpoints off the middle, its ends), once round: 0
--- to 2, in order, none twice, each with its place among the fine samples (turns.at). Worked out once a ramp. The
--- flow only moves them along, so the cuts a region needs are read off this list (Grad.Breaks without its tables:
--- nothing is made as the ramp flows). turns.first: for each sixteenth round, the first that could lie past it.
+-- Cuts does the same as Grad.Breaks without creating tables. The ramp repeats every 2 units (there and back), so its
+-- bends in that range are found once per ramp, sorted.
+--   turns[1..n]    where the bends are, 0 to 2
+--   turns.at       the place of each
+--   turns.first    [b] = the first bend at or past b / 16, to start the search from
 local turns = { n = 0, at = {}, first = {} }
 local function Turns()
 	turns.of = grad
@@ -2014,8 +1949,8 @@ local function Turns()
 	end
 end
 
--- The places strictly inside (u0, u1) where a region is cut, into `cuts`, in order, and the ramp's place at each
--- into `cutAt`; returns how many.
+-- Writes where to cut a region showing u0 to u1 into `cuts`, and the ramp's place at each cut into `cutAt`. Returns how
+-- many.
 local cuts, cutAt = {}, {}
 local function Cuts(u0, u1)
 	if turns.of ~= grad then Turns() end
@@ -2038,14 +1973,13 @@ local function Cuts(u0, u1)
 	end
 end
 
--- A blend between the colors at two places, nothing made (Shy.Gradient). (Written only when it differs from the one
--- there: the texture's shyK0 and shyK1, the two colors' numbers with the alpha's share added.)
+-- Blends a texture from the color at place j0 to the one at j1. Shy.Gradient avoids creating Color objects.
 local function Blend(t, fine, j0, j1, a)
 	local R, G, B = fine[1], fine[2], fine[3]
 	Shy.Gradient(t, "HORIZONTAL", R[j0], G[j0], B[j0], a, R[j1], G[j1], B[j1], a)
 end
 
--- A frame's two ends (false: none to go by). A group's are asked once a pass of the watch.
+-- A frame's left and right, or false, false if it has none or they're secret. GroupEnds caches them for one pass.
 local function Ends(frame)
 	if issecretvalue(frame) or not frame then return false, false end
 	local fl, fr = frame:GetLeft(), frame:GetRight()
@@ -2060,23 +1994,29 @@ local function GroupEnds(group)
 	return group.fl, group.fr
 end
 
--- Where a region stands in the ramp: its two ends, 0 to 1 across the screen (or across its frame, along), and
--- its left and right as measured. nil while it has no place (not laid out, restricted, or measured as a secret).
+-- Returns a region's two ends on the ramp (0 to 1 across the screen, or its frame for "along"), then its left and
+-- right, and for "along" its scale over that frame's. nil if it isn't laid out yet, is restricted, or its position is
+-- secret.
 local function Span(region)
 	if not Measurable(region) then return nil end
 	local left, right = region:GetLeft(), region:GetRight()
 	if issecretvalue(left) or issecretvalue(right) or not (left and right) or right <= left then return nil end
 	if grad.spread == "along" then
-		local fl, fr = Ends(TONE.along[region] or region:GetParent())
+		local frame = TONE.along[region] or region:GetParent()
+		local fl, fr = Ends(frame)
 		if not fl then return nil end
-		return (left - fl) / (fr - fl), (right - fl) / (fr - fl), left, right
+		-- Each position is in the region's or frame's scale.
+		local k, per = region:GetEffectiveScale(), frame:GetEffectiveScale()
+		if issecretvalue(k) or issecretvalue(per) or not (k and per and per > 0) then return nil end
+		k = k / per
+		return (left * k - fl) / (fr - fl), (right * k - fl) / (fr - fl), left, right, k
 	end
 	local scale, screen = region:GetEffectiveScale(), Theme.ScreenWide()
 	if issecretvalue(scale) or not (scale and screen and screen > 0) then return nil end
 	return left * scale / screen, right * scale / screen, left, right
 end
 
--- The screen's width in pixels: measured once a watch's pass (and whenever asked outside one).
+-- UIParent's width in screen units, cached for the frame.
 local screenWide, screenAt = 0, -1
 function Theme.ScreenWide()
 	local now = GetTime()
@@ -2096,7 +2036,7 @@ local function Slices(region, n)
 	if #list < n then
 		local frame = region:GetParent()
 		local layer, sublevel = region:GetDrawLayer()
-		-- (A thin edge drawn off the pixel grid keeps that in its slices: snapped, a box's sides could vanish.)
+		-- Copy the region's snapping: a thin edge that doesn't snap can vanish if its slices do.
 		local loose = not region:IsSnappingToPixelGrid()
 		for i = #list + 1, n do
 			local t = frame:CreateTexture(nil, layer, nil, sublevel)
@@ -2111,12 +2051,12 @@ local function Slices(region, n)
 	return list
 end
 
--- The slices shown as the region is, at its alpha; none beyond the `used` it has. Each is told only what changed.
+-- Copies the region's shown state and alpha to its slices. Slices after w.used are hidden.
 local function Mirror(region, w)
 	local list = sliced[region]
 	if not list then return end
 	local shown, alpha = region:IsShown(), region:GetAlpha()
-	-- (A showing the game keeps to itself can't be handed on: taken as shown.)
+	-- `shown and` below would be an error on a secret, so treat it as shown.
 	if issecretvalue(shown) then shown = true end
 	local secret, used = issecretvalue(alpha), w.used or 0
 	for i = 1, #list do
@@ -2136,11 +2076,9 @@ local function Mirror(region, w)
 	end
 end
 
--- A tint on atlas art (a button's face slice): LayRamp uses SetGradient; leaving the ramp must put the file
--- back before SetVertexColor tints it, or the gradient and the tint fight and flash wrong for a frame.
--- The game tells only the file: art laid through UI.Mipped keeps how it was laid, its file kept up to date there.
--- (Art cut from one of the game's sheets, an atlas, tells its sheet's file: that is put back by its name, Unramp.)
--- (A file's record is one for every region laid with it, never changed: shared, and let go with the last.)
+-- A tint that leaves the ramp needs its texture set again to clear SetGradient, or the gradient and the new tint show
+-- together for a frame. So remember the file in w.tex: { file, wrapH, wrapV, filter }. GetTexture only returns the
+-- file. For the rest it uses what UI.Mipped stored. Regions with the same file share one table: don't change it.
 local texOf = setmetatable({}, { __mode = "v" })
 local function RememberTex(region, w)
 	if w.tex or w.kind ~= "tint" or not region.GetTexture then return end
@@ -2160,13 +2098,20 @@ local function RememberTex(region, w)
 	if region.GetHorizTile then w.tiled, w.tileH, w.tileV = true, region:GetHorizTile(), region:GetVertTile() end
 end
 
--- A tint leaving the ramp: its art put back as it was laid, the blend gone with it. Art off one of the game's sheets
--- goes back by its name, as it stands now: its file alone is the whole sheet, every piece on it shown at once.
+-- Sets a tint's texture again as it leaves the ramp. Atlas art needs SetAtlas too, since its file is the whole sheet.
 local function Unramp(region, w)
-	local tex = w.kind == "tint" and w.tex
+	-- SetColorTexture leaves a blend on, and the next color would be multiplied by it.
+	if w.kind == "paint" then return region:SetVertexColor(1, 1, 1, 1) end
+	if w.kind ~= "tint" then return end
+	-- The owner may have changed the texture since, so read it again.
+	local was = w.tex
+	w.tex = nil
+	RememberTex(region, w)
+	local tex = w.tex or was
+	w.tex = tex
 	if not tex then return end
 	local atlas = region.GetAtlas and region:GetAtlas()
-	if issecretvalue(atlas) then return end   -- (the game's own, and unreadable: left as it is)
+	if issecretvalue(atlas) then return end
 	if atlas and atlas ~= "" then
 		region:SetTexture(tex[1], tex[2], tex[3], tex[4])
 		region:SetAtlas(atlas)
@@ -2179,10 +2124,10 @@ local function Unramp(region, w)
 	end
 end
 
--- The hooks a region in the ramp wears: one function each, shared by every region (each is told its region).
+-- Hooks on every region that has been in the ramp (hooksecurefunc can't be undone, so each checks `worn` first).
 local Hooks = {}
--- Its owner set its color itself: theirs from now on, its slices put away. (A flat color set on it keeps the
--- corners' blend under it, so that is put back to none; any other write set the corners itself.)
+-- The owner set a color directly, so stop coloring this region. flat: it was SetColorTexture, which leaves the old
+-- gradient on, so clear that.
 function Hooks.Taken(region, flat)
 	if painting then return end
 	local w = worn[region]
@@ -2199,8 +2144,7 @@ function Hooks.Taken(region, flat)
 end
 function Hooks.Colored(region) Hooks.Taken(region, false) end
 function Hooks.Painted(region) Hooks.Taken(region, true) end
--- Shown or hidden by its owner: its slices follow, and one that comes into sight is measured (it may have been
--- moved while out of it).
+-- Shown or hidden. A region that appears is measured again, in case it moved while hidden.
 function Hooks.Follow(region)
 	local w = worn[region]
 	if not w then return end
@@ -2214,15 +2158,13 @@ function Hooks.Follow(region)
 	end
 	Mirror(region, w)
 end
--- Anchored or sized again by its owner: its frame is awake, measured at every look for a while. (Not at once: a
--- bar's fill is sized every frame.)
+-- Moved or resized. Watch measures it soon, not this hook: a bar's fill resizes every frame.
 function Hooks.Placed(region)
 	local w = worn[region]
 	local group = w and w.held
 	if group then group.wake = Held.pass + Held.awake end
 end
--- Faded by its owner: a tint's blend carries its alpha (a texture's tint and its alpha are one value), so it is
--- laid again at that alpha, kept for every lay after.
+-- SetAlpha. On a texture, that's the same value as the tint's alpha, so a tint's blend has to be set again with it.
 function Hooks.Faded(region, a)
 	local w = worn[region]
 	if not w then return end
@@ -2236,7 +2178,7 @@ function Hooks.Faded(region, a)
 	end
 	Mirror(region, w)
 end
--- On another frame: listed under that one.
+-- SetParent.
 function Hooks.Moved(region)
 	local w = worn[region]
 	if not w then return end
@@ -2257,12 +2199,12 @@ local function Hook(region)
 	end
 end
 
--- A region in the ramp's colors, from where it was last found to stand (its places among the fine samples: w.i0
--- and w.i1 its ends, w.im its middle): all there is to do as the ramp flows. Nothing is measured or worked out,
--- and only what changed is written. One for each way a region takes the ramp; a region keeps its own (w.flow).
+-- Color a region from its last known position. These run on every flow step, so they don't measure anything or create
+-- tables. w.flow is the function a region uses. w.i0, w.i1 and w.im are the places of its ends and middle.
+-- shyK0 and shyK1, on the region or a slice, are the keys of the colors it has now, plus the alpha (w.ak). Nothing is
+-- set while they're the same.
 local Flow = {}
 
--- Words: the color at their middle, made to read.
 function Flow.ink(region, w)
 	local fine, N = w.fine, FINE.N
 	local j = (w.im + FINE.s) % (N + N)
@@ -2276,7 +2218,6 @@ function Flow.ink(region, w)
 	end
 end
 
--- Art: a blend between the colors at its two ends.
 function Flow.blend(region, w)
 	local fine, N, s = w.fine, FINE.N, FINE.s
 	local N2 = N + N
@@ -2294,7 +2235,7 @@ function Flow.blend(region, w)
 	end
 end
 
--- Art whose alpha an animation runs: one color, the ramp's at its middle (a gradient shows as white).
+-- For art with an animated alpha (region.shyFlat): one color, since a gradient would show as white.
 function Flow.flat(region, w)
 	local fine, N = w.fine, FINE.N
 	local j = (w.im + FINE.s) % (N + N)
@@ -2308,12 +2249,12 @@ function Flow.flat(region, w)
 	end
 end
 
--- A flat stripe: a blend while the ramp runs straight across it, else cut into slices where it bends.
+-- For painted regions: one blend, or slices if the ramp bends inside the region.
 function Flow.stripe(region, w)
 	local n = Cuts(w.u0, w.u1)
 	if n == 0 then
 		if w.used ~= 0 or w.cut ~= false then
-			-- Whole again (or the first time): its own fill back, written afresh, its slices put away.
+			-- It had slices, or this is the first time.
 			w.used, w.cut = 0, false
 			region.shyK0, region.shyK1 = nil, nil
 			painting = true
@@ -2328,7 +2269,7 @@ function Flow.stripe(region, w)
 	local N2 = N + N
 	local K, a, ak = fine.k, w.ra or 1, w.ak
 	painting = true
-	-- The region stands clear; a slice a straight piece, each from where the one before it ends.
+	-- The region goes transparent. Each slice starts where the last one ends.
 	if w.cut ~= true then
 		w.cut = true
 		region.shyK0, region.shyK1 = nil, nil
@@ -2342,7 +2283,7 @@ function Flow.stripe(region, w)
 	if j0 > N then j0 = N2 - j0 end
 	for i = 1, n + 1 do
 		local t = list[i]
-		-- An end is set again only when it moved by a part of a unit (or the slice came into use).
+		-- Only move an end that's off by more than 0.05 units. shyX1 is true when it's anchored to the region's right.
 		if not t.shyX0 or abs(t.shyX0 - x0) > 0.05 then
 			t.shyX0 = x0
 			t:SetPoint("TOPLEFT", region, "TOPLEFT", x0, 0)
@@ -2372,12 +2313,11 @@ function Flow.stripe(region, w)
 	end
 	w.used = n + 1
 	painting = false
-	-- (Its slices shown as it is, and at its alpha: an animation may run that, which nothing tells of.)
+	-- Every time, because an animation can change the region's alpha without running a hook.
 	Mirror(region, w)
 end
 
--- A region laid in the ramp where it was just found to stand: the way it takes it chosen, the samples it reads
--- made, its slices told its showing.
+-- Colors a region at a new position (w.u0 and the rest are set): picks its Flow function and tables.
 local function Color(region, w)
 	local kind = w.kind
 	if kind == "ink" then
@@ -2389,9 +2329,12 @@ local function Color(region, w)
 			w.flow = Flow.stripe
 		else
 			if w.used ~= 0 or w.cut ~= false then
-				-- The first time: written afresh.
+				-- The first time. The alpha of the last tint is reset, so only the blend's alpha counts.
 				w.used, w.cut = 0, false
 				region.shyK0, region.shyK1 = nil, nil
+				painting = true
+				region:SetVertexColor(1, 1, 1, 1)
+				painting = false
 			end
 			w.flow = w.flat and Flow.flat or Flow.blend
 		end
@@ -2400,25 +2343,30 @@ local function Color(region, w)
 	Mirror(region, w)
 end
 
-local function LayRamp(region, w)
+-- a: the region's alpha now, if known. It replaces the one it was tinted with, since the hooks that follow SetAlpha only
+-- run on regions that have been in the ramp.
+local function LayRamp(region, w, a)
 	Hook(region)
 	RememberTex(region, w)
-	local u0, u1, left, right = Span(region)
-	w.ramped, w.left, w.right = true, left, right
-	-- (Its alpha: the one it was given, else its color's own: a strip's follows the Background.)
-	local _, _, _, ra = Resolve(w.color, w.alpha)
+	local u0, u1, left, right, k = Span(region)
+	w.ramped, w.left, w.right, w.k = true, left, right, k
+	local _, _, _, ra, own = Resolve(w.color, w.alpha)
+	if not own and type(a) == "number" and not issecretvalue(a) then
+		ra = a
+		if w.alpha ~= nil then w.alpha = a end
+	end
 	w.ra = ra
 	Hold(region, w)
-	-- (A place off any screen there could be is none: its colors couldn't be looked up.)
+	-- The limit is for frames parked far off screen: such a number is too large for the lookups.
 	if u0 and abs(u0) < 1e6 and abs(u1) < 1e6 then
-		-- (A place found: something is afoot on its frame, which the watch measures at every look for a while.)
+		-- Its frame may still be moving into place, so check it often for a while.
 		if w.held then w.held.wake = Held.pass + Held.awake end
 		w.u0, w.u1 = u0, u1
 		w.i0, w.i1, w.im = Place(u0), Place(u1), Place((u0 + u1) / 2)
 		w.ak, w.flat = floor(w.ra * 255 + 0.5) * 16777216, region.shyFlat
 		return Color(region, w)
 	end
-	-- No place yet: the key color, until the watch finds it on screen.
+	-- No position yet: one color until Watch finds it.
 	w.u0, w.u1, w.used, w.cut = nil, nil, 0, nil
 	region.shyK0, region.shyK1 = nil, nil
 	painting = true
@@ -2436,27 +2384,26 @@ end
 local function Near(a, b)
 	return type(a) == "number" and not issecretvalue(a) and abs(a - b) < 0.006
 end
--- The same color, not only one close to it: a step too small to see is still set.
+-- Stricter than Near, so a change too small to see is still applied.
 local function Same(a, b)
 	return type(a) == "number" and not issecretvalue(a) and abs(a - b) < 1e-5
 end
 
--- A region in its color: in the ramp when it is painted in the accent and a ramp is worn, else as it always was.
--- `a`: the alpha it has now, kept when its color carries none (Repaint's). r0, g0, b0: the color it has now, read
--- back (Again's): one that has the color already is not set again.
+-- Colors a region, in the ramp if there is one and its color comes from the accent.
+--   a            its alpha now, kept if the color has none
+--   r0, g0, b0   its color now, if known. Nothing is set when it already matches
 local function Lay(region, w, a, r0, g0, b0)
 	w.due = nil
 	local scope = w.scope
 	local mine = w.inks and w.inks[w.color]
 	if grad and not scope and not mine then
-		-- (In the ramp: the accent itself, a tone made for it, or a color made from your color: Auto.)
 		local tone = w.own
 		if not (tone or w.accent) and w.kind ~= "ink" then tone = Auto(w.color) end
 		w.tone = tone
-		if w.accent or tone then return LayRamp(region, w) end
+		if w.accent or tone then return LayRamp(region, w, a) end
 	end
 	local r, g, b, na, own = Resolve(mine or (scope and scope.map[w.color]) or w.color, w.alpha)
-	w.ownA = own and na or nil   -- (the alpha a color of its own carries, for Repaint's compare)
+	w.ownA = own and na or nil   -- the alpha that came from the color, for Repaint to compare
 	if not own and type(a) == "number" and not issecretvalue(a) then na = a end
 	w.r, w.g, w.b = r, g, b
 	if r0 and not w.ramped and Same(r0, r) and Same(g0, g) and Same(b0, b) and Same(a, na) then return end
@@ -2471,15 +2418,15 @@ local function Lay(region, w, a, r0, g0, b0)
 	painting = false
 end
 
+-- Arguments after region: color, alpha, or r, g, b, a.
 local function Wear(kind, region, color, g, b, a)
 	local alpha = g
 	local w = worn[region]
 	if not w then
-		-- (Whether it sits on a frame shut to us now and then: asked once.)
 		w = { due = false, sealed = Held.Sealed(region) }
 		worn[region] = w
 	end
-	-- Plain numbers: kept in the region's own list, filled in place (regions are painted often: nothing is made).
+	-- Plain numbers go in one table per region, reused each time.
 	if type(color) == "number" then
 		local own = w.numbers or {}
 		w.numbers = own
@@ -2487,28 +2434,23 @@ local function Wear(kind, region, color, g, b, a)
 		color, alpha = own, nil
 	end
 	w.kind, w.color, w.alpha, w.accent, w.own = kind, color, alpha, color == Theme.Accent, TONE.of[color]
-	-- (Shut to us now: laid as auras are told.)
 	if w.sealed and Held.Shut(region, w) then return end
 	w.scope = ScopeOf(region)
 	w.inks = InksOf(region)
-	-- (Its art is remembered as a ramp is first laid on it, LayRamp: a tint never ramped reads nothing.)
 	Lay(region, w)
 end
 
--- A frame's own inks: a region under it worn in one of the theme's color tables that `map` names (or in
--- Theme.Accent) wears the map's color in its place, now and when it is worn later. nil gives them back. For a
--- piece dressed in inks that aren't the theme's (the game's own greys and gold). What the map doesn't name keeps
--- the theme's color, or its scope's (Theme.Scope). Nothing so inked wears the ramp.
--- alone: `frame` is one region, and the map its own in place of its frame's.
--- Asking again for the map it has changes nothing.
-function Inky.Lay(region, w)
+-- Theme.Inks(frame, map, alone): under the frame, colors that are a key in `map` (one of the theme's color tables, or
+-- Theme.Accent) are replaced by the map's value, now and for regions colored later. nil undoes it. Replaced colors
+-- don't get the ramp. alone: `frame` is a single region, and only it changes.
+function Inky.Lay(region, w, near)
 	if w.sealed and Held.Shut(region, w) then return end
-	local inks = InksOf(region)
+	local inks = InksOf(region, near)
 	if inks == w.inks then return end
 	local changed = (inks and inks[w.color]) ~= (w.inks and w.inks[w.color])
 	w.inks = inks
 	if not changed then return end
-	-- (The alpha it has now kept, as a scope's change keeps it.)
+	-- Keep its alpha (see Theme.Scope).
 	local reader, a = not w.ramped and READ[w.kind], nil
 	if reader then
 		local ok, _, _, _, now = pcall(region[reader], region)
@@ -2527,22 +2469,20 @@ function Theme.Inks(frame, map, alone)
 		if w then Inky.Lay(frame, w) end
 		return
 	end
-	for region, w in pairs(worn) do Inky.Lay(region, w) end
+	local near = {}
+	for region, w in pairs(worn) do Inky.Lay(region, w, near) end
 end
 
--- A frame's own colors: every region under it worn through the theme (Paint, Tint, Ink in a palette table or the
--- accent) takes the palette made from r, g, b as the theme's is made from the accent, now and when it is worn
--- later; nil gives the frame back to the theme. (Words colored in markup, and numbers read off the tables, stay
--- the theme's.)
--- Asking again for the color it has changes nothing: it returns at once (a frame may ask at every layout).
--- spare(part): true for a part of the frame (a region or frame of its own) that keeps the theme's colors, and all under
--- it: its housing, say, so only what it holds takes the color.
+-- Colors every region under the frame as if r, g, b were the accent, now and for regions colored later. nil undoes it.
+-- Text colored with |c codes, and numbers you copied from a palette table, don't change.
+-- spare(child): return true for a direct child (frame or region) that keeps the theme's colors, with all under it.
+-- Cheap to call again with the same color, but pass the same `spare` function then.
 function Theme.Scope(frame, r, g, b, spare)
 	if r then
 		local scope = scopes[frame]
 		if scope and scope.r == r and scope.g == g and scope.b == b and scope.spare == spare then return end
 		if not scope then scoped = scoped + 1 end
-		-- (A new table: what stood in the old one is laid again below.)
+		-- Always a new table, so the loop below sees that its regions' scope changed.
 		scopes[frame] = Palette(r, g, b)
 		scopes[frame].spare = spare
 	elseif scopes[frame] then
@@ -2555,8 +2495,7 @@ function Theme.Scope(frame, r, g, b, spare)
 		local scope = not (w.sealed and Held.Shut(region, w)) and ScopeOf(region)
 		if scope ~= false and scope ~= w.scope then
 			w.scope = scope
-			-- The alpha it has now kept, as Repaint keeps it: a texture's tint and its alpha are one value, so a
-			-- button's wash faded out would come back whole over its glyph.
+			-- Keep its alpha. A texture's tint and alpha are one value, so a faded-out highlight would come back.
 			local reader, a = not w.ramped and READ[w.kind], nil
 			if reader then
 				local ok, _, _, _, now = pcall(region[reader], region)
@@ -2576,9 +2515,8 @@ function Theme.Paint(texture, ...) Wear("paint", texture, ...) end
 function Theme.Tint(texture, ...) Wear("tint", texture, ...) end
 function Theme.Ink(fontString, ...) Wear("ink", fontString, ...) end
 
--- A region worn again as it is: a color it was worn in by a function is asked again. One worn in `from` (a
--- color, or the accent function a piece took as it was made) wears `to` in its place, its alpha kept: what a
--- housing took its accent from follows UI.SetAccent. Nothing for a region the theme doesn't wear.
+-- Colors a region again, for a color function whose result changed. from, to (optional): if its color is `from`, it's
+-- replaced by `to` (UI.SetAccent swaps accent functions this way). Does nothing for a region the theme didn't color.
 function Theme.Rewear(region, from, to)
 	local w = worn[region]
 	if not w then return end
@@ -2587,25 +2525,22 @@ function Theme.Rewear(region, from, to)
 	Lay(region, w)
 end
 
--- One region in the theme's colors again.
+-- Updates one region after a theme change.
 local function Again(region, w)
 	local reader = not w.ramped and READ[w.kind]
 	local ok, r, g, b, a = true, nil, nil, nil, nil
-	-- A region that can't be read (nameplate, secret color) is dropped, like one recolored directly. (One in
-	-- the ramp can't be read either: its hooks tell when its owner takes it.)
+	-- Its owner set another color, or it can't be read (nameplate, secret color): stop coloring it. In the ramp, the
+	-- hooks do this instead.
 	if reader then ok, r, g, b, a = pcall(region[reader], region) end
 	if reader and not (ok and Near(r, w.r) and Near(g, w.g) and Near(b, w.b)) then
 		worn[region] = nil
 	else
-		-- A texture's tint and its alpha are one value: a new color keeps the alpha it has now (a button's
-		-- wash faded out stays out), unless the color carries its own.
 		Lay(region, w, a, r, g, b)
 	end
 end
 
--- What stands on a frame out of sight (a shut window's) takes the colors as the frame comes into sight
--- (Shy.WhenSeen); the rest at once. Each frame keeps its list: filled again at every repaint, made only once.
-local waiting = setmetatable({}, { __mode = "k" })   -- frame -> { n = due, region, ... }
+-- On a theme change, regions on hidden frames wait until their frame shows (Shy.WhenSeen).
+local waiting = setmetatable({}, { __mode = "k" })   -- frame -> { n = how many, region, ... }
 local function Caught(frame)
 	local list = waiting[frame]
 	if not list then return end
@@ -2617,17 +2552,13 @@ local function Caught(frame)
 		if w and w.due then Again(region, w) end
 	end
 end
--- A region put away for now (a look's part while its housing wears another look) is passed by, and takes the
--- colors as it is woken (Theme.Wake).
+-- Theme.Sleep(region): skip it on theme changes until Theme.Wake, for the hidden parts of a look not in use.
 local asleep = setmetatable({}, { __mode = "k" })
-local inSight = {}   -- frame -> in sight, asked once a repaint
--- One region as the theme changes: painted now, or once its frame is in sight.
+local inSight = {}   -- frame -> visible, cached for one Repaint. 0: the frame can't be read
 local function RepaintOne(region, w)
-	-- (A font object has no frame: every text wearing it may be in sight, so it is painted now. One shut to us now
-	-- waits for auras to be told.)
 	local frame = not asleep[region] and not (w.sealed and Held.Shut(region, w))
 	if frame then
-		-- (Only words can wear a font object: art is always on a frame.)
+		-- A font object has no frame and can be used anywhere, so it's never put off.
 		local none = w.kind == "ink" and unframed[region]
 		if none == nil then
 			none = not region.GetParent
@@ -2638,7 +2569,7 @@ local function RepaintOne(region, w)
 	if issecretvalue(frame) then frame = nil end
 	local shown = frame and inSight[frame]
 	if frame and shown == nil then
-		-- (A frame the game refuses us is passed by: its regions keep their colors.)
+		-- An error means a forbidden frame. Its regions keep their colors.
 		local ok, visible = pcall(frame.IsVisible, frame)
 		if not ok then
 			shown = 0
@@ -2668,16 +2599,14 @@ local function Repaint()
 	for _, list in pairs(waiting) do list.n = 0 end
 	local ramp = grad
 	for region, w in pairs(worn) do
-		-- (A region in plain numbers keeps them whatever the theme: nothing to paint, nothing to ask.)
+		-- Plain numbers never change with the theme.
 		if w.color ~= w.numbers then
-			-- A region whose color resolves to what it was last given is skipped: nothing would be written, so its
-			-- frame and its color are not read. A region its owner recolored is dropped later, at the first repaint
-			-- that changes its color. (A region waiting to be painted, or in the ramp, is never skipped.)
+			-- Skip a region whose color didn't change. So a color the owner set directly is only detected at the
+			-- next repaint that changes the region's color.
 			local kept = false
 			if not (w.due or w.ramped or w.r == nil or (ramp and not w.scope)) then
 				local scope = w.scope
 				local r, g, b, na, own = Resolve((w.inks and w.inks[w.color]) or (scope and scope.map[w.color]) or w.color, w.alpha)
-				-- (The theme's colors are never secret, and the same color gives the same numbers: compared exactly.)
 				kept = r == w.r and g == w.g and b == w.b and (not own or na == w.ownA)
 			end
 			if not kept then RepaintOne(region, w) end
@@ -2696,8 +2625,7 @@ function Theme.Wake(region)
 	if w and w.due and not (w.sealed and Held.Shut(region, w)) then Again(region, w) end
 end
 
--- Auras told again: what was passed by while shut to us takes its colors, and each group set aside is measured
--- whole.
+-- Auras are readable again: does everything Held.Shut and Held.Reach put off.
 function Held.Unbar()
 	if C_Secrets.ShouldAurasBeSecret() then return end
 	Held.events:UnregisterEvent("PLAYER_REGEN_ENABLED")
@@ -2716,30 +2644,27 @@ function Held.Unbar()
 	for i = 1, #Held.Then do Held.Then[i]() end
 end
 
--- The watch: every tick (PACE) it goes round the frames that show and hold a region in the ramp (Held's round); a
--- frame found hidden leaves the round until it shows. A look asks whether the frame itself moved. One that did, one
--- a region was given a place on, and one in a piece being moved or sized is awake for PACE.awake seconds: looked at
--- PACE.looks times a second, every region on it measured each time. One at rest is looked at PACE.calm times a
--- second, and measured whole at every PACE.rest'th look: what moves without a word (a region anchored to another
--- that moved) is found then. The frames take turns, so no tick looks at them all. What says it moved (a region
--- anchored, sized or shown again, a frame just shown, a piece let go) is measured at once (Held.Due). A region
--- found moved (or laid out only now) is laid again. With the flow on, every region shown is colored again each
--- tick from where it was last found, as the ramp drifts: its colors looked up, and only what changed written. Made
--- once, the first time a ramp is worn; it does nothing while none is.
+-- Watch: nothing tells us when a region moves because something it's anchored to moved, so positions are checked on a
+-- timer while there's a ramp (see PACE for how often). A frame that moved lately has all its regions measured at every
+-- check, a still one only now and then. Frames take turns, so one tick never checks them all. What we do hear about
+-- (a region shown, a piece dropped) is measured right away through Held.Due. With the flow on, every shown region also
+-- gets its next color each tick, from its last known position.
 local watching
+-- True if a region has to be laid out again.
 local function Moved(region, w, group)
 	local restricted = region:IsAnchoringRestricted()
 	if issecretvalue(restricted) or restricted then return w.u0 ~= nil end
 	local left, right = region:GetLeft(), region:GetRight()
 	if issecretvalue(left) or issecretvalue(right) then return false end
 	if not (left and right) then return w.u0 ~= nil end
-	-- (One with no width has no place to find.)
+	-- No position yet. Without a width it can't get one either.
 	if not w.u0 then return right > left end
 	if grad.spread == "along" then
 		local u0, u1
 		if group.frame then
 			local fl, fr = GroupEnds(group)
-			if fl and right > left then u0, u1 = (left - fl) / (fr - fl), (right - fl) / (fr - fl) end
+			local k = w.k or 1
+			if fl and right > left then u0, u1 = (left * k - fl) / (fr - fl), (right * k - fl) / (fr - fl) end
 		else
 			u0, u1 = Span(region)
 		end
@@ -2748,8 +2673,7 @@ local function Moved(region, w, group)
 	return abs(left - (w.left or 0)) > 0.25 or abs(right - (w.right or 0)) > 0.25
 end
 
--- Whether a frame has moved since it was last asked. (One the game won't measure never says so: its regions are
--- measured as a frame at rest's are.)
+-- True if the frame moved since the last call. Always false for one that can't be measured.
 local function Stirred(group)
 	local frame = group.frame
 	local restricted = frame:IsAnchoringRestricted()
@@ -2762,37 +2686,32 @@ local function Stirred(group)
 	return not (was and wasRight) or abs(left - was) > 0.25 or abs(right - wasRight) > 0.25
 end
 
--- One frame's regions, on a tick that colors them (the flow) or looks at the frame (`look`). `whole`: every region
--- is measured.
+-- One group's turn. flowing: move the colors along. look: check whether the frame moved. whole: measure every region.
 local function Pass(group, flowing, look, whole)
-	-- (A frame the game guards, out of reach now: set aside, or let go.)
 	if not Held.Reach(group) then return end
 	local frame, pass = group.frame, Held.pass
 	local visible = frame:IsVisible()
 	if not (issecretvalue(visible) or visible) then
-		-- Hidden: off the round until it shows.
 		group.seen = false
 		Held.Park(group)
 		return
 	end
 	if not group.seen then
-		-- Just shown: measured now, whoever's turn it is.
+		-- Just shown: measure it now. Stirred is only called to store its position.
 		group.seen, group.wake, whole = true, pass + Held.awake, true
 		Stirred(group)
 	elseif look then
 		if Stirred(group) then group.wake = pass + Held.awake end
-		-- (Awake: measured at every look.)
 		whole = whole or group.wake >= pass
 	end
 	local regions = group.regions
 	if not whole then
-		-- The flow alone: each region that shows, from where it was last found. Whether it shows is known from its
-		-- owner showing or hiding it (its hooks): on a frame that shows, nothing else changes it.
+		-- Only the flow. w.seen can be cached because the frame is visible, and the hooks update it when the region
+		-- itself is shown or hidden.
 		if not flowing then return end
 		for i = 1, group.n do
 			local w = group[i]
-			-- (One with no place has nothing to drift: only a place found lays it again. One that left the
-			-- ramp has none.)
+			-- nil without a position, or after leaving the ramp.
 			if w.u0 then
 				local visible = w.seen
 				if visible == nil then
@@ -2809,7 +2728,7 @@ local function Pass(group, flowing, look, whole)
 	while i <= group.n do
 		local w = group[i]
 		if not w.ramped then
-			-- It left the ramp: off the list.
+			-- It left the ramp: remove it.
 			local n = group.n
 			w.held = nil
 			group[i], regions[i] = group[n], regions[n]
@@ -2836,15 +2755,14 @@ local function Pass(group, flowing, look, whole)
 	end
 end
 
--- Nothing left on it: the frame off every list.
+-- Removes a group that has no regions left.
 function Held.Empty(group)
 	if group.n > 0 then return end
 	Held.Delist(group)
 	if Held.of[group.frame] == group then Held.of[group.frame] = nil end
 end
 
--- One group looked at. A frame the game refuses us that no one told us of (a button of its own we were handed) is
--- said once and let go: the rest of the round goes on.
+-- Pass with a pcall: a forbidden frame reports one error and is dropped, and the other groups go on.
 function Held.Look(group, flowing, look, whole)
 	local ok, err = pcall(Pass, group, flowing, look, whole)
 	if ok then
@@ -2855,9 +2773,8 @@ function Held.Look(group, flowing, look, whole)
 	end
 end
 
--- What is due, measured whole in the order asked, a turn of PACE.turn ms a frame: a window opened lays what it
--- holds over a frame or two, never in one long one. (Until laid a region keeps the colors it last had, or the
--- key color one has before it is first found: what it always showed until the watch came by.)
+-- Lays out the groups in `due`, for up to PACE.turn ms per frame so opening a window doesn't cause a hitch. Returns
+-- true while some are left, which keeps the driver running.
 function Held.Serve()
 	local due = Held.due
 	if not grad then
@@ -2874,9 +2791,8 @@ function Held.Serve()
 		local i = due.first
 		local group = due[i]
 		due[i], due.first = nil, i + 1
-		group.queued = false   -- (kept a key: a group made due again grows no table)
-		-- (While a piece is in hand nothing is measured: its own waits for its drop (Held.Land), any other (what shows
-		-- as it goes, the guides it lands on) until then too.)
+		group.queued = false   -- false, not nil, so the table never has to grow again
+		-- Nothing is measured while you drag a piece. That piece's groups are done by Held.Land, the others go in `waits`.
 		if group.list == Held.round then
 			if not carried then
 				Held.Look(group, flowing, true, true)
@@ -2891,7 +2807,7 @@ function Held.Serve()
 	return false
 end
 
--- The groups whose frame can't tell us it shows, a few a tick: each asked once in PACE.slow seconds.
+-- Checks a few of the `slow` groups per tick, each once every PACE.slow seconds.
 function Held.Poll()
 	local slow = Held.slow
 	for _ = 1, math.ceil(slow.n * PACE.tick / PACE.slow) do
@@ -2913,7 +2829,7 @@ function Held.Poll()
 	end
 end
 
--- The groups standing in a piece (its frame under UIParent), awake for a while: it is being moved or sized.
+-- Marks every group in the same piece as `frame` as moving. Returns them, or nil for none.
 function Held.Stir(frame)
 	local ok, top = pcall(Held.TopOf, frame)
 	local set = ok and top and Held.tops[top]
@@ -2925,10 +2841,10 @@ end
 
 Held.events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_REGEN_ENABLED" or event == "ADDON_RESTRICTION_STATE_CHANGED" then
-		-- (The next frame: the game says a restriction ended while it still holds.)
+		-- A frame later: when the event fires, the restriction still applies.
 		C_Timer.After(0, Held.Unbar)
 	else
-		-- The screen's size or the UI's scale: everything shown stands somewhere else.
+		-- The screen size or UI scale changed, so everything moved.
 		local round = Held.round
 		for i = 1, round.n do Held.Due(round[i]) end
 	end
@@ -2944,15 +2860,16 @@ local function Watch()
 	end
 	Held.driver:Wake()
 	local last = GetTime()
-	local every = max(1, floor(1 / (PACE.tick * PACE.looks) + 0.5))   -- ticks from one look at a stirred frame to the next
-	local calm = max(every, floor(1 / (PACE.tick * PACE.calm) + 0.5))   -- ... and at one at rest
-	local whole = calm * PACE.rest                                        -- and between two that measure one at rest
+	-- In ticks: between checks of a moving frame, checks of a still one, and full measures of a still one.
+	local every = max(1, floor(1 / (PACE.tick * PACE.looks) + 0.5))
+	local calm = max(every, floor(1 / (PACE.tick * PACE.calm) + 0.5))
+	local whole = calm * PACE.rest
 	local ticker
 	ticker = C_Timer.NewTicker(PACE.tick, Shy.Clocked("theme: the ramp's watch", function()
 		local now = GetTime()
 		local dt = now - last
 		last = now
-		-- (No ramp worn: the watch stops, and starts again with the next one.)
+		-- The next ramp starts it again.
 		if not grad then
 			if ticker then
 				ticker:Cancel()
@@ -2965,22 +2882,21 @@ local function Watch()
 			phase = (phase + dt * grad.flow * PACE.flow) % 2
 			FINE.s = Place(phase)
 		end
-		-- (What is due and not yet laid: a turn here too.)
 		if Held.due.first <= Held.due.last then Held.Serve() end
 		local pass = Held.pass + 1
 		Held.pass = pass
 		Held.asked = Held.asked + 1
-		-- (A piece said to be in hand that no longer is: set down here, as its drop would.)
+		-- In case a drag ended without SHY_HUD_MOVED.
 		if Held.carried and not Held.InHand() then Held.Land(Held.carried) end
 		local carried = Held.carried
-		-- (Only frames that show are on the round. The list may shrink as it is gone round: from its end.)
+		-- Backwards, because Look can remove groups from the list.
 		local round = Held.round
 		for i = round.n, 1, -1 do
 			local group = round[i]
 			if group and carried and group.top == carried then
-				-- In hand: nothing measured or laid until it is dropped. A flowing ramp drifts on from where it was.
+				-- You're dragging it: only the flow goes on, until Held.Land.
 				if flowing and group.seen then Held.Look(group, true, false, false) end
-			-- (One due is laid in its turn: Held.Serve.)
+			-- Held.Serve does the queued ones.
 			elseif group and not group.queued then
 				local beat, look, measure = pass + group.turn, false, false
 				if group.wake >= pass then
@@ -2991,8 +2907,7 @@ local function Watch()
 					measure = look and beat % whole == 0
 				end
 				if carried then
-					-- (A piece in hand: nothing else is measured either. Each drifts on from where it was. One just shown
-					-- or awake is measured once the piece is let go; one at rest at its next look after.)
+					-- You're dragging another piece. Groups that need measuring wait for the drop.
 					if not group.seen or group.wake >= pass then Held.waits[group] = true end
 					if flowing and group.seen then Held.Look(group, true, false, false) end
 				elseif flowing or look then
@@ -3004,12 +2919,10 @@ local function Watch()
 	end))
 end
 
--- A piece taken in hand (SHY_HUD_MOVING: dragged, or sized by a handle) holds what it has in the ramp as it was,
--- carried with it, until it is dropped (SHY_HUD_MOVED): then laid where it now stands, once, the groups in it alone
--- (found by the frame under UIParent it stands in). Nothing on another piece goes by where it stands.
+-- While you drag or resize a HUD piece (SHY_HUD_MOVING), its colors stay as they were. Land runs when you drop it
+-- (SHY_HUD_MOVED), and lays out that piece once. top: the piece's topmost frame, kept in Held.carried meanwhile.
 function Held.Land(top)
 	if Held.carried == top then Held.carried = nil end
-	-- (What waited on the drop, measured in turns from now: Held.Serve.)
 	if not Held.carried then
 		local waits = Held.waits
 		for group in pairs(waits) do
@@ -3023,7 +2936,7 @@ function Held.Land(top)
 	local flowing = grad.flow > 0
 	for group in pairs(set) do
 		Held.Look(group, flowing, true, true)
-		group.wake = 0   -- (laid where it stands: at rest, not woken by its own lay)
+		group.wake = 0   -- laying it out marked it as moving, but it's done
 	end
 end
 function Held.InHand()
@@ -3034,7 +2947,6 @@ local function TopOf(box)
 	local ok, top = pcall(Held.TopOf, box)
 	return ok and top or nil
 end
--- (No ramp worn: nothing to hold or lay.)
 Shy:On("SHY_HUD_MOVING", function(box) if grad and box then Held.carried = TopOf(box) end end)
 Shy:On("SHY_HUD_MOVED", function(box)
 	if not grad then
@@ -3051,14 +2963,12 @@ for _, event in ipairs({ "SHY_HUD_SIZING", "SHY_HUD_RESIZED", "SHY_HUD_SCALED" }
 	end)
 end
 
--- A frame whose content moved on it without anyone saying so (a list scrolled): what stands in its piece in the
--- ramp is measured at every look for a while.
+-- Call this when a frame's content moves inside it (a list scrolls), so its gradient colors catch up quickly.
 function Theme.Stir(frame)
 	if grad and frame then Held.Stir(frame) end
 end
 
--- How many groups the watch holds, and where: on its round (their frames show), waiting to be shown, asked now and
--- then, out of reach; and how many are due to be measured.
+-- How many groups are in each of Held's lists, for measuring performance.
 function Theme.Watched()
 	local due = Held.due
 	return { round = Held.round.n, parked = Held.parked.n, slow = Held.slow.n, barred = Held.barred.n,
@@ -3067,11 +2977,12 @@ end
 
 -- Icons: each addon icon has a grey copy (<name>Mono) that is tinted with the accent.
 
--- An addon's mark (a.mark, <Addon>Mark: its picture alone) is grey already and shows as it is. A mark also has a
--- sheet of itself drawn at each of FIT.sizes pixels (<Addon>MarkFit; laid left to right in rows a texel apart, as
--- FIT.cells): it is shown from the size nearest its own on screen, a texel a pixel, so it is never shrunk or
--- stretched (at a size between two the game's filtering breaks curves and slanted edges up). Larger than the
--- sheet holds, it is the mark's own file.
+-- An addon's mark (a.mark, <Addon>Mark) is grey already. It also has a sheet, <Addon>MarkFit, with the mark drawn at
+-- each of FIT.sizes pixels, because scaled art gets jagged curves and edges. The size closest to the one on screen is
+-- used, at one texel per pixel. Above the largest size it uses the mark's file.
+--   cells    size -> { x, y } on the sheet. Rows from left to right, one texel apart
+--   past     how far above the largest size the sheet is still used
+--   fitted   texture -> { path, units, sized }. sized: also set the texture's size to match the art
 local FIT = { sizes = { 64, 56, 48, 44, 40, 36, 32, 30, 28, 26, 24, 22, 20, 18, 16, 14, 12 }, wide = 256, tall = 128,
 	past = 1.12, cells = {}, fitted = setmetatable({}, { __mode = "k" }) }
 do
@@ -3087,13 +2998,13 @@ end
 local function IsMark(path) return path:sub(-4) == "Mark" end
 local function Grey(path) return IsMark(path) and path or path .. "Mono" end
 
--- Pixels a unit where a region stands, or nil while it can't be told.
+-- Pixels per unit at the region's scale, or nil if that isn't known yet.
 local function PerUnit(region)
 	return Shy.Per(region)
 end
 
--- The sheet's size nearest `units` where `region` stands, and where it is on the sheet: size, x, y (texels), and
--- the pixels a unit there; nil where that can't be told or the mark is larger than the sheet holds.
+-- The size on the sheet closest to `units` at the region's scale. Returns size, x, y (in texels) and pixels per unit.
+-- nil if the scale isn't known or the mark is too large for the sheet.
 local function Cell(units, region)
 	local per = PerUnit(region)
 	if not per or units * per > FIT.sizes[1] * FIT.past then return nil end
@@ -3114,15 +3025,14 @@ local function Fit(texture)
 		Shy.UI.Mipped(texture, f.path)
 		texture:SetTexCoord(0, 1, 0, 1)
 	end
-	-- (Its own size, where it has one: as large as the art, so a texel is a pixel.)
 	if f.sized then
 		local side = size and size / per or f.units
 		texture:SetSize(side, side)
 	end
 end
 
--- units: how large the texture is where it fills something (an emblem); none: the texture's own size, which is
--- then set to the nearest the art is drawn at. Theme.Mark: the same, left for its owner to tint.
+-- Theme.Icon without the tint. units: the texture's size if its anchors set it. nil: uses the texture's width, and
+-- changes its size to match the art.
 function Theme.Mark(texture, path, units)
 	local was = FIT.fitted[texture]
 	local own = units or (was and was.sized and was.units) or texture:GetWidth()
@@ -3140,14 +3050,14 @@ function Theme.Icon(texture, path, units)
 	Theme.Tint(texture, Theme.icon)
 end
 
--- A texture that showed a mark, before it shows something else: the whole picture again, at the size it is given.
+-- Call before a texture that showed a mark shows other art: resets its texture coordinates.
 function Theme.Plain(texture)
 	if not FIT.fitted[texture] then return end
 	FIT.fitted[texture] = nil
 	texture:SetTexCoord(0, 1, 0, 1)
 end
 
--- A mark as a menu row's picture (UI.Menu's item.icon), `units` large in a menu on `region`'s scale.
+-- For UI.Menu's item.icon. region: a region at the menu's scale (default UIParent).
 function Theme.MarkArt(path, units, region)
 	local size, x, y = Cell(units, region or UIParent)
 	if not size then return { path, Theme.icon } end
@@ -3173,14 +3083,13 @@ function Theme.IconMarkup(path, size)
 				x, x + cell, y, y + cell, r, g, b)
 		end
 	end
-	-- The 64x64 is only for cropping; with the whole picture shown, any size works.
+	-- The 64s are the file's size and the crop. The whole picture is shown, so they needn't be the real size.
 	return format("|T%s:%d:%d:0:0:64:64:0:64:0:64:%d:%d:%d|t", Grey(path), size, size, r, g, b)
 end
 
 -- Accent source
 
--- A custom accent is a hue, a saturation and a lightness (0..1, the last two held to what reads as an accent
--- on graphite: never grey, never black, never white). The defaults are the family's original sapphire's.
+-- Defaults for a custom accent, and the ranges its sliders allow, so it never gets too grey, dark or pale.
 Theme.SATURATION, Theme.LIGHTNESS = 0.85, 0.62
 Theme.SAT_RANGE, Theme.LIGHT_RANGE = { 0.25, 1 }, { 0.40, 0.80 }
 local function InRange(v, range, default)
@@ -3192,8 +3101,7 @@ function Theme.HueColor(hue, sat, light)
 	return FromHSL(hue, InRange(sat, Theme.SAT_RANGE, Theme.SATURATION), InRange(light, Theme.LIGHT_RANGE, Theme.LIGHTNESS))
 end
 
--- A class's color, asked of the game once a class (it makes a new color each time it is asked). nil for none, or
--- for a class or color the game keeps secret (never kept).
+-- Cached because the game creates a new Color object each time. nil for an unknown class, or a secret class or color.
 local classRGB = {}
 function Theme.ClassRGB(class)
 	if class == nil or issecretvalue(class) then return nil end
@@ -3211,9 +3119,8 @@ local function ClassColor(class)
 	return Theme.ClassRGB(class or UnitClassBase("player"))
 end
 
--- The accents to pick from: your class's color (mode "class": it follows the character), any class's, a
--- few of our own, or a color made on the sliders (mode "hue", no preset). A preset is its own exact color;
--- the sliders show it, and moving one makes the color your own from there (Custom).
+-- The saved accent is mode "class" (your class color, on every character) or mode "hue". With "hue", `preset` holds a
+-- CURATED key or "class:WARRIOR". Without `preset` it's a custom color: hue, sat and light.
 Theme.CURATED = {
 	{ key = "sapphire", name = "Sapphire", hsl = { Theme.SAPPHIRE, 0.85, 0.62 } },
 	{ key = "frost", name = "Frost", hsl = { 192, 0.70, 0.66 } },
@@ -3228,11 +3135,10 @@ Theme.CURATED = {
 	{ key = "venom", name = "Venom", hsl = { 94, 0.92, 0.50 } },
 	{ key = "rust", name = "Rust", hsl = { 21, 0.62, 0.50 } },
 	{ key = "tan", name = "Tan", hsl = { 34, 0.52, 0.60 } },
-	-- The metal of the game's own HUD, as its player and target frames' rings have it (their lit half).
+	-- These three match game art: the rings of the player and target frames, the same in silver, and retail's window
+	-- frames.
 	{ key = "bronze", name = "Bronze", hsl = { 42, 0.55, 0.59 } },
-	-- (And as the game's look has it in silver: greyed and lit a cool white.)
 	{ key = "silver", name = "Silver", hsl = { 210, 0.10, 0.78 } },
-	-- (The steel of retail's window frames: their line's own hue, lit.)
 	{ key = "steel", name = "Steel", hsl = { 40, 0.05, 0.66 } },
 	{ key = "hazard", name = "Hazard", hsl = { 48, 0.95, 0.55 } },
 	{ key = "phosphor", name = "Phosphor", hsl = { 128, 0.95, 0.52 } },
@@ -3240,7 +3146,7 @@ Theme.CURATED = {
 local CURATED = {}
 for _, c in ipairs(Theme.CURATED) do CURATED[c.key] = c end
 
--- A preset's color: "class:WARRIOR" or a curated key. nil for none known.
+-- key: "class:WARRIOR" or a CURATED key. nil for an unknown one.
 local function PresetColor(key)
 	if type(key) ~= "string" then return nil end
 	local class = key:match("^class:(%u+)$")
@@ -3249,8 +3155,7 @@ local function PresetColor(key)
 	if c then return FromHSL(c.hsl[1], c.hsl[2], c.hsl[3]) end
 end
 
--- The ramp saved (Grad.Clean's), or nil for one color. Cleaned once while the saved table stays the same one: a
--- new ramp is always saved whole. Read only.
+-- The saved ramp, or nil for one color. Read only. The cache relies on every new ramp being saved as a new table.
 local Saved
 do
 	local kept = {}
@@ -3268,11 +3173,11 @@ end
 local function Chosen()
 	local db = core.db and core.db.theme
 	local saved = Saved()
-	if saved then return Theme.HueColor(Grad.Key(saved)) end   -- a ramp's key
+	if saved then return Theme.HueColor(Grad.Key(saved)) end
 	if db and db.mode == "hue" then
 		local r, g, b = PresetColor(db.preset)
 		if r then return r, g, b end
-		return Theme.HueColor(db.hue, db.sat, db.light)
+		return Theme.HueColor(db.hue or Theme.SAPPHIRE, db.sat, db.light)
 	end
 	local r, g, b = ClassColor()
 	if r then return r, g, b end
@@ -3281,7 +3186,7 @@ end
 
 Theme.PresetColor = PresetColor
 
--- The choices for a dropdown: { value, text } — your class, every class, ours, then Custom.
+-- Dropdown items: { value, text }.
 function Theme.Picks()
 	local list = { { value = "class", text = "Class color (" .. (UnitClass("player") or "yours") .. ")" } }
 	local names = LOCALIZED_CLASS_NAMES_MALE or {}
@@ -3294,7 +3199,7 @@ function Theme.Picks()
 	return list
 end
 
--- The one color picked, under any ramp worn: "class", a preset's key, or "custom".
+-- The single color picked, even while a ramp is on: "class", a CURATED key, "class:WARRIOR" or "custom".
 function Theme.SolidPick()
 	local db = core.db.theme
 	if db.mode ~= "hue" then return "class" end
@@ -3302,7 +3207,7 @@ function Theme.SolidPick()
 	return "custom"
 end
 
--- What the dropdown shows: "gradient" while a ramp is worn, else the one color (Theme.SolidPick).
+-- The value for the dropdown: "gradient" while a ramp is on, else Theme.SolidPick.
 function Theme.Pick()
 	if Saved() then return "gradient" end
 	return Theme.SolidPick()
@@ -3312,8 +3217,8 @@ end
 
 Theme.LOOKS = { "forged", "steel", "clear", "eclipse", "stitched", "riveted" }
 local LOOKS = { forged = true, steel = true, clear = true, eclipse = true, stitched = true, riveted = true }
-Theme.LOOK_DEFAULT = "forged"   -- the look worn until another is picked, and the make a look naming none wears
-Theme.GAME_LOOK = "native"      -- the game's own windows, buttons and frames
+Theme.LOOK_DEFAULT = "forged"   -- used until you pick one, and for anything a look doesn't define
+Theme.GAME_LOOK = "native"
 local looked = Theme.LOOK_DEFAULT   -- the look the theme was last applied with
 
 function Theme.LookChosen()
@@ -3326,9 +3231,8 @@ function Theme.Look()
 	return Theme.LookChosen() or Theme.LOOK_DEFAULT
 end
 
--- A look of its own file, offered after the others; `options` its option list (Theme.LookOption).
-local OPTIONS = {}     -- look -> its options, as declared
-local stamp = 0        -- moves on whenever a look option changes
+local OPTIONS = {}     -- look -> its option list
+local stamp = 0        -- goes up when a look option changes
 function Theme.AddLook(look, options)
 	if not LOOKS[look] then Theme.LOOKS[#Theme.LOOKS + 1] = look end
 	LOOKS[look] = true
@@ -3345,7 +3249,7 @@ local function Option(look, key)
 	end
 end
 
--- A value an option can't take (a choice no longer offered, a slider's out of range) is its default.
+-- False for a saved value that isn't valid anymore (a removed choice, a slider out of range). The default is used then.
 local function Fits(o, value)
 	if value == nil then return false end
 	if o.kind == "switch" then return type(value) == "boolean" end
@@ -3372,7 +3276,7 @@ function Theme.LookStamp()
 	return stamp
 end
 
--- Saved without telling anyone (a preset sets several, then applies once).
+-- Saves an option without applying it, since a preset sets several at once.
 local function KeepOption(look, key, value)
 	local db = core.db.theme
 	db.looks = db.looks or {}
@@ -3381,15 +3285,15 @@ local function KeepOption(look, key, value)
 	if o and Fits(o, value) and value ~= o.default then
 		db.looks[look][key] = value
 	else
-		db.looks[look][key] = nil   -- (a switch's false is a value: never `and value or nil`)
+		db.looks[look][key] = nil   -- an if, not `and value or nil`: a switch's value can be false
 	end
 	if not next(db.looks[look]) then db.looks[look] = nil end
 	stamp = stamp + 1
 end
 
--- False when neither the accent, the opacity, the look, its options nor the ramp changed.
-local worePlan = ""   -- the ramp the theme was last applied with (Grad.Sign)
-local woreStamp = 0   -- the look options' stamp the theme was last applied with
+-- Remakes the palette and recolors every region. Returns false if nothing changed since the last time.
+local worePlan = ""   -- the ramp last applied (Grad.Sign)
+local woreStamp = 0   -- the `stamp` last applied
 local function Refresh()
 	local r, g, b = Chosen()
 	local look = Theme.Look()
@@ -3398,20 +3302,21 @@ local function Refresh()
 	if Near(r, accent[1]) and Near(g, accent[2]) and Near(b, accent[3]) and Near(Theme.Strength(), glazed) and look == looked
 		and plan == worePlan and stamp == woreStamp then return false end
 	looked, worePlan, grad, woreStamp = look, plan, saved, stamp
+	-- Without flow the ramp starts at 0, not where the last flow left it.
+	if not (grad and grad.flow > 0) then phase, FINE.s = 0, 0 end
 	if grad then Watch() end
 	Theme.painted = Theme.painted + 1
 	Compute(r, g, b)
-	Sampled()   -- the ramp sampled on the palette just made
-	-- (A scope's palette follows the theme's opacity: made again in place.)
+	Sampled()   -- after Compute: it uses the new panel color
+	-- Scopes keep their accent, but their opacity and metal follow the theme.
 	for _, scope in pairs(scopes) do Palette(scope.r, scope.g, scope.b, scope) end
-	-- (The info bars' tones are made from the palette: made again before what wears them is painted.)
+	-- The info bars calculate extra colors from the palette. That has to be done before Repaint.
 	if Shy.Panel and Shy.Panel.Retone then Shy.Panel.Retone() end
 	Repaint()
 	return true
 end
 
--- SHY_THEME is fired inside Shy.Turns.Gather: the jobs its listeners queue are served by rank, as much as fits this
--- frame's turn at once and the rest in the next frames.
+-- Shy.Turns.Gather spreads the work SHY_THEME's listeners queue over several frames, most important first.
 local function FireTheme() Shy:Fire("SHY_THEME") end
 local function TellTheme() Shy.Turns.Gather(FireTheme) end
 
@@ -3419,14 +3324,12 @@ function Theme.Apply()
 	if Refresh() then TellTheme() end
 end
 
--- Several changes made as one (a preset worn): Theme.Batch(fn) runs fn, and what its changes would each have told
--- is told once at its end. The palette is made once, SHY_THEME fires once, then what else was asked for
--- (Theme.Later: the bar's, the slots', the health's), each once with the last it was given.
---   Theme.Batching()          -- true inside one: a setter saves and leaves the telling to its end
---   Theme.Touch()             -- something the theme's listeners read changed: SHY_THEME fires at the end
---   Theme.Later(event, ...)   -- fired after SHY_THEME at the end; false outside a batch (fire it now)
+-- Theme.Batch(fn, ...) runs fn(...) and applies all its theme changes once at the end, with one SHY_THEME. Can nest.
+-- Setters in other files that fire events use these:
+--   Theme.Touch()             -- fire SHY_THEME at the end even if no color changed
+--   Theme.Later(event, ...)   -- fire this event after SHY_THEME, once, with the last arguments given. Returns false
+--                                outside a batch: fire it yourself
 local batch   -- nil, or { depth, touched, font, later = { event -> args }, order = { event } }
-function Theme.Batching() return batch ~= nil end
 function Theme.Touch()
 	if batch then batch.touched = true end
 end
@@ -3438,8 +3341,7 @@ function Theme.Later(event, ...)
 	return true
 end
 
--- Themed regions change at once; SHY_THEME (skins repainting) is throttled to 10/s so a slider drags smoothly.
--- One told since (a batch's end) makes the wait's own needless.
+-- Regions change color at once, but SHY_THEME fires at most 10 times a second. owed: false if a batch fired it since.
 local telling, owed
 local function Changed()
 	if batch then
@@ -3458,7 +3360,7 @@ local function Changed()
 	end)
 end
 
-local Reface   -- the theme's words set again in the font shown (made with the font, below)
+local Reface   -- sets every string's font again (defined with the font, below)
 function Theme.Batch(fn, ...)
 	if batch then
 		batch.depth = batch.depth + 1
@@ -3476,7 +3378,7 @@ function Theme.Batch(fn, ...)
 	local refreshed = Refresh()
 	if b.font then Reface() end
 	if refreshed or b.touched or b.font then
-		owed = false   -- (a wait begun before the batch has nothing left to tell)
+		owed = false
 		TellTheme()
 	end
 	for _, event in ipairs(b.order) do
@@ -3486,13 +3388,21 @@ function Theme.Batch(fn, ...)
 	if not ok then error(err, 0) end
 end
 
-local gradAsked = 0   -- Theme.SetGradientSoon's asks: a ramp or a color set at once outdates them
+-- Theme.SetSoon and Theme.SetGradientSoon apply a drag late. Every color or ramp that's set calls ColorAsked, which
+-- cancels a drag still waiting, so the last pick wins. Returns a number for a timer to compare with `colorAsked`.
+local colorAsked = 0
+local pending   -- the { mode, hue, sat, light } Theme.SetSoon is waiting to set
+local function ColorAsked()
+	colorAsked = colorAsked + 1
+	pending = nil
+	return colorAsked
+end
 
--- mode "class" or "hue"; hue 0..359, sat and light 0..1 (nil: kept as they are). Any of the three given
--- makes the color your own (a preset is let go of). A color set is one color: a ramp worn is put away.
+-- mode "class" or "hue"; hue 0 to 359, sat and light 0 to 1 (nil: unchanged). Setting any of the three makes it a
+-- custom color. Turns a ramp off.
 function Theme.Set(mode, hue, sat, light)
 	local db = core.db.theme
-	gradAsked = gradAsked + 1
+	ColorAsked()
 	db.gradient = nil
 	db.mode = mode
 	if hue then db.hue = hue end
@@ -3502,56 +3412,47 @@ function Theme.Set(mode, hue, sat, light)
 	Changed()
 end
 
--- Picks one of Theme.Picks(): your class (it follows the character), a preset, "custom" (your own color, from
--- the one in use now) or "gradient" (the ramp you wore last, Rainbow Road the first time). The sliders are given
--- the color's hue, saturation and lightness. Any pick but the gradient is one color: a ramp worn is put away.
+-- value: one of Theme.Picks(). "custom" starts from the color you have now, "gradient" brings back your last ramp. The
+-- picked color's hue, sat and light are saved too, so the sliders start from it. Any other value does nothing.
 function Theme.SetPick(value)
 	local db = core.db.theme
 	if value == "gradient" then return Theme.SetGradientPick("kept") end
+	if value ~= "class" and value ~= "custom" and not PresetColor(value) then return end
 	local _, h, s, l = Theme.Mode()
-	gradAsked = gradAsked + 1
+	ColorAsked()
 	db.gradient = nil
 	if value == "class" then
 		db.mode, db.preset = "class", nil
 	elseif value == "custom" then
 		db.mode, db.preset = "hue", nil
-	elseif PresetColor(value) then
+	else
 		db.mode, db.preset = "hue", value
 		h, s, l = ToHSL(PresetColor(value))
-	else
-		return
 	end
 	db.hue, db.sat, db.light = floor(h + 0.5) % 360, InRange(s, Theme.SAT_RANGE, Theme.SATURATION), InRange(l, Theme.LIGHT_RANGE, Theme.LIGHTNESS)
 	Changed()
 end
 
-local strengthAsked = 0   -- Theme.StrengthSoon's asks: one set at once outdates them
+local strengthAsked = 0   -- the same as colorAsked, for Theme.StrengthSoon
 function Theme.SetStrength(percent)
 	strengthAsked = strengthAsked + 1
 	core.db.strength = max(Theme.LEAST, min(100, percent))
 	Changed()
 end
 
--- A color picked as a slider is dragged: every paint on screen follows a change, so none is applied while the
--- drag goes on. The last asked for goes on once the slider has rested REST seconds (let go, or held still).
+-- Theme.Set for a slider. Changing the color recolors everything on screen, which is too slow to do during a drag, so
+-- it waits until the slider hasn't moved for REST seconds.
 local REST = 0.3
-local pending
-local asked = 0
 function Theme.SetSoon(mode, hue, sat, light)
-	pending = pending or {}
-	pending.mode = mode
-	pending.hue, pending.sat, pending.light = hue or pending.hue, sat or pending.sat, light or pending.light
-	asked = asked + 1
-	local mine = asked
+	local p = pending or {}
+	p.mode, p.hue, p.sat, p.light = mode, hue or p.hue, sat or p.sat, light or p.light
+	local mine = ColorAsked()
+	pending = p
 	C_Timer.After(REST, function()
-		if mine ~= asked then return end   -- moved again since
-		local p = pending
-		pending = nil
-		Theme.Set(p.mode, p.hue, p.sat, p.light)
+		if mine == colorAsked then Theme.Set(p.mode, p.hue, p.sat, p.light) end
 	end)
 end
 
--- The Background strength the same way: the last asked for goes on once the slider has rested.
 function Theme.StrengthSoon(percent)
 	strengthAsked = strengthAsked + 1
 	local mine = strengthAsked
@@ -3560,18 +3461,16 @@ function Theme.StrengthSoon(percent)
 	end)
 end
 
--- The ramp. A ramp set is saved as Grad.Clean makes it (nil: one color), and kept as the one worn last.
+-- The ramp
 function Theme.Gradient()
 	return Saved()
 end
 
--- Which of Theme.GRADIENTS the ramp in use is (its stops and midpoints, whatever its spread and flow), "own"
--- for one of your own, nil for one color.
 function Theme.GradientPick()
 	return Theme.GradientKey(Saved())
 end
 
--- The same for any ramp `g` (a page's plan): its GRADIENTS key, "own", or nil for none.
+-- The GRADIENTS key of a ramp, "own" if it's none of those, nil for nil. Ignores spread and flow.
 function Theme.GradientKey(g)
 	g = Grad.Clean(g)
 	if not g then return nil end
@@ -3590,30 +3489,30 @@ local function SaveGradient(g)
 end
 
 function Theme.SetGradient(g)
-	gradAsked = gradAsked + 1
+	ColorAsked()
 	SaveGradient(g)
 end
 
--- A ramp being made in the editor: none is applied while a drag goes on; the last asked for goes on once it has
--- rested REST seconds. (The editor draws its own ramp as it moves.)
+-- Theme.SetGradient for dragging in the gradient editor: waits REST seconds, like Theme.SetSoon.
 function Theme.SetGradientSoon(g)
-	gradAsked = gradAsked + 1
-	local mine, copy = gradAsked, Grad.Clean(g)
+	local mine, copy = ColorAsked(), Grad.Clean(g)
 	C_Timer.After(REST, function()
-		if mine == gradAsked then SaveGradient(copy) end
+		if mine == colorAsked then SaveGradient(copy) end
 	end)
 end
 
--- key: one of Theme.GRADIENTS (as it is offered: its spread too), "kept" (the ramp worn last, Rainbow Road the
--- first time) or nil for one color.
-function Theme.SetGradientPick(key)
+-- key: a Theme.GRADIENTS key, "kept" for your last ramp (Rainbow Road if you never had one), or nil for one color.
+-- spread: "across" or "along". nil: the ramp's default.
+function Theme.SetGradientPick(key, spread)
 	if key == nil then return Theme.SetGradient(nil) end
 	if key == "kept" then return Theme.SetGradient(Grad.Clean(core.db.theme.kept) or GRADIENT.rainbow.ramp) end
 	local item = GRADIENT[key]
-	if item then Theme.SetGradient(item.ramp) end
+	if not item then return end
+	local g = Grad.Clean(item.ramp)
+	g.spread = SPREADS[spread] and spread or g.spread
+	Theme.SetGradient(g)
 end
 
--- The ramp in use; one color is a ramp of one stop.
 function Theme.Stops()
 	local g = Saved()
 	if g then return g end
@@ -3626,8 +3525,8 @@ function Theme.At(u)
 	return accent[1], accent[2], accent[3]
 end
 
--- The accent's source: its mode, then the hue, saturation and lightness of the color in use (a class's or a
--- preset's read off its color, a ramp's key, held to the sliders' ranges; your own as you made it).
+-- Returns the saved mode ("class" or "hue"), then the current color's hue, saturation and lightness for the sliders,
+-- whatever it came from.
 function Theme.Mode()
 	local db = core.db.theme
 	if db.mode == "hue" and not PresetColor(db.preset) and not Saved() then
@@ -3650,18 +3549,19 @@ end
 
 -- Unit styles
 --
--- How unit frames ("frames") and nameplates ("plates") are built in a theme, as metadata. A style is a named table.
--- A preset names one of each kind (`frames`, `plates`). Naming none wears none: each piece builds itself as ever.
--- The pieces ask here. They never name a look or a preset.
---   over:  values laid over the piece's own layout tables (Theme.StyleWear)
---   parts: what a setting left on "look" stands for (Theme.StylePart). Any other pick is the player's and stands.
---   art:   its own art by atlas name, { file, left, right, top, bottom, width, height } (Theme.StyleArt)
---   Hold:  a function that asks for its files (Shy.Load.Art), run as the style goes on
+-- Lets a preset change how unit frames (kind "frames") and nameplates (kind "plates") are built. Without a style they
+-- use their normal layout. The addons that draw them ask here and never check for a look or preset by name.
+-- A style, added with Theme.AddStyle:
+--   over    values to write into the addon's layout tables (Theme.StyleWear)
+--   parts   what a setting left on "look" means (Theme.StylePart). A setting you picked yourself wins
+--   art     replacement art by atlas name: { file, left, right, top, bottom, width, height } (Theme.StyleArt). For a
+--           bar's fill, an optional eighth value { r, g, b } is the only color it's drawn in
+--   Hold    a function that preloads its files (Shy.Load.Art), run when the style is applied
 do
 	Theme.STYLE_KINDS = { "frames", "plates" }
 	local STYLES = { frames = {}, plates = {} }
 	local laid = {}   -- [root] = { key, undo = { { table, key, old value } } }
-	local held = {}   -- [kind] = the style its piece laid last, false for none
+	local held = {}   -- [kind] = the style applied last, false for none
 
 	function Theme.AddStyle(kind, key, def)
 		def.key = key
@@ -3669,12 +3569,11 @@ do
 		return def
 	end
 
-	-- Whether this client has the style.
 	function Theme.HasStyle(kind, key)
 		return key ~= nil and STYLES[kind] ~= nil and STYLES[kind][key] ~= nil
 	end
 
-	-- The key of the style worn, or nil.
+	-- nil without a style, or if the saved one doesn't exist.
 	function Theme.StyleKey(kind)
 		local key = core.db.theme[kind]
 		return key and STYLES[kind][key] and key or nil
@@ -3685,7 +3584,12 @@ do
 		return key and STYLES[kind][key] or nil
 	end
 
-	-- Saved and applied at once. nil: none.
+	-- Any style by key, for previews.
+	function Theme.NamedStyle(kind, key)
+		return STYLES[kind] and STYLES[kind][key]
+	end
+
+	-- key nil: no style.
 	function Theme.SetStyle(kind, key)
 		key = key and STYLES[kind][key] and key or nil
 		if core.db.theme[kind] == key then return end
@@ -3693,7 +3597,7 @@ do
 		if batch then batch.touched = true else TellTheme() end
 	end
 
-	-- The style a piece shows: the one it laid last (Theme.StyleWear), which in a fight may not be the one worn yet.
+	-- The style on screen. In combat that can still be the old one, because StyleWear runs after the fight.
 	local function Shown(kind)
 		local style = held[kind]
 		if style == nil then return Theme.Style(kind) end
@@ -3717,7 +3621,7 @@ do
 		return out
 	end
 
-	-- A table of named values goes into the table already there. A list, or a value, replaces what is there.
+	-- Tables with named keys are merged. Lists and single values replace the old ones.
 	local function Lay(t, over, undo)
 		for k, v in pairs(over) do
 			local have = t[k]
@@ -3730,8 +3634,8 @@ do
 		end
 	end
 
-	-- Lays the worn style's `over` on a piece's tables (`root`), in place, the last style's taken off first.
-	-- True when the tables changed. The piece then lays itself out again.
+	-- Undoes the last style's values in `root`, an addon's layout tables, and writes the current style's. Returns true if
+	-- the style changed: lay out your frames again then.
 	function Theme.StyleWear(kind, root)
 		local style = Theme.Style(kind)
 		local key = style and style.key or false
@@ -3747,7 +3651,7 @@ do
 		local undo = {}
 		if style and style.over then Lay(root, style.over, undo) end
 		laid[root] = style and { key = key, undo = undo } or nil
-		if style and style.Hold then style.Hold() end   -- its files asked for before its pieces draw
+		if style and style.Hold then style.Hold() end
 		return true
 	end
 end
@@ -3755,17 +3659,22 @@ end
 -- Presets
 
 Theme.PRESETS = {
-	{ key = "shy", house = true, desc = "The default: forged steel in your class color.",
+	{ key = "shy", house = true, desc = "Forged steel in your class color.",
 		look = "forged", accent = "class", bar = "auto", slot = "auto", health = "class" },
-	-- (The game's own look, the starter: offered next to the house's, in sight on the first row. Its metal two ways.)
-	{ key = "bronze", name = "Native Bronze", desc = "The game's own window frame, metal and font. What's yours looks like part of the game.",
+	-- Kept near the top so they show on the first row.
+	{ key = "forever", name = "Forever", desc = "Your windows, unit frames and nameplates just the way you know them.",
+		look = "forever", accent = "bronze", bar = "auto", slot = "band", health = "game", font = "friz",
+		frames = "forever", plates = "forever", options = { tint = false } },
+	{ key = "bronze", name = "Native Bronze", desc = "The game's window frame, metal and font, so everything matches the game.",
 		look = "native", accent = "bronze", bar = "auto", slot = "band", health = "game", font = "friz", options = { metal = "bronze", tint = false } },
-	{ key = "silver", name = "Native Silver", desc = "The game's own frames, font and bars, in silver.",
+	{ key = "silver", name = "Native Silver", desc = "The game's frames, font and bars, in silver.",
 		look = "native", accent = "silver", bar = "auto", slot = "band", health = "game", font = "friz", options = { metal = "silver", tint = false } },
-	-- (Windows in retail's frame: the look "retail". Unit frames and nameplates in retail's art: the unit styles "retail".)
 	{ key = "retail", name = "Retail", desc = "Your windows, unit frames and nameplates the way retail draws them.",
 		look = "retail", accent = "steel", bar = "auto", slot = "band", health = "game", font = "friz",
-		frames = "retail", plates = "retail" },
+		frames = "retail", plates = "retail", options = { tint = false } },
+	{ key = "vanilla", name = "Classic", desc = "Your windows, unit frames and nameplates the way classic draws them.",
+		look = "vanilla", accent = "steel", bar = "auto", slot = "auto", health = "game", font = "friz",
+		frames = "vanilla", plates = "vanilla", options = { tint = false } },
 	{ key = "monster", name = "Monster", desc = "Black hide, venom veins creeping in from its corners, a scar under every title.",
 		look = "stitched", accent = "venom", bar = "auto", slot = "auto", health = "accent", options = { leather = "scaled" } },
 	{ key = "grunge", name = "Grunge", desc = "Scrap steel streaked with rust, its paint chipped to the metal.",
@@ -3851,17 +3760,16 @@ Theme.PRESETS = {
 		look = "newyear", accent = "gold", bar = "auto", slot = "auto", health = "class", text = "shadow", textStrength = 1, options = { style = "champagne", glow = true, confetti = true } },
 	{ key = "countdown", name = "Countdown", desc = "Crepe paper swags, streamers and balloons, a mirror ball in each top corner.",
 		look = "newyear", accent = "amethyst", bar = "auto", slot = "auto", health = "class", text = "shadow", textStrength = 1, options = { style = "party", ball = "mixed", glow = true, confetti = true } },
-	-- The starter: what's ours in the game's own frame, metal and font, so it looks like part of the game (Theme.Starter).
-	{ key = "heritage", name = "Heritage", desc = "The game's own bronze frame, just as the login screen shows it.",
+	{ key = "heritage", name = "Heritage", desc = "The bronze frame you know from the login screen.",
 		look = "heritage", accent = "gold", bar = "auto", slot = "band", health = "game", font = "friz", options = { color = "game" } },
-	{ key = "royal", name = "Royal", desc = "The game's own frame in polished crimson.",
+	{ key = "royal", name = "Royal", desc = "The login screen's frame in polished crimson.",
 		look = "heritage", accent = "crimson", bar = "auto", slot = "band", health = "class", font = "friz", options = { shine = 75, frame = "bold" } },
-	-- In a ramp (accent "gradient", gradient a Theme.GRADIENTS key).
-	{ key = "rainbowroad", name = "Rainbow Road", desc = "A dark slab glowing in every color of the rainbow, across your screen.",
-		look = "eclipse", accent = "gradient", gradient = "rainbow", bar = "auto", slot = "trail", ground = "road", health = "class", text = "shadow", textStrength = 1 },
+	-- With a ramp.
+	{ key = "rainbowroad", name = "Rainbow Road", desc = "Glowing glass tiles in every color of the rainbow, laid over the stars.",
+		look = "road", accent = "gradient", gradient = "rainbow", spread = "along", bar = "auto", slot = "auto", health = "class", text = "shadow", textStrength = 1 },
 	{ key = "aurora", name = "Aurora", desc = "Frosted glass lit by the northern lights.",
 		look = "clear", accent = "gradient", gradient = "aurora", bar = "auto", slot = "auto", health = "class", text = "shadow", textStrength = 1,
-		strength = 72 },   -- (a ramp's light through the glass: what a piece holds wants a little more behind it)
+		strength = 72 },   -- higher than its look's: a ramp behind glass makes text harder to read
 	{ key = "dusk", name = "Dusk", desc = "Forged steel in the colors of a sunset, with rounded bars.",
 		look = "forged", accent = "gradient", gradient = "dusk", bar = "classic", slot = "band", health = "class", text = "shadow", textStrength = 1 },
 	{ key = "forgefire", name = "Forgefire", desc = "Riveted steel trimmed in gold running to red on every piece.",
@@ -3871,30 +3779,22 @@ Theme.PRESETS = {
 		options = { leather = "seared" } },
 	{ key = "spellglass", name = "Spellglass", desc = "Glass in a steel rim, lit from frost blue to rose.",
 		look = "steel", accent = "gradient", gradient = "arcane", bar = "auto", slot = "auto", health = "class", text = "shadow", textStrength = 1,
-		strength = 72 },   -- (a ramp's light through the glass: what a piece holds wants a little more behind it)
+		strength = 72 },   -- as for Aurora
 }
 local PRESET = {}
 for _, preset in ipairs(Theme.PRESETS) do PRESET[preset.key] = preset end
 local PARTS = { "look", "accent", "bar", "slot", "ground", "health", "gradient", "font", "text", "textStrength", "frames", "plates" }
 
--- The Background strength and the Icon wells a look is at its best at (percents): a preset puts its look's on as it
--- goes on (or its own, `strength` and `wells` on the preset), so a theme is seen as it was made to be seen; the
--- sliders are yours from there (neither is part of what makes a preset the one worn). Every look names its own
--- (`strength`, `wells`: UI.LookMeta). Forged names none: the default is its own.
+-- The Background and Icon wells settings (in percent) that suit a look, or nil: `strength` and `wells` in UI.LookMeta.
+-- Picking a preset sets them, or the preset's `strength` and `wells` if it has them. Changing them later doesn't count
+-- as leaving the preset (Theme.PresetWorn ignores them).
 local function Best(look, what)
 	return Shy.UI and Shy.UI.LookSays and Shy.UI.LookSays(what, look) or nil
 end
 function Theme.BestStrength(look) return Best(look or Theme.Look(), "strength") end
 function Theme.BestWells(look) return Best(look or Theme.Look(), "wells") end
 
-function Theme.PresetPicks()
-	local list = {}
-	for _, preset in ipairs(Theme.PRESETS) do list[#list + 1] = { value = preset.key, text = preset.name } end
-	list[#list + 1] = { value = "own", text = "Your own" }
-	return list
-end
-
--- Its look's options as a preset would have them: what it says, the rest at their defaults.
+-- Every option of the preset's look: the preset's values, defaults for the rest.
 local function PresetOptions(preset)
 	local out = {}
 	for _, o in ipairs(Theme.LookOptions(preset.look)) do
@@ -3910,15 +3810,15 @@ function Theme.PresetParts(key)
 	if not preset then return nil end
 	local parts = {}
 	for _, part in ipairs(PARTS) do parts[part] = preset[part] end
-	parts.font = parts.font or Theme.FONT   -- a preset naming no font wears the default
-	parts.text = parts.text or false        -- naming no text effect: the look's own
+	parts.font = parts.font or Theme.FONT
+	parts.text = parts.text or false        -- false: the look's effect
 	parts.textStrength = parts.textStrength or 0
-	for _, kind in ipairs(Theme.STYLE_KINDS) do parts[kind] = parts[kind] or false end   -- naming no style: none
+	for _, kind in ipairs(Theme.STYLE_KINDS) do parts[kind] = parts[kind] or false end
 	parts.options = PresetOptions(preset)
 	return parts
 end
 
--- The accent a preset wears: its color, or its ramp's key. (Your class's color has none to tell.)
+-- nil for a preset that uses your class color.
 function Theme.PresetAccent(key)
 	local preset = PRESET[key]
 	if not preset then return nil end
@@ -3927,7 +3827,7 @@ function Theme.PresetAccent(key)
 	return PresetColor(preset.accent)
 end
 
--- What is worn now, as a preset's parts.
+-- Your current theme as a preset's parts.
 local function Worn()
 	return { look = Theme.Look(), accent = Theme.Pick(), bar = Shy.Skin.Bar(), slot = Shy.Slot.Style(), ground = Shy.Slot.Ground(),
 		health = Shy.Skin.HealthColor(),
@@ -3935,9 +3835,8 @@ local function Worn()
 		frames = Theme.StyleKey("frames") or false, plates = Theme.StyleKey("plates") or false }
 end
 
--- `parts.options` (the look's option values) is matched when given; else the options worn now. So are `parts.font`,
--- `parts.text` and `parts.textStrength`: else what is worn now. A preset naming no font wears the default, one naming
--- no text effect the look's own (false), at no strength.
+-- parts (optional): compares these instead of your theme. These may be left out, and your current value is used:
+-- options, font, text, textStrength, ground, frames and plates. What a preset leaves out counts as its default.
 function Theme.PresetWorn(parts)
 	parts = parts or Worn()
 	for _, preset in ipairs(Theme.PRESETS) do
@@ -3950,9 +3849,7 @@ function Theme.PresetWorn(parts)
 				want = want or false
 			end
 			if part == "textStrength" then have, want = have or Theme.TextStrength(), want or 0 end
-			-- (A preset naming no icon background wears its look's own.)
 			if part == "ground" then have, want = have or Shy.Slot.Ground(), want or "auto" end
-			-- (A preset naming no unit style wears none.)
 			if part == "frames" or part == "plates" then
 				if have == nil then have = Theme.StyleKey(part) or false end
 				want = want or false
@@ -3977,28 +3874,23 @@ function Theme.PresetWorn(parts)
 	return "own"
 end
 
--- The theme a profile starts in, until one is picked: the game's own bronze (the "bronze" preset). Worn once, on a
--- profile that has never had a look picked. True when it put it on.
-Theme.STARTER = "bronze"
+-- Sets the preset a new profile starts with. Returns false, and does nothing, if a look was ever picked.
+Theme.STARTER = "forever"
 function Theme.Starter()
 	if Theme.LookChosen() then return false end
 	Theme.SetPreset(Theme.STARTER)
 	return true
 end
 
--- How many points larger unit frames draw names in the theme worn, for its letters to read well: the preset's own
--- `names`, else its look's (the game's own look as the game draws them; our looks' faces a point larger). ShyFrames'
--- Name size setting can override it.
+-- How many points larger unit frames draw names: the look's `names`, else 1. ShyFrames' Name size setting can override
+-- it.
 function Theme.NameBoost()
-	local preset = PRESET[Theme.PresetWorn()]
-	if preset and preset.names then return preset.names end
 	return Shy.UI and Shy.UI.LookSays and Shy.UI.LookSays("names") or 1
 end
 
--- Worn as one change: everything on screen is dressed once.
--- Everything in the ramp written whole again, as it is on a reload: nothing skipped as already there. (Another look
--- worn in between may have put its own art on a region and left the colors it had on our list.)
-local Afresh = {}   -- (also the empty list of a region with no slices)
+-- Forgets the cached colors and anchors, so every region is set again. Another look may have changed a region's art
+-- while our cache still has its old colors.
+local Afresh = {}   -- also used below as the empty list
 function Afresh.All()
 	for region, w in pairs(worn) do
 		region.shyK0, region.shyK1 = nil, nil
@@ -4012,7 +3904,7 @@ local function Wear(preset)
 	Afresh.All()
 	for k, value in pairs(PresetOptions(preset)) do KeepOption(preset.look, k, value) end
 	Theme.SetLook(preset.look)
-	if preset.gradient then Theme.SetGradientPick(preset.gradient) else Theme.SetPick(preset.accent) end
+	if preset.gradient then Theme.SetGradientPick(preset.gradient, preset.spread) else Theme.SetPick(preset.accent) end
 	Shy.Skin.SetBar(preset.bar)
 	Shy.Slot.SetStyle(preset.slot)
 	Shy.Slot.SetGround(preset.ground or "auto")
@@ -4020,8 +3912,7 @@ local function Wear(preset)
 	Theme.SetFont(preset.font or Theme.FONT)
 	for _, kind in ipairs(Theme.STYLE_KINDS) do Theme.SetStyle(kind, preset[kind]) end
 	core.db.theme.textStrength = (preset.textStrength or 0) > 0 and preset.textStrength or nil
-	Theme.SetTextEffect(preset.text)   -- nil: the look's own
-	-- Seen as it was made to be seen: its Background and its Icon wells.
+	Theme.SetTextEffect(preset.text)   -- nil: the look's
 	local strength = preset.strength or Theme.BestStrength(preset.look)
 	if strength then Theme.SetStrength(strength) end
 	local wells = preset.wells or Theme.BestWells(preset.look)
@@ -4034,33 +3925,26 @@ end
 
 -- The font
 --
--- Shy's own words (titles, headers, tabs, buttons, labels: Theme.Face) are set in the theme's font, a part of it as
--- the look and the accent are. Names and numbers and running text (chat) keep their readable faces whatever is
--- picked. A font has the Latin alphabet; Cyrillic falls back to its own `russian` file or the rounded font, Korean
--- and Chinese to Blizzard's (UI.TitleFont's family). The game's own fonts are used from the client, never shipped.
--- A lettering face cramps under `least` units (each judged at 9 to 16 at 1.22 pixels a unit): smaller words
--- (a button, a tab, a caption under a title) are set in its `pair` instead, the default unless it names one.
--- `ink`: how far its capitals' middle stands under the middle of the line the game sets it on, a share of its size.
--- The game puts a line's baseline at its ascender's share of the line (the font's hhea ascender and descender), so
--- ink = (ascender - cap height / 2) / (ascender + descender) - 0.5, from each file's own metrics (the game's two fonts,
--- read nowhere here, are taken as centred). Words centred on something are raised by it (UI.TitleLift).
+-- The fonts below only have Latin letters. Russian uses `russian`, or the rounded font without one. Korean and Chinese
+-- use the game's (see UI.TitleFont).
+--   least   smallest size in units at which it's readable. Smaller text uses `pair`, or Theme.FONT without one
+--   ink     how far the middle of its capitals is below the middle of the line, as a share of the size. UI.TitleLift
+--           raises centered text by it. From the file's hhea metrics:
+--           (ascender - cap height / 2) / (ascender + descender) - 0.5. Not known for the game's two fonts: 0
 Theme.FONT = "lilita"
 Theme.FONTS = {
-	{ key = "lilita", name = "Lilita One", desc = "Round and bold, the default lettering.", file = Shy.FONT, ink = 0.001 },
-	{ key = "bangers", name = "Bangers", desc = "Comic book lettering, all in capitals.", file = Shy.MEDIA .. "Bangers.ttf", least = 14, ink = -0.018 },
-	{ key = "stencil", name = "Saira Stencil", desc = "Sprayed through a stencil, like crates and hazard signs.", file = Shy.MEDIA .. "SairaStencilOne.ttf", least = 12,
-		ink = 0.003 },
-	{ key = "staatliches", name = "Staatliches", desc = "Tall capitals, like plates stamped in a foundry.", file = Shy.MEDIA .. "Staatliches.ttf", least = 13,
-		ink = -0.018 },
-	{ key = "rocker", name = "New Rocker", desc = "Rough-cut gothic, like a sign burnt into wood.", file = Shy.MEDIA .. "NewRocker.ttf", least = 13, ink = -0.031 },
-	{ key = "rye", name = "Rye", desc = "Old western wood type, like a saddle maker's sign.", file = Shy.MEDIA .. "Rye.ttf", least = 13, ink = -0.014 },
-	{ key = "friz", name = "Friz Quadrata", desc = "The game's own lettering.", file = "Fonts\\FRIZQT__.TTF", russian = "Fonts\\FRIZQT___CYR.TTF" },
-	{ key = "morpheus", name = "Morpheus", desc = "The lettering of the game's quest titles.", file = "Fonts\\MORPHEUS.ttf", russian = "Fonts\\MORPHEUS_CYR.ttf",
-		least = 14, pair = "friz" },
+	{ key = "lilita", name = "Lilita One", file = Shy.FONT, ink = 0.001 },
+	{ key = "bangers", name = "Bangers", file = Shy.MEDIA .. "Bangers.ttf", least = 14, ink = -0.018 },
+	{ key = "stencil", name = "Saira Stencil", file = Shy.MEDIA .. "SairaStencilOne.ttf", least = 12, ink = 0.003 },
+	{ key = "staatliches", name = "Staatliches", file = Shy.MEDIA .. "Staatliches.ttf", least = 13, ink = -0.018 },
+	{ key = "rocker", name = "New Rocker", file = Shy.MEDIA .. "NewRocker.ttf", least = 13, ink = -0.031 },
+	{ key = "rye", name = "Rye", file = Shy.MEDIA .. "Rye.ttf", least = 13, ink = -0.014 },
+	{ key = "friz", name = "Friz Quadrata", file = "Fonts\\FRIZQT__.TTF", russian = "Fonts\\FRIZQT___CYR.TTF" },
+	{ key = "morpheus", name = "Morpheus", file = "Fonts\\MORPHEUS.ttf", russian = "Fonts\\MORPHEUS_CYR.ttf", least = 14, pair = "friz" },
 }
 local FONT = {}
 for _, f in ipairs(Theme.FONTS) do FONT[f.key] = f end
-local previewing   -- the font shown for now (Theme.PreviewFont); nil: the one worn
+local previewing   -- the previewed font's key, nil without a preview
 
 function Theme.Font()
 	local db = core.db and core.db.theme
@@ -4068,22 +3952,19 @@ function Theme.Font()
 	return FONT[key] and key or Theme.FONT
 end
 
--- The font on screen: the one previewed, else the one worn.
 function Theme.FontShown()
 	return previewing or Theme.Font()
 end
 
--- The `ink` of the face words of `size` are set in (the one on screen, or its pair under its `least`).
+-- The `ink` of the font on screen, or of its `pair` if `size` is below its `least`.
 function Theme.FontInk(size)
 	local f = FONT[Theme.FontShown()] or FONT[Theme.FONT]
 	if size and f.least and size < f.least then f = FONT[f.pair or Theme.FONT] end
 	return f.ink or 0
 end
 
--- Where words stand on their line, as shares of their size, from the face's own measures (Shy.Faces): its baseline
--- down from the line's top (the game puts it at the ascender's share of the line) and how tall its capitals stand.
--- For the theme's font on screen at `size` (its pair under its `least`), or for the face of `file` (the rounded one
--- for names and numbers). A face not measured is taken as Lilita One.
+-- Returns two shares of the font size: the baseline's distance from the top of the line, and the capitals' height.
+-- file: a font file instead of the one on screen. Without metrics in Shy.Faces it returns Lilita One's.
 local LINE_KNOWN = { base = 0.923 / (0.923 + 0.220), cap = 0.701 }
 local fontLineByFile = {}
 function Theme.FontLine(size, file)
@@ -4101,8 +3982,7 @@ function Theme.FontLine(size, file)
 	return base, cap
 end
 
--- A font's files by alphabet ({ roman, russian }) and the key of the face they are; nil: the one on screen. With a
--- size: under the font's `least`, its pair's.
+-- Returns { roman, russian } and the font's key. That's the `pair` if `size` is below the font's `least`.
 function Theme.FontFiles(key, size)
 	local f = FONT[key or Theme.FontShown()] or FONT[Theme.FONT]
 	if size and f.least and size < f.least then f = FONT[f.pair or Theme.FONT] end
@@ -4114,18 +3994,17 @@ function Theme.FontFiles(key, size)
 	return files, f.key
 end
 
--- Every font string set in the theme's font: font string -> { size, flags, the font object it was given }.
+-- Every string in the theme's font -> { size, flags, object, owed }. owed: its font changed while it was off limits.
 local faced = setmetatable({}, { __mode = "k" })
-local Effect = {}   -- the text effect's state and steps ("The text effect" below)
+local Effect = {}   -- see "The text effect" below
 
--- A font object brings its own alignment, color and shadow: the string keeps its own.
+-- SetFontObject also changes the alignment, color and shadow, so put those back.
 local function Dress(fs, object)
 	local h, v = fs:GetJustifyH(), fs:GetJustifyV()
 	local r, g, b, a = fs:GetTextColor()
 	local sx, sy = fs:GetShadowOffset()
 	local sr, sg, sb, sa = fs:GetShadowColor()
 	fs:SetFontObject(object)
-	-- (Each put back only when it was read whole.)
 	if type(h) == "string" then fs:SetJustifyH(h) end
 	if type(v) == "string" then fs:SetJustifyV(v) end
 	if type(r) == "number" and type(g) == "number" and type(b) == "number" then fs:SetTextColor(r, g, b, a) end
@@ -4133,12 +4012,11 @@ local function Dress(fs, object)
 	if type(sr) == "number" and type(sg) == "number" and type(sb) == "number" then fs:SetShadowColor(sr, sg, sb, sa) end
 end
 
--- Sets Shy's own words in the theme's font at `size` and `flags`, and keeps them in it when it changes. With `key`:
--- in that font, for good (a sample of it). Returns the font string.
+-- Sets a string in the theme's font and updates it when the font changes. key: always use that font. Returns fs.
 function Theme.Face(fs, size, flags, key)
 	local f = not key and faced[fs]
 	if f and f.size == size and f.flags == flags and not f.owed then
-		-- (Asked again as it is worn: the effect may have outlined it. Nothing set, nothing lettered again.)
+		-- It already has this font. The object can differ from TitleFont's because the effect may have outlined it.
 		local l = Effect.lettered[fs]
 		local worn = fs:GetFontObject()
 		if l and worn == f.object and l.fontFor == worn then return fs end
@@ -4156,8 +4034,8 @@ function Theme.Face(fs, size, flags, key)
 	return fs
 end
 
--- A font string given a title font another way (UI.TitleFont's object through a kit or a helper) follows the
--- theme's font from now on; any other font string is left alone.
+-- For a string that got UI.TitleFont's object through SetFontObject: updates it from now on. Does nothing for a string
+-- with any other font.
 function Theme.Follow(fs)
 	local made = fs and Shy.UI.TitleFontMade(fs:GetFontObject())
 	if made then
@@ -4166,8 +4044,8 @@ function Theme.Follow(fs)
 	end
 end
 
--- Every followed string in the font on screen now. One given another font since keeps it and is let go.
--- (One shut to us now, on an aura's button, is dressed as auras are told: Effect.later.)
+-- Gives a string the font on screen now. If its owner set another font, stop updating it. A string on an aura button
+-- in combat has to wait (Effect.Shut).
 function Effect.Reface(fs, f)
 	local l = Effect.lettered[fs]
 	if l and l.sealed and Effect.Shut(fs, l) then
@@ -4185,11 +4063,11 @@ function Reface()
 end
 local function Refont()
 	Reface()
-	Effect.All()   -- a font outlined by the client is chosen again with the effect
+	Effect.All()   -- the outline is part of the font object, so it has to be set again
 	Shy:Fire("SHY_FONT", Theme.FontShown())
 end
 
--- Saved and on screen at once (a preview is let go of). In a batch, set at its end.
+-- Also ends a preview.
 function Theme.SetFont(key)
 	if not FONT[key] then key = Theme.FONT end
 	local was = Theme.FontShown()
@@ -4205,7 +4083,6 @@ function Theme.SetFont(key)
 	TellTheme()
 end
 
--- Everything on screen in `key` for now, nothing saved (a font hovered in a list); nil: the one worn again.
 function Theme.PreviewFont(key)
 	local was = Theme.FontShown()
 	previewing = FONT[key] and key or nil
@@ -4214,72 +4091,66 @@ end
 
 -- The text effect
 --
--- What Shy's own words wear to stand off what is behind them: nothing, a shadow, or an outline as comics letter
--- (light words outlined in black). Every string set through Theme.Face or Theme.Follow wears it, any other of Shy's
--- own (a button's label) through Theme.Letter. A shadow is black under light words and a soft white under dark ones,
--- cast 1 to 2 units by its strength. The effect never changes a string's ink, but for words an owner letters for
--- their ground (a caption). The client outlines in black only (a font's OUTLINE flag): light words in the title font
--- take it; dark words take a shadow. A caption's words (Theme.Letter with a ground) take the ink that reads on it:
--- dark ones stand plain there, as letterers leave them; light ones not in the title font, at 14 units and up, are
--- outlined in copies: four black copies a pixel off each diagonal, under them, kept in step with the words (their
--- text, font, alignment, wrapping, alpha and showing), for Effect.MAX strings at most. A control's words (a button's,
--- a dropdown's value: Theme.Letter with no ground) wear a shadow at the most. A string is lettered the frame after it
--- is set, so what its owner gives it as it is made (a shadow of its own) is worn over; a later change of its own is
--- too.
+-- Plain, a shadow or an outline, for every string set through Theme.Face, Theme.Follow or Theme.Letter.
+--   Shadow    1 to 2 units, black under light text, soft white under dark text.
+--   Outline   The game's OUTLINE flag is always black, so only light text in the title font gets it, and dark text gets
+--             a shadow. Light captions (Theme.Letter with a ground) in another font, from COPY_LEAST units up, are
+--             outlined with four black copies of the string, a pixel off on each diagonal. At most Effect.MAX strings.
+-- Two exceptions: dark text on a ground is always plain, and controls (Theme.Letter without a ground) never get more
+-- than a shadow.
+-- The effect is applied a frame after a string is set, and again after its owner changes it, so it always replaces a
+-- shadow the owner sets.
 Theme.TEXT = "shadow"
 Theme.TEXTS = {
-	{ key = "plain", name = "Plain", desc = "Plain letters." },
-	{ key = "shadow", name = "Shadow", desc = "A shadow under the letters, for bright or busy backgrounds." },
-	{ key = "outline", name = "Outline", desc = "Light letters outlined in black, like a comic." },
+	{ key = "plain", name = "Plain" },
+	{ key = "shadow", name = "Shadow" },
+	{ key = "outline", name = "Outline" },
 }
 Effect.MAX = 256
-Effect.COPY_LEAST = 14   -- under this size four copies read as a blur, not an outline
-Effect.rank = {}
+Effect.COPY_LEAST = 14   -- below this size the copies look blurry
+Effect.rank = {}         -- effect -> 1 to 3, weakest first
 for i, t in ipairs(Theme.TEXTS) do Effect.rank[t.key] = i end
 Effect.lettered = setmetatable({}, { __mode = "k" })   -- font string -> { own, least, ground, copies, hooked }
-Effect.shades = setmetatable({}, { __mode = "k" })     -- font string -> its own shadow (Theme.ShadeOn)
-Effect.byLook = {}   -- look -> the effect it is lettered in unless one is picked
-Effect.copied = 0    -- sets of copies made
-Effect.dirty = {}
+Effect.shades = setmetatable({}, { __mode = "k" })     -- font string -> its shadow function (Theme.ShadeOn)
+Effect.byLook = {}   -- look -> its default effect
+Effect.copied = 0    -- how many strings have copies
+Effect.dirty = {}    -- strings to update next frame
 Effect.DIAGONALS = { { -1, 1 }, { 1, 1 }, { -1, -1 }, { 1, -1 } }
--- A string's own calls the copies follow at once; and those after which it is lettered again.
+-- Hooked methods: after SYNC the copies are updated at once, after AGAIN the effect is applied again.
 Effect.SYNC = { "SetText", "SetFormattedText", "SetJustifyH", "SetJustifyV", "SetWordWrap", "SetAlpha", "Show", "Hide", "SetShown" }
 Effect.AGAIN = { "SetTextColor", "SetFontObject", "SetFont", "SetShadowOffset", "SetShadowColor" }
 
--- The effect picked, or nil when none is (the look's own is worn).
 function Theme.TextChosen()
 	local db = core.db and core.db.theme
 	return db and Effect.rank[db.text] and db.text or nil
 end
 
--- The effect on screen: a preview's, the one picked, the look's own, or a shadow.
 function Theme.TextEffect()
 	return Effect.preview or Theme.TextChosen() or Effect.byLook[Theme.Look()] or Theme.TEXT
 end
 
--- How deep a shadow is, 0 (1 unit) to 1 (2 units).
+-- 0 is a shadow of 1 unit, 1 is 2 units.
 function Theme.TextStrength()
 	local db = core.db and core.db.theme
 	local v = db and tonumber(db.textStrength)
 	return v and max(0, min(1, v)) or 0
 end
 
--- A look's own effect (UI.LookKind's `text`), worn while none is picked.
+-- Sets a look's default effect (UI.LookKind's `text`).
 function Theme.SetLookText(look, key)
 	Effect.byLook[look] = Effect.rank[key] and key or nil
 end
 
--- Light ink wants a dark outline and shadow; dark ink a light one. Dark is near black (the ink on a bright caption):
--- a saturated color of middling brightness (an epic's purple, a rare's blue) is light here, since a pale shadow
--- under it reads as a second copy of the words, not as a shadow.
-Effect.DARK = 0.06   -- linear luminance under which ink counts as dark
+-- Light text gets a dark shadow, dark text a light one. Only near-black text counts as dark: under a purple or blue
+-- item name, a pale shadow looks like a second copy of the text.
+Effect.DARK = 0.06   -- linear luminance
 function Effect.Light(fs)
 	local r, g, b = fs:GetTextColor()
 	if issecretvalue(r) or issecretvalue(g) or issecretvalue(b) or type(r) ~= "number" then return true end
 	return Luminance(r, g, b) > Effect.DARK
 end
 
-Effect.outlined = {}   -- flags -> the same, outlined (asked for every string lettered)
+Effect.outlined = {}   -- font flags -> the same with OUTLINE added
 function Effect.Outlined(flags)
 	flags = flags or ""
 	local done = Effect.outlined[flags]
@@ -4290,7 +4161,7 @@ function Effect.Outlined(flags)
 	return done
 end
 
--- The copies take the words' make: text, font, alignment, wrapping, alpha and showing; in their own ink, unshadowed.
+-- Makes the outline copies match their string. A secret text can't be copied, so they're hidden then.
 function Effect.Sync(fs)
 	local l = Effect.lettered[fs]
 	local copies = l and l.copies
@@ -4313,7 +4184,7 @@ function Effect.Sync(fs)
 	end
 end
 
--- Four copies a screen pixel off each diagonal, under the words, in `ink` (0 black, 1 white).
+-- ink: 0 for black copies, 1 for white.
 function Effect.Copy(fs, l, ink)
 	local copies = l.copies
 	if not copies then
@@ -4349,7 +4220,6 @@ function Effect.Uncopy(l)
 	for _, c in ipairs(copies) do c:Hide() end
 end
 
--- The size its words are set at (a title font's, else its own font's).
 function Effect.Size(fs)
 	local f = faced[fs]
 	if f then return f.size end
@@ -4357,19 +4227,15 @@ function Effect.Size(fs)
 	return type(size) == "number" and not issecretvalue(size) and size or 0
 end
 
--- What a lettered string wears: the effect, whether its ink is light, and whether the client outlines it.
+-- Returns the effect a string should have, whether its text is light, and whether to use the font's OUTLINE flag.
 function Effect.Worn(fs, l)
-	-- Held plain by its owner (found words on badges: Theme.HoldPlain).
-	if l.plain then return "plain", Effect.Light(fs), false end
+	if l.plain then return "plain", Effect.Light(fs), false end   -- Theme.HoldPlain
 	local effect = Theme.TextEffect()
-	-- A control's words (a button's, a dropdown's value: lettered with no ground) wear a shadow at the most.
 	if l.control then effect = (effect ~= "plain" or l.least) and "shadow" or "plain" end
 	if not l.control and l.least and Effect.rank[l.least] > Effect.rank[effect] then effect = l.least end
 	local light = Effect.Light(fs)
-	-- Dark words on their caption stand plain, as a letterer leaves them: the face is held for their ink
-	-- (Theme.FaceFor), and anything round them only thickens them (white copies swamp words at a title's size).
+	-- Dark text on a caption already reads (Theme.FaceFor), and an effect would only make it look thick.
 	if l.ground and not light then effect = "plain" end
-	-- A string in the title font with light words is outlined by the client: its font with the OUTLINE flag.
 	return effect, light, effect == "outline" and light and faced[fs] ~= nil
 end
 
@@ -4377,7 +4243,7 @@ local function Letter(fs, l)
 	local effect, light, native = Effect.Worn(fs, l)
 	l.light = light
 	local f = faced[fs]
-	-- (Its font asked for again only when it or the outline changed: a font of the theme's is made by name.)
+	-- TitleFont builds a name to look the font up by, so only call it when something changed.
 	if f and fs:GetFontObject() == f.object and (l.fontFor ~= f.object or l.native ~= native) then
 		local want = Shy.UI.TitleFont(f.size, native and Effect.Outlined(f.flags) or f.flags)
 		if want ~= f.object then
@@ -4386,14 +4252,12 @@ local function Letter(fs, l)
 		end
 		l.fontFor, l.native = f.object, native
 	end
-	-- Any other outline is copied only round words an owner letters for their ground (a caption), large enough
-	-- for four copies to read as an outline, while there is room; else the words wear a shadow.
+	-- An outline that can't use the flag or copies becomes a shadow.
 	local copied = effect == "outline" and not native and l.own and l.ground ~= nil and Effect.Size(fs) >= Effect.COPY_LEAST
 		and (l.copies ~= nil or Effect.copied < Effect.MAX)
 	if effect == "outline" and not native and not copied then effect = "shadow" end
 	local shade = effect == "shadow" and Effect.shades[fs]
 	if shade then
-		-- Words on a face of their own: the shadow it asks for (Theme.ShadeOn), as deep as the strength says.
 		local dx, dy, r, g, b, a = shade(fs, Theme.TextStrength())
 		fs:SetShadowOffset(dx, dy)
 		fs:SetShadowColor(r, g, b, a)
@@ -4408,8 +4272,8 @@ local function Letter(fs, l)
 	if copied then Effect.Copy(fs, l, light and 0 or 1) else Effect.Uncopy(l) end
 end
 
--- Words on a frame the game shows with a secret (an aura's button) are shut to us while auras are secret: lettered
--- once auras are told again (Held.Unbar).
+-- Strings on frames the game shows with a secret value, such as aura buttons, can't be changed while auras are secret.
+-- They're updated once auras aren't secret any more (Held.Then).
 Effect.later = setmetatable({}, { __mode = "k" })
 function Effect.Shut(fs, l)
 	if not (l.sealed and C_Secrets.ShouldAurasBeSecret()) then return false end
@@ -4426,28 +4290,29 @@ Held.Then[#Held.Then + 1] = function()
 	end
 end
 
--- Lettered now. (Its own calls made here are the effect's: the hooks let them be.)
 function Effect.Apply(fs)
 	local l = Effect.lettered[fs]
 	if not l or (l.sealed and Effect.Shut(fs, l)) then return end
-	-- (A string whose calls are wrapped reports every later change itself: a lettering already asked for is done here.)
+	-- A hooked string queues itself again if it changes later, so an update already queued isn't needed.
 	if l.hooked then Effect.dirty[fs] = nil end
-	Effect.busy = true
+	Effect.busy = true   -- the hooks ignore our calls
 	local ok, err = pcall(Letter, fs, l)
 	Effect.busy = false
 	if not ok then geterrorhandler()(err) end
 end
 
--- Words out of sight wait for their nearest hidden ancestor, all together: one wait per hidden window or tab
--- (Shy.WhenSeen), not one per string or row, so a page of hidden rows costs a single list.
--- Effect.Unseen(fs, l, mode) -> true while it waits; false: its frame is in sight.
-Effect.unseen = setmetatable({}, { __mode = "k" })   -- hidden ancestor -> weak-value list of waiting strings
-Effect.lists = {}       -- emptied lists, used again
-Effect.LISTS = 64       -- emptied lists kept at the most
+-- Hidden strings are updated when they show. They wait on their nearest hidden ancestor, so a hidden window needs one
+-- Shy.WhenSeen, not one per string.
+--   Effect.Unseen(fs, l, mode)   true if the string now waits, false if it's visible and can be updated now.
+--                                mode: "again" updates it only if needed (Effect.Again), "all" always.
+Effect.unseen = setmetatable({}, { __mode = "k" })   -- hidden ancestor -> weak list of waiting strings
+Effect.lists = {}       -- empty lists to reuse
+Effect.LISTS = 64       -- most empty lists to keep
 Effect.LIST_MT = { __mode = "v" }
-Effect.visAt = nil
-Effect.vis = setmetatable({}, { __mode = "k" })
-Effect.shut = setmetatable({}, { __mode = "k" })
+Effect.visAt = nil      -- GetTime() of the two caches below, which last one frame
+Effect.vis = setmetatable({}, { __mode = "k" })    -- frame -> visible
+Effect.shut = setmetatable({}, { __mode = "k" })   -- frame -> its nearest hidden ancestor, or false
+-- hidden: auras are secret now, so calls on a frame may fail.
 local function HiddenAncestor(frame, hidden)
 	local cached = Effect.shut[frame]
 	if cached ~= nil then return cached or nil end
@@ -4510,9 +4375,9 @@ function Effect.Unseen(fs, l, mode)
 		end
 		l.waits, l.waitOn = nil, nil
 	end
-	-- Font objects (like ObjectiveTrackerHeaderFont) have no GetParent or visibility; apply immediately.
+	-- fs can also be a font object, like ObjectiveTrackerHeaderFont, which has no parent.
 	if type(fs.GetParent) ~= "function" then return false end
-	-- (A string of a frame the game shuts to us may refuse even this: it waits on its own, as Shy.WhenSeen says.)
+	-- If GetParent fails, wait on the string itself.
 	local frame
 	if hidden then
 		local ok, parent = pcall(fs.GetParent, fs)
@@ -4578,9 +4443,9 @@ function Effect.Unseen(fs, l, mode)
 	return true
 end
 
--- (Words out of sight are lettered as they come into sight. Words in sight are lettered in turns, in the first
--- rank: the effect decides whether they read on the new ground, which changed at once.)
-Effect.wore = {}   -- the effect, strength, look and font every string was last lettered for
+-- Updates every string. Visible ones are spread over frames by Shy.Turns, first in line because the background behind
+-- them has already changed and they may be hard to read until then.
+Effect.wore = {}   -- the effect, strength, look and font of the last Effect.All
 function Effect.All()
 	local w = Effect.wore
 	w.effect, w.strength, w.look, w.font = Theme.TextEffect(), Theme.TextStrength(), Theme.Look(), Theme.FontShown()
@@ -4592,9 +4457,8 @@ function Effect.All()
 	end
 end
 
--- Lettered the next frame (once, however often it is asked); words out of sight as they come into sight. (A title
--- is lettered at once all the same: its outline is a font of its own, wider, and its owner may measure it.) The two
--- lists take turns: one is lettered while the other gathers.
+-- Updates the queued strings next frame. Strings in the title font are updated even when hidden: the outlined font is
+-- wider, and their owner may measure them. The two lists swap, so one can fill while the other is worked through.
 Effect.spare = {}
 Effect.Late = Shy.Clocked("theme: words lettered", function()
 	Effect.waiting = false
@@ -4604,7 +4468,6 @@ Effect.Late = Shy.Clocked("theme: words lettered", function()
 	for fs in pairs(list) do
 		list[fs] = nil
 		local l = lettered[fs]
-		-- (Shut to us now: lettered as auras are told.)
 		local shut = l and l.sealed and Effect.Shut(fs, l)
 		if l and not shut and (faced[fs] or not Effect.Unseen(fs, l, "all")) then Effect.Apply(fs) end
 	end
@@ -4616,9 +4479,8 @@ function Effect.Soon(fs)
 	C_Timer.After(0, Effect.Late)
 end
 
--- (Shy's own strings only: their methods are wrapped where they stand, nothing of the game's is hooked.) A method
--- is wrapped once for every string that has it: the wrapper is told its string, so thousands of strings share a
--- few dozen. A method it lacks is left out (an edit box formats and wraps nothing): nil.
+-- Replaces a method on our strings (never the game's) with one that also calls after(self). Strings with the same
+-- original share one wrapper. Returns nil if there's no original: edit boxes lack some of these methods.
 Effect.wraps = {}   -- name -> the method it wraps -> its wrapper
 function Effect.Wrapper(name, original, after)
 	if not original then return nil end
@@ -4646,14 +4508,14 @@ function Effect.Hook(fs, l)
 		fs[name] = Effect.Wrapper(name, fs[name], name == "SetTextColor" and Effect.Inked or Effect.Soon)
 	end
 end
--- Its ink changed: lettered again only when it turned light or dark (all the effect reads of it).
+-- After SetTextColor. The effect only depends on whether the text is light or dark.
 function Effect.Inked(fs)
 	local l = Effect.lettered[fs]
 	if l and l.light ~= nil and Effect.Light(fs) == l.light then return end
 	Effect.Soon(fs)
 end
 
--- A string wears the effect from the next frame; one of Shy's own (`own`) is kept in it as it changes.
+-- Gives a string the effect from the next frame. own: hook its methods, so it's updated when its owner changes it.
 function Effect.Mark(fs, own)
 	local l = Effect.lettered[fs]
 	if not l then
@@ -4665,22 +4527,20 @@ function Effect.Mark(fs, own)
 	Effect.Soon(fs)
 end
 
--- Words of Shy's own that are no title and no caption (a name, a figure, a line of a list: UI.Words and UI.Text
--- make them) wear the effect, at the least a shadow, so they read on any look's ground (a galaxy's sky, a bright
--- accent). Laid the frame after and again as the theme changes; nothing of the string is wrapped, so words set every
--- frame cost nothing more. Returns the font string.
+-- For ordinary text, such as a name, a number or a list row (UI.Words and UI.Text call it): at least a shadow, so it
+-- reads on any look. Nothing is hooked, so text set every frame costs nothing extra. It's updated only when the theme
+-- changes, not when its owner changes it. Returns fs.
 function Theme.Wear(fs)
 	Effect.Mark(fs, false)
 	Effect.lettered[fs].least = "shadow"
 	return fs
 end
 
--- A string of Shy's own words wears the effect too, from now. Lettered with no ground it is a control's words (a
--- button's label, a dropdown's value): its ink is never touched and it wears a shadow at the most, never an outline.
--- opts.least: an effect it wears at the least ("shadow" on see-through ground), false: none again. opts.ground: the
--- color it stands on (a palette table or a function: a caption behind a title), its ink then the readable one on it
--- (Theme.OnColor): dark words stand plain on it, light ones are outlined in black, in copies where the client can't
--- (14 units and up); false lets go (its owner inks it again; a title is a title again). Returns the font string.
+-- Gives one of our strings the effect now, and hooks it so it's updated when it changes. Returns fs. opts (optional):
+--   ground   the color behind the text (a palette table or a function). Also colors the text to read on it
+--            (Theme.OnColor). false: no ground any more, and the caller colors the text again.
+--            nil: the text is a control's (a button, a dropdown). Its color is left alone and it's never outlined.
+--   least    the weakest effect it may have, such as "shadow" on a see-through background. false: no minimum.
 function Theme.Letter(fs, opts)
 	Effect.Mark(fs, true)
 	local l = Effect.lettered[fs]
@@ -4700,16 +4560,14 @@ function Theme.Letter(fs, opts)
 	return fs
 end
 
--- Lettered now rather than the next frame, for whoever measures the words (a hover's title): an outlined title wears
--- another font, wider than the plain one. Returns the font string.
+-- Applies the effect now instead of next frame. Call it before measuring a title: the outlined font is wider.
 function Theme.LetterNow(fs)
 	Effect.Apply(fs)
 	return fs
 end
 
--- Words held plain for a while, whatever the effect: found words on badges, where a shadow or outline would muddy
--- the ink on them (UI.Marks). One effect serves a string's every word, so the whole string stands plain. on false:
--- the effect again. False for a string that wears no effect (its owner sets its shadow itself).
+-- Keeps the whole string plain while on is true, for search matches on badges (UI.Marks). Returns false if the string
+-- has no effect from here, so its owner has to handle the shadow.
 function Theme.HoldPlain(fs, on)
 	local l = Effect.lettered[fs]
 	if not l then return false end
@@ -4721,30 +4579,29 @@ function Theme.HoldPlain(fs, on)
 	return true
 end
 
--- Words that stand on a face of their own (a button's) wear the shadow it asks for wherever the effect is a shadow:
--- shade(fs, strength) -> dx, dy, r, g, b, a (strength the setting's, 0 to 1); nil lets go. Lettered again at once.
+-- Replaces the shadow of the Shadow effect, for text on a button.
+--   shade(fs, strength) -> dx, dy, r, g, b, a   strength: Theme.TextStrength(). nil: the usual shadow again
 function Theme.ShadeOn(fs, shade)
 	Effect.shades[fs] = shade
 	Effect.Mark(fs, true)
 	Effect.Apply(fs)
 end
 
--- Saved and worn at once; nil: the look's own again (a preview is let go of).
+-- key: nil for the look's default. Also ends a preview.
 function Theme.SetTextEffect(key)
 	core.db.theme.text = Effect.rank[key] and key or nil
 	Effect.preview = nil
-	if batch then return Theme.Touch() end   -- (lettered by SHY_THEME at its end)
+	if batch then return Theme.Touch() end   -- SHY_THEME at the end of the batch updates the strings
 	Effect.All()
 	TellTheme()
 end
 
--- Every string in `key` for now, nothing saved (an effect hovered in a list); nil: the one worn again.
 function Theme.PreviewTextEffect(key)
 	Effect.preview = Effect.rank[key] and key or nil
 	Effect.All()
 end
 
--- 0 to 1, saved and on screen at once (from a slider: everything else is told once it rests).
+-- v: 0 to 1. Text changes at once. SHY_THEME waits REST seconds, so dragging a slider doesn't fire it every step.
 function Theme.SetTextStrength(v)
 	v = max(0, min(1, tonumber(v) or 0))
 	core.db.theme.textStrength = v > 0 and v or nil
@@ -4757,10 +4614,9 @@ function Theme.SetTextStrength(v)
 	end)
 end
 
--- A look's, an effect's or a font's change: every string lettered again. A change of colors alone letters only what it can
--- turn: words whose ink turned light or dark, and words on a face of their own (its shadow is that face's). Our own
--- strings hear their ink change themselves (Effect.Hook).
--- (Asked as it comes into sight: its ink may be worn only then.)
+-- After a color change only two kinds of string need an update: text that turned light or dark, and text with a
+-- Theme.ShadeOn shadow. Hooked strings notice their color changes themselves. A new look, effect, strength or font
+-- updates every string.
 function Effect.Again(fs)
 	local l = Effect.lettered[fs]
 	if l and (Effect.shades[fs] or l.light == nil or Effect.Light(fs) ~= l.light) then Effect.Apply(fs) end
@@ -4778,22 +4634,16 @@ Shy:On("SHY_THEME", function()
 	end
 end)
 
--- Where letters stand
+-- Where a string's letters are
 --
--- How the client stands a string's letters in the string's box (measured in game: strings in every font of the
--- theme's, with and without the outline, each on its box):
---   an outlined string's box is wider than the same words plain by the outline's room, half of it at each end, and,
---   set from the left in a box wider than its words, its letters begin that half in (a plain string's begin at its
---   left);
---   a box is wider than its letters' own run (their advances) by that room and by what the last letter leans past
---   its advance (a slanted face: 3 or 4 pixels after a digit), which is all at its right end;
---   so a string as wide as its words, set by its centre, stands its letters left of the point (1 to 2 pixels).
--- Words that must stand on a point are seated by their ink (Theme.Centre, below); an outlined line that must begin
--- where a plain one does is set its lead to the left (Theme.Lead).
---   Theme.Lead(fs) -> units             -- how far in from the string's left its letters begin, lettered as it is worn
---   Theme.Run(fs) -> run, wide          -- how long its letters' run is, and the string itself; nil where it can't be told
-Effect.rulers = setmetatable({}, { __mode = "k" })   -- a parent -> its hidden string, to measure with
-Effect.ROOM = 8   -- a centred string's box, wider than its words by this
+-- A string's box is wider than its letters. Measured in game, in every font above:
+--   Outlined text has extra space for the outline, half on each side. Left-aligned text starts after that half.
+--   A slanted font has 3 or 4 pixels extra on the right, where the last letter leans over.
+-- So text centered by its box looks 1 to 2 pixels too far left. Use Theme.Centre to center it by its letters, and
+-- Theme.Lead to line outlined text up with plain text.
+--   Theme.Lead(fs) -> units       from the string's left edge to its first letter, 0 if it isn't outlined
+Effect.rulers = setmetatable({}, { __mode = "k" })   -- parent -> a hidden string to measure with
+Effect.ROOM = 8   -- how much wider than its text a string is made by Theme.Centre
 
 function Effect.Plain(flags)
 	local kept = {}
@@ -4807,7 +4657,7 @@ function Theme.Lead(fs)
 	local file, size, flags = fs:GetFont()
 	if type(file) ~= "string" or issecretvalue(file) or type(size) ~= "number" or issecretvalue(size) then return 0 end
 	flags = (type(flags) == "string" and not issecretvalue(flags)) and flags or ""
-	-- A title is lettered the frame after it is set: taken as it will be worn, not as it is this frame.
+	-- The outline is applied a frame late, so ask whether it will have one.
 	local l, f = Effect.lettered[fs], faced[fs]
 	local outlined
 	if l and f then
@@ -4817,7 +4667,7 @@ function Theme.Lead(fs)
 		outlined = flags:find("OUTLINE", 1, true) ~= nil
 	end
 	if not outlined then return 0 end
-	-- Half of what the outline widens a string by, measured where the string stands (its parent's scale).
+	-- Measure on the same parent, since the scale changes the result.
 	local parent = fs:GetParent()
 	local ruler = Effect.rulers[parent]
 	if not ruler then
@@ -4835,34 +4685,21 @@ function Theme.Lead(fs)
 	return max(0, (with - without) / 2)
 end
 
--- The words twice over are wider than the words once by their run alone: whatever room the client adds to a box
--- is in both.
-function Theme.Run(fs)
-	local text = fs:GetText()
-	if text == nil or issecretvalue(text) or text == "" then return nil end
-	local once, twice = fs:GetUnboundedStringWidthForText(text), fs:GetUnboundedStringWidthForText(text .. text)
-	if type(once) ~= "number" or type(twice) ~= "number" or issecretvalue(once) or issecretvalue(twice) or twice <= once then return nil end
-	return twice - once, once
-end
-
--- Words on a point (a number in a ring, a letter on a mark): the one way, for any face at any size.
---   Theme.Centre(fs, to, x, y, point, unasked)   -- the middle of its ink on to's middle (or its `point`), (x, y)
---                                -- off, and kept there as its words or its font change (the string's own
---                                -- setters are wrapped where it stands). unasked: a string on a nameplate, which
---                                -- may not be asked its scale (the screen's is taken)
--- Across, by the ink itself: the letters' run (Theme.Run's way) from where the game says the first letter's box
--- begins (its own answer, asked of a string of ours set the same way; the outline's lead where it gives none),
--- less the empty room the face leaves beside its first and last letters (Shy.Faces). Down, by the face's figures (all digits) or its
--- capitals: the game centres a face's ascender and descender on the line, so their middle lies off the line's by
--- the face's own measures. No shadow is counted: in a ring the ink is what is seen. Everything is asked of a ruler
--- of ours, never of the string, so a string on a nameplate is seated too. Words the game keeps to itself are set by
--- the string's middle, moved as a figure of that face would be.
+-- Centering text on a point: a number in a ring, a letter on a mark.
+--   Theme.Centre(fs, to, x, y, point, unasked)   centers the visible letters on the middle of `to` (or its `point`),
+--                                moved by (x, y), and again when the text or font changes
+--                                (it replaces the string's setters, see WRAPPED).
+--                                unasked: use the screen's scale. For nameplates, where reading the scale isn't allowed
+-- Horizontally: the letters' width, from where the first letter's box starts, less the empty space the font has beside
+-- the first and last letter (Shy.Faces). Vertically: the middle of the digits if the text is all digits, else of the
+-- capitals. Shadows aren't counted. Everything is measured on a separate hidden string, so this works on nameplates.
+-- Text we can't read is centered by its box, corrected as if it were a digit.
 local Seat = {
-	seated = setmetatable({}, { __mode = "k" }),   -- font string -> { to, x, y, what it was last seated as }
-	kept = {}, count = 0, MOST = 600,              -- what was measured, by face, size, flags, scale and words
-	faces = {},                                    -- a font's file -> its measures (Shy.Faces), false for none
-	SLACK = 1,                                     -- units past the string's ends the game's answer may lie and be believed
-	STAND = "8",                                   -- measured for words that can't be read
+	seated = setmetatable({}, { __mode = "k" }),   -- font string -> { to, x, y, and what it was last placed with }
+	kept = {}, count = 0, MOST = 600,              -- cached measurements by font, size, flags, scale and text
+	faces = {},                                    -- font file -> its metrics from Shy.Faces, or false
+	SLACK = 1,                                     -- how far outside the string (units) the game's result may be
+	STAND = "8",                                   -- measured in place of text we can't read
 	WRAPPED = { "SetText", "SetFormattedText", "SetFont", "SetFontObject" },
 }
 
@@ -4884,8 +4721,7 @@ function Seat.Number(v)
 	return type(v) == "number" and not issecretvalue(v)
 end
 
--- The ruler: a string of ours at the scale the words stand at, set from the left in a box wider than its words, as
--- a seated string is.
+-- The hidden string to measure with, at the given effective scale.
 function Seat.Ruler(scale)
 	local ruler = Seat.ruler
 	if not ruler then
@@ -4909,13 +4745,17 @@ function Seat.Ruler(scale)
 	return ruler
 end
 
--- The same string, at the screen's scale, for anything of ours that measures words: set its font before each use.
+-- A hidden string for measuring text, at the screen's scale. It's shared, so set its font before each use.
 function Theme.Ruler()
 	return Seat.Ruler(UIParent:GetEffectiveScale())
 end
 
--- Where the game stands these words in a string: { run, wide, left (the run's start in the string), mid (the line's
--- middle over the string's), told (the game's own answer) }, or nil where it can't be measured.
+-- Returns where the letters are in their string, or nil if that can't be measured:
+--   run    the letters' width
+--   wide   the string's width
+--   left   from the string's left edge to the first letter
+--   mid    how far the middle of the line is above the middle of the string
+--   told   true if left and mid come from the game, false if they're estimated
 function Seat.Measure(file, size, flags, text, scale)
 	local key = file .. "\n" .. size .. "\n" .. flags .. "\n" .. scale .. "\n" .. text
 	local m = Seat.kept[key]
@@ -4927,6 +4767,7 @@ function Seat.Measure(file, size, flags, text, scale)
 	ruler:SetFont(file, size, flags)
 	ruler:SetWidth(0)
 	ruler:SetText(text)
+	-- The extra space is only there once, so the text written twice is wider by exactly the letters' width.
 	local once, twice = ruler:GetUnboundedStringWidthForText(text), ruler:GetUnboundedStringWidthForText(text .. text)
 	if not Seat.Number(once) or not Seat.Number(twice) or twice <= once then
 		ruler:SetText("")
@@ -4934,12 +4775,12 @@ function Seat.Measure(file, size, flags, text, scale)
 	end
 	m = { run = twice - once, wide = once, left = 0, mid = 0, told = false }
 	ruler:SetWidth(m.wide + Effect.ROOM)
-	-- The game's own answer, for plain letters (a color or a picture in the words has no place of its own): where
-	-- the first one's box begins, and the line. Believed while the run fits in the string from there.
+	-- Ask the game for the first letter's box. Only for plain ASCII text without color codes or icons, and only trusted
+	-- if the letters then fit in the string.
 	if not Seat.mute and not text:find("[|\128-\255]") and ruler.CalculateScreenAreaFromCharacterSpan then
 		local ok, areas = pcall(ruler.CalculateScreenAreaFromCharacterSpan, ruler, 1, 2)
 		if not ok then
-			Seat.mute = true   -- (said once, never asked again)
+			Seat.mute = true   -- report the error once and stop asking
 			geterrorhandler()(areas)
 		elseif type(areas) == "table" and not issecretvalue(areas) then
 			local a, tall = areas[1], ruler:GetStringHeight()
@@ -4951,19 +4792,19 @@ function Seat.Measure(file, size, flags, text, scale)
 		end
 	end
 	if not m.told and flags:find("OUTLINE", 1, true) then
-		-- An outline's room: half of what it widens a string by.
+		-- Half the space the outline adds.
 		local with = ruler:GetUnboundedStringWidthForText("0")
 		ruler:SetFont(file, size, Effect.Plain(flags))
 		local without = ruler:GetUnboundedStringWidthForText("0")
 		if Seat.Number(with) and Seat.Number(without) then m.left = max(0, (with - without) / 2) end
 	end
-	ruler:SetText("")   -- (nothing of anyone's words is left standing on it)
+	ruler:SetText("")
 	Seat.kept[key] = m
 	return m
 end
 
--- A face's ink in its letters' boxes: how far right of the run's middle (by its first and last letters) and how
--- far under the line's (by its figures or its capitals) its middle lies. `text` nil: figures that can't be read.
+-- Returns how far the middle of the visible letters is to the right of, and below, the middle of their boxes.
+-- text: nil if it can't be read, then it counts as digits.
 function Seat.Ink(file, size, text)
 	local face = Seat.Face(file)
 	if not face then return 0, 0 end
@@ -4977,9 +4818,8 @@ function Seat.Ink(file, size, text)
 	return across, under
 end
 
--- Where a one-line string's capitals stand in it: how far under its top their top and their foot lie, by its face's
--- measures (the game centres a face's ascender and descender on the line, as Seat.Ink has it). For laying something
--- round words by their ink, not their box (which keeps room for descenders). nil where it can't be told.
+-- Returns how far the top and bottom of the capitals are below the top of a one-line string. nil if it can't be
+-- measured. For placing something around the letters: the string's box also has space for descenders.
 function Theme.Capitals(fs)
 	local file, size = fs:GetFont()
 	local tall = fs:GetStringHeight()
@@ -4993,12 +4833,13 @@ function Theme.Capitals(fs)
 	return middle - half, middle + half
 end
 
--- Where a line's ink lies in its string, without reading its words: for words laid by their ink against an edge or
--- on a middle (a number at a bar's end, a name on its band).
+-- Where the visible letters are in a string, without reading its text. For placing a number at a bar's end, say.
 --   Theme.InkIn(file, size, flags, scale, capitals) -> lead, trail, under, tall
--- lead: how far in from the string's left its letters begin. trail: how far short of its right they end. under: how
--- far under the line's middle the middle of its figures lies (`capitals`: of its capitals). tall: how tall they
--- stand. Measured once a face, size, flags and scale, with a figure standing in. 0 where a face isn't measured.
+--     capitals      measure capitals instead of digits
+--     lead, trail   empty space left and right of the letters
+--     under         how far their middle is below the middle of the line
+--     tall          their height
+-- Measured with the digit 8. tall is 0 if Shy.Faces doesn't have the font, and all four are 0 without a font.
 function Theme.InkIn(file, size, flags, scale, capitals)
 	if type(file) ~= "string" or issecretvalue(file) or not Seat.Number(size) or size <= 0 then return 0, 0, 0, 0 end
 	flags = type(flags) == "string" and flags or ""
@@ -5011,13 +4852,32 @@ function Theme.InkIn(file, size, flags, scale, capitals)
 	if face then
 		local ink = capitals and face.cap or face.fig
 		under, tall = under + ((face.up - face.down) / 2 - ink / 2) * size / 1000, ink * size / 1000
-		-- (A figure's own empty room inside its advance. Letters differ too much to count one for all.)
+		-- The empty space beside a digit is about the same for all of them. For letters it varies too much to use.
 		if not capitals then
 			local at = Seat.STAND:byte(1) - 32
 			lead, trail = lead + (face.l[at] or 0) * size / 1000, trail + (face.r[at] or 0) * size / 1000
 		end
 	end
 	return lead, trail, under, tall
+end
+
+-- Returns how far above a box's middle to pin a line's middle, so its digits (or `capitals`) look centered in the box.
+--   room   the box's height
+--   per    screen pixels per unit. With it everything lands on whole pixels, and an odd one goes below the digits
+-- The game draws a line at a whole pixel size, with its baseline at the ascender's share of it, rounded, and one pixel
+-- below the top of a string whose height comes from its text.
+function Theme.InkRise(file, size, flags, scale, room, per, capitals)
+	local _, _, under, tall = Theme.InkIn(file, size, flags, scale, capitals)
+	if tall <= 0 then return 0 end
+	if not Seat.Number(per) or per <= 0 then return under end
+	local face = Seat.Face(file)
+	local line = max(1, floor(size * per + 0.5))
+	local base = floor(line * face.up / (face.up + face.down) + 0.5)
+	local ink, box = max(1, floor(tall * per + 0.5)), max(1, floor(room * per + 0.5))
+	local top = floor((box - ink) / 2) + ink - base   -- the line's top, below the box's
+	-- What InkIn measured beyond the font file: where the game puts the line in its string.
+	local off = under - ((face.up - face.down) / 2 - (capitals and face.cap or face.fig) / 2) * size / 1000
+	return ((box - line) / 2 - top + 1) / per + off
 end
 
 function Seat.Place(fs, s)
@@ -5047,7 +4907,7 @@ function Seat.Place(fs, s)
 		fs:SetWidth(m.wide + Effect.ROOM)
 		fs:SetPoint("LEFT", to, point, x - (m.left + m.run / 2 + across), y + under - m.mid)
 	else
-		-- (Words the game keeps to itself, or a font it does: by the string's own middle.)
+		-- The text or font can't be read: center the box and correct it as for a digit.
 		fs:SetWidth(0)
 		fs:SetJustifyH("CENTER")
 		fs:SetPoint("CENTER", to, point, x + (m and m.wide / 2 - (m.left + m.run / 2) or 0), y + under - (m and m.mid or 0))
@@ -5072,7 +4932,7 @@ function Theme.Centre(fs, to, x, y, point, unasked)
 	Seat.Place(fs, s)
 end
 
--- A change of scale: every seated string measured again where it stands.
+-- After the UI scale or screen size changes.
 function Seat.All()
 	for fs, s in pairs(Seat.seated) do
 		s.scale = nil
@@ -5084,9 +4944,9 @@ Seat.watch:RegisterEvent("UI_SCALE_CHANGED")
 Seat.watch:RegisterEvent("DISPLAY_SIZE_CHANGED")
 Seat.watch:SetScript("OnEvent", Shy.Clocked("theme: words seated again", Seat.All))
 
--- For finding faults: what the game says of each face's letters, and the ink a seated string counts on.
+-- For debugging: every font's measurements as text.
 function Theme.LettersTold()
-	local lines = { "face, size, flags, words: wide, run, left, mid (the game's own answer or not), ink across, ink under" }
+	local lines = { "face, size, flags, words: wide, run, left, mid (the game's answer or not), ink across, ink under" }
 	local scale = UIParent:GetEffectiveScale()
 	scale = (Seat.Number(scale) and scale > 0) and floor(scale * 1000 + 0.5) / 1000 or 1
 	local files, seen = {}, {}
@@ -5116,12 +4976,13 @@ function Theme.LettersTold()
 	return table.concat(lines, "\n")
 end
 
--- The rest of the core needs colors at file load, before saved settings and the class are known.
+-- Other ShyCore files need colors while loading, before saved settings and your class are known.
 Compute(Chosen())
 
 Shy:On("SHY_ADDON_LOADED", function(addon)
 	if addon ~= core then return end
-	-- (The terminal look went by another key once: worn, and its options, carried over. Once, every profile.)
+	-- Old settings, converted once per profile.
+	-- The terminal look was called "matrix".
 	core:Once("lookTerminal", function(db)
 		local theme = type(db.theme) == "table" and db.theme
 		if not theme then return end
@@ -5132,8 +4993,7 @@ Shy:On("SHY_ADDON_LOADED", function(addon)
 			looks.matrix = nil
 		end
 	end)
-	-- (A window's content had a see-through setting of its own once. The two are one now: the more see-through of
-	-- the two is kept. Once, every profile.)
+	-- Window content had a separate Background setting. Keep the more see-through of the two.
 	core:Once("oneBackground", function(db)
 		local sheet = db.sheet
 		db.sheet = nil
@@ -5141,8 +5001,8 @@ Shy:On("SHY_ADDON_LOADED", function(addon)
 		local strength = type(db.strength) == "number" and db.strength or Theme.STRENGTH
 		db.strength = max(0, min(100, min(strength, sheet)))
 	end)
-	-- (The Retail preset wore the game's own look in bronze once. A profile left exactly as it put things wears it as
-	-- it is now: its look, its color, its Background where that was never moved. Once, every profile.)
+	-- The Retail preset used the native look in bronze. A profile that still matches it exactly gets the new one. Its
+	-- Background only changes if it was never moved.
 	core:Once("retailLook", function(db)
 		local theme = type(db.theme) == "table" and db.theme
 		local was, now = Theme.GAME_LOOK, PRESET.retail
@@ -5155,6 +5015,28 @@ Shy:On("SHY_ADDON_LOADED", function(addon)
 		theme.hue, theme.sat, theme.light = floor(h + 0.5) % 360, InRange(s, Theme.SAT_RANGE, Theme.SATURATION), InRange(l, Theme.LIGHT_RANGE, Theme.LIGHTNESS)
 		local best = Theme.BestStrength(was)
 		if best and db.strength == best then db.strength = Theme.BestStrength(now.look) or best end
+	end)
+	-- Retail and Classic couldn't be tinted. Turn the tint on if the profile's color isn't the preset's.
+	core:Once("gameTint", function(db)
+		local theme = type(db.theme) == "table" and db.theme
+		local look = theme and theme.look
+		if look ~= "retail" and look ~= "vanilla" then return end
+		if theme.mode == "hue" and theme.preset == PRESET[look].accent and theme.gradient == nil then return end
+		if type(theme.looks) ~= "table" then theme.looks = {} end
+		if type(theme.looks[look]) ~= "table" then theme.looks[look] = {} end
+		theme.looks[look].tint = true
+		stamp = stamp + 1
+	end)
+	-- The Rainbow Road preset used the Eclipse look with the glass bevel and glass pane slots. A profile that still
+	-- matches it exactly gets the new one. The Background setting, the layout and the ramp's flow stay as they are.
+	core:Once("roadLook", function(db)
+		local theme = type(db.theme) == "table" and db.theme
+		if not theme or theme.look ~= "eclipse" or Theme.GradientKey(theme.gradient) ~= "rainbow" then return end
+		if db.slotStyle ~= "trail" or db.slotGround ~= "road" or db.bar ~= nil or db.health ~= nil then return end
+		if theme.text ~= "shadow" or theme.textStrength ~= 1 or theme.font ~= nil or theme.frames ~= nil or theme.plates ~= nil then return end
+		local now = PRESET.rainbowroad
+		theme.look, theme.gradient.spread = now.look, now.spread
+		db.slotStyle, db.slotGround = nil, nil
 	end)
 	Theme.Apply()
 end)

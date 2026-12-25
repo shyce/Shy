@@ -12,7 +12,7 @@
 --                        with your healing power and talents; nil for a spell that isn't a one-friend heal
 --   :Report()            what is followed now, as text
 -- Bus: SHY_HOTS (guid) when a friend's coming healing changes. SHY_HEAL_SIZES when a heal's size may have changed.
--- Each addon draws it its own way. ShyFrames draws it past the end of the health bar.
+-- Other addons draw it: ShyFrames past the end of the health bar.
 
 local ADDON, ns = ...
 

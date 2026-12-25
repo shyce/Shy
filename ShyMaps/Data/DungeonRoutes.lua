@@ -1,4 +1,4 @@
--- Data: ForeverDungeonRoutes, by Checkov23 (https://github.com/Checkov23/ForeverDungeonRoutes). Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/> MIT license: DungeonRoutes-LICENSE.txt, beside this file.
+-- Data: ForeverDungeonRoutes, by Checkov23 (https://github.com/Checkov23/ForeverDungeonRoutes). Copyright (c) 2026 Checkov23. License GPL-3.0-or-later: DungeonRoutes-LICENSE.txt, beside this file.
 -- Generated file. Do not edit by hand.
 local _, ns = ...
 ns.data = ns.data or {}
@@ -9,7 +9,7 @@ ns.data.dungeonRoutesCredit = "Rough boss places and routes of the newest dungeo
 ns.data.dungeonRoutes = {
 [2959]={{bosses="7:245:156.1;6:421.2:183.6",door="15:28.6"},{bosses="1:371:438.1;3:241:425.6;4:403.5:194.4;5:332.3:168.1;9:182.3:93.1"}},
 }
--- The order its routes meet the bosses in, by their places in the game's own list (the game lists these
+-- The order its routes meet the bosses in, by their places in the game's list (the game lists these
 -- dungeons' bosses in another order than they are met): those it has no stop for last, as the game has them.
 ns.data.dungeonOrder = {
 [2959]="7,6,1,3,2,4,5,9,8",

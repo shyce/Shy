@@ -1,4 +1,5 @@
--- Settings: the quest window, then steps, tracking, quest givers, the guide and the pins.
+-- ShyQuest's settings: the quest window, steps, tracking, quest givers, the guide, map pins and dungeons. The rest are
+-- in OptionsWorld.lua, Safety.lua, Spec.lua and Supplies.lua. They all share the `apply` below.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -7,23 +8,36 @@ ns.RefreshOptions = Shy.Settings.Refresh
 
 local function Carded() return T.db.card.shown end
 local function Offering() return T.db.pickups end
-local function Tracking() return T.db.track == "zone" end
+local function Tracking() return T.db.track == "zone", "Set Tracked quests to Current zone first." end
+-- The game's tracker is hidden while either of ours is on.
+local function GameTracker()
+	if T.db.card.shown then return false, "Turn off Guided quest window first." end
+	if ns.OurTracker.Wanted() then return false, "Turn off Simple tracker first." end
+	return true
+end
+local function Elsewhere()
+	local ok, why = GameTracker()
+	if not ok then return ok, why end
+	return Tracking()
+end
 local function Giving() return T.db.giver.auto end
-local function Guided() return ns.Following() end
--- Leveling help's own rows: there once it's on (T.db.levelling), never dimmed in sight before.
+local function Guided() return ns.Following(), "Turn on Follow the leveling guide first." end
+-- Leveling help's rows are hidden while it's off, not greyed out.
 local function Helped() return T.db.levelling == true end
-local function Buttoned() return Guided() and T.db.guide.buttons end
+local function Buttoned()
+	if not ns.Following() then return Guided() end
+	return T.db.guide.buttons
+end
 local function Percent(v) return math.floor(v * 100 + 0.5) .. "%" end
 
--- Read when it is used: nothing on screen to draw again.
+-- For settings with nothing on screen to redraw.
 local function AtUse() end
--- Its setter applies it.
+-- For settings whose `set` already applies them.
 local function Applied() end
--- The pins alone, or the tracker's look alone: the route stays as it is.
 local function Pins()
 	if ns.ApplyPins then ns.ApplyPins() end
 end
--- Another quest addon doing the same thing: ours waits for it, and the list says so.
+-- Whether another quest addon already does this, so ours is paused (Yield.lua).
 local function Theirs(what, ...) return ns.Yield ~= nil and ns.Yield.To(what, ...) end
 local function TheirPins()
 	for _, kind in ipairs({ "pickup", "turnin", "goal" }) do
@@ -54,8 +68,8 @@ T:Settings({
 	{ section = "Steps" },
 	{ key = "levelling", label = "Leveling help", words = "guide zone route advanced steps pickups errands",
 		preset = { all = true, default = false },
-		desc = "Your next steps in the order you'll do them, quests to pick up, and a guide to follow. Off, it's your quests as the game lists them." },
-	{ key = "pickups", shown = Helped, label = "Available quests", enabled = function() return T.db.levelling end,
+		desc = "Your next steps in order, quests to pick up, and a guide to follow. Off, you only see the quests you have." },
+	{ key = "pickups", shown = Helped, label = "Available quests",
 		desc = "Quest givers with a quest for you become steps and get a pin." },
 	{ key = "lowLevel", shown = Helped, label = "Low-level quests", sub = true, enabled = Offering,
 		desc = "Includes quests that give a fifth of their XP or less." },
@@ -64,7 +78,7 @@ T:Settings({
 	{ key = "zones", shown = Helped, label = "Suggest zones",
 		items = { { value = "short", text = "When steps run low" }, { value = "always", text = "Always" }, { value = "never", text = "Never" } },
 		desc = "The zones with the most quests for you show at the end of the quest window and on the world map. Click one to head there." },
-	{ label = "Hidden quests", button = "Show them", shown = function() return HiddenCount() > 0 end,
+	{ id = "hidden", label = "Hidden quests", button = "Show them", shown = function() return HiddenCount() > 0 end,
 		says = function() return tostring(HiddenCount()) end,
 		run = function()
 			ns.UnhideAll()
@@ -88,20 +102,19 @@ T:Settings({
 	{ section = "The game's tracker" },
 	{ note = "The quest window takes the place of the game's tracker. You'll see these when it's off.", shown = Carded },
 	{ note = "Another quest addon's tracker is on, so these are off for now.", alert = true, shown = function() return Theirs("tracker") end },
-	-- (It parks the game's tracker or gives it back: the whole apply, Tracker.lua's parking with it.)
-	{ key = "look.on", label = "Simple tracker", words = "objectives restyle our tracker", apply = function() ns.Apply() end,
-		desc = "Your tracked quests by zone, in your theme, where the game's tracker stood." },
+	{ key = "look.on", label = "Simple tracker", words = "objectives restyle our tracker",
+		desc = "Your tracked quests by zone, in your theme, in place of the game's tracker." },
 	{ key = "tips", piece = "shyquest-objectives", label = "Quest details on hover",
 		desc = "Hover a quest in the tracker or the quest log for what it needs, what drops it and where to turn in." },
-	{ key = "beside.distance", label = "Distance to each quest",
+	{ key = "beside.distance", label = "Distance to each quest", enabled = GameTracker,
 		desc = "Each tracked quest shows how far its next stop is, under its marker." },
-	{ key = "beside.elsewhere", label = "Quests in other zones", enabled = Tracking,
+	{ key = "beside.elsewhere", label = "Quests in other zones", enabled = Elsewhere,
 		desc = "The tracker's title counts your quests in other zones. Hover it to see which." },
 
 	{ section = "At a quest giver" },
 	{ note = "Another quest addon is accepting and turning in for you, so this is off for now.", alert = true,
 		shown = function() return Theirs("giver") end },
-	-- (The Play room's instant turn-in and how you quest are these two rows: it hears of a change.)
+	-- ShyCore's Play page shows this setting and questStyle too. SHY_IMMERSION tells it about a change.
 	{ key = "giver.auto", label = "Auto accept and turn-in", words = "automatic instant quests",
 		apply = function(v)
 			ns.Apply()
@@ -120,7 +133,7 @@ T:Settings({
 	{ section = "Leveling guide", shown = Helped },
 	{ id = "questStyle", label = "Follow the leveling guide", default = true, words = "guide route steps", shown = Helped,
 		apply = function(v) Shy:Fire("SHY_IMMERSION", "questing", v and "guide" or "zone") end,
-		get = Guided, set = function(v) T:SetQuestStyle(v and "guide" or "zone") end,
+		get = ns.Following, set = function(v) T:SetQuestStyle(v and "guide" or "zone") end,
 		desc = "Your guide's steps come first in the quest window, then nearby quests. It finds your place from the quests you've done." },
 	{ key = "guide.nearby", shown = Helped, label = "Nearby quests first", sub = true, enabled = Guided,
 		desc = "A turn-in or objective close by goes before your guide's step." },
@@ -139,7 +152,7 @@ T:Settings({
 	{ key = "guide.xprate", shown = Helped, label = "XP rate", min = 1, max = 3, step = 0.1, settle = true, enabled = Guided,
 		format = function(v) return ("%.1fx"):format(v) end,
 		desc = "Your server's XP rate. Above 1x, your guide skips steps only worth doing at the normal rate." },
-	{ label = "Help at max level", default = false, shown = function() return ns.AtTop() and Helped() end, apply = Applied,
+	{ id = "topHelp", label = "Help at max level", default = false, shown = function() return ns.AtTop() and Helped() end, apply = Applied,
 		get = function() return ns.char.topHelp == true end, set = function(v) ns.SetTopHelp(v) end,
 		desc = "At max level, keep the quests to pick up and the errands, not just the quests you have." },
 
@@ -163,23 +176,23 @@ T:Settings({
 		desc = "At the step's innkeeper, talking sets your hearthstone. Hold Shift to leave it." },
 
 	{ section = "Map pins" },
-	{ note = "Another quest addon is drawing some of these pins, so yours stay out of its way.", alert = true, shown = TheirPins },
+	{ note = "Another quest addon draws some of these pins, so yours for those are hidden.", alert = true, shown = TheirPins },
 	{ key = "mapPins", label = "On the world map", apply = Pins,
 		desc = "Pins for quests to pick up and turn in, and your guide's steps in order. Your next step keeps its pin either way." },
 	{ key = "minimapPins", label = "On the minimap", apply = Pins, desc = "The same pins on the minimap, with a trail to your next step." },
 	{ key = "minimapRim", label = "Areas past the edge", sub = true, apply = Pins, enabled = function() return T.db.minimapPins end,
 		desc = "A quest area that runs past the minimap's edge shows along the edge." },
 	{ key = "goals", label = "Pins for unmarked objectives", apply = Pins,
-		desc = "Where the map shows no area for a quest, each objective left gets a pin of its own." },
+		desc = "Where the map shows no area for a quest, you get one pin for each objective left." },
 	{ key = "pinSize", label = "Pin size", min = 0.7, max = 1.6, step = 0.1, settle = true, format = Percent, apply = Pins,
-		enabled = function() return T.db.mapPins or T.db.minimapPins end,
+		enabled = function() return T.db.mapPins or T.db.minimapPins, "Turn on pins on a map first." end,
 		desc = "How big the pins are on the world map and minimap." },
 	{ key = "mapSteps", shown = Helped, label = "Steps drawn ahead", min = 3, max = 10, step = 1, settle = true,
 		apply = function()
 			ns.LEGS.Steps()
 			Pins()
 		end,
-		enabled = function() return T.db.mapPins end,
+		enabled = function() return T.db.mapPins, "Turn on pins on the world map first." end,
 		desc = "How many of your next steps the world map draws the way to." },
 	{ note = "Working out the way to this many steps can cost you frames.", alert = true,
 		shown = function() return (T.db.mapSteps or 3) > 5 end },
@@ -189,14 +202,16 @@ T:Settings({
 		desc = "The quest log lists each zone's quests in the order you'll do them, not by level." },
 })
 
--- Which dungeons' quests go in the guide, then every dungeon the guides have steps for on this faction, lowest
--- first. Told at login: which faction you are is known then. Setup's picks that waited for a reload are given
--- back as it begins, so they ask for it first (Dungeons.lua).
+-- One setting for each dungeon the guides have steps for, lowest level first. Added at login, because the list depends
+-- on your faction. Dungeons.lua calls it earlier when it has choices from setup to apply.
 local told
 function ns.TellDungeons()
 	if told then return end
 	told = true
-	local function Planned() return Guided() and T.db.guide.dungeonPlan ~= "never" end
+	local function Planned()
+		if not ns.Following() then return Guided() end
+		return T.db.guide.dungeonPlan ~= "never"
+	end
 	local list = {
 		{ section = "Dungeon quests" },
 		{ key = "guide.dungeonPlan", shown = Helped, label = "Which dungeons", enabled = Guided,
@@ -216,7 +231,7 @@ function ns.TellDungeons()
 			get = function() return T.db.guide.dungeons[tag] == true end,
 			set = function(v)
 				T.db.guide.dungeons[tag] = v or nil
-				if v then ns.Unsnooze(tag) end   -- switched on again after Not now
+				if v then ns.Unsnooze(tag) end   -- undoes an earlier "Not now"
 			end }
 	end
 	T:Settings(list)

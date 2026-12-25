@@ -1,5 +1,5 @@
--- ShyKeys: What comes when: the keys at any level, how to play, what waits for training
--- (Shy.Keys is written across this folder's files, in the order the TOC lists them.)
+-- What your keys are at each level, the How to play guide, and what you can train now.
+-- Working out every level is slow, so Keys.Story keeps its answers. Keys.gen and Keys.bars say when they're outdated.
 
 local ADDON, ns = ...
 
@@ -11,13 +11,11 @@ local Learns, Pressable, SUPPLIES, Scheme = ns.Learns, ns.Pressable, ns.SUPPLIES
 local Seat, watched, KeyOf = ns.Seat, ns.watched, ns.KeyOf
 
 ---------------------------------------------------------------------------
--- What comes when: the keys at any level
+-- Your keys at any level
 ---------------------------------------------------------------------------
 
--- The level a spell can first be had: a talent's once its row of the tree is open (Data/KeyTalents.lua), any
--- other's as the game says it is trained.  -> level, and whether it is a talent
--- With a leveling build, a talent comes at the level that build first takes it, and never for a build that doesn't
--- (Shy.KeyBuilds, by class and build). Asked once a spell and build: none of it changes while you play.
+-- The first level you can have a spell, and true if it's a talent. With a build, that's the level the build takes the
+-- talent (Shy.KeyBuilds), or NEVER if it doesn't. Without one, it's when the talent's row opens (Shy.KeyTalents).
 local NEVER = math.huge
 local learnt = {}            -- class -> build -> spell -> { level, talent }
 local function Learned(spell, build)
@@ -48,9 +46,9 @@ local function Learned(spell, build)
 end
 Keys.Learned = Learned
 
--- What a macro would know at a level, for a build: every spell that can be had by then. (A table Known reads.)
--- With `real`, only what you really know as well (asked as a macro asks): at your own level and below, the keys
--- are what you have trained, not all a trainer would have taught you by then.
+-- The spells you'd know at a level, as the `known` table that Does and Seat take: spell ID -> name or false.
+-- real: { learns, known }. If given, a spell also has to be one you really know. Used for your own level and below, so
+-- a spell you haven't trained yet doesn't show up. real.known is a cache.
 local function KnownAt(level, build, real)
 	return setmetatable({}, { __index = function(known, id)
 		local spell = tonumber(id)
@@ -71,33 +69,33 @@ local function KnownAt(level, build, real)
 	end })
 end
 
--- Whether a job can ever have something to do, for a build: the bags' always; any other when the build can learn
--- one of the abilities its button shows (a talent the build never takes it can't).
+-- Whether a build can ever use a job. False if all its spells are talents the build doesn't take.
 function Keys.Ever(job, opts, build)
 	if job.supply then return true end
 	local does = Does(job, KnownAt(GetMaxLevelForPlayerExpansion(), build), opts and opts.shifts)
 	return does == nil or #does > 0
 end
 
--- The bags as though they held every kind: a bags' key stands from the start, once you carry what it uses.
+-- Stands in for Bags() here, as if you had every kind of item. So item keys show from level 1.
 local CARRIED = {}
 for kind in pairs(SUPPLIES) do CARRIED[kind] = true end
 
--- A bags' key's picture: the spell its first kind casts (any food's "Food").
 local function SupplyIcon(job)
 	local spells = job.supply and SUPPLIES[job.supply[1]]
 	return spells and C_Spell.GetSpellTexture(spells[1])
 end
 
+-- Lets the game draw a frame if a coroutine is running this, so long work doesn't freeze it.
 local function YieldTurn()
 	if ns.Pause then ns.Pause() elseif Shy.HubTurn then Shy.HubTurn() end
 end
 
--- The keys as they stand at a level, laid out as Apply would lay them (a key you moved stays where you put
--- it).  -> job -> { key, spell, name, icon } for every job on a key
--- With `real` ({ learns }: whether macros can ask what is known), only what you really know counts.
--- scheme "pad": the gamepad's spots (the jobs laid out for it, Keys.Jobs(..., "pad")), and what you moved there.
-local seatCache = { does = {}, ids = {}, whens = {} }
+-- The keys at a level: job -> { key, spell, name, icon, does, ids, whens }. The last three are what Does returned.
+-- key is nil if you moved the ability to a button with no key.
+--   jobs     from Keys.Jobs, for the same scheme
+--   real     see KnownAt
+--   scheme   "pad" for the gamepad's spots
+local seatCache = { does = {}, ids = {}, whens = {} }   -- reused by every call
 
 function Keys.At(jobs, opts, level, addon, real, scheme)
 	opts = opts or {}
@@ -118,7 +116,7 @@ function Keys.At(jobs, opts, level, addon, real, scheme)
 			local does, ids, whens = seatCache.does[job], seatCache.ids[job], seatCache.whens[job]
 			if not does then does, ids, whens = Does(job, known, opts.shifts) end
 			local spell = ids and ids[1]
-			if pinned[job.name] then seat = Where(pinned[job.name], opts) end   -- (nil: on no key you have)
+			if pinned[job.name] then seat = Where(pinned[job.name], opts) end
 			at[job] = { key = seat, spell = spell, name = does and does[1], does = does or {}, ids = ids or {}, whens = whens or {},
 				icon = spell and C_Spell.GetSpellTexture(spell) or (job.make and select(2, job.make())) or SupplyIcon(job) }
 		end
@@ -127,8 +125,7 @@ function Keys.At(jobs, opts, level, addon, real, scheme)
 	return at
 end
 
--- The levels at which the keys can change: the first, and each level a spell a job names comes at (between them
--- what macros know is the same, so the keys are).
+-- The levels where the keys can change: level 1, and every level that brings a spell of a job. level -> true.
 local function Turning(jobs, build, top)
 	local at = { [1] = true }
 	for i, job in ipairs(jobs) do
@@ -143,12 +140,10 @@ local function Turning(jobs, build, top)
 	return at
 end
 
--- What a story was worked out for, and what it is kept against: a story stands until one of these changes.
--- Keys.gen goes up when the keys are laid out or put back, the build or the talents change, or how you move.
+-- Two counters. Whatever you work out from the keys is outdated once one of them has changed.
+-- Keys.gen goes up when the keys are set up or put back, or when your spells, talents or way of moving change.
+-- Keys.bars goes up when a button, macro, key binding or bag may have changed.
 Keys.gen = 0
--- Keys.bars goes up when what stands on your bars may have: a button filled or emptied, a macro written, a key
--- bound, the bags (what you seldom press takes its button as they stand). With Keys.gen, it is what the keys drawn
--- are kept against.
 Keys.bars = 0
 do
 	local bars = CreateFrame("Frame")
@@ -157,10 +152,14 @@ do
 	end
 	bars:SetScript("OnEvent", function() Keys.bars = Keys.bars + 1 end)
 end
-local told = {}              -- the last story: { stamp, levels, changes, story, jobs }
-local function Bump() Keys.gen = Keys.gen + 1 end
--- What a story was last asked with, cheap to compare: while all of it stands, the last story is the answer, without
--- laying the jobs out again to stamp them.
+
+-- The last story: { stamp, levels, changes, story, jobs, current, could, scheme, plays }.
+--   current   your level
+--   could     the keys at your level if you had trained everything
+--   plays     Keys.Play's cache, by level
+local told = {}
+
+-- What Keys.Story was last called with. If it's all the same, the last story is returned without making a stamp.
 local asked = {}
 local function Asked(jobs, opts, addon, build, scheme)
 	return asked.jobs == jobs and asked.opts == opts and asked.addon == addon and asked.build == build
@@ -172,12 +171,10 @@ local function Ask(jobs, opts, addon, build, scheme)
 	asked.gen, asked.bars, asked.look, asked.scheme = Keys.gen, Keys.bars, Keys.look, scheme
 	asked.level, asked.told, asked.live = UnitLevel("player"), told, ns.live
 end
+
+-- A string of everything a story depends on: the same string means the same story. It uses the jobs' names and keys,
+-- because Keys.Jobs can return a new table each time. Gamepad spots have no bindings to include.
 local function Stamp(jobs, build, addon, scheme)
-	-- The jobs by what they are, never by the table holding them: Keys.Jobs lays them out afresh on every call
-	-- (what you seldom press takes its key as the bars stand), so that table is a new one each time and a stamp
-	-- made from it would never match. Two lists of the same jobs on the same keys are the same story.
-	-- (the keys a story reads the bindings of, as they are bound now: a binding changed means another story; the
-	-- gamepad's spots are bound to nothing, so only whether its bars can be written counts)
 	local pad = scheme == "pad"
 	local parts = { tostring(build), scheme, Keys.gen, tostring(addon), UnitLevel("player"), tostring(pad and Keys.PadReady()) }
 	for _, job in ipairs(jobs) do
@@ -191,13 +188,15 @@ local function Stamp(jobs, build, addon, scheme)
 	return table.concat(parts, "|")
 end
 
--- Every level's keys, and what changes at each: a key's job comes (new), goes to another key (moved), or
--- casts another ability (grows). Laid out only at the levels where anything can change, and kept until what it
--- reads changes.
---   -> { [level] = at }, { [level] = { { job, kind, key, name, icon }, ... } }, { [job] = { { level, name, icon }, ... } },
---      and the jobs as laid out
-local NONE = {}
--- scheme: "pad" for the gamepad's spots; nil, "wasd" or "asdf" for the keyboard, the way you move.
+local NONE = {}   -- read only
+
+-- The keys at every level. scheme: "pad" for the gamepad. Anything else means the keyboard, the way you move.
+-- Returns the cached tables, so don't change them:
+--   levels    [level] = what Keys.At returns
+--   changes   [level] = { { job, kind, key, name, icon }, ... }. kind: "new", "moved", or "grows" for a new ability on
+--             the same key.
+--   story     [job] = { { level, name, icon, talent }, ... }: every ability its key gets
+--   jobs      the jobs from Keys.Jobs
 function Keys.Story(jobs, opts, addon, scheme)
 	opts = opts or {}
 	scheme = scheme == "pad" and "pad" or Keys.Scheme()
@@ -212,7 +211,7 @@ function Keys.Story(jobs, opts, addon, scheme)
 		Ask(given, opts, addon, build, scheme)
 		return told.levels, told.changes, told.story, told.jobs
 	end
-	-- (one of the last few: your own hotkeys and the board's, looked at in turn)
+	-- HOT.stories has the last few, for a player who switches between two previews.
 	local kept = HOT.stories[stamp]
 	if kept then
 		told = kept
@@ -222,7 +221,6 @@ function Keys.Story(jobs, opts, addon, scheme)
 	local top = GetMaxLevelForPlayerExpansion()
 	local turning = Turning(jobs, build, top)
 	YieldTurn()
-	-- (your own level and below: what you really know; above it, what you can learn by then)
 	local current = math.max(1, math.min(top, UnitLevel("player")))
 	local real = { learns = Learns(opts.knows), known = {} }
 	turning[current], turning[math.min(top, current + 1)] = true, true
@@ -232,7 +230,7 @@ function Keys.Story(jobs, opts, addon, scheme)
 		if not turning[level] then
 			levels[level], changes[level] = was, NONE
 		else
-			YieldTurn()   -- yield between turning levels
+			YieldTurn()
 			local at = Keys.At(jobs, opts, level, addon, level <= current and real or nil, pad)
 			local here = {}
 			for j, job in ipairs(jobs) do
@@ -246,7 +244,6 @@ function Keys.Story(jobs, opts, addon, scheme)
 					kind = "grows"
 				end
 				if kind then here[#here + 1] = { job = job, kind = kind, key = now.key, name = now.name, icon = now.icon } end
-				-- (its story: every ability it comes to cast, at the level it first can; a bags' key, as it comes)
 				if now then
 					story[job] = story[job] or {}
 					local steps = story[job]
@@ -267,7 +264,6 @@ function Keys.Story(jobs, opts, addon, scheme)
 			levels[level], changes[level], was = at, here, at
 		end
 	end
-	-- (and at your level, what a trainer would have taught you: the guide says what is still to train)
 	YieldTurn()
 	told = { stamp = stamp, levels = levels, changes = changes, story = story, jobs = jobs, current = current,
 		could = Keys.At(jobs, opts, current, addon, nil, pad), scheme = scheme }
@@ -278,11 +274,12 @@ function Keys.Story(jobs, opts, addon, scheme)
 end
 
 ---------------------------------------------------------------------------
--- How to play: a class's guide by level and build
+-- How to play
 ---------------------------------------------------------------------------
 
--- A class's opts.play: brackets { from, build, tip, single = { { job, when }, ... }, cleave = { ... } }. The one
--- for a level: a build's own once one has begun (the latest of them by then), else the latest plain one.
+-- The part of a class's guide for a level. opts.play is a list of brackets:
+-- { from = level, build, tip, single = { { job name, when to press it, as }, ... }, cleave = { ... } }.
+-- A bracket for the build comes first, then one with no build. In both cases the latest one by that level.
 local function Bracket(play, build, level)
 	local plain, own
 	for _, bracket in ipairs(play or {}) do
@@ -297,9 +294,8 @@ local function Bracket(play, build, level)
 	return own or plain
 end
 
--- The ability a step means, of all its key can cast: the one whose clause holds `as` ("stealth", "stance:3"), else
--- the first you'd cast out in the open (a stealth opener is what the key does from Stealth, not in the fight).
---   -> name, spell, or nil when the key casts nothing by name
+-- The name and spell ID a guide step means, because a key can cast several. as: a part of the macro condition to look
+-- for, such as "stance:3". Without it, the first ability that doesn't need stealth. info: from Keys.At.
 local function Fighting(info, as)
 	local first
 	for i, clause in ipairs(info.whens or NONE) do
@@ -313,15 +309,7 @@ local function Fighting(info, as)
 	if first then return info.does[first], info.ids[first] end
 end
 
--- How to play at a level: the bracket's tip, and its two orders, each step as the key you press the way you move
--- and what that key casts then. A step whose ability isn't had yet at that level drops out. Read off the story
--- (kept), so it costs nothing to ask again.
---   -> { tip, from, single = { { job, key, name, icon, when }, ... }, cleave = { ... } } or nil
--- What to stay in on the stance bar at a level (a paladin's aura, a warrior's stance, a druid's form), for the build:
--- the first of its list that is had by then (at your level and below, what you really know). Where it stands on the
--- stance bar is read by its name (any rank), with the key that presses it; at your level, whether it is on (unknown
--- while the game keeps that secret). As a step of the guide: { name, spell, icon, key, when, alert, word, on }, or nil.
--- (laid: the jobs as Keys.Jobs laid them out already, for the same build; else they are laid out here)
+-- The key of 1 2 3 that has a stance's spell, or nil. laid: the jobs from Keys.Jobs, if you already have them.
 local function StayKey(opts, spell, laid)
 	for _, entry in ipairs(watched) do
 		if entry.opts == opts then
@@ -335,7 +323,11 @@ local function StayKey(opts, spell, laid)
 	end
 end
 
--- scheme "pad": the gamepad's spots. A class whose stances are on the game's wheel there picks it on the wheel.
+-- The stance, form or aura to stay in at a level, as a guide step, or nil: { name, spell, icon, key, when, alert, word,
+-- on, index }. It's the first one of opts.keep that you have.
+--   on      whether it's active now. nil at another level, or when the game keeps that secret.
+--   index   its place on the stance bar
+--   word    "stance", "form" or "aura"
 function Keys.Keep(opts, level, laid, scheme)
 	local pad = scheme == "pad"
 	local lists = opts and opts.keep
@@ -355,14 +347,13 @@ function Keys.Keep(opts, level, laid, scheme)
 	end
 	if not spell then return nil end
 	local step = { name = name, spell = spell, job = true, icon = C_Spell.GetSpellTexture(spell), word = opts.keeps or "stance" }
-	step.key = StayKey(opts, spell, laid)   -- (its key of 1 2 3, where it stands as the spell itself)
+	step.key = StayKey(opts, spell, laid)
 	local wheel = pad and not step.key and Keys.WHEEL[select(2, UnitClass("player"))]
 	for i = 1, GetNumShapeshiftForms() do
 		local _, active, _, id = GetShapeshiftFormInfo(i)
 		local found = id ~= nil and not issecretvalue(id) and C_Spell.GetSpellName(id)
 		if found == name then
 			step.index = i
-			-- (the key that presses it: as the keys are drawn, else as you have it bound; the gamepad has no binding)
 			if not pad then step.key = step.key or GetBindingKey("SHAPESHIFTBUTTON" .. i) end
 			if level == current and not issecretvalue(active) then step.on = active and true or false end
 			break
@@ -373,28 +364,35 @@ function Keys.Keep(opts, level, laid, scheme)
 	elseif step.on == false then
 		step.alert = true
 		step.when = step.key and ("it's off: press " .. Keys.Key(step.key))
-			or wheel and "it's off: pick it on the class wheel" or "it's off: click it under you"
+			or wheel and "it's off: pick it on the class wheel" or "it's off: click its button"
 	else
 		step.when = "keep it on"
 	end
 	return step
 end
 
--- scheme "pad": each step's key is its gamepad spot.
+-- The How to play guide for a level, or nil:
+--   { tip, from, build, keep, single = { { job, key, name, spell, icon, when, untrained }, ... }, cleave = { ... } }
+-- Abilities you can't have yet at that level are left out. At your own level, ones you could train by now are included
+-- with untrained = true and no key.
+-- The answer is kept with the story, all but `keep`.
 function Keys.Play(jobs, opts, level, addon, scheme)
 	opts = opts or {}
 	local build = opts.build and (opts.build())
 	local bracket = Bracket(opts.play, build, level)
 	if not bracket then return nil end
 	local levels, _, _, laid = Keys.Story(jobs, opts, addon, scheme)
-	-- (kept with its story: the same level of the same story is the same guide)
 	local plays = told.plays
 	if not plays then
 		plays = {}
 		told.plays = plays
 	end
 	local kept = plays[level]
-	if kept and kept.bracket == bracket then return kept.play end
+	if kept and kept.bracket == bracket then
+		-- Your stance can change without a new story, so this part is read every time.
+		kept.play.keep = Keys.Keep(opts, level, laid, told.scheme)
+		return kept.play
+	end
 	local at = levels[level] or NONE
 	local named = {}
 	for _, job in ipairs(laid) do named[job.name] = job end
@@ -403,7 +401,6 @@ function Keys.Play(jobs, opts, level, addon, scheme)
 		for i, step in ipairs(list or {}) do
 			local job = named[step[1]]
 			local info = job and at[job]
-			-- (at your level, one a trainer would have taught you by now that you haven't learned: no key yet)
 			local could = not (info and info.key) and level == told.current and job and told.could and told.could[job]
 			if info and info.key then
 				local name, spell = Fighting(info, step.as)
@@ -425,24 +422,23 @@ function Keys.Play(jobs, opts, level, addon, scheme)
 end
 
 ---------------------------------------------------------------------------
--- What waits for training
+-- What you can train
 ---------------------------------------------------------------------------
 
--- Whether a job's ability is one you could have trained by now and haven't (at your own level).
+-- Whether a job would have an ability now if you visited your trainer. Reads the last story.
 function Keys.CouldTrain(job)
 	return told.could ~= nil and told.could[job] ~= nil and told.levels ~= nil
 		and told.levels[told.current] ~= nil and told.levels[told.current][job] == nil
 end
 
--- What your trainer has for you now, in the order to buy it when gold is short: the abilities the guide presses
--- that you haven't learned, in its order (each comes to its key once you do), then new ranks of the ones it
--- presses, in its order, then the rest. Prices are ShyQuest's (read at your trainer; nil until a first visit).
--- An ability the guide asks for that you haven't learned gets its price, and what you're short, as its when.
---   play: Keys.Play at your level   -> { { name, rank, cost, key, new }, ... }, their sum (nil: one unknown)
+-- What you can train now, in the order to buy it: new abilities from the guide, then new ranks of the ones it uses,
+-- then the rest. play: Keys.Play at your level. Each untrained step in it gets its price as its `when` text.
+-- Returns { { name, rank, cost, key, new }, ... } and what it all costs, in copper. A cost is nil until ShyQuest has
+-- read it at your trainer, and the total is nil if any cost is.
 function Keys.Training(play)
 	local quest = Shy.addons.Quest
 	local due = quest and quest.Training and quest:Training() or NONE
-	local priced = {}            -- name -> { cost (summed over ranks; nil: one unknown), rank (the highest) }
+	local priced = {}            -- name -> { cost = all its ranks together, or nil, rank = the highest }
 	for _, spell in ipairs(due) do
 		local entry = priced[spell.name]
 		if not entry then
@@ -475,7 +471,6 @@ function Keys.Training(play)
 	end
 	local sum = 0
 	for _, entry in ipairs(out) do sum = sum and entry.cost and sum + entry.cost or nil end
-	-- (each ability the guide asks for that you haven't learned: its price as its when)
 	local gold, most = Shy.Money(), #out > 0 and sum or 0
 	for _, step in ipairs(steps) do
 		local entry = step.untrained and priced[step.name]
@@ -485,16 +480,16 @@ function Keys.Training(play)
 			if entry.cost > most then most = entry.cost end
 		end
 	end
-	-- (The most gold any of this is weighed against: at or above it, a coin changes none of the words.)
+	-- With this much gold or more, none of the texts change, so Tips.lua can skip updates.
 	Keys.goldMost = most > 0 and most or nil
 	return out, #out > 0 and sum or nil
 end
 
--- The training in a sentence or two, for the guide: what to buy first with the gold you have.
---   -> words, or nil when nothing waits
+-- What to train first with the gold you have, as text. nil if there's nothing to train. Takes what Keys.Training
+-- returned.
 function Keys.TrainingSays(list, sum)
 	if not list or #list == 0 then return nil end
-	-- (the names from the top to `to`; `all`: the whole list, so "and N more" says the rest)
+	-- all: add "and N more" for the names after `to`.
 	local function Named(from, to, all)
 		local names = {}
 		for i = from, math.min(to, #list) do names[#names + 1] = list[i].name end
@@ -507,21 +502,20 @@ function Keys.TrainingSays(list, sum)
 	if not sum then return ("At your trainer: %s."):format(Named(1, 3, true)) end
 	local gold = Shy.Money()
 	if sum <= gold then return ("At your trainer: %s, %s. You can afford it all."):format(Named(1, 3, true), UI.Money(sum, true, 11)) end
-	-- (the most that fits, from the top)
+	-- How many of the first three you can afford. Only those are named, so only those are priced.
 	local can, spent = 0, 0
-	for i, entry in ipairs(list) do
-		if spent + entry.cost > gold then break end
-		can, spent = i, spent + entry.cost
+	for i = 1, math.min(3, #list) do
+		if spent + list[i].cost > gold then break end
+		can, spent = i, spent + list[i].cost
 	end
 	if can == 0 then
 		return ("Train %s first, %s: you're %s short."):format(list[1].name, UI.Money(list[1].cost, true, 11),
 			UI.Money(list[1].cost - gold, true, 11))
 	end
-	return ("Train %s first, %s. You're %s short of the rest."):format(Named(1, math.min(can, 3)), UI.Money(spent, true, 11),
+	return ("Train %s first, %s. You're %s short of the rest."):format(Named(1, can), UI.Money(spent, true, 11),
 		UI.Money(sum - gold, true, 11))
 end
 
--- Its hover: every lesson in that order, its price against your gold.
 function Keys.TrainingHover(owner, list)
 	local rows, gold = {}, Shy.Money()
 	for _, entry in ipairs(list or NONE) do
@@ -536,7 +530,7 @@ function Keys.TrainingHover(owner, list)
 		sections = { { rows = rows } } }, { side = "RIGHT" })
 end
 
--- The levels a class's guide changes at, for this build: level -> true.
+-- The levels where the guide for your build changes: level -> true.
 function Keys.PlayLevels(opts)
 	local out = {}
 	local build = opts and opts.build and (opts.build())
@@ -546,8 +540,7 @@ function Keys.PlayLevels(opts)
 	return out
 end
 
--- What a key does now, when no job can stand on it: the binding's name ("nothing": it presses nothing and its
--- own button has another key), else nil (it presses a button, or will once bound to its own).
+-- If a job can't use its key: what that key does now, or "nothing". nil if the job can use it.
 function Keys.Busy(job, opts)
 	if not job.key then return nil end
 	opts = opts or {}
@@ -557,17 +550,20 @@ function Keys.Busy(job, opts)
 	return GetBindingName(command)
 end
 
--- Lays your keys out again for the way you move now: put back as they were, then laid out on the new keys (a
--- key you moved goes back with the rest). Out of a fight.  -> true when done
+---------------------------------------------------------------------------
+-- Changing how you move
+---------------------------------------------------------------------------
+
+-- Sets your keys up again for the way you move now. Abilities you moved go back to their default keys.
+-- Returns false if it can't, such as in combat.
 function Keys.Rescheme()
 	if ns.T.asleep then return false end
 	local mine = watched[1]
 	local laid = mine ~= nil and Keys.Has(mine.addon)
 	if not laid and not Hot.On() then return true end
-	if laid and Keys.Paused(mine.addon) then return true end   -- (waiting for your keys: nothing moved)
+	if laid and Keys.Paused(mine.addon) then return true end
 	if InCombatLockdown() then return false end
-	if laid then Keys.Revert(mine.addon, "keys") end   -- (the keyboard alone: the gamepad stays as it is)
-	-- (the hotkeys, where they are set: the keys you move with now move you, the ones you moved with press buttons)
+	if laid then Keys.Revert(mine.addon, "keys") end
 	if Hot.On() then Hot.Take(mine and mine.opts) end
 	local result = laid and ns.Relay(mine.addon, mine.jobs, mine.opts)
 	if result then
@@ -577,9 +573,10 @@ function Keys.Rescheme()
 	return true
 end
 
--- Picks how you move ("wasd", "asdf"), and lays your keys out for it when they are laid out.
+-- Picks "wasd" or "asdf", or nil to go by your forward key again. If your keys are set up, they change with it.
+-- Returns false if it can't, such as in combat.
 function Keys.SetScheme(scheme)
-	if Keys.SCHEMES[scheme] and Keys.SCHEMES[scheme].pad then return false end   -- (the gamepad is no way to move)
+	if Keys.SCHEMES[scheme] and Keys.SCHEMES[scheme].pad then return false end
 	if not Keys.SCHEMES[scheme] or scheme == Keys.Scheme() then
 		DB().keysMove = Keys.SCHEMES[scheme] and scheme or nil
 		return true
@@ -591,5 +588,5 @@ function Keys.SetScheme(scheme)
 	return true
 end
 
--- What the files after this one use.
+-- For the files after this one.
 ns.NONE, ns.KnownAt = NONE, KnownAt

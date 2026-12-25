@@ -1,17 +1,20 @@
--- Under the action bars: your XP and the reputation you watch as one piece, its edges those of the console's
--- floor (ShyDock's UnderSpan), its top a seam under it, everything in whole screen pixels. One height always: two
--- bars split by a hairline, or one filling it, so the console is never laid out again when you start or stop
--- watching a faction. Without the console it stands at the bottom of the screen's middle, as the game's bar did.
--- Right under the console's bars it nestles in the housing's foot (ShyDock's UnderNest): the housing's frame grows down
--- round it, the piece as wide as the bars, a seam between them, no frame of its own. Anywhere else it wears the theme's
--- look as a slim piece does (the look's mini border), the bars inside the border: in by as much of it as leaves a bar
--- room for its words, since the piece keeps its height in every look.
--- ShyPanel's info bar, when it stands here, is the piece's last row, under a hairline: one more
--- bar's height for as long as it is switched on, whatever it has to say. With the bars elsewhere it is the piece:
--- its row a bar tall inside the widest border a look may stand round it, so that too is one height in every look.
+-- Our XP and reputation bars under the action bars, in one frame ("the piece").
 --
---   ns.Under.Room()      the height the console keeps for it (the piece and the seam under it), nil when not in use
---   ns.Under.Refresh()   said again; ns.Under.Place() stood again (the console moved, the scale changed)
+-- The piece can be in three places:
+--   docked      attached to another frame in Edit Mode. ShyCore sets its position and width
+--   nested      on a ShyDock layout, inside the bottom of the frame around the action bars (UnderNest)
+--   alone       below the action bars, or at the bottom of the screen without a ShyDock layout
+-- Nested, or docked where the bars around it share a frame, it has no border.
+--
+-- It's the same height with one bar or two, so the layout above doesn't move when you start or stop tracking a
+-- reputation. ShyPanel's info bar ("facts" in the code) can be its last row, or the only one.
+--
+-- Sizes are worked out in whole screen pixels, then multiplied by `px`, the size of a pixel in units.
+--
+--   Room(), Free(), Label()   see UnderRoom, UnderFree and UnderLabel in API.lua
+--   Place()                   lays everything out
+--   Refresh()                 updates the numbers
+--   Seen()                    true if it's on screen
 
 local ADDON, ns = ...
 local T, S = ns.T, ns.Stats
@@ -22,46 +25,43 @@ local U = {}
 ns.Under = U
 
 local K = {
-	bar = 10,                -- a bar's height in units, rounded to whole pixels where it stands: room for its words
-	text = UI.TYPE.tiny,                -- the words' size
-	inset = 6,               -- from a bar's ends to its words
-	least = 3,               -- pixels: never thinner
-	thin = 7.5,              -- a bar inside a look's border keeps this much, in units: its words' room
-	seam = Shy.HUD.SEAM,     -- the gap under it, the console's seam
-	width = 1024,            -- without the console
-	id = "shyxp-under",      -- its piece of the screen (Shy.HUD), and the game's bars it stands in for
+	bar = 10,                -- a bar's height in units
+	text = UI.TYPE.tiny,     -- text size
+	inset = 6,               -- from a bar's ends to its text
+	least = 3,               -- a bar's least height in pixels
+	thin = 7.5,              -- a bar's least height in units inside a border, so its text still fits
+	seam = Shy.HUD.SEAM,     -- the gap below the piece
+	width = 1024,            -- without a ShyDock layout
+	id = "shyxp-under",
 	title = "Experience bar",
-	game = { "game.MainStatusTrackingBarContainer", "game.SecondaryStatusTrackingBarContainer" },
-	made = 20, min = { 120, 4 }, max = { 4096, 200 },   -- its made size and the sizes it may flow to, in units
-	level = 40,              -- over the console's housings (LOW, 30): what a look grows out of their edges goes behind the bars
-	hints = { { "left", "Shift: share" }, { "right", "Track" } },
+	game = { "game.MainStatusTrackingBarContainer", "game.SecondaryStatusTrackingBarContainer" },   -- Edit Mode ids
+	made = 20, min = { 120, 4 }, max = { 4096, 200 },   -- height before the first layout, then the size limits
+	level = 40,              -- above the art of the frame around the action bars (30)
 }
 
 local piece, rows
 
--- Whether the game's own bar fits under the console's bars: Edit Mode keeps it wider than most (ShyDock's
--- UnderFitsGame). Where it doesn't, ours stands there in its stead, as wide as the bars.
+-- False if the game's bar is too wide for the space under the action bars. Ours is used then, in either style.
 function ns.GameFits()
 	return Shy.Console.UnderFitsGame()
 end
 
--- The bars stand here, ours.
+-- True if our bars are in the piece.
 local function Bars()
-	return ns.Place() == "under" and (ns.Style() ~= "blizzard" or not ns.GameFits())
+	return ns.Place() == "under" and not ns.OnGameBars()
 end
 
--- ShyPanel's bar stands here.
 local function Panel()
 	return Shy.addons.Panel
 end
+-- True if ShyPanel's info bar is in the piece.
 local function Facts()
 	local panel = Panel()
 	return panel ~= nil and panel:Under() == true
 end
 
--- Whether the row under the action bars is free for ShyPanel's bar: not while the game's own bars stand there.
 function U.Free()
-	return not (ns.Place() == "under" and ns.Style() == "blizzard" and ns.GameFits())
+	return not ns.OnGameBars()
 end
 
 function U.On()
@@ -69,19 +69,20 @@ function U.On()
 	return Bars() or Facts()
 end
 
--- Units a pixel where the piece stands (UIParent's scale).
+-- The size of a screen pixel in units.
 local function Pixel()
 	local per = Shy.UI.Per(UIParent)
 	return per and 1 / per or 1
 end
 
--- The most of a look's border that stands round the bars, in pixels: what leaves a bar room for its words.
+-- The thickest border that still leaves a bar K.thin units, in pixels. The piece's height is fixed, so a thicker border
+-- makes the bars thinner.
 local function Most(px, bar)
 	return math.max(1, bar + 1 - math.floor(K.thin / px + 0.5))
 end
 
--- In pixels: a bar, and the whole piece (an edge, a bar, the hairline, a bar, an edge; with the facts under them
--- a hairline and their row, a bar tall). The facts alone: their row inside the widest border.
+-- Returns units per pixel, then a row's height and the piece's height in pixels. Counted with a 1 pixel border, two
+-- bars and a line between the rows. The info bar alone gets the thickest border.
 local function Sizes()
 	local px = Pixel()
 	local bar = math.max(K.least, math.floor(K.bar / px + 0.5))
@@ -95,7 +96,6 @@ local function Seam()
 	return Shy.Console.Seam() or K.seam
 end
 
--- What stands there, in a word or two, and whether a bar is part of it: for whoever draws the room.
 function U.Label()
 	if not U.On() then return nil end
 	local bars, facts = Bars(), Facts()
@@ -108,7 +108,7 @@ function U.Room()
 	return tall * px + Seam()
 end
 
--- What the two rows show: XP over the faction you watch while you level, else whichever there is.
+-- What the first and second bar show: "xp", "rep" or nil.
 local function Sources()
 	local xp, rep = S.Active(), ns.Rep ~= nil and ns.Rep.Watched() ~= nil
 	if xp and rep then return "xp", "rep" end
@@ -126,7 +126,7 @@ end
 
 local function Row()
 	local bar = ns.CreateXPBar(piece, true)
-	-- Nestled, no frame of ours is under it: its empty part is a share of the housing's ground, as the meter's rows.
+	-- The background of the bar's empty part, for when the piece has no panel behind it.
 	local track = bar:CreateTexture(nil, "ARTWORK", nil, -1)
 	track:SetAllPoints()
 	Shy.Skin.Hatch(track)
@@ -134,8 +134,7 @@ local function Row()
 	Shy.Skin.GroundTrack(track)
 	track:Hide()
 	bar.track = track
-	-- Its words at its two ends, in the text face (its own outlined title words stay hidden): what it is at the
-	-- left, how far along at the right.
+	-- Used instead of bar.text, which stays hidden.
 	local words = CreateFrame("Frame", nil, bar)
 	words:SetAllPoints()
 	words:SetFrameLevel(bar:GetFrameLevel() + 2)
@@ -148,7 +147,7 @@ local function Row()
 	bar:SetScript("OnEnter", function(self)
 		self.hovered = true
 		U.Refresh()
-		if T.db.tooltip then ns.ShowSummaryTooltip(self, K.hints, self.source) end
+		if T.db.tooltip then ns.ShowSummaryTooltip(self, self.source) end
 	end)
 	bar:SetScript("OnLeave", function(self)
 		self.hovered = false
@@ -162,8 +161,6 @@ local function Row()
 	return bar
 end
 
--- The piece is one of the screen's (Shy.HUD): its outline in Edit Mode is the strip itself. Docked under the bars it
--- flows with them, as wide as they are, and the housing behind them goes round it. Else it stands where Place says.
 local function Build()
 	piece = Shy.HUD.Create({
 		id = K.id, addon = ADDON, group = "screen", title = K.title, name = "ShyXPUnder",
@@ -171,14 +168,12 @@ local function Build()
 		shown = function() return U.standing == true end,
 		grip = { flow = true, wide = true, min = K.min, max = K.max, points = { "LEFT", "RIGHT" } },
 		stack = true,
-		-- (Housed as the action bars are: its own housing alone, theirs under them.)
 		housed = true,
 	})
-	-- The game's own bar is away while this stands in for it: no outline of it in Edit Mode.
+	-- Hides the outline of the game's bars in Edit Mode while ours is on screen.
 	if Shy.HUD.StandIn then
 		for _, id in ipairs(K.game) do Shy.HUD.StandIn(id, U.Seen) end
 	end
-	-- (On the floor, under the game's bars.)
 	if Shy.Layers then
 		Shy.Layers.Put(piece, "floor", K.level)
 	else
@@ -188,15 +183,14 @@ local function Build()
 	local level = piece:GetFrameLevel()
 	rows = { Row(), Row() }
 	U.rows = rows
-	-- Its own frame, put away while it nestles in the housing's foot.
+	-- The background and border, hidden when the frame around the action bars takes their place.
 	local art = CreateFrame("Frame", nil, piece)
 	art:SetAllPoints()
 	art:SetFrameLevel(level)
 	UI.Panel(art, { hud = true, mini = true, slim = true, brackets = false, line = false })
-	-- (A look's line stands over the bars: they sit inside it and its shadow.)
-	art.shyLineOver = rows[1]
+	art.shyLineOver = rows[1]   -- draws the border and its shadow above the bars
 	piece.art = art
-	-- The hairlines between its rows, and the seam over it in the housing.
+	-- hairline: between the two bars. rule: above the info bar. seam: above the piece when it's nested.
 	piece.lines = CreateFrame("Frame", nil, piece)
 	piece.lines:SetAllPoints()
 	piece.lines:SetFrameLevel(level + 2)
@@ -207,15 +201,13 @@ local function Build()
 	piece.seam:Hide()
 end
 
--- The housing lets the strip go (it is put away, or stands elsewhere).
 local function Unnest()
 	Shy.Console.UnderNest(nil)
 end
 
--- Stands it where it goes, every edge on a pixel, and lays the rows out for what they show.
 local function Snap(v, px) return math.floor(v / px + 0.5) * px end
 
--- Shown or put away through the screen's pieces (Shy.HUD), so its outline comes and goes with it.
+-- Shows or hides the piece. Goes through Shy.HUD so its Edit Mode outline follows.
 local function Stand(on)
 	U.standing = on
 	if not piece then return end
@@ -239,7 +231,7 @@ function U.Place()
 	end
 	if not piece then Build() end
 	U.standing = true
-	-- (ShyPanel's line, made once: the one it lent before stays while that part is on.)
+	-- `glance` is the info bar's frame, made by ShyPanel.
 	if facts and not (piece.glance and piece.glanceBy == Panel()) then
 		if piece.glance then piece.glance:Hide() end
 		piece.glance, piece.glanceBy = Panel():Line(piece), Panel()
@@ -248,19 +240,16 @@ function U.Place()
 	local h = tall * px
 	local HUD = Shy.HUD
 	local nested, gap
-	-- In a group that wears a housing it is part of it, its frame the housing's: docked under the bars, or with a bar
-	-- docked to it.
+	-- `joined`: it's docked with other bars, and one frame is drawn around them all.
 	local joined = Shy.Housings and Shy.Housings.Groups and Shy.Housings.Groups.Of(piece) ~= nil
 	U.host = HUD.HostOf(piece)
 	if U.host then
-		-- Docked (under the bars): the screen's pieces seat it and give it its width, its height its own.
 		Unnest()
-		-- (Its own width is the one it stands at free, kept for when it is taken off: the dock gives it its host's.)
+		-- The dock sets the width while it's attached. This is the width it goes back to when you undock it.
 		local wide = Shy.Console.UnderWidth()
 		HUD.Made(piece, wide and Snap(wide, px) or K.width, h)
 		Stand(true)
 	else
-		-- In the housing's foot where it takes it in, else in the room under the floor.
 		local left, right, top
 		left, right, top, gap = Shy.Console.UnderNest(h)
 		nested = left ~= nil
@@ -270,19 +259,17 @@ function U.Place()
 			left, right, top = half - K.width / 2, half + K.width / 2, K.seam + h
 		end
 		left, right, top = Snap(left, px), Snap(right, px), Snap(top, px)
-		-- (The width it is made at: one you gave it with a handle stays yours.)
+		-- Keeps a width you dragged it to.
 		HUD.Made(piece, right - left, h)
 		HUD.SetHome(piece, { "TOPLEFT", "BOTTOMLEFT", left, top })
 		Stand(true)
 	end
 	U.joined = joined == true
-	-- A look's own make of the game's bars (UI.PieceDress "xp"): each bar wears it, and no frame of ours where it
-	-- says none.
+	-- The look's art for the bars, or nil (see XPBar.lua). `bare`: it needs no border.
 	local D = UI.Dressed("xp")
 	piece.art:SetShown(not (nested or joined or (D and D.bare)))
-	-- Nestled: the seam half way down the rim between the bars and it, as wide as the bars.
 	piece.seam:SetShown(nested == true)
-	nested = nested or joined
+	nested = nested or joined   -- from here on: the piece has no border
 	if gap then
 		local up = math.max(1, math.floor(gap / 2 / px + 0.5)) * px
 		piece.seam:ClearAllPoints()
@@ -291,8 +278,7 @@ function U.Place()
 		piece.seam:SetHeight(px)
 	end
 
-	-- The bars inside the look's border, in whole pixels: a pixel at least, and no more than leaves a bar its words.
-	-- Nestled, the housing's frame is round it: its rows run the bars' width, the facts alone in the middle of their room.
+	-- The border in pixels: `edge` at the top and bottom, `side` at the left and right.
 	local edge, side
 	if nested then
 		edge, side = bars and 1 or Most(px, bar), 0
@@ -301,11 +287,11 @@ function U.Place()
 		edge = math.max(1, math.min(math.floor(border / px + 0.5), Most(px, bar)))
 		side = edge
 	end
-	local slim = bar + 1 - edge   -- a bar of two, in pixels
+	local slim = bar + 1 - edge   -- the height of each bar when there are two, in pixels
 	local one, two = rows[1], rows[2]
-	-- A look that lays its art over the bars (snow, moss): each bar's fill washes it in its color, its words over that.
+	-- Art the look draws over the bars, like snow or moss (see bar:Wash in XPBar.lua).
 	local raised = not (nested or D) and UI.LookRaised(piece.art.shyLook) or nil
-	-- (Dressed, the second bar stands over the first's shadow.)
+	-- With a dress, the second bar covers the first one's shadow.
 	two:SetFrameLevel(one:GetFrameLevel() + (D and 1 or 0))
 	for _, row in ipairs(rows) do
 		row.track:SetShown(nested and not D)
@@ -316,16 +302,23 @@ function U.Place()
 		UI.DressWords(row.right, D and D.words)
 	end
 	one.source, two.source = first, second
-	-- One bar fills the room of two. Dressed, it keeps the height its dress is drawn for, in the middle of that room.
+	-- One bar is as tall as two. With a dress it's D.tall at most, and centered in that space by `drop`.
 	local whole = 2 * slim + 1
 	local tall = whole
 	if D and not second then tall = math.min(whole, math.max(K.least, math.floor(D.tall / px + 0.5))) end
 	local drop = math.floor((whole - tall) / 2)
+	-- With two bars, `each` is their height and `down` is where the second starts. In a dress with `lap` they overlap by
+	-- that much, so they share one edge.
+	local each, down = slim, slim + 1
+	if D and D.lap and second then
+		each = math.floor(whole * D.tall / (2 * D.tall - D.lap) + 0.5)
+		down = whole - each
+	end
 	one:ClearAllPoints()
 	one:SetPoint("TOPLEFT", side * px, -(edge + drop) * px)
 	one:SetPoint("TOPRIGHT", -side * px, -(edge + drop) * px)
 	one:SetShown(first ~= nil)
-	-- The facts' row: under the bars and a hairline, or the whole piece while no bar shows.
+	-- The info bar, below the bars or filling the piece.
 	local glance = piece.glance
 	local stood = glance ~= nil and glance:IsVisible()
 	if glance then
@@ -339,22 +332,22 @@ function U.Place()
 		piece.rule:SetPoint("TOPRIGHT", -side * px, -(from - 1) * px)
 		piece.rule:SetHeight(px)
 	end
-	-- (A dressed bar's own frame parts the two.)
+	-- A dress has a frame around each bar, so it needs no lines between them.
 	piece.rule:SetShown(facts and first ~= nil and not D)
 	if not first then
 		piece.hairline:Hide()
 		two:Hide()
 	elseif second then
-		one:SetHeight(slim * px)
+		one:SetHeight(each * px)
 		piece.hairline:ClearAllPoints()
 		piece.hairline:SetPoint("TOPLEFT", side * px, -(edge + slim) * px)
 		piece.hairline:SetPoint("TOPRIGHT", -side * px, -(edge + slim) * px)
 		piece.hairline:SetHeight(px)
 		piece.hairline:SetShown(not D)
 		two:ClearAllPoints()
-		two:SetPoint("TOPLEFT", side * px, -(edge + slim + 1) * px)
-		two:SetPoint("TOPRIGHT", -side * px, -(edge + slim + 1) * px)
-		two:SetHeight(slim * px)
+		two:SetPoint("TOPLEFT", side * px, -(edge + down) * px)
+		two:SetPoint("TOPRIGHT", -side * px, -(edge + down) * px)
+		two:SetHeight(each * px)
 		two:Show()
 	else
 		one:SetHeight(tall * px)
@@ -363,7 +356,7 @@ function U.Place()
 	end
 	piece:Show()
 	U.Refresh()
-	-- (The facts' row just came up: it says them all.)
+	-- The info bar doesn't update while it's hidden.
 	if glance and facts and not stood then Panel():Refresh() end
 end
 
@@ -401,36 +394,38 @@ function U.Start()
 	end
 	Shy.Entered(events)
 	events:SetScript("OnEvent", function() U.Place() end)
-	-- The console moved, or what the bars show changed (a faction watched or let go, the top level reached).
-	-- (The console changed: the game's bar may fit there now, or no longer. Its bars put on or away only when that
-	-- turns: showing them moves them, and a move tells the console again.)
-	-- (And the bars' style, Automatic's, follows the console coming or going: everything said again then.)
-	local fitted, styled
+	local fitted, styled, over   -- GameFits, Style and OverGame at the last check
+	-- A layout change can change which bars are in use. If it did, this updates everything and returns true.
+	local function Restyled()
+		local style, on = ns.Style(), ns.OverGame()
+		if style == styled and on == over then return false end
+		fitted, styled, over = ns.GameFits(), style, on
+		if ns.Refresh then ns.Refresh() end
+		return true
+	end
 	Shy:On("SHY_CONSOLE", function()
-		local fits, style = ns.GameFits(), ns.Style()
-		if style ~= styled then
-			fitted, styled = fits, style
-			if ns.Refresh then ns.Refresh() end
-			return
-		end
+		if Restyled() then return end
+		-- Only when it changes, because showing the game's bars moves them, and that fires SHY_CONSOLE again.
+		local fits = ns.GameFits()
 		if fits ~= fitted then
 			fitted = fits
 			if ns.ApplyBlizzardBar then ns.ApplyBlizzardBar() end
 		end
 		U.Place()
 	end)
+	-- SHY_CONSOLE doesn't fire when neither the old nor the new layout is ShyDock's.
+	Shy:On("SHY_LAYOUTS", function(what) if what == "active" then Restyled() end end)
+	Shy:On("SHY_SLAB", function() if not Restyled() and ns.Update then ns.Update() end end)
 	Shy:On("SHY_XP_MODE", U.Place)
-	-- (It takes or drops its own frame as the housing behind its group comes or goes.)
-	-- (Its dock let go, as a layout without one comes: placed again, never left at the home it had before.)
+	-- It was docked or undocked, or the frame around its group came or went.
 	Shy:On("SHY_HOUSINGS", function()
-		if not (piece and U.standing) then return end
+		if not (piece and U.standing) or Restyled() then return end
 		local host = Shy.HUD.HostOf(piece)
 		if host ~= U.host then return U.Place() end
 		if (Shy.Housings.Groups.Of(piece) ~= nil) ~= U.joined then U.Place() end
 	end)
-	Shy:On("SHY_HUD_MOVED", function(box) if box == piece then U.Place() end end)
-	-- Another look, or its frame's weight: the bars stand inside its border. (Put away, the place that brings it back
-	-- lays it in the look then; out of sight with the UI, as it next shows.)
+	Shy:On("SHY_HUD_MOVED", function(box) if box == piece and not Restyled() then U.Place() end end)
+	-- A new look can have a thicker border.
 	Shy:On("SHY_THEME", function()
 		if not (piece and piece:IsShown()) then return end
 		if not Shy.WhenSeen(piece, "xp: the look", U.Place) then U.Place() end

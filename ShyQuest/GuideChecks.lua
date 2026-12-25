@@ -1,25 +1,26 @@
--- Guide step checks for gear, bags, skills, cooldowns and auras, registered in G.checks.
--- check(element, env = { guide, step, number, latched, bare }) returns "skip", or isTask, done (as Judge in Guide.lua).
+-- What Judge in Guide.lua asks for gear, gold, skills, cooldowns, auras and the bank: G.checks[command]. Each gets the
+-- element and { guide, step, number, latched, bare }, and returns what Judge does.
 --
--- Checks that hide a step:
+-- These hide the step:
+--   itemStat 16,ITEM_MOD_DAMAGE_PER_SECOND_SHORT,<10.9    unless the item in that slot is worse than this
+--   money <0.05         while you have under 5 silver
+--   money >0.50         once you have 50 silver
+--   skill cooking,<10,1      while cooking is under 10
+--   skill cooking,10,1       once it's 10
+--   subzoneskip 442     while you're in that area. With ",1" while you aren't.
+--   cooldown item,6948,>0    while it's on cooldown. With "<" while it's ready.
+--   aura 2828           while you have that aura. With -2828 while you don't.
+--   equip 16,5579       while that's in that slot. With -16 while it isn't.
+--   showwhiledead       unless you're dead
 --
---   .itemStat 16,ITEM_MOD_DAMAGE_PER_SECOND_SHORT,<10.9   only while what is in that slot is worse than this
---   .money <0.05  /  .money >0.50      not while poorer than 5 silver / not once you have 50 silver
---   .skill cooking,<10,1               not while cooking is under 10 (",1" makes it a check; without "<": not once it is 10)
---   .subzoneskip 442  /  ,1            not while in that area / only while in it
---   .cooldown item,6948,>0             not while that is cooling down ("<": not while it is ready)
---   .aura 2828  /  -2828               not while you have that effect / only while you have it
---   .equip 16,5579  /  -16,...         not once that is in that slot / only once it is
---   .showwhiledead                     only while dead
---
--- Tasks:
---
---   .skill herbalism,15 >> text        reach that skill
---   .destroy 6948                      until none is left in your bags
---   .cast 2383 >> text                 cast it (remembered once it happens)
---   .gossipoption 136768 >> text       be offered that line by someone (GuideTalk.lua notices)
---   .aura / .equip with text           have the effect / wear the item
---   .bankdeposit / .bankwithdraw       until none of those is in your bags / in your bank
+-- These are tasks:
+--   skill herbalism,15    reach that skill
+--   destroy 6948          have none in your bags
+--   cast 2383             cast it (latched)
+--   gossipoption 136768   have someone offer you that option (GuideTalk.lua latches it)
+--   aura, equip           with text: have the aura, wear the item
+--   bankdeposit           have none of them in your bags
+--   bankwithdraw          have none of them in your bank
 
 local ADDON, ns = ...
 local G, L, W = ns.Guide, ns.Log, ns.World
@@ -28,28 +29,36 @@ local Args, Ids = lib.Args, lib.Ids
 local checks = G.checks
 
 local HEARTHSTONE, ASTRAL_RECALL = 6948, 556
-local HEARTH_CASTS = { [8690] = true, [556] = true }     -- Hearthstone, Astral Recall: what .hs waits for
+local HEARTH_CASTS = { [8690] = true, [556] = true }   -- the hearthstone's spell and Astral Recall
 
 -- Equipped gear
 
-local worn = {}      -- slot -> { stats, quality, level } until the gear changes
+local worn = {}    -- cache: slot -> { stats, quality, level }, cleared when your gear changes
+local asked = {}   -- ids of the worn items whose data we've waited for
 
 local function Worn(slot)
 	local entry = worn[slot]
-	if not entry then
-		entry = {}
-		local link = GetInventoryItemLink("player", slot)
-		if link then
-			entry.stats = C_Item.GetItemStats(link)
-			entry.quality = GetInventoryItemQuality("player", slot)
-			entry.level = C_Item.GetDetailedItemLevelInfo(link)
-		end
+	if entry then return entry end
+	entry = {}
+	local link = GetInventoryItemLink("player", slot)
+	if not link then return entry end
+	entry.stats = C_Item.GetItemStats(link)
+	entry.quality = GetInventoryItemQuality("player", slot)
+	entry.level = C_Item.GetDetailedItemLevelInfo(link)
+	if entry.stats and entry.quality and entry.level then
 		worn[slot] = entry
+		return entry
+	end
+	-- Just after login the client may not have the item's data. Don't cache that, and check the steps again once it does.
+	local id = GetInventoryItemID("player", slot)
+	if id and not asked[id] then
+		asked[id] = true
+		Shy.Load.Item(id, function() ns.Refresh() end)
 	end
 	return entry
 end
 
--- The step stays while the comparison holds, and when the slot is empty or lacks the stat.
+-- With an empty slot, or an item without that stat, the step stays.
 checks.itemStat = function(element)
 	local list = Args(element)
 	local slot, stat = tonumber(list[1]), list[2]
@@ -72,7 +81,6 @@ checks.itemStat = function(element)
 	return false
 end
 
--- A task when it has text, else a check. A negative slot inverts it.
 checks.equip = function(element)
 	local list = Args(element)
 	local slot, item = tonumber(list[1]), tonumber(list[2])
@@ -92,7 +100,6 @@ checks.money = function(element)
 	amount = tonumber(amount)
 	if not amount then return false end
 	local rich = Shy.Money() >= amount * 10000
-	-- "<" skips below the amount, ">" skips at or above it.
 	if rich == (op == ">") then return "skip" end
 	return false
 end
@@ -103,7 +110,7 @@ checks.destroy = function(element)
 	return true, C_Item.GetItemCount(id) == 0
 end
 
--- Dying on purpose (a `die` line) is never asked of the character: the line counts as done.
+-- We never make you die on purpose, so this always counts as done.
 checks.deathskip = function()
 	return true, true
 end
@@ -115,7 +122,7 @@ checks.bankdeposit = function(element)
 	return true, true
 end
 
--- Bank counts are the client's cache from the last time the bank was open.
+-- Away from the bank, the game counts what was in it when you last opened it.
 checks.bankwithdraw = function(element)
 	if not element.text then return false end
 	for _, id in ipairs(Ids(element)) do
@@ -146,7 +153,6 @@ checks.cast = function(element, env)
 	return true, env.latched[env.number] == true
 end
 
--- Latched by GuideTalk.lua when the gossip option is offered.
 checks.gossipoption = function(element, env)
 	if not element.text then return false end
 	return true, env.latched[env.number] == true
@@ -166,7 +172,7 @@ checks.showwhiledead = function()
 	return false
 end
 
--- GetTime() at which a cooldown ends; 0 when not running, nil when unreadable.
+-- When a cooldown ends, by GetTime(). 0 when there is none, nil when it can't be read (secret in combat).
 local function Ends(kind, id)
 	local start, duration
 	if kind == "spell" then
@@ -175,7 +181,6 @@ local function Ends(kind, id)
 	elseif kind == "item" then
 		start, duration = C_Container.GetItemCooldown(id)
 	end
-	-- Can be secret in combat.
 	if start == nil or duration == nil or issecretvalue(start) or issecretvalue(duration) then return nil end
 	return start + duration
 end
@@ -188,14 +193,14 @@ checks.cooldown = function(element)
 	if not (kind and id and amount) then return false end
 	local ends = Ends(kind, id)
 	if not ends then return false end
-	-- Astral Recall counts as the hearthstone.
+	-- Astral Recall does the same as a hearthstone.
 	if kind == "item" and id == HEARTHSTONE and C_SpellBook.IsSpellKnown(ASTRAL_RECALL) then
 		local recall = Ends("spell", ASTRAL_RECALL)
 		if recall then ends = math.min(ends, recall) end
 	end
 	local left = math.max(amount * (unit == "m" and 60 or 1), 2)
 	local now = GetTime()
-	-- ">" skips while more than that is left, "<" once less is.
+	-- ">" hides the step while more than that is left, "<" while less is.
 	if op == "<" then
 		if now > ends - left then return "skip" end
 	elseif now < ends - left then
@@ -229,13 +234,14 @@ end
 
 -- Events
 
-local watching = false       -- a live step uses .cooldown or .aura
-local banked = false         -- a live step reads what is in the bank
+local watching = false   -- a live step checks a cooldown or an aura
+local banked = false     -- a live step counts what's in the bank
 local TIMED = { cooldown = true, aura = true }
 local BANKED = { bankdeposit = true, bankwithdraw = true }
-local timed = { parts = {}, said = {}, none = {} }   -- the live steps' cooldown and aura parts, and what each said when last asked
+-- The live steps' cooldown and aura parts, and the last answer of each.
+local timed = { parts = {}, said = {}, none = {} }
 
--- Whether a part counts the bank: a deposit or a withdrawal, or a collect that counts it (flag 8).
+-- Whether an element counts what's in the bank. A collect does with flag 8.
 local function Banks(element)
 	if BANKED[element.command] then return true end
 	if element.command ~= "collect" then return false end
@@ -243,14 +249,14 @@ local function Banks(element)
 	return flags >= 0 and flags % 16 >= 8
 end
 
+-- A check's two returns as one number to compare.
 local function Said(a, b)
 	if a == "skip" then return 2 end
 	if a then return b and 3 or 4 end
 	return 1
 end
 
--- Whether a cooldown or an effect a live step asks about now says otherwise than when last asked. An event of
--- theirs in a fight that changes none of them (most: every swing's cooldown, every buff) asks the guide nothing.
+-- Whether any of those answers changed. Most cooldown and aura events in a fight change none.
 local function TimedChanged()
 	local changed = false
 	for i, part in ipairs(timed.parts) do
@@ -268,8 +274,7 @@ local function Gather(entry)
 	end
 end
 
--- No event fires when a cooldown ends, or an effect runs down to what a step asks: looked at every 5 seconds, only
--- while a live step waits on one.
+-- No event fires when a cooldown ends or an aura runs low, so this looks every 5 seconds while a live step waits on one.
 local function Look()
 	if watching and TimedChanged() then ns.Refresh() end
 end
@@ -316,14 +321,10 @@ Shy:On("SHY_LOGIN", function()
 		elseif event == "PLAYER_EQUIPMENT_CHANGED" then
 			wipe(worn)
 		elseif event == "BANKFRAME_OPENED" or event == "BANKFRAME_CLOSED" then
-			-- (What the bank holds is read only while it is open: nothing else of a step changes with it.)
 			if not banked then return end
 		elseif event == "SPELL_UPDATE_COOLDOWN" or event == "BAG_UPDATE_COOLDOWN" or event == "UNIT_AURA" then
-			-- Frequent in combat: only refresh while a live step needs them, and one of them says otherwise.
 			if not (watching and TimedChanged()) then return end
 		end
 		ns.Refresh()
 	end)
 end)
-
-ns.GuideChecks = { Ends = Ends }

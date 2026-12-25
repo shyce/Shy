@@ -1,29 +1,30 @@
--- Shy.Waypoint: the game's own map pin and what its arrow points at, set by every Shy addon through here.
+-- Shy.Waypoint: the game's map pin and its arrow. Every Shy addon sets them through here.
 --
--- In a fight with the world map open, the map redraws its pins the moment either changes, and the game
--- blocks that redraw when an addon asked for the change. So a change asked for then waits until the fight
--- ends or the map closes, the latest of each kind kept; what is read through here is already that change.
+-- Changing either makes an open world map redraw its pins, and the game blocks that in combat if an addon caused it.
+-- So with the map open in combat, changes wait until combat ends or the map closes. Only the latest pin and the
+-- latest arrow target are kept, and the functions below already return them.
 --
---   Shy.Waypoint.Set(map, x, y [, track])   the pin there (x, y: shares of the map); track true or false points
---                                           the arrow at it or takes it off, nil leaves the arrow be.
---                                           False where the map takes no pin
---   Shy.Waypoint.Clear()                    no pin
---   Shy.Waypoint.Track(on)                  the arrow points at the pin, or not
---   Shy.Waypoint.Quest(id [, before])       the arrow points at a quest (0: at none); before() runs just
---                                           before it is set, now or once the wait is over
+--   Shy.Waypoint.Set(map, x, y [, track])   x, y: 0 to 1 across the map. track: true points the arrow at the pin,
+--                                           false takes it off, nil leaves it alone. Returns false if the map can't
+--                                           have a pin.
+--   Shy.Waypoint.Clear()                    removes the pin
+--   Shy.Waypoint.Track(on)                  points the arrow at the pin, or takes it off
+--   Shy.Waypoint.Quest(id [, before])       points the arrow at a quest (0 for none). before() runs just before it's
+--                                           set, which may be after the wait.
 --   Shy.Waypoint.Get() -> point or nil      the pin: { uiMapID, position = { x, y } }
---   Shy.Waypoint.Has()                      whether there is a pin
+--   Shy.Waypoint.Has()                      whether there's a pin
 --   Shy.Waypoint.QuestID()                  the quest the arrow points at, or 0
 --   Shy.Waypoint.Tracking()                 whether the arrow points at the pin
---   Shy.Waypoint.Held()                     true while a change asked for now would wait
+--   Shy.Waypoint.Held()                     whether a change made now would wait
 
 local Waypoint = {}
 Shy.Waypoint = Waypoint
 
-local WAIT = 0.25   -- seconds between looks at whether what waits can be set now
+local WAIT = 0.25   -- seconds between tries while a change waits
 
-local point         -- the pin waiting: { map, x, y }, false for none; nil while no pin change waits
-local arrow         -- the arrow's change waiting: { quest = id, before = fn } or { pin = on }; nil for none
+-- The changes that are waiting, nil if none.
+local point         -- { map, x, y }, or false to remove the pin
+local arrow         -- { quest = id, before = fn } or { pin = on }
 local looking = false
 
 function Waypoint.Held()
@@ -66,7 +67,7 @@ function Look()
 	if point ~= nil or arrow then Go() end
 end
 
--- (Taking the arrow off the pin leaves a quest it was turned to pointed at.)
+-- Taking the arrow off the pin doesn't cancel a quest that's waiting.
 local function Aim(want)
 	if want.pin == false and arrow and arrow.quest then return end
 	arrow = want
@@ -83,7 +84,6 @@ end
 function Waypoint.Clear()
 	if not Waypoint.Has() then return end
 	point = false
-	-- (The arrow can't stay on a pin that is gone.)
 	if arrow and arrow.pin then arrow = nil end
 	Go()
 end

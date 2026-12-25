@@ -253,7 +253,7 @@ local function EmptyWords()
 		or "Nothing looted yet. What you loot shows up here as you play.")
 end
 
--- The least size its body needs, measured in its own fonts. It fits the head's title and button, the filters
+-- The least size the window's body needs, measured in the fonts it uses. It fits the head's title and button, the filters
 -- and search side by side, every row's worth and who with its name's first word, every stay's heading, the
 -- foot's sums and the empty text. The worth column takes the most any row fetches.
 local R   -- hidden font strings in the rows' and heads' fonts, to measure what isn't drawn
@@ -295,6 +295,11 @@ local function Redraw()
 	local w, h = UI.BodySize(box)
 	if issecretvalue(w) or issecretvalue(h) then return end
 	dense = Density(w)
+	-- No room for the search box: clear the search first, because the sizes below depend on what it finds.
+	if dense == "mini" and typed ~= "" then
+		typed = ""
+		search:SetText("")
+	end
 	local stays = Loot.Stays(filter, typed)
 	local text, sum, short = Summed(stays)
 	Least(stays, text, sum, short)
@@ -306,11 +311,6 @@ local function Redraw()
 	-- Sized while it still holds the old items, because the list places its rows as it's sized.
 	local wide, tall = math.floor(w) - L.pad * 2, math.max(40, math.floor(h) - Top() - L.band - 8 - L.foot - 4)
 	-- The search box gives way to the segments as the window narrows, and goes when only they fit.
-	if dense == "mini" and typed ~= "" then
-		typed = ""
-		search:SetText("")
-		stays = Loot.Stays(filter, typed)
-	end
 	search:SetShown(dense ~= "mini")
 	search:SetWidth(math.max(L.findLeast, math.min(L.find, wide - L.pick - L.between)))
 	if wide ~= list.wide or tall ~= list.height then

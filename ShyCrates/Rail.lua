@@ -12,7 +12,7 @@ local function Bags()
 	return bags and bags.RegisterRailButton and bags or nil
 end
 
--- Only this button. The bags' own rail buttons are theirs to refresh.
+-- Only this button. ShyBags refreshes the others.
 function Rail.Refresh()
 	local bags = Bags()
 	if bags then bags:RefreshRail("crates") end
@@ -31,8 +31,7 @@ local function Tip(button)
 	-- Who holds them, once someone besides you does.
 	local holders = T:Holders()
 	local sections = #holders > 1 and { { title = "By character", rows = ns.PeopleRows(holders) } } or nil
-	Shy.UI.Tip(button, "Waylaid Crates", says, { side = "TOP", sections = sections,
-		hints = { { "left", ns.Window.Up() and "Close" or "Open" } } })
+	Shy.UI.Tip(button, "Waylaid Crates", says, { side = "TOP", sections = sections })
 end
 
 function Rail.Start()

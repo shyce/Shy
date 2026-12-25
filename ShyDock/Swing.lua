@@ -1,31 +1,18 @@
--- The swing timer. In the cockpit it is the hand row under health and power, the cast bar's own place
--- (Layout.lua's Finish): there only while your weapons swing, and a cast takes the row from it. The row is
--- the cast bar's to the pixel: your weapon's picture where the spell's is, a seam, the bar; with a weapon in
--- each hand the off hand's mirrors the main hand's at the right end, its bar filling from that end, the two
--- bars a seam apart. A ranged swing (a shot, a wand) takes the one bar with the ranged weapon's picture.
--- Taken out (Pieces.lua) it is the player's to place: the bars side by side in frames of their own.
+-- The swing timer: a bar for each weapon, with the weapon's icon.
 --
--- Swinging: auto-attack on (PLAYER_ENTER_COMBAT / PLAYER_LEAVE_COMBAT), a shot repeating (START_ / STOP_
--- AUTOREPEAT_SPELL), or a swing still filling its bar; the row stays a moment after, for the next. The
--- layout reads W.Wanted() and W.Hands(); a change touches the cockpit. The stance and totem bars ride the
--- plate's foot and are protected: in a fight they can't follow it. So when a fight begins (still free to move
--- them) with one of those bars showing, the row opens at once and stays open until the fight is over. The swing
--- stands in it; with no swing timer seated there the cast bar's row is held open instead (W.HeldEmpty), once
--- you have cast in a fight.
+-- In our cooldown manager (the "cockpit", drawn on its plate) it shares one row with the cast bar. The row is open only
+-- while you swing or cast, and a cast takes it over. With two weapons the bars mirror each other. A shot or a wand uses
+-- one bar. Taken out of the cooldown manager (Pieces.lua), it's a box you place yourself, without icons.
 --
--- Fill: white (Theme.SCHOOL physical), the temporary weapon enchant's color
--- (C_Item.GetWeaponEnchantInfo + Coatings.lua; a module's, such as ShyRogue's
--- poisons, before the bar's own), or red while the target is out of range. A module
--- may lay a fill of its own over the main hand's (ShyPaladin's seal, colored from
--- the aura even while that is secret). A queued next-swing ability (NextSwing.lua
--- + C_Spell.IsCurrentSpell) fills the main-hand bar gold over any of those, with a
--- gold frame round the main hand and a sheen; out of range it stays red, the frame still gold.
--- Timing is PLAYER_SWING (duration, hand), the event Blizzard_SwingTimer uses;
--- the combat log isn't available to addons on this client.
--- While the timer is on, the showSwingTimer CVar is turned on so the client keeps
--- time, and its three default bars are faded, in Edit Mode too (ours stand in
--- for them). Edit Mode's own "Swing Timer" switch is turned off, so after a reload
--- it doesn't lay them out either. All of it is restored when the timer is off.
+-- The plate grows when the row opens, and the stance and totem bars under it are protected, so they can't move in
+-- combat. If one of them shows when a fight starts, the row opens right then and stays open until the fight ends.
+-- Layout.lua plans the row from W.Wanted, W.Hands and W.HeldEmpty. Call Changed when one of them changes.
+--
+-- Bar colors, first match wins: red out of range, gold with a next-swing ability queued, the weapon's enchant (poison,
+-- oil, stone), white. An addon can add colors and art with T:AddSwingModule.
+--
+-- Swings come from PLAYER_SWING, which needs the showSwingTimer CVar on. The game then shows its swing bars too, so they
+-- are faded, and Edit Mode's Swing Timer checkbox is turned off. Your values are given back when the timer is off.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -38,29 +25,28 @@ local ID = "shydock-swing"
 
 local MAIN, OFF, RANGED = Enum.PlayerSwingType.MainHand, Enum.PlayerSwingType.OffHand, Enum.PlayerSwingType.Ranged
 local FRAME = 2           -- how far a bar's frame extends outside it
-local OUT = { least = { 80, 6 }, most = { 640, 40 } }   -- taken out: as small and as large as you size it
-local BETWEEN = 7         -- taken out: the gap between the two bars (their frames end up 3 apart)
-local RANGE_EVERY = 0.25  -- seconds between looks at the target's reach and a queued blow
-local HOLD = 0.35         -- seconds the row stays after the swing stops (the cast bar's row holds as long)
-local ATTACK = 6603       -- Auto Attack (the game's own action bars ask by it): bare hands' picture
-local CROP = 0.08         -- the pictures' dark rim, cropped away as the cast bar's is
+local OUT = { least = { 80, 6 }, most = { 640, 40 } }   -- taken out: least and most width and height
+local BETWEEN = 7         -- taken out: gap between the two bars, or 3 between their frames
+local RANGE_EVERY = 0.25  -- seconds between checks of the target's range and the queued ability
+local HOLD = 0.35         -- seconds the row stays open after you stop, the same as after a cast
+local ATTACK = 6603       -- the Auto Attack spell. Its icon is used for bare hands.
+local REPEATS = { 75, 5019 }   -- Auto Shot, and Shoot with a wand
+local CROP = 0.08       -- cuts off the dark edge of an icon
 local CVAR = "showSwingTimer"
 local SHOWN_IN_EDIT_MODE = Enum.EditModeAccountSetting.ShowSwingTimer
 local NATIVE = { "SwingTimerMainHandFrame", "SwingTimerOffHandFrame", "SwingTimerRangedFrame" }
 local EVENTS = { "PLAYER_SWING", "PLAYER_SWING_RANGE_UPDATE", "PLAYER_TARGET_CHANGED", "WEAPON_SLOT_CHANGED",
 	"PLAYER_ENTERING_WORLD", "UNIT_ATTACK_SPEED", "EDIT_MODE_LAYOUTS_UPDATED", "WEAPON_ENCHANT_CHANGED",
 	"PLAYER_EQUIPMENT_CHANGED", "UPDATE_SHAPESHIFT_FORM" }
--- Whether you swing at all: followed while the timer is on, shown or not.
+-- Always registered. They tell when you start and stop attacking.
 local STATE_EVENTS = { "PLAYER_ENTER_COMBAT", "PLAYER_LEAVE_COMBAT", "START_AUTOREPEAT_SPELL", "STOP_AUTOREPEAT_SPELL",
 	"PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }
 local HAND = { [MAIN] = Enum.WeaponSlot.MainHand, [OFF] = Enum.WeaponSlot.OffHand }
--- The protected bars in the foot row (Layout.ROWS' stances and its stead, Move.lua's totems).
+-- The protected bars under the plate.
 local PINNED = { "StanceBar", "PossessActionBar", "MultiCastActionBarFrame" }
 
--- Bar colors by temporary weapon enchant (keys from Coatings.lua): what any class can put on a weapon.
--- Hand-picked: fixed for every player, independent of the theme, and clear of the white, red and gold
--- the bar already uses. A module may color a kind of its own first (ShyRogue's poisons); anything
--- else is OTHER.
+-- Bar colors by temporary weapon enchant. The keys are the values in Coatings.lua. The colors don't follow the theme,
+-- and stay clear of the white, red and gold the bar already uses.
 local SCHOOL = Theme.SCHOOL
 local STEEL = { 0.62, 0.80, 1.00 }
 local WIND = { 0.62, 0.96, 0.92 }
@@ -82,53 +68,52 @@ local COAT = {
 	wizardoil = SCHOOL[64], manaoil = MANA, blackfathommanaoil = MANA, manablade = MANA,
 }
 
--- The second is what Blizzard's action buttons use for their checked state (ActionButton.lua).
+-- The game's action buttons use the second one to show a queued ability.
 local QUEUE_EVENTS = { "CURRENT_SPELL_CAST_CHANGED", "ACTIONBAR_UPDATE_STATE" }
 
--- The queued look. These numbers match ShyTweaks' Icons.lua, which shows the same state on the action button.
-local HEAVY = 1.4                          -- gold frame thickness relative to the steel one
+-- The queued look
+local HEAVY = 1.4                          -- the gold frame's thickness, as a multiple of the normal one
 local SHEEN_W, SHEEN = 46, 0.8             -- sheen width and alpha
 local SWEEP_TIME, SWEEP_REST = 0.7, 0.4    -- sheen crossing time, and the pause between
 local FLASH, FLASH_TIME = 0.8, 0.28        -- flash alpha and duration when the ability is queued
 
 local kit = Skin.NewKit()        -- our bars
-local nativeKit = Skin.NewKit()  -- the default swing bars, faded
+local nativeKit = Skin.NewKit()  -- the game's swing bars, faded
 local bars = {}                  -- [MAIN], [OFF]
-local icons = {}                 -- [MAIN], [OFF]: the weapons' pictures, in the cockpit's row
-local wells = {}                 -- [MAIN], [OFF]: under each bar's track, as under the cast bar's
-local box                        -- the row's HUD box
-local face                       -- the pictures and bars: shown while the row is the swing's
+local icons = {}                 -- [MAIN], [OFF]: weapon icons, only on the plate
+local wells = {}                 -- [MAIN], [OFF]: the dark background under each bar
+local box                        -- the HUD box
+local face                       -- the parent of the icons and bars. It hides during a cast, the box doesn't.
 local driver, events
-local up = false        -- the timer is on and has a place: the cockpit's row, or the player's
+local up = false        -- the timer is on and has a place, on the plate or taken out
 local ranged = false    -- the last swing was ranged
 local far = false       -- target out of range
 local queued = false    -- a next-swing ability is queued
-local mine              -- this class's next-swing spells (NextSwing.lua) while the row shows; nil if none
+local mine              -- this class's next-swing spells (NextSwing.lua), or nil if none or not up
 local coat = {}         -- [MAIN], [OFF]: enchant color, or nil
-local art               -- the queued-state textures on the main-hand bar (LoadedArt)
-local loaded = false    -- they are showing
-local setting           -- T.db.swing as last applied
+local art               -- the queued look on the main-hand bar (LoadedArt)
+local loaded = false    -- art is showing
+local setting           -- T.db.swing at the last Apply
 local sinceRange = 0
--- Swinging, and the row's opening and closing.
+-- Whether the row is open.
 local attacking = false   -- auto-attack is on
-local repeating = false   -- a shot (or a wand) repeats
-local busyWas = false     -- swinging when last looked
-local idleSince           -- when the swing stopped: the row stays HOLD after
-local held = false        -- opened in this fight with a protected bar in the foot row: open until it ends
-local told = false       -- W.Wanted() as the layout was last told
-local handsTold = 1       -- W.Hands() as the layout was last told
+local repeating = false   -- Auto Shot or a wand is on
+local busyWas = false     -- Busy() at the last Recheck
+local idleSince           -- when you stopped swinging
+local held = false        -- kept open until this fight ends, see Fight
+local told = false        -- the last W.Wanted() the layout was planned with
+local handsTold = 1       -- the last W.Hands() it was planned with
 
 local Native
 
--- Modules: other addons adding to the bar (T:AddSwingModule, ShyDock.lua). Each is a table of any of
---   Attach(bar)   the main-hand bar, once it exists: art of the module's own on it
---   Shown(up)     whether the timer is on, at once and on every change
---   Coat(kind)    a color { r, g, b } for a coating kind (Coatings.lua's keys), or nil: asked before COAT
--- Adding one returns a handle: handle.Overlay() gives a frame over the main-hand bar's fill, exactly as
--- wide as the fill is now, shown only while the fill is a module's to color (in reach, no blow queued,
--- melee): the module lays art of its own in it.
+-- Modules: tables other addons add with T:AddSwingModule. Every field is optional.
+--   Attach(bar)   called once with the main-hand bar, to add art to it
+--   Shown(up)     called when added and whenever the timer turns on or off
+--   Coat(kind)    returns { r, g, b } for an enchant kind (a value in Coatings.lua), or nil. Used before COAT.
+-- W.Add returns { Overlay }. Overlay() returns a frame that always covers exactly the main hand's fill. It shows only
+-- in melee, in range and with nothing queued.
 local modules = {}
-local own                   -- the modules' frame over the main-hand fill
+local own                   -- the frame Overlay returns
 
 local function Tell(module, key, ...)
 	if module[key] then xpcall(module[key], geterrorhandler(), ...) end
@@ -150,7 +135,6 @@ function W.Add(module)
 	return { Overlay = W.Overlay }
 end
 
--- A coating's color: a module's, else the bar's own table, else OTHER.
 local function Tint(kind)
 	for _, module in ipairs(modules) do
 		if module.Coat then
@@ -161,9 +145,8 @@ local function Tint(kind)
 	return COAT[kind] or OTHER
 end
 
--- A weapon in the off hand. UnitAttackSpeed's second value is the off hand's speed, nil without one (the
--- game's own timer asks the same); in a fight the game keeps the speeds to itself, and then the item in the
--- off hand's slot says it: a weapon, not a shield or a held thing.
+-- Whether the off hand has a weapon: UnitAttackSpeed returns no second speed without one. In combat the speeds are
+-- secret, so it checks the item instead.
 local function TwoHands()
 	local _, speed = UnitAttackSpeed("player")
 	if not issecretvalue(speed) then return speed ~= nil and speed > 0 end
@@ -173,7 +156,7 @@ local function TwoHands()
 	return not issecretvalue(class) and class == Enum.ItemClass.Weapon
 end
 
--- The bars the swing has: one per hand in melee with two weapons, else one.
+-- How many bars there are, 1 or 2.
 function W.Hands()
 	return (up and not ranged and TwoHands()) and 2 or 1
 end
@@ -182,7 +165,7 @@ local function Busy()
 	return attacking or repeating or (bars[MAIN] ~= nil and (bars[MAIN].ends ~= nil or bars[OFF].ends ~= nil))
 end
 
--- A stance or totem bar shows: protected, it can't follow the plate's foot in a fight.
+-- Whether a stance or totem bar shows under the plate.
 local function Pinned()
 	for _, name in ipairs(PINNED) do
 		local frame = _G[name]
@@ -194,19 +177,18 @@ local function Pinned()
 	return false
 end
 
--- The plan changes: the cockpit is planned again (Move.lua seats the pieces and measures it, else it measures itself).
+-- Plans the cooldown manager again next frame. Move.Touch already does the cockpit's part when it returns true.
 local function Changed()
 	if ns.Move and ns.Move.Touch() == true and ns.Layout.Plated() then return end
 	if ns.Cockpit then ns.Cockpit.Touch() end
 end
 
--- The cockpit holds the row (the plate is up, the timer not taken out).
+-- Whether the timer is on the plate, not taken out.
 local function Seated()
 	return T.CockpitHolds ~= nil and T:CockpitHolds("swing")
 end
 
--- Does the hand row want to be open for the swing? (Layout.lua's plan reads it.) Held for the fight, it is. In a
--- fight that found it unheld, with a stance or totem bar in the foot row, it stays as the fight found it.
+-- Whether the row should be open for the swing. With a stance or totem bar showing it never changes during a fight.
 function W.Wanted()
 	if not T.db.swing then return false end
 	if held and Seated() then return true end
@@ -214,14 +196,13 @@ function W.Wanted()
 	return Busy() or (idleSince ~= nil and GetTime() - idleSince < HOLD)
 end
 
--- The row held open for this fight with no swing timer seated in it: the cast bar's row stays open (Layout.Casting).
+-- Whether the row is kept open for the cast bar only, because the swing timer is off or taken out.
 function W.HeldEmpty()
 	return held and not (T.db.swing and Seated())
 end
 
--- The pictures and bars show: in the cockpit while the plate has the row open for the swing, and not while a
--- cast is taking it (gone at once, before the plate is drawn again); taken out, while you swing (and as a sample
--- while you arrange the screen).
+-- Whether the icons and bars should show now. On the plate they hide as soon as a cast starts, before the plate is
+-- planned again.
 local function Showing()
 	if not up then return false end
 	if not Seated() then return W.Wanted() or HUD.Sampling(box) end
@@ -239,7 +220,7 @@ local function Show()
 	face:SetShown(now)
 end
 
--- Is the swing busy, and has the layout been told? Called on every change of either.
+-- Call when anything Busy reads changes. Plans the layout again if W.Wanted changed.
 local Recheck, Rechecked
 function Recheck()
 	local busy = T.db.swing and Busy() or false
@@ -258,11 +239,8 @@ function Recheck()
 	Show()
 end
 
--- The row's hold after the swing stops, run out.
 Rechecked = Shy.Clocked("ShyDock swing hold", function() Recheck() end)
 
--- Fill color: out of range, then a queued blow (the main hand's), then the coating; the modules' overlays
--- show over the main hand's fill only when neither of the first two has it.
 local function Color()
 	local bad, gold = UI.colors.bad, UI.colors.alert
 	local r, g, b = Theme.School(1)
@@ -281,7 +259,7 @@ local function Color()
 	if own then own:SetShown(not far and not ranged and not queued) end
 end
 
--- Queued-state art: a heavier gold frame, a looping sheen clipped to the bar, and a flash.
+-- Makes the art for a queued ability: a thicker gold frame, a repeating sheen and one flash.
 local function LoadedArt(bar)
 	local a = {}
 	a.lit = bar:CreateTexture(nil, "OVERLAY", nil, 2)
@@ -319,7 +297,7 @@ local function LoadedArt(bar)
 	return a
 end
 
--- The gold frame: round the main hand's picture and bar in the cockpit's row, round the bar alone taken out.
+-- Anchors the gold frame around the main hand's bar, and its icon too on the plate.
 local function Ring(seated)
 	local bar = bars[MAIN]
 	art.lit:ClearAllPoints()
@@ -327,7 +305,7 @@ local function Ring(seated)
 	art.lit:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", FRAME, -FRAME)
 end
 
--- The sheen's travel depends on the bar's width, which changes with one or two bars.
+-- Call when the bar's width changes.
 local function Crossing()
 	art.cross:SetOffset(bars[MAIN]:GetWidth() + SHEEN_W, 0)
 end
@@ -349,8 +327,7 @@ local function Arm()
 	end
 end
 
--- In the cockpit the row stands in the display's block, which frames it (Cockpit.lua): the bars get a frame
--- of their own only out of it. Under each bar's track the well the cast bar has under its own.
+-- Whether the bars have separate frames. On the plate Cockpit.lua frames the whole row instead.
 local framed
 
 local function Dress(alone)
@@ -362,18 +339,15 @@ local function Dress(alone)
 	end
 end
 
--- Over what it wears (kit:Repaint): seated, the frames it wore go.
 local function Paint()
 	framed = not Seated()
 	kit:Repaint(Dress, framed)
 	Color()
 end
 
--- The weapons' pictures: the ranged weapon's for a shot, else each hand's; bare hands show Auto Attack's.
--- A druid in a form fights with what the form has, not the weapon held: Auto Attack's picture.
+-- Whether you're a druid in a form, who doesn't swing the weapon you hold.
 local function Clawed()
-	local _, class = UnitClassBase("player")
-	return class == "DRUID" and GetShapeshiftFormID() ~= nil
+	return UnitClassBase("player") == "DRUID" and GetShapeshiftFormID() ~= nil
 end
 
 function Pictures()
@@ -387,11 +361,9 @@ function Pictures()
 	icons[OFF]:SetTexture(GetInventoryItemTexture("player", INVSLOT_OFFHAND) or fist)
 end
 
--- The frame driver runs only while there is something to move or watch: a swing filling its bar, a queued blow
--- waiting to be spent (the game says when one is queued, not always the moment a swing spends it), or a target
--- whose reach can change with nothing said (PLAYER_SWING_RANGE_UPDATE doesn't always come on this client). With
--- no target and no swing it stops; a new target is an event.
-local aimed = false     -- the game answered for a target's reach the last time it was asked
+-- Runs OnUpdate only while a swing is filling, an ability is queued or you have a target. The last two need checking:
+-- the game doesn't always fire an event when a swing uses the queued ability, or when a target goes out of range.
+local aimed = false     -- the last range check returned something, so you have a target
 local function Run()
 	if not driver then return end
 	driver:SetShown(queued or aimed or bars[MAIN].ends ~= nil or bars[OFF].ends ~= nil)
@@ -413,18 +385,18 @@ local function Begin(bar, duration)
 	Recheck()
 end
 
--- A region at a plan's rect (UIParent units), in the box seated at the plan's rect for it and its scale.
+-- Places a region at `rect` from the plan. `origin` and `scale` are the box's rect and scale in the plan. Rects are
+-- { left, bottom, right, top } in UIParent units.
 local function Put(region, rect, origin, scale)
 	region:ClearAllPoints()
 	region:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", (rect[1] - origin[1]) / scale, (rect[2] - origin[2]) / scale)
 	region:SetSize((rect[3] - rect[1]) / scale, (rect[4] - rect[2]) / scale)
 end
 
--- The row as the plan has it in the cockpit; taken out, one bar across the box, or two side by side.
+-- Lays out the icons and bars, from the plan on the plate, or to fill the box when taken out.
 local function Place()
 	local main, off = bars[MAIN], bars[OFF]
-	-- One bar or two: the plan is planned again for the other, open or not (the row is one height either way), so
-	-- the first blows find both bars there.
+	-- Also while the row is closed, so both bars are ready for the first swing.
 	local hands = W.Hands()
 	if hands ~= handsTold then
 		handsTold = hands
@@ -452,7 +424,7 @@ local function Place()
 		end
 		icons[OFF]:SetShown(two)
 		off:SetShown(two)
-		-- The off hand's bar fills from its own picture, at the right end.
+		-- The off hand's icon is at the right end, so its bar fills from there.
 		off:SetReverseFill(two)
 		Ring(true)
 		box.laidW, box.laidH = nil, nil
@@ -496,7 +468,7 @@ local function Range()
 	Color()
 end
 
--- A next-swing spell is "current" from the key press until the swing uses it or it is cancelled.
+-- A next-swing spell is "current" from the key press until a swing uses it or you cancel it.
 local function Queue()
 	local now = false
 	if mine then
@@ -515,7 +487,7 @@ local function Queue()
 	Run()
 end
 
--- force: a module came with colors of its own, so the colors are asked again.
+-- Reads the weapon enchants. force: color the bars again even if nothing changed, for a new module's colors.
 function Coat(force)
 	local changed = false
 	for kind, slot in pairs(HAND) do
@@ -532,7 +504,7 @@ function Coat(force)
 	if changed or force then Color() end
 end
 
--- Switch between ranged (one bar) and melee.
+-- Switches between ranged and melee.
 local function Mode(shot)
 	if shot == ranged then return end
 	ranged = shot
@@ -555,7 +527,7 @@ local function Swung(duration, kind)
 	end
 end
 
--- Weapon swapped: restart a running swing at the new speed, as the default bars do.
+-- You changed weapons. A running swing starts over at the new speed, as in the game's timer.
 local function Rearmed()
 	Place()
 	if ranged then return end
@@ -564,10 +536,10 @@ local function Rearmed()
 	if bars[OFF].ends and bars[OFF]:IsShown() then Begin(bars[OFF], off) end
 end
 
--- A fight begins. This is the last moment the stance and totem bars may move: with one showing, the row opens at
--- once for whatever the plate holds in it, and the pieces are seated for it now, not a frame on. The swing timer
--- always has it; with that off, the cast bar has it once you have cast in a fight (ns.char.fightCasts, kept), so
--- a warrior's plate doesn't grow an empty row. (Told is not enough: auto-attack may have told it this same frame, and Move.lua seats the pieces a frame on.)
+-- Runs on PLAYER_REGEN_DISABLED, the last moment the stance and totem bars can move. If one shows, opens the row now and
+-- calls Move.Sync right away, because next frame is too late.
+-- With the swing timer off the row opens only if you've cast in a fight before (char.fightCasts), so a warrior's plate
+-- has no empty row. It checks the plan and not `told`, which can change before the plan does.
 local function Fight()
 	local cast = T.CockpitHolds ~= nil and T:CockpitHolds("cast") and ns.char.fightCasts
 	if not (Pinned() and ((T.db.swing and Seated()) or cast)) then return end
@@ -591,7 +563,6 @@ local function OnEvent(_, event, a, b)
 	elseif event == "PLAYER_REGEN_DISABLED" then
 		Fight()
 	elseif event == "PLAYER_REGEN_ENABLED" then
-		-- The fight over: the row closes, unless something still has it. The pieces are seated now, not a frame on.
 		local was = held
 		held = false
 		Recheck()
@@ -612,7 +583,7 @@ local function OnEvent(_, event, a, b)
 		Range()
 		Coat()
 	elseif event == "EDIT_MODE_LAYOUTS_UPDATED" then
-		-- Edit Mode just reset the default bars' alpha: fade them again next frame.
+		-- Edit Mode has just reset the alpha of the game's bars, so fade them again next frame.
 		C_Timer.After(0, Native)
 	else
 		Range()
@@ -631,7 +602,6 @@ local function OnUpdate(_, elapsed)
 			end
 		end
 	end
-	-- The target's reach and a queued blow are looked at again now and then.
 	sinceRange = sinceRange + elapsed
 	if sinceRange >= RANGE_EVERY then
 		sinceRange = 0
@@ -641,12 +611,11 @@ local function OnUpdate(_, elapsed)
 	Run()
 end
 
--- Whether the swing timer is ours: on, and a layout of ours in use (or ours taken out). Ours stands in for the game's
--- all the while, shown or not: the row comes and goes with the plate (down out of a fight in some layouts), and the
--- game's bars never take its place meanwhile. nil until first looked at, so what a session before left is put right.
+-- Whether our timer replaces the game's. It stays true while our row is hidden, so the game's bars don't show up then.
+-- nil until the first Sync, which makes it run Switch and fix anything left from the last session.
 local taking
 
--- Fade the default swing bars while ours stand in for them.
+-- Fades the game's swing bars while `taking`.
 function Native()
 	nativeKit:Restore()
 	if not taking then return end
@@ -656,7 +625,7 @@ function Native()
 	end
 end
 
--- Edit Mode's account setting that shows the default bars in Edit Mode.
+-- The value of Edit Mode's Swing Timer checkbox, 0 or 1.
 local function EditModeShows()
 	for _, info in ipairs(C_EditMode.GetAccountSettings()) do
 		if info.setting == SHOWN_IN_EDIT_MODE then return info.value end
@@ -664,12 +633,19 @@ local function EditModeShows()
 	return 1
 end
 
--- Turn showSwingTimer on and Edit Mode's swing timer switch off while the timer is on; restore the
--- saved values after. The setting is the account's: it goes back as you log out, so a character that hasn't set up
--- doesn't find the game's swing bars on. It comes on again as the timer is taken at the next login.
+-- Returns your value of the CVar, to give back. We only ever turn it on, so if it's off now, that's your choice, even
+-- if it was on before.
+local function Yours()
+	local now = GetCVar(CVAR) or "0"
+	if T.db.swingWas == nil or now ~= "1" then T.db.swingWas = now end
+	return T.db.swingWas
+end
+
+-- Turns the CVar on and Edit Mode's checkbox off, or gives your values back (swingWas, swingEditWas). The CVar is
+-- account-wide, so it's also given back at logout. Otherwise the game's bars would show on your other characters.
 local function Switch()
 	if taking then
-		if T.db.swingWas == nil then T.db.swingWas = GetCVar(CVAR) or "0" end
+		Yours()
 		if GetCVar(CVAR) ~= "1" then SetCVar(CVAR, 1) end
 		if T.db.swingEditWas == nil then
 			T.db.swingEditWas = EditModeShows()
@@ -677,7 +653,7 @@ local function Switch()
 		end
 	else
 		if T.db.swingWas ~= nil then
-			SetCVar(CVAR, T.db.swingWas)
+			SetCVar(CVAR, Yours())
 			T.db.swingWas = nil
 		end
 		if T.db.swingEditWas ~= nil then
@@ -687,9 +663,8 @@ local function Switch()
 	end
 end
 
--- The timer has a place with the cockpit's plate, or wherever the player put it once taken out.
--- (gone: given back for good, W.Leave.)
-local gone = false
+local gone = false   -- set by W.Leave
+-- Turns the timer on or off after a change to the setting or the plate.
 local function Sync()
 	local mineNow = not gone and T.db.swing and (ns.Layout.Plated() or ns.char.loose.swing == true) or false
 	if mineNow ~= taking then
@@ -725,7 +700,7 @@ local function Sync()
 	end
 end
 
--- The game's swing timer setting and Edit Mode's switch for it go back as they were, for the session (Shy.Leave).
+-- Turns the timer off and gives the settings back, for the rest of the session. Shy.Leave calls it.
 function W.Leave()
 	gone = true
 	if driver then Sync() end
@@ -733,7 +708,7 @@ end
 
 function W.Apply()
 	if not driver then return end
-	-- On or off: the row may open or close, which moves everything under it.
+	-- The row may open or close, which moves everything under it.
 	if setting ~= nil and setting ~= T.db.swing then
 		ns.Move.Touch()
 		ns.Arrange.Soon("swing timer")
@@ -743,25 +718,30 @@ function W.Apply()
 	Recheck()
 end
 
+-- Reads whether you're already attacking. After a reload in a fight no event says so.
+local function Already()
+	local melee = C_Spell.IsCurrentSpell(ATTACK)
+	attacking = not issecretvalue(melee) and melee == true
+	repeating = false
+	for _, spell in ipairs(REPEATS) do
+		local shooting = C_Spell.IsAutoRepeatSpell(spell)
+		if not issecretvalue(shooting) and shooting then repeating = true end
+	end
+end
+
 function W.Start()
 	local U = ns.Layout.UNITS
-	-- In the cockpit the box is the hand row inside its frame: the display's width, the health bar's height.
 	box = HUD.Create({
 		id = ID, title = "Swing timer", group = "cast",
 		width = U.DISPLAY_W, height = U.HEALTH,
-		point = { "BOTTOM", "BOTTOM", 0, 300 },   -- placeholder: Move.lua seats it
+		point = { "BOTTOM", "BOTTOM", 0, 300 },   -- until Move.lua places it
 		shown = function() return up end,
 		sample = function() Show() end,
-		-- Its setting, "Swing timer".
 		switch = {
 			get = function() return T.db.swing == true end,
-			set = function(on)
-				T.db.swing = on and true or false
-				T:Apply()
-				if ns.RefreshOptions then ns.RefreshOptions() end
-			end,
+			set = function(on) Shy.Settings.Change("Dock", "swing", on and true or false) end,
 		},
-		-- Taken out, every corner and side makes its bars longer or thicker. Seated, the row is the plate's.
+		-- `given` turns resizing off while it's on the plate.
 		grip = { min = OUT.least, max = OUT.most, given = Seated,
 			flow = function(_, width, height)
 				if up and (box.laidW ~= width or box.laidH ~= height) then Place() end
@@ -792,32 +772,29 @@ function W.Start()
 	W.bars, W.icons = bars, icons
 	art = LoadedArt(bars[MAIN])
 	W.art = art
-	Paint()   -- the fill exists before the modules' frame is hung on it
+	Paint()   -- makes the fill texture `own` is anchored to
 	own = CreateFrame("Frame", nil, bars[MAIN])
 	own:SetAllPoints(bars[MAIN]:GetStatusBarTexture() or bars[MAIN])
 	own:SetFrameLevel(bars[MAIN]:GetFrameLevel() + 1)
 	for _, module in ipairs(modules) do Tell(module, "Attach", bars[MAIN]) end
-	-- A child of the box, so OnUpdate only runs while the timer is on (the pictures and bars may be out of sight).
+	-- A child of the box and not of `face`, so swings keep running while a cast hides the bars.
 	driver = CreateFrame("Frame", nil, box)
 	driver:SetScript("OnUpdate", Shy.Clocked("ShyDock swing", OnUpdate))
 	events = CreateFrame("Frame")
 	events:SetScript("OnEvent", OnEvent)
-	-- Auto-attack already on (a reload mid-fight): nothing says so again.
-	local on = C_Spell.IsCurrentSpell(ATTACK)
-	attacking = not issecretvalue(on) and on == true
+	Already()
 	for _, event in ipairs(STATE_EVENTS) do events:RegisterEvent(event) end
 	local leaving = CreateFrame("Frame")
 	leaving:RegisterEvent("PLAYER_LOGOUT")
 	leaving:SetScript("OnEvent", function()
-		if taking and T.db.swingWas ~= nil and GetCVar(CVAR) ~= T.db.swingWas then SetCVar(CVAR, T.db.swingWas) end
+		-- swingWas stays saved, in case the game doesn't save a CVar set this late.
+		if taking and GetCVar(CVAR) ~= Yours() then SetCVar(CVAR, T.db.swingWas) end
 	end)
-	-- The plate moved, changed shape or handed the row over: placed again, and dressed again only when the plate
-	-- takes up or lets go of the row.
 	Shy:On("SHY_COCKPIT", function()
 		Sync()
 		local alone = not Seated()
 		if alone ~= framed then Paint() end
-		-- Seated again: the row is the plate's, and a size you gave the timer while it was out is let go.
+		-- Back on the plate it loses the size you gave it.
 		if not alone then
 			Shy.HUD.ForgetSize(box)
 			if math.abs(box:GetWidth() - U.DISPLAY_W) > 0.01 or math.abs(box:GetHeight() - U.HEALTH) > 0.01 then
@@ -825,12 +802,11 @@ function W.Start()
 			end
 		end
 	end)
-	-- (Another look or color: painted now while it shows, else as it next shows.)
 	Shy:On("SHY_THEME", function()
 		if not Shy.WhenSeen(box, "theme", Paint) then Paint() end
 	end)
-	-- Follow PlayerCastingBarFrame through unit spellcast events and safe method post-hooks rather than
-	-- HookScript, because Blizzard calls SetShown with secret booleans on CastingBarMixin in combat.
+	-- Follows the cast bar with spellcast events and hooks on its methods. No HookScript, because the game calls SetShown
+	-- on it with secret values in combat.
 	local cast = PlayerCastingBarFrame
 	if cast then
 		local CastShown = Shy.Clocked("ShyDock swing: cast bar", function()
@@ -864,9 +840,8 @@ function W.Start()
 			end
 		end)
 	end
-	-- Taken out and sized by the player: the bars fill the box again.
 	box:HookScript("OnSizeChanged", function() if up then Place() end end)
-	-- Edit Mode resets the default bars' alpha as it opens and closes.
+	-- Edit Mode resets the alpha of the game's bars when it opens and closes.
 	EventRegistry:RegisterCallback("EditMode.Enter", Native, W)
 	EventRegistry:RegisterCallback("EditMode.Exit", Native, W)
 	Recheck()

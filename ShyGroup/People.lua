@@ -1,22 +1,28 @@
--- Everyone contacted about the run: status and whisper thread per person.
--- Status: found -> asked -> replied / yes / no -> invited -> joined (or declined,
--- grouped, offline, busy, left), driven by whispers, system messages and the
--- roster. Secret whispers can't be read and are skipped.
+-- Everyone you've dealt with for the run: their status and your whispers with them. Saved per character in
+-- ns.char.people, by name:
+--   status           a key of Pp.STATUS. Whispers, system messages and the group roster change it
+--   t                time() of the last change or whisper
+--   thread, unread   the whispers, as { t, text, out }. `out` is true for yours
+--   role             the role you want them for
+--   said             the role they said they can play
+--   post             the text of their chat post
+--
+-- Secret whispers can't be read, so they're skipped.
 
 local ADDON, ns = ...
 local T, D = ns.T, ns.Data
 local Pp = {}
 ns.People = Pp
 
-local THREAD_MAX = 40
-local KEEP_HOURS = 3
+local THREAD_MAX = 40   -- whispers kept per person
+local KEEP_HOURS = 3    -- people quiet for longer are dropped at login
 
--- Palette tables by reference, so statuses follow a theme change.
+-- References to the palette's tables, not copies. A theme change edits them in place.
 local C = Shy.UI.colors
 local GOOD, ALERT, HOT, BAD, DIM = C.good, C.alert, C.hot, C.bad, C.dim
-local STEEL = Shy.Skin.colors.metal   -- asked, nothing back yet
+local STEEL = Shy.Skin.colors.metal
 
--- rank: lower sorts first. live: still open, may yet join.
+-- Lower `rank` sorts first. `live` means they might still join.
 Pp.STATUS = {
 	yes       = { text = "Says yes",         color = GOOD,     rank = 1, live = true },
 	wants     = { text = "Wants in",         color = GOOD,     rank = 2, live = true },
@@ -32,11 +38,11 @@ Pp.STATUS = {
 	ignoring  = { text = "Ignoring you",     color = DIM,      rank = 12 },
 	left      = { text = "Left the group",   color = DIM,      rank = 13 },
 	joined    = { text = "In your group",    color = GOOD,     rank = 14 },
-	passed    = { rank = 15 },
-	found     = { rank = 16 },
+	passed    = { rank = 15 },   -- you weren't interested
+	found     = { rank = 16 },   -- not contacted yet
 }
 
-local people   -- ns.char.people: name -> person
+local people   -- nil until Pp.Init
 
 function Pp.Get(name)
 	return people[name]
@@ -46,7 +52,7 @@ function Pp.All()
 	return people
 end
 
--- info: optional class, level, guid, lang. Their chat post, if any, is copied in.
+-- Returns the person, adding them if they're new. `info` can have class, level and guid.
 function Pp.Ensure(name, info)
 	local p = people[name]
 	if not p then
@@ -80,10 +86,10 @@ end
 
 function Pp.Send(name, text)
 	C_ChatInfo.SendChatMessage(text:sub(1, 255), "WHISPER", nil, name)
-	-- (What you say to them next is worded another way.)
-	ns.Run.Turn(name)
+	ns.Run.Turn(name)   -- the next message gets another wording
 end
 
+-- `candidate` is a person, a Who result or a post. Without `role`, the whisper offers every role they could fill.
 function Pp.Ask(candidate, role)
 	local p = Pp.Ensure(candidate.name, candidate)
 	p.role = role or p.role
@@ -92,14 +98,14 @@ function Pp.Ask(candidate, role)
 	ns.Changed()
 end
 
--- The whisper asking a listed group for a spot.
+-- Returns the whisper that asks a group for a spot.
 function Pp.JoinText(post)
 	local d = post.keys[1] and D.byKey[post.keys[1]]
 	return ns.Run.Fill(T.db.templates.join, { dungeon = d and d.name or "your group", name = ns.Run.FirstName(post.name),
 		myroles = ns.Run.MyRoles() }, ns.Run.Seed(post.name))
 end
 
--- The seat they'll take when they join. In the group already, it is set in the game too.
+-- Sets the role you want them for. If they're already in the group, it changes there too.
 function Pp.SetRole(name, role)
 	local p = Pp.Ensure(name)
 	p.role = role
@@ -112,7 +118,7 @@ function Pp.SetRole(name, role)
 	ns.Changed()
 end
 
--- A status in words, with the role they named in a reply.
+-- Returns a status as text and color, with the role they said: "Says yes, can heal".
 function Pp.StatusText(p)
 	local status = Pp.STATUS[p.status]
 	if Pp.IsIgnored(p.name) then return "Ignored", BAD end
@@ -124,17 +130,16 @@ function Pp.StatusText(p)
 	return status.text, status.color
 end
 
--- The canned replies, and the one for people still waiting once the group is full.
 function Pp.Replies()
 	return T.db.replies
 end
 
--- A reply as it goes out to someone now: its wording picked for them, its {words} filled.
+-- Returns a reply's text as this person would get it.
 function Pp.Say(name, reply)
 	return ns.Run.Fill(reply.text, { name = ns.Run.FirstName(name) }, ns.Run.Seed(name))
 end
 
--- name: as it reads for them; without one, in its first wording.
+-- Returns the "group is full" whisper: the first saved reply that passes on someone. Leave out `name` for a preview.
 function Pp.FullText(name)
 	for _, reply in ipairs(T.db.replies) do
 		if reply.act == "pass" and reply.text ~= "" then return Pp.Say(name, reply) end
@@ -142,8 +147,7 @@ function Pp.FullText(name)
 	return "Sorry, we just filled up. Good luck!"
 end
 
--- Sends a canned reply and does what it carries: an invite, marking them not interested, or clearing the
--- conversation.
+-- Sends a quick reply, then does its `act`. Replies made for the run can also set a role.
 function Pp.Reply(name, reply)
 	if not reply or reply.text == "" then return end
 	Pp.Send(name, Pp.Say(name, reply))
@@ -174,12 +178,12 @@ function Pp.Invite(name)
 	SetStatus(p, "invited")
 end
 
--- Hides them from the lists; the thread is kept.
+-- Hides someone from the lists. Their conversation stays.
 function Pp.Pass(name)
 	SetStatus(Pp.Ensure(name), "passed")
 end
 
--- The game's ignore list, shown here and switched from here.
+-- These use the game's ignore list.
 function Pp.IsIgnored(name)
 	return C_FriendList.IsIgnored(name) == true
 end
@@ -189,7 +193,6 @@ function Pp.Ignore(name)
 	Pp.Pass(name)
 end
 
--- Back to found: they may be asked again.
 function Pp.Unignore(name)
 	C_FriendList.DelIgnore(name)
 	local p = people[name]
@@ -197,7 +200,7 @@ function Pp.Unignore(name)
 	ns.Changed()
 end
 
--- Clears the conversation. Someone in your group stays, with an empty thread.
+-- Deletes someone and their conversation. Group members only lose the conversation.
 function Pp.Forget(name)
 	local p = people[name]
 	if not p then return end
@@ -228,7 +231,7 @@ function Pp.Unread()
 	return total
 end
 
--- Threads: unread first, then most recent.
+-- Returns everyone with a conversation: unread first, then the most recent.
 function Pp.Threads()
 	local list = {}
 	for _, p in pairs(people) do
@@ -242,7 +245,6 @@ function Pp.Threads()
 	return list
 end
 
--- Everyone with a live status who hasn't joined.
 function Pp.Waiting()
 	local list = {}
 	for _, p in pairs(people) do
@@ -256,6 +258,7 @@ function Pp.Clear()
 	ns.Changed()
 end
 
+-- Updates who has joined and who has left.
 function Pp.SyncRoster()
 	local inGroup = {}
 	for _, m in ipairs(ns.Run.Members()) do
@@ -285,18 +288,17 @@ local function ClassAndLevel(guid)
 end
 
 local function OnWhisper(text, sender, guid)
+	if T.asleep then return end
 	if issecretvalue(text) or issecretvalue(sender) then return end
 	local name = ns.Short(sender)
 	local p = people[name]
 	local run = ns.Run.Get()
 	if not p then
-		-- A stranger is kept only during a run, unless `collect` is "always".
 		if not run and T.db.collect ~= "always" then return end
 		p = Pp.Ensure(name)
 		p.status = ns.Parse.Wants(text) and "wants" or "whispered"
 	else
 		local was = p.status
-		-- "i can heal": remembered, so one click seats them.
 		local named = ns.Parse.RoleIn(text)
 		if named then p.said = named end
 		if was ~= "joined" then
@@ -304,9 +306,9 @@ local function OnWhisper(text, sender, guid)
 			if was == "asked" or was == "invited" then
 				p.status = verdict or "replied"
 			elseif was == "replied" and verdict then
-				-- A clear yes or no after some back and forth.
 				p.status = verdict
 			elseif not Pp.STATUS[was].live then
+				-- They'd said no, left or been passed on, and are talking again.
 				p.status = verdict == "yes" and "yes" or "replied"
 			end
 			if T.db.autoInvite and was == "asked" and verdict == "yes"
@@ -319,14 +321,15 @@ local function OnWhisper(text, sender, guid)
 	local class, level = ClassAndLevel(guid)
 	p.class, p.level, p.guid = class or p.class, level or p.level, guid or p.guid
 	AddLine(p, text, false)
-	-- Unread unless that thread is on screen.
+	-- `viewing` is the conversation open in the Replies tab.
 	if not (ns.char.open and Pp.viewing == name) then p.unread = p.unread + 1 end
-	-- A reply is news for the group's piece of the faded HUD's watch.
+	-- If the screen has faded out, bring the group's part of it back for 20 seconds.
 	local immersion = Shy.Immersion
 	if immersion and immersion.News then immersion.News("group", 20) end
 	ns.Changed()
 end
 
+-- Every whisper you send comes through here, whether this addon or you sent it.
 local function OnWhisperSent(text, target)
 	if issecretvalue(text) or issecretvalue(target) then return end
 	local p = people[ns.Short(target)]
@@ -336,8 +339,9 @@ local function OnWhisperSent(text, target)
 	ns.Changed()
 end
 
--- Invite results, matched against the client's localized system messages
+-- Invite results. The game only reports them as system messages.
 
+-- Turns a game string like "%s declines your invitation." into a pattern that captures the name.
 local function Pattern(template)
 	local escaped = template:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
 	return "^" .. escaped:gsub("%%%%s", "(.+)") .. "$"

@@ -1,22 +1,16 @@
--- ShyKeys: How to play: the guide, at the level the keys show
--- (Shy.Keys is written across this folder's files, in the order the TOC lists them.)
+-- The How to play guide: which keys to press, in order, at a given level. Pullout.lua has the small version that
+-- stays on screen.
 
 local ADDON, ns = ...
 
 local Shy, UI = Shy, Shy.UI
 local Keys = Shy.Keys
-local DB = ns.DB
-local Button, C, Drawn, ICON = ns.Button, ns.C, ns.Drawn, ns.ICON
-local Put, Theme = ns.Put, ns.Theme
+local C, Drawn, ICON, Theme = ns.C, ns.Drawn, ns.ICON, ns.Theme
 
----------------------------------------------------------------------------
--- How to play: the guide, at the level the keys show
----------------------------------------------------------------------------
-
--- PLAY: a step's row and its key's plate; the columns' gap; the most steps a column shows.
+-- Sizes. `apart` is the gap between the two columns, `most` the steps a column shows.
 local PLAY = { row = 32, plate = 22, slot = 22, apart = 24, most = 10, number = 24, pin = 20, glyph = 16 }
 
--- A key as its plate says it: "Q", "Shift Q", "Mouse 4", "Shift Mouse 4".
+-- "SHIFT-BUTTON4" becomes "Shift Mouse 4".
 local function Plate(key)
 	return (key:gsub("^SHIFT%-", "Shift "):gsub("BUTTON(%d)", "Mouse %1"))
 end
@@ -40,7 +34,7 @@ local function StepSet(self, i, step)
 	self.lastI, self.lastKey, self.lastName, self.lastWhen = i, step.key, step.name, step.when
 	self.lastIcon, self.lastAlert, self.lastUntrained, self.lastSpell = step.icon, alert, untrained, spell
 	self.number:Set(i, i == 1)
-	-- (a gamepad's button: its own glyphs in the plate's place, the picture after them)
+	-- A gamepad button shows its glyphs instead of a key plate.
 	local pad = Keys.IsPad(step.key) and ns.PadPlate ~= nil
 	if pad and not self.pad then
 		self.pad = ns.PadPlate(self, PLAY.glyph)
@@ -54,7 +48,7 @@ local function StepSet(self, i, step)
 		self.well:ClearAllPoints()
 		self.well:SetPoint("LEFT", pad and self.pad or self.plate, "RIGHT", 8, 0)
 	end
-	self.key:SetText(step.key and not pad and Plate(step.key) or "-")   -- (no key yet: still to train)
+	self.key:SetText(step.key and not pad and Plate(step.key) or "-")   -- no key: not trained yet
 	self:SetAlpha(untrained and 0.6 or 1)
 	self.plate:SetWidth(math.max(PLAY.plate, math.ceil(self.key:GetStringWidth()) + 12))
 	self.icon:SetTexture(step.icon or ICON)
@@ -67,13 +61,11 @@ local function StepSet(self, i, step)
 	self.spell = spell
 end
 
--- A step: its place in the order, the key you press (a keyed plate, as wide as its words), the ability's picture,
--- its name and when to press it under that. The ability's own card on its hover.
+-- One row: number, key, icon, ability name, and when to press it.
 local function Step(parent, width)
 	local row = CreateFrame("Frame", nil, parent)
 	row:SetSize(width, PLAY.row)
 	row:EnableMouse(true)
-	-- Its place in the order: the family's numbered pin (UI.NumberMark), the first lit in your color.
 	row.number = UI.NumberMark(row, PLAY.pin)
 	row.number:SetPoint("CENTER", row, "LEFT", PLAY.number / 2, 0)
 	row.plate = CreateFrame("Button", nil, row)
@@ -104,8 +96,7 @@ local function Step(parent, width)
 	return row
 end
 
--- Steps made ahead a few a frame while the /shy window is open (Keys.AheadSteps), taken by a guide as it shows
--- more of them; one finding none makes its own.
+-- Rows are slow to build, so Keys.AheadSteps builds spares over several frames while the /shy window is open.
 local spare, away = {}, CreateFrame("Frame")
 away:Hide()
 local function TakeStep(parent, width)
@@ -116,8 +107,8 @@ local function TakeStep(parent, width)
 	row:SetWidth(width)
 	return row
 end
--- Steps for a whole guide (what to stay in, and both lists at their longest), made until `deadline`: true once
--- they are there.
+-- Builds spares for one full guide: two lists and the stance row. Stops at `deadline` (debugprofilestop time) and
+-- returns true when there are enough.
 function Keys.AheadSteps(deadline)
 	while #spare < 2 * PLAY.most + 1 do
 		if debugprofilestop() > deadline then return false end
@@ -126,22 +117,21 @@ function Keys.AheadSteps(deadline)
 	return true
 end
 
--- How to play at the level the keys show (yours to start with): the bracket's levels and build, a sentence on how
--- fights go, then what to press in order against one enemy and against several, each as your key for the way you
--- move. f:Show(level) at a level; it follows the keys' slider.
+-- Builds the guide. f:Show(level) redraws it. It follows the level slider in Board.lua (SHY_KEYS_LEVEL).
+-- `cut` is for the /shy window, which builds its rooms over several frames: Shy.HubTurn ends a turn, and nothing
+-- is drawn until the room first calls Show.
 function Keys.Guide(parent, width, cut)
 	local f = CreateFrame("Frame", nil, parent)
 	local column = math.floor((width - PLAY.apart) / 2)
 	f.title = UI.Text(f, "", UI.TYPE.card, true, C.head)
 	f.title:SetPoint("TOPLEFT")
-	-- (the guide out on screen while you play, or put away again)
 	f.pull = UI.Button(f, "", 170, function() Keys.ShowGuide(not Keys.GuideShown()) end)
 	f.pull:SetPoint("TOPRIGHT", 0, 3)
 	local function Pulled() f.pull:SetLabel(Keys.GuideShown() and "Put the guide away" or "Pull out the guide") end
 	Pulled()
 	Shy:On("SHY_KEYS_GUIDE", Pulled)
 	if cut and Shy.HubTurn then Shy.HubTurn() end
-	-- (at your own level: what waits at your trainer, and what to buy first with the gold you have)
+	-- What to buy at your trainer. Only shown at your own level.
 	f.train = CreateFrame("Frame", nil, f)
 	f.train:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -6)
 	f.train:SetSize(width, 1)
@@ -156,7 +146,7 @@ function Keys.Guide(parent, width, cut)
 	f.tip:SetWidth(width)
 	f.tip:SetJustifyH("LEFT")
 	if cut and Shy.HubTurn then Shy.HubTurn() end
-	-- (what to stay in: the aura, stance or form your build keeps on, as a row of its own)
+	-- The aura, stance or form your build keeps on. Its row, f.keep, is built when first needed.
 	f.keepCaption = UI.Text(f, "", UI.TYPE.note, true, C.dim)
 	f.keepCaption:SetPoint("TOPLEFT", f.tip, "BOTTOMLEFT", 0, -14)
 	f.lists = {}
@@ -167,7 +157,6 @@ function Keys.Guide(parent, width, cut)
 		f.lists[i] = list
 		if cut and Shy.HubTurn then Shy.HubTurn() end
 	end
-	-- (a step's row made the first time a list is that long)
 	local function Row(list, n)
 		local row = TakeStep(f, column)
 		row:SetPoint("TOPLEFT", list.caption, "BOTTOMLEFT", 0, -6 - (n - 1) * PLAY.row)
@@ -175,11 +164,17 @@ function Keys.Guide(parent, width, cut)
 		return row
 	end
 	local top = GetMaxLevelForPlayerExpansion()
+	local function Yours() return math.max(1, math.min(top, UnitLevel("player"))) end
+	-- f.level is the level to show, nil for your own. Your own is never stored as a number, or the guide would stay on
+	-- the old level when you level up.
+	local function Keep(level) f.level = level ~= Yours() and level or nil end
+	-- `level` nil means your own. `kept` skips the redraw if nothing changed (Drawn in Board.lua). `mayCut` allows
+	-- ending the /shy window's turn partway, so pass it only from the room's build or refresh code.
 	function f:Show(level, kept, mayCut)
 		local mine = Keys.Mine()
-		level = level or math.max(1, math.min(top, UnitLevel("player")))
+		level = level or Yours()
+		Keep(level)
 		if Drawn(self, level, kept) then return end
-		self.level = level
 		if mayCut and Shy.HubTurn then Shy.HubTurn() end
 		local play = mine and Keys.Play(mine.jobs, mine.opts, level, mine.addon, Keys.Viewing())
 		if mayCut and Shy.HubTurn then Shy.HubTurn() end
@@ -193,7 +188,7 @@ function Keys.Guide(parent, width, cut)
 			self:SetSize(width, 24)
 			return
 		end
-		-- (the bracket's levels: from its own start to the next bracket's, for this build)
+		-- These steps apply until the next level where the guide changes.
 		local upto = top
 		for at in pairs(Keys.PlayLevels(mine.opts)) do
 			if at > play.from and at - 1 < upto then upto = at - 1 end
@@ -203,7 +198,7 @@ function Keys.Guide(parent, width, cut)
 		local span = upto > play.from and ("Levels %d to %d"):format(play.from, upto) or ("Level %d"):format(play.from)
 		self.title:SetText(span .. (build and (", " .. build) or ""))
 		local said
-		if level == math.max(1, math.min(top, UnitLevel("player"))) then
+		if level == Yours() then
 			if mayCut and Shy.HubTurn then Shy.HubTurn() end
 			local list, sum = Keys.Training(play)
 			said = Keys.TrainingSays(list, sum)
@@ -252,10 +247,9 @@ function Keys.Guide(parent, width, cut)
 		local kept = keep and (14 + 14 + 6 + PLAY.row - 6) or 0
 		self:SetSize(width, 24 + 6 + self.train:GetHeight() + 6 + math.ceil(self.tip:GetStringHeight()) + kept + 14 + 14 + 6 + most * PLAY.row)
 	end
-	-- (Out of sight, only the level is kept: it is drawn as it shows. A room kept for another width of the /shy
-	-- window, setup's tab and a class's page each have a guide of their own.)
+	-- Several guides can exist at once. A hidden one only stores the level and draws when it's shown.
 	Shy:On("SHY_KEYS_LEVEL", function(level)
-		if f:IsVisible() and (not cut or f.drawn) then f:Show(level, true) else f.level = level end
+		if f:IsVisible() and (not cut or f.drawn) then f:Show(level, true) else Keep(level) end
 	end)
 	Shy:On("SHY_KEYS_STANCE", function()
 		if f:IsVisible() and (not cut or f.drawn) then f:Show(f.level) end
@@ -263,8 +257,11 @@ function Keys.Guide(parent, width, cut)
 	Shy:On("SHY_KEYS_SCHEME", function()
 		if f:IsVisible() and (not cut or f.drawn) then f:Show(f.level, true) end
 	end)
-	-- (what you can afford at your trainer is said at your level: gold changed, it is drawn again as it shows)
-	Shy:On("SHY_MONEY", function() f.drawn = nil end)
+	-- Your gold decides what the training line says, so the next Show has to redraw. Keep f.drawn itself: the handlers
+	-- above read it to know if the guide has been drawn yet.
+	Shy:On("SHY_MONEY", function()
+		if f.drawn then f.drawn.what = nil end
+	end)
 	f:SetScript("OnShow", function(self)
 		if not cut or self.drawn then self:Show(self.level, true) end
 	end)
@@ -272,5 +269,5 @@ function Keys.Guide(parent, width, cut)
 	return f
 end
 
--- What the files after this one use.
+-- Used by later files.
 ns.Plate = Plate

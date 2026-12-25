@@ -1,21 +1,30 @@
--- The farm finder: every creature you could farm, ranked by gold an hour. A kill is worth its coin and everything it
--- drops at your prices (Worth.lua); a camp gives kills as fast as you fight, or as its spawns stand again (ShyQuest's
--- camps, from no one place); the way there, by the flights you know (ShyWay's journeys), is taken out of an hour.
--- A creature is weighed at its camps on your continent; one with none there only if a way there is known (never a
--- farm across the sea you couldn't be led to), and a way not yet known on your continent is reckoned as a run there.
--- Worked out over frames, a few creatures a frame.
+-- Ranks creatures to farm, by gold an hour or by how many of one item an hour.
 --
---   F.Rank([item], [level])  weighs every farm again (only those that drop `item`, given); SHY_FARM ("farms") as it goes.
---                      Asked with nothing changed that it was weighed by (Holds), the farms kept are said at once
---   F.List()           the farms, best first, and how the work stands: "working" | "done" | "missing" (no ShyQuest)
---   F.For([item])      the farms last weighed for `item` (nil: for gold), or nil; and whether a weighing is under way.
---                      Each weighing's answer is kept apart, so the finder and the auction house never undo the other
---     farm = { npc, name, low, high (levels), worth (copper a kill), kills (an hour), gross (copper an hour there),
---              net (copper an hour with the way there), trip (seconds there, or nil), going ("working" while the way
---              is worked out), camp = { map, x, y, continent, north, west, supply }, chance (how many of `item` a kill),
---              items (how many of `item` an hour with the way there) }; for one item, best by how many of it an hour
---   F.Pace()           seconds a kill takes you: your sessions' own, else ShyQuest's; and whether it is your own
---   F.K                the numbers it weighs by
+-- An hour is worth the kills you'd make times what each brings (Worth.lua), less the travel time. Kills are limited by
+-- how fast you fight and how fast the camp respawns. Camps come from ShyQuest, travel times from ShyWay.
+--
+-- There are over a thousand creatures, so a ranking is a job that runs for K.budget ms a frame:
+--   1. Work out what each creature could make at best, and put them in a heap (Bound, Push).
+--   2. Take the best first and look at its camps (Weighed). Keep the top K.ask. Stop once the rest can't beat them.
+--   3. Ask for the travel times of those (Trip).
+--   4. Wait up to K.settle seconds for the times still being worked out (Settle), then show the top K.show (Publish).
+--
+--   F.Rank([item], [level])  starts a ranking, or reuses the last one if nothing changed. Fires SHY_FARM "farms" at
+--                      the start and when done
+--   F.List()           the last ranking, best first, its state ("working" | "done" | "missing": ShyQuest is off), and
+--                      its item
+--   F.For([item])      the last ranking for that item, or for gold. Also whether any is running
+--   F.Pace()           seconds a kill takes, and whether that comes from your sessions
+--   F.K                the numbers below
+--
+-- A farm:
+--   npc, name, low, high (levels)
+--   worth              copper a kill
+--   kills, gross       kills and copper an hour, once there
+--   net                copper an hour with travel taken off
+--   trip               seconds to get there
+--   camp               { map, x, y, continent, north, west, supply = its spawns }
+--   chance, items      for an item: how many a kill, and how many an hour with travel taken off
 
 local ADDON, ns = ...
 local T = ns.T
@@ -25,36 +34,37 @@ local F = {}
 ns.Farms = F
 
 local K = {
-	above = 3,       -- levels over yours a creature may be (ShyQuest's own farm rule)
-	spread = 5,      -- levels a creature's range may span: wider is one that grows with the zone, its loot a high one's
-	fight = 45,      -- seconds a kill takes when your sessions don't say (ShyQuest's FIGHT)
-	session = 3600,  -- seconds of farming the way there is spread over
-	ask = 25,        -- the best this many by gold an hour there are asked the way to
-	show = 15,       -- ... and this many kept
-	near = 0.5,      -- camps at least this share as thick as the thickest are asked the way to
-	rare = 0.01,     -- for one item: creatures giving under this share of what its best dropper gives are left out
-	viable = 0.1,    -- of an item, the least its best dropper gives a kill for creatures to be a way to get it
-	budget = 3,      -- ms a frame the weighing takes
-	settle = 12,     -- seconds the list waits for the ways there before it is said
-	cut = true,      -- the way isn't asked to a farm that can't make the list anyway (Outdone)
-	run = 7,         -- yards a second you run, for a way there that isn't known
-	detour = 1.4,    -- ... and how much longer than a straight line the way round is taken to be
-	fewest = 20,     -- kills your sessions must hold before their pace counts
-	quickest = 12,   -- seconds a kill, at the quickest and slowest a pace is taken as
+	above = 3,       -- how many levels over you a creature may be. ShyQuest's FarmSpot uses the same
+	spread = 5,      -- widest level range. Creatures with wider ones scale with the zone
+	fight = 45,      -- seconds a kill takes until your sessions tell. ShyQuest uses the same
+	session = 3600,  -- seconds of farming the travel time is spread over
+	ask = 25,        -- how many farms get a travel time
+	show = 15,       -- how many are listed
+	near = 0.5,      -- camps with at least this share of the biggest one's spawns get a travel time
+	rare = 0.01,     -- for an item: skip creatures that drop less than this share of what the best one does
+	viable = 0.1,    -- fewest a kill for an item to be worth farming (F.Farmable)
+	budget = 3,      -- ms a frame
+	settle = 12,     -- seconds to wait for travel times
+	cut = true,      -- skip travel times for farms that can't make the list (Outdone)
+	run = 7,         -- running speed in yards a second, for guessing an unknown travel time
+	detour = 1.4,    -- the same: how much longer the way is than a straight line
+	fewest = 20,     -- kills needed before your own pace is used
+	quickest = 12,   -- limits for your pace, in seconds a kill
 	slowest = 120,
 }
 F.K = K
 
 local list, state, item = {}, nil, nil
-local job                   -- the weighing under way: { i, keys, level, pace, near, away, one (Weigh's table) }
-local weighed = {}          -- [item, or 0 for gold] = the farms that weighing found
-local asOf = {}             -- ... and the facts they were weighed by (Facts)
-local known = 0             -- moves as new ways come to light
+local job                   -- the ranking being worked out (F.Rank makes it)
+local weighed = {}          -- [item or GOLD] = finished ranking
+local asOf = {}             -- [item or GOLD] = what it was based on (Facts)
+local known = 0             -- goes up when travel times may have changed
 local GOLD = 0
 local driver = CreateFrame("Frame")
 driver:Hide()
 
-local keys                  -- every creature the data has, by ID
+-- Every creature ID in the loot data, sorted.
+local keys
 local function Keys()
 	if not keys then
 		keys = {}
@@ -74,13 +84,13 @@ function F.Pace()
 	return math.min(K.slowest, math.max(K.quickest, seconds / kills)), true
 end
 
--- Asking which creatures drop an item reads the data's text directly without substring copies
--- (Data/Loot.lua format: "coin^respawn^drops^rolls", where drops/rolls hold "id:chance[:count]" entries).
-local SCALE = 10000                 -- the data's chances are in hundredths of a percent
+-- Finding what drops an item. Reads the loot data's strings byte by byte to avoid garbage. Worth.lua describes the
+-- format.
+local SCALE = 10000
 local byte, sfind = string.byte, string.find
-local B_COLON, B_COMMA, B_ZERO, B_NINE = 58, 44, 48, 57
+local B_COLON, B_ZERO, B_NINE = 58, 48, 57
 
--- Returns the byte range of field `field` (3 = drops, 4 = rolls) in a "^"-separated creature string.
+-- Returns where a creature's drops (field 3) or shared tables (field 4) start and end. 1, 0 when there are none.
 local function FieldSpan(text, field)
 	local len = #text
 	local s1 = sfind(text, "^", 1, true)
@@ -93,7 +103,8 @@ local function FieldSpan(text, field)
 	return s3 + 1, len
 end
 
--- Scans "id:chance[:count]" entries in `text[pos..stop]` for `want` without allocating substrings.
+-- Returns how many of `want` (an item or table ID) one kill or roll gives on average, from text[pos..stop].
+-- whole: counts are whole numbers, not tenths.
 local function RateIn(text, pos, stop, want, whole)
 	if pos > stop then return 0 end
 	local p = pos
@@ -133,7 +144,7 @@ local function RateIn(text, pos, stop, want, whole)
 	return 0
 end
 
--- Which creatures roll each shared table: { [table] = { npc, ... } }, read once without gmatch allocations.
+-- Returns which creatures use each shared table: { [table] = { npc, ... } }.
 local rollers
 local function Rollers()
 	if rollers then return rollers end
@@ -162,12 +173,12 @@ local function Rollers()
 	return rollers
 end
 
--- The creatures that drop an item, and how many of it a kill gives: { [npc] = per }.
+-- Returns the creatures that drop an item, and how many a kill gives: { [npc] = per }.
 local function Droppers(want)
 	local out = {}
 	local loot = ns.loot
 	local first, after, opens = want .. ":", "," .. want .. ":", "^" .. want .. ":"
-	-- Its own drop: a creature whose drops name it.
+	-- A plain text search is quick, so it picks which records to read.
 	for npc, text in pairs(loot.creatures) do
 		if sfind(text, after, 1, true) or sfind(text, opens, 1, true) then
 			local p, stop = FieldSpan(text, 3)
@@ -175,7 +186,7 @@ local function Droppers(want)
 			if per > 0 then out[npc] = per end
 		end
 	end
-	-- Through a shared table that holds it: every creature that rolls it.
+	-- Then through shared tables.
 	for id, text in pairs(loot.tables) do
 		if sfind(text, after, 1, true) or sfind(text, first, 1, true) == 1 then
 			local each = RateIn(text, 1, #text, want, false)
@@ -195,7 +206,7 @@ local function Droppers(want)
 	return out
 end
 
--- The most of an item one kill gives, of every creature that drops it (0: none does). Kept by item.
+-- Returns how many of an item its best dropper gives a kill, or 0. Cached.
 local most = {}
 function F.Most(want)
 	local kept = most[want]
@@ -208,13 +219,12 @@ function F.Most(want)
 	return kept
 end
 
--- Whether creatures are a way to get an item: one of them drops it at least once in ten kills.
 function F.Farmable(want)
 	return F.Most(want) >= K.viable
 end
 
--- Filters camps already measured by Weighed to those on the player's continent (`camp.yards ~= nil`);
--- reuses `buf` when given to avoid transient camp list allocations.
+-- Returns the camps on your continent and false, or all of them and true when there are none. Weighed has set
+-- camp.yards, which is nil on other continents. buf: an old list to reuse.
 local function Home(camps, buf)
 	local home, n
 	for i = 1, #camps do
@@ -235,8 +245,8 @@ local function Home(camps, buf)
 	return camps, true
 end
 
--- Cached per-creature farm eligibility from ShyQuest in two flat tables (levels packed into low*256 + high).
--- fitName[npc] == false marks creatures that can never be farms (titled, quest givers, or wide level spread).
+-- Returns a creature's name and level range, or nil if it's no farm at any level: townsfolk (a title or quests) and
+-- wide level ranges (K.spread). Cached: fitName is false for those, fitLvl packs the levels as low * 256 + high.
 local fitName, fitLvl, fits = {}, {}, 0
 local function Fit(quest, npc)
 	local name = fitName[npc]
@@ -273,13 +283,13 @@ if Shy.Memory and Shy.Memory.Cache then
 	end, function() return fits end)
 end
 
--- True when creature `npc` is eligible to farm at `level`.
+-- Whether you could farm it at `level`.
 local function Farmer(quest, npc, level)
 	local name, low = Fit(quest, npc)
 	return name ~= nil and (low or 0) <= level + K.above
 end
 
--- A farm at one of its camps: kills an hour as fast as you fight or as its spawns stand again, whichever is slower.
+-- Puts a farm at one of its camps and works out its numbers there.
 function F.Camp(farm, camp)
 	farm.camp = camp
 	farm.kills = 3600 / math.max(farm.pace, farm.respawn / math.max(1, camp.supply))
@@ -289,9 +299,10 @@ function F.Camp(farm, camp)
 	if farm.chance then farm.items = farm.kills * farm.chance * share end
 end
 
--- Cached Way.Place handles per camp (weak-keyed so camps GC with ShyQuest's cache) and completed travel times
--- while standing near the same origin with unchanged terrain knowledge.
+-- ShyWay's place for each camp. Weak keys, so ShyQuest can still free its camps.
 local campPlace = setmetatable({}, { __mode = "k" })
+-- Travel times already known: by[npc] = { trip, camp }, `n` of them. They hold while you stay within 100 yards of
+-- `north`, `west` and `known` and `stale` don't change (SyncTripOrigin).
 local tripCache = { by = {}, n = 0, known = -1, stale = -1 }
 
 local function ClearTrips()
@@ -302,6 +313,7 @@ local function ClearTrips()
 	tripCache.continent, tripCache.north, tripCache.west = nil, nil, nil
 end
 
+-- Clears the travel times if they no longer hold for where you are (`facts`, from Facts). Call before using them.
 local function SyncTripOrigin(facts)
 	local stale = W.StaleCount and W.StaleCount() or 0
 	if not facts or facts.continent == nil then
@@ -322,8 +334,12 @@ if Shy.Memory and Shy.Memory.Cache then
 	Shy.Memory.Cache("farm: cached trips", ClearTrips, function() return tripCache.n end)
 end
 
--- The way to a farm's thicker camps by every ride you know: the quickest of them, its time taken out of an hour.
--- `here` is fetched once per turn by the caller to avoid redundant Way.Here() allocations.
+-- Asks ShyWay for the quickest way to one of a farm's bigger camps, and puts the farm there. It may need asking again:
+--   farm.going    "working" while the answer isn't final
+--   farm.paused   ShyWay used up its time for now, so ask again soon. When nil it's still loading terrain, and
+--                 SHY_TERRAIN says when to ask
+--   farm.known    there's a travel time
+-- here: Way.Here(), which callers fetch once for all farms.
 local function Trip(farm, here)
 	local Way = Shy.Way
 	if Way.missing then return end
@@ -350,8 +366,6 @@ local function Trip(farm, here)
 			end
 		end
 	end
-	-- (Paused: the way stopped on its own time, and goes on only when asked again. Working: the ground is still
-	-- being read, and says so with SHY_TERRAIN.)
 	local journey, going, paused = Way.Journey(here, farm.places)
 	farm.going, farm.paused = going, going == "working" and paused or nil
 	if journey then
@@ -370,8 +384,8 @@ local function Trip(farm, here)
 	end
 end
 
--- A farm whose way there isn't known once the wait is up: on your continent, a run there in a straight line with
--- room for the way round (K.detour) at K.run yards a second; on another continent, nowhere you could be sent (nil).
+-- Guesses the travel time of a farm that still has none. Returns nil to drop one on another continent, since you might
+-- have no way there.
 local function Reckon(farm)
 	if farm.known then return farm end
 	if farm.away then return nil end
@@ -382,24 +396,24 @@ local function Reckon(farm)
 	return farm
 end
 
--- Best first: by gold an hour, or for one item by how many of it an hour.
+-- Whether `a` ranks above `b`: more of the item an hour, or more gold an hour.
 local function Order(a, b)
 	if a.items and b.items and a.items ~= b.items then return a.items > b.items end
 	if a.net ~= b.net then return a.net > b.net end
 	return a.npc < b.npc
 end
 
--- The ways there come back one by one, each moving a farm's gold an hour and its place. Nothing is shown of them
--- until they are in, or K.settle seconds have gone (a way not known by then is reckoned, Reckon): the list is said
--- once, whole and in order, and then holds until it is weighed again.
-local settling   -- { farms, since, facts, at (the next to ask again), due (new ways came to light) } while they come in
+-- The ranking while its travel times come in, or nil: { farms, facts, since, at = next farm to ask, due = terrain has
+-- loaded }. Each time can change the order, so nothing is shown until they're all in or K.settle is up.
+local settling
 
--- A turn's stopwatch.
+-- When this frame's work started, and whether it has used its time.
 local turn = { started = 0 }
 local function Over()
 	return debugprofilestop() - turn.started > K.budget
 end
 
+-- Finishes the ranking and tells everyone.
 local function Publish()
 	local farms = settling and settling.farms
 	if not farms then return end
@@ -419,18 +433,17 @@ local function Publish()
 	ns.Changed("farms")
 end
 
--- As the weighing goes, the best K.ask by gold an hour are kept, those on your continent apart from the rest (Keep).
--- Weighed, they are asked the way (Trip, in turns of their own) and said once the ways are in. Those on your continent
--- come first: one elsewhere fills the list only where they don't.
+-- The top K.ask are kept in two lists: job.near on your continent, job.away elsewhere. Away ones are only used when
+-- there aren't enough near ones (Cut).
 
--- Whether one can't make the list: those on your continent fill it, and the last of them does better.
+-- Whether `one` can't make the top K.ask.
 local function Beaten(job, one)
 	local near = job.near
 	return #near >= K.ask and not Order(one, near[K.ask])
 end
 
--- Candidates by their bound (what each could make at most), in a flat parallel max-heap ordered by Order.
--- Avoids allocating 1,500+ per-creature record tables on cold weighings.
+-- A max-heap of creatures by the most they could make (Bound), in the same order as Order. job.n is its size. Three
+-- plain arrays, because a table for each of 1,500 creatures would be a lot of garbage.
 local heapNpc, heapNet, heapItems = {}, {}, {}
 local popped = {}
 
@@ -457,6 +470,7 @@ local function Push(job, npc, net, items)
 	end
 end
 
+-- Returns the best one as { npc, net, items }. It's the same table every time.
 local function Pop(job)
 	local n = job.n
 	popped.npc, popped.net, popped.items = heapNpc[1], heapNet[1], heapItems[1]
@@ -478,7 +492,8 @@ local function Pop(job)
 	return popped
 end
 
--- What a creature could make at most, at your pace with its spawns never short: net, items; nil when it brings nothing.
+-- Returns the most copper and items an hour a creature could make: endless spawns and no travel. nil when it's worth
+-- nothing.
 local function Bound(job, npc)
 	local worth = W.Worth(npc)
 	if not worth or worth <= 0 then return nil end
@@ -487,7 +502,8 @@ local function Bound(job, npc)
 	return most * worth, chance and most * chance or nil
 end
 
--- Evaluates one creature popped from the heap at its thickest camp on the player's continent into `job.one`.
+-- Works out a creature at its biggest camp, on your continent if it has one there. Returns nil without any camp.
+-- The result is job.one, reused every time. Keep copies it.
 local function Weighed(quest, npc, job)
 	local name, low, high = Fit(quest, npc)
 	local worth = name and W.Worth(npc)
@@ -508,7 +524,7 @@ local function Weighed(quest, npc, job)
 	return one
 end
 
--- Copies a kept candidate into a farm record, reusing an evicted candidate table when available.
+-- Copies job.one into a farm. reuse: a farm that dropped off the list, to fill again.
 local function Make(one, reuse)
 	local campBuf = reuse and not reuse.away and reuse.camps or nil
 	local camps, away = Home(one.all, campBuf)
@@ -520,6 +536,7 @@ local function Make(one, reuse)
 	return farm
 end
 
+-- Adds a farm to its list if it makes the top K.ask.
 local function Keep(job, one)
 	if one.away and #job.near >= K.ask then return end
 	local best = one.away and job.away or job.near
@@ -530,7 +547,8 @@ local function Keep(job, one)
 	if evicted then best[K.ask] = nil end
 	table.insert(best, at, Make(one, evicted))
 end
-local jobScratch = { away = {}, one = {}, known = {} }
+local jobScratch = { away = {}, one = {}, known = {} }   -- tables each job reuses
+-- Returns the farms that get a travel time.
 local function Cut(job)
 	local farms = job.near
 	for _, farm in ipairs(job.away) do
@@ -542,14 +560,11 @@ local function Cut(job)
 	return farms
 end
 
--- The way there only takes from a farm (net = gross × session / (session + trip), the trip never under nothing), and
--- its camp is the thickest one it could stand at: as weighed, before its way is asked, a farm is at its best. So once
--- K.show farms have their ways in, a farm whose best can't beat the last of them never makes the list, and its way
--- isn't asked (cut). The list is said in that order whichever continent each is on, so the bound holds for those on
--- yours and those elsewhere alike; elsewhere only decides who is asked at all (Cut).
---   Known(job, farm)     a farm whose way is in, done (not still being worked on): kept among the K.show best of
---                        those (job.known)
---   Outdone(job, farm)   whether it can't make the list
+-- Travel times are slow to work out, so farms that can't make the list are skipped. A travel time only ever lowers a
+-- farm, and it already sits at its biggest camp. So once K.show farms have theirs, one that ranks below all of those
+-- without a travel time will still be below them with one.
+
+-- Adds a farm with a final travel time to job.known, the best K.show of them.
 local function Known(job, farm)
 	local best = job.known
 	local at = #best + 1
@@ -558,6 +573,7 @@ local function Known(job, farm)
 	table.insert(best, at, farm)
 	best[K.show + 1] = nil
 end
+-- Whether a farm without a travel time can't make the list.
 local function Outdone(job, farm)
 	local best = job.known
 	return K.cut and #best >= K.show and not Order(farm, best[K.show])
@@ -568,7 +584,7 @@ local function Finish(farms, facts)
 	C_Timer.After(K.settle, function() if settling == mine then Publish() end end)
 end
 
--- New ways came to light: the farms still waiting for theirs are asked again, in the driver's turns.
+-- Terrain loaded, or you learned a flight path: asks again for the travel times still missing.
 function F.Terrain()
 	if settling then
 		settling.due = true
@@ -576,8 +592,8 @@ function F.Terrain()
 	end
 end
 
--- One turn of asking again: a way that paused on its own time is asked on every pass; one the ground is still being
--- read for, only once new ways came to light. Said once every way is in; at rest while only the ground is awaited.
+-- One frame of asking again for travel times (see Trip). Publishes when none are left. When only terrain is missing,
+-- the driver stops until F.Terrain.
 local function Settle()
 	local farms = settling.farms
 	local Way = Shy.Way
@@ -613,7 +629,7 @@ driver:SetScript("OnUpdate", Shy.Clocked("farm: farms weighed", function()
 		if settling then Settle() else driver:Hide() end
 		return
 	end
-	-- (ShyQuest went to sleep: the weighing stops and says so. It starts again as ShyQuest comes back.)
+	-- ShyQuest was turned off halfway. SHY_JOINED starts the ranking again.
 	if not quest then
 		job, list, state = nil, {}, "missing"
 		driver:Hide()
@@ -622,8 +638,8 @@ driver:SetScript("OnUpdate", Shy.Clocked("farm: farms weighed", function()
 	end
 	local keys = job.keys
 	if not job.ways then
-		-- Every creature you could farm goes on the heap by its bound. (What its worth reads is reckoned first, a thing
-		-- at a time: a creature that drops hundreds of things takes several turns, none of them long.)
+		-- Step 1: put every creature in the heap. W.Ready first, since one that drops hundreds of items can take
+		-- several frames.
 		while job.i <= #keys do
 			local npc = keys[job.i]
 			local who = Farmer(quest, npc, job.level)
@@ -635,8 +651,8 @@ driver:SetScript("OnUpdate", Shy.Clocked("farm: farms weighed", function()
 			end
 			if Over() then return end
 		end
-		-- Then the best bounds first, camps read only for those. A worth that moved since the bounds were taken is
-		-- bounded again as it is popped, and the order no longer proves the rest beaten: they are each looked at.
+		-- Step 2: best first, until the next can't make the top K.ask. If prices changed since step 1 (`fresh` is
+		-- false) the heap's order is out of date, so it can't stop early.
 		if job.n > 0 and Over() then return end
 		while job.n > 0 do
 			local top = Pop(job)
@@ -659,6 +675,7 @@ driver:SetScript("OnUpdate", Shy.Clocked("farm: farms weighed", function()
 		job.ways, job.w = Cut(job), 1
 		return
 	end
+	-- Step 3: travel times.
 	local ways = job.ways
 	SyncTripOrigin(job.facts)
 	local Way = Shy.Way
@@ -683,11 +700,8 @@ driver:SetScript("OnUpdate", Shy.Clocked("farm: farms weighed", function()
 	Settle()
 end))
 
--- What a weighing's answer holds for: your level and pace, what kills are worth (Worth's stamp: prices and your own
--- corpses), the ways known, and where you stand. Asked again with all of it the same, the answer kept is the answer.
--- Prices move all the time at the auction house: an answer that only they made old is weighed again at most once a
--- settle (K.settle), never for each price.
-local MOVED = 100           -- yards you may go from where a weighing stood and still keep its answer
+-- Everything a ranking depends on. While it's the same (Holds), the last ranking is reused.
+local MOVED = 100           -- yards you can move and still reuse it
 local function Facts(level, pace)
 	local continent, north, west = Shy.Here(true)
 	return { level = level, pace = pace, stamp = W.Stamp(), known = known, at = GetTime(),
@@ -698,6 +712,7 @@ local function Holds(was, now)
 	if was.level ~= now.level or was.pace ~= now.pace or was.known ~= now.known or was.continent ~= now.continent then
 		return false
 	end
+	-- Prices change constantly at the auction house, so a ranking stays good for K.settle seconds whatever they do.
 	if was.stamp ~= now.stamp and now.at - (was.at or 0) >= K.settle then return false end
 	return (was.north - now.north) ^ 2 + (was.west - now.west) ^ 2 <= MOVED * MOVED
 end
@@ -710,7 +725,7 @@ function F.Rank(want, level)
 		ns.Changed("farms")
 		return
 	end
-	settling = nil   -- (a weighing begun again: the old one's ways no longer matter)
+	settling = nil
 	level = level or UnitLevel("player")
 	local pace = F.Pace()
 	local facts = Facts(level, pace)
@@ -749,17 +764,16 @@ function F.For(want)
 	return weighed[want or GOLD], state == "working"
 end
 
--- (A level gained: the farms you could farm are others, every answer kept is old. New ways: the trips worked out.)
 Shy:On("SHY_TERRAIN", function()
 	known = known + 1
 	ClearTrips()
 	F.Terrain()
 end)
--- (The auction house saw a price or scan: queued lazily in O(1) so AH bursts never stall the frame.)
+-- From ShyAuction. Prices come in bursts, so they're only queued here.
 Shy:On("SHY_AUCTION", function(why, item)
 	if why == "price" and item then W.Defer(item) elseif why == "scan" or why == "price" then W.Defer() end
 end)
--- (ShyQuest back: a weighing that couldn't start is done now.)
+-- ShyQuest was turned on: starts the ranking that couldn't run without it.
 Shy:On("SHY_JOINED", function()
 	if state == "missing" and not T.asleep and Shy.addons.Quest then F.Rank(item) end
 end)
@@ -769,5 +783,5 @@ events:SetScript("OnEvent", Shy.Clocked("farm: a level gained", function(_, _, l
 	wipe(weighed)
 	wipe(asOf)
 	ClearTrips()
-	if state == "done" then F.Rank(item, level) end
+	if state == "done" or state == "working" then F.Rank(item, level) end
 end))

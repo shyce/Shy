@@ -1,64 +1,62 @@
--- Opening one of the game's windows from a click of ours, in the game's own hands. A toggle called from our code
--- (ToggleCharacter, ToggleTimeManager...) runs the window's scripts in our taint: a secret they read then throws
--- (the character window compares your health as it opens), and what they write stays tainted after. A press of the
--- game's own button for that window runs them as the game's. So a click of ours that opens one is made by a secure
--- button pressing the game's.
+-- Lets a button of ours open one of the game's windows without tainting it.
 --
---   Shy.GameClick.BUTTONS          what -> the game's button that opens it (its name, or a function giving it)
---   Shy.GameClick.Button(what)     that button: a name in BUTTONS, a global name or the button. Nil while it isn't
---                                  there (its part not loaded yet)
---   Shy.GameClick.Attrs(what)      a secure button's attributes that press it: { type = "click", clickbutton = b }.
---                                  The same table while the button is the same; nil while there is none. A table of
---                                  attributes comes back as it is. A menu row takes them as they are (SetSecure)
---   Shy.GameClick.Dress(widget, what, opts)   a widget of ours whose left click presses it. what: as Attrs takes,
---                                  or function(widget) -> one (the same table while it stays the same)
---        A secure button lies over the widget, on UIParent by coordinates. It is never parented or anchored to the
---        widget: a frame a protected one hangs from turns protected too, and ours must move, size and hide in a fight.
---        Attributes and places are set only out of a fight.
---        (default)  laid as the mouse comes onto the widget and put away as a fight begins: nothing stale lies over
---                   a widget that moves in one (words that grow on a bar)
---        opts.stay  it stands while the widget shows, follows it out of a fight and stays put through one (the
---                   minimap's buttons). Returns it; cover:Fit() lays it again now
---        opts.drag  a drag from it is the widget's      opts.hidden(widget) -> true: none over it now (stay)
---        opts.open  it only opens: none lies over the widget while the game's window is up, so the click is the
---                   widget's alone (the game's buttons shut what is open). true: the window in WINDOWS for `what`;
---                   or a window, its name, or function(widget) -> true while it is up. Only read, never touched
---     The widget hears the mouse through it: hover, press, and its clicks as its own OnClick (left and right while
---     laid under the mouse, every one standing), called (widget, button, false, pressed). pressed: the game's button was pressed for this left click. A left click
---     that comes without it came where none lay (a fight, or no such button): never call the game's toggle then.
+-- Calling the game's toggle (ToggleCharacter, ToggleTimeManager) from our code runs the window's scripts tainted.
+-- They then error on secret values, and what they write stays tainted. So an invisible secure button (the "cover")
+-- goes over our button, and clicking it presses the game's button for that window.
+--
+-- A cover is placed on UIParent by coordinates. Anchoring it to our widget would make the widget protected, and it
+-- has to move and hide in combat. Covers can only be placed or changed out of combat.
+--
+--   Shy.GameClick.BUTTONS          name -> the game's button: its global name, or a function that returns it
+--   Shy.GameClick.Button(what)     that button. `what` is a name in BUTTONS, a global name or a button. Nil if it
+--                                  isn't loaded.
+--   Shy.GameClick.Attrs(what)      the secure attributes that press it, or nil. The same table every time. A table of
+--                                  attributes passed in comes back unchanged. A menu row takes them with SetSecure.
+--   Shy.GameClick.Dress(widget, what, opts)   makes a left click on `widget` press it. `what` can also be a
+--                                  function(widget) that returns one; it must return the same table each time.
+--        opts.stay      keep a cover there all the time (the minimap's buttons), where combat leaves it. Returns the
+--                       cover; cover:Fit() places it again. Without it, a cover is placed when the mouse enters the
+--                       widget and removed when combat starts.
+--        opts.drag      pass drags on to the widget (stay only)
+--        opts.hidden    function(widget): true for no cover now (stay only)
+--        opts.open      only open, never close: no cover while the window is up. True looks the window up in WINDOWS
+--                       by `what`. Or give a window, its name, or function(widget) that returns true while it's up.
+--
+-- The widget's mouse scripts still run. Its OnClick is called with (widget, button, false, pressed), where
+-- `pressed` means the cover pressed the game's button. If a left click comes without it (in combat, or the button
+-- isn't there), don't call the game's toggle instead.
 
 local UI = Shy.UI
 
 local GC = {}
 Shy.GameClick = GC
 
--- Each checked against the game's own files for this client.
 GC.BUTTONS = {
 	character = "CharacterMicroButton", professions = "ProfessionMicroButton", spellbook = "SpellbookMicroButton",
 	talents = "TalentMicroButton", legacy = "LegacyMicroButton", questlog = "QuestLogMicroButton",
 	guild = "GuildMicroButton", groupfinder = "LFDMicroButton", collections = "CollectionsMicroButton",
 	journal = "EJMicroButton", menu = "MainMenuMicroButton",
-	clock = "TimeManagerClockButton",   -- (its part loads with the minimap's clock)
+	clock = "TimeManagerClockButton",   -- loads on demand
 	calendar = "GameTimeFrame",
 	map = function() return MinimapCluster and MinimapCluster.ZoneTextButton end,
 }
 
--- The window each one opens, where it is one frame: what opts.open = true reads.
+-- The window each one opens, for opts.open = true.
 GC.WINDOWS = {
 	character = "CharacterFrame", spellbook = "PlayerSpellsFrame", talents = "PlayerSpellsFrame",
 	clock = "TimeManagerFrame", map = "WorldMapFrame",
 }
 
--- Whether a game window is up: a frame, its name, or a function(widget). (A part not loaded yet: shut.)
+-- Whether a window is up. Takes the forms opts.open does. False if it isn't loaded.
 local function Up(window, widget)
 	if type(window) == "function" then return window(widget) == true end
 	if type(window) == "string" then window = _G[window] end
 	return type(window) == "table" and type(window.IsShown) == "function" and window:IsShown() == true
 end
 
-local made = setmetatable({}, { __mode = "k" })    -- the game's button -> the attributes that press it
-local lefts = setmetatable({}, { __mode = "k" })   -- attributes -> the same for the left button alone
-local dressed = setmetatable({}, { __mode = "k" }) -- widget -> true
+local made = setmetatable({}, { __mode = "k" })    -- the game's button -> its attributes
+local lefts = setmetatable({}, { __mode = "k" })   -- attributes -> the left button's version (Left)
+local dressed = setmetatable({}, { __mode = "k" }) -- widgets without opts.stay
 
 local function Frame(value)
 	return type(value) == "table" and type(value.Click) == "function"
@@ -89,7 +87,7 @@ function GC.Attrs(what)
 	return attrs
 end
 
--- The left button's alone: a right click does nothing secure, and is the widget's.
+-- Adds the "1" suffix, so only a left click does anything secure.
 local function Left(attrs)
 	if not attrs then return nil end
 	local left = lefts[attrs]
@@ -101,6 +99,7 @@ local function Left(attrs)
 	return left
 end
 
+-- Returns the attributes for the widget's cover, or nil if it shouldn't have one now.
 local function Of(widget)
 	local what = widget.shyGameClick
 	if type(what) == "function" then what = what(widget) end
@@ -112,7 +111,7 @@ local function Of(widget)
 	return Left(GC.Attrs(what))
 end
 
--- What /shy gameclick heard while it listened (nil: it isn't listening).
+-- /shy gameclick's log while it's running, else nil.
 local probe
 
 local function Named(f)
@@ -125,7 +124,7 @@ local function Note(text)
 	if probe then probe.lines[#probe.lines + 1] = ("%.2f  %s"):format(GetTime() - probe.at, text) end
 end
 
--- A click the cover took, told to the widget as its own.
+-- Passes a click on the cover to the widget's OnClick.
 local function Heard(widget, button, cover)
 	local pressed = button == "LeftButton" and cover:GetAttribute("type1") ~= nil
 	if probe then Note(("cover clicked: %s %s on %s, pressed %s"):format(Named(cover), tostring(button), Named(widget), tostring(pressed))) end
@@ -134,12 +133,11 @@ local function Heard(widget, button, cover)
 end
 
 ---------------------------------------------------------------------------
--- Laid under the mouse
+-- Covers placed on hover
 ---------------------------------------------------------------------------
 
--- (Only the two buttons a widget of ours listens for: the cover hears every one.) It stands in a layer above the
--- windows: seen in game, one laid in a window's own layer, levels above it, still let the window's button take the
--- click. It is only ever where the mouse is on the widget, and goes as the mouse leaves.
+-- Its strata is above the windows. In a window's strata, even at a higher level, the button under it still took
+-- the click (seen in game). The cover gets every mouse button; widgets only expect these two.
 local over = UI.SecureOver("ShyGameClick", { strata = "FULLSCREEN_DIALOG", level = 200, hover = Of, click = function(widget, button, cover)
 	if button == "LeftButton" or button == "RightButton" then Heard(widget, button, cover) end
 end })
@@ -150,11 +148,9 @@ local function Enter(widget)
 	if probe then Note(("mouse on %s: %s"):format(Named(widget), laid and ("laid " .. Named(laid)) or "none laid")) end
 end
 
--- The mouse on a dressed widget it never came onto as the widget saw it (a window shown under a still mouse, its
--- OnEnter set again since): the cursor's own look lays one there too. Only on the widget the mouse is really on.
+-- Catches a widget that got no OnEnter: a window that opened under a still mouse, or an OnEnter script replaced since.
 local function Look()
 	if InCombatLockdown() or (Shy.HUD and Shy.HUD.InHand()) then return end
-	-- (The game is asked once what the mouse is on, not each widget whether it is there.)
 	local foci = GetMouseFoci()
 	for i = 1, #foci do
 		if dressed[foci[i]] then return Enter(foci[i]) end
@@ -182,24 +178,24 @@ local function Watch(widget)
 		looking = true
 		Shy.Hover.OnCursor(Shy.Clocked("frame: a game click under the mouse", Look))
 	end
-	-- (Shown under the mouse: laid at once, the mouse needn't move.)
+	-- For a widget shown under a still mouse.
 	widget:HookScript("OnShow", OnWidgetShow)
 end
 
 ---------------------------------------------------------------------------
--- Standing
+-- Covers that stay (opts.stay)
 ---------------------------------------------------------------------------
 
-local FOLLOW = 0.25   -- seconds between looks at where its widget is (the minimap can be dragged)
+local FOLLOW = 0.25   -- seconds between position checks, since the widget can move
 local stays = {}
 
 local function Stay(widget, opts)
-	-- (Named: a gamepad's A is bound to it by name while the pad is on its widget, UI.SecureOverOf.)
+	-- It needs a name: the gamepad's A is bound to it by name (UI.SecureOverOf).
 	local name = "ShyGameClickStay" .. (#stays + 1)
 	local cover = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
 	UI.SecureCover(widget, cover, name)
 	cover:RegisterForClicks("AnyUp", "AnyDown")
-	-- (It acts as the mouse button is let go: a press that turns into a drag never opens the window.)
+	-- Act on release, so starting a drag doesn't open the window.
 	cover:SetAttribute("useOnKeyDown", false)
 	if opts.drag then cover:RegisterForDrag("LeftButton") end
 	cover:Hide()
@@ -242,7 +238,6 @@ local function Stay(widget, opts)
 		end
 		local scale = widget:GetEffectiveScale() / UIParent:GetEffectiveScale()
 		local x, y, w, h = left * scale, bottom * scale, widget:GetWidth() * scale, widget:GetHeight() * scale
-		-- (Looked at four times a second: only what changed is set.)
 		local strata, level = widget:GetFrameStrata(), widget:GetFrameLevel() + 10
 		if at.strata ~= strata then
 			at.strata = strata
@@ -261,7 +256,6 @@ local function Stay(widget, opts)
 		self:Show()
 	end
 
-	-- (A look every FOLLOW while it stands, none between.)
 	local Look = Shy.Clocked("frame: a game button's cover", function() cover:Fit() end)
 	cover:SetScript("OnShow", function()
 		if not cover.ticker then cover.ticker = C_Timer.NewTicker(FOLLOW, Look) end
@@ -279,7 +273,7 @@ local function Stay(widget, opts)
 	return cover
 end
 
--- A fight's end: every standing cover to where its widget now is.
+-- Widgets may have moved in combat.
 local afterFight = CreateFrame("Frame")
 afterFight:RegisterEvent("PLAYER_REGEN_ENABLED")
 afterFight:SetScript("OnEvent", function()
@@ -297,19 +291,19 @@ function GC.Dress(widget, what, opts)
 	end
 end
 
--- The covers laid under the mouse, on the screen now (tests).
+-- Returns the hover covers showing now.
 function GC.Shown()
 	return over:Shown()
 end
 
 ---------------------------------------------------------------------------
--- Finding faults: /shy gameclick
+-- /shy gameclick: a report for when a click doesn't open its window
 ---------------------------------------------------------------------------
--- Rest the mouse on a button that opens a game window. After a few seconds it reads what lies under the mouse,
--- then hears your clicks for a few more, and shows it all to copy.
+-- After `rest` seconds it lists what's under the mouse, logs your clicks for `listen` more, then opens the report in a
+-- box to copy.
 
 local PROBE = { rest = 5, listen = 10 }
-local heardGame = setmetatable({}, { __mode = "k" })   -- the game's buttons it listens to
+local heardGame = setmetatable({}, { __mode = "k" })   -- the game's buttons already hooked
 
 local function Where(f)
 	if type(f) ~= "table" or not f.GetFrameStrata then return Named(f) end

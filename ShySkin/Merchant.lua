@@ -1,46 +1,23 @@
--- The vendor: a counter. A window of our own in place of the game's (MerchantFrame), built for what a vendor is for:
--- in and out fast, nothing missed, no surprises. It is a desk (Shop.Desk): the game's window stays the panel the game
--- opens and closes, emptied and taking no mouse; ours is its child, in the make of the quest giver's window, so a
--- talk that leads to the goods turns into them where it stands; it flows to any size.
+-- The vendor window. It replaces MerchantFrame with a Shop.Desk: our window, shown as a child of Blizzard's emptied one.
 --
--- The band, the visit's chores: the vendor's face with a coin at its corner, who they are, then Repair all and Sell
--- junk as buttons with what each costs or makes, one press each, and pills of what was done and what to know (what
--- mending cost, what the junk made, how worn your gear is, bags nearly full).
--- A strip under it: All, For you (what a quest or your supplies ask for, gear ShyGear calls an upgrade, a recipe you
--- can learn and don't know) and Buyback, each with its count, and a search.
--- The sheet, on the window's own plain color:
---   to buy: the quest items this vendor sells that you still need (Shy.addons.Quest:Wanted(itemID)), then food,
---   water, potions or reagents to restock (Shy.addons.Quest:Supplies(itemIDs)), a card each with a button that buys
---   what is missing, and one button for them all; each stays for the visit, bought or not, so nothing moves under
---   the mouse.
---   for sale: every good, its picture (a stack's count on it, ShyGear's mark on an upgrade), its name in its
---   quality's color, its price under it, how many are left and how many you carry, and a word where it matters
---   (quest, restock, upgrade, can learn, known), in as few columns as hold them.
--- The foot, the purchase: your gold in its middle, and for the good you clicked a count at its left end (to step
--- or type, Max on the same plate) and Buy with the sum at its right end, so the count holds its place under the
--- mouse whatever Buy says; a hover beside the window says what is being bought, how many, and what it leaves you.
--- A right click still buys one at once; Shift is the game's own (a link, its split box); a drag picks it up.
+-- Names used in this file:
+--   band    the top strip: the vendor's face and role, Repair all, Sell junk, and pills (short status labels)
+--   strip   the row under it: All / For you / Buyback, the sort, and the search
+--   sheet   the scrolling part: swap cards, order cards, then the goods in columns
+--   foot    the bottom row: your gold, and the count and Buy for the good you picked
+--   good    an item the vendor sells (see ReadGoods)
+--   order   a card for something you need: quest items (Shy.addons.Quest:Wanted), then supplies to restock (:Supplies)
+--   swap    a card that trades older food or drink for a better one (Shy.addons.Quest:Swaps)
+-- Orders and swaps stay on screen for the whole visit, marked as bought, so nothing moves under the mouse.
 --
--- At the band's top right, with ShyBags: Sell, with how many things and what they come to. It turns the sheet into
--- what to sell (ShyBags' sale list, weighed by vendor and auction house prices and by ShyGear): junk, outgrown gear,
--- what isn't worth listing, all ticked; what the auction house pays more for and Misc (everything else a vendor buys),
--- not ticked. Each is under the family's group heads, a row each with why, the vendor's price and the auction
--- house's, the better one lit. Untick what you keep (ShyBags remembers it for ten levels, for good
--- at the highest); the foot's Sell sells the ticked, a few a second. The key at the top right reads Back to the goods
--- there, and turns the sheet back.
--- ShyBags reports its own selling and repairing as SHY_BAGS_SOLD / SHY_BAGS_REPAIRED; anything else is noticed as junk
--- or a repair cost that was there and is gone.
--- Blizzard's window stays on its first tab: its second blocks right-click selling (ContainerFrameItemButton_OnClick),
--- and switching tabs from here would write on its frame.
--- Buying one is Blizzard's MerchantItemButton_OnClick / _OnModifiedClick, handed a row of ours with the fields its
--- item buttons carry (ID, price, extendedCost, name, link, texture, count, showNonrefundablePrompt, SplitStack), so
--- every click and confirmation behaves as default; a count is BuyMerchantItem a purchase at a time, or Blizzard's
--- own confirmation where the game asks first. Something of yours let go of anywhere on the window is sold, through
--- Blizzard's own handlers.
--- A currency's vendor (Merchant's Favor's) sorts beside the strip: Best (for you: ShyGear's upgrades,
--- the most first, then what you can wear later, soonest first, then the rest, what you can't use last), Price or
--- Level (what you can wear now, highest first, then what you grow into); a good's word is what ShyGear found ("+4% damage", "at level 34", "can't use"). A vendor that takes a
--- currency shows what you have of it in the foot, beside your gold.
+-- With ShyBags there is also a sell page (visit.page == SELL), drawn from its SaleList. ShyBags reports what it sold
+-- and repaired with SHY_BAGS_SOLD and SHY_BAGS_REPAIRED. Other sales and repairs are inferred when the junk or the
+-- repair cost disappears.
+--
+-- Blizzard's window stays on its first tab. Its buyback tab blocks right-click selling
+-- (ContainerFrameItemButton_OnClick), and switching tabs from here would write to its frame.
+-- Right-clicks, Shift-clicks and drags on a row go through Blizzard's item button code, which reads the item from
+-- fields on the button (see Fields).
 -- Not included: single-item repair, guild repair, the spec filter.
 
 local ADDON, ns = ...
@@ -54,51 +31,50 @@ local Talk = Shy.Talk
 local WIN = Talk and Talk.WIN
 
 local L = {
-	strip = 24, stripTop = 8, stripFoot = 6,   -- the filter's strip under the band: its height, the room over and under it
-	stripGap = 6,                          -- between its two lines, where it takes two
-	search = 150, searchLeast = 96,        -- the search box, and the least it is worth showing at
-	top = 2,                               -- from the strip to the sheet's first line
-	cap = 18,                              -- a caption's line
-	card = 46, cardGap = 4, cardSlot = Slot.SIZES.medium, cardPad = 10,   -- an order: its height, the gap, its slot and inset
-	after = 8,                             -- from the last order to the list's caption
-	swap = 64, swapTop = 8, swapLine = 16, -- a swap: its height, its first line down from its top, a line's pitch
-	swapOld = 16, swapGap = 3, swapShow = 6,   -- ... an old one's picture, between two, the most of them shown
-	stepRoom = 330,                        -- the least room an order's words and keys have for its count to stand beside Buy
-	swapKeys = 96, swapKey = 22, swapFoot = 6, -- ... its count and its button, one over the other: their width and height, and up from its foot
-	row = 38, rowGap = 2, rowSlot = Slot.SIZES.medium, rowPad = 6,        -- a good: its height, the gap, its slot and inset
-	rowLeft = 6 + Slot.SIZES.medium + 9, rowEnd = 8,                      -- ... where its words start, and how far in they end
-	col = 196, colGap = 10, cols = 3,      -- a column's least width, between two, the most of them
-	bar = 6,                               -- the scroll bar's room, at the sheet's right: the goods keep as far from
-	                                       -- the window's one side as from its other
+	strip = 24, stripTop = 8, stripFoot = 6,   -- height, room above, room below
+	stripGap = 6,                          -- between its two lines in a narrow window
+	search = 150, searchLeast = 96,        -- hidden below the least width
+	top = 2,                               -- room above the sheet's first line
+	cap = 18,                              -- a caption's height
+	card = 46, cardGap = 4, cardSlot = Slot.SIZES.medium, cardPad = 10,   -- an order card
+	after = 8,                             -- from the last card to the next caption
+	swap = 64, swapTop = 8, swapLine = 16, -- a swap card: height, top inset, line height
+	swapOld = 16, swapGap = 3, swapShow = 6,   -- the old items' icons: size, gap, most shown
+	stepRoom = 330,                        -- least room for an order card to show a count beside Buy
+	swapKeys = 96, swapKey = 22, swapFoot = 6, -- a card's count and button: width, height, bottom inset
+	row = 38, rowGap = 2, rowSlot = Slot.SIZES.medium, rowPad = 6,        -- a good's row
+	rowLeft = 6 + Slot.SIZES.medium + 9, rowEnd = 8,                      -- its text's left and right insets
+	col = 196, colGap = 10, cols = 3,      -- least column width, gap, most columns
+	bar = 6,                               -- room for the scroll bar, so both side margins match
 	under = 12,                            -- under the last row
-	pills = -44,                           -- the band's second line, under who the vendor is
-	count = 128, key = 22,                 -- the foot's count (its steps, the number and Max on one plate), and its height
-	apart = 12,                            -- between your gold and what stands at either end of the foot
-	buyPad = 34,                           -- Buy's room round its words, and the Sell key's
-	silver = 100,                          -- the copper in a silver
-	buys = 10,                             -- the most purchases one press of Buy makes
-	tight = 4,                             -- this few bag slots free is worth saying
-	orders = 4,                            -- orders shown at once
+	pills = -44,                           -- y of the band's second line
+	count = 128, key = 22,                 -- the foot's count: width and height
+	apart = 12,                            -- least gap on either side of your gold
+	buyPad = 34,                           -- Buy's and Sell's width beyond their text
+	silver = 100,                          -- copper in a silver
+	buys = 10,                             -- most purchases per press of Buy
+	tight = 4,                             -- free bag slots at which the band warns you
+	orders = 4,                            -- most order cards
 	lag = 0.6,                             -- seconds for ShyQuest to read a changed quest log (it polls at 4 Hz)
-	asked = 3,                             -- seconds a sell or repair click stands as done before the game says so
+	asked = 3,                             -- seconds a sell or repair click shows as done without the game confirming
 }
 local DOT = " \194\183 "
-local ALL, FOR_YOU, BACK = 1, 2, 3   -- the strip's choices
-local BEST, CHEAP, LEVEL = 1, 2, 3   -- a gear vendor's sorts
+local ALL, FOR_YOU, BACK = 1, 2, 3   -- visit.mode
+local BEST, CHEAP, LEVEL = 1, 2, 3   -- visit.sort, for vendors that take a currency
 
 local WORDS = {
 	title = "Vendor", modes = { "All", "For you", "Buyback" }, search = "Search", sorts = { "Best", "Price", "Level" },
-	cant = "can't use", worse = "no better", same = "about the same", atLevel = "at level %d", needs = "needs level %d",
+	cant = "can't use", worse = "no better", same = "about the same", atLevel = "at level %d",
 	skill = "needs %d skill", trade = "another trade", cantWear = "can't wear it",
 	buy = "TO BUY", sale = "FOR SALE", forYou = "FOR YOU", sold = "BUY BACK",
 	none = "Nothing for sale", noBack = "Nothing to buy back", noneForYou = "Nothing here stands out for you",
 	noFind = "Nothing by that name",
 	hint = "Click to choose how many", hintOne = "Right-click buys one", hintBack = "Click to buy it back",
 	gear = "Gear %d%%", worn = "Gear worn", repairs = "Repairs", repaired = "Repaired", guild = "Repaired by the guild",
-	soldJunk = "Sold junk", full = "Bags full", room = "Bags: %d free",
+	soldAll = "Sold", full = "Bags full", room = "Bags: %d free",
 	all = "Buy all", repair = "Repair all", sell = "Sell junk", short = "Not enough gold", max = "Max",
-	asksAll = "The game asks before buying these, so use each one's own button.",
-	asksSome = "The game asks before buying some of these, so use their own buttons.",
+	asksAll = "The game asks before buying these, so buy them one by one.",
+	asksSome = "The game asks before buying some of these, so buy those one by one.",
 	buyN = "Buy %d", buyIt = "Buy", buying = "Buying", times = "%d \195\151 %s", leaves = "Leaves you", done = "Bought", of = "%d of %d", out = "sold out", left = "%d left", have = "you have %d",
 	quest = "quest", restock = "restock", upgrade = "upgrade", learn = "can learn", known = "known", better = "better",
 	swapCap = "BETTER %s HERE", swapAnd = " AND ", swap = "Swap", swapped = "Swapped", swapSell = "Sell old",
@@ -110,24 +86,25 @@ local WORDS = {
 	onePurchase = "One purchase buys %d of the %d you need.", noneLeft = "The vendor has none left.",
 	gone = "The vendor has none left",
 	sellKey = "Sell", goodsKey = "Back to the goods", sellIt = "Sell", selling = "Selling %d of %d",
-	sellNone = "Nothing in your bags a vendor should have.",
+	sellNone = "Nothing in your bags to sell.",
 	sellGroups = { junk = "Junk", outgrown = "Outgrown gear", plain = "Not worth listing", house = "Better at the auction house", misc = "Misc" },
 	sellSays = { junk = "Grey items and leftovers from finished quests.", outgrown = "Bound gear worse than what you wear, or that you can't use.",
 		plain = "The auction house pays no more for these than a vendor.", house = "The auction house pays more. Tick one to sell it here anyway.",
-		misc = "Everything else in your bags. Nothing here is ticked until you tick it." },
+		misc = "Everything else a vendor buys. Tick what you want to sell." },
 	vendorPays = "Vendor", housePays = "Auction", noPrice = "not known",
 	sellTip = "Untick what you want to keep. You won't be asked about it again for ten levels.",
 	sure = "Buy %s for %s?", final = "You can't sell it back for what you paid.",
-	choose = "Choose", buyBack = "Buy back", fewer = "Fewer", more = "More",   -- (the gamepad's)
+	choose = "Choose", buyBack = "Buy back", fewer = "Fewer", more = "More",   -- gamepad footer
 }
-local SELL = "sell"   -- the sheet as what to sell
+local SELL = "sell"   -- visit.page on the sell page
 
 local M              -- the module
-local desk           -- our window (Shop.Desk)
-local own = { cards = {}, swaps = {}, rows = {}, sellHeads = {}, sellRows = {}, yield = {} }   -- our frames, made once
-local visit = {}     -- this visit: mode, pick, count, find, orders, swaps, owed, known, sold, repaired, selling, repairing, role, waiting, keyWide
-local SWAP = { none = {} }   -- older food and drink swapped for better (below)
+local desk           -- the Shop.Desk
+local own = { cards = {}, swaps = {}, rows = {}, sellHeads = {}, sellRows = {}, yield = {} }   -- our frames
+local visit = {}     -- state of this visit, wiped when the vendor closes
+local SWAP = { none = {} }   -- the swap cards' functions. none: a shared empty list
 local goods = {}     -- the vendor's items, as last read
+-- Tables reused between draws.
 local SCRATCH = {
 	parts = {}, said = {}, facts = {}, factPool = {}, list = {}, nodes = {},
 	goodsPool = {}, wallet = { has = {} }, walletPool = {},
@@ -148,7 +125,7 @@ local function Ink(fs, c)
 	fs:SetTextColor(c[1], c[2], c[3])
 end
 
--- Lightweight row FontString without per-row UI.Words opts table or Theme.Wear watcher (recolored in RecolorMerchant).
+-- Cheaper than UI.Words for the many rows: the theme doesn't watch it, so RecolorMerchant must recolor it.
 local function RowText(parent, font, color)
 	local t = parent:CreateFontString(nil, "OVERLAY")
 	t:SetFontObject(font)
@@ -184,8 +161,7 @@ end
 
 -- Reading the vendor
 
--- A recipe you already know: the game says so on its tooltip. Asked once a visit for each (the answer is kept
--- once the tooltip has its lines).
+-- Whether you know a recipe. Only its tooltip says so. Cached for the visit once the tooltip has loaded.
 local function Known(g)
 	local known = visit.known or {}
 	visit.known = known
@@ -202,8 +178,7 @@ local function Known(g)
 	return found
 end
 
--- What a good is to you: how many you carry, whether ShyGear calls it an upgrade ("upgrade", or "later" for one a
--- level or two off), and for a recipe whether you know it or could learn it.
+-- Fills in what a good means to you. g.gear is ShyGear's mark: "upgrade", "later" (you can't wear it yet) or nil.
 local function Insight(g)
 	g.have = g.id and C_Item.GetItemCount(g.id) or 0
 	local gear = Shy.addons.Gear
@@ -217,7 +192,7 @@ local function Insight(g)
 	if g.id and select(6, C_Item.GetItemInfoInstant(g.id)) == Enum.ItemClass.Recipe then
 		g.known = Known(g)
 		g.learn = not g.known and g.info.isUsable == true
-		-- A recipe is worth what it makes: that item judged as gear (and its level), your skill against its rank.
+		-- A recipe is judged by the item it makes. teach: { made item (0: none), skill line, skill needed }.
 		local teach = ns.recipeTeaches and ns.recipeTeaches[g.id]
 		if teach then
 			g.recipe = true
@@ -236,8 +211,7 @@ local function Insight(g)
 	end
 end
 
--- The currencies this vendor takes (Merchant's Favor), in the order its goods first ask them: { id, icon, have }; and
--- what a good costs in the first one it asks (g.spend), to sort by.
+-- Adds the good's currencies to visit.wallet ({ id, icon, have }). g.spend: its price in the first one, for sorting.
 local function Costs(g)
 	if not g.info.hasExtendedCost then return end
 	for i = 1, GetMerchantItemCostInfo(g.index) or 0 do
@@ -302,12 +276,12 @@ local function ReadGoods()
 	for i = gn + 1, #goods do goods[i] = nil end
 end
 
--- An item's quality and its color, or nil while the item isn't cached.
+-- nil while the item isn't cached.
 local function Quality(link)
 	if not link then return nil end
 	local quality = select(3, C_Item.GetItemInfo(link))
 	if not quality then
-		visit.waiting = true   -- until GET_ITEM_INFO_RECEIVED
+		visit.waiting = true   -- GET_ITEM_INFO_RECEIVED then reads the goods again
 		return nil
 	end
 	local r, g, b = QualityRGB(quality)
@@ -315,7 +289,7 @@ local function Quality(link)
 	return quality
 end
 
--- An item's name in its quality's color, and its slot saying the quality.
+-- Colors an item's name and slot by quality.
 local function Dress(text, slot, link)
 	local quality, r, g, b = Quality(link)
 	if r then
@@ -328,7 +302,7 @@ local function Dress(text, slot, link)
 	slot:Quality(quality)
 end
 
--- An item's price text: gold plus any alternate currencies.
+-- The price of one purchase as text: gold, then other currencies.
 local function Price(g)
 	local info = g.info
 	local price = info.price or 0
@@ -382,14 +356,14 @@ local function Room()
 	return C_Container.CalculateTotalNumberOfFreeBagSlots()
 end
 
--- From ShyQuest: missing, quest title, have, need.
+-- Returns missing, quest title, have, need. nil when no quest needs it.
 local function Wanted(id)
 	local quest = Shy.addons.Quest
 	if not id or not quest or not quest.Wanted then return nil end
 	return quest:Wanted(id)
 end
 
--- Sets the fields Blizzard's click code reads from its item buttons, on a button of ours.
+-- Sets the fields Blizzard's click and confirmation code reads from an item button.
 local function Fields(button, g)
 	local info = g.info
 	button:SetID(g.index)
@@ -401,8 +375,8 @@ local function Fields(button, g)
 	button.hasItem = true
 end
 
--- How many to buy for `missing`: whole vendor stacks, capped by one purchase's maximum, the
--- vendor's stock and your gold (or `money`). Returns that, its cost, the uncapped-by-gold count and its cost.
+-- One purchase toward `missing`, in whole vendor stacks. money: copper to spend, all your gold by default.
+-- Returns the count and cost you can afford, then the count and cost with gold ignored.
 local function Plan(g, missing, money)
 	local info = g.info
 	local stack = math.max(1, info.stackCount or 1)
@@ -413,17 +387,17 @@ local function Plan(g, missing, money)
 	local price = info.price or 0
 	local qty = want
 	if price > 0 then qty = math.min(qty, math.floor((money or GetMoney()) / price) * stack) end
-	if qty > 0 and CanAffordMerchantItem(g.index) == false then qty = 0 end   -- alternate currencies
+	if qty > 0 and CanAffordMerchantItem(g.index) == false then qty = 0 end   -- covers other currencies
 	return qty, math.floor(price * qty / stack + 0.5), want, math.floor(price * want / stack + 0.5)
 end
 
--- Whether the game buys a good without asking first.
+-- Whether the game sells it without a confirmation.
 local function Direct(g)
 	local info = g.info
 	return not info.hasExtendedCost and (info.price or 0) < MERCHANT_HIGH_PRICE_COST and C_MerchantFrame.IsMerchantItemRefundable(g.index)
 end
 
--- The good picked for the foot's purchase, while it is still on the list.
+-- The good picked for the foot, or nil.
 local function Picked()
 	if not visit.pick or (visit.mode or ALL) == BACK then return nil end
 	for _, g in ipairs(goods) do
@@ -431,9 +405,9 @@ local function Picked()
 	end
 end
 
--- The most of a good one press of Buy takes, and what it comes in: whole stacks, as many purchases as L.buys (one,
--- where the game asks first), within the vendor's stock, your gold and your bags.
-local function Most(g)
+-- Returns the most one press of Buy can take, the vendor's stack size, and the most per purchase.
+-- A press makes up to L.buys purchases, or one when the game asks to confirm. money: as for Plan.
+local function Most(g, money)
 	local info = g.info
 	local stack = math.max(1, info.stackCount or 1)
 	local per = GetMerchantItemMaxStack(g.index) or stack
@@ -441,14 +415,14 @@ local function Most(g)
 	local most = Direct(g) and per * math.min(L.buys, math.max(1, Room())) or per
 	if info.numAvailable and info.numAvailable >= 0 then most = math.min(most, info.numAvailable * stack) end
 	local price = info.price or 0
-	if price > 0 then most = math.min(most, math.floor(GetMoney() / price) * stack) end
+	if price > 0 then most = math.min(most, math.floor((money or GetMoney()) / price) * stack) end
 	if most > 0 and CanAffordMerchantItem(g.index) == false then most = 0 end
 	return most, stack, per
 end
 
 -- Clicks
 
--- The stack split popup's callback, as Blizzard's item button handles it.
+-- The stack split popup calls this on the row, as it does on Blizzard's item buttons.
 local function SplitStack(button, split)
 	if button.extendedCost or button.showNonrefundablePrompt then
 		MerchantFrame_ConfirmExtendedItemCost(button, split)
@@ -457,9 +431,8 @@ local function SplitStack(button, split)
 	end
 end
 
--- Something of yours let go of on the window is sold. The game's own window lies under ours for that while you
--- hold it (Theirs). Should a row or the ground get it all the same, the game's handlers are called from here, as
--- on its window: it is never dead.
+-- Dropping an item on the window sells it. While you hold one, Shop.Theirs lets Blizzard's window take the drop.
+-- These two cover a drop that still lands on a row or the background.
 local function Drop()
 	local drop = MerchantFrame:GetScript("OnReceiveDrag")
 	if drop then drop(MerchantFrame) end
@@ -471,11 +444,10 @@ local function Release()
 	if up then up(MerchantFrame) end
 end
 
--- A good clicked is the foot's purchase; clicked again, it is let go.
 local function Pick(g)
 	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 	if own.count then own.count.box:ClearFocus() end
-	visit.wide = nil   -- Buy's width is held for one good
+	visit.wide = nil   -- DrawFoot keeps Buy's width per good
 	if visit.pick == g.index then
 		visit.pick, visit.count = nil, nil
 	else
@@ -498,14 +470,13 @@ local function RowClick(self, button)
 	elseif GetCursorInfo() then
 		Drop()
 	elseif self.good then
-		-- (On a gamepad, a good picked: the pad goes on to Buy, and B there comes back here. Picked again, it stays.)
+		-- On a gamepad, picking moves on to Buy, and B comes back here. Picking the same good again keeps it.
 		if not (UI.PadOn() and visit.pick == self.good.index) then Pick(self.good) end
 		local buy = own.b.buy
 		if visit.pick == self.good.index and buy:IsVisible() then Shop.Step(own.box, MerchantFrame, buy, self) end
 	end
 end
 
--- The game's tooltip at the picture's top right corner.
 local function RowEnter(self)
 	UI.GameTipAt(self, self.icon)
 	local id = self:GetID()
@@ -514,7 +485,7 @@ local function RowEnter(self)
 		ShowBuybackSellCursor(id)
 	else
 		GameTooltip:SetMerchantItem(id)
-		-- SetMerchantItem already triggers GameTooltip_ShowCompareItem when ShouldDoItemComparison is true; avoid duplicating it.
+		-- SetMerchantItem already compares when ShouldDoItemComparison is true.
 		if self.good and self.good.wearable and not (TooltipUtil and TooltipUtil.ShouldDoItemComparison(GameTooltip))
 			and not (ShoppingTooltip1 and ShoppingTooltip1:IsShown()) then
 			GameTooltip_ShowCompareItem(GameTooltip)
@@ -529,8 +500,8 @@ local function RowLeave()
 	ResetCursor()
 end
 
--- The secure button laid over a row takes the mouse from it, and hands its hover back. The row keeps its tooltip
--- through that: it is built once a hover, not again as the button comes.
+-- Pointing at a row puts a secure button over it (own.carry), which takes the mouse and passes the hover back.
+-- Checking for it keeps the tooltip from being built twice.
 local function Covered(self)
 	local b = self.over
 	return b ~= nil and b.widget == self and b:IsShown() and b:IsMouseOver()
@@ -540,8 +511,8 @@ local Pointed = Shy.Clocked("skin: a vendor's row pointed at", function(self)
 	local tipUp = GameTooltip:IsOwned(self) and GameTooltip:IsShown()
 	if not tipUp then RowEnter(self) end
 	self.hot:Show()
-	-- A good is dragged off its row by the game's own code: a secure button under the mouse takes the drag, and
-	-- hands the click back. (Not for the gamepad's highlight: it drags nothing, and the button would stay.)
+	-- The secure button picks the good up on a drag, so the pickup isn't addon code. Clicks come back to the row.
+	-- Not on a gamepad: there is nothing to drag, and the button would stay.
 	if UI.PadOn() or (tipUp and Covered(self)) then return end
 	self.over = own.carry:Under(self, own.area)
 end)
@@ -560,7 +531,7 @@ local function RowHide(self)
 	if self.hasStackSplit == 1 then StackSplitFrame:Hide() end
 end
 
--- What n of a good cost, in words: its gold and what else it takes.
+-- The price of n items as text: gold, then other currencies.
 local function Cost(g, n)
 	local info = g.info
 	local stack = math.max(1, info.stackCount or 1)
@@ -582,8 +553,8 @@ local function Cost(g, n)
 	return table.concat(parts, " ")
 end
 
--- A purchase the game asks about first, in gamepad mode: the game's own question is never shown from here
--- (UI.GamePopupShow), so it is asked in ours, and its yes buys as the game's does. True when asked.
+-- Opening Blizzard's confirmation from addon code breaks its gamepad mode (see UI.GamePopupShow), so on a gamepad
+-- this shows our dialog instead. Returns true when it did.
 local function Sure(owner, g, n)
 	if not UI.PadOn() then return false end
 	local index = g.index
@@ -593,13 +564,12 @@ local function Sure(owner, g, n)
 	return true
 end
 
--- Buys what the order on this button still needs. A purchase the game confirms first (alternate
--- currency, non-refundable, high price) goes through Blizzard's own popup.
+-- An order card's Buy. Purchases the game confirms go through Blizzard's popup.
 local function BuyOrder(self)
 	local order = self.order
 	local g = order and order.good
 	if not g or order.missing <= 0 then return end
-	-- (With a count on its card: as many as that says.)
+	-- n: the card's count, when it has one.
 	if self.n then return SWAP.Buy(g, self.n) end
 	local qty = Plan(g, order.missing)
 	if qty <= 0 then return end
@@ -613,15 +583,21 @@ local function BuyOrder(self)
 	end
 end
 
--- What "Buy all" buys: { { good, qty }, ... }, its cost, and whether an order was left to its own button.
+-- What Buy all buys: { { good, qty }, ... }, the cost, and whether an order was skipped because the game asks first.
 local function All()
 	local list, money, cost, left = {}, GetMoney(), 0, false
 	for _, order in ipairs(visit.orders or {}) do
 		local g = order.good
 		if g and order.missing > 0 then
 			if Direct(g) then
-				-- (A count stepped on its card is the count.)
-				local qty, spent = Plan(g, order.stock and visit.counts and visit.counts[order.key] or order.missing, money)
+				local qty, spent = Plan(g, order.missing, money)
+				if order.stock then
+					-- As on the card: several purchases if needed. visit.counts: counts you changed on a card.
+					local most, stack = Most(g, money)
+					local want = visit.counts and visit.counts[order.key] or order.missing
+					qty = math.min(math.ceil(want / stack) * stack, most)
+					spent = math.floor((g.info.price or 0) * qty / stack + 0.5)
+				end
 				if qty > 0 then
 					list[#list + 1] = { good = g, qty = qty }
 					money, cost = money - spent, cost + spent
@@ -635,11 +611,10 @@ local function All()
 end
 
 local function BuyAll()
-	for _, buy in ipairs((All())) do BuyMerchantItem(buy.good.index, buy.qty) end
+	for _, buy in ipairs((All())) do SWAP.Buy(buy.good, buy.qty) end
 end
 
--- The foot's Buy: the picked good, as many as its count says. One the game asks about first goes to Blizzard's own
--- confirmation, a purchase's worth; any other is bought a purchase at a time.
+-- The foot's Buy.
 local function BuyPicked(self)
 	local g = Picked()
 	if not g then return end
@@ -663,8 +638,7 @@ local function BuyPicked(self)
 	end
 end
 
--- The foot's purchase, said in a hover: what and how many with the sum, then what it leaves you, or why it can't
--- be bought.
+-- The purchase tooltip's content: the item, count and price, then what it leaves you or why you can't buy it.
 local function Deal()
 	local g = Picked()
 	if not g then return nil end
@@ -683,15 +657,15 @@ local function Deal()
 	return { strip = WORDS.buying, sections = { { rows = rows } } }
 end
 
--- Shows it beside the window, level with the foot (as a good's tooltip stands beside its row, on the side with
--- room, never over the goods), or says it again there as the count changes.
+-- Shows it beside the window, or updates it as the count changes.
 local function Tell()
 	local content = Deal()
 	if content then Shy.Hover.Show(own.deal, content, { at = UI.Beside(desk.box, own.deal, { up = true }), keep = false }) end
 end
 
--- After a sell or repair click the window shows it as done at once (which also blocks a double
--- click). If the game hasn't confirmed within L.asked seconds, the button comes back.
+-- A sell or repair click shows as done at once, which also blocks a second click. If the game hasn't confirmed it
+-- within L.asked seconds, Asked undoes that and the button comes back.
+-- key: "selling" or "repairing". sum: the visit field the amount is added to, "sold" or "repaired".
 local function Ask(key, sum, amount)
 	visit[key] = { at = GetTime(), sum = sum, amount = amount }
 	visit[sum] = (visit[sum] or 0) + amount
@@ -729,7 +703,6 @@ local function Repair()
 	Stale()
 end
 
--- A gear vendor's sort.
 local function SetSort(i)
 	if (visit.sort or BEST) == i then return end
 	PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB)
@@ -738,7 +711,6 @@ local function SetSort(i)
 	Refresh()
 end
 
--- The strip's choice.
 local function SetMode(i)
 	if (visit.mode or ALL) == i then return end
 	PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB)
@@ -747,8 +719,9 @@ local function SetMode(i)
 	Refresh()
 end
 
--- What to sell (ShyBags' sale list)
+-- The sell page's actions
 
+-- nil without ShyBags.
 local function Bags()
 	local bags = Shy.addons.Bags
 	return bags and bags.SaleList and bags or nil
@@ -761,7 +734,7 @@ local function ToggleSell()
 	Stale()
 end
 
--- The ticked rows sold, a few a second (ShyBags).
+-- ShyBags sells them over time, a few a second.
 local function SellTicked()
 	local bags, sale = Bags(), visit.sale
 	if not (bags and sale) then return end
@@ -780,7 +753,7 @@ local function SellTicked()
 	Stale()
 end
 
--- Toggle one sell row in place (no full SaleList rescan or DrawSell rebuild).
+-- Updates the row, its group's total and the foot in place, without reading SaleList or drawing the page again.
 local function TickRow(r)
 	local bags = Bags()
 	if not (bags and r) then return end
@@ -823,8 +796,6 @@ end
 
 -- Building
 
--- A button of the foot: words alone while quiet, the one filled button the page's answer. Its hover says only why
--- it waits (UI.Button's own).
 local function FootButton(word, onClick)
 	local b = UI.Button(own.foot, word, 96, onClick)
 	b:SetHeight(L.key)
@@ -834,14 +805,13 @@ local function FootButton(word, onClick)
 	return b
 end
 
--- A caption in small capitals.
 local function Caption(parent)
 	local cap = Text(parent, UI.TextFont(UI.TYPE.small), C.dim)
 	cap:Hide()
 	return cap
 end
 
--- An order: what to buy and why, as a card in its tone (a quest's gold, a restock's accent), with its button.
+-- An order card.
 local function Card(i)
 	local card = own.cards[i]
 	if card then return card end
@@ -872,7 +842,7 @@ local function Card(i)
 	card.buy = Shop.Button(card, "go", BuyOrder)
 	card.buy:SetHeight(L.swapKey)
 	card.buy:SetPoint("RIGHT", -L.cardPad, 0)
-	-- How many, beside the button: for your supplies, where the card is wide enough (a quest asks what it asks).
+	-- Only for supplies, on a card wide enough (see Offer). Quest items have a fixed count.
 	card.step = Shop.Stepper(card, { width = L.swapKeys, height = L.swapKey, onChange = function(n)
 		local order = card.buy.order
 		if not order then return end
@@ -893,25 +863,23 @@ local function Card(i)
 	return card
 end
 
--- A swap: the food or drink you carry that is an older tier, and the better one this vendor sells. One press sells
--- every old one (ShyBags) and buys as many of the better as bring you back to what you carry.
+-- A swap card's button: sells all the old food or drink through ShyBags and buys the better one.
 function SWAP.Click(self)
 	local swap = self.swap
 	local bags = Bags()
 	if not swap or swap.done or (bags and bags:Selling()) then return end
 	local selling = bags ~= nil and #swap.rows > 0 and (bags:Sell(swap.rows) or 0) > 0
 	local g = swap.good
-	-- (As many as the card's count says.)
 	local n = self.n or 0
 	if g and n > 0 and Direct(g) then
-		-- (Full bags take the new ones once the old are gone.)
+		-- With full bags, buying waits until the old ones are sold (SWAP.Owed).
 		if selling and Room() == 0 then visit.owed = { id = g.id, qty = n } else SWAP.Buy(g, n) end
 	end
 	MarkDirty(false, true, true, true, true)
 	Stale()
 end
 
--- Buys `n` of a good, a purchase at a time, as far as your gold and the vendor's stock go.
+-- Buys up to n of a good, split into purchases.
 function SWAP.Buy(g, n)
 	local most, _, per = Most(g)
 	n = math.min(n, most)
@@ -922,7 +890,7 @@ function SWAP.Buy(g, n)
 	end
 end
 
--- What a sale left owed (SWAP.Click with full bags): bought as the last old one goes.
+-- Makes the purchase SWAP.Click put off, once ShyBags has finished selling.
 function SWAP.Owed()
 	local owed = visit.owed
 	local bags = Bags()
@@ -936,7 +904,7 @@ function SWAP.Owed()
 	end
 end
 
--- One of the old ones on a swap's card: its picture, small. Pointed at, it says what it is.
+-- The icon of the nth old item on a swap card.
 function SWAP.Old(card, n)
 	local old = card.olds[n]
 	if old then return old end
@@ -974,7 +942,7 @@ function SWAP.Card(i)
 	card.edge:SetPoint("TOPLEFT")
 	card.edge:SetPoint("BOTTOMLEFT")
 	card.edge:SetWidth(2)
-	-- The better one: its picture, its name, and under it what buying it comes to and what it restores.
+	-- The better item.
 	card.item = CreateFrame("Frame", nil, card)
 	card.item:SetSize(L.cardSlot, L.cardSlot)
 	card.item:SetPoint("TOPLEFT", L.cardPad, -L.swapTop)
@@ -995,11 +963,10 @@ function SWAP.Card(i)
 	card.name:SetPoint("TOPLEFT", left, -L.swapTop)
 	card.says = Text(card, UI.NameFont(UI.TYPE.note), C.dim)
 	card.says:SetPoint("TOPLEFT", left, -(L.swapTop + L.swapLine))
-	-- The old ones along its foot: a small picture each, then what selling them makes and what you'll carry.
+	-- The bottom line: the old items' icons, "+N" for those that don't fit, then what selling them brings.
 	card.olds = {}
 	card.more = Text(card, UI.NameFont(UI.TYPE.small), C.dim)
 	card.sell = Text(card, UI.NameFont(UI.TYPE.note), C.dim)
-	-- At its right end, how many to buy over the one button that does it all.
 	card.step = Shop.Stepper(card, { width = L.swapKeys, height = L.swapKey, onChange = function(n)
 		if not card.swap then return end
 		visit.counts = visit.counts or {}
@@ -1017,9 +984,8 @@ function SWAP.Card(i)
 	return card
 end
 
--- A good: its picture in a slot (a stack's count on it), its name, and under the name its price, what is left and
--- what you carry. Its texts are .title, .cost and .stack, not .name, .price and .count: a row is handed to
--- Blizzard's click code, which reads the item's name, price and stack from fields with those names.
+-- A good's row. Its texts are .title, .cost and .stack because Blizzard's click code reads the item's data from
+-- .name, .price and .count (see Fields).
 local function Row(i)
 	local row = own.rows[i]
 	if row then return row end
@@ -1027,7 +993,7 @@ local function Row(i)
 	row:SetHeight(L.row)
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	row:RegisterForDrag("LeftButton")
-	-- Picked: your color washed in from the left. Under the mouse: a lighter row.
+	-- lit: the picked row. hot: the row under the mouse.
 	row.lit = row:CreateTexture(nil, "BACKGROUND")
 	row.lit:SetAllPoints()
 	row.lit:SetColorTexture(1, 1, 1, 1)
@@ -1042,7 +1008,7 @@ local function Row(i)
 	rule:SetHeight(1)
 	rule:SetColorTexture(C.rowEdge[1], C.rowEdge[2], C.rowEdge[3], 0.7)
 	row.rule = rule
-	-- A bar at its edge: a good that is wanted in the order's tone, the one picked in your color.
+	-- Marks a picked row, or one with an order or a swap.
 	row.bar = row:CreateTexture(nil, "ARTWORK")
 	row.bar:SetSize(2, L.row - 12)
 	row.bar:SetPoint("LEFT", 0, 0)
@@ -1066,14 +1032,13 @@ local function Row(i)
 	row.tag:SetJustifyH("RIGHT")
 	row.sub = RowText(row, UI.NameFont(UI.TYPE.small), C.dim)
 	row.sub:SetPoint("LEFT", row.cost, "RIGHT", 7, 0)
-	-- (Cut short at the word, never run under it.)
 	row.sub:SetPoint("RIGHT", row.tag, "LEFT", -8, 0)
 
 	row.SplitStack = SplitStack
 	row:SetScript("OnEnter", Pointed)
 	row:SetScript("OnLeave", Left)
 	row:SetScript("OnClick", RowClick)
-	-- (With no such button over the row, the drag is the row's own, out of a fight.)
+	-- Used only when the secure button (own.carry) isn't over the row.
 	row:SetScript("OnDragStart", RowDragStart)
 	row:SetScript("OnReceiveDrag", Drop)
 	row:SetScript("OnHide", RowHide)
@@ -1082,15 +1047,17 @@ local function Row(i)
 	return row
 end
 
--- Gamepad: a good picked goes on to Buy (B back to it); the chores are a key each wherever the pad is.
---   X        Sell junk (on the sell page: Sell, the ticked)
+-- Gamepad keys:
+--   X        Sell junk, or Sell on the sell page
 --   Y        Repair all
---   LB, RB   All, For you and Buyback; on the foot, one purchase fewer or more
+--   LB, RB   switch between All, For you and Buyback. On the foot, change the count
+
+-- b while it can be pressed, else nil.
 local function Usable(b)
 	return b ~= nil and b:IsVisible() and not b.off and not b.dimmed and (not b.SetUsable or b:IsEnabled()) and b or nil
 end
 
--- The strip's choice that way that is offered, or nil.
+-- The next visit.mode in that direction (-1 or 1) that isn't empty, or nil.
 local function Mode(dir)
 	local s = own.filter
 	if visit.page == SELL or not s:IsVisible() then return nil end
@@ -1110,7 +1077,7 @@ local function PadKeys(box)
 				if not j then return end
 				own.filter:Select(j)
 				SetMode(j)
-				-- (The goods laid again: the pad onto the first of them, never left on one gone.)
+				-- The row the cursor was on may be gone.
 				UI.PadAim(MerchantFrame, desk.First)
 			end,
 		}
@@ -1129,7 +1096,6 @@ local function PadKeys(box)
 			run = function() local b = Usable(own.repair) if b then b:Click() end end },
 		LB = Side(-1), RB = Side(1),
 	})
-	-- On the foot: how many, a purchase at a time.
 	local function Step(key) return function() local b = Usable(own.count[key]) if b then b:Click() end end end
 	UI.PadAction(own.foot, "LB", { text = function() return Picked() and Usable(own.count.less) and WORDS.fewer or nil end, run = Step("less") })
 	UI.PadAction(own.foot, "RB", { text = function() return Picked() and Usable(own.count.more) and WORDS.more or nil end, run = Step("more") })
@@ -1145,14 +1111,13 @@ local function Build()
 		flow = function() if Stale then Stale() end end,
 		close = function() CloseMerchant() end,
 	})
-	ns.Worn("merchant", desk.box)   -- (in your theme, or the game's own look: its Standard switch)
+	ns.Worn("merchant", desk.box)   -- your theme or the game's look, as picked in Settings
 	local box, shell = desk.box, desk.shell
-	own.box, own.shell, own.band, own.foot, own.ground, own.driver = box, shell, shell.band, shell.foot, shell.ground, desk.driver
+	own.box, own.shell, own.foot, own.driver = box, shell, shell.foot, desk.driver
 
-	-- The band's chores: Repair all in the merchant's gold, Sell junk in your color, each with its sum.
 	own.repair = Shop.Button(shell.band, "go", Repair)
 	own.junk = Shop.Button(shell.band, "accent", SellJunk)
-	-- At its top right, with ShyBags: what to sell, and on that page the way back. Its hover says what a tick keeps.
+	-- Opens the sell page, and leads back from it. Only shown with ShyBags.
 	own.sellKey = UI.Button(shell.band, WORDS.sellKey, 96, ToggleSell)
 	own.sellKey:SetHeight(L.key)
 	own.sellKey:HookScript("OnEnter", function(self)
@@ -1161,7 +1126,6 @@ local function Build()
 	own.sellKey:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 	own.sellKey:Hide()
 
-	-- The strip: what is listed, and a search.
 	local strip = CreateFrame("Frame", nil, box)
 	strip:SetHeight(L.strip)
 	strip:SetPoint("TOPLEFT", shell.band, "BOTTOMLEFT", WIN.pad - 2, -L.stripTop)
@@ -1169,7 +1133,6 @@ local function Build()
 	own.strip = strip
 	own.filter = UI.Segments(strip, WORDS.modes, SetMode, { height = L.strip })
 	own.filter:SetPoint("TOPLEFT")
-	-- (A gear vendor's sort, beside it.)
 	own.sort = UI.Segments(strip, WORDS.sorts, SetSort, { height = L.strip })
 	own.sort:SetPoint("LEFT", own.filter, "RIGHT", 10, 0)
 	own.sort:Hide()
@@ -1182,10 +1145,8 @@ local function Build()
 	own.search:SetHeight(L.strip - 2)
 	own.search:SetPoint("TOPRIGHT", 0, -1)
 
-	-- The foot: your gold in its middle, always. With a good picked, its count at the left end (to step or type,
-	-- Max on its plate) and Buy with the sum at the right end, a fixed place each: nothing Buy's words do can move
-	-- the count from under the mouse. With none picked, how to buy stands where each of them will. What is being
-	-- bought is said in a hover.
+	-- The count and Buy are at opposite ends, so a wider price on Buy never moves the count under the mouse. With no
+	-- good picked, the hints take their places.
 	own.gold = Text(shell.foot, UI.NameFont(UI.TYPE.body), C.head)
 	own.gold:SetPoint("CENTER")
 	own.hint = Text(shell.foot, UI.TextFont(UI.TYPE.note), C.dim)
@@ -1202,8 +1163,7 @@ local function Build()
 	own.count:SetPoint("LEFT", WIN.button, 0)
 	own.count:SetFrameLevel(shell.foot:GetFrameLevel() + 2)
 	own.count:Hide()
-	-- The purchase's hover: one frame from the count to Buy owns it and says where it stands, so it is the same
-	-- hover in the same place from either of them.
+	-- The purchase tooltip's owner. It spans the count and Buy, so the tooltip is in the same place from either.
 	local deal = CreateFrame("Frame", nil, shell.foot)
 	deal:SetPoint("TOPLEFT", own.count, "TOPLEFT")
 	deal:SetPoint("BOTTOMRIGHT", own.b.buy, "BOTTOMRIGHT")
@@ -1215,20 +1175,18 @@ local function Build()
 		piece:HookScript("OnLeave", Leave)
 	end
 
-	-- Something of yours let go of on a row or the ground between them is sold. The game's own window lies under
-	-- ours for that, and these give way to it while you hold something (Theirs).
+	-- own.yield: the frames Shop.Theirs makes click-through while you hold an item.
 	shell.ground:EnableMouse(true)
 	shell.ground:SetScript("OnReceiveDrag", Drop)
 	shell.ground:SetScript("OnMouseUp", Release)
 	own.yield[#own.yield + 1] = shell.ground
-	-- (Nothing under the mouse while you hold something: what is let go on a row is the game's window's to sell.)
+	-- No secure button while you hold an item, so a drop reaches Blizzard's window.
 	own.carry = UI.SecureOver("ShySkinVendorCarry", {
 		hover = function(row) return not GetCursorInfo() and row.carry or nil end,
 		click = function(row, button) RowClick(row, button) end,
 	})
 
-	-- The orders and the goods, scrolling between the strip and the foot. All of it hangs from one frame, which
-	-- rises into place as the window opens.
+	-- own.stock holds everything but the sell page, as one frame that the opening can slide into place.
 	local area = UI.ScrollArea(box, WIN.w, WIN.h, { smooth = true, shades = C.hud })
 	area:ClearAllPoints()
 	area:SetPoint("TOPLEFT", strip, "BOTTOMLEFT", 0, -L.stripFoot)
@@ -1247,7 +1205,6 @@ local function Build()
 	own.listCap = Caption(own.stock)
 	own.none = Text(own.stock, UI.TextFont(UI.TYPE.body), C.dim)
 	own.none:Hide()
-	-- What to sell, in the goods' place.
 	own.sellPage = CreateFrame("Frame", nil, own.sheet)
 	own.sellPage:SetPoint("TOPLEFT")
 	own.sellPage:SetSize(WIN.w, 1)
@@ -1256,12 +1213,18 @@ local function Build()
 	own.sellNone:SetPoint("TOPLEFT", 4, -(L.top + 6))
 	own.sellNone:SetText(WORDS.sellNone)
 
-	-- The opening: the sheet's pieces a line after a line, the sheet rising; the band's and the foot's with the first.
+	-- The opening animation: the sheet slides up while Pieces fade in line by line. Firsts fade in with the first line.
+	-- Both run every frame of it, so they fill the table they're given.
 	desk.risers = { { own.stock, own.sheet } }
-	-- (Each fills the desk's emptied list in place: called every frame of the opening.)
 	desk.Pieces = function(out)
-		out[1], out[2], out[3], out[4] = own.buyCap, own.all, own.listCap, own.none
-		local n = 4
+		out[1], out[2], out[3], out[4], out[5] = own.buyCap, own.all, own.listCap, own.none, own.swapCap
+		local n = 5
+		for _, piece in ipairs(own.swaps) do
+			if piece:IsShown() then
+				n = n + 1
+				out[n] = piece
+			end
+		end
 		for _, piece in ipairs(own.cards) do
 			if piece:IsShown() then
 				n = n + 1
@@ -1287,7 +1250,7 @@ local function Build()
 		return out
 	end
 	desk.Draw = function() Draw() end
-	-- The gamepad starts on what your quests or supplies ask you to buy, else the first good.
+	-- Where the gamepad cursor starts.
 	desk.First = function()
 		for _, card in ipairs(own.cards) do
 			if card:IsVisible() and card.buy:IsVisible() and not card.buy.off then return card.buy end
@@ -1301,7 +1264,6 @@ end
 
 -- What to buy
 
--- The goods' items.
 function SWAP.Ids()
 	local ids = {}
 	for _, g in ipairs(goods) do
@@ -1310,16 +1272,16 @@ function SWAP.Ids()
 	return ids
 end
 
--- From ShyQuest: what to restock from these goods, most urgent first.
+-- Most urgent first.
 local function Restock()
 	local quest = Shy.addons.Quest
 	if not quest or not quest.Supplies then return nil end
 	return quest:Supplies(SWAP.Ids())
 end
 
--- From ShyQuest: the older food and drink you carry that these goods better (Shy.addons.Quest:Swaps), each with the
--- good to buy and what selling the old makes: rows (ShyBags' sale rows for them), sells (how many), value; best: what
--- the strongest old one restores.
+-- ShyQuest's swaps for these goods. Adds to each: the good, its name, texture and link, and
+--   rows, sells, value   ShyBags' sale rows for the old items, how many they hold, and their copper
+--   best, olds           the most an old item restores, and how many old items you carry
 function SWAP.Now()
 	local quest = Shy.addons.Quest
 	local swaps = quest and quest.Swaps and quest:Swaps(SWAP.Ids())
@@ -1351,7 +1313,7 @@ function SWAP.Now()
 	return out
 end
 
--- The swaps to show: each offered this visit keeps its place, done once nothing old is left of it.
+-- The swaps to show. One offered this visit keeps its place and becomes `done` when ShyQuest stops listing it.
 function SWAP.Read()
 	local now, by = SWAP.Now(), {}
 	for _, swap in ipairs(now) do by[swap.key] = swap end
@@ -1371,8 +1333,7 @@ function SWAP.Read()
 	return list
 end
 
--- What is wanted from these goods now: every item here a quest still needs, then what ShyQuest
--- says to restock.
+-- The orders wanted now: quest items, then supplies.
 local function Wants()
 	local list = {}
 	for _, g in ipairs(goods) do
@@ -1384,7 +1345,7 @@ local function Wants()
 				missing = missing, have = have, need = need or have + missing, name = g.info.name, texture = g.info.texture, link = g.link }
 		end
 	end
-	-- (A kind being swapped is bought there: its swap counts only the good ones you carry.)
+	-- A swap card already buys its kind (food or water), so it gets no order.
 	local swapped = {}
 	for _, swap in ipairs(visit.swaps or SWAP.none) do
 		if not swap.done then swapped[swap.key] = true end
@@ -1403,8 +1364,8 @@ local function Wants()
 	return list
 end
 
--- The orders to show: each wanted this visit, in the order they came, a filled one as "Bought"
--- (so a second click meant for it can't buy another). Past L.orders the filled make room first.
+-- The orders to show. A filled one stays as "Bought", so a second click on it can't buy the next one. Past L.orders,
+-- filled ones are dropped first.
 local function ReadOrders()
 	local now, by = Wants(), {}
 	for _, order in ipairs(now) do by[order.key] = order end
@@ -1415,7 +1376,7 @@ local function ReadOrders()
 		if order then
 			list[i], kept[order.key] = order, true
 		elseif shown.missing > 0 then
-			-- A quest's count is met. A restock stops asking before its goal, so it keeps what you really have.
+			-- A restock drops off the list before it's full, so show what you really have.
 			local have = shown.need
 			if shown.stock and shown.held then
 				have = math.min(have, shown.have + C_Item.GetItemCount(shown.good.id) - shown.held)
@@ -1439,14 +1400,11 @@ local function ReadOrders()
 	return list
 end
 
--- What stands out for you among the goods: wanted by a quest or your supplies, an upgrade, a recipe to learn.
 local function ForYou(g)
 	return g.wanted or g.stock or g.swap or g.gear == "upgrade" or g.gear == "later" or g.learn or false
 end
 
--- Best for you: upgrades (the most first: gear, and recipes you can learn that make it), what you can wear later (the
--- soonest first), recipes you can learn, the rest of the gear, recipes you need more skill for (the nearest first),
--- what you can't use, anything else (in the vendor's order), recipes you know, recipes of another trade.
+-- The Best sort's order. A recipe ranks by the item it makes. skill: needs more skill. trade: not your profession.
 local RANK = { upgrade = 1, later = 2, learn = 3, same = 4, worse = 5, skill = 6, cant = 7, other = 8, known = 9, trade = 10 }
 local function Kind(g)
 	if g.recipe then
@@ -1475,7 +1433,7 @@ local SORTS = {
 		if Spend(a) ~= Spend(b) then return Spend(a) < Spend(b) end
 		return a.index < b.index
 	end,
-	-- What you can wear now first, the highest of it first; then what you grow into, the nearest first.
+	-- What you can wear now, highest level first, then the rest, lowest first.
 	[LEVEL] = function(a, b)
 		local me = UnitLevel("player")
 		local x, y = a.level or 0, b.level or 0
@@ -1485,12 +1443,11 @@ local SORTS = {
 	end,
 }
 
--- The buy button (or "Bought") of a card; its hover says only what its face can't. Returns the room the name and
--- the count have left of `room`.
+-- Sets up a card's Buy and count, or "Bought". room: the width for them and the text. Returns the width left for the
+-- text, and the count when the card has one.
 local function Offer(card, order, room)
 	local missing, g = order.missing, order.good
 	card.buy.order, card.buy.n = order, nil
-	-- Your supplies' count can be stepped, a stack of the vendor's at a time: Buy then says only the sum.
 	local steps = missing > 0 and g ~= nil and order.stock and Direct(g) and room >= L.stepRoom
 	card.step:SetShown(steps)
 	if steps then
@@ -1536,7 +1493,6 @@ end
 local function FillCard(card, order, width)
 	local missing = order.missing
 	local open = missing > 0 and order.good ~= nil
-	-- Gold is a quest's; a restock wears the accent. Bought, it goes quiet.
 	local tone = order.stock and C.hot or C.alert
 	UI.Paint(card.fill, open and tone or C.text, open and 0.10 or 0.05)
 	UI.Paint(card.edge, open and tone or C.good, 0.9)
@@ -1545,19 +1501,17 @@ local function FillCard(card, order, width)
 	Dress(card.name, card.slot, order.link)
 	local room, n = Offer(card, order, width - 2 * L.cardPad - L.cardSlot - 10)
 	room = math.max(40, room)
-	-- Why, in its color; then what you have of what you carry, or with a count to step, what you'll carry.
+	-- The reason, then "3 of 20", or the total you'll carry when the card has a count.
 	local why = (missing > 0 and order.why) and (order.why .. UI.Wrap(C.dim, DOT)) or ""
 	card.count:SetText(why .. UI.Wrap(missing > 0 and C.dim or C.good, n and WORDS.orderCarry:format(order.have + n)
 		or WORDS.of:format(order.have, order.need)))
 	UI.Ink(card.count, missing > 0 and tone or C.good)
-	-- (Never cut: beside a count there is less room, and the why alone says enough.)
+	-- The count leaves less room. Drop the total rather than cut the line.
 	if n and order.why and card.count:GetUnboundedStringWidth() > room then card.count:SetText(order.why) end
 	card.name:SetWidth(room)
 	card.count:SetWidth(room)
 end
 
--- A swap's card: the better one and what buying it comes to, the old ones and what selling them makes, and one
--- button for both. Done, it goes quiet in its place.
 function SWAP.Fill(card, swap, width)
 	card.swap, card.buy.swap = swap, swap
 	local open = not swap.done
@@ -1567,8 +1521,8 @@ function SWAP.Fill(card, swap, width)
 	card.name:SetText(swap.name or "")
 	Dress(card.name, card.slot, swap.link)
 	local g = swap.good
-	-- How many to buy: what brings you back to what you carry, until you step it (a stack of the vendor's at a time,
-	-- as far as one press buys). With enough good ones already, the old are only sold.
+	-- missing is 0 when you carry enough good ones: the card then only sells.
+	-- n: the count shown. qty: how many of those you can afford.
 	local buys = open and g ~= nil and swap.missing > 0 and Direct(g)
 	local n, qty, cost, wantCost = 0, 0, 0, 0
 	card.step:SetShown(buys)
@@ -1582,10 +1536,8 @@ function SWAP.Fill(card, swap, width)
 	end
 	card.buy.n = qty
 
-	-- What it restores, against the best of what you carry.
 	card.says:SetText((WORDS.swapGives[swap.bar] or WORDS.swapGives.health):format(swap.gives, swap.best))
 
-	-- The old ones, a picture each (the first few), and what they come to.
 	local shown = open and math.min(#swap.old, L.swapShow) or 0
 	for n = 1, shown do
 		local old = SWAP.Old(card, n)
@@ -1607,11 +1559,10 @@ function SWAP.Fill(card, swap, width)
 	card.sell:SetShown(open)
 	card.sell:ClearAllPoints()
 	card.sell:SetPoint("LEFT", card, "BOTTOMLEFT", at, mid)
-	-- (What you'll carry says why the count starts where it does.)
 	card.sell:SetText((swap.sells > 0 and (WORDS.swapOld:format(swap.sells) .. DOT .. "+" .. Shop.Money(swap.value))
 		or WORDS.swapKeep:format(swap.olds or 0)) .. (buys and (DOT .. WORDS.swapCarry:format(swap.have + n)) or ""))
 
-	-- The one button: both at once where both can be done, else the one that can.
+	-- The button swaps, or only buys or only sells when that's all it can do.
 	local bags = Bags()
 	local busy = bags and bags:Selling()
 	local press = open and (buys or swap.sells > 0)
@@ -1621,19 +1572,17 @@ function SWAP.Fill(card, swap, width)
 		card.buy.tip = nil
 		if busy then
 			card.buy:Say(WORDS.selling:format(busy.done, busy.of))
-		elseif buys and swap.sells > 0 then
+		elseif qty > 0 and swap.sells > 0 then
 			local net = cost - swap.value
-			-- (What the press comes to: the new ones less what the old fetch.)
 			card.buy:Say(WORDS.swap .. DOT .. (net >= 0 and Shop.Money(net) or ("+" .. Shop.Money(-net))))
-		elseif buys then
+		elseif swap.sells == 0 then
 			card.buy:Say(WORDS.buyIt .. DOT .. Shop.Money(qty > 0 and cost or wantCost))
 			if qty <= 0 then card.buy.tip = { WORDS.buyIt, WORDS.short .. "." } end
 		else
 			card.buy:Say(WORDS.swapSell .. DOT .. "+" .. Shop.Money(swap.value))
 		end
-		-- (As wide as the count over it, at the least.)
 		card.buy:SetWidth(math.max(L.swapKeys, card.buy:GetWidth()))
-		-- (Short of gold with old ones to sell: the press sells them, and what they fetch buys.)
+		-- Short of gold it stays usable while there is something to sell.
 		card.buy:SetOff(busy ~= nil or (buys and qty <= 0 and swap.sells == 0))
 	end
 	local taken = press and card.buy:GetWidth() + 8 or (not open and card.word:GetStringWidth() + 10 or 0)
@@ -1643,7 +1592,6 @@ function SWAP.Fill(card, swap, width)
 	card.sell:SetWidth(math.max(20, width - L.cardPad - at - taken))
 end
 
--- The words over the swaps: what is bettered here.
 function SWAP.Caption(swaps)
 	local words, wn = SCRATCH.words, 0
 	for _, swap in ipairs(swaps) do
@@ -1656,8 +1604,7 @@ end
 
 -- The goods
 
--- A row's words in the width it has, once they are set: the name whole across it; under it the price, then what is
--- left and what you carry in the room the price and the tag leave. Each is cut where it would run past its room.
+-- Fits a row's texts to its width. Call after setting them: .sub gets what the price and the tag leave.
 local function LayRow(row, width)
 	local room = width - L.rowLeft - L.rowEnd
 	row.title:SetWidth(room)
@@ -1668,7 +1615,7 @@ local function LayRow(row, width)
 	row.sub:SetWidth(math.max(1, room - cost - 7))
 end
 
--- ShyGear's mark on a row's picture, made when the first upgrade is seen.
+-- ShyGear's mark on a row's icon. kind: "upgrade", "later" or nil for none.
 local function GearMark(row, kind)
 	if kind and not row.gear then
 		local gear = Shy.addons.Gear
@@ -1685,7 +1632,7 @@ local function Lit(row, on)
 	row.lit:SetShown(on)
 end
 
--- ShyGear's word for an upgrade, its biggest gain alone ("+13% survival"): the rest is on the item's card.
+-- An upgrade's biggest gain, e.g. "+13% survival": the first part of ShyGear's comma-separated text.
 local function GearWords(v)
 	local gear = Shy.addons.Gear
 	if not (gear and gear.Words) then return nil end
@@ -1698,14 +1645,14 @@ local function FillGood(row, g)
 	local info = g.info
 	row.kind, row.good = "good", g
 	Fields(row, g)
-	-- What a drag off it picks up, by the game's own code (own.carry): the good, to set down in a bag.
+	-- The secure button's attributes for a drag (own.carry).
 	if row.carried ~= g.index then row.carried, row.carry = g.index, { pick = "merchant", pick1 = g.index } end
 	row.icon:SetTexture(info.texture)
 	row.title:SetText(info.name or "")
 	Dress(row.title, row.slot, g.link)
 	row.stack:SetText((info.stackCount or 0) > 1 and info.stackCount or "")
 	GearMark(row, g.gear)
-	-- What a food or drink restores for you (ShyQuest's word), what is left, and what you carry.
+	-- The second line: what food or drink restores, how many are left, and how many you carry.
 	local out = info.numAvailable == 0
 	local said, sn = SCRATCH.said, 0
 	local quest = Shy.addons.Quest
@@ -1722,7 +1669,7 @@ local function FillGood(row, g)
 	if g.have > 0 then sn = sn + 1; said[sn] = WORDS.have:format(g.have) end
 	for i = sn + 1, #said do said[i] = nil end
 	row.sub:SetText(table.concat(said, DOT))
-	-- The word that matters most, and its color: a quest's gold, your supplies' accent, an upgrade's green.
+	-- The tag: only the most important one is shown.
 	local word, tone = "", C.dim
 	local v = g.verdict
 	local kind = Kind(g)
@@ -1755,7 +1702,7 @@ local function FillGood(row, g)
 		row.barTone = bc
 	end
 	row.cost:SetText(Price(g))
-	-- As default: red for unusable, dim for unaffordable or out of stock; a recipe you know is dim too.
+	-- As in Blizzard's window: red when unusable, dim when sold out or too expensive. Known recipes are dim too.
 	local afford = CanAffordMerchantItem(g.index) ~= false
 	local usable = info.isPurchasable and info.isUsable
 	row.costTone = afford and C.dim or C.bad
@@ -1771,7 +1718,7 @@ local function FillBack(row, index)
 	row.kind, row.good = "back", nil
 	row.carried, row.carry = nil, nil
 	row:SetID(index)
-	-- Rows are reused between the two lists, so every item field is reset.
+	-- The row may have held a good, so reset every field Fields sets.
 	row.price, row.extendedCost, row.showNonrefundablePrompt, row.count = price, nil, nil, quantity
 	row.name, row.texture, row.link = name, texture, GetBuybackItemLink(index)
 	row.hasItem = true
@@ -1796,9 +1743,10 @@ end
 
 -- Drawing
 
--- What there is to sell and to mend here, and what was, read once a draw for the band:
--- junk, junkValue (some to sell), sold (what selling made), cost, short (a repair to pay, and gold short of it),
--- repaired (what mending cost).
+-- What the band shows about junk and repairs. repairs: the vendor can repair. Money is in copper. Returns
+--   junk, junkValue   how many junk items you have and their worth, nil with none
+--   sold, repaired    what selling made and repairs cost this visit, nil for nothing yet
+--   cost, short       a repair to pay, and whether you can't afford it
 local function Services(repairs)
 	local s = {}
 	local count = C_MerchantFrame.IsSellAllJunkEnabled() and C_MerchantFrame.GetNumJunkItems() or 0
@@ -1806,8 +1754,9 @@ local function Services(repairs)
 	if count > 0 then
 		visit.junkSeen = math.max(visit.junkSeen or 0, value)
 	else
-		-- Junk that was here and is gone was sold, by hand or by another addon.
-		if visit.junkSeen and not visit.sold then visit.sold = visit.junkSeen end
+		-- The junk is gone, so you or another addon sold it. A sale by ShyBags is reported when it's done.
+		local bags = Bags()
+		if visit.junkSeen and not visit.sold and not (bags and bags:Selling()) then visit.sold = visit.junkSeen end
 		visit.junkSeen, visit.selling = nil, nil
 	end
 	if count > 0 and not Asked("selling") then s.junk, s.junkValue = count, value end
@@ -1816,7 +1765,7 @@ local function Services(repairs)
 	local cost, needed = GetRepairAllCost()
 	local whole = not needed or cost <= 0
 	if whole then
-		-- A repair cost that was here and is gone was paid.
+		-- Likewise for a repair cost.
 		if visit.costSeen and not visit.repaired then visit.repaired = visit.costSeen end
 		visit.costSeen, visit.repairing = nil, nil
 	else
@@ -1857,7 +1806,7 @@ local SellRowEnter = Shy.Clocked("skin: a sell row pointed at", function(self)
 	self.hot:Show()
 	if not (self.r and self.r.link) then return end
 	if GameTooltip:IsOwned(self) and GameTooltip:IsShown() then return end
-	UI.GameTipAt(self)   -- off the row's top right corner, clear of its name
+	UI.GameTipAt(self)
 	GameTooltip:SetHyperlink(self.r.link)
 	if not GameTooltip:IsShown() then GameTooltip:Show() end
 end)
@@ -1866,13 +1815,13 @@ local SellRowLeave = Shy.Clocked("skin: a sell row left", function(self)
 	GameTooltip:Hide()
 end)
 
--- Lightweight checkbox visual matching UI.Checkbox without per-row button/Theme.Wear overhead.
+-- Looks like UI.Checkbox without a button and a theme watcher per row. themeGen redraws it after a theme change.
 local function TickRefresh(self)
 	local row = self:GetParent()
 	local on = row ~= nil and row.r ~= nil and row.r.checked == true
 	if self.ticked == on and self.themeAt == themeGen then return end
 	self.ticked, self.themeAt = on, themeGen
-	-- (In a look with a check box of its own the box wears that, as UI.Checkbox does, and this one is put away.)
+	-- Some looks have checkbox art, which replaces this one.
 	local wears = UI.CheckWear(self, SELLROW.box, on)
 	self.fill:SetShown(not wears)
 	self.edge:SetShown(not wears)
@@ -1905,8 +1854,7 @@ local function MakeTick(row)
 	return box
 end
 
--- A thing to sell: its tick, its picture (its count on it), its name in its quality's color and under it why; at the
--- right, what a vendor pays and under it what the auction house would, the better one lit. A click ticks it.
+-- A row of the sell page. Also returns whether it was just created.
 local function SellRow(i)
 	local row = own.sellRows[i]
 	if row then return row, false end
@@ -1928,7 +1876,7 @@ local function SellRow(i)
 	row.count = row.pic:CreateFontString(nil, "OVERLAY")
 	row.slot:Count(row.count)
 	local left = SELLROW.box + 10 + SELLROW.slot + 9
-	-- Two prices, the sums at the right; their words and the name stand where the page's widest sum leaves room.
+	-- LayPricesRange places the price labels and the name's right end, from the widest price on the page.
 	local coinFont = UI.TextFont(SELLROW.coins)
 	row.money = RowText(row, coinFont, C.dim)
 	row.money:SetPoint("TOPRIGHT", -SELLROW.edge, -5)
@@ -1962,7 +1910,7 @@ local function InkSellPrices(row, auction)
 end
 
 local function FillSell(row, r)
-	-- (The sell list's rows are used again for other items: known by the table and its turn.)
+	-- ShyBags reuses its row tables for other items. Shy.Pool.Same tells whether this one still holds the same item.
 	local same = row.r == r and Shy.Pool.Same(r, row.rTurn) and row.wasChecked == r.checked and row.wasCount == r.count
 		and row.wasValue == r.value and row.wasHouse == r.house and row.wasBest == r.best
 		and row.wasAuction == r.auctionable and row.priceTheme == themeGen
@@ -2006,7 +1954,7 @@ local function Wide(text)
 	return (issecretvalue(w) or not w) and 0 or w
 end
 
--- Align price columns for pooled rows in [first..last] only when the column width changed.
+-- Lines up the price labels of rows first to last. at: their distance from the row's right edge.
 local function LayPricesRange(first, last, at)
 	for i = first, last do
 		local row = own.sellRows[i]
@@ -2020,12 +1968,15 @@ local function LayPricesRange(first, last, at)
 	end
 end
 
--- Virtualize SellRows to the visible scroll window in mouse mode (capped at ~14 pooled rows regardless of bag size),
--- and materialize all rows across sliced frames in gamepad mode so D-pad navigation reaches every item.
+-- The sell page only has frames for the items in view, reused as you scroll. On a gamepad every item gets one, since
+-- the cursor can only move to frames that exist. New frames are spread over several game frames.
+-- Per game frame: SELL_BUDGET milliseconds and SELL_MAKE new rows at most. SELL_BUF: extra rows above and below.
 local SELL_BUDGET, SELL_MAKE, SELL_BUF = 2, 2, 1
+-- plan: every open item's { r, y, w }. first, last: the plan's range in view. at: the next of the `shown` rows to
+-- fill. sums, words: the widest price and price label so far.
 local sellState = {
-	gen = 0, at = 1, first = 1, last = 0, total = 0, shown = 0,
-	sums = 0, words = 0, pending = false, pad = false, plan = {},
+	at = 1, first = 1, last = 0, total = 0, shown = 0,
+	sums = 0, words = 0, pending = false, plan = {},
 }
 
 local function SellWindow()
@@ -2112,9 +2063,7 @@ local function DrawSell(width)
 	own.stock:Hide()
 	page:Show()
 	page:SetWidth(width)
-	sellState.gen = sellState.gen + 1
 	sellState.at, sellState.total, sellState.shown, sellState.sums, sellState.words = 1, 0, 0, 0, 0
-	sellState.pad = UI.PadOn() and true or false
 	local y, hi, ri = L.top, 0, 0
 	local folds = visit.sellFolds or SWAP.none
 	local plan, nodes = sellState.plan, SCRATCH.nodes
@@ -2173,7 +2122,7 @@ local function DrawSell(width)
 	if count > 0 then StepSell() end
 end
 
--- Reusable helpers for DrawBand/DrawFoot (zero per-draw closures or temp tables).
+-- Places Repair all or Sell junk at x on the band. Returns the x after it.
 local function PlaceChore(band, button, shown, text, off, x)
 	button:SetShown(shown)
 	if not shown then return x end
@@ -2190,6 +2139,7 @@ local function PlaceChore(band, button, shown, text, off, x)
 	return x + button:GetWidth() + WIN.pillGap
 end
 
+-- Adds a pill to facts, which holds fn so far. Returns the new count.
 local function AddFact(facts, fn, text, tone)
 	fn = fn + 1
 	local entry = SCRATCH.factPool[fn]
@@ -2202,13 +2152,11 @@ local function AddFact(facts, fn, text, tone)
 	return fn
 end
 
--- The band: who the vendor is; under it the chores still to do as buttons, then pills of what was done and what
--- to know; with nothing to say of the visit, where you are, as a talk's band has it.
+-- s: what Services returned. With no button and no pill, the second line says where you are.
 local function DrawBand(s, repairs, wide)
 	local shell = own.shell
 	local role, place = desk:Meet("npc", visit)
-	-- Sell at the top right: what is ticked to sell, how many and what they come to; on its page, the way back.
-	-- One width for the visit, as wide as either has been: a click never moves it from under the mouse.
+	-- The key is as wide as the wider of its two labels, and never shrinks during a visit, so it stays under the mouse.
 	local sale, key = visit.sale, own.sellKey
 	key:SetShown(sale ~= nil)
 	local keyRoom = 0
@@ -2236,8 +2184,7 @@ local function DrawBand(s, repairs, wide)
 	local x = PlaceChore(shell.band, own.repair, s.cost ~= nil, WORDS.repair .. DOT .. Shop.Money(s.cost or 0), s.short, shell.left)
 	x = PlaceChore(shell.band, own.junk, s.junk ~= nil, WORDS.sell .. DOT .. Shop.Money(s.junkValue or 0), false, x)
 
-	-- What was done first, then what to know; how worn your gear is comes last (the button beside it says there is
-	-- mending to do), so it is the one left out where the band runs short.
+	-- Pills that don't fit are left out from the end. Durability is last because Repair all already hints at it.
 	local facts, fn = SCRATCH.facts, 0
 	if not s.cost and s.repaired then
 		fn = AddFact(facts, fn, (visit.byGuild and WORDS.guild or WORDS.repaired) .. DOT .. Shop.Money(s.repaired), "good")
@@ -2245,7 +2192,7 @@ local function DrawBand(s, repairs, wide)
 		fn = AddFact(facts, fn, WORDS.repairs, nil)
 	end
 	if not s.junk and s.sold then
-		fn = AddFact(facts, fn, WORDS.soldJunk .. DOT .. Shop.Money(s.sold), "good")
+		fn = AddFact(facts, fn, WORDS.soldAll .. DOT .. Shop.Money(s.sold), "good")
 	end
 	local free = Room()
 	if free == 0 then
@@ -2265,15 +2212,14 @@ local function DrawBand(s, repairs, wide)
 	shell.sub:SetWidth(words)
 end
 
--- The strip: its counts, the choice lit, and the search where there is room for it.
--- The strip: the filter, a currency vendor's sort and the search on one line where they fit; else the filter alone
--- on the first and the rest on a second, so a narrow window loses none of them. Returns how tall it is.
+-- Everything on one line, or the sort and the search on a second when it's too narrow. backs, forYou: how many goods
+-- those filters hold. Returns the strip's height.
 local function DrawStrip(width, mode, backs, forYou)
 	own.strip:SetWidth(width)
 	own.filter:SetCount(ALL, #goods)
 	own.filter:SetCount(FOR_YOU, forYou > 0 and forYou or nil)
 	own.filter:SetCount(BACK, backs > 0 and backs or nil)
-	-- A choice with nothing in it isn't offered; with only All left there is nothing to choose, and no row of it.
+	-- Empty filters are hidden, and the whole control when only All is left.
 	own.filter:SetOffered(FOR_YOU, forYou > 0)
 	own.filter:SetOffered(BACK, backs > 0)
 	local choice = own.filter:Offered() > 1
@@ -2298,11 +2244,12 @@ local function DrawStrip(width, mode, backs, forYou)
 	return tall
 end
 
--- Slice brand-new Row(i) creation past the first screen across frames so huge vendors never spike on first open.
--- Rows are created sequentially (1..n) so own.rows stays dense with no nil holes.
+-- Creating rows is slow, so a big vendor's are spread over several game frames: ROW_SYNC new rows at once, then up to
+-- ROW_MAKE rows or ROW_BUDGET milliseconds per frame.
 local ROW_SYNC, ROW_MAKE, ROW_BUDGET = 14, 2, 2
 local stockState = { pending = false, at = 1, total = 0 }
 
+-- Returns true when it had to create the row.
 local function PlaceStockRow(i)
 	local existed = own.rows[i] ~= nil
 	local row = Row(i)
@@ -2334,14 +2281,13 @@ ContinueStock = Shy.Clocked("skin: vendor stock rows continued", function()
 	end
 end)
 
--- The sheet: what to buy as cards, then the goods the strip asks for (or what you sold) in columns, down the first
--- and then the next.
+-- list: the goods to show, or buyback indexes when mode is BACK. room: the visible height.
+-- .line: when a piece fades in as the window opens (0 first).
 local function DrawSheet(orders, list, mode, width, room, swaps)
 	local stock = own.stock
 	own.sheet:SetWidth(width)
 	local y, line = L.top, 0
 
-	-- The swaps lead: old food and drink for better, a card a kind.
 	local swapping, live = mode == BACK and 0 or #swaps, false
 	for _, swap in ipairs(swaps) do live = live or not swap.done end
 	own.swapCap:SetShown(swapping > 0)
@@ -2367,7 +2313,7 @@ local function DrawSheet(orders, list, mode, width, room, swaps)
 	for i = swapping + 1, #own.swaps do own.swaps[i]:Hide() end
 	if swapping > 0 then y = y + L.after end
 
-	-- The orders stand over the goods, whichever of those the strip shows.
+	-- open: orders still to buy.
 	local count, open = mode == BACK and 0 or #orders, 0
 	for _, order in ipairs(orders) do
 		if order.missing > 0 and order.good then open = open + 1 end
@@ -2411,7 +2357,6 @@ local function DrawSheet(orders, list, mode, width, room, swaps)
 	for i = count + 1, #own.cards do own.cards[i]:Hide() end
 	if count > 0 then y = y + L.after end
 
-	-- The list's caption.
 	local n = #list
 	local cap = own.listCap
 	cap:SetText((mode == BACK and WORDS.sold or mode == FOR_YOU and WORDS.forYou or WORDS.sale) .. DOT .. n)
@@ -2422,14 +2367,14 @@ local function DrawSheet(orders, list, mode, width, room, swaps)
 	line = line + 1
 	y = y + L.cap
 
-	-- As few columns as hold the goods in the room there is, as many as the width has when they scroll anyway.
+	-- The fewest columns that fit the goods without scrolling, or as many as fit the width. Filled top to bottom.
 	local most = math.max(1, math.min(L.cols, math.floor((width + L.colGap) / (L.col + L.colGap))))
 	local fit = math.max(1, math.floor((room - y - L.under + L.rowGap) / (L.row + L.rowGap)))
 	local cols = math.max(1, math.min(most, math.ceil(n / fit)))
 	local colW = math.floor((width - (cols - 1) * L.colGap) / cols)
 	local per = math.max(1, math.ceil(n / cols))
 	stockState.total, stockState.at = n, 1
-	stockState.list, stockState.mode, stockState.cols, stockState.colW, stockState.per, stockState.y, stockState.line = list, mode, cols, colW, per, y, line
+	stockState.list, stockState.mode, stockState.colW, stockState.per, stockState.y, stockState.line = list, mode, colW, per, y, line
 	local made = 0
 	while stockState.at <= stockState.total do
 		local i = stockState.at
@@ -2457,8 +2402,7 @@ local function DrawSheet(orders, list, mode, width, room, swaps)
 	own.area:Update()
 end
 
--- The widest a sum up to `most` copper is written: every coin it can have, full under its largest (a round sum
--- drops its small coins, so the sums on the way to it are the wider).
+-- About the widest price up to `most` copper. A round price leaves out its small coins, so 16s 0c becomes 16s 99c.
 local function Widest(most)
 	for _, coin in ipairs(SCRATCH.widestCoins) do
 		if most >= coin then return most - most % coin + coin - 1 end
@@ -2466,9 +2410,7 @@ local function Widest(most)
 	return most
 end
 
--- Your gold in the foot's middle; short of room there, in the middle of what the two ends leave; gone with none.
--- left, right: what stands at each end (0: nothing), from the foot's edges.
--- Your gold, and what you have of each currency this vendor takes (Merchant's Favor) before it.
+-- Your gold as text, after what you have of each currency the vendor takes.
 local function Purse()
 	local parts, n = SCRATCH.parts, 0
 	for _, c in ipairs(visit.wallet or SWAP.none) do
@@ -2481,6 +2423,8 @@ local function Purse()
 	return table.concat(parts, DOT)
 end
 
+-- Centers your gold in the foot, or between its two ends when it would touch one. Hides it when neither fits.
+-- gold: its width. wide: the foot's. left, right: how far in each end reaches, 0 for nothing there.
 local function LayGold(gold, wide, left, right)
 	local from, to = left > 0 and left + L.apart or 0, wide - (right > 0 and right + L.apart or 0)
 	local x = 0
@@ -2490,9 +2434,7 @@ local function LayGold(gold, wide, left, right)
 	own.gold:SetPoint("CENTER", own.foot, "CENTER", math.floor(x + 0.5), 0)
 end
 
--- The foot: your gold in its middle; at its ends how to buy, or the picked good's purchase: its count at the left,
--- Buy with the sum at the right. The count never moves; Buy keeps one width for a good, wide enough for any sum its
--- count can come to.
+-- With a good picked, Buy keeps one width, enough for any price its count can reach. Without, the hints show.
 local function DrawFoot(mode, wide)
 	local B, shell = own.b, own.shell
 	own.gold:SetText(Purse())
@@ -2506,7 +2448,7 @@ local function DrawFoot(mode, wide)
 	if not g then
 		if Shy.Hover.Owner() == own.deal then Shy.Hover.Hide(own.deal, true) end
 		LayGold(gold, foot, 0, 0)
-		-- How to buy, where the count and Buy will stand: each where it clears your gold.
+		-- A hint that would touch your gold is hidden.
 		local side = foot / 2 - gold / 2 - L.apart - WIN.button
 		own.hint:SetText(mode == BACK and WORDS.hintBack or WORDS.hint)
 		own.hint:SetShown(own.hint:GetUnboundedStringWidth() <= side)
@@ -2515,19 +2457,19 @@ local function DrawFoot(mode, wide)
 	end
 	own.hint:Hide()
 	own.hintOne:Hide()
-	-- The count: what an order for it still asks, else one purchase; within what one press can buy.
+	-- The count starts at what an order still needs, else at one stack.
 	local most, stack = Most(g)
 	local n = visit.count
 	if not n then
 		n = stack
 		for _, order in ipairs(visit.orders or SWAP.none) do
-			if order.good == g and order.missing > 0 then n = math.max(stack, (Plan(g, order.missing))) end
+			if order.good == g and order.missing > 0 then n = math.ceil(order.missing / stack) * stack end
 		end
 	end
 	own.count:Set(n, stack, math.max(stack, most), stack)
 	n = own.count:Get()
 	visit.count = n
-	-- (The count stands beside it, so Buy says only the sum.)
+	-- Set the widest price first to measure the button, then the real one.
 	local price = g.info.price or 0
 	local top = math.floor(price * math.max(most, n) / stack + 0.5)
 	B.buy.text:SetText(UI.MoneyFit(WORDS.buyIt .. (price > 0 and (DOT .. Shop.Money(Widest(top))) or ""), B.buy.text))
@@ -2537,15 +2479,14 @@ local function DrawFoot(mode, wide)
 	B.buy.keep = visit.wide
 	B.buy.text:SetText(WORDS.buyIt .. (price > 0 and (DOT .. Shop.Money(math.floor(price * n / stack + 0.5))) or ""))
 	B.buy:SetUsable(most >= n)
-	-- Buy at the right end; the count keeps its place at the left; your gold between them.
+	-- right is negative: the offset from the foot's right edge for a next button.
 	SCRATCH.answers[1] = B.buy
 	local right = shell:Answers(SCRATCH.answers, L.count + gold + 2 * L.apart)
 	LayGold(gold, foot, WIN.button + L.count, -right - WIN.between)
 	if Shy.Hover.Owner() == own.deal then Tell() end
 end
 
--- The sell page's foot: your gold at the left, Sell at the right (the ticked, how many and what they come to).
--- The way back is the key up top.
+-- The sell page's foot: your gold on the left, Sell on the right.
 DrawSellFoot = function(wide)
 	local B, shell = own.b, own.shell
 	B.buy:Hide()
@@ -2572,22 +2513,23 @@ end
 
 Draw = Shy.Clocked("skin: vendor drawn", function()
 	local f = MerchantFrame
-	-- (Created the first time a vendor takes a currency other than gold.)
+	-- Blizzard creates these the first time a vendor takes a currency, so they can be new at any draw.
 	for i = 1, MAX_MERCHANT_CURRENCIES do Shop.PutAway(f, _G["MerchantToken" .. i]) end
 
 	local box = own.box
-	local wide, tall = UI.BodySize(box)   -- (what it holds stands on its body: UI.Body)
+	local wide, tall = UI.BodySize(box)
 	if issecretvalue(wide) or not wide or wide <= 0 then wide = WIN.w end
 	if issecretvalue(tall) or not tall or tall <= 0 then tall = WIN.h end
-	-- The game's own window, empty under ours, is as wide (up to the width ours is made at): what the game opens
-	-- beside it stands clear of ours, and a window dragged wide never crowds the game's other panels off the screen.
+	-- Blizzard places other panels next to the emptied MerchantFrame, so it gets our width. It stops at our
+	-- default width, or a wide window would push those panels off the screen.
 	Shop.Size(f, math.min(wide, WIN.w), f:GetHeight())
-	-- (The band, the strip, the sheet and the foot stand inside the look's frame, however thick: UI.BodyFlush.)
+	-- across: the width inside the look's frame.
 	local inL, inR = UI.BodyFlush(box)
 	local across = wide - inL - inR
 	visit.across = across
 
-	-- Re-read merchant stock, bag counts, sale list, swaps/orders, and repair/junk services only when invalidated.
+	-- Each of these reads is slow, so it only runs when MarkDirty asked for it. The order matters: swaps and orders
+	-- use the goods and the sale list.
 	if not visit.goodsRead or visit.goodsDirty then
 		ReadGoods()
 		visit.goodsRead, visit.goodsDirty, visit.haveDirty = true, nil, nil
@@ -2619,13 +2561,13 @@ Draw = Shy.Clocked("skin: vendor drawn", function()
 		visit.wantsRead, visit.wantsDirty = true, nil
 	end
 	local swaps, orders, forYou = visit.swapsNow or SWAP.none, visit.ordersNow or SWAP.none, visit.forYou or 0
-	-- A choice with nothing left in it gives way to the goods.
+	-- An empty filter falls back to All.
 	local mode = visit.mode or ALL
 	if (mode == BACK and backs == 0) or (mode == FOR_YOU and forYou == 0) then mode = ALL end
 	visit.mode = mode
-	-- (What the window is now, for a look that shows another picture over what you can buy back.)
+	-- Some looks have different art for buyback.
 	if UI.WindowIs then UI.WindowIs(box, mode == BACK and "buyback" or "vendor") end
-	-- What the strip asks for, by the search.
+	-- list: goods, or buyback indexes.
 	local find = visit.find and visit.find:lower()
 	local list, ln = SCRATCH.list, 0
 	if mode == BACK then
@@ -2657,7 +2599,7 @@ Draw = Shy.Clocked("skin: vendor drawn", function()
 		visit.servicesRead, visit.servicesDirty = true, nil
 	end
 	DrawBand(visit.services, repairs, across)
-	-- The sheet's width (the band's, less the strip's inset, the area's and the scroll bar's) and the area's height.
+	-- The sheet's width and its visible height. 6: the area's right inset.
 	local width = math.floor(across - (WIN.pad - 2) - 6 - L.bar)
 	local room = tall - (UI.HEAD.window.line + UI.LINE) - WIN.band - WIN.foot - 6 - L.stripTop - L.stripFoot
 	own.strip:SetShown(not selling)
@@ -2673,7 +2615,6 @@ Draw = Shy.Clocked("skin: vendor drawn", function()
 		DrawSell(width)
 		DrawSellFoot(across)
 	else
-		sellState.gen = sellState.gen + 1
 		sellState.at = sellState.shown + 1
 		own.sellPage:Hide()
 		own.stock:Show()
@@ -2687,14 +2628,13 @@ end)
 
 Refresh = function()
 	if not (M and M.on and own.box) then return end
-	-- Nothing is drawn while closed; what the bus reported is kept for when it opens.
 	if MerchantFrame:IsShown() then Shop.Try(M, Draw) end
 end
 
+-- Draws once on the next frame, however often it's called.
 Stale = Shop.Later(function() Refresh() end)
 
 local function EndVisit()
-	sellState.gen = sellState.gen + 1
 	sellState.at, sellState.total, sellState.shown, sellState.first, sellState.last = 1, 0, 0, 1, 0
 	stockState.at, stockState.total = 1, 0
 	wipe(visit)
@@ -2711,7 +2651,7 @@ local EVENTS = { "MERCHANT_UPDATE", "MERCHANT_CLOSED", "BAG_UPDATE_DELAYED", "PL
 	"QUEST_LOG_UPDATE", "GET_ITEM_INFO_RECEIVED" }
 
 local function Hook()
-	-- Blizzard updates its hidden cells whenever the vendor's data changes.
+	-- Blizzard still updates its hidden window whenever the vendor's data changes.
 	hooksecurefunc("MerchantFrame_Update", function()
 		if M.on then
 			MarkDirty(true, not visit.saleRead, true, true)
@@ -2744,7 +2684,7 @@ local function Hook()
 				MarkDirty(false, false, true, false)
 			end
 			Stale()
-			-- ShyQuest reads the quest log a moment after it changes, so ask again once it has.
+			-- ShyQuest reads the quest log a moment after it changes, so update again after that.
 			if (event == "BAG_UPDATE_DELAYED" or event == "QUEST_LOG_UPDATE") and visit.orders and #visit.orders > 0 and not visit.again then
 				visit.again = true
 				C_Timer.After(L.lag, function()
@@ -2757,8 +2697,11 @@ local function Hook()
 			end
 		end
 	end)
-	-- ShyBags sells junk and repairs as the vendor opens, possibly before the window shows.
+	-- ShyBags can sell and repair before the window shows, so these are recorded even while it's hidden.
 	Shy:On("SHY_BAGS_SOLD", function(copper)
+		-- A sale cut short by closing the vendor is reported after that. It isn't the next visit's.
+		local bags = Bags()
+		if not MerchantFrame:IsShown() and bags and bags:Selling() then return end
 		visit.sold = (visit.sold or 0) + (copper or 0)
 		if M.on then
 			MarkDirty(false, true, true, true, true)
@@ -2773,7 +2716,7 @@ local function Hook()
 			Stale()
 		end
 	end)
-	-- ShyGear's word on something changed (an item it waited on, your gear, your level).
+	-- ShyGear's verdicts may have changed.
 	Shy:On("SHY_GEAR", function()
 		if M.on then
 			visit.gearDirty = true
@@ -2781,13 +2724,13 @@ local function Hook()
 			Stale()
 		end
 	end)
-	-- A sale going on (ShyBags), and the auction house's prices changing what is worth listing.
 	Shy:On("SHY_BAGS_SALE", function()
 		if M.on and MerchantFrame:IsShown() then
 			MarkDirty(false, true, true, false)
 			Stale()
 		end
 	end)
+	-- Auction prices decide the sell page's groups.
 	Shy:On("SHY_AUCTION", function(why)
 		if (why == "scan" or why == "price") and M.on and MerchantFrame:IsShown() then
 			MarkDirty(false, true, true, false)
@@ -2808,7 +2751,7 @@ local function Paint(m, kit)
 end
 
 local function Clear(m)
-	if m.on then return end   -- a repaint: the layout stays
+	if m.on then return end   -- only a repaint
 	if desk then desk:Rest() end
 	if own.box then Shop.Ours(own.box) end
 	Shop.Refill(MerchantFrame)
@@ -2816,6 +2759,7 @@ local function Clear(m)
 	if own.box then Shy.HUD.Update(own.box) end
 end
 
+-- Recolors the rows, whose texts the theme doesn't watch (see RowText).
 local function RecolorMerchant()
 	themeGen = themeGen + 1
 	local r, g, b = Theme.Accent()
@@ -2851,7 +2795,7 @@ end
 M = ns.Module({
 	id = "merchant",
 	title = "Vendors",
-	desc = "Vendors get a window you can resize, with repair and sell junk on top and upgrades marked.",
+	desc = "A vendor window you can resize, with Repair all and Sell junk on top and upgrades marked.",
 	group = "rebuilt",
 	words = "merchant shop buy sell repair",
 	Ready = function() return MerchantFrame ~= nil and Shop ~= nil and WIN ~= nil end,
@@ -2860,5 +2804,5 @@ M = ns.Module({
 	Paint = Paint,
 	Recolor = RecolorMerchant,
 	Clear = Clear,
-	own = own,   -- exposed for inspection
+	own = own,
 })

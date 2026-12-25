@@ -11,8 +11,10 @@ local Shop = Shy.Shop
 local F = {}
 ns.Foot = F
 
--- market: the left part's width. button: the right button's width and height. A page's own foot uses these too.
-local L = { market = 200, button = 132, buttonHeight = 26, bar = 18, pad = 12 }
+-- market: the left part's smallest width (wider text widens it: Fit). button: the right button's width and height.
+-- gap: from the progress bar to the text and the button beside it. under: from the bar and the title down to the small
+-- line below each. A page's Foot uses these too.
+local L = { market = 200, button = 132, buttonHeight = 26, bar = 18, pad = 12, emblem = 26, gap = 12, under = 2 }
 F.L = L
 local foot, ticker, lastPadText
 local Ticking
@@ -20,7 +22,7 @@ local Ticking
 local EMBLEM = { Alliance = "communities-icon-faction-alliance", Horde = "communities-icon-faction-horde" }
 local SIDE = { Alliance = "Alliance auction house", Horde = "Horde auction house", Neutral = "Neutral auction house" }
 
--- The band every foot of the window sits in, the scan bar's and a page's own. Its top is `tall` above the body's foot.
+-- The band behind the scan bar or a page's Foot. Its top is `tall` above the body's foot.
 function F.Band(body, tall)
 	local band = UI.FootBand(CreateFrame("Frame", nil, body))
 	UI.PlaceFoot(band, body:GetParent(), 0, tall)
@@ -52,17 +54,18 @@ function F.Build(body, tall)
 	foot = F.Band(body, tall)
 
 	foot.emblem = foot:CreateTexture(nil, "ARTWORK")
-	foot.emblem:SetSize(26, 26)
+	foot.emblem:SetSize(L.emblem, L.emblem)
 	foot.emblem:SetPoint("LEFT", L.pad, 0)
 	foot.house = Shop.Text(foot, UI.TitleFont(UI.TYPE.title), C.head)
 	foot.house:SetPoint("BOTTOMLEFT", foot.emblem, "RIGHT", 8, 0)
 	foot.where = Shop.Text(foot, UI.TextFont(UI.TYPE.small), C.dim)
-	foot.where:SetPoint("TOPLEFT", foot.house, "BOTTOMLEFT", 0, -2)
+	foot.where:SetPoint("TOPLEFT", foot.house, "BOTTOMLEFT", 0, -L.under)
 
+	-- The bar's bottom is level with the title's, so the small lines under both are level too. Fit sets its left edge.
 	foot.bar = CreateFrame("Frame", nil, foot)
 	foot.bar:SetHeight(L.bar)
-	foot.bar:SetPoint("LEFT", L.market, 0)
-	foot.bar:SetPoint("RIGHT", -(L.pad + L.button + 12), 0)
+	foot.bar:SetPoint("BOTTOMLEFT", foot, "LEFT", L.market, 0)
+	foot.bar:SetPoint("BOTTOMRIGHT", foot, "RIGHT", -(L.pad + L.button + L.gap), 0)
 	foot.well = foot.bar:CreateTexture(nil, "BACKGROUND")
 	foot.well:SetAllPoints()
 	foot.well:SetColorTexture(0, 0, 0, 0.55)
@@ -80,9 +83,9 @@ function F.Build(body, tall)
 	foot.words = Shop.Text(foot.bar, UI.NameFont(UI.TYPE.note), C.text)
 	foot.words:SetPoint("CENTER", 0, 0)
 	foot.left = Shop.Text(foot, UI.TextFont(UI.TYPE.small), C.dim)
-	foot.left:SetPoint("TOPLEFT", foot.bar, "BOTTOMLEFT", 0, -3)
+	foot.left:SetPoint("TOPLEFT", foot.bar, "BOTTOMLEFT", 0, -L.under)
 	foot.right = Shop.Text(foot, UI.TextFont(UI.TYPE.small), C.dim)
-	foot.right:SetPoint("TOPRIGHT", foot.bar, "BOTTOMRIGHT", 0, -3)
+	foot.right:SetPoint("TOPRIGHT", foot.bar, "BOTTOMRIGHT", 0, -L.under)
 	foot.right:SetJustifyH("RIGHT")
 
 	foot.button = UI.Button(foot, "Scan Prices", L.button, function()
@@ -97,6 +100,20 @@ function F.Build(body, tall)
 
 	foot:SetScript("OnShow", function() F.Draw() end)
 	foot:SetScript("OnHide", function() Ticking(nil) end)
+	Shy:On("SHY_FONT", function()
+		foot.market = nil   -- fitted again by the next Draw
+		F.Draw()
+	end)
+end
+
+-- Starts the bar clear of the text at the left. Needed when that text or the font changes, not on every redraw: measuring
+-- text is slow.
+local function Fit()
+	local words = math.max(foot.house:GetUnboundedStringWidth(), foot.where:GetUnboundedStringWidth())
+	local market = math.max(L.market, L.pad + L.emblem + 8 + math.ceil(words) + L.gap)
+	if market == foot.market then return end
+	foot.market = market
+	foot.bar:SetPoint("BOTTOMLEFT", foot, "LEFT", market, 0)
 end
 
 local function Fill(share, color)
@@ -114,12 +131,13 @@ local function Count(n)
 	return BreakUpLargeNumbers(math.floor(n + 0.5))
 end
 
--- Text is set only when it changed, since the bar redraws often while it moves.
+-- Text is set only when it changed, since the bar redraws often while it moves. Returns true if it did.
 local said = setmetatable({}, { __mode = "k" })
 local function Say(fs, text)
-	if said[fs] == text then return end
+	if said[fs] == text then return false end
 	said[fs] = text
 	fs:SetText(text)
+	return true
 end
 
 -- Redraws 5 times a second while listings are read, once a second while the next scan counts down, otherwise never.
@@ -143,10 +161,11 @@ function F.Draw()
 		Shy.Hover.Glyph(foot.emblem, "coin", 26)
 		UI.Tint(foot.emblem, C.alert)
 	end
-	Say(foot.house, SIDE[side] or side)
+	local changed = Say(foot.house, SIDE[side] or side)
 	local fresh = at and (time() - at < 3 * 3600)
 	local age = at and UI.Ago(at) or "no prices yet"
-	Say(foot.where, ("%s · %s  ·  |cff%s%s|r"):format(region or "", ruleset or "", fresh and "66ffc7" or "ffcf61", age))
+	changed = Say(foot.where, ("%s · %s  ·  |cff%s%s|r"):format(region or "", ruleset or "", fresh and "66ffc7" or "ffcf61", age)) or changed
+	if changed or not foot.market then Fit() end
 
 	local state, wait, last = ns.Scan.State(), ns.Scan.Wait(), ns.Scan.Last()
 	local button = foot.button

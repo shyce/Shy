@@ -1,13 +1,18 @@
--- Shows the default tooltip's content in a Shy.Hover card. The tooltip is still built and placed by the
--- game; it is hidden with alpha only (so IsShown stays true) and the card is anchored to its corner.
---   GameTooltip, SettingsTooltip   a card at the mouse (Shy.Hover.Show). A spell, an effect and an item keep the
---                                  game's own lines, order and colors. What is worn in an item's place (Compare.lua)
---                                  stands beside it as a card of its own (Shy.Hover.Beside), and what would change is
---                                  a band on the item's card. Units are Unit.lua's.
---   ShoppingTooltip1/2             out of sight while the card says the comparison; cards beside it when it can't
---   ItemRefTooltip                 a card that stays (Shy.Hover.Stay); the tooltip keeps the clicks and drags
--- The default tooltip shows instead whenever Say returns nil: a secret line, a restricted or secret
--- anchor, an inserted frame (bar, money, reward, widget). All reading runs under pcall for the same reason.
+-- Shows the content of the game's tooltips in Shy.Hover cards. The game still builds and places the tooltip. It's
+-- only hidden with alpha ("veiled"), so IsShown stays true, and the card is anchored to its corner.
+--   GameTooltip, SettingsTooltip   a card in the tooltip's place (Shy.Hover.Show)
+--   ItemRefTooltip                 a card that stays until closed (Shy.Hover.Stay). The tooltip still takes the mouse
+--   ShoppingTooltip1/2             cards beside the main one (Shy.Hover.Beside), when they're needed
+--
+-- An item's card shows the stat changes as "bands", with the equipped items beside it (Compare.lua). Unit.lua
+-- turns a unit's card into a name plate.
+--
+-- Say returns nil when a card can't show everything: a secret line, an anchor that's restricted or secret, or an
+-- embedded frame (bar, money, reward, widget). The real tooltip shows instead. Any value read from a tooltip can be
+-- secret, so reading runs under pcall.
+--
+-- The game rewrites a shown tooltip five times a second. Two schemes keep that cheap: a card is only rebuilt when
+-- something it shows has changed (see Shows), and its tables are recycled (see `rec`).
 
 local ADDON, ns = ...
 local T = ns.T
@@ -17,13 +22,13 @@ local C = UI.colors
 local Wing = {}
 ns.Wing = Wing
 
-local LONG = 48              -- characters: a longer (or wrapped) line is prose
-local CHECK = 0.2            -- seconds between looks at a shown tooltip, for anything new
-local LINGER = 0.4           -- seconds a world tooltip's card takes to fade
-local TEXTURES = 30          -- line textures per tooltip (SharedTooltipArtTemplate)
-local LEAST = 170            -- an item card's narrowest width, the worn one's too, so the two stand alike
+local LONG = 48              -- characters: a longer (or wrapped) line is a paragraph
+local CHECK = 0.2            -- seconds between checks for changes
+local LINGER = 0.4           -- seconds to fade out
+local TEXTURES = 30          -- line textures the game makes per tooltip
+local LEAST = 170            -- minimum width of an item's card, equipped ones too, so they match
 
--- Tooltip anchor type -> the corner nearest its owner, where the card is anchored.
+-- Tooltip anchor type -> the corner nearest its owner. The card uses the same corner.
 local CORNERS = {
 	ANCHOR_RIGHT = "BOTTOMLEFT", ANCHOR_TOPLEFT = "BOTTOMLEFT", ANCHOR_CURSOR_RIGHT = "BOTTOMLEFT",
 	ANCHOR_LEFT = "BOTTOMRIGHT", ANCHOR_TOPRIGHT = "BOTTOMRIGHT", ANCHOR_CURSOR_LEFT = "BOTTOMRIGHT",
@@ -31,10 +36,8 @@ local CORNERS = {
 	ANCHOR_BOTTOM = "TOP", ANCHOR_BOTTOMRIGHT = "TOPLEFT", ANCHOR_BOTTOMLEFT = "TOPRIGHT",
 }
 
--- What a card costs, piece by piece, for the monitor: the frame's own work, then each step of a re-read.
--- (A step's clock is laid by hand, so the pieces stand under the frame's work rather than beside it.)
--- (Read again: the tooltip shows what its card already says something of, written anew. Read, something new: the
--- tooltip went on to another thing, as the mouse goes along the bags.)
+-- Timers for ShyMonitor. READ and NEW time a whole update: READ when the tooltip is about the same thing as before,
+-- NEW when it isn't. The rest time single steps.
 local READ = Shy.Clock("tip: a tooltip read again")
 local NEW = Shy.Clock("tip: a tooltip read, something new")
 local SAID = Shy.Clock("tip: what the tooltip says, gathered")
@@ -43,7 +46,7 @@ local STOOD = Shy.Clock("tip: the card put up")
 local BESIDE = Shy.Clock("tip: the cards beside")
 local SHOWS = Shy.Clock("tip: what the tooltip shows, read")
 
--- The heap as a lap starts, read only while the monitor wants what each lap makes.
+-- Returns Lua's memory in KB for Lap, or nil unless the monitor is measuring it.
 local function Heap()
 	return Shy.ClockDetail() and collectgarbage("count") or nil
 end
@@ -51,16 +54,15 @@ local function Lap(clock, from, heap)
 	clock:Lap(debugprofilestop() - from, heap and (collectgarbage("count") - heap) or nil)
 end
 
--- A count that goes up as anything a card says beyond its tooltip changes (Beyond): what you wear, your talents,
--- your keys, your gear's weights, an item a card waits on coming in.
+-- Goes up when something a card shows but its tooltip doesn't may have changed: your gear, talents, keys or stat
+-- weights, or an item's data arriving. Cards and comparisons cached under an older count are rebuilt.
 local beyond = 0
 local function Beyond() beyond = beyond + 1 end
 
--- SHY_GEAR also fires when ShyGear's verdicts for other items come in. Where ShyGear has a stamp for what its weights
--- are, only a change of it moves `beyond`; without one, every SHY_GEAR does. With the stamp unchanged, only what was
--- kept while ShyGear had nothing to say is asked again (Unsaid).
+-- SHY_GEAR also fires when ShyGear finishes judging one more item. If its stamp hasn't changed, only the comparisons
+-- it couldn't answer before are dropped (Unsaid).
 local gearAt
-local Unsaid   -- (below, with the cards)
+local Unsaid   -- defined with the card cache
 local function GearChanged()
 	local gear = Shy.addons.Gear
 	local stamp = gear and gear.Stamp and gear:Stamp()
@@ -72,9 +74,8 @@ local function GearChanged()
 	Beyond()
 end
 
--- The items a card was said without, the game not having them yet (an item's quality, what is worn's name): the
--- one arrival a card waits on. Items come in all the while (an auction house's list, a bank, the loot data's
--- prices), and the rest are no news to a card.
+-- Items whose name or quality a card is still missing. The game reports every item it loads, for the auction house
+-- and bank too, so only these move `beyond`.
 local awaited = { ids = {}, n = 0, MOST = 32 }
 function ns.Await(id)
 	if type(id) ~= "number" or issecretvalue(id) or awaited.ids[id] or C_Item.IsItemDataCachedByID(id) then return end
@@ -90,10 +91,10 @@ local function Arrived(_, _, id)
 	Beyond()
 end
 
-local clock                  -- OnUpdate frame (Watch)
-local hosts = {}             -- replaced tooltips, in order
-local veiled = setmetatable({}, { __mode = "k" })     -- tooltip -> hidden by alpha
-local sideSaid = setmetatable({}, { __mode = "k" })   -- comparison tooltip -> signature of its card
+local clock                  -- runs Watch every frame while a card is up
+local hosts = {}             -- one per replaced tooltip (see Hosts)
+local veiled = setmetatable({}, { __mode = "k" })     -- tooltip -> true while hidden with alpha
+local sideSaid = setmetatable({}, { __mode = "k" })   -- comparison tooltip -> content of the card in its place
 local told = {}              -- errors already reported
 
 local function On()
@@ -122,15 +123,18 @@ end
 
 local function Near(a, b) return math.abs(a - b) < 0.02 end
 
--- Shared scratch tables, color caches, and bounded table pools for card building (keeps upvalue count low).
--- (The pools are ShyCore's: a table taken again counts as new, so a card laid from it before is laid anew.)
+-- Table pools and scratch tables, kept in one table because Lua limits how many locals a function can use.
+--
+-- A card is a content table holding a body of sections, each with an array of rows. `owned` marks the ones that came
+-- from a pool: "c" content, "s" section, "a" array, "r" row. Sections made elsewhere (Shy.Tips, Unit.lua) aren't
+-- marked, so Recycle leaves them alone. It only takes a card back once nothing shows or caches it.
 local rec = {
 	owned = setmetatable({}, { __mode = "k" }),
-	hosted = setmetatable({}, { __mode = "k" }),
-	shoppingOwner = setmetatable({}, { __mode = "k" }),
-	markSig = setmetatable({}, { __mode = "k" }),
+	hosted = setmetatable({}, { __mode = "k" }),          -- tooltips that get a card
+	shoppingOwner = setmetatable({}, { __mode = "k" }),   -- comparison tooltip -> the tooltip it belongs to
+	markSig = setmetatable({}, { __mode = "k" }),         -- color -> its text in an IconSeat's sig
 	compareArg = {}, plateArg = {}, quality = {},
-	content = Shy.Pool.New(8, function(c)
+	content = Shy.Pool.New(8, function(c)   -- keeps the body table
 		local b = c.body
 		wipe(c)
 		if b then wipe(b) end
@@ -138,7 +142,7 @@ local rec = {
 	end),
 	sec = Shy.Pool.New(32), arr = Shy.Pool.New(32), row = Shy.Pool.New(128),
 }
-local Recycle   -- defined below after cards.ring and sides
+local Recycle   -- defined with the card cache
 
 local function LeadingSpaces(text)
 	if text:byte(1) ~= 32 then return 0 end
@@ -147,6 +151,7 @@ local function LeadingSpaces(text)
 	return i - 1
 end
 
+-- `fixed` promises the content won't change once shown, so Shy.Hover can skip drawing the same card twice.
 local function AcquireContent()
 	local c = rec.content:Get()
 	c.card, c.fixed, c.body = true, true, c.body or {}
@@ -163,8 +168,7 @@ local function AcquireSection() return Owned(rec.sec, "s") end
 local function AcquireArray() return Owned(rec.arr, "a") end
 local function AcquireRow() return Owned(rec.row, "r") end
 
--- A line's color when it isn't one of the two default text colors; second return is true for gold.
--- One table a color, kept: a tooltip has few, written again five times a second. Read it, never change it.
+-- Returns a shared { r, g, b } table for a color. Never change it.
 local inks = { n = 0, MOST = 64, by = {} }
 local function Inked(r, g, b)
 	local reds = inks.by[r]
@@ -185,6 +189,7 @@ local function Inked(r, g, b)
 end
 ns.Inked = Inked
 
+-- Returns a line's color, or nil for white and gold, the default text colors. The second return is true for gold.
 local function Meaning(r, g, b)
 	if issecretvalue(r) or issecretvalue(g) or issecretvalue(b) or type(r) ~= "number" then return nil end
 	if Near(r, 1) and Near(g, 1) and Near(b, 1) then return nil end
@@ -218,18 +223,18 @@ function ns.QualityInk(quality)
 	return kept or nil
 end
 
--- A line's text without the line breaks the game writes at its ends (a recipe's made item and reagents
--- start with one); true when it started with one, the game's own gap before it.
+-- Strips line breaks from both ends. Also returns whether it started with one: the game does that to leave a gap
+-- above a line, as in recipes.
 local function Unbroken(text)
-	-- (Most lines hold no break: nothing to strip, no strings made.)
 	if not text:find("\n", 1, true) then return text, false end
 	local gap = text:find("^%s*\n") ~= nil
 	return (text:gsub("^%s*\n", ""):gsub("\n%s*$", "")), gap
 end
 
--- Every line with its text, color and right side; nil when any of it is secret.
--- The lines are a tooltip's own, used again at its next read: read them, never keep them (a card keeps what it
--- takes from them, never a line).
+-- Returns the tooltip's lines, or nil if any is secret. The next read refills the same tables, so don't keep them.
+--   gap                 starts with a gap, so it begins a new section
+--   left, rightString   the font strings
+--   picture             the texture drawn beside it (set by Pictures)
 local pools = {}
 local function Lines(tip)
 	local n = tip:NumLines()
@@ -269,7 +274,7 @@ local function Lines(tip)
 	return lines
 end
 
--- The tooltip holds a frame the card can't show.
+-- True when the tooltip holds a frame a card can't show.
 local function Formless(tip)
 	local inserted = tip.insertedFrames
 	if type(inserted) == "table" and #inserted > 0 then return true end   -- progress bar, widgets
@@ -281,17 +286,17 @@ local function Formless(tip)
 	return false
 end
 
--- Anchoring is restricted or secret: nothing can be anchored to it.
+-- True when nothing can be anchored to the tooltip.
 local function Unplaceable(tip)
 	local restricted, secret = tip:IsAnchoringRestricted(), tip:IsAnchoringSecret()
 	if issecretvalue(restricted) or issecretvalue(secret) then return true end
 	return restricted or secret
 end
 
--- The tooltip's first info and data, plus each line's data record by its `lineIndex`. The records' list is the
--- tooltip's own, filled again at its next read: read it, never keep it.
+-- Returns the tooltip's first info, that info's data, and every line's data record by line index. The next read
+-- refills the same table of records.
 local kindsOf = {}
-local NO_KINDS = {}          -- (never written)
+local NO_KINDS = {}          -- read only
 local function Data(tip)
 	local kinds = kindsOf[tip]
 	if not kinds then
@@ -318,7 +323,7 @@ local function Data(tip)
 	return first, data, kinds
 end
 
--- nil for a secret value.
+-- Returns nil for a secret value.
 local function Open(value)
 	if issecretvalue(value) then return nil end
 	return value
@@ -354,9 +359,10 @@ local function UnitWord(tip)
 	return reaction <= 3 and "Enemy" or reaction == 4 and "Neutral" or "Friendly"
 end
 
--- An aura's time left, to the minute: the game's tooltip says only whole hours ("1 hour remaining" for an hour and
--- a half). AuraTime.Left(info) reads the aura the tooltip was made from, nil when it can't (a secret, no aura, none
--- that runs out); AuraTime.Line(text) says whether a line is the game's time remaining.
+-- Aura time left to the minute. The game's tooltip rounds to whole hours.
+--   Left(info)    seconds left on the tooltip's aura, or nil if it can't be read or never ends
+--   Line(text)    whether this is the game's time remaining line
+--   BY_ID, BY_INDEX   the getters it can read. BY_INDEX holds each one's default filter, false for none
 local AuraTime = { patterns = nil,
 	BY_ID = { GetUnitBuffByAuraInstanceID = true, GetUnitDebuffByAuraInstanceID = true, GetUnitAuraByAuraInstanceID = true },
 	BY_INDEX = { GetUnitAura = false, GetUnitBuff = "HELPFUL", GetUnitDebuff = "HARMFUL" } }
@@ -384,7 +390,7 @@ function AuraTime.Line(text)
 		patterns = {}
 		for _, said in ipairs({ SPELL_TIME_REMAINING_SEC, SPELL_TIME_REMAINING_MIN, SPELL_TIME_REMAINING_HOURS, SPELL_TIME_REMAINING_DAYS }) do
 			if type(said) == "string" then
-				-- "%d |4hour:hours; remaining" -> "^%d+ .- remaining$" (the count and the plural marked, the rest escaped)
+				-- "%d |4hour:hours; remaining" becomes "^%d+ .- remaining$". \001 and \002 hold places during escaping.
 				local p = said:gsub("|4[^;]*;", "\001"):gsub("%%d", "\002"):gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
 				p = p:gsub("\001", ".-"):gsub("\002", "%%d+")
 				patterns[#patterns + 1] = "^" .. p .. "$"
@@ -398,7 +404,7 @@ function AuraTime.Line(text)
 	return false
 end
 
--- Returns the tooltip's kind as a word, its icon, and true for a unit.
+-- Returns what the tooltip is about as a word, its icon, and true for a unit. nil for kinds not listed here.
 local function Kind(tip, info, data)
 	local K = Enum.TooltipDataType
 	local kind, id = Open(data.type), Open(data.id)
@@ -415,10 +421,10 @@ local function Kind(tip, info, data)
 	return nil
 end
 
--- An icon in a Shy.Slot, marked with the item's quality color. Its `sig` tells it from another (Same).
---   worn   you have it on: a tick on the picture's corner
--- Kept by picture, mark and tick, so a card written again holds the very seat it had.
-local TICK, TICK_SHADE = 11, 20
+-- Returns a "seat" (a drawing for one of Shy.Hover's icon spaces) with an icon in a Shy.Slot. Cached.
+--   mark   the item's quality color, or nil
+--   worn   adds a tick, for an equipped item
+local TICK, TICK_SHADE = 11, 20   -- the tick, and the dark glow behind it
 local seats = { n = 0, MOST = 256, plain = {}, by = {} }
 
 local function IconSeat(file, mark, worn)
@@ -470,7 +476,7 @@ local function IconSeat(file, mark, worn)
 		seat.picture:SetTexture(file)
 		if mark then seat.slot:Mark(mark[1], mark[2], mark[3]) else seat.slot:Mark() end
 		if isWorn and not seat.badge then
-			-- Over the slot's own layers: a white tick on a soft dark spot, readable on any picture.
+			-- Above the slot's textures. The glow keeps the tick readable on any icon.
 			local badge = CreateFrame("Frame", nil, seat)
 			badge:SetSize(TICK, TICK)
 			badge:SetPoint("CENTER", seat, "BOTTOMRIGHT", -2, 2)
@@ -493,7 +499,7 @@ end
 
 ns.IconSeat = IconSeat
 
--- A texture the tooltip drew beside a line, drawn the same way.
+-- A seat for a texture the tooltip drew beside a line.
 local function PictureSeat(about)
 	return { key = "shytip-picture", sig = "picture:" .. tostring(about.atlas or about.file), set = function(seat)
 		if not seat.picture then
@@ -506,8 +512,7 @@ local function PictureSeat(about)
 	end }
 end
 
--- A tooltip's line textures, found by name once (the template makes them with the tooltip).
-local lineArt = setmetatable({}, { __mode = "k" })
+local lineArt = setmetatable({}, { __mode = "k" })   -- tooltip -> its line textures. `whole` once all are found
 
 local function LineArt(tip, name)
 	local list = lineArt[tip]
@@ -526,8 +531,8 @@ local function LineArt(tip, name)
 	return list
 end
 
--- Attaches each shown line texture to the line it is anchored to.
-local lineAt = {}            -- a line's font string -> its index, filled again at each read
+-- Sets `picture` on each line that has a texture anchored to it.
+local lineAt = {}            -- font string -> line index, refilled on each read
 local function Pictures(tip, lines)
 	local name = tip:GetName()
 	if type(name) ~= "string" then return end
@@ -552,13 +557,13 @@ local function Pictures(tip, lines)
 	end
 end
 
--- How many characters of a line are seen: color, picture and link codes take no room.
+-- Length of the text without color, texture and link codes.
 local function Seen(text)
 	if not text:find("|", 1, true) then return #text end
 	return #UI.PlainText(text)
 end
 
--- The line the beta's issue reporter adds to every tooltip ("Press F6 to submit an issue for this ...").
+-- True for the line the beta's issue reporter adds to tooltips ("Press F6 to submit an issue for this ...").
 local function Reporter(text)
 	local reporter = PTR_IssueReporter
 	if type(reporter) ~= "table" then return false end
@@ -566,7 +571,7 @@ local function Reporter(text)
 	return (type(part) == "string" and text:find(part, 1, true) ~= nil) or text == reporter.MissingBindTooltipString
 end
 
--- An item of uncommon quality or better: its quality's color, for the card's light, edge and head.
+-- The item's quality color, or nil below uncommon.
 local function Quality(data)
 	local id = Open(data.id)
 	if type(id) ~= "number" then return nil end
@@ -575,7 +580,7 @@ local function Quality(data)
 	return ns.QualityInk(quality)
 end
 
--- True when comma-delimited string `text` contains exact token `want` (no substring copies).
+-- Whether the comma-separated list `text` contains `want`. 44 is a comma.
 local function HasId(text, want)
 	local len, pos = #text, 1
 	while true do
@@ -586,7 +591,7 @@ local function HasId(text, want)
 	end
 end
 
--- Spell school mask from Data/Schools.lua (physical = 1 when unlisted), scanned in place and cached per spell ID.
+-- Returns a spell's school mask from Data/Schools.lua. Spells that aren't listed are physical (1).
 local schools = {}
 local function School(id)
 	local data = ns.schools
@@ -608,7 +613,7 @@ local function School(id)
 	return mask
 end
 
--- The game is showing its own comparison for this tooltip.
+-- Whether the game is showing comparison tooltips for this one.
 local function Comparing(tip)
 	local list = tip.shoppingTooltips
 	if type(list) ~= "table" then return false end
@@ -618,9 +623,8 @@ local function Comparing(tip)
 	return false
 end
 
--- Whether two cards say the same, so a card written again with nothing new is left standing: alike all through,
--- read in place (nothing is made to compare them). A table with a sig is said by it (a seat, an addon's section);
--- functions are taken as alike (a live bar's feed). A secret anywhere is a change.
+-- Whether two cards would look the same. Tables with a `sig` (seats, added sections) are compared by it alone, any two
+-- functions count as equal, and secrets never do.
 local DEEP = 12
 local function Same(a, b, depth)
 	if issecretvalue(a) or issecretvalue(b) then return false end
@@ -642,16 +646,14 @@ local function Same(a, b, depth)
 end
 ns.Same = Same
 
--- A color the game's data gives a line, read as Meaning reads a drawn one; the game writes gold where it gives none.
+-- Meaning for a color from tooltip data, where a missing color means gold.
 local function Ink(color)
 	if issecretvalue(color) or type(color) ~= "table" then return Meaning(NORMAL_FONT_COLOR:GetRGB()) end
 	return Meaning(color:GetRGB())
 end
 
--- What is worn, as a card of its own beside the item's: built from the game's data for its tooltip, so
--- no tooltip has to be up for it. It is told from the card under the mouse at a glance, not by a
--- sentence: the game's one word on a tab over it, a tick on its picture, and a grey light where the other
--- has its color. Returns its content; nil when the game can't say it or any of it is secret.
+-- Returns the card for an equipped item, or nil if its data is missing or secret. It's built from the item's data, so
+-- it doesn't need a comparison tooltip. A tab, a tick and a grey light tell it from the main card.
 local function Worn(item)
 	local guid, link = Open(item.guid), Open(item.hyperlink)
 	local data
@@ -687,7 +689,7 @@ local function Worn(item)
 			end
 			content.title, content.titleColor = text, Ink(line.leftColor)
 		elseif what == L.SellPrice then
-			-- What it would sell for is no part of a comparison.
+			-- Left out: it doesn't help you compare.
 		elseif what == L.Separator or what == L.Blank or ((text == "" or text == " ") and not right) then
 			rows = nil
 		else
@@ -718,8 +720,7 @@ local function Worn(item)
 	return content
 end
 
--- What is worn, kept by its GUID or link: the game writes an item's tooltip again five times a second and
--- shows its comparing tooltips each time, but what you wear only changes as `beyond` does (and its durability).
+-- Cards for equipped items, by GUID or link. Cleared when `beyond` changes.
 local wear = { cards = {}, n = 0, at = -1, MOST = 8 }
 
 local function WornKept(item)
@@ -732,7 +733,6 @@ local function WornKept(item)
 	local content = wear.cards[key]
 	if not content then
 		content = Worn(item)
-		-- (Nothing to say yet, or a secret: asked again next time.)
 		if not content then return nil end
 		if wear.n >= wear.MOST then
 			wipe(wear.cards)
@@ -758,16 +758,14 @@ if Shy.Memory and Shy.Memory.Cache then
 	end, function() return seats.n end)
 end
 
--- An item's price line split into its label and its coins ("" for a range's heading), so the coins stand
--- at the row's right and never wrap away from their numbers. A range's lowest and highest follow its heading.
--- (The labels with their colons, made once: every row of an item's card is held against them.)
-local priced
+-- Splits a price line into its label and coins, so the coins can go on the right. Returns nil for other lines.
+-- A price range is a heading with no coins (""), then a minimum and a maximum. Pass `range` for the lines after it.
+local priced   -- the sell price label with its colon, then the others without and with one
 local function Price(words, range)
 	if not priced then
 		priced = { SELL_PRICE .. ":" }
 		for _, label in ipairs({ MINIMUM, MAXIMUM }) do priced[#priced + 1], priced[#priced + 2] = label, label .. ":" end
 	end
-	-- (A plain find at the first letter: no piece of the row is cut out to compare.)
 	local sold = priced[1]
 	if words:find(sold, 1, true) == 1 then return SELL_PRICE, words:match("^%s*(.-)%s*$", #sold + 1) end
 	if not range then return nil end
@@ -777,11 +775,13 @@ local function Price(words, range)
 	end
 end
 
--- What an item stands against, kept by its GUID or link in a 16-slot ring while `beyond` holds and ShyGear is the same.
--- Evicted bands/worn arrays are recycled back into Compare.lua once no active host or card references them.
+-- The last 16 comparisons (Compare.Read), by item GUID or link: the bands, the equipped items, and whether ShyGear had
+-- no answer yet (`unsaid`). `quiet` is set if that's true of any. Cleared when `beyond` changes or ShyGear is turned on
+-- or off. `order` and `atIdx` decide which to replace.
 local compared = { bands = {}, worn = {}, unsaid = {}, order = {}, atIdx = 0, n = 0, at = -1, MOST = 16, quiet = false }
-local RecycleCompared -- defined below after hosts and cards.ring
+local RecycleCompared -- defined with the card cache
 
+-- Returns a cached comparison, or saves one when `bands` is given.
 local function Compared(key, bands, worn, quiet)
 	if type(key) ~= "string" or key == "" then return nil end
 	local gear = ns.GearSays() or false
@@ -831,10 +831,10 @@ if Shy.Memory and Shy.Memory.Cache then
 		compared.n, compared.atIdx, compared.quiet = 0, 0, false
 	end, function() return compared.n end)
 end
--- Cards said with a comparison ShyGear said nothing in (weak: a card lives as long as it is kept).
+-- Cards built from a comparison ShyGear hadn't answered yet (see Unsaid).
 local quietCards = setmetatable({}, { __mode = "k" })
 
--- What an item would replace, for a card being said: its bands, the worn items on content.worn. Kept by `key`.
+-- Returns an item's comparison bands, and sets content.worn to the equipped items it was compared with.
 local function Against(content, key, info, data, side)
 	local bands, keptWorn, quiet = Compared(key)
 	if bands then
@@ -855,7 +855,7 @@ local function Against(content, key, info, data, side)
 	return bands
 end
 
--- An owner as words, for a card's identity: a frame's made once and kept while the frame lives.
+-- tostring for a tooltip's owner, cached per frame.
 local ownerWords = setmetatable({}, { __mode = "k" })
 local function OwnerWord(owner)
 	if type(owner) ~= "table" then return tostring(owner) end
@@ -867,38 +867,34 @@ local function OwnerWord(owner)
 	return words
 end
 
--- Builds a tooltip's card content; nil when it can't be shown faithfully.
---   label   the comparison header ("Equipped")
---   open    show everything at once (a clicked link)
---   guess   assume the game is about to compare this tooltip (e.g. merchant rows)
--- Every line is kept as a row in tooltip order, so other addons' lines survive.
+-- Builds a card's content from a tooltip. Returns nil when a card can't show all of it. Every line is kept, in order,
+-- so lines from other addons are too.
+--   label   the header over a comparison tooltip ("Equipped"), nil for any other
+--   open    passed on to Unit.Plate, which doesn't use it
+--   guess   compare the item before the game does (see UNASKED_COMPARE)
 local function Say(tip, label, open, guess)
 	if tip:IsForbidden() or Formless(tip) or Unplaceable(tip) then return nil end
 	local lines = Lines(tip)
 	if not lines then return nil end
 	local info, data, kinds = Data(tip)
 	local first = lines[1]
-	-- A tooltip can be rewritten in place: trust its data only while the first line still matches.
+	-- The text can be rewritten while the old data stays, so check that the first line still matches.
 	if data then
 		local named = kinds[1] and kinds[1].leftText
 		if issecretvalue(named) or type(named) ~= "string" or Unbroken(named) ~= first.text then info, data, kinds = nil, nil, NO_KINDS end
 	end
 	pcall(Pictures, tip, lines)
 
-	-- Cards are built into pooled tables and recycled once no longer referenced by any host or cache entry.
 	local content = AcquireContent()
 	local body = content.body
 	local word, icon, unit
 	if data then word, icon, unit = Kind(tip, info, data) end
-	-- (An aura's time to the minute, where the game says only hours: read again as the minute changes, Shows.)
 	local auraLeft = data and Open(data.type) == Enum.TooltipDataType.UnitAura and AuraTime.Left(info) or nil
 	local from = 2
-	-- An item keeps the game's own lines, order and colors; only how it stands against yours is added.
 	local item = word == "Item"
 	local GOLD = item and GoldInk() or nil
 	if word then
 		content.title, content.titleColor = first.text, first.color
-		-- (The game's comparison header stands on a tab over the card: "Equipped", "If equipped together".)
 		content.kind = not label and (first.right or (not item and word or nil)) or nil
 		content.tab = label
 		if icon then content.seat = IconSeat(icon, first.color) end
@@ -908,7 +904,7 @@ local function Say(tip, label, open, guess)
 			content.light, content.edge = quality, quality
 			content.least = LEAST
 		elseif not unit then
-			-- A spell, a skill or an effect: its school's color, as an item takes its quality's.
+			-- Spells and effects take the color of their school.
 			local id = Open(data.id)
 			local mask = type(id) == "number" and School(id)
 			if mask then
@@ -919,7 +915,7 @@ local function Say(tip, label, open, guess)
 	elseif label then
 		content.title, from = label, 1
 	else
-		-- The first line is the title unless it is long enough to be prose.
+		-- The first line is the title, unless it's a paragraph.
 		local wrapped = Open(first.left:GetNumLines())
 		if Seen(first.text) > LONG or (type(wrapped) == "number" and wrapped > 1) then
 			from = 1
@@ -928,7 +924,7 @@ local function Say(tip, label, open, guess)
 		end
 	end
 
-	-- Compute comparison bands only when comparison will actually be shown (Shift, always-compare, comparing tooltips, Gear stats mode, or predicted unasked compare).
+	-- ShyGear's "stats" detail compares every item, without Shift.
 	local gear = ns.GearSays()
 	local wantCompare = label == nil and (guess == true or (gear ~= nil and gear.db.detail == "stats") or Comparing(tip) or TooltipUtil.ShouldDoItemComparison(tip))
 	rec.lastCompared = item and wantCompare or false
@@ -947,19 +943,19 @@ local function Say(tip, label, open, guess)
 		local text = line.text
 		if line.gap then rows = nil end
 		if Reporter(text) then
-			-- Not needed at a glance: quiet, in the foot.
+			-- `extras` go at the bottom of the card.
 			content.extras = content.extras or {}
 			content.extras[#content.extras + 1] = { text = text }
 		elseif (what ~= nil and what == L.Separator) or ((text == "" or text == " ") and not line.right) then
 			rows = nil
 		elseif record == nil and not line.right and Shy.Hover.Headed(text) then
-			-- A heading an addon wrote over its own lines: they stand under it, as a section's rows.
+			-- A heading added with Shy.Hover.Heading. The lines after it are its rows.
 			rows = AcquireArray()
 			local sec = AcquireSection()
 			sec.title, sec.rows = text, rows
 			body[#body + 1] = sec
 		elseif what ~= nil and what == L.QuestTitle and not line.right then
-			-- A quest's name heads what it wants of this.
+			-- A quest's name is a heading for its objectives.
 			rows = AcquireArray()
 			local sec = AcquireSection()
 			sec.title, sec.rows = text:match("^ *(.-)$"), rows
@@ -967,7 +963,7 @@ local function Say(tip, label, open, guess)
 		else
 			local blanks = LeadingSpaces(text)
 			local words = blanks == 0 and text or text:sub(blanks + 1)
-			-- A picture another addon wrote before its words becomes the row's lead.
+			-- A texture written at the start of the text becomes the row's icon.
 			local mark, rest = Shy.Hover.Lead(words)
 			if mark then words = rest end
 			local wrapped = Open(line.left:GetNumLines())
@@ -1000,7 +996,7 @@ local function Say(tip, label, open, guess)
 				if mark then
 					row.seat = mark
 				elseif what == nil then
-					-- An untyped line, often another addon's.
+					-- No type: often a line from another addon.
 					if line.picture and (line.picture.atlas or line.picture.file) then row.seat = PictureSeat(line.picture) end
 				elseif what == L.QuestObjective then
 					if Open(record.completed) then row.done = true else row.glyph, row.tint = "coin", C.dim end
@@ -1009,20 +1005,18 @@ local function Say(tip, label, open, guess)
 				elseif line.picture and (line.picture.atlas or line.picture.file) then
 					row.seat = PictureSeat(line.picture)
 				end
-				-- An objective's count (the game's line, or one another addon added): pips and the numbers at the right.
+				-- Moves an objective's count ("3/8") to the right.
 				if record == nil or what == L.QuestObjective then Shy.Hover.Tally(row) end
 				rows[#rows + 1] = row
 			end
 		end
 	end
 
-	-- What addons add to it (Shy.Tips): their sections as they built them, kept until they change.
 	local sections = data and Shy.Tips and Shy.Tips.For(tip, data)
 	if sections then
 		for _, block in ipairs(sections) do body[#body + 1] = block end
 	end
 
-	-- A unit takes the colors ShyTip.lua chose for its tooltip.
 	if unit then
 		local look = ns.LookOf(tip)
 		if ns.Unit then
@@ -1049,9 +1043,8 @@ local function Say(tip, label, open, guess)
 		end
 	end
 
-	-- A key of yours on the bars (Shy.Keys): the card leads with it. Under the title, the key that presses the
-	-- button and the key's name whole (the bars cut it short); then, before the game's own lines, a band of what
-	-- the key is for and what it comes to cast next.
+	-- An action button ShyKeys laid out: its key and name go under the title, and a band above the lines says what
+	-- it's for and what it will cast next.
 	local owner = Open(tip:GetOwner())
 	local slot = type(owner) == "table" and not owner:IsForbidden() and Open(owner.action) or nil
 	local lead = type(slot) == "number" and Shy.Keys and Shy.addons.Keys and Shy.Keys.On(slot) or nil
@@ -1063,7 +1056,6 @@ local function Say(tip, label, open, guess)
 		end
 	end
 
-	-- Bands go after every tooltip line.
 	if bands then
 		for i = 1, #bands do
 			local sec = AcquireSection()
@@ -1072,7 +1064,7 @@ local function Say(tip, label, open, guess)
 			content.banded = true
 		end
 	end
-	-- A spell or an effect: the talents of yours that change it.
+	-- Your talents that change this spell.
 	if word and not item and not unit and ns.Talents then
 		local ok, changed = pcall(ns.Talents.For, Open(data.id))
 		if not ok then
@@ -1084,32 +1076,48 @@ local function Say(tip, label, open, guess)
 		end
 	end
 
-	-- Identity: how a card said again (a cooldown ticking) is told from one about something new (host.again).
+	-- What the card is about, to tell a rewrite (a cooldown ticking) from a new subject.
 	content.about = (word or "") .. ":" .. tostring(Open(data and data.id) or first.text) .. ":" .. OwnerWord(Open(tip:GetOwner()))
 	return content
 end
 
--- Replacing a tooltip
+-- Hosts
+--
+-- A host is a replaced tooltip and the state of its card. The fields that need explaining:
+--   holder           the owner given to Shy.Hover. One each, so hiding one tooltip can't close another's card
+--   stay             the id for Shy.Hover.Stay instead, for links
+--   said             the content on the card now
+--   again            it's still about the same thing (for the timers)
+--   worn             equipped items to show beside the card
+--   banded           the card has comparison bands
+--   sidesDue         a comparison tooltip changed, so run Sides on the next frame
+--   since            seconds since the last check for changes. CHECK makes the next frame check
+--   leaving          when the card started fading out
+--   was              the card being closed, while Down runs Sides
+--   kept, keptAt     what the tooltip showed when the card was built (see Shows). It's only valid while keptAt is set
+--   keptUnit         the card is a unit's
+--   comparedTried    the card was built with a comparison, even if there was nothing to compare
+--   guessed, unguessed, unaskedGetter   see UNASKED_COMPARE
 
 local function Corner(host)
 	if host.corner then return host.corner end
 	local tip = host.tip
 	local corner = CORNERS[Open(tip:GetAnchorType()) or ""]
 	if corner then return corner end
-	-- ANCHOR_NONE: use its first point.
+	-- ANCHOR_NONE: go by its first point.
 	local ok, point = pcall(tip.GetPoint, tip, 1)
 	if ok and not issecretvalue(point) and type(point) == "string" then return point end
 	return "BOTTOMLEFT"
 end
 
--- The host's card frame, if the hover still belongs to it.
+-- Returns the host's card frame, or nil if the hover is now someone else's.
 local function Mine(host)
 	local Hover = Shy.Hover
 	if host.stay then return Hover.Staying(host.stay) end
 	return Hover.Owner() == host.holder and Hover.Frame() or nil
 end
 
--- ItemRefTooltip keeps the mouse: its hit rect is shrunk to the card's outline.
+-- ItemRefTooltip still takes clicks and drags, so its clickable area is fitted to the card.
 local function Grip(host, frame)
 	local tip = host.tip
 	local wide, tall = tip:GetSize()
@@ -1125,12 +1133,11 @@ local function Ungrip(host)
 	host.tip:SetHitRectInsets(0, 0, 0, 0)
 end
 
--- A card said before for what a tooltip shows now, and noting what it shows (below, after Shows).
-local Recall, SideRecall, Keep, StandsFor
+local Recall, SideRecall, Keep, StandsFor   -- defined with the card cache
 
--- The cards beside an item's: what is worn in its place, at once, with or without the game comparing.
--- The game's own comparison tooltips stay out of sight while the card says it (those cards, or its
--- band); where the card can say nothing of it, they are shown as the cards beside it instead.
+-- Updates the cards beside the main one. With host.worn, those are the equipped items, whether or not the game is
+-- comparing. Without it, each of the game's comparison tooltips gets a card, unless the main card's bands cover it. A
+-- comparison tooltip is veiled while a card shows its content.
 local function Sides(host)
 	local Hover = Shy.Hover
 	local list = host.tip.shoppingTooltips
@@ -1161,7 +1168,7 @@ local function Sides(host)
 				end
 			end
 		elseif banded then
-			-- Already a band on the card.
+			-- Already on the main card.
 		elseif live then
 			local header = side.CompareHeader
 			local label = type(header) == "table" and header:IsShown() and Open(header.Label:GetText()) or nil
@@ -1175,7 +1182,6 @@ local function Sides(host)
 		if content then
 			local was = sideSaid[side]
 			if ours and was and content ~= was and Same(content, was) then
-				-- (The same card said anew: the one up stands, and is the one kept.)
 				StandsFor(content, was)
 				content = was
 			elseif not ours or content ~= was then
@@ -1209,7 +1215,7 @@ local function Sides(host)
 	Lap(BESIDE, from, heap)
 end
 
--- Closes the card and shows the default tooltip again.
+-- Closes the card and unveils the tooltip.
 local function Down(host)
 	local Hover = Shy.Hover
 	local oldSaid = host.said
@@ -1227,6 +1233,7 @@ local function Down(host)
 	if oldSaid then Recycle(oldSaid) end
 end
 
+-- Shows the card for what the tooltip says now. Returns false if it can't.
 local function Stand(host)
 	local Hover = Shy.Hover
 	local tip = host.tip
@@ -1235,8 +1242,7 @@ local function Stand(host)
 	local content, taken, guessed, found = Recall(host)
 	host.unguessed = nil
 	Lap(found and FOUND or SAID, from, heap)
-	-- (Noted now: the cards beside read their own tooltips into the same list. A card that went ahead of the game is
-	-- looked at again the next frame, Look.)
+	-- Must happen before Sides, which overwrites `held`.
 	local noted = (taken or guessed) and content ~= nil and not host.stay
 	if noted then Keep(host, true) end
 	host.taken, host.guessed = noted, guessed
@@ -1245,13 +1251,13 @@ local function Stand(host)
 	local scale = tip:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	local scaled = math.floor(scale * 1000 + 0.5)
 	host.banded, host.content = content.banded, content
-	-- A link's card stays up while the mouse goes on to other things: the cards beside are the mouse's.
+	-- A link's card stays up, so equipped items only show beside it while the game compares.
 	host.worn = not host.stay and content.worn or nil
 	local frame = Mine(host)
 	host.again = host.said ~= nil and host.said.about == content.about
 	local same = host.said ~= nil and (content == host.said or Same(content, host.said))
 	if same and content ~= host.said then
-		-- (The same card said anew: the one up stands, and is the one kept.)
+		-- Looks the same, so keep the content that's up.
 		local dup = content
 		StandsFor(dup, host.said)
 		content = host.said
@@ -1259,7 +1265,7 @@ local function Stand(host)
 		Recycle(dup)
 	end
 	if not frame or not same or host.at ~= corner or host.scaled ~= scaled then
-		-- (The hover keeps these as its own: one table a host, as only one card of a host is up.)
+		-- Shy.Hover holds on to this table, so hosts can't share one.
 		local opts = host.opts
 		if not opts then
 			opts = { at = {}, keep = false }
@@ -1272,7 +1278,7 @@ local function Stand(host)
 		Lap(STOOD, from, heap)
 	end
 	if not frame then return false end
-	-- Cancel a fade in progress.
+	-- Stop a fade-out, unless the card is still fading in.
 	if host.leaving and not frame.rising then frame:SetAlpha(1) end
 	host.said, host.at, host.scaled, host.leaving = content, corner, scaled, nil
 	if host.stay then Grip(host, frame) end
@@ -1280,9 +1286,9 @@ local function Stand(host)
 	return true
 end
 
--- Re-reads a shown tooltip into its card, or falls back to the tooltip itself.
-local Fresh
+local Fresh   -- defined with the card cache
 
+-- Updates the card from its tooltip, or falls back to the tooltip.
 local function Sync(host)
 	local tip = host.tip
 	local from, heap = debugprofilestop(), Heap()
@@ -1292,7 +1298,7 @@ local function Sync(host)
 		if host.up or veiled[tip] then Down(host) end
 		return
 	end
-	-- A tooltip the game writes again while the mouse is out of its window stays out of sight (Look).
+	-- The mouse is outside the game window, which closed the card. Keep the tooltip hidden too.
 	if host.up and not host.stay and Shy.Hover.Away() then
 		Veil(tip)
 		return
@@ -1311,20 +1317,20 @@ local function Sync(host)
 	Lap(host.again and READ or NEW, from, heap)
 end
 
--- What a tooltip shows, as a list of values: its lines (words, colors, wrapping), the pictures beside them,
--- what it was built from, its owner and place, its bar, the colors ShyTip gave it, whether the card may stand
--- at all and, for a unit, what the card reads of them (level, side, guild, their target). A card is said again
--- only when these change (Fresh): not for the Show that follows the OnShow which has just said it, nor, for a
--- unit, when the game writes the same tooltip again or the card looks again with nothing new.
--- A secret anywhere and nothing is taken as unchanged.
--- An item's or a spell's card says more than its tooltip shows: what you wear in its place, the talents of yours
--- that change it, the key it is on, what addons add. Those are in the list too: a count that goes up as any of
--- what you wear, your talents, your keys or your gear's weights change (`beyond`), whether the game is comparing,
--- and each added section as its addon stamps it. So the card stands while all of it does, and its tooltip is read
--- whole again only when something has changed.
+-- When to rebuild a card
+--
+-- Shows writes everything a card is built from into `held`, a flat list of values: the lines, textures, owner and
+-- anchor, and what the tooltip doesn't show (`beyond`, added sections, a unit's target). If the list equals an earlier
+-- one, that card is still right:
+--   Fresh    compares it with host.kept, which Keep saved when the card went up
+--   Recall   compares it with the last 16 cards, for going back to something you just pointed at
+--
+-- So anything new that Say or Unit.lua reads has to be added to Shows too, or cards will go stale.
+--
+-- `held` is shared: each call overwrites the last. A secret value raises SECRET, so call Shows with pcall.
 local SECRET = {}
-local held, count = {}, 0
-local comparedAt             -- where in it whether the game is comparing stands
+local held, count = {}, 0    -- the list and its length
+local comparedAt             -- index in `held` of whether the game is comparing
 local targets = {}           -- unit token -> its target's token
 
 local Secret = issecretvalue
@@ -1343,7 +1349,7 @@ local function PutColor(c, n)
 	for i = 1, n do Put(c[i]) end
 end
 
-local TAG_LAYERS = { "back", "face", "over" }   -- a tag's textures besides its picture (ShyPlates' :Tag)
+local TAG_LAYERS = { "back", "face", "over" }   -- a tag's extra textures (see Tag in ShyPlates)
 
 local function PackRGB(r, g, b)
 	return math.floor(r * 255 + 0.5) * 65536 + math.floor(g * 255 + 0.5) * 256 + math.floor(b * 255 + 0.5)
@@ -1355,8 +1361,7 @@ local function Shows(host)
 	if Secret(n) or type(n) ~= "number" then error(SECRET, 0) end
 	held[1] = n
 	local k = 1
-	-- Compact line snapshot: held[2] is always line 1's text (used by Fresh's fast-reject),
-	-- RGB is packed into one integer, and hidden right lines take 1 slot instead of 6.
+	-- Fresh needs held[1] to be the line count and held[2] the first line's text.
 	for i = 1, n do
 		local left, right = tip:GetLeftLine(i), tip:GetRightLine(i)
 		if type(left) ~= "table" then error(SECRET, 0) end
@@ -1407,8 +1412,8 @@ local function Shows(host)
 		Put(texCount)
 	end
 	local list = tip.infoList
-	local first   -- the tooltip's own data, for what addons add to it
-	-- (An aura's card says its time to the minute: a new minute is something new.)
+	local first   -- the tooltip's data, for Shy.Tips
+	-- Changes each minute, and each second of the last one.
 	local aura = type(list) == "table" and type(list[1]) == "table" and list[1] or nil
 	local auraData = aura and aura.tooltipData
 	if type(auraData) == "table" and not issecretvalue(auraData) and Open(auraData.type) == Enum.TooltipDataType.UnitAura then
@@ -1514,13 +1519,11 @@ local function Shows(host)
 			Put(UnitName(theirs))
 		end
 	end
-	-- What a card that isn't a unit's says beyond its tooltip.
 	if not host.keptUnit then
 		Put(beyond)
 		Put(ns.Talents ~= nil and ns.Talents.Stamp())
 		local gear = ns.GearSays()
 		Put(gear or false)
-		-- (Gear's detail says whether bands come without Shift.)
 		Put(gear ~= nil and gear.db.detail or false)
 		Put(TooltipUtil.ShouldDoItemComparison(tip))
 		local sections = first and Shy.Tips and Shy.Tips.For(tip, first)
@@ -1532,12 +1535,10 @@ local function Shows(host)
 	return count
 end
 
--- Cards said before, each with all its tooltip showed (Shows). The game writes a tooltip again five times a second, and
--- shows the same item again as the mouse comes back to it: a card is said anew only when something it shows changed.
--- An item's card is kept by its GUID or link, apart while the game compares, and a unit's by its GUID; the last
--- sixteen (a group's frames crossed and crossed back), in lists used again in turn. A comparing tooltip keeps its last.
+-- The card cache: 16 entries, each a copy of `held` with the card's content. An entry is found by its tooltip, `key`
+-- (see CardKey) and `mode`: "spell" for a spell, otherwise whether the game was comparing.
 local cards = { ring = {}, at = 0, used = 0, MOST = 16 }
-local sides = setmetatable({}, { __mode = "k" })   -- comparing tooltip -> { tip, kept }
+local sides = setmetatable({}, { __mode = "k" })   -- comparison tooltip -> a ring of 4 (see SideRecall)
 
 local function Forget()
 	for _, entry in ipairs(cards.ring) do entry.key, entry.content = nil, nil end
@@ -1546,9 +1547,7 @@ local function Forget()
 	end
 end
 
--- A verdict came in with ShyGear's stamp unchanged: the comparisons kept while it said nothing are let go, and so are
--- the cards said with one, the one on screen too, so the next write of their tooltip says them again. Everything else
--- stays.
+-- ShyGear may have an answer it didn't have before. Drops only the comparisons and cards built without one.
 Unsaid = function()
 	if compared.quiet then
 		for key, unsaid in pairs(compared.unsaid) do
@@ -1563,7 +1562,7 @@ Unsaid = function()
 	for _, entry in ipairs(cards.ring) do
 		if entry.content and quietCards[entry.content] then entry.content = nil end
 	end
-	-- (Its tooltip reads the same as when the card went up: without this, Fresh would keep the card.)
+	-- The tooltip hasn't changed, so Fresh would keep the card that's up.
 	for _, host in ipairs(hosts) do
 		if host.content and quietCards[host.content] then host.keptAt = nil end
 	end
@@ -1577,7 +1576,7 @@ local function Card(key, mode, tip)
 	return nil
 end
 
--- Whether a kept list holds what `held` holds now (but at `skip`).
+-- Whether an entry equals `held`, ignoring the index `skip`.
 local function Matches(entry, skip)
 	if entry == nil or entry.n ~= count then return false end
 	for i = 1, count do
@@ -1586,13 +1585,14 @@ local function Matches(entry, skip)
 	return true
 end
 
+-- Saves `held` and a card's content in an entry.
 local function Note(entry, content)
 	for i = 1, count do entry[i] = held[i] end
 	for i = count + 1, entry.n or 0 do entry[i] = nil end
 	entry.n, entry.content = count, content
 end
 
--- Returns whether `c` is still referenced by any active host, hover frame, or cache entry.
+-- Whether anything still shows or caches this content.
 local function InUse(c)
 	for i = 1, #hosts do
 		local h = hosts[i]
@@ -1624,7 +1624,7 @@ local function InUse(c)
 	return false
 end
 
--- Recycles evicted Compare.Read tables only when no active host, hover frame, or cached card still holds them.
+-- Whether a card uses this band, or this array of equipped items. Pass nil for the one you aren't asking about.
 local function CardHoldsBand(c, band, worn)
 	if not c then return false end
 	if worn and c.worn == worn then return true end
@@ -1636,7 +1636,6 @@ local function CardHoldsBand(c, band, worn)
 	return false
 end
 
--- Checks whether a band or worn array is still referenced by the `compared` cache.
 local function ComparedHoldsBand(band)
 	for _, list in pairs(compared.bands) do
 		for i = 1, #list do
@@ -1669,20 +1668,20 @@ local function AnyCardHolds(band, worn)
 	return false
 end
 
+-- Gives a dropped comparison's tables back to Compare.lua, except those a card still uses. Cards hold single bands,
+-- never the `bands` array.
 RecycleCompared = function(bands, worn)
 	if not ns.Compare then return end
-	-- (Each band on its own: a card may hold the second and not the first.)
 	if bands and ns.Compare.RecycleBand then
 		for i = 1, #bands do
 			if not AnyCardHolds(bands[i], nil) then ns.Compare.RecycleBand(bands[i]) end
 		end
 	end
 	if worn and ns.Compare.RecycleWorn and not AnyCardHolds(nil, worn) then ns.Compare.RecycleWorn(worn) end
-	-- Outer `bands` wrapper array is never stored on card content, so it can always be recycled immediately.
 	if bands and ns.Compare.RecycleBandsList then ns.Compare.RecycleBandsList(bands) end
 end
 
--- Returns an unreferenced Say()-owned content table and its owned sections/rows (plus orphaned comparison bands) to bounded pools.
+-- Puts a card's tables back in their pools, unless something still uses it (see `rec`).
 Recycle = function(c)
 	if not c or rec.owned[c] ~= "c" or InUse(c) then return end
 	local cmp = ns.Compare
@@ -1712,8 +1711,9 @@ Recycle = function(c)
 	rec.content:Put(c)
 end
 
--- Cache key from tooltip data: item GUID/link, unit GUID, or spell ID. Secret keys return nil.
--- Also returns getterName (5th value) for items so merchant/unasked comparisons can be predicted on first hover.
+-- Returns nil for a tooltip that can't be cached, otherwise:
+--   its key (unit GUID, spell ID, or item GUID or link), its item or spell ID, whether it's a unit, "spell" for a
+--   spell, and an item's getter name
 local function CardKey(tip)
 	local list = tip.infoList
 	local info = type(list) == "table" and list[1] or nil
@@ -1736,7 +1736,11 @@ local function CardKey(tip)
 	return key, Open(data.id), false, nil, Open(info.getterName)
 end
 
--- Getters where Blizzard's UI automatically opens comparison tooltips without Shift or alwaysCompareItems.
+-- The game compares these items without Shift, just after it writes the tooltip. Waiting for that would draw each card
+-- twice, so Recall guesses:
+--   host.unaskedGetter   set once the game compares one of these. The getter's next card includes the comparison
+--   host.guessed         the card up is such a guess
+--   host.unguessed       the game didn't compare it after all, so Look has it rebuilt without
 local UNASKED_COMPARE = {
 	GetMerchantItem = true,
 	GetBuybackItem = true,
@@ -1744,15 +1748,16 @@ local UNASKED_COMPARE = {
 	GetQuestLogItem = true,
 }
 
--- The card for the host's tooltip; true as well when `held` holds what it shows. A third true: the card the game
--- is about to compare it in, as it did last time unasked (a vendor's row compares each item it writes, just after it).
--- A fourth: the card was said before.
+-- Returns the card for the host's tooltip, from the cache if nothing has changed, then three flags:
+--   taken     `held` matches the card, so Keep can use it as it is
+--   guessed   the card includes a comparison the game hasn't shown yet
+--   found     it came from the cache
 function Recall(host)
 	local tip = host.tip
 	host.comparedTried = nil
 	local key, id, unit, kindMode, getter = CardKey(tip)
 	if not key or host.stay then return Say(tip, nil, host.stay ~= nil), false end
-	-- (A unit's card stands for what it reads of them, Shows: kept as its plate is, Keep.)
+	-- Must agree with how Keep sets it, or their lists would never match.
 	host.keptUnit = unit == true and ns.Unit ~= nil
 	if not pcall(Shows, host) then return Say(tip, nil, false), false end
 	local mode = kindMode or (held[comparedAt] == true)
@@ -1761,6 +1766,7 @@ function Recall(host)
 	local entry = Card(key, mode, tip)
 	cards.used = cards.used + 1
 	if not mode and unasked and not host.unguessed then
+		-- The game compared this very item last time, so go straight to that card.
 		local compared = Card(key, true, tip)
 		if compared and compared.content and compared.unasked and compared.used > (entry and entry.used or 0)
 			and Matches(compared, comparedAt) then
@@ -1799,7 +1805,7 @@ function Recall(host)
 	return content, not guessed, guessed
 end
 
--- A comparing tooltip's card, kept in a 4-slot ring per side tooltip so alternating across gear slots hits cache.
+-- Returns the card for a comparison tooltip, from its last 4 if one matches.
 function SideRecall(side, label)
 	local kept = sides[side]
 	if not kept then
@@ -1826,7 +1832,7 @@ function SideRecall(side, label)
 	return content
 end
 
--- A card said anew the same as the one up: the one up is the one kept, so it is shown again as it was laid.
+-- Swaps new content for the old in the cache when both look the same. Shy.Hover can then skip drawing it again.
 function StandsFor(new, old)
 	for _, entry in ipairs(cards.ring) do
 		if entry.content == new then entry.content = old end
@@ -1852,8 +1858,7 @@ if Shy.Memory and Shy.Memory.Cache then
 	end, function() return #cards.ring + rec.content:Size() + rec.row:Size() end)
 end
 
--- Notes what the host's tooltip shows as its card is said.
--- taken: what it shows is in `held` already (Recall).
+-- Saves what the tooltip shows now, for Fresh. `taken` skips reading it, when `held` already has it.
 function Keep(host, taken)
 	if not taken then
 		local from = debugprofilestop()
@@ -1875,17 +1880,15 @@ function Keep(host, taken)
 	kept.n, host.keptAt = count, GetTime()
 end
 
--- The card stands for what the tooltip shows now, and for what it says beyond that while `beyond` holds.
--- placed: the caller has seen the card standing.
--- false, true: all is the same but whether the game is comparing.
+-- Whether the card still matches its tooltip. Returns false, true if the only change is whether the game is comparing.
+-- `placed` skips checking that the card is up.
 function Fresh(host, placed)
 	if not host.keptAt or not host.up then return false end
 	local tip = host.tip
 	if not placed and not (tip:IsShown() and Mine(host)) then return false end
 	local kept = host.kept
 	if not kept or tip:IsForbidden() then return false end
-	-- Fast-reject when line count or title line changed (moving to another item/unit/spell):
-	-- avoids running Shows() and Shy.Tips.For() twice on every new hover.
+	-- Moving to something else usually changes the line count or the title, so check those before running Shows.
 	local n = tip:NumLines()
 	if Secret(n) or n ~= kept[1] then return false end
 	if n >= 1 then
@@ -1908,7 +1911,7 @@ function Fresh(host, placed)
 	return not comparing, comparing
 end
 
--- On any error the tooltip is unhidden, so it is never invisible with no card.
+-- Runs fn. After an error it closes the card and unveils the tooltip, so you're never left with neither.
 local function Safe(fn, host, ...)
 	local ok, err = pcall(fn, host, ...)
 	if ok then return end
@@ -1920,8 +1923,8 @@ local function Safe(fn, host, ...)
 	Tell(err)
 end
 
--- Per frame. The card closes here, not in OnHide, so a tooltip hidden and re-shown for the next
--- button keeps its card without a blink. Alpha is re-applied because callers reset it.
+-- Runs every frame while the card is up. It closes here and not in OnHide, so it doesn't blink when you move to the
+-- next button and the tooltip is hidden and shown again. Alpha is set each time in case something reset it.
 local function Look(host, elapsed)
 	local tip = host.tip
 	if host.leaving then
@@ -1931,14 +1934,14 @@ local function Look(host, elapsed)
 	elseif not tip:IsShown() then
 		Down(host)
 	elseif not host.stay and Shy.Hover.Owner() and Shy.Hover.Owner() ~= host.holder then
-		-- Another addon took the hover.
+		-- Something else is using the hover.
 		Down(host)
 	elseif not Mine(host) then
 		if not host.stay and Shy.Hover.Away() then
-			-- The mouse left the game's window: neither shows until it moves.
+			-- The mouse is outside the game window. Show neither until it moves.
 			tip:SetAlpha(0)
 		else
-			-- The card was closed from outside: show it again.
+			-- Something else closed the card. Show it again.
 			host.said = nil
 			Sync(host)
 		end
@@ -1949,7 +1952,6 @@ local function Look(host, elapsed)
 		if host.since >= CHECK then
 			local fresh = Fresh(host, true)
 			if fresh and host.guessed then
-				-- The game didn't compare it after all: its card alone.
 				host.guessed, host.unguessed, host.unaskedGetter = nil, true, nil
 				Sync(host)
 			elseif fresh then
@@ -1961,7 +1963,7 @@ local function Look(host, elapsed)
 	end
 end
 
--- The clock runs while a card is up and stops with the last (Sync starts it again).
+-- Stops once no card is up. Sync starts it again.
 local function Watch(self, elapsed)
 	local any = false
 	for _, host in ipairs(hosts) do
@@ -1976,25 +1978,23 @@ end
 local function Host(tip, stay)
 	local host = { tip = tip, stay = stay, up = false }
 	hosts[#hosts + 1] = host
-	-- One hover owner per tooltip, so one tooltip hiding can't close another's card.
 	if not stay then host.holder = CreateFrame("Frame") end
 	local function Shown() Safe(Sync, host) end
-	-- Showing a hidden tooltip runs its OnShow, then the Show that called it, which finds the card said;
-	-- and the game writes a tooltip again as it learns more or as time passes (a button's, five times a
-	-- second), mostly the same. (A card that is fading is said again: it comes back. A link's card is gripped
-	-- at the size each Show ends with.)
-	-- The game clears its comparing tooltips as it writes an item's again and shows them after: a tooltip that differs
-	-- only in their going is looked at again the next frame, once the game is done.
+	-- Showing a tooltip runs both OnShow and the Show hook, and the game calls Show again on every rewrite. Mostly
+	-- nothing has changed, so skip those. A fading card is always updated, to bring it back. Links skip nothing (Shown),
+	-- because Grip needs the tooltip's final size.
+	--
+	-- When the game rewrites an item it hides the comparison tooltips and shows them again after. If that's the only
+	-- change, wait for the next frame.
 	local function Again()
 		if not host.leaving then
 			local fresh, comparing = Fresh(host)
 			if fresh or (comparing and held[comparedAt] ~= true) then
-				-- (A card that went ahead of the game is looked at again the next frame too.)
 				host.since = (fresh and not host.guessed) and 0 or CHECK
 				Veil(tip)
 				return
 			elseif comparing and held[comparedAt] == true and (host.guessed or host.comparedTried) then
-				-- Predicted or already-evaluated comparison was confirmed by the game's shopping tooltips.
+				-- The game started comparing, and the card already has the comparison.
 				host.kept[comparedAt] = true
 				host.guessed, host.since = nil, 0
 				Veil(tip)
@@ -2009,24 +2009,23 @@ local function Host(tip, stay)
 	hooksecurefunc(tip, "SetShown", stay and Shown or Again)
 	tip:HookScript("OnHide", function(self)
 		Unveil(self)
-		-- A link's card closes now; the mouse card is closed by Watch.
+		-- A link's card closes now. Look closes the others.
 		if stay and host.up then Safe(Down, host) end
 	end)
 	if stay then
-		-- Anchored top right so the tooltip's close button sits under the card's.
+		-- Lines the tooltip's close button up with the card's.
 		host.corner = "TOPRIGHT"
 		host.close = function() tip:Hide() end
 	else
-		-- The game's fade sets the tooltip's alpha and would undo ours: hide it and fade the card instead.
+		-- The game's fade sets the tooltip's alpha, which would unveil it. Hide it and fade the card instead.
 		hooksecurefunc(tip, "FadeOut", function(self)
 			if not host.up or not self:IsShown() then return end
 			host.leaving = GetTime()
 			self:Hide()
 		end)
 	end
-	-- The game writes a comparing tooltip in steps (its item, then what would change), hiding it and showing it again
-	-- each time it writes the item's. The cards beside follow once it is done, at the next frame, and it stays out of
-	-- sight meanwhile: unless what is worn there can't be said, the card or a card beside will say it.
+	-- The game writes a comparison tooltip in steps, hiding and showing it on the way. Wait for the next frame to update
+	-- the side cards, and veil it until then if a card will cover it.
 	local sideList = type(tip.shoppingTooltips) == "table" and tip.shoppingTooltips or nil
 	if sideList then
 		for n, side in ipairs(sideList) do
@@ -2050,13 +2049,13 @@ local function Host(tip, stay)
 	return host
 end
 
--- Mouse tooltips that are replaced. Tooltips shown with no mouse on anything are left alone.
+-- The tooltips that get a card, besides ItemRefTooltip.
 local HOVERS = { "GameTooltip", "SettingsTooltip" }
 
 function Wing.Start()
 	if clock then return end
-	-- Addons' sections are drawn on the cards; where no card stands in for a tooltip, they are written on it.
-	-- Veiled shopping comparison tooltips inherit their host's drawn state so providers skip hidden comparison tips.
+	-- Tells Shy.Tips which tooltips have a card, because it writes its sections as lines on the others. A comparison
+	-- tooltip counts if the tooltip it belongs to does.
 	if Shy.Tips then
 		local hosted, shoppingOwner = rec.hosted, rec.shoppingOwner
 		local function Track(tip)
@@ -2087,16 +2086,15 @@ function Wing.Start()
 		for _, name in ipairs(HOVERS) do Track(_G[name]) end
 		Track(ItemRefTooltip)
 	end
-	-- (a key's button: the card leads with the key, so the tooltip itself needs no lines of it)
-	if Shy.Keys then Shy.Keys.Carded = function() return Shy.addons.Tip ~= nil and On() end end   -- (asleep, or cards off: the keys say it themselves)
+	-- The card shows the key, so ShyKeys needn't add lines for it. addons.Tip is nil while ShyTip is turned off.
+	if Shy.Keys then Shy.Keys.Carded = function() return Shy.addons.Tip ~= nil and On() end end
 	clock = CreateFrame("Frame")
 	clock:SetScript("OnUpdate", Shy.Clocked("tip: a frame's work", Watch))
-	-- What a card says that its tooltip doesn't show, as it changes (Shows).
 	local more = CreateFrame("Frame")
 	for _, event in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "UPDATE_BINDINGS", "PLAYER_LEVEL_UP", "UPDATE_INVENTORY_DURABILITY" }) do
 		more:RegisterEvent(event)
 	end
-	-- (A poison or a stone on your weapon changes what you wear's card, not its link.)
+	-- Catches a poison or sharpening stone, which changes a weapon's card but not its link.
 	more:RegisterEvent("UNIT_INVENTORY_CHANGED")
 	more:SetScript("OnEvent", Shy.Clocked("tip: what a card adds changed", function(_, event, unit)
 		if event == "UNIT_INVENTORY_CHANGED" and unit ~= "player" then return end
@@ -2113,9 +2111,9 @@ function Wing.Start()
 	Host(ItemRefTooltip, "link")
 end
 
--- Re-syncs every tooltip after a setting changes.
+-- Rebuilds every card after a setting changes.
 function Wing.Apply()
-	-- (Whether cards stand in changes what addons' sections say: ShyGear's numbers or none.)
+	-- ShyGear's section shows more when cards are off.
 	if Shy.Tips then Shy.Tips.Changed() end
 	Forget()
 	for _, host in ipairs(hosts) do

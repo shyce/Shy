@@ -1,22 +1,17 @@
--- Notes and drawings on the map, kept on the account (T.db.notes, T.db.drawings).
+-- Your own notes and drawings on the map, saved for the whole account.
 --
--- A note is a place with a few words, in one of the theme's inks (Shy.Theme.NOTE): the family's mark with the
--- note sign where it is, on every map that shows that ground, its words under it. Its hover says the words,
--- where it is and how far; a click leads you there (the way ShyQuest leads, else the game's pin and arrow); a
--- right click edits its words or ink, shares it, or takes it away. Notes, in the map's menu, puts one down with
--- your next click on the map or where you stand, lists every note (a click shows it), and takes up the pen.
+-- Both are saved as world positions (`world` is the continent's instance ID, north and west are yards), so they show on
+-- every map of the same ground. A drawing is a list of strokes, described above TOOLS. `ink` is the key of a color in
+-- Shy.Theme.NOTE. Everything is started from "Notes" in the map's menu (BarMenu).
 --
--- The pen draws on the map in a note's ink, with a tool: the pen's own line where the mouse goes, a straight line,
--- an arrow, a ring, a raid mark, or the eraser; the right button pans the map, the wheel zooms; the map's menu, or
--- the "Done drawing" plate over the map, puts it down. A stroke is kept in the world's
--- yards, so it stands on every map of that ground; the last can be taken back, or every stroke on the map shown.
--- Drawn for a note (its menu), it goes when the note does. Notes travel as codes to paste anywhere (Notes.Code,
--- Notes.FromCode); a pin your group shares is kept as one when that is asked for.
---
---   Notes.Add(world, north, west, map, x, y) -> note    a note there, its words to write at once
---   Notes.All() -> notes                               { id, world, north, west, map, x, y, text, ink, at }
---   Notes.Remove(note)
---   Notes.Pen(on)                                      take up the pen (true), put it down (false); Notes.Pen() -> up
+--   Notes.All() -> notes          { id, world, north, west, map, x, y, text, ink, at }
+--   Notes.Add(world, north, west, map, x, y [, text, ink]) -> note    without text, a field opens to type it in
+--   Notes.Remove(note)            also removes what was drawn for it
+--   Notes.PinOf(note) -> pin      nil if it isn't on the map shown
+--   Notes.Pen(on [, note])        starts or stops drawing. note: the strokes belong to it. Without arguments,
+--                                 returns whether you're drawing
+--   Notes.Tool(key [, mark])      picks a tool and starts drawing. mark: a raid mark, 1 to 8
+--   Notes.Code(notes) -> text     Notes.FromCode(text) -> how many were added
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
@@ -28,19 +23,20 @@ local Notes = {}
 ns.Notes = Notes
 
 local K = {
-	SIZE = ns.MarkSide("glyph"),   -- a note's picture: its side, units on screen
-	INK = 0.85,             -- how strong the note's own color glows under it
-	WORDS = 28,             -- letters of a note's words shown under it (the hover has them all)
-	STEP = 3,               -- port units the mouse moves before the stroke takes another point
-	THICK = 2.6,            -- a stroke's width, pixels
+	SIZE = ns.MarkSide("glyph"),
+	INK = 0.85,             -- alpha of the colored glow under a note
+	WORDS = 28,             -- letters shown under a note. The tooltip has the whole text
+	STEP = 3,               -- how far the mouse moves before a stroke gets another point, in screen units
+	THICK = 2.6,            -- a stroke's width
 	ALPHA = 0.95,
-	BEND = 0.6,             -- art pixels a drawn stroke may stray from the points taken (thinned as it is kept)
-	MOST = 400,             -- points a stroke keeps at the most
+	BEND = 0.6,             -- how far a saved stroke may be off from what you drew, in screen units
+	MOST = 400,             -- the most points in one stroke
 }
 
 local pins, used = {}, 0
-local pen                   -- the pen: { ink, stroke (being drawn), sheet, lay (Maps pen), done (the plate) }
-local barButton
+-- up: whether you're drawing. stroke: the one being drawn. lay: draws the lines (Maps.Pen). note: the ID of the note
+-- the strokes belong to. marks: textures for raid marks. done: the "Done drawing" button.
+local pen
 
 local function All()
 	T.db.notes = T.db.notes or {}
@@ -53,7 +49,8 @@ local function Strokes()
 	return T.db.drawings
 end
 
--- Where a place of the world lies on the map shown, as shares; nil off it.
+-- A position on the map shown, in map shares, or nil if it's off the map. map, x, y: the same place on the map it was
+-- made on, which needs no conversion.
 local function Shown(world, north, west, map, x, y)
 	local shown = View.Map()
 	if not shown then return nil end
@@ -79,15 +76,16 @@ local function Short(text)
 	return text:sub(1, K.WORDS - 1):gsub("%s+%S*$", "") .. "..."
 end
 
--- A note as a place to lead to or share.
+-- For Shy.Way.Share. say: the text before a chat link.
 local function Place(note)
 	return { map = note.map, x = note.x, y = note.y, title = Words(note), say = Words(note) .. ":" }
 end
 
+local function Hidden() return not T.db.notesOn or ns.Inside() end
+
 local Draw   -- below
 
--- Writing a note's words: a field beside its pin, what is there now selected. A note just put down that is let go
--- with nothing written goes again.
+-- Opens a field beside the pin to type the note's text. fresh: it's a new note, so canceling removes it.
 local function Write(note, owner, fresh)
 	UI.WriteField(owner, note.text or "", function(text)
 		if text == nil then
@@ -99,6 +97,7 @@ local function Write(note, owner, fresh)
 	end, { hint = "Enter to keep" })
 end
 
+-- Leads you to a note with ShyWay, else with ShyQuest, else with the game's map pin.
 local function Lead(note)
 	local share = Shy.Way.Share
 	if not Shy.Way.missing and share and share.Lead then
@@ -110,7 +109,6 @@ local function Lead(note)
 		return
 	end
 	PlaySound(SOUNDKIT.UI_MAP_WAYPOINT_CLICK_TO_PLACE)
-	-- (Without ShyWay the route still leads, where ShyQuest is in: as the map's places do.)
 	local quest = Shy.addons.Quest
 	if quest and quest.Go and quest:Go(note.map, note.x, note.y, Words(note)) then return end
 	Shy.Waypoint.Set(note.map, note.x, note.y, true)
@@ -131,17 +129,14 @@ local function Tip(pin)
 		rows[#rows + 1] = { glyph = "clock", text = ("%d yd away"):format(math.floor(yards + 0.5)) }
 	end
 	local color = Theme.Note(note.ink)
-	Shy.Hover.Show(pin, { title = Words(note), titleColor = color, sections = #rows > 0 and { { rows = rows } } or nil,
-		hints = { { "left", "Lead me there" }, { "right", "Edit or remove" } } })
+	Shy.Hover.Show(pin, { title = Words(note), titleColor = color, sections = #rows > 0 and { { rows = rows } } or nil })
 end
 
 local function Menu(pin)
 	local note = pin.note
 	UI.ContextMenu(pin, function(root)
-		-- (Lead me there first: what a note is clicked for most. The color in use is its row's value. Removing
-		-- the note is marked, apart, and asks twice.)
 		root:CreateTitle(Short(Words(note)))
-		root:CreateButton("Lead me there", function() Lead(note) end):SetPrimary()
+		root:CreateButton("Take me there", function() Lead(note) end):SetPrimary()
 		root:CreateButton("Edit note", function() Write(note, pin) end)
 		local inks = root:CreateButton("Color")
 		inks:SetValue(function()
@@ -163,7 +158,7 @@ local function Menu(pin)
 		UI.TellMenu(root, "Link in chat", function() return Words(note) .. ":" end, function()
 			return note.map, note.x, note.y
 		end)
-		-- (What another addon adds for a place: Shy.PlaceLines writes its own divider.)
+		-- Rows from other addons. Write adds the divider.
 		local lines = Shy.PlaceLines
 		if lines and lines.Any() then lines.Write(root, { map = note.map, x = note.x, y = note.y, title = Words(note) }) end
 		root:CreateDivider()
@@ -182,7 +177,6 @@ local function Pin(i)
 	local pin = pins[i]
 	if not pin then
 		pin = View.Pin("PIN_FRAME_LEVEL_ACTIVE_QUEST", K.SIZE, Tip, Click)
-		-- (A leaf of parchment, the note's own color a light under it.)
 		Shy.Art.Set(pin.icon, "note")
 		pin.ink = pin:CreateTexture(nil, "BACKGROUND")
 		UI.Mipped(pin.ink, Shy.Art.Glow("note"))
@@ -195,10 +189,10 @@ local function Pin(i)
 	return pin
 end
 
--- The pins of the notes on the map shown.
+-- Places the pins.
 local function Stand()
 	used = 0
-	if View.IsOpen() and T.db.notesOn and not ns.Inside() then
+	if View.IsOpen() and not Hidden() then
 		for _, note in ipairs(All()) do
 			local x, y = Shown(note.world, note.north, note.west, note.map, note.x, note.y)
 			if x then
@@ -219,14 +213,12 @@ local function Stand()
 	end
 end
 
--- The pin a note stands as on the map shown, or nil.
 function Notes.PinOf(note)
 	for i = 1, used do
 		if pins[i].note == note then return pins[i] end
 	end
 end
 
--- text: its words already (a code's, a shared pin's): no field opens for them.
 function Notes.Add(world, north, west, map, x, y, text, ink)
 	if not (world and north and map and x) then return nil end
 	local list = All()
@@ -250,7 +242,6 @@ function Notes.Remove(note)
 	for i = #list, 1, -1 do
 		if list[i] == note then table.remove(list, i) end
 	end
-	-- (What was drawn for it goes with it.)
 	local strokes = T.db.drawings or {}
 	for i = #strokes, 1, -1 do
 		if note.id and strokes[i].note == note.id then table.remove(strokes, i) end
@@ -258,7 +249,6 @@ function Notes.Remove(note)
 	Draw()
 end
 
--- A note where a click on the map shown fell.
 local function AddAt(map, x, y)
 	local world, position = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(x, y))
 	if not (world and position) then
@@ -285,19 +275,23 @@ local function Ink()
 	return Theme.Note(pen and pen.ink or T.db.noteInk)
 end
 
--- A stroke: { world, ink, north, west, ... } in yards, and its kind: none for the pen's own line, "line" and
--- "arrow" (from and to), "ring" (its middle and a point of its rim), "mark" (a raid mark, `mark` 1 to 8, at its
--- one place); `note`: the note it was drawn for, which it goes with.
+-- A stroke is { world, ink, north, west, north, west, ... }, with:
+--   kind   nil for a freehand line. "line" and "arrow" have a start and an end, "ring" has its middle and a point on
+--          its edge, "mark" is a raid mark at one place
+--   mark   which raid mark, 1 to 8
+--   note   the ID of the note it belongs to
 local TOOLS = {
 	{ key = "pen", name = "Pen" }, { key = "line", name = "Straight line" }, { key = "arrow", name = "Arrow" },
 	{ key = "ring", name = "Ring" }, { key = "mark", name = "Raid mark" }, { key = "eraser", name = "Eraser" },
 }
 local MARK = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_"
 local MARK_NAMES = { RAID_TARGET_1, RAID_TARGET_2, RAID_TARGET_3, RAID_TARGET_4, RAID_TARGET_5, RAID_TARGET_6, RAID_TARGET_7, RAID_TARGET_8 }
-local SHAPE = { head = 14, spread = 0.45, ring = 48, mark = 22, erase = 9 }   -- pixels on screen; the head's turn
+-- In screen units: head is the length of an arrow's head, mark a raid mark's size, erase the eraser's reach. spread is
+-- the head's angle in radians. ring is how many pieces a ring is drawn in.
+local SHAPE = { head = 14, spread = 0.45, ring = 48, mark = 22, erase = 9 }
 
--- A stroke's points as the map's art pixels: x, y, x, y, ...; nil off the map shown's world. (One list, filled
--- again for each stroke: read it before asking for the next.)
+-- A stroke's points in art pixels: x, y, x, y, ... nil if it's on another continent. The same table is reused by the
+-- next call.
 local flatOf = {}
 local function Flat(stroke, map, world, w, h)
 	if stroke[1] ~= world then return nil end
@@ -312,16 +306,16 @@ local function Flat(stroke, map, world, w, h)
 	for i = #flat, n + 1, -1 do flat[i] = nil end
 	return flat
 end
-local HEAD = { SHAPE.spread, -SHAPE.spread }   -- an arrow's head: its two strokes' turns
+local HEAD = { SHAPE.spread, -SHAPE.spread }
 
--- What a lay draws on: the map, its world and size, and the zoom (set by Lay before each stroke is drawn).
+-- The map, its size and the zoom while strokes are drawn. Set by Lay, read by One.
 local LAY = {}
 
 local function Segment(ax, ay, bx, by, color)
 	Maps.Segment(pen.lay, ax, ay, bx, by, K.THICK, K.ALPHA, color)
 end
 
--- One stroke of a drawing, laid.
+-- Draws one stroke.
 local function One(stroke)
 	local s = LAY.s
 	local flat = Flat(stroke, LAY.map, LAY.world, LAY.w, LAY.h)
@@ -353,7 +347,7 @@ local function One(stroke)
 		end
 		return
 	end
-	if #flat == 2 then flat[3], flat[4] = flat[1] + 0.01, flat[2] end
+	if #flat == 2 then flat[3], flat[4] = flat[1] + 0.01, flat[2] end   -- a single click makes a dot
 	for i = 1, #flat - 3, 2 do Segment(flat[i], flat[i + 1], flat[i + 2], flat[i + 3], color) end
 	if kind == "arrow" then
 		local n = #flat
@@ -369,6 +363,7 @@ local function One(stroke)
 	end
 end
 
+-- Draws every stroke for the current map and zoom.
 local function Lay()
 	if not (pen and pen.lay) then return end
 	local map, s = View.Map(), View.Scale()
@@ -376,7 +371,7 @@ local function Lay()
 	local world = map and View.World(map)
 	pen.marked = 0
 	Maps.Begin(pen.lay, 1 / s)
-	if world and w and View.IsOpen() and T.db.notesOn and not ns.Inside() then
+	if world and w and View.IsOpen() and not Hidden() then
 		LAY.map, LAY.world, LAY.w, LAY.h, LAY.s = map, world, w, h, s
 		for _, stroke in ipairs(Strokes()) do One(stroke) end
 		if pen.stroke then One(pen.stroke) end
@@ -386,7 +381,7 @@ local function Lay()
 	pen.laidAt = s
 end
 
--- The world's yards under the mouse, on the map shown.
+-- The world position under the mouse.
 local function Under()
 	local map = View.Map()
 	local x, y = View.Cursor(true)
@@ -397,8 +392,9 @@ local function Under()
 	return world, north, west
 end
 
+-- Removes the points of a freehand stroke that hardly change its shape. Travel.Thin works on art pixels, so match its
+-- result back to the points in yards.
 local function Kept(stroke)
-	-- Thinned in the map's art pixels, kept in yards.
 	local map = View.Map()
 	local w, h = View.Size()
 	if not (map and w) or #stroke < 7 then return stroke end
@@ -419,7 +415,7 @@ local function Kept(stroke)
 	return out
 end
 
--- How far (art pixels) a point is from a stroke as it is drawn.
+-- The distance from px, py to a stroke, in art pixels. flat: from Flat.
 local function Away(flat, kind, px, py)
 	if kind == "mark" or #flat < 4 then return math.sqrt((flat[1] - px) ^ 2 + (flat[2] - py) ^ 2) end
 	if kind == "ring" then
@@ -436,7 +432,7 @@ local function Away(flat, kind, px, py)
 	return best
 end
 
--- The eraser: every stroke under the mouse goes.
+-- Removes every stroke under the mouse.
 local function Erase()
 	local map = View.Map()
 	local w, h = View.Size()
@@ -457,6 +453,7 @@ end
 
 local function Tool() return pen and pen.tool or "pen" end
 
+-- The left mouse button on the map while drawing. what: "down" or "up".
 local function PenEvent(what)
 	if not pen then return end
 	local tool = Tool()
@@ -486,15 +483,14 @@ local function PenEvent(what)
 		if not stroke then return end
 		if not stroke.kind then
 			if #stroke >= 4 then table.insert(Strokes(), Kept(stroke)) end
-		elseif (stroke[3] - stroke[5]) ^ 2 + (stroke[4] - stroke[6]) ^ 2 > 1 then
+		elseif (stroke[3] - stroke[5]) ^ 2 + (stroke[4] - stroke[6]) ^ 2 > 1 then   -- longer than a yard
 			table.insert(Strokes(), stroke)
 		end
 		Lay()
 	end
 end
 
--- While a stroke is drawn: the pen takes a point each time the mouse has moved far enough; a line, an arrow or a
--- ring follows the mouse with its other end; the eraser goes on erasing.
+-- Runs while the map is open. Returns true to run again next frame.
 local function PenTick()
 	if pen and pen.erasing then
 		Erase()
@@ -504,7 +500,6 @@ local function PenTick()
 		if pen and pen.laidAt and math.abs(View.Scale() / pen.laidAt - 1) > 0.02 then Lay() end
 		return
 	end
-	-- (Drawing: the stroke follows the mouse each frame.)
 	local cx, cy = GetCursorPosition()
 	local e = View.Port():GetEffectiveScale()
 	local last = pen.last
@@ -537,7 +532,6 @@ local function Done()
 	return done
 end
 
--- note: what is drawn now goes with that note (and goes when it does).
 function Notes.Pen(on, note)
 	if on == nil then return pen ~= nil and pen.up == true end
 	if on then
@@ -555,7 +549,6 @@ function Notes.Pen(on, note)
 		View.SetPen(nil)
 		ResetCursor()
 	end
-	if barButton then barButton:SetOn(Notes.Pen()) end
 end
 
 function Notes.Tool(key, mark)
@@ -564,33 +557,41 @@ function Notes.Tool(key, mark)
 	if not Notes.Pen() then Notes.Pen(true) end
 end
 
-local function TakeBack()
-	local list = Strokes()
-	table.remove(list)
-	Lay()
-end
-
-local function ClearShown()
+-- The index of the newest stroke that's at least partly on the map shown, or nil. from: where to start, going back.
+local function LastShown(from)
 	local map = View.Map()
 	local world = map and View.World(map)
+	if not world then return nil end
 	local list = Strokes()
-	for i = #list, 1, -1 do
+	for i = from or #list, 1, -1 do
 		local stroke = list[i]
 		if stroke[1] == world then
 			for j = 3, #stroke - 1, 2 do
 				local x, y = ns.OnMap(map, world, stroke[j], stroke[j + 1])
-				if x and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
-					table.remove(list, i)
-					break
-				end
+				if x and x >= 0 and x <= 1 and y >= 0 and y <= 1 then return i end
 			end
 		end
+	end
+	return nil
+end
+
+local function TakeBack()
+	local i = LastShown()
+	if i then table.remove(Strokes(), i) end
+	Lay()
+end
+
+local function ClearShown()
+	local i = LastShown()
+	while i do
+		table.remove(Strokes(), i)
+		i = LastShown(i - 1)
 	end
 	Lay()
 end
 
--- Codes: notes as a line of text to paste anywhere and add back ("shynotes1;map:x:y:ink:words;..."; x and y in
--- ten-thousandths of the map, the words with %, : and ; written as %XX).
+-- Notes as text to paste to someone: "shynotes1;map:x:y:ink:text;...". x and y are in 1/10000 of the map. In the text,
+-- %, : and ; are written as %XX. Players have old codes saved, so the format can't change.
 local CODE = "shynotes1"
 local function Escape(text) return (text:gsub("[%%:;]", function(c) return ("%%%02X"):format(c:byte()) end)) end
 local function Unescape(text) return (text:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)) end
@@ -604,7 +605,7 @@ function Notes.Code(list)
 	return table.concat(parts, ";")
 end
 
--- The notes a code holds, added (those already there skipped): how many were.
+-- Adds the notes in a code, except ones you already have. Returns how many it added.
 function Notes.FromCode(text)
 	text = strtrim(text or "")
 	if text:sub(1, #CODE + 1) ~= CODE .. ";" then return 0 end
@@ -629,7 +630,7 @@ function Notes.FromCode(text)
 	return added
 end
 
--- The bar's button
+-- The menu
 
 local function Show(note)
 	local map = View.Map()
@@ -658,7 +659,6 @@ local function BarMenu(root)
 	end
 	local list = All()
 	if #list > 0 then
-		-- (How many is the row's value. The list scrolls.)
 		local all = root:CreateButton("Your notes")
 		all:SetValue(tostring(#list))
 		for i = #list, 1, -1 do
@@ -672,26 +672,21 @@ local function BarMenu(root)
 		root:CreateButton("Copy all as a code", function() UI.ShowCopyBox("Your notes", Notes.Code(list)) end)
 	end
 	root:CreateButton("Add from a code", function()
-		-- (By the map's window: the notes are in its menu, with no button of their own on the bar.)
-		UI.WriteField(barButton or ns.View.Window(), "", function(text)
+		UI.WriteField(View.Window(), "", function(text)
 			if not text then return end
 			local added = Notes.FromCode(text)
 			T:Print(added == 1 and "1 note added." or ("%d notes added."):format(added))
 		end, { hint = "Paste, then Enter", most = 0, width = 300 })
 	end)
-	-- (They come as suggested routes: none without the router, none while those are off.)
+	-- Shared pins arrive as ShyWay's suggested routes, so they need ShyWay with those turned on.
 	if not Shy.Way.missing then
 		local keep = root:CreateCheckbox("Keep shared pins", function() return T.db.notesFromGroup == true end,
-			function()
-				T.db.notesFromGroup = not T.db.notesFromGroup
-				if ns.RefreshOptions then ns.RefreshOptions() end
-			end)
+			function() Shy.Settings.Change("Maps", "notesFromGroup", not T.db.notesFromGroup) end)
 		keep:SetTooltip("Pins your group shares with you are saved as notes too.")
 		keep:SetEnabled(Shy.Way.Share.On())
 	end
 	root:CreateDivider()
-	root:CreateCheckbox("Draw on the map", function() return Notes.Pen() end, function() Notes.Pen(not Notes.Pen()) end)
-	-- (The tool and the ink in use are their rows' values.)
+	local draw = root:CreateCheckbox("Draw on the map", function() return Notes.Pen() end, function() Notes.Pen(not Notes.Pen()) end)
 	local tools = root:CreateButton("Tool")
 	tools:SetValue(function()
 		local now = Tool()
@@ -723,8 +718,7 @@ local function BarMenu(root)
 			if pen then pen.ink = ink.key end
 		end)
 	end
-	-- (With nothing drawn on this map both are greyed, and the hover says why.)
-	local drawn = #Strokes() > 0
+	local drawn = LastShown() ~= nil
 	local back = root:CreateButton("Undo last stroke", TakeBack)
 	local clear = root:CreateButton("Clear the drawing", ClearShown)
 	clear:SetDanger()
@@ -733,28 +727,23 @@ local function BarMenu(root)
 		row:SetEnabled(drawn)
 		if not drawn then row:SetTooltip("Nothing is drawn on this map.") end
 	end
+	if Hidden() then
+		for _, row in ipairs({ next, here, draw, tools, back, clear }) do
+			row:SetEnabled(false)
+			row:SetTooltip("Your notes are hidden on the map right now.")
+		end
+	end
 end
 
 if T.BarButton then
-	T:BarButton("notes", {
-		size = 14, order = 2,
-		tip = "Notes",
-		text = "Your own notes on the map, and a pen to draw on it.",
-		hints = { { "left", "Add, find or draw" } },
-		lit = function() return Notes.Pen() end,
-		click = function(self) UI.DropMenu(self, BarMenu) end,
-		-- (In the map's menu, off the bar: its own rows under one of its own.)
-		menu = function(root) BarMenu(root:CreateButton("Notes")) end,
-		made = function(made)
-			barButton = made
-			Shy.Hover.Glyph(made.glyph, "note", 14)
-		end,
-	})
+	T:BarButton("notes", { order = 2, menu = function(root) BarMenu(root:CreateButton("Notes")) end })
 end
 
 -- The layer
 
 Draw = function()
+	-- What you draw wouldn't show.
+	if Hidden() then Notes.Pen(false) end
 	Stand()
 	Lay()
 end
@@ -792,7 +781,7 @@ ns.OnApply(function()
 	if View.IsOpen() then Draw() end
 end)
 
--- A pin someone in your group shares (ShyWay's offer), kept as a note too while that is asked for.
+-- "Group pins as notes": saves a pin someone in your group shares.
 Shy:On("SHY_WAY_SHARE", function(what, record)
 	if what ~= "offer" or not (T.db.notesFromGroup and type(record) == "table" and record.map and record.x and record.from) then return end
 	local from = record.from

@@ -1,29 +1,23 @@
--- What the info bars show in each layout until you change them, and your own bars, kept by layout.
+-- The default plugins for each layout, and where your own changes are saved.
 --
--- Each layout declares its bars (SETS): how many, where each is docked, and what each shows, in order. A layout
--- keeps a list of its sets, one a revision. A change to a set is a new revision, and the old ones stay: a save on
--- an older one keeps it until you take the newer one (offered once, Shy.Recommend). A layout with no set is on
--- revision 0: every plugin that is on by default, picked to fit (Bars.lua's Fit).
+-- A "set" is a layout's default bars. Each layout has a list of them, one per revision. Never edit a set that has
+-- shipped: add a revision. Players keep the one they have until they accept the newer one (Shy.Recommend).
+-- Revision 0 means the layout has no set, and the bars pick from every plugin that's on by default.
 --
--- Kept in T.db.layouts[layout] (per profile, as all of T.db):
---   seen   the revision you're on. An entry with no `own` is a layout on its set
---   no     the newer revision you said no to
---   was    the revision you were on before you took the newer one, so it can be put back
---   own    your own bars: plugins, bars, spots, tones, tone, glass, second (Bars.lua says what each holds). Copied
---          from a set: `only` (a plugin you haven't switched shows if the set names it: `named`), `home` (the bar
---          the set puts each on) and `order` (the set's order). A bar of it that picks what it shows still picks
---          from those, as the set's did, until a choice of yours on that bar (Bars.lua's Claim)
--- A layout with no entry is on its newest set. T.db.barsFrom: the revision an old save on its defaults starts on,
--- in the first layout it is seen in. layouts.every.own: an old save's bars of its own, worn in every layout that
--- has no entry yet, kept as they were.
+-- Until you change something, a layout uses its set. The first change copies the set into bars of your own for that
+-- layout. T.db.layouts[layout]:
+--   seen   the revision you have
+--   no     the revision you turned down
+--   was    the revision you had before accepting a newer one, for undo
+--   own    your own bars. ShyPanel.lua lists the fields. Ones copied from a set also have:
+--            only    true: show just the plugins in `named`, unless you switched one yourself
+--            named   plugin id -> true
+--            home    plugin id -> its bar in the set
+--            order   plugin id -> its position in the set
 --
---   S.Db()                  what the bars show now: your own bars or the set (read only: change through S.Mine)
---   S.Mine()                your own bars for the layout in use. The first change copies the set as it shows
---   S.Own()                 your own bars for the layout in use, or nil while it is on its set
---   S.Reset()               the layout in use back on its newest set, nothing of yours kept for it
---   S.Retarget(key, place)  the layout in use: a console layout's name or the place
---   S.Migrate(db, on)       an old save sorted into "defaults" or "own" (on(id): a plugin's shipped default)
---   S.Offer()               the newer set of the layout in use, for Shy.Recommend
+-- Saves from before bars were kept by layout:
+--   T.db.barsFrom     the revision to start on, for a save that never changed its bars
+--   layouts.every     your own bars from such a save. Every layout without an entry uses them
 
 local ADDON, ns = ...
 local T = ns.T
@@ -31,14 +25,12 @@ local T = ns.T
 local S = {}
 ns.Sets = S
 
--- The sets, by layout: a console layout's name (ShyDock's), else the place. bars[1] is the first bar, bars[2] the
--- second. at: where the bar is docked, and as wide as that: "meter" (the damage meter, the map without one),
--- "chat", "second" (the second chat window, the meter without one), "map", "row" (the bottom row under your action
--- bars), "edge" (across the screen's top or foot). shows: its plugins, in order. A bar too narrow for all of
--- them shows the most it can, by priority (Bars.lua's Fit). says: the offer's words. Left out everywhere: the zone
--- and your coordinates (the minimap shows them), mail (the minimap's letter), the pet (its frame), and the session.
--- The clock is named, and shows only while the minimap's doesn't (its `repeats`).
--- A change to a set is a new revision: add it to the end of its list.
+-- bars[1] is the first bar and bars[2] the second. `at` is a note on where the bar docks. No code reads it.
+-- `shows` lists the plugins in order. A narrow bar shows only the ones with the highest priority. `says` is the
+-- text of the offer when the set is new.
+--
+-- Zone, coordinates, mail and pet are left out because the minimap and the pet's frame already show them. The clock
+-- is listed, but a bar only picks it when the minimap's clock is hidden (`repeats` in Shy.Panel).
 local SPLIT = { {
 	says = "Info bars sorted for chat and the meter",
 	bars = {
@@ -54,7 +46,7 @@ local ROW = { {
 			"latency", "clock" } },
 	},
 } }
--- (Tavern's corners are slim: its chat bar leaves out your talents. Its first bar stands under the second chat.)
+-- Its bars are narrow, so talents are left out.
 local TAVERN = { {
 	says = "Info bars sorted for both chat windows",
 	bars = {
@@ -63,7 +55,8 @@ local TAVERN = { {
 			"crates" } },
 	},
 } }
--- (Wings' second design has slim columns: its chat bar leaves out your talents. `design`: it comes with that design.)
+-- ShyDock can have several designs of one layout. A set with `design` is only used from that design on, and isn't
+-- offered separately. Wings' second design has narrow columns, so talents are left out.
 local WINGS = { SPLIT[1], {
 	design = 2,
 	says = "Info bars sorted for slim columns",
@@ -73,14 +66,13 @@ local WINGS = { SPLIT[1], {
 			"crates" } },
 	},
 } }
--- (Zen keeps the screen quiet: what asks something of you, and nothing else.)
+-- Only plugins you might need to act on.
 local QUIET = { {
 	says = "A quieter info bar",
 	bars = {
 		{ at = "row", shows = { "whispers", "gold", "bags", "ammo", "shards", "durability", "talents" } },
 	},
 } }
--- (Horizon is a thin line of facts: what you carry and how the game runs.)
 local TRIM = { {
 	says = "A trimmer info bar",
 	bars = {
@@ -93,6 +85,11 @@ local MAP = { {
 		{ at = "map", shows = { "gold", "bags", "ammo", "shards", "durability", "talents" } },
 		{ at = "map", shows = { "friends", "guild", "whispers", "fps", "latency", "clock" } },
 	},
+}, {
+	says = "One full info bar under the map",
+	bars = {
+		{ at = "map", shows = { "gold", "bags", "ammo", "shards", "friends", "guild", "fps" } },
+	},
 } }
 local WIDE = { {
 	says = "Info bar sorted for the screen's edge",
@@ -102,21 +99,21 @@ local WIDE = { {
 	},
 } }
 S.SETS = {
-	-- The places.
+	-- By place, for a layout without a set.
 	own = MAP, split = SPLIT, under = ROW, top = WIDE, foot = WIDE,
-	-- Our layouts (a low way wears its layout's, S.SAME).
+	-- By ShyDock layout.
 	console = ROW, bookends = ROW, zen = QUIET, minimal = QUIET, horizon = TRIM, fineline = TRIM,
 	flanks = SPLIT, open = SPLIT, stack = SPLIT, center = SPLIT, healer = SPLIT, healerside = SPLIT, tank = SPLIT,
 	throwback = SPLIT, wings = WINGS, hearth = SPLIT, twin = SPLIT, lifeline = SPLIT, tavern = TAVERN,
 	porch = SPLIT, compass = SPLIT, duel = SPLIT, spine = SPLIT,
 }
 
--- A layout that wears another's bars: a layout's low way is the same layout.
+-- The "low" version of a layout has the minimap in the bottom right corner. It shares the layout's bars.
 S.SAME = { centerlow = "center", healerlow = "healer", healersidelow = "healerside", tanklow = "tank",
 	zenlow = "zen", minimallow = "minimal", horizonlow = "horizon", finelinelow = "fineline",
 	wingslow = "wings", duellow = "duel", spinelow = "spine" }
 
--- An old save's keys, from before the bars were kept by layout.
+-- Keys in saves from before bars were kept by layout.
 S.LEGACY = { "plugins", "bars", "spots", "tones", "tone", "glass", "second" }
 local EVERY = "every"
 
@@ -129,19 +126,19 @@ local function Layouts(db)
 	return layouts
 end
 
--- The sets of a layout, or of its place when it has none of its own.
+-- Returns every revision of a layout's set, or its place's.
 function S.List(key, place)
 	key = S.SAME[key] or key
 	return S.SETS[key] or (place and S.SETS[place]) or nil
 end
--- The design the console has a layout on (ShyDock's revision of it): nil where it tells none.
+-- Returns which design of the layout ShyDock is using, or nil if it isn't the current layout.
 local function Design(key)
 	local console = Shy.Console
 	local now = console and console.Layout and console.Layout()
 	if type(now) ~= "table" or (S.SAME[now.style] or now.style) ~= key then return nil end
 	return now.design
 end
--- The newest revision of a layout's set: 0 with none. A set made for a later design waits for that design.
+-- Returns the newest revision, skipping sets made for a later design. 0 if there's no set.
 function S.Latest(key, place)
 	local list = S.List(key, place)
 	local n = list and #list or 0
@@ -149,7 +146,6 @@ function S.Latest(key, place)
 	while design and n > 1 and (list[n].design or 0) > design do n = n - 1 end
 	return n
 end
--- One revision of a layout's set. nil for revision 0.
 function S.Set(key, rev, place)
 	local list = S.List(key, place)
 	return list and list[rev] or nil
@@ -159,8 +155,8 @@ end
 -- What the bars show
 ---------------------------------------------------------------------------
 
--- A set as the bars read it. Built once a revision and kept: nothing writes into it.
-local built = {}
+-- Returns a set in the same format as your own bars. The tables are shared, so never write to them.
+local built = {}   -- set -> its table
 local ZERO = { defaults = true, plugins = {}, bars = {}, spots = {}, tones = {}, tone = {}, glass = {}, second = true }
 function S.Defaults(key, rev, place)
 	local set = rev and rev > 0 and S.Set(key, rev, place)
@@ -180,13 +176,16 @@ function S.Defaults(key, rev, place)
 	return view
 end
 
--- The layout in use (S.Retarget), and what its bars read (vc.view, picked again when T.db or the layout changes).
+-- The current layout. `key` is its name in SETS. `settled` turns true once login is far enough along to trust it.
 S.key, S.place, S.settled = "own", "own", false
+-- Cached until T.db or the layout changes. view: what the bars show. mode: where that came from, "set", "own",
+-- "every" or "old" (a save that isn't migrated yet). db: the T.db it was read from.
 local vc = {}
+-- Returns the revision you have of a layout's set.
 local function Rev(db, key)
 	local e = Layouts(db)[key]
 	local latest = S.Latest(key, S.place)
-	-- (A set that comes with a design is never offered apart from it.)
+	-- This one comes with the design, without an offer.
 	local set = S.Set(key, latest, S.place)
 	if set and set.design then return latest end
 	local seen = e and e.seen
@@ -196,18 +195,18 @@ local function Rev(db, key)
 end
 S.Rev = function(key) return Rev(T.db, key or S.key) end
 
--- An old save not sorted yet: its keys are read where they are.
+-- True for an old save that hasn't been migrated.
 local function Unsorted(db)
 	return not db.barsByLayout and type(db.plugins) == "table"
 end
 
--- Whether an extra bar ("bar1" to "bar6") stands where you put it.
+-- True if you placed or docked this extra bar yourself.
 local function Placed(bar)
 	local saved = Shy.HUD.Entry({ id = "shypanel." .. bar })
 	return saved ~= nil and (saved.x ~= nil or saved.dock ~= nil)
 end
 
--- An old save's bars as a layout wears them. A plugin on an extra bar you never placed goes to a main bar.
+-- For layouts.every: puts plugins on an extra bar you never placed back on their default bar, in a copy.
 local function Worn(own)
 	local bars = own.bars
 	local loose = false
@@ -239,14 +238,15 @@ local function Pick()
 		vc.view, vc.mode = S.Defaults(S.key, Rev(db, S.key), S.place), "set"
 	end
 end
+-- What the bars show now, your own or the set. Read only: use S.Mine to change something.
 function S.Db()
 	if T.db ~= vc.db then Pick() end
 	return vc.view
 end
--- Forget what the bars read: picked again at the next S.Db().
+-- Clears the cache.
 function S.Fresh() vc.db = nil end
 
--- Your own bars for the layout in use: nil while it is on its set.
+-- Returns your own bars for this layout, or nil while it uses its set.
 function S.Own()
 	S.Db()
 	local mode = vc.mode
@@ -254,7 +254,7 @@ function S.Own()
 	return (mode == "own" or mode == "every" or mode == "old") and vc.view or nil
 end
 
--- Calls fn(bars) with the bar each plugin is on in your own bars of every other layout.
+-- Calls fn with the `bars` table of every other layout where you have your own.
 function S.Others(fn)
 	local db = T.db
 	if Unsorted(db) then return end
@@ -265,8 +265,7 @@ function S.Others(fn)
 	end
 end
 
--- What a change writes into. The first change in a layout copies what it shows: your old bars, or its set. (A bar
--- that picks what it shows still picks: a choice of yours on it claims it, Bars.lua's Claim.)
+-- Returns your own bars for this layout, to write a change into. The first call copies what's showing now.
 function S.Mine()
 	local own = S.Own()
 	if own and vc.mode ~= "every" then return own end
@@ -293,7 +292,7 @@ function S.Mine()
 	return own
 end
 
--- The layout in use back on its newest set. An old save's bars go too, so no other layout brings them back.
+-- Puts this layout on its newest set. Deletes layouts.every as well, so other layouts lose those bars too.
 function S.Reset()
 	local db = T.db
 	if Unsorted(db) then
@@ -309,8 +308,7 @@ function S.Reset()
 	S.Fresh()
 end
 
--- The layout in use: `key` a console layout's name or the place, `place` the place the bars stand in. Once settled,
--- a layout seen for the first time on its set keeps the revision it is seen at.
+-- Switches to another layout. `key` is ShyDock's name for it, or the place.
 function S.Retarget(key, place)
 	key = S.SAME[key] or key or place
 	local design = Design(key)
@@ -321,9 +319,7 @@ function S.Retarget(key, place)
 	if S.settled then S.Mark() end
 end
 
--- Writes the revision the layout in use is seen at, once: before it, a layout is on its newest set. An old save on
--- its defaults starts here on revision T.db.barsFrom (barsFrom is then let go). Not while T is asleep, nor for an
--- old save whose bars of its own every layout wears.
+-- Saves this layout's revision the first time you use it, so a newer one is offered instead of just applied.
 function S.Mark()
 	local db = T.db
 	if T.asleep or Unsorted(db) then return end
@@ -336,7 +332,7 @@ function S.Mark()
 	S.Fresh()
 end
 
--- Once things have settled after login (the first time Shy.Recommend asks): the layout in use is known.
+-- Runs when Shy.Recommend first asks for offers. Before that, S.key can still be the wrong layout.
 function S.Settle()
 	if S.settled then return end
 	S.settled = true
@@ -344,21 +340,21 @@ function S.Settle()
 end
 
 ---------------------------------------------------------------------------
--- An old save
+-- Migrating an old save
 ---------------------------------------------------------------------------
 
 local function Empty(t)
 	return t == nil or (type(t) == "table" and next(t) == nil)
 end
 
--- A plugin's switch as it ships. One not registered yet (its addon off) ships on, as every such plugin does.
+-- Whether a plugin is on by default. One that isn't registered (its addon is off) counts as on.
 function S.Ships(id)
 	local plugin = Shy.Panel and Shy.Panel.Get(id)
 	return plugin == nil or plugin.on ~= false
 end
 
--- Whether an old save holds nothing you chose: no bar moved to, no order, no colors or background, the second bar
--- not switched off, and every plugin switch as it ships (a reset writes those). on(id): a plugin's shipped default.
+-- True if the player never changed anything in an old save. Switches that match the default don't count, because a
+-- reset wrote those. on(id) returns a plugin's default.
 function S.Untouched(db, on)
 	if db.second == false then return false end
 	if not (Empty(db.bars) and Empty(db.tones) and Empty(db.tone) and Empty(db.glass)) then return false end
@@ -379,9 +375,8 @@ function S.Untouched(db, on)
 	return true
 end
 
--- Sorts an old save once: on its defaults (barsFrom = 0, the revision it saw), or bars of its own, kept as they
--- were in layouts.every. The old keys go either way. Returns "defaults", "own", or nil for a save with none. Run
--- again, it finds none.
+-- Moves an old save's bars into layouts.every, or sets barsFrom if they were never changed. Then deletes the old
+-- keys. Returns "own", "defaults", or nil if there was nothing to migrate.
 function S.Migrate(db, on)
 	local any = false
 	for _, k in ipairs(S.LEGACY) do
@@ -405,7 +400,7 @@ function S.Migrate(db, on)
 end
 
 ---------------------------------------------------------------------------
--- The newer set, offered
+-- Offering a newer set (Shy.Recommend)
 ---------------------------------------------------------------------------
 
 local function Entry()
@@ -413,7 +408,7 @@ local function Entry()
 	return layouts[S.key]
 end
 
--- Whether the layout in use is on its set at an older revision than its newest, and you haven't said no to that.
+-- True if there's a newer set to offer: you have an older one, no bars of your own, and you haven't turned it down.
 function S.Open()
 	if T.asleep or not T.db or Unsorted(T.db) then return false end
 	S.Settle()
@@ -422,13 +417,13 @@ function S.Open()
 	local latest = S.Latest(S.key, S.place)
 	return Rev(T.db, S.key) < latest and e.no ~= latest
 end
--- Whether you have the newest set, or bars of your own.
+-- True if there's nothing to update: you have the newest set, or your own bars.
 function S.Is()
 	local e = not (T.asleep or Unsorted(T.db)) and Entry()
 	if not e or e.own ~= nil then return true end
 	return Rev(T.db, S.key) >= S.Latest(S.key, S.place)
 end
--- Takes the newest set. The revision you were on is kept to put back; an older way back is let go.
+-- Switches to the newest set. Only the last switch can be undone, so `was` is cleared everywhere else.
 function S.Take()
 	local e = Entry()
 	if not e or e.own ~= nil or S.Is() then return false end
@@ -440,7 +435,7 @@ function S.Take()
 	ns.Apply()
 	return true
 end
--- Puts back the revision you were on, and says no to the newer one.
+-- Undoes S.Take, and counts as turning the newer set down.
 function S.Back()
 	local any = false
 	for _, e in pairs(Layouts(T.db)) do
@@ -454,11 +449,11 @@ function S.Back()
 		ns.Apply()
 	end
 end
--- Answered without taking it (Keep mine, or unticked): not asked again for this revision.
+-- Turns the offer down until there's another revision. Does nothing after S.Take.
 function S.Answer()
 	if S.Open() then Entry().no = S.Latest(S.key, S.place) end
 end
--- A setup just saved: you picked your layout there, so its newest set is yours.
+-- Runs when setup is saved. You just picked this layout, so it gets the newest set without an offer.
 function S.Saved()
 	local db = T.db
 	if not db or Unsorted(db) then return end
@@ -470,7 +465,6 @@ function S.Saved()
 	end
 end
 
--- The offer, for the addon's `recommend`. Its words are the newest set's.
 local offer = { key = "bars", label = "", open = S.Open, is = S.Is, take = S.Take, back = S.Back, answer = S.Answer }
 local offers = { offer }
 function S.Offer()

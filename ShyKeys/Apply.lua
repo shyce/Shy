@@ -1,45 +1,59 @@
--- ShyKeys: Laying the keys out, and putting every one of them back
--- (Shy.Keys is written across this folder's files, in the order the TOC lists them.)
+-- Sets your keys up and puts everything back.
+--   Keys.Lay, Keys.Unlay      what a button or command calls. They set your hotkeys and bars too.
+--   Keys.Apply, Keys.Revert   only the macros, the buttons, and the keys that had nothing on them
+--   Keys.Run, Keys.Back       Lay and Unlay, with a chat message
+-- None of it works in combat. The order inside Pass and Revert matters: see the comments there. Jobs.lua explains the
+-- words used here, and Before() there lists what's saved.
 
 local ADDON, ns = ...
 
-local Shy, UI = Shy, Shy.UI
+local Shy = Shy
 local Keys = Shy.Keys
-local DB = ns.DB
 local Bags, Base, Before, BindingCalled = ns.Bags, ns.Base, ns.Before, ns.BindingCalled
 local Does, EMPTY, Empty, HOT = ns.Does, ns.EMPTY, ns.Empty, ns.HOT
-local Held, Holds, Homes, Hot = ns.Held, ns.Holds, ns.Homes, ns.Hot
+local Held, Holds, Hot = ns.Held, ns.Holds, ns.Hot
 local HotBook, HotState, JobButton, KeyAt = ns.HotBook, ns.HotState, ns.JobButton, ns.KeyAt
 local Kind, LAYOUT, Learns, Macro = ns.Kind, ns.LAYOUT, ns.Learns, ns.Macro
-local Made, Moved, Owns, Press = ns.Made, ns.Moved, ns.Owns, ns.Press
-local Pressable, Put, Remove, Restore = ns.Pressable, ns.Put, ns.Remove, ns.Restore
-local Seat, Several, Slots, Solid = ns.Seat, ns.Several, ns.Slots, ns.Solid
-local Spots, Standing, Theirs, watched = ns.Spots, ns.Standing, ns.Theirs, ns.watched
+local Made, Owns, Press = ns.Made, ns.Owns, ns.Press
+local Put, Remove, Restore = ns.Put, ns.Remove, ns.Restore
+local Seat, Several, Solid = ns.Seat, ns.Several, ns.Solid
+local Spots, Theirs, watched = ns.Spots, ns.Theirs, ns.watched
 local Keep, Mend, Owned = ns.Keep, ns.Mend, ns.Owned
 
 local SURFACE = ns.SURFACE
 
--- What a layout says it did, on one surface.
+-- What Pass did on one surface. The numbers count buttons or jobs. "Yours" is something the player put on a button.
+--   placed, kept      jobs that have a button, and how many of those the player moved
+--   waiting, waits    jobs with nothing to do yet, and their names
+--   cleared, gone     jobs taken off their key, and the ones whose spell was lost
+--   new, moved, at    jobs that are new or changed key, and the key of every job by name
+--   left              { { job, why }, ... }: jobs that got no button. why is a key of WHY.
+--   bound             keys that were bound
+--   tidied            yours, removed because a key does the same now
+--   rehomed           { { held, from, to }, ... }: yours, moved to a free button
+--   homeless          yours, with no free button to move to
+--   shared            macros that are account macros
+--   unpinned, back, untidied, blanked, doubles   only set when it happened: see Pass and Mend
 local function Result(learns, build, buildName, surface)
 	return { surface = surface, placed = 0, waiting = 0, waits = {}, cleared = 0, gone = {}, bound = 0, tidied = 0, kept = 0, left = {}, new = {},
 		moved = {}, at = {}, learns = learns, build = build, buildName = buildName, shared = 0, rehomed = {}, homeless = 0 }
 end
 
--- One surface laid out: the keyboard (SURFACE.keys) or the gamepad (SURFACE.pad), every job on its own key there.
--- Only that surface's buttons and keys are written. ctx: what the surfaces share in one layout (made, before, the
--- build, whether macros can ask what is learned, and Drop: a job's macro let go of on this surface).
+-- Sets up one surface. S is SURFACE.keys or SURFACE.pad, and only its buttons and keys are changed.
+-- ctx is shared by both surfaces: made, before, build, buildName, learns, best, known, and Drop(name, S), which takes
+-- a job off a surface.
+-- Keys.asked and Keys.forced are set by Keys.Run.
 local function Pass(S, jobs, opts, ctx)
 	local made, before, build, learns = ctx.made, ctx.before, ctx.build, ctx.learns
 	local book = S.Book(before)
-	local board = S.binds and Hot.On() and Keys.Board(opts) or {}   -- the keys the hotkeys hold: a layout lets none of them go
-	jobs = Base(jobs, build, S.schemeId())   -- (what you seldom press is given its key once what you moved is read: below)
+	local board = S.binds and Hot.On() and Keys.Board(opts) or {}   -- the hotkeys. These are never unbound here.
+	jobs = Base(jobs, build, S.schemeId())   -- seldom-pressed jobs get their key further down
 	local result = Result(learns, build, ctx.buildName, S.id)
 	local pinned = book.pinned
 	local function Drop(name)
 		ctx.Drop(name, S)
 	end
-	-- A macro made here for another build's job goes: a character holds few. So does one whose job has no key the
-	-- way you move (said), or no gamepad button (the class wheel's stances said once).
+	-- Drop the jobs this build doesn't have, because a character can only have a few macros.
 	local wanted = {}
 	for _, job in ipairs(jobs) do
 		if job.key or job.spot then
@@ -51,10 +65,10 @@ local function Pass(S, jobs, opts, ctx)
 		end
 	end
 	for name in pairs(made) do
-		if not wanted[name] then Drop(name) end
+		if name ~= "barsWere" and not wanted[name] then Drop(name) end
 	end
 	S.Moved(made, before, opts)
-	-- Forced (Keys.Run): a key you moved goes back to its own button, and leaves the ones you put it on.
+	-- "force": put every job the player moved back on its default button.
 	if Keys.forced then
 		for name, slots in pairs(pinned) do
 			for _, slot in ipairs(slots) do
@@ -67,8 +81,8 @@ local function Pass(S, jobs, opts, ctx)
 		end
 		wipe(pinned)
 	end
-	-- Asked for by you (Keys.Run: the command, the button): a key you took off every bar comes back. One you moved
-	-- to another button stays there. (Laid out on its own, at a level or a talent, it stays off as you left it.)
+	-- The player asked for this, so jobs they took off their bars come back. Jobs they moved stay. In an automatic
+	-- update, both stay as they are.
 	if Keys.asked then
 		for name, slots in pairs(pinned) do
 			if #slots == 0 then
@@ -77,10 +91,11 @@ local function Pass(S, jobs, opts, ctx)
 			end
 		end
 	end
-	-- (the key bindings it is first laid out on: the ones you chose it for, where a key that does nothing may be bound)
+	-- The key bindings (account or character) the keys were first set up in. See Hot.MayBind.
 	if S.binds and before.layout == nil and before.set == nil then before.set = select(2, HotState()) end
-	before.layout = LAYOUT   -- (from here on, a macro off its button was moved by you)
-	-- What you seldom press, on the key it has or the next free one (none free: it is left, said so).
+	-- After S.Moved, which reads the old version. Setting up the gamepad doesn't make the keyboard's layout a new one.
+	if S.binds or before.layout == nil then before.layout = LAYOUT end
+	-- After S.Moved too, because Spots reads what the player moved.
 	if jobs.spot then
 		local spotted = Spots(jobs, build, opts, made, before, true, not S.binds and S or nil)
 		jobs = {}
@@ -93,7 +108,7 @@ local function Pass(S, jobs, opts, ctx)
 			end
 		end
 	end
-	local owned = {}         -- the buttons each job stands on as this layout begins: slot -> its name
+	local owned = {}         -- slot -> the job on it before this update
 	for _, slots in ipairs({ book.placed, book.pinned }) do
 		for name, at in pairs(slots) do
 			for _, slot in ipairs(at) do owned[slot] = name end
@@ -101,20 +116,20 @@ local function Pass(S, jobs, opts, ctx)
 	end
 	local best, known = ctx.best, ctx.known
 	local seats, waits = Seat(jobs, opts, made, best, learns, known, pinned, before.last, not S.binds and S or nil)
-	-- A job with no seat has no macro: one left by an earlier layout goes, and with it leaves its buttons.
 	for _, job in ipairs(waits) do
 		result.waiting = result.waiting + 1
 		result.waits[#result.waits + 1] = job.name
 		if made[job.name] then
 			Drop(job.name)
 			result.cleared = result.cleared + 1
-			-- (one that casts nothing you know now: a talent dropped, a spell unlearned)
+			-- It casts nothing you know now, for example after a talent reset.
 			if not job.supply and not job.make and #(Does(job, known, nil, true) or EMPTY) == 0 then result.gone[#result.gone + 1] = job end
 		end
 	end
-	local taken = {}         -- what of yours stood on a button a job took just now: { slot, held }
-	-- A job you moved stays where you put it, its macro (or its item) kept up there; the buttons it left are yours too.
-	local held, keep = {}, {}   -- the buttons you put a key on; and those, with the ones it left
+	local taken = {}         -- the player's things that were on a button a job took. See Put.
+	-- Jobs the player moved stay there. Only what's on the button is updated.
+	-- held: the slots they're on. keep: those, and the slots they came from. Nothing else may change these.
+	local held, keep = {}, {}
 	for _, job in ipairs(jobs) do
 		local at = seats[job] and pinned[job.name]
 		if at then
@@ -129,9 +144,9 @@ local function Pass(S, jobs, opts, ctx)
 			result.placed, result.kept = result.placed + 1, result.kept + 1
 		end
 	end
-	-- Each other seated job's macro (or item), on the buttons of its seat.
-	local wants = {}         -- slot -> the job
-	local stood = {}         -- the jobs that got their buttons: job -> true
+	-- Write the macros of the other jobs and decide on their slots. Nothing goes on a button yet.
+	local wants = {}         -- slot -> the job that goes there
+	local stood = {}         -- job -> true if it got a button
 	for _, job in ipairs(jobs) do
 		local seat = seats[job]
 		if seat and not pinned[job.name] then
@@ -154,7 +169,7 @@ local function Pass(S, jobs, opts, ctx)
 			else
 				index, why, new = Macro(job, made, best, before)
 			end
-			-- (on the gamepad a job is new there the first time it stands there, whoever made its macro)
+			-- The keyboard may have made the macro already, but the job is still new on the gamepad.
 			if index and not S.binds and was == nil then new = true end
 			local slots = {}
 			for _, slot in ipairs(index and S.Slots(command, opts) or {}) do
@@ -172,7 +187,6 @@ local function Pass(S, jobs, opts, ctx)
 				elseif type(was) == "string" and was ~= seat then
 					result.moved[#result.moved + 1] = job
 				end
-				-- (made keeps the keyboard's key; the gamepad's spot is in its own book)
 				if S.binds then made[job.name] = seat else book.at[job.name] = seat end
 				result.at[job.name] = seat
 				stood[job] = true
@@ -181,9 +195,8 @@ local function Pass(S, jobs, opts, ctx)
 			end
 		end
 	end
-	-- What the keys do now: every spell a seated job can cast (a Feed Pet's food handed to it counts its spell),
-	-- and every kind of item one uses. Only for a job that got its button: one left without (its macro's name is
-	-- yours, its key is kept) casts nothing, and what it would have cast stays on your bars.
+	-- What the keys do now: tidy has the spell names and carried the kinds of item. Only jobs that got a button count.
+	-- Otherwise the player's button could be removed with nothing in its place.
 	local tidy, carried = {}, {}
 	for job in pairs(learns and stood or {}) do
 		for _, name in ipairs(Does(job, known, nil, true)) do tidy[name] = true end
@@ -195,6 +208,7 @@ local function Pass(S, jobs, opts, ctx)
 			for _, kind in ipairs(job.supply) do carried[kind] = true end
 		end
 	end
+	-- Whether one of the new keys does the same as something of the player's.
 	local function Covered(held)
 		if held[1] == "spell" then
 			local name = C_Spell.GetSpellName(held[2])
@@ -205,14 +219,14 @@ local function Pass(S, jobs, opts, ctx)
 		end
 		return false
 	end
-	-- Every button of the layout: the macro that stands there now, or (one of ours no longer does) blank while
-	-- what stood there before is safe elsewhere. A key bound for a job that isn't on it is let go.
-	local occupied = {}
-	local reserved = {}      -- every button a key of the layout presses: slot -> true
+	-- Put the jobs on their buttons, clear the buttons that lost their job, and unbind the keys that were only bound for
+	-- a job that isn't there now.
+	local occupied = {}      -- key -> the job on it
+	local reserved = {}      -- slot -> true for the button of every job's key, even a job you don't have yet
 	for job, seat in pairs(seats) do occupied[seat] = job end
 	for _, job in ipairs(jobs) do
 		local command = job.key and S.Pressing(job.key, opts) or ""
-		-- (a key bound to nothing yet keeps its own button blank for its job to come)
+		-- The button this key will get once its job arrives.
 		local coming = job.key and command == "" and S.Pressable(job.key, opts, job.spare)
 		for _, slot in ipairs(coming and S.Slots(coming, opts) or EMPTY) do reserved[slot] = true end
 		for _, slot in ipairs(command ~= "" and S.Slots(command, opts) or {}) do
@@ -224,7 +238,8 @@ local function Pass(S, jobs, opts, ctx)
 				Empty(slot, before, made, Covered, taken)
 			end
 		end
-		-- (a key the layout bound, still as it bound it; or on the job's own spare button: one an older layout bound)
+		-- ours: this addon bound the key and the player hasn't changed it. An older version bound keys to job.spare
+		-- without saving it.
 		local given = job.key and before.keys[job.key]
 		local ours = (type(given) == "string" and command == given) or (job.spare ~= nil and command == job.spare)
 		if S.binds and job.key and ours and not occupied[job.key] and board[job.key] ~= command then
@@ -233,22 +248,20 @@ local function Pass(S, jobs, opts, ctx)
 			result.unbound = true
 		end
 	end
-	-- A macro made here that stands on a button no key of the layout presses any more (its key was bound to
-	-- another button since: the hotkeys set, or put back) leaves it, and what stood there before comes back.
+	-- Clear the jobs still on buttons that no key presses any more, because the key bindings changed.
 	for _, slots in pairs(S.Standing(made, before)) do
 		for _, slot in ipairs(slots) do
 			if not wants[slot] and not keep[slot] then Empty(slot, before, made, Covered, taken) end
 		end
 	end
-	-- Forced (Keys.Run): a key whose job hasn't come yet presses a blank button. Whatever else stands there
-	-- (yours, or the game's own when you learn a spell) moves to a free button, or goes while a key does it.
-	-- It's remembered, and comes back when the keys are put back.
+	-- "force": also empty the buttons that wait for a job you don't have yet. What was there is saved and moved like
+	-- everything else. (The game puts new spells on empty buttons by itself.)
 	if Keys.forced then
 		for slot in pairs(reserved) do
 			if not wants[slot] and not keep[slot] and GetActionInfo(slot) then
 				local was, held, later, origin = before.slots[slot], nil, nil, nil
 				if was and Holds(slot, was) then
-					held, later = was, false   -- (what stood there first: Keep would take it for one put there since)
+					held, later = was, false   -- it's the original. Keep would say the player put it there later.
 				else
 					held, later, origin = Keep(slot, before, made)
 				end
@@ -259,19 +272,14 @@ local function Pass(S, jobs, opts, ctx)
 			end
 		end
 	end
-	-- The player's own buttons for what a key now does are tidied away, wherever on any bar they stand: an
-	-- ability stands in one place. What a key does is everything its macro can cast now, on any of its lines
-	-- (a stance it passes through, the Bloodrage a Charge ends in), not what it would only fall back to.
-	-- Each button is remembered, and comes back when the keys are put back. An ability tidied once and put on a
-	-- bar again by you stays, and so do those of a key you moved: where those stand is yours.
-	-- (each surface on its own: what was tidied off the keyboard's bars says nothing of the gamepad's)
+	-- Remove the player's buttons that do the same as a key now, on every bar. They're saved with held[3] = true and
+	-- come back with Revert.
+	-- done and used: spells and kinds of item that were removed before. If the player puts one back on a bar, it stays.
 	local done = {}
 	for slot, was in pairs(before.slots) do
 		local name = was and was[3] and S.Owns(slot) and C_Spell.GetSpellName(was[2])
 		if name then done[name] = true end
 	end
-	-- The same for what the bags hold: a kind of item a key now uses (your water, once Drink has it) stands on that
-	-- key alone. (An item one of our jobs stands as is on a button the layout wants, or one you moved it to.)
 	local used = {}
 	for slot, was in pairs(before.slots) do
 		local kind = was and was[3] and was[1] == "item" and S.Owns(slot) and Kind(was[2])
@@ -286,22 +294,29 @@ local function Pass(S, jobs, opts, ctx)
 		if (name and tidy[name] and not done[name]) or (sort and carried[sort] and not used[sort]) then
 			local from = before.homes[slot]
 			local first = from and before.slots[from]
+			local was = before.slots[slot]
 			if from then before.homes[slot] = nil end
+			local saved = true
 			if first and Holds(slot, first) then
-				-- (moved here by a layout: tidied as the button it came from, which comes back when no key does it)
+				-- It was moved here earlier, so mark the slot it came from.
 				first[3] = true
-			elseif not before.slots[slot] then
+			elseif not was then
 				before.slots[slot] = { kind, id, true }
+			elseif Holds(slot, was) then
+				was[3] = true
+			else
+				saved = false   -- something else is saved for this slot, so this couldn't come back
 			end
-			PickupAction(slot)
-			ClearCursor()
-			result.tidied = result.tidied + 1
+			if saved then
+				PickupAction(slot)
+				ClearCursor()
+				result.tidied = result.tidied + 1
+			end
 		end
 	end
-	-- One tidied for a job that stands on no key now (it left, or never got its button) comes back to its button,
-	-- while that is still free. (What a key you moved casts stays off: that key is where it stands.) A button a
-	-- key presses stays blank for its job to come: it goes to a free button instead.
-	local moved = {}         -- what the keys you moved cast and use: a spell's name or a kind of item -> true
+	-- Put a removed button back if no key does the same any more. It goes to its old slot, or to a free one if that
+	-- slot waits for a job.
+	local moved = {}         -- spells and kinds of item on jobs the player moved. A key still does those.
 	for job in pairs(seats) do
 		if pinned[job.name] then
 			for _, name in ipairs(learns and Does(job, known, nil, true) or EMPTY) do moved[name] = true end
@@ -323,7 +338,7 @@ local function Pass(S, jobs, opts, ctx)
 					homes = homes or S.Homes(jobs, opts, wants, keep)
 					local home = table.remove(homes, 1)
 					if home and Restore(home, was) then
-						was[3] = nil          -- (on a free button now, and back here when the keys are put back)
+						was[3] = nil
 						before.homes[home] = slot
 						result.untidied = (result.untidied or 0) + 1
 					end
@@ -331,8 +346,7 @@ local function Pass(S, jobs, opts, ctx)
 			end
 		end
 	end
-	-- Nothing of yours disappears: what a job took a button from just now, and no key does, moves to a free button
-	-- (and goes back where it stood when the keys are put back, or the job leaves).
+	-- Last, move what the jobs replaced to free buttons, unless a key does the same.
 	for _, entry in ipairs(taken) do
 		local was = entry.held
 		local covered
@@ -345,16 +359,15 @@ local function Pass(S, jobs, opts, ctx)
 		end
 		local first = entry.origin
 		if covered and first then
-			was[3] = true   -- (moved here by a layout, and a key does it now: tidied, as it would be where it first stood)
+			was[3] = true
 		elseif first and not reserved[first] and not wants[first] and not keep[first] and not GetActionInfo(first) then
-			-- (moved here by a layout, and the button it first stood on is free again: back there)
+			-- The slot it came from originally is free again.
 			if Restore(first, was) then before.slots[first] = nil end
 		elseif not covered then
 			homes = homes or S.Homes(jobs, opts, wants, keep)
 			local home = table.remove(homes, 1)
 			if home and Restore(home, was) then
-				-- (what you put there after the layout stays on its new button: the one it left goes back to what
-				-- stood there first. One a layout had moved already is still known by the button it first stood on.)
+				-- Something the player added later stays on its new button for good. The rest goes back with Revert.
 				if not entry.later then before.homes[home] = entry.origin or entry.slot end
 				result.rehomed[#result.rehomed + 1] = { held = was, from = entry.slot, to = home }
 			else
@@ -366,29 +379,22 @@ local function Pass(S, jobs, opts, ctx)
 	return result
 end
 
--- A job's macro let go of on one surface while the other is laid out too: off this surface's buttons and out of
--- its book. The macro itself goes once no surface holds it (Apply's end).
+-- Takes a job off one surface but keeps its macro, because the other surface may still use it.
 local function Let(name, S, made, before)
 	local book = S.Book(before)
 	local at = S.Standing(made, before)[name]
 	for _, slot in ipairs(at or EMPTY) do Empty(slot, before, made) end
 	book.placed[name], book.pinned[name] = nil, nil
 	if S.binds then
-		if made[name] then made[name] = true end   -- (no key of its own on the keyboard now)
+		if made[name] then made[name] = true end   -- no key on the keyboard now
 	else
 		book.at[name] = nil
 	end
 end
 
--- Every surface laid out for this character, or only one of them (only: "keys", "pad"), each on its own buttons.
--- (Turned off with no reload, nothing here lays a key: they stay as you have them. "off" says why.)
---   -> the keyboard's result (with pad: the gamepad's), or the gamepad's when only that is laid out
-function Keys.Apply(addon, jobs, opts, only)
-	opts = opts or {}
-	if ns.T.asleep then return nil, "off" end
-	if InCombatLockdown() then return nil, "combat" end
-	ns.live = true               -- (the keys as they are bound, whatever is drawn of the keys to come)
-	Keys.gen = Keys.gen + 1   -- (what the keys show is worked out again)
+-- The work of Keys.Apply, below.
+local function Update(addon, jobs, opts, only)
+	Keys.gen = Keys.gen + 1
 	local made, before = Made(addon), Before(addon)
 	before.surfaces = before.surfaces or { keys = true }
 	local on = before.surfaces
@@ -397,14 +403,15 @@ function Keys.Apply(addon, jobs, opts, only)
 	addon.db.keysBuild = addon.db.keysBuild or {}
 	addon.db.keysBuild[UnitGUID("player")] = build or ""
 	local learns = Learns(opts.knows)
-	if not before.theirs then before.theirs = Theirs(made) end   -- (your macros, before the first layout: never deleted here)
+	if not before.theirs then before.theirs = Theirs(made) end   -- before any macro is made
 	Owned(made, before)
 	local doubles = Mend(before, Keys.forced)
 	local list = {}
 	for _, id in ipairs({ "keys", "pad" }) do
-		if on[id] and (only == nil or only == id) then list[#list + 1] = SURFACE[id] end
+		-- A gamepad set up with an older layout stays as it is. Keys.Lay marks it as new before it gets here.
+		if on[id] and (only == nil or only == id) and not (id == "pad" and Keys.Old(addon, "pad")) then list[#list + 1] = SURFACE[id] end
 	end
-	-- (one surface laid out: a macro let go of goes at once; two: once neither holds it)
+	-- With both surfaces set up, a dropped macro is only deleted at the end, if neither uses it.
 	local two = on.keys and on.pad
 	local dropped = {}
 	local ctx = { made = made, before = before, build = build, buildName = buildName, learns = learns, best = Bags(), known = {} }
@@ -432,26 +439,33 @@ function Keys.Apply(addon, jobs, opts, only)
 	local waiting = 0
 	for _, each in pairs(results) do waiting = waiting + each.waiting end
 	for _, entry in ipairs(watched) do
-		if entry.addon == addon then entry.waiting = waiting end   -- whether a job still waits for a spell
+		if entry.addon == addon then entry.waiting = waiting end   -- read by Grow in Watch.lua
 	end
-	for _ in pairs(before.account) do result.shared = result.shared + 1 end   -- (how many of its macros are the account's)
-	ns.live = false
+	for _ in pairs(before.account) do result.shared = result.shared + 1 end
 	return result
 end
 
--- Laid out as a player asks for it: the hotkeys first, when the board is the pick, so every job's key presses
--- its own button; then every job on its key.  -> Apply's result, with hot (Take's) when the hotkeys were set
--- Your keys stand on every bar: rows 2 and 3 and both side bars (the game's switches 1 to 4) come on with them,
--- wherever your layout stands its bars; nothing else of it changes. What the switches were is kept for this
--- character (keysMade.barsWere), and putting your keys back puts them back (BarsBack).
--- (barsWere keeps the game's seven switches in its order, bars 2 to 8. SHY_BARS says who switched them: a layout of the
--- console's takes them in.)
+-- Updates every surface that's set up, or only one (only: "keys" or "pad").
+-- Returns the keyboard's Result, with the gamepad's as .pad, or the gamepad's Result if only that one was updated.
+-- Returns nil and "off" or "combat" if it can't.
+function Keys.Apply(addon, jobs, opts, only)
+	if ns.T.asleep then return nil, "off" end
+	if InCombatLockdown() then return nil, "combat" end
+	ns.live = true
+	local ok, result = pcall(Update, addon, jobs, opts or {}, only)
+	ns.live = false   -- after an error too, or previews would be ignored until a reload
+	if not ok then error(result, 0) end
+	return result
+end
+
+-- The keys use bars 2 to 5, so those are turned on. keysMade.barsWere has which of bars 2 to 8 were on before, in that
+-- order. by = "keys" goes into the SHY_BARS message, to say who changed them.
 local KEYED = { bar2 = true, bar3 = true, bar4 = true, bar5 = true }
 local function BarsOn(addon)
 	local Bars = Shy.Bars
 	local on = Bars.Switches()
 	if on.bar2 and on.bar3 and on.bar4 and on.bar5 then return end
-	local made = ns.Made(addon)
+	local made = Made(addon)
 	if made.barsWere == nil then
 		made.barsWere = {}
 		for i = 1, 7 do made.barsWere[i] = on["bar" .. (i + 1)] and true or false end
@@ -459,46 +473,54 @@ local function BarsOn(addon)
 	Bars.Want(KEYED, { by = "keys" })
 end
 
+-- Turns off the bars that BarsOn turned on. The other bars are the player's choice.
 local function BarsBack(addon)
-	local made = ns.Made(addon)
+	local made = Made(addon)
 	local was = made.barsWere
 	if not was then return end
 	made.barsWere = nil
-	Shy.Bars.Want(Shy.Bars.FromSwitches(was), { by = "keys" })
+	local off = {}
+	for id, on in pairs(Shy.Bars.FromSwitches(was)) do
+		if KEYED[id] and not on then off[id] = false end
+	end
+	Shy.Bars.Want(off, { by = "keys" })
 end
 
--- surface: "pad" lays the gamepad's buttons alone (no hotkey, key or keyboard button changes; "ready": the game
--- has no gamepad bars); nil or "keys" the keyboard alone. The other stays as it is, laid out or not.
+-- Sets up one surface: "pad", or the keyboard (nil or "keys"). The other one doesn't change. The keyboard also gets its
+-- hotkeys first (if they're your pick) and its bars.
+-- Returns Apply's result, with what Hot.Take returned as .hot. If it can't, it returns nil and why: "off", "combat",
+-- "ready" (the game has no gamepad bars), or "macros" and what Keys.Space returned.
 function Keys.Lay(addon, jobs, opts, surface)
 	if ns.T.asleep then return nil, "off" end
 	if InCombatLockdown() then return nil, "combat" end
 	local pad = surface == "pad"
 	if pad and not Keys.PadReady() then return nil, "ready" end
-	-- (no room for its macros: nothing is begun, so nothing is left half laid out)
+	-- Check for room before changing anything, so the keys are never half set up.
 	local space = Keys.Space(addon, jobs, opts, pad and "pad" or nil)
 	if space.short > 0 then return nil, "macros", space end
 	local before = Before(addon)
-	-- (which surfaces were laid out before this one: an older save's keys, or none)
+	-- An older save has keys set up but no `surfaces`.
 	local was = before.surfaces or (Keys.Has(addon) and { keys = true }) or {}
 	local hot
 	if pad then
 		before.surfaces = { keys = was.keys, pad = true }
+		before.pad.layout = HOT.padLayout
 		ns.Char().padNo = nil
 	else
 		if Keys.Mode() == "shy" then hot = Hot.Take(opts) end
 		BarsOn(addon)
-		-- (the key bindings it is first laid out on, when the gamepad was laid out first)
+		-- Pass doesn't set before.set if the gamepad was set up first.
 		if not was.keys and before.layout ~= nil then before.set = select(2, HotState()) end
 		before.surfaces = { keys = true, pad = was.pad }
 	end
 	local result = Keys.Apply(addon, jobs, opts, pad and "pad" or "keys")
 	if result then result.hot = hot end
-	Shy:Fire("SHY_KEYS_MODE", Keys.Mode())   -- (laid out: what shows how your keys stand follows)
+	Shy:Fire("SHY_KEYS_MODE", Keys.Mode())   -- the windows that show your keys refresh
 	return result
 end
 
--- The keyboard laid out again just after Revert(addon, "keys"), on the hotkeys as they are now (they changed in
--- between). The gamepad stays as it is.  -> Apply's result
+-- Sets the keyboard up again after Keys.Revert(addon, "keys"), for a caller that changed the hotkeys in between.
+-- Returns what Apply returned.
 function ns.Relay(addon, jobs, opts)
 	local before = Before(addon)
 	local on = before.surfaces or {}
@@ -507,9 +529,8 @@ function ns.Relay(addon, jobs, opts)
 	return Keys.Apply(addon, jobs, opts, "keys")
 end
 
--- Put back as a player asks for it: every button as it was, then every hotkey.  -> Revert's result, with hot (Back's)
--- surface: "pad" the gamepad's buttons alone; nil or "keys" the keyboard's with the hotkeys (the gamepad stays as
--- it is); "all" both.
+-- Puts back the buttons, hotkeys and bars the player had. surface: "pad", "all", or the keyboard (nil or "keys").
+-- Returns Revert's result, with what Hot.Back returned as .hot, or nil and "combat".
 function Keys.Unlay(addon, surface)
 	if InCombatLockdown() then return nil, "combat" end
 	local result = Keys.Revert(addon, surface ~= "all" and (surface or "keys") or nil)
@@ -517,15 +538,14 @@ function Keys.Unlay(addon, surface)
 		result.hot = Hot.Back()
 		BarsBack(addon)
 	end
-	-- (the gamepad put back: the switch to its screen stops offering to lay it out)
+	-- padNo: don't offer to set up the gamepad again when you switch to it.
 	if surface == "pad" or surface == "all" then ns.Char().padNo = true end
-	Shy:Fire("SHY_KEYS_MODE", Keys.Mode())   -- (put back: the same)
+	Shy:Fire("SHY_KEYS_MODE", Keys.Mode())
 	return result
 end
 
--- Picks whose hotkeys a layout uses. With keys laid out (or the hotkeys set) it is done now: the keys put
--- back, the hotkeys set or returned, and the keys laid out again on what the keyboard then presses.
---   -> true, or false in a fight
+-- Picks the hotkeys to use: "shy" for the new ones or "own" for yours. If your keys are set up, it changes them now.
+-- Returns false if it can't, such as in combat.
 function Keys.SetMode(mode)
 	if ns.T.asleep or (mode ~= "shy" and mode ~= "own") then return false end
 	local mine = watched[1]
@@ -533,7 +553,6 @@ function Keys.SetMode(mode)
 	local stands = mode == Keys.Mode() and (Hot.On() == (mode == "shy") or not laid)
 	if not stands and (laid or Hot.On()) then
 		if InCombatLockdown() then return false end
-		-- (the keyboard alone: the gamepad's buttons stay as they are)
 		if laid then Keys.Revert(mine.addon, "keys") end
 		HotBook().mode = mode
 		if mode == "own" then Hot.Back() elseif laid then Hot.Take(mine.opts) end
@@ -545,20 +564,20 @@ function Keys.SetMode(mode)
 	return true
 end
 
--- Whether this character's keys are laid out, or the open setup window means to lay them out: every bar of
--- the layout is wanted on screen then, the flyout with them.
+-- Whether the bars the keys use should be on screen: your keys are set up, or you picked that in the setup window.
 function Keys.Wanted()
 	local mine = watched[1]
 	if not mine then return false end
 	local plan = Shy.Setup and Shy.Setup.Current and Shy.Setup.Current()
 	local pick = plan and plan.keys and plan.keys.pick
-	if pick then return pick ~= "off" and pick ~= "skip" end   -- (No, or nothing laid out: no bars wanted for it)
+	if pick then return pick ~= "off" and pick ~= "skip" end
 	return Keys.Has(mine.addon)
 end
 
--- Every button and key as it was before the first layout, and the macros made here gone.  -> { put, lost }
--- surface: "keys" or "pad" puts back that one alone while the other stays laid out: its buttons as they were (and
--- the keyboard's keys), and only the macros the other doesn't use go. Nil, or the other not laid out: everything.
+-- Deletes the macros made here and puts back what the player had on their buttons and keys. What the player changed
+-- since then stays. surface: "keys" or "pad" for one of them, nil for both.
+-- Returns { put, lost }: how many buttons came back, and how many couldn't be found any more. In combat it returns nil
+-- and "combat".
 function Keys.Revert(addon, surface)
 	if InCombatLockdown() then return nil, "combat" end
 	Keys.gen = Keys.gen + 1
@@ -566,30 +585,32 @@ function Keys.Revert(addon, surface)
 	local made, before = Made(addon), Before(addon)
 	local on = before.surfaces or { keys = true }
 	local other = surface == "keys" and "pad" or surface == "pad" and "keys" or nil
-	if not (other and on[other]) then surface = nil end
+	if not (other and on[other]) then surface = nil end   -- it's the only one, so everything goes
 	Mend(before)
-	-- The surfaces put back, and the one that stays (its book keeps the macros it uses).
+	-- back: the surfaces to put back. stays: the other one, which keeps the macros it uses.
 	local back, stays = {}, surface and SURFACE[other] or nil
 	if surface then back[1] = SURFACE[surface] else back[1], back[2] = SURFACE.keys, SURFACE.pad end
 	local keep = stays and stays.Book(before) or nil
 	local function Kept(name) return keep ~= nil and (keep.placed[name] ~= nil or keep.pinned[name] ~= nil) end
-	local ours = {}          -- the buttons our macros and items stand on: empty once they go
+	-- Find these slots before the macros are deleted. After that nothing says a job was there.
+	local ours = {}          -- slot -> true if a job is on it
 	for _, S in ipairs(back) do
 		local book = S.Book(before)
 		for name, slots in pairs(S.Standing(made, before)) do
 			for _, slot in ipairs(slots) do ours[slot] = true end
-			-- (an item you moved, or that stands where the layout didn't put it: off that button too)
+			-- Remove clears the pinned slots, so this also covers items and spells the player moved.
 			if before.last[name] then book.pinned[name] = slots end
 		end
 	end
 	local names = {}
 	for name in pairs(made) do
-		if not Kept(name) then names[#names + 1] = name end
+		if name ~= "barsWere" and not Kept(name) then names[#names + 1] = name end
 	end
 	for _, name in ipairs(names) do
-		Remove(name, made, before)             -- deleted, it leaves every button it stood on
+		Remove(name, made, before)
 	end
-	for slot in pairs(ours) do                 -- (one that was yours before, or the other surface's: off these buttons all the same)
+	-- Clear what's left on those slots: macros that weren't deleted because the other surface uses them.
+	for slot in pairs(ours) do
 		if C_ActionBar.GetActionText(slot) or (surface and GetActionInfo(slot)) then
 			PickupAction(slot)
 			ClearCursor()
@@ -601,7 +622,7 @@ function Keys.Revert(addon, surface)
 		end
 		return false
 	end
-	-- What a job moved to a free button leaves it: it goes back where it stood.
+	-- Take the player's things off the free buttons first, or they'd be on two buttons.
 	for home, from in pairs(before.homes) do
 		local held = before.slots[from]
 		if Mine(home) and held and Holds(home, held) then
@@ -611,7 +632,7 @@ function Keys.Revert(addon, surface)
 	end
 	local result = { put = 0, lost = 0 }
 	for slot, held in pairs(before.slots) do
-		-- (what you have put on a button since stays)
+		-- Not if the player has put something else there since.
 		if Mine(slot) and held and (ours[slot] or not GetActionInfo(slot)) then
 			if Restore(slot, held) then
 				result.put = result.put + 1
@@ -623,7 +644,7 @@ function Keys.Revert(addon, surface)
 	local unbound = false
 	if on.keys and (surface == nil or surface == "keys") then
 		for key, command in pairs(before.keys) do
-			-- (a key you have bound to something else since stays yours)
+			-- Not if the player has changed the key since. Older saves have true instead of a command.
 			if command == true or GetBindingAction(key) == command then
 				SetBinding(key)
 				unbound = true
@@ -632,11 +653,13 @@ function Keys.Revert(addon, surface)
 	end
 	if unbound then SaveBindings(GetCurrentBindingSet()) end
 	if not surface then
-		addon.db.keysBefore[who], addon.db.keysMade[who] = nil, nil
+		-- barsWere stays for BarsBack, or for the next setup when the keys are only being changed.
+		addon.db.keysBefore[who] = nil
+		addon.db.keysMade[who] = made.barsWere and { barsWere = made.barsWere } or nil
 		if addon.db.keysBuild then addon.db.keysBuild[who] = nil end
 		return result
 	end
-	-- One put back, the other laid out still: what of this one's is kept goes, the rest stays as it is.
+	-- The other surface is still set up, so forget only this one's.
 	for slot in pairs(before.slots) do
 		if Mine(slot) then before.slots[slot] = nil end
 	end
@@ -649,7 +672,7 @@ function Keys.Revert(addon, surface)
 		wipe(before.keys)
 		before.set, before.spots = nil, nil
 		for name, seat in pairs(made) do
-			if type(seat) == "string" then made[name] = true end   -- (no key on the keyboard now)
+			if type(seat) == "string" then made[name] = true end   -- no key on the keyboard now
 		end
 	else
 		before.pad = nil
@@ -658,34 +681,43 @@ function Keys.Revert(addon, surface)
 	return result
 end
 
+---------------------------------------------------------------------------
+-- Telling the player
+---------------------------------------------------------------------------
+
+-- Why a job got no button, for chat.
 local WHY = {
-	key = "its key does something else: have your hotkeys set up in /shy keys, or bind it to an action button",
-	kept = "you kept its key as you had it. Untick it in /shy keys to give it the key",
-	yours = "you have a macro of your own by that name: rename yours, then lay them out again",
-	full = "there is no room for another macro, this character's or the account's",
-	name = "the game can't name one of its spells yet: lay them out again in a moment",
+	key = "its key does something else. Set up your hotkeys in /shy keys, or bind it to an action button",
+	kept = "you kept its key for yourself. Untick it in /shy keys to change that",
+	yours = "you have a macro with that name. Rename it, then set up your keys again",
+	full = "there's no room for another macro, on this character or the account",
+	name = "one of its spells hasn't loaded yet. Set up your keys again in a moment",
 	taken = "you put another key's ability on its button",
-	move = "it has no key yet for the way you move",
-	spots = "Shift + 6 to = all hold something of yours: free one, then lay them out again",
-	none = "your bags hold none",
+	move = "it has no key for the way you move",
+	spots = "Shift + 6 to = are all in use. Free one, then set up your keys again",
+	none = "none in your bags",
 	pad = "it has no gamepad button",
-	padspots = "page 2's free buttons all hold something of yours: free one, then lay them out again",
+	padspots = "page 2's spare buttons are all in use. Free one, then set them up again",
 	ready = "the game has no gamepad bars to put it on",
 }
 
--- What a button held, as it is said: a spell's or an item's name, a macro's.
+-- The name of something that was on a button. held: { kind, id }.
 local function Called(held)
-	if held[1] == "spell" then return C_Spell.GetSpellName(held[2]) or "a spell" end
-	if held[1] == "item" then return C_Item.GetItemNameByID(held[2]) or "an item" end
-	return tostring(held[2])
+	local kind, id = held[1], held[2]
+	if kind == "spell" then return C_Spell.GetSpellName(id) or "a spell" end
+	if kind == "item" then return C_Item.GetItemNameByID(id) or "an item" end
+	if kind == "macro" then return id end
+	if kind == "summonmount" then return id and C_MountJournal.GetMountInfoByID(id) or "a mount" end
+	if kind == "summonpet" then return "a pet" end
+	return "a button"
 end
 
--- What a layout would take a button from that no key then does, with nothing done: your own buttons that would
--- move to a free one, by name (a spell, an item, a macro of yours). Read for the keys as they are drawn (the
--- hotkeys looked at), once a frame and state.
--- (surface: "pad" for the gamepad's buttons; nil the keyboard's)
---   -> names, and a row for everything of yours a job's button holds: { key, slot, job, held, name, icon,
---      covered (a key casts or uses it then: taken off, not moved) }
+-- What setting up the keys would do to the player's buttons. It changes nothing. surface: "pad" or nil.
+-- Returns two lists:
+--   names   what would move to a free button
+--   rows    everything of the player's on a job's button: { key, slot, job, held, name, icon, covered }
+--           covered: a key does the same, so it would be removed instead of moved
+-- It uses the previewed hotkeys. The result is kept for the frame.
 function Keys.Displaces(addon, jobs, opts, surface)
 	opts = opts or {}
 	local pad = surface == "pad"
@@ -725,7 +757,7 @@ function Keys.Displaces(addon, jobs, opts, surface)
 			elseif kind then
 				held = { kind, id }
 				for name in pairs(last) do
-					if made[name] and Owns(name, before, kind, id) then held = nil end   -- (one of ours)
+					if made[name] and Owns(name, before, kind, id) then held = nil end
 				end
 			end
 			local covered = held and ((kind == "spell" and does[C_Spell.GetSpellName(id) or ""]) or (kind == "item" and carried[Kind(id) or ""]))
@@ -745,27 +777,28 @@ function Keys.Displaces(addon, jobs, opts, surface)
 	return names, rows
 end
 
--- asked: the choice was made where every key it changes is shown (the keys' panel, setup). Not asked (a chat
--- command), hotkeys that would take a key of yours lay nothing out: the keys' page opens to show each one.
--- typed: the words after the command. "force" lays out every key as it comes: keys you kept or bound yourself
--- are the hotkeys' again, and keys you moved go back to their own buttons. Put back still brings back yours.
--- surface: "pad" lays out the gamepad's buttons (said on its own); nil the keyboard.
+-- Sets up the keys and says in chat what changed.
+--   asked     true if the player has already seen every change, in the /shy window or setup. Without it, nothing is set
+--             up if it would change one of their hotkeys. The Keys page opens instead and lists them.
+--   typed     the words after the slash command. "force" also takes the keys the player kept or changed, and puts the
+--             abilities they moved back on their default buttons.
+--   surface   "pad", or nil for the keyboard
 function Keys.Run(addon, jobs, opts, asked, typed, surface)
 	opts = opts or {}
 	if surface == "pad" then return ns.RunPad(addon, jobs, opts, typed) end
 	if ns.T.asleep then
-		addon:Print("your keys are off, so nothing is changed. Turn Keys on in /shy to set them up.")
+		addon:Print("your keys are off, so nothing changed. Turn Keys on in /shy to set them up.")
 		return
 	end
 	local word = strtrim(tostring(typed or "")):lower():gsub("^%-+", "")
 	if word ~= "" and word ~= "force" then
-		addon:Print(("nothing is changed: \"%s\" isn't a word the keys know. Add force to set up every key, even ones you kept or moved."):format(
+		addon:Print(("nothing changed: \"%s\" isn't a command here. Add force to set up every key, even ones you kept or moved."):format(
 			strtrim(tostring(typed))))
 		return
 	end
 	local force = word == "force"
 	if not asked and not force and Keys.Mode() == "shy" and not Hot.On() and not InCombatLockdown() then
-		-- (every one a hand relies on said by name, the rest counted)
+		-- musts: the ones to list by name (HOT.musts).
 		local taking, musts = 0, {}
 		for _, entry in ipairs(Hot.Yours(opts)) do
 			if not entry.kept then
@@ -777,7 +810,7 @@ function Keys.Run(addon, jobs, opts, asked, typed, surface)
 			end
 		end
 		if taking > 0 then
-			addon:Print(("nothing is changed yet. Setting up your keys would change %d of your keys%s. /shy keys lists each one, so you can keep any you want before you press Set up my keys."):format(
+			addon:Print(("nothing changed yet. Setting up your keys would change %d of your keys%s. /shy keys lists each one, so you can keep any you want before you press Set up my keys."):format(
 				taking, #musts > 0 and (", among them " .. Several(musts, HOT.named)) or ""))
 			Shy.Hub.Open("keys")
 			return
@@ -804,7 +837,7 @@ function Keys.Run(addon, jobs, opts, asked, typed, surface)
 		print(("  %d of your hotkeys were set to match. Each old one is saved and comes back if you put your keys back."):format(changed))
 	end
 	if result.hot and result.hot.kept > 0 then
-		print(("  %d keys you bound to something else yourself stay as you have them."):format(result.hot.kept))
+		print(("  %d keys you bound yourself stay as they are."):format(result.hot.kept))
 	end
 	if result.shared > 0 then
 		print(("  This character's macros are full, so %d of your keys' macros are among the account's. They're removed when you put your keys back. Yours are never touched."):format(result.shared))
@@ -840,8 +873,8 @@ function Keys.Run(addon, jobs, opts, asked, typed, surface)
 		print(("  %d keys you moved stay where you put them."):format(result.kept))
 	end
 	if (result.unpinned or 0) > 0 then
-		print(result.unpinned == 1 and "  A key you'd moved is back on its own button."
-			or ("  %d keys you'd moved are back on their own buttons."):format(result.unpinned))
+		print(result.unpinned == 1 and "  A key you'd moved is back on its usual button."
+			or ("  %d keys you'd moved are back on their usual buttons."):format(result.unpinned))
 	end
 	local freed = result.hot and result.hot.freed or 0
 	if freed > 0 then
@@ -856,10 +889,17 @@ function Keys.Run(addon, jobs, opts, asked, typed, surface)
 		print("  This game's macros can't check what you've learned, so a key keeps its first ability.")
 	end
 	print("  /shy keys  - what each key does, and how to put yours back")
+	-- On a gamepad, "force" means the buttons in your hands too.
+	if force and Keys.Viewing() == "pad" then
+		if Keys.Has(addon, "pad") then
+			ns.RunPad(addon, jobs, opts, typed)
+		else
+			print("  Your gamepad's buttons aren't set up yet. /shy keys has them.")
+		end
+	end
 	return result
 end
 
--- What a gamepad layout did, said in chat.
 local function SayPad(addon, result, why, space, opts)
 	if why == "macros" then
 		addon:Print(("your gamepad buttons aren't set up: they need %d macros and there's room for %d. Delete %d you don't use, then try again. Nothing changed."):format(
@@ -877,7 +917,7 @@ local function SayPad(addon, result, why, space, opts)
 	addon:Print(("%d gamepad buttons set up%s.%s"):format(result.placed, result.buildName and (" for " .. result.buildName) or "",
 		result.waiting > 0 and (" %d more come as you learn what they do."):format(result.waiting) or ""))
 	if result.tidied > 0 then
-		print(("  %d of your own gamepad buttons for abilities that are on a button now were taken off. They come back if you put them back."):format(result.tidied))
+		print(("  %d of your own gamepad buttons did the same as a new one and were taken off. They come back if you put yours back."):format(result.tidied))
 	end
 	if #result.rehomed > 0 then
 		local names = {}
@@ -899,13 +939,13 @@ local function SayPad(addon, result, why, space, opts)
 	local _, class = UnitClass("player")
 	local at = wheel and Keys.WHEEL and Keys.WHEEL[class]
 	if at then
-		print(("  Your %ss are on the game's own wheel: hold %s."):format(opts.keeps or "stance", (at:gsub("%+", " + "))))
+		print(("  Your %ss are on the game's wheel: hold %s."):format(opts.keeps or "stance", (at:gsub("%+", " + "))))
 	end
 end
 
 function ns.RunPad(addon, jobs, opts, typed)
 	if ns.T.asleep then
-		addon:Print("your keys are off, so nothing is changed. Turn Keys on in /shy to set them up.")
+		addon:Print("your keys are off, so nothing changed. Turn Keys on in /shy to set them up.")
 		return
 	end
 	local force = strtrim(tostring(typed or "")):lower():gsub("^%-+", "") == "force"
@@ -917,7 +957,7 @@ function ns.RunPad(addon, jobs, opts, typed)
 	return result
 end
 
--- surface: as Unlay's ("pad", nil or "keys", "all").
+-- Puts everything back and says so in chat. surface: the same as for Unlay.
 function Keys.Back(addon, surface)
 	local result = Keys.Unlay(addon, surface)
 	if surface == "pad" then
@@ -939,18 +979,18 @@ function Keys.Back(addon, surface)
 		print(("  %d hotkeys are as they were before, too."):format(hot.put))
 	end
 	if hot and hot.kept > 0 then
-		print(("  %d keys you have bound to something else since stay as you have them."):format(hot.kept))
+		print(("  %d keys you've changed since stay as they are."):format(hot.kept))
 	end
 	if hot and hot.lost > 0 then
-		print(("  %d keys the game wouldn't take back yet are still kept: put your keys back again in a moment."):format(hot.lost))
+		print(("  %d keys couldn't go back yet. Put your keys back again in a moment."):format(hot.lost))
 	end
 	return result
 end
 
+-- Every key and what it does, as text: the ones you have now, then the ones still to come. With `addon`, abilities the
+-- player moved are listed where they are.
 function Keys.List(jobs, opts, addon)
 	local lines = {}
-	-- Where each job stands for this character now (one you moved, where you put it); then what is still to
-	-- come, on the key it will have.
 	opts = opts or {}
 	jobs = Keys.Jobs(jobs, opts.build and (opts.build()))
 	local before = addon and addon.db.keysBefore and addon.db.keysBefore[UnitGUID("player")]
@@ -963,12 +1003,30 @@ function Keys.List(jobs, opts, addon)
 			lines[#lines + 1] = ("%s   %s"):format(where, job.what)
 		end
 	end
-	if #waits > 0 then
-		lines[#lines + 1] = ""
-		lines[#lines + 1] = "Still to come, as you learn them:"
+	-- Whether all a job waits for is an item. A job that makes its item (/cast), or uses it with a spell (hand), waits for
+	-- the spell first.
+	local function Bare(job)
+		if not job.supply then return false end
+		for _, line in ipairs(job) do
+			if line:find("^/cast") then return false end
+		end
+		local spell = job.hand and C_Spell.GetSpellName(job.hand)
+		return not job.hand or (spell ~= nil and SecureCmdOptionParse("[known:" .. spell .. "] 1; 0") == "1")
+	end
+	local function Waiting(heading, bare)
+		local headed = false
 		for _, job in ipairs(waits) do
-			lines[#lines + 1] = ("%s   %s"):format(Keys.Key(job.key), job.what)
+			if Bare(job) == bare then
+				if not headed then
+					headed = true
+					lines[#lines + 1] = ""
+					lines[#lines + 1] = heading
+				end
+				lines[#lines + 1] = ("%s   %s"):format(Keys.Key(job.key), job.what)
+			end
 		end
 	end
+	Waiting("Still to come, as you learn them:", false)
+	Waiting("None in your bags:", true)
 	return table.concat(lines, "\n")
 end

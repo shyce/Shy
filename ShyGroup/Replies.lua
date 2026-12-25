@@ -1,7 +1,11 @@
--- The Replies tab. Left: conversations, unread first. Right: the one picked. Its head says who they are and the
--- seat they'll take; under it the whispers; then the deck: everything one click can do about them, a row each,
--- no boxes. Its left column brings them in (invite, ask), its right lets them go (move on, clear). A bold row does
--- it without a word; a line under it says that first. Then a line of your own.
+-- The Replies tab: conversations on the left, unread first, and the selected one on the right.
+--
+-- From the top, a conversation has:
+--   the head     who they are, their role ("seat") in the run and a menu button
+--   the thread   the whispers
+--   the deck     rows that act on one click: invite and replies on the left, "Move on" and "Clear" on the right.
+--                Bold rows act without a whisper. The rows under them whisper that text first, then do the same.
+--   the input    for a reply you type yourself
 
 local ADDON, ns = ...
 local T, D, W = ns.T, ns.Data, ns.W
@@ -13,20 +17,22 @@ ns.Replies = Rp
 
 local PAD, LIST_W = 16, 250
 local PANE_X = PAD + LIST_W + 16
--- The conversation's room now (it flows with the window: page:Fit).
+-- The conversation's size. page:Fit updates it with the window.
 local room = { w = ns.Window.WIDTH - PANE_X - PAD, h = ns.Window.HEIGHT - ns.Window.HEADER - ns.Window.FOOT }
 local BUBBLE_MAX = 330
--- Bubble fills (yours in the accent) and the darker thread background.
-local MINE, THEIRS = W.Alpha(C.fill, 0.92), C.bgHot
-local WELL = { 0, 0, 0, 0.28 }
--- The conversation's head: their class (ICON) at its left, the name line's middle NAME from the pane's top and the
--- status line's STATUS, both from X; the whispers start H down. SEAT: a seat's square button; GAP: between two;
--- ROLE: its role icon; GEAR: the menu button's glyph; REST: a seat they won't take, this faint.
+local MINE, THEIRS = W.Alpha(C.fill, 0.92), C.bgHot   -- bubble colors
+local WELL = { 0, 0, 0, 0.28 }                        -- behind the thread
+-- The head is H tall. Two lines start at X, with their middles at NAME and STATUS. A seat is SEAT wide with a ROLE
+-- icon, GAP apart, at REST alpha when it isn't theirs. GEAR is the menu button's icon.
 local HEAD = { ICON = 34, TOP = -12, X = 44, NAME = -20, STATUS = -42, H = 62, SEAT = 24, GAP = 4, ROLE = 16, GEAR = 14, REST = 0.55 }
--- The deck. GAP: between its columns; ROW: a row of one line; PAD: over and under a row's words; GLYPH: a group
--- head's mark, its middle MARK in; TEXT: where the words start; GROUP: between two groups; TOP: under the whispers;
--- FOOT: its foot, up from the pane's (over the box you type in); SURE: seconds a row asks "Sure?"; OFF: a row out
--- of use, this faint; LEADING: between the lines of a line that wraps.
+-- The deck.
+--   GAP, GROUP, TOP   space between the columns, between groups of rows, and above the deck
+--   FOOT              from the pane's bottom to the deck's, leaving room for the input
+--   ROW, PAD          a one-line row's height, and the space above and below the text of a taller one
+--   GLYPH, MARK       an icon's size, and its middle from the left
+--   TEXT, LEADING     where text starts, and the space between wrapped lines
+--   SURE              seconds "Clear" waits for a second click
+--   OFF               alpha of a row you can't use
 local DECK = { GAP = 17, ROW = 20, PAD = 4, GLYPH = 12, MARK = 11, TEXT = 24, GROUP = 10, TOP = 10, FOOT = 44, SURE = 4, OFF = 0.4,
 	LEADING = 2 }
 
@@ -36,7 +42,7 @@ function Rp.Select(name)
 	selected = name
 end
 
--- A warlock in the group, other than this person: a summon is on offer.
+-- Whether someone else in the group could summon this person.
 local function Warlock(p)
 	for _, m in ipairs(Run.Members()) do
 		if m.class == "WARLOCK" and m.name ~= p.name then return true end
@@ -44,7 +50,7 @@ local function Warlock(p)
 	return false
 end
 
--- Where to meet: a dungeon's entrance, a zone, a raid; nothing for a run of your own.
+-- Where to meet, to go in a whisper. nil for a custom run.
 local function Place()
 	local d = Run.Dungeon()
 	if not d then return nil end
@@ -53,11 +59,11 @@ local function Place()
 	return "at the " .. d.name .. " entrance"
 end
 
--- The replies to offer this person, from what the run knows: a seat for the
--- role they named, else a role question when a seat fits them; where to meet,
--- with a summon only when a warlock is along; a kind no for someone too low;
--- then the lines of your own. A line's wordings all say the same thing (Run.Worded). first: the one the run
--- suggests.
+-- The replies to offer someone: ones that suit them and the run, then your saved ones.
+-- Each is { act, text, role, first }.
+--   act     what happens after the whisper: "invite", "pass", "clear", or "send" for nothing
+--   first   true for the suggested reply
+-- Add takes several wordings of one reply, and Run.Worded picks one.
 local function RepliesFor(p)
 	local out = {}
 	local run = Run.Get()
@@ -104,11 +110,12 @@ local function RepliesFor(p)
 	return out
 end
 
--- A person's row: their class at its left, then two lines (W.Line) from X, their middles TOP from its top and FOOT up
--- from its foot, clear of the unread dot (DOT in from the right).
+-- A row in the list. TOP and FOOT are the middles of its two lines, from the top and bottom. DOT is kept free for the
+-- unread dot.
 local ROW = { H = 52, ICON = 28, ICON_X = 10, X = 46, TOP = -14, FOOT = 14, DOT = 14 }
 
 local UpdateRow
+-- For W.Clock, to update the age.
 local function Again(row) UpdateRow(row, row.item) end
 
 function UpdateRow(row, p)
@@ -131,7 +138,6 @@ function UpdateRow(row, p)
 end
 
 function Rp.Create(page)
-	-- People
 	local list = W.List(page, LIST_W, room.h - 20, ROW.H, function(content)
 		local row = W.Row(content)
 		row.padA, row.padMore = "Open", true
@@ -141,7 +147,6 @@ function Rp.Create(page)
 		row.dot:SetSize(6, 6)
 		row.dot:SetPoint("TOPRIGHT", -6, -6)
 		UI.Paint(row.dot, C.alert)
-		-- The name and how long ago; under them their standing, then the last line said in what is left.
 		row.name = W.Name(row, 13)
 		row.ago = UI.Text(row, "", UI.TYPE.small, false, C.dim)
 		row.top = W.Line(row, "TOPLEFT", ROW.X, ROW.TOP)
@@ -166,8 +171,7 @@ function Rp.Create(page)
 		row:HookScript("OnEnter", function(self)
 			local p = self.item
 			local who = W.LevelClass(p.level, p.class)
-			UI.Tip(self, p.name, nil, { color = { W.ClassColor(p.class) }, note = who ~= "" and who or nil,
-				hints = { { "left", "Open" }, { "right", "Whisper, invite, ignore, clear" } } })
+			UI.Tip(self, p.name, nil, { color = { W.ClassColor(p.class) }, note = who ~= "" and who or nil })
 		end)
 		row:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 		return row
@@ -184,7 +188,6 @@ function Rp.Create(page)
 	pane:SetPoint("TOPLEFT", PANE_X, 0)
 	pane:SetPoint("BOTTOMRIGHT", -PAD, 0)
 
-	-- Their class; beside it the name with their level and class, and under that their status and what they posted.
 	local class = W.ClassIcon(pane, HEAD.ICON)
 	class:SetPoint("TOPLEFT", 0, HEAD.TOP)
 	local name = W.Name(pane, 17)
@@ -194,7 +197,7 @@ function Rp.Create(page)
 	local headFacts = { name, info }
 	local chip = W.Chip(pane)
 
-	-- At the head's right: everything else about them (whisper, ask again, ignore), as their right-click has it.
+	-- Opens the same menu as a right-click on them in the list.
 	local more = UI.GlyphButton(pane, Shy.Skin.GLYPH.gear, HEAD.SEAT, function(self)
 		W.PersonMenu(self, selected, People.Get(selected))
 	end, { glyph = HEAD.GEAR })
@@ -208,9 +211,9 @@ function Rp.Create(page)
 		People.ForgetAll()
 		selected = nil
 	end)
-	W.Tip(clearAll, "Clear all", "Takes every conversation off the list. People in your group stay. Asks twice.")
+	W.Tip(clearAll, "Clear all", "Takes every conversation off the list. Asks first.")
 
-	-- The seat they'll take: a square per role their class can fill, the one they'll take lit.
+	-- One button per role their class can fill, with the one they'll take lit.
 	local seats = CreateFrame("Frame", nil, pane)
 	seats:SetPoint("RIGHT", more, "LEFT", -12, 0)
 	seats:SetSize(10, HEAD.SEAT)
@@ -224,7 +227,7 @@ function Rp.Create(page)
 		b.icon = W.RoleIcon(b, HEAD.ROLE)
 		b.icon:SetPoint("CENTER")
 		b.icon:SetRole(role)
-		-- Gold dot: the role they named themselves. Their seat is the primary (lit along its top).
+		-- A dot on the role they asked for, if it isn't the one they'll take.
 		b.said = b:CreateTexture(nil, "OVERLAY")
 		b.said:SetSize(5, 5)
 		b.said:SetPoint("TOPRIGHT", -2, -2)
@@ -233,14 +236,14 @@ function Rp.Create(page)
 		W.Tip(b, D.ROLE_NAME[role], function(self)
 			local p = People.Get(selected)
 			local said = p and p.said == self.role and "They said they'd " .. Run.BARE[self.role] .. ". " or ""
-			return said .. "The role they'll fill when they join. Your post and whispers count it as filled once they're in."
+			return said .. "Click to give them this role when they join."
 		end)
 		UI.KeyPress(b, { sink = { b.icon } })
 		seats.buttons[i] = b
 	end
 	Rp.seats = seats
 
-	-- What they posted, after the status chip, ending at a word; the whole of it on hover when it doesn't all show.
+	-- Their chat post, after the status. postedHit takes the mouse for the tooltip, which shows a post that is cut short.
 	local posted = W.ChatText(pane, C.dim, true)
 	posted:SetWordWrap(false)
 	local status = W.Line(pane, "TOPLEFT", HEAD.X, HEAD.STATUS)
@@ -250,6 +253,7 @@ function Rp.Create(page)
 	postedHit:SetPoint("TOPRIGHT", 0, -32)
 	postedHit:SetHeight(20)
 	postedHit:EnableMouse(true)
+	-- Returns the post if it is cut short, or nil.
 	local function Cut()
 		local p = People.Get(selected)
 		return p and p.post and (not posted:IsShown() or posted.laidText ~= posted.words) and p.post or nil
@@ -259,7 +263,7 @@ function Rp.Create(page)
 		return post and ("\"" .. post .. "\"") or nil
 	end)
 
-	-- The whispers: a darker well between two hairlines, no box round it.
+	-- The thread
 	local thread = UI.ScrollArea(pane, room.w, 100)
 	thread:SetPoint("TOPLEFT", 0, -HEAD.H)
 	local well = pane:CreateTexture(nil, "BACKGROUND")
@@ -273,7 +277,7 @@ function Rp.Create(page)
 		rule:SetPoint(side .. "RIGHT", thread, side .. "RIGHT")
 	end
 	local bubbles = {}
-	local drawn   -- signature of the thread on screen; layout is redone only when it changes
+	local drawn   -- identifies what is on screen, so DrawThread can skip a redraw
 
 	local function Bubble(i)
 		local b = bubbles[i]
@@ -323,19 +327,18 @@ function Rp.Create(page)
 			bubbles[i].time:Hide()
 		end
 		thread.content:SetHeight(-y + 4)
-		-- Scroll to the newest line on the next frame, once the new height applies.
+		-- The new height only counts from the next frame, so scroll to the end then.
 		C_Timer.After(0, function()
 			thread:SetVerticalScroll(thread:GetVerticalScrollRange())
 			thread:Update()
 		end)
 	end
 
-	-- The deck's rows. Each group is a head with its mark, then its lines under the head's words, with no mark:
-	--   a lead (row.lead: "invite", "pass", "clear"): bold, a click does that without a word
-	--   a caption (row.caption): dim, not clickable; it heads the lines that only say something
-	--   a line (row.reply): your words as they will read, said first; then what its group's lead does
-	-- One thing at most is in your color: the line the run suggests, else Invite for someone who wants in.
-	-- "Clear" asks twice. A row out of use is dim (row.off: why), and its hover says why.
+	-- The deck. Rows come in groups: a lead or a caption with an icon, then its replies. Each row has one of:
+	--   row.lead      "invite", "pass" or "clear": bold, does it without a whisper
+	--   row.caption   "send": a dim heading over the replies that only whisper. Not clickable.
+	--   row.reply     a reply from RepliesFor, shown as it will be sent
+	-- row.off is the reason a row can't be used, for its tooltip.
 	local rows = {}
 	local seam = pane:CreateTexture(nil, "ARTWORK")
 	UI.Paint(seam, C.border, UI.RULE.faint)
@@ -344,9 +347,9 @@ function Rp.Create(page)
 	local CAPTIONS = { send = "Say" }
 	local TIPS = {
 		pass = "Takes them off your lists. The conversation stays here.",
-		clear = "Takes this conversation off the list. Asks twice.",
+		clear = "Takes this conversation off the list. Asks first.",
 	}
-	local sure = { till = 0 }   -- the row asking "Sure?" (sure.row), and until when
+	local sure = { till = 0 }   -- `row` asks "Sure?" until `till`
 
 	local function Take(row)
 		if row.off or row.caption then return end
@@ -382,7 +385,7 @@ function Rp.Create(page)
 		row.light = UI.RowLight(row)
 		row.mark = row:CreateTexture(nil, "ARTWORK")
 		row.mark:SetPoint("CENTER", row, "LEFT", DECK.MARK, 0)
-		-- (Two faces: a lead in the window's own, a line in the chat's, which has every alphabet.)
+		-- Leads and captions use `words`. Replies use `said`, in the chat font, which has every alphabet.
 		row.words = UI.Text(row, "", UI.TYPE.body, true)
 		row.words:SetPoint("LEFT", DECK.TEXT, 0)
 		row.said = W.ChatText(row, C.text, true)
@@ -405,7 +408,7 @@ function Rp.Create(page)
 		return row
 	end
 
-	-- What each column holds, top down: { lead = } and { reply = } entries; gap: a new group starts here.
+	-- Returns the two columns as lists of { lead }, { caption } or { reply } entries. gap = true puts space above one.
 	local function Columns(p, replies)
 		local inGroup = p.status == "joined" or p.status == "invited"
 		local left, right = {}, {}
@@ -414,7 +417,6 @@ function Rp.Create(page)
 			if lead then into[#into + 1] = { lead = act } end
 			for _, reply in ipairs(replies) do
 				if reply.act == act then
-					-- (Lines with no lead get a caption, once there is a line to head.)
 					if not lead and #into == from then into[#into + 1] = { caption = act } end
 					into[#into + 1] = { reply = reply }
 				end
@@ -437,12 +439,12 @@ function Rp.Create(page)
 			if Run.IsFull() then return "Your group is full." end
 			if not Run.CanInvite() then return "Only the group leader or an assistant can invite." end
 		elseif entry.lead == "pass" and p.status == "passed" then
-			return "They're off your lists already."
+			return "They're already off your lists."
 		end
 		return nil
 	end
 
-	local deckCols = { {}, {} }
+	local deckCols = { {}, {} }   -- the clickable rows of each column, for the gamepad
 	local function FirstDeckRow()
 		return deckCols[1][1] or deckCols[2][1]
 	end
@@ -450,7 +452,7 @@ function Rp.Create(page)
 		local left, right = Columns(p, RepliesFor(p))
 		local wide = math.floor((room.w - DECK.GAP) / 2)
 		local wants = p.status == "yes" or p.status == "wants" or p.said ~= nil
-		-- The one thing in your color: the first line the run suggests; without one, Invite for someone who wants in.
+		-- At most one row gets the accent color: the suggested reply, or Invite if there is none and they want to join.
 		local suggested
 		for _, column in ipairs({ left, right }) do
 			for _, entry in ipairs(column) do
@@ -460,7 +462,6 @@ function Rp.Create(page)
 		wipe(deckCols[1])
 		wipe(deckCols[2])
 		local used, tall = 0, 0
-		-- Each column top down: a row as tall as its words, wrapped in the column's width.
 		for side, column in ipairs({ left, right }) do
 			local y = 0
 			for _, entry in ipairs(column) do
@@ -502,7 +503,7 @@ function Rp.Create(page)
 			tall = math.max(tall, y)
 		end
 		for i = used + 1, #rows do rows[i]:Hide() end
-		-- Placed from the deck's top, which stands as far over the box you type in as the taller column needs.
+		-- The deck sits on the input and is as tall as its taller column, so rows can only be placed now.
 		for i = 1, used do
 			local row = rows[i]
 			row:ClearAllPoints()
@@ -511,7 +512,7 @@ function Rp.Create(page)
 		seam:ClearAllPoints()
 		seam:SetPoint("TOP", pane, "BOTTOMLEFT", wide + math.floor(DECK.GAP / 2), DECK.FOOT + tall)
 		seam:SetHeight(math.max(1, tall))
-		-- The whispers end over the deck.
+		-- The thread gets the rest.
 		thread:SetSize(room.w, math.max(80, room.h - HEAD.H - DECK.FOOT - tall - DECK.TOP))
 		thread.content:SetWidth(room.w - 14)
 	end
@@ -526,6 +527,8 @@ function Rp.Create(page)
 	input:SetPoint("RIGHT", send, "LEFT", -8, 0)
 	Rp.FirstReply = function() return FirstDeckRow() or (input:IsVisible() and input) or nil end
 
+	-- Gamepad: First is where it starts. Edge(dir, at) moves it from the control `at`, and returns whether it handled
+	-- the move. padMem is where it last was on each side, to go back to.
 	local padMem = {}
 	local function ListTarget()
 		if padMem.list and padMem.list:IsVisible() then return padMem.list end
@@ -625,12 +628,11 @@ function Rp.Create(page)
 
 	page:SetScript("OnHide", function() People.viewing = nil end)
 
-	-- Laid out again for the room the window gives it: the list as tall as the page, the conversation the rest.
 	function page:Fit(w, h)
 		if not (w and h) or w <= 0 or h <= 0 then return end
 		room.w, room.h = w - PANE_X - PAD, h
 		list:Fit(LIST_W, h - 20)
-		drawn = nil   -- (the thread laid out again for its new width)
+		drawn = nil   -- it doesn't include the width
 		if self:IsShown() and self.Refresh then self:Refresh() end
 	end
 
@@ -658,7 +660,6 @@ function Rp.Create(page)
 		info:SetText(who)
 		info:SetShown(who ~= "")
 
-		-- Their seat: the roles their class can fill, side by side, the one they'll take lit.
 		local run = Run.Get()
 		local seat = run and run.roles[p.name] or p.role
 		local x = 0
@@ -678,7 +679,7 @@ function Rp.Create(page)
 		seats:SetShown(x > 0)
 		seatLabel:SetShown(x > 0)
 		seats:SetWidth(math.max(1, x - HEAD.GAP))
-		-- (The name line ends clear of what stands beside it: the name whole, what follows gives way.)
+		-- What the menu button and the seats take from the name line.
 		local beside = HEAD.SEAT + (x > 0 and (seats:GetWidth() + seatLabel:GetStringWidth() + 20) or 0) + W.LINE.GAP * 2
 		head:Lay(room.w - HEAD.X - beside, headFacts, nil, true)
 		local text, color = People.StatusText(p)

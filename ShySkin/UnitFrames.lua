@@ -1,33 +1,31 @@
--- Unit frames: player, target, focus, their targets, pet, and party with its pets.
--- Blizzard's frame art and bar masks are removed and a panel is drawn in their place.
--- Only regions are touched (alpha, art, anchors), never a frame, so everything is safe in combat.
--- Blizzard's bars carry their color in their art, so with the hatch the color is set here.
--- A unit's class and classification can be secret: then the name, bar and dragon stay Blizzard's.
--- Blizzard reapplies art in UnitFrameManaBar_UpdateType, UnitFramePortrait_Update, UnitFrame_Update,
--- PlayerFrame_ToPlayerArt / ToVehicleArt, CheckClassification, the party members' To*Art and
--- PartyFrame:InitializePartyMemberFrames. The first three run every frame for a target's target: keep them cheap.
--- Sizes and insets come from Blizzard_UnitFrame's XML and its Camelot overrides.
+-- The game's unit frames: player, target, focus, their targets, pet and party. Our panel replaces their art.
+--
+-- Only change textures and text here, never a frame. That keeps it safe in combat.
+-- Blizzard sets the default art again in many places, so the Hook function follows each one. Its last three hooks run
+-- every frame for a target's target: keep them cheap.
+-- A unit's class and classification can be secret. Then the name, bar and dragon keep Blizzard's look.
+--
+-- Each frame is described by a "spec" (PlayerSpec and the ones after it).
 
 local ADDON, ns = ...
 local UI, Skin = Shy.UI, Shy.Skin
 local C = Skin.colors
 
 local CLASSES = "Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes"   -- square class icons on one sheet
-local CROP = 0.018      -- trims each icon's own rim
-local PLAIN = {}        -- shared empty options table
-local WOVEN = { tile = true }           -- the hatch tiles along a bar
+local CROP = 0.018      -- trims each icon's rim
+local PLAIN = {}
+local WOVEN = { tile = true }
 local WELL = { 0, 0, 0, 0.55 }
 local NO_INSET = { 0, 0, 0, 0 }
-local BAND = { 1, 1, 1, 0.38 }          -- white: Blizzard colors it
+local BAND = { 1, 1, 1, 0.38 }          -- white, because Blizzard colors it
 local TINY = 0.01                       -- size of a hidden portrait
-local TALL = 11                         -- extra height for a druid's second power bar
-local SPARE = 8                         -- how far our power bar mask overshoots the end it doesn't cut
+local TALL = 11                         -- extra height for a second power bar (activeAlternatePowerBar)
+local SPARE = 8                         -- how far our power bar mask overshoots an end it doesn't cut
 
--- Health: yours in the color picked for it, anyone else's in the game's green (refilled on each paint).
-local HEALTH = { yours = {}, theirs = {} }
+local HEALTH = { yours = {}, theirs = {} }   -- reused by Health
 local OFFLINE = { 0.50, 0.50, 0.52 }
 
--- Classification -> { label, color }, replacing Blizzard's dragon.
+-- Classification -> { label, color }. The label replaces Blizzard's dragon.
 local RANK = Shy.Theme.CLASSIFICATION
 local RANKS = {
 	worldboss = { BOSS, RANK.worldboss },
@@ -40,10 +38,10 @@ local specs, list = {}, {}   -- unit frame -> its spec
 local powers = {}            -- power bar -> its frame's spec
 local clipped = {}           -- power bar fill -> our mask on it
 local moved = {}             -- font string -> Blizzard's anchors
-local movedPool = {}         -- font string -> reusable saved anchor list across Clear/Paint
+local movedPool = {}         -- font string -> its table in `moved`, kept after Clear for reuse
 local classColors, powerColors = {}, {}
-local hatch                  -- the bar fill the fills were last given
-local PT1, PT2 = {}, {}      -- scratch point tables for Place/Move
+local hatch                  -- the fill art last used
+local PT1, PT2 = {}, {}      -- reused by Pt
 local GLOW_OPTS = { slice = Skin.GLOW_SLICE, blend = "ADD" }
 
 local function Pt(t, a, b, c, d, e)
@@ -55,20 +53,18 @@ local function Add(s)
 	specs[s.frame] = s
 	list[#list + 1] = s
 	if s.power then powers[s.power] = s end
-	if s.box then s.well = { -1, -1, -1, -(s.powerHeight + 2) } end   -- one well behind both bars
+	if s.box then s.well = { -1, -1, -1, -(s.powerHeight + 2) } end   -- one background for both bars
 	return s
 end
 
--- Reading values that can be secret
-
--- Returns the texture's atlas, or nil; the second value is true when it is secret.
+-- Returns the texture's atlas or nil. The second value is true when it's secret.
 local function AtlasOf(texture)
 	local atlas = texture:GetAtlas()
 	if issecretvalue(atlas) then return nil, true end
 	if atlas and atlas ~= "" then return atlas end
 end
 
--- A player's class color, or nil for a non-player or a secret class.
+-- Nil when the unit isn't a player, or its class is secret.
 local function ClassColor(unit)
 	local isPlayer = UnitIsPlayer(unit)
 	if issecretvalue(isPlayer) or not isPlayer then return end
@@ -83,7 +79,7 @@ local function ClassColor(unit)
 	return color or nil
 end
 
--- One of RANKS, nil for a normal unit, false when the classification is secret.
+-- Returns one of RANKS, nil for a normal unit, or false when the classification is secret.
 local function RankOf(unit)
 	local kind = UnitClassification(unit)
 	if issecretvalue(kind) then return false end
@@ -92,8 +88,7 @@ local function RankOf(unit)
 	return RANKS[kind]
 end
 
--- A region whose anchors are secret can't be restored, so it isn't moved. In a fight even how many
--- anchors it has can be secret.
+-- False when the region's anchors are secret: it couldn't be put back. In combat even their number can be.
 local function CanPlace(region)
 	local points = region:GetNumPoints()
 	if not canaccessvalue(points) then return false end
@@ -109,10 +104,11 @@ local function Place(kit, region, ...)
 	return true
 end
 
--- For a font string that sizes to its text (a level): the kit would restore a fixed size, so only anchors are kept.
+-- Moves text that sizes itself (a level). kit:Place would give it a fixed size when it's put back.
 local function Move(fontString, ...)
 	if not moved[fontString] then
 		local n = fontString:GetNumPoints()
+		if not canaccessvalue(n) then return end
 		local points = movedPool[fontString]
 		if not points then
 			points = {}
@@ -138,20 +134,18 @@ local function Move(fontString, ...)
 	end
 end
 
--- The panel
-
 local function MakeBounds(owner)
 	local t = owner:CreateTexture(nil, "BACKGROUND")
 	t:SetColorTexture(0, 0, 0, 0)
 	return t
 end
 
--- An invisible region the panel, glows and badges anchor to; it can move after they are made.
+-- Places the invisible region that the panel, glows and badges are anchored to.
 local function Bound(m, kit, s)
 	local bounds = ns.Own(kit, s.owner, "bounds", MakeBounds)
 	local inset = m.opt.portraits and s.wide or s.slim
 	local foot = inset[4]
-	if s.frame.activeAlternatePowerBar then foot = foot - TALL end   -- player frame only
+	if s.frame.activeAlternatePowerBar then foot = foot - TALL end
 	bounds:ClearAllPoints()
 	bounds:SetPoint("TOPLEFT", s.owner, "TOPLEFT", inset[1], -inset[2])
 	bounds:SetPoint("BOTTOMRIGHT", s.owner, "BOTTOMRIGHT", -inset[3], foot)
@@ -168,8 +162,9 @@ local function MakeTile(owner)
 	return t
 end
 
--- The panel and the portrait's frame, in steel or a rank's color. Each frame keeps its panel's options (the kit
--- dresses it again from them as the look changes). looked: the panel wears the look, which dresses it itself.
+-- Draws the panel and the frame around the portrait. `color` is a rank's, or nil for the normal metal.
+-- `looked`: only the theme changed. A look's panel follows that by itself, so it's skipped.
+-- The kit keeps the options table and reads it again when the look changes, so don't share it.
 local function Edge(m, kit, s, color, looked)
 	local opts = s.plate
 	if not opts then
@@ -190,10 +185,8 @@ local function Edge(m, kit, s, color, looked)
 	tile:SetVertexColor(c[1], c[2], c[3])
 end
 
--- Portraits
-
--- Redraws Blizzard's round portrait square. A class icon portrait (atlas "classicon-<class>")
--- becomes the square icon of that class. fresh: Blizzard has just redrawn it.
+-- Makes a round portrait square. A class icon portrait (atlas "classicon-<class>") becomes that class's square icon.
+-- `fresh`: Blizzard has just drawn it again.
 local function Square(s, fresh)
 	local portrait = s.portrait
 	local atlas, hidden = AtlasOf(portrait)
@@ -213,7 +206,7 @@ local function Square(s, fresh)
 		portrait:SetTexCoord(0, 1, 0, 1)
 		s.emblem = nil
 	end
-	-- PlayerFrame's is already square (disablePortraitMask).
+	-- With disablePortraitMask it's square already (the player frame).
 	if s.frame.disablePortraitMask or not UnitExists(s.frame.unit) then return end
 	SetPortraitTexture(portrait, s.frame.unit, true)
 	s.squared = true
@@ -223,8 +216,8 @@ local function Face(m, kit, s)
 	local portrait = s.portrait
 	if not portrait then return end
 	if not m.opt.portraits then
-		-- Blizzard sets a portrait's alpha itself, so it is shrunk instead of faded. The pet's
-		-- bars are anchored to its portrait, so that one is only faded.
+		-- Shrunk rather than faded, because Blizzard sets its alpha. The pet's bars are anchored to its portrait, so
+		-- that one can only fade.
 		if s.gone then
 			Place(kit, portrait, TINY, TINY, Pt(PT1, "CENTER", s.owner, "TOPLEFT", s.gone[1], -s.gone[2]))
 		else
@@ -239,16 +232,14 @@ local function Face(m, kit, s)
 	Square(s)
 end
 
--- Bars
-
--- Blizzard swaps a bar's art on the fill texture; the kit records what is there each time,
--- so a restore returns Blizzard's current art, not what it had at login.
+-- Blizzard changes a bar's art now and then. The kit saves the current one each time, so it can put that back.
 local function Fill(kit, bar)
 	local fill = bar:GetStatusBarTexture()
 	kit:Art(fill, Skin.HATCH, WOVEN)
 	return fill
 end
 
+-- Your health bar uses the color you picked. Everyone else's is the game's green.
 local function Health(own)
 	local c = own and HEALTH.yours or HEALTH.theirs
 	c[1], c[2], c[3] = Skin.HealthRGB(not own and "game" or nil)
@@ -256,9 +247,9 @@ local function Health(own)
 end
 
 local function ColorHealth(m, kit, s)
-	if not s.box then return end   -- Blizzard colors a party pet's bar itself
+	if not s.box then return end   -- Blizzard colors a party pet's bar
 	local unit = s.frame.unit
-	local own = s.frame == PlayerFrame   -- (a frame, not UnitIsUnit: that can be secret)
+	local own = s.frame == PlayerFrame   -- UnitIsUnit can be secret
 	local color = Health(own)
 	local online = UnitIsConnected(unit)
 	if not issecretvalue(online) and online == false then
@@ -269,8 +260,7 @@ local function ColorHealth(m, kit, s)
 	kit:Tint(s.health:GetStatusBarTexture(), color, true)
 end
 
--- Blizzard resets a power bar's art on every type update and leaves the type in bar.powerToken.
--- A type without a PowerBarColor keeps Blizzard's color.
+-- Our fill in the power type's color. Blizzard's color is part of its art, so ours has to be set.
 local function Power(kit, bar)
 	local fill = Fill(kit, bar)
 	local token = bar.powerToken
@@ -281,15 +271,14 @@ local function Power(kit, bar)
 		color = info and info.r and { info.r, info.g, info.b } or false
 		powerColors[token] = color
 	end
-	-- Blizzard desaturates a dead player's bar.
+	-- Blizzard desaturates the bar while you're dead.
 	local grey = fill:IsDesaturated()
 	if not issecretvalue(grey) and grey then color = OFFLINE end
 	if color then kit:Tint(fill, color, true) end
 end
 
--- Blizzard's power bars run past the health bar under the portrait ring (s.runs: which way), which
--- its mask hid. Our mask cuts the bar where the health bar ends, and overshoots the other end
--- because a mask's edge is soft. "BOTH": it runs past either end (the pet's), so both are cut.
+-- Cuts a power bar where the health bar ends. Blizzard's are longer (s.runs: at which end), which Blizzard's mask hid.
+-- A mask's edge is soft, so ours overshoots an end that needs no cut.
 local function Clip(s)
 	if not s.runs then return end
 	local fill = s.power:GetStatusBarTexture()
@@ -308,7 +297,7 @@ local function Clip(s)
 	clipped[fill] = mask
 end
 
--- The bars' well (its options kept, as the panel's).
+-- The background behind both bars.
 local function Well(kit, s)
 	if not s.box then return end
 	local opts = s.wellPlate
@@ -332,9 +321,6 @@ local function Bars(m, kit, s)
 	for _, fontString in ipairs(s.numbers) do ns.Number(kit, fontString) end
 end
 
--- Names, levels and classification
-
--- "Elite" and "Rare" are localized: a font family.
 local function LabelFont()
 	return UI.TitleFont(UI.TYPE.small, "OUTLINE")
 end
@@ -358,18 +344,18 @@ local function Name(kit, s)
 		s.plain = plain
 	end
 	plain[1], plain[2], plain[3] = r, g, b
-	-- Color first, so the kit records Blizzard's: a font object brings its own.
+	-- Must come before the font, which also sets a color: the kit saves the current color.
 	kit:Text(name, plain)
 	kit:FontObject(name, UI.NameFont(s.nameSize, "OUTLINE"))
 	ColorName(kit, s)
 end
 
--- A target's name row: name on Blizzard's reaction-colored band, rank label, level at the right.
+-- Places the name row above the bars. A target's sits on Blizzard's reaction-colored band, with the level at the right.
 local function Row(kit, s)
 	local level, band = s.level, s.band
 	if not band then
 		if level then Move(level, Pt(PT1, "BOTTOMRIGHT", s.box, "TOPRIGHT", -2, 3)) end
-		-- A target's target: its name was anchored to the portrait, which has moved.
+		-- A target's target has its name anchored to the portrait, which has moved.
 		if s.nameAt then Place(kit, s.name, nil, nil, Pt(PT1, "TOPLEFT", s.owner, "TOPLEFT", s.nameAt[1], -s.nameAt[2])) end
 		return
 	end
@@ -385,12 +371,13 @@ local function MakeRank(owner)
 	return UI.Words(owner, LabelFont())
 end
 
+-- Labels a boss, elite or rare, and colors the panel to match.
 local function Mark(m, kit, s)
 	local rank = RankOf(s.frame.unit)
 	-- The dragon stays when the classification is secret.
 	kit:Fade(s.dragon, rank == false and 1 or 0)
 	Edge(m, kit, s, rank and rank[2] or nil)
-	-- A skull replaces the level when it is too high to show.
+	-- The game shows a skull when the level is too high to tell.
 	local right = s.level
 	local numbered = right:IsShown()
 	if not issecretvalue(numbered) and not numbered then right = s.skull end
@@ -409,9 +396,7 @@ local function Mark(m, kit, s)
 	end
 end
 
--- Glows and badges
-
--- Blizzard keeps showing, coloring and pulsing the texture; only its art and anchors change.
+-- Only changes the art and anchors. Blizzard still shows, colors and pulses it. `out`: how far it reaches past `around`.
 local function Glow(kit, texture, around, out)
 	if not texture then return end
 	GLOW_OPTS.fit, GLOW_OPTS.x, GLOW_OPTS.y = around, -out, -out
@@ -427,7 +412,7 @@ local function Glows(m, kit, s)
 	end
 end
 
--- When a frame changes kind (vehicle, elite) Blizzard resets the health fill and the glows.
+-- For when a frame changes kind (vehicle, elite) and Blizzard puts its health fill and glows back.
 local function Refit(m, kit, s)
 	Bound(m, kit, s)
 	Fill(kit, s.health)
@@ -443,17 +428,23 @@ local function Dress(m, kit, s)
 	Name(kit, s)
 	Row(kit, s)
 	Glows(m, kit, s)
-	-- The PvP badge and attack icon move from Blizzard's rim to the panel's.
 	Place(kit, s.pvp, nil, nil, Pt(PT1, "CENTER", s.bounds, s.pvpSide, 0, 0))
 	Place(kit, s.attack, nil, nil, Pt(PT1, "CENTER", s.bounds, "BOTTOMLEFT", 3, 3))
 	if s.dragon then Mark(m, kit, s) else Edge(m, kit, s) end
 end
 
--- The frames. wide / slim: panel insets { left, top, right, bottom } with and without a portrait.
--- face: portrait size and center from the frame's top left. gone: where a hidden portrait goes
--- (marks anchored to it follow). tile: outset of the portrait's frame.
+-- The specs. Most fields are Blizzard's regions. The rest:
+--   owner         the frame our art is drawn on
+--   wide, slim    the panel's insets { left, top, right, bottom }, with and without a portrait
+--   face          the portrait's size, then its center's x and y from the top left
+--   gone          where a hidden portrait goes, as x and y (icons anchored to it follow)
+--   tile          how far the portrait's frame reaches past it
+--   box           the frame the bars' background is drawn on
+--   big, flat     the panel has corner brackets, or no beveled edge
+--   mine, classy  the name in our text color, or in the unit's class color
+--   runs          see Clip
+-- The measures come from Blizzard_UnitFrame's XML and its Camelot overrides.
 
--- 232 x 100. Bars 124 wide at x 85; health 41..60, power to 71; name at 88, 27.
 local function PlayerSpec()
 	local f = PlayerFrame
 	local art, main = f.PlayerFrameContainer, f.PlayerFrameContent.PlayerFrameContentMain
@@ -471,12 +462,11 @@ local function PlayerSpec()
 		numbers = { box.HealthBarText, box.LeftText, box.RightText,
 			power.ManaBarText, power.LeftText, power.RightText, PlayerLevelText },
 		flash = art.FrameFlash, status = main.StatusTexture,
-		pvp = main.PvpBackgroundCircle, pvpSide = "LEFT", attack = context.AttackIcon,
+		pvp = main.PvpBackgroundIcon, pvpSide = "LEFT", attack = context.AttackIcon,
 	})
 end
 
--- 232 x 100, mirrored. Health 126 wide from x 23, 40..60; power 134 wide, to 71.
--- Blizzard anchors the auras at 74.5 down, so the panel ends at 75 (the player's too).
+-- The target's and the focus's.
 local function TargetSpec(f)
 	local art, main = f.TargetFrameContainer, f.TargetFrameContent.TargetFrameContentMain
 	local context = f.TargetFrameContent.TargetFrameContentContextual
@@ -493,11 +483,10 @@ local function TargetSpec(f)
 		numbers = { box.HealthBarText, box.LeftText, box.RightText,
 			power.ManaBarText, power.LeftText, power.RightText, main.LevelText },
 		flash = art.Flash, dragon = art.BossPortraitFrameTexture,
-		pvp = context.PvpBackgroundCircle, pvpSide = "RIGHT",
+		pvp = context.PvpBackgroundIcon, pvpSide = "RIGHT",
 	})
 end
 
--- 120 x 49. Health 70 wide from x 44, 17..27; power 74 wide from x 40, to 35.
 local function TargetOfTargetSpec(f)
 	Add({
 		frame = f, owner = f,
@@ -506,12 +495,12 @@ local function TargetOfTargetSpec(f)
 		portrait = f.Portrait, mask = f.PortraitMask, face = { 27, 25.5, 20.5 }, gone = { 39, 20 }, tile = 2,
 		name = f.Name, nameSize = 10, classy = true, nameAt = { 44, 5 },
 		box = f.HealthBar, health = f.HealthBar, healthMask = f.HealthBar.HealthBarMask,
-		power = f.ManaBar, powerMask = f.ManaBar.ManaBarMask, powerHeight = 7, runs = "LEFT",
+		power = f.ManaBar, powerMask = f.ManaBar.ManaBarMask, powerHeight = 7, runs = "BOTH",
 		numbers = {},
 	})
 end
 
--- Like a target's target, but the name and bars are anchored to the portrait, so it keeps Blizzard's place and size.
+-- The name and bars are anchored to the portrait, so it keeps Blizzard's place and size.
 local function PetSpec()
 	Add({
 		frame = PetFrame, owner = PetFrame,
@@ -520,7 +509,6 @@ local function PetSpec()
 		portrait = PetFrame.Portrait, mask = PetFrame.PortraitMask, tile = 0,
 		name = PetName, nameSize = 10,
 		box = PetFrameHealthBar, health = PetFrameHealthBar, healthMask = PetFrameHealthBarMask,
-		-- (Its power bar is 77 wide from 3 left of the 70 wide health bar: it runs past both ends.)
 		power = PetFrameManaBar, powerMask = PetFrameManaBarMask, powerHeight = 7, runs = "BOTH",
 		numbers = { PetFrameHealthBarText, PetFrameHealthBarTextLeft, PetFrameHealthBarTextRight,
 			PetFrameManaBarText, PetFrameManaBarTextLeft, PetFrameManaBarTextRight },
@@ -528,8 +516,7 @@ local function PetSpec()
 	})
 end
 
--- 120 x 53. Health 70 wide from x 45, 19..29; power 74 wide from x 41, to 37; debuffs and pet from 43.
--- The ready check is anchored to the portrait's center, so that barely moves (from 25.5, 24.5).
+-- The ready check is anchored to the portrait's center, so keep that close to Blizzard's.
 local function PartySpec(m, f)
 	local box, power, pet = f.HealthBarContainer, f.ManaBar, f.PetFrame
 	local s = Add({
@@ -543,7 +530,7 @@ local function PartySpec(m, f)
 		numbers = { box.CenterText, box.LeftText, box.RightText, power.CenterText, power.LeftText, power.RightText },
 		flash = f.Flash, status = f.PartyMemberOverlay.Status,
 	})
-	-- Its pet, 64 x 23: too small for a beveled edge or a portrait frame.
+	-- Its pet, too small for a beveled edge or a frame around the portrait.
 	Add({
 		frame = pet, owner = pet, flat = true,
 		wide = { 1, 1, 5, 0 }, slim = { 19, 6, 5, 6 },
@@ -564,8 +551,8 @@ ns.Module({
 	title = "Unit frames",
 	desc = "The game's unit frames get dark panels, square portraits and class-colored names.",
 	group = "screen",
-	made = true,   -- (it reshapes the game's frames: yours to pick)
-	keepsGameArt = true,   -- (under the game's own look its frames stay the game's)
+	made = true,
+	keepsGameArt = true,   -- off in a look that keeps the game's art
 	fills = true,
 	words = "player target focus pet party",
 	shown = function() return ns.Theirs(PlayerFrame, PetFrame, TargetFrame, FocusFrame, PartyFrame) end,
@@ -579,7 +566,6 @@ ns.Module({
 	Hook = function(m)
 		PlayerSpec()
 		PetSpec()
-		-- Your health's color was picked again.
 		Shy:On("SHY_HEALTH", function()
 			local s = specs[PlayerFrame]
 			if m.on and s then ColorHealth(m, m.kit, s) end
@@ -609,7 +595,7 @@ ns.Module({
 		hooksecurefunc("PlayerFrame_ToPlayerArt", PlayerArt)
 		hooksecurefunc("PlayerFrame_ToVehicleArt", PlayerArt)
 
-		-- These three run for every unit frame, and every rendered frame for a target's target.
+		-- Every frame for a target's target.
 		hooksecurefunc("UnitFrame_Update", function(frame)
 			local s = m.on and specs[frame]
 			if not s then return end
@@ -630,8 +616,7 @@ ns.Module({
 		for _, s in ipairs(list) do Dress(m, kit, s) end
 	end,
 
-	-- A change of theme: what it colors alone. The panels wearing the look are the kit's (Edge); the fills' art only
-	-- with a new bar fill.
+	-- Panels follow a new theme by themselves, so only colors are set here, and fills when their art changed.
 	Recolor = function(m, kit)
 		local refill = Skin.HATCH ~= hatch
 		hatch = Skin.HATCH
@@ -648,7 +633,7 @@ ns.Module({
 		end
 	end,
 
-	-- Not tracked by the kit: our masks, the levels we moved and the portraits we redrew.
+	-- Our masks, the moved levels and the square portraits. The kit doesn't undo those.
 	Clear = function(m)
 		for fill, mask in pairs(clipped) do
 			fill:RemoveMaskTexture(mask)

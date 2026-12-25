@@ -11,7 +11,7 @@ local M = {}
 ns.Missing = M
 
 local GAP = 2
-local CELL, CELL_MOST = 12, 3     -- on a party member's cell: icon size and max icons
+local CELL, CELL_MOST = 20, 2     -- on a party member's cell: icon size and max icons
 local DIM = 0.6
 local LOOK = 2                     -- seconds between checks of who can reach you
 local MENU_WIDTH = 220
@@ -67,7 +67,7 @@ function M.Read(unit, memory, out, low)
 	wipe(castable)
 	local player = unit == "player"
 	for i, buff in ipairs(B.LIST) do
-		-- What you give the group has its own row. Blessings stay, since another paladin can give you one too.
+		-- What you give the group is in a separate row. Blessings stay, since another paladin can give you one too.
 		if player and buff.self and R and not R.Allows(buff) then
 			-- Yours to keep up, but not worth a reminder right now.
 			memory[i] = nil
@@ -137,14 +137,13 @@ local function Seat(tray, icon, x, foot)
 	icon:SetPoint("BOTTOMRIGHT", tray, "BOTTOMRIGHT", x, foot)
 end
 
--- The buff's name, why it shows, what it does and what a click does. Who you asked shows in the list instead.
+-- The buff's name, why it shows and what it does. Who you asked shows in the list instead.
 local function TipOf(icon)
 	local buff = icon.buff
 	if not buff then return nil end
 	if buff.upkeep then
-		local sub, words, does = buff.Why()
-		return { title = icon.name ~= "" and icon.name or nil, sub = sub, text = words,
-			hints = icon.attrs and not InCombatLockdown() and { { "left", does } } or nil }
+		local sub, words = buff.Why()
+		return { title = icon.name ~= "" and icon.name or nil, sub = sub, text = words }
 	end
 	local why
 	if icon.leaving then
@@ -170,14 +169,7 @@ local function TipOf(icon)
 		local swap = ("It takes the place of your %s."):format(icon.replaces)
 		text = text and (text .. "\n" .. swap) or swap
 	end
-	local hints
-	if icon.attrs then
-		hints = { { "left", "Cast it" } }
-		if B.Yours(buff) and ns.Assign then hints[2] = { "right", "Choose whom you buff" } end
-	elseif icon.opens then
-		hints = { { "left", buff.item and "Choose whom to ask for it" or "Choose whom to ask" } }
-	end
-	return { title = icon.name ~= "" and icon.name or nil, sub = why, text = text, hints = hints }
+	return { title = icon.name ~= "" and icon.name or nil, sub = why, text = text }
 end
 M.TipOf = TipOf   -- for tests
 
@@ -186,7 +178,7 @@ local function ShowTip(icon)
 	if content and content.title then Shy.Hover.Show(icon, content, { keep = false }) end
 end
 
--- Keeps its own icon while showing or fading, so it fades in place and the rest slide over.
+-- The icon for buff `i`, kept while showing or fading, so it fades in place and the rest slide over.
 local function Icon(tray, i)
 	local icon = tray.of[i]
 	if icon then return icon end
@@ -243,8 +235,8 @@ local function ColorOf(class)
 	return c or nil
 end
 
--- The game sends these as if you typed them, since an addon can't send to those channels itself.
--- They're secure rows, so they wait until combat ends.
+-- Adds the rows that ask in say, party or raid chat. An addon can't send there itself, so each row is a secure macro
+-- button and stays off until combat ends. `nearby`: someone outside your group could answer.
 local function Chat(items, list, nearby)
 	local A = ns.Ask
 	if #list == 0 or not (nearby or IsInGroup()) then return end
@@ -271,13 +263,13 @@ local function Ways()
 	local items = { { heading = "Ask for buffs", sub = #wanted > 0 and A.Says(wanted) or nil } }
 	Chat(items, wanted, A.Nearby(wanted))
 	if items[2] and items[2].divider then table.remove(items, 2) end
-	-- Menus have no help rows, so this goes on the title line.
+	-- With nothing to pick, the title line says why.
 	if #items == 1 then items[1].sub = A.ButtonTip() end
 	return items
 end
 
 -- A grey icon of yours opens who to ask: who you're waiting on, everyone else who could, then the chat lines.
--- A click never asks on its own. Rebuilt while open when a shown time ticks over or your row is reread.
+-- The click alone never asks. Rebuilt while open when a shown time ticks over or your row is reread.
 local turns   -- the soonest a time shown in the list changes
 local function Says(at)
 	local turn = ns.Ask.AgoTurns(at)
@@ -553,7 +545,7 @@ local function Move(tray)
 end
 
 local function Let(tray, i, icon)
-	-- One still waiting to appear was never seen, so it just goes.
+	-- An icon still waiting to appear was never visible, so it's hidden without a fade.
 	if icon.waiting then
 		icon:Hide()
 		icon:SetAlpha(1)
@@ -563,13 +555,13 @@ local function Let(tray, i, icon)
 	if UI.MenuOwner() == icon then UI.CloseMenu() end
 	icon:EnableMouse(false)
 	tray.of[i] = nil
-	-- The row waits for it, and the gap closes once it's gone.
+	-- The other icons close the gap once the fade is over.
 	tray.hold = GetTime() + MOTION.fade
 	UI.FadeOut(icon, MOTION.fade, function()
 		icon.goal = nil
 		K.Drop(icon, false)
 		tray.free[#tray.free + 1] = icon
-		-- (The ask button standing alone keeps the row up: FIND.)
+		-- The row also stays shown while it holds only the ask button (see FIND).
 		if (tray.count or 0) > 0 or tray.alone then return end
 		for _, other in ipairs(tray.all) do
 			if UI.Going(other) then return end
@@ -637,7 +629,7 @@ local function Fill(tray, list, most, unit, low, leaving, frozen)
 		K.Say(icon, icon.name, "", false, icon.leaving and LEAVING or spell == nil and ASKED or 1)
 		K.Run(icon, spell ~= nil and 1 or 0)
 		UI.Glimmer(icon.cell, replaces ~= nil and not icon.leaving, replaces and ns.GroupBuffs.Glow() or nil)
-		-- A click never asks on its own.
+		-- A click opens the list and never asks by itself.
 		icon.opens = unit == "player" and spell == nil and not icon.leaving and not buff.self and ns.Ask ~= nil or nil
 		K.Drop(icon, icon.opens, icon.opens and UI.MenuOwner() == icon)
 		local goal = -ends - (n - 1) * (size + shape.gap)
@@ -894,7 +886,7 @@ end
 -- Rereads yours soon: an ask went out, or its wait ran out.
 function M.Again() Soon("player") end
 
--- It never asks on its own, so a stray click whispers no one.
+-- It never asks by itself, so a stray click whispers no one.
 function M.Press(buff, icon)
 	if not icon then
 		for _, shown in ipairs(M.Icons("player")) do

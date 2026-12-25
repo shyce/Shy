@@ -28,7 +28,7 @@ T:Settings({
 	end,
 	{ key = "on", label = "Track your DoTs", words = "damage over time bleed poison dead kill",
 		desc = "Shows what your DoTs still have to deal on a mob's health bar. A check appears once it's enough to kill." },
-	{ note = "Each spell shows in its school's color. Nameplates and your unit frames each have their own switch for it." },
+	{ note = "Each spell shows in its school's color. Nameplates and unit frames have separate switches for it." },
 	{ id = "forget", label = "Tick sizes", button = "Forget", confirm = true, words = "learned reset", says = Learned,
 		run = function() T:Forget() end,
 		desc = "Your spells' tick sizes are learned as you fight. Forget them after a big gear or talent change." },

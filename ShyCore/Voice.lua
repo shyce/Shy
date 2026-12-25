@@ -1,74 +1,68 @@
--- Shy.Voice: the people you talk to speak in recorded voices, when the voice addon (OTHER) and its voice
--- packs are installed. That addon finds and plays each line itself, from the game's own quest and gossip
--- events, and silences the NPC's greeting ahead of a line so the two never talk over each other.
+-- Shy.Voice: recorded quest voices in our quest window, from the voice addon (OTHER) and its voice packs.
 --
--- Joined or on its own (V.Joined, ShyCoreDB.voice.joined). Off by default: the voice addon's captions stay
--- where you drag them, with their own pause and skip, and nothing of its queue is held back. Even then, Shy's
--- quest window tuck its floating Blizzard-frame buttons out of sight (Tuck) and offers direct playback controls
--- (Play, Stop, Replay, Skip, Stop All, Report, Contribute, Compendium, progress and settings) through its public
--- API. Joined (a tick in setup's Windows and bars, its Everything start, or the voice menu on the quest window),
--- the rest of this file holds too: live word-by-word highlighting, typewriter sync, captions on Shy's layout
--- stand, repeat quest pages held ready to play on demand, and lines hushed when you leave a talk.
--- An account that had it built in before that was a choice is told once, in chat, where to build it in (Told).
+-- The voice addon runs one of two ways (V.Joined, ShyCoreDB.voice.joined, off by default):
+--   Not joined: it keeps its captions and its queue. Our quest window only has buttons for it.
+--   Joined: our quest window lights each word as it's said, turns the pages and has the playback keys. The captions
+--   sit on the "Voice captions" piece in Edit Mode. The voice addon's player windows stay where it puts them.
 --
--- In the immersive dialog and the quest window (Talk.lua) the voice is ours to show while joined: the words
--- light the word being said (in an ink tuned to the surface they stand on: V.LitInk) and type out as the voice
--- reaches them (as the voice addon's settings ask), pages turn with the voice, and the controls stop, replay and
--- skip it. The voice addon's captions show the line as they do, standing on a piece of Shy's layout ("Voice
--- captions"): placed by layout mode like any other, at home at the top of the screen's empty middle (under what
--- runs along the top, clear of the character), hanging from it; placed low on the screen, they grow up from it
--- instead. Its players (skip, pause, the line's progress) stay its own: where you put them with its unlock,
--- always there to press. Layout mode offers the piece whenever the voice addon is joined. A quest or gossip line
--- is already on screen in the quest window whatever kind of quest text is picked, so its captions show only with
--- instant turn-in, where no window does; every other line (places, books, bosses) keeps them. Let go again, its
--- captions go back where it had them.
+-- While joined, a line plays one of two ways:
+--   Direct: with voice packs loaded (DirectModules), we play the sound file and switch the voice addon's quest and
+--   gossip parts off. The `direct` table and the Direct functions belong to this.
+--   Queued: without them, the voice addon plays the line and we follow its callbacks.
 --
--- A quest's page is read to you once while joined. Opened again, its line (one this character has heard:
--- ShyCoreDB.voice) is taken out of the voice addon's queue as it is queued and waits as a stopped line, for the
--- voice's key to play; with greetings read every time (V.Greetings) it is read every time too. Only the voice
--- addon's own read of a page is held back (one queued within AUTO seconds of the game opening or closing a quest
--- page): a line asked for with one of its Play buttons always plays.
+-- While joined, each character hears a quest page read once (ShyCoreDB.voice.heard), unless V.Greetings is on. After
+-- that the line waits for the play key. In the queue, only a line that arrives within AUTO seconds of a quest page
+-- event is held back this way, so the voice addon's Play buttons always work.
 --
--- A page the talk has left (answered, or the talk ended under it) is over: its line stops, and where the
--- voice addon comes to it only after (it reads a page a moment after it opens, and one answered sooner once
--- the quest is taken or handed in) it never begins.
+-- Leaving a page stops its line. The voice addon can queue a page's line late, so Hush remembers the page and the
+-- line is dropped when it comes.
 --
---   Shy.Voice.Here()             the voice addon is installed and speaks the API this was written for
---   Shy.Voice.Name()             its name, as it calls itself
---   Shy.Voice.Joined() / SetJoined(on)   it plays in Shy's quest window and layout (true), or on its own
---   Shy.Voice.Has()              it is here and joined
---   Shy.Voice.On() / SetOn(on)   its quest and gossip voices are on (while joined); nil without it
---   Shy.Voice.PartsOn() / SetPartsOn(on)   its quest and gossip voices, joined or not
---   Shy.Voice.Greetings() / SetGreetings(on)   NPCs' opening greetings, and quest pages opened again, read at
---                                every talk (true), or once (false); nil where its setting can't be reached
---   Shy.Voice.GreetingsAny() / SetGreetingsAny(on)   same, joined or not
---   Shy.Voice.Autoplay() / SetAutoplay(on)           automatic reading of dialog pages, joined or not
---   Shy.Voice.Follow(fn)         fn() twenty times a second while a quest or gossip line plays, and on changes
---   Shy.Voice.State(since)       (joined) "speaking" or "paused" for the line begun at or after `since`; nil else
---   Shy.Voice.PlayerState(kind, since)   "speaking", "paused" or "ready" (a line finished or available in a pack
---                                to play or replay on this page), joined or not; nil when none exists
---   Shy.Voice.HasLine(kind)      a voice pack has a recording for the open page `kind` (true/false/nil)
---   Shy.Voice.Play(kind, since)  plays or resumes this page's line now
---   Shy.Voice.Stop(since)        stops the speaking line (keeping it ready to replay)
---   Shy.Voice.Replay(kind, since) restarts this page's line from the beginning, speaking, stopped or finished
---   Shy.Voice.Toggle(since, kind) stops a speaking line, or plays a stopped / ready one
---   Shy.Voice.Skip(since)        ends the line begun at or after `since`; what waits after it plays
---   Shy.Voice.Waiting()          lines waiting in the queue after the one playing (0 if none)
---   Shy.Voice.Queue()            list of waiting lines { { title, speaker, length }, ... }
---   Shy.Voice.Progress(since)    share (0..1), elapsed, length, paused for the line active since `since`
---   Shy.Voice.StopAll()          ends the line playing and clears the queue
---   Shy.Voice.CanReport(since, kind) / Report(since, kind) / ShowLogMenu(anchor)
---   Shy.Voice.CanCompendium(questID) / OpenCompendium(questID)
---   Shy.Voice.OpenSettings()     opens the voice addon's own settings
---   Shy.Voice.Hush(since, words) ends the line begun at or after `since` for good: its talk is over
---   Shy.Voice.Opened(words)      a page of these words is up (again): its line may be said
---   Shy.Voice.Read(pages, since, shown, color)   where the line begun since `since` is in `pages` and how page
---                                `shown` reads with the heard word lit in `color`
---   Shy.Voice.Missing(kind)      no voice pack has the line of the page the game is on: true, false, or nil
---   Shy.Voice.CanContribute() / Contribute()   the page's text can be sent to be voiced / open the box to send it
---   Shy.Voice.Stood(on)          the talk stands in for the game's quest and gossip windows
---   Shy.Voice.Ink() / LitInk(face)   the lit word's ink, as an escape, on the dark stage or on `face`
---   Shy.Voice.stand              the layout piece the voice addon's windows stand on
+-- `kind` is the open page: "gossip", "greeting", "detail", "progress" or "reward". `since` is a GetTime(): only a line
+-- that began at or after it counts, so a page never controls an older line. Direct playback ignores it.
+--
+--   Shy.Voice.Here()             the voice addon is installed, with an API version we know
+--   Shy.Voice.Name()             its name
+--   Shy.Voice.Joined() / SetJoined(on)   whether it's joined
+--   Shy.Voice.Has()              installed and joined
+--   Shy.Voice.On() / SetOn(on)   quest and gossip voices; nil unless joined
+--   Shy.Voice.PartsOn() / SetPartsOn(on)   the same, joined or not; nil when not installed
+--   Shy.Voice.Greetings() / SetGreetings(on)   read greetings and quest pages every time (true) or once (false); nil
+--                                unless joined, or when the voice addon's setting can't be found
+--   Shy.Voice.GreetingsAny() / SetGreetingsAny(on)   the same, joined or not
+--   Shy.Voice.Autoplay() / SetAutoplay(on)   read pages as they open, joined or not; nil when it can't be found
+--   Shy.Voice.KeepInBackground() / SetKeepInBackground(on)   keep playing while the game is in the background; nil
+--                                when it can't be set
+--   Shy.Voice.Captions() / SetCaptions(on)   the captions, while joined
+--   Shy.Voice.Follow(fn)         calls fn() on every change, and every LOOK seconds while a line plays
+--   Shy.Voice.State(since)       "speaking", "paused" or nil; nil unless joined
+--   Shy.Voice.PlayerState(kind, since)   the same, joined or not, plus "ready" when the page has a line to play
+--   Shy.Voice.HasLine(kind)      whether a voice pack has the page's line; nil when it can't be told
+--   Shy.Voice.Missing(kind)      true when no voice pack has it; nil unless joined with voices on
+--   Shy.Voice.MissingAny(kind)   the same, joined or not
+--   Shy.Voice.Play(kind, since)  plays the page's line, or resumes it
+--   Shy.Voice.Stop(since)        stops the line; it can be played again
+--   Shy.Voice.FullStop(since)    stops it and goes back to 0:00
+--   Shy.Voice.Replay(kind, since)   plays it from the start
+--   Shy.Voice.Toggle(since, kind)   stops or plays it
+--   Shy.Voice.Skip(since)        ends the line; the next in the queue plays
+--   Shy.Voice.StopAll()          ends the line and clears the queue
+--   Shy.Voice.Waiting()          how many lines wait behind it
+--   Shy.Voice.Queue()            those lines: { { title, speaker, length }, ... }
+--   Shy.Voice.Length(kind, since)   the line's length in seconds, or nil
+--   Shy.Voice.Progress(since)    share (0 to 1), elapsed, length, paused; nil when nothing plays
+--   Shy.Voice.CanReport(since, kind) / Report(since, kind)   report a problem with the line
+--   Shy.Voice.HasLogMenu() / ShowLogMenu(anchor)   the voice addon's log
+--   Shy.Voice.CanCompendium(questID) / OpenCompendium(questID)   the quest in the voice addon's quest list
+--   Shy.Voice.OpenSettings()     the voice addon's settings
+--   Shy.Voice.CanContribute(any) / Contribute(any)   send the page's text to be voiced. any: also when not joined
+--   Shy.Voice.Opened(words, kind)   a page opened. words: its text, nil when secret
+--   Shy.Voice.Hush(since, words)   the page was left: stops its line, and drops it if it's queued late
+--   Shy.Voice.Read(pages, since, shown, color)   which of `pages` the voice is on, then page `shown` with the heard
+--                                word in `color`, and that word's first and last byte. The text is nil when the voice
+--                                isn't on that page yet; all nil when no line can be followed
+--   Shy.Voice.Stood(on)          whether our quest window replaces the game's
+--   Shy.Voice.Ink() / LitInk(face)   the heard word's color code on the dark stage, or on `face` (a color)
+--   Shy.Voice.stand              the "Voice captions" piece, nil before login or without the voice addon
 
 local Shy = Shy
 local HUD = Shy.HUD
@@ -76,48 +70,46 @@ local core = Shy.core
 
 local V = {}
 Shy.Voice = V
-core.keep.voice = true   -- ShyCoreDB.voice: the quest lines each character has heard, the account's
+core.keep.voice = true   -- ShyCoreDB.voice is for the account, not a profile
 
-local OTHER = "Spoken"   -- its global
--- Never put forward to turn off: Shy plays its voices.
+local OTHER = "Spoken"   -- the voice addon's global
+-- It works with us, so we never offer to turn it off.
 if Shy.Others then Shy.Others.Beside(OTHER, "Shy") end
-local API = 1            -- the version of its API this was written for
+local API = 1            -- the API version we know
 local PARTS = { "quests", "gossip" }
-local LOOK = 0.05        -- seconds between looks at a line playing: as often as its own captions look
--- Its windows we place, by their globals (OTHER .. name): the captions alone. Its players carry the buttons you
--- press and a mover of their own, so they are left where it puts them.
+local LOOK = 0.05        -- seconds between updates while a line plays, the same as its captions
+-- The windows we move, as globals named OTHER .. name.
 local WINDOWS = { "SubtitleFrame" }
 local STAND = { w = 560, h = 96 }
--- Seconds the lit word stays behind the voice's own reckoning: its words are timed by an estimate (each a
--- share of the line by its letters; the voice packs carry no word times), which runs up to a word ahead on
--- some lines. A word lit before the one before it is fully heard reads as running ahead, so it stays about a
--- spoken word behind (a quarter second was still ahead at times).
+-- Without word times, words are timed by their length, which runs up to a word ahead of the voice. Lighting them
+-- this many seconds late keeps the light from getting ahead.
 local BEHIND = 0.45
--- Seconds after the game opens or closes a quest page in which a quest line queued is the voice addon's own
--- read of it; and seconds a page the talk has left keeps its line from beginning (as long as the voice addon
--- keeps a page it never read, to read once the quest is taken or handed in).
+-- AUTO: a quest line queued within this many seconds of a quest page event is the automatic reading.
+-- LATE: how long the line of a page you left is dropped. The voice addon holds an unread page this long.
 local AUTO, LATE = 1.5, 10
--- Seconds after login that the one-time word to an account that had it built in comes (Told): past the login's lines.
+-- Seconds after login before Told prints, so it isn't lost among the other login lines.
 local TOLD_AT = 10
--- The game's events that open or close a quest page, or have the voice addon read one it came too late for.
+-- Quest events the voice addon reads a page on.
 local PAGES = { "QUEST_DETAIL", "QUEST_PROGRESS", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ACCEPTED", "QUEST_TURNED_IN" }
 
 local followers = {}
 local function Tell()
 	for _, fn in ipairs(followers) do fn() end
 end
-local playing        -- { clip, began } while a quest or gossip line plays (joined)
-local last           -- the last quest or gossip line begun (joined): { clip, began, ended }
-local observed       -- { clip, began, ended, progress } tracked whenever installed, joined or not
+-- Quest and gossip lines from the voice addon. A "clip" is its table for one line.
+local playing        -- { clip, began } while one plays, joined only
+local last           -- { clip, began, ended }: the latest to begin, joined only
+local observed       -- { clip, began, ended, progress }: the same, joined or not
 local ticker
 local hooked = false
-local found = {}     -- clip, pages, paragraphs, map, span: the last line matched against the last pages
-local pageAt         -- when the game last opened or closed a quest page
-local kept           -- { clip, at }: a quest line held back (heard before), for the voice's key to play
-local asking         -- that line while it is played, asked for
-local past = {}      -- a page's words -> when the talk left it
-local dropGroup      -- { group, source, at }: a multi-part quest line hushed or skipped
-local dropContinues  -- { source, at }: a continued clip hushed or skipped
+local found = {}     -- the last clip matched against the last pages, for V.Read
+local pageAt         -- when a quest page last opened or closed
+local kept           -- { clip, at }: a line heard before, waiting for the play key
+local asking         -- the clip PlayClip is playing, which Queued must let through
+local past = {}      -- a page's text -> when you left it
+-- Set when a line is hushed or skipped, so Queued drops the rest of it too.
+local dropGroup      -- { group, key, at }: for a line in several clips
+local dropContinues  -- { key, at }: for a clip marked as continuing
 
 local QUESTS_TABLE = "VoiceOver"
 local EVENTS = { greeting = "QUEST_GREETING", detail = "QUEST_DETAIL", progress = "QUEST_PROGRESS", reward = "QUEST_COMPLETE",
@@ -149,7 +141,7 @@ local function UsingDirect()
 	return Joined() and DirectModules() ~= nil
 end
 
--- The voice addon, while it is joined: features that take over captions or intercept its queue ask here.
+-- The voice addon, or nil when it isn't joined.
 local function Other()
 	if Joined() then return Installed() end
 end
@@ -166,7 +158,7 @@ function V.Joined()
 	return Joined()
 end
 
--- Its name as it gives it, without the game's color codes.
+-- Without the color codes in its title.
 function V.Name()
 	local _, title = C_AddOns.GetAddOnInfo(OTHER)
 	if issecretvalue(title) or type(title) ~= "string" or title == "" then return OTHER end
@@ -249,8 +241,7 @@ function V.Follow(fn)
 	followers[#followers + 1] = fn
 end
 
--- How often an NPC's opening greeting is read: its quests part reads a quest giver's once by default, so a
--- greeting heard before is silent at every talk after. Reached through its quests part's Ace addon profile.
+-- Values of the voice addon's GossipFrequency setting. `default` reads each quest giver's greeting once.
 local GREETINGS = { addon = OTHER .. "Quests", always = 1, default = 2 }
 
 local function QuestsAny()
@@ -274,7 +265,6 @@ local function Greeting(any)
 	if type(audio) == "table" and type(audio.GossipFrequency) == "number" then return audio end
 end
 
--- Greetings read every time (true), or as that addon reads them by default (false); nil where it can't be told.
 function V.Greetings()
 	local audio = Greeting(false)
 	if not audio then return nil end
@@ -368,13 +358,14 @@ function V.SetKeepInBackground(on)
 	Tell()
 end
 
--- Direct line lookup and direct PlaySoundFile playback from Spoken's loaded data packs (VoiceOver.DataModules),
--- bypassing Spoken's queue and timers completely while Built-in mode is active.
+-- Direct playback
+
+-- line: the page's line as ResolveDirect returns it. startedAt, elapsed: seconds.
 local direct = { line = nil, handle = nil, startedAt = 0, elapsed = 0, speaking = false, paused = false, ready = false }
 local directPage = { kind = nil, words = nil }
 local directFound = {}
 local directTicker = nil
-local bgOriginal, dialogOriginal = nil, nil
+local bgOriginal, dialogOriginal = nil, nil   -- the player's values while we change these two CVars
 
 local function GetCvarSafe(name)
 	if C_CVar and C_CVar.GetCVar then return C_CVar.GetCVar(name) end
@@ -403,6 +394,8 @@ local function RestoreDirectCVars()
 	end
 end
 
+-- While a line plays: sound goes on in the background, and NPC speech is muted so the two don't overlap. The old
+-- values are also saved, so RestoreCrashedCVars can put them back if the game closes mid-line.
 local function EngageDirectCVars()
 	local db = rawget(_G, "ShyCoreDB")
 	if db then db.voice = db.voice or {} end
@@ -441,6 +434,8 @@ local function PageTextFor(kind)
 	if kind == "reward" and GetRewardText then return GetRewardText() end
 end
 
+-- Finds a page's line in the voice packs. Returns nil, or the table PrepareSound filled in: filePath, fileName,
+-- length, and in some packs timings and packText. `words` is the page's text, read from the game when nil.
 local function ResolveDirect(kind, words)
 	local vo, dm = DirectModules()
 	if not (vo and dm and kind) then return nil end
@@ -512,7 +507,8 @@ local function DirectStep()
 		local ok, on = pcall(C_Sound.IsPlaying, direct.handle)
 		if ok then
 			stillPlaying = on == true
-			-- If audio was cut externally (e.g. background sound disabled and user alt-tabbed), reset cleanly to ready (WoW cannot seek mid-file).
+			-- The game cut the sound short, as when you alt-tab with background sound off. It can't resume mid-file, so
+			-- the line goes back to the start.
 			if not stillPlaying and len > 0 and direct.elapsed < len - 0.45 and direct.elapsed > 0.15 then
 				direct.speaking, direct.paused, direct.ready, direct.elapsed, direct.handle = false, false, true, 0, nil
 				CancelDirectTicker()
@@ -522,7 +518,8 @@ local function DirectStep()
 			end
 		end
 	end
-	if len > 0 and direct.elapsed >= len and not stillPlaying then
+	-- length 0: the pack doesn't say how long it is, so it's over when the sound stops. 0.15: time for it to start.
+	if direct.elapsed >= (len > 0 and len or 0.15) and not stillPlaying then
 		direct.speaking, direct.paused, direct.ready, direct.handle = false, false, true, nil
 		direct.elapsed = len
 		CancelDirectTicker()
@@ -533,6 +530,7 @@ local function DirectStep()
 	Tell()
 end
 
+-- clear: forgets the line too. Otherwise it stays, paused.
 DirectStop = function(clear)
 	CancelDirectTicker()
 	if direct.handle and StopSound then
@@ -551,6 +549,7 @@ DirectStop = function(clear)
 	Tell()
 end
 
+-- Word start times in seconds, from a table or a string of numbers. nil when there are none.
 local function ParseTimings(raw)
 	if type(raw) == "table" then return raw end
 	if type(raw) ~= "string" or raw == "" then return nil end
@@ -599,6 +598,8 @@ local function DirectPlay(line, markHeard)
 	return true
 end
 
+-- Switches the voice addon's quest and gossip parts off for direct playback, or back to how you had them. The old
+-- state is saved (voice.spokenParts), since the voice addon keeps its switches between sessions.
 SilenceSpoken = function(silence)
 	local other = Installed()
 	local db = rawget(_G, "ShyCoreDB")
@@ -621,17 +622,18 @@ SilenceSpoken = function(silence)
 			end
 		end
 	else
-		if other then
-			local saved = voice and voice.spokenParts
-			local qRestore = type(saved) == "table" and (saved.quests ~= false) or true
-			local gRestore = type(saved) == "table" and (saved.gossip ~= false) or true
-			if voice then voice.spokenParts = nil end
-			if other:IsPartOn(PARTS[1]) ~= qRestore then pcall(other.SetPartOn, other, PARTS[1], qRestore) end
-			if other:IsPartOn(PARTS[2]) ~= gRestore then pcall(other.SetPartOn, other, PARTS[2], gRestore) end
+		local saved = voice and voice.spokenParts
+		if other and type(saved) == "table" then
+			voice.spokenParts = nil
+			for _, part in ipairs(PARTS) do
+				local on = saved[part] ~= false
+				if (other:IsPartOn(part) ~= false) ~= on then pcall(other.SetPartOn, other, part, on) end
+			end
 		end
 	end
 end
 
+-- Finds the open page's line. autoRead: also plays it, if Autoplay is on and you haven't heard it yet.
 DirectSyncOpen = function(autoRead)
 	if not UsingDirect() then return end
 	SilenceSpoken(true)
@@ -677,8 +679,8 @@ do
 	end)
 end
 
--- A page with no recording: no voice pack has its line (a quest new to this client, say), so the NPC's own
--- greeting is heard in its place.
+-- Pages without a recording
+
 function V.HasLine(kind)
 	if not V.PartsOn() then return nil end
 	if DirectModules() then
@@ -691,8 +693,6 @@ function V.HasLine(kind)
 	return line ~= nil, line
 end
 
--- True where the voices are on (and joined) and no pack has the line of the page the game is on; false where one
--- has; nil where it can't be told.
 function V.Missing(kind)
 	if not V.On() then return nil end
 	if UsingDirect() then
@@ -721,14 +721,15 @@ local function Contribution()
 	end
 end
 
--- Its own buttons for the game's quest and gossip windows (Contribute for a page no pack has, Listen with its
--- autoplay off): frames of UIParent's that it stands at the corner of the game's window, wherever that is.
+-- The voice addon puts these buttons at the corner of the game's quest and gossip windows. While ours replaces
+-- them, the buttons would float over nothing, so they move to a hidden frame.
 local BUTTONS = { "ContributeButton", "DialogPlayButton" }
 local closet = CreateFrame("Frame", nil, UIParent)
 closet:Hide()
-local stood = false  -- the talk stands in for the game's windows
-local tucked = {}    -- its button -> the strata it had
+local stood = false  -- ours replaces the game's windows
+local tucked = {}    -- hidden button -> its strata
 
+-- The voice addon makes the buttons when it first needs them, so this runs again later (V.CanContribute).
 local function Tuck()
 	local own = rawget(_G, QUESTS_TABLE)
 	if type(own) ~= "table" then return end
@@ -753,7 +754,7 @@ function V.Stood(on)
 	Tuck()
 end
 
--- Whether the page's text can be sent to be voiced (and the player hasn't hidden that addon's Contribute).
+-- False too when you've hidden the voice addon's Contribute buttons.
 function V.CanContribute(any)
 	Tuck()
 	local other = any and Installed() or Other()
@@ -818,7 +819,7 @@ local function EnsureTicker()
 	if not ticker then ticker = C_Timer.NewTicker(LOOK, Look) end
 end
 
--- The quest lines this character has heard, by the voice addon's key for each.
+-- The quest lines this character has heard, keyed by clip.key.
 local function Lines()
 	local db = rawget(_G, "ShyCoreDB")
 	if not db then return nil end
@@ -829,43 +830,48 @@ local function Lines()
 	return db.voice.heard[me]
 end
 
--- A line's words, as the voice addon shows them.
 local function Words(clip)
 	local present = clip.present
 	local words = type(present) == "table" and present.transcript or clip.text
 	if type(words) == "string" then return words end
 end
 
--- Takes a line out of the voice addon's queue as it is queued, before a word of it is said; the NPC's own
--- greeting, silenced ahead of it, comes back. False where its queue keeps it.
+-- Removes a line from the queue before it plays. The voice addon mutes NPC speech ahead of a line, so that has to be
+-- undone here. False when the queue won't give it up.
 local function Drop(other, clip)
 	if clip.source:Remove(clip) == false then return false end
 	if type(other.EndMuteGameDialogueAhead) == "function" then other:EndMuteGameDialogueAhead() end
 	return true
 end
 
--- The voice addon's windows, held over UIParent: shown unless the line last begun is a quest or gossip line
--- a window already shows, which is every time but with instant turn-in.
+-- Parent of the captions while joined, so hiding it hides them. Quest and gossip lines need no captions, since our
+-- window shows their text. With instant turn-in there's no window, so they stay.
 local veil = CreateFrame("Frame", nil, UIParent)
 veil:SetAllPoints(UIParent)
-local begun          -- the line last begun, of any part
+local begun          -- the latest line to begin, of any kind: places, books and bosses too
 
--- Captions on screen at all (the "Voice captions" piece's switch: ShyCoreDB.voice.captions; on unless turned off).
-local function Captions()
+function V.Captions()
 	local db = rawget(_G, "ShyCoreDB")
 	return not (db and db.voice and db.voice.captions == false)
 end
 
 local function Veil()
-	veil:SetShown(Captions() and (not Ours(begun) or Shy.Immersion.InstantTurnIn() == true))
+	veil:SetShown(V.Captions() and (not Ours(begun) or Shy.Immersion.InstantTurnIn() == true))
 end
 
-local manualPlay = false
-local currentWords = nil
-local retryToken = nil
+function V.SetCaptions(on)
+	local db = rawget(_G, "ShyCoreDB")
+	if not db then return end
+	db.voice = db.voice or {}
+	if on then db.voice.captions = nil else db.voice.captions = false end
+	Veil()
+	if V.stand then HUD.Switched(V.stand) end
+end
 
--- A line queued: one of a page the talk has left never begins, and the voice addon's own read of a quest
--- page heard before is held back for the voice's key, unless greetings are read every time.
+local manualPlay = false   -- true while we ask for a line, so Queued doesn't drop it
+local currentWords = nil   -- the open page's text
+
+-- Drops a line whose page you left, and holds back the automatic reading of a quest page you've heard.
 local function Queued(clip)
 	local other = Other()
 	if manualPlay or not (other and Ours(clip)) or clip == asking then return end
@@ -920,7 +926,7 @@ local function Started(clip)
 	Tell()
 end
 
--- finished: said to its end (else stopped, or taken out of the queue).
+-- finished: it played to the end. Otherwise it was stopped or removed.
 local function Stopped(clip, finished)
 	if observed and observed.clip == clip then
 		if finished then observed.ended, observed.progress = true, 1 end
@@ -955,7 +961,8 @@ local function Dropped(clip)
 	Tell()
 end
 
--- The line begun at or after `since` is the one at the head still, speaking or stopped (joined).
+-- Whether the queue is still on our last line, playing or paused. Joined only: LiveAny works either way and returns
+-- the clip.
 local function Live(other, since)
 	return last ~= nil and not last.ended and last.began >= since and other:GetNowPlaying() == last.clip
 end
@@ -999,8 +1006,6 @@ function V.State(since)
 	return nil
 end
 
--- Full playback state for the quest window (works joined or on its own):
--- "speaking", "paused", "ready" (finished or pack has line to play/replay), or nil.
 function V.PlayerState(kind, since)
 	if UsingDirect() then
 		if not DirectEnabled() then return nil end
@@ -1186,7 +1191,7 @@ function V.Toggle(since, kind)
 	if Joined() then other:TogglePause() end
 end
 
--- Skipped: the line begun at or after `since` ends, and the voice addon's queue carries on. One held back is let go.
+-- A long page can come as several clips. Skipping one skips the rest.
 local function DropRest(clip)
 	if type(clip) ~= "table" then return end
 	local now = GetTime()
@@ -1222,7 +1227,6 @@ function V.Skip(since)
 	end
 end
 
--- Full transport Stop (distinct from Pause): stops playback immediately and resets elapsed position to 0:00 ("ready").
 function V.FullStop(since)
 	if UsingDirect() then
 		local line = direct.line
@@ -1433,9 +1437,7 @@ function V.OpenSettings()
 	if other and type(other.OpenSettings) == "function" then pcall(other.OpenSettings, other) end
 end
 
--- The talk a line belongs to ended under it: the quest or gossip line begun at or after `since` stops, speaking or
--- paused. Whatever waits after it in the voice addon's queue carries on. With the page's words, the page is left:
--- its line, come to late, is taken out as it is queued (Queued).
+-- Lines waiting behind it still play.
 function V.Hush(since, words)
 	currentWords = nil
 	directPage.kind, directPage.words = nil, nil
@@ -1469,10 +1471,10 @@ function V.Opened(words, kind)
 	end
 end
 
--- The lit word's ink, as an escape: the accent kept a color (Theme.Vivid) where it reads on `face` (defaulting to
--- the dark stage's panel), standing apart from the surrounding words by its color. Pale accents take gold on a dark
--- ground; on light paper (where dark body ink already sits near black/brown), pale or yellow/tan/amber accents take
--- rubric crimson instead of darkening into muddy olive or brown.
+-- The heard word's color is the accent, moved until it reads on `face`. A pale accent has too little color to stand
+-- out from the text, so it becomes gold on dark. On light paper, pale and yellow accents would turn brown like the
+-- text, so they become crimson (LIT.rubric). least, lightLeast: the lowest chroma that still stands out.
+-- `face` is { r, g, b }, a function returning r, g, b, or nil for the dark stage.
 local LIT = { least = 0.3, lightLeast = 0.34, rubric = { 0.72, 0.11, 0.11 } }
 function V.LitInk(face)
 	local Theme, C = Shy.Theme, Shy.UI.colors
@@ -1511,7 +1513,7 @@ function V.Ink()
 	return V.LitInk(nil)
 end
 
--- The word being heard: the caption's own reckoning of its words, BEHIND seconds back.
+-- The index of the word heard now, BEHIND seconds late.
 local function Heard(caption)
 	local length = tonumber(caption.clip and caption.clip.length)
 	local words, total = caption.words, caption.totalWeight
@@ -1525,6 +1527,7 @@ local function Heard(caption)
 	return #words
 end
 
+-- Weighs each word by its length, plus the pause after punctuation. Returns the words and the total weight.
 local function SplitSimpleWords(text)
 	local words, total = {}, 0
 	for first, word, after in text:gmatch("()(%S+)()") do
@@ -1541,6 +1544,8 @@ local function WordKey(text)
 	return k ~= "" and k or nil
 end
 
+-- Narrows a word's byte range past the punctuation around it. The 226, 128 pairs are curly quotes, dashes and
+-- ellipses in UTF-8, three bytes each.
 local function TrimLitSpan(outText, from, to)
 	if not (type(outText) == "string" and from and to and from <= to and to <= #outText) then return nil, nil end
 	local hi = to
@@ -1581,6 +1586,8 @@ local function SpanInOut(outText, spans, shown, color)
 	return TrimLitSpan(outText, from, reset - 1)
 end
 
+-- V.Read for direct playback. The pack's text can differ a little from the page's, so its words are matched to the
+-- page's once per line, then the lit word follows the elapsed time.
 local function ReadDirect(pages, shown, color)
 	local line = direct.line
 	if not (direct.speaking and line and type(pages) == "table" and #pages > 0) then return nil end
@@ -1610,7 +1617,7 @@ local function ReadDirect(pages, shown, color)
 		local totalWeight = 0
 		local validTimings = timings and #timings == #capWords
 		if validTimings then
-			local len = math.max(0.1, tonumber(line.length) or timings[#timings] + 0.5)
+			local len = math.max(0.1, line.length > 0 and line.length or timings[#timings] + 0.5)
 			for i = 1, #capWords do
 				local t0 = timings[i]
 				if type(t0) ~= "number" or t0 < (timings[i - 1] or 0) or t0 > len then
@@ -1681,7 +1688,9 @@ local function ReadDirect(pages, shown, color)
 	local map, span, paragraphs = directFound.map, directFound.span, directFound.paragraphs
 	if not (map and paragraphs and paragraphs[shown]) then return nil end
 	local capWords, totalWeight = directFound.capWords, directFound.totalWeight
-	local len = math.max(0.1, tonumber(line.length) or 1)
+	-- Without word times or a length there's no telling which word is being read.
+	if not directFound.timed and line.length <= 0 then return nil end
+	local len = directFound.timed and totalWeight or math.max(0.1, line.length)
 	local lag = directFound.timed and 0.04 or BEHIND
 	local target = directFound.timed and math.max(0, direct.elapsed - lag)
 		or (math.max(0, direct.elapsed - lag) / len * totalWeight)
@@ -1759,12 +1768,13 @@ function V.Read(pages, since, shown, color)
 	return at, out, from, to
 end
 
--- The stand: where the voice addon's own windows go, a piece of layout mode.
+-- The "Voice captions" piece
 
-local held = {}      -- its window on the stand -> { parent, strata, points } as the voice addon had it
-local wired = {}     -- its windows hooked (once each)
+local held = {}      -- a caption window on the piece -> { parent, strata, points } to give back
+local wired = {}     -- windows whose SetPoint is hooked
 local placing = false
 
+-- In the lower half of the screen the captions grow up from the piece's bottom, so they stay on screen.
 local function Edge()
 	local _, y = V.stand:GetCenter()
 	if y == nil or issecretvalue(y) then return "BOTTOM" end
@@ -1810,6 +1820,7 @@ local function Release()
 	end
 end
 
+-- Until you move the piece, it sits at the top of the free space, UNDER pixels below the bars along the top.
 local UNDER = 8
 local function Home()
 	if not V.stand or HUD.IsPlaced(V.stand) then return end
@@ -1833,14 +1844,8 @@ local function Stand()
 		shown = function() return false end,
 		away = function() return not V.Has() end,
 		switch = {
-			get = Captions,
-			set = function(on)
-				local db = rawget(_G, "ShyCoreDB")
-				if not db then return end
-				db.voice = db.voice or {}
-				db.voice.captions = (not on) and false or nil
-				Veil()
-			end,
+			get = V.Captions,
+			set = function(on) Shy.Settings.Change("Core", "voiceCaptions", on and true or false) end,
 			hint = "The words on screen as they're spoken",
 		},
 	})
@@ -1851,8 +1856,7 @@ local function Stand()
 	return box
 end
 
--- Joined or let go, at once: joined mid-sentence, it adopts whatever quest or gossip clip is playing right now so
--- word highlighting and live controls start immediately; let go, its windows go back to it.
+-- Applies at once, even in the middle of a line.
 function V.SetJoined(on)
 	on = on == true
 	if Joined() == on then return end
@@ -1903,6 +1907,7 @@ function V.SetJoined(on)
 	Tell()
 end
 
+-- Accounts from when it was always joined get one chat line on how to join it again.
 local function Told()
 	local db = rawget(_G, "ShyCoreDB")
 	local voice = db and db.voice
@@ -1911,7 +1916,7 @@ local function Told()
 	if voice.heard == nil and voice.captions == nil then return end
 	C_Timer.After(TOLD_AT, function()
 		if Joined() then return end
-		core:Print("|cff" .. Shy.Theme.Hex(Shy.UI.colors.alert) .. V.Name() .. " works on its own now. To build it into our quest window, "
+		core:Print("|cff" .. Shy.Theme.Hex(Shy.UI.colors.alert) .. V.Name() .. " runs separately now. To build it into our quest window, "
 			.. "tick it on the Windows and bars page of /shy setup, or pick Everything there.|r")
 	end)
 end

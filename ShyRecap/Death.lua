@@ -272,7 +272,7 @@ local function Attacker(names, guid)
 		a.level = seen.level or a.level
 		a.guild = seen.guild
 		a.class, a.classText, a.race = a.class or seen.class, a.classText or seen.classText, a.race or seen.race
-		-- Prefer the unit's own name when matched by GUID, or when the recap gave the first name alone.
+		-- Prefer the unit's name when matched by GUID, or when the recap gave the first name alone.
 		if not a.name or seen.first == a.name or (guid and ns.Seen.Find(guid) == seen) then a.name = seen.name end
 	end
 	if not a.name then return nil end
@@ -482,7 +482,7 @@ function D.RawText()
 		if hidden and #hidden > 0 then Say("     secret: %s", table.concat(hidden, ", ")) end
 	end
 	Say("")
-	Say("ShyRecap's own log of the fight (UNIT_COMBAT on you): %d blow(s), oldest first.", #raw.own)
+	Say("ShyRecap's log of the fight (UNIT_COMBAT on you): %d blow(s), oldest first.", #raw.own)
 	for _, blow in ipairs(raw.own) do
 		Say("  -%.2f s  amount=%s  school=%s  crit=%s  health before=%s", blow.t, tostring(blow.amount), tostring(blow.school),
 			tostring(blow.crit or false), tostring(blow.before))
@@ -512,7 +512,7 @@ local SAMPLE = {
 	{ 0, 2098, "Eviscerate", 38, 1, 1 },
 }
 
--- A view (see ns.View) of a made-up death, `ago` seconds back, for layout mode and "/shy recap test".
+-- A view (see ns.View) of a made-up death, `ago` seconds back, for Edit Mode and "/shy recap test".
 function D.Sample(ago)
 	local at = time() - (ago or 720)
 	local zugg = { name = "Zugg Skullsplitter", player = true, class = "ROGUE", classText = LOCALIZED_CLASS_NAMES_MALE.ROGUE,

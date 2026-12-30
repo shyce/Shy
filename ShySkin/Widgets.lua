@@ -751,6 +751,7 @@ local function Label(kit, text, color)
 end
 
 function ns.IconPicker(kit, frame)
+	if ns.GameArt() then return end
 	local box = frame.BorderBox
 	kit:Hide(frame.BG)
 	for _, piece in ipairs(NINE) do kit:Hide(box[piece]) end

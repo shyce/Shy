@@ -340,6 +340,21 @@ local function Swipe(tile, s, filled)
 	end
 end
 
+-- Sets the two fields the template's hover code reads to pick the cursor: the magnifying glass over a letter or book, and
+-- over any item while the dressing room key is held. The click code reads neither. s.filled and s.readable are the values
+-- last set.
+local function Hinted(tile, s, info)
+	local filled, readable = info and true or nil, info and info.isReadable or nil
+	if s.filled ~= filled then
+		s.filled = filled
+		tile:SetHasItem(filled)
+	end
+	if s.readable ~= readable then
+		s.readable = readable
+		tile:SetReadable(readable)
+	end
+end
+
 -- Repaints a live slot only if what it holds changed (a bag update names the bag, not the slot).
 -- Returns whether it holds something.
 function Tile.Repaint(tile)
@@ -363,6 +378,7 @@ function Tile.Paint(tile, info)
 	if issecretvalue(info) then return s.item ~= nil end
 	if info and (issecretvalue(info.itemID) or issecretvalue(info.iconFileID)) then return s.item ~= nil end
 	Painted(s, info, info ~= nil and Marks.IsNew(bag, slot) or false)
+	Hinted(tile, s, info)
 	local texture = info and info.iconFileID
 	local item = Marks.Item(bag, slot)
 	if item then

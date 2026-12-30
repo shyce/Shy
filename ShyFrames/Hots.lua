@@ -126,8 +126,8 @@ local function Weave(class)
 end
 
 local create = ns.Plate.Create
-function ns.Plate.Create(owner, kind)
-	local self = create(owner, kind)
+function ns.Plate.Create(owner, kind, defer)
+	local self = create(owner, kind, defer)
 	Weave(getmetatable(self))
 	return self
 end
@@ -136,7 +136,8 @@ end
 local function TellAmong(list, guid, all)
 	for i = 1, #list do
 		local plate = rawget(list[i], "plate")   -- rawget skips plates not built yet. They draw when built.
-		if plate and plate.heals and plate.unit then
+		-- A plate with no rects isn't laid out yet. It draws when it shows.
+		if plate and plate.heals and plate.unit and plate.rects then
 			if all then
 				UpdateMend(plate)
 			else

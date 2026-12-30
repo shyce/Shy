@@ -42,7 +42,7 @@ local K = {
 	flyoutGap = 2,
 	caret = 0.24,                     -- flyout arrow size, as a share of the button
 	words = 3,                        -- frame levels the text sits above the button
-	countdownLeast = 0,               -- shortest cooldown that shows numbers, in milliseconds
+	countdownLeast = 2000,            -- shortest cooldown that shows numbers, in milliseconds. Hides them for the global cooldown.
 	dot = "\226\128\162",             -- U+2022. Shows range on a button with no key.
 	-- The heal strip on the right edge. track and shade are alphas. poll: seconds between mouseover checks.
 	fit = { width = 3, inset = 2, track = 0.9, shade = 0.85, shadeWidth = 14, poll = 0.1, art = "Interface\\Buttons\\WHITE8X8" },

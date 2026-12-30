@@ -363,6 +363,7 @@ local function Drop(cast, action, school)
 		if not cast.previous then
 			dot.doubtful = true
 			Note("%s: %s right after, may be another's; waiting for its first tick", cast.name, action)
+			Tell(cast.guid)
 			return true
 		end
 	end

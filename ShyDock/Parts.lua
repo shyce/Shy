@@ -250,8 +250,11 @@ function P.ColumnFloor(g, now)
 		local floor = g.line + 2 * Console.SEAM + ((g.roofed and now.plates > 0) and now.plates or 0)
 		-- A low map, with the meter on top of it (g.corner).
 		if g.low and g.role.map == "low" then floor = max(floor, (g.corner or g.low)[4] + 2 * Console.SEAM) end
-		-- A side bar along the meter's top.
-		if g.stand == "roofs" then floor = max(floor, g.corner[4] + 2 * Console.SEAM) end
+		-- A side bar along the meter's top. Without a meter the bar still stands there, but g.corner can be nil.
+		if g.stand == "roofs" then
+			local top = g.rack and g.rack.by == "roofs" and g.rack.rects[1] or g.corner
+			if top then floor = max(floor, top[4] + 2 * Console.SEAM) end
+		end
 		return floor
 	end
 	return g.wingTop + 2 * Console.SEAM + (now.plates > 0 and now.plates or 0)
@@ -1372,6 +1375,16 @@ function P.List(g, now, c, s)
 		for i = 0, Console.BUTTONS - 1 do
 			local l = (g.x or 0) - g.width / 2 + i * g.pitch
 			Add("button", l, g.rows[bar], l + g.button, g.rows[bar] + g.button)
+		end
+	end
+	local apart = g.apart
+	if apart and apart.on then
+		local r = apart.rect
+		Add("housing", r[1], r[2], r[3], r[4], { label = "Action bar" })
+		for i = 0, Console.BUTTONS - 1 do
+			local column, line = i % apart.columns, math.floor(i / apart.columns)
+			local l, b = r[1] + Console.PAD + column * g.pitch, apart.y + line * g.pitch
+			Add("button", l, b, l + g.button, b + g.button)
 		end
 	end
 

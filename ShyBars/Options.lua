@@ -125,6 +125,7 @@ for _, id in ipairs(ns.IDS) do
 	-- SHY_SWITCH updates the bar's On box in Edit Mode.
 	list[#list + 1] = { key = path .. "on", label = "Shown", words = words, desc = "Shows this bar.",
 		apply = function()
+			ns.Follow.Want({ [id] = On() })
 			T:Apply()
 			Shy:Fire("SHY_SWITCH", piece)
 		end }

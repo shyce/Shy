@@ -79,7 +79,8 @@ local function PlaceHead(head)
 	head.mid = -mid
 	-- band: the look draws the title bar itself. The header gets its height, and buttons that fit in it.
 	local band = house and UI.HeadBand(house)
-	head:SetHeight(band and band.height or ((head.shyDesignH or (size.line + UI.LINE)) + (house and house.headGrow or 0)))
+	head.high = band and band.height or ((head.shyDesignH or (size.line + UI.LINE)) + (house and house.headGrow or 0))
+	head:SetHeight(head.high)
 	local x = UI.HeadLeft(house, size)
 	if head.icon then
 		head.icon:ClearAllPoints()
@@ -96,8 +97,9 @@ local function PlaceHead(head)
 	local apart, right = size.apart or 2, UI.HeadCloseRight(house, size)
 	local any = false
 	if head.close then
-		-- A secure button can't be moved in combat.
-		if not (head.close:IsProtected() and InCombatLockdown()) then
+		-- A secure button can't be moved in combat, so the header is placed again when it ends.
+		head.closeWaits = head.close:IsProtected() and InCombatLockdown() or nil
+		if not head.closeWaits then
 			head.close:ClearAllPoints()
 			head.close:SetPoint("RIGHT", head, "TOPRIGHT", -right, mid)
 		end
@@ -129,8 +131,17 @@ local function PlaceHead(head)
 	if house and UI.OnHeadPlaced then UI.OnHeadPlaced(house) end
 end
 
--- Puts the tabs between the title's text and the buttons. If they don't fit, they scroll. The title's frame reaches all
--- the way to the buttons, so its text has to be measured.
+-- Returns how far the middle of a font string's capitals is below the middle of its line. It depends on the font and the
+-- size, so a title and tabs in different fonts need it to be level. 0 without a font string.
+local function LettersOff(fs)
+	if not fs then return 0 end
+	local file, size, flags = fs:GetFont()
+	local _, _, under = Theme.InkIn(file, size, flags, nil, true)
+	return under
+end
+
+-- Puts the tabs between the title's text and the buttons, with their text level with the title's. If they don't fit, they
+-- scroll. The title's frame reaches all the way to the buttons, so its text has to be measured.
 PlaceTabs = function(head)
 	local tabs = head.tabs
 	if not tabs then return end
@@ -144,16 +155,17 @@ PlaceTabs = function(head)
 	local band = UI.HeadBand(head._house)
 	local tall = band and band.height or tabs.shyTall
 	tabs:SetTextSize(band and band.text or nil)
-	if tabs:GetHeight() ~= tall then
-		tabs:SetHeight(tall)
-		for _, t in ipairs(tabs.tabs) do t:SetHeight(tall) end
-	end
+	-- The tabs' middle is on the bar's, so their top is half their height above it.
+	tabs:SetTall(tall, band and band.seam and band.seam - (band.mid - tall / 2) or nil)
+	local mid
 	if band then
-		left = band.after
+		left, mid = band.after, tall / 2
 		tabs:SetPoint("LEFT", head, "TOPLEFT", left, -band.mid)
 	else
+		mid = head.mid - (head.high - tall)
 		tabs:SetPoint("BOTTOMLEFT", head, "BOTTOMLEFT", left, 0)
 	end
+	tabs:SetMid(mid + LettersOff(UI.TitleWords(head._house)) - LettersOff(tabs.tabs[1] and tabs.tabs[1].text))
 	local wide = head:GetWidth()
 	if not issecretvalue(wide) and wide and wide > 0 and head.right then tabs:SetRoom(math.max(60, wide - left - head.right)) end
 end
@@ -169,10 +181,10 @@ Shy:On("SHY_THEME", function()
 	if look == lastHeadLook and stamp == lastHeadStamp and font == lastHeadFont then return end
 	lastHeadLook, lastHeadStamp, lastHeadFont = look, stamp, font
 	local turns = Shy.Turns
-	local rank = turns and turns.RANK.piece
 	for head in pairs(heads) do
 		if turns then
-			turns.Seen(head, Replace, head, rank)
+			-- Headers with tabs go in the panels' rank, or their text would be off the new title bar until every panel is done.
+			turns.Seen(head, Replace, head, head.tabs and turns.RANK.first or turns.RANK.piece)
 		elseif not Shy.WhenSeen(head, head, Replace) then
 			Replace(head)
 		end
@@ -191,6 +203,15 @@ Shy:On("SHY_FONT", function()
 		end
 	end
 end)
+do
+	local wait = CreateFrame("Frame")
+	wait:RegisterEvent("PLAYER_REGEN_ENABLED")
+	wait:SetScript("OnEvent", function()
+		for head in pairs(heads) do
+			if head.closeWaits then PlaceHead(head) end
+		end
+	end)
+end
 
 -- UI.Head(frame, opts): a header with a title, icon, buttons and tabs. It also draws the frame's panel. Every option is
 -- optional.
@@ -546,13 +567,12 @@ end
 -- UI.EscClose(frame): Esc hides the frame while it's shown, topmost first.
 -- We don't use UISpecialFrames, because it causes taint. CloseSpecialWindows reads our global frame names, and then the rest
 -- of that Esc press (opening the game menu, for one) gets blocked. Instead, Esc is bound to a button of ours while one of
--- these frames is shown. Bindings can't change in combat, so opening or closing a window then has no effect on Esc until
--- combat ends.
+-- these frames is shown. Bindings can't change in combat, so the binding is cleared as combat starts: a window that closed
+-- during combat would leave Esc bound to our button, where it does nothing. In combat Esc does what the game binds it to.
 UI.EscFrames = {}   -- every frame given to UI.EscClose
 local ESC = { open = {}, owner = CreateFrame("Frame") }
 function ESC.Sync()
-	if InCombatLockdown() then ESC.owner:RegisterEvent("PLAYER_REGEN_ENABLED") return end
-	ESC.owner:UnregisterEvent("PLAYER_REGEN_ENABLED")
+	if ESC.combat or InCombatLockdown() then return end
 	local want = false
 	for frame in pairs(ESC.open) do
 		if frame:IsShown() then want = true break end
@@ -565,7 +585,16 @@ function ESC.Sync()
 		ClearOverrideBindings(ESC.owner)
 	end
 end
-ESC.owner:SetScript("OnEvent", ESC.Sync)
+ESC.owner:RegisterEvent("PLAYER_REGEN_DISABLED")   -- fires just before the lockdown, so the binding can still be cleared
+ESC.owner:RegisterEvent("PLAYER_REGEN_ENABLED")
+ESC.owner:SetScript("OnEvent", function(_, event)
+	ESC.combat = event == "PLAYER_REGEN_DISABLED"
+	if not ESC.combat then return ESC.Sync() end
+	if ESC.bound then
+		ESC.bound = false
+		ClearOverrideBindings(ESC.owner)
+	end
+end)
 local escButton = CreateFrame("Button", "ShyEscClose", UIParent)
 escButton:RegisterForClicks("AnyUp", "AnyDown")
 escButton:SetScript("OnClick", function(_, _, down)

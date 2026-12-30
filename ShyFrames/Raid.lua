@@ -294,8 +294,10 @@ local function Kept()
 	return hud and hud[BOX]
 end
 
-local function Within(width, height)
-	return floor(max(RAID.least[1], min(RAID.most[1], width)) + 0.5), floor(max(RAID.least[2], min(RAID.most[2], height)) + 0.5)
+-- Clamps a cell's size. written: the raid is in a room with `written`, where cells may be RAID.tight wide.
+local function Within(width, height, written)
+	local least = written and RAID.tight or RAID.least[1]
+	return floor(max(least, min(RAID.most[1], width)) + 0.5), floor(max(RAID.least[2], min(RAID.most[2], height)) + 0.5)
 end
 
 -- A cell as the game's layout plans it: its raid frame less our seam, so five fit in the room of five.
@@ -405,14 +407,15 @@ local function Fits(room, rows)
 	return width >= RAID.least[1] and height >= RAID.least[2]
 end
 
--- Whether each group is a row (T.db.raid.shape). "auto" follows the layout, unless in a room forty fit only the
--- other way.
+-- Whether each group is a row (T.db.raid.shape). "auto" follows the layout. In a room that isn't `written`, it takes
+-- the other way if forty only fit like that.
 local function Rows(plan, room)
 	local shape = T.db.raid.shape
 	if shape == "rows" then return true end
 	if shape == "columns" then return false end
 	if not room then return plan.rows end
 	local rows = room.rows ~= false
+	if room.written then return rows end
 	if not Fits(room, rows) and Fits(room, not rows) then return not rows end
 	return rows
 end
@@ -475,7 +478,7 @@ local function Reckon(size, petCount)
 		if room then
 			local s = box and box:GetScale() or 1
 			local w, h = Roomed((room[3] - room[1]) / s, (room[4] - room[2]) / s, r.across, r.down, r.lines)
-			r.width, r.height = Within(min(r.width, w), min(r.height, h))
+			r.width, r.height = Within(min(r.width, w), min(r.height, h), room.written)
 		end
 	end
 	r.home = Home(plan, room)
@@ -972,10 +975,17 @@ local function Keep(width, height)
 	end
 end
 
--- Sets the raid cell size from now on. The raid is laid out again by it, after combat.
+-- Sets the raid cell size from now on. The raid is laid out again by it, after combat. The box is protected and can't be
+-- made in combat, so a size set before there is one is only saved after combat.
 function R.SetCell(width, height)
 	width, height = Within(width, height)
-	if not box then Build() end
+	if not box then
+		if InCombatLockdown() then
+			ns.AfterCombat("raid.cell", function() R.SetCell(width, height) end)
+			return
+		end
+		Build()
+	end
 	Keep(width, height)
 	R.Apply()
 	if ns.RefreshOptions then ns.RefreshOptions() end

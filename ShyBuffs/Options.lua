@@ -70,6 +70,12 @@ local function Asks()
 	return Reminded()
 end
 
+-- The buffs you can give are shown in the missing buffs' piece, which Missing buffs switches off as a whole.
+local function Gives()
+	if not T.db.missing then return false, "Needs Missing buffs on." end
+	return Beside()
+end
+
 local function Framed()
 	if T.db.frames then return true end
 	return false, "Needs On unit frames on."
@@ -135,7 +141,7 @@ local list = {
 		desc = "How your buffs look. Whatever runs out first sits next to the minimap." },
 	{ key = "buffsGrow", piece = "shybuffs-shelf", label = "Buffs grow", sub = true, items = GROW_ITEMS, enabled = Buffed,
 		words = "direction left right side auto",
-		desc = "Which way your buffs grow. Auto runs away from whatever they rest against." },
+		desc = "Which way your buffs grow. Auto picks the side with room." },
 	{ key = "buffsWrap", piece = "shybuffs-shelf", label = "Buffs wrap", sub = true, items = WRAP_ITEMS, enabled = Buffed,
 		words = "direction up down rows stack",
 		desc = "Which way extra rows of buffs stack." },
@@ -148,7 +154,7 @@ local list = {
 	{ key = "debuffs", label = "Debuffs", desc = "Puts your debuffs in the same style. Dock them under your buffs or anywhere on screen." },
 	{ key = "debuffsGrow", piece = "shybuffs-debuffs", label = "Debuffs grow", sub = true, items = GROW_ITEMS, enabled = Debuffed,
 		words = "direction left right side auto",
-		desc = "Which way your debuffs grow. Auto follows your buffs while under them, or runs away from whatever they rest against." },
+		desc = "Which way your debuffs grow. Auto goes the same way as your buffs when they're under them, or picks the side with room." },
 	{ key = "debuffsWrap", piece = "shybuffs-debuffs", label = "Debuffs wrap", sub = true, items = WRAP_ITEMS, enabled = Debuffed,
 		words = "direction up down rows stack",
 		desc = "Which way extra rows of debuffs stack." },
@@ -199,7 +205,7 @@ local list = {
 	Reminder("trueshotAura", "Trueshot Aura", "HUNTER", "Reminds you when nobody's Trueshot Aura is on you.", "hunter marksmanship"),
 	Reminder("imbue", "Weapon spell", "SHAMAN", "Reminds you when your weapon has no spell on it. A click casts the one you used last.", "imbue windfury flametongue rockbiter frostbrand"),
 	Reminder("poison", "Poisons", function(class) return class == "ROGUE" and not (ns.Remind and ns.Remind.RoguesBox()) end,
-		"Reminds you when a weapon has no poison on it and you carry some. Until you learn poisons, it looks for a stone that fits.", "rogue instant deadly crippling sharpening stone"),
+		"Reminds you when a weapon has no poison on it and you carry some. Until you learn poisons, it reminds you to use a stone instead.", "rogue instant deadly crippling sharpening stone"),
 	Reminder("coat", "Stones and oils", function(class) return class ~= "SHAMAN" and class ~= "ROGUE" end,
 		"Reminds you when you carry a stone or oil that fits your weapon and it has none on.", "sharpening weightstone wizard mana oil weapon"),
 	Reminder("food", "Food buff", nil, "Reminds you to eat when you carry food that leaves a buff. A click eats the best.", "well fed eat cooking"),
@@ -207,10 +213,10 @@ local list = {
 		"Reminds you when your pet is gone, dead or unhappy. A click calls, revives or feeds it.", "hunter warlock demon summon call revive feed happiness"),
 	{ note = "Reminders stay quiet in town, on a mount or a flight, and at a bank, mailbox or vendor. A ready check shows them all." },
 	{ key = "give", piece = "shybuffs-missing", label = "Buff your group", words = "blessing fortitude intellect mark of the wild buff party raid key",
-		enabled = Beside,
+		enabled = Gives,
 		desc = "Shows the buffs you give and how many people nearby still need each. Click one to buff the next person." },
 	{ key = "offer", piece = "shybuffs-missing", label = "Buff your target", words = "target stranger passing blessing kings wisdom might renew",
-		enabled = Reminded,
+		enabled = Gives,
 		desc = "Shows what you can cast on a friendly target, next to your missing buffs. Anything they're missing lights up." },
 	{ id = "assign", label = "Who gets your buffs", button = "Choose", words = "assign blessing class might wisdom kings",
 		shown = function() return ns.Assign ~= nil and ns.Assign.Any() end,

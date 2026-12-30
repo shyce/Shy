@@ -19,7 +19,9 @@ T.defaults.legacy = { on = true }
 local AHEAD = 3              -- talents listed after the next one
 local NEAR = 2               -- challenges listed
 
-local ready = false          -- set by the first spell or trait event; the trees can't be read before that
+-- The trees can't be read before the first spell or trait event. It has already come when this addon is turned on
+-- after login.
+local ready = Shy.Spells() > 0
 local stale = true
 local state                  -- last result of Work, or nil
 local names = {}             -- node -> { name, icon }

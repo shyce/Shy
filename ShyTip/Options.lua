@@ -73,7 +73,7 @@ local told = {
 
 	{ section = "At your cursor" },
 	{ key = "enabled", label = "Tooltips at your cursor", words = "anchor mouse corner", apply = Fixed,
-		desc = "Unit and world tooltips show at your cursor. Off, they show in one spot you can move in Edit Mode." },
+		desc = "Unit and world tooltips show at your cursor. With this off, they show in one spot you can move in Edit Mode." },
 	{ key = "follow", label = "Follow your cursor", sub = true, enabled = Anchoring, apply = Soon,
 		desc = "The tooltip moves with your cursor." },
 	{ key = "point", label = "Corner on your cursor", sub = true, enabled = Anchoring, items = corners, words = "anchor", apply = Soon,

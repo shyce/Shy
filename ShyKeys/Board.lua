@@ -350,9 +350,9 @@ function Keys.Panel(parent, width, plan, part, cut)
 		elseif shown == "shy" and state == "shy" then
 			local _, name = nil, nil
 			if mine.opts.build then _, name = mine.opts.build() end
-			self.status:SetText(("Your keys are set up%s. Each ability lands on its key when you learn it. Move one and it stays where you put it."):format(name and (" for " .. name) or ""))
+			self.status:SetText(("Your keys are set up%s. Each ability goes on its key when you learn it. Move one and it stays where you put it."):format(name and (" for " .. name) or ""))
 		elseif shown == "shy" then
-			self.status:SetText(("Every ability gets a key close to your hand, and lands on it when you learn it. Nothing changes until you press %s."):format(done))
+			self.status:SetText(("Every ability gets a key close to your hand. It goes there when you learn it. Nothing changes until you press %s."):format(done))
 		elseif shown == "own" then
 			self.status:SetText("Your hotkeys stay as they are, and abilities go on the keys you already use. If a key already does something else, its ability waits.")
 		else
@@ -661,6 +661,9 @@ function Keys.Panel(parent, width, plan, part, cut)
 			local stance = pressed and tonumber(pressed:match("^SHAPESHIFTBUTTON(%d+)$"))
 			local spell, _
 			if stance then icon, _, _, spell = GetShapeshiftFormInfo(stance) end
+			-- The game can hide both in combat.
+			if issecretvalue(icon) then icon = nil end
+			if issecretvalue(spell) then spell = nil end
 			cap.stance = stance and (mine.opts.stances or "what you stay in") or nil
 			empty = icon == nil
 			local scheme = at.scheme

@@ -41,6 +41,7 @@ end
 --   UI.LookBorder   the border's thickness (the look's `border`). Use this for text and buttons
 --   UI.LookInside   where a background can start (`inside`), if the art reaches further in than the border
 --   UI.LookReach    where the visible art ends (`reach`), if the border includes some empty space
+--   UI.LookEmpty    where the frame starts (`empty`), if there is empty space around it
 --   UI.LookFlush    the border or inside, on whole pixels, plus a gap
 --   UI.LookBed      where a bar's fill or a row of cells goes
 --   UI.LookHold     where a map or a picture goes
@@ -108,7 +109,16 @@ function UI.LookReach(x)
 	return UI.LookInside(x)
 end
 
---   per      pixels per unit. Nil uses the housing's. Without either, nothing is rounded
+-- Pass the housing. Move it out by this for a frame that starts exactly at an edge.
+function UI.LookEmpty(x)
+	local name, h = LookOf(x)
+	local kind = name and KINDS[name]
+	local n = kind and kind.empty
+	if type(n) == "function" then n = n(h) end
+	return Fitted(name, h, Sides(n))
+end
+
+--   per    pixels per unit. Nil uses the housing's. Without either, nothing is rounded
 --   gap      extra units on every side, at least one pixel if it's over 0
 --   inside   use UI.LookInside instead of UI.LookBorder
 --   most     the most any side may be, so content covers part of a thick frame
@@ -893,8 +903,11 @@ do
 		end
 	end
 	function UI.DressSweep(frame, part) Sweep(part, frame) end
-	Shy:On("SHY_THEME", function()
+	local function InkPieces()
 		for frame, part in pairs(pieces) do Theme.Inks(frame, Inks(UI.Dressed(part))) end
+	end
+	Shy:On("SHY_THEME", function()
+		Theme.InksOnce(InkPieces)
 		for fs, l in pairs(lettered) do
 			if l then Letter(fs, l) end
 		end
@@ -979,6 +992,7 @@ end
 --   .after          where to put what follows the title, such as tabs
 --   .control        the height of a button on it
 --   .text, .font    the size of the tabs' text, and the title's font object
+--   .seam           from the window's top to the line in the bar's art that the open tab lights up. Nil: the accent line
 function UI.HeadBand(house)
 	if type(house) ~= "table" then return nil end
 	local h = Kin.HeadHouse(house)
@@ -1344,7 +1358,8 @@ function UI.LineAway(line, away)
 end
 
 -- UI.HeadLine(owner, under): the accent line below a header, a texture on the owner. under: the region to put it below. Nil
--- if you place it yourself. UI.LookLine draws a look's version of it, and UI.LineMark lights up a part of it.
+-- if you place it yourself. UI.LookLine draws a look's version of it, and UI.LineMark lights up a part of it. always: show it
+-- in looks without accent lines too, as under the open tab of a page.
 local ramped = setmetatable({}, { __mode = "k" })
 local LINE_RAMP = { white = { 1, 1, 1, 1 } }   -- also caches the gradient's two colors, which the game copies
 -- Paints a line with the accent, from dark to light, or with the theme's gradient. A texture's color and alpha are the same
@@ -1352,6 +1367,7 @@ local LINE_RAMP = { white = { 1, 1, 1, 1 } }   -- also caches the gradient's two
 -- alpha even in a look without accent lines, where it would be 0.
 local function Ramp(line, own)
 	local a = (line.shyLineAlpha or 1) * UI.ChromeScale(line.shyChromeOwner or line:GetParent(), "headBorder")
+	own = own or line.shyAlways
 	if line.shyAccent then
 		-- A sample with a separate accent, in one color. SetVertexColor clears an earlier gradient.
 		line:SetVertexColor(1, 1, 1, a)
@@ -1383,7 +1399,7 @@ do
 	Shy:On("SHY_THEME", function() Shy.EachSeen(ramped, Reramp) end)
 end
 
-function UI.HeadLine(owner, under)
+function UI.HeadLine(owner, under, always)
 	local line = owner:CreateTexture(nil, "BORDER", nil, 2)   -- over the edge (0) and the brackets (1)
 	if under then
 		line:SetPoint("TOPLEFT", under, "BOTTOMLEFT")
@@ -1393,6 +1409,7 @@ function UI.HeadLine(owner, under)
 	UI.LineFit(line)
 	line.shyAccent = owner.shyAccent
 	line.shyChromeOwner = owner
+	line.shyAlways = always
 	ramped[line] = true
 	Ramp(line)
 	return line
@@ -1413,6 +1430,8 @@ end
 --   mark:Recolor(color)                    another color
 --   mark:SetAway(on)                       hides it whatever the look. SetAlpha doesn't last, since the tint includes the alpha
 --   mark:Span(from, to, inLeft, inRight)   from the left edge of `from` to the right edge of `to` (nil: of `from`)
+--   mark:Seat(frame, down)                 its top is `down` below the top of `frame`, for a line in a look's art. It then shows
+--                                          in looks without accent lines too. frame nil: on the header's line again
 -- Marks are on a separate frame. They show even if the look hides the line, but not if the owner does.
 local marks = setmetatable({}, { __mode = "k" })
 local function DressMark(mark)
@@ -1423,8 +1442,9 @@ local function DressMark(mark)
 	else
 		mark:SetColorTexture(1, 1, 1, 1)
 	end
-	-- In the native look, only the text shows which tab is open.
-	Theme.Tint(mark, mark.shyColor, (mark.shyAway or UI.LookSays("accentLines") == false) and 0 or 1)
+	-- A look without accent lines has a mark only on a line in its art (Seat).
+	local on = not mark.shyAway and (mark.shySeat ~= nil or UI.LookSays("accentLines") ~= false)
+	Theme.Tint(mark, mark.shyColor, on and 1 or 0)
 end
 do
 	local function Remark(mark)
@@ -1435,9 +1455,16 @@ end
 
 local function Span(mark, from, to, inLeft, inRight)
 	mark:ClearAllPoints()
-	mark:SetPoint("TOP", mark.shyLine, "TOP")
+	mark:SetPoint("TOP", mark.shySeat or mark.shyLine, "TOP", 0, -(mark.shySeat and mark.shyDown or 0))
 	mark:SetPoint("LEFT", from, "LEFT", inLeft or 0, 0)
 	mark:SetPoint("RIGHT", to or from, "RIGHT", -(inRight or inLeft or 0), 0)
+end
+
+local function Seat(mark, frame, down)
+	if mark.shySeat == frame and mark.shyDown == down then return end
+	mark.shySeat, mark.shyDown = frame, down
+	mark:SetPoint("TOP", frame or mark.shyLine, "TOP", 0, -(frame and down or 0))
+	DressMark(mark)
 end
 
 -- color: nil for Theme.light.
@@ -1467,7 +1494,7 @@ function UI.LineMark(owner, line, color)
 	end
 	local mark = holder:CreateTexture(nil, "ARTWORK")
 	mark.shyLine, mark.shyColor = line, color or Theme.light
-	mark.Span, mark.Recolor, mark.SetAway = Span, Recolor, SetAway
+	mark.Span, mark.Seat, mark.Recolor, mark.SetAway = Span, Seat, Recolor, SetAway
 	UI.LineFit(mark)
 	marks[mark] = true
 	DressMark(mark)

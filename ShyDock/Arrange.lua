@@ -6,6 +6,9 @@
 -- The column at the top right is, from the top: the minimap, the deck, the menu and the objectives. Without a minimap
 -- to line up with, the deck goes by the chat instead. HOMES lists the boxes outside the column.
 --
+-- With written places (g.set, Places.lua) nothing is worked out: SPOTS lists the boxes, each goes in its rectangle of the
+-- set, and the column's rooms are written too. HOMES and the functions that measure are for the old rules (PL.old).
+--
 -- Names used here:
 --   g, now    the layout's plan, and the measurements it was made from (Layout.Plan)
 --   deck      the panel holding the guide and group boxes (Deck.lua). They stack up from its "base", header on top.
@@ -329,6 +332,8 @@ local function GiveBack(box)
 	local point = original[box]
 	if not point then return end
 	original[box] = nil
+	box.arranged = nil
+	HUD.Fix(box, nil)
 	HUD.SetDocked(box, false)
 	HUD.SetCarried(box, false)
 	HUD.SetStill(box, false)
@@ -393,7 +398,9 @@ local function MenuGone()
 	local had = A.menu ~= nil
 	A.menu, A.parked = nil, false
 	local box = HUD.Find(MENU)
-	if box and (had or box:IsShown()) then HUD.Update(box) end
+	if not box then return end
+	HUD.Fix(box, nil)
+	if had or box:IsShown() then HUD.Update(box) end
 end
 
 local function RowsBack()
@@ -737,9 +744,12 @@ local function DeckBack()
 	end
 end
 
-local function Restore()
+-- keep: boxes that stay where they are, or nil.
+local function Restore(keep)
 	DeckBack()
-	for box in pairs(original) do GiveBack(box) end
+	for box in pairs(original) do
+		if not (keep and keep[box]) then GiveBack(box) end
+	end
 	LetGo()
 	List(nil)
 	RowsBack()
@@ -1222,7 +1232,8 @@ function A.Hang(to, tl, tb)
 	if not On() then return end
 	for _, def in ipairs(HOMES) do
 		local box = (def.piece or def.follows) and HUD.Find(def.id)
-		local by = box and (box.docked or (def.follows and original[box] and not (kept.g and kept.g.role)))
+		-- With written places only what is docked to it moves along.
+		local by = box and (box.docked or (def.follows and original[box] and not (kept.g and (kept.g.role or kept.g.set))))
 		if by and box:IsShown() and not Placed(box) then
 			local l, b = HUD.Act.Rect(box)
 			if l then
@@ -1231,6 +1242,169 @@ function A.Hang(to, tl, tb)
 			end
 		end
 	end
+end
+
+-- The boxes that stand alone in the written places (Places.lua). HOMES is for the old rules.
+--   key      the piece in the set. at: which corner of the box goes to that corner of its rectangle
+--   wide     as wide as its rectangle
+--   fix      docked to another piece by default (HUD.Fix). An entry with `dock` in the set leaves it docked
+--   by       the HOMES entry whose piece, joins and bay it uses
+local SPOTS = {
+	-- Only a warrior has the shout reminder, so combo points outside the cooldown manager go there.
+	{ id = "shyrogue-combo", key = "shout", at = "BOTTOM", by = HOMES[1] },
+	{ id = ns.Parts.STRIP_ID, key = "strip", at = "BOTTOMLEFT", by = HOMES[2] },
+	{ id = "shyskin.durability", key = "stand", at = "TOPRIGHT" },
+	{ id = "shywarrior-shout", key = "shout", at = "BOTTOM" },
+	-- By its bottom: the room fits the tallest header a look has, and with a lower one the box still touches the damage meter.
+	{ id = "shythreat", key = "threat", at = "BOTTOMLEFT", wide = true, room = function()
+		local threat = Shy.addons.Threat
+		if threat and threat.Room then threat:Room() end
+	end },
+	{ id = "shybuffs-shelf", key = "buffs", fix = true },
+	{ id = "shybuffs-debuffs", key = "debuffs", fix = true },
+	{ id = "shybuffs-missing", key = "missing", fix = true },
+	-- Only in the set for the game's layouts. In ours it docks under the damage meter.
+	{ id = "shypanel.right", key = "info", fix = true, wide = true },
+	{ id = "shybuffs-cure", key = "cure", at = "BOTTOM" },
+	{ id = "game.GroupLootContainer", key = "rolls", at = "BOTTOMLEFT" },
+	{ id = FARM, key = "farm", at = "TOPLEFT" },
+	{ id = HOW, key = "keys", at = "TOPLEFT" },
+	{ id = "shyrogue-poisons", key = "poisons", at = "BOTTOMLEFT" },
+	{ id = "shyrogue-lockboxes", key = "lockboxes", at = "BOTTOMLEFT" },
+	{ id = "shyxp", key = "shyxp", at = "BOTTOMLEFT" },
+}
+
+-- The x and y of a corner of a rectangle.
+local function CornerOf(r, at)
+	local x = at:find("LEFT") and r[1] or at:find("RIGHT") and r[3] or (r[1] + r[3]) / 2
+	return x, at:find("TOP") and r[4] or r[2]
+end
+
+local function Spot(box, def, now, g)
+	local by = def.by
+	local part = by and (by.piece and by or by.joins() and by.bay)
+	if part and part.at(g, now) then return Piece(box, part, now) end
+	if by then
+		box.arranged = true   -- its addon leaves its home alone
+		HUD.SetDocked(box, false)
+		HUD.SetStill(box, false)
+	end
+	local r = g.set[def.key]
+	local at = def.at
+	if def.fix then
+		if r.dock then
+			HUD.Fix(box, nil)
+			return GiveBack(box)
+		end
+		-- The rows grow away from the edge of the screen they are written from: points 1, 4 and 7 are the left ones.
+		local left = r.point % 3 == 1
+		at = left and "TOPLEFT" or "TOPRIGHT"
+		HUD.Fix(box, { r.w, r.h, left })
+	end
+	local x, y = CornerOf(r, at)
+	local scale = r.scale and r.scale ~= 1 and r.scale or nil
+	if Home(box, scale, at, "BOTTOM", x, y) and def.wide then HUD.Fit(box, r.w / box:GetScale()) end
+	if def.room then def.room() end
+end
+
+-- Puts the guide's boxes in the deck, from `top` down to `floor`. Returns whether there is a deck.
+local function WrittenDeck(room, top, floor)
+	local base = T.db.deck and ns.Deck.Show(Boxes(TABS, lists.held))
+	if not base then return false end
+	-- Older layouts docked it to the map.
+	if HUD.HostOf(base) and HUD.Docks and HUD.Docks.Planned(base) then HUD.Forget(base) end
+	-- As wide as the widest box you've resized.
+	local width
+	for _, box in ipairs(lists.held) do
+		local own = HUD.OwnWidth and HUD.OwnWidth(box)
+		if own then width = math.max(width or 0, own * box:GetScale()) end
+	end
+	width = width or room.w
+	local scale = base:GetScale()
+	ns.Deck.Fit(width / scale)
+	local boxes = Boxes(DECK, lists.stacked, true)
+	local moved = HUD.IsDragging(base) or HUD.HostOf(base) or Placed(base)
+	DeckRoom(boxes, not moved and top - floor or nil)
+	-- Deck() builds from the bottom up, so add up the height first.
+	local tall, open = base:GetHeight() * scale, false
+	for _, box in ipairs(boxes) do
+		if not box.docked then HUD.SetDocked(box, true, Held) end
+		fitted[box] = fitted[box] or box:GetWidth()
+		HUD.Fit(box, width / box:GetScale())
+		if box:IsShown() then
+			tall = tall + box:GetHeight() * box:GetScale()
+			open = true
+		end
+	end
+	tall = tall + ns.Deck.Head(open) * scale
+	Deck(room[3] - width, top - tall, room[3], top)
+	return true
+end
+
+-- The rest of Stack with written places. Every piece goes where the set has it. What is shown, how tall it is and what
+-- the player moved change nothing about the others.
+local function Written(g, now)
+	local set, half = g.set, now.screen / 2
+	local room, menu = set.guide, set.menu
+	local under = Rows(OnPanel(now, nil, menu[3] + half), menu[4] + GAP)
+	-- By default the menu docks under the quests (Drawers.lua). Here it has a place above them.
+	local box = under and HUD.Find(MENU)
+	if box and not box.fixed then
+		HUD.Fix(box, { menu.w, menu.h })
+		HUD.Apply(box)
+	end
+	local top = room[4] - (now.drawer and 0 or menu.tray or 0)
+	-- With the guide on, the quest list has the lower part of the room.
+	local share = room[2] + room.list
+	local guide = WrittenDeck(room, top, share + GAP)
+	local right, listTop = room[3] + UIParent:GetWidth() / 2, guide and share or top
+	Tracker(right, listTop, room[2])
+	List(right, listTop, room[2], room.w)
+	if not T.db.deck then DeckBack() end
+	if InCombatLockdown() then
+		waiting = true
+		return
+	end
+	waiting = nil
+	LowMap(now, g)
+	for _, def in ipairs(SPOTS) do
+		local box = (def.by or set[def.key]) and HUD.Find(def.id)
+		if box then Spot(box, def, now, g) end
+	end
+	A.written = true
+	LOOT.Seat(set)
+end
+-- Going from the written places to the old rules (Places.Before, L.Unpreview): puts the boxes back in their addons' places
+-- first, since the old rules don't cover all of them.
+local function OffWritten()
+	if not A.written then return end
+	A.written = nil
+	for _, def in ipairs(SPOTS) do
+		local box = HUD.Find(def.id)
+		if box then GiveBack(box) end
+	end
+end
+
+-- Puts the boxes back in their addons' places, or in the written ones for the game's layouts (Places.Game).
+local onGame = { keep = {}, g = {} }   -- reused
+local function Elsewhere()
+	local set, keep = ns.Places.Game(), wipe(onGame.keep)
+	onGame.g.set = set
+	for _, def in ipairs(SPOTS) do
+		local box = set and set[def.key] and HUD.Find(def.id)
+		if box then keep[box] = def end
+	end
+	Restore(keep)
+	for box, def in pairs(keep) do Spot(box, def, nil, onGame.g) end
+end
+-- Back on one of our layouts: releases the boxes Elsewhere placed that have no written place in this one (g.set).
+-- Nothing else would move them.
+local function BackFrom(g)
+	if not next(onGame.keep) or InCombatLockdown() then return end
+	for box, def in pairs(onGame.keep) do
+		if not (g.set and (def.by or g.set[def.key])) then GiveBack(box) end
+	end
+	wipe(onGame.keep)
 end
 
 -- Arranges everything. `again` reuses the last plan. In combat, only what isn't protected.
@@ -1245,7 +1419,7 @@ local function Stack(again)
 		end
 		waiting = nil
 		LowMap(nil)
-		Restore()
+		Elsewhere()
 		if ns.Bars then ns.Bars.Mend() end
 		-- Before `also`, since the buffs line up with the map.
 		Margins()
@@ -1262,8 +1436,10 @@ local function Stack(again)
 	end
 	ns.Console.Pass(now, g)
 	ns.Console.pass.c, ns.Console.pass.fight = kept.c, kept.fight
+	BackFrom(g)
 	Racks(g)
 	if ns.Bars then ns.Bars.Place(g) end
+	if g.set then return Written(g, now) end
 	local y = ns.Parts.StackFloor(g, now)   -- where the stack over the chat starts
 	local columnFoot = y + GAP
 	local left = ChatEnd(g)
@@ -1379,6 +1555,7 @@ local function Stack(again)
 	end
 	waiting = nil
 	LowMap(now, g)
+	OffWritten()
 	for _, def in ipairs(HOMES) do
 		local box = HUD.Find(def.id)
 		if box then
@@ -1466,14 +1643,14 @@ function answers.Forget()
 end
 if Shy.Memory then Shy.Memory.Cache("ShyDock: homes told", answers.Forget, function() return 2 end) end
 
--- Where ShyFrames puts its unit frames in a role layout. nil in a classic one.
+-- Where ShyFrames puts its unit frames. nil in a classic layout without written places.
 -- Has a home { point, "BOTTOM", x, y } for player, target, targettarget, focus, pet and party. Also partyShape ("row"
 -- or "column") and partyWidth. Read only: the table is shared until the plan changes.
 function T:UnitHomes()
 	if not On() then return nil end
 	local g, now = ns.Layout.Plan()
-	if not g.role then return nil end
-	local plan = ns.Parts.Role(g, now, ns.Layout.Fighting(now))
+	if not (g.role or g.set) then return nil end
+	local plan = g.set and ns.Places.Role(g.set) or ns.Parts.Role(g, now, ns.Layout.Fighting(now))
 	local gen = answers.Gen(now)
 	if gen and answers.Same(answers.homes, g, now, plan, gen) then return answers.homes.out end
 	return answers.Keep(answers.homes, A.UnitHomes(plan), g, now, plan, gen or false)
@@ -1481,7 +1658,7 @@ end
 local UNIT_KEYS = { "player", "target", "targettarget", "focus", "pet" }
 function A.UnitHomes(plan)
 	local G = plan.partyAt
-	local homes = { partyShape = plan.party, partyWidth = G[3] - G[1] }
+	local homes = { partyShape = plan.party, partyWidth = G[3] - G[1], written = plan.written }
 	for _, key in ipairs(UNIT_KEYS) do
 		local r = plan[key]
 		homes[key] = { "BOTTOM", "BOTTOM", (r[1] + r[3]) / 2, r[2] }
@@ -1510,6 +1687,10 @@ end
 function T:GroupRoom()
 	if not On() then return nil end
 	local g, now = ns.Layout.Plan()
+	if g.set then
+		local r = g.set.raid
+		return { r[1], r[2], r[3], r[4], rows = r.rows == 1, foot = r.foot == 1, written = true }
+	end
 	if g.role then
 		local at = ns.Parts.Role(g, now, ns.Layout.Fighting(now)).group
 		local G = g.role.group
@@ -1526,30 +1707,38 @@ function T:GroupRoom()
 	return { left, bottom, left + C.RAID_CELLS * now.raid.w, top, rows = true, foot = false }
 end
 
+-- The place for ShyFrames' boss frames: the x and y of their top right corner from the screen's, and their scale, or nil.
+function T:BossRoom()
+	if not On() then return ns.Places.GameBoss() end
+	return ns.Layout.BossRoom(ns.Layout.Plan())
+end
+
 -- The space for ShyFrames' party frames: { left, bottom, right, top } from the bottom middle of the screen. Read only:
 -- the table is shared until the plan changes.
 --   shape    "row" or "column"
 --   shapes   the shapes to try, in order, until the frames fit
 --   home     { point, "BOTTOM", x, y }
 --   column   for a row, the same kind of table for when you pick a column or grid instead
+--   written  true for a room from Data/Places.lua. The frames shrink to fit it
 function T:PartyRoom()
 	if not On() then return nil end
 	local g, now = ns.Layout.Plan()
 	local gen = answers.Gen(now)
 	local up = T.Cockpit ~= nil and T:Cockpit() and true or false
-	local by = g.role and ns.Parts.Role(g, now, ns.Layout.Fighting(now)) or (up and ns.Layout.Fighting(now)) or up
+	local by = g.set or g.role and ns.Parts.Role(g, now, ns.Layout.Fighting(now)) or (up and ns.Layout.Fighting(now)) or up
 	if gen and answers.Same(answers.room, g, now, by, gen) then return answers.room.out end
 	return answers.Keep(answers.room, A.PartyRoom(g, now), g, now, by, gen or false)
 end
 function A.PartyRoom(g, now)
 	local room
-	if g.role then
-		local plan = ns.Parts.Role(g, now, ns.Layout.Fighting(now))
+	if g.role or g.set then
+		local plan = g.set and ns.Places.Role(g.set) or ns.Parts.Role(g, now, ns.Layout.Fighting(now))
 		local at = plan.partyAt
-		room = { at[1], at[2], at[3], at[4], shape = plan.party }
+		local written = g.set ~= nil
+		room = { at[1], at[2], at[3], at[4], shape = plan.party, written = written }
 		local other = plan.partyColumn
 		if other then
-			room.column = ns.Parts.PartyHome({ other[1], other[2], other[3], other[4], shape = "column" }, now)
+			room.column = ns.Parts.PartyHome({ other[1], other[2], other[3], other[4], shape = "column", written = written }, now)
 		end
 	else
 		room = ClassicParty(g, now)
@@ -1648,7 +1837,10 @@ end
 
 -- Restacks the deck when a box in it changes size. At once, or the box is drawn in the wrong place for a frame.
 local function Resized(box)
-	if box.id == FARM then return A.Soon("farm sized") end
+	if box.id == FARM then
+		if not (kept.g and kept.g.set) then A.Soon("farm sized") end
+		return
+	end
 	for _, id in ipairs(DECK) do
 		if box.id == id then
 			local own = HUD.Sizing and select(3, HUD.Sizing()) == box   -- you're resizing this box
@@ -1763,9 +1955,16 @@ local function Pieces()
 	local g, now = ns.Layout.Plan()
 	local pass = ns.Console.pass
 	ns.Console.Pass(now, g)
-	for _, def in ipairs(HOMES) do
-		local box = (def.piece or def.follows) and HUD.Find(def.id)
-		if box and def.piece then Piece(box, def, now) elseif box then Free(box, def, now, g) end
+	if g.set then
+		for _, def in ipairs(SPOTS) do
+			local box = def.by and HUD.Find(def.id)
+			if box then Spot(box, def, now, g) end
+		end
+	else
+		for _, def in ipairs(HOMES) do
+			local box = (def.piece or def.follows) and HUD.Find(def.id)
+			if box and def.piece then Piece(box, def, now) elseif box then Free(box, def, now, g) end
+		end
 	end
 	kept.g, kept.now, kept.c, kept.fight = g, now, pass.c, pass.fight
 	ns.Console.Pass(nil)
@@ -1809,6 +2008,11 @@ local function Mapped()
 	return true
 end
 
+-- Whether the layout in use has written places. The group, the farm and what is docked to the map change nothing then.
+local function Fixed()
+	return kept.g ~= nil and kept.g.set ~= nil
+end
+
 function A.Start()
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
@@ -1822,7 +2026,7 @@ function A.Start()
 			if type(setting) == "string" and setting:lower() == LOOT.setting then A.Soon(event) end
 		elseif event == "PLAYER_REGEN_ENABLED" then
 			if waiting == "pieces" then Pieces() elseif waiting then A.Apply("fight over") end
-		elseif event ~= "GROUP_ROSTER_UPDATE" or Grouped() then
+		elseif event ~= "GROUP_ROSTER_UPDATE" or (Grouped() and not Fixed()) then
 			A.Soon(event)
 		end
 	end))
@@ -1853,8 +2057,10 @@ function A.Start()
 	Shy:On("SHY_COCKPIT", A.PiecesSoon)
 	Shy:On("SHY_DRAWER", function() Now("drawer") end)
 	Shy:On("SHY_THREAT_PIECE", Log.Asks("threat meter"))
-	Shy:On("SHY_FARM_PIECE", Log.Asks("farm piece"))
-	Shy:On("SHY_FARM", function(why) if why == "start" or why == "stop" then A.Soon("farm session") end end)
+	Shy:On("SHY_FARM_PIECE", function() if not Fixed() then A.Soon("farm piece") end end)
+	Shy:On("SHY_FARM", function(why)
+		if (why == "start" or why == "stop") and not Fixed() then A.Soon("farm session") end
+	end)
 	Shy:On("SHY_HUD_MOVING", function(box)
 		if box and MinimapCluster and box == HUD.Adopted(MinimapCluster) then lowMap.held = true end
 		hang.Pick(box)
@@ -1874,7 +2080,7 @@ function A.Start()
 		drop.Check()
 		return Resized(box)
 	end)
-	Shy:On("SHY_HUD_STACK", function() A.Soon("stack under the map") end)
+	Shy:On("SHY_HUD_STACK", function() if not Fixed() then A.Soon("stack under the map") end end)
 	-- You're dragging an info bar over a place it can dock. Arrange now, so everything glides aside to show the result.
 	Shy:On("SHY_HUD_PREVIEW", function(box)
 		if stacking or InCombatLockdown() or not (box and box.stack) then return end

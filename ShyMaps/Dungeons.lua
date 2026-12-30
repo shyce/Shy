@@ -4,10 +4,17 @@
 -- `map` is an instance map ID. A boss's index is its place in the game's list. The number players see is J.Step.
 --   J.List()                 records from Shy.Instances that have boss data
 --   J.Book(map)              { map, one = its Shy.Instances record, bosses } or nil. Each boss is
---                            { index, encounter, name, npc, display }, with 0 for an unknown npc or display
+--                            { index, encounter, name, npc, display }, with 0 for an unknown npc or display. listed is
+--                            the name in the game's list, if the boss has another in play
 --   J.Order(map)             boss indexes in the order you meet them
 --   J.Step(map, index)       a boss's number in that order
---   J.Spells(map, index)     { { spell, when, a, b, cues, seen } }. seen: known only from your own fights
+--   J.Guide(map, index)      what to know about a boss: { kind, rough, where, start, plan }, each may be nil
+--   J.KIND                   kind -> its words, like "Summoned"
+--   J.Notes(map)             sentences about getting in
+--   J.Points(map)            { { kind, name, says, boss, rough, north, west, up } }: places that aren't bosses.
+--                            kind: a subject of Shy.Art. boss: the index of the boss it brings out
+--   J.Spells(map, index)     { { spell, when, a, b, cues, seen, tip } }. seen: known only from your own fights.
+--                            tip: what to do about it
 --   J.Met(map, index)        where you met a boss: { north, west, up } if you looted it, and the subzone's name
 --   J.Look(map, index)       { display } or { creature } for the 3D model, or nil
 --   J.When(row)              when a spell is cast, as text, or nil
@@ -60,12 +67,47 @@ function J.Book(map)
 	end
 	book = { map = map, one = one, bosses = {} }
 	for index, record in ipairs(records) do
-		local f = Fields(record, "^")
-		book.bosses[index] = { index = index, encounter = tonumber(f[1]), name = f[2], npc = tonumber(f[3]) or 0,
-			display = tonumber(f[4]) or 0 }
+		local f, guide = Fields(record, "^"), J.Guide(map, index)
+		local npc, display = tonumber(f[3]) or 0, tonumber(f[4]) or 0
+		book.bosses[index] = { index = index, encounter = tonumber(f[1]), name = guide.called or f[2],
+			listed = guide.called and f[2] or nil, npc = npc > 0 and npc or guide.npc or 0,
+			display = display > 0 and display or guide.display or 0 }
 	end
 	books[map] = book
 	return book
+end
+
+function J.Guide(map, index)
+	local guide = data.dungeonGuide and data.dungeonGuide[map]
+	return guide and guide.bosses and guide.bosses[index] or NONE
+end
+
+J.KIND = { summon = "Summoned", optional = "Optional", rare = "Rare", one = "One a run" }
+
+function J.Notes(map)
+	local guide = data.dungeonGuide and data.dungeonGuide[map]
+	return guide and guide.notes or NONE
+end
+
+local points = {}   -- map -> J.Points
+function J.Points(map)
+	local found = points[map]
+	if found then return found end
+	found = {}
+	local guide = data.dungeonGuide and data.dungeonGuide[map]
+	for _, one in ipairs(guide and guide.points or NONE) do
+		local place = 0
+		for at in one.at:gmatch("[^;]+") do
+			local north, west, up = at:match("^([%d.-]+):([%d.-]+):([%d.-]+)$")
+			place = place + 1
+			if north then
+				found[#found + 1] = { kind = one.kind, name = one.name, says = one.says, each = one.each and one.each[place],
+					boss = one.boss, rough = one.rough == true, north = tonumber(north), west = tonumber(west), up = tonumber(up) }
+			end
+		end
+	end
+	points[map] = found
+	return found
 end
 
 function J.Order(map)
@@ -73,7 +115,8 @@ function J.Order(map)
 	if not book then return NONE end
 	if not book.order then
 		local order, step = {}, {}
-		for said in ((data.dungeonOrder and data.dungeonOrder[map]) or ""):gmatch("%d+") do
+		local guide = data.dungeonGuide and data.dungeonGuide[map]
+		for said in (guide and guide.order or ""):gmatch("%d+") do
 			local index = tonumber(said)
 			if book.bosses[index] and not step[index] then
 				order[#order + 1] = index
@@ -118,7 +161,7 @@ local function Noted(map, boss)
 	if not notes then return nil end
 	if boss.npc > 0 and notes[boss.npc] then return notes[boss.npc], boss.npc end
 	for creature, record in pairs(notes) do
-		if record.n == boss.name then return record, creature end
+		if record.n == boss.name or (boss.listed and record.n == boss.listed) then return record, creature end
 	end
 end
 
@@ -165,10 +208,15 @@ end
 function J.Spells(map, index)
 	local text = data.dungeonSpells and data.dungeonSpells[map] and data.dungeonSpells[map][index]
 	local out, have = {}, {}
+	-- The guide's spells come first: they say what to do.
+	for _, does in ipairs(J.Guide(map, index).does or NONE) do
+		out[#out + 1] = { spell = does[1], when = "", a = 0, b = 0, cues = does[2], tip = does[3] ~= "" and does[3] or nil }
+		have[does[1]] = true
+	end
 	for _, part in ipairs(text and Fields(text, ";") or NONE) do
 		local f = Fields(part, ":")
 		local spell = tonumber(f[1])
-		if spell then
+		if spell and not have[spell] then
 			out[#out + 1] = { spell = spell, when = f[2] or "", a = tonumber(f[3]) or 0, b = tonumber(f[4]) or 0, cues = f[5] or "" }
 			have[spell] = true
 		end
@@ -486,8 +534,7 @@ local function Lookup(item)
 					end
 				end
 			elseif source and index <= count then
-				bossName = books[map] and books[map].bosses[index] and books[map].bosses[index].name
-					or BossName(mapRecords[index])
+				bossName = J.Guide(map, index).called or BossName(mapRecords[index])
 			end
 			if source then
 				if instName == nil then instName = InstanceName(map) or false end
@@ -550,7 +597,7 @@ function J.Search(text)
 			out[#out + 1] = { map = one.map, name = one.name, under = one.kind == "raid" and "Raid" or "Dungeon" }
 		end
 		for index, boss in ipairs(J.Book(one.map).bosses) do
-			if boss.name:lower():find(text, 1, true) then
+			if boss.name:lower():find(text, 1, true) or (boss.listed and boss.listed:lower():find(text, 1, true)) then
 				out[#out + 1] = { map = one.map, boss = index, name = boss.name, under = one.name }
 			end
 		end

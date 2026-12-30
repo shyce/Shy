@@ -157,6 +157,15 @@ ns.Feature({
 	},
 })
 
+-- Returns the most the guild pays for repairs now, in copper. RepairAllItems(true) charges the player what's over it.
+-- A bank that reads 0 may only not be loaded yet, so then only the rank's daily limit counts.
+local function GuildFunds()
+	if not (IsInGuild() and CanGuildBankRepair()) then return 0 end
+	local limit, bank = GetGuildBankWithdrawMoney(), GetGuildBankMoney()
+	if limit == -1 then limit = math.huge end   -- no limit
+	return bank > 0 and math.min(limit, bank) or limit
+end
+
 ns.Feature({
 	id = "autoRepair",
 	category = "Loot & vendors",
@@ -176,9 +185,11 @@ ns.Feature({
 			if ns.Paused() or not CanMerchantRepair() then return end
 			local cost, canRepair = GetRepairAllCost()
 			if not canRepair or cost == 0 then return end
-			if f.opt.guild and IsInGuild() and CanGuildBankRepair() then
+			local funds = f.opt.guild and GuildFunds() or 0
+			if funds > 0 and funds + GetMoney() >= cost then
 				RepairAllItems(true)
-				if f.opt.report then T:Print("repaired for " .. Money(cost) .. " |cff888888(guild)|r") end
+				local who = funds >= cost and "(guild)" or "(guild paid " .. Money(funds) .. ")"
+				if f.opt.report then T:Print("repaired for " .. Money(cost) .. " |cff888888" .. who .. "|r") end
 			elseif GetMoney() >= cost then
 				RepairAllItems()
 				if f.opt.report then T:Print("repaired for " .. Money(cost)) end

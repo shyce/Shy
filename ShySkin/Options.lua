@@ -367,7 +367,7 @@ for _, m in ipairs(ns.modules) do
 		if Kind(m) == "new" then
 			list[#list + 1] = { id = "themed." .. m.id, label = m.title .. " frame", default = true, shown = Never,
 				words = m.words, get = function() return ns.Themed(m.id) end, set = function(v) ns.SetThemed(m.id, v) end,
-				desc = "This window gets your theme's frame, the game's or ours. Off, it keeps the game's look." }
+				desc = "This window gets your theme's frame, the game's or ours. With this off, it keeps the game's look." }
 		end
 	end
 end

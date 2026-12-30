@@ -1,7 +1,7 @@
 -- Status glows on your frame and your pet's (ns.Glow). Gold while you rest, red while you or your pet attack.
 -- In the game's art (Plate:DressGame, L.GAME_ART) the game's glows sit where its frames lay them.
 -- There the frame also lights in the game's threat color, by the game's rules: yellow, orange, then red while the
--- unit holds a mob. Your target and focus show your threat on them. Your pet's shows in our look too, and is green
+-- unit holds a mob. Your target, focus and the bosses show your threat on them. Your pet's shows in our look too, and is green
 -- while it tanks, its attack glow with it, unless your group has a tank: then red, as the game's. A secret threat
 -- answer leaves the light as it was.
 -- In our look the light sits behind the frame, round a ringed portrait or else the housing. The pet's name is never
@@ -20,8 +20,9 @@ local attacking, petAttacking = false, false
 local tanked = false   -- someone else in your group is the tank (Tanked)
 local TANKING = 3                       -- the game's threat status for the one it hits, well ahead
 local HELD = Shy.Theme.THREAT.held      -- green: your pet has it
-local FOES = { target = true, focus = true }   -- frames that show your threat on their unit
-local SWAPS = { UNIT_PET = "pet", PLAYER_TARGET_CHANGED = "target", PLAYER_FOCUS_CHANGED = "focus" }
+local FOES = { target = true, focus = true, boss = true }   -- frames that show your threat on their unit
+local SWAPS = { UNIT_PET = "pet", PLAYER_TARGET_CHANGED = "target", PLAYER_FOCUS_CHANGED = "focus",
+	INSTANCE_ENCOUNTER_ENGAGE_UNIT = "boss" }
 local ROSTER = { PLAYER_ENTERING_WORLD = true, GROUP_ROSTER_UPDATE = true, PLAYER_ROLES_ASSIGNED = true }
 local CUT = { circle = "CircleMask", solid = "Interface\\Buttons\\WHITE8X8", clamp = "CLAMPTOBLACKADDITIVE" }
 
@@ -237,6 +238,7 @@ events:RegisterEvent("PLAYER_LEAVE_COMBAT")
 events:RegisterEvent("PLAYER_UPDATE_RESTING")
 events:RegisterEvent("PLAYER_TARGET_CHANGED")
 events:RegisterEvent("PLAYER_FOCUS_CHANGED")
+events:RegisterEvent("INSTANCE_ENCOUNTER_ENGAGE_UNIT")
 events:RegisterEvent("UNIT_THREAT_SITUATION_UPDATE")
 events:RegisterEvent("UNIT_THREAT_LIST_UPDATE")
 events:RegisterEvent("PET_ATTACK_START")
@@ -264,7 +266,7 @@ events:SetScript("OnEvent", Shy.Clocked("ShyFrames glow", function(_, event)
 			end
 		end
 	end
-	-- Another pet, target or focus starts with no threat known.
+	-- Another pet, target, focus or boss starts with no threat known.
 	local kind = SWAPS[event]
 	if kind then
 		for plate in pairs(dressed) do

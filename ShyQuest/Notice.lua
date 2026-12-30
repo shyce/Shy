@@ -203,9 +203,7 @@ local function Create()
 	off.zone = Lines(10, C.dim)
 	local half = (INNER - 8) / 2
 	local function Way(label, on)
-		local button = UI.Button(off, label, half, function() Choose(on) end)
-		button:SetScript("OnLeave", function(self) UI.SetBorder(self, self.chosen and C.hot or C.border) end)
-		return button
+		return UI.Button(off, label, half, function() Choose(on) end)
 	end
 	off.only, off.too = Way("Guide only", false), Way("Quest here too", true)
 	off.means = Lines(11, C.dim)

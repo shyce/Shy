@@ -858,6 +858,7 @@ do
 			row.name:SetText(line.name)
 			QualityColor(row.name, line.quality)
 			row.right:SetText(line.summary)
+			UI.FitWords(row.name, row:GetWidth() - 23 - row.right:GetStringWidth() - 6)
 		else
 			row.who:SetText(line.chip.who)
 			ClassColor(row.who, line.chip.class)

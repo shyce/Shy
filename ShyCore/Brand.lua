@@ -16,7 +16,8 @@
 --   B.CreateEmblem(parent, icon, 64)  -> an icon with a pulsing glow and a sheen
 --   B.CreateLine(parent, w, h, segments, solid)   -> an animated accent line, tapered unless `solid`. Anchor both
 --                                        ends to stretch it.
---   B.ShowSplash()                    -> shows the login splash
+--   B.ShowSplash(), B.SplashIn(delay) -> shows the login splash, now or in `delay` seconds
+--   B.Splashing()                     -> whether it's showing or about to. SHY_SPLASH_OVER fires when it ends
 --
 -- The animated ones follow an accent change. Text from B.Name doesn't: set it again on "SHY_THEME" (UI.Themed).
 
@@ -516,7 +517,7 @@ local function MakeSplash()
 	local UI = Shy.UI
 	local f = CreateFrame("Frame", nil, UIParent)
 	f:Hide()
-	-- Over every window, the setup window too: it can open while the splash plays.
+	-- Over every window: you can open one while the splash plays.
 	f:SetFrameStrata("TOOLTIP")
 	f:SetFrameLevel(SPLASH.level)
 	f.art = {}
@@ -691,6 +692,7 @@ local function MakeSplash()
 		self.at = self.at + min(elapsed, SPLASH.hitch)
 		if self.at >= SPLASH.length then
 			self:Hide()
+			Shy:Fire("SHY_SPLASH_OVER")
 		else
 			self:At(self.at)
 		end
@@ -698,9 +700,21 @@ local function MakeSplash()
 	return f
 end
 
+-- Whether the splash is on screen or about to be. The windows that open by themselves after login wait for it to end
+-- (SHY_SPLASH_OVER), because it's drawn over them.
+function B.Splashing()
+	return B.splashDue == true or (B.splash ~= nil and B.splash:IsShown())
+end
+
+-- Shows it after `delay` seconds. B.Splashing() is true from now on.
+function B.SplashIn(delay)
+	B.splashDue = true
+	C_Timer.After(delay, B.ShowSplash)
+end
+
 function B.ShowSplash()
 	local f = B.splash or MakeSplash()
-	B.splash = f
+	B.splash, B.splashDue = f, nil
 	f:Hide()
 	for t, file in pairs(f.art) do Shy.UI.Mipped(t, file) end
 	PaintSplash(f)

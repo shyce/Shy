@@ -162,9 +162,11 @@ local function Follow()
 				Later()
 			end
 		end
-		if made and next(made) and not Keys.Old(entry.addon) then
+		-- With an older keyboard layout, only a current gamepad layout is kept up to date.
+		local old = made and next(made) and Keys.Old(entry.addon)
+		if made and next(made) and not (old and (not Keys.Has(entry.addon, "pad") or Keys.Old(entry.addon, "pad"))) then
 			local before, opts = Before(entry.addon), Kept(entry)
-			for _, job in ipairs(Keys.Jobs(entry.jobs, opts.build and (opts.build()))) do
+			for _, job in ipairs(Keys.Jobs(entry.jobs, opts.build and (opts.build()), old and "pad" or nil)) do
 				if job.supply and job.key then
 					best = best or Bags()
 					if made[job.name] and job.item then

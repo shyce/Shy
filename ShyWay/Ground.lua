@@ -7189,11 +7189,28 @@ function Tier.Follow(world, north, west, now, up)
 	local reach = NearFloors(ground, rider.floor, NEAR_STEPS, true, wanted, n)
 	local led = Tier.led or Tier.empty
 	local turn = led[rider.floor]
+	local curUp = FloorHeight(data, ground, rider.floor)
+	local bestExact, bestAny
+	for index = 1, n do
+		local steps = reach[wanted[index]]
+		if steps then
+			if index <= count and (not bestExact or steps < bestExact) then bestExact = steps end
+			if not bestAny or steps < bestAny then bestAny = steps end
+		end
+	end
+	local cap = bestExact or bestAny
 	for pass = 1, 2 do
 		for index = 1, n do
+			if bestExact and index > count then break end
 			local id = wanted[index]
 			local steps = reach[id]
-			if steps and (pass == 2 or (led[id] and (not turn or led[id] >= turn - Tier.BACK))) and (not least or steps < least) then
+			local nearUp = not curUp
+			if curUp and pass == 1 then
+				local idUp = FloorHeight(data, ground, id)
+				nearUp = not idUp or math.abs(idUp - curUp) <= 3.0
+			end
+			if steps and (pass == 2 or (led[id] and nearUp and (not turn or led[id] >= turn - Tier.BACK) and steps <= cap))
+				and (not least or steps < least) then
 				onto, least = id, steps
 			end
 		end

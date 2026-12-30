@@ -111,7 +111,11 @@ do
 		"UI_ERROR_MESSAGE" }) do
 		pcall(heard.RegisterEvent, heard, event)
 	end
-	heard:SetScript("OnEvent", Shy.Clocked("auction: its messages, kept", function(_, event, ...) ns.Note(event, ...) end))
+	heard:SetScript("OnEvent", Shy.Clocked("auction: its messages, kept", function(_, event, ...)
+		-- Away from the auction house the game's errors are about something else, and would push out the messages.
+		if event == "UI_ERROR_MESSAGE" and not ns.Scan.IsOpen() then return end
+		ns.Note(event, ...)
+	end))
 end
 
 -- The sort orders the game's window sends with each query. An empty list means the auction house's default order.
@@ -181,17 +185,25 @@ end
 
 -- Cheapest first, the way the game's window searches. Key info is read when sent, so async info arrived while queued counts.
 local searchKey
-local function SendSearch()
-	local key = searchKey
-	if not key then return end
+local function SendKey(key)
 	local info = C_AuctionHouse.GetItemKeyInfo(key)
 	local sorts = (info and info.isCommodity) and ns.SORTS.commodities or ns.SORTS.items
 	ns.Note("SendSearchQuery", key, info and info.isCommodity)
 	C_AuctionHouse.SendSearchQuery(key, sorts, false)
 end
+local function SendSearch()
+	if searchKey then SendKey(searchKey) end
+end
 function ns.Search(key)
 	searchKey = key
 	ns.WhenReady("search", SendSearch)
+end
+-- The same for a search nobody is waiting for. It goes only while the auction house has nothing else to do, and never
+-- takes the place of a search in the queue. Returns whether it went.
+function ns.SearchIdle(key)
+	if not Ready() or next(waiting) then return false end
+	SendKey(key)
+	return true
 end
 
 local function SendOwned()

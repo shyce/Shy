@@ -387,7 +387,12 @@ local function Sync(m, over)
 	end
 	m.owed = nil
 	local was = m.on
-	if over and was and on then
+	-- Most painters do nothing in a look that keeps the game's art, so a repaint wouldn't undo what they did for the
+	-- look before. Going to or from such a look restores first.
+	local art = ns.GameArt()
+	local sameArt = m.paintedArt == art
+	m.paintedArt = art
+	if over and was and on and sameArt then
 		m.kit:Repaint(PaintOver, m)
 		Mark(m)
 		return true

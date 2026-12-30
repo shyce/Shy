@@ -4680,7 +4680,7 @@ function look.GatherRoute()
 	wipe(theirs)
 	wipe(services)
 	-- Only on the game's map. ShyMaps shows the services itself.
-	if map and not Wide(map) and Maps.Canvas() == WorldMapFrame then
+	if map and not T.asleep and not Wide(map) and Maps.Canvas() == WorldMapFrame then
 		for _, service in ipairs(ServicesOn(map)) do
 			service.map = map
 			services[#services + 1] = service

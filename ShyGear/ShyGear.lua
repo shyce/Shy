@@ -5,6 +5,7 @@
 --   :StatName(key), :TakeReward(), :PickReward(choices), :MarkFor(verdict), :Mark(host) with :Set(kind).
 --   :ScaleTargets(), :OwnScale(target), :OtherSpec(), :OpenWeights().
 --   :Stamp() goes up when every verdict may change, not when one item loads.
+--   :Guidance() the upgrades in your bags and your stat weights, as plain data (Advice.lua).
 -- Bus: SHY_GEAR when verdicts may have changed. Ask again then: a verdict is nil while the game loads data.
 
 local ADDON, ns = ...

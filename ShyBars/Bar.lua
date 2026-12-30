@@ -222,8 +222,8 @@ end
 -- The game's bar art
 ---------------------------------------------------------------------------
 
--- With a theme that uses the game's button art, the main bar gets the game's frame and dividers too. Only on the
--- game's layouts, since ours draw a frame around the bars already, and not if Edit Mode's "Hide Bar Art" is on.
+-- With a theme that uses the game's button art, the main bar gets the game's frame and dividers too. Not on our
+-- layouts, which draw a frame around the bars already, and not if Edit Mode's "Hide Bar Art" is on (Slot.GameWay).
 local ART = { main = "bar1" }
 
 local function Divider(bar, i)
@@ -237,12 +237,12 @@ local function Divider(bar, i)
 	return d
 end
 
--- Metal colors a texture to match the theme. GameWay returns whether bar art is hidden, and whether the layout is one
--- of the game's.
+-- Metal colors a texture to match the theme. GameWay returns whether bar art is hidden, and whether the bars are drawn
+-- like Blizzard's.
 local Metal, GameWay = Shy.Slot.BarMetal, Shy.Slot.GameWay
 
--- True for every bar but the main one on the game's layouts, or for all of them if the bar art is hidden. Always false
--- on ours.
+-- True for every bar but the main one while the bars are drawn like Blizzard's, or for all of them if the bar art is
+-- hidden. Always false on our layouts.
 function Bar.Row(bar)
 	local hidden, where = GameWay()
 	return where and not (bar.id == ART.main and not hidden)
@@ -504,7 +504,7 @@ local function Make(id)
 		inCombat = true,
 		bars = true,
 		addon = ADDON,
-		shown = function() return ns.Up() and Set(bar).on == true end,
+		shown = function() return ns.Up() and Set(bar).on == true and not ns.Follow.Waits(id) end,
 		-- Keeps it out of Edit Mode too.
 		away = function() return InputUtil.IsGamepadUIEnabled() end,
 		switch = {
@@ -640,10 +640,7 @@ local provider = {
 	end,
 	-- Another addon turns bars on or off: set = { bar2 = true, bar4 = false }. Calls opts.done(true) when it's done.
 	Want = function(set, opts)
-		for id, on in pairs(set) do
-			local mine = T.db.bars[id]
-			if mine then mine.on = on and true or false end
-		end
+		ns.Follow.Want(set)
 		T:Apply()
 		if ns.RefreshOptions then ns.RefreshOptions() end
 		-- Updates the On box in Edit Mode.

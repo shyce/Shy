@@ -20,6 +20,11 @@ local UNITS = {
 	{ key = "pet", unit = "pet", kind = "pet" },
 	{ key = "focus", unit = "focus", kind = "focus" },
 }
+F.BOSSES = {}   -- the boss frames' keys, top to bottom. The keys are also their units
+for i = 1, L.BOSS.seats do
+	F.BOSSES[i] = "boss" .. i
+	UNITS[#UNITS + 1] = { key = F.BOSSES[i], unit = F.BOSSES[i], kind = "boss" }
+end
 for i = 1, 4 do
 	UNITS[#UNITS + 1] = { key = "party" .. i, unit = "party" .. i, kind = "party", index = i }
 	UNITS[#UNITS + 1] = { key = "partypet" .. i, unit = "partypet" .. i, kind = "partypet", index = i }
@@ -338,6 +343,7 @@ end
 
 -- Builds waiting plates a few per frame out of combat, timed. Combat start builds the rest, since the game sends
 -- PLAYER_REGEN_DISABLED before it locks anything. Frames go first in ORDER, then F.Later jobs (the raid and its cells).
+-- The bosses aren't in ORDER: most players see none in a session (see Bosses).
 local LATER = { MS = 3, MOST = 3,
 	ORDER = { "target", "targettarget", "party1", "party2", "party3", "party4", F.SELF, "focus", "pet",
 		"partypet1", "partypet2", "partypet3", "partypet4" } }
@@ -397,6 +403,18 @@ local function Seen(frame)
 	return UnitExists(frame.unit) and true or false
 end
 
+-- Queues the boss plates in an instance, where bosses are likely. Elsewhere a boss's plate is built when its button
+-- first shows, which is allowed in combat: a plate is regions and unprotected frames.
+local function Bosses()
+	if not (F.started and IsInInstance()) then return end
+	for _, key in ipairs(F.BOSSES) do
+		local frame = F.byKey[key]
+		if F.On(frame) and not F.Built(frame) then
+			F.Later(key, function() Build(frame) end)
+		end
+	end
+end
+
 function F.Start()
 	for _, def in ipairs(UNITS) do Make(def) end
 	-- A reload in combat builds every plate now, since nothing can wait for combat start.
@@ -411,6 +429,7 @@ function F.Start()
 	holding = #turns > 0
 	F.started = true
 	driver = Shy.Driver(runner, "frames: built in turn", Turn)
+	Bosses()
 	if Shy.Hover and Shy.Hover.OnCursor then
 		local SyncCursor = Shy.Clocked("frames: bar under the mouse", SyncHover)
 		Shy.Hover.OnCursor(function()
@@ -420,6 +439,11 @@ function F.Start()
 end
 
 runner:RegisterEvent("PLAYER_REGEN_DISABLED")
-runner:SetScript("OnEvent", function()
-	if holding then F.Finish() end
+runner:RegisterEvent("PLAYER_ENTERING_WORLD")
+runner:SetScript("OnEvent", function(_, event)
+	if event == "PLAYER_ENTERING_WORLD" then
+		Bosses()
+	elseif holding then
+		F.Finish()
+	end
 end)

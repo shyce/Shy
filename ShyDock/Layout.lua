@@ -852,7 +852,11 @@ end
 
 -- The minimap's size in the layout you're using, as a share of its usual width.
 function L.MapShare()
-	local role = Console.ROLE[L.Style()]
+	local style = L.Style()
+	local role = Console.ROLE[style]
+	local PL = ns.Places
+	local set = PL and not PL.old and PL.Set(style, L.Size(), UIParent:GetWidth(), UIParent:GetHeight())
+	if set then return set.map.scale or role and role.mapScale or 1 end
 	return (role and role.mapScale or 1) * (ns.char.mapFit or 1)
 end
 
@@ -861,6 +865,7 @@ end
 -- second pass.
 function L.Fitted(now)
 	local g = Console.Build(now)
+	if g.set then return g end   -- the written places have the map's size
 	local skin = Shy.addons.Skin
 	local box = MinimapCluster and Shy.HUD.Adopted(MinimapCluster)
 	if not (skin and skin.SizeMap and box) or ns.Placed(box) then return g end
@@ -1151,12 +1156,15 @@ do
 		return {
 			system = System.ActionBar, index = index, ours = true, gameBar = true,
 			place = function(g)
+				local apart = g.apart
+				if apart and apart.bar == row then return "BOTTOM", "BOTTOM", apart.x, apart.y end
 				local below = RowUnder(g, row)
 				if below then return "BOTTOM", "BOTTOM", 0, g.rows[row] - g.rows[below], ROW_FRAMES[below], g.rows[row] end
 				return "BOTTOM", "BOTTOM", g.x or 0, g.rows[row]
 			end,
-			settings = function(_, now)
+			settings = function(g, now)
 				local out = BarSettings(Console.ICON, Console.SPACING, Twelve())
+				if g.apart and g.apart.bar == row then out[BarSetting.NumRows] = g.apart.lines end
 				for setting, value in pairs(more or {}) do out[setting] = value end
 				if fades and now.barsShow ~= nil then out[BarSetting.VisibleSetting] = now.barsShow end
 				return out
@@ -1171,7 +1179,7 @@ local function PetRow(index)
 	local pet = Console.PET
 	return {
 		system = System.ActionBar, index = index, ours = true, since = L.SINCE.pet,
-		place = function(g) return "BOTTOM", "BOTTOM", 0, g.petRow end,
+		place = function(g) return "BOTTOM", "BOTTOM", (g.pet.left + g.pet.right) / 2, g.petRow end,
 		settings = function() return BarSettings(pet.row.icon, pet.row.spacing) end,
 	}
 end
@@ -1802,6 +1810,14 @@ function Vessel.Stood(now, base)
 	return Made(now, want)
 end
 
+-- The height of a whole cooldown manager below its top, in UIParent units: every row at its largest icon size, with the
+-- cast row open. A druid's has the mana bar shown in forms too. Doesn't depend on which rows show now.
+function Vessel.Drop(now)
+	local m = L.Grid(now)
+	local bars = m.health + m.seam + m.power + (UnitClassBase("player") == "DRUID" and m.seam + m.power or 0)
+	return (m.gem + m.tight + 2 * m.frame + bars + m.tight + m.tile + m.slot + m.seam + m.castH) / m.ppu
+end
+
 -- With no cooldowns shown, puts the stance bar on top of the action bars at the left end, and totems at the right.
 -- c.lip is the top edge they sit on: the action bars', or your unit frames' if those are on the bars.
 -- c.rects.box isn't changed: the cast bar, swing timer and tracked buffs are still placed by it.
@@ -2061,6 +2077,19 @@ end
 -- Plans the cooldown manager for the layout in `now`. top: plan it at this height instead.
 local function Cockpit(now, top)
 	now.present = now.present or L.Present(now)
+	local set = ns.Places and ns.Places.For(now)
+	if set then
+		-- Everything hangs from one top, whichever rows show.
+		if not top and T.db.cockpit == T.defaults.cockpit then top = set.cooldowns[2] + Vessel.Drop(now) end
+		local c = Vessel.Made(now, top)
+		c.set = set
+		if c.bare then Bare.Lip(c, now) end
+		if c.rects.barsWing and (Console.ROLES[now.style] or not T.db.joined) then
+			local grow = set.tracked.grow
+			L.Home(c, L.Moved(set.tracked, now, grow), grow)
+		end
+		return c
+	end
 	-- In the layouts from Console.ROLES it sits just above the action bars, whatever its height setting.
 	local role = not now.alone and Console.ROLES[now.style]
 	if role then
@@ -2223,6 +2252,16 @@ L.TRACKED = { icon = BAR_H / BAR_TEMPLATE, width = BAR_TEMPLATE / BAR_H, pad = B
 -- Returns { x, scale, foot (the button's bottom), button = { l, b, r, t }, extra (bottom of the game's frame),
 -- encounter (bottom of the encounter bar) }.
 function L.Over(c, written, ceiling, into)
+	if c.set then
+		-- In our layouts the button's place is written. `written` only changes its size.
+		local at, k = c.set.extra, written and 1 or K.EXTRA_SCALE
+		local out, x, half = into or {}, (c.set.extra[1] + c.set.extra[3]) / 2, K.EXTRA_BUTTON * k / 2
+		local button = out.button or {}
+		button[1], button[2], button[3], button[4] = x - half, at[2], x + half, at[2] + 2 * half
+		out.x, out.scale, out.foot, out.button = x, k, at[2], button
+		out.extra, out.encounter = at[2] - K.EXTRA_DROP * k, at[2] + 2 * half + K.EXTRA_GAP
+		return out
+	end
 	local k = written and 1 or K.EXTRA_SCALE * (c.scale or 1)
 	-- The game's swing timers are above the cooldown manager when they're in use, so go over them.
 	local theirs = not T.db.swing and C_CVar.GetCVarBool("showSwingTimer")
@@ -2386,6 +2425,7 @@ local function NotLocked(info) return Value(info, Enum.EditModeCastBarSetting.Lo
 -- Where your unit frames, group and threat meter go in a layout from Console.ROLES (P.Role in Parts.lua). nil in the
 -- other layouts.
 local function RolePlan(g, now)
+	if g.set then return ns.Places.Role(g.set) end
 	if not g.role then return nil end
 	return ns.Parts.Role(g, now, L.Fighting(now))
 end
@@ -2395,6 +2435,17 @@ local function GroupAt(g, now)
 	local plan = RolePlan(g, now)
 	if plan then return "TOPLEFT", "TOPLEFT", plan.group[1] + now.screen / 2, plan.group[4] - now.height end
 	return "TOPLEFT", "TOPLEFT", CORNER + Console.RAID_TAB + Console.SEAM, -CORNER - (now.topStack or 0)
+end
+
+-- The menu and bags inside the menu's box (Console.Column), which has a written place.
+function L.MenuRows(g, now)
+	return Console.Column(now, g.set and g.set.menu[4] + Console.SEAM or nil)
+end
+
+-- The boss frames' top right corner, from the screen's top right, and their scale.
+function L.BossRoom(_, now)
+	if ns.Places.For(now) then return ns.Places.Boss(now) end
+	return Console.BossCorner(now.style, now.screen, now.height, now.topStack)
 end
 
 -- Where the game's default layout has a system. Don't change what it returns.
@@ -2410,7 +2461,7 @@ L.ShippedAnchor = Preset
 local function GameFrame(index, key)
 	return {
 		system = System.UnitFrame, index = index, ours = true,
-		when = function(_, g, now) return g.role ~= nil or ns.char.roleFrames == true or now.fresh == true end,
+		when = function(_, g, now) return g.set ~= nil or g.role ~= nil or ns.char.roleFrames == true or now.fresh == true end,
 		place = function(g, now)
 			local plan = RolePlan(g, now)
 			if plan then
@@ -2501,12 +2552,20 @@ local PLACES = {
 				return "TOPRIGHT", "BOTTOMRIGHT", at[3] - now.screen / 2 + low.pastRight, top + low.pastTop
 			end
 			local map = now.map
+			if g.set then
+				local r = g.set.map
+				return "TOPRIGHT", "TOPRIGHT", r[3] - now.screen / 2 + map.pastRight, r[4] - now.height + map.pastTop
+			end
 			return "TOPRIGHT", "TOPRIGHT", -CORNER + map.pastRight, -CORNER - (now.topStack or 0) + map.pastTop
 		end,
 	},
 	{
 		system = System.ObjectiveTracker, ours = true,
-		place = function(_, now)
+		place = function(g, now)
+			if g.set then
+				local r = g.set.guide
+				return "TOPRIGHT", "TOPRIGHT", r[3] - now.screen / 2 - now.tracker[3], r[4] - now.height + now.tracker[2]
+			end
 			-- The layout is always saved as if the menu drawer were closed.
 			local column = Console.Column({ screen = now.screen, height = now.height, map = now.map, column = now.column,
 				drawer = now.drawer, tucked = now.drawer, topStack = now.topStack })
@@ -2515,14 +2574,28 @@ local PLACES = {
 	},
 	{
 		system = System.AuraFrame or -1, index = Enum.EditModeAuraFrameSystemIndices and Enum.EditModeAuraFrameSystemIndices.BuffFrame,
-		place = function(_, now) return "TOPRIGHT", "TOPRIGHT", -CORNER - now.map.width - K.BUFFS_GAP, -K.BUFFS_TOP - (now.topStack or 0) end,
+		place = function(g, now)
+			if g.set then
+				local r = g.set.buffs
+				return "TOPRIGHT", "TOPRIGHT", r[3] - now.screen / 2, r[4] - now.height
+			end
+			return "TOPRIGHT", "TOPRIGHT", -CORNER - now.map.width - K.BUFFS_GAP, -K.BUFFS_TOP - (now.topStack or 0)
+		end,
+	},
+	-- The boss frames, under the buffs. The game puts them right under its minimap, where our map and quests are.
+	{
+		system = System.UnitFrame, index = Enum.EditModeUnitFrameSystemIndices.Boss,
+		place = function(g, now)
+			local x, y = L.BossRoom(g, now)
+			return "TOPRIGHT", "TOPRIGHT", x, y
+		end,
 	},
 	-- The rows under the minimap. The bag bar's size setting scales the whole frame, offsets included, so its offsets are
 	-- divided by the scale. The micro menu's only scales its buttons.
 	{
 		system = System.MicroMenu, ours = true,
-		place = function(_, now)
-			local column = Console.Column(now)
+		place = function(g, now)
+			local column = L.MenuRows(g, now)
 			return "TOPRIGHT", "TOPRIGHT", column.menu[3] - now.screen / 2, column.menu[4] - now.height
 		end,
 		settings = function(_, now)
@@ -2536,8 +2609,8 @@ local PLACES = {
 	{
 		system = System.Bags, ours = true,
 		when = function(_, _, now) return now.column.bags ~= nil end,
-		place = function(_, now)
-			local column, s = Console.Column(now), now.column.bags.percent / 100
+		place = function(g, now)
+			local column, s = L.MenuRows(g, now), now.column.bags.percent / 100
 			return "TOPRIGHT", "TOPRIGHT", (column.bags[3] - now.screen / 2) / s, (column.bags[4] - now.height) / s
 		end,
 		settings = function(_, now)
@@ -2694,7 +2767,9 @@ local function Presets() return Enum.EditModePresetLayoutsMeta.NumValues end
 L.PAD_NAME = L.NAME .. " Gamepad"
 L.SIDED = { "plate", "placed", "written", "starter", "previous", "preset", "built", "loose", "barsAt", "drop", "settle",
 	"shape", "skipped", "undo", "updated", "roleFrames", "elsewhere", "mapFit", "chatColumn" }
+-- L.padAs: true or false makes L.Pad return that, while Switch.lua reads the layout of the mode you're leaving.
 function L.Pad()
+	if L.padAs ~= nil then return L.padAs end
 	local style = C_InputInterfaceStyle and C_InputInterfaceStyle.GetCurrentStyle
 	return style ~= nil and style() == Enum.InputDeviceInterfaceType.Gamepad
 end
@@ -2754,7 +2829,9 @@ local function Layouts()
 	if char and (char.side or "keys") ~= SideNow() then L.Side() end
 	local shared = Shy.Layouts and Shy.Layouts.Store
 	local info = shared and shared()
-	if info then return info end
+	-- A layout switched in combat counts from the end of combat, when all our pieces change together.
+	local editor = Shy.HUD.Editor
+	if info then return editor and editor.Shown and editor.Shown(info, L.Pad()) or info end
 	if not Held.info then Held.info = C_EditMode.GetLayouts() end
 	return Held.info
 end
@@ -3022,6 +3099,8 @@ end
 -- as older versions had it.
 function L.IsStale()
 	if ns.char.built == nil then return false end
+	-- The places are written, so only another screen makes a layout out of date.
+	if not ns.Places.old then return L.IsActive() and L.OtherScreen() end
 	local now = Now()
 	local placed = ns.char.placed
 	local main = placed[Key(System.ActionBar, Bar.MainBar)]
@@ -3259,6 +3338,8 @@ function L.Plan(size, whole, style, grow)
 		-- The meter keeps the height it was set up with, and the threat meter on it is placed by that. Only picking a layout
 		-- changes it.
 		look.meterStands = look.meter and L.Held(System.DamageMeter, Meter.FrameHeight) or nil
+		local set = ns.Places.For(look)
+		look.places = set and set.serial or 0   -- so another copy of the places makes a new plan
 		if seen and Kept.Alike(look, seen, 1) and Kept.Alike(Kept.now, seen, 1) then return Kept.g, Kept.now end
 		Kept.why = Kept.Differs(look, seen)
 		if Kept.Back(look) then return Kept.g, Kept.now end
@@ -3281,6 +3362,7 @@ function L.Plan(size, whole, style, grow)
 		end
 	end
 	local now = Now(coming)
+	now.shipped = true
 	if size then now.size, now.raid = size, Console.Raid(size) end
 	if Console.STYLES[style] then
 		now.style = style
@@ -3295,6 +3377,7 @@ end
 --   local g, now = plan(style, bars)   bars: { bar2, bar3, right, left }, or nil for every bar
 function L.Planner(size)
 	local base = Now({ meter = MeterComing() or nil, bar2 = true, bar3 = true, right = true, left = true })
+	base.shipped = true
 	if size then base.size, base.raid = size, Console.Raid(size) end
 	base.alone, base.gameBars, base.gameFrames, base.gamePad = nil, nil, nil, nil
 	local real = base.low or base.map
@@ -3729,7 +3812,8 @@ function L.Yours()
 end
 
 -- Saves the layout you're on as your version of it, if you've changed it. Call it before anything changes on screen.
-function L.KeepYours()
+-- moved: true if the game has placed its frames for another layout already. The version then has no picture.
+function L.KeepYours(moved)
 	local key = not L.Pad() and L.YoursKey(L.Key())
 	if not (key and T.db.arrange) then return end
 	-- A layout you're trying and haven't moved anything on has nothing new to save.
@@ -3749,11 +3833,13 @@ function L.KeepYours()
 	end
 	if L.IsActive() then
 		entry.style, entry.size, entry.design, entry.grow = L.Style(), L.Size(), Designs.Of(L.Style()), L.Grows()
+		-- nil on the old rules, and in versions saved before places were written. Places.Before uses the old rules for both.
+		entry.set = not ns.Places.old and ns.Places.Own(L.Style(), L.Size()) or nil
 	end
 	local info = Layouts()
 	local layout = info.layouts[info.activeLayout - Presets()]
 	if IsMine(layout) then entry.systems = Shy.CopyTable(layout.systems) end
-	local blocks = ns.Preview and ns.Preview.Blocks
+	local blocks = not moved and ns.Preview and ns.Preview.Blocks
 	if blocks then
 		local list, wide, tall = blocks.Live()
 		entry.picture = { list = list, wide = wide, tall = tall }
@@ -3809,6 +3895,90 @@ function L.TakeSwing()
 	if Shy.Settings then Shy.Settings.Refresh() end
 end
 
+-- Call this before any switch made here. Switch.lua then leaves the pieces to the function that switches.
+local switchedAt
+function L.Switching() switchedAt = GetTime() end
+function L.IsSwitching() return switchedAt == GetTime() end
+local function SetActive(index)
+	L.Switching()
+	Shy.HUD.SetActiveLayout(index)
+end
+-- The ShyBars state from before the layout you're trying, once for each try. nil if you aren't trying one.
+function L.TriedBars()
+	if not before or before.barsRead then return nil end
+	before.barsRead = true
+	return before.bars and before.bars.snap or nil
+end
+
+-- Settings that a screen refit applies directly without C_EditMode.SetActiveLayout. Calling SetActiveLayout from addon
+-- code runs Blizzard's Edit Mode update tainted and taints DamageMeter's session windows and scroll box, which causes
+-- secret-value comparison errors in combat.
+local Fit = {
+	DIRECT = {
+		[System.ChatFrame] = {
+			[Chat.WidthHundreds] = true, [Chat.WidthTensAndOnes] = true,
+			[Chat.HeightHundreds] = true, [Chat.HeightTensAndOnes] = true,
+		},
+		[System.DamageMeter] = {
+			[Meter.FrameWidth] = true, [Meter.FrameHeight] = true,
+			[Meter.BackgroundTransparency] = true,
+		},
+		[System.MicroMenu] = Enum.EditModeMicroMenuSetting and { [Enum.EditModeMicroMenuSetting.Size] = true } or nil,
+		[System.Bags] = Enum.EditModeBagsSetting and { [Enum.EditModeBagsSetting.Size] = true } or nil,
+	},
+}
+function Fit.NeedsActivate(was, now)
+	for _, entry in ipairs(now) do
+		local old
+		for _, prev in ipairs(was) do
+			if prev.system == entry.system and prev.systemIndex == entry.systemIndex then
+				old = prev
+				break
+			end
+		end
+		if not old then return true end
+		local direct = Fit.DIRECT[entry.system]
+		for _, setting in ipairs(entry.settings) do
+			if not (direct and direct[setting.setting]) then
+				if Value(old, setting.setting) ~= setting.value then return true end
+			end
+		end
+	end
+	return false
+end
+function Fit.Place(layout, placed)
+	local manager = _G.EditModeManagerFrame
+	local frames = manager and manager.registeredSystemFrames
+	if type(frames) ~= "table" then return end
+	for _, frame in ipairs(frames) do
+		local system = frame and frame.system
+		local key = system ~= nil and Key(system, frame.systemIndex) or nil
+		if key and placed[key] and not (InCombatLockdown() and frame:IsProtected()) then
+			local entry = Find(layout, system, frame.systemIndex)
+			local a = entry and entry.anchorInfo
+			if a then
+				local scale = frame:GetScale()
+				if type(scale) ~= "number" or issecretvalue(scale) or scale <= 0 then scale = 1 end
+				local to = type(a.relativeTo) == "string" and _G[a.relativeTo] or a.relativeTo or UIParent
+				Shy.HUD.AnchorGame(frame, a.point, to, a.relativePoint, (a.offsetX or 0) / scale, (a.offsetY or 0) / scale)
+			end
+			local box = Shy.HUD.Adopted(frame)
+			if not (box and Shy.HUD.HasSize(box)) then
+				if system == System.ChatFrame and entry then
+					local w = (Value(entry, Chat.WidthHundreds) or 0) * 100 + (Value(entry, Chat.WidthTensAndOnes) or 0)
+					local h = (Value(entry, Chat.HeightHundreds) or 0) * 100 + (Value(entry, Chat.HeightTensAndOnes) or 0)
+					if w > 0 and h > 0 then frame:SetSize(w, h) end
+				elseif system == System.DamageMeter and entry then
+					local w = L.SavedSize(layout, System.DamageMeter, Meter.FrameWidth)
+					local h = L.SavedSize(layout, System.DamageMeter, Meter.FrameHeight)
+					if w and h and w > 0 and h > 0 then frame:SetSize(w, h) end
+				end
+			end
+		end
+	end
+	Shy.HUD.Relaid()
+end
+
 -- Switches to layout `index`, or runs `call`, which has to do that itself.
 -- The game may ignore the switch if that layout is already in use. EDIT_MODE_LAYOUTS_UPDATED fires during the call when
 -- it worked. If it didn't, we switch to another layout and back.
@@ -3817,6 +3987,7 @@ local applying = CreateFrame("Frame")
 applying:SetScript("OnEvent", function() applied = true end)
 local function Activate(index, call)
 	Shy.HUD.WroteEditMode()   -- Edit Mode is tainted from here on, so opening it will reload first
+	L.Switching()
 	applied = false
 	applying:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
 	if call then call() else Shy.HUD.SetActiveLayout(index) end
@@ -3892,6 +4063,7 @@ function L.Unpreview(places)
 	before = nil
 	Shy.HUD.WroteEditMode()
 	local added = not Mine(was.info.layouts) and Mine(C_EditMode.GetLayouts().layouts)
+	L.Switching()
 	Shy.HUD.SaveLayouts(was.info)
 	if added then C_EditMode.OnLayoutDeleted(Presets() + added) end
 	Activate(was.info.activeLayout)
@@ -3909,6 +4081,10 @@ function L.Unpreview(places)
 	for k, v in pairs(was.char) do ns.char[k] = v end
 	for key, v in pairs(outlive) do ns.char[key] = v end
 	Designs.Wear()   -- uses the designs saved in ns.char, just restored
+	-- A character from before the written places is back on the old rules.
+	ns.Places.Load()
+	ns.Places.Forget()
+	Shy.HUD.EdgeLaid(L.Laid)
 	for k, v in pairs(was.db) do T.db[k] = v end
 	if ns.Bars then ns.Bars.Back(was.bars) end
 	L.Meta.Restore(was.meta, { fold = true })
@@ -3955,8 +4131,10 @@ function L.SetUp(size, style, opts)
 	-- Checked before anything is turned on below.
 	local ok, why = L.CanSetUp()
 	if not ok then return false, why end
+	-- Both of these save the layout you're leaving, so they come before Before, which can change the rules it's on.
 	if opts.live then Hold() end
 	if not (opts.fit or opts.kept) then L.KeepYours() end
+	if not opts.fit then ns.Places.Before(yours) end
 	-- Our layouts use ShyBars, so turn it on first. The code below then switches ShyBars' bars on and off.
 	if ns.Bars then ns.Bars.Take() end
 	L.TakeSwing()
@@ -4002,6 +4180,7 @@ function L.SetUp(size, style, opts)
 	if Console.STYLES[style] then ns.char.style = style end
 	-- Has to come before planning, which reads the design.
 	Designs.Take(Console.STYLES[ns.char.style] and ns.char.style or Console.STYLE, opts.design)
+	ns.Places.Take(L.Style(), L.Size(), UIParent:GetWidth(), UIParent:GetHeight(), yours and yours.set, opts.fit)
 	if opts.grow ~= nil then ns.char.grow = opts.grow and true or false end
 	local coming = "console:" .. L.Style()
 	-- Save where you've put things in the layout you're leaving. Not when it's one you were only trying.
@@ -4063,6 +4242,7 @@ function L.SetUp(size, style, opts)
 		now.threat = ns.Parts.ThreatPiece(L.SavedSize(layout, System.DamageMeter, Meter.BarHeight),
 			Slider(System.DamageMeter, Meter.Padding).minValue)
 	end
+	local wasSystems = (opts.live and opts.fit and again) and Shy.CopyTable(layout.systems) or nil
 	local g = L.Fitted(now)
 	ns.char.placed, ns.char.written = Write(layout, g, now, again or plated)
 	ns.char.drop = g.floor - ((g.xp or 0) + (now.under or 0))
@@ -4092,11 +4272,23 @@ function L.SetUp(size, style, opts)
 		saved[mine] = layout
 		Shy.HUD.SaveLayouts(info)
 		Forget()
-		if opts.live then Activate(presets + mine) elseif not again then Shy.HUD.SetActiveLayout(presets + mine) end
+		if opts.live then
+			if wasSystems and not Fit.NeedsActivate(wasSystems, layout.systems) then
+				Shy.HUD.WroteEditMode()
+				Fit.Place(layout, ns.char.placed)
+			else
+				Activate(presets + mine)
+			end
+		elseif not again then
+			SetActive(presets + mine)
+		end
 	else
 		table.insert(saved, index - presets, layout)
 		Shy.HUD.SaveLayouts(info)
-		local function Add() C_EditMode.OnLayoutAdded(index, true, false) end
+		local function Add()
+			L.Switching()
+			C_EditMode.OnLayoutAdded(index, true, false)
+		end
 		if opts.live then Activate(index, Add) else Add() end
 	end
 	Forget()
@@ -4200,6 +4392,7 @@ function L.PlateUp(opts)
 	end
 	ns.char.plate, ns.char.starter = true, nil
 	if not again then ns.char.preset = opts.preset end
+	if opts.preset then ns.Places.TakeGame(opts.yours ~= nil) end
 	L.Switch(true)
 	local now = Now(false)
 	local g = Console.Build(now)
@@ -4217,11 +4410,14 @@ function L.PlateUp(opts)
 		saved[mine] = layout
 		Shy.HUD.SaveLayouts(info)
 		Forget()
-		if apply then Activate(presets + mine) elseif not again then Shy.HUD.SetActiveLayout(presets + mine) end
+		if apply then Activate(presets + mine) elseif not again then SetActive(presets + mine) end
 	else
 		table.insert(saved, index - presets, layout)
 		Shy.HUD.SaveLayouts(info)
-		local function Add() C_EditMode.OnLayoutAdded(index, true, false) end
+		local function Add()
+			L.Switching()
+			C_EditMode.OnLayoutAdded(index, true, false)
+		end
 		if apply then Activate(index, Add) else Add() end
 	end
 	if opts.preset and not opts.live then owed = nil end   -- we ask for the reload ourselves, below
@@ -4260,7 +4456,7 @@ function L.PlateDown(opts)
 	ns.char.plate, ns.char.preset, ns.char.placed, ns.char.written = nil, nil, {}, nil
 	if opts.live then Activate(target) else
 		Shy.HUD.WroteEditMode()
-		Shy.HUD.SetActiveLayout(target)
+		SetActive(target)
 	end
 	Forget()
 	T:Apply()
@@ -4362,8 +4558,9 @@ function L.GoBack()
 	-- Before the switch, because there is one table of places per Edit Mode layout.
 	L.KeepPlaces(leaving)
 	Shy.HUD.WroteEditMode()
-	Shy.HUD.SetActiveLayout(target)
+	SetActive(target)
 	Forget()
+	ns.Places.TakeGame(true)
 	L.Recall(coming)
 	Shy.Reload("You're back on your old layout. Reload to finish.")
 	return true
@@ -4379,14 +4576,18 @@ function L.Return(opts)
 	local mine = Mine(info.layouts)
 	if not mine then return false, "none" end
 	local leaving = L.Key()
-	L.KeepYours()
-	L.KeepPlaces(leaving)
+	-- After gamepad mode our pieces never left our layout (Switch.lua), so there is nothing to save or put back.
+	local still = ns.Switch ~= nil and ns.Switch.Still()
+	if not still then
+		L.KeepYours()
+		L.KeepPlaces(leaving)
+	end
 	if live then Activate(Presets() + mine) else
 		Shy.HUD.WroteEditMode()
-		Shy.HUD.SetActiveLayout(Presets() + mine)
+		SetActive(Presets() + mine)
 	end
 	Forget()
-	if L.Key() ~= leaving then L.Recall(L.Key()) end
+	if not still and L.Key() ~= leaving then L.Recall(L.Key()) end
 	T:Apply()
 	if not live then Shy.Reload("Your layout is back. Reload to finish.") end
 	return true
@@ -4409,8 +4610,9 @@ function L.UsePreset(preset)
 	L.KeepYours()
 	L.KeepPlaces(L.Key())
 	Shy.HUD.WroteEditMode()
-	Shy.HUD.SetActiveLayout(preset + 1)
+	SetActive(preset + 1)
 	Forget()
+	ns.Places.TakeGame()
 	L.Arrive()
 	if ns.Bars then ns.Bars.Game() end
 	Shy.Reload(GAME_WORDS)
@@ -4432,6 +4634,7 @@ function L.TryGame(preset, yours)
 	L.KeepPlaces(L.Key())
 	Activate(target or preset + 1)
 	Forget()
+	ns.Places.TakeGame(not preset or yours ~= nil)
 	if preset then L.Arrive(yours) else L.Recall(L.KeyAt(target)) end
 	before.picked, before.touched = true, nil
 	-- Puts ShyBars where this layout has the game's bars, so it comes after Activate.
@@ -4448,17 +4651,6 @@ function L.OnPreset(preset)
 	return ns.char ~= nil and ns.char.preset == preset and L.Plated()
 end
 
--- One of the game's layouts picked in Edit Mode's list shows as designed, like its card (L.TryGame). The one you leave
--- is kept as your version if you've changed it. Sent twice: before the switch (leaving = true) and after it.
-Shy:On("SHY_LAYOUT_PICK", function(key, leaving)
-	if InCombatLockdown() then return end
-	if leaving then
-		L.KeepYours()
-		return L.KeepPlaces(L.Key())
-	end
-	Forget()
-	if T.db.arrange and key:find("^preset:") then L.Arrive() end
-end)
 
 -- Reads a game layout, for its picture (Preview.lua):
 --   L.Shipped(preset) -> layout                       nil if the game's layouts can't be read yet
@@ -4569,6 +4761,7 @@ function L.Leave()
 		table.remove(info.layouts, mine)
 		if target > presets + mine then target = target - 1 end
 		info.activeLayout = target
+		L.Switching()
 		Shy.HUD.SaveLayouts(info)
 		C_EditMode.OnLayoutDeleted(presets + mine)
 		Activate(target)
@@ -4771,8 +4964,8 @@ end
 
 -- Fitting the layout again when something around it changes
 --
--- This happens live when action bars turn on or off, when the minimap between your bars changes size, and when the XP
--- bar or an info bar under your bars changes. It waits until combat ends, and does nothing while setup is open.
+-- This happens live when a side bar is turned on that the layout has no place for, and when the screen changes size. It
+-- waits until combat ends, and does nothing while setup is open.
 
 local barsOwed   -- bars changed in combat, so fit the layout afterwards
 -- Which bars to fit the layout for, as an L.StepOf step: all of them if ShyKeys needs them, or the ones you have on.
@@ -4807,7 +5000,8 @@ local function BarsSwitched()
 	-- A layout you just picked is still waiting for its bars and will fit them. L.Wear here would cancel that pick.
 	if wearing then return end
 	local unplaced = Unplaced()
-	if #unplaced == 0 and not L.IsStale() then return end
+	-- On the old rules a layout's places depend on which bars are on.
+	if #unplaced == 0 and not (ns.Places.old and L.IsStale()) then return end
 	-- Pin a new side bar open, so it doesn't end up hidden in a drawer.
 	for _, key in ipairs(unplaced) do Shy.Settings.Change("Dock", "side." .. key, true) end
 	local trying = L.Previewing()
@@ -4828,23 +5022,24 @@ barsFight:RegisterEvent("PLAYER_ENTERING_WORLD")
 barsFight:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_REGEN_ENABLED" then
 		if barsOwed then BarsSwitched() end
-		if barsFight.map then L.FitMap() end
-		if barsFight.under then L.FitUnder() end
+		if barsFight.under then
+			L.FitScreen()
+			L.FitAround()
+		end
 		if barsFight.pet then L.FitPet() end
 		return
 	end
 	-- Wait until the game has loaded its bars and layouts.
 	C_Timer.After(L.LOGIN_LOOK, function()
 		if Shy.Keys and Shy.Keys.Wanted and Shy.Keys.Wanted() and L.IsActive() and #Unplaced() > 0 then BarsSwitched() end
-		L.FitMap()
 		L.FitScreen()   -- the screen can change size while you're logged out
+		L.FitMap()
 		L.FitPet()
 	end)
 end)
 
--- Fits the layout to what's under your action bars: the XP bar and ShyPanel's info bars. While you're dragging
--- something it waits until you let go.
-function L.FitUnder()
+-- Applies the layout's places for the screen you have now. While you're dragging something it waits until you let go.
+local function Refit()
 	if not L.IsActive() or (Shy.Setup and Shy.Setup.IsOpen and Shy.Setup.IsOpen()) then return end
 	if Shy.HUD.InHand() then
 		barsFight.hand = true
@@ -4863,13 +5058,13 @@ function L.FitUnder()
 	end)
 end
 
--- Fits the layout to a new screen size, live. Windows you moved stay where you put them. If you've edited the game's
--- pieces it does nothing, and the Screen page offers a refit instead.
+-- Looks the layout's places up again after the screen changed size, live. Windows you moved stay where you put them. If
+-- you've edited the game's pieces it does nothing, and the Screen page offers a refit instead.
 function L.FitScreen()
 	if wearing or not L.IsActive() or not L.OtherScreen() then return end
 	local info = Layouts()
 	if L.Edited(info.layouts[info.activeLayout - Presets()]) then return end
-	L.FitUnder()
+	Refit()
 end
 -- Dragging the edge of the game's window sends many of these, so only the last one counts.
 Shy:On("SHY_SCREEN", function()
@@ -4885,32 +5080,31 @@ end)
 function L.Laid(edge)
 	local built = ns.char and ns.char.built
 	if type(built) ~= "string" or not L.IsActive() then return 0 end
+	if not ns.Places.old then return math.huge end   -- our layouts' places are written, so nothing is missing
 	return tonumber(built:match(" " .. edge .. "(%d+)")) or 0
 end
 
+-- For characters on the old rules (Before.lua). Their layout's places depend on what's around them: the experience bar,
+-- ShyPanel's info bars, the chat's button column, and the borders of the look. ShyBars' bars follow the plan at once, but
+-- the pet bar, chat and the damage meter are where Edit Mode has them, so the layout is saved again when one of those
+-- changes. On the written places these do nothing.
+
+-- Fits the whole layout, if it's out of date.
+function L.FitAround()
+	if ns.Places.old then Refit() end
+end
 -- Fits the bars to the minimap in a layout that has it between them. If you've moved the minimap away, it does nothing.
 function L.FitMap()
-	if not L.IsActive() or (Shy.Setup and Shy.Setup.IsOpen and Shy.Setup.IsOpen()) then return end
+	if not (ns.Places.old and L.IsActive()) then return end
 	local role = Console.ROLE[L.Style()]
 	local map = MinimapCluster and Shy.HUD.Adopted(MinimapCluster)
-	if not (role and role.map == "mid" and map) or ns.Placed(map) or Shy.HUD.InHand() then return end
-	if InCombatLockdown() then
-		barsFight.map = true
-		return
-	end
-	barsFight.map = nil
-	if wearing or not L.IsStale() then return end   -- as in L.FitUnder
-	local trying = L.Previewing()
-	L.Wear(L.Size(), L.Style(), { step = L.BarsNow(), fit = true }, function()
-		if not trying then L.Keep() end
-	end)
+	if role and role.map == "mid" and map and not ns.Placed(map) then Refit() end
 end
--- Saves the pet bar's planned position in Edit Mode if it differs from the one there: the plan depends on the look's
--- border, or an older version saved it. ShyBars' bars get their positions from the plan each time (Bars.lua), but the pet
--- bar is the game's. Does nothing if you moved it. Returns whether it was moved.
+-- Saves the pet bar's planned position in Edit Mode if it differs from the one there. Does nothing if you moved the bar.
+-- Returns whether it was moved.
 function L.FitPet()
 	barsFight.pet = nil
-	if not (L.IsActive() and L.OurBars()) or L.Pad() then return false end
+	if not (ns.Places.old and L.IsActive() and L.OurBars()) or L.Pad() then return false end
 	-- Setup, a layout you're trying and Edit Mode all save the layout themselves. Afterwards this runs again.
 	if wearing or L.Previewing() or Shy.HUD.IsUnlocked() or (Shy.Setup and Shy.Setup.IsOpen and Shy.Setup.IsOpen()) then return false end
 	if InCombatLockdown() or Shy.HUD.InHand() then
@@ -4935,19 +5129,39 @@ function L.FitPet()
 	Shy.Housings.Groups.Soon(true)
 	return true
 end
--- "Docked backgrounds": joined and separate housings need different room.
-Shy:On("SHY_SETTING", function(_, key) if key == "groupStyle" then C_Timer.After(L.WAIT.settle, L.FitPet) end end)
-Shy:On("SHY_SETUP_SAVED", function() C_Timer.After(L.WAIT.settle, L.FitPet) end)
-Shy:On("SHY_TRYING", function(on) if not on then C_Timer.After(L.WAIT.settle, L.FitPet) end end)
-Shy:On("SHY_HUD_LAYOUT", function(on) if not on then C_Timer.After(L.WAIT.settle, L.FitPet) end end)
--- The timers wait a frame, because the new size is only saved after this message.
+do
+	local function Around() C_Timer.After(0, L.FitAround) end
+	local function Pet() C_Timer.After(L.WAIT.settle, L.FitPet) end
+	Shy:On("SHY_XP_PLACE", Around)
+	Shy:On("SHY_PANEL_PLACE", Around)
+	Shy:On("SHY_HUD_STACK", function(host) if host and host.edge then Around() end end)
+	Shy:On("SHY_CHAT_COLUMN", function() if ns.char and ns.char.chatColumn then Around() end end)
+	-- "Docked backgrounds": joined and separate housings need different room.
+	Shy:On("SHY_SETTING", function(_, key) if key == "groupStyle" then Pet() end end)
+	Shy:On("SHY_SETUP_SAVED", Pet)
+	Shy:On("SHY_TRYING", function(on) if not on then Pet() end end)
+	Shy:On("SHY_HUD_LAYOUT", function(on) if not on then Pet() end end)
+	-- A new look can change the borders around the minimap and the bars. SHY_THEME also fires for a new color, which can't.
+	local worn, made
+	Shy:On("SHY_THEME", function()
+		local look, stamp = Shy.Theme.Look(), Shy.Theme.LookStamp()
+		if worn == look and made == stamp then return end
+		worn, made = look, stamp
+		C_Timer.After(L.WAIT.settle, function()
+			L.FitMap()
+			L.FitPet()
+		end)
+	end)
+end
+
+-- The timers wait a frame, because the new place is only saved after this message.
 Shy:On("SHY_HUD_MOVED", function(box)
 	if box and MinimapCluster and box == Shy.HUD.Adopted(MinimapCluster) then C_Timer.After(0, L.FitMap) end
-	if barsFight.hand and not Shy.HUD.InHand() then C_Timer.After(0, L.FitUnder) end
+	if barsFight.hand and not Shy.HUD.InHand() then C_Timer.After(0, ns.Places.old and L.FitAround or L.FitScreen) end
 	if barsFight.pet and not Shy.HUD.InHand() then C_Timer.After(0, L.FitPet) end
 end)
--- Lays out the housings now instead of next frame, and places what depends on them: the pet bar, by the main housing's
--- border, and the leave button above the bars. Does nothing in combat. The game's bars have no group housings.
+-- Lays out the housings now instead of next frame, and places what depends on them: the pet bar on the old rules, and the
+-- leave button above the bars. Does nothing in combat. The game's bars have no group housings.
 function L.Rehouse()
 	if InCombatLockdown() then return end
 	if ns.Bars and ns.Bars.Ours() then
@@ -4956,19 +5170,6 @@ function L.Rehouse()
 	end
 	if ns.Extras then ns.Extras.Now() end
 end
--- A new look can change the width of the borders around the minimap and the bars. SHY_THEME also fires for a new color,
--- which can't.
-L.mapWorn = {}
-Shy:On("SHY_THEME", function()
-	local worn, Theme = L.mapWorn, Shy.Theme
-	local look, stamp = Theme.Look(), Theme.LookStamp()
-	if worn.look == look and worn.stamp == stamp then return end
-	worn.look, worn.stamp = look, stamp
-	C_Timer.After(L.WAIT.settle, function()
-		L.FitMap()
-		L.FitPet()
-	end)
-end)
 
 -- For other addons
 
@@ -4989,6 +5190,8 @@ end
 function T:PanelPlace()
 	if L.IsActive() then return Console.Panel(L.Style()) end
 	if L.Pad() and L.Plated() then return "split" end
+	-- The written places of the game's layouts have room for one bar, under the damage meter.
+	if ns.Places.Game() then return "split", true end
 	local tall = UIParent:GetHeight()
 	if tall >= K.PANELS_TALL.two or not L.OnGame() then return nil end
 	return tall < K.PANELS_TALL.one and "split" or nil, true

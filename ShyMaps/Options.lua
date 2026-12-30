@@ -51,7 +51,6 @@ local LAYER = {
 	zones = { words = "names levels seas",
 		desc = "Each zone's name and levels on a continent, colored by your level. The terrain view names the seas too." },
 	flights = { words = "flight master taxi", desc = "Flight masters. The ones you haven't found yet are faded." },
-	routes = { words = "flight paths lines", desc = "Faint lines along the flight paths between the flight points you know." },
 	travel = { words = "tram ships docks", desc = "Where to catch boats, zeppelins and the tram, and where each goes." },
 	dungeons = { words = "instance raid", desc = "Each dungeon's entrance and levels. Click one for its floors, bosses and loot." },
 	spirits = { words = "graveyard dead", desc = "Spirit healers in each zone. When you're dead, the nearest one lights up." },

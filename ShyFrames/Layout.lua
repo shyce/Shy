@@ -15,6 +15,7 @@ L.SPACING = 1          -- between bars
 L.TEXT_INSET = 4       -- a text from the end of its bar
 L.BAND_INSET = 2       -- a name from the ends of its art band, in game units
 L.TEXT_SPACING = 3     -- between a left text and the right text
+L.SECRET_TEXT = 12     -- a secret text gets a font whose size is its room divided by this: about 24 letters fit
 L.MARK = 15            -- a mark's base size, before each mark's multiplier
 L.MARK_SPACING = 3     -- between marks in a row
 
@@ -160,6 +161,7 @@ L.LAYOUTS = {
 		signals = true,
 		cell = true,         -- one of many: raid marks, no combo points, an outline on your target
 		inside = 2,          -- marks keep this far in from the edges
+		led = { points = 2, gap = 1 },   -- a name after an icon is this much smaller, and this far from it
 		lift = 8,
 		smooth = true,
 		bars = {
@@ -239,7 +241,8 @@ function L.Ring(across)
 	return across * (0.5 - L.RING.half - L.RING.band), across / 2
 end
 -- Which Portrait.lua setting each kind's portrait follows.
-L.PORTRAITS = { player = "pair", target = "pair", pet = "small", focus = "small", targettarget = "small", party = "party" }
+L.PORTRAITS = { player = "pair", target = "pair", pet = "small", focus = "small", targettarget = "small", party = "party",
+	boss = "pair" }
 
 -- Your frame's height (T.db.height): compact, as the console was cut for, or the game's art height. Every frame shaped
 -- as the game's scales by the same share, so they keep its proportions. The console plans round either (T:Sizes).
@@ -261,6 +264,7 @@ L.UNITS = {
 	targettarget = { layout = "small", mirrored = true },
 	pet = { layout = "small" },
 	focus = { layout = "target", mirrored = true, scale = 0.75 },
+	boss = { layout = "target", mirrored = true, scale = 0.9 },
 	partypet = { layout = "sliver" },
 	raid = { layout = "raid" },
 	raidpet = { layout = "raidpet" },
@@ -342,7 +346,8 @@ L.NUMBERS = { align = "outer", room = 1 }
 --                   health       { left, top, width, height, fill = atlas }
 --                   reach        how far down the frame its art goes
 -- L.GAME_FRAMES maps a kind to its measures. `atlas` names the art when two kinds share it.
-L.GAME_FRAMES = { player = "Player", target = "Target", pet = "TargetofTarget", focus = "Target", targettarget = "ToT" }
+L.GAME_FRAMES = { player = "Player", target = "Target", pet = "TargetofTarget", focus = "Target", targettarget = "ToT",
+	boss = "Target" }
 function L.Atlas(name)
 	local art = L.GAME_ART[name]
 	return art and art.atlas or name
@@ -514,6 +519,34 @@ end
 derived.Rows()
 L.MainHeight("game")
 
+-- The boss frames: your target's frame, with a cast row under the bars and a light at the open end of the one you target
+-- (Boss.lua). Measures are in game units, on a box as tall as the target's art.
+--   seats       how many bosses the game has units for
+--   gap, tall   the cast row: its distance to the frame's housing, and its height. The icon is a square of that height
+--   seam        between one boss's cast row and the next boss's frame
+--   text        the size of the spell's name
+--   words       between the text and the ends of the bar
+--   light       the target light: `wide`, `gap` from the housing, and its glow's width and alpha
+L.BOSS = { seats = 5, gap = 2, tall = 14, seam = 6, text = 10, words = 4, light = { wide = 2, gap = 2, glow = 18, alpha = 0.55 } }
+-- The cast row's art on a frame in the game's art. A unit frame style can change it.
+--   ground, stopped, shield   atlases
+--   rim          { atlas, how far it reaches past the bar }, or false for none
+--   spark        { atlas, width, height }
+--   fills        by kind of cast: an atlas or a file for a status bar, and a tint
+-- The sizes are shares of the bar's height.
+L.BOSS_CAST = { ground = "UI-CastingBar-Background", stopped = "UI-CastingBar-Interrupted",
+	shield = "nameplates-InterruptShield", rim = { "UI-CastingBar-Frame", 0.23 }, spark = { "UI-CastingBar-Pip", 0.4, 1.9 },
+	fills = { cast = { fill = "UI-CastingBar-Filling-Standard" }, channel = { fill = "UI-CastingBar-Filling-Channel" },
+		locked = { fill = "UI-CastingBar-Uninterruptable" } } }
+
+-- The cast row's top from the frame's top, its height, and the distance between two boss frames' tops, in layout units.
+function L.BossRow()
+	local rows, boss = L.GAME_ROWS.target, L.BOSS
+	local k = L.LAYOUTS.target.height / rows.art
+	local top = rows.power[1] + rows.power[2] + L.HOUSE_LIP + boss.gap
+	return top * k, boss.tall * k, (math.max(top + boss.tall, rows.art) + boss.seam) * k
+end
+
 -- How far the ringed mood reaches past the pet frame's right end, in layout units.
 function L.MoodReach()
 	local out = L.MOOD_OUT
@@ -634,9 +667,12 @@ end
 
 -- Sets the party cell width so `cells` (default 4) `gap` apart span `width`. Never narrower than L.CELL, which fits a
 -- first name and missing health beside the portrait. A narrower span lets the row hang past it.
-function L.FitSquad(width, gap, cells)
+-- fit: the row has to stay inside `width`, so the cells may get as narrow as L.CELL_LEAST and no wider than L.CELL_MOST.
+function L.FitSquad(width, gap, cells, fit)
 	cells = cells or 4
-	L.LAYOUTS.squad.width = math.max(L.CELL.squad[1], (width - (cells - 1) * gap) / cells)
+	local share = (width - (cells - 1) * gap) / cells
+	if fit then share = math.min(L.CELL_MOST[1], share) end
+	L.LAYOUTS.squad.width = math.max((fit and L.CELL_LEAST or L.CELL).squad[1], share)
 end
 
 -- The party grid's width in cells. It's one more when you're among them.
@@ -676,24 +712,51 @@ end
 -- in the health bar's foot, as L.GRID with a seat fewer and a little smaller. `letter` is about a name letter's
 -- width and `words` what the rest of the top line takes. They count how many letters fit. A cell `tall` or taller
 -- gets the full name size.
-L.RAID = { cell = { 98, 44 }, least = { 56, 26 }, most = { 144, 72 }, group = 5, groups = 8, seam = 2, pet = 0.5,
+L.RAID = { cell = { 98, 44 }, least = { 52, 26 }, most = { 144, 72 }, group = 5, groups = 8, seam = 2, pet = 0.5,
 	room = { seats = 3, mark = 11, gap = 1, hair = 2, harm = 14, foot = 2, ends = 2 },
-	letter = 6, words = 46, tall = 38, low = 30 }
+	letter = 6, words = 46, tall = 38, low = 30,
+	-- From `lines` tall, missing health is on a second line and a name gets the whole width. Under `loose` tall both are
+	-- smaller, so the number stays above the marks in the foot. `top`: from the bar's top to the name's capitals.
+	-- `apart`: between the two lines. `cap`: a capital's height as a factor of the font size. `icon`: a role icon with
+	-- its gap.
+	lines = 42, loose = 46, top = 2.5, apart = 2, cap = 0.8, icon = 11,
+	-- Narrower than `narrow` on one line, a cell has no room for a role icon, and thousands are short ("-3k").
+	narrow = 70,
+	-- The least width in a place written for a layout (ShyDock's Data/Places.lua). The narrowest screens need it.
+	tight = 47 }
 
--- Sizes the raid's cells and their pets' cells. Sets the name size, the letters that fit and the top line's lift.
--- Bumps `stamp` so a plate letters itself again (Plate:Arrange).
+-- Sizes the raid's cells and their pets' cells. Sets the name size, the most letters of a name (Plate:CutName takes off
+-- what doesn't fit), and where the texts are. Bumps `stamp` so a plate letters itself again (Plate:Arrange). Sets on the
+-- layout:
+--   lift   the name's height above the health bar's middle
+--   under  the same for missing health on a second line, nil on one line
+--   brief  one line in a narrow cell (R.narrow)
 function L.RaidCell(width, height)
 	local R, cell, pet = L.RAID, L.LAYOUTS.raid, L.LAYOUTS.raidpet
 	if cell.width == width and cell.height == height then return end
 	cell.width, cell.height = width, height
-	local name = height >= R.tall and 13 or height >= R.low and 12 or 11
-	cell.texts.name.size, cell.texts.health.size = name, name >= 13 and 9 or 8
-	cell.nameLimit = math.max(3, math.min(12, math.floor((width - R.words) / R.letter)))
+	local two = height >= R.lines
+	local small = two and (height < R.loose or width < R.narrow)
+	local name = not small and height >= R.tall and 13 or height >= R.low and 12 or 11
+	local number = name >= 13 and 9 or 8
+	cell.texts.name.size, cell.texts.health.size = name, number
+	cell.brief = not two and width < R.narrow
+	-- On one line every name gets as many letters as fit beside a role icon and the number.
+	local taken = R.words + (cell.brief and 0 or R.icon)
+	cell.nameLimit = two and 12 or math.max(3, math.min(12, math.floor((width - taken) / R.letter)))
 	local bar = height - cell.pad.top - cell.pad.bottom
-	cell.lift = math.floor(math.max(0, math.min(9, (bar - name) / 2 - 3)))
+	if two then
+		-- Measured on the shorter health bar of a cell with a power line.
+		local half = (bar - cell.bars[2].size) / 2
+		cell.lift = math.floor(half - R.top - name * R.cap / 2)
+		cell.under = cell.lift - math.ceil((name + number) * R.cap / 2 + R.apart)
+	else
+		cell.lift = math.floor(math.max(0, math.min(9, (bar - name) / 2 - 3)))
+		cell.under = nil
+	end
 	cell.stamp = (cell.stamp or 0) + 1
 	pet.width, pet.height = width, math.max(16, math.floor(height * R.pet + 0.5))
-	pet.nameLimit = cell.nameLimit + 2
+	pet.nameLimit = math.max(3, math.min(12, math.floor((width - R.words) / R.letter)))
 	pet.stamp = cell.stamp
 end
 

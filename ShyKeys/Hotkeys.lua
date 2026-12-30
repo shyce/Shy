@@ -696,6 +696,16 @@ function Hot.Take(opts, quiet)
 			if HotSet(state, key, "") then result.cleared = result.cleared + 1 end
 		end)
 		state.on, state.at = true, state.at or time()
+		-- A side key that keeps turning isn't on the board. Bind the key picked to strafe with instead, unless the key
+		-- that strafed before already gave it above.
+		for _, key in ipairs({ way.left, way.right }) do
+			local side = key == way.left and "STRAFELEFT" or "STRAFERIGHT"
+			local at = book.homeAt and book.homeAt[side]
+			if at and Hot.Keeps(key) and GetBindingAction(key) == HOT.steer[side] and GetBindingAction(at) ~= side then
+				local home = Hot.HomeOf(key, side, taken)
+				if home then homes[#homes + 1] = { key = key, home = home, command = side } end
+			end
+		end
 	end
 	-- Bind the homes.
 	local made, homed = {}, 0
@@ -1096,7 +1106,12 @@ function Hot.Settle(was)
 	Hot.Choices().over = now.over   -- first, because the picks below need it
 	local mine = Keys.Mine()
 	local from = {}              -- from[binding] = the key it was on
-	for _, entry in ipairs(mine and Hot.Yours(mine.opts) or EMPTY) do from[entry.from] = from[entry.from] or entry.key end
+	local yours = mine and Hot.Yours(mine.opts) or EMPTY
+	for _, entry in ipairs(yours) do from[entry.from] = from[entry.from] or entry.key end
+	-- If no listed key strafed, a key picked for strafing belongs to the side key that keeps turning (as in Choice.lua).
+	for _, entry in ipairs(yours) do
+		if entry.steer then from[entry.side] = from[entry.side] or entry.key end
+	end
 	local seen = {}
 	for _, list in ipairs({ now.keep, was.keep }) do
 		for key in pairs(list) do

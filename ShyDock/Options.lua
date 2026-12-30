@@ -73,7 +73,7 @@ local function BarsOpen()
 	if why then return false, why end
 	return true
 end
-local SIDES_WHY = { follows = "This layout sets them by your rows.", room = "No room beside your rows." }
+local SIDES_WHY = { follows = "This layout puts them beside your rows.", room = "No room beside your rows." }
 local function SidesOpen()
 	local open, why = BarsOpen()
 	if not open then return false, why end

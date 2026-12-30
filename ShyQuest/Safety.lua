@@ -453,7 +453,7 @@ T:Settings({
 	{ key = "stash.take", label = "Bank and mailbox", words = "errand quest items",
 		desc = "Your bank or mailbox becomes a stop when it holds something a quest needs." },
 	{ key = "stash.away", label = "Store for later", words = "errand bank deposit",
-		desc = "A bank you pass becomes a stop when you carry something no quest needs for a while." },
+		desc = "A bank on your way becomes a stop when you carry something you won't need for a while." },
 	{ key = "bags.sell", label = "Sell or drop", words = "errand vendor full bags space",
 		desc = "A nearby vendor becomes a stop when your bags are nearly full." },
 	{ key = "classQuests.on", label = "Class quests", words = "errand spells",
@@ -472,7 +472,7 @@ T:Settings({
 	{ key = "legacy.on", label = "Legacy points", words = "suggestion",
 		desc = "The quest window tells you when you have Legacy points to spend." },
 	{ key = "bags.room", label = "What to drop", words = "suggestion full bags space",
-		desc = "With no room for a quest item, the quest window names something you can drop." },
+		desc = "If you have no room for a quest item, the quest window suggests something to drop." },
 	{ key = "death.quotes", label = "Death quotes", words = "die dead body",
 		desc = "The quest window shows a quote each time you die." },
 

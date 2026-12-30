@@ -664,7 +664,7 @@ local function RememberSearch(text)
 	state.recentVer = state.recentVer + 1
 end
 
-local filters
+local filters, MidTarget   -- both are set further down
 local function RunSearch()
 	if search and search:HasFocus() then search:ClearFocus() end
 	if search then state.find = strtrim(search:GetText() or "") end
@@ -1357,7 +1357,7 @@ local function DrawBrief(width, cardH, showBrief)
 		wipe(briefRanked)
 		for i = 1, #ids do
 			local id = ids[i]
-			local ev = wl.Evaluate and wl.Evaluate(id, briefEval) or nil
+			local ev = wl.Evaluate and wl.Evaluate(id, nil, briefEval) or nil
 			local rec = brief.rankPool[i]
 			if not rec then
 				rec = {}
@@ -2267,7 +2267,7 @@ local function SideTarget()
 	return search
 end
 
-local function MidTarget()
+function MidTarget()
 	if not (list and list.n > 0) then return nil end
 	return list:Row(pad.mem.midIndex) or list:First()
 end
@@ -2592,7 +2592,7 @@ local function Draw(_, width, height)
 	if state.savedOnly then
 		found = ("%d saved"):format(#rows)
 	elseif state.wide then
-		found = #rows > 0 and ("nothing in %s, but %d elsewhere, lit on the left"):format(state.cat and state.cat.name or "it", #rows)
+		found = #rows > 0 and ("none in %s, but %d in the categories lit on the left"):format(state.cat and state.cat.name or "it", #rows)
 			or ("nothing anywhere for \"%s\""):format(state.find)
 	elseif ns.Waiting("browse") then
 		found = "asking the auction house..."

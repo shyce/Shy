@@ -29,6 +29,7 @@ local UI = Shy.UI
 --                                  Skips the title bar
 --   UI.PadAim(frame, to)           moves the pad to `to`, next frame. frame: ours, or the game window ours sits in
 --   UI.PadCard(card, first, close) hands over a card whenever it shows. B calls close()
+--   UI.PadWindow(frame, close)     the same for a frame that is a window but isn't made by UI.Window
 --   UI.PadFocus(frame)             gives the pad to one of the game's frames
 --   UI.PadSkip(frame, skip, all)   makes the pad pass over a frame. all: and everything on it
 --   UI.PadStop(frame)              makes the pad stop on a frame that has no click, such as a row with a tooltip
@@ -39,6 +40,8 @@ local UI = Shy.UI
 --                                  Return true if you used it. If nobody does, the pad moves on to the window docked
 --                                  on that side
 --   UI.PadGo(frame, to)            moves the pad to one of our windows, next frame. Nil `to`: where it starts
+--   UI.PadTo(frame, to)            moves the pad to `to` in the window that `frame` is in, next frame. Does nothing unless
+--                                  that window was handed over
 --   UI.PadPiece(frame, opts)       lets the View button reach a HUD piece
 --   UI.PadAsk(card, opts)          the same for a card with a question, such as a ready check. View goes there first
 --   UI.PadQuiet(fn, ...)           runs fn. Windows it opens don't take the pad from the one that has it
@@ -123,17 +126,29 @@ end
 function PAD.Target(frame, first)
 	UI.PadAim(frame, function() return PAD.shown[frame] and (first or PAD.First(frame)) or nil end)
 end
--- Waits a frame because a frame that just showed isn't laid out yet.
+-- Waits a frame because a frame that just showed isn't laid out yet. A control that isn't visible then is tried again for
+-- PAD.TRIES frames. A newer aim at the same frame replaces an older one that is still trying.
+PAD.TRIES = 5
+PAD.aims = setmetatable({}, { __mode = "k" })   -- frame -> the number of its newest aim
 function UI.PadAim(frame, to)
 	if not UI.PadOn() then return end
-	C_Timer.After(0, function()
-		if InCombatLockdown() or not (SmartNavigation and SmartNavigation.SetTargetButtonForFrame) then return end
-		if type(to) == "function" then to = to() end
-		if to and to:IsVisible() then
-			SmartNavigation:SetTargetButtonForFrame(frame, to)
-			if UI.PadAt() == to and UI.PadFootNow then UI.PadFootNow() end
+	local this = (PAD.aims[frame] or 0) + 1
+	PAD.aims[frame] = this
+	local tries = 0
+	local function Try()
+		if PAD.aims[frame] ~= this or InCombatLockdown() then return end
+		if not (SmartNavigation and SmartNavigation.SetTargetButtonForFrame) then return end
+		local at = to
+		if type(at) == "function" then at = at() end
+		if at and at:IsVisible() then
+			SmartNavigation:SetTargetButtonForFrame(frame, at)
+			if UI.PadAt() == at and UI.PadFootNow then UI.PadFootNow() end
+			return
 		end
-	end)
+		tries = tries + 1
+		if tries < PAD.TRIES and frame:IsVisible() then C_Timer.After(0, Try) end
+	end
+	C_Timer.After(0, Try)
 end
 function UI.PadFirst(frame, first)
 	PAD.first[frame] = first
@@ -509,6 +524,10 @@ function UI.PadGo(frame, to)
 		end)
 		if PAD.FootWake then PAD.FootWake() end
 	end)
+end
+function UI.PadTo(frame, to)
+	while frame and not PAD.shown[frame] do frame = frame:GetParent() end
+	if frame then UI.PadAim(frame, to) end
 end
 
 -- Moving between docked windows. Pushed past a window's last control, the pad goes to the nearest window on that side of the
@@ -1023,6 +1042,7 @@ function PAD.Window(box, close, piece)
 	box:HookScript("OnHide", PAD.Closed)
 	if box:IsShown() then PAD.Opened(box) end
 end
+function UI.PadWindow(frame, close) PAD.Window(frame, close) end
 
 -- UI.PadPiece(frame, opts): lets View reach a HUD piece. With no window open, View goes to the first piece, then the next one,
 -- and after the last back to the game. B goes back to the game too. The order is left to right, and top to bottom in a

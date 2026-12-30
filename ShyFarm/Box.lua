@@ -95,6 +95,10 @@ local function View()
 	local s = Session()
 	if not s then return Card.SAMPLE end
 	local view = Card.View(s)
+	-- "Type a price" in the menu opens the box for an item that has a price too.
+	if card and card.typing then
+		if view.want and view.want.item == card.typing then view.ask = card.typing else card.typing = nil end
+	end
 	view.room = Room()
 	if view.target.kind ~= "any" then
 		local spot = Spot(view.target)

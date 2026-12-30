@@ -126,14 +126,12 @@ end
 local WALK_DEPTH = 3
 
 local function WalkChildren(root, box, add, depth)
-	if not root or depth > WALK_DEPTH or (root.IsForbidden and root:IsForbidden()) then return end
-	if Shy.Sealed and Shy.Sealed(root) then return end
+	if not root or depth > WALK_DEPTH or not Shy.CanReach(root) then return end
 	if not root.GetNumChildren or root:GetNumChildren() <= 0 then return end
 	local children = { root:GetChildren() }
 	for i = 1, #children do
 		local c = children[i]
-		if c and not (c.IsForbidden and c:IsForbidden()) and not (Shy.Sealed and Shy.Sealed(c))
-			and not c.shyControl and not c.shyButton and not IsOtherBox(c, box)
+		if c and Shy.CanReach(c) and not c.shyControl and not c.shyButton and not IsOtherBox(c, box)
 			and not (Shy.Housings and Shy.Housings.Is and Shy.Housings.Is(c)) then
 			if IsPanel(c) or IsPlate(c) then
 				add(c)

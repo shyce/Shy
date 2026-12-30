@@ -27,6 +27,7 @@
 --   :BarButton(key, opts)   adds a button to the map's top bar (Controls.lua)
 --   :Dungeon(map, boss)   opens the dungeon journal. map: the dungeon's instance map, nil for the full list. boss: its
 --                    number in the dungeon's order, or nil
+--   :DungeonWorth(map)   what a dungeon has for you (DungeonWorth.lua, Worth.Of), or nil if the journal hasn't got it
 --   :PickSpot(fn)    calls fn(map, x, y) with your next left click on the map (details below)
 --   :Drops(item)     where an item drops, or nil: { { map, name, boss, chance, source }, ... }. name: the dungeon.
 --                    boss: nil for trash. chance: percent, or nil. source: "forever", "seen" or "classic"
@@ -44,9 +45,9 @@ local T = Shy:NewAddon(ADDON, {
 	savedVariables = "ShyMapsDB",
 	-- For setup codes you give to others. The settings under `mine` are never put in one.
 	share = { settings = "coords directions drops dungeons flights fog follow followSmart friends guild journal links notesOn on overlay "
-		.. "overlayMarks overlayNight overlayOpacity places quietInside rares remember routes spirits style travel zones",
+		.. "overlayMarks overlayNight overlayOpacity places quietInside rares remember spirits style travel zones",
 		places = "windowScale", mine = "journal.open notesFromGroup share shareGuild want windowHome",
-		items = { ["journal.sort"] = { "chance", "upgrade" } } },
+		items = { ["journal.sort"] = { "chance", "upgrade" }, ["journal.view"] = { "3d", "map" } } },
 	defaults = {
 		on = true,
 		style = "terrain",  -- "terrain" (the ground from above) | "drawn" (the game's map art)
@@ -55,7 +56,6 @@ local T = Shy:NewAddon(ADDON, {
 		follow = true,      -- keep you in view as you move
 		followSmart = true, -- with follow: show more of the way ahead instead of centering on you
 		flights = true,
-		routes = true,      -- lines between flight points you know
 		travel = true,      -- boats, zeppelins and the tram
 		dungeons = true,
 		spirits = true,
@@ -82,7 +82,8 @@ local T = Shy:NewAddon(ADDON, {
 		overlayMarks = 0.6,     -- opacity of you, your trail and the pins on the overlay
 		views = {},         -- [map] = { zoom, x, y }. A zoom of 1 shows the whole map
 		last = {},          -- [character] = { map, zone }: the map shown at the last close, and the zone you were in
-		journal = { open = false, forMe = true, sort = "chance" },   -- DungeonWindow.lua
+		-- DungeonWindow.lua. view: "map" (flat, one floor at a time) or "3d"
+		journal = { open = false, forMe = true, sort = "chance", view = "map" },
 		want = {},          -- [item] = true: drops you starred in the journal
 		drops = true,       -- item tooltips say which boss drops it
 		-- [instance map][creature] = { k = kills looted, n = its name, i = { [item] = times } } (DungeonSeen.lua)
@@ -92,9 +93,9 @@ local T = Shy:NewAddon(ADDON, {
 		run = false,
 		runs = {},          -- finished runs, newest first: { map, at, took, killed, of }
 	},
-	-- Kept when you reset the settings. sharedOn: see OnLoad.
-	keep = { views = true, last = true, seen = true, doors = true, run = true, runs = true, sharedOn = true, notes = true, drawings = true,
-		noteId = true },
+	-- Kept when you reset the settings. sharedOn and flatFirst: see OnLoad.
+	keep = { views = true, last = true, seen = true, doors = true, run = true, runs = true, sharedOn = true, flatFirst = true,
+		notes = true, drawings = true, noteId = true },
 })
 ns.T = T
 
@@ -189,8 +190,10 @@ end
 
 function T:ShowMap(map)
 	if not (self:IsOn() and ns.Window and ns.View) then return false end
-	if not ns.Window.Shown() then ns.Window.Set(true) end
+	-- The map is set before the window opens. Otherwise the window opens on your zone, and the change of map fades in
+	-- from an empty canvas.
 	if map then ns.View.Open(map) end
+	if not ns.Window.Shown() then ns.Window.Set(true) end
 	return true
 end
 
@@ -265,7 +268,6 @@ local function HasRares() return ns.Rares ~= nil and ns.Rares.Can() end
 ns.SWITCHES = {
 	{ key = "zones", label = "Place names" },
 	{ key = "flights", label = "Flight points" },
-	{ key = "routes", label = "Flight routes", offered = HasWay },
 	{ key = "travel", label = "Boats and zeppelins", offered = HasWay },
 	{ key = "dungeons", label = "Dungeon entrances" },
 	{ key = "spirits", label = "Spirit healers" },
@@ -287,7 +289,7 @@ local MENU = {
 	{ "In town", { "flights", "town", "spirits" } },
 	{ "In the world", { "rares", "dungeons", "travel", "places", "directions", "links" } },
 	{ "People", { "friends", "guild" } },
-	"zones", "routes", "notesOn", "coords",
+	"zones", "notesOn", "coords",
 }
 local FOG = { { "faded", "Faded" }, { "clear", "As explored" }, { "hidden", "Hidden" } }
 
@@ -465,7 +467,12 @@ function T:OnLoad()
 	self:Once("sharedOn", function(settings)
 		settings.friends, settings.share = true, true
 	end)
-	self.db.window = nil   -- a setting that's gone
+	-- The journal's 3D view was the default once, and defaults are saved with the settings. Switch to the flat map, one
+	-- time.
+	self:Once("flatFirst", function(settings)
+		if settings.journal then settings.journal.view = "map" end
+	end)
+	self.db.window, self.db.routes = nil, nil   -- settings that are gone
 end
 
 -- Whether the map should be clear now ("Clear in instances"). The layers for friends, guild, boats and notes check it.
@@ -523,6 +530,15 @@ end
 function T:Dungeon(map, boss)
 	if ns.Journal and ns.Journal.Open then ns.Journal.Open(map, boss) end
 end
+
+function T:DungeonWorth(map)
+	local book = ns.Dungeons and ns.Dungeons.Book(map)
+	local worth = book and ns.Journal and ns.Journal.Worth
+	return worth and worth.Of(book.one) or nil
+end
+
+-- Rows for the Shy menu (Shy.WriteMenu).
+T.menuRows = { { "Dungeons", glyph = "sword", open = function() T:Dungeon() end } }
 
 function T:Drops(item)
 	return ns.Dungeons and ns.Dungeons.Drops and ns.Dungeons.Drops(item) or nil

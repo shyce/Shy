@@ -188,6 +188,8 @@ function UI.Panel(f, opts)
 		-- Look options for this panel only. UI.LookOption reads them before yours.
 		f.shyOptions = opts.options
 		f.shyWindow = opts.window and true or nil   -- some looks draw windows and screen pieces differently
+		-- bar: false for a window without a title bar. Some looks draw one on every window otherwise.
+		f.shyBarless = opts.window and opts.bar == false or nil
 		-- looks: false for a piece without a look, or { to, inset } to fit the look to that frame. A panel with a look
 		-- draws its fill, strip and gloss some sublevels higher: the look's art uses BACKGROUND -8, -7 and -5 to -3.
 		local looks = opts.looks ~= false and (opts.hud or opts.cap or opts.look or opts.window or opts.looks) and true or false

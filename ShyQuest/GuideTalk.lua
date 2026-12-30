@@ -606,11 +606,12 @@ local function LetGo()
 	end
 end
 
--- Closes a leftover quest page the way its button does, then the window if it's still up.
+-- Closes a leftover quest page the way its button does, then the window if it's still up. Not in gamepad mode: hiding a
+-- game window from our code taints its gamepad state, and the game hides this one itself on QUEST_FINISHED.
 local function PutAway(quest)
 	Note("-> put away", quest)
 	if QuestGetAutoAccept() then AcknowledgeAutoAcceptQuest() else CloseQuest() end
-	if QuestFrame:IsShown() and not InCombatLockdown() then HideUIPanel(QuestFrame) end
+	if QuestFrame:IsShown() and not InCombatLockdown() and not Shy.UI.PadOn() then HideUIPanel(QuestFrame) end
 end
 
 -- Reads the open list again.

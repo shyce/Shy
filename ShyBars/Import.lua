@@ -29,7 +29,12 @@ local floor, ceil, max, min, abs = math.floor, math.ceil, math.max, math.min, ma
 local Import = {}
 ns.Import = Import
 
-local K = { exact = 100 }
+local K = {
+	exact = 100,
+	hops = 8,        -- most frames between a bar and the screen
+	near = 1,        -- units: bars closer than this are in the same place
+	alike = 0.02,    -- button sizes that differ by a smaller share are the same
+}
 
 -- Rounds to a hundredth, so float noise doesn't end up in the settings.
 local function Exact(v) return floor(v * K.exact + 0.5) / K.exact end
@@ -104,7 +109,40 @@ local function Hidden(frame)
 	return not issecretvalue(shown) and shown ~= true
 end
 
--- Returns the size, spacing and position of the first n buttons, or nil if one can't be read.
+-- Where an anchor point is on a rectangle: shares of its width and height from the bottom left corner.
+local function Shares(point)
+	return point:find("LEFT") and 0 or point:find("RIGHT") and 1 or 0.5, point:find("BOTTOM") and 0 or point:find("TOP") and 1 or 0.5
+end
+
+-- The point of the screen that a game bar is anchored to, directly or through other frames: the main bar hangs on the
+-- menu, which is centered at the bottom. A bar of ours on the same point stays beside the game's frames when the window
+-- changes size.
+local function Anchor(frame)
+	for _ = 1, K.hops do
+		if frame:GetNumPoints() < 1 then break end
+		local _, to, relative = frame:GetPoint(1)
+		if type(relative) ~= "string" or issecretvalue(relative) then break end
+		if to == nil or to == UIParent then return relative end
+		frame = to
+	end
+	return "BOTTOMLEFT"
+end
+
+-- The position { boxPoint, screenPoint, x, y } of a rectangle on the screen, from the given point of both.
+local function Pin(anchor, left, bottom, width, height)
+	local x, y = Shares(anchor)
+	return { anchor, anchor, Exact(left + (width - UIParent:GetWidth()) * x), Exact(bottom + (height - UIParent:GetHeight()) * y) }
+end
+
+-- The left and bottom edge of a rectangle at a position.
+local function Spot(point, width, height)
+	local x, y = Shares(point[1])
+	local across, up = Shares(point[2])
+	return UIParent:GetWidth() * across + point[3] - width * x, UIParent:GetHeight() * up + point[4] - height * y
+end
+
+-- Returns the size, spacing and position of the first n buttons, or nil if one can't be read. left and bottom are the
+-- corner of the position, in UIParent units.
 local function Measure(game, n)
 	local rects = Rects(game.cells, n)
 	if not rects then return nil end
@@ -112,18 +150,23 @@ local function Measure(game, n)
 	local size = first[3] - first[1]
 	local gap
 	if n > 1 then gap = Gap(first, rects[2], size) end
-	local left, bottom = first[1], first[2]
+	local left, bottom, right, top = first[1], first[2], first[3], first[4]
 	for _, r in ipairs(rects) do
-		left, bottom = min(left, r[1]), min(bottom, r[2])
+		left, bottom, right, top = min(left, r[1]), min(bottom, r[2]), max(right, r[3]), max(top, r[4])
 	end
-	return { size = Exact(size), spacing = Exact(gap or 0), point = { "BOTTOMLEFT", "BOTTOMLEFT", Exact(left), Exact(bottom) } }
+	return { size = Exact(size), spacing = Exact(gap or 0), left = left, bottom = bottom,
+		point = Pin(Anchor(game.frame), left, bottom, right - left, top - bottom) }
+end
+
+local function GameBar(id)
+	for _, bar in ipairs(Shy.Bars.Game()) do
+		if bar.id == id then return bar end
+	end
+	return nil
 end
 
 function Import.Read(id)
-	local game
-	for _, bar in ipairs(Shy.Bars.Game()) do
-		if bar.id == id then game = bar end
-	end
+	local game = GameBar(id)
 	local frame = game and game.frame
 	if not frame then return nil end
 	local A, SHOW = Enum.EditModeActionBarSetting, Enum.ActionBarVisibleSetting
@@ -193,47 +236,164 @@ local function Filled(id)
 	return false
 end
 
--- Places a bar the game has turned off, which can't be measured. It gets the main bar's button size and spacing. Bars 2
--- and 3 go above the rows over the main bar, 4 and 5 are columns at the right edge. Bars 6 to 8 stay where they are.
+-- The height the game leaves for the bars at the right edge (EditModeManagerFrame:UpdateRightActionBarPositions). nil if
+-- it can't be read.
+local GAP = { map = 10, menu = 24 }
+local function Room()
+	local map, menu = Number(MinimapCluster:GetBottom()), Number(MicroButtonAndBagsBar:GetTop())
+	if not (map and menu) then return nil end
+	local screen = UIParent:GetEffectiveScale()
+	local room = map * MinimapCluster:GetEffectiveScale() / screen - GAP.map
+		- menu * MicroButtonAndBagsBar:GetEffectiveScale() / screen - GAP.menu
+	return room > 0 and room or nil
+end
+
+-- The left and bottom edge of our bar's first n buttons, where it is now or where it will be made. UIParent units.
+local function Ours(id)
+	local set, bar = T.db.bars[id], ns.Bar.Get(id)
+	local left, bottom
+	if bar then left, bottom = Shy.UI.ScreenRect(bar.box, true) end
+	if not left then left, bottom = Spot(set.point, ns.Bar.Measure(set)) end
+	return left + set.padding, bottom + set.padding
+end
+
+local function Home(id)
+	local bar = ns.Bar.Get(id)
+	if bar then Shy.HUD.SetHome(bar.box, T.db.bars[id].point) end
+end
+
+-- Gives our bar the place, size and shape of the game's. In the game, bars 2 and 3 move with the main bar, so they do
+-- the same if ours isn't where the game's is, or has another size. Returns false if the game's can't be measured, or if
+-- that would put ours off the screen.
+local FOLLOWS = { bar2 = true, bar3 = true }
+local function FromGame(id)
+	local read = Import.Read(id)
+	local at = seen[id]
+	if not (read and read.point and at) then return false end
+	local set, size, spacing, point = T.db.bars[id], read.size, read.spacing, read.point
+	local base = FOLLOWS[id] and Import.Read("bar1") and seen.bar1
+	if base then
+		local main = T.db.bars.bar1
+		local left, bottom = Ours("bar1")
+		local k = main.size / base.size
+		if abs(left - base.left) > K.near or abs(bottom - base.bottom) > K.near or abs(k - 1) > K.alike then
+			size, spacing = Exact(size * k), Exact(spacing * k)
+			left, bottom = left + (at.left - base.left) * k, bottom + (at.bottom - base.bottom) * k
+			local width, height = ns.Bar.Measure({ buttons = read.buttons, columns = read.columns, grow = read.grow, size = size,
+				spacing = spacing, padding = 0, stagger = 0 })
+			if left < 0 or bottom < 0 or left + width > UIParent:GetWidth() or bottom + height > UIParent:GetHeight() then return false end
+			point = Pin(point[2], left, bottom, width, height)
+		end
+	end
+	set.buttons, set.columns, set.grow, set.padding, set.stagger = read.buttons, read.columns, read.grow, 0, 0
+	set.size, set.spacing, set.point, set.unplaced = size, spacing, point, nil
+	Home(id)
+	return true
+end
+
+-- Places a bar that FromGame can't. It gets the main bar's button size and spacing. Bars 2 and 3 go above the rows over
+-- the main bar, 4 and 5 are columns at the right edge. Bars 6 to 8 stay where they are.
 -- lost: id -> true for the bars that still have to be placed.
 local ROWS, COLUMNS = { "bar2", "bar3" }, { bar4 = "bar5", bar5 = "bar4" }
 local function Place(id, lost)
 	local bars = T.db.bars
 	local set, main = bars[id], bars.bar1
-	local size, spacing, at = main.size, main.spacing, main.point
+	local size, spacing = main.size, main.spacing
 	if COLUMNS[id] then
 		local other = COLUMNS[id]
 		local p = bars[other].on and not lost[other] and bars[other].point
 		set.columns, set.grow = 1, "rightdown"
 		-- Left of the other column if that one has its place already.
-		set.point = p and { p[1], p[2], p[3] - spacing - size, p[4] } or { "RIGHT", "RIGHT", -ns.K.side, 0 }
+		if p then
+			set.point = { p[1], p[2], p[3] - spacing - size, p[4] }
+		else
+			-- Where Edit Mode puts its first one, shrunk like there to fit between the minimap and the menu.
+			local room, tall = Room(), NUM_ACTIONBAR_BUTTONS * (size + spacing) - spacing
+			local k = room and min(1, room / tall) or 1
+			size, spacing = Exact(size * k), Exact(spacing * k)
+			set.point = { "RIGHT", "RIGHT", RIGHT_ACTION_BAR_DEFAULT_OFFSET_X * k, RIGHT_ACTION_BAR_DEFAULT_OFFSET_Y * k }
+		end
 	elseif id == "bar2" or id == "bar3" then
 		local function Tall(bar)
 			local lines = ceil(bar.buttons / bar.columns)
 			return lines * bar.size + (lines - 1) * bar.spacing
 		end
-		local top = at[4] + Tall(main)
+		local left, bottom = Ours("bar1")
+		local top = bottom + Tall(main)
 		for _, other in ipairs(ROWS) do
 			local bar = bars[other]
-			local p = bar.point
-			if other ~= id and bar.on and not lost[other] and p[1] == at[1] and abs(p[3] - at[3]) < size then
-				top = max(top, p[4] + Tall(bar))
+			if other ~= id and bar.on and not lost[other] then
+				local x, y = Ours(other)
+				if abs(x - left) < size then top = max(top, y + Tall(bar)) end
 			end
 		end
-		set.columns, set.grow = main.columns, main.grow
-		set.point = { at[1], at[2], at[3], top + spacing }
+		set.columns, set.grow, set.padding, set.stagger = main.columns, main.grow, 0, 0
+		set.size, set.spacing, set.buttons = size, spacing, NUM_ACTIONBAR_BUTTONS
+		local width, height = ns.Bar.Measure(set)
+		set.point = Pin(main.point[2], left, top + spacing, width, height)
 	else
+		set.unplaced = nil
 		return
 	end
 	set.size, set.spacing, set.buttons = size, spacing, NUM_ACTIONBAR_BUTTONS
-	local bar = ns.Bar.Get(id)
-	if bar then Shy.HUD.SetHome(bar.box, set.point) end
+	set.unplaced = nil
+	Home(id)
 end
 
--- again: our bars were in use already, so the ones that are on and have buttons on them stay on. The game's switches
--- don't follow ours, and can still have those bars off.
+-- Whether one of our layouts is in use, which places the bars.
+function Import.Laid()
+	local console = Shy.Console
+	return (console and console.Active and console.Active()) and true or false
+end
+
+-- Places the bars that were off in the game when they were copied and are on now. Follow.lua turns them on in the game
+-- first, which gives them their places there. While T.db.unread is "hidden", a bar the game hasn't placed yet waits for
+-- Import.Again.
+function Import.PlaceNeeded()
+	if Import.Laid() then return end
+	local bars = T.db.bars
+	local lost = {}
+	for _, id in ipairs(ns.IDS) do
+		local set = bars[id]
+		if set.on == true and set.unplaced == true and not FromGame(id) and T.db.unread ~= "hidden" then lost[id] = true end
+	end
+	for _, id in ipairs(ns.IDS) do
+		if lost[id] then
+			Place(id, lost)
+			lost[id] = nil   -- the next one can be placed against it
+		end
+	end
+end
+
+-- Older versions saved a position from the bottom left corner, so the bars left the game's menu when the window changed
+-- size. Saves it from the point the game uses. A row that is where the game had it in a window of another width moves
+-- back, and the other rows move along. Needs the game's layout to be applied.
+local ROW = { "bar1", "bar2", "bar3" }
+function Import.Repin()
+	if Import.Laid() then return end
+	local bars = T.db.bars
+	local by
+	for _, id in ipairs(ROW) do
+		local set = bars[id]
+		if set.point[1] ~= "BOTTOMLEFT" then return end
+		local read = id == "bar1" and Import.Read(id)
+		if read and read.point and read.point[1] ~= "BOTTOMLEFT" then
+			local at = seen[id]
+			local same = abs(set.point[4] - at.bottom) <= K.near and abs(set.size / at.size - 1) <= K.alike
+				and set.columns == read.columns
+			by = { anchor = read.point[2], x = same and at.left - set.point[3] or 0 }
+		end
+		if not by then return end
+		local width, height = ns.Bar.Measure(set)
+		set.point = Pin(by.anchor, set.point[3] + by.x, set.point[4], width, height)
+		Home(id)
+	end
+end
+
+-- again: our bars were in use already, so the ones that are on and have buttons on them stay on, even if the game has
+-- them off.
 function Import.Run(again)
-	local db, hidden, lost = T.db, false, {}
+	local db, hidden = T.db, false
 	for _, id in ipairs(ns.IDS) do
 		local read, fight, unread = Import.Read(id)
 		hidden = hidden or unread == true
@@ -241,19 +401,10 @@ function Import.Run(again)
 			local set = db.bars[id]
 			local stays = again and not read.on and set.on == true and Filled(id)
 			for key, value in pairs(read) do set[key] = value end
-			if stays then
-				set.on = true
-				lost[id] = read.point == nil or nil
-			end
+			set.unplaced = read.point == nil or nil
+			if stays then set.on = true end
 			Rule(id, fight)
-			local bar = ns.Bar.Get(id)
-			if bar and read.point then Shy.HUD.SetHome(bar.box, set.point) end
-		end
-	end
-	for _, id in ipairs(ns.IDS) do
-		if lost[id] then
-			Place(id, lost)
-			lost[id] = nil   -- the next one can be placed against it
+			if read.point then Home(id) end
 		end
 	end
 	db.imported, Import.again = true, nil
@@ -262,9 +413,7 @@ end
 
 -- Not while one of our layouts is in use, since that places the bars.
 function Import.Again()
-	if not (T:IsOn() and T.db.unread == "hidden") then return end
-	local console = Shy.Console
-	if console and console.Active and console.Active() then return end
+	if not (T:IsOn() and T.db.unread == "hidden") or Import.Laid() then return end
 	for _, id in ipairs(ns.IDS) do
 		local _, _, unread = Import.Read(id)
 		if unread then return end

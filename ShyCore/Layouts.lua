@@ -211,6 +211,20 @@ local theirs = false
 -- asked: set while Unsaved runs, so that a pick doesn't count as unsaved.
 local worn = { n = 0, kept = 0, top = 0, stood = {} }
 
+-- Editor.lua changes a key when the realm's name becomes known. That isn't a layout the player renamed or switched to,
+-- so Seen mustn't find a difference.
+Shy:On("SHY_LAYOUTS", function(what, old, new)
+	if what ~= "renamed" then return end
+	kept.row = nil
+	for i, key in ipairs(known or {}) do
+		if key == old then known[i] = new end
+	end
+	if on == old then on = new end
+	for count, key in pairs(worn.stood) do
+		if key == old then worn.stood[count] = new end
+	end
+end)
+
 -- Compares the layouts with the last time and fires SHY_LAYOUTS.
 local function Seen()
 	local info, count = Store()
@@ -277,6 +291,21 @@ events:SetScript("OnEvent", function(_, event)
 	if Shy.Bare() or due then return end
 	due = true
 	C_Timer.After(0, Later)
+end)
+
+-- A specialization has a separate active layout. The game puts it on at PLAYER_SPECIALIZATION_CHANGED, maybe without
+-- EDIT_MODE_LAYOUTS_UPDATED. It runs a frame later because the game's frames have to be placed first.
+local Respec = Shy.Clocked("Layouts: specialization", function()
+	Stale()
+	local editor = HUD.Editor
+	if editor and editor.Follow and not editor.Passing() then editor.Follow() end
+	if HUD.Relaid and not InCombatLockdown() then HUD.Relaid() end
+	Seen()
+end)
+local spec = CreateFrame("Frame")
+spec:RegisterUnitEvent("PLAYER_SPECIALIZATION_CHANGED", "player")
+spec:SetScript("OnEvent", function()
+	if not Shy.Bare() then C_Timer.After(0, Respec) end
 end)
 
 EventRegistry:RegisterCallback("EditMode.Enter", function()

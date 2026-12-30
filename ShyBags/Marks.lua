@@ -264,3 +264,9 @@ function T:Needed(test)
 	needs[#needs + 1] = test
 	self:RefreshMarks()
 end
+
+-- Whether one of your quests needs the item in that slot, now or later. A leftover from a finished quest isn't needed.
+function T:QuestNeeds(id, bag, slot)
+	local when = Marks.Stands(id, bag, slot)
+	return when == "now" or when == "later"
+end

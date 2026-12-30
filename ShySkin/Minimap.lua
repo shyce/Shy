@@ -2335,6 +2335,7 @@ ns.Module({
 		if not m.on then
 			PIECE.on = false
 			PIECE.Stand()
+			Shy.HUD.SetHousing(MinimapCluster, nil)
 			SetShape(false)
 			want = false
 			ns.AfterCombat(STAND, Stand)

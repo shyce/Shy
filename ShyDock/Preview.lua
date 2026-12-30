@@ -84,36 +84,36 @@ local STYLE_WORDS = {
 	bookends = "Chat, your bars and the meter in one band, with a tall side bar at each end.",
 	flanks = "Your bars in the middle with a tall side bar either side. Chat and the meter keep the corners.",
 	open = "Your side bars sit on low shelves at both ends, as big as your other bars.",
-	stack = "Your side bars stack as rows over your bars in one tall block. You and your target stand at its ends.",
-	horizon = "Everything in one low line along the floor, so you see more of the world.",
-	hearth = "The map sits in the middle of the floor, with your bars either side.",
-	fineline = "Two rows of bars and a slim chat. Your party sits between you and your target.",
-	throwback = "You and your target in the top left, two bars up the right side. The way it all began.",
-	center = "Your frames sit either side of your character, with your bars under your feet.",
+	stack = "Your side bars stack as rows over your bars in one tall block, with your frame and your target's at either end.",
+	horizon = "Everything in one low line along the bottom, so you see more of the world.",
+	hearth = "The map is bottom middle, with your bars either side.",
+	fineline = "Two rows of bars and a slim chat. Your party goes between your frame and your target's.",
+	throwback = "Your frame and your target's in the top left, two blocks of buttons down the right. It's laid out like the original game.",
+	center = "Your frames go either side of your character, with your bars under your feet.",
 	wings = "A slim column down each side with a tall bar inside it. Chat and your group on the left, the map, quests and meter on the right.",
-	zen = "One quiet line: you, your main bar, your target. Point at it and the rest opens out to both sides.",
-	minimal = "One bar under your feet and your frames close beside you. Point at it and the rest opens up and out.",
-	twin = "Your cooldowns sit in the middle of the floor, with a block of bars either side.",
-	healer = "Your group sits in a row right under your character. Your frames stand at its ends.",
-	healerside = "Your group stands left of your character, where many healers keep it.",
-	lifeline = "Your group stands on chat, bottom left. Your bars stay on the floor.",
+	zen = "Just your frame, your main bar and your target's frame in one line. Point at it to see the rest.",
+	minimal = "One bar under your feet, with your frames close beside you. Point at it to see the rest.",
+	twin = "Your bars in one strip of three blocks, with your cooldowns right above the middle one.",
+	healer = "Your group goes in a row right under your character, with your frame and your target's at either end.",
+	healerside = "Your group goes left of your character, where many healers like it.",
+	lifeline = "Your group goes above chat, bottom left. Your bars stay along the bottom.",
 	tank = "Your party beside you, the threat list beside your target.",
 	tavern = "Two chats. General and whispers on the left, party and combat on the right.",
-	porch = "A bar runs along the top of chat and another along the meter. You and your target sit on them.",
-	compass = "Your map moves to the top left with your group under it. Quests keep the top right.",
-	duel = "You and your target stand face to face, each with a side bar hanging under the frame.",
-	spine = "Your cooldowns lift to your feet with your frames at their ends. One bar stays, and the rest shows when you point at it.",
+	porch = "One bar on top of chat and another on top of the meter. Your frame and your target's go above them.",
+	compass = "Your map is top left with your group under it. Quests stay top right.",
+	duel = "Your frame and your target's face each other, each with a side bar under it.",
+	spine = "Your cooldowns go right under your feet, with your frame and your target's at either end. You see one bar. Point at it to see the rest.",
 }
 P.STYLE_WORDS = STYLE_WORDS
 -- Shown under the layout's picture. 18 letters at most, or it gets cut off.
 P.STYLE_SHORT = {
 	console = "One joined band", bookends = "Tall bars at ends", flanks = "Tall side bars", open = "Shelves either end",
 	stack = "One tall stack", horizon = "One low line", hearth = "Map in the middle",
-	fineline = "Party in between", minimal = "One bar, that's it",
-	throwback = "As it all began", center = "Frames beside you", wings = "A column each side", zen = "One quiet line",
+	fineline = "Party in between", minimal = "Just one bar",
+	throwback = "Like the original", center = "Frames beside you", wings = "A column each side", zen = "One simple line",
 	twin = "Two mirrored decks", tavern = "Two chat windows",
 	healer = "Group under you", healerside = "Group left of you", lifeline = "Group on chat", tank = "Party and threat",
-	porch = "Bars on the roofs", compass = "Map top left", duel = "Bars under frames", spine = "Cooldowns up close",
+	porch = "Bars above chat", compass = "Map top left", duel = "Bars under frames", spine = "Cooldowns up close",
 }
 -- The choices for where the map goes (Console.LOW).
 P.WAYS = {
@@ -220,6 +220,11 @@ P.DESIGN_WORDS = {
 	hearth = {
 		{ back = "Three rows of bars, one down the right edge." },
 		{ differs = "Two rows of bars. None down the right edge." },
+	},
+	twin = {
+		{ line = "Your cooldowns are bottom middle, with a block of bars either side.",
+			back = "Cooldowns back between the bars." },
+		{ differs = "A third block of bars in the middle." },
 	},
 }
 P.DESIGN = { new = "New design", earlier = "Earlier design", tip = "New design: %s",
@@ -463,7 +468,8 @@ local BLOCKS = {
 	-- For P.Blocks.Game:
 	--   BASE    the main bar
 	--   STACK   the rows the game puts above it, in order, each with its field in a P.Steps table
-	--   SIDES   the side bars, outer one first, SIDE_GAP apart, each with its id in Shy.Bars
+	--   SIDES   the side bars, outer one first, SIDE_GAP apart
+	--   AURAS   ShyBuffs' boxes, by their piece in the written places (Places.lua)
 	--   DEEP    how many frames to follow an anchor through
 	--   UNITS   our unit frames, each with its block's kind
 	--   PLAIN   the game's unit frames, for when ours are off. The frame is larger than its art by `inset`: left, bottom,
@@ -471,7 +477,8 @@ local BLOCKS = {
 	--   CAP_LOW   how far a gryphon starts under the main bar
 	BASE = "MainActionBar",
 	STACK = { { "MultiBarBottomRight", "bar3" }, { "MultiBarBottomLeft", "bar2" } },
-	SIDES = { { "MultiBarRight", "right", "bar4" }, { "MultiBarLeft", "left", "bar5" } },
+	SIDES = { { "MultiBarRight", "right" }, { "MultiBarLeft", "left" } },
+	AURAS = { buffs = "shybuffs-shelf", debuffs = "shybuffs-debuffs" },
 	SIDE_GAP = 5, DEEP = 4, CAP_LOW = 20, rects = {},
 	UNITS = { { "player", "you" }, { "pet", "you", small = true }, { "target", "target" },
 		{ "targettarget", "target", small = true }, { "focus", "focus", small = true }, { "party", "group" } },
@@ -526,6 +533,12 @@ function P.Blocks.Plan(g, now, c, out, added)
 		local block = Block(out, "bars", x - w, y, x + w, y + g.button + g.gap)
 		block.apart, block.outline = true, reveal and bar ~= "main" or nil
 		block.added = added and added[bar] or nil
+	end
+	local apart = g.apart
+	if apart and apart.on then
+		local half = (apart.columns * g.pitch - g.gap) / 2
+		local block = Block(out, "bars", apart.x - half, apart.y, apart.x + half, apart.y + apart.lines * g.pitch)
+		block.apart, block.added = true, added and added[apart.bar] or nil
 	end
 	local with = BLOCKS.with
 	local threat = Shy.addons.Threat
@@ -801,8 +814,7 @@ function P.Blocks.Game(preset, bars, out)
 	out.n = 0
 	local wide, tall = UIParent:GetWidth(), UIParent:GetHeight()
 	local half = wide / 2
-	-- On Classic the meters go where they do on Modern (Meter.lua). The copy of Classic that Layout.PlateUp makes, for our
-	-- cooldown manager, has Modern's chat too.
+	-- The copy of Classic that Layout.PlateUp makes, for our cooldown manager, has Modern's chat.
 	local modern = preset == Enum.EditModePresetLayouts.Classic and L.Shipped(Enum.EditModePresetLayouts.Modern) or nil
 	local Rect = Reader(layout, L.Plated() and modern or nil)
 	local function Put(kind, l, b, r, t)
@@ -813,7 +825,7 @@ function P.Blocks.Game(preset, bars, out)
 	Foot(layout, Rect, Put, On)
 
 	-- The side bars
-	local with, sides, over = {}, {}, 0
+	local sides, over = {}, 0
 	for _, def in ipairs(BLOCKS.SIDES) do
 		if On(def) then
 			local l, b, r, t = Rect(_G[def[1]], 0)
@@ -821,7 +833,6 @@ function P.Blocks.Game(preset, bars, out)
 				local at = { l - over, b, r - over, t }
 				Put("sides", at[1], at[2], at[3], at[4])
 				over = over + (r - l) + BLOCKS.SIDE_GAP - RIGHT_ACTION_BAR_DEFAULT_PADDING_X
-				with[def[3]] = at
 				sides[#sides + 1] = at
 			end
 		end
@@ -836,8 +847,6 @@ function P.Blocks.Game(preset, bars, out)
 			local block = at and Put(def[2], at[1], at[2], at[3], at[4])
 			if block then block.small = def.small end
 		end
-		with.units = places
-		if modern then with.units = frames:GamePlaces(modern) or places end
 	else
 		for _, def in ipairs(BLOCKS.PLAIN) do
 			local l, b, r, t = Rect(_G[def[2]], 0)
@@ -851,16 +860,17 @@ function P.Blocks.Game(preset, bars, out)
 	local ml, mb, mr, mt, ours = MapAt(cl, cb, cr, ct)
 	local map = Put("map", ml, mb, mr, mt)
 	if map then map.game = not ours or nil end
-	local shelf, harms = Shy.HUD.Find("shybuffs-shelf"), Shy.HUD.Find("shybuffs-debuffs")
-	if ml and shelf and harms and Shy.HUD.InLayout(shelf) then
-		local right, top = ml - Console.SEAM, mt
-		for _, box in ipairs({ shelf, harms }) do
-			if Shy.HUD.InLayout(box) then
+	-- The written places of the pieces the game doesn't place. x is from the middle of the screen.
+	local set = ns.Places.Set(ns.Places.GAME, nil, wide, tall, true)
+	local shelf = Shy.HUD.Find("shybuffs-shelf")
+	if shelf and Shy.HUD.InLayout(shelf) then
+		for key, id in pairs(BLOCKS.AURAS) do
+			local box, at = Shy.HUD.Find(id), set[key]
+			if box and Shy.HUD.InLayout(box) then
 				local k = box:GetScale()
-				local foot = top - box:GetHeight() * k
-				local row = Put("buffs", right - box:GetWidth() * k, foot, right, top)
-				if row then row.faint = box == harms or nil end
-				top = foot - Console.SEAM
+				local right = at[3] + half
+				local row = Put("buffs", right - min(at.w, box:GetWidth() * k), at[4] - min(at.h, box:GetHeight() * k), right, at[4])
+				if row then row.faint = key == "debuffs" or nil end
 			end
 		end
 	else
@@ -870,7 +880,6 @@ function P.Blocks.Game(preset, bars, out)
 	-- Chat, the meters and the quests. The quests end above the meters.
 	local chat = { Rect(ChatFrame1, 0) }
 	Put("chat", chat[1], chat[2], chat[3], chat[4])
-	with.chat = chat[1] and chat or nil
 	local list = QuestBox()
 	local ql, _, qr, qt = Rect(ObjectiveTrackerFrame, 0)
 	local mine = list ~= nil and ml ~= nil
@@ -879,24 +888,24 @@ function P.Blocks.Game(preset, bars, out)
 		qr, qt = QuestsAt({ ml, mb, mr, mt }, sides, w)
 		ql = qr - w
 	end
-	with.quests = ql and { ql, qr, qt } or nil
-	local M = ns.Meter
-	if not M.Ours() then
-		local l, b, r, t = Rect(rawget(_G, "DamageMeter"), 0)
-		with.meter = l and { l, b, r, t } or nil
+	if C_CVar.GetCVarBool("damageMeterEnabled") then
+		local at = set.meter
+		if ns.Meter.Ours() then
+			Put("meter", at[1] + half, at[2], at[3] + half, at[4])
+		else
+			Put("meter", Rect(rawget(_G, "DamageMeter"), 0))
+		end
 	end
 	local Meter = Enum.EditModeDamageMeterSetting
-	with.threat = ns.Parts.ThreatPiece(L.SavedSize(layout, Enum.EditModeSystem.DamageMeter, Meter.BarHeight),
+	local threat = ns.Parts.ThreatPiece(L.SavedSize(layout, Enum.EditModeSystem.DamageMeter, Meter.BarHeight),
 		L.SavedSize(layout, Enum.EditModeSystem.DamageMeter, Meter.Padding))
-	local meter, threat = M.Picture(with)
-	if meter then Put("meter", meter[1], meter[2], meter[3], meter[4]) end
-	if threat then Put("threat", threat[1], threat[2], threat[3], threat[4]) end
+	if threat then
+		local at = set.threat
+		-- By its bottom, as the real one (SPOTS in Arrange.lua).
+		Put("threat", at[1] + half, at[2], at[3] + half, at[2] + (threat.head + min(threat.rows, at.rows) * threat.row) * threat.scale)
+	end
 	if ql then
-		local foot = 0
-		for _, at in ipairs({ meter or false, threat or false }) do
-			if at and at[1] < qr and at[3] > ql then foot = max(foot, at[4] + Console.SEAM) end
-		end
-		local quests = Put("quests", ql, max(foot, qt - QuestTall()), qr, qt)
+		local quests = Put("quests", ql, qt - min(QuestTall(), set.guide.h), qr, qt)
 		if quests then quests.game = not mine or nil end
 	end
 	if out.n == 0 then return nil end
@@ -2868,24 +2877,24 @@ function Told()
 	local L = ns.Layout
 	if InCombatLockdown() then return Say.Line("You're in combat.", "You can change your layout after the fight.") end
 	if not L.IsActive() then
-		if not L.CanSetUp() then return Say.Line("This is a layout you made.", "Pick one to try it. Yours stays safe.") end
+		if not L.CanSetUp() then return Say.Line("This is a layout you made.", "Pick one to try it. You won't lose yours.") end
 		local name = P.STYLES[Suited()] or "Layout"
 		if L.Custom() == "own" then
-			return Say.Try(Say.Line("This is a layout you made.", ("Reset tries %s. Yours stays safe."):format(name)), "Reset")
+			return Say.Try(Say.Line("This is a layout you made.", ("Reset tries %s. You won't lose yours."):format(name)), "Reset")
 		end
 		local G = Enum.EditModePresetLayouts
 		local game = L.OnPreset(G.Modern) and LAYOUT_STYLE_MODERN or L.OnPreset(G.Classic) and LAYOUT_STYLE_CLASSIC or nil
 		return Say.Try(Say.Line(game and ("%s is on."):format(game) or "This is a layout you made.",
-			"Pick one to try it. Yours stays safe."), "Try " .. name)
+			"Pick one to try it. You won't lose yours."), "Try " .. name)
 	end
 	if L.IsStale() then
-		return Say.Fresh(Say.Line("Your bars, frames or skins changed.", L.Changed() and "Refit sets your layout up again. Yours is kept with your layouts."
+		return Say.Fresh(Say.Line("Your bars, frames or skins changed.", L.Changed() and "Refit sets your layout up again. Your version is saved with your layouts."
 			or "Refit fits your layout to them.", C.alert), "Refit")
 	end
 	if L.Grows() then return Say.Fresh(Say.Line("Some of your bars are still hidden.", "This turns them all on."), "Show all") end
 	if L.Changed() then
 		return Say.Fresh(Say.Line(("This is %s with your changes."):format(P.STYLES[L.Style()] or "your layout"),
-			"Reset shows it as designed. Yours is kept with your layouts."), "Reset")
+			"Reset undoes your changes. Your version is saved with your layouts."), "Reset")
 	end
 	return Say.Line(("%s is on."):format(P.STYLES[L.Style()] or "Your layout"), "Pick another layout to try it.")
 end
@@ -2992,7 +3001,7 @@ end
 --   choose(keep)                   called when you switch it
 --   row:Tell(about, style, kept)   updates it. about: show it at all. style: the picked layout, nil if not one of ours.
 P.KEYS_LINE = { keep = "Keep keys", design = "%s has %s. Your keys need every bar.", kept = "Your keys add the bars in gold.",
-	locked = "Your keys need every bar.", pick = "Pick one of our layouts first.", map = "This layout has one place for its map." }
+	locked = "Your keys need every bar.", pick = "Pick one of our layouts first.", map = "You can't move the map in this layout." }
 function P.KeepKeys(parent, choose)
 	local W = P.KEYS_LINE
 	local on, can, why = false, false, nil

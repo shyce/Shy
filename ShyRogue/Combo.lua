@@ -129,21 +129,19 @@ end
 local function Animate(self, dt)
 	local full = points >= maxPoints and maxPoints > 0
 	local t = GetTime()
-	if docked then
-		local busy = full
-		local breath = full and (0.7 + 0.3 * math.sin(t * 5)) or 1
-		for i, b in ipairs(blades) do
-			if b.flashing then
-				b.flashing = b.flashing - dt
-				if b.flashing <= 0 then b.flashing = nil end
-				b.flash:SetAlpha(b.flashing and b.flashing / GAIN or 0)
-				busy = true
-			end
-			-- Short of full the glow stays as Paint left it. Only a full row breathes.
-			if full and i <= points then b.glow:SetAlpha(breath) end
+	local busy = full
+	local breath = full and docked and (0.7 + 0.3 * math.sin(t * 5)) or nil
+	for i, b in ipairs(blades) do
+		if b.flashing then
+			b.flashing = b.flashing - dt
+			if b.flashing <= 0 then b.flashing = nil end
+			b.flash:SetAlpha(b.flashing and b.flashing / GAIN or 0)
+			busy = true
 		end
-		return busy
+		-- Short of full the glow stays as Paint left it. At full it pulses while docked. Undocked, the halo does.
+		if breath and i <= points then b.glow:SetAlpha(breath) end
 	end
+	if docked then return busy end
 	if full then
 		halo:SetAlpha(0.45 + 0.25 * math.sin(t * 5))
 		halo:SetVertexColor(Shy.Theme.Combo(maxPoints, maxPoints))
@@ -152,11 +150,7 @@ local function Animate(self, dt)
 		halo:SetAlpha(0)
 		self.haloLit = false
 	end
-	if self.pop then
-		self.pop = self.pop - dt * 4
-		if self.pop <= 0 then self.pop = nil end
-	end
-	return full or self.pop ~= nil
+	return busy
 end
 
 local Run = Shy.Clocked("combo points: a light fading", function(self, dt)
@@ -180,7 +174,6 @@ local function Update()
 		rebuilt = true
 	end
 	if count > points then
-		box.pop = 1
 		for i = points + 1, count do
 			if blades[i] then blades[i].flashing = GAIN end
 		end
@@ -216,8 +209,9 @@ local function BarsTop()
 	end
 	return top
 end
+-- Sets the default place above the action bars. box.arranged: ShyDock has given it one.
 local function Rehome()
-	if not box or docked then return end
+	if not box or docked or box.arranged then return end
 	local top = BarsTop()
 	local point = top and { "BOTTOM", "BOTTOM", 0, top + HOME.seam } or nil
 	local was = box.defaultPoint

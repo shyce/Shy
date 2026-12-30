@@ -4,6 +4,8 @@
 -- Our window is a child of it, so it opens and closes with it, in combat too.
 --
 -- Two pages. "book": a card for each of your professions. "craft": one profession's recipes.
+-- Each profession with recipes also has a tab on the window's side. One without a card, such as a rogue's Poisons, has
+-- only the tab.
 -- Names used below for the craft page:
 --   band: the row under the title, with your rank and skill bar
 --   stage: the area that shows the picked recipe
@@ -169,25 +171,30 @@ end
 
 -- Reading the professions
 
--- Your professions in card order. One you haven't learned has only its kind.
+-- Your professions. The first five are in card order, and one you haven't learned has only its kind. Entries after the
+-- fifth (kind "other", such as a rogue's Poisons) have a tab but no card, and are left out if they have no crafting
+-- window.
 local function Yours()
-	local prof1, prof2, aid, fish, cook = GetProfessions()
+	local prof1, prof2, aid, fish, cook, extra1, extra2 = GetProfessions()
 	local out = {}
-	for _, spot in ipairs({ { prof1, "primary" }, { prof2, "primary" }, { cook, "cook" }, { fish, "fish" }, { aid, "aid" } }) do
+	for _, spot in ipairs({ { prof1, "primary" }, { prof2, "primary" }, { cook, "cook" }, { fish, "fish" }, { aid, "aid" },
+		{ extra1, "other" }, { extra2, "other" } }) do
 		local index = spot[1]
 		local p = { kind = spot[2] }
 		if index then
 			local name, texture, rank, maxRank, numSpells, spellOffset, skillLine, rankModifier = GetProfessionInfo(index)
 			p.name, p.icon, p.rank, p.max, p.modifier = name, texture, rank or 0, maxRank or 0, rankModifier or 0
 			p.skillLine, p.spells = skillLine, {}
-			for i = 1, numSpells or 0 do
+			-- Blizzard's tabs use the first spell without checking numSpells, so read it for "other" even if that is 0.
+			local last = p.kind == "other" and math.max(1, numSpells or 0) or numSpells or 0
+			for i = 1, spellOffset and last or 0 do
 				local info = C_SpellBook.GetSpellBookItemInfo(spellOffset + i, Enum.SpellBookSpellBank.Player)
 				if info and info.spellID then p.spells[#p.spells + 1] = { id = info.spellID, name = info.name, icon = info.iconID } end
 			end
 			local first = p.spells[1]
 			p.crafts = first ~= nil and C_TradeSkillUI.CanTradeSkillShowCraftingUI(first.id) == true
 		end
-		out[#out + 1] = p
+		if p.kind ~= "other" or p.crafts then out[#out + 1] = p end
 	end
 	return out
 end
@@ -448,6 +455,14 @@ end
 
 local function Open()
 	return prof ~= nil and prof.professionID ~= 0
+end
+
+-- The page Blizzard's window is on. Asks the game, because `prof` isn't read yet when the window first opens.
+local function PageNow()
+	local book = Frame().BookPage
+	if book and book:IsShown() then return "book" end
+	local base = C_TradeSkillUI.GetBaseProfessionInfo()
+	return base and base.professionID ~= 0 and "craft" or "book"
 end
 
 -- Puts your profession's link in the macro you're writing, or in the open chat box. Blizzard's button does nothing
@@ -1656,7 +1671,7 @@ local function Build()
 	end)
 	own.tabs[1].tip = TRADE_SKILLS
 	own.tabs[1].icon:SetTexture("Interface\\Icons\\INV_Misc_Book_09")
-	for i = 2, 6 do own.tabs[i] = Tab(i, true) end
+	for i = 2, 8 do own.tabs[i] = Tab(i, true) end   -- one for each value GetProfessions can return
 end
 
 -- Filling the window: your professions
@@ -1682,7 +1697,7 @@ local function Arm(list)
 		local at = 1
 		for i, p in ipairs(list) do
 			local card = own.cards[i]
-			for j, b in ipairs(card.spells) do
+			for j, b in ipairs(card and card.spells or {}) do
 				local spell = p.spells and p.spells[j]
 				b.spell = spell and spell.id
 				b:SetAttribute("type1", spell and "spell" or nil)
@@ -1720,6 +1735,56 @@ local function Free(frame)
 	return not (InCombatLockdown() and frame:IsProtected())
 end
 
+-- Returns a learned profession's skill and cap, and copies them to its tab.
+local function Level(p)
+	local info = p.skillLine and C_TradeSkillUI.GetProfessionInfoBySkillLineID(p.skillLine)
+	local skill, cap = p.rank, p.max
+	if info and info.maxSkillLevel and info.maxSkillLevel > 0 then skill, cap = info.skillLevel, info.maxSkillLevel end
+	-- Matched by skill line because Arm may still be waiting for combat to end.
+	for t = 2, #own.tabs do
+		local tab = own.tabs[t]
+		if tab.skillLine == p.skillLine then tab.skill, tab.cap, tab.skillSay = skill, cap, skill .. " / " .. cap end
+	end
+	return skill, cap
+end
+
+local function DrawCard(i, p)
+	local card = own.cards[i]
+	local has = p.name ~= nil
+	Painting(card, p)
+	card.icon:SetShown(has)
+	card.slot:Empty(not has)
+	card.name:SetShown(has)
+	card.bar:SetShown(has)
+	card.missing:SetShown(not has)
+	card.words:SetShown(not has)
+	if card.unlearn then
+		card.unlearn:SetShown(has)
+		card.unlearn.skillName, card.unlearn.skillLine = p.name, p.skillLine
+	end
+	if has then
+		card.icon:SetTexture(p.icon)
+		card.name:SetText(p.name)
+		UI.Ink(card.name, C.head)
+		local skill, cap = Level(p)
+		SetBar(card.bar, skill, cap, p.modifier)
+	elseif p.kind == "primary" then
+		card.missing:SetText(i == 1 and Global("PROFESSIONS_FIRST_PROFESSION") or Global("PROFESSIONS_SECOND_PROFESSION"))
+		card.words:SetText(Global("PROFESSIONS_MISSING_PROFESSION"))
+	else
+		card.missing:SetText(Global(SECONDARY[p.kind][2]))
+		card.words:SetText(Global(SECONDARY[p.kind][3]))
+	end
+	for j, b in ipairs(card.spells) do
+		local spell = has and p.spells[j]
+		if spell then
+			b.icon:SetTexture(spell.icon)
+			b.name:SetText(spell.name)
+		end
+		if not InCombatLockdown() then b:SetShown(spell ~= nil and spell ~= false) end
+	end
+end
+
 local function DrawBook()
 	local list = Yours()
 	local small = math.floor((UI.BodySize(own.box) - 2 * L.pad - 2 * L.cardGap) / 3)
@@ -1727,47 +1792,7 @@ local function DrawBook()
 		if Free(own.cards[i]) then own.cards[i]:SetWidth(small) end
 	end
 	for i, p in ipairs(list) do
-		local card = own.cards[i]
-		local has = p.name ~= nil
-		Painting(card, p)
-		card.icon:SetShown(has)
-		card.slot:Empty(not has)
-		card.name:SetShown(has)
-		card.bar:SetShown(has)
-		card.missing:SetShown(not has)
-		card.words:SetShown(not has)
-		if card.unlearn then
-			card.unlearn:SetShown(has)
-			card.unlearn.skillName, card.unlearn.skillLine = p.name, p.skillLine
-		end
-		if has then
-			card.icon:SetTexture(p.icon)
-			card.name:SetText(p.name)
-			UI.Ink(card.name, C.head)
-			local info = p.skillLine and C_TradeSkillUI.GetProfessionInfoBySkillLineID(p.skillLine)
-			local skill, cap = p.rank, p.max
-			if info and info.maxSkillLevel and info.maxSkillLevel > 0 then skill, cap = info.skillLevel, info.maxSkillLevel end
-			SetBar(card.bar, skill, cap, p.modifier)
-			-- Matched by skill line because Arm may still be waiting for combat to end.
-			for t = 2, #own.tabs do
-				local tab = own.tabs[t]
-				if tab.skillLine == p.skillLine then tab.skill, tab.cap, tab.skillSay = skill, cap, skill .. " / " .. cap end
-			end
-		elseif p.kind == "primary" then
-			card.missing:SetText(i == 1 and Global("PROFESSIONS_FIRST_PROFESSION") or Global("PROFESSIONS_SECOND_PROFESSION"))
-			card.words:SetText(Global("PROFESSIONS_MISSING_PROFESSION"))
-		else
-			card.missing:SetText(Global(SECONDARY[p.kind][2]))
-			card.words:SetText(Global(SECONDARY[p.kind][3]))
-		end
-		for j, b in ipairs(card.spells) do
-			local spell = has and p.spells[j]
-			if spell then
-				b.icon:SetTexture(spell.icon)
-				b.name:SetText(spell.name)
-			end
-			if not InCombatLockdown() then b:SetShown(spell ~= nil and spell ~= false) end
-		end
+		if own.cards[i] then DrawCard(i, p) else Level(p) end
 	end
 	if not InCombatLockdown() then Arm(list) end
 end
@@ -2806,7 +2831,7 @@ local function Hook()
 	local f = Frame()
 	f:HookScript("OnShow", function()
 		if not M.on then return end
-		page = (f.BookPage and f.BookPage:IsShown()) and "book" or (Open() and "craft" or "book")
+		page = PageNow()
 		Refresh()
 		-- The game puts the gamepad cursor on Blizzard's hidden page. Move it to ours.
 		UI.PadAim(f, PadFirst)
@@ -2888,6 +2913,7 @@ local function Paint(m, kit)
 		if not own.box then
 			Build()
 			Keys(own.box)
+			page = PageNow()
 		end
 		Shy.HUD.Update(own.box)
 		own.spine = ns.Spine(kit, own.box, "profSpine")

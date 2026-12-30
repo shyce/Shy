@@ -831,4 +831,15 @@ do
 	end
 end
 
+-- Scales one line of text down until it fits `room` units, but not below `least` (default UI.FIT_LEAST). Text that still
+-- doesn't fit is cut by the string's width. Uses the text scale, so the font and later theme changes are unaffected. Call
+-- it after setting the text or the room. Secret text can't be measured and keeps its full size.
+UI.FIT_LEAST = 0.8
+function UI.FitWords(fs, room, least)
+	fs:SetTextScale(1)
+	local width = fs:GetUnboundedStringWidth()
+	if issecretvalue(width) or room <= 0 or width <= room then return end
+	fs:SetTextScale(math.max(least or UI.FIT_LEAST, room / width))
+end
+
 P.AttachHelp, P.IsEnabled, P.SetDimmed = AttachHelp, IsEnabled, SetDimmed

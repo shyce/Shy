@@ -25,6 +25,7 @@
 --   Retire.lua     hides the game's bars
 --   Keys.lua       points the game's key binds at our buttons
 --   Import.lua     copies the game's bars the first time
+--   Follow.lua     keeps the same bars on as the game's settings
 --   Options.lua    settings
 
 local ADDON, ns = ...
@@ -84,11 +85,12 @@ local T = Shy:NewAddon(ADDON, {
 	smallIcon = "Interface\\AddOns\\ShyBars\\Media\\ShyBarsSmall",
 	savedVariables = "ShyBarsDB",
 	share = { settings = "on keys macros counts numbers range leave gloss frames active afford affordColor fit casts tips bars",
-		mine = "imported unread" },
+		mine = "imported unread followed" },
 	defaults = {
 		on = true,
 		imported = false,   -- the game's bars were copied
 		unread = false,     -- why to copy them again: "hidden" (one couldn't be read) or "setup" (setup wasn't finished)
+		followed = {},      -- [character's GUID] = true: the game's bar settings match ours (Follow.lua)
 		leave = true,       -- the leave vehicle button
 		keys = true,
 		macros = true,
@@ -168,6 +170,7 @@ function T:Apply()
 	if self:IsOn() then
 		if not self.db.imported then ns.Import.Run(ns.Import.again) end
 		ns.Retire.Hold()
+		ns.Follow.Send()
 		ns.Bar.Build()
 	else
 		ns.Retire.Back()
@@ -202,14 +205,16 @@ function T:OnLogin()
 	ns.Keys.Start(on)
 	-- The game's bars aren't laid out until the loading screen ends.
 	Shy.AfterLoading(ns.Import.Again)
+	Shy.AfterLoading(ns.Follow.Start)
 end
 
 function T:OnSleep()
 	self:Apply()
 end
 
+-- The game's bar settings may have changed since.
 function T:OnWake()
-	self:Apply()
+	ns.Follow.Start()
 end
 
 -- After going back to the game's UI, the next setup copies the game's bars again.

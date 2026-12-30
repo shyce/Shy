@@ -1275,7 +1275,10 @@ local function PaintTabs(kit)
 	-- If the look has side tab art, ns.Window already put it on.
 	own.sideGame = own.game ~= nil and ns.LookSideTabs(own.game)
 	SizeTabs()
-	if own.sideGame then return end
+	if own.sideGame then
+		if own.spine then own.spine:Fit(nil) end   -- the kit doesn't hide the look's regions
+		return
+	end
 	own.spine = ns.Spine(kit, CharacterFrame, "spine")
 	local accent = { Theme.Accent() }
 	for i, tab in ipairs(Tabs()) do
@@ -1734,6 +1737,7 @@ M = ns.Module({
 	Clear = function(m)
 		if m.on then return end
 		SizeTabs()
+		if own.spine then own.spine:Fit(nil) end   -- the kit doesn't hide the look's regions
 		GameTitle()
 		for _, slot in ipairs(Slots()) do
 			if SlotEmpty(slot) then slot.icon:SetDesaturated(false) end

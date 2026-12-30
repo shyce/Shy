@@ -26,6 +26,8 @@
 --   function T:OnComm(msg, sender, channel) end -- from another player's copy of this addon
 --   function T:OnBNComm(msg, gameAccountID) end -- the same over Battle.net
 --   function T:OpenWindow() end                 -- optional; opened from the minimap menu and the /shy window
+--   T.menuRows = { { "Dungeons", glyph = "sword", open = fn } }   -- optional; more rows for the minimap menu.
+--                                               -- glyph: a UI.MenuGlyph name
 --
 --   T:Print(msg)   T:ResetDB()   T:SendComm(msg, channel, target)   T:SendBNComm(msg, gameAccountID)
 --   T:Once(flag, fn)                            -- fn(settings) once per account, on T.db and every profile's copy;
@@ -39,10 +41,12 @@
 --   Shy.Profiles                               -- see "Profiles" below
 --   Shy.Hold(setting, value)                    -- see "Game settings an addon holds" below
 --   Shy.Plural(noun)   Shy.Count(n, noun)       -- "Stranglethorn Tigresses", "3 wolves"
+--   Shy.Advise(topic, fn)                       -- see "Advice" below
 --
 -- Bus events: SHY_ADDON_LOADED (addon), SHY_LOGIN, SHY_COMM (addon, msg, sender, channel),
 -- SHY_BN_COMM (addon, msg, gameAccountID), SHY_THEME (the theme changed, Theme.lua),
--- SHY_SLEPT (addon) when one is turned off without a reload, SHY_JOINED when one is turned on.
+-- SHY_SLEPT (addon) when one is turned off without a reload, SHY_JOINED when one is turned on,
+-- SHY_SPLASH_OVER when the login splash has ended (Brand.lua).
 
 local CORE = ...
 Shy = {}
@@ -612,6 +616,17 @@ function Shy:Fire(event, ...)
 	local after = afters[event]
 	if after then Run(event, after, ...) end
 	Took(clock, from)
+end
+
+-- Advice
+--
+-- What the addons recommend, as plain data for any other addon or program. The table is a global without the names
+-- of these addons, so a reader only needs the topic, and another addon can provide a topic too.
+--   AddonAdvice[topic]() -> a table of numbers, strings, booleans and such tables, or nil without advice right now
+-- Topics: "route" (ShyQuest, T:Guidance) and "gear" (ShyGear, T:Guidance). A topic is only computed when it's read.
+AddonAdvice = AddonAdvice or {}
+function Shy.Advise(topic, fn)
+	AddonAdvice[topic] = fn
 end
 
 -- Out of sight
@@ -3342,6 +3357,6 @@ Shy.core = Shy:NewAddon(CORE, {
 	-- See Share.lua for the groups. `mine` is never shared.
 	share = { look = "theme strength bar slotStyle slotGround wellArt health healthHSL", places = "hud minimapAngle",
 		settings = "splash minimap gather rest immersion threat grid shows alerts cost regen editMode edgeArt groupStyle headRest",
-		mine = "threat.role layouts layoutKey layoutBar cost.pick moments locked lockHints",
+		mine = "threat.role layouts layoutKey unkeyed layoutBar cost.pick moments locked lockHints",
 		range = { minimapAngle = { 0, 360 }, ["alerts.early"] = { 1, 5 } } },
 })

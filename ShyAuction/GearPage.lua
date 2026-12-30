@@ -639,7 +639,7 @@ local function SetTarget(target)
 end
 
 local function OwnWords(n)
-	return n == 1 and "1 weight of yours" or ("%d weights of yours"):format(n)
+	return n == 1 and "1 weight you set" or ("%d weights you set"):format(n)
 end
 
 -- `now` marks what gear is weighed for now. Picking it follows your talents.
@@ -1096,6 +1096,7 @@ local function DrawCard(width, cardH)
 		UI.Ink(card.replaceWord, C.good)
 	end
 
+	local open = ns.Scan.IsOpen()
 	local bought = tag and state.bought[tag] or nil
 	local slotKey = (poolEntry and poolEntry.slotKey) or (verdict and verdict.slot and SLOT_KEY_BY_ID[verdict.slot]) or nil
 	local otherSlotBought = (not bought) and slotKey and not MULTI_SLOT[slotKey] and state.boughtSlots[slotKey] or nil
@@ -1234,7 +1235,6 @@ local function DrawCard(width, cardH)
 		y = y + 6
 	end
 
-	local open = ns.Scan.IsOpen()
 	card.kick2:ClearAllPoints()
 	card.kick2:SetPoint("TOPLEFT", 0, -y)
 	card.kick2:SetPoint("RIGHT")

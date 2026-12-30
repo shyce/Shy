@@ -199,7 +199,8 @@ local function Read()
 	if IsInRaid() then
 		for i = 1, GetNumGroupMembers() do
 			local unit = "raid" .. i
-			if not UnitIsUnit(unit, "player") then units[#units + 1] = unit end
+			local me = UnitIsUnit(unit, "player")   -- can be secret in a dungeon or raid
+			if Secret(me) or not me then units[#units + 1] = unit end
 		end
 	else
 		for i = 1, GetNumSubgroupMembers() do units[#units + 1] = "party" .. i end
@@ -354,13 +355,23 @@ end
 -- so recounting never wipes or reallocates hash tables.
 local nearOf, nearN, nearClass = {}, {}, {}
 local had = {}   -- class -> whether any were near at the last read
-local knownUnits, knownSet, knownN, seeded = {}, {}, 0, false
+-- The nameplate units that are up, in no order. knownAt: unit -> its index. seeded: they've been read once in full.
+local knownUnits, knownAt, knownN, seeded = {}, {}, 0, false
 
-function B.Note(unit)
-	if type(unit) ~= "string" or knownSet[unit] or knownN >= 64 then return end
-	knownSet[unit] = true
-	knownN = knownN + 1
-	knownUnits[knownN] = unit
+-- A nameplate came up, or went (`gone`).
+function B.Note(unit, gone)
+	if type(unit) ~= "string" then return end
+	local at = knownAt[unit]
+	if gone then
+		if not at then return end
+		local last = knownUnits[knownN]
+		knownUnits[at], knownAt[last] = last, at
+		knownUnits[knownN], knownAt[unit] = nil, nil
+		knownN = knownN - 1
+	elseif not at then
+		knownN = knownN + 1
+		knownUnits[knownN], knownAt[unit] = unit, knownN
+	end
 end
 
 function B.Tracked(unit)
@@ -391,7 +402,7 @@ function B.Recount()
 		nearN[class] = 0
 	end
 	for unit in pairs(nearClass) do nearClass[unit] = false end
-	-- Reuse GetNamePlateForUnit over seen tokens once seeded to avoid GetNamePlates()'s per-call table allocation.
+	-- Use GetNamePlateForUnit over the units that are up once seeded to avoid GetNamePlates()'s per-call table allocation.
 	if C_NamePlate and C_NamePlate.GetNamePlateForUnit and seeded and knownN > 0 then
 		for i = 1, knownN do
 			local plate = C_NamePlate.GetNamePlateForUnit(knownUnits[i])
@@ -415,7 +426,9 @@ end
 function B.Forget()
 	for class in pairs(nearN) do nearN[class] = 0 end
 	for unit in pairs(nearClass) do nearClass[unit] = false end
-	seeded = false
+	wipe(knownUnits)
+	wipe(knownAt)
+	knownN, seeded = 0, false
 end
 
 local function Stranger(unit)

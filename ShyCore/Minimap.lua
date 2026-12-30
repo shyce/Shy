@@ -168,6 +168,11 @@ function Shy.WriteMenu(root, done)
 			root:CreateButton(a.suffix, Then(function() a:OpenWindow() end)):SetIcon({ Theme.MarkArt(a.mark, UI.MENU_ROW.icon) })
 		end
 	end
+	for _, a in ipairs(Shy.order) do
+		for _, row in ipairs(not Shy.Asleep(a) and a.menuRows or {}) do
+			root:CreateButton(row[1], Then(row.open)):SetIcon(UI.MenuGlyph(row.glyph))
+		end
+	end
 	if Shy.Leave then
 		root:CreateDivider()
 		local leave = root:CreateButton("Back to the game's UI", Then(function() Shy.Leave.Open() end))

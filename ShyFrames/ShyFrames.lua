@@ -1,4 +1,4 @@
--- ShyFrames: unit frames for player, target, target's target, pet, focus, party and party pets.
+-- ShyFrames: unit frames for player, target, target's target, pet, focus, bosses, party and party pets.
 -- The frames are secure buttons. Never move, size, show or hide them in combat (ns.AfterCombat).
 
 local ADDON, ns = ...
@@ -15,9 +15,9 @@ local T = Shy:NewAddon(ADDON, {
 		.. "numberOutline numberSize numberStyle partyShape partyYou portrait powerHover powerIdle powerInk powerText press raid rest separator totems units", places = "size", mine = "gameAt gamePlaces" },
 	-- Off without a reload. Every frame's switch goes off and the game's frames come back, out of combat.
 	rest = { ["units.player"] = false, ["units.target"] = false, ["units.targettarget"] = false, ["units.pet"] = false,
-		["units.focus"] = false, ["units.party"] = false, ["units.partypet"] = false, ["raid.on"] = "game" },
+		["units.focus"] = false, ["units.boss"] = false, ["units.party"] = false, ["units.partypet"] = false, ["raid.on"] = "game" },
 	defaults = {
-		units = { player = true, target = true, targettarget = true, pet = true, focus = true, party = true, partypet = true },
+		units = { player = true, target = true, targettarget = true, pet = true, focus = true, boss = true, party = true, partypet = true },
 		hideBlizzard = true,
 		-- "look" uses the game's parts while the look wears the game's art, and ours otherwise.
 		border = "look",       -- "look" | "game" | "theme" | "none"
@@ -423,10 +423,10 @@ function T:PetReach()
 	return ns.MoodSpan(box and box:GetScale() or 1)
 end
 
--- For ShyBuffs. fn(key, kind, unit, button). Party pets are skipped.
+-- For ShyBuffs. fn(key, kind, unit, button). Party pets and bosses are skipped.
 function T:EachFrame(fn)
 	for _, frame in ipairs(ns.Frames.list) do
-		if frame.kind ~= "partypet" and frame.index ~= 0 then fn(frame.key, frame.kind, frame.unit, frame.button) end
+		if frame.kind ~= "partypet" and frame.kind ~= "boss" and frame.index ~= 0 then fn(frame.key, frame.kind, frame.unit, frame.button) end
 	end
 end
 

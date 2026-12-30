@@ -289,6 +289,7 @@ Shy.Console.Provide(T, {
 	Character = function() return T:Character() end,
 	UnitHomes = function() return T:UnitHomes() end,
 	GroupRoom = function() return T:GroupRoom() end,
+	BossRoom = function() return T:BossRoom() end,
 	PartyRoom = function() return T:PartyRoom() end,
 	DeckHeader = function() return T:DeckHeader() end,
 	SideBars = function() return T:SideBars() end,
@@ -318,6 +319,7 @@ function T:OnLoad()
 	ns.char.styled = ns.char.styled and ns.Console.Known(ns.char.styled)
 	-- Must run before anything is planned.
 	if ns.Layout.Designs then ns.Layout.Designs.Load() end
+	ns.Places.Load()
 
 	-- One-time fixes for older saved settings.
 	-- Characters already set up get the housing, which used to come with every theme.
@@ -438,24 +440,9 @@ Shy.HubBrief("screen", function()
 end, true)
 Shy:On("SHY_SCREEN", function() Shy.HubBriefStale("screen") end)
 
--- What sits under the action bars or along the screen's edges changed (ShyXP, ShyPanel), so make room for it.
-local function UnderMoved()
-	if started then C_Timer.After(0, ns.Layout.FitUnder) end
-end
-Shy:On("SHY_XP_PLACE", UnderMoved)
-Shy:On("SHY_PANEL_PLACE", UnderMoved)
-Shy:On("SHY_HUD_STACK", function(host)
-	if host and host.edge then UnderMoved() end
-end)
-
 Shy:On("SHY_WINGS", function()
 	if not started then return end
 	if ns.RefreshOptions then ns.RefreshOptions() end
-end)
-
--- You turned the chat's button column on or off, and the layout leaves room for it (L.ChatReach).
-Shy:On("SHY_CHAT_COLUMN", function()
-	if started and ns.char.chatColumn then UnderMoved() end
 end)
 
 -- Another addon was turned on or off.

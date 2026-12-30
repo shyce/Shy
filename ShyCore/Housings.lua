@@ -59,7 +59,8 @@
 --   Shy.Housings.Groups.Want(fn)              sets how housings look. fn(root, members) returns nil for none, or
 --                                              { make, fill, level, strata, shape = function(root, l, b, r, t) that
 --                                              returns the final bounds in UIParent units, skip = function(box) that
---                                              returns true to leave a piece out }
+--                                              returns true to leave a piece out, more = function(root) that
+--                                              returns the bounds of other frames to stand behind as well, or nil }
 --   Shy.Housings.Groups.Soon(quiet)           lays the groups out next frame. quiet: a piece only moved or changed
 --                                              size, so only fire the event if a housing changed.
 --   Shy.Housings.Groups.Lay()                 lays them out now, or after combat
@@ -1405,6 +1406,10 @@ local function Measure(h, root, members, def, flyouts)
 	local anchor = Anchor(root)
 	local rl, rb = Rect(anchor)
 	if not (l and rl) then return false end
+	if def.more then
+		local ml, mb, mr, mt = def.more(root)
+		if ml then l, b, r, t = min(l, ml), min(b, mb), max(r, mr), max(t, mt) end
+	end
 	Dress(h)
 	local per = Shy.Per(UIParent)
 	local pl, pt, pr, pb = Housings.Pads(h.frame.shyLook)
@@ -1563,11 +1568,13 @@ function G.Near()
 				if gap >= -G.EMPTY and (not near or gap < near) then best, near, on = host, gap, side end
 			end
 		end
-		if best and Housings.Style(best) ~= "separate" and Housings.Housed(best) and not G.Carried(best) then
+		if best and Housings.Housed(best) and not G.Carried(best) then
 			local _, pt, _, pb = Housings.Pads(Housings.Worn(best))
-			if near <= 2 * max(pt, pb) + 1 / Shy.Per(UIParent) then
+			local apart = Housings.Style(best) == "separate"
+			-- With separate backgrounds a bar gets a tab only where two whole housings would overlap.
+			if near < pt + pb - G.LEAST or not apart and near <= 2 * max(pt, pb) + 1 / Shy.Per(UIParent) then
 				local tab = G.Narrower(box, best)
-				if tab or Up(box) then G.next[box], G.nextOn[box], G.tab[box] = best, on, tab or nil end
+				if tab or Up(box) and not apart then G.next[box], G.nextOn[box], G.tab[box] = best, on, tab or nil end
 			end
 		end
 	end
@@ -1581,7 +1588,7 @@ function G.Tabs(measured, holds)
 	for _, h in ipairs(measured) do
 		local root = h.root
 		local main = G.tab[root] and holds[G.next[root]] or nil
-		if main == h or (main and main.frame.shyLook.alone) then main = nil end
+		if main == h then main = nil end
 		h.tabOf, h.tabOn = main, main and G.nextOn[root]
 		if main then
 			local a, b = h.want, main.want

@@ -5,7 +5,8 @@
 -- The others run in the next frames, by rank and then in the order they were added.
 -- Each frame gets TURN ms. When more is waiting, it gets enough to finish in SWEEP frames, but never over MOST ms.
 -- That pace stays until the queue is empty. So 120 ms of jobs takes about 30 frames, half a second at 60 fps.
--- In combat every job runs at once, and jobs still waiting when combat starts run before frames are locked.
+-- In combat a job runs at once, except inside Gather: a theme change repaints everything, so its jobs are spread over
+-- frames there too. Jobs still waiting when combat starts run before frames are locked.
 --   Shy.Turns.Do(fn, key[, rank]) -> true if it waits, false if it has run
 --   Shy.Turns.Seen(region, fn, key[, rank]) -> the same for work on a region. If the region is hidden, the job waits
 --                          until it shows (Shy.WhenSeen).
@@ -159,7 +160,7 @@ end)
 
 -- Timed separately, so the monitor shows these jobs apart from the function that added them.
 local Gathered = Shy.Clocked("turns: jobs served as gathered", function()
-	Drain(InCombatLockdown())
+	Drain(false)
 end)
 
 -- Jobs can touch protected frames. This event is the last moment before those are locked.
@@ -171,7 +172,7 @@ end))
 
 -- Whether a new job should run right away.
 local function Now()
-	return InCombatLockdown() or (turn.gathering == 0 and Room())
+	return turn.gathering == 0 and (InCombatLockdown() or Room())
 end
 
 function Turns.Do(fn, key, rank)

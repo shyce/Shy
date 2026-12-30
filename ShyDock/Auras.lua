@@ -1,9 +1,8 @@
--- Places the game's buffs and debuffs beside ShySkin's minimap panel.
+-- Places the game's buffs and debuffs. On a layout with written places (Places.lua) each has a fixed one. Otherwise they
+-- go beside ShySkin's minimap panel, the debuffs under the buff rows in use:
 --
 --     [b][b][b][b][b]|<|  +---- minimap ----
 --     [d][d]              |
---
--- The debuffs go under the buff rows in use. One row is always counted, so they only move when the buffs wrap.
 --
 -- `plain` in Shy.HUD.Adopt places them without running Edit Mode code from addon code. If you move one in Edit Mode,
 -- ns.char.loose keeps it where you put it until you pick a layout again or reset it there. Only the game's default
@@ -69,9 +68,20 @@ local function Corner(frame)
 	return right * scale, top * scale
 end
 
+-- Puts both at the top right corner of their written places (Places.lua). The number of rows changes nothing.
+local function Written(set, width, height)
+	local bar, bad = set.buffs, set.debuffs
+	local fold = FOLD * (BuffFrame.AuraContainer.iconScale or 1)
+	if Leftward(BuffFrame) and not ns.char.loose.gameBuffs then Give(buffs, bar[3] - width / 2, bar[4] - height) else Give(buffs) end
+	-- The debuffs line up with the icons, past the buffs' collapse arrow.
+	if Leftward(DebuffFrame) and not ns.char.loose.debuffs then Give(debuffs, bad[3] - width / 2 - fold, bad[4] - height) else Give(debuffs) end
+end
+
 local function Stand()
 	if not buffs then return end
 	local width, height = UIParent:GetWidth(), UIParent:GetHeight()
+	local set = ns.Arrange.On() and ns.Layout.Plan().set
+	if set and not set.buffs.dock then return Written(set, width, height) end
 	local left, _, _, top = Panel()
 	local on = left ~= nil and ns.Arrange.On() and Leftward(BuffFrame)
 

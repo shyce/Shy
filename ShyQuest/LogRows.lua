@@ -1708,7 +1708,7 @@ local function ListMake()
 		-- Shy.HUD hides the window whenever this returns false, so it must be true for as long as the window is open.
 		shown = function()
 			local maps = Shy.addons.Maps
-			return list ~= nil and list.made == true and T.db.mapQuests == true and maps ~= nil and maps.WindowShown ~= nil and maps:WindowShown() == true
+			return list ~= nil and list.made == true and not T.asleep and T.db.mapQuests == true and maps ~= nil and maps.WindowShown ~= nil and maps:WindowShown() == true
 		end,
 		grip = { flow = true, min = LIST.least },
 		strata = "HIGH",
@@ -1794,12 +1794,12 @@ local function ListMake()
 		if listPage and not InCombatLockdown() then QuestUtil.ShareQuest(listPage) end
 	end)
 	list.abandon = Third("Abandon", function()
-		if listPage then QuestMapQuestOptions_AbandonQuest(listPage) end
+		if listPage then L.AskAbandon(list.abandon, listPage) end
 	end)
 	list.abandon:SetTone(C.bad)
-	-- Three equal buttons side by side.
+	-- Three equal buttons side by side, as wide together as list.go above them.
 	local function Lay()
-		local each = (list:GetWidth() - 2 * LIST.pad - 2 * LIST.between) / 3
+		local each = (UI.BodySize(list) - 2 * LIST.pad - 2 * LIST.between) / 3
 		for i, button in ipairs({ list.track, list.share, list.abandon }) do
 			button:SetWidth(math.max(40, each))
 			button:SetLabel(button.text:GetText())
@@ -1808,6 +1808,7 @@ local function ListMake()
 		end
 	end
 	list:HookScript("OnSizeChanged", Safe(Lay))
+	Shy:On("SHY_BODY", Safe(function(f) if f == list then Lay() end end))
 	Lay()
 	for _, part in ipairs({ list.back, list.pageScroll, list.go, list.track, list.share, list.abandon }) do part:Hide() end
 	list.scroll:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -LIST.pad, LIST.pad)

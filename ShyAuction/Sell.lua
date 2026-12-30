@@ -1,5 +1,9 @@
 -- Sell page: what's in your bags that the auction house takes, as a queue that holds still for the visit, and a card
 -- that prices and posts the picked item. ns.SellItem(location) opens it with a bag item picked.
+-- The queue goes from the best profit to the least. What you'd rather keep (Keep.lua, upgrades, and what a vendor pays more
+-- for) is dimmed at the bottom, and only picked by a click.
+-- Every item's listings are read in the background from the moment the auction house opens, so a pick is priced and Post is
+-- ready at once. The auction house takes about 0.7 seconds per message, so nothing is asked right after a press.
 -- The price undercuts the cheapest listing, kept between your floor and twice the market. A typed price or a clicked
 -- listing wins.
 -- This auction house never answers a single item under a silver, and then answers nothing until you log in again.
@@ -21,24 +25,28 @@ local Y = { facts = -48, values = -61, rail = -84, each = -104, reason = -130, m
 local DURATION = { 1, 2, 3 }                      -- the game's three: 2, 8 and 24 hours here (AUCTION_DURATION_*)
 local function Length() return DURATION[T.db.duration] and T.db.duration or 3 end
 local WAIT = 10                                   -- seconds a post waits for the auction house's answer
-local BUSY = 3                                    -- seconds Post waits on a busy auction house that stays silent
-local SETTLE = 5                                  -- seconds the card waits for the listings before pricing without them
-local AHEAD = 1                                   -- seconds a card is up before the next one is asked for
+local LATE = 3                                    -- seconds after WAIT that a posted stack can still leave your bags
+-- Reading the listings in the background. LOOK: seconds between checks. QUIET: seconds without a request after a press, so the
+-- next press finds the auction house ready. SETTLE: seconds to wait for an answer. An item nobody sells may get none.
+-- FRESH: seconds until the picked item's listings are read again.
+local READ = { LOOK = 0.2, QUIET = 2, SETTLE = 5, FRESH = 300 }
 local LEAST = 100                                 -- the least a single item's buyout may be here (a silver)
 local KEY = { key = "SPACE", button = "ShyAuctionPostKey", word = "Space" }
-local WORDS = { busy = "The auction house is busy. One moment.", reading = "Reading the item. One moment.",
+local WORDS = { dropped = "That didn't go up. Press Post again.", reading = "Item still loading. Press Post again.",
 	posting = "Posting\226\128\166", anyway = "Post anyway",
-	unanswered = "The auction house didn't answer that post. It won't answer again until you log out and back in.",
-	least = "This auction house ignores a single item under 1 silver, then stops answering until you log in again. Price it at 1 silver or more.",
-	poor = "Not enough gold for the deposit.", moving = "Put down the stack you're moving first.", vendor = "A vendor pays more for these: %s.",
-	upgrade = "An upgrade for you (%s). Space skips it.",
-	otherSpec = "Upgrade for %s, your other spec. Space skips it.",
-	checking = "Checking the auction house\226\128\166",
-	undercut = "A copper under the cheapest.", under = "Just under the cheapest.", by = "%d%% under the cheapest.",
-	floor = "They're %d%% under market. You'll post at market.",
-	high = "The cheapest is over twice the market. You'll post at twice the market.",
-	nobody = "Nobody's selling it. You'll post at market.",
-	alone = "Only yours are up. You'll match your price.",
+	unanswered = "No answer. Log out and back in to keep posting.",
+	least = "Too cheap. Price it at 1 silver or more.",
+	poor = "Not enough gold for the deposit.", moving = "Put down the stack first.", vendor = "A vendor pays more: %s.",
+	upgrade = "Upgrade for you: %s. Space skips.",
+	otherSpec = "Upgrade for your %s spec. Space skips.",
+	keep = "Worth keeping: %s. Space skips.",
+	checking = "Checking prices\226\128\166",
+	book = "Your last known price. Updating\226\128\166",
+	undercut = "1 copper under the cheapest.", under = "Just under the cheapest.", by = "%d%% under the cheapest.",
+	floor = "Others are %d%% under market. Posting at market.",
+	high = "Others ask too much. Posting at twice market.",
+	nobody = "Nobody's selling. Posting at market.",
+	alone = "Only yours are up. Matching your price.",
 	none = "No price yet. Type one.",
 	typed = "Your price.",
 	skipped = { vendor = "vendor pays more", upgrade = "upgrade for you", other = "upgrade for your other spec", none = "no price yet", least = "under 1 silver", you = "skipped" } }
@@ -50,6 +58,8 @@ local pad = { mem = {} }
 -- `run`: { item, done = { n per press }, last = how many you had }. `up`: the last item fully posted, { item, n }.
 -- `heard` maps an item to when its listings came, `posted` to how many went up, `skipped` to why.
 -- `kept` is the sent post, in case the auction house asks to confirm. `sure` means it asked. `advice`: why to skip.
+-- `pressed`: the post was sent while the auction house was busy, so it may be dropped. `viewed`: the page was drawn this
+-- visit, so the order can't change any more.
 local state = { pick = nil, price = nil, typed = false, count = nil, heard = {}, posted = {}, skipped = {} }
 local goods = {}
 local plan = {}
@@ -60,8 +70,9 @@ local drawn = { ver = 0, upgrade = {} }
 -- The game may refuse an item for a moment (not loaded, a stack you're moving), so one accepted stays accepted.
 local sellable = {}
 
--- Maps item -> { rank, unit, vendor }. The list's order holds still for the visit, and later items go after.
--- Cleared when the auction house closes or a full scan ends.
+-- Maps item -> { rank, unit, vendor, keep, judged }. The list's order holds still for the visit, and later items go after.
+-- `keep`: why you'd rather keep it. `judged`: that's final, because the game had loaded the item.
+-- Cleared when the auction house closes, and before the page's first drawing of a visit.
 local held, ranks = {}, 0
 local function Forget()
 	wipe(held)
@@ -75,10 +86,26 @@ local function BySize(a, b)
 	return a.n < b.n
 end
 
-local function ByRank(a, b) return held[a.item].rank < held[b.item].rank end
+local function ByRank(a, b)
+	a, b = held[a.item], held[b.item]
+	if (a.keep ~= nil) ~= (b.keep ~= nil) then return a.keep == nil end
+	return a.rank < b.rank
+end
 
--- Returns one entry per sellable item: { item, count, stacks (biggest first), location, worth, unit, vendor }.
--- Items posted this visit that left your bags get { item, gone = true }.
+-- Returns why you'd rather keep an item than sell it here, or nil, and whether that's final.
+local UpgradeWords
+local function Judge(g, h)
+	local why, sure = ns.Keep(g.item, g.count, g.location.bagID, g.location.slotIndex)
+	if why or not sure or not h.vendor then return why, sure and h.vendor ~= nil end
+	local upgrade, other = UpgradeWords(g)
+	if upgrade then return WORDS.skipped.upgrade, true end
+	if other then return WORDS.skipped.other, true end
+	if h.unit and h.unit * (1 - ns.Book.Cut()) <= h.vendor then return WORDS.skipped.vendor, true end
+	return nil, true
+end
+
+-- Returns one entry per sellable item: { item, count, stacks (biggest first), location, profit (over a vendor, for all of
+-- them), unit, vendor, keep }. Items posted this visit that left your bags get { item, gone = true }.
 local function Read()
 	dirty.bags, dirty.list = false, true
 	wipe(goods)
@@ -112,7 +139,7 @@ local function Read()
 	local run = state.run
 	if run then
 		local have = by[run.item] and by[run.item].count or 0
-		if have < run.last and #run.done > 0 and run.sent and GetTime() - run.sent < WAIT + BUSY then
+		if have < run.last and #run.done > 0 and run.sent and GetTime() - run.sent < WAIT + LATE then
 			local gone = run.last - have
 			run.done[#run.done] = run.done[#run.done] + gone
 			state.posted[run.item] = (state.posted[run.item] or 0) + gone
@@ -138,11 +165,13 @@ local function Read()
 			if sell then h.vendor = sell else C_Item.RequestLoadItemDataByID(g.item) end
 		end
 		g.unit, g.vendor = h.unit, h.vendor or 0
-		g.worth = (g.unit or 0) * g.count
+		if not h.judged then h.keep, h.judged = Judge(g, h) end
+		g.keep = h.keep
+		g.profit = ((g.unit or 0) * (1 - ns.Book.Cut()) - g.vendor) * g.count
 	end
 	table.sort(new, function(a, b)
 		if (a.unit ~= nil) ~= (b.unit ~= nil) then return a.unit ~= nil end
-		if a.worth ~= b.worth then return a.worth > b.worth end
+		if a.profit ~= b.profit then return a.profit > b.profit end
 		return a.item < b.item
 	end)
 	for _, g in ipairs(new) do
@@ -151,7 +180,7 @@ local function Read()
 	end
 	for item in pairs(state.posted) do
 		if not by[item] and held[item] and held[item].rank then
-			goods[#goods + 1] = { item = item, count = 0, stacks = {}, gone = true, vendor = held[item].vendor or 0 }
+			goods[#goods + 1] = { item = item, count = 0, stacks = {}, gone = true, vendor = held[item].vendor or 0, keep = held[item].keep }
 		end
 	end
 	table.sort(goods, ByRank)
@@ -170,7 +199,7 @@ end
 
 -- Returns words when the item is an upgrade for what gear is weighed for now. Returns nil and a build name when it's
 -- an upgrade for your other spec.
-local function UpgradeWords(g)
+function UpgradeWords(g)
 	local gear = Shy.addons.Gear
 	if not (gear and gear.Judge and g) then return nil end
 	if C_Item.IsEquippableItem and not C_Item.IsEquippableItem(g.item) then return nil end
@@ -212,7 +241,7 @@ end
 local function Next(from)
 	for i = math.max(1, from or 1), #goods do
 		local g = goods[i]
-		if not g.gone and not state.skipped[g.item] and g.item ~= state.pick then return g end
+		if not g.gone and not g.keep and not state.skipped[g.item] and g.item ~= state.pick then return g end
 	end
 end
 
@@ -269,9 +298,11 @@ local function Off(unit, market)
 	return ("%d%% over"):format(math.floor(off * 100 + 0.5)), C.bad
 end
 
-local function Heard(item)
-	return state.heard[item] ~= nil or (state.asked == item and state.askedAt ~= nil and GetTime() - state.askedAt >= SETTLE)
-end
+-- The background reading. `item`, `at`: the item asked for and when, until its answer comes. `silent`: items whose answer
+-- never came. `hold`: no request before this time. `on`: a check is scheduled.
+local read = { silent = {}, hold = 0 }
+
+local function Heard(item) return state.heard[item] ~= nil or read.silent[item] ~= nil end
 
 -- The picked item's price and why: { price, why, tone, skip, cheapest, floor, vendor }. `vendor` is the lowest price
 -- that beats a vendor after the cut. `trusted` means the market covers more than a day, or other players' scans.
@@ -325,43 +356,71 @@ local function Decide(g, ladder, market, cut, commodity, trusted)
 	return d
 end
 
--- True while the auction house is busy and BUSY seconds haven't passed. Post checks again once it's ready.
-local function Busy()
-	if Ready() then
-		state.busy = nil
-		return false
-	end
-	if not state.busy then
-		state.busy = GetTime()
-		C_Timer.After(BUSY, ns.Window.Stale)
-	end
-	if GetTime() - state.busy >= BUSY then return false end
-	ns.OnReady("sell", ns.Window.Stale)
-	return true
-end
-
 -- Asks by the key of the exact item in your bags, as the game's sell window does. It asks again each visit, since
 -- the auction house forgets when it closes.
-local function Key(g, item)
-	return g and C_Item.DoesItemExist(g.location) and C_AuctionHouse.GetItemKeyFromItem(g.location) or C_AuctionHouse.MakeItemKey(item)
-end
-local function Ask()
-	state.asked, state.askedAt = state.pick, GetTime()
-	C_Timer.After(SETTLE, ns.Window.Stale)   -- price without them if none come
-	-- It was asked ahead while the last one was showing, so its answer is in or on its way.
-	if state.ahead == state.pick then
-		state.ahead = nil
-		return
-	end
-	ns.Search(Key(Picked(), state.pick))
+local function Key(g)
+	return C_Item.DoesItemExist(g.location) and C_AuctionHouse.GetItemKeyFromItem(g.location) or C_AuctionHouse.MakeItemKey(g.item)
 end
 
--- Asks for the next item's listings early, so its card is ready when you get there.
-local function Ahead(at)
-	local nxt = Next((at or 0) + 1)
-	if not nxt or state.ahead == nxt.item or state.heard[nxt.item] then return end
-	state.ahead = nxt.item
-	ns.Search(Key(nxt, nxt.item))
+-- Returns the next item to read: the picked one, the queue from there on, what you'd keep. second: true when it isn't
+-- needed yet.
+local function Unread()
+	local g, at = Picked()
+	local onSell = ns.Window.Page() == "sell"
+	if g and onSell and not Heard(g.item) then return g, false end
+	local kept
+	for i = 0, #goods - 1 do
+		local other = goods[((at or 1) + i - 1) % #goods + 1]
+		if not other.gone and not Heard(other.item) then
+			if not other.keep then return other, true end
+			kept = kept or other
+		end
+	end
+	if kept then return kept, true end
+	local since = g and onSell and not state.typed and state.heard[g.item]
+	if since and GetTime() - since > READ.FRESH then return g, true end
+end
+
+-- Whether a request could get in the way now: of a post, of a press about to come, or of what another page shows. Buy and
+-- Upgrades read the picked item's listings from the game, which keeps only the last search.
+local function Taken()
+	if state.posting or ns.Scan.State() or ns.CheckingUndercuts() then return true end
+	local page = ns.Window.Page()
+	if page == "buy" then return ns.BuyPage.state.pick ~= nil end
+	if page == "gear" then return true end
+	return GetTime() < read.hold or (page == "sell" and card ~= nil and card.post ~= nil and card.post:IsMouseOver())
+end
+
+local Look
+local function Later()
+	if read.on then return end
+	read.on = true
+	C_Timer.After(READ.LOOK, Look)
+end
+
+-- Sends the next request once the last one is answered. It stops when everything is read, and Later starts it again.
+-- With our window turned off it sends nothing: Blizzard's window shows only the last search.
+function Look()
+	read.on = false
+	if not (ns.Scan.IsOpen() and T.db.window) then return end
+	if read.item then
+		if GetTime() - read.at < READ.SETTLE then return Later() end
+		read.silent[read.item], read.item = true, nil
+		if ns.Window.Page() == "sell" then ns.Window.Stale() end
+	end
+	if dirty.bags then Read() end
+	local g, second = Unread()
+	if not g then return end
+	if not (second and Taken()) and not state.posting and ns.SearchIdle(Key(g)) then
+		read.item, read.at = g.item, GetTime()
+	end
+	Later()
+end
+
+-- After a press: no requests for a moment, unless the picked item has no listings yet.
+local function Hold()
+	read.hold = GetTime() + READ.QUIET
+	Later()
 end
 
 local function Pick(item, auto)
@@ -370,7 +429,7 @@ local function Pick(item, auto)
 	state.sure, state.kept, state.said, state.advice = nil, nil, nil, nil
 	if not auto then state.skipped[item] = nil end
 	dirty.list = true
-	Ask()
+	Hold()
 	ns.Window.Stale()
 end
 
@@ -427,13 +486,16 @@ local function Plan(g, want)
 end
 
 local function Settled()
-	state.posting, state.kept, state.sure = nil, nil, nil
+	state.posting, state.kept, state.sure, state.pressed = nil, nil, nil, nil
 end
 
--- Runs only from a press (Post, or Space). The game allows posting no other way.
+-- Runs only from a press (Post, or Space). The game allows posting no other way. A post sent while the auction house is busy
+-- waits in the game's queue. If the game drops it instead, AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED lights Post again.
 local function Post()
 	local g = Picked()
-	if not (g and state.price) or state.posting or g.stacks[1].locked or Busy() then return end
+	if not (g and state.price) or state.posting or g.stacks[1].locked then return end
+	state.pressed = not Ready() or nil
+	Hold()
 	if state.sure then
 		local p = state.sure
 		state.sure, state.said, state.posting = nil, nil, GetTime()
@@ -598,18 +660,18 @@ local function DrawCard(width, height)
 	card.market:SetText(book and (vendorEach and ("%s  \194\183  %s"):format(ns.Book.Basis(book), vendorEach) or ns.Book.Basis(book))
 		or (vendorEach and ("No market price yet  \194\183  %s"):format(vendorEach) or "No market price yet"))
 
-	-- The price waits for the listings, then is set once.
+	-- Before the listings are in, the price comes from the book, so Post is ready at once.
 	local heard = Heard(g.item)
 	local ladder, listings, items
 	if heard then ladder, listings, items = Listed(g.item) else ladder, listings, items = {}, 0, 0 end
 	local trusted = book ~= nil and (book.shared or (book.days or 0) >= 2)
-	local d = Decide(g, ladder, heard and market or nil, cut, commodity or not exists, trusted)
-	if not heard then d.price, d.why, d.tone, d.skip = nil, WORDS.checking, C.dim, nil end
+	local d = Decide(g, ladder, market, cut, commodity or not exists, trusted)
+	if not heard then
+		d.skip = nil
+		if not state.typed then d.why, d.tone = d.price and WORDS.book or WORDS.checking, C.dim end
+	end
 	if not state.typed then state.price = d.price end
 	if heard and state.auto and d.skip and not state.typed then return Skip(d.skip) end
-	-- After AHEAD seconds with no post out, ask for the next item. A press in that moment isn't kept waiting.
-	local since = state.heard[g.item]
-	if since and not state.posting and GetTime() - since >= AHEAD then Ahead(at) end
 	if not state.typed and not card.price:HasFocus() then
 		local want = Typed(state.price)
 		if card.price:GetText() ~= want then card.price:SetText(want) end
@@ -692,25 +754,29 @@ local function DrawCard(width, height)
 	card.netWord:SetText(count < g.count and ("For %d, you get"):format(count) or "You get")
 	card.net:SetText(state.price and UI.Money(net, true, 13, card.net) or "")
 	if state.posting and GetTime() - state.posting > WAIT then
-		-- No answer means the auction house holds that post and answers nothing more until you log in again.
+		-- No answer means the auction house holds that post and answers nothing more until you log in again. A post sent
+		-- while it was busy may never have gone out, so that one can be pressed again.
+		local dropped = state.pressed
 		Settled()
-		state.said = WORDS.unanswered
+		state.said = dropped and WORDS.dropped or WORDS.unanswered
 	end
 	local which = (went + presses > 1) and ("  \194\183  %d of %d"):format(went + 1, went + presses) or ""
 	card.post:SetLabel(state.posting and WORDS.posting or state.sure and WORDS.anyway or ("Post %d%s"):format(todo[1], which))
 	local poor = GetMoney() < first
-	local busy = not state.posting and Busy()
 	local moving = g.stacks[1].locked
 	local cheap = exists and not commodity and state.price ~= nil and Fit(state.price) < LEAST
-	card.usable = heard and state.price ~= nil and not poor and not state.posting and not busy and not cheap and not moving
-	card.post:SetUsable(card.usable, (not heard and WORDS.checking) or (not state.price and "Type a price first.") or (poor and WORDS.poor) or (moving and WORDS.moving) or nil)
+	-- A busy auction house doesn't disable Post, or it would blink with every request.
+	card.usable = state.price ~= nil and not poor and not state.posting and not cheap and not moving
+	card.post:SetUsable(card.usable, (not state.price and (heard and "Type a price first." or WORDS.checking)) or (poor and WORDS.poor) or (moving and WORDS.moving) or nil)
 	local vendor = g.vendor * count
 	local low = state.price and vendor > 0 and vendor >= net
 	local upgrade, otherSpec = UpgradeWords(g)
 	-- Space skips an advised item, but a click on Post still posts it.
-	state.advice = heard and not state.typed and not state.sure and not state.posting
+	-- `low` covers the vendor with today's price, so the row's older word on it isn't repeated here.
+	local mine = not state.typed and g.keep ~= WORDS.skipped.vendor and g.keep or nil
+	state.advice = not state.typed and not state.sure and not state.posting
 		and (d.skip or (low and WORDS.skipped.vendor) or (upgrade and WORDS.skipped.upgrade)
-			or (otherSpec and WORDS.skipped.other)) or nil
+			or (otherSpec and WORDS.skipped.other) or mine) or nil
 	card.post:SetPrimary(not state.advice)
 	card.skip:SetPrimary(state.advice ~= nil)
 	local padOn = UI.PadOn()
@@ -725,13 +791,14 @@ local function DrawCard(width, height)
 		card.skip.text:SetPoint(point, to, toPoint, x + shift, y)
 	end
 	card.skip:SetUsable(not state.posting and (state.advice ~= nil or Next((at or 0) + 1) ~= nil))
-	local whyText = state.said or (cheap and WORDS.least) or (poor and state.price and WORDS.poor) or (busy and heard and WORDS.busy) or (moving and WORDS.moving)
+	local whyText = state.said or (cheap and WORDS.least) or (poor and state.price and WORDS.poor) or (moving and WORDS.moving)
 		or (low and WORDS.vendor:format(UI.Money(vendor, true, 10, card.why)))
 		or (upgrade and not state.typed and WORDS.upgrade:format(upgrade))
-		or (otherSpec and not state.typed and WORDS.otherSpec:format(otherSpec)) or ""
+		or (otherSpec and not state.typed and WORDS.otherSpec:format(otherSpec))
+		or (mine and WORDS.keep:format(mine)) or ""
 	card.why:SetText(whyText)
-	UI.Ink(card.why, ((busy or moving) and not state.said) and C.dim
-		or ((low or ((upgrade or otherSpec) and not state.typed)) and not (state.said or cheap or poor)) and C.alert or C.bad)
+	UI.Ink(card.why, (moving and not state.said) and C.dim
+		or ((low or mine or ((upgrade or otherSpec) and not state.typed)) and not (state.said or cheap or poor)) and C.alert or C.bad)
 
 	-- The warning under Post keeps its space, so the listings below don't move while they load.
 	card.why:SetShown(whyText ~= "")
@@ -885,7 +952,7 @@ Steps[1] = function(frame)
 	local kick = Shop.Kicker(page)
 	kick:SetPoint("TOPLEFT", 18, -12)
 	kick:SetWidth(L.list - 16)
-	kick:Say("In your bags", "most valuable first")
+	kick:Say("In your bags", "best profit first")
 	page.kick = kick
 	card = CreateFrame("Frame", nil, page)
 	card:SetPoint("TOPLEFT", 10 + L.list + 8 + 10, -14)
@@ -941,7 +1008,7 @@ Steps[#Steps + 1] = function()
 		self.hot:Show()
 		self.glyph:SetAlpha(1)
 		local tracked = state.pick and ns.Watchlist and ns.Watchlist.Has(state.pick, "sell")
-		if UI.Tip then UI.Tip(self, tracked and "Tracked to sell" or "Track to sell", "Keeps it on your Track list, to sell at a good price.") end
+		if UI.Tip then UI.Tip(self, tracked and "Tracked to sell" or "Track to sell", "Adds it to your Track list.") end
 	end)
 	card.star:SetScript("OnLeave", function(self)
 		self.hot:Hide()
@@ -1259,14 +1326,15 @@ local function Fill(row, i)
 	local picked = state.pick == g.item
 	if row.known and row.sItem == g.item and row.sCount == g.count and row.sGone == g.gone
 		and row.sPosted == posted and row.sSkipped == skipped and row.sUnit == unit
-		and row.sVendor == g.vendor and row.sVer == drawn.ver then
+		and row.sVendor == g.vendor and row.sKeep == g.keep and row.sVer == drawn.ver then
 		if row.picked ~= picked then row:Pick(picked) end
 		return
 	end
-	row.sItem, row.sCount, row.sGone, row.sPosted, row.sSkipped, row.sUnit, row.sVendor, row.sVer =
-		g.item, g.count, g.gone, posted, skipped, unit, g.vendor, drawn.ver
+	row.sItem, row.sCount, row.sGone, row.sPosted, row.sSkipped, row.sUnit, row.sVendor, row.sKeep, row.sVer =
+		g.item, g.count, g.gone, posted, skipped, unit, g.vendor, g.keep, drawn.ver
 	row:Item(g.item, g.count)
-	row:SetAlpha(g.gone and 0.55 or 1)
+	row:SetAlpha((g.gone or g.keep) and 0.55 or 1)
+	row.icon:SetDesaturated(g.keep ~= nil)
 	if g.count > 1 and unit then
 		row:Say(("%s for all %d"):format(UI.Money(unit * g.count, true, 10, row.sub), g.count))
 	elseif g.vendor > 0 then
@@ -1280,6 +1348,8 @@ local function Fill(row, i)
 		row:Price(unit, skipped, C.dim)
 	elseif posted then
 		row:Price(unit, ("%d up"):format(posted), C.good)
+	elseif g.keep then
+		row:Price(unit, g.keep, C.dim)
 	elseif unit then
 		local times = g.vendor > 0 and unit / g.vendor or nil
 		row:Price(unit, times and times >= 1.5 and ("%.1f× the vendor"):format(times) or "near the vendor's price", times and times >= 1.5 and C.good or C.dim)
@@ -1290,6 +1360,11 @@ local function Fill(row, i)
 end
 
 local function Draw(frame, width, height)
+	-- The background reading may have ranked the items with fewer prices than there are now.
+	if not state.viewed then
+		state.viewed = true
+		Forget()
+	end
 	if dirty.bags then Read() end
 	local run = state.run
 	if state.pick and not Picked() then
@@ -1307,6 +1382,7 @@ local function Draw(frame, width, height)
 		if first then
 			Pick(first.item, true)
 		else
+			-- Only what you skipped or would keep is left. The card shows the first of them, and Space skips it.
 			for _, g in ipairs(goods) do
 				if not g.gone then
 					Pick(g.item)
@@ -1315,15 +1391,15 @@ local function Draw(frame, width, height)
 			end
 		end
 	end
-	if state.pick and state.asked ~= state.pick then Ask() end
+	Later()
 	local up, left = 0, 0
 	for _, g in ipairs(goods) do
 		if state.posted[g.item] then up = up + 1 end
-		if not g.gone and not state.skipped[g.item] then left = left + 1 end
+		if not g.gone and not g.keep and not state.skipped[g.item] then left = left + 1 end
 	end
 	local done = state.up
 	page.kick:Say("In your bags", done and ("all %d %s up"):format(done.n, (P.Name(done.item)))
-		or up > 0 and ("%d up  \194\183  %d to go"):format(up, left) or "most valuable first",
+		or up > 0 and ("%d up  \194\183  %d to go"):format(up, left) or "best profit first",
 		(done or up > 0) and C.good or nil)
 	local listW = width >= 880 and L.list or math.max(240, math.floor(width * 0.34))
 	if listWell.w ~= listW then
@@ -1394,9 +1470,8 @@ end
 ns.AddPage({ key = "sell", label = "Sell", order = 2, Steps = Steps, Build = Build, Draw = Draw, Count = Count, First = First, Edge = Edge })
 -- For tests.
 ns.SellPage = { state = state, Parts = function() return list, card end, Post = Post, Skip = Skip, Summary = Summary }
--- A full scan re-ranks the list by the new prices.
 Shy:On("SHY_AUCTION", function(why)
-	if why == "scan" then Forget() end
+	if why == "shown" then Later() end
 	if why == "scan" or why == "price" then
 		dirty.list = true
 		sumCache.dirty = true
@@ -1415,14 +1490,17 @@ end)
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "BAG_UPDATE_DELAYED", "AUCTION_HOUSE_AUCTION_CREATED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED",
 	"AUCTION_HOUSE_POST_WARNING", "AUCTION_HOUSE_POST_ERROR", "AUCTION_HOUSE_SHOW_ERROR",
-	"AUCTION_MULTISELL_FAILURE", "AUCTION_HOUSE_CLOSED", "ITEM_LOCK_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }) do
+	"AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", "AUCTION_MULTISELL_FAILURE", "AUCTION_HOUSE_CLOSED", "ITEM_LOCK_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }) do
 	events:RegisterEvent(event)
 end
--- An item asked ahead is read now, while its answer is the latest.
+-- The listings are read now, while they're the last search: the game keeps no others.
 local function Came(item)
 	state.heard[item], seen[item] = GetTime(), nil
-	if item == state.ahead then Listed(item) end
-	if item == state.pick then C_Timer.After(AHEAD, ns.Window.Stale) end
+	if held[item] then Listed(item) end
+	if item == read.item then
+		read.item = nil
+		Later()
+	end
 end
 local function Words(text) return type(text) == "string" and text:gsub("|n", " "):gsub("%s+", " ") or "" end
 events:SetScript("OnEvent", Shy.Clocked("auction: sell", function(_, event, arg)
@@ -1438,6 +1516,7 @@ events:SetScript("OnEvent", Shy.Clocked("auction: sell", function(_, event, arg)
 	elseif event == "BAG_UPDATE_DELAYED" or event == "ITEM_LOCK_CHANGED" then
 		dirty.bags = true
 		sumCache.dirty = true
+		if ns.Scan.IsOpen() then Later() end
 		if ns.Window.Page() == "buy" then ns.Window.Stale() end
 	elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
 		if type(arg) == "number" and not issecretvalue(arg) then Came(arg) end
@@ -1455,6 +1534,10 @@ events:SetScript("OnEvent", Shy.Clocked("auction: sell", function(_, event, arg)
 			state.sure, state.kept, state.posting = state.kept, nil, nil
 			state.said = Words(CONFIRM_AUCTION_POSTING_TEXT)
 		end
+	elseif event == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" then
+		if not (state.posting and state.pressed) then return end
+		Settled()
+		state.said = WORDS.dropped
 	elseif event == "AUCTION_HOUSE_POST_ERROR" then
 		Settled()
 		state.said = Words(AUCTION_POSTING_ERROR_TEXT)
@@ -1470,13 +1553,13 @@ events:SetScript("OnEvent", Shy.Clocked("auction: sell", function(_, event, arg)
 			wipe(sellable)
 			wipe(state.heard)
 			wipe(seen)
-			state.ahead = nil
+			wipe(read.silent)
+			read.item, read.hold, state.viewed = nil, 0, nil
 			wipe(state.posted)
 			wipe(state.skipped)
 			wipe(drawn.upgrade)
 			Forget()
 			sumCache.dirty = true
-			state.asked, state.askedAt = nil, nil
 		end
 	end
 	if ns.Window.Page() == "sell" then ns.Window.Stale() end

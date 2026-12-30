@@ -423,13 +423,22 @@ local function Ride(d, under)
 	return Found(d, under, sign, color, Landing(said))
 end
 
+-- Writes the title, in smaller text if it's too long for the plaque. Write calls it five times a second.
+local function Title(fs, text)
+	if fs.said == text then return end
+	fs:SetText(text)
+	local room = fs:GetWidth()
+	UI.FitWords(fs, room)
+	fs.said = room > 0 and text or nil   -- without a width yet, it's measured again next time
+end
+
 local function Write()
 	if not (box and target) then return end
 	if Ride(dial, sub) then
-		title:SetText(lead)
+		Title(title, lead)
 		return
 	end
-	title:SetText(target.title)
+	Title(title, target.title)
 	local yards = Yards()
 	Found(dial, sub, Here(yards))
 	if Face(dial, Among(target) and target.leading and target.leading.creature or nil) then dial.mark:Hide() end
@@ -658,6 +667,7 @@ local function Letter(fs)
 		fs:SetFontObject(how.named and UI.TitleFont(how.size) or UI.TextFont(how.size))
 		UI.Ink(fs, how.role == "title" and C.text or C.dim)
 	end
+	fs.said = nil   -- Title measures the text again in the new font
 end
 -- A hidden plaque is redrawn when it's next shown.
 Shy:On("SHY_THEME", function()
@@ -984,11 +994,11 @@ local function WriteHead()
 				shown.leverKey, shown.leverIcon = key, icon
 				local said
 				if lever.wrong then
-					said = "Not this gate. Out by the other lever"
+					said = "Wrong gate. Use the other lever"
 				elseif lever.pull then
 					said = "Pull the lever to open the gate"
 				else
-					said = ("Out by the gate lever  \194\183  %d yd"):format(key)
+					said = ("Go to the gate lever  \194\183  %d yd"):format(key)
 				end
 				shown.leverOut = icon and ns.Glide and (ns.Glide.IconText(icon, 11) .. " " .. Line(said)) or Line(said)
 			end
@@ -1209,14 +1219,14 @@ local function BoxSample(parent)
 		stop, place, built = Lead()
 		built = R.built
 		if place then
-			name:SetText((R.Describe(stop)))
+			Title(name, (R.Describe(stop)))
 			local among = place.among
 			if not Found(d, under, among and ns.ToneSign(among), among and ns.ToneColor(among), R.Found(stop) or "Found around here", C.good) then
 				under:SetText(Where(place))
 			end
 		else
 			Found(d, under, nil)
-			name:SetText(SAMPLE.title)
+			Title(name, SAMPLE.title)
 			under:SetText(SAMPLE.sub)
 			d.yards:SetText(SAMPLE.yards)
 			Aim(d, SAMPLE.turn, SAMPLE.heading)
@@ -1659,7 +1669,7 @@ SlashCmdList.SHYWAY = A.Command
 Shy:On("SHY_HUD_LAYOUT", function(on)
 	if not (on and box) or target then return end
 	Found(dial, sub, nil)
-	title:SetText(SAMPLE.title)
+	Title(title, SAMPLE.title)
 	sub:SetText(SAMPLE.sub)
 	dial.yards:SetText(SAMPLE.yards)
 	Aim(dial, SAMPLE.turn, SAMPLE.heading)

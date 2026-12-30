@@ -2701,6 +2701,8 @@ function ns.CreateCard(parent, onResize)
 				row.title:SetWordWrap(true)
 				row.title:SetMaxLines(0)
 				if not fresh and row.titleLines and math.max(1, row.title:GetNumLines()) ~= row.titleLines then card:Refill() end
+			elseif not fresh then
+				UI.FitWords(row.title, row.title:GetWidth())   -- a new fill does this after writing the title
 			end
 		end
 	end
@@ -2785,7 +2787,9 @@ function ns.CreateCard(parent, onResize)
 			row.titleWraps = wraps
 			row.title:SetWordWrap(wraps)
 			row.title:SetMaxLines(wraps and 0 or 1)
+			if wraps then row.title:SetTextScale(1) end
 		end
+		if not wraps then UI.FitWords(row.title, row.title:GetWidth()) end
 		row.titleLines = wraps and written.Lines(row.title) or 1
 		at = at + (row.titleLines - 1) * ZONE.wrap.title
 		local head = at
@@ -3934,8 +3938,8 @@ local function QuestActions(root, id, title, stop, opts)
 		Row(root, SAY.screen, "track", function() C_QuestLog.AddQuestWatch(id) end)
 	end
 	root:CreateDivider()
-	-- The game asks for confirmation.
-	Row(root, SAY.abandon, "abandon", function() QuestMapQuestOptions_AbandonQuest(id) end):SetDanger()
+	-- L.AskAbandon asks for confirmation. owner: the frame the menu was opened from.
+	Row(root, SAY.abandon, "abandon", function(_, owner) L.AskAbandon(owner, id) end):SetDanger()
 end
 
 ns.QuestActions = QuestActions

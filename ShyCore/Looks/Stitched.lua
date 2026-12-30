@@ -101,9 +101,10 @@ local E = {
 	CARVE_CLEAR = 2, MARGIN = 5,
 }
 -- The header lines, in units: SCAR and BRAID are tile lengths, the _BAND values heights, LOZENGE a width and height.
--- RULE_IN: how far in Bound's rule starts, to meet the inner rule of its edge. SEAM_A: Seared's line, the same rule.
-local LINE = { SCAR = 128, SCAR_BAND = 8, BRAID = 4, BRAID_BAND = 6, BRAID_A = 0.75, RULE_BAND = 6, RULE_IN = 3.6, LOZENGE = { 12, 7 },
-	SEAM_A = 0.7 }
+-- RULE_IN: how far in Bound's rule starts, to meet the inner rule of its edge. BRAID_IN: the same for Tooled's braid and the
+-- stitch. SEAM_A: Seared's line, the same rule as Bound's.
+local LINE = { SCAR = 128, SCAR_BAND = 8, BRAID = 4, BRAID_BAND = 6, BRAID_A = 0.75, BRAID_IN = 3.6, RULE_BAND = 6, RULE_IN = 3.6,
+	LOZENGE = { 12, 7 }, SEAM_A = 0.7 }
 
 -- x here and below: a housing, a frame, or nil for the theme's setting.
 local function Leather(x)
@@ -217,19 +218,16 @@ local function LayLine(set)
 	local key = Leather(owner)
 	local accent = UI.LookAccent(owner)
 	local seam = key == "seared"
-	set.scar:SetAlpha(key == "scaled" and 1 or 0)
-	set.thread:SetAlpha(key == "scaled" and 1 or 0)
-	set.braid:SetAlpha(key == "tooled" and 1 or 0)
-	for _, t in ipairs({ set.lozenge, set.gleam }) do t:SetAlpha(key == "bound" and 1 or 0) end
-	set.ruleLeft:SetAlpha((key == "bound" or seam) and 1 or 0)
-	set.ruleRight:SetAlpha(key == "bound" and 1 or 0)
-	Theme.Tint(set.thread, accent, 1)
-	Theme.Tint(set.braid, accent, LINE.BRAID_A)
+	local scaled, bound = key == "scaled" and 1 or 0, key == "bound" and 1 or 0
+	set.scar:SetAlpha(scaled)
+	-- A tint sets the texture's alpha as well.
+	Theme.Tint(set.thread, accent, scaled)
+	Theme.Tint(set.braid, accent, key == "tooled" and LINE.BRAID_A or 0)
 	local gilt = Gilt(accent)
-	Theme.Tint(set.ruleLeft, seam and accent or gilt, seam and LINE.SEAM_A or 1)
-	Theme.Tint(set.ruleRight, gilt, 1)
-	Theme.Tint(set.lozenge, gilt, 1)
-	Theme.Tint(set.gleam, Gleam(gilt), 1)
+	Theme.Tint(set.ruleLeft, seam and accent or gilt, seam and LINE.SEAM_A or bound)
+	Theme.Tint(set.ruleRight, gilt, bound)
+	Theme.Tint(set.lozenge, gilt, bound)
+	Theme.Tint(set.gleam, Gleam(gilt), bound)
 	-- Seared uses the left half of Bound's rule, over the whole line.
 	if set.seam ~= seam then
 		set.seam = seam
@@ -248,7 +246,7 @@ local function LayLine(set)
 	local long = w / LINE.SCAR
 	set.scar:SetTexCoord(u / LINE.SCAR, u / LINE.SCAR + long, 0, 1)
 	set.thread:SetTexCoord(u / LINE.SCAR, u / LINE.SCAR + long, 0, 1)
-	set.braid:SetTexCoord(0, Whole(w, LINE.BRAID), 0, 1)
+	set.braid:SetTexCoord(0, Whole(max(1, w - 2 * LINE.BRAID_IN), LINE.BRAID), 0, 1)
 end
 
 local function Line(owner, line)
@@ -271,8 +269,8 @@ local function Line(owner, line)
 		set[key]:SetPoint("TOPLEFT", line, "LEFT", 0, LINE.SCAR_BAND / 2)
 		set[key]:SetPoint("BOTTOMRIGHT", line, "RIGHT", 0, -LINE.SCAR_BAND / 2)
 	end
-	set.braid:SetPoint("TOPLEFT", line, "LEFT", 0, LINE.BRAID_BAND / 2)
-	set.braid:SetPoint("BOTTOMRIGHT", line, "RIGHT", 0, -LINE.BRAID_BAND / 2)
+	set.braid:SetPoint("TOPLEFT", line, "LEFT", LINE.BRAID_IN, LINE.BRAID_BAND / 2)
+	set.braid:SetPoint("BOTTOMRIGHT", line, "RIGHT", -LINE.BRAID_IN, -LINE.BRAID_BAND / 2)
 	local lw, lh = LINE.LOZENGE[1], LINE.LOZENGE[2]
 	set.ruleLeft:SetPoint("TOPLEFT", line, "LEFT", LINE.RULE_IN, LINE.RULE_BAND / 2)
 	set.ruleLeft:SetPoint("BOTTOMRIGHT", line, "CENTER", -lw / 2 - 1, -LINE.RULE_BAND / 2)

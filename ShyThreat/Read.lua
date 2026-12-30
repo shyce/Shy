@@ -120,7 +120,9 @@ local function Standing(unit, owner, mob, order, row)
 	local tanking, _, scaled, raw = UnitDetailedThreatSituation(unit, mob)
 	local _, class = UnitClass(owner or unit)
 	row.unit, row.owner, row.pet, row.order = unit, owner, owner ~= nil, order
-	row.name, row.class = UnitName(unit), class
+	row.name, row.surname = UnitName(unit)
+	row.class = class
+	if owner then row.surname = nil end   -- a pet has none
 	row.status, row.tanking, row.scaled, row.raw = status, tanking, scaled, raw
 	row.me = not owner and IsMe(unit)
 	row.astray, row.lead, row.step = nil, nil, nil
@@ -147,15 +149,17 @@ local function Standing(unit, owner, mob, order, row)
 	if row.holder then
 		local lead = UnitThreatPercentageOfLead(unit, mob)
 		if Readable(lead) then
-			row.lead = lead
+			-- 0 means nobody else has threat. Without a lead the row shows the holder's share, 100%.
+			if lead ~= 0 then row.lead = lead end
 		else
 			local step = UnitThreatLeadSituation(unit, mob)
 			if Readable(step) then row.step = step end
 		end
 	end
-	-- The holder sorts first.
+	-- The holder sorts first, the others by the share the row shows. Someone at range needs 130% of the holder's threat to
+	-- pull and someone in melee 110%, so the raw share sorts differently.
 	if row.readable then
-		row.rank = raw + (row.holder and 1000 or 0)
+		row.rank = scaled + (row.holder and 1000 or 0)
 	elseif Readable(status) then
 		row.rank = status * 25 + (row.holder and 1000 or 0)
 	else
@@ -233,13 +237,13 @@ function Rd.Shown(rows, most, out)
 end
 
 local SAMPLE = {
-	{ name = "Brannoc", class = "WARRIOR", status = 3, tanking = true, scaled = 100, raw = 100, lead = 128 },
-	{ name = "Ysolde", class = "MAGE", status = 1, scaled = 86, raw = 112 },
+	{ name = "Brannoc", surname = "Hale", class = "WARRIOR", status = 3, tanking = true, scaled = 100, raw = 100, lead = 128 },
+	{ name = "Ysolde", surname = "Marsh", class = "MAGE", status = 1, scaled = 86, raw = 112 },
 	{ name = "You", class = nil, status = 0, scaled = 61, raw = 79, me = true },
-	{ name = "Thessaly", class = "ROGUE", status = 0, scaled = 48, raw = 53 },
+	{ name = "Thessaly", surname = "Dawes", class = "ROGUE", status = 0, scaled = 48, raw = 53 },
 	{ name = "Wolf", class = "HUNTER", pet = true, status = 0, scaled = 30, raw = 39 },
-	{ name = "Merrow", class = "PRIEST", status = 0, scaled = 22, raw = 29 },
-	{ name = "Odric", class = "HUNTER", status = 0, scaled = 17, raw = 22 },
+	{ name = "Merrow", surname = "Finch", class = "PRIEST", status = 0, scaled = 22, raw = 29 },
+	{ name = "Odric", surname = "Vane", class = "HUNTER", status = 0, scaled = 17, raw = 22 },
 }
 -- Built once per pets setting, because it's painted every look.
 local samples = {}
@@ -255,8 +259,8 @@ function Rd.Sample()
 			for k, v in pairs(s) do row[k] = v end
 			if row.me then
 				row.class = not Secret(class) and class or "PALADIN"
-				local name = UnitName("player")
-				if Readable(name) then row.name = name end
+				local name, surname = UnitName("player")
+				if Readable(name) then row.name, row.surname = name, surname end
 			end
 			row.readable, row.order, row.holder = true, i, row.tanking == true
 			rows[#rows + 1] = row

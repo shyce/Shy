@@ -51,7 +51,7 @@ T:Settings({
 	{ key = "healer", piece = "shyhits-you", label = "Healer names", sub = true, enabled = You,
 		desc = "A heal on you ends with the healer's name in their class color." },
 	{ key = "friends", label = "Heals on your party", enabled = On,
-		desc = "Party heals go on their frame when they have no nameplate. With no frame in sight, they show by you." },
+		desc = "Your heals show by a friend's nameplate. If there isn't one, they show on their party frame, or by you." },
 	Shy.Settings.Layout("Move the numbers that show by you."),
 
 	{ section = "How they look" },

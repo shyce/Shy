@@ -1,7 +1,8 @@
 -- Account-wide data (ShyBagsStore). It's separate from settings so profiles never touch it.
 --   ShyBagsStore = { version, chars = { [guid] = character }, items = { [itemID] = "quality;level;bind;name" },
 --       checks = { [id] = { ok, at, note } }, favorites = { [itemID] = true } }
---   character = { name, surname, realm, class, faction, level, seen, money, moneyAt,
+--   character = { name, surname, realm, class, race, sex, faction, level, seen, money, moneyAt,
+--       race: the race ID; sex: 2 male, 3 female
 --       bags = { at = time, [bag] = { slot, ... } } }     the key ring is bag -1
 --   slot = "<item>;<count>[;<flags>[;<name>]]", "" when empty
 --     <item>   the link after "item:" minus linker level, spec and source context and trailing colons,
@@ -330,6 +331,10 @@ function Store.Login()
 	c.name = c.name or "?"
 	local _, class = UnitClass("player")
 	if class and not issecretvalue(class) then c.class = class end
+	local _, _, race = UnitRace("player")
+	if race and not issecretvalue(race) then c.race = race end
+	local sex = UnitSex("player")
+	if sex and not issecretvalue(sex) then c.sex = sex end
 	Store.Realm(c)
 	c.ruleset = nil   -- older versions saved this from an empty realm name
 	c.faction = UnitFactionGroup("player")

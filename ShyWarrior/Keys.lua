@@ -260,7 +260,7 @@ local PLAY = {
 		cleave = { { "Charge", "to open" }, { "Clap", "on 2+ enemies" }, { "Demoralizing", "on 3+ enemies" }, { "Counter", "when it's lit" },
 			{ "Strike", "when it's ready" }, { "Block", "when you're hit" }, { "Cleave", "rage to spare" },
 			{ "Disarm", "on a hard hitter" }, { "Wall", "if it goes badly" }, { "Stand", "low on health" } } },
-	{ from = 50, build = "protsolo", tip = "Big pulls are yours now. Thunder Clap and Demoralizing Shout weaken the pack. Shield Wall when it goes badly.",
+	{ from = 50, build = "protsolo", tip = "You can take big pulls now. Thunder Clap and Demoralizing Shout weaken the pack. Shield Wall when it goes badly.",
 		single = { { "Charge", "to open" }, { "Counter", "when it's lit" }, { "Strike", "when it's ready" }, { "Block", "when you're hit" },
 			{ "Victory", "when it's lit" }, { "Stop", "to stop a cast" }, { "Concussion", "when it's ready" }, { "Sunder", "rage to spare" },
 			{ "Heroic", "lots of rage" }, { "Bloodrage", "for rage" }, { "Stand", "low on health" }, { "Slow", "when it runs" } },

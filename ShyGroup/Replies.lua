@@ -349,7 +349,11 @@ function Rp.Create(page)
 		pass = "Takes them off your lists. The conversation stays here.",
 		clear = "Takes this conversation off the list. Asks first.",
 	}
-	local sure = { till = 0 }   -- `row` asks "Sure?" until `till`
+	-- `row` asks "Sure?" about the conversation with `name` until `till`. Rows are reused for every conversation.
+	local sure = { till = 0 }
+	local function Asking(row)
+		return sure.row == row and sure.name == selected and GetTime() < sure.till
+	end
 
 	local function Take(row)
 		if row.off or row.caption then return end
@@ -361,13 +365,13 @@ function Rp.Create(page)
 			People.Pass(selected)
 			selected = nil
 			ns.Changed()
-		elseif sure.row == row and GetTime() < sure.till then
+		elseif Asking(row) then
 			sure.row = nil
 			People.Forget(selected)
 			selected = nil
 			ns.Changed()
 		else
-			sure.row, sure.till = row, GetTime() + DECK.SURE
+			sure.row, sure.name, sure.till = row, selected, GetTime() + DECK.SURE
 			row.words:SetText("Sure?")
 			C_Timer.After(DECK.SURE, function()
 				if sure.row == row and GetTime() >= sure.till then
@@ -480,7 +484,7 @@ function Rp.Create(page)
 				row:EnableMouse(entry.caption == nil)
 				local lit = entry == suggested or (entry.lead == "invite" and wants and not suggested)
 				if entry.lead then
-					row.words:SetText(sure.row == row and GetTime() < sure.till and "Sure?" or LEADS[entry.lead])
+					row.words:SetText(Asking(row) and "Sure?" or LEADS[entry.lead])
 					UI.Ink(row.words, lit and C.face or C.text)
 				elseif entry.caption then
 					row.words:SetText(CAPTIONS[entry.caption])

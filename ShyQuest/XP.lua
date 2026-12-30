@@ -363,8 +363,8 @@ function X.Share()
 	if xp then xp:Share() end
 end
 
+-- Runs at login, also without ShyXP, because ShyXP can be turned on later. It fires SHY_XP_SWITCH then.
 function X.Setup()
-	if not Other() then return end
 	X.Apply()
 	Shy:On("SHY_XP_DOCKED", function()
 		X.Apply()
@@ -388,7 +388,7 @@ function X.Setup()
 	end
 	events:SetScript("OnEvent", function(_, event)
 		stale = true
-		if event == "UPDATE_FACTION" then return end
+		if event == "UPDATE_FACTION" or not Other() then return end
 		-- Every kill gives XP, so don't rebuild the route for it. Guide.lua does that itself when a step waits on XP.
 		if event ~= "UPDATE_EXHAUSTION" and event ~= "PLAYER_UPDATE_RESTING" then
 			-- A new level changes which quests are too high or gray.

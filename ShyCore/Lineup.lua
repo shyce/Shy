@@ -1,7 +1,9 @@
 -- Shy.Lineup: sets up the game's cooldown manager for a leveling build. A "lineup" says which cooldowns go in which row
 -- and in what order (Data/Lineups.lua, by class and build). It's saved as an extra layout among the game's cooldown
--- layouts. The game only reads those while the UI loads, so a new lineup shows after a reload. The manager only shows
--- cooldowns the character has learned, so it fills up while leveling.
+-- layouts. The game only reads those while the UI loads, so a new lineup shows after a reload.
+-- A row lists its cooldowns by importance and tracks the first few you've learned (L.MOST). The last ones in a row stand
+-- in until you learn the ones before them. While a row has room, the game shows a new spell at once. When a stand-in has
+-- to go, Refresh saves the lineup again without asking for a reload.
 -- Only C_CooldownViewer.SetLayoutData is used to write, so none of our code runs inside the game's layout code.
 --
 --   Shy.Lineup.Has(build)          whether there's a lineup for this class and build id
@@ -9,7 +11,8 @@
 --                                  "kept" if yours stays active), or false and why
 --   Shy.Lineup.Own()               whether you use a layout you made in the game's Cooldown Settings
 --   Shy.Lineup.Current()           the build id last saved for this character
---   Shy.Lineup.Refresh()           at login: saves it again if the lineup changed since
+--   Shy.Lineup.Refresh()           after login and when your spells or talents change (Build.lua): saves it again if
+--                                  something else should be tracked now
 --   Shy.Lineup.Report()            the state of the cooldown manager, as text
 
 local P = Shy.Profiles
@@ -25,6 +28,9 @@ local FORMAT, ENCODING = 5, 1   -- the version of the game's save format, and it
 -- key is `tag`: class id * 10 + specialization.
 local VERSION, ACTIVE, LAYOUTS, NAMES = 1, 2, 3, 4
 local ORDER, CATEGORIES = 1, 2
+
+-- How many learned cooldowns each row tracks.
+L.MOST = { essential = 5, utility = 4, bars = 3, buffs = 3 }
 
 local function Mine()
 	local db = ShyCoreDB
@@ -47,6 +53,14 @@ local function Marks()
 	return db.lineupMarks
 end
 
+-- By character. lineupPlans: what Plan returned for the last saved lineup. lineupDue: true from saving a lineup until
+-- the UI has loaded with it. Until then the game can still save its older copy over ours.
+local function Kept(key)
+	local db = ShyCoreDB
+	db[key] = db[key] or {}
+	return db[key]
+end
+
 local function Lineup(build)
 	local class = UnitClassBase("player")
 	local all = Shy.CooldownLineups and class and Shy.CooldownLineups[class]
@@ -61,10 +75,10 @@ function L.Current()
 	return Mine()[P.Character()]
 end
 
--- Returns all cooldown ids in the game's order, and { [id] = its default category }.
+-- Returns all cooldown ids in the game's order, { [id] = its default category }, and { [id] = true if learned }.
 local function Sets()
 	local C = Enum.CooldownViewerCategory
-	local order, default = {}, {}
+	local order, default, known = {}, {}, {}
 	local kinds = { C.Essential, C.Utility, C.TrackedBuff, C.TrackedBar,
 		C.EquipSlotEssential, C.EquipSlotTracked, C.SpecAgnosticEssential, C.SpecAgnosticTracked }
 	for _, kind in ipairs(kinds) do
@@ -73,10 +87,11 @@ local function Sets()
 			if info and not default[id] then
 				order[#order + 1] = id
 				default[id] = info.category
+				known[id] = info.isKnown == true or nil
 			end
 		end
 	end
-	return order, default
+	return order, default, known
 end
 
 local function Decode(text)
@@ -99,9 +114,11 @@ end
 -- Racials and trinkets stay where the game puts them.
 -- Lineups use cooldown ids, not spell ids: the game returns the spell id of the rank you know, and only after the
 -- spellbook has loaded, so spell ids could differ between logins.
+-- Also returns how many cooldowns of the lineup you've learned. It's 0 until the spellbook has loaded.
 local function Layout(lineup)
 	local C = Enum.CooldownViewerCategory
-	local list, category = Sets()
+	local list, category, known = Sets()
+	local learned = 0
 	local hidden = {
 		[C.Essential] = C.HiddenActive, [C.Utility] = C.HiddenActive,
 		[C.TrackedBuff] = C.HiddenPassive, [C.TrackedBar] = C.HiddenPassive,
@@ -119,10 +136,17 @@ local function Layout(lineup)
 		{ "hideCooldowns", C.HiddenActive }, { "hideAuras", C.HiddenPassive },
 	}
 	for _, row in ipairs(rows) do
-		-- Skip ids the game doesn't have, for example after a patch removed one.
+		-- Skip ids the game doesn't have, for example after a patch removed one. Once a row has its number of learned
+		-- spells, the rest is hidden below. Spells you haven't learned before that stay in the row, so the game shows
+		-- them once you do.
+		local most, n = L.MOST[row[1]], 0
 		for _, id in ipairs(lineup[row[1]] or {}) do
-			if category[id] then Put(id, row[2]) end
+			if category[id] and not placed[id] and (not most or n < most) then
+				Put(id, row[2])
+				if most and known[id] then n = n + 1 end
+			end
 		end
+		learned = learned + n
 	end
 	for _, id in ipairs(list) do
 		if not placed[id] then
@@ -130,7 +154,16 @@ local function Layout(lineup)
 			if away then Put(id, away) else order[#order + 1] = id end
 		end
 	end
-	return { [ORDER] = order, [CATEGORIES] = categories }
+	return { [ORDER] = order, [CATEGORIES] = categories }, learned
+end
+
+-- A lineup as one string, to see if an update changed it.
+local function Plan(lineup)
+	local parts = {}
+	for i, row in ipairs({ "essential", "utility", "bars", "buffs", "hideCooldowns", "hideAuras" }) do
+		parts[i] = table.concat(lineup[row] or {}, ",")
+	end
+	return table.concat(parts, "|")
 end
 
 -- A layout as one string, to see if it changed. Don't compare with the game's save data: it sorts it differently.
@@ -144,28 +177,95 @@ local function Mark(layout)
 	return table.concat(parts, "|")
 end
 
--- Saves this character's lineup again if an update changed it, and asks for a reload. Only while our layout is active.
--- The player's changes to it are kept until then.
+-- Reads the categories back from a string made by Mark: { [id] = category }.
+local function Marked(mark)
+	local out = {}
+	for category, ids in mark:gmatch("|(%-?%d+):([%d,]*)") do
+		for id in ids:gmatch("%d+") do out[tonumber(id)] = tonumber(category) end
+	end
+	return out
+end
+
+-- Whether a saved layout has a cooldown in another category than in `marked`.
+local function Moved(layout, marked)
+	for category, ids in pairs(layout[CATEGORIES] or {}) do
+		for _, id in ipairs(ids) do
+			if marked[id] and marked[id] ~= category then return true end
+		end
+	end
+	return false
+end
+
+-- Whether to save a lineup for a character that has none: our cooldown manager is in use, and there are talents to go by.
+local function Lacks()
+	local S = Shy.Setup
+	return S ~= nil and S.Done() and not S.IsOpen() and not Shy.Bare() and Shy.Console.Plated() and Shy.Build.Spent() > 0
+		and not L.Own()
+end
+
+-- Saves this character's lineup again when other cooldowns should be tracked: you learned a spell, your talents fit
+-- another build, or an update changed the lineup. Only while our layout is active, and never over one you changed in the
+-- game's Cooldown Settings. Asks for a reload only for a first lineup or after an update.
+local loaded = false   -- the lineup was checked since the UI loaded
 function L.Refresh()
-	if not Enum.CooldownViewerCategory.HiddenActive then return end
-	local build = L.Current()
+	if not Enum.CooldownViewerCategory.HiddenActive or not C_CooldownViewer.IsCooldownViewerAvailable() then return end
+	local me, saved = P.Character(), L.Current()
+	local Build = Shy.Build
+	local followed = Build and Build.Now() and Build.Followed()
+	local build = followed and L.Has(followed.id) and followed.id or saved
 	local lineup = Lineup(build)
-	if not lineup or not C_CooldownViewer.IsCooldownViewerAvailable() then return end
+	if not lineup then return end
+	local layout, learned = Layout(lineup)
+	if learned == 0 then return end
+	if not saved then
+		if Lacks() and L.Write(build, followed.name) then Shy.Reload(L.RELOAD, true) end
+		return
+	end
+
+	local mark, due = Marks()[me], Kept("lineupDue")
+	local same = build == saved and mark == Mark(layout)
+	if same and not due[me] then return end
 	local data = Decode(C_CooldownViewer.GetLayoutData())
 	local spec = C_SpecializationInfo.GetSpecialization()
 	if not (data and spec) then return end
 	local tag = select(3, UnitClass("player")) * 10 + spec
 	local active = (data[ACTIVE] or {})[tag]
-	local known = active and (data[NAMES] or {})[active]
-	local name = Ours(known)
+	local name = active and Ours((data[NAMES] or {})[active])
 	if not name then return end
-	if Marks()[P.Character()] == Mark(Layout(lineup)) then return end
-	if L.Write(build, name) then
-		Shy.Reload("Your cooldown manager is laid out for your build. Reload to see it.", true)
+	local stored = ((data[LAYOUTS] or {})[tag] or {})[active] or {}
+	local was = mark and Marked(mark) or {}
+	local moved = Moved(stored, was)
+	if not loaded and not moved then due[me] = nil end
+	loaded = true
+	-- Moved, but not by the game saving an older copy: you changed it yourself.
+	if moved and not due[me] then return end
+	if same and not moved then return end
+
+	local asks = mark == nil or (build == saved and Kept("lineupPlans")[me] ~= Plan(lineup))
+	if build ~= saved then name = followed.name end
+	if not L.Write(build, name) then return end
+	if asks then return Shy.Reload(L.RELOAD, true) end
+	if build ~= saved then
+		Shy.core:Print(("your cooldown manager goes by %s now. You'll see it after your next login or reload."):format(name))
+		return
+	end
+	local C, left, listed = Enum.CooldownViewerCategory, {}, {}
+	for category, ids in pairs(layout[CATEGORIES]) do
+		if category == C.HiddenActive or category == C.HiddenPassive then
+			for _, id in ipairs(ids) do
+				local info = was[id] and was[id] ~= category and C_CooldownViewer.GetCooldownViewerCooldownInfo(id)
+				local spell = info and C_Spell.GetSpellName(info.spellID)
+				if spell and not listed[spell] then left[#left + 1], listed[spell] = spell, true end
+			end
+		end
+	end
+	if #left > 0 then
+		table.sort(left)
+		Shy.core:Print(("your cooldown manager makes room for what you learned. %s will be gone after your next login or reload.")
+			:format(table.concat(left, ", ")))
 	end
 end
-
-Shy:On("SHY_LOGIN", function() L.Refresh() end)
+L.RELOAD = "Your cooldown manager is laid out for your build. Reload to see it."
 
 -- Replaces the lineup we saved before. The player's layouts aren't changed.
 function L.Write(build, name)
@@ -195,10 +295,15 @@ function L.Write(build, name)
 	-- If you use a layout you made, it stays active. You can pick ours in the game's Cooldown Settings.
 	local using = data[ACTIVE][tag]
 	local theirs = using ~= nil and mine[using] ~= nil and not Ours(names[using])
-	-- Remove our old lineups, and reuse the id of one.
+	-- Remove our old lineups, and reuse the id of one. Its other fields are kept: alerts and group
+	-- buffs you set in the game's Cooldown Settings.
 	local id
-	for layoutID in pairs(mine) do
+	local new = Layout(lineup)
+	for layoutID, layout in pairs(mine) do
 		if Ours(names[layoutID]) then
+			for field, value in pairs(layout) do
+				if new[field] == nil then new[field] = value end
+			end
 			mine[layoutID], names[layoutID] = nil, nil
 			id = id or layoutID
 		end
@@ -210,13 +315,15 @@ function L.Write(build, name)
 		end
 		id = id + 1
 	end
-	mine[id] = Layout(lineup)
+	mine[id] = new
 	names[id] = PREFIX .. (name or build)
 	if not theirs then data[ACTIVE][tag] = id end
 
 	C_CooldownViewer.SetLayoutData(Encode(data))
 	Mine()[P.Character()] = build
 	Marks()[P.Character()] = Mark(mine[id])
+	Kept("lineupPlans")[P.Character()] = Plan(lineup)
+	Kept("lineupDue")[P.Character()] = true
 	if theirs then return true, "kept" end
 	return true
 end

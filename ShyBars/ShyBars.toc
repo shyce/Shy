@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffBars|r
 ## Notes: Your action bars, laid out and sized your way |cff888888/shy bars|r
 ## Author: Shyce Cream
-## Version: 6.2.6
-## X-Date: 2026-12-24
+## Version: 6.3.0
+## X-Date: 2026-12-29
 ## IconTexture: Interface\AddOns\ShyBars\Media\ShyBarsMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
@@ -26,4 +26,5 @@ Pager.lua
 Retire.lua
 Keys.lua
 Import.lua
+Follow.lua
 Options.lua

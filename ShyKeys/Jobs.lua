@@ -892,6 +892,7 @@ local function Made(addon) return Mine(addon, "keysMade") end
 -- What this character had before, and where each job is. Names are job names.
 --   slots      [slot] = { kind, id } or false if it was empty. A macro's id is its name.
 --              A third value, true, means it was removed because a key does the same thing.
+--              "copy" means it was removed because another copy of it is on a free button (homes).
 --   homes      [slot] = the slot the player's button there was moved from
 --   keys       [key] = the binding command given to a key that did nothing
 --   placed     [name] = { slot, ... } where the job was put

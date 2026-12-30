@@ -34,9 +34,11 @@ local function Tip(button)
 	Shy.UI.Tip(button, "Waylaid Crates", says, { side = "TOP", sections = sections })
 end
 
-function Rail.Start()
-	local bags = Bags()
+local added = false
+local function Add()
+	local bags = not added and Bags()
 	if not bags then return end
+	added = true
 	bags:RegisterRailButton({
 		id = "crates", order = 10, icon = T.mark,
 		shown = function()
@@ -54,5 +56,10 @@ function Rail.Start()
 		-- Opened from your bags, it closes and reopens with them.
 		close = ns.Window.Close, open = ns.Window.Open,
 	})
+end
+
+function Rail.Start()
+	Add()
+	Shy:On("SHY_JOINED", Add)   -- ShyBags can be turned on later
 	Shy:On("SHY_CRATES", Rail.Refresh)
 end

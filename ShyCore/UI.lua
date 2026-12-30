@@ -220,6 +220,7 @@ do
 		airboat = "Zeppelin", portal = "Portal", dungeon = "Dungeon", raid = "Raid", rare = "Rare", note = "Note",
 		battle = "Battle", under = "Under", lever = "Lever",
 		water = "Water", arrows = "Ammo", bullets = "Bullets", quiver = "Quiver",
+		fire = "Fire", statue = "Statue", crest = "Crest", key = "Key", book = "Book", rune = "Rune", gong = "Gong", bell = "Bell",
 	}
 	local files, names = {}, {}
 

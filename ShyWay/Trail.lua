@@ -71,16 +71,38 @@ local function Stretch(way, to, north, west)
 	return math.sqrt((north - an - dn * held) ^ 2 + (west - aw - dw * held) ^ 2), share
 end
 
+-- Height along stretch `to` at `share` (0..1), or nil if heights aren't known.
+local function StretchUp(way, to, share)
+	local ups = way.up
+	local a, b = ups and ups[to - 1], ups and ups[to]
+	if not (a or b) then return nil end
+	local held = math.max(0, math.min(1, share))
+	return (a and b) and (a + (b - a) * held) or a or b
+end
+
 -- Only moves on one stretch after another, and never back. A way up a tower passes over itself, so the nearest
--- stretch can be the wrong one.
-function T.Along(way, at, north, west)
+-- stretch can be the wrong one. When `up` and `way.up` are known, never skip ahead onto a stretch on another storey.
+local STOREY = 2.5
+local STAIR_REACH = 2.5
+function T.Along(way, at, north, west, up)
 	at = math.max(2, math.min(at, way.n))
 	local off, share = Stretch(way, at, north, west)
+	local curZ = up and StretchUp(way, at, share) or nil
+	local curD = curZ and math.sqrt(off * off + (up - curZ) ^ 2) or off
 	for _ = 1, AHEAD do
 		if at >= way.n then break end
 		local nextOff, nextShare = Stretch(way, at + 1, north, west)
-		if not (share >= 1 or (nextShare > 0 and nextOff + CUT < off)) then break end
-		at, off, share = at + 1, nextOff, nextShare
+		local nextZ = up and StretchUp(way, at + 1, nextShare) or nil
+		local nextD = nextZ and math.sqrt(nextOff * nextOff + (up - nextZ) ^ 2) or nextOff
+		local sameStorey = not (up and nextZ and math.abs(nextZ - up) > STOREY)
+		local ups = way.up
+		local endZ = ups and ups[at] or nil
+		local prevZ, afterZ = ups and ups[at - 1] or nil, ups and ups[at + 1] or nil
+		local climbing = endZ and ((prevZ and math.abs(endZ - prevZ) >= 1.5) or (afterZ and math.abs(afterZ - endZ) >= 1.5))
+		local climbGap = climbing and 1.5 or STOREY
+		local cleared = share >= 1 and (not climbing or off <= STAIR_REACH) and not (up and endZ and math.abs(endZ - up) > climbGap)
+		if not (cleared or (sameStorey and nextShare > 0 and nextD + CUT < curD)) then break end
+		at, off, share, curD = at + 1, nextOff, nextShare, nextD
 	end
 	return at, off
 end
@@ -88,11 +110,8 @@ end
 -- Stretch's distance in 3D, if the way's heights are known. up: your height.
 local function Near(way, to, north, west, up)
 	local off, share = Stretch(way, to, north, west)
-	local ups = way.up
-	local a, b = ups and ups[to - 1], ups and ups[to]
-	if not (a or b) then return off end
-	local held = math.max(0, math.min(1, share))
-	local height = (a and b) and (a + (b - a) * held) or a or b
+	local height = StretchUp(way, to, share)
+	if not height then return off end
 	return math.sqrt(off * off + (up - height) ^ 2)
 end
 
@@ -100,8 +119,8 @@ end
 -- as you can have walked since the last call. Also returns your height.
 local function Follow(trail, world, north, west)
 	local way = trail.way
-	local at, off = T.Along(way, trail.at, north, west)
 	local up = T.Up(world)
+	local at, off = T.Along(way, trail.at, north, west, up)
 	local wasN, wasW, wasUp = trail.seenN, trail.seenW, trail.seenUp
 	trail.seenN, trail.seenW, trail.seenUp = north, west, up
 	if not (up and wasUp) then return at, off, up end
@@ -110,11 +129,15 @@ local function Follow(trail, world, north, west)
 	local best, nearest = at, Near(way, at, north, west, up)
 	for to = at + 1, way.n do
 		if trail.yards[to - 1] - trail.yards[at - 1] > 2 * moved + FOLLOW then break end
-		local yards = Near(way, to, north, west, up)
-		if yards + CUT < nearest then best, nearest = to, yards end
+		local _, toShare = Stretch(way, to, north, west)
+		local toZ = StretchUp(way, to, toShare)
+		if not (toZ and math.abs(toZ - up) > STOREY) then
+			local yards = Near(way, to, north, west, up)
+			if yards + CUT < nearest then best, nearest = to, yards end
+		end
 	end
 	if best == at then return at, off, up end
-	local on, onOff = T.Along(way, best, north, west)
+	local on, onOff = T.Along(way, best, north, west, up)
 	return on, onOff, up
 end
 
@@ -210,11 +233,15 @@ local function Rejoin(trail, at, off, north, west, up)
 	local best, nearest = at, up and Near(way, at, north, west, up) or off
 	for to = at + 1, way.n do
 		if yards[to - 1] - yards[at] > REJOIN_AHEAD then break end
-		local d = up and Near(way, to, north, west, up) or Stretch(way, to, north, west)
-		if d <= STRAY and d + CUT < nearest and Heads(trail, to, hn, hw) then best, nearest = to, d end
+		local _, toShare = Stretch(way, to, north, west)
+		local toZ = up and StretchUp(way, to, toShare) or nil
+		if not (up and toZ and math.abs(toZ - up) > STOREY) then
+			local d = up and Near(way, to, north, west, up) or Stretch(way, to, north, west)
+			if d <= STRAY and d + CUT < nearest and Heads(trail, to, hn, hw) then best, nearest = to, d end
+		end
 	end
 	if best == at then return at, off end
-	return T.Along(way, best, north, west)
+	return T.Along(way, best, north, west, up)
 end
 
 -- Stores a new way in a trail, asked for from (north, west). Sets:
@@ -278,8 +305,15 @@ end
 
 -- Whether to ask for a trail again: "stray" if you left it, "aside" if you're a step off an exact part, true if more
 -- of it can be found.
-local function Stale(trail, at, off, north, west)
+local function Stale(trail, at, off, north, west, up)
 	local walked = (north - trail.north) ^ 2 + (west - trail.west) ^ 2
+	if up and at > 2 and Exact(trail.way, at) then
+		local _, share = Stretch(trail.way, at, north, west)
+		local curZ = StretchUp(trail.way, at, share)
+		if curZ and math.abs(curZ - up) > STOREY then
+			return "aside"
+		end
+	end
 	if off > ASIDE and Exact(trail.way, at) then
 		-- A trail can start some yards from you, so being off it isn't enough: you must have moved too.
 		if walked < ASIDE * ASIDE then return false end
@@ -456,7 +490,7 @@ local function Lead(world, north, west, toNorth, toWest, level, up)
 		at, off = Rejoin(trail, at, off, north, west, height)
 		trail.at = at
 		if not trail.asking then
-			local stale = trail.again or Stale(trail, at, off, north, west)
+			local stale = trail.again or Stale(trail, at, off, north, west, height)
 			if stale or Longer(trail, at, world, north, west, toNorth, toWest, level, up) then
 				local again = trail.again
 				trail.asking = Asked(trail, north, west, at, (again or stale == "stray" or stale == "aside") or nil,
@@ -476,14 +510,14 @@ local function Lead(world, north, west, toNorth, toWest, level, up)
 		if way then return way, trail.at end
 		local stand = trail.stand
 		if stand and stand.way then
-			stand.at = T.Along(stand.way, stand.at or 2, north, west)
+			stand.at = T.Along(stand.way, stand.at or 2, north, west, T.Up(world))
 			return stand.way, stand.at
 		end
 		-- The rough way is known, but the exact part can take many seconds. Show the rough one until then.
 		if found and found.n >= 2 then
 			Keep(trail, found, trail.askN, trail.askW, toNorth, toWest)
 			trail.rough, trail.missed, trail.askFresh = true, nil, true
-			trail.at = T.Along(found, 2, north, west)
+			trail.at = T.Along(found, 2, north, west, T.Up(world))
 			return found, trail.at
 		end
 		return nil, "working"
@@ -518,11 +552,11 @@ function Took(trail, found, state, north, west, toNorth, toWest)
 		end
 		Keep(trail, found, trail.askN, trail.askW, toNorth, toWest)
 		trail.missed, trail.foot, trail.footing, trail.rough = nil, nil, nil, state == "rough" or nil
-		trail.at = T.Along(found, 2, north, west)
+		trail.at = T.Along(found, 2, north, west, T.Up(trail.world))
 		return found, trail.at
 	end
 	-- No way found, but you're still on the old one.
-	if way and select(2, T.Along(way, trail.at, north, west)) <= STRAY then
+	if way and select(2, T.Along(way, trail.at, north, west, T.Up(trail.world))) <= STRAY then
 		trail.north, trail.west = north, west
 		return way, trail.at
 	end
@@ -704,7 +738,7 @@ local function Read(world, toNorth, toWest, north, west)
 		foot = trail.foot
 	end
 	if not way then return nil, nil, foot or nil end
-	local at, off = T.Along(way, trail.at, north, west)
+	local at, off = T.Along(way, trail.at, north, west, T.Up(world))
 	if off > STRAY then
 		-- You're off it, but the maps may still draw it while a new one is found, and the arrow has to match them. If
 		-- nothing asked for it near here, nothing draws it.

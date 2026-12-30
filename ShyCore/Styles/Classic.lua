@@ -23,6 +23,12 @@ do
 	end
 end
 
+-- Returns a cast bar's fill: the whole file, because a status bar can't show part of one, tinted for the kind of cast.
+local function Filled(kind)
+	local piece = art["classic cast " .. kind]
+	return { fill = piece[1], tint = piece[8] }
+end
+
 -- Loads the styles' files once, so nothing shows with parts missing.
 local held = false
 local function Hold()
@@ -84,7 +90,11 @@ Theme.AddStyle("frames", "vanilla", {
 		["portrait.small"] = "face", ["portrait.party"] = "face" },
 	over = {
 		GAME_FRAMES = { player = "VanillaPlayer", target = "VanillaTarget", focus = "VanillaTarget", pet = "VanillaPet",
-			targettarget = "VanillaToT", party = "VanillaParty" },
+			targettarget = "VanillaToT", party = "VanillaParty", boss = "VanillaTarget" },
+		-- The cast row under a boss's frame.
+		BOSS_CAST = { ground = "classic plate ground", stopped = "classic cast stopped", rim = false,
+			spark = { "classic cast spark", 3.2, 3.2 },
+			fills = { cast = Filled("cast"), channel = Filled("channel"), locked = Filled("locked") } },
 		GAME_SHAPES = { main = "VanillaPlayer", target = "VanillaTarget", small = "VanillaPet", squad = "VanillaParty" },
 		-- Your target's target has its portrait on the left, like your pet.
 		UNITS = { targettarget = { mirrored = false } },
@@ -149,11 +159,6 @@ local CAST_BORDER = { atlas = "classic cast border", slice = data.unitSlice["cla
 	at = { -21, 3, 4, -3 }, middle = false, clear = { 2, 1, 1, 2 }, metal = true }
 local PLATE = { "classic plate border", "classic plate glow", "classic cast border", "classic plate ground", "classic cast cast", "classic cast shield",
 	"classic cast spark" }
--- Returns a cast bar's fill: the whole file, because a status bar can't show part of one, tinted for the kind of cast.
-local function Filled(kind)
-	local piece = art["classic cast " .. kind]
-	return { fill = piece[1], tint = piece[8] }
-end
 local function HoldPlates()
 	for _, name in ipairs(PLATE) do Shy.Load.Art(art[name][1]) end
 end

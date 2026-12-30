@@ -20,8 +20,6 @@ Credits.WORKS = {
 		license = "GPL 3", link = "https://github.com/cmangos/classic-db" },
 	{ name = "Data from ForeverDB.net", by = "ForeverDB.net", gives = "What drops in this game's dungeons and for its quests, and how long a kill takes, as its players recorded it",
 		license = "GPL 3 with credit", link = "https://foreverdb.net" },
-	{ name = "ForeverDungeonRoutes", by = "Checkov23", gives = "Rough boss places and routes of the newest dungeons",
-		license = "GPL 3", link = "https://github.com/Checkov23/ForeverDungeonRoutes" },
 	{ name = "OpenMap", by = "the OpenMap contributors", gives = "The painted land between the zones on the drawn map",
 		license = "MIT", link = "https://www.curseforge.com/wow/addons/openmap" },
 	{ name = "Google Fonts", gives = "Nunito, Noto, Lilita One and the theme's lettering",

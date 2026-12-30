@@ -39,6 +39,14 @@ local function Result(learns, build, buildName, surface)
 		moved = {}, at = {}, learns = learns, build = build, buildName = buildName, shared = 0, rehomed = {}, homeless = 0 }
 end
 
+-- Whether the same ability, item or macro as `held` was already moved to a free button of the surface S.
+local function Rehomed(held, before, S)
+	for home in pairs(before.homes) do
+		if S.Owns(home) and Holds(home, held) then return true end
+	end
+	return false
+end
+
 -- Sets up one surface. S is SURFACE.keys or SURFACE.pad, and only its buttons and keys are changed.
 -- ctx is shared by both surfaces: made, before, build, buildName, learns, best, known, and Drop(name, S), which takes
 -- a job off a surface.
@@ -277,12 +285,12 @@ local function Pass(S, jobs, opts, ctx)
 	-- done and used: spells and kinds of item that were removed before. If the player puts one back on a bar, it stays.
 	local done = {}
 	for slot, was in pairs(before.slots) do
-		local name = was and was[3] and S.Owns(slot) and C_Spell.GetSpellName(was[2])
+		local name = was and was[3] == true and was[1] == "spell" and S.Owns(slot) and C_Spell.GetSpellName(was[2])
 		if name then done[name] = true end
 	end
 	local used = {}
 	for slot, was in pairs(before.slots) do
-		local kind = was and was[3] and was[1] == "item" and S.Owns(slot) and Kind(was[2])
+		local kind = was and was[3] == true and was[1] == "item" and S.Owns(slot) and Kind(was[2])
 		if kind then used[kind] = true end
 	end
 	local range = S.Range()
@@ -334,7 +342,7 @@ local function Pass(S, jobs, opts, ctx)
 						before.slots[slot] = nil
 						result.untidied = (result.untidied or 0) + 1
 					end
-				else
+				elseif was[3] ~= "copy" then
 					homes = homes or S.Homes(jobs, opts, wants, keep)
 					local home = table.remove(homes, 1)
 					if home and Restore(home, was) then
@@ -346,7 +354,8 @@ local function Pass(S, jobs, opts, ctx)
 			end
 		end
 	end
-	-- Last, move what the jobs replaced to free buttons, unless a key does the same.
+	-- Last, move what the jobs replaced to free buttons, unless a key does the same. An ability that was on several
+	-- stance or form pages goes on one button.
 	for _, entry in ipairs(taken) do
 		local was = entry.held
 		local covered
@@ -363,6 +372,8 @@ local function Pass(S, jobs, opts, ctx)
 		elseif first and not reserved[first] and not wants[first] and not keep[first] and not GetActionInfo(first) then
 			-- The slot it came from originally is free again.
 			if Restore(first, was) then before.slots[first] = nil end
+		elseif not covered and entry.later ~= true and Rehomed(was, before, S) then
+			was[3] = "copy"
 		elseif not covered then
 			homes = homes or S.Homes(jobs, opts, wants, keep)
 			local home = table.remove(homes, 1)
@@ -464,12 +475,12 @@ local KEYED = { bar2 = true, bar3 = true, bar4 = true, bar5 = true }
 local function BarsOn(addon)
 	local Bars = Shy.Bars
 	local on = Bars.Switches()
-	if on.bar2 and on.bar3 and on.bar4 and on.bar5 then return end
 	local made = Made(addon)
-	if made.barsWere == nil then
+	if made.barsWere == nil and not (on.bar2 and on.bar3 and on.bar4 and on.bar5) then
 		made.barsWere = {}
 		for i = 1, 7 do made.barsWere[i] = on["bar" .. (i + 1)] and true or false end
 	end
+	-- Also when they're on already: ShyBars then moves one whose place it only guessed to the game's place.
 	Bars.Want(KEYED, { by = "keys" })
 end
 

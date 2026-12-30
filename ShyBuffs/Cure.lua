@@ -22,7 +22,7 @@ local SIZE, GAP = 32, 4
 local EDGE = 2             -- the colored edge of a lit half
 local BADGE = { whole = 14, half = 12 }   -- the icon of the debuff's type
 local BAND = 2             -- the class color along the bottom
-local NAME = 9
+local NAME, NAME_LEAST = 9, 7   -- a name's font size, and the smallest a long one gets
 local FAR = 0.4            -- alpha of a tile whose person is out of range
 local QUIET = 0.75         -- alpha of a name
 local TICK = 0.25          -- seconds between range checks
@@ -171,23 +171,38 @@ local function Slots(tile)
 	return c
 end
 
--- As much of a name as fits, by whole letters. The game cuts a secret one.
+-- Sets the font size of a tile's name. Setting the font object resets the color, which Who sets after this.
+local function NameSize(fs, size)
+	if fs.points == size then return end
+	fs.points = size
+	fs:SetFontObject(UI.NameFont(size, "OUTLINE"))
+end
+
+-- The width can stay secret after a secret name was in the string. It then counts as too wide.
+local function Fits(fs)
+	local wide = fs:GetUnboundedStringWidth()
+	return not issecretvalue(wide) and wide <= SIZE - 1
+end
+
+-- Writes a name whole, in a smaller font if it's long. One too wide at NAME_LEAST is cut to the letters that fit. A
+-- secret name can't be measured: the game cuts it at the tile's width.
 local function Named(tile, name)
 	local fs = tile.name
 	if issecretvalue(name) then
+		NameSize(fs, NAME)
 		fs:SetText(name)
 		return
 	end
 	name = name or ""
-	local letters = {}
-	for letter in name:gmatch("[^\128-\191][\128-\191]*") do letters[#letters + 1] = letter end
-	for n = #letters, 1, -1 do
-		local cut = table.concat(letters, "", 1, n)
-		fs:SetText(cut)
-		local wide = fs:GetUnboundedStringWidth()
-		if n == 1 or (not issecretvalue(wide) and wide <= SIZE - 3) then return end
+	fs:SetText(name)
+	for size = NAME, NAME_LEAST, -1 do
+		NameSize(fs, size)
+		if Fits(fs) then return end
 	end
-	fs:SetText("")
+	for n = UI.Letters(name) - 1, 1, -1 do
+		fs:SetText(UI.Cut(name, 1, n))
+		if Fits(fs) then return end
+	end
 end
 
 local function Who(tile)

@@ -108,7 +108,8 @@ local function Compare(work)
 	--   none      nothing new
 	--   counts    only counts changed
 	--   ready     quests became ready to turn in (their IDs are in delta.ready), and nothing else
-	--   changed   quests came or went, or an objective finished while its quest still has others
+	--   changed   quests came or went, or an objective finished while its quest still has others, or one is unfinished
+	--             again (an item was lost)
 	local delta = "changed"
 	local ready
 	if before then
@@ -140,7 +141,7 @@ local function Compare(work)
 						local was = oldGoals[i]
 						if not was then
 							delta = "changed"
-						elseif goal.finished and not was.finished then
+						elseif goal.finished ~= was.finished then
 							if not entry.complete then delta = "changed" end
 						elseif goal.have ~= was.have and delta == "none" then
 							delta = "counts"
@@ -338,6 +339,45 @@ function L.Abandon(id)
 	C_QuestLog.AbandonQuest()
 	if was and was ~= 0 and was ~= id then C_QuestLog.SetSelectedQuest(was) end
 	PlaySound(SOUNDKIT.IG_QUEST_LOG_ABANDON_QUEST)
+end
+
+-- The names of the items that abandoning a quest destroys, separated by commas, or nil. The game only lists them for the
+-- selected quest that SetAbandonQuest has marked.
+local function AbandonItems(id)
+	local was = C_QuestLog.GetSelectedQuest()
+	C_QuestLog.SetSelectedQuest(id)
+	C_QuestLog.SetAbandonQuest()
+	local items = C_QuestLog.GetAbandonQuestItems()
+	C_QuestLog.SetSelectedQuest(was)
+	local names = {}
+	for _, item in ipairs(items or {}) do
+		names[#names + 1] = C_Item.GetItemNameByID(item)   -- nil while the item isn't cached
+	end
+	return names[1] and table.concat(names, ", ")
+end
+
+-- Asks for confirmation, then abandons the quest. owner: a visible frame, the confirmation card opens below it.
+-- QuestMapQuestOptions_AbandonQuest opens a StaticPopup. Called from an addon in gamepad mode, that taints the game's popup
+-- state, and the game then blocks SetPreferredGamepadInteractTarget. So in gamepad mode this uses UI.Confirm.
+function L.AskAbandon(owner, id)
+	if not L.Has(id) or not C_QuestLog.CanAbandonQuest(id) then return end
+	local UI = Shy.UI
+	if not UI.PadOn() then
+		QuestMapQuestOptions_AbandonQuest(id)
+		return
+	end
+	-- In combat, UI.PadShow can't hand the card to the game's gamepad navigation.
+	if InCombatLockdown() then
+		T:Print("you can abandon that after the fight.")
+		return
+	end
+	local title = L.entries[id].title or C_QuestLog.GetTitleForQuestID(id) or "the quest"
+	local items = AbandonItems(id)
+	local text = items and ABANDON_QUEST_CONFIRM_WITH_ITEMS:format(title, items) or ABANDON_QUEST_CONFIRM:format(title)
+	UI.Confirm(owner, text, ABANDON_QUEST_ABBREV, function()
+		-- The quest can have left the log while the card was open.
+		if L.Has(id) and C_QuestLog.CanAbandonQuest(id) then L.Abandon(id) end
+	end)
 end
 
 -- For a click on a failed quest's line. It asks the game again, so an old line can't abandon a quest that isn't failed.
@@ -1148,14 +1188,17 @@ function L.StartsOn(map)
 	return list
 end
 
+-- carried: L.Carried's list. carrying: the item IDs in the bags it was made from, as one string (L.BagsChanged).
+local carried, carrying
+
 -- Call this when anything the rules check has changed: level, reputation, professions, settings.
 function L.ForgetOffers()
 	wipe(starts)
+	carried = nil
 	L.version = L.version + 1
 end
 
 -- Items in your bags that start an available quest: { { item, quest }, ... }.
-local carried, carrying
 function L.Carried()
 	if not carried then
 		carried = {}
@@ -1319,7 +1362,7 @@ function L.BagsChanged()
 	now = table.concat(now, ",")
 	local quests = false
 	if now ~= carrying then
-		carrying, carried = now, nil
+		carrying = now
 		L.ForgetOffers()
 		quests = true
 	end

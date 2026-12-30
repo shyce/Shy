@@ -25,7 +25,7 @@ T:Settings({
 	{ key = "poisons.shown", label = "Poison reminder", words = "weapon coat apply",
 		desc = "Once you've learned poisons, a box shows out of combat when a weapon has none or it's running out. Click the poison to put it on." },
 	{ key = "poisons.mainHand", piece = "shyrogue-poisons", label = "Main hand poison", items = poisons, sub = true, enabled = Poisons,
-		desc = "You get the highest rank in your bags that you can use." },
+		desc = "You get the highest rank you can use, or another poison you carry when you're out of this one." },
 	{ key = "poisons.offHand", piece = "shyrogue-poisons", label = "Off hand poison", items = poisons, sub = true, enabled = Poisons },
 	{ key = "poisons.warnMinutes", piece = "shyrogue-poisons", label = "Remind when under", min = 1, max = 10, step = 1, sub = true, enabled = Poisons,
 		format = function(v) return v .. " min" end, desc = "Reminds you when a poison has less than this long left." },

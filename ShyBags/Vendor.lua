@@ -14,10 +14,16 @@ T.defaults.repair = true
 T.defaults.repairGuild = false
 T.defaults.repairReport = true
 
+-- Whether a bag is left out of Sell Junk in its settings. SellAllJunkItems skips those bags too.
+local function Excluded(bag)
+	if bag == Enum.BagIndex.Backpack then return C_Container.GetBackpackSellJunkDisabled() end
+	return C_Container.GetBagSlotFlag(bag, Enum.BagSlotFlags.ExcludeJunkSell)
+end
+
 local function JunkValue()
 	local total, hasFav = 0, false
 	for bag = Enum.BagIndex.Backpack, Enum.BagIndex.Bag_4 do
-		for slot = 1, C_Container.GetContainerNumSlots(bag) do
+		for slot = 1, Excluded(bag) and 0 or C_Container.GetContainerNumSlots(bag) do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
 			if info and info.quality == Enum.ItemQuality.Poor and not info.hasNoValue then
 				if Store and Store.IsFavorite and Store.IsFavorite(info.itemID) then
@@ -37,7 +43,7 @@ local function SellJunk()
 	if value == 0 then return end
 	if hasFav then
 		for bag = Enum.BagIndex.Backpack, Enum.BagIndex.Bag_4 do
-			for slot = 1, C_Container.GetContainerNumSlots(bag) do
+			for slot = 1, Excluded(bag) and 0 or C_Container.GetContainerNumSlots(bag) do
 				local info = C_Container.GetContainerItemInfo(bag, slot)
 				if info and info.quality == Enum.ItemQuality.Poor and not info.hasNoValue
 					and not info.isLocked and not (Store and Store.IsFavorite and Store.IsFavorite(info.itemID)) then
@@ -54,13 +60,27 @@ end
 -- A gamepad's menu at a vendor calls these too, in Pad.lua.
 Vendor.Junk, Vendor.SellJunk = JunkValue, SellJunk
 
+-- Returns the most the guild pays for repairs now, in copper, and whether that's certain. RepairAllItems(true) charges
+-- you what's over it. A bank that reads 0 may only not be loaded yet, so then only the day's limit counts.
+function Vendor.GuildFunds()
+	if not (IsInGuild() and CanGuildBankRepair()) then return 0, true end
+	local limit, bank = GetGuildBankWithdrawMoney(), GetGuildBankMoney()
+	if limit == -1 then limit = math.huge end   -- no limit
+	if bank > 0 then return math.min(limit, bank), true end
+	return limit, limit == 0
+end
+
 local function Repair()
 	if not CanMerchantRepair() then return end
 	local cost, needed = GetRepairAllCost()
 	if not needed or cost == 0 then return end
-	if T.db.repairGuild and IsInGuild() and CanGuildBankRepair() then
+	local funds = T.db.repairGuild and Vendor.GuildFunds() or 0
+	if funds > 0 and funds + GetMoney() >= cost then
 		RepairAllItems(true)
-		if T.db.repairReport then T:Print("repaired for " .. UI.Money(cost) .. " " .. Shy.Theme.Wrap(UI.colors.dim, "(guild)")) end
+		if T.db.repairReport then
+			local who = funds >= cost and "(guild)" or "(guild paid " .. UI.Money(funds) .. ")"
+			T:Print("repaired for " .. UI.Money(cost) .. " " .. Shy.Theme.Wrap(UI.colors.dim, who))
+		end
 		Shy:Fire("SHY_BAGS_REPAIRED", cost, true)    -- copper, paid by guild
 	elseif GetMoney() >= cost then
 		RepairAllItems()

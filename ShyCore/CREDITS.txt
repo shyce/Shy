@@ -43,15 +43,6 @@ and what quests ask for. How long their kills took
     (ShyMaps\Data\DungeonsSeen-LICENSE.txt, -NOTICE.txt, -COPYING.txt;
     ShyQuest\Data\QuestsSeen-LICENSE.txt, -NOTICE.txt, -COPYING.txt).
 
-Rough boss places and routes of the newest dungeons
-(ShyMaps)
-    ForeverDungeonRoutes, by Checkov23
-    https://github.com/Checkov23/ForeverDungeonRoutes
-    Its author's own rough routes, placed by hand from guides and videos.
-    GNU General Public License, version 3 or later, Copyright (c) 2026
-    Checkov23: its license is beside the data
-    (ShyMaps\Data\DungeonRoutes-LICENSE.txt).
-
 The painted land between the zones on the drawn map
 (ShyMaps)
     OpenMap, by the OpenMap contributors

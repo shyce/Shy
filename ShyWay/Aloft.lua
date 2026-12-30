@@ -185,9 +185,12 @@ local function Build()
 	face = Plate(CreateFrame("Frame", nil, box))
 	face:SetPoint("TOPLEFT")
 	HUD.Manage(box, face)
-	-- Only the time left needs this. Everything else calls Again.
+	-- Only the time left needs this. Everything else calls Again. A tram's time runs out with no event, so the plate is
+	-- hidden from here then.
 	local wait = 0
-	local Write = Shy.Clocked("flight plate: the time left", Fill)
+	local Write = Shy.Clocked("flight plate: the time left", function()
+		if Up() or HUD.Sampling(box) then Fill() else Again() end
+	end)
 	face:SetScript("OnUpdate", function(_, elapsed)
 		wait = wait - elapsed
 		if wait > 0 then return end

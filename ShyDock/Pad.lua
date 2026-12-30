@@ -85,6 +85,8 @@ function P.Follow()
 	local L = ns.Layout
 	L.Side()
 	local ok, why = P.Followed()
+	-- The layout that stays, if Switch.lua had it skipped.
+	if Shy.HUD.Editor then Shy.HUD.Editor.Follow() end
 	-- From here a layout change is your pick.
 	turning = nil
 	onOurs = L.Plated()

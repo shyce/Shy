@@ -392,7 +392,7 @@ function A.InGroup(wanted)
 		for _, unit in ipairs(B.Of(buff.class)) do
 			if B.Can(unit, buff) and B.Reach(unit) and Worth(unit, buff) and not (buff.blessing and Blessed(unit)) then
 				out[#out + 1] = buff
-				if giver and not UnitIsUnit(giver, unit) then one = false end
+				if giver and giver ~= unit then one = false end   -- B.Of has each person once
 				giver = giver or unit
 				break
 			end
@@ -463,8 +463,8 @@ end
 -- list. Returns true or false. `name` is who you meant: a nameplate unit can move on to someone else once its
 -- person walks off, so only the name is trusted.
 function A.Person(unit, buff, name)
-	if name and B.FullName(unit) ~= name then unit = nil end
-	name = name or B.FullName(unit)
+	if unit and name and B.FullName(unit) ~= name then unit = nil end
+	name = name or unit and B.FullName(unit)
 	if not name then return false end
 	local list
 	if buff and not buff.key then

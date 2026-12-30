@@ -452,7 +452,7 @@ function ns.WeightsSection(parent, width)
 				tops[side] = tops[side] + row:GetHeight()
 			end
 			y = max(tops[1], tops[2])
-			self.foot:SetText("A longer bar is worth more, counting how much of it an item carries."
+			self.foot:SetText("A longer bar means the stat is worth more to you, for the amount you'd find on an item."
 				.. " The number is one point's worth. The tick is what it's worth for your character."
 				.. " Every stat lets you set them one by one.")
 			self.foot:ClearAllPoints()

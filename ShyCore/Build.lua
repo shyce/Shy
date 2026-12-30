@@ -382,6 +382,7 @@ local looking = false
 local Look = Shy.Clocked("ShyCore build", function()
 	looking = false
 	Tell()
+	if Shy.Lineup then Shy.Lineup.Refresh() end
 end)
 local function Changed()
 	ready, stale, specs = true, true, nil

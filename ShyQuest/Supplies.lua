@@ -1311,9 +1311,14 @@ local function Find(lead)
 	elseif #picks == 1 then
 		local plan = first.plan
 		local left = plan.have == 0 and "none left" or (plan.have .. " left")
-		title = ("Buy %s: %s"):format(plan.word, left)
-		caption = plan.kind == "reagent" and "RUNNING LOW  \194\183  BUY HERE"
-			or ("%s %s  \194\183  BUY HERE"):format((plan.all or plan.have) == 0 and "OUT OF" or "LOW ON", plan.word:upper())
+		if plan.kind == "reagent" then
+			-- A reagent goes by its item name, which leaves no room for the count on the card's title line.
+			title = "Buy " .. plan.word
+			caption = left:upper() .. "  \194\183  BUY HERE"
+		else
+			title = ("Buy %s: %s"):format(plan.word, left)
+			caption = ("%s %s  \194\183  BUY HERE"):format((plan.all or plan.have) == 0 and "OUT OF" or "LOW ON", plan.word:upper())
+		end
 	elseif #picks == 2 then
 		title = ("Buy %s and %s"):format(first.plan.word, picks[2].plan.word)
 	else

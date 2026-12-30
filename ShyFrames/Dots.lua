@@ -1,5 +1,5 @@
--- The damage your DoTs still have to deal (from ShyDots), on the health bars of your target, focus and target's target
--- (ns.Doom). ShyCore draws the marks (Skin.DotMarks), the same as on nameplates. This file decides when a frame shows
+-- The damage your DoTs still have to deal (from ShyDots), on the health bars of your target, focus, target's target and
+-- bosses (ns.Doom). ShyCore draws the marks (Skin.DotMarks), the same as on nameplates. This file decides when a frame shows
 -- them and where the check mark goes: the bar's right end, clear of a portrait ring there, level with the health number.
 -- When the number is at that end, the check mark is left of it, as on nameplates.
 
@@ -7,7 +7,7 @@ local ADDON, ns = ...
 local Skin = Shy.Skin
 local Secret = ns.Units.Secret
 
-local ENEMIES = { target = true, focus = true, targettarget = true }
+local ENEMIES = { target = true, focus = true, targettarget = true, boss = true }
 
 local function Build(self)
 	local health = self.bars.health   -- already clips its children for incoming heals
@@ -95,8 +95,8 @@ local function Weave(class)
 end
 
 local create = ns.Plate.Create
-function ns.Plate.Create(owner, kind)
-	local self = create(owner, kind)
+function ns.Plate.Create(owner, kind, defer)
+	local self = create(owner, kind, defer)
 	Weave(getmetatable(self))
 	if ENEMIES[kind] then
 		Build(self)

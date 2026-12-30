@@ -4202,6 +4202,7 @@ end
 
 local function Offer()
 	if not ready or win.open or S.Greeting() or InCombatLockdown() or Watching() or UnitIsDeadOrGhost("player") then return end
+	if Shy.Brand.Splashing() then return end   -- SHY_SPLASH_OVER offers again
 	if LOGIN.Splash() then
 		if not LOGIN.hooked then
 			LOGIN.hooked = true
@@ -4225,6 +4226,7 @@ end
 offer:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_REGEN_ENABLED" then Offer() else C_Timer.After(AFTER, Offer) end
 end)
+Shy:On("SHY_SPLASH_OVER", Offer)
 -- There's no event when the player skips a movie.
 MovieFrame:HookScript("OnHide", function() C_Timer.After(AFTER, Offer) end)
 

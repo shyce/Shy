@@ -454,7 +454,7 @@ local function Build()
 	SkipTabs()
 	wallet = Shop.Text(box.head, UI.NameFont(UI.TYPE.note), UI.colors.text)
 	wallet:SetJustifyH("RIGHT")
-	wallet:SetPoint("RIGHT", x, "LEFT", -10, 0)
+	wallet:SetPoint("RIGHT", box.head.close, "LEFT", -10, 0)
 	wallet.shyHeadPiece = true
 	DrawWallet()
 	ahead = Shy.Driver(CreateFrame("Frame", nil, box), "auction: pages ahead asked", Ahead)

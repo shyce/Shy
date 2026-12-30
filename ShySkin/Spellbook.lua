@@ -1836,9 +1836,16 @@ M = ns.Module({
 	desc = "Your spellbook and talents match your theme, with your build marked and a guide switcher.",
 	group = "rebuilt",
 	words = "spells abilities talents",
-	Ready = function()
+	Ready = function(m)
 		local f = PlayerSpellsFrame
-		return f ~= nil and f.SpellBookFrame ~= nil and f.TalentsFrame ~= nil
+		if not (f and f.SpellBookFrame and f.TalentsFrame) then return false end
+		-- Our layouts only fit our window size. If the window first loads in combat, it's protected and the sizers can't
+		-- be created, so it keeps the game's size and look until combat ends.
+		if #sizers == 0 and InCombatLockdown() and f:IsProtected() then
+			ns.AfterCombat("spells:ready", function() m:Refresh() end)
+			return false
+		end
+		return true
 	end,
 	Hook = Hook,
 	Paint = Paint,

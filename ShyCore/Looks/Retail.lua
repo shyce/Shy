@@ -298,7 +298,7 @@ local FRAME = {
 		["ui-frame-portraitmetal-cornertopleft"] = 72, ["ui-frame-portraitmetal-cornertopleftsmall"] = 59 } },
 	PORTRAIT = PORTRAIT,
 	TITLE = { TOP = 6 },
-	BAR = { MID = 12, LEFT = PORTRAIT.X + PORTRAIT.SIZE + 7 },
+	BAR = { MID = 12, LEFT = PORTRAIT.X + PORTRAIT.SIZE + 7, SEAM = 16.5, LIFT = 3.5 },
 	CLOSE = { SIZE = 24, X = 1, Y = 0 },
 	UNDER = 60,
 	-- Measured on the art: the frame's line is 6 in from the right corners' edge and 5 up from the bottom corners'.

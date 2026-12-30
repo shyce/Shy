@@ -31,6 +31,10 @@ local PAD = P.PAD
 --       action.off       function(at, frame) that returns true to show it greyed out and leave the button alone
 --     "A" and "B" work too. Without an action they say "Select" and "Close". With text = false they say nothing. With
 --     only a text they still do what they always do. With run or secure they do that instead
+--   UI.PadStick(frame, opts)           what the right stick does while the pad is on `frame` or anything inside it, outside
+--                                      combat. The camera doesn't move then. The frame nearest to the control wins.
+--       opts.text        the text, or function(at, frame) that returns it. Nil: not available now
+--       opts.move        function(x, y, elapsed), every frame while it's tilted. x: right, y: up, both -1 to 1
 --   UI.PadTabs(strip)                  LB and RB switch between the tabs of a UI.Tabs strip, unless something nearer uses
 --                                      them
 --   UI.PadStep(panel, to, back)        moves the pad to `to` in a window with several steps, such as from a flight to the
@@ -87,6 +91,9 @@ local FOOT = {
 	CHECK = 0.5,   -- seconds between checks of the bindings
 	actions = setmetatable({}, { __mode = "k" }),   -- frame -> { [key] = action }
 	strips = setmetatable({}, { __mode = "k" }),
+	sticks = setmetatable({}, { __mode = "k" }),   -- frame -> opts (UI.PadStick)
+	stickSaid = { shows = true },                  -- the action that shows the stick's text
+	DEAD = 0.2,                                    -- a smaller tilt of the stick counts as none
 	-- By key. now: its action. from: the frame that set it. words: its text. set: the attributes on its secure button.
 	-- want: the binding it should have. has: the one we set. saw: what GetBindingAction returned right after.
 	now = {}, from = {}, words = {}, set = {}, want = {}, has = {}, saw = {}, NONE = {},
@@ -145,6 +152,44 @@ function UI.PadAction(frame, key, action)
 end
 
 function UI.PadTabs(strip) FOOT.strips[strip] = true end
+
+function UI.PadStick(frame, opts)
+	FOOT.sticks[frame] = opts
+	FOOT.dirty = true
+	FOOT.Wake()
+end
+-- Listens to the right stick for these opts, or stops with nil. EnableGamePadStick is protected in combat. FOOT.Off runs
+-- just before a fight, so the listener is always off during one.
+function FOOT.Tilt(opts)
+	if opts == FOOT.stick then return end
+	local listener = FOOT.listener
+	if InCombatLockdown() or not (opts or listener) then return end
+	FOOT.stick, FOOT.tiltX, FOOT.tiltY = opts, 0, 0
+	if not listener then
+		listener = CreateFrame("Frame", nil, UIParent)
+		listener:SetSize(1, 1)
+		listener:SetPoint("TOPLEFT")
+		listener:SetFrameStrata("TOOLTIP")   -- before the game's listeners
+		FOOT.listener = listener
+		local tilted = Shy.Driver(listener, "ui: the gamepad's right stick", function(elapsed)
+			local stick, x, y = FOOT.stick, FOOT.tiltX, FOOT.tiltY
+			local far = math.sqrt(x * x + y * y)
+			if not stick or far <= FOOT.DEAD then return false end
+			-- From 0 at the edge of the dead zone to 1.
+			local k = math.min(1, (far - FOOT.DEAD) / (1 - FOOT.DEAD)) / far
+			stick.move(x * k, y * k, elapsed or 0)
+			return true
+		end)
+		-- Returning true passes the stick on to the game.
+		listener:SetScript("OnGamePadStick", function(_, name, x, y)
+			if name ~= "Camera" or not FOOT.stick then return true end
+			FOOT.tiltX, FOOT.tiltY = x, y
+			tilted:Wake()
+			return false
+		end)
+	end
+	listener:EnableGamePadStick(opts ~= nil)
+end
 
 function UI.PadHost(frame, opts)
 	if opts == false then
@@ -695,6 +740,7 @@ end
 function FOOT.Off()
 	FOOT.at, FOOT.window, FOOT.closer, FOOT.pressAt, FOOT.legend = nil, nil, nil, nil, nil
 	FOOT.wasFocused, FOOT.wasPanel = nil, nil
+	FOOT.Tilt(nil)
 	for _, key in ipairs(FOOT.ORDER) do FOOT.now[key], FOOT.from[key], FOOT.want[key] = nil, nil, nil end
 	if FOOT.frame then FOOT.frame:Hide() end
 	FOOT.Host(nil)
@@ -744,6 +790,7 @@ function FOOT.Refresh()
 	for _, key in ipairs(FOOT.ORDER) do now[key], from[key], FOOT.glyphs[key], FOOT.dim[key] = nil, nil, nil, nil end
 	-- Collect the actions of the control and its parents, up to our window. In one of the game's windows, all the way up.
 	local acted, host = false, nil
+	local stick, stickFrom
 	local f = focused and at or window
 	while f do
 		local list = FOOT.actions[f]
@@ -753,6 +800,7 @@ function FOOT.Refresh()
 			end
 		end
 		if not host and FOOT.hosts[f] then host = f end
+		if not stick and FOOT.sticks[f] then stick, stickFrom = FOOT.sticks[f], f end
 		if f == window then break end
 		f = f:GetParent()
 	end
@@ -824,6 +872,12 @@ function FOOT.Refresh()
 	if window and now.LT == nil and now.RT == nil and FOOT.Listed(manager) > 1 then
 		now.LT, from.LT = FOOT.WINDOWS, window
 		now.RT, from.RT = FOOT.WINDOWS, window
+	end
+	local tilt = stick and window and Words(stick, at, stickFrom) or nil
+	FOOT.Tilt(tilt and stick or nil)
+	if tilt then
+		FOOT.stickSaid.text = tilt
+		now.RS, from.RS, FOOT.glyphs.RS = FOOT.stickSaid, stickFrom, "PADRSTICKAXIS"
 	end
 	local words, any = FOOT.words, false
 	for _, key in ipairs(FOOT.ORDER) do

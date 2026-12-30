@@ -25,14 +25,27 @@ local function PoisonKind(key)
 	end
 end
 
--- Highest usable rank in the bags. Returns item ID and count, or nil.
-function ns.BestPoison(key)
-	local kind = PoisonKind(key)
-	if not kind then return end
+-- The highest usable rank of one kind in the bags. Returns item ID and count, or nil.
+local function BestRank(kind)
 	for i = #kind.items, 1, -1 do
 		local id = kind.items[i]
 		local count = C_Item.GetItemCount(id)
 		if count > 0 and C_Item.IsUsableItem(id) then return id, count end
+	end
+end
+
+-- The poison to offer when `key` is the picked kind: its highest usable rank in the bags, or if there is none, that of
+-- the first other kind in ns.POISONS. Returns item ID and count, or nil if the bags have no usable poison.
+function ns.BestPoison(key)
+	local picked = PoisonKind(key)
+	if not picked then return end
+	local id, count = BestRank(picked)
+	if id then return id, count end
+	for _, kind in ipairs(ns.POISONS) do
+		if kind ~= picked then
+			id, count = BestRank(kind)
+			if id then return id, count end
+		end
 	end
 end
 

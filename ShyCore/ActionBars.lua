@@ -38,6 +38,8 @@
 --                                 change. opts.by: a name for who asks, passed on in SHY_BARS. opts.done(ok): called
 --                                 when the switch is through; ok is false if the server never confirmed it.
 --                                 Returns false if it has to wait for combat to end, else true.
+--   Shy.Bars.Switch(set, opts)    Want for the game's bars, even while a bar addon provides the list. When opts.done
+--                                 runs, the game has shown the bars and given them their places.
 --   Shy.Bars.Touch()              checks for changes next frame
 --   Shy.Bars.Flush()              runs that check now, if one is due
 --   Shy.Bars.Provide(impl)        replaces the list: impl.List() returns the bars. Optional: impl.Slot(cell),
@@ -342,9 +344,18 @@ local function SideRoom()
 	return top > foot
 end
 
--- SetActionBarToggles doesn't show the bars. The game's settings page calls MultiActionBar_Update after it. In combat
--- this waits for the end of the fight, and without room for the side bars it tries again every K.wait seconds, up to
--- K.tries times.
+-- Makes the game show the bars that are turned on. Calling MultiActionBar_Update from an addon would taint the bars'
+-- fields (snappedToFrame, isShownExternal), and the game then can't move its bars in combat. ActionBarController calls
+-- it untainted on ACTIONBAR_PAGE_CHANGED, so this turns the page and turns it back. The event is synchronous: the bars
+-- have their places when this returns. In gamepad mode the controller does nothing until the keyboard bars return.
+local function TurnPage()
+	local page = C_ActionBar.GetActionBarPage()
+	C_ActionBar.SetActionBarPage(page == 1 and 2 or 1)
+	C_ActionBar.SetActionBarPage(page)
+end
+
+-- SetActionBarToggles doesn't show the bars. In combat this waits for the end of the fight, and without room for the
+-- side bars it tries again every K.wait seconds, up to K.tries times.
 local waits = 0
 local function Show()
 	if InCombatLockdown() then
@@ -355,7 +366,7 @@ local function Show()
 		C_Timer.After(K.wait, Show)
 	else
 		waits = 0
-		Call(MultiActionBar_Update)
+		Call(TurnPage)
 	end
 end
 
@@ -428,12 +439,17 @@ end))
 
 function Bars.Want(set, opts)
 	opts = opts or NONE
-	local by = opts.by or K.by
 	if impl and impl.Want then
-		switched[by] = true
+		switched[opts.by or K.by] = true
 		Touch()
 		return impl.Want(set, opts)
 	end
+	return Bars.Switch(set, opts)
+end
+
+function Bars.Switch(set, opts)
+	opts = opts or NONE
+	local by = opts.by or K.by
 	if InCombatLockdown() then
 		queued = queued or { set = {}, by = {}, done = {} }
 		for id, on in pairs(set) do queued.set[id] = on end

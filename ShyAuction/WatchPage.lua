@@ -419,7 +419,7 @@ local function DrawCard(v, width, height)
 
 	local ownedText = P.Owned(id)
 	if not ownedText then
-		ownedText = ev.owned > 0 and ("%d held across account"):format(ev.owned) or "None held"
+		ownedText = ev.owned > 0 and ("You have %d"):format(ev.owned) or "You have none"
 	end
 	card.owned:SetText(ownedText)
 

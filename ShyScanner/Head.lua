@@ -153,9 +153,11 @@ function HeadAlert.HoverContent(s)
 			local qcol = QualityColor(drop.quality)
 			local rightParts = {}
 			if drop.starter then rightParts[#rightParts + 1] = "Starts quest" end
-			if gear and gear.Words then
-				local ok, up = pcall(gear.Words, gear, "item:" .. drop.id)
-				if ok and type(up) == "string" and up ~= "" then rightParts[#rightParts + 1] = up end
+			if gear and gear.Judge and gear.Words then
+				local verdict = gear:Judge("item:" .. drop.id)
+				local better = verdict and (verdict.kind == "upgrade" or verdict.kind == "later")
+				local up = better and gear:Words(verdict) or ""
+				if up ~= "" then rightParts[#rightParts + 1] = up end
 			end
 			if #rightParts == 0 and drop.chance and drop.chance > 0 then
 				rightParts[#rightParts + 1] = drop.chance .. "%"
@@ -374,7 +376,7 @@ local function RefreshNoticeBadge()
 		color = isQuest and C.alert or RARE_TONE,
 		count = railCount,
 		title = "Recent sightings",
-		says = "Click a row to be led there. Right-click for options.",
+		says = "Click a row for directions. Right-click for options.",
 		hold = 90,
 		rows = function()
 			local rows = {}
@@ -493,7 +495,7 @@ function HeadAlert.Trigger(s)
 			title = s.name,
 			titleColor = WHITE,
 			right = D.ShortLevel(s),
-			under = UnderLine(s),
+			under = function() return UnderLine(s) end,
 			told = true,
 			click = function(button)
 				if button == "RightButton" then
@@ -532,8 +534,16 @@ ns.HeadAlert = HeadAlert.Trigger
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
-events:SetScript("OnEvent", function()
-	if clickDirty or current then SyncHeadSecure() end
+events:RegisterEvent("PLAYER_REGEN_DISABLED")   -- just before combat lockdown
+events:SetScript("OnEvent", function(_, event)
+	if event == "PLAYER_REGEN_DISABLED" then
+		-- In combat it couldn't be hidden once the sighting's time is up.
+		if headClick then headClick:Hide() end
+	elseif clickDirty or current then
+		SyncHeadSecure()
+	end
+	-- "Click to target" shows only out of combat.
+	if current and Shy.Notices and Shy.Notices.Said then Shy.Notices.Said(VOICE_ID) end
 end)
 
 Shy:On("SHY_HEAD", function()

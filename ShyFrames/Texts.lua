@@ -74,12 +74,14 @@ local function Say(fs, text)
 	fs.shySaid = text
 	fs:SetText(text)
 end
+T.Say = Say
 local function SayFormatted(fs, ...)
 	fs.shySaid = nil
 	fs:SetFormattedText(...)
 end
 
--- `first`: the first name alone, for a narrow frame. `whole`: the name as the game writes it, cut by its box.
+-- limit: letters before the name is shortened (T.NameText), nil for the whole name. `first`: the first name alone, for a
+-- narrow frame. `whole`: the name as the game writes it, cut by its box.
 function T.WriteName(fs, unit, limit, first, whole)
 	T.InkName(fs, unit, whole)
 	if whole then
@@ -101,15 +103,18 @@ function T.WriteName(fs, unit, limit, first, whole)
 	end
 	if first then
 		local given = UnitName(unit)
+		-- shyWhole: the name before Plate:CutName, nil while it is secret.
 		if Secret(given) then
+			fs.shyWhole = nil
 			SayFormatted(fs, "%s", given)
 		else
-			Say(fs, given and Units.Sub(given, 1, limit) or "")
+			fs.shyWhole = given and Units.Sub(given, 1, limit) or ""
+			Say(fs, fs.shyWhole)
 		end
 		return
 	end
 	local name, surname, secret = Units.Name(unit)
-	local group = Units.RaidGroup()
+	local group = Units.RaidGroup(unit)
 	if secret then
 		local pattern = "%s"
 		local both = Secret(surname) or (surname ~= nil and surname ~= "")
@@ -117,7 +122,7 @@ function T.WriteName(fs, unit, limit, first, whole)
 		if group then pattern = pattern .. " " .. group end
 		if both then SayFormatted(fs, pattern, name, surname) else SayFormatted(fs, pattern, name) end
 	else
-		Say(fs, name and Cut(name, group, limit) or "")
+		Say(fs, name and (limit and Cut(name, group, limit) or group and name .. " " .. group or name) or "")
 	end
 end
 
@@ -130,6 +135,8 @@ local BAR = Paint(DIM, "||")
 local HURT = "-%s" .. Paint(DIM, " || ")   -- the missing health before a percent
 local DOT = Paint(DIM, "\194\183")
 local GHOST, REZ, AWAY = Paint("ff7a5c", "Ghost"), Paint("ffcf61", "Rez"), Paint("9b9b9b", "Away")
+-- OFFLINE and AWAY in a `brief` raid cell (L.RaidCell), which has no room for the words. A ghost is DEAD there.
+local DROPPED, AFK = Paint("9b9b9b", "DC"), Paint("9b9b9b", "AFK")
 
 local inks = {}   -- hex -> { r, g, b }. Few hexes, so it never needs clearing.
 local function Rgb(hex)
@@ -368,7 +375,7 @@ local function StageAmount(r, g, b, alpha, val, style, exact)
 end
 
 local function Out(parts, s)
-	if #parts == 0 and s.away then return AWAY end
+	if #parts == 0 and s.away then return s.brief and AFK or AWAY end
 	return table.concat(parts, " ")
 end
 
@@ -387,7 +394,7 @@ local function HealthInkHex(hp, max, inkMode, customHex)
 	return share < LOW_AT and LOW or BONE
 end
 
--- s: { hp, max, dead, offline, friend, own, rez, short, mode, cell, ghost, away,
+-- s: { hp, max, dead, offline, friend, own, rez, short, mode, cell, ghost, away, brief,
 --      style, decimals, sep, inkMode, inkHex, split, restingMode }. Returns `mainText`, plus `splitText` when split.
 local spoken = {}
 function T.HealthText(s)
@@ -399,12 +406,15 @@ function T.HealthText(s)
 	local parts = wipe(spoken)
 	if s.dead then
 		if s.cell then
-			parts[#parts + 1] = s.rez and REZ or s.ghost and GHOST or DEAD
+			parts[#parts + 1] = s.rez and REZ or s.ghost and not s.brief and GHOST or DEAD
 		else
 			parts[#parts + 1] = s.rez and RAISED or DEAD
 		end
 	end
-	if s.offline then parts[#parts + 1] = OFFLINE end
+	if s.offline then
+		if s.brief then return DROPPED, "" end
+		parts[#parts + 1] = OFFLINE
+	end
 	if s.short then
 		if not s.dead and not s.offline and missing ~= 0 then
 			parts[#parts + 1] = Paint(LOST, FormatNumber(-missing, style))
@@ -498,12 +508,14 @@ function T.WriteSample(name, segs, s, limit, short, mode, cell, opts)
 		name.shyInk = T.INK
 		name:SetTextColor(T.INK[1], T.INK[2], T.INK[3])
 	end
-	Say(name, Units.Sub(s.name, 1, limit))
+	name.shyWhole = Units.Sub(s.name, 1, limit)
+	Say(name, name.shyWhole)
 	T.WriteSampleHealth(segs, s, short, mode, cell, opts)
 end
 
 function T.WriteSampleName(name, s, limit)
-	Say(name, Units.Sub(s.name, 1, limit))
+	name.shyWhole = Units.Sub(s.name, 1, limit)
+	Say(name, name.shyWhole)
 end
 
 function T.WriteSampleHealth(segs, s, short, mode, cell, opts)
@@ -516,6 +528,7 @@ function T.WriteSampleHealth(segs, s, short, mode, cell, opts)
 	words.cell = cell == true
 	words.dead, words.offline = words.cell and s.dead == true, words.cell and s.offline == true
 	words.ghost, words.away = words.cell and s.ghost == true, words.cell and s.away == true
+	words.brief = opts ~= nil and opts.brief == true
 	words.style = opts and opts.style or (db and db.numberStyle) or nil
 	words.decimals = opts and opts.decimals or (db and db.decimals)
 	words.sep = opts and opts.sep or (db and db.separator) or nil
@@ -567,6 +580,7 @@ function T.WriteHealth(segs, unit, short, mode, cell, opts)
 	local side = opts and opts.side or "right"
 	local splitFs = opts and opts.splitFs or nil
 	local restingMode = opts and opts.restingMode or nil
+	local brief = opts ~= nil and opts.brief == true
 
 	local hp, max, secret = Units.Health(unit)
 	local dead, offline, friend = Shy.UI.UnitDead(unit, true), Units.Offline(unit), Units.IsFriend(unit)
@@ -597,11 +611,11 @@ function T.WriteHealth(segs, unit, short, mode, cell, opts)
 			and told.rez == rez and told.short == short and told.mode == mode and told.ghost == ghost
 			and told.away == away and told.style == style and told.decimals == decimals and told.sep == sep
 			and told.inkMode == inkMode and told.inkHex == inkHex and told.split == useSplit
-			and told.resting == restingMode then return end
+			and told.resting == restingMode and told.brief == brief then return end
 		told.hp, told.max, told.dead, told.offline, told.friend = hp, max, dead, offline, friend
 		told.rez, told.short, told.mode, told.ghost, told.away = rez, short, mode, ghost, away
 		told.style, told.decimals, told.sep, told.inkMode, told.inkHex = style, decimals, sep, inkMode, inkHex
-		told.split, told.resting = useSplit, restingMode
+		told.split, told.resting, told.brief = useSplit, restingMode, brief
 		ClearRest(segs)
 		-- Allocation-free path for the default percent readout, since health ticks often.
 		if not useSplit and not short and not dead and not offline and max > 0 then
@@ -614,7 +628,7 @@ function T.WriteHealth(segs, unit, short, mode, cell, opts)
 		end
 		local s = reading
 		s.hp, s.max, s.dead, s.offline, s.friend, s.own, s.rez, s.short = hp, max, dead, offline, friend, own, rez, short
-		s.mode, s.cell, s.ghost, s.away = mode, cell, ghost, away
+		s.mode, s.cell, s.ghost, s.away, s.brief = mode, cell, ghost, away, brief
 		s.style, s.decimals, s.sep, s.inkMode, s.inkHex = style, decimals, sep, inkMode, inkHex
 		s.split, s.restingMode = useSplit, restingMode
 		local mainText, splitText = T.HealthText(s)
@@ -628,8 +642,8 @@ function T.WriteHealth(segs, unit, short, mode, cell, opts)
 	if dead then
 		ClearRest(segs)
 		local word = rez and RAISED or DEAD
-		if cell then word = rez and REZ or ghost and GHOST or DEAD end
-		Segment(segs[1], 1, 1, 1, 1, offline and word .. " " .. OFFLINE or word)
+		if cell then word = rez and REZ or ghost and not brief and GHOST or DEAD end
+		Segment(segs[1], 1, 1, 1, 1, offline and (brief and DROPPED or word .. " " .. OFFLINE) or word)
 		if splitFs then Segment(splitFs, 1, 1, 1, 1, "") end
 		return
 	end
@@ -645,7 +659,7 @@ function T.WriteHealth(segs, unit, short, mode, cell, opts)
 
 	if short then
 		if offline then
-			Stage(1, 1, 1, 1, OFFLINE)
+			Stage(1, 1, 1, 1, brief and DROPPED or OFFLINE)
 		elseif friend then
 			local miss, raw = SecretAmount(UnitHealthMissing(unit, true), style, false)
 			Stage(lr, lg, lb, UnitHealthPercent(unit, true, c.hurt), "-%s", raw and miss or miss)

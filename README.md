@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 6.2.6" src="https://img.shields.io/badge/version-6.2.6-29b3ff"></a>
-  <img alt="released 24 Dec 2026" src="https://img.shields.io/badge/released-24_Dec_2026-4a5568">
-  <img alt="tests 87,319 passed" src="https://img.shields.io/badge/tests-87%2C319_passed-4ade80">
+  <a href="CHANGELOG.md"><img alt="version 6.3.0" src="https://img.shields.io/badge/version-6.3.0-29b3ff"></a>
+  <img alt="released 29 Dec 2026" src="https://img.shields.io/badge/released-29_Dec_2026-4a5568">
+  <img alt="tests 88,024 passed" src="https://img.shields.io/badge/tests-88%2C024_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -94,10 +94,19 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 6.2.6
+## What's new in 6.3.0
+
+### Changed
+- **ShyCore:** Build and lineup got small fixes
+- **ShyDock:** The pet bar sits under your experience bar in the hearth layout
+- **ShyDock:** The dock got tweaks to its bars, layout and preview
+- **ShyMaps:** Dungeon maps got a round of fixes to floors, picks and the map window
+- **ShySkin:** Spellbook and talent windows got a small restyle
 
 ### Fixed
-- **ShyCore:** Small fixes and tidying behind the scenes
+- **Professions:** Profession and engine work for rogue poisons and live preview
+- **ShyKeys:** Key layouts apply more reliably when jobs change
+- **ShyQuest:** Abandoning a quest with a gamepad broke your gamepad targeting. The confirmation is a card you can press through now
 
 [Every release](CHANGELOG.md)
 

@@ -215,7 +215,7 @@ local function SideWords(out, there)
 	local tucked = (there.left and not out.left) or (there.right and not out.right)
 	if there.rows then
 		local words = both and "Your side bars are rows over your bars." or "Your side bar is a row over your bars."
-		return tucked and (words .. " Rows have no drawer, so it stays out.") or words
+		return tucked and (words .. " Rows can't be tucked away.") or words
 	end
 	if tucked then return "Tucked away, it slides out when you point at its handle." end
 	return both and "Both side bars are beside your bars." or "The side bar is beside your bars."

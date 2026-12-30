@@ -2579,11 +2579,16 @@ function B.Grounds()
 			local thin = UI.GlassThin(box)
 			if thin ~= (line.thin or false) then
 				line.thin = thin or nil
+				-- The outline changes the text's width, so everything is measured again.
+				local outline = thin and "OUTLINE" or ""
+				if line.measure then line.measure:SetFont((GameFontHighlight:GetFont()), K.text, outline) end
+				line.fitW = nil
 				for _, item in ipairs(line.items) do
+					item.sampled, item.long = nil, nil
 					if (item.thin or false) ~= thin then
 						item.thin = thin or nil
-						item.text:SetFont((GameFontHighlight:GetFont()), K.text, thin and "OUTLINE" or "")
-						item.said = nil   -- the outline changes the text's width, so measure it again
+						item.text:SetFont((GameFontHighlight:GetFont()), K.text, outline)
+						item.said = nil
 					end
 				end
 				if line.byId and Heard(line) then Tell(line) end
@@ -2952,7 +2957,7 @@ local function EditPanel(box)
 			end)
 			if box.shyPanel == "right" then
 				own.second = group:SwitchRow(panel, "Second bar", Second, function(on) Put("second", on) end,
-					{ desc = "A second bar for your friends, gold and bags. Off, they join this one.", width = width,
+					{ desc = "A second bar for your friends, gold and bags. With this off, they join this one.", width = width,
 						height = 20, size = UI.TYPE.body })
 			end
 			panel.shyPanel[box] = own

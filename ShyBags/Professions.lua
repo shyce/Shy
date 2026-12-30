@@ -1,5 +1,6 @@
 -- Every character's professions and ranks, stored so any character can see them in the Professions wing and hovers.
---   character.professions = { at = time, { line, name, icon, rank, max, primary }, ... }   primary ones first
+--   character.professions = { at = time, { line, name, icon, rank, max, primary, byLevel }, ... }   primary ones first
+--                         byLevel: true if no trainer raises its cap (a rogue's Poisons), else nil
 --   Professions.Of(c)     its list, or nil before it was first read
 --   Professions.Rows()    the wing's lines: a character, then each of its professions (Store.List's order)
 --   Professions.Capped(p) true while a profession is at its rank's cap and a trainer can raise it
@@ -13,18 +14,22 @@ ns.Professions = Professions
 
 -- The highest rank any profession reaches here. A profession capped below this needs its trainer.
 local TOP = 300
-local PRIMARY = 2   -- GetProfessions gives the two primary first, then the secondary ones
+-- GetProfessions returns the two primary professions, then first aid, fishing, cooking and up to two others.
+local PRIMARY = 2
+local TRAINED = 5   -- a trainer raises the cap of the values up to this one
+local SLOTS = 7     -- how many values it can return
 
--- Reads them now. Returns { { line, name, icon, rank, max, primary } }, or nil while the game can't say.
+-- Returns this character's professions in the order of GetProfessions, without those whose data is secret or missing.
 local function Read()
 	local slots = { GetProfessions() }
 	local out = {}
-	for i = 1, 5 do
+	for i = 1, SLOTS do
 		local index = slots[i]
 		if index and not issecretvalue(index) then
 			local name, icon, rank, max, _, _, line = GetProfessionInfo(index)
 			if name and not issecretvalue(name) and not issecretvalue(rank) and not issecretvalue(max) then
-				out[#out + 1] = { line = line, name = name, icon = icon, rank = rank or 0, max = max or 0, primary = i <= PRIMARY }
+				out[#out + 1] = { line = line, name = name, icon = icon, rank = rank or 0, max = max or 0, primary = i <= PRIMARY,
+					byLevel = i > TRAINED or nil }
 			end
 		end
 	end
@@ -57,7 +62,7 @@ function Professions.Of(c)
 end
 
 function Professions.Capped(p)
-	return p.max > 0 and p.rank >= p.max and p.max < TOP
+	return not p.byLevel and p.max > 0 and p.rank >= p.max and p.max < TOP
 end
 
 function Professions.Rows()

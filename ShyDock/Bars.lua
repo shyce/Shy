@@ -84,7 +84,7 @@ end
 local function Signature(g)
 	local rack = g.rack
 	return table.concat({ g.style, g.scale, rack.kind or "", rack.lines or 0, rack.icons or 0, rack.percent or 0,
-		rack.flat and "flat" or "", g.edge or "" }, ":")
+		rack.flat and "flat" or "", g.edge or "", g.apart and g.apart.columns or "" }, ":")
 end
 
 local function Settle(g)
@@ -95,7 +95,12 @@ local function Settle(g)
 	took.laid = sig
 	Shy.Settings.Batch(function()
 		-- g.edge is a row that stands at the screen's right edge, so it's a single column.
-		for id in pairs(B.ROWS) do LayBar(id, B.PART[g.edge or ""] == id and 1 or Console.BUTTONS, Console.BUTTONS) end
+		-- g.apart is a row placed away from the others, with a number of columns of its layout's.
+		local apart = g.apart
+		for id, row in pairs(B.ROWS) do
+			local columns = B.PART[g.edge or ""] == id and 1 or apart and apart.bar == row and apart.columns or Console.BUTTONS
+			LayBar(id, columns, Console.BUTTONS)
+		end
 		Lay("bars.bar1.on", true)
 		local rack = g.rack
 		if rack.icons and rack.lines then
@@ -138,15 +143,19 @@ function B.Docked(g)
 	local slots = rack.slots or {}
 	-- Everything docks toward the main bar, which docks to nothing: rows above it to the top of the row below them,
 	-- rows below it to the bottom of the row above them.
+	-- With written places a bar that's off leaves its row empty, and a row doesn't dock across one.
+	local place = {}
+	for i, row in ipairs(g.set and g.order or {}) do place[row] = i end
+	local function Next(a, b) return not g.set or math.abs(place[a] - place[b]) == 1 end
 	local over = B.PART[stacked[1] or ""] == "bar1"
 	for i = 2, #stacked do
 		local part, host = B.PART[stacked[i]], B.PART[stacked[i - 1]]
-		if over and part and host then out[part] = { host = host, side = "TOP" } end
+		if over and part and host and Next(stacked[i], stacked[i - 1]) then out[part] = { host = host, side = "TOP" } end
 		if part == "bar1" then over = true end
 	end
 	for i = 1, #stacked - 1 do
 		local part, host = B.PART[stacked[i]], B.PART[stacked[i + 1]]
-		if part and host and part ~= "bar1" and out[part] == nil then
+		if part and host and part ~= "bar1" and out[part] == nil and Next(stacked[i], stacked[i + 1]) then
 			if B.UNDER[part] == host then
 				out[part] = true
 			elseif not (B.ROWS[part] and B.ROWS[host]) then
@@ -156,6 +165,7 @@ function B.Docked(g)
 	end
 	-- The experience bar docks under the lowest row, and the pet bar under that.
 	local floor = B.PART[stacked[1] or ""]
+	if g.set and stacked[1] ~= g.order[1] then floor = nil end   -- the row over their places is empty
 	if floor == "bar3" and out.bar3 then
 		out.xp, out.pet = true, true
 	elseif floor == "bar1" or floor == "bar2" and out.bar2 then
@@ -173,11 +183,13 @@ function B.Docked(g)
 	-- Here the side bars are rows, docked above.
 	if rack.kind == "row" then return out end
 	-- rack.by: the side bars are away from the rows (Console.STANDS). "hung" is under your frame and your target's,
-	-- "right" is two columns at the right edge. The rest dock to nothing: a secure bar can't be anchored to chat or
+	-- "right" is one block at the right edge, with the left bar above the right one or beside it. The rest dock to nothing: a secure bar can't be anchored to chat or
 	-- the meter, which aren't protected.
 	if rack.by then
 		if rack.by == "hung" then
 			out.bar5, out.bar4 = { host = "player", side = "BOTTOM" }, { host = "target", side = "BOTTOM" }
+		elseif rack.by == "right" and slots[1] and slots[-1] and slots[-1][2] > slots[1][2] + Console.SAME then
+			out.bar4 = "bar5"
 		elseif rack.by == "right" then
 			out.bar5 = { host = "bar4", side = "LEFT", level = "TOP", kind = "attached" }
 		end
@@ -260,6 +272,8 @@ function B.Place(g)
 		if id == edge then
 			-- Left of the minimap and quests at the right edge.
 			Home(id, { "RIGHT", "RIGHT", -(Console.CORNER + Console.DECK + Console.SEAM), 0 }, g.scale)
+		elseif g.apart and g.apart.bar == row then
+			Home(id, { "BOTTOM", "BOTTOM", g.apart.x, g.apart.y }, g.scale)
 		elseif y then
 			Home(id, { "BOTTOM", "BOTTOM", g.x or 0, y }, g.scale)
 		end

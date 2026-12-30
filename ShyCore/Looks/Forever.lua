@@ -157,7 +157,7 @@ local FRAME = {
 		["ui-frame-portraitmetal-cornertopleftsmall"] = 56 } },
 	PORTRAIT = PORTRAIT,
 	TITLE = { TOP = 6 },
-	BAR = { MID = 12, LEFT = PORTRAIT.X + PORTRAIT.SIZE + 7 },
+	BAR = { MID = 12, LEFT = PORTRAIT.X + PORTRAIT.SIZE + 7, LIFT = 2.5 },
 	UNDER = 60,
 	-- The options window is flat too, as in SettingsFrameTemplate. There the background starts 18 below the top and ends
 	-- 3 in from the window's right and bottom. RIGHT and FOOT are what that adds to the rock's.

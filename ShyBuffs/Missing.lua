@@ -1,7 +1,8 @@
 -- What you and your party are missing that someone with you can cast, plus what your class keeps up on itself
 -- (GroupBuffs.lua). Yours sit past the shelf's buffs, after what you give (Give.lua). A party member's sit on their
 -- cell's top right. One you can cast is in color and a click casts it. Others are grey and ask (Ask.lua).
--- Auras are only readable out of combat, so in combat a buff keeps its last state. Exported as ns.Missing.
+-- Auras are only readable out of combat. In combat your row hides, except for reminders that aren't auras (Fight), and
+-- a cell's icons keep their last state. Exported as ns.Missing.
 
 local ADDON, ns = ...
 local T, B = ns.T, ns.GroupBuffs
@@ -571,7 +572,7 @@ local function Let(tray, i, icon)
 end
 
 -- Shows up to `most` of `list` and sizes the tray to fit. `low`: running out. `leaving`: giver walked off.
--- `frozen`: in combat, where no aura can be read, so showing icons stay and only non-aura entries come or go.
+-- `frozen`: no aura can be read, so aura entries already showing aren't reread (Fight).
 local function Fill(tray, list, most, unit, low, leaving, frozen)
 	local count = math.min(#list, most or #list)
 	local shape, size = ShapeOf(tray)
@@ -788,11 +789,32 @@ local function Linger(t)
 	if soonest then C_Timer.After(soonest + 0.05, M.Again) end
 end
 
--- No aura is readable in combat, but pets and weapon enchants aren't auras. Yours flagged `fight` are rechecked,
--- and the rest stay as they were.
-local function Fight(t)
+-- Updates your row while auras can't be read. Pets and weapon enchants aren't auras, so entries flagged `fight` are
+-- rechecked. In combat nothing else shows, since no icon can cast or ask there. Auras can also be secret out of
+-- combat: then the rest stay as they were.
+-- starting: PLAYER_REGEN_DISABLED, which comes just before InCombatLockdown turns true.
+local NONE = {}
+local function Fight(t, starting)
 	local count, changed = #B.LIST, false
-	for n, entry in ipairs(R.LIST) do
+	local bare = starting or InCombatLockdown()
+	if bare then
+		for at = #t.list, 1, -1 do
+			if not Entry(t.list[at]).fight then
+				table.remove(t.list, at)
+				changed = true
+			end
+		end
+		if t.leaving then wipe(t.leaving) end
+		if t.was then wipe(t.was) end
+		local b = t.tray.ask
+		if b and b:IsShown() and not UI.Going(b) then
+			if UI.MenuOwner() == b then UI.CloseMenu() end
+			UI.FadeOut(b, MOTION.fade)
+			changed = true
+		end
+	end
+	local own = R and R.LIST or NONE
+	for n, entry in ipairs(own) do
 		if entry.fight then
 			local i = count + n
 			local lacks = T.db.missing and R.Allows(entry) and (entry.Lacks()) or false
@@ -808,7 +830,7 @@ local function Fight(t)
 		local entry = Entry(list[at])
 		if entry.upkeep and entry.fight then table.remove(list, at) end
 	end
-	for n, entry in ipairs(R.LIST) do
+	for n, entry in ipairs(own) do
 		if entry.fight and t.memory[count + n] then table.insert(list, 1, count + n) end
 	end
 	Fill(t.tray, list, t.most, "player", t.low, t.leaving, true)
@@ -842,7 +864,7 @@ local function Update(unit)
 			t.job = function() Update(unit) end
 		end
 		ns.WhenFree(t.key, t.job)
-		if unit == "player" and R then Fight(t) end
+		if unit == "player" then Fight(t) end
 		return
 	end
 	-- A healing grid cell has no top edge to sit on, since its cells are packed close.
@@ -995,6 +1017,7 @@ function M.Start()
 	events:RegisterEvent("GROUP_ROSTER_UPDATE")
 	events:RegisterEvent("PLAYER_ENTERING_WORLD")
 	Shy.Entered(events)
+	events:RegisterEvent("PLAYER_REGEN_DISABLED")
 	events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	events:RegisterEvent("PLAYER_ROLES_ASSIGNED")
 	events:RegisterEvent("UNIT_CONNECTION")
@@ -1020,7 +1043,7 @@ function M.Start()
 			if unit ~= B.PLATES then return end
 			Shy.Settings.Refresh()
 		elseif event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
-			if unit then B.Note(unit) end
+			if unit then B.Note(unit, event == "NAME_PLATE_UNIT_REMOVED") end
 			if T.db.missing == false or T.db.askNear == false then return end
 			local tracked = unit and B.Tracked(unit)
 			if event == "NAME_PLATE_UNIT_REMOVED" then
@@ -1064,6 +1087,10 @@ function M.Start()
 	end)
 	Reaching()
 	events:SetScript("OnEvent", function(_, event)
+		if event == "PLAYER_REGEN_DISABLED" then
+			Fight(trays.player, true)
+			return
+		end
 		if event == "PLAYER_ENTERING_WORLD" then B.Forget() end
 		if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
 			B.Stale()

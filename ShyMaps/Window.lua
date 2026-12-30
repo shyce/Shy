@@ -188,14 +188,23 @@ local function Make()
 	return box
 end
 
--- Gamepad buttons. X does what a right-click does, and Y does what clicking your coordinates does.
+-- Gamepad buttons. X does what a right-click does, and Y does what clicking your coordinates does. A nil text turns a button
+-- off: on the dungeon side the map is hidden, and the journal has other actions on these buttons (DungeonWindow.lua).
+-- These would still apply there while the pad is on the title bar or on no control.
+local function OnWorld(text)
+	return function()
+		if ns.Sides and ns.Sides.Now() == "dungeons" then return nil end
+		if type(text) == "function" then return text() end
+		return text
+	end
+end
 local function PadZoom(dir) return function() ns.View.ZoomAt(ns.View.WHEEL ^ dir, true) end end
 function Window.PadKeys(frame)
-	UI.PadAction(frame, "LB", { pair = "Zoom", text = "Out", run = PadZoom(-1) })
-	UI.PadAction(frame, "RB", { pair = "Zoom", text = "In", run = PadZoom(1) })
-	UI.PadAction(frame, "X", { text = function() return ns.Nav.CanOut() and "Back" or nil end,
+	UI.PadAction(frame, "LB", { pair = "Zoom", text = OnWorld("Out"), run = PadZoom(-1) })
+	UI.PadAction(frame, "RB", { pair = "Zoom", text = OnWorld("In"), run = PadZoom(1) })
+	UI.PadAction(frame, "X", { text = OnWorld(function() return ns.Nav.CanOut() and "Back" or nil end),
 		run = function() ns.Nav.Click("RightButton") end })
-	UI.PadAction(frame, "Y", { text = "Me", run = function() if ns.FindMe then ns.FindMe() end end })
+	UI.PadAction(frame, "Y", { text = OnWorld("Me"), run = function() if ns.FindMe then ns.FindMe() end end })
 end
 
 -- Built a while after login, so the first opening is quick.

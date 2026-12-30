@@ -7,6 +7,9 @@
 --
 -- Only a meter we turned on, or one you asked us to place, is moved (Ours). One you moved in Edit Mode is left alone.
 --
+-- Once you've switched to such a layout, its places are the written ones (Places.Game) and nothing here is measured. The
+-- rules above are for characters who were on one before that.
+--
 --   M.Apply()         places it now. M.Soon() does next frame.
 --   M.Homed()         true while it's in our place, or a gamepad preset's
 --   T:MeterCorner()   returns the place without moving anything, for a gamepad preset
@@ -52,18 +55,10 @@ local function Edges(frame)
 	return Rect(box and HUD.Face(box) or frame)
 end
 
--- While M.Picture runs: the rects of another layout, used instead of the ones on your screen. See there.
-local drawn
-
 -- Returns the left and bottom of chat's frame, then the rect of its border. nil if it can't be read.
 local function Chat()
-	local fl, fb, fr, ft = Rect(ChatFrame1)
-	local cl, cb, cr, ct = Edges(ChatFrame1)
-	if not drawn then return fl, fb, cl, cb, cr, ct end
-	local at = drawn.chat
-	if not at then return nil end
-	if not (fl and cl) then return at[1], at[2], at[1], at[2], at[3], at[4] end
-	return at[1], at[2], at[1] + cl - fl, at[2] + cb - fb, at[3] + cr - fr, at[4] + ct - ft
+	local fl, fb = Rect(ChatFrame1)
+	return fl, fb, Edges(ChatFrame1)
 end
 
 -- Whether you moved or changed the meter in Edit Mode.
@@ -117,11 +112,6 @@ end
 local SIDE_BARS = { "bar4", "bar5" }
 M.LEAST = 200   -- the narrowest the game lets its meter be
 local function SideRect(id)
-	if drawn then
-		local at = drawn[id]
-		if at then return at[1], at[2], at[3], at[4] end
-		return nil
-	end
 	local bar = Shy.Bars.Get(id)
 	if bar and bar.frame and Shy.Bars.Stands(id) then return Rect(bar.frame) end
 end
@@ -162,11 +152,6 @@ local function FromModern(id)
 	return sx * UIParent:GetWidth() + (a.offsetX or 0) - fx * (r - l) - l, sy * UIParent:GetHeight() + (a.offsetY or 0) - fy * (t - b) - b
 end
 local function UnitRect(id)
-	if drawn then
-		local at = drawn.units and drawn.units[id:match("%-(%a+)$")]
-		if at then return at[1], at[2], at[3], at[4] end
-		return nil
-	end
 	local box = HUD.Find(id)
 	if not (box and HUD.InLayout(box)) then return nil end
 	-- On the gamepad screen ShyCore saves a place for every frame, so a saved place doesn't mean you moved it.
@@ -238,11 +223,6 @@ end
 -- The highest the threat meter may reach between l and r: the quests there keep their planned height (Console.QUESTS).
 local function Ceiling(l, r)
 	local ceiling = math.huge
-	if drawn then
-		local at = drawn.quests
-		if at and at[1] < r and at[2] > l then ceiling = at[3] - ns.Console.QUESTS - ns.Console.SEAM end
-		return ceiling
-	end
 	for id in pairs(QUESTS) do
 		local box = HUD.Find(id)
 		if box and box.room and not HUD.IsPlaced(box) then
@@ -259,8 +239,8 @@ end
 -- Returns the damage meter's new top, then the threat meter's left, bottom and rows. Only t without a threat meter.
 M.SHORT = 120   -- the shortest the game lets its meter be
 local function Share(l, b, r, t, fixed)
-	local box, piece = HUD.Find(THREAT), drawn and drawn.threat or ns.Parts.ThreatPiece()
-	if not (box and piece) or (not drawn and ns.Placed(box)) then return t end
+	local box, piece = HUD.Find(THREAT), ns.Parts.ThreatPiece()
+	if not (box and piece) or ns.Placed(box) then return t end
 	local seam, least = ns.Console.SEAM, ns.Parts.THREAT_LEAST
 	local ceiling, near = Ceiling(l, r), Units()
 	local function Over(top, rows)
@@ -406,32 +386,44 @@ function ns.T:MeterCorner()
 	return Place(true)
 end
 
--- Where both meters go on one of the game's layouts, by the rules above, for its picture. Moves nothing. `with` has that
--- layout's rects, { left, bottom, right, top } from the screen's bottom left:
---   chat          the chat frame
---   bar4, bar5    the side bars, only if they're on
---   units         by ShyFrames' kind. For the game's Classic, the ones of Modern (see FromModern)
---   quests        { left, right, top } of the quests
---   meter         the damage meter, if we don't place it
---   threat        the threat meter's piece (Parts.ThreatPiece), its rows as tall as that layout's damage meter's
--- Returns { damage meter's border }, { threat meter }. Either can be nil.
-function M.Picture(with)
-	drawn, units.read = with, false
-	local l, b, r, t
-	local own = with.meter
-	if own then l, b, r, t = own[1], own[2], own[3], own[4] else l, b, r, t = Free(Place(true)) end
-	local on = C_CVar.GetCVarBool("damageMeterEnabled") == true
-	local x, y, rows
-	if l then t, x, y, rows = Share(l, b, r, t, own ~= nil or not on) end
-	drawn, units.read = nil, false
-	if not l then return nil end
-	local piece = x and (with.threat or ns.Parts.ThreatPiece())
-	return on and { l, b, r, t } or nil, piece and { x, y, r, y + (piece.head + rows * piece.row) * piece.scale } or nil
-end
 M.Ours = Ours
 
+-- Makes l, b, r, t the home of the meter's frame. s: the meter's scale.
+local function Seat(meter, box, s, l, b, r, t)
+	-- SetHome takes the position in UIParent's units but the size in the frame's units.
+	local w, h = (r - l) / s, (t - b) / s
+	local was, wasSize = box.given, box.givenSize
+	if homed and was and was[1] == "BOTTOMLEFT" and was[2] == "BOTTOMLEFT"
+		and math.abs(was[3] - l) < 0.05 and math.abs(was[4] - b) < 0.05
+		and wasSize and math.abs(wasSize[1] - w) < 0.05 and math.abs(wasSize[2] - h) < 0.05 then return end
+	homed = true
+	HUD.Sized(meter)
+	HUD.SetHome(box, { "BOTTOMLEFT", "BOTTOMLEFT", l, b }, nil, { w, h })
+	units.read = false
+	Told(l, b, r - l, t - b)
+end
+
+-- Uses the written places of the game's layouts (Places.Game). Arrange.lua places the threat meter itself.
+local function Written(meter, box, set)
+	threat.on, threat.width, threat.rows = false, nil, set.threat.rows
+	for id in pairs(QUESTS) do
+		local quests = HUD.Find(id)
+		if quests and quests.room and not quests.arranged then
+			local yours = HUD.IsPlaced(quests)
+			if not yours or roomed[id] then quests.room(not yours and set.guide.h or nil) end
+			roomed[id] = not yours or nil
+		end
+	end
+	if not Ours() or Yours() then return Away(box) end
+	local s, at = meter:GetEffectiveScale() / UIParent:GetEffectiveScale(), set.meter
+	local left, foot, right, top = Insets(meter)
+	if issecretvalue(s) or s <= 0 or not left then return end
+	local half = set.width / 2
+	Seat(meter, box, s, at[1] + half - left, at[2] - foot, at[3] + half + right, at[4] + top)
+end
+
 local function Apply()
-	drawn, units.read = nil, false   -- drawn is still set if M.Picture failed halfway
+	units.read = false
 	local meter = rawget(_G, "DamageMeter")
 	local box = meter and HUD.Adopted(meter)
 	if (homed or threat.on) and InCombatLockdown() then
@@ -450,11 +442,12 @@ local function Apply()
 		Room()
 		return Threat()
 	end
+	local set = ns.Places and ns.Places.Game()
+	if set then return Written(meter, box, set) end
 	if not Ours() or Yours() then
 		Away(box)
 		return Stand(meter)
 	end
-	-- SetHome takes the position in UIParent's units but the size in the frame's units.
 	local s = meter:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	local l, b, r, t, bl, bb, br, bt, x, y, rows
 	if not issecretvalue(s) and s > 0 then l, b, r, t, bl, bb, br, bt, x, y, rows = Spot(meter, box, s) end
@@ -462,18 +455,7 @@ local function Apply()
 		Away(box)
 		return Stand(meter)
 	end
-	local w, h = (r - l) / s, (t - b) / s
-	local was, wasSize = box.given, box.givenSize
-	local same = homed and was and was[1] == "BOTTOMLEFT" and was[2] == "BOTTOMLEFT"
-		and math.abs(was[3] - l) < 0.05 and math.abs(was[4] - b) < 0.05
-		and wasSize and math.abs(wasSize[1] - w) < 0.05 and math.abs(wasSize[2] - h) < 0.05
-	if not same then
-		homed = true
-		HUD.Sized(meter)
-		HUD.SetHome(box, { "BOTTOMLEFT", "BOTTOMLEFT", l, b }, nil, { w, h })
-		units.read = false
-		Told(l, b, r - l, t - b)
-	end
+	Seat(meter, box, s, l, b, r, t)
 	Stand(meter, bl, bb, br, bt, x, y, rows)
 end
 

@@ -157,6 +157,31 @@ for _, group in ipairs(C.STYLE_GROUPS) do
 	end
 end
 C.STYLE = "console"
+-- Where the boss frames go: the top right corner of their column of five, in units. Always this place, whatever is shown
+-- and however many bosses there are.
+--   tall, short   on a screen at least `from` units tall, and on a lower one. Beside the buffs on a tall screen, and
+--                 between the raid and your character on a short one.
+--     usual       every layout without an entry in `styles`
+--     styles      a layout -> its place. A way with the minimap low uses its base layout's when it has none.
+--     side        where x is from: 1 the screen's right edge, 0 its middle
+--     x, y        y is from the top of the screen
+--     k           the frames' scale
+C.BOSSES = { from = 1080,
+	tall = { usual = { side = 1, x = -400, y = -196, k = 1 },
+		styles = { console = { side = 1, x = -580, y = -20, k = 1 }, bookends = { side = 1, x = -580, y = -20, k = 1 },
+			duel = { side = 1, x = -580, y = -20, k = 1 } } },
+	short = { usual = { side = 0, x = -221, y = -20, k = 0.8 },
+		styles = { healerside = { side = 0, x = -153, y = -122, k = 0.7 }, fineline = { side = 0, x = -133, y = -122, k = 0.7 },
+			console = { side = 0, x = 290, y = -140, k = 0.8 }, bookends = { side = 0, x = 218, y = -140, k = 0.65 },
+			flanks = { side = 0, x = 290, y = -140, k = 0.8 }, open = { side = 0, x = 290, y = -140, k = 0.8 },
+			throwback = { side = 0, x = -153, y = -172, k = 0.7 }, duel = { side = 0, x = -221, y = -16, k = 0.7 } } } }
+-- Returns x and y from the screen's top right corner, and the scale. width, height: the screen's. topStack: the height of
+-- what is docked to the top of the screen, nil for nothing.
+function C.BossCorner(style, width, height, topStack)
+	local set = height >= C.BOSSES.from and C.BOSSES.tall or C.BOSSES.short
+	local at = set.styles[style] or set.styles[C.Base(style)] or set.usual
+	return at.x + (at.side - 1) * width / 2, at.y - (topStack or 0), at.k
+end
 -- The smallest screen a layout works on, in UI units. offer: the height it's offered from. Below that the quests, the
 -- menu and the meter don't all fit on top of each other. If you already use it there, you keep it.
 C.FITS = { hearth = { wide = 1800, offer = 1000 }, twin = { wide = 1800, offer = 1000 }, healer = { wide = 1500, tall = 1050 },
@@ -319,7 +344,7 @@ for base, low in pairs(C.LOW) do
 end
 -- The bars a layout starts with, for layouts that don't start with all of them. rows: 1 to 3, the main bar included.
 C.WEARS = { horizon = { rows = 2, left = false, right = false }, horizonlow = { rows = 2, left = false, right = false },
-	twin = { rows = 2 }, hearth = { rows = 2 }, fineline = { rows = 2 }, finelinelow = { rows = 2 } }
+	hearth = { rows = 2 }, fineline = { rows = 2 }, finelinelow = { rows = 2 } }
 function C.Wears(style)
 	local w = C.WEARS[style]
 	return { rows = w and w.rows or #C.ORDER, left = not (w and w.left == false), right = not (w and w.right == false) }
@@ -348,6 +373,7 @@ C.DESIGNS = {
 	},
 	stack = { { role = false }, { role = C.ROLE.stack } },
 	hearth = { { wears = false }, { wears = C.WEARS.hearth } },
+	twin = { { wears = { rows = 2 } }, { wears = false } },
 }
 -- worn: layout -> the design in use, if one was ever set
 -- stamp: counts design changes

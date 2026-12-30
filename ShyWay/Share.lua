@@ -456,7 +456,6 @@ end
 
 -- One ping per person. `recent` keeps the chat link that may follow from becoming an offer.
 local function Pinged(ping)
-	if not Share.On() then return end
 	for i = #pings, 1, -1 do
 		if pings[i].who == ping.who then Fire("unping", table.remove(pings, i)) end
 	end
@@ -512,6 +511,8 @@ end
 -- who: a unique key for the sender. from: their name, or nil. reply: a `to` table for answering them.
 local function Heard(msg, who, from, reply)
 	local kind, id, map, x, y, class, name, title, mark = strsplit("\t", msg)
+	-- No "got it" while routes are off, so the sender's ShyWay sends the pin as a chat link instead.
+	if (kind == "P" or kind == "S") and not Share.On() then return end
 	if kind == "P" then
 		local ping = Read(id, map, x, y, class, name, title)
 		if not ping then return end
@@ -522,8 +523,6 @@ local function Heard(msg, who, from, reply)
 		if not C_ChatInfo.InChatMessagingLockdown() then Wire("G\t" .. ping.id, reply) end
 		Pinged(ping)
 	elseif kind == "S" then
-		-- No "got it" while routes are off, so the sender's ShyWay sends the pin as a chat link instead.
-		if not Share.On() then return end
 		local offer = Read(id, map, x, y, class, name, title)
 		if not offer then return end
 		offer.who, offer.reply = who, reply

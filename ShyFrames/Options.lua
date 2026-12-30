@@ -41,7 +41,7 @@ local function Rehang()
 	if ns.Raid then ns.Raid.Redraw() end
 end
 
-local SINGLE_PIECES = { "shyframes-player", "shyframes-target", "shyframes-targettarget", "shyframes-pet", "shyframes-focus" }
+local SINGLE_PIECES = { "shyframes-player", "shyframes-target", "shyframes-targettarget", "shyframes-pet", "shyframes-focus", "shyframes-boss" }
 
 local HOVER_ITEMS = {
 	{ value = "exact", text = "Exact current and max" },
@@ -106,7 +106,7 @@ local rows = {
 	{ note = "At 94% your frame and your target's are as wide as your action bars.", shown = function() return Shy.Console.Present() end },
 	-- Until you pick, the theme picks a size to suit its letters, and that shows.
 	-- Any other pick is yours in every theme.
-	{ key = "nameSize", piece = { "shyframes-player", "shyframes-target", "shyframes-targettarget", "shyframes-pet", "shyframes-focus", "shyframes-party" }, label = "Name size", words = "names text font big bigger larger readable see read pet small",
+	{ key = "nameSize", piece = { "shyframes-player", "shyframes-target", "shyframes-targettarget", "shyframes-pet", "shyframes-focus", "shyframes-boss", "shyframes-party" }, label = "Name size", words = "names text font big bigger larger readable see read pet small",
 		shows = function(v) if v == "theme" then return Shy.Theme.NameBoost() end return v end,
 		items = {
 			{ value = -1, text = "Small" }, { value = 0, text = "Normal" },
@@ -282,13 +282,15 @@ local rows = {
 		shown = function() return UnitClassBase("player") == "HUNTER" end,
 		enabled = function() return T.db.units.player and T.db.hideBlizzard end,
 		apply = function() if ns.Totems then ns.Totems.Apply() end end,
-		desc = "The hawks you call stand beside your pet, each with its time and its life round it." },
+		desc = "Shows your hawks beside your pet's frame, with their health and time left." },
 	{ key = "totems", label = "Totems", piece = "shyframes-player", words = "shaman totem time timer earth fire water air",
 		shown = function() return UnitClassBase("player") == "SHAMAN" end,
 		enabled = function() return T.db.units.player and T.db.hideBlizzard end,
 		apply = function() if ns.Totems then ns.Totems.Apply() end end,
-		desc = "The totems you have down stand by your frame, each with its time." },
+		desc = "Shows your totems beside your frame, with their time left." },
 	{ key = "units.focus", label = "Focus", desc = "Your focus, in a small frame beside yours." },
+	{ key = "units.boss", label = "Boss frames", piece = "shyframes-boss", words = "bosses raid dungeon encounter cast bar interrupt",
+		desc = "Each boss you fight gets a frame like your target's. What they cast shows under it." },
 	-- Each part uses Forever's art or ours, where your frames sit in the game's places. Until you pick, it follows your
 	-- theme ("look": Forever's with a Native one). The row's way back returns to that.
 	{ key = "border", label = "Border", words = "frame art game blizzard native theme forever shyui", apply = Redrawn,
@@ -313,7 +315,7 @@ local rows = {
 	-- Until you pick, each follows your theme's frames. The row's way back returns to that.
 	{ key = "portrait.pair", label = "You and your target", items = Faces, words = "face head 3d class icon picture player",
 		shown = Portraits, shows = Worn("pair"),
-		desc = "A picture at the end of your frame, and at the far end of your target's." },
+		desc = "A picture at the end of your frame, and at the far end of your target's and each boss's." },
 	{ key = "portrait.small", label = "Small frames", items = Faces, words = "face head 3d class icon picture pet focus tot target's target",
 		shown = Portraits, shows = Worn("small"),
 		desc = "A picture on your pet, your focus and your target's target." },
@@ -353,7 +355,7 @@ local rows = {
 			{ value = "on", text = "Always" },
 			{ value = "off", text = "Never" },
 		},
-		desc = "Your own frame goes first in your party, so you can click it to heal yourself." },
+		desc = "Your frame goes first in your party, so you can click it to heal yourself." },
 	{ key = "units.partypet", piece = "shyframes-party", label = "Party pets", sub = true, enabled = Partied,
 		desc = "Each pet gets a green bar at the end of its owner's health. Click it to target the pet." },
 	{ key = "grid", piece = "shyframes-party", label = "Healing grid", enabled = Partied, words = "healer raid cells",
@@ -362,7 +364,7 @@ local rows = {
 			{ value = "on", text = "Always" },
 			{ value = "off", text = "Never" },
 		},
-		desc = "Your party in tight cells, tanks first. You count as the healer by your group role or a healing layout." },
+		desc = "Your party in a small grid, tanks first. You count as the healer by your group role or a healing layout." },
 	{ note = "In the grid your own heals show along the bottom of each frame, and a debuff you can remove lights the whole frame.",
 		needs = "Buffs" },
 	{ id = "testParty", label = "Test party", button = "Show / hide", enabled = Partied, words = "sample preview",

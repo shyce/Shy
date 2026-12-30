@@ -1371,6 +1371,8 @@ function T:OnSleep()
 	if self:WaypointArrow() then self:SetWaypointArrow(false) end
 	Shy.Hold("nameplateShowFriendlyNpcs", nil)
 	Shy.Hold("questPOI", nil)
+	-- ShyMaps can't close our quest list anymore once this addon is off.
+	self:QuestListFollow(false)
 	-- One more build even if no setting changed. The pulse stops after it.
 	aloft.cleared = false
 	ns.Refresh(nil, "turned off")
@@ -1388,6 +1390,8 @@ function T:OnWake()
 	end
 	Shy.Hold("questPOI", "0")
 	ns.FriendPlates()
+	local maps = Shy.addons.Maps
+	if maps and maps.WindowShown and maps:WindowShown() then self:QuestListFollow(true) end
 end
 
 -- The arrow on screen that points to your next stop (Arrow.lua). Saved per character.
@@ -1707,7 +1711,8 @@ function T:SetInstantTurnIn(on)
 end
 
 -- Dungeons, for ShyMaps' dungeon journal (Run.lua). `map` is the instance map.
---   T:DungeonQuests(map)   { { id, name, state, level, needs } }, or nil if your guides have none
+--   T:DungeonQuests(map)   { { id, name, state, level, xp, needs } }, or nil if your guides have none
+--   T:DungeonDanger(map)   "city" or "land" and "A" or "H", if every way in is through the other faction's land
 --   T:DungeonPlan(map)     more about the same quests and the run's progress (Run.Plan)
 --   T:RunDungeon(map), T:StopDungeon()
 --   T:Running()            the map of the dungeon you're running
@@ -1715,6 +1720,10 @@ end
 -- Fires SHY_DUNGEON_RUN (map or nil) when a run starts or ends.
 function T:DungeonQuests(map)
 	return ns.Run and ns.Run.Quests and ns.Run.Quests(map) or nil
+end
+
+function T:DungeonDanger(map)
+	if ns.Run and ns.Run.Danger then return ns.Run.Danger(map) end
 end
 
 function T:DungeonPlan(map)
@@ -1814,6 +1823,122 @@ function T:HasGuide()
 	end
 	return false
 end
+
+-- Read-only snapshot of the active route stop, errands, and ShyWay trail. Published as AddonAdvice.route.
+function T:Guidance()
+	if T.asleep then return nil end
+	local R, W = ns.Route, ns.World
+	if not (R and R.stops and W and W.Known()) then return nil end
+	local stops = R.stops
+	local lead = stops[1]
+	if not lead then return nil end
+
+	local function NpcOf(stop)
+		if not stop then return nil end
+		if type(stop.thing) == "table" and stop.thing.id then return stop.thing.id end
+		if type(stop.npc) == "number" then return stop.npc end
+		if stop.source and stop.source.id then return stop.source.id end
+		if stop.actions and stop.actions[1] and stop.actions[1].npc then return stop.actions[1].npc end
+		return nil
+	end
+
+	local function PackStop(stop, withWay)
+		if not stop then return nil end
+		local continent = stop.continent
+		local north, west, up = stop.north, stop.west, stop.up
+		if not north and stop.map and stop.x and stop.y then
+			continent, north, west = W.ToWorld(stop.map, stop.x, stop.y)
+		end
+		local floor, prefUp
+		if W.Prefer then floor, prefUp = W.Prefer(stop) end
+		if prefUp ~= nil then up = prefUp end
+		local actions = {}
+		for _, a in ipairs(stop.actions or {}) do
+			if a.id then
+				actions[#actions + 1] = { id = a.id, kind = a.kind }
+			end
+		end
+		if #actions == 0 and type(stop.quest) == "number" then
+			actions[1] = { id = stop.quest, kind = stop.mark or "pickup" }
+		end
+		local wayPts = {}
+		if withWay and continent and north and west and continent == W.continent and Shy.Way and (Shy.Way.Trailed or Shy.Way.Trail) then
+			local fromN, fromW = W.Here()
+			local way, at
+			if Shy.Way.Trailed then
+				way, at = Shy.Way.Trailed(continent, north, west, fromN, fromW)
+			end
+			if not way and Shy.Way.Trail then
+				way, at = Shy.Way.Trail(continent, fromN, fromW, north, west, floor, up)
+			end
+			if way and way.n and way.n >= 2 then
+				local startAt = math.max(2, math.min(at or 2, way.n))
+				local ups = way.up
+				local jumps = Shy.Way.Jumps and Shy.Way.Jumps(way) or nil
+				local limit = math.min(way.n, startAt + 23)
+				for idx = startAt, limit do
+					local pn = way[idx * 3 - 2]
+					local pw = way[idx * 3 - 1]
+					local pz = ups and ups[idx] or nil
+					local pj = jumps and jumps[idx] or 0
+					if pn and pw then
+						wayPts[#wayPts + 1] = { pn, pw, pz, pj }
+					end
+				end
+			end
+		end
+		return {
+			kind = stop.kind,
+			errand = stop.errand,
+			title = stop.title or stop.who or stop.name,
+			among = stop.among,
+			continent = continent,
+			north = north,
+			west = west,
+			up = up,
+			npc = NpcOf(stop),
+			actions = actions,
+			way = wayPts,
+		}
+	end
+
+	local freeSlots, totalSlots = 0, 0
+	local shyBags = Shy.addons and Shy.addons.Bags
+	if shyBags and shyBags.Room then
+		freeSlots, totalSlots = shyBags:Room()
+	elseif C_Container and C_Container.GetContainerNumFreeSlots then
+		for bag = 0, 4 do
+			local free = C_Container.GetContainerNumFreeSlots(bag) or 0
+			local size = C_Container.GetContainerNumSlots(bag) or 0
+			freeSlots = freeSlots + free
+			totalSlots = totalSlots + size
+		end
+	end
+
+	local sell, supplies, train
+	for i = 1, #stops do
+		local s = stops[i]
+		if s.kind == "errand" then
+			if s.errand == "sell" and not sell then sell = PackStop(s, freeSlots == 0) end
+			if s.errand == "supplies" and not supplies then supplies = PackStop(s, false) end
+			if s.errand == "train" and not train then train = PackStop(s, false) end
+		end
+	end
+
+	local fromN, fromW = W.Here()
+	return {
+		continent = W.continent,
+		north = fromN,
+		west = fromW,
+		freeSlots = freeSlots,
+		totalSlots = totalSlots,
+		lead = PackStop(lead, true),
+		sell = sell,
+		supplies = supplies,
+		train = train,
+	}
+end
+Shy.Advise("route", function() return T:Guidance() end)
 
 -- Hides a quest for this character.
 function ns.HideQuest(id, title)

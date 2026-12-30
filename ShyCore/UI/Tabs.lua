@@ -30,6 +30,9 @@ local Color, MENU_CELL, Sound = P.Color, P.MENU_CELL, P.Sound
 --   tabs:ScrollBy(dx)   tabs:Reveal(i)   tabs:ListAll(owner)   scrolls, scrolls to a tab, opens the list at `owner`
 --   tabs:InView(i)              whether a tab is completely visible
 --   tabs:SetTextSize(px)        another text size, nil for the first one
+--   tabs:SetMid(mid)            from a tab's top to the middle of its text, instead of opts.mid. nil: opts.mid again
+--   tabs:SetTall(tall, seam)    another height, for a look's title bar (UI.HeadBand). seam: from a tab's top to the line in the
+--                               bar's art that the open tab is marked on, nil for the panel's accent line
 --   tabs:Measure()              fits the tabs to their text again, after a font change
 --   tabs:Restand()              places the texts again, when the value `mid` returns has changed
 
@@ -149,17 +152,23 @@ local function PanelFace()
 	return p[1], p[2], p[3], 1
 end
 
-local function StripLight(tab, panel, tall)
+local function StripLight(tab, panel)
 	local glow = tab:CreateTexture(nil, "BACKGROUND")
 	UI.Mipped(glow, UI.GLOSS)
 	glow:SetTexCoord(0, 1, 1, 0)   -- flipped, so it's brightest at the bottom
-	glow:SetPoint("BOTTOMLEFT", 0, 2)
-	glow:SetPoint("BOTTOMRIGHT", 0, 2)
-	glow:SetHeight(math.min(TAB.GLOW, tall - 2))
 	Theme.Tint(glow, C.hot)
 	local mark = UI.LineMark(panel, panel.shyLine)
 	mark:Span(tab)
+	glow:SetPoint("BOTTOMLEFT", mark, "TOPLEFT")
+	glow:SetPoint("BOTTOMRIGHT", mark, "TOPRIGHT")
 	return glow, mark
+end
+
+-- Places the open tab's line, and sizes the glow above it to fit the tab. tall: the tab's height. seam: from the tab's top to
+-- a line in a look's art, nil for the header's line, which is about 2 units above the tab's bottom.
+local function SeatLight(tab, tall, seam)
+	tab.glow:SetHeight(math.max(1, math.min(TAB.GLOW, seam or tall - 2)))
+	tab.bar:Seat(seam and tab or nil, seam)
 end
 
 UI.ROOM_TABS = 14   -- the text size of tabs on a settings page
@@ -168,7 +177,7 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 	local tall = opts.tall or 30
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetHeight(tall)
-	f.shyTall = tall   -- kept because a look's title bar can make the tabs lower (UI.HeadBand)
+	f.shyTall, f.shyNow = tall, tall   -- their normal height, and the one from SetTall
 	f.tabs = {}
 	f.scroll = 0
 	UI.PadTabs(f)   -- LB and RB on a gamepad
@@ -178,9 +187,16 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 	if strip then
 		face = strip.shyStripFace or function() return Color(strip.shyStripColor or C.panel) end
 	end
+	-- From a tab's top to the middle of its text: from SetMid, or opts.mid. nil: 2 above the tab's middle.
 	local function Mid()
+		if f.shyMid then return f.shyMid end
 		if type(opts.mid) == "function" then return opts.mid() end
 		return opts.mid
+	end
+	local function PlaceMore(glyph, b)
+		local mid = Mid()
+		glyph:ClearAllPoints()
+		if mid then glyph:SetPoint("CENTER", b, "TOP", 0, -mid) else glyph:SetPoint("CENTER", 0, 2) end
 	end
 	-- Sizes a tab for its text and what follows it: the mark, the count and the badge, in that order. The text moves left by
 	-- half their width, so that all of it is centered. Call Line after it.
@@ -204,8 +220,9 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			if t.badge:IsShown() then room = room + 24 end
 		end
 		t.text:ClearAllPoints()
-		if opts.mid then
-			t.text:SetPoint("CENTER", t, "TOP", -room / 2, -Mid())
+		local mid = Mid()
+		if mid then
+			t.text:SetPoint("CENTER", t, "TOP", -room / 2, -mid)
 		else
 			t.text:SetPoint("CENTER", -room / 2, 2)
 		end
@@ -218,13 +235,14 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 		t.inkRest = UI.KeyFloor(C.dim, UI.KeySeen(t, face, 0), Theme.LC_LABEL)
 		t.inkHot = UI.KeyFloor(C.text, UI.KeySeen(t, face, 0), Theme.LC_LABEL)
 		t.inkOpen = UI.KeyFloor(C.text, UI.KeySeen(t, face, strip and TAB.WASH or 0), Theme.LC_LABEL)
-		t:SetHeight(tall)
+		t:SetHeight(f.shyNow)
 		Size(t)
 		if strip then
-			t.glow, t.bar = StripLight(t, strip, tall)
+			t.glow, t.bar = StripLight(t, strip)
+			SeatLight(t, f.shyNow, f.shySeam)
 			strip.shyLine.shyMarks:SetFrameLevel(f:GetFrameLevel() + 3)   -- draw the open tab's mark over the tabs
 		else
-			t.bar = UI.HeadLine(t)
+			t.bar = UI.HeadLine(t, nil, true)
 			t.bar:SetPoint("BOTTOMLEFT")
 			t.bar:SetPoint("BOTTOMRIGHT")
 		end
@@ -333,11 +351,7 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			b.glyph = b:CreateTexture(nil, "ARTWORK")
 			UI.Mipped(b.glyph, Shy.MEDIA .. "FieldCaret")
 			UI.GlyphFit(b.glyph, TAB.CARET)
-			if opts.mid then
-				b.glyph:SetPoint("CENTER", b, "TOP", 0, -Mid())
-			else
-				b.glyph:SetPoint("CENTER", 0, 2)
-			end
+			PlaceMore(b.glyph, b)
 			Theme.Tint(b.glyph, C.dim)
 			b:SetScript("OnEnter", function(self)
 				Theme.Tint(self.glyph, C.text)
@@ -388,6 +402,21 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 	function f:Measure()
 		for _, t in ipairs(self.tabs) do Size(t) end
 		Line()
+	end
+	function f:SetMid(mid)
+		if self.shyMid == mid then return end
+		self.shyMid = mid
+		if self.more then PlaceMore(self.more.glyph, self.more) end
+		self:Measure()
+	end
+	function f:SetTall(to, seam)
+		if self.shyNow == to and self.shySeam == seam then return end
+		self.shyNow, self.shySeam = to, seam
+		self:SetHeight(to)
+		for _, t in ipairs(self.tabs) do
+			t:SetHeight(to)
+			if strip then SeatLight(t, to, seam) end
+		end
 	end
 	-- If there's nothing more to scroll, the page around the tabs gets the wheel.
 	f:SetScript("OnMouseWheel", function(self, delta)

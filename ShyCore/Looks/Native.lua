@@ -94,9 +94,13 @@ local function Titles(h)
 	if not head or (head._house or owner) ~= owner then return nil end
 	return head
 end
--- The body plate has no title bar. Its top uses the bottom's art, flipped (LID: top piece -> bottom piece).
+-- The body plate has no title bar, and neither has a window panel made with `bar` = false (shyBarless). Its top uses the
+-- bottom's art, flipped (LID: top piece -> bottom piece).
 local LID = { TopLeftCorner = "BottomLeftCorner", TopRightCorner = "BottomRightCorner", TopEdge = "BottomEdge" }
-local function Lidded(h) return h ~= nil and h.owner ~= nil and h.owner.shyFoldBody ~= nil end
+local function Lidded(h)
+	local owner = h and h.owner
+	return owner ~= nil and (owner.shyFoldBody ~= nil or owner.shyBarless == true)
+end
 -- A housing around action bars (UI.Panel's `bars`).
 local function Barred(h) return h.bars == true and not Window(h) end
 -- Our tooltips (h.tip) use the game's tooltip background (CENTER) inside our line.
@@ -443,7 +447,10 @@ local PORTRAIT = { SIZE = 36, X = -4, Y = 1, MASK = "Interface\\CharacterFrame\\
 local TITLE = { LEFT = 58, RIGHT = 24, FONT = "GameFontNormal" }
 -- The title bar: its height, its middle from the top, and for what's on it the start past the portrait (LEFT), the
 -- buttons' height (CONTROL), their gap to the close button (GAP), the tabs' gap after the title (AFTER) and font size.
-local BAR = { H = 21, MID = 11, LEFT = PORTRAIT.X + PORTRAIT.SIZE + 12, CONTROL = 19, GAP = 6, AFTER = 18, TEXT = UI.TYPE.title }
+-- SEAM: from the top to the metal line under the bar, measured on the art. The open tab lights it up. LIFT: how much higher
+-- the text is in a bar with tabs, so that letters like p don't touch that line.
+local BAR = { H = 21, MID = 11, LEFT = PORTRAIT.X + PORTRAIT.SIZE + 12, CONTROL = 19, GAP = 6, AFTER = 18, TEXT = UI.TYPE.body,
+	SEAM = 18, LIFT = 1.5 }
 -- The content's top inset, below the portrait.
 local UNDER = PORTRAIT.SIZE - PORTRAIT.Y + 3
 -- The flat background (FlatPanelBackgroundTemplate), instead of the rock: for windows with shyFlatGround, and by a
@@ -487,7 +494,7 @@ function UI.GameFlat(frame)
 	return type(bg) == "table" and rawget(bg, "TopSection") ~= nil
 end
 -- A window without a portrait (UI.Window's portrait = false).
--- LEFT: where things on its title bar start. IN: how much further in its left metal is than with a portrait (its
+-- LEFT: where things on its title bar start, plus IN: how much further in its left metal is than with a portrait (its
 -- corners' offset is -8, not -13). UNDER: the content's gap below the title bar.
 local BARE = { LAYOUT = "ButtonFrameTemplateNoPortrait", LEFT = 10, IN = 5, UNDER = 3 }
 -- The same sizes, for a game window laid out like ours (ShySkin's spellbook). BRONZE: the colors of this client's metal.
@@ -583,7 +590,10 @@ local function Framed(h) return Window(h) end
 -- Whether that frame has no portrait.
 local function Bare(h) return Framed(h) and (Portraitless(h.owner) or Lidded(h)) end
 -- Where the title bar's content starts, from the left.
-local function BarLeft(h) return Bare(h) and Of(h).BARE.LEFT or Of(h).BAR.LEFT end
+local function BarLeft(h)
+	local F = Of(h)
+	return Bare(h) and F.BARE.LEFT + F.BARE.IN or F.BAR.LEFT
+end
 
 -- The scale of a frame's art: 1, less when a side is under `small`.
 local function Scale(w, tall, small)
@@ -592,7 +602,17 @@ local function Scale(w, tall, small)
 end
 -- The same for a housing. The plates of a folding window use its open size, so the frame doesn't change scale.
 local function FrameScale(h, w, tall)
-	local small = Of(h).N.SMALL
+	local F = Of(h)
+	local small = F.N.SMALL
+	if h.owner and h.owner.shyBarless then
+		-- All four corners are the bottom's, which are smaller than the top's.
+		local layout = F.Layout(F.BARE.LAYOUT)
+		local a, b = layout.BottomLeftCorner, layout.BottomRightCorner
+		local ia, ib = F.Info(a.atlas), F.Info(b.atlas)
+		if ia and ib then
+			small = max(ia.width + (a.x or 0) + ib.width - (b.x or 0), 2 * max(ia.height + (a.y or 0), ib.height + (b.y or 0)))
+		end
+	end
 	local window = h.owner and (h.owner.shyFoldFor or h.owner.shyFoldBody)
 	if not window then return Scale(w, tall, small) end
 	local F = window.shyFold
@@ -729,6 +749,9 @@ local function Stack(h)
 	local head = Titles(h)
 	if head and head:GetFrameLevel() < base + LEVEL.HEAD then head:SetFrameLevel(base + LEVEL.HEAD) end
 	if h.nativeTitleHost then h.nativeTitleHost:SetFrameLevel(base + LEVEL.HEAD) end
+	-- The open tab's line, above the frame's metal and the tabs, which are children of the header.
+	local marks = owner.shyLine and owner.shyLine.shyMarks
+	if marks then marks:SetFrameLevel((head and head:GetFrameLevel() or base + LEVEL.HEAD) + 4) end
 	-- Children in the title bar must be above the frame too, like the bags' search box: those with shyHeadPiece, and
 	-- small ones at the top, right of the portrait.
 	local top, left = owner:GetTop(), owner:GetLeft()
@@ -813,10 +836,12 @@ end
 -- Returns a window's title: set by UI.WindowTitle, its logo's text, or its header's text.
 local function Titled(owner)
 	if not owner then return nil end
-	if owner.shyTitle then return owner.shyTitle end
+	local title = owner.shyTitle
+	if issecretvalue(title) or title then return title end
 	local head = owner.head
 	if head and head.brandWords then return head.brandWords end
 	local words = head and head.title and head.title.GetText and head.title:GetText()
+	if issecretvalue(words) then return words end
 	if words and words ~= "" then return words end
 	return nil
 end
@@ -839,7 +864,7 @@ local function PlaceTitle(h)
 	title:ClearAllPoints()
 	if Busy(Speaker(h.owner)) then
 		title:SetJustifyH("LEFT")
-		title:SetPoint(side .. "LEFT", to, "TOPLEFT", l + BarLeft(h), -top - down)
+		title:SetPoint(side .. "LEFT", to, "TOPLEFT", l + BarLeft(h), -top - down + F.BAR.LIFT)
 	else
 		title:SetJustifyH("CENTER")
 		-- Without a portrait the insets are equal, to center it on the whole bar.
@@ -941,8 +966,13 @@ local function Face(h, framed)
 	if not h.nativeTitle then return end   -- not a window
 	local owner = h.owner
 	local words = Titled(Speaker(owner))
-	h.nativeTitle:SetText(words or "")
-	h.nativeTitle:SetShown(framed and words ~= nil and words ~= "")
+	if issecretvalue(words) then
+		h.nativeTitle:SetText(words)
+		h.nativeTitle:SetShown(framed)
+	else
+		h.nativeTitle:SetText(words or "")
+		h.nativeTitle:SetShown(framed and words ~= nil and words ~= "")
+	end
 	PlaceTitle(h)
 	owner = Speaker(owner)
 	local P = Of(h).PORTRAIT
@@ -1649,14 +1679,19 @@ local function Band(h)
 	local inset = h.nativeInset or { 0, 0, 0, 0 }
 	local band = h.nativeBand or {}
 	h.nativeBand = band
-	band.height, band.mid, band.control, band.text = BAR.H, inset[2] + BAR.MID, BAR.CONTROL, BAR.TEXT
+	local speaker = Speaker(h.owner)
+	band.height, band.control, band.text = BAR.H, BAR.CONTROL, BAR.TEXT
+	band.mid = inset[2] + BAR.MID - (Busy(speaker) and BAR.LIFT or 0)
+	band.seam = inset[2] + BAR.SEAM
 	band.font = TITLE.FONT
 	band.left = inset[1] + BarLeft(h)
-	local speaker = Speaker(h.owner)
 	band.right = inset[3] + CLOSE.SIZE * (1 + (speaker.maxButton and 1 or 0) + (speaker.minButton and 1 or 0)) + BAR.GAP
 	local title = h.nativeTitle
-	local words = title and title:IsShown() and Busy(Speaker(h.owner)) and title:GetUnboundedStringWidth() or 0
-	if issecretvalue(words) then words = 0 end
+	local words = 0
+	if title and title:IsShown() and Busy(speaker) then
+		local width = title:GetUnboundedStringWidth()
+		if type(width) == "number" and not issecretvalue(width) then words = width end
+	end
 	band.after = band.left + (words > 0 and words + BAR.AFTER or 0)
 	return band
 end
@@ -1731,7 +1766,12 @@ local KIND = {
 		if Lined(h) then return TIP.IN end
 		if not Framed(h) then return N.SIDE end
 		local s = FrameScale(h, owner:GetWidth(), owner:GetHeight())
-		return { N.SIDE * s, (Lidded(h) and N.FOOT or N.TOP) * s, N.SIDE * s, N.FOOT * s }
+		local left = N.SIDE + (Bare(h) and Of(h).BARE.IN or 0)
+		return { left * s, (Lidded(h) and N.FOOT or N.TOP) * s, N.SIDE * s, N.FOOT * s }
+	end,
+	empty = function(h)
+		if not (h and Bare(h)) then return 0 end
+		return { Of(h).BARE.IN * FrameScale(h, h.owner:GetWidth(), h.owner:GetHeight()), 0, 0, 0 }
 	end,
 	cut = function(h)
 		return Lined(h) and (Spec(h).CUT or 0) or 0
@@ -1777,7 +1817,9 @@ local KIND = {
 		local window = h.owner and Speaker(h.owner)
 		local head = window and window.head
 		local b = head and head.close
-		if b and b.nativeMoved then
+		-- A secure close button can't be resized in combat. nativeMoved stays set, so Close restores the sizes when the
+		-- header is placed again after combat.
+		if b and b.nativeMoved and not (b:IsProtected() and InCombatLockdown()) then
 			b:SetSize(b.nativeSize[1], b.nativeSize[2])
 			for _, button in ipairs({ window.maxButton or false, window.minButton or false }) do
 				if button and button.nativeSize then button:SetSize(button.nativeSize[1], button.nativeSize[2]) end

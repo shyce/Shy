@@ -331,10 +331,4 @@ end, 20)
 
 Shy.Command("alerts", "Pick which spells alert you", function()
 	Shy.Hub.OpenAt("play", "Alerts")
-	-- The page scrolls down to it now, and nothing is built while it scrolls. Build the rest of the page first.
-	for section in pairs(sections) do
-		if section:IsVisible() then
-			for _, turns in ipairs(section:GetParent().shyTurns or {}) do turns:Rest() end
-		end
-	end
 end)

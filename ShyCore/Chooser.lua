@@ -10,6 +10,9 @@
 --     opts.cut      true: calls Shy.HubTurn between the steps, so the /shy window can spread the work over frames
 --   Chooser.Part(key, parent, width, opts)   the controls of one part (keys: Chooser.PARTS). opts.background adds the
 --                                            Background slider to "options"
+--   Chooser.Card(parent, width, preset, scene)   the card of one of Theme.PRESETS. scene: the height of its picture
+--   Chooser.Words(preset) -> words           the line on that card
+--   Chooser.Group(preset) -> title, index    the group it's in, in the order of the gallery
 --   Chooser.PARTS                            { key, name } of each part, in tab order
 --   Chooser.Room(parent, width, room, opts)  the presets and every part, with tabs
 -- Each frame has :Refresh(). It runs when the frame shows, and on any theme change while it's visible.
@@ -219,21 +222,39 @@ function Chooser.Wear(t)
 	Theme.Batch(Put, t)
 end
 
+-- ShyDock's background behind the action bars, the micro menu and the bags (its "housing" setting). Framed: the setting
+-- exists, so ShyDock is on.
+local function Framed()
+	local settings = Shy.Settings
+	return settings ~= nil and settings.Entry ~= nil and settings.Entry("Dock", "housing") ~= nil
+end
+local function BarFrame(on)
+	if Framed() then Shy.Settings.Change("Dock", "housing", on and true or false) end
+end
+-- Calls fn(...), which changes the look. The new look can hide the game's bar background, so ShyDock's is turned on then.
+-- Between two looks without the game's art the setting stays as it is, because the player may have turned it off.
+local function ChangeLook(fn, ...)
+	local game = UI.LookGameArt()
+	fn(...)
+	if game and not UI.LookGameArt() then BarFrame(true) end
+end
+
 -- key: a preset's key, or "own" for the theme you changed.
 function Chooser.Pick(key)
 	if key == "own" then
 		-- ownMix can be older than what you've changed since, so don't put it over a theme that's already yours.
-		if ownMix and Theme.PresetWorn() ~= "own" then Chooser.Wear(ownMix) end
+		if ownMix and Theme.PresetWorn() ~= "own" then ChangeLook(Chooser.Wear, ownMix) end
 		return
 	end
 	if Theme.PresetWorn() == "own" then ownMix = Chooser.Snapshot() end
-	Theme.SetPreset(key)
+	ChangeLook(Theme.SetPreset, key)
 end
 
 local cardOpts = { scene = CARD_SCENE, short = true }   -- reused for every preset card
-local function PresetCard(parent, width, preset)
+local function PresetCard(parent, width, preset, scene)
 	-- The card shows the preset's look options, not the ones you use.
 	local parts = Theme.PresetParts(preset.key)
+	cardOpts.scene = scene or CARD_SCENE
 	cardOpts.accent = PresetAccent(preset)
 	cardOpts.options = parts and parts.options or nil
 	cardOpts.onClick = function() Chooser.Pick(preset.key) end
@@ -250,6 +271,7 @@ local function PresetCard(parent, width, preset)
 	UI.Help(card, preset.name, preset.desc)
 	return card
 end
+Chooser.Card, Chooser.Words = PresetCard, PresetWords
 
 -- The first card in the gallery. It shows the theme you changed, as Custom. If you haven't changed one, it shows the
 -- preset you're using.
@@ -286,6 +308,10 @@ local function GroupOf(preset)
 		if group.looks and group.looks[preset.look] then return i end
 	end
 	return #GROUPS
+end
+function Chooser.Group(preset)
+	local i = GroupOf(preset)
+	return GROUPS[i].title, i
 end
 
 local GAL = UI.GALLERY
@@ -689,7 +715,7 @@ function Parts.look(parent, width)
 	end
 	for i, look in ipairs(looks) do
 		local card = UI.LookCard(f, each, look, { scene = LOOK_SCENE, short = true, onClick = function(pick)
-			Theme.Batch(function()
+			ChangeLook(Theme.Batch, function()
 				if pick ~= Theme.Look() and UI.GameUntinted(pick) then Theme.SetLookOption(pick, "tint", true) end
 				Theme.SetLook(pick)
 			end)
@@ -1088,15 +1114,7 @@ local function ThemePage(parent, width, plan, room)
 	return Chooser.Room(parent, width, room or 494, { keep = stood[plan] })
 end
 
--- Picking a theme in setup also turns on ShyDock's frame behind the action bars (its "housing" setting), since every
--- look has art for it. Framed: the setting exists, so ShyDock is on.
-local function Framed()
-	local settings = Shy.Settings
-	return settings ~= nil and settings.Entry ~= nil and settings.Entry("Dock", "housing") ~= nil
-end
-local function BarFrame(on)
-	if Framed() then Shy.Settings.Change("Dock", "housing", on and true or false) end
-end
+-- Setup always turns on ShyDock's bar background with a theme, since every look has art for it.
 local function Worn()
 	local kept = Chooser.Snapshot()
 	if Framed() then kept.barFrame = Shy.Settings.Value("Dock", "housing") == true end

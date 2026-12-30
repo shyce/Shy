@@ -68,9 +68,53 @@ function ns.Journal.Line(row)
 	return row
 end
 
+-- Frame pools: Rest hides them all, and Take returns the next one, made if needed.
+function ns.Journal.Take(pool, make, parent)
+	pool.used = (pool.used or 0) + 1
+	local piece = pool[pool.used]
+	if not piece then
+		piece = make(parent)
+		pool[pool.used] = piece
+	end
+	piece:Show()
+	return piece
+end
+
+function ns.Journal.Rest(pool)
+	for i = 1, #pool do pool[i]:Hide() end
+	pool.used = 0
+end
+
+-- A section heading: the name, dim text after it (aside), and a line below.
+function ns.Journal.Kicker(parent)
+	local k = CreateFrame("Frame", nil, parent)
+	k:SetHeight(15)
+	k.text = UI.Words(k, UI.NameFont(UI.TYPE.small), C.text)
+	k.text:SetPoint("TOPLEFT")
+	k.aside = UI.Words(k, UI.NameFont(UI.TYPE.small), C.dim)
+	k.aside:SetPoint("LEFT", k.text, "RIGHT", 7, 0)
+	k.rule = k:CreateTexture(nil, "ARTWORK")
+	k.rule:SetPoint("TOPLEFT", 0, -14)
+	k.rule:SetPoint("TOPRIGHT", 0, -14)
+	k.rule:SetHeight(1)
+	k.rule:SetColorTexture(1, 1, 1, 1)
+	-- quiet: a heading inside a section, dim and without the line.
+	function k:Say(word, aside, quiet)
+		self.text:SetText(word:upper())
+		self.aside:SetText(aside or "")
+		UI.Ink(self.text, quiet and C.dim or C.text)
+		self.rule:SetShown(not quiet)
+		local e = C.border
+		Shy.Gradient(self.rule, "HORIZONTAL", e[1], e[2], e[3], 1, e[1], e[2], e[3], 0)
+	end
+	return k
+end
+
 local pools = {}             -- parent -> its rows, reused
 local shown = {}             -- item -> { [row] = true }, repainted when the item loads
 local verdicts = {}          -- item -> ShyGear's verdict or false, cleared when your gear changes
+-- item -> true while Loot.Verdict waits for it to load, false if the game couldn't load it (it isn't requested again).
+local asked, pending = {}, 0 -- pending: how many are true
 local late = {}              -- OnLate callbacks
 local waiting = false
 
@@ -102,7 +146,10 @@ function Loot.Verdict(item)
 	if v == nil then
 		local _, link = C_Item.GetItemInfo(item)
 		if not link then
-			C_Item.RequestLoadItemDataByID(item)
+			if asked[item] == nil then
+				asked[item], pending = true, pending + 1
+				C_Item.RequestLoadItemDataByID(item)
+			end
 			return nil
 		end
 		v = gear:Judge(link) or false
@@ -229,9 +276,11 @@ local function Paint(row)
 	local said = words ~= "" and math.min(row.verdict:GetUnboundedStringWidth() + 2, room - mark - L.least) or 0
 	row.verdict:SetWidth(math.max(1, said))
 	row.name:SetWidth(room)
+	UI.FitWords(row.name, room)
 	local left = math.max(L.least - 12, room - said - mark - (said > 0 and 12 or 0))
 	row.sub:SetWidth(left)
 	if not data.mine and row.sub:GetUnboundedStringWidth() > left then row.sub:SetText(short) end
+	UI.FitWords(row.sub, left)
 end
 
 -- saysWhere: the journal already shows where it drops, so its tooltip leaves out "Drops from".
@@ -370,8 +419,9 @@ function Loot.Bar(parent, onChange)
 		onChange()
 	end, { height = L.choices })
 	bar.sort:SetPoint("RIGHT", bar.mine, "LEFT", -8, 0)
-	bar:SetSize(bar.mine:GetWidth() + 8 + bar.sort:GetWidth(), L.choices)
 	function bar:Refresh()
+		-- Read each time: the buttons get wider or narrower with the theme's font.
+		self:SetSize(self.mine:GetWidth() + 8 + self.sort:GetWidth(), L.choices)
 		telling = true
 		self.mine:Select(T.db.journal.forMe and 1 or 2)
 		self.sort:Select(T.db.journal.sort == "upgrade" and 2 or 1)
@@ -414,9 +464,16 @@ Shy.Tips.Add({ id = "where it drops", order = 30, on = function() return T.db ~=
 local events = CreateFrame("Frame")
 events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 events:SetScript("OnEvent", function(_, _, item, success)
+	if item and asked[item] then
+		if success then asked[item] = nil else asked[item] = false end
+		pending = pending - 1
+		-- What was worked out from missing verdicts is wrong, even if no visible row has the item. Runs once, after the
+		-- last item.
+		if pending == 0 then Late() end
+	end
 	-- Painting the row of an item that failed would request it again, and again.
 	if not (item and success) then return end
-	local asked = verdicts[item] == nil and Gear() ~= nil
+	local missing = verdicts[item] == nil and Gear() ~= nil
 	verdicts[item] = nil
 	local any = false
 	for row in pairs(shown[item] or {}) do
@@ -425,7 +482,7 @@ events:SetScript("OnEvent", function(_, _, item, success)
 			any = true
 		end
 	end
-	if any and asked then Late() end
+	if any and missing then Late() end
 end)
 Shy:On("SHY_GEAR", function()
 	wipe(verdicts)

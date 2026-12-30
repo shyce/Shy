@@ -43,9 +43,15 @@ ns.WHEN = {
 }
 
 function ns.Apply()
+	-- After a layout switch in combat, SHY_LAYOUT_ARRIVE calls this when combat ends.
+	local editor = Shy.HUD.Editor
+	if editor and editor.late then return end
 	for _, fn in ipairs(appliers) do fn() end
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
+
+-- The damage meter's bars can have another size there, and a specialization change may send no EDIT_MODE_LAYOUTS_UPDATED.
+Shy:On("SHY_LAYOUT_ARRIVE", function() ns.Apply() end)
 
 function T:IsTank() return Shy.ThreatRole() == "tank" end
 

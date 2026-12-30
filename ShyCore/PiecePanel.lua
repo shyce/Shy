@@ -527,16 +527,16 @@ Panel.Refused = Refused
 
 -- Moves a piece to a typed number. way: "x" or "y", measured as in Stands. This unsticks it from another piece.
 local function PlaceAt(box, way, value)
-	local across, x, up, y, w, h = Stands(box)
+	local across, x, up, y = Stands(box)
 	if not across or Refused(box) then return end
 	if way == "x" then x = value else y = value end
+	Act.Undock(box)   -- before measuring: a piece as wide as its host gets its normal width back
+	local fl, fb, w, h = Act.Rect(Act.Face(box))
+	local bl, bb = Act.Rect(box)
+	if not (fl and bl) then return end
 	local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
 	local left = across == "LEFT" and x or across == "RIGHT" and sw - x - w or sw / 2 + x - w / 2
 	local bottom = up == "BOTTOM" and y or up == "TOP" and sh - y - h or sh / 2 + y - h / 2
-	local fl, fb = Act.Rect(Act.Face(box))
-	Act.Undock(box)
-	local bl, bb = Act.Rect(box)
-	if not bl then return end
 	Act.Place(box, bl + left - fl, bb + bottom - fb)
 	Act.Remember(box)
 end

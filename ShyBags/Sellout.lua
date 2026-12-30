@@ -168,18 +168,21 @@ function Sellout.List()
 	wipe(takenScratch)
 	rowPoolN, slotPoolN = 0, 0
 	local rows = rowsScratch
-	-- Make room's list: junk (1), plain materials (2), outgrown bound gear (3). One row per item.
+	-- Make room's list: junk (1), plain materials (2), outgrown bound gear (3). One row per item. It also has quest
+	-- leftovers no vendor buys.
 	for _, e in ipairs(ns.Room and ns.Room.List() or NONE) do
-		local r = rows[e.id]
-		if not r then
-			r = AcquireRow(e.id, e.name, e.quality, e.icon, e.link)
-			r.tier, r.over, r.auctionable = e.tier, e.over, e.tier == 2
-			rows[e.id] = r
-			takenScratch[e.id] = true
+		if (e.value or 0) > 0 then
+			local r = rows[e.id]
+			if not r then
+				r = AcquireRow(e.id, e.name, e.quality, e.icon, e.link)
+				r.tier, r.over, r.auctionable = e.tier, e.over, e.tier == 2
+				rows[e.id] = r
+				takenScratch[e.id] = true
+			end
+			r.count = r.count + (e.count or 1)
+			r.value = r.value + e.value
+			r.slots[#r.slots + 1] = AcquireSlot(e.bag, e.slot)
 		end
-		r.count = r.count + (e.count or 1)
-		r.value = r.value + (e.value or 0)
-		r.slots[#r.slots + 1] = AcquireSlot(e.bag, e.slot)
 	end
 	ScanRest(rows, takenScratch)
 	for id, r in pairs(rows) do
@@ -199,7 +202,7 @@ function Sellout.List()
 					r.kind, r.why = "house", "no auction price yet"
 				else
 					r.kind = "plain"
-					r.why = r.house and "the auction house pays no more"
+					r.why = r.house and "won't sell for more at auction"
 						or (r.gear == "cant" and "you can't use it" or r.gear and "worse than what you wear" or "no market for it")
 				end
 			end

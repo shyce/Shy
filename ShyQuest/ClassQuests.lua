@@ -380,6 +380,7 @@ local function Find(lead, route)
 		rows = rows,
 		caption = ("LEVEL %d  \194\183  YOUR CLASS"):format(UnitLevel("player")),
 		map = entry.map, x = entry.x, y = entry.y, thing = npc, who = npc.name,
+		quest = quest.id,
 		mark = "pickup",
 		first = leads or nil,
 		route = leads or nil,

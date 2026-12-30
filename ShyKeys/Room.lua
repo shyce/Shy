@@ -256,7 +256,7 @@ local function Facts(plan)
 		local _, rows2 = Keys.Displaces(mine.addon, mine.jobs, mine.opts, "pad")
 		local n = #(rows2 or EMPTY)
 		Row("note", n == 0 and "Nothing of yours is in the way" or n == 1 and "1 button of yours moves" or ("%d buttons of yours move"):format(n),
-			"What a key casts anyway is taken off. The rest moves to page 3.")
+			"If a new button already does the same thing, yours is removed. The rest move to page 3.")
 		local space = Keys.Space(mine.addon, mine.jobs, mine.opts, "pad")
 		if space.short > 0 then
 			Row(ASK.ALERT, ("No room for %d of their %d macros"):format(space.short, space.need),
@@ -529,7 +529,7 @@ function Keys.Ask(parent, width, plan, room, own)
 		elseif blocked then
 			answer = "Your keys can't be set up until there's room for their macros."
 		else
-			answer = ("%s. That happens when you press %s, and not before."):format(Outcome(keys, laid), Saves())
+			answer = ("%s. Nothing changes until you press %s."):format(Outcome(keys, laid), Saves())
 		end
 		self.answer:SetText(answer)
 		local alarm = laid and no

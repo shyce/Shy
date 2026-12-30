@@ -128,6 +128,7 @@ local box, hbox, rbox            -- the buffs', debuffs', and missing/request bu
 local sided = {}                 -- S.OnSide callbacks
 local made = {}                  -- style -> { buffs = container, harm = debuff container }, built on first use
 local set = setmetatable({}, { __mode = "k" })   -- frame -> the width Refit gave it
+local planning = false           -- true while HUD.Made runs: the size it sets isn't a size you picked
 local depth                      -- a status bar as tall as the buff rows, which places the debuffs
 local apart                      -- the gap bar below it, just above the debuffs (no gap under an empty row)
 -- Each row. key: its saved "tucked away" flag. out: 1 out, 0 tucked. Start adds the window (box), veil, lay, handle
@@ -186,6 +187,11 @@ end
 -- so the window keeps its height under the mouse.
 local wasLoose
 local function DefaultLines(part, L)
+	local room = part.box and part.box.fixed
+	if room then
+		local most = L.bars and part.ask and BEYOND.keep or part.harm and L.harms or L.rows
+		return math.max(1, math.min(most, math.floor(room[2] / (L.row * Scale()) + 0.01)))
+	end
 	if L.bars then return part.ask and BEYOND.keep or (part.harm and L.harms or L.rows) end
 	if part.ask then return 1 end
 	local separated
@@ -198,6 +204,13 @@ local function DefaultLines(part, L)
 	return part.harm and L.harms or L.rows
 end
 
+-- How many pieces go on a line: `most`, or fewer when the row's place (HUD.Fix) is narrower than that.
+local function Within(part, L, most)
+	local room = part.box and part.box.fixed
+	if not (room and L.step) then return most end
+	return math.max(1, math.min(most, math.floor(((room[1] - Room()) / Scale() + GAP) / L.step + 0.01)))
+end
+
 -- Returns, in this order: a buff line's width, buff lines, debuff lines, a loose debuff line's width, missing slots per
 -- line, and missing lines.
 local function Fitted()
@@ -206,11 +219,13 @@ local function Fitted()
 	local full = L.line or WIDTH
 	local line, harm = full, full
 	if L.step then
-		if fit.across then line = fit.across * L.step - GAP end
-		if fit.harmAcross then harm = fit.harmAcross * L.step - GAP end
+		local most = Across(L)
+		local across, harmAcross = fit.across or Within(parts.buffs, L, most), fit.harmAcross or Within(parts.harm, L, most)
+		if fit.across or across < most then line = across * L.step - GAP end
+		if fit.harmAcross or harmAcross < most then harm = harmAcross * L.step - GAP end
 	end
 	return line, fit.lines or DefaultLines(parts.buffs, L), fit.harms or DefaultLines(parts.harm, L), harm,
-		fit.askAcross or BEYOND.keep, fit.askLines or DefaultLines(ask, L)
+		fit.askAcross or Within(ask, L, BEYOND.keep), fit.askLines or DefaultLines(ask, L)
 end
 
 -- A window's height, worked out from its lines. Reading it back from the rows could give a secret value.
@@ -227,7 +242,7 @@ end
 local function Wanted(part)
 	if part.ask then return (T.db.shelf or T.db.debuffs) and (T.db.missing or T.db.give or T.db.offer) and true or false end
 	if part.harm then return T.db.debuffs and true or false end
-	return (T.db.shelf or T.db.debuffs) and true or false
+	return T.db.shelf and true or false
 end
 
 local function Away(part)
@@ -242,7 +257,7 @@ local function Free(part)
 	if part and not part.harm then
 		return box ~= nil and not HUD.IsDragging(box) and HUD.Docked(box) == nil and HUD.IsPlaced(box)
 	end
-	return hbox ~= nil and not HUD.IsDragging(hbox) and HUD.Docked(hbox) == nil
+	return hbox ~= nil and not HUD.IsDragging(hbox) and HUD.Docked(hbox) == nil and not (hbox.fixed and not HUD.IsPlaced(hbox))
 end
 
 local Turn, Haunt, Examples
@@ -311,6 +326,10 @@ end
 local function SideOf(part)
 	local forced = part.growKey and T.db[part.growKey]
 	if GROW[forced] then return forced end
+	local own = part.box
+	if own and own.fixed and not (HUD.IsDragging(own) or HUD.IsPlaced(own) or HUD.Docked(own)) then
+		return own.fixed[3] and "RIGHT" or "LEFT"
+	end
 	if part.harm and not Loose() then return parts.buffs.side end
 	if part.ask and rbox and not HUD.IsDragging(rbox) and rbox.dockedBy == box then
 		if not HUD.IsPlaced(rbox) and not HUD.DockedByHand(rbox) then return parts.buffs.side end
@@ -1143,7 +1162,7 @@ local function Line()
 	local step = Slot(shape) + shape.gap
 	-- The missing buffs' row is laid out inside this room (`keep`), so it only counts where you moved it yourself.
 	local missing = rbox and not HUD.IsPlaced(rbox) and not HUD.DockedByHand(rbox) and rbox or nil
-	local room = L.step and not fit.across and HUD.DockRoom(box, nil, hbox, missing)
+	local room = L.step and not fit.across and not box.fixed and HUD.DockRoom(box, nil, hbox, missing)
 	if not room then
 		if fit.askAcross and not shape.down then
 			fold.across = fit.askAcross
@@ -1195,6 +1214,15 @@ local function Refit()
 	local _, _, _, own, askAcross = Fitted()
 	local harm = Loose() and own or line
 	local askW = AskWidth(askAcross) * scale
+	-- The core sets a window to its default size (HUD.Made) whenever it places it, so the fitted width has to be that one.
+	-- Without it the width depends on which of the two ran last.
+	if HUD.Made and (set[box] ~= line * scale + Room() or set[hbox] ~= harm * scale + Room()) then
+		local L = LOOKS[Look()]
+		planning = true
+		HUD.Made(box, line * scale + Room(), DefaultLines(parts.buffs, L) * L.row * scale)
+		HUD.Made(hbox, harm * scale + Room(), DefaultLines(parts.harm, L) * L.row * scale)
+		planning = false
+	end
 	Width(box, line * scale + Room())
 	Width(hbox, harm * scale + Room())
 	Width(parts.buffs.lay, line * scale)
@@ -1287,7 +1315,8 @@ function Turned()
 		end
 	end
 	ApplySide(buffs)
-	if rbox and not HUD.IsDragging(box) and not HUD.IsPlaced(rbox) and not HUD.DockedByHand(rbox)
+	-- A piece with a written place (HUD.Fix) has no default dock.
+	if rbox and rbox.dock and not HUD.IsDragging(box) and not HUD.IsPlaced(rbox) and not HUD.DockedByHand(rbox)
 		and (rbox.dock.side ~= buffs.side or HUD.Docked(rbox) ~= buffs.side) then
 		rbox.dock.side = buffs.side
 		HUD.Apply(rbox)
@@ -1521,7 +1550,6 @@ end
 
 -- Each window's minimum size and its style default, which "Reset size" returns to.
 local LEAST = { buffs = { 1, 1 }, harm = { 1, 1 }, ask = { 1, 1 } }
-local planning = false
 Plan = function(L, scale)
 	T.db.fit = T.db.fit or {}
 	local wide = (L.step and L.fewest * L.step - GAP or L.line or WIDTH) * scale + Room()
@@ -1538,6 +1566,7 @@ Plan = function(L, scale)
 	HUD.Made(hbox, (Loose() and own or line) * scale + Room(), DefaultLines(parts.harm, L) * L.row * scale)
 	if rbox then HUD.Made(rbox, AskWidth(askAcross) * scale + Room(), DefaultLines(ask, L) * L.row * scale) end
 	planning = false
+	set[box], set[hbox] = nil, nil   -- Refit passes the fitted widths again
 	local fit = T.db.fit
 	for _, part in ipairs({ parts.buffs, parts.harm, ask }) do
 		if part.box then
@@ -1853,6 +1882,9 @@ function S.Start()
 		C_Timer.After(0, Turn)
 	end)
 	Shy:On("SHY_MINIMAP_PLACED", Turn)
+	-- Without a written place the lines are as wide as the room beside the map, and the unit frames in it only move to
+	-- their places in the new layout on the next frames.
+	Shy:On("SHY_LAYOUT_ARRIVE", function() C_Timer.After(0.2, Turn) end)
 	-- Dragging the map updates each row's side and room as it moves, not just on drop.
 	Shy:OnFor("SHY_HUD_CARRIED", box, Turn)
 	-- A dragged row flips the moment it crosses the screen center or meets something it would rest against.
@@ -1877,6 +1909,12 @@ function S.Start()
 		for _, part in ipairs({ parts.buffs, parts.harm, ask }) do
 			if part.pull then Ink(part.pull) end
 		end
+	end)
+	Shy:On("SHY_HUD_FIXED", function(fixed)
+		if fixed ~= box and fixed ~= hbox and fixed ~= rbox then return end
+		S.Apply()
+		-- The message comes before the row gets its new place, and the lines depend on what it's docked to.
+		C_Timer.After(0, Turn)
 	end)
 	Shy:On("SHY_BUFFS_KNOWN", function()
 		ns.WhenFree("shelf-known", function()

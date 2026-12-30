@@ -1549,8 +1549,10 @@ local function CreateMain(page)
 		local idx = right.list:RowIndex(at)
 		if idx then
 			local row = right.list.rows[idx]
-			if dir == "RIGHT" and at == row and row.action and row.action:IsVisible() then
-				return ns.Window.Focus(row.action)
+			if dir == "RIGHT" and at == row then
+				-- At most one of the two is shown (UpdateRow).
+				local button = row.action:IsVisible() and row.action or row.quiet
+				if button:IsVisible() then return ns.Window.Focus(button) end
 			end
 			if dir == "LEFT" and at ~= row and row then
 				return ns.Window.Focus(row)

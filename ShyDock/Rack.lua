@@ -192,6 +192,10 @@ end
 function R.Dock(g, side)
 	local slot = g.rack.slots[side]
 	local past = g.rack.kind == "rack"
+	-- Its place is written, whatever became of chat or the meter beside it.
+	if g.set then
+		return { inner = slot[1], bottom = slot[2], host = Console.Host(g, side), home = true, wing = past or g.rack.by == "roofs" }
+	end
 	if g.rack.by == "roofs" then
 		local dock = { inner = slot[1], bottom = slot[2], host = Console.Host(g, side), home = true, wing = true }
 		return (side < 0 or g.meter) and Along(g, side, dock) or dock

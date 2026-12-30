@@ -605,8 +605,8 @@ local function Walk(frame, entry, depth)
 	if depth < DEEP and frame:GetNumChildren() > 0 then
 		local children = { frame:GetChildren() }
 		for i = 1, #children do
-			-- Skip aura buttons while auras are secret: method calls on them error then (Shy.Sealed).
-			if not (children[i]:IsForbidden() or Shy.Sealed(children[i])) then Walk(children[i], entry, depth + 1) end
+			-- Skip aura buttons while auras are secret: method calls on them error then.
+			if Shy.CanReach(children[i]) then Walk(children[i], entry, depth + 1) end
 		end
 	end
 end
@@ -773,7 +773,7 @@ local function Under()
 	local frame = focus
 	while frame do
 		if frame == WorldFrame then return "world" end
-		if frame.IsForbidden and frame:IsForbidden() then return "screen" end
+		if not Shy.CanReach(frame) then return "screen" end
 		if areas[frame] then return frame end
 		if lifted[frame] ~= nil then return nil end
 		frame = frame:GetParent()

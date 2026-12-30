@@ -68,7 +68,7 @@ T:Settings({
 	{ section = "Steps" },
 	{ key = "levelling", label = "Leveling help", words = "guide zone route advanced steps pickups errands",
 		preset = { all = true, default = false },
-		desc = "Your next steps in order, quests to pick up, and a guide to follow. Off, you only see the quests you have." },
+		desc = "Your next steps in order, quests to pick up, and a guide to follow. With this off, you only see the quests you have." },
 	{ key = "pickups", shown = Helped, label = "Available quests",
 		desc = "Quest givers with a quest for you become steps and get a pin." },
 	{ key = "lowLevel", shown = Helped, label = "Low-level quests", sub = true, enabled = Offering,
@@ -213,7 +213,7 @@ function ns.TellDungeons()
 		return T.db.guide.dungeonPlan ~= "never"
 	end
 	local list = {
-		{ section = "Dungeon quests" },
+		{ section = "Dungeon quests", shown = Helped },
 		{ key = "guide.dungeonPlan", shown = Helped, label = "Which dungeons", enabled = Guided,
 			items = {
 				{ value = "ticked", text = "Only the ones switched on" },

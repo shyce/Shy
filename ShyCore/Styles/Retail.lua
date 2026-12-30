@@ -107,7 +107,7 @@ Theme.AddStyle("frames", "retail", {
 		["portrait.small"] = "face", ["portrait.party"] = "face" },
 	over = {
 		GAME_FRAMES = { player = "RetailPlayer", target = "RetailTarget", focus = "RetailTarget", pet = "RetailPet",
-			targettarget = "RetailToT", party = "RetailParty" },
+			targettarget = "RetailToT", party = "RetailParty", boss = "RetailTarget" },
 		GAME_SHAPES = { main = "RetailPlayer", target = "RetailTarget", small = "RetailPet", squad = "RetailParty" },
 		-- Your target's target has its portrait on the left, like your pet.
 		UNITS = { targettarget = { mirrored = false } },

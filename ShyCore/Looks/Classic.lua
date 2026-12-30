@@ -402,7 +402,7 @@ local FRAME = {
 	N = { SMALL = 120, BEND = 14, STRAIGHT = { default = 26, ["ui-frame-portraitmetal-cornertopleft"] = 68 } },
 	PORTRAIT = PORTRAIT,
 	TITLE = { TOP = 5, LEFT = 60, RIGHT = 60 },
-	BAR = { MID = 11, LEFT = RING.BAR },
+	BAR = { MID = 11, LEFT = RING.BAR, SEAM = 16.5, LIFT = 2.5 },
 	CLOSE = { SIZE = 22, X = -1, Y = 0 },
 	UNDER = RING.UNDER,
 	BG = { LEFT = 16, RIGHT = 2, FOOT = 7 },
@@ -467,7 +467,7 @@ local KIND = UI.GameFrame(LOOK, FRAME, {
 	heads = { lead = "GameFontNormalHuge", header = "GameFontNormalLarge" },
 	-- The classic game uses one texture for every bar, with small white text over it.
 	bar = "original",
-	rows = { font = "friz", plain = true, whole = true, mine = { line = 0, wash = 0.18 } },
+	rows = { font = "friz", plain = true, mine = { line = 0, wash = 0.18 } },
 	-- A tracked buff's bar, drawn as the small classic cast bar. ring: how far it goes past a bar 10 high (x, y), and its
 	-- own height and ends. IN: the bar's inset from the top and bottom of its row, as a part of the row's height.
 	timer = { look = LOOK, IN = 0.18, SEAM = 4, fill = { 1, 0.7, 0 }, ground = { 0, 0, 0, 0.5 },
@@ -576,7 +576,7 @@ local function Finish(h)
 			if t then t:Hide() end
 		end
 	end
-	if h.owner.shyFoldBody ~= nil or not (h.nativeTo and h.nativeInset) then return Bare(h) end
+	if h.owner.shyFoldBody ~= nil or h.owner.shyBarless or not (h.nativeTo and h.nativeInset) then return Bare(h) end
 	if h.nativeStreaks then h.nativeStreaks:Hide() end
 	Strip(h, "classicBar", BAR)
 	Strip(h, "classicStreaks", STREAKS)

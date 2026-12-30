@@ -246,12 +246,18 @@ local function Churn()
 	end
 end
 
+-- KB a second as shown: the ten-second measure if one was run, else what the clocks saw.
+local function ChurnOf(name)
+	local M = ns.Memory
+	return M and M.churnBy[name] or (churn[name] or 0) / seconds
+end
+
 local function Value(name, key)
 	local a = S.by[name]
 	if key == "name" then return name end
 	if key == "mem" then return a.inUse end
 	if key == "errors" then return a.errors end
-	if key == "churn" then return churn[name] or 0 end
+	if key == "churn" then return ChurnOf(name) end
 	if a.data then return -1 end
 	return a[key] or 0
 end
@@ -411,7 +417,7 @@ local function Write(row, name)
 	if ns.Stale(row.mem, floor(a.inUse / 102.4) * 100000 + (held and floor(held / 102.4) + 1 or 0)) then
 		row.mem:SetText(held and format("%.1f MB |cff%s%.1f held|r", a.inUse / 1024, UI.Hex(C.dim), held / 1024) or format("%.1f MB", a.inUse / 1024))
 	end
-	local made = M and M.churnBy[name] or (churn[name] or 0) / seconds
+	local made = ChurnOf(name)
 	if made >= 0.5 then ns.Num(row.churn, made, "%.0f KB/s", 1) else ns.Text(row.churn, "") end
 	if a.errors > 0 then ns.Num(row.errors, a.errors, "%d", 1) else ns.Text(row.errors, "") end
 	ns.Text(row.flag, ns.FlagOf and ns.FlagOf(name) or "")

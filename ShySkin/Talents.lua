@@ -851,8 +851,7 @@ function Talents.Hook(m)
 	end, Talents)
 end
 
--- Spellbook.lua's secure sizers make TalentsFrame protected, so in combat this waits. If the window first loads in
--- combat there are no sizers yet, and it can be resized right away.
+-- Spellbook.lua's secure sizers make TalentsFrame protected, so in combat this waits.
 local function Resize(window, w, h)
 	if math.abs(window:GetWidth() - w) < 0.5 and math.abs(window:GetHeight() - h) < 0.5 then return end
 	if InCombatLockdown() and window:IsProtected() then

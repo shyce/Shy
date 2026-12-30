@@ -1921,7 +1921,9 @@ local function Create()
 		-- `fresh` keeps it running one more frame, which starts the W.REST wait. Pointed() wakes it again later.
 		return fresh or warmers[1] ~= nil or win.glide ~= nil or (aheads[1] ~= nil and Wanted() ~= nil)
 	end)
-	Lay(box, UI.BodySize(box))   -- the saved size was set before box.scroll existed
+	-- Sets the saved size before the first room is built. A room built for another width would be built again a frame later.
+	if Shy.HUD.GripNow then Shy.HUD.GripNow(box) end
+	Lay(box, UI.BodySize(box))   -- the size can have been set before box.scroll existed
 	if Shy.Fox then Shy.Fox.Door(box) end
 end
 
@@ -2267,7 +2269,12 @@ function Hub.OpenAt(room, words)
 		if Theirs() then return end
 		local page = win.pages[win.at]
 		for _, head in ipairs(page and page.heads or {}) do
-			if head.label == words then return Glide(win.at, head.key) end
+			if head.label == words then
+				-- Finish building the sections (UI.InTurns) first. Nothing is built during the scroll, and a section above
+				-- that grows later would move the heading away from where it stopped.
+				for _, turns in ipairs(page.shyTurns or {}) do turns:Rest() end
+				return Glide(win.at, head.key)
+			end
 		end
 	end)
 end
@@ -2600,7 +2607,7 @@ core:Settings({
 	apply = function()
 		if Shy.UpdateMinimapButton then Shy.UpdateMinimapButton() end
 	end,
-	{ key = "splash", label = "Login splash", desc = "Shows the logo for a few seconds when you log in." },
+	{ key = "splash", label = "Login splash", desc = "Shows the logo on a new character's first login and after an update." },
 	{ id = "seeSplash", label = "See the splash", button = "Show it", sub = true, run = function() B.ShowSplash() end },
 	{ key = "minimap", label = "Minimap button", desc = "Click it to open this window. Right-click it for your addons." },
 	{ key = "gather", label = "Gather addon buttons", sub = true, default = true, words = "minimap buttons tidy collect",
@@ -2614,7 +2621,7 @@ core:Settings({
 	{ key = "headRest", label = "Level and zone", words = "head notices plate top screen circle hide",
 		shown = function() return Shy.Notices ~= nil end,
 		apply = function() if Shy.Notices then Shy.Notices.Rest() end end,
-		desc = "Your level and zone always show at the top of the screen. With this off, that plate only comes up with news." },
+		desc = "Your level and zone always show at the top of the screen. With this off, you only see them there when something new comes up." },
 	{ key = "edgeArt", label = "Corners on the edge",
 		words = "corner side ornament accent candy cane lights garland screen border overlap",
 		shown = function() return UI.Meet ~= nil end,
@@ -2629,7 +2636,7 @@ core:Settings({
 	{ key = "locked", label = "Lock the screen", default = false, words = "padlock unlock move drag resize",
 		shown = function() return Shy.HUD ~= nil end,
 		get = function() return Shy.HUD.Locked() end, set = function(v) Shy.HUD.SetLocked(v) end,
-		desc = "Nothing but windows moves or resizes until you unlock it or open Edit Mode." },
+		desc = "You can only move and resize windows until you unlock it or open Edit Mode." },
 	{ key = "lockHints", label = "Show lock icons", sub = true, default = false, words = "padlock hint badge",
 		shown = function() return Shy.HUD ~= nil end,
 		get = function() return Shy.HUD.LockHints() end, set = function(v) Shy.HUD.SetLockHints(v) end,
@@ -2716,13 +2723,26 @@ function core:OnComm(msg, sender, channel)
 	end
 end
 
+-- The login splash plays on the first login of a character that isn't set up yet, and on the first login after an update.
+-- ShyCoreDB.splashSeen = { version = the ShyCore version it last played for, chars = { [character] = true } }
+core.keep.splashSeen = true
+function Hub.SplashDue()
+	local seen, me = ShyCoreDB.splashSeen or {}, Shy.Profiles.Character()
+	seen.chars = seen.chars or {}
+	ShyCoreDB.splashSeen = seen
+	local due = seen.version ~= core.version or not (seen.chars[me] or Shy.Setup.Done())
+	seen.version, seen.chars[me] = core.version, true
+	return due
+end
+
 local login = CreateFrame("Frame")
 login:RegisterEvent("PLAYER_ENTERING_WORLD")
 login:SetScript("OnEvent", function(self, _, isInitialLogin)
 	self:UnregisterEvent("PLAYER_ENTERING_WORLD")
 	if isInitialLogin == false or not core.db.splash then return end   -- not on /reload
-	C_Timer.After(1.5, B.ShowSplash)
+	if Hub.SplashDue() then B.SplashIn(1.5) end
 end)
+Shy.Queue.Hold(B.Splashing)
 
 -- Toggle asks about unsaved changes before it closes Edit Mode.
 local function Layout()

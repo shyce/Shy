@@ -147,8 +147,11 @@ local function SendLog(channel, target, older)
 			for _, objective in ipairs(quest.objectives) do
 				block[#block + 1] = objective.id or 0
 				block[#block + 1] = objective.typ:byte()
-				block[#block + 1] = objective.ful
-				block[#block + 1] = objective.req
+				-- This form has no `fin`: an objective is done when both numbers are equal. One without a count is sent
+				-- as 0/1 or 1/1.
+				local counted = objective.req > 0
+				block[#block + 1] = counted and objective.ful or objective.fin and 1 or 0
+				block[#block + 1] = counted and objective.req or 1
 			end
 		end
 		size = size + add
@@ -263,7 +266,7 @@ local function TakeRow(member, row, at)
 	for index = 1, count do
 		local about, letter, have, need = row[at], row[at + 1], row[at + 2], row[at + 3]
 		if not Whole(have) or not Whole(need) then return nil end
-		goals[index] = { have = have, need = need, done = have == need,
+		goals[index] = { have = have, need = need, done = need > 0 and have >= need,
 			about = Whole(about) and about > 0 and about or nil,
 			typ = Whole(letter) and letter >= 97 and letter <= 122 and string.char(letter) or nil }
 		at = at + 4

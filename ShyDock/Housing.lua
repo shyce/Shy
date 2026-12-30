@@ -431,13 +431,14 @@ function H.OverWings(g, top)
 	return top
 end
 
--- The height ShyFrames can put its small frames on, beside the player and target frames: the wings' top or the racks'.
--- nil when nothing beside the bars is that tall.
+-- The top of chat, the damage meter or the side bars beside the bars, from the bottom of the screen. ShyMaps opens its
+-- window above it, and with the old rules ShyFrames puts its small frames on it. nil when nothing there is that tall.
 function T:Roof()
 	if not ns.Layout.IsActive() then return nil end
 	local style = ns.Layout.Style()
 	if Console.ROLES[style] then return nil end   -- T:UnitHomes places the frames in these
 	local g = ns.Layout.Plan()
+	if g.set then return g.wingTop end   -- written, whatever chat's real height is
 	if not Console.CORNERS[style] then return H.OverWings(g, g.wingTop) end
 	if g.roofed then return H.OverWings(g, g.line) end
 	if g.rack.kind == "flank" then return (g.rack.left or g.rack.right) and g.rack.top or nil end
@@ -460,6 +461,11 @@ function T:UnderSpan()
 		local top = rect[2] - Console.SHELF
 		if top <= Console.SHELF then return nil end
 		return rect[1], rect[3], top
+	end
+	local set = ns.Layout.Plan().set
+	if set then
+		local xp, half = set.xp, UIParent:GetWidth() / 2
+		return xp[1] + half, xp[3] + half, xp[4]
 	end
 	local top = rect[2] - ns.Layout.Drop(ns.Layout.Plan())
 	return rect[1], SpanRight(rect), top
@@ -498,6 +504,8 @@ end
 function T:UnderFitsGame()
 	local rect, L = H.rect, ns.Layout
 	if not (rect and L.IsActive()) then return true end
+	local set = not ns.Places.old and ns.Places.Set(L.Style(), L.Size(), UIParent:GetWidth(), UIParent:GetHeight())
+	if set then return set.xp.w >= L.LeastStatusWidth() end
 	local right = rect[3]
 	if Console.Mid(L.Style()) and (L.SideShown("bar4") or L.SideShown("bar5")) then
 		right = UIParent:GetWidth() - rect[1]
@@ -519,7 +527,7 @@ function T:WingEdges()
 	if not (rect and ns.Layout.IsActive()) then return nil end
 	local style = ns.Layout.Style()
 	local half = UIParent:GetWidth() / 2
-	if Console.ROLES[style] then return nil end
+	if Console.ROLES[style] or ns.Layout.Plan().set then return nil end
 	if Console.CORNERS[style] then
 		local g = ns.Layout.Plan()
 		if g.roofed then
@@ -819,7 +827,9 @@ function Gryphons()
 			t:SetPoint("TOPLEFT", cap, "TOPLEFT", -def.x * out, up)
 			t:SetPoint("BOTTOMRIGHT", cap, "BOTTOMRIGHT", -def.x * out, up)
 		elseif housed then
-			t:SetPoint("BOTTOM" .. def.point, art, "BOTTOM" .. def.to, def.x * (into + Console.PAD - out), up)
+			-- On an Edit Mode layout you made, the menu and bags can stand right beside the bar's housing.
+			local past = (strip or ns.Layout.IsActive()) and 0 or H.PastEnd(art, key)
+			t:SetPoint("BOTTOM" .. def.point, art, "BOTTOM" .. def.to, def.x * (into + Console.PAD - out - past), up)
 		else
 			t:SetPoint("BOTTOM" .. def.point, main, "BOTTOM" .. def.to, def.x * (into - out), up - GRYPHON.art)
 		end
@@ -899,7 +909,9 @@ local function Under(on)
 		local caps = MainActionBar.EndCaps
 		kit:Hide(caps.LeftEndCap.Texture)
 		kit:Hide(caps.RightEndCap.Texture)
-		local keep = UI.LookGameArt()   -- the menu and bags keep their art, because we draw nothing behind them
+		-- The menu and bags keep their art when nothing of ours is drawn behind them: in a look that uses the game's art,
+		-- and with the game's bars on a layout that isn't ours.
+		local keep = UI.LookGameArt() or not (ns.Layout.IsActive() or H.Grouped())
 		for n, band in ipairs(GAME_BANDS) do
 			local frame = not (keep and n > 1) and _G[band[1]] or nil
 			for i = 2, #band do
@@ -963,16 +975,25 @@ local function Near(a, b)
 	if not (al and bl) then return false end
 	return math.max(al - (bl + bw), bl - (al + aw), 0) <= H.JOIN and math.max(ab - (bb + bh), bb - (ab + ah), 0) <= H.JOIN
 end
--- Fills `strip` (set 1) and `apart` (set 3) with the frames that belong in them now.
+-- Whether this is an Edit Mode layout you made, with ShyBars' bars on it. Shy.Housings.Groups houses the bars there. The
+-- menu and bags join the main bar's housing if they touch it (H.row), and share one of set 3 if they don't.
+local function OwnLayout()
+	return H.Grouped() and not ns.Layout.IsActive() and not ns.Layout.OnGame()
+end
+-- Fills `strip` (set 1) and `apart` (set 3) with the frames that belong in them now. On a layout you made, the XP bar
+-- counts for neither, because it has a housing of Shy.Housings.Groups.
 local strip, apart, pool = {}, {}, {}
 local function Strips()
 	wipe(strip)
 	wipe(apart)
 	wipe(pool)
-	local gameArt = Shy.Slot.GameBar(Shy.Theme.Look()) ~= nil
+	local own = OwnLayout()
+	local gameArt = not own and Shy.Slot.GameBar(Shy.Theme.Look()) ~= nil
 	for _, name in ipairs(H.GAME_SETS[H.STRIP]) do
 		local frame
-		if name == "xp" then
+		if name == "xp" and own then
+			frame = nil
+		elseif name == "xp" then
 			local box = Shy.HUD.Docks.Piece("xp")
 			frame = box and (box.foreign or box)
 		else
@@ -1003,6 +1024,34 @@ local function Strips()
 		local box = Shy.HUD.Docks.Piece("xp")
 		if frame ~= (box and (box.foreign or box)) then apart[#apart + 1] = frame end
 	end
+end
+
+-- How far the menu and bags reach past `art` on one side ("left" or "right"), in UIParent units, if they touch the main
+-- bar directly or through each other. 0 if they don't, or if a position is secret. The XP bar doesn't count: it can be as
+-- wide as the screen.
+function H.PastEnd(art, key)
+	local left, _, right = UI.ScreenRect(art)
+	local bar, menu, bags = Frame("bar1"), rawget(_G, "MicroMenuContainer"), rawget(_G, "BagsBar")
+	if not left or not Showing(bar) then return 0 end
+	local function Box(frame)
+		if not Showing(frame) then return nil end
+		local l, b, r, t = UI.ScreenRect(frame)
+		return l and { l = l, b = b, r = r, t = t } or nil
+	end
+	local function Touch(a, b)
+		return a ~= nil and b ~= nil and math.max(a.l - b.r, b.l - a.r) <= H.JOIN and math.max(a.b - b.t, b.b - a.t) <= H.JOIN
+	end
+	bar, menu, bags = Box(bar), Box(menu), Box(bags)
+	local menuIn, bagsIn = Touch(menu, bar), Touch(bags, bar)
+	if Touch(menu, bags) and (menuIn or bagsIn) then menuIn, bagsIn = true, true end
+	local past = 0
+	local function Count(box)
+		if key == "right" and (box.l + box.r) / 2 > right then past = math.max(past, box.r - right) end
+		if key == "left" and (box.l + box.r) / 2 < left then past = math.max(past, left - box.l) end
+	end
+	if menuIn then Count(menu) end
+	if bagsIn then Count(bags) end
+	return past
 end
 
 -- The game's micro buttons are shorter than action buttons and sit off the main bar's center line. On a shared
@@ -1046,8 +1095,42 @@ local function StripCenter()
 	return nil
 end
 
+-- On an Edit Mode layout you made: the bounds of the menu and bags in one row with the main bar, in UIParent units.
+-- Empty if neither is. The same in every look: housings aren't measured in combat, so bounds that depended on the look
+-- would be wrong after a theme change there.
+H.row = {}
+local function Row()
+	local l, b, r, t = nil, nil, nil, nil
+	for i = 2, #strip do   -- the main bar is first
+		local fl, fb, fr, ft = UI.ScreenRect(strip[i])
+		if fl == false then return end   -- secret, so keep the last bounds
+		if fl then
+			l, b, r, t = math.min(l or fl, fl), math.min(b or fb, fb), math.max(r or fr, fr), math.max(t or ft, ft)
+		end
+	end
+	local row = H.row
+	if row[1] == l and row[2] == b and row[3] == r and row[4] == t then return end
+	row[1], row[2], row[3], row[4] = l, b, r, t
+	Shy.Housings.Groups.Soon()
+end
+grouped.more = function(root)
+	if root.id ~= "shybars.bar1" or not OwnLayout() then return nil end
+	return H.row[1], H.row[2], H.row[3], H.row[4]
+end
+
 local function SetFrames(set, list)
 	wipe(list)
+	if OwnLayout() then
+		if set == H.GAME_SETS[H.STRIP] then
+			Strips()
+			Row()
+			H.LevelMenu("strip", H.row[1] and StripCenter() or nil)
+		elseif set == H.GAME_SETS[H.APART] then
+			Strips()
+			for _, frame in ipairs(apart) do list[#list + 1] = frame end
+		end
+		return list
+	end
 	if not (H.Grouped() and ns.Layout.OnGame()) then
 		if set == H.GAME_SETS[H.STRIP] then H.LevelMenu("strip", nil) end
 		return list
@@ -1067,6 +1150,7 @@ end
 
 -- Whether a set still counts as housed while its pieces are briefly hidden, so what's docked to it stays put.
 local function SetStays(set)
+	if OwnLayout() then return set == H.GAME_SETS[H.APART] and not UI.LookGameArt() end
 	if not (H.Grouped() and ns.Layout.OnGame()) then return false end
 	if set == H.GAME_SETS[H.STRIP] then return Shy.Slot.GameBar(Shy.Theme.Look()) == nil end
 	if set == H.GAME_SETS[H.APART] then return not UI.LookGameArt() end
@@ -1173,6 +1257,12 @@ function H.Start()
 	dock:EnableMouse(false)
 	dock:Hide()
 	H.dock = dock
+	-- The game's XP and reputation bars have a fixed strata of LOW, under a container at MEDIUM. At their level from the
+	-- XML, a housing covers their fill and background but not the container's border.
+	local tracks = rawget(_G, "StatusTrackingBarManager")
+	for _, container in ipairs(tracks and tracks.barContainers or {}) do
+		for _, bar in pairs(container.bars) do bar:SetFrameLevel(Console.HOUSING_LEVEL + 1) end
+	end
 
 	housing = CreateFrame("Frame", nil, dock)
 	housing:SetAllPoints()

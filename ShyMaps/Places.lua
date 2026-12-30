@@ -41,7 +41,7 @@ local function Count(set)
 	return n
 end
 
--- Shows how long the flight takes from the point nearest you, and highlights its route on the map.
+-- Shows how long the flight takes from the point nearest you, and draws its path until the mouse leaves the pin.
 local function FlightTip(pin)
 	local content = { title = pin.name or "" }
 	local rows = {}

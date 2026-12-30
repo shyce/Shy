@@ -47,6 +47,7 @@
 --   Character() -> left, bottom, right, top   the space around your character to keep clear
 --   UnitHomes()            where unit frames go in a layout made for a role, or nil. Shared table, read only
 --   GroupRoom()            the raid's space { left, bottom, right, top, rows, foot }, from the bottom center
+--   BossRoom() -> x, y, scale   the boss frames' top right corner, from the screen's top right, or nil without our layout
 --   PartyRoom()            the party's space { left, bottom, right, top, shape, ... }, from the bottom center
 --   DeckHeader() -> frame  the deck, for buttons in its header, or nil while it's hidden
 --   MapLow()               true if the layout moves the minimap away from the top right
@@ -97,7 +98,7 @@ end
 Shy.Console = Shy.Contract({
 	"Active", "Housing", "Roof", "WingEdges", "Seam", "Reach", "UnderSpan", "UnderNest", "UnderWidth", "UnderFitsGame",
 	"Cockpit", "CockpitHolds", "CockpitCast", "BarsHousing", "StripBays", "CockpitWing", "Exit",
-	"MapLow", "MapMiddle", "MeterRows", "ChatHome", "Character", "UnitHomes", "GroupRoom", "PartyRoom", "DeckHeader", "SideBars",
+	"MapLow", "MapMiddle", "MeterRows", "ChatHome", "Character", "UnitHomes", "GroupRoom", "BossRoom", "PartyRoom", "DeckHeader", "SideBars",
 	"Layout", "GameLayout", "PanelPlace", "LayoutFits", "LayoutName", "SetLayout", "LayoutBack",
 	"Plated", "Plate", "SwingOwned", "OwnSwing", "MeterPlaced", "PlaceMeter", "MeterHomed", "AddSwingModule",
 }, {

@@ -29,7 +29,9 @@ local RING = 5               -- how far the ring on the next talent sticks out
 local OVER = 3               -- the same for the red ring on a talent with more ranks than the build wants
 local PLACE = { "next", "2nd", "3rd", "4th" }    -- for tooltips. Needs AHEAD + 1 entries
 
-local ready = false          -- set by the first spell or trait event; talents can't be read before that
+-- Talents can't be read before the first spell or trait event. It has already come when this addon is turned on after
+-- login.
+local ready = Shy.Spells() > 0
 local fresh                  -- a point just arrived: { span = seconds, calmAt = when combat was over }
 
 -- { tree, tabs, from, nodes, builds } for the player's class, or nil.
@@ -690,6 +692,7 @@ local function Seen(_, event)
 end
 events:SetScript("OnEvent", Seen)
 Shy:On("SHY_SPELLS", function() Seen(nil, "SHY_SPELLS") end)
+Shy:On("SHY_LOGIN", function() if ready then Soon("all") end end)
 
 ns.OnApply(function() Dress() end)
 

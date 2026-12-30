@@ -13,6 +13,7 @@
 local ADDON, ns = ...
 local B, UI, Skin, Theme = Shy.Brand, Shy.UI, Shy.Skin, Shy.Theme
 local C = Skin.colors
+local WHITE = { 1, 1, 1 }
 
 -- Panel insets { left, top, right, bottom }. LOOKS picks one by bar.look, which SetLook sets.
 local PANELS = {
@@ -128,6 +129,13 @@ local function Room(bar, size)
 	return width - 2 * (WORDS.side + time)
 end
 
+-- Returns the colors of the name and the time. Blizzard's fill can be as gold as the theme's text, so on it both are
+-- white, as in the game.
+local function Ink(bar)
+	if worn[bar] then return C.text, UI.colors.text end
+	return WHITE, WHITE
+end
+
 -- Makes a long name smaller until it fits. A secret name keeps its size and is cut by the game.
 local function Fit(bar)
 	local size = sizes[bar]
@@ -140,7 +148,8 @@ local function Fit(bar)
 		size = size - 1
 		text:SetFontObject(LabelFont(size))
 	end
-	text:SetTextColor(C.text[1], C.text[2], C.text[3])   -- SetFontObject also sets the font's color
+	local ink = Ink(bar)
+	text:SetTextColor(ink[1], ink[2], ink[3])   -- SetFontObject also sets the font's color
 end
 
 -- Places name and time in one row on the bar. A long name ends where the time starts.
@@ -158,10 +167,10 @@ local function InRow(kit, bar)
 	if time then kit:Place(time, 0, 0, { "RIGHT", bar, "RIGHT", -TEXT_IN, timeUp }) end
 end
 
--- Sets the font and place of the name and time: in one row on the bar, or in a row under it.
-local function Letter(kit, bar)
+-- Sets the font, size and color of the name and time. on: they're on the bar, not under it. The outline keeps them
+-- readable over a bright fill. Returns the size.
+local function Face(kit, bar, on)
 	local text, time = bar.Text, bar.CastTimeText
-	local on = docked[bar] or bar.look == "UNITFRAME"
 	local size = on and WORDS.on or WORDS.under
 	if docked[bar] then
 		local tall = bar:GetHeight()
@@ -170,12 +179,21 @@ local function Letter(kit, bar)
 		end
 	end
 	sizes[bar] = size
+	local ink, timeInk = Ink(bar)
 	kit:FontObject(text, LabelFont(size))
-	kit:Text(text, C.text)
+	kit:Text(text, ink)
 	if time then
 		kit:FontObject(time, TimeFont(size))
-		kit:Text(time, UI.colors.text)
+		kit:Text(time, timeInk)
 	end
+	return size
+end
+
+-- Letters and places the name and time: in one row on the bar, or in a row under it.
+local function Letter(kit, bar)
+	local text, time = bar.Text, bar.CastTimeText
+	local on = docked[bar] or bar.look == "UNITFRAME"
+	local size = Face(kit, bar, on)
 	if on then
 		InRow(kit, bar)
 	else
@@ -667,7 +685,7 @@ local function HookBar(m, bar)
 	end)
 	hooksecurefunc(bar, "HideSpark", RestSpark)
 	hooksecurefunc(bar.Text, "SetText", function()
-		if m.on and worn[bar] then Fit(bar) end
+		if m.on and (worn[bar] or docked[bar]) then Fit(bar) end
 	end)
 	hooksecurefunc(bar, "UpdateIconShown", function(self)
 		if m.on then ShowIcon(self) end
@@ -712,10 +730,7 @@ local function PaintBar(m, kit, bar)
 		kit:Hide(bar.TextBorder)
 		kit:Place(bar.Icon, side, side, { "RIGHT", bar, "LEFT", -gap, 0 })
 		kit:Crop(bar.Icon, unpack(UI.ICON_TRIM))
-		-- The time's default font is bigger than the name's.
-		local font = bar.Text:GetFontObject()
-		if font then kit:FontObject(bar.CastTimeText, font) end
-		InRow(kit, bar)
+		Letter(kit, bar)
 		tiles[bar] = nil
 		ShowIcon(bar)
 		return

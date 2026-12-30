@@ -223,7 +223,7 @@ local PLAY = {
 	{ from = 50, tip = "Fights are short now. Regrowth between them saves you from eating, and Innervate gives you mana back.",
 		single = CAT_LATE, cleave = BEAR_PACK_CHARGE },
 
-	{ from = 20, build = "bear", tip = "You stay a bear. Faerie Fire to pull, then Feral Charge in. Enrage, Maul and Swipe. Growl back what hits a friend.",
+	{ from = 20, build = "bear", tip = "Stay in bear form. Faerie Fire to pull, then Feral Charge in. Enrage, Maul and Swipe. Growl at anything that hits a friend.",
 		single = { PULL, CHARGE, ENRAGE, { "Mark", "keep it up", as = "{99}" }, MAUL, BASH, AFTER },
 		cleave = { CHARGE, ENRAGE, SWIPE, { "Mark", "keep it up", as = "{99}" }, { "Hold", "on one that's off you", as = "{6795}" }, MAUL } },
 	{ from = 25, build = "bear", tip = "Lacerate bleeds and builds threat. Stack it on what you're holding, and Maul with the rage left over.",

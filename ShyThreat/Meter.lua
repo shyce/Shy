@@ -1,5 +1,5 @@
 -- The threat meter, built like the damage meter. The header holds the chooser (how the numbers read), the mob's
--- name and the cog. Rows match the damage meter's height and spacing (DamageMeter:GetBarHeight, GetBarSpacing).
+-- name and the cog. Rows look like the damage meter's (UI.BAR_ROW), with its height, spacing and text size.
 --
 -- It sizes from any corner or side (Shy.HUD's flowing grip). Its height sets how many rows show before the rest
 -- scroll. Until you size it, Shy.HUD.Made gives it its home's width and T.db.rows rows. ShyDock places it.
@@ -21,14 +21,23 @@ ns.Meter = M
 local WIDTH = 240
 local HEAD = UI.HEAD_STRIP
 local TOP = HEAD + UI.LINE + 4      -- the first row's offset from the top
+-- Turns the damage meter's bar height and spacing into a row's height and the gap under it, as that meter draws them.
+local function RowSize(tall, spacing)
+	local reach = UI.BarReach(spacing)
+	return tall + reach, spacing - reach
+end
 -- The damage meter's sizes (Measure). These defaults hold until it answers.
-local ROW, GAP = DAMAGE_METER_DEFAULT_BAR_HEIGHT or 25, DAMAGE_METER_DEFAULT_BAR_SPACING or 4
+local EDIT = { tall = DAMAGE_METER_DEFAULT_BAR_HEIGHT or 25, spacing = DAMAGE_METER_DEFAULT_BAR_SPACING or 4 }
+local ROW, GAP = RowSize(EDIT.tall, EDIT.spacing)
 local MIN_W = 180
-local SCROLL = 2                    -- scroll marker width
+local SCALE = 1                     -- the damage meter's text size in Edit Mode, as a factor (Measure)
+local LINE = UI.BAR_ROW             -- a row's sizes, the same as the damage meter's
+local PAD, SCROLL = LINE.side, LINE.scroll
+local NUMBER = 45                  -- width of the widest number, "+999%", at the default text size
+local MOST_LEAD = 999               -- a larger lead is written as this
 local WELL = 0.35                   -- empty place alpha
-local PAD, FOOT = 6, 7              -- side inset; space under the last row
-local EDGE = 2                      -- width of your row's mark
-local TIP = 2                       -- width of the bright end of a fill
+local FOOT = 5                      -- space under the last row
+local SURNAME = Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR   -- between first and last name
 local CONTROL = UI.HEAD.piece.line - UI.HEAD.piece.lip   -- header control height, as the damage meter's
 local ROOM = UI.MENU_BUTTON.pad      -- a header button's padding, which reaches past the header's edges
 local EVERY = 0.2                   -- seconds between looks
@@ -90,46 +99,55 @@ local function NewRow(card)
 	row.slot = Shy.Slot.New(row, { to = row.icon, icon = row.icon, size = ROW, flat = true, hover = false })
 
 	local bar = CreateFrame("StatusBar", nil, row)
-	bar:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 3, 0)
+	bar:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", LINE.icon, 0)
 	bar:SetPoint("BOTTOMRIGHT")
 	bar:SetMinMaxValues(0, 100)
 	Shy.Skin.HatchBar(bar)
 	row.bar = bar
-	local well = bar:CreateTexture(nil, "BACKGROUND")
-	well:SetAllPoints()
-	UI.Paint(well, C.bg, 0.6)
-	local fill = bar:GetStatusBarTexture()
-	local lit = bar:CreateTexture(nil, "ARTWORK", nil, 3)
-	lit:SetColorTexture(1, 1, 1, 0.16)
-	lit:SetHeight(1)
-	lit:SetPoint("TOPLEFT", fill, "TOPLEFT")
-	lit:SetPoint("TOPRIGHT", fill, "TOPRIGHT")
-	local shade = bar:CreateTexture(nil, "ARTWORK", nil, 3)
-	shade:SetColorTexture(0, 0, 0, 0.4)
-	shade:SetHeight(1)
-	shade:SetPoint("BOTTOMLEFT", fill, "BOTTOMLEFT")
-	shade:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT")
-	local tip = bar:CreateTexture(nil, "ARTWORK", nil, 4)
-	tip:SetColorTexture(1, 1, 1, 0.3)
-	tip:SetWidth(TIP)
-	tip:SetPoint("TOPRIGHT", fill, "TOPRIGHT")
-	tip:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT")
+	UI.BarGround(bar)
+	row.shine = {}
+	for i, part in ipairs(UI.BAR_SHINE) do row.shine[i] = part.Make(bar, bar:GetStatusBarTexture()) end
+	row.mine = UI.BarMine(bar)
+	row.mine:Hide()
 
-	row.mine = row:CreateTexture(nil, "OVERLAY")
-	row.mine:SetWidth(EDGE)
-	row.mine:SetPoint("TOPRIGHT", row, "TOPLEFT", -2, 0)
-	row.mine:SetPoint("BOTTOMRIGHT", row, "BOTTOMLEFT", -2, 0)
-	UI.Paint(row.mine, Theme.Accent)
-
-	row.value = UI.Words(bar, UI.NameFont(UI.TYPE.body, "OUTLINE"), nil, { world = true })
-	row.value:SetPoint("RIGHT", -4, 0)
+	-- As wide for every number, so the room for the name stays the same through a fight.
+	row.value = UI.Words(bar, UI.BarFont(LINE.text), nil, { world = true, wrap = false })
+	row.value:SetPoint("RIGHT", -LINE.inset, 0)
 	row.value:SetJustifyH("RIGHT")
-	row.name = UI.Words(bar, UI.NameFont(UI.TYPE.body, "OUTLINE"), nil, { world = true })
-	row.name:SetPoint("LEFT", 4, 0)
-	row.name:SetPoint("RIGHT", row.value, "LEFT", -4, 0)
-	row.name:SetJustifyH("LEFT")
-	row.name:SetWordWrap(false)
+	row.name, row.nameClip = UI.BarName(bar)
+	row.nameClip:SetPoint("LEFT", LINE.inset, 0)
+	row.nameClip:SetPoint("RIGHT", row.value, "LEFT", -LINE.between, 0)
 	return row
+end
+
+-- What the look and Edit Mode decide about a row: its font, text size, shine and mark.
+local function DressRow(row)
+	for _, fs in ipairs({ row.name, row.value }) do
+		UI.BarWords(fs)
+		fs:SetTextScale(SCALE)
+	end
+	row.value:SetWidth(NUMBER * SCALE)
+	row.nameClip:SetHeight(row.name:GetLineHeight())
+	local shines = UI.BarShines()
+	for _, part in ipairs(row.shine) do part:SetShown(shines) end
+	row.mine:Look()
+end
+
+-- Writes a row's first and last name. Either can be secret, and secret text can't be joined or compared.
+local function WriteName(row, name, surname)
+	if issecretvalue(name) or issecretvalue(surname) then
+		row.saidName = nil
+		if Given(surname) then
+			row.name:SetFormattedText("%s" .. SURNAME .. "%s", name, surname)
+		else
+			row.name:SetText(name)
+		end
+		return
+	end
+	name, surname = name or "", surname or ""
+	if row.saidName == name and row.saidSurname == surname then return end
+	row.saidName, row.saidSurname = name, surname
+	row.name:SetText(surname ~= "" and name .. SURNAME .. surname or name)
 end
 
 -- Any value may be secret, so it goes straight to its setter. The row caches what it last set, because a fight
@@ -164,18 +182,11 @@ local function PaintRow(row, data)
 		row.saidScaled = scaled or 0
 		row.bar:SetValue(row.saidScaled)
 	end
-	local name = data.name
-	if issecretvalue(name) then
-		row.saidName = nil
-		row.name:SetText(name)
-	elseif (name or "") ~= row.saidName then
-		row.saidName = name or ""
-		row.name:SetText(row.saidName)
-	end
+	WriteName(row, data.name, data.surname)
 	if data.holder and data.lead then
 		if row.saidLead ~= data.lead then
 			row.saidLead, row.saidValue = data.lead, nil
-			row.value:SetFormattedText("%+.0f%%", data.lead - 100)
+			row.value:SetFormattedText("%+.0f%%", math.min(MOST_LEAD, data.lead - 100))
 		end
 	elseif issecretvalue(scaled) then
 		row.saidLead, row.saidValue = nil, nil
@@ -226,14 +237,23 @@ local function ViewMenu(root)
 	ReadRadios(root)
 end
 
--- Reads the damage meter's bar height and spacing (Edit Mode's sliders). Returns whether they changed.
+-- Reads the damage meter's bar height, spacing and text size (Edit Mode's sliders). Returns whether they changed.
 local function Measure()
 	local meter = rawget(_G, "DamageMeter")
 	local h = meter and meter.GetBarHeight and meter:GetBarHeight()
 	local s = meter and meter.GetBarSpacing and meter:GetBarSpacing()
-	local row = (type(h) == "number" and not issecretvalue(h) and h >= 12) and math.floor(h + 0.5) or ROW
-	local gap = (type(s) == "number" and not issecretvalue(s) and s >= 0) and math.floor(s + 0.5) or GAP
-	local changed = row ~= ROW or gap ~= GAP
+	local t = meter and meter.GetTextScale and meter:GetTextScale()
+	if type(h) == "number" and not issecretvalue(h) and h >= 12 then EDIT.tall = math.floor(h + 0.5) end
+	if type(s) == "number" and not issecretvalue(s) and s >= 0 then EDIT.spacing = math.floor(s + 0.5) end
+	local row, gap = RowSize(EDIT.tall, EDIT.spacing)
+	local scale = (type(t) == "number" and not issecretvalue(t) and t > 0) and t or SCALE
+	local changed = row ~= ROW or gap ~= GAP or scale ~= SCALE
+	if scale ~= SCALE then
+		SCALE = scale
+		for card in pairs(ns.cards) do
+			for _, line in ipairs(card.rows) do DressRow(line) end
+		end
+	end
 	ROW, GAP = row, gap
 	return changed
 end
@@ -267,10 +287,9 @@ function ns.CreateCard(parent, box)
 	card.head = UI.PieceHead(card, { words = card.view.text, stand = false,
 		lay = function() if card.Lay then card:Lay() end end })
 	UI.ColumnDress(card, box)
-	card.mob = UI.Text(card, "", UI.TYPE.note, true, C.dim)
+	card.mob, card.mobClip = UI.WholeWords(card, function(frame) return UI.Text(frame, "", UI.TYPE.note, true, C.dim) end)
 	card.mob:SetJustifyH("RIGHT")
-	card.mob:SetWordWrap(false)
-	-- Separate from the mob's name, so a long name gets cut instead of the note.
+	-- Separate from the mob's name, so a long name gives way to the note.
 	card.note = UI.Text(card, "", UI.TYPE.note, false, C.dim)
 	card.note:SetJustifyH("RIGHT")
 	card.note:SetWordWrap(false)
@@ -311,13 +330,15 @@ function ns.CreateCard(parent, box)
 		self:LayMob()
 	end
 	function card:LayMob()
-		self.mob:ClearAllPoints()
+		local clip = self.mobClip
+		clip:ClearAllPoints()
 		if self.note:IsShown() then
-			self.mob:SetPoint("RIGHT", self.note, "LEFT", 0, 0)
+			clip:SetPoint("RIGHT", self.note, "LEFT", 0, 0)
 		else
-			self.mob:SetPoint("RIGHT", self.cog, "LEFT", -4, 0)
+			clip:SetPoint("RIGHT", self.cog, "LEFT", -4, 0)
 		end
-		self.mob:SetPoint("LEFT", self.view, "RIGHT", 6, 0)
+		clip:SetPoint("LEFT", self.view, "RIGHT", 6, 0)
+		clip:SetHeight(self.mob:GetLineHeight())
 	end
 
 	-- T.db.rows, capped by the room in its slot (Shy.Console.MeterRows).
@@ -382,13 +403,14 @@ function ns.CreateCard(parent, box)
 			if data then
 				if not row then
 					row = NewRow(self)
+					DressRow(row)
 					self.rows[i] = row
 					row.laid = nil
 				end
 				if lay or not row.laid then
 					row.laid = true
 					row:ClearAllPoints()
-					row:SetPoint("TOPLEFT", PAD + EDGE + 2, top)
+					row:SetPoint("TOPLEFT", PAD, top)
 					row:SetPoint("RIGHT", right, 0)
 					row:SetHeight(ROW)
 					row.icon:SetSize(ROW, ROW)
@@ -412,7 +434,7 @@ function ns.CreateCard(parent, box)
 			if lay or not well.laid then
 				well.laid = true
 				well:ClearAllPoints()
-				well:SetPoint("TOPLEFT", PAD + EDGE + 2, top)
+				well:SetPoint("TOPLEFT", PAD, top)
 				well:SetPoint("RIGHT", right, 0)
 				well:SetHeight(ROW)
 			end
@@ -564,7 +586,10 @@ end
 -- The title font can change with the theme. A hidden card waits until it shows.
 local function Rewear(card)
 	card:Lay()
-	for _, row in ipairs(card.rows) do row.saidClass, row.saidMargin = nil, nil end
+	for _, row in ipairs(card.rows) do
+		row.saidClass, row.saidMargin = nil, nil
+		DressRow(row)
+	end
 	-- The new look's header may be taller or shorter, which changes how many rows fit.
 	card.places = Fits(card:GetHeight())
 	if card.filled then card:Draw() end
@@ -731,6 +756,13 @@ function M.CogMenu(root)
 	HUD.ScreenTools(root)
 end
 
+-- Returns the height of the meter's piece (T:Piece), or false while off.
+local function PieceHeight()
+	local piece = T:Piece()
+	return piece and piece.height or false
+end
+local lastPiece   -- PieceHeight as of the last check, nil before login
+
 function M.Start()
 	Measure()
 	box = HUD.Create({
@@ -764,7 +796,7 @@ function M.Start()
 				if on and T.db.when ~= "always" then inFights = T.db.when end
 				-- Through the list, so the panel's Show it row hears it.
 				Shy.Settings.Change("Threat", "when", on and "always" or inFights or "combat")
-			end, { desc = "Keeps the meter up between fights, with the last fight's table. Off, it shows in fights only.",
+			end, { desc = "Keeps the meter up between fights, showing the last fight. With this off, you only see it in fights.",
 				width = width, height = 20, size = UI.TYPE.body })
 			panel.threat = own
 		end
@@ -815,6 +847,9 @@ function M.Start()
 	end)
 	Plan()
 	Look()
+	-- The appliers only run on a change, so the starting state is set here.
+	Shy.Aggro.Want("ShyThreat", On())
+	lastPiece = PieceHeight()
 end
 
 function M.Parts() return box, card end
@@ -825,16 +860,14 @@ function M.Parts() return box, card end
 function T:Piece(tall, gap)
 	if not On() then return nil end
 	local n = T.db.rows
-	tall, gap = tall or ROW, gap or GAP
+	tall, gap = RowSize(tall or EDIT.tall, gap or EDIT.spacing)
 	local head, row = TOP + Grown() - gap + FOOT, tall + gap
 	return { id = "shythreat", width = WIDTH, height = head + n * row, scale = box and box:GetScale() or 1,
 		head = head, row = row, rows = n }
 end
 
-local said
 table.insert(ns.appliers, function()
-	local piece = T:Piece()
-	local now = piece and piece.height or false
-	if said ~= nil and said ~= now then Shy:Fire("SHY_THREAT_PIECE") end
-	said = now
+	local now = PieceHeight()
+	if lastPiece ~= nil and lastPiece ~= now then Shy:Fire("SHY_THREAT_PIECE") end
+	lastPiece = now
 end)

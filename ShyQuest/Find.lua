@@ -2962,7 +2962,7 @@ local function Create()
 		height = HEIGHT,
 		point = { "CENTER", "CENTER", 260, 20 },
 		shown = function() return open end,
-		grip = { flow = Lay, max = { 640 } },
+		grip = { flow = Lay },
 		strata = "HIGH",
 		onClose = function() open = false end,
 		close = function() F.Toggle(false) end,

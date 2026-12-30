@@ -1,5 +1,19 @@
 # Changelog
 
+## 6.3.0 (29 Dec 2026)
+
+### Changed
+- **ShyCore:** Build and lineup got small fixes
+- **ShyDock:** The pet bar sits under your experience bar in the hearth layout
+- **ShyDock:** The dock got tweaks to its bars, layout and preview
+- **ShyMaps:** Dungeon maps got a round of fixes to floors, picks and the map window
+- **ShySkin:** Spellbook and talent windows got a small restyle
+
+### Fixed
+- **Professions:** Profession and engine work for rogue poisons and live preview
+- **ShyKeys:** Key layouts apply more reliably when jobs change
+- **ShyQuest:** Abandoning a quest with a gamepad broke your gamepad targeting. The confirmation is a card you can press through now
+
 ## 6.2.6 (24 Dec 2026)
 
 ### Fixed

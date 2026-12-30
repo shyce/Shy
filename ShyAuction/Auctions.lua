@@ -52,6 +52,9 @@ local function StepCheck()
 	ns.Window.Stale()
 end
 
+-- True while the check runs. It takes any search answer as its next step, so other searches wait for it.
+function ns.CheckingUndercuts() return checking end
+
 local function CheckUndercuts()
 	if not ns.Scan.IsOpen() or checking then return end
 	Read()

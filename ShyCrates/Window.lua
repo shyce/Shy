@@ -82,17 +82,35 @@ local function Build()
 	Shy:On("SHY_CRATES", Stale)
 end
 
+-- The window can't be built in combat, because its secure buttons couldn't be placed. It opens after instead, like
+-- a built one that combat hid.
+local later
+local function OpenLater()
+	if not later then
+		later = CreateFrame("Frame")
+		later:SetScript("OnEvent", function(self)
+			self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+			if open then Window.Open() end
+		end)
+	end
+	later:RegisterEvent("PLAYER_REGEN_ENABLED")
+end
+
 function Window.Open()
-	if not box then Build() end
 	open = true
-	Shy.HUD.Update(box)
-	Draw()
+	if box or not InCombatLockdown() then
+		if not box then Build() end
+		Shy.HUD.Update(box)
+		Draw()
+	else
+		OpenLater()
+	end
 	ns.Rail.Refresh()
 end
 
 function Window.Close()
-	if not box then return end
 	open = false
+	if not box then return end
 	Shy.HUD.Update(box)
 	ns.Rail.Refresh()
 end

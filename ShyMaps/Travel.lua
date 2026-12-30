@@ -1,7 +1,8 @@
--- Docks (boats, zeppelins, airships, the tram), flight routes and spirit healers on the map.
+-- Docks (boats, zeppelins, airships, the tram) and spirit healers on the map, and the way drawn while the mouse is on a
+-- dock or a flight point.
 --
--- Docks and flight routes come from ShyWay. Without it Shy.Way is a stand-in with empty data, so there are none. It can
--- be switched on or off mid-session (SHY_TERRAIN with "way"). Spirit healers come from Data/Travel.lua.
+-- Docks come from ShyWay. Without it Shy.Way is a stand-in with empty data, so there are none. It can be switched on or
+-- off mid-session (SHY_TERRAIN with "way"). Spirit healers come from Data/Travel.lua.
 --
 -- Words used here:
 --   board    a dock: one stop and one kind of ride. Two kinds at one stop are two boards
@@ -27,13 +28,11 @@ local PASSES = 8            -- how often Apart tries again if some still overlap
 local SPIRIT = ns.MarkSide("spirit")   -- size of a spirit healer's icon
 -- The nearest healer while you're dead. size: the glow's size, times the icon's. grow: how much larger the icon gets.
 local SPIRIT_LIGHT = { color = Shy.Theme.SIGN.spirit, size = 2.4, alpha = 0.6, grow = 1.3 }
-local ROUTE_THICK, ROUTE_ALPHA = 1.4, 0.42
 local BEND = 1.2            -- how far a simplified line may be off, in art pixels
 -- Lines are redrawn when the zoom has changed by this share since the last time. During a zoom that's rare, because
 -- redrawing them all is slow.
 local RELAY_MOVING, RELAY_REST = 0.45, 0.02
 local LOOK = 1              -- seconds between checks of whether you're dead and which healer is nearest
-local TRAVEL = Shy.Theme.TRAVEL.flight   -- the flight routes' color
 -- The arc drawn across a loading screen (a "hop"). rise: its height as a share of its length. pieces: how many
 -- segments. The rest is explained at Bend.
 local ARC = { rise = 0.08, pieces = 18, across = 0.3, over = 0.72, apart = 1.2 }
@@ -560,11 +559,7 @@ local function Docks(map)
 	StandDocks()
 end
 
--- Flight routes
-
-local clip, sheet, pen
-local routesFor = {}        -- map -> Travel.Routes' result
-local laid, laidAt          -- the routes drawn, and at what zoom
+local clip, sheet           -- the lit ways are drawn on `sheet`. `clip` cuts them at the map's edges
 
 -- Removes points from a line (Douglas-Peucker). bend: how far the result may be off.
 local function Thin(flat, bend)
@@ -918,69 +913,6 @@ function Travel.DrawWay(pen, line, map, w, h, color, wide, open, faint)
 	return shape
 end
 
--- The flight points you know on a map's continent: { [nodeID] = true }.
-local function Known(map)
-	local top, id = map, map
-	while id and id > 0 do
-		local info = Shy.MapInfo(id)
-		if not info then break end
-		if info.mapType == Enum.UIMapType.Continent then
-			top = id
-			break
-		end
-		id = info.parentMapID
-	end
-	local known = {}
-	for _, node in ipairs(C_TaxiMap.GetTaxiNodesForMap(top) or {}) do
-		if ns.Ours(node) and not node.isUndiscovered then known[node.nodeID] = true end
-	end
-	return known
-end
-
--- The flight routes between points you know, as lines in art pixels. w, h: the art's size.
-function Travel.Routes(map, w, h)
-	local found = routesFor[map]
-	if found then return found end
-	found = {}
-	local ways = Shy.Way.data.flightWays
-	local world = View.World(map)
-	if ways and world and w and ns.OnMap(map, world, 0, 0) and C_TaxiMap.ShouldMapShowTaxiNodes(map) then
-		local known = Known(map)
-		for from, list in pairs(ways) do
-			if known[from] then
-				for to, way in pairs(list) do
-					-- A route listed in both directions is drawn once.
-					local once = from < to or not (ways[to] and ways[to][from])
-					if known[to] and once and way[1] == world then
-						local flat, inside = {}, false
-						for i = 2, #way - 1, 2 do
-							local x, y = ns.OnMap(map, world, way[i], way[i + 1])
-							flat[#flat + 1], flat[#flat + 2] = x * w, y * h
-							if x >= 0 and x <= 1 and y >= 0 and y <= 1 then inside = true end
-						end
-						if inside and #flat >= 4 then found[#found + 1] = Thin(flat, BEND) end
-					end
-				end
-			end
-		end
-	end
-	routesFor[map] = found
-	return found
-end
-
--- Draws the flight routes for the current zoom.
-local function Lay()
-	local s = View.Scale()
-	Maps.Begin(pen, 1 / s)
-	for _, flat in ipairs(laid or {}) do
-		for i = 1, #flat - 3, 2 do
-			Maps.Segment(pen, flat[i], flat[i + 1], flat[i + 2], flat[i + 3], ROUTE_THICK, ROUTE_ALPHA, TRAVEL)
-		end
-	end
-	Maps.Finish(pen)
-	laidAt = s
-end
-
 -- Spirit healers
 
 local spirits, usedSpirits = {}, 0
@@ -1081,11 +1013,10 @@ end
 
 local function Refresh()
 	local map = View.Map()
-	usedDocks, usedSpirits, laid = 0, 0, nil
+	usedDocks, usedSpirits = 0, 0
 	if map and View.IsOpen() and not C_Map.GetMapDisplayInfo(map) then
 		if T.db.travel and not ns.Inside() then Docks(map) end
 		if T.db.spirits then Spirits(map) end
-		if T.db.routes then laid = Travel.Routes(map, View.Size()) end
 	end
 	for i = usedDocks + 1, #docks do docks[i]:Hide() end
 	for i = usedSpirits + 1, #spirits do spirits[i]:Hide() end
@@ -1097,16 +1028,10 @@ local function Refresh()
 			clip:SetClipsChildren(not open)
 		end
 	end
-	if pen then Lay() end
 	if lit and lit.owner then
 		lit.owner = nil
 		LayLit()
 	end
-end
-
-local function Relay()
-	local off = laid and laidAt and math.abs(View.Scale() / laidAt - 1)
-	if off and off > (View.Busy() and RELAY_MOVING or RELAY_REST) then Lay() end
 end
 
 local function Restand()
@@ -1116,7 +1041,6 @@ local function Restand()
 		RelayLit()
 	end
 	for i = 1, usedSpirits do View.Stand(spirits[i], spirits[i].x, spirits[i].y) end
-	Relay()
 end
 
 -- Returns the pen the lit lines are drawn with, and the tags shown.
@@ -1126,9 +1050,9 @@ function Travel.Lit()
 	return lit and lit.pen, names
 end
 
--- What's shown now: { docks = { pin }, spirits = { pin }, routes = { line } }.
+-- What's shown now: { docks = { pin }, spirits = { pin } }.
 function Travel.Shown()
-	return { docks = { unpack(docks, 1, usedDocks) }, spirits = { unpack(spirits, 1, usedSpirits) }, routes = laid or {} }
+	return { docks = { unpack(docks, 1, usedDocks) }, spirits = { unpack(spirits, 1, usedSpirits) } }
 end
 
 -- Checks whether you're dead and which healer is nearest. now: update the marks even if nothing changed.
@@ -1149,7 +1073,6 @@ local function Build()
 	sheet = CreateFrame("Frame", nil, clip)
 	sheet:SetAllPoints()
 	sheet:SetFrameLevel(clip:GetFrameLevel())
-	pen = Maps.Pen(sheet, "TOPLEFT", sheet, true)
 	lit = { pen = Maps.Pen(sheet, "TOPLEFT", sheet, true, true) }
 end
 
@@ -1157,7 +1080,7 @@ end
 local layer = ns.Layer({
 	id = "travel",
 	Use = function(on)
-		if on and not pen then Build() end
+		if on and not lit then Build() end
 		if not on then Refresh() end
 	end,
 	later = true,
@@ -1181,10 +1104,7 @@ local layer = ns.Layer({
 			lookIn = LOOK
 			Look()
 		end
-		if not View.Busy() then
-			Relay()
-			RelayLit()
-		end
+		if not View.Busy() then RelayLit() end
 	end,
 })
 
@@ -1205,18 +1125,10 @@ ns.OnApply(function()
 	if View.Again(layer) then Refresh() end
 end)
 
-local events = CreateFrame("Frame")
-events:RegisterEvent("TAXI_NODE_STATUS_CHANGED")
-events:SetScript("OnEvent", function()
-	wipe(routesFor)
-	if View.Again(layer) then Refresh() end
-end)
-
 Shy:On("SHY_TERRAIN", function(why)
 	-- "way": ShyWay was switched on or off. The other reasons can only change which healer is nearest.
 	if why == "way" then
 		boards = nil
-		wipe(routesFor)
 		if View.Again(layer) then Refresh() end
 	end
 	if dead and View.IsOpen() then Look(true) end

@@ -200,7 +200,7 @@ local function SetupPickpocket()
 	events:SetScript("OnEvent", function(_, event, ...)
 		if event == "UNIT_SPELLCAST_SUCCEEDED" then
 			local spellID = select(3, ...)
-			if spellID == ns.SPELL_PICK_POCKET then pocketUntil = GetTime() + 3 end
+			if not issecretvalue(spellID) and spellID == ns.SPELL_PICK_POCKET then pocketUntil = GetTime() + 3 end
 		elseif event == "LOOT_READY" then
 			OnLootReady()
 		elseif event == "LOOT_CLOSED" then
@@ -213,6 +213,13 @@ local function SetupPickpocket()
 end
 
 function ns.SetupThief()
-	SetupLockboxes()
 	SetupPickpocket()
+	if not InCombatLockdown() then return SetupLockboxes() end
+	-- The box has a secure button, which can't be set up in combat.
+	local wait = CreateFrame("Frame")
+	wait:RegisterEvent("PLAYER_REGEN_ENABLED")
+	wait:SetScript("OnEvent", function(self)
+		self:UnregisterAllEvents()
+		SetupLockboxes()
+	end)
 end

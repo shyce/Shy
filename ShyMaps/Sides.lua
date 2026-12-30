@@ -12,6 +12,7 @@
 --   Sides.Enter(dungeon, x, y)            zooms in on x, y of the shown map and opens the journal on the dungeon
 --   Sides.Back(dungeon) -> bool           undoes Enter: the world, with the view where it was. False if you didn't
 --                                         come in that way
+--   Sides.CanBack(dungeon) -> bool        whether Back would do that
 --   Sides.Forget()                        Back no longer works. Call it when the journal leaves the dungeon
 --   Sides.ToDoor(dungeon)                 shows the dungeon's entrance on the map
 --   Sides.Door(dungeon) -> { map, x, y }  the entrance on the game's zone maps, or nil
@@ -25,7 +26,8 @@ local Sides = {}
 ns.Sides = Sides
 
 local S = {
-	tall = 22, half = 24, glyph = 12,   -- the switch: its height, each half's width, the picture's size
+	tall = 22, glyph = 12,     -- the switch: its height, and the size of a half's picture
+	pad = 8, gap = 5,          -- in a half: space at both ends, and between the picture and the word
 	fade = UI.MOTION.slow,     -- seconds the journal takes to fade in
 	deep = 2.2,                -- the least zoom on an entrance (1 shows the whole map)
 	fresh = 1,                 -- seconds before `after` is ignored
@@ -75,6 +77,29 @@ local function Stand()
 	return body:GetWidth() - l - r, body:GetHeight() - top - b, math.max(0, pad - l)
 end
 
+-- The journal covers the map, whose controls stay visible under it. A gamepad must not stop on those.
+local under = {}
+local function Cover(on)
+	if not on then
+		for frame in pairs(under) do UI.PadSkip(frame, false) end
+		wipe(under)
+		return
+	end
+	local box = Window().Box()
+	for _, frame in ipairs({ box:GetChildren() }) do
+		local holds = frame == host
+		local head = box.head
+		while head and not holds do
+			holds = head == frame
+			head = head:GetParent()
+		end
+		if not holds and not under[frame] then
+			under[frame] = true
+			UI.PadSkip(frame, true, true)
+		end
+	end
+end
+
 local sizing = false   -- laying the journal out can resize things and call Sized again
 local function Sized()
 	if sizing or side ~= "dungeons" or not (host and host:IsShown()) then return end
@@ -92,12 +117,16 @@ function Sides.Turn(to)
 		sizing = true
 		local width, height, x = Stand()
 		host:Show()
+		Cover(true)
 		ns.Journal.Home(host, width, height, x, Shy.Maps.OVER)
 		sizing = false
 		if was ~= "dungeons" then UI.FadeIn(host, S.fade) end
 	else
 		side, came = "world", nil
-		if host then host:Hide() end
+		if host then
+			host:Hide()
+			Cover(false)
+		end
 	end
 end
 
@@ -118,7 +147,7 @@ end
 ---------------------------------------------------------------------------
 -- The switch
 ---------------------------------------------------------------------------
--- `key` is the half clicked, `mine` the side the switch is on. Clicking Dungeons again goes back to the full list.
+-- `key` is the half clicked, `mine` the side the switch is on. Clicking Dungeons again opens the best one for you.
 local function Pick(key, mine)
 	local journal = ns.Journal
 	if key == mine then
@@ -141,12 +170,15 @@ function Sides.Switch(parent, mine)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetHeight(S.tall)
 	UI.Skin(f, C.bgHot)
+	-- says: the tooltip, or nil for none.
 	local function Half(key, label, says, hover)
 		local b = CreateFrame("Button", nil, f)
-		b:SetSize(S.half, S.tall)
 		b.glyph = b:CreateTexture(nil, "ARTWORK")
 		b.glyph:SetSize(S.glyph, S.glyph)
-		b.glyph:SetPoint("CENTER")
+		b.glyph:SetPoint("LEFT", S.pad, 0)
+		b.word = UI.Text(b, label, UI.TYPE.note, true, C.text)
+		b.word:SetPoint("LEFT", b.glyph, "RIGHT", S.gap, 0)
+		b:SetHeight(S.tall)
 		if hover then
 			Shy.Hover.Glyph(b.glyph, hover, S.glyph)
 		else
@@ -156,20 +188,42 @@ function Sides.Switch(parent, mine)
 		function b:OnLook(s)
 			if s.on and not s.down then UI.Paint(self.shyBg, C.fill) end
 			UI.Tint(self.glyph, s.on and C.head or C.text)
+			UI.Ink(self.word, s.on and C.head or C.text)
 		end
 		b:SetOn(key == mine)
 		b:SetScript("OnClick", function() Pick(key, mine) end)
-		b:HookScript("OnEnter", function(self) UI.Tip(self, label, says, { side = "BOTTOM" }) end)
-		b:HookScript("OnLeave", function(self) UI.TipHide(self) end)
+		if says then
+			b:HookScript("OnEnter", function(self) UI.Tip(self, label, says, { side = "BOTTOM" }) end)
+			b:HookScript("OnLeave", function(self) UI.TipHide(self) end)
+		end
 		return b
 	end
-	f.world = Half("world", "World", "The map.")
-	f.dungeons = Half("dungeons", "Dungeons", "Each dungeon's floor, its bosses, what they do and what they drop.", "kill")
+	f.world = Half("world", "World")
+	f.dungeons = Half("dungeons", "Dungeons", "Which dungeon suits you now, its map, its bosses and what they drop.", "kill")
 	f.world:SetPoint("LEFT", f, "LEFT", 0, 0)
 	f.dungeons:SetPoint("LEFT", f.world, "RIGHT", 0, 0)
-	f:SetWidth(f.world:GetWidth() + f.dungeons:GetWidth())
+	local function Fit()
+		local wide = 0
+		for _, half in ipairs({ f.world, f.dungeons }) do
+			half:SetWidth(2 * S.pad + S.glyph + S.gap + math.ceil(half.word:GetStringWidth()))
+			wide = wide + half:GetWidth()
+		end
+		f:SetWidth(wide)
+	end
+	Fit()
+	-- Themes have different fonts.
+	Shy:On("SHY_THEME", Fit)
 	return f
 end
+
+-- The key binding (Bindings.xml) clicks this button.
+local KEY = "ShyMapsDungeonsKey"
+_G["BINDING_NAME_CLICK " .. KEY .. ":LeftButton"] = "Dungeon journal"
+local key = CreateFrame("Button", KEY, UIParent)
+key:Hide()
+key:SetScript("OnClick", function()
+	if ns.Journal and ns.Journal.Toggle then ns.Journal.Toggle() end
+end)
 
 ---------------------------------------------------------------------------
 -- The door
@@ -252,9 +306,13 @@ end
 
 function Sides.Forget() came = nil end
 
+function Sides.CanBack(dungeon)
+	return came ~= nil and came.dungeon == dungeon and side == "dungeons" and Sides.MapUp()
+end
+
 function Sides.Back(dungeon)
 	local was = came
-	if not (was and was.dungeon == dungeon and side == "dungeons" and Sides.MapUp()) then return false end
+	if not Sides.CanBack(dungeon) then return false end
 	local here = ns.Journal.Here()
 	if here then stay = { map = here, side = "world" } end
 	Sides.Turn("world")

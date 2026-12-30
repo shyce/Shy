@@ -377,13 +377,21 @@ local function Sweep(entry, book, me, moving)
 	for _, name in ipairs(entry.members) do leaving[name] = true end
 	local uses = Uses(entry)
 	for _, name in ipairs(uses) do leaving[name] = true end
+	-- What the addons that stay use, directly or through a library in `leaving`.
 	local still = {}
+	local function Need(name)
+		local function Take(dep)
+			if dep and not still[dep] then
+				still[dep] = true
+				if C_AddOns.DoesAddOnExist(dep) and On(dep) then Need(dep) end
+			end
+		end
+		for _, dep in ipairs({ C_AddOns.GetAddOnDependencies(name) }) do Take(dep) end
+		for _, dep in ipairs({ C_AddOns.GetAddOnOptionalDependencies(name) }) do Take(dep) end
+	end
 	for i = 1, C_AddOns.GetNumAddOns() do
 		local name = C_AddOns.GetAddOnInfo(i)
-		if name and not leaving[name] and On(name) then
-			for _, dep in ipairs({ C_AddOns.GetAddOnDependencies(name) }) do still[dep] = true end
-			for _, dep in ipairs({ C_AddOns.GetAddOnOptionalDependencies(name) }) do still[dep] = true end
-		end
+		if name and not leaving[name] and On(name) then Need(name) end
 	end
 	local with = book.with[entry.name] or {}
 	local swept = false

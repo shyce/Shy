@@ -71,6 +71,7 @@
 --                                          -- the theme's); Theme.Scoped(frame) -> its r, g, b, or nil
 --   Theme.Inks(frame, map)                 -- under the frame, swaps each color table that is a key in `map` for the
 --                                          -- map's color (nil: back to the theme's)
+--   Theme.InksOnce(fn)                     -- fn makes many Theme.Inks calls; the regions are checked once, at its end
 -- color: a table above (by reference), any { r, g, b, a }, a function returning r, g, b, or plain numbers.
 -- A later direct SetVertexColor/SetTextColor is detected and wins; a direct SetColorTexture can't be.
 -- With a gradient on, art tinted in the accent gets it across its width. If an animation changes the art's alpha, the
@@ -1787,7 +1788,11 @@ end
 --   lean    a color counts as made from the accent if it changes by at least this share of the accent's change
 --   far     test accents. The one further from yours is used to find that out
 --   at      LUT sample -> its palette
---   fines   color -> its tables for the ramp, false if it isn't made from the accent
+--   fines   color -> its tables for the ramp (see Fine), and what Auto found:
+--             plain     true: it isn't made from the accent
+--             tested    the LUT.made of that test
+--             r, g, b   a color function's result then. A function can also read something else, such as a panel's look,
+--                       which changes a few frames after the ramp. With another result it's tested and sampled again.
 local AUTO = { lean = 0.17, of = -1, at = {}, fines = setmetatable({}, { __mode = "k" }), base = {}, keys = {}, n = 0,
 	far = { { 0.90, 0.25, 0.20 }, { 0.20, 0.40, 0.90 } } }
 -- Copies the theme's palette, to restore it after: keys[n] is a color table, base[n] its values.
@@ -1842,10 +1847,6 @@ local function Fresh()
 		if d > span then far, span = c, d end
 	end
 	AUTO.probe, AUTO.span = Made(far[1], far[2], far[3], AUTO.probe), span
-	-- Colors that didn't follow the old accent get tested again.
-	for color, fine in pairs(AUTO.fines) do
-		if not fine then AUTO.fines[color] = nil end
-	end
 end
 -- Runs a color function with palette p in place. Returns r, g, b, or nil on an error.
 local function Asked(p, color)
@@ -1889,24 +1890,39 @@ local function Auto(color)
 	if color == Theme.AccentSolid then return nil end
 	Fresh()
 	local fine = AUTO.fines[color]
-	if fine ~= nil then return fine or nil end
-	local r1, g1, b1, r2, g2, b2
+	local r2, g2, b2
+	if kind == "function" then
+		local ok
+		ok, r2, g2, b2 = pcall(color)
+		if not (ok and type(r2) == "number" and type(g2) == "number" and type(b2) == "number") then r2, g2, b2 = nil, nil, nil end
+	end
+	if fine and (kind == "table" or (fine.r == r2 and fine.g == g2 and fine.b == b2)) then
+		if not fine.plain then return fine end
+		-- A color that didn't follow the old accent may follow the new one.
+		if fine.tested == LUT.made then return nil end
+	end
+	local r1, g1, b1
 	if kind == "table" then
 		local own = AUTO.probe.of[color]
 		if own then r1, g1, b1, r2, g2, b2 = own[1], own[2], own[3], color[1], color[2], color[3] end
 	else
 		r1, g1, b1 = Asked(AUTO.probe, color)
-		local ok
-		ok, r2, g2, b2 = pcall(color)
-		if not (ok and type(r2) == "number" and type(g2) == "number" and type(b2) == "number") then r2 = nil end
+	end
+	if not fine then
+		fine = {}
+		AUTO.fines[color] = fine
+	end
+	if kind == "function" then
+		fine.r, fine.g, fine.b = r2, g2, b2
+		-- Its samples are of the old result. -1 matches no LUT.made, so Fine empties the tables.
+		if fine.of then fine.of = -1 end
 	end
 	local lean = AUTO.lean * AUTO.span
-	if not (r1 and r2) or (abs(r1 - r2) < lean and abs(g1 - g2) < lean and abs(b1 - b2) < lean) then
-		AUTO.fines[color] = false
-		return nil
-	end
-	fine = { color = color }
-	AUTO.fines[color] = fine
+	fine.tested = LUT.made
+	fine.plain = not (r1 and r2) or (abs(r1 - r2) < lean and abs(g1 - g2) < lean and abs(b1 - b2) < lean)
+	if fine.plain then return nil end
+	-- Set only here: Lua 5.1 never frees a weak key that its value refers to, and most colors are plain.
+	fine.color = color
 	return fine
 end
 
@@ -2469,8 +2485,24 @@ function Theme.Inks(frame, map, alone)
 		if w then Inky.Lay(frame, w) end
 		return
 	end
+	Inky.All()
+end
+-- Checks every colored region against the maps.
+function Inky.All()
+	if Inky.held then
+		Inky.owed = true
+		return
+	end
 	local near = {}
 	for region, w in pairs(worn) do Inky.Lay(region, w, near) end
+end
+-- Theme.InksOnce(fn): fn makes many Theme.Inks calls. They check every colored region once at the end, not each time.
+function Theme.InksOnce(fn)
+	Inky.held, Inky.owed = true, false
+	local ok, err = pcall(fn)
+	Inky.held = false
+	if Inky.owed then Inky.All() end
+	if not ok then error(err, 0) end
 end
 
 -- Colors every region under the frame as if r, g, b were the accent, now and for regions colored later. nil undoes it.
@@ -4699,6 +4731,7 @@ local Seat = {
 	kept = {}, count = 0, MOST = 600,              -- cached measurements by font, size, flags, scale and text
 	faces = {},                                    -- font file -> its metrics from Shy.Faces, or false
 	SLACK = 1,                                     -- how far outside the string (units) the game's result may be
+	OFF = 0.25,                                    -- the most `mid` may be, as a share of the font size
 	STAND = "8",                                   -- measured in place of text we can't read
 	WRAPPED = { "SetText", "SetFormattedText", "SetFont", "SetFontObject" },
 }
@@ -4787,7 +4820,10 @@ function Seat.Measure(file, size, flags, text, scale)
 			if type(a) == "table" and Seat.Number(a.left) and Seat.Number(a.bottom) and Seat.Number(a.height) and Seat.Number(tall)
 				and a.height > 0 and a.left >= -Seat.SLACK and a.left <= m.wide - m.run + Seat.SLACK then
 				m.left, m.told = a.left, true
-				m.mid = a.bottom + a.height / 2 - tall / 2
+				-- The line is about in the middle of its string. An answer far from there doesn't fit this font size, and
+				-- would put every number of this size too high or too low.
+				local mid = a.bottom + a.height / 2 - tall / 2
+				if math.abs(mid) <= size * Seat.OFF then m.mid = mid end
 			end
 		end
 	end

@@ -57,7 +57,7 @@ F.K = K
 local list, state, item = {}, nil, nil
 local job                   -- the ranking being worked out (F.Rank makes it)
 local weighed = {}          -- [item or GOLD] = finished ranking
-local asOf = {}             -- [item or GOLD] = what it was based on (Facts)
+local asOf = {}             -- [item or GOLD] = what it was based on (Facts). guessed: some travel times were missing
 local known = 0             -- goes up when travel times may have changed
 local GOLD = 0
 local driver = CreateFrame("Frame")
@@ -361,8 +361,9 @@ local function Trip(farm, here)
 					place = Way.Place(camp.continent, camp.north, camp.west)
 					campPlace[camp] = place
 				end
-				farm.places[#farm.places + 1] = place
-				farm.of[place] = camp
+				local index = #farm.places + 1   -- what a journey's goal gives
+				farm.places[index] = place
+				farm.of[index] = camp
 			end
 		end
 	end
@@ -421,7 +422,7 @@ local function Publish()
 	settling = nil
 	local kept = {}
 	for _, farm in ipairs(farms) do
-		if farm.going == "working" then farm.going, farm.paused = nil, nil end
+		if farm.going == "working" then farm.going, farm.paused, mine.guessed = nil, nil, true end
 		if not farm.cut and Reckon(farm) then kept[#kept + 1] = farm end
 	end
 	farms = kept
@@ -764,9 +765,17 @@ function F.For(want)
 	return weighed[want or GOLD], state == "working"
 end
 
-Shy:On("SHY_TERRAIN", function()
-	known = known + 1
-	ClearTrips()
+Shy:On("SHY_TERRAIN", function(why)
+	-- "found" answers what was still being worked out, and "floor" is only about where you are. Neither changes a travel
+	-- time that's final, so only the rankings that were done without some of theirs are out of date.
+	if why == "found" then
+		for want, facts in pairs(asOf) do
+			if facts.guessed then asOf[want] = nil end
+		end
+	elseif why ~= "floor" then
+		known = known + 1
+		ClearTrips()
+	end
 	F.Terrain()
 end)
 -- From ShyAuction. Prices come in bursts, so they're only queued here.

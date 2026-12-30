@@ -32,9 +32,6 @@ local TOP = FOOT - STRIP        -- where our panel starts
 local HEAD = TOP + STRIP + UI.LINE   -- where the list's background starts
 ns.METER = { foot = FOOT, top = TOP }
 local TEXT = UI.TITLE_SIZE
-local ICON = 24                 -- size of a bar's icon frame (DamageMeterEntry.xml)
-local RIM = 1                   -- a bar's inset in its row (DamageMeterEntry.lua, SetupDefaultStyle)
-local TIP = 2                   -- width of the bright edge at the end of a bar
 
 local WHOLE = { 0, 0, 0, 0 }
 -- The game's fold button, from its XML: width, height, x and y from the header's top right. mark: its margin around
@@ -97,22 +94,27 @@ local function PaintIcon(kit, entry)
 	if art then kit:Art(icon, CLASSES, art) end
 end
 
--- A bar shorter than the icon cuts it off, so the border goes around the part you can see ("seen").
+-- How far each row's bar and icon are drawn below the row, so they touch the next one (UI.BarReach).
+local reaches = setmetatable({}, { __mode = "k" })   -- entry -> reach
+-- list: a window or a breakdown. The Thin style keeps the game's layout, gaps included.
+local function Reach(list)
+	if list:GetStyle() == Enum.DamageMeterStyle.Thin then return 0 end
+	return UI.BarReach(list:GetBarSpacing())
+end
+
+-- The icon is a square as tall as its bar. The game's is always 24 wide, and a shorter bar cuts off its top and bottom.
+-- The bar is anchored to the icon, so it moves along.
 local iconPlates = setmetatable({}, { __mode = "k" })   -- entry -> options for kit:Plate
 local function PaintIconBorder(kit, entry, list)
-	local seen = ns.Own(kit, entry.Icon, "seen", function(owner)
-		local t = owner:CreateTexture(nil, "BACKGROUND")
-		t:SetPoint("CENTER")
-		return t
+	local seen = ns.Own(kit, entry.Icon, "seen", function(owner)   -- the icon's place, for its border
+		return owner:CreateTexture(nil, "BACKGROUND")
 	end)
-	local tall = math.min(ICON, list:GetBarHeight())
-	-- A look with `whole` rows shrinks the icon to the bar's height instead.
-	local rows = UI.LookSays("rows")
-	local whole = rows ~= nil and rows.whole == true
-	if whole then kit:Place(entry.Icon.Icon, tall, tall, { "LEFT", entry.Icon, "LEFT", 0, 0 }) end
-	seen:ClearAllPoints()
-	seen:SetPoint(whole and "LEFT" or "CENTER")
-	seen:SetSize(whole and tall or ICON, tall)
+	local reach = Reach(list)
+	reaches[entry] = reach
+	local tall = list:GetBarHeight() + reach
+	kit:Place(entry.Icon.Icon, tall, tall, { "LEFT", entry.Icon, "LEFT", 0, -reach / 2 })
+	seen:SetPoint("LEFT", 0, -reach / 2)
+	seen:SetSize(tall, tall)
 	local opts = iconPlates[entry]
 	if not opts then
 		opts = { to = seen, fill = C.panel, over = true }
@@ -136,49 +138,58 @@ end
 function PaintFace(kit, entry, set)
 	local bar = entry.StatusBar
 	local fill = bar:GetStatusBarTexture()
-	set.track:ClearAllPoints()
-	set.track:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, RIM)
-	set.track:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, -RIM)
+	set.track:SetAllPoints(bar)
 	local face = ns.Own(kit, bar, "face", function(owner)
 		local t = owner:CreateTexture(nil, "ARTWORK", nil, 2)
 		Shy.Skin.Hatch(t)
-		t:SetPoint("TOPLEFT", fill, "TOPLEFT", 0, RIM)
-		t:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", 0, -RIM)
+		t:SetAllPoints(fill)
 		return t
 	end)
 	faces[entry] = face
 	FaceColor(entry)
-	local lit = ns.Own(kit, bar, "faceLit", function(owner)
-		local t = owner:CreateTexture(nil, "ARTWORK", nil, 3)
-		t:SetColorTexture(1, 1, 1, 0.16)
-		t:SetHeight(1)
-		t:SetPoint("TOPLEFT", face, "TOPLEFT")
-		t:SetPoint("TOPRIGHT", face, "TOPRIGHT")
-		return t
-	end)
-	local shade = ns.Own(kit, bar, "faceShade", function(owner)
-		local t = owner:CreateTexture(nil, "ARTWORK", nil, 3)
-		t:SetColorTexture(0, 0, 0, 0.4)
-		t:SetHeight(1)
-		t:SetPoint("BOTTOMLEFT", face, "BOTTOMLEFT")
-		t:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT")
-		return t
-	end)
-	local tip = ns.Own(kit, bar, "faceTip", function(owner)
-		local t = owner:CreateTexture(nil, "ARTWORK", nil, 4)
-		t:SetColorTexture(1, 1, 1, 0.3)
-		t:SetWidth(TIP)
-		t:SetPoint("TOPRIGHT", face, "TOPRIGHT")
-		t:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT")
-		return t
-	end)
-	local rows = UI.LookSays("rows")
-	if rows and rows.plain then
-		lit:Hide()
-		shade:Hide()
-		tip:Hide()
+	local shines = UI.BarShines()
+	for _, part in ipairs(UI.BAR_SHINE) do
+		ns.Own(kit, bar, part.key, function(owner) return part.Make(owner, face) end):SetShown(shines)
 	end
-	return face, lit, shade, tip
+end
+
+-- The opaque texture behind your pinned bar. The rest of the bar is see-through, and the row under it would show.
+local backs = setmetatable({}, { __mode = "k" })   -- entry -> texture
+local function PaintBack(kit, entry)
+	backs[entry] = ns.Own(kit, entry, "back", function(owner)
+		local t = owner:CreateTexture(nil, "BACKGROUND", nil, -8)
+		t:SetPoint("TOPLEFT")
+		Shy.Theme.Paint(t, UI.colors.panel, 1)
+		return t
+	end)
+end
+
+-- Places the bar, the name and the number by UI.BAR_ROW. The game anchors them in UpdateStyle, for each of its bar styles.
+-- The Thin style has the text above the bar, so it keeps the game's anchors.
+-- on: false puts the game's anchors back.
+local function PlaceRow(entry, on)
+	local thin = entry:GetStyle() == Enum.DamageMeterStyle.Thin
+	-- The game's row clips its children (clipChildren in DamageMeterEntry.xml). That would cut off the part of the bar and
+	-- the icon below the row, which closes the gap to the next one.
+	entry:SetClipsChildren(thin or not on)
+	local back = backs[entry]
+	if back then back:SetPoint("BOTTOMRIGHT", 0, thin and 0 or -(reaches[entry] or 0)) end
+	if thin then return end
+	local bar, icon, row = entry.StatusBar, entry.Icon.Icon, UI.BAR_ROW
+	-- Without an icon the bar starts at the row's left end. Whether there is one can be secret.
+	local pictured = icon:IsShown()
+	if issecretvalue(pictured) then pictured = true end
+	if pictured then
+		local gap = on and row.icon or entry:GetStyle() == Enum.DamageMeterStyle.Bordered and 5 or 0
+		bar:SetPoint("LEFT", icon, "RIGHT", gap, 0)
+	end
+	-- The game leaves 1 free above and below the bar (SetupDefaultStyle). Ours goes from the row's top to the next row.
+	-- Both edges are the bar's: textures reaching past it would round to other pixels, and a line would show between bars.
+	bar:SetPoint("TOP", 0, on and 0 or -1)
+	bar:SetPoint("BOTTOMRIGHT", -4, on and -(reaches[entry] or 0) or 1)
+	bar.Name:SetPoint("LEFT", on and row.inset or 2, 0)
+	bar.Name:SetPoint("RIGHT", bar.Value, "LEFT", on and -row.between or -25, 0)
+	bar.Value:SetPoint("RIGHT", on and -row.inset or -3, 0)
 end
 
 -- Blizzard keeps changing the shadows' alpha, so hiding them wouldn't last. They get a clear texture instead.
@@ -187,12 +198,9 @@ function PaintShadows(kit, bar)
 	kit:Art(bar.BackgroundEdge, CLEAR)
 end
 
--- The mark on your own bar ("Mark your bar"): a bright outline and a faint light over it.
--- line, wash: alpha of the two. sides: the outline's anchors, and true for the horizontal ones.
+-- The mark on your own bar (UI.BarMine). on: the option "Mark your bar".
 -- marks: entry -> { frame, on }. Rows refresh several times a second in combat, so `on` keeps us from setting it again.
-local MINE = { on = true, line = 0.75, wash = 0.07, marks = setmetatable({}, { __mode = "k" }),
-	sides = { { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
-		{ "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } } }
+local MINE = { on = true, marks = setmetatable({}, { __mode = "k" }) }
 
 local function Mine(entry)
 	local mark = MINE.marks[entry]
@@ -206,30 +214,8 @@ local function Mine(entry)
 end
 
 local function PaintMine(kit, entry)
-	local frame = ns.Own(kit, entry.StatusBar, "mine", function(owner)
-		local f = CreateFrame("Frame", nil, owner)
-		f:SetPoint("TOPLEFT", owner, "TOPLEFT", 0, RIM)
-		f:SetPoint("BOTTOMRIGHT", owner, "BOTTOMRIGHT", 0, -RIM)
-		local wash = f:CreateTexture(nil, "BACKGROUND")
-		wash:SetAllPoints()
-		f.wash, f.lines = wash, {}
-		for i, side in ipairs(MINE.sides) do
-			local line = f:CreateTexture(nil, "ARTWORK")
-			line:SetPoint(side[1])
-			line:SetPoint(side[2])
-			if side[3] then line:SetHeight(1) else line:SetWidth(1) end
-			f.lines[i] = line
-		end
-		return f
-	end)
-	-- A look can override the alphas in MINE.
-	local rows = UI.LookSays("rows")
-	local says = rows and rows.mine or MINE
-	Shy.Theme.Paint(frame.wash, C.text, says.wash)
-	for _, line in ipairs(frame.lines) do
-		Shy.Theme.Paint(line, C.text, says.line)
-		line:SetShown(says.line > 0)
-	end
+	local frame = ns.Own(kit, entry.StatusBar, "mine", UI.BarMine)
+	frame:Look()
 	local mark = MINE.marks[entry]
 	if not mark then
 		mark = { frame = frame }
@@ -237,6 +223,30 @@ local function PaintMine(kit, entry)
 	end
 	mark.on = nil   -- ns.Own just showed the frame, so make Mine set it again
 	Mine(entry)
+end
+
+-- Replaces a player's name with one that never ends in "..." (UI.BarName), in the same place. The game's string stays, with
+-- alpha 0. Not for the breakdown's bars, which have spells. The text can be secret, so it's only passed on.
+local names = setmetatable({}, { __mode = "k" })   -- entry -> our font string
+
+local function PaintName(m, kit, entry)
+	if not entry.SetSuppressIcon then return end   -- only DamageMeterSourceEntryMixin has it
+	local name = entry.StatusBar.Name
+	ns.Own(kit, entry.StatusBar, "name", function(bar)
+		local words, clip = UI.BarName(bar)
+		clip:SetAllPoints(name)
+		names[entry] = words
+		hooksecurefunc(name, "SetText", function(_, text)
+			if m.on then words:SetText(text) end
+		end)
+		hooksecurefunc(entry, "SetTextScale", function(_, scale) words:SetTextScale(scale) end)
+		return clip
+	end)
+	local words = names[entry]
+	UI.BarWords(words)
+	words:SetTextScale(name:GetTextScale())
+	words:SetText(name:GetText())
+	kit:Hide(name)
 end
 
 -- list: the window or breakdown the bar is in.
@@ -254,19 +264,47 @@ local function PaintEntry(m, kit, entry, list)
 		end)
 		-- Changing the bar style in Edit Mode resets the shadows.
 		hooksecurefunc(entry, "UpdateStyle", function(self)
-			if m.on then PaintShadows(m.kit, self.StatusBar) end
+			if not m.on then return end
+			PaintShadows(m.kit, self.StatusBar)
+			PlaceRow(self, true)
 		end)
 	end
 	PaintIcon(kit, entry)
 	PaintIconBorder(kit, entry, list)
+	PlaceRow(entry, true)
 	if kit:Has(bar) then return end
 	PaintFace(kit, entry, kit:Bar(bar, { track = "ground" }))
 	PaintShadows(kit, bar)
 	PaintMine(kit, entry)
-	if kit:BarWords(bar.Name) and kit:BarWords(bar.Value) then return end
-	local _, size = bar.Name:GetFont()
-	kit:FontObject(bar.Name, UI.NameFont(math.floor(size + 0.5), "OUTLINE"))   -- NameFont covers every alphabet
-	ns.Number(kit, bar.Value)
+	UI.BarWords(bar.Name, kit)
+	UI.BarWords(bar.Value, kit)
+	PaintName(m, kit, entry)
+end
+
+-- Places your own bar, which the game pins to the list's top or bottom edge while your row is scrolled out of view. The
+-- game puts it 4 past the edge (ShowLocalPlayerEntry), where it covers parts of two rows. Ours covers exactly one row
+-- when the list is a whole number of rows tall.
+-- earlier: true pins it to the top. on: false puts the game's anchors back.
+local function PinRow(window, earlier, on)
+	local entry, list = window.MinimizeContainer.LocalPlayerEntry, window:GetScrollBox()
+	on = on and window:GetStyle() ~= Enum.DamageMeterStyle.Thin
+	local side = earlier and "TOP" or "BOTTOM"
+	local y = earlier and (on and 0 or 4) or on and (reaches[entry] or 0) or -4
+	entry:ClearAllPoints()
+	entry:SetPoint(side .. "LEFT", list, side .. "LEFT", 0, y)
+	entry:SetPoint(side .. "RIGHT", list, side .. "RIGHT", 0, y)
+end
+
+local pinned = setmetatable({}, { __mode = "k" })   -- window -> "TOP" or "BOTTOM", where its pinned bar was last put
+
+-- Puts the game's anchors back in every row of a window and its breakdown.
+local function FreeRow(entry) PlaceRow(entry, false) end
+local function FreeRows(window)
+	local body = window.MinimizeContainer
+	FreeRow(body.LocalPlayerEntry)
+	if pinned[window] then PinRow(window, pinned[window] == "TOP", false) end
+	window:ForEachEntryFrame(FreeRow)
+	body.SourceWindow:ForEachEntryFrame(FreeRow)
 end
 
 -- ForEachEntryFrame's arguments go through these upvalues, so no closure is made per call.
@@ -462,13 +500,14 @@ Fit.TRIM = Fit.UNDER - Fit.OVER
 
 function Fit.Window() return DamageMeter:GetPrimarySessionWindow() end
 
--- Returns the window's height without bars, a bar's height, and the gap between bars.
+-- Returns the window's height without bars, a bar's height, and the spacing between bars. The last bar's reach counts as
+-- part of the first.
 function Fit.Size()
 	local window = Fit.Window()
 	local bar, gap = window:GetBarHeight(), window:GetBarSpacing()
 	if type(bar) ~= "number" or issecretvalue(bar) then bar = DAMAGE_METER_DEFAULT_BAR_HEIGHT end
 	if type(gap) ~= "number" or issecretvalue(gap) then gap = DAMAGE_METER_DEFAULT_BAR_SPACING end
-	return Fit.HEAD + Fit.OVER + Fit.UNDER, bar, gap
+	return Fit.HEAD + Fit.OVER + Fit.UNDER + Reach(window), bar, gap
 end
 
 -- How many bars the list has, or nil if that's secret.
@@ -935,6 +974,8 @@ local function PaintWindow(m, kit, window)
 	Lay(window)
 	PaintLabel(kit, body.NotActive)
 	SetHandle(kit, body.ResizeButton, true)
+	ns.ScrollBar(kit, body.ScrollBar)
+	PaintBack(kit, body.LocalPlayerEntry)
 	PaintEntry(m, kit, body.LocalPlayerEntry, window)
 	PaintEntries(m, kit, window)
 
@@ -953,6 +994,7 @@ local function PaintWindow(m, kit, window)
 	line:SetPoint("TOPRIGHT", breakdown, "TOPRIGHT", -2, -2)
 	SetHandle(kit, breakdown.ResizeButton, true)
 	ns.Close(kit, breakdown.CloseButton, nil, "piece", true)
+	ns.ScrollBar(kit, breakdown.ScrollBar)
 	PaintEntries(m, kit, breakdown)
 	GripWindows(m, window, piece, plate)
 	if Shy.Chrome and box then
@@ -973,7 +1015,9 @@ local function RecolorWindow(m, kit, window)
 	PaintLabel(kit, body.NotActive)
 	PaintIconBorder(kit, body.LocalPlayerEntry, window)
 	RecolorEntries(kit, window)
+	ns.ScrollBar(kit, body.ScrollBar)
 	local breakdown = body.SourceWindow
+	ns.ScrollBar(kit, breakdown.ScrollBar)
 	kit:Art(breakdown.Background, C.panel)
 	RecolorEntries(kit, breakdown)
 end
@@ -1041,6 +1085,10 @@ local function HookWindow(m, window)
 	hooksecurefunc(window, "SetupEntry", function(self, entry)
 		if m.on then PaintEntry(m, m.kit, entry, self) end
 	end)
+	hooksecurefunc(window, "ShowLocalPlayerEntry", function(self, earlierInList)
+		pinned[self] = earlierInList and "TOP" or "BOTTOM"
+		if m.on then PinRow(self, earlierInList, true) end
+	end)
 	hooksecurefunc(body.SourceWindow, "Refresh", function(self)
 		if m.on then PaintEntries(m, m.kit, self) end
 	end)
@@ -1092,7 +1140,13 @@ local function HookWindow(m, window)
 		Fit.Look()
 	end)
 	hooksecurefunc(window, "SetBarSpacing", function(self)
-		if m.on and self == Fit.Window() then Fit.Look(true) end
+		if not m.on then return end
+		PaintEntry(m, m.kit, body.LocalPlayerEntry, self)
+		PaintEntries(m, m.kit, self)
+		if self == Fit.Window() then Fit.Look(true) end
+	end)
+	hooksecurefunc(body.SourceWindow, "SetBarSpacing", function(self)
+		if m.on then PaintEntries(m, m.kit, self) end
 	end)
 	-- The theme's font and text effect are set a frame after painting, and they change how wide the name is.
 	for _, set in ipairs({ "SetFontObject", "SetShadowOffset" }) do
@@ -1221,6 +1275,7 @@ ns.Module({
 			-- The kit restored the old opacity, but it may have been changed since.
 			DamageMeter:ForEachSessionWindow(function(window)
 				window:GetBackground():SetAlpha(window:GetBackgroundAlpha())
+				FreeRows(window)
 			end)
 		end
 		if Shy.Visible then Shy.Visible.Refresh() end

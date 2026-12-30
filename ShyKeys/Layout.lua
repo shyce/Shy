@@ -741,7 +741,14 @@ local function Base(jobs, build, scheme)
 		laidOut[jobs] = mine
 	end
 	local id = tostring(build) .. "|" .. scheme .. "|" .. tostring(race)
-	if mine[id] then return mine[id] end
+	local cached = mine[id]
+	if cached then
+		-- A class addon changes a `live` job's lines in its list (the hunter's pet key), so the copies are updated here.
+		for _, pair in ipairs(cached.live or EMPTY) do
+			for i, line in ipairs(pair.from) do pair.job[i] = line end
+		end
+		return cached
+	end
 	local out = {}
 	mine[id] = out
 	local near, far   -- for Nearer
@@ -790,6 +797,10 @@ local function Base(jobs, build, scheme)
 				copy.key, copy.spare, copy.asdf = key, key == job.key and job.spare or nil, asdf
 				copy.early, copy.asdfEarly, copy.stay = early, Own("asdfEarly"), copy.stay or job.stay
 				copy.by, copy.race = nil, nil
+				if copy.live then
+					out.live = out.live or {}
+					table.insert(out.live, { job = copy, from = does })
+				end
 				out[#out + 1] = copy
 			else
 				out[#out + 1] = job

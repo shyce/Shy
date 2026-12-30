@@ -340,16 +340,14 @@ function U.DruidForm(unit)
 	return nil
 end
 
-function U.RaidGroup()
-	if not IsInRaid() then return nil end
-	for i = 1, GetNumGroupMembers() do
-		local me = UnitIsUnit("raid" .. i, "player")
-		if not Secret(me) and me then
-			local _, _, subgroup = GetRaidRosterInfo(i)
-			return subgroup
-		end
-	end
-	return nil
+-- A raid member's group, 1 to 8. nil for anyone outside your raid or when it's secret.
+function U.RaidGroup(unit)
+	if not (unit and IsInRaid()) then return nil end
+	local index = UnitInRaid(unit)
+	if Secret(index) or not index then return nil end
+	local _, _, subgroup = GetRaidRosterInfo(index)
+	if Secret(subgroup) then return nil end
+	return subgroup
 end
 
 -- A raid member's role from the roster: "MAINTANK", "MAINASSIST" or nil, and whether they're master looter.

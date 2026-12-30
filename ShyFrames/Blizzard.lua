@@ -10,7 +10,8 @@ ns.Blizzard = B
 
 local BLOCKED = "alwaysBlocked"
 -- Unit switch -> the default frame it replaces. PetFrame is listed in case Edit Mode detached it from PlayerFrame.
-local FRAMES = { player = "PlayerFrame", pet = "PetFrame", target = "TargetFrame", focus = "FocusFrame", party = "PartyFrame" }
+local FRAMES = { player = "PlayerFrame", pet = "PetFrame", target = "TargetFrame", focus = "FocusFrame", party = "PartyFrame",
+	boss = "BossTargetFrameContainer" }
 
 local RAID = "CompactRaidFrameContainer"
 

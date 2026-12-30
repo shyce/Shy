@@ -1,6 +1,6 @@
 -- The buffs you give your group: one icon per buff, with how many near you need it, first in the row by the
 -- minimap. A click, or the "Buff the next friend" key, casts it on the next person who needs it, nearest first.
--- Only read out of combat: auras are secret in combat, and the buttons can't change.
+-- Hidden in combat: auras are secret there, and the buttons can't change.
 
 local ADDON, ns = ...
 local T, B, M = ns.T, ns.GroupBuffs, ns.Missing
@@ -365,6 +365,7 @@ function V.Start()
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("UNIT_AURA")
 	events:RegisterEvent("GROUP_ROSTER_UPDATE")
+	events:RegisterEvent("PLAYER_REGEN_DISABLED")
 	events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	events:RegisterEvent("PLAYER_ROLES_ASSIGNED")
 	events:RegisterEvent("UNIT_CONNECTION")
@@ -372,6 +373,13 @@ function V.Start()
 	events:RegisterEvent("UNIT_LEVEL")   -- a level-up changes the rank they can take
 	Shy.Entered(events)
 	events:SetScript("OnEvent", function(_, event, unit)
+		-- The row hides in combat, where its icons can't cast or be reread. The keybind keeps its last cast.
+		if event == "PLAYER_REGEN_DISABLED" then
+			wipe(order)
+			Fill()
+			V.Place()
+			return
+		end
 		-- Only combat ending or the group's units. Nameplates and the target fire these too.
 		if (event == "UNIT_AURA" or event == "UNIT_LEVEL")
 			and (InCombatLockdown() or not unit or not (unit == "player" or unit:find("^party%d") or unit:find("^raid%d"))) then

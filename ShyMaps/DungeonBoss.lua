@@ -1,5 +1,5 @@
 -- The journal's 3D boss model and ability rows. A row has the spell's icon and name, when it's cast, tags like
--- "Interrupt it" (J.Cues), and a description. Its height depends on the text.
+-- "Interrupt it" (J.Cues), what to do about it, and a description. Its height depends on the text.
 --   Boss.Stage(parent, bare) -> stage   the model. stage:Set(look) takes a J.Look and returns whether there's
 --                                       anything to show. bare: no background
 --   Boss.Lay(parent, y, width, spells, x) -> y   adds rows from J.Spells at y and returns the y below them
@@ -100,6 +100,14 @@ local function Lay(row, width)
 	for i = #cues + 1, #row.pills do row.pills[i]:Hide() end
 	y = y + lines * L.pillRow
 
+	row.tip:SetShown(data.tip ~= nil)
+	if data.tip then
+		row.tip:ClearAllPoints()
+		row.tip:SetPoint("TOPLEFT", x, -(y + 3))
+		row.tip:SetWidth(room)
+		row.tip:SetText(data.tip)
+		y = y + 3 + math.max(L.says, math.ceil(row.tip:GetStringHeight() or 0))
+	end
 	local said = says ~= ""
 	row.says:SetShown(said)
 	if said then
@@ -111,7 +119,7 @@ local function Lay(row, width)
 	end
 	local tall = math.max(L.least, y + L.foot)
 	-- A single line is centered on the icon.
-	if lines == 0 and not said and (beside or when == "") then
+	if lines == 0 and not said and not data.tip and (beside or when == "") then
 		row.name:ClearAllPoints()
 		row.name:SetPoint("LEFT", x, 0)
 		if beside then
@@ -140,6 +148,9 @@ local function Make(parent)
 	row.says:SetJustifyH("LEFT")
 	row.says:SetJustifyV("TOP")
 	row.says:SetWordWrap(true)
+	row.tip = UI.Text(row, "", UI.TYPE.note, false, C.text)
+	row.tip:SetJustifyH("LEFT")
+	row.tip:SetWordWrap(true)
 	row.pills = {}
 	row:SetScript("OnEnter", function(self)
 		self:Glow(true)
@@ -172,7 +183,7 @@ local function Together(spells)
 		local key = (info and info.name or tostring(data.spell)) .. "|" .. data.cues
 		local first = by[key]
 		if not first then
-			first = { spell = data.spell, when = data.when, a = data.a, b = data.b, cues = data.cues, all = {} }
+			first = { spell = data.spell, when = data.when, a = data.a, b = data.b, cues = data.cues, tip = data.tip, all = {} }
 			by[key] = first
 			out[#out + 1] = first
 		end

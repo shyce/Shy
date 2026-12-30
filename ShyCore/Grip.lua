@@ -45,6 +45,8 @@
 --             edges must stay still
 --   square    with flow: keep it square
 --
+--   Shy.HUD.GripNow(box)                  give a new box its grip and its saved size now. Otherwise that's a frame later,
+--                                         after the content was laid out for the default size.
 --   Shy.HUD.Grip(box) -> grip or nil      the bottom right handle. grip.at[point]: the others. grip.all: a list.
 --   grip:Follow()                         update the handles now, after what a function above returns has changed
 --   Shy.HUD.GripFrame(frame, opts)        handles for a game window that isn't a HUD piece (see there)
@@ -1624,7 +1626,7 @@ function Follow(g)
 			g.topLevel, g.topCount = level, count
 			top = level
 			for _, child in ipairs({ box.foreign:GetChildren() }) do
-				if not (child:IsForbidden() or Shy.Sealed(child)) then top = max(top, child:GetFrameLevel()) end
+				if Shy.CanReach(child) then top = max(top, child:GetFrameLevel()) end
 			end
 			g.top = top
 		end
@@ -1742,9 +1744,8 @@ end
 function Yield.Control(frame, depth, w, h)
 	if depth > Yield.DEPTH then return false end
 	for _, child in ipairs({ frame:GetChildren() }) do
-		-- Skip aura buttons while auras are secret: every method call on them errors then, and IsForbidden() still
-		-- returns false for them. Shy.Sealed detects that state.
-		local shown = not (child:IsForbidden() or Shy.Sealed(child)) and child:IsVisible()
+		-- Skip aura buttons while auras are secret: every method call on them errors then.
+		local shown = Shy.CanReach(child) and child:IsVisible()
 		if not issecretvalue(shown) and shown then
 			if not Yield.past[child] and child:IsObjectType("Button") and child:IsMouseOver() then
 				local cw, ch = child:GetWidth(), child:GetHeight()
@@ -2910,7 +2911,7 @@ function Grab.Free(box)
 	if f == nil or f == WorldFrame then return true end
 	for _ = 1, Grab.DEPTH do
 		if f == box or f == face then return true end
-		if f == UIParent or f:IsForbidden() or Shy.Sealed(f) then break end
+		if f == UIParent or not Shy.CanReach(f) then break end
 		f = f:GetParent()
 		if not f then break end
 	end
@@ -3141,6 +3142,8 @@ function Scanned.One(box)
 		end)
 	end
 end
+
+HUD.GripNow = Scanned.One
 
 local function Scan()
 	soon = nil

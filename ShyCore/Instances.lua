@@ -24,6 +24,7 @@ Shy.Instances = Instances
 
 local BAND = 44          -- the dark band behind the text
 local CHECK = 14         -- the checkmark
+local SIGN = 0.26        -- the sword on a card without a picture, as a share of the card's width
 
 local list, byMap
 -- Patterns for one line of Data/Instances.lua, without and with the four numbers of `cut`.
@@ -79,7 +80,19 @@ function Instances.Card(parent, width, one)
 	b.picture = b:CreateTexture(nil, "ARTWORK")
 	b.picture:SetPoint("TOPLEFT", 1, -1)
 	b.picture:SetPoint("BOTTOMRIGHT", -1, 1)
-	Instances.Picture(b.picture, one)
+	if not Instances.Picture(b.picture, one) then
+		-- No loading screen: a large, faint sword on a dark surface that's lit from above.
+		UI.Paint(b.picture, C.panel, 1)
+		b.light = b:CreateTexture(nil, "ARTWORK", nil, 1)
+		b.light:SetAllPoints(b.picture)
+		b.light:SetColorTexture(1, 1, 1, 1)
+		Shy.Gradient(b.light, "VERTICAL", 1, 1, 1, 0, 1, 1, 1, 0.06)
+		b.sign = b:CreateTexture(nil, "ARTWORK", nil, 2)
+		b.sign:SetSize(width * SIGN, width * SIGN)
+		b.sign:SetPoint("CENTER", 0, width * 0.06)
+		Shy.Hover.Glyph(b.sign, "kill")
+		UI.Tint(b.sign, Shy.Theme.Accent, 0.3)
+	end
 	b.band = b:CreateTexture(nil, "ARTWORK", nil, 1)
 	b.band:SetPoint("BOTTOMLEFT", 1, 1)
 	b.band:SetPoint("BOTTOMRIGHT", -1, 1)

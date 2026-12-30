@@ -792,9 +792,17 @@ function Run.Quests(map)
 			end
 		end
 		out[#out + 1] = { id = id, name = D.Name("quests", id) or ("Quest " .. id), state = State(id),
-			level = quest and quest.level or nil, needs = needs }
+			level = quest and quest.level or nil, xp = quest and quest.xp or nil, needs = needs }
 	end
 	return out
+end
+
+-- Danger (above) for an instance map: "city" or "land" and the faction's letter, or nil.
+function Run.Danger(map)
+	local dungeon = ByMap(map)
+	if not dungeon then return nil end
+	local how, _, whose = Danger(dungeon)
+	return how, whose
 end
 
 -- Everything the journal shows of a dungeon's quests, in run order. nil: your guides have none.
@@ -1207,7 +1215,10 @@ end
 -- Answers are saved per character in ns.char.asked ("now", "along" or "skip"). "later" is a snooze instead.
 -- Run.Dungeons opens the same window on request (`request`), with the dungeons near your level and those you picked
 -- something for. There, only the rows you change and the ones it asks about are applied.
-local ASK = { width = 500, pad = 14, top = 40, later = 2, soon = 30, pic = 64, picH = 32, gap = 10, choice = 46,
+-- A click on a row's picture or name opens the dungeon in ShyMaps' journal.
+local ASK = { width = 640, pad = 14, top = 40, later = 2, soon = 30, pic = 64, picH = 32, gap = 10, choice = 46,
+	journal = 130,   -- the Dungeon journal button
+	link = 10,       -- space before "Bosses and loot"
 	choiceH = 20, sub = 24, row = 40, sign = 12, between = 10, done = 96, every = 120, foot = 34,
 	-- later: seconds until it tries again when it can't ask. soon: guide steps ahead that count as coming up.
 	-- reach: on request, how many levels above you a dungeon may start.
@@ -1446,6 +1457,28 @@ end
 
 local Refresh   -- defined below
 
+-- ShyMaps, if it has the dungeon journal.
+local function Journal()
+	local maps = Shy.addons.Maps
+	return maps and maps.Dungeon and maps or nil
+end
+
+-- Opens the journal on a dungeon, or on its list. The window would cover it, so it closes, unless you've picked
+-- something that isn't applied yet.
+local function Read(map)
+	local maps = Journal()
+	if not maps then return end
+	local changed = false
+	for _, dungeon in ipairs(shown) do
+		local pick = Pick(dungeon)
+		local before = pick.was
+		if pick.asking then before = "later" end
+		if pick.how ~= before or pick.own then changed = true end
+	end
+	if not changed then Answer(true) end
+	maps:Dungeon(map)
+end
+
 -- Lists the dungeon's quests still to do.
 local function RowTip(row)
 	local dungeon = row.dungeon
@@ -1540,12 +1573,22 @@ local function Row(i)
 		return left and (left .. " left") or (put:sub(1, 1):upper() .. put:sub(2))
 	end })
 	row.later:SetPoint("TOPRIGHT", 0, -(ASK.sub - 3))
-	row.over = CreateFrame("Frame", nil, row)
+	row.link = UI.Text(row, "Bosses and loot", UI.TYPE.note, true, Theme.Accent)
+	row.link:SetPoint("LEFT", row.facts, "RIGHT", ASK.link, 0)
+	row.over = CreateFrame("Button", nil, row)
 	row.over:SetPoint("TOPLEFT")
 	row.over:SetSize(inner - (ASK.choice * #PICKS + 4) - 8, ASK.row - 4)
-	row.over:EnableMouse(true)
-	row.over:SetScript("OnEnter", function() RowTip(row) end)
-	row.over:SetScript("OnLeave", function() UI.TipHide(row) end)
+	row.over:SetScript("OnEnter", function()
+		UI.Ink(row.link, C.head)
+		RowTip(row)
+	end)
+	row.over:SetScript("OnLeave", function()
+		UI.Ink(row.link, Theme.Accent)
+		UI.TipHide(row)
+	end)
+	row.over:SetScript("OnClick", function()
+		if row.dungeon and row.dungeon.map then Read(row.dungeon.map) end
+	end)
 	rows[i] = row
 	return row
 end
@@ -1617,8 +1660,15 @@ local function Fill()
 			if not L.Done(id) then count = count + 1 end
 		end
 		if count > 0 then facts[#facts + 1] = count == 1 and "1 quest" or (count .. " quests") end
+		local maps = dungeon.map and Journal()
+		local worth = maps and maps.DungeonWorth and maps:DungeonWorth(dungeon.map)
+		local chance = worth and worth.chance and math.floor(worth.chance * 100 + 0.5) or 0
+		if chance >= 1 then facts[#facts + 1] = chance .. "% upgrade chance" end
+		row.link:SetShown(maps ~= nil)
 		row.facts:SetText(table.concat(facts, "  \194\183  "))
-		row.facts:SetWidth(room)
+		row.facts:SetWidth(0)
+		row.facts:SetWidth(math.max(1, math.min(math.ceil(row.facts:GetStringWidth()) + 1,
+			room - (maps and row.link:GetStringWidth() + ASK.link or 0))))
 		local danger, _, whose = Danger(dungeon)
 		row.danger = danger
 		row.warn:SetShown(danger ~= nil)
@@ -1650,6 +1700,9 @@ local function Fill()
 	ask.every:ClearAllPoints()
 	ask.every:SetPoint("TOPLEFT", body, "TOPLEFT", ASK.pad, -y)
 	ask.every:SetShown(request)
+	ask.journal:ClearAllPoints()
+	ask.journal:SetPoint("TOPLEFT", body, "TOPLEFT", ASK.pad + (request and ASK.every + 6 or 0), -y)
+	ask.journal:SetShown(Journal() ~= nil)
 	UI.BodyFit(ask, ASK.width, y + ASK.foot)
 	Refresh()
 end
@@ -1692,6 +1745,7 @@ local function CreateAsk()
 	ask.allWords:SetPoint("RIGHT", ask.all, "LEFT", -8, 0)
 	ask.done = UI.Button(ask.face, "Done", ASK.done, function() Answer(false) end)
 	ask.every = UI.Button(ask.face, "Every dungeon", ASK.every, function(self) Run.Pick(self) end)
+	ask.journal = UI.Button(ask.face, "Dungeon journal", ASK.journal, function() Read(nil) end)
 	-- The window opens by itself, so the gamepad must not start on the choice for all rows.
 	UI.PadFirst(ask, function()
 		for _, row in ipairs(rows) do

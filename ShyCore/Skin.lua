@@ -2662,14 +2662,15 @@ function Slot.GameBar(look)
 	local _, art = GAME.StyleOf(GAME.button, look or Look())
 	return art and GAME.bar or nil
 end
--- Returns whether Blizzard's main bar is set to hide its art, and whether the current layout is one of the game's.
--- Without ShyDock it always is.
+-- Returns whether Blizzard's main bar is set to hide its art, and whether the bars are drawn like Blizzard's: on the
+-- game's layouts, and on Edit Mode layouts you made while the look uses the game's art. Always without ShyDock.
 function Slot.GameWay()
 	local main = rawget(_G, "MainActionBar")
 	local hidden = main and rawget(main, "hideBarArt")
 	if issecretvalue(hidden) then hidden = false end
 	local console = Shy.Console
 	return hidden and true or false, not console.Present() or console.GameLayout() == true
+		or (Shy.UI.LookGameArt() and not console.Active())
 end
 -- Colors Blizzard's bar art with the look's metal. It stays uncolored without ShySkin or if the player picked "native".
 -- over: the frame a gradient runs across. nil: the texture's parent.

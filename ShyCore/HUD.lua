@@ -360,6 +360,8 @@ HUD.FEEL = FEEL
 local SNAP = FEEL.snap
 local SEAM = FEEL.seam
 HUD.SEAM = SEAM
+-- Where the boss frames go without a layout of ours: their top right corner, from the screen's top right corner.
+HUD.BOSSES = { x = -316, y = -196 }
 -- The seam in UIParent units, rounded to whole screen pixels.
 function HUD.Seam()
 	local per = Shy.Per(UIParent)
@@ -773,13 +775,14 @@ function Edge.Sink(box)
 end
 
 -- The same as Edge.Sink for one of our pieces, but only while it's at the home its addon created it with. If a layout
--- gave it another one, that already leaves room for the bars. 0 for windows and for boxes with `follow`.
+-- gave it another one, that already leaves room for the bars. 0 for windows and for boxes with `follow`, and in a layout
+-- where nothing moves for the bars (HUD.EdgeLaid's fn returns math.huge).
 function Edge.Made(box)
 	local p, made = box.defaultPoint, box.madePoint
 	if box.window or box.followFn or type(p) ~= "table" or type(made) ~= "table" then return 0 end
 	if p ~= made and not (p[1] == made[1] and p[2] == made[2] and p[3] == made[3] and p[4] == made[4]) then return 0 end
 	local relative = p[2]
-	if type(relative) ~= "string" then return 0 end
+	if type(relative) ~= "string" or Edge.laid and Edge.laid("top") == math.huge then return 0 end
 	if relative:sub(1, 3) == "TOP" then return HUD.Stacked(Edge.hosts.top, "BOTTOM") end
 	if relative:sub(1, 6) == "BOTTOM" then return -HUD.Stacked(Edge.hosts.foot, "TOP") end
 	return 0
@@ -905,8 +908,8 @@ for _, name in pairs(Stacks.FRAMES) do
 end
 
 -- fn(edge) returns the room a layout already left for the bars docked to that edge ("top" or "foot") when it placed the
--- game's frames, in UIParent units. Those frames then move only by the rest (Edge.Sink). Call it again when the result
--- changes.
+-- game's frames, in UIParent units. Those frames then move only by the rest (Edge.Sink). math.huge: no frame and none of
+-- our pieces move for the bars. Call it again when the result changes.
 function HUD.EdgeLaid(fn)
 	Edge.laid = fn
 	Edge.Resink()
@@ -7573,8 +7576,13 @@ function HUD.AnchorGame(frame, point, to, toPoint, x, y)
 		box.laid = (box.laid or 0) + 1
 	end
 	if not (box and (box.placed or DockSide(box))) then
-		frame:ClearAllPointsBase()
-		frame:SetPointBase(point, to, toPoint, x, y)
+		if frame.ClearAllPointsBase and frame.SetPointBase then
+			frame:ClearAllPointsBase()
+			frame:SetPointBase(point, to, toPoint, x, y)
+		else
+			frame:ClearAllPoints()
+			frame:SetPoint(point, to, toPoint, x, y)
+		end
 	end
 	if box then HUD.Apply(box) end
 end
@@ -8432,6 +8440,23 @@ function HUD.SetHome(box, point, scale, size)
 	end
 	HUD.Apply(box)
 	watch.Due(box)   -- a game frame with a home given by an addon gets no outline
+end
+
+-- Makes a piece use its home (HUD.SetHome) instead of docking to the host in its definition. The player can still dock it.
+-- Fires "SHY_HUD_FIXED" when that changes. Call it before HUD.SetHome.
+--   room   { width, height, growsRight }: the room it has there, in UIParent units, kept as box.fixed. nil: it docks to
+--          the host in its definition again
+function HUD.Fix(box, room)
+	local was = box.fixed
+	if room == nil and was == nil then return end
+	if room and was and was[1] == room[1] and was[2] == room[2] and was[3] == room[3] then return end
+	if room and not was then
+		box.madeDock, box.dock = box.dock, nil
+	elseif not room then
+		box.madeDock, box.dock = nil, box.madeDock
+	end
+	box.fixed = room and { room[1], room[2], room[3] } or nil
+	Shy:Fire("SHY_HUD_FIXED", box)
 end
 
 -- Whether a Shy addon has given a game frame its home, so the game's layout has no say in its position.

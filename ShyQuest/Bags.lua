@@ -287,7 +287,7 @@ local talking = false        -- a quest window is open
 -- Deleting an item a quest still needs
 -- The game only warns about items it marks as quest items (questWarn). For the rest, this panel shows under the
 -- delete dialog and names the quest.
-local DIALOGS = { "DELETE_ITEM", "DELETE_GOOD_ITEM" }
+local DIALOGS = { "DELETE_ITEM", "DELETE_GOOD_ITEM", "DELETE_GOOD_ITEM_GAMEPAD" }
 local plate
 
 -- The title of the quest in your log that needs an item, or nil. Includes quests that have enough of it, because
@@ -318,10 +318,15 @@ local function Plate()
 	return plate
 end
 
-local function Deleting(questWarn)
+-- itemGUID: nil if the game doesn't send it. Then the item is on the cursor. In gamepad mode it never is.
+local function Deleting(questWarn, itemGUID)
 	if questWarn == 1 then return end
-	local kind, id = GetCursorInfo()
-	if kind ~= "item" then return end
+	local id = itemGUID and C_Item.GetItemIDByGUID(itemGUID)
+	if not id then
+		local kind, held = GetCursorInfo()
+		if kind ~= "item" then return end
+		id = held
+	end
 	local title = Bags.NeededBy(id)
 	if not title then return end
 	for _, which in ipairs(DIALOGS) do
@@ -363,11 +368,11 @@ end
 Shy.Entered(events)
 local SHOPS = { MERCHANT_SHOW = true, GOSSIP_SHOW = true, QUEST_GREETING = true, QUEST_DETAIL = true, QUEST_PROGRESS = true,
 	QUEST_COMPLETE = true }
-events:SetScript("OnEvent", function(_, event, _, message, _, questWarn)
+events:SetScript("OnEvent", function(_, event, _, message, _, questWarn, itemGUID)
 	if not ns.char then return end
 	if event == "DELETE_ITEM_CONFIRM" then
 		-- The game may not have shown its dialog yet.
-		C_Timer.After(0, function() Deleting(questWarn) end)
+		C_Timer.After(0, function() Deleting(questWarn, itemGUID) end)
 		return
 	end
 	if SHOPS[event] then Shop(event) end

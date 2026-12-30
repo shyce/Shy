@@ -203,8 +203,8 @@ end
 local function Down(was, strata, ...)
 	for i = 1, select("#", ...) do
 		local child = select(i, ...)
-		-- Skip aura buttons while auras are secret: method calls on them error then (Shy.Sealed).
-		if not (child:IsForbidden() or Shy.Sealed(child)) then
+		-- Skip aura buttons while auras are secret: method calls on them error then.
+		if Shy.CanReach(child) then
 			local own = child:GetFrameStrata()
 			if not issecretvalue(own) and own == was and not stood[child] then child:SetFrameStrata(strata) end
 			Down(was, strata, child:GetChildren())
@@ -747,7 +747,7 @@ local function Took(unit)
 	local frame, n = foci and foci[1], 0
 	if frame == WorldFrame then return unit.through == true end
 	while frame and n < L.DEPTH do
-		if frame == WorldFrame or frame:IsForbidden() then return false end
+		if frame == WorldFrame or not Shy.CanReach(frame) then return false end
 		local of = byFrame[frame]
 		-- A resize handle is no child of its piece, but has it in `box`.
 		if not of and type(frame.box) == "table" then of = L.Of(frame.box) end

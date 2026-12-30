@@ -2049,10 +2049,12 @@ end
 --        sign: a key of Maps.SIGNS or Shy.Hover.GLYPHS, a subject with a painted icon (Shy.Art), nil for an empty plate,
 --        or { sheet, cell, cols, rows, subject } for another addon's sheet, with mipmaps. `subject`'s painted icon is used
 --        first if there is one. Painted icons have no plate and keep their colors.
+--        { display = id }: the portrait of a creature, by its display ID, inside the ring.
 --        color: a table or a function, like Theme.Accent. ink: the sign's color, if it's different.
 -- The art is Mark.blp, a sheet of 64 px cells.
 local SHEET = Shy.MEDIA .. "Mark"
 local GLYPH_SHARE = 0.56     -- a Shy.Hover glyph's size, as a share of the mark's
+local PORTRAIT_SHARE = 0.88  -- a portrait's size, as a share of the mark's
 local COLS, ROWS = 8, 4
 local CELL = { badge = 0, lit = 1, ring = 2, bloom = 3, flight = 4, sail = 5, tram = 6, zeppelin = 7, shut = 8, open = 9,
 	pin = 10 }
@@ -2095,12 +2097,28 @@ function Maps.Mark(parent, size)
 	plate:SetAllPoints()
 	local face = mark:CreateTexture(nil, "BORDER", nil, 1)
 	face:SetAllPoints()
-	local bezel = mark:CreateTexture(nil, "BORDER", nil, 2)
+	local bezel = mark:CreateTexture(nil, "BORDER", nil, 3)
 	bezel:SetAllPoints()
 	sign = mark:CreateTexture(nil, "ARTWORK")
 	sign:SetAllPoints()
 	for _, region in ipairs({ bloom, plate, face, bezel }) do UI.Mipped(region, SHEET) end
+	local portrait   -- created for the first mark that needs it
 	function mark:Set(name, color, lit, ink)
+		local display = type(name) == "table" and name.display or nil
+		if portrait then portrait:SetShown(display ~= nil) end
+		if display then
+			if not portrait then
+				-- Above the plate and below the ring, which covers the portrait's edge.
+				portrait = mark:CreateTexture(nil, "BORDER", nil, 2)
+				portrait:SetPoint("CENTER")
+			end
+			if portrait.display ~= display then
+				portrait.display = display
+				SetPortraitTextureFromCreatureDisplayID(portrait, display)
+			end
+			portrait:SetSize(mark:GetWidth() * PORTRAIT_SHARE, mark:GetWidth() * PORTRAIT_SHARE)
+			name = nil
+		end
 		if type(name) == "table" then name = name.subject and Shy.Art.File(name.subject) and name.subject or name end
 		if type(name) == "string" and Shy.Art.File(name) then
 			pictured, glyphed = true, false

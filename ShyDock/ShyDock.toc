@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffDock|r
 ## Notes: Your bars, chat and meter laid out as one along the bottom |cff888888/shy dock|r
 ## Author: Shyce Cream
-## Version: 6.2.6
-## X-Date: 2026-12-24
+## Version: 6.3.0
+## X-Date: 2026-12-29
 ## IconTexture: Interface\AddOns\ShyDock\Media\ShyDockMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
@@ -29,6 +29,9 @@ Cockpit.lua
 Layout.lua
 Vessel.lua
 Parts.lua
+Data\Places.lua
+Places.lua
+Before.lua
 Deck.lua
 Arrange.lua
 Drawers.lua
@@ -45,5 +48,6 @@ Picker.lua
 Grow.lua
 Pad.lua
 Update.lua
+Switch.lua
 Preview.lua
 Options.lua

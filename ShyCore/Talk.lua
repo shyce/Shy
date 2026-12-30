@@ -1545,9 +1545,11 @@ local function Choose(n)
 	end
 	PlaySound(SOUNDKIT.IG_QUEST_LIST_SELECT)
 	Talk.Refresh()
-	-- On a gamepad, move from the picked reward to Complete. B goes back to the reward.
-	local go = ui.space or ui.buttons[1]
-	if s.make == "window" and W.win and go and go:IsShown() and ui.tiles[n] then UI.PadStep(W.win, go, ui.tiles[n]) end
+	-- On a gamepad, move from the picked reward to Complete. B goes back to the reward. ui.space is Goodbye on a page with
+	-- a cost.
+	local go = ui.buttons[1]
+	if go.off or not go:IsShown() then go = ui.space end
+	if go and go:IsShown() and ui.tiles[n] then UI.PadStep(W.PadFrame(), go, ui.tiles[n]) end
 end
 
 -- A colored glow over the slot's border.
@@ -2703,6 +2705,7 @@ local function Hint()
 	end
 	-- It moved, and a gradient accent gives it another color there.
 	ui.hint:Look("lit")
+	if UI.PadOn() then UI.PadFootSoon() end   -- A on the stage does what Space does (W.PadStage)
 	if s.make == "window" and s.open then W.Foot() end
 end
 
@@ -3052,11 +3055,63 @@ local function Render()
 	if ui.box:IsVisible() then Face() end
 	ui.Missing()
 	-- Only on a new page. When just the answers change, the gamepad stays where you moved it.
-	if s.make == "window" and W.win then UI.PadFirst(W.win, W.PadStart) end
+	W.PadPage()
+end
+
+-- The frame the gamepad's navigation has during a talk.
+function W.PadFrame() return s.make == "window" and W.win or ui.box end
+
+-- Moves the gamepad to where the page starts. For every page the game shows QuestFrame or GossipFrame again, under the
+-- attic, and focuses it. Without UI.PadGo the navigation comes back to our window later, to the last control it was on
+-- there, wherever that is on the new page.
+function W.PadPage()
+	if not UI.PadOn() then return end
+	local frame = W.PadFrame()
+	UI.PadGo(frame, W.PadStart)
+	if frame ~= ui.box then return end
+	-- UIParent fades during a talk on the stage, and the navigation's cursor and the footer are on it.
+	C_Timer.After(0.1, function()
+		if not s.open or s.make == "window" then return end
+		if SmartNavigation and SmartNavigation.IsProtected then I.Solid(SmartNavigation) end
+		I.Solid(UI.PadFooter())
+	end)
+end
+
+-- The stage as a window for the gamepad. While there's more to read, A on an answer reads on, as Space does. So a press
+-- never answers a page that isn't on the screen yet.
+function W.PadStage(box)
+	UI.PadWindow(box, function() box:Hide() end)
+	UI.PadFirst(box, W.PadStart)
+	local function Reading(at)
+		return at ~= nil and at:GetParent() == ui.body and (s.revealing or not s.arrived or s.page < #s.pages)
+	end
+	UI.PadAction(box, "A", { text = function(at) return Reading(at) and "Read on" or nil end,
+		run = function(at) if Reading(at) then Advance(true) end end })
+end
+
+-- LB and RB turn the window's pages.
+function W.PadTurns(win)
+	local function Can(by)
+		local to = (W.bookAt or 1) + by
+		return s.make == "window" and W.book ~= nil and to >= 1 and to <= #W.book
+	end
+	UI.PadAction(win, "LB", { pair = "Page", text = function() return Can(-1) and "Page back" or nil end,
+		run = function() if Can(-1) then Back() end end })
+	UI.PadAction(win, "RB", { pair = "Page", text = function() return Can(1) and "Next page" or nil end,
+		run = function() if Can(1) then Advance(false) end end })
+end
+
+-- After a page turn in the window: goes to the answers once they're there, or when the turn hid the control it was on.
+function W.PadTurned()
+	if not UI.PadOn() then return end
+	local at = UI.PadAt()
+	if W.bookAt == #W.book or not (at and at:IsVisible()) then UI.PadAim(W.win, W.PadStart) end
 end
 
 -- Where the gamepad starts on a page: what Space would press, when it leads a row or an addon passed the offers. Else
--- the first row, then the page's button.
+-- the first row, then the rewards when you have to pick one, then the page's button. A reward suggested for a reason
+-- (s.whyKind) counts as picked. One that is only the first in the list doesn't. When the rows or the rewards are on a later
+-- page of the window, the arrow that goes there.
 function W.PadStart()
 	local lead = s.lead and ui.rows[s.lead]
 	if lead and not lead.off and lead:IsVisible() then return lead end
@@ -3065,6 +3120,10 @@ function W.PadStart()
 		local row = ui.rows[i]
 		if row and not row.off and row:IsVisible() then return row end
 	end
+	local pick = s.choices > 1 and (s.choice == 0 or s.suggested and not s.whyKind)
+	local tile = pick and ui.tiles[max(1, s.choice)]
+	if tile and tile:IsVisible() then return tile end
+	if (pick or s.rows > 0) and s.make == "window" and W.book and W.bookAt < #W.book then return W.pager.next end
 	return ui.space or (ui.buttons[1] and ui.buttons[1]:IsVisible() and ui.buttons[1]) or nil
 end
 
@@ -3610,6 +3669,7 @@ function Build()
 		Shut()
 		if s.kind then Close() end
 	end)
+	W.PadStage(box)
 
 	local stage = BuildStage(box)
 	BuildSeal(box)
@@ -4836,6 +4896,8 @@ function W.Build()
 		end,
 	})
 	W.win = win
+	UI.PadFirst(win, W.PadStart)
+	W.PadTurns(win)
 	Shy:Fire("SHY_TALK_WINDOW", win)   -- ShySkin styles it
 	local shell = W.Shell(win)
 	W.shell = shell
@@ -6091,6 +6153,7 @@ function W.BookShow(at, withSound)
 
 	if withSound then
 		PlaySound(SOUNDKIT.IG_ABILITY_PAGE_TURN or SOUNDKIT.IG_QUEST_LIST_SELECT)
+		W.PadTurned()
 	end
 end
 

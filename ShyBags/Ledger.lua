@@ -986,6 +986,12 @@ local function OnMoney(now, was)
 	end
 end
 
+-- Whether a repair from the guild bank may also have cost you gold.
+local function YouPay(cost)
+	local funds, sure = ns.Vendor.GuildFunds()
+	return not sure or cost > funds
+end
+
 local INVALIDATE = { ledger = true, money = true, mail = true, auctions = true, sent = true, forgotten = true }
 local initialized = false
 
@@ -1009,7 +1015,7 @@ function Ledger.Init()
 
 	if RepairAllItems then
 		hooksecurefunc("RepairAllItems", function(useGuild)
-			if not useGuild then ctx.repairAt = GetTime() end
+			if not useGuild or YouPay(GetRepairAllCost()) then ctx.repairAt = GetTime() end
 		end)
 	end
 
@@ -1024,8 +1030,8 @@ function Ledger.Init()
 			end
 		end
 	end)
-	Shy:On("SHY_BAGS_REPAIRED", function(_, byGuild)
-		if not byGuild then ctx.repairAt = GetTime() end
+	Shy:On("SHY_BAGS_REPAIRED", function(cost, byGuild)
+		if not byGuild or YouPay(cost) then ctx.repairAt = GetTime() end
 	end)
 	Shy:On("SHY_AUCTION", function(why, item, count)
 		if why == "bought" and item then

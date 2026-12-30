@@ -391,6 +391,7 @@ end
 --   border                 the frame's thickness (UI.LookBorder). 4 sides
 --   inside                 where a background can start, if the art reaches further in than border (UI.LookInside). 4 sides
 --   reach                  where the visible art ends, if border includes empty space (UI.LookReach). 4 sides
+--   empty                  the space between the edge and the frame, included in border (UI.LookEmpty). 4 sides
 --   headIn                 the frame's thickness around a header, if it's thinner there. A number or function(housing)
 --   content                extra space for a window's content (UI.LookContentIn). 4 sides
 --   out                    how far the frame is drawn outside the edge (UI.LookOut). A number or function(housing)
@@ -440,8 +441,8 @@ end
 --   scroll(area, thumb, track, on)   draws the look's scroll bar, or removes it (on = false). It has to show and hide its art
 --                          along with the thumb and the track. ShyCore moves them
 --   metal                  { r, g, b } or a function that returns it: the color of our rings and dials (UI.LookMetal)
---   rows                   bars with text, like the damage meter's: { font = a key of Theme.FONTS, plain = no highlight on the
---                          fill's edges, whole = square icons as tall as the row, mine = { line, wash } = the alphas of the
+--   rows                   bars with text, like the damage meter's and the threat meter's (UI.BAR_ROW): { font = a key of
+--                          Theme.FONTS, plain = no highlight on the fill's edges, mine = { line, wash } = the alphas of the
 --                          outline and the highlight of your own row }
 --   timer                  the bar of a tracked buff (ShySkin's Cooldowns.lua): { fill, ground, ring, spark, ... }, or "game"
 --                          for the game's
@@ -2147,7 +2148,8 @@ end
 -- Shows or hides a look's art over a header line along with the line. Follow does that whenever the line is shown or hidden.
 local function Over(line)
 	if line.shyTrim then line.shyTrim:SetShown(line.shyTrimmed == true and line:IsShown()) end
-	if line.shyMarks then line.shyMarks:SetShown(line:IsShown()) end
+	-- Marks stay when only the look hides the line (UI.LineAway): they can be on a line in its art.
+	if line.shyMarks then line.shyMarks:SetShown(line:IsShown() or (line.shyAway == true and line.shyWanted ~= false)) end
 	if line.shyFlare then
 		for _, t in ipairs(line.shyFlare) do t:SetShown(line.shyFlared == true and line:IsShown()) end
 	end
